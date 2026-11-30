@@ -59,6 +59,19 @@ RUN git init -q \
   && git config user.name "Git Warp Container" \
   && git add -A \
   && git commit --allow-empty -m "seed git-warp" >/dev/null
+# Hermetic invariant: no repository under /app may carry a Git remote, so nothing
+# in the image can fetch from or push to the host checkout or a real remote. The
+# tracked-files context and .dockerignore already keep host .git directories out;
+# this check fails the build loudly if a remote ever slips in anyway.
+RUN set -eu; \
+  remotes=$(find /app -type d -name .git -prune 2>/dev/null | while IFS= read -r gitdir; do \
+    git -C "$(dirname "$gitdir")" remote 2>/dev/null | sed "s|^|$(dirname "$gitdir"): |" || true; \
+  done); \
+  if [ -n "$remotes" ]; then \
+    printf 'FATAL: hermetic image contains a git remote:\n%s\n' "$remotes" >&2; \
+    exit 1; \
+  fi; \
+  echo "[hermetic] verified: no git remotes present in image"
 RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /app/dist/bin/git-warp.js "$@"' > /usr/local/bin/git-warp \
   && chmod +x /usr/local/bin/git-warp
 ENV GIT_STUNTS_DOCKER=1

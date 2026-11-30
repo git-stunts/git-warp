@@ -13,7 +13,11 @@ const COMPOSE_FILES = Object.freeze([
   Object.freeze({ path: 'docker/docker-compose.yml', buildCount: 2 }),
   Object.freeze({ path: 'docker/docker-compose.watch.yml', buildCount: 1 }),
   Object.freeze({ path: 'docker/docker-compose.test.yml', buildCount: 3 }),
+  Object.freeze({ path: 'docker/docker-compose.hermetic.yml', buildCount: 1 }),
 ]);
+
+const HERMETIC_COMPOSE = 'docker/docker-compose.hermetic.yml';
+const NO_REMOTES_MARKER = '[hermetic] verified: no git remotes present in image';
 
 const TEST_DOCKERFILES = Object.freeze([
   'docker/Dockerfile.node22',
@@ -77,6 +81,26 @@ describe('Docker source context', () => {
       expect(source).toMatch(/^COPY\s+\.\s+\.\/?$/mu);
     },
   );
+
+  it('runs the hermetic service with no network and no host mounts', () => {
+    const source = readFileSync(join(ROOT, HERMETIC_COMPOSE), 'utf8');
+
+    expect(captureValues(source, /^ {2}([\w-]+):$/gmu)).toEqual(['test']);
+    expect(source).toMatch(/^ {4}network_mode: "none"$/mu);
+    expect(source).not.toMatch(/^\s+volumes:/mu);
+    expect(source).not.toMatch(/^\s+develop:/mu);
+  });
+
+  it('fails the slim image build when any repository under /app keeps a Git remote', () => {
+    const source = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
+    const seed = source.indexOf('RUN git init');
+    const check = source.indexOf(NO_REMOTES_MARKER);
+
+    expect(seed).toBeGreaterThanOrEqual(0);
+    expect(check).toBeGreaterThan(seed);
+    expect(source.slice(seed, check)).toMatch(/find \/app -type d -name \.git/u);
+    expect(source.slice(seed, check)).toMatch(/exit 1/u);
+  });
 
   it('excludes Git metadata and host dependencies at every depth of the Docker context', () => {
     const entries = readFileSync(join(ROOT, '.dockerignore'), 'utf8')
