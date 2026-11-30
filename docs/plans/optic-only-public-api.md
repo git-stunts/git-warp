@@ -79,6 +79,31 @@ Root exports provide these application constructors and type contracts.
 `/diagnostics` may inspect public receipts and typed failures. It does not expose
 storage maintenance as an application capability.
 
+**Location, graph, and writer layers.** The handles above sit on three causal
+layers. None of them is a public capability.
+
+1. **Location.** `GitStorage` names one repository's object store and refs.
+   Warp data lives only under `refs/warp/<graph>/…` (`REF_PREFIX` in
+   `src/domain/utils/RefLayout.ts`), never under `refs/heads/`. The checked-out
+   Git branch has no effect on a Warp, and all worktrees of one repository see
+   the same graphs. A worktree is only a path that `GitStorage` resolves.
+2. **Graph.** One repository holds many named graphs. `WarpAddress.of(storage,
+   name)` selects one. It has exactly these two fields and never gains a writer
+   or an observer. A graph has a mainline and Strands; an Optic binds to one of
+   them and does not switch (section 8).
+3. **Writer chain.** Each writer appends patches only to its own
+   `refs/warp/<graph>/writers/<writer_id>`. Each patch carries its writer,
+   Lamport tick, and version-vector context. The graph's state at a basis is the
+   deterministic CRDT join of all writer chains.
+
+This is why authorship attaches only at `as(writer)`. A write extends one writer
+chain, so it needs location, graph, and writer. A read observes the join of all
+chains, so it never names a writer and never appends a patch (section 3). A read
+does name an observer: `forObserver(identity)` binds the standpoint to which
+authorization, purpose, and budget apply (section 5). Writer and observer are
+separate identities. The writer says whose chain a patch extends; the observer
+says who may see which answer. `open` takes neither.
+
 ## 3. One application journey
 
 This is target syntax, not a runnable example of today's package. The application
@@ -230,6 +255,39 @@ Charge logical work consistently for the represented question, including work
 represented by a reused memo. Actual I/O, memory pressure, and elapsed time belong
 in separately bounded execution diagnostics. A physical failure produces its own
 failed attempt; it cannot manufacture a successful canonical observation receipt.
+
+**The question plan as a structural observer.** The `Observer` plan that
+`witness(observer)` accepts is a structural observer
+S = (O, 𝓑_S, M_S, K_S, E_S) in the sense of Observer Geometry I (definition
+*structural-observer*). The internal query classes in
+`src/domain/services/query/` already carry each part:
+
+| Part | Meaning | Current internal form |
+| --- | --- | --- |
+| O | Projection: which distinctions enter the trace, and which are forgotten | `match`, `expose`, and `redact` on `Observer` |
+| 𝓑_S | Basis: the native distinctions in which the reading is stated | `ObserverBasis` |
+| M_S | Observational state space: the memory carrier | `ObserverAccumulation` |
+| K_S | Update rule: one fold step per witnessed trace | `ObserverAccumulation.includeNode` / `includeEdges` |
+| E_S | Emission map: the accumulated description made available | `ObserverAccumulation.emit()`, returning `ObserverEmission` |
+
+Accumulation is a left fold from an initial state m₀ over a prefix chain
+p₀ ⪯ … ⪯ pₙ: xᵢ = O(pᵢ), mᵢ₊₁ = K_S(mᵢ, xᵢ), and x̂ᵢ = E_S(mᵢ₊₁). A memoryless
+observer, whose emission is its trace, is the exact one-shot question:
+`node(id)`, `prop(key)`, or `edge(id)`. Neighborhood and traversal pages are
+accumulative observers over a bounded cone. OG-I puts no algebraic structure on
+M_S: it is a state space, not a monoid. Join order and commutativity belong to
+the writer-chain join (section 2), not to the observer.
+
+This contract bounds the tuple; it does not add a second vocabulary. The
+question and the effective aperture bound where O and 𝓑_S apply. The budget and
+the declared support requirements bound how far K_S may reach. The observer's
+stable identity and version (the `Observer` row in section 2) name the tuple, so
+a memo can answer only the same S (section 5).
+
+Today `Observer.accumulate()` applies K_S once per visible node at one basis,
+not along a prefix chain, and it enumerates the whole visible node set first.
+The `witness(observer)` executor must instead stream that fold within the
+read's budget, and must not collect the visible set before the first step.
 
 ## 5. Authorization before evaluation
 
