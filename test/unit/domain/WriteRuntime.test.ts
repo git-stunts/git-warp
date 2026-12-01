@@ -54,7 +54,7 @@ describe('WriteRuntime admission classification', () => {
     expect(occurrence.id).toMatch(/^occurrence:[0-9a-f]+$/);
     expect(occurrence.relationTo(occurrence)).toBe('same');
     expect(occurrence.compare(occurrence)).toBe(0);
-    expect(provenance).toEqual([{ operation: 'write', patchSha: expect.any(String) }]);
+    expect(provenance).toEqual([]);
   });
 
   it('rejects an invalid built sequence before publication begins', async () => {
@@ -110,7 +110,7 @@ describe('WriteRuntime admission classification', () => {
       kind: 'unchanged',
       frontier: receipt.outcome.witness.evaluation.destinationBasis,
     });
-    expect(provenance).toEqual([{ operation: 'write', patchSha: undefined }]);
+    expect(provenance).toEqual([]);
   });
 
   it('classifies an attached-data deletion as a law obstruction, not conflict', async () => {

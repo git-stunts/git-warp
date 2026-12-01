@@ -3,19 +3,33 @@ import { describe, expect, it } from 'vitest';
 import { inspectReceipt } from '../../../diagnostics.ts';
 import { openWarp } from '../../../src/application/openWarp.ts';
 import { createApiRuntimeContext } from '../../../src/application/ReceiptProvenanceRegistry.ts';
-import { projectAdmissionOutcome } from '../../../src/domain/api/AdmissionOutcomeRuntime.ts';
 import { intent } from '../../../src/domain/api/IntentBuilders.ts';
+import ReadReceipt from '../../../src/domain/api/ReadReceipt.ts';
 import { reading } from '../../../src/domain/api/ReadingBuilders.ts';
-import TimelineWriteReceipt from '../../../src/domain/api/TimelineWriteReceipt.ts';
 import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import MemoryStorage from '../../helpers/MemoryStorage.ts';
 import { createBoundedReadBasis } from '../../helpers/BoundedReadBasis.ts';
-import { testObstructedIntentAdmissionReceipt } from '../../helpers/intentAdmission.ts';
 
-const RECOVERY_EVIDENCE = Object.freeze({
-  basis: Object.freeze({ id: 'evidence:recovery' }),
-  support: Object.freeze([]),
-});
+/** A read receipt that no runtime issued, so it has no bound provenance. */
+function unissuedReadReceipt(): ReadReceipt {
+  return new ReadReceipt({
+    timeline: 'events',
+    writer: 'agent-1',
+    reading: reading.property({ subject: 'user:alice', key: 'role' }),
+    outcome: 'obstructed',
+    reason: 'manual-receipt',
+  });
+}
+
+/** A read receipt that the internal timeline read issued, with its checkpoint identity. */
+async function issuedReadReceipt(storage: MemoryStorage): Promise<ReadReceipt> {
+  const warp = await openWarp({ storage, writer: 'agent-1' });
+  const timeline = await warp.timeline('events');
+  await timeline.write(intent.node.add({ subject: 'user:alice' }));
+  await createBoundedReadBasis(storage, timeline.name);
+  await timeline.write(intent.property.set({ subject: 'user:alice', key: 'role', value: 'admin' }));
+  return (await timeline.read(reading.property({ subject: 'user:alice', key: 'role' }))).receipt;
+}
 
 describe('receipt diagnostics', () => {
   it('uses collision-safe typed framing for opaque identity inputs', async () => {
@@ -44,116 +58,49 @@ describe('receipt diagnostics', () => {
     expect(reopenedNonce).not.toBe(firstNonce);
   });
 
-  it('recovers exact write provenance from the Receipt identity', async () => {
-    const storage = MemoryStorage.create();
-    const warp = await openWarp({ storage, writer: 'agent-1' });
-    const timeline = await warp.timeline('events');
-    const receipt = await timeline.write(intent.node.add({ subject: 'user:alice' }));
-
-    const inspection = inspectReceipt(receipt);
-
-    expect(inspection).toMatchObject({
-      operation: 'write',
-      outcome: receipt.outcome,
-      lane: 'events',
-      writer: 'agent-1',
-      reason: undefined,
-      evidence: 'present',
-      substrate: { operation: 'write' },
-    });
-    expect(inspection.objectIds).toHaveLength(1);
-    expect(inspection.substrate.operation).toBe('write');
-    if (inspection.substrate.operation !== 'write') {
-      throw new Error('write receipt diagnostics must expose write provenance');
-    }
-    expect(inspection.substrate.patchSha).toBe(inspection.objectIds[0]);
-    expect('patchSha' in receipt).toBe(false);
-  });
-
-  it('does not invent object identities for unresolved writes', async () => {
-    const storage = MemoryStorage.create();
-    const warp = await openWarp({ storage, writer: 'agent-1' });
-    const timeline = await warp.timeline('events');
-    const receipt = await timeline.write(intent.node.remove({ subject: 'user:alice' }));
-
-    const inspection = inspectReceipt(receipt);
-
-    expect(receipt.outcome.kind).toBe('obstruction');
-    expect(inspection.objectIds).toEqual([]);
-    expect(inspection.evidence).toBe('present');
-    expect(receipt.evidence.support).toEqual([]);
-  });
-
   it('recovers full bounded-read provenance without exposing it on evidence', async () => {
-    const storage = MemoryStorage.create();
-    const warp = await openWarp({ storage, writer: 'agent-1' });
-    const timeline = await warp.timeline('events');
-    await timeline.write(intent.node.add({ subject: 'user:alice' }));
-    await createBoundedReadBasis(storage, timeline.name);
-    const propertyWrite = await timeline.write(
-      intent.property.set({ subject: 'user:alice', key: 'role', value: 'admin' })
-    );
-    const result = await timeline.read(reading.property({ subject: 'user:alice', key: 'role' }));
+    const receipt = await issuedReadReceipt(MemoryStorage.create());
 
-    const inspection = inspectReceipt(result.receipt);
+    const inspection = inspectReceipt(receipt);
 
-    expect(result.receipt.outcome).toBe('accepted');
-    expect(result.receipt.evidence).not.toHaveProperty('checkpointSha');
-    expect(result.receipt.evidence?.support).toContainEqual(propertyWrite.evidence?.support[0]);
+    expect(receipt.outcome).toBe('accepted');
+    expect(receipt.evidence).not.toHaveProperty('checkpointSha');
+    expect(inspection).toMatchObject({ operation: 'read', lane: 'events', writer: 'agent-1', evidence: 'present' });
     expect(inspection.substrate.operation).toBe('read');
-    if (inspection.substrate.operation !== 'read') {
-      throw new Error('read receipt diagnostics must expose read provenance');
-    }
     expect(inspection.substrate.identity?.checkpointSha).toBeTruthy();
     expect(inspection.objectIds).toContain(inspection.substrate.identity?.checkpointSha);
   });
 
-  it('recovers join object identities behind correlated support handles', async () => {
-    const storage = MemoryStorage.create();
-    const warp = await openWarp({ storage, writer: 'agent-1' });
+  it('refuses a write receipt, which has no supported inspection in v21 (#1251)', async () => {
+    const warp = await openWarp({ storage: MemoryStorage.create(), writer: 'agent-1' });
+    const timeline = await warp.timeline('events');
+    const receipt = await timeline.write(intent.node.add({ subject: 'user:alice' }));
+
+    expect(() => inspectReceipt(receipt as never)).toThrow(expect.objectContaining({ code: 'E_RECEIPT_INSPECTION_UNSUPPORTED' }));
+  });
+
+  it('refuses a join receipt, which has no supported inspection in v21 (#1251)', async () => {
+    const warp = await openWarp({ storage: MemoryStorage.create(), writer: 'agent-1' });
     const timeline = await warp.timeline('events');
     await timeline.write(intent.node.add({ subject: 'user:alice' }));
     const draft = await timeline.draft('try-admin-role');
-    const draftWrite = await draft.write(
-      intent.property.set({ subject: 'user:alice', key: 'role', value: 'admin' })
-    );
+    await draft.write(intent.property.set({ subject: 'user:alice', key: 'role', value: 'admin' }));
     const preview = await timeline.previewJoin(draft);
 
-    const inspection = inspectReceipt(preview.receipt);
-
-    expect(preview.receipt.evidence?.support).toContainEqual(draftWrite.evidence?.support[0]);
-    expect('patchShas' in preview.receipt).toBe(false);
-    expect(inspection.substrate.operation).toBe('join');
-    if (inspection.substrate.operation !== 'join') {
-      throw new Error('join receipt diagnostics must expose join provenance');
-    }
-    expect(inspection.substrate.patchShas.length).toBeGreaterThan(0);
-    expect(preview.receipt.evidence?.support).toHaveLength(inspection.substrate.patchShas.length);
-    expect(inspection.objectIds).toEqual(inspection.substrate.patchShas);
+    expect(() => inspectReceipt(preview.receipt as never)).toThrow(expect.objectContaining({ code: 'E_RECEIPT_INSPECTION_UNSUPPORTED' }));
   });
 
   it('keeps Receipt provenance available after storage closes', async () => {
     const storage = MemoryStorage.create();
-    const warp = await openWarp({ storage, writer: 'agent-1' });
-    const timeline = await warp.timeline('events');
-    const receipt = await timeline.write(intent.node.add({ subject: 'user:alice' }));
+    const receipt = await issuedReadReceipt(storage);
 
     await storage.close();
 
-    expect(inspectReceipt(receipt)).toMatchObject({
-      operation: 'write',
-      lane: 'events',
-      writer: 'agent-1',
-    });
+    expect(inspectReceipt(receipt)).toMatchObject({ operation: 'read', lane: 'events', writer: 'agent-1' });
   });
 
   it('returns frozen diagnostic projections', async () => {
-    const storage = MemoryStorage.create();
-    const warp = await openWarp({ storage, writer: 'agent-1' });
-    const timeline = await warp.timeline('events');
-    const receipt = await timeline.write(intent.node.add({ subject: 'user:alice' }));
-
-    const inspection = inspectReceipt(receipt);
+    const inspection = inspectReceipt(await issuedReadReceipt(MemoryStorage.create()));
 
     expect(Object.isFrozen(inspection)).toBe(true);
     expect(Object.isFrozen(inspection.objectIds)).toBe(true);
@@ -161,39 +108,17 @@ describe('receipt diagnostics', () => {
   });
 
   it('rejects receipts that were not issued by a Runtime', () => {
-    const receipt = new TimelineWriteReceipt({
-      lane: 'events',
-      writer: 'agent-1',
-      intent: intent.node.add({ subject: 'user:alice' }),
-      outcome: projectAdmissionOutcome(
-        testObstructedIntentAdmissionReceipt('manual-receipt').outcome,
-        RECOVERY_EVIDENCE.basis
-      ),
-      evidence: RECOVERY_EVIDENCE,
-    });
-
-    expect(() => inspectReceipt(receipt)).toThrow('Receipt was not issued by a Runtime');
+    expect(() => inspectReceipt(unissuedReadReceipt())).toThrow('Receipt was not issued by a Runtime');
   });
 
   it('binds raw receipt provenance exactly once', () => {
-    const storage = MemoryStorage.create();
-    const context = createApiRuntimeContext(storage, new NodeCryptoAdapter());
-    const receipt = new TimelineWriteReceipt({
-      lane: 'events',
-      writer: 'agent-1',
-      intent: intent.node.add({ subject: 'user:alice' }),
-      outcome: projectAdmissionOutcome(
-        testObstructedIntentAdmissionReceipt('manual-receipt').outcome,
-        RECOVERY_EVIDENCE.basis
-      ),
-      evidence: RECOVERY_EVIDENCE,
-    });
-    const provenance = { operation: 'write' as const, patchSha: undefined };
+    const context = createApiRuntimeContext(MemoryStorage.create(), new NodeCryptoAdapter());
+    const receipt = unissuedReadReceipt();
+    const provenance = { operation: 'read' as const, identity: undefined };
 
     context.bindReceipt(receipt, provenance);
 
-    expect(() => context.bindReceipt(receipt, provenance)).toThrow(
-      'Receipt provenance is already bound'
-    );
+    expect(inspectReceipt(receipt)).toMatchObject({ operation: 'read', evidence: 'absent', objectIds: [] });
+    expect(() => context.bindReceipt(receipt, provenance)).toThrow('Receipt provenance is already bound');
   });
 });

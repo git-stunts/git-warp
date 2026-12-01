@@ -224,10 +224,7 @@ describe('DraftTimelineRuntime', () => {
       )
     ).toBe(true);
     expect(draftCommits).toBe(1);
-    expect(provenance.at(-1)).toEqual({
-      operation: 'write',
-      patchSha: 'committed-draft-patch',
-    });
+    expect(provenance).toEqual([]);
   });
 
   it('returns an accepted join receipt when canonical evidence hashing fails after commit', async () => {
@@ -258,10 +255,7 @@ describe('DraftTimelineRuntime', () => {
 
     expect(result.receipt.outcome).toBe('accepted');
     expect(result.receipt.evidence?.support).toEqual([]);
-    expect(provenance.at(-1)).toEqual({
-      operation: 'join',
-      patchShas: ['committed-join-patch'],
-    });
+    expect(provenance).toEqual([]);
   });
 
   it('keeps preview object identities behind opaque evidence handles', async () => {
@@ -282,10 +276,7 @@ describe('DraftTimelineRuntime', () => {
     expect(preview.receipt.outcome).toBe('accepted');
     expect(preview.receipt.evidence?.support).toHaveLength(1);
     expect('patchShas' in preview.receipt).toBe(false);
-    expect(provenance.at(-1)).toEqual({
-      operation: 'join',
-      patchShas: ['materialized-preview-patch'],
-    });
+    expect(provenance).toEqual([]);
   });
 
   it('does not replay committed draft intents after a partial join failure', async () => {
@@ -320,9 +311,6 @@ describe('DraftTimelineRuntime', () => {
     expect(retryJoin.receipt.evidence?.support).toHaveLength(1);
     expect(retryJoin.receipt.reason).toBe('Draft join already has a failed commit attempt');
     expect(commitAttempts).toBe(2);
-    expect(provenance.slice(-2)).toEqual([
-      { operation: 'join', patchShas: ['join-patch-1'] },
-      { operation: 'join', patchShas: ['join-patch-1'] },
-    ]);
+    expect(provenance).toEqual([]);
   });
 });

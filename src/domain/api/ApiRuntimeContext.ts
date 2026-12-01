@@ -1,20 +1,12 @@
 import type ContentStagingAuthority from '../services/ContentStagingAuthority.ts';
 import type ReadIdentity from '../services/optic/ReadIdentity.ts';
-import type { Receipt } from './Receipt.ts';
+import type ReadReceipt from './ReadReceipt.ts';
 
-export type ReceiptProvenance =
-  | {
-      readonly operation: 'write';
-      readonly patchSha: string | undefined;
-    }
-  | {
-      readonly operation: 'read';
-      readonly identity: ReadIdentity | undefined;
-    }
-  | {
-      readonly operation: 'join';
-      readonly patchShas: readonly string[];
-    };
+/** What `/diagnostics` reads back about a read receipt: the checkpoint identity it read from (#1251). */
+export type ReceiptProvenance = {
+  readonly operation: 'read';
+  readonly identity: ReadIdentity | undefined;
+};
 
 export type OpaqueIdPart = string | number;
 
@@ -25,5 +17,5 @@ export type ApiRuntimeContext = {
     parts: readonly OpaqueIdPart[]
   ) => Promise<string>;
   readonly reserveRecoveryNonce: () => string;
-  readonly bindReceipt: (receipt: Receipt, provenance: ReceiptProvenance) => void;
+  readonly bindReceipt: (receipt: ReadReceipt, provenance: ReceiptProvenance) => void;
 };

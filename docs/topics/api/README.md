@@ -816,7 +816,7 @@ The shipped package families are:
 | -------------- | ---------------------------------------------------------------------- |
 | root           | `Warp` and its write values, `Runtime` reads, type-only contracts      |
 | `/charts`      | Derived graph-shaped Observers and Readings                            |
-| `/diagnostics` | Receipt inspection (`inspectReceipt`)                                  |
+| `/diagnostics` | Read-receipt inspection (`inspectReceipt`)                             |
 | `/advanced`    | Formal reads and generic constructors for generated SDK infrastructure |
 | `/testing`     | Explicit fake ports, fixtures, and Runtime harnesses                   |
 

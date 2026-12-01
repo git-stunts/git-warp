@@ -1,29 +1,24 @@
 /**
  * Operator-facing inspection helpers for the v19 application API.
+ *
+ * v21 inspects read receipts only (#1251): a receipt that a runtime read issued in this
+ * process, with the checkpoint identity it read from. Write and join receipts have no
+ * supported inspection.
  */
 
 import { resolveReceiptProvenance } from './src/application/ReceiptProvenanceRegistry.ts';
+import ReadReceipt from './src/domain/api/ReadReceipt.ts';
 import WarpError from './src/domain/errors/WarpError.ts';
 import type ReadIdentity from './src/domain/services/optic/ReadIdentity.ts';
-import type { Receipt } from './src/domain/api/Receipt.ts';
 
-export type ReceiptSubstrateInspection =
-  | {
-      readonly operation: 'write';
-      readonly patchSha: string | undefined;
-    }
-  | {
-      readonly operation: 'read';
-      readonly identity: ReadIdentity | undefined;
-    }
-  | {
-      readonly operation: 'join';
-      readonly patchShas: readonly string[];
-    };
+export type ReceiptSubstrateInspection = {
+  readonly operation: 'read';
+  readonly identity: ReadIdentity | undefined;
+};
 
 export type ReceiptInspection = {
-  readonly operation: Receipt['operation'];
-  readonly outcome: Receipt['outcome'];
+  readonly operation: ReadReceipt['operation'];
+  readonly outcome: ReadReceipt['outcome'];
   readonly lane: string;
   readonly writer: string;
   readonly reason: string | undefined;
@@ -32,18 +27,18 @@ export type ReceiptInspection = {
   readonly substrate: ReceiptSubstrateInspection;
 };
 
-export function inspectReceipt(receipt: Receipt): ReceiptInspection {
-  const provenance = resolveReceiptProvenance(receipt);
-  if (provenance.operation !== receipt.operation) {
+export function inspectReceipt(receipt: ReadReceipt): ReceiptInspection {
+  if (!(receipt instanceof ReadReceipt)) {
     throw new WarpError(
-      'Receipt provenance operation does not match the receipt',
-      'E_RECEIPT_PROVENANCE_MISMATCH'
+      'inspectReceipt inspects read receipts only; write and join receipts have no supported inspection',
+      'E_RECEIPT_INSPECTION_UNSUPPORTED'
     );
   }
+  const provenance = resolveReceiptProvenance(receipt);
   return Object.freeze({
     operation: receipt.operation,
     outcome: receipt.outcome,
-    lane: receipt.operation === 'write' ? receipt.lane : receipt.timeline,
+    lane: receipt.timeline,
     writer: receipt.writer,
     reason: receipt.reason,
     evidence: receipt.evidence === undefined ? 'absent' : 'present',
@@ -53,12 +48,6 @@ export function inspectReceipt(receipt: Receipt): ReceiptInspection {
 }
 
 function receiptObjectIds(provenance: ReceiptSubstrateInspection): string[] {
-  if (provenance.operation === 'write') {
-    return provenance.patchSha === undefined ? [] : [provenance.patchSha];
-  }
-  if (provenance.operation === 'join') {
-    return [...provenance.patchShas];
-  }
   if (provenance.identity === undefined) {
     return [];
   }
