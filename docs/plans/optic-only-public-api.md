@@ -259,16 +259,17 @@ failed attempt; it cannot manufacture a successful canonical observation receipt
 **The question plan as a structural observer.** The `Observer` plan that
 `witness(observer)` accepts is a structural observer
 S = (O, 𝓑_S, M_S, K_S, E_S) in the sense of Observer Geometry I (definition
-*structural-observer*). The internal query classes in
-`src/domain/services/query/` already carry each part:
+*structural-observer*). The plan parts already exist in
+`src/domain/services/query/`; the fold parts belong to the `witness(observer)`
+executor:
 
-| Part | Meaning | Current internal form |
+| Part | Meaning | Owner |
 | --- | --- | --- |
-| O | Projection: which distinctions enter the trace, and which are forgotten | `match`, `expose`, and `redact` on `Observer` |
+| O | Projection: which distinctions enter the trace, and which are forgotten | `match`, `expose`, and `redact` on `Observer`, described by `ObserverPlan` |
 | 𝓑_S | Basis: the native distinctions in which the reading is stated | `ObserverBasis` |
-| M_S | Observational state space: the memory carrier | `ObserverAccumulation` |
-| K_S | Update rule: one fold step per witnessed trace | `ObserverAccumulation.includeNode` / `includeEdges` |
-| E_S | Emission map: the accumulated description made available | `ObserverAccumulation.emit()`, returning `ObserverEmission` |
+| M_S | Observational state space: the memory carrier | `witness(observer)` executor (#1052) |
+| K_S | Update rule: one fold step per witnessed trace | `witness(observer)` executor (#1052) |
+| E_S | Emission map: the accumulated description made available | `witness(observer)` executor (#1052), emitting Readings |
 
 Accumulation is a left fold from an initial state m₀ over a prefix chain
 p₀ ⪯ … ⪯ pₙ: xᵢ = O(pᵢ), mᵢ₊₁ = K_S(mᵢ, xᵢ), and x̂ᵢ = E_S(mᵢ₊₁). A memoryless
@@ -284,10 +285,12 @@ the declared support requirements bound how far K_S may reach. The observer's
 stable identity and version (the `Observer` row in section 2) name the tuple, so
 a memo can answer only the same S (section 5).
 
-Today `Observer.accumulate()` applies K_S once per visible node at one basis,
-not along a prefix chain, and it enumerates the whole visible node set first.
-The `witness(observer)` executor must instead stream that fold within the
-read's budget, and must not collect the visible set before the first step.
+The fold streams. The executor applies K_S as the cone source yields each
+trace, within the read's budget, and never collects the visible node set before
+the first step. Budget exhaustion ends the fold with a typed exhausted receipt.
+The earlier `Observer.accumulate()` fold enumerated the whole visible node set
+first; [#1223](https://github.com/git-stunts/git-warp/issues/1223) removes it so
+that nothing builds on that path.
 
 ## 5. Authorization before evaluation
 
