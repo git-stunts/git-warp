@@ -1119,7 +1119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1246](https://github.com/git-stunts/git-warp/issues/1246)), for GHSA-cf2h-pxjq-68xw
   (high, quadratic compile time for long wildcard patterns in 11.0.0 to 11.0.6). The four
   nested copies now dedupe to the hoisted 11.0.10. All are development tools; none is in
-  the published dependency tree.
+  the published dependency tree. minimatch 11.0.7 and later refuse an over-budget
+  `**/..` split with a `RangeError` instead of truncating it, so
+  `test/fixtures/minimatch-security-probe.mjs` now checks both sides of the budget: a
+  split that fits compiles within it, and one that does not is refused.
 - Update development dependencies for two new advisories
   ([#1237](https://github.com/git-stunts/git-warp/issues/1237)): `cross-spawn`
   7.0.6 to 7.1.2 (GHSA-ghv9-86vm-4v8m, critical) and the `@vercel/nft` `glob`
