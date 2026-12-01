@@ -47,6 +47,18 @@ async function replicaOf(writerId, peer) {
 }
 
 /**
+ * The node rows of a non-aggregate query result.
+ * @param {import('../../../src/domain/services/QueryBuilder.js').QueryResult | import('../../../src/domain/services/QueryBuilder.js').AggregateResult} result
+ * @returns {import('../../../src/domain/services/QueryBuilder.js').QueryResult['nodes']}
+ */
+function nodesOf(result) {
+  if (!('nodes' in result)) {
+    throw new TypeError('expected a node query result, got an aggregate');
+  }
+  return result.nodes;
+}
+
+/**
  * Node ids the public query method returns for a match pattern.
  * @param {WarpRuntime} graph
  * @param {string} pattern
@@ -54,7 +66,7 @@ async function replicaOf(writerId, peer) {
  */
 async function queryIds(graph, pattern) {
   const result = await graph.query().match(pattern).select(['id']).run();
-  return result.nodes.map((node) => node.id).sort();
+  return nodesOf(result).map((node) => String(node.id)).sort();
 }
 
 /**
@@ -65,7 +77,7 @@ async function queryIds(graph, pattern) {
  */
 async function queryProps(graph, nodeId) {
   const result = await graph.query().match(nodeId).select(['props']).run();
-  const [node] = result.nodes;
+  const [node] = nodesOf(result);
   return node ? { ...node.props } : null;
 }
 
@@ -78,7 +90,7 @@ async function queryProps(graph, nodeId) {
  */
 async function queryOutgoing(graph, from, label) {
   const result = await graph.query().match(from).outgoing(label).select(['id']).run();
-  return result.nodes.map((node) => node.id).sort();
+  return nodesOf(result).map((node) => String(node.id)).sort();
 }
 
 /**

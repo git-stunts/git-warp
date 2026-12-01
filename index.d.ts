@@ -1787,13 +1787,14 @@ export interface GCPolicyConfig {
 }
 
 /**
- * Result of a GC execution.
+ * Result of a GC execution. Since v16.0.2, GC on the 16.x line retains all
+ * causal evidence and every reclamation count is 0 (#1031).
  */
 export interface GCExecuteResult {
   nodesCompacted: number;
   edgesCompacted: number;
   tombstonesRemoved: number;
-  /** Property registers dropped because their node or edge is dead. */
+  /** Property registers dropped. Always 0 since v16.0.2: GC retains causal evidence (#1031). */
   propertiesPruned: number;
   durationMs: number;
 }

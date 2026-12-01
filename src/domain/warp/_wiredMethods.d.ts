@@ -107,7 +107,7 @@ interface GCExecuteResult {
   nodesCompacted: number;
   edgesCompacted: number;
   tombstonesRemoved: number;
-  /** Property registers dropped because their node or edge is dead. */
+  /** Property registers dropped. Always 0 since v16.0.2: GC retains causal evidence (#1031). */
   propertiesPruned: number;
   durationMs: number;
 }

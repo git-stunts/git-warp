@@ -130,7 +130,10 @@ describe('GCPolicy', () => {
   });
 
   describe('executeGC', () => {
-    it('removes tombstoned dots that are <= appliedVV', () => {
+    // v16.0.2 (#1031): executeGC retains every tombstoned dot, including
+    // those covered by appliedVV, and reports zero reclamation. Retiring a
+    // covered dot let a stale addition resurrect the removed element.
+    it('retains tombstoned dots, even those <= appliedVV', () => {
       const state = createEmptyStateV5();
 
       // Add nodes with dots
@@ -157,16 +160,16 @@ describe('GCPolicy', () => {
 
       const result = executeGC(state, appliedVV);
 
-      // dot1 (A:1) should be removed (tombstoned AND <= VV)
-      // dot2 (A:2) should remain (tombstoned but > VV)
-      // dot3 (B:1) should remain (not tombstoned)
-      expect(result.nodesCompacted).toBe(1);
-      expect(result.tombstonesRemoved).toBe(1);
+      // Every dot and tombstone stays, covered by the VV or not.
+      expect(result.nodesCompacted).toBe(0);
+      expect(result.tombstonesRemoved).toBe(0);
 
-      // node1 entry should be gone entirely
-      expect(state.nodeAlive.entries.has('node1')).toBe(false);
-      // node2 entry should still exist with tombstoned dot
+      expect(state.nodeAlive.entries.has('node1')).toBe(true);
+      expect(state.nodeAlive.tombstones.has(encodeDot(dot1))).toBe(true);
       expect(state.nodeAlive.entries.has('node2')).toBe(true);
+      expect(state.nodeAlive.tombstones.has(encodeDot(dot2))).toBe(true);
+      expect(orsetContains(state.nodeAlive, 'node1')).toBe(false);
+      expect(orsetContains(state.nodeAlive, 'node2')).toBe(false);
       // node3 should still be alive
       expect(orsetContains(state.nodeAlive, 'node3')).toBe(true);
     });
@@ -198,7 +201,7 @@ describe('GCPolicy', () => {
       expect(orsetContains(state.nodeAlive, 'node2')).toBe(true);
     });
 
-    it('returns accurate stats for edges', () => {
+    it('retains tombstoned edge dots and reports zero for edges', () => {
       const state = createEmptyStateV5();
 
       // Add edges
@@ -217,10 +220,13 @@ describe('GCPolicy', () => {
 
       const result = executeGC(state, appliedVV);
 
-      expect(result.edgesCompacted).toBe(1);
+      expect(result.edgesCompacted).toBe(0);
       expect(result.nodesCompacted).toBe(0);
-      expect(result.tombstonesRemoved).toBe(1);
+      expect(result.tombstonesRemoved).toBe(0);
       expect(result.durationMs).toBeGreaterThanOrEqual(0);
+      expect(state.edgeAlive.entries.has('edge1')).toBe(true);
+      expect(state.edgeAlive.tombstones.has(encodeDot(dot1))).toBe(true);
+      expect(orsetContains(state.edgeAlive, 'edge1')).toBe(false);
     });
 
     it('throws E_GC_INVALID_VV when appliedVV is not a Map', () => {
@@ -236,7 +242,7 @@ describe('GCPolicy', () => {
       }
     });
 
-    it('compacts both nodes and edges in one call', () => {
+    it('retains both node and edge tombstones in one call', () => {
       const state = createEmptyStateV5();
 
       // Add nodes and edges
@@ -256,9 +262,11 @@ describe('GCPolicy', () => {
 
       const result = executeGC(state, appliedVV);
 
-      expect(result.nodesCompacted).toBe(1);
-      expect(result.edgesCompacted).toBe(1);
-      expect(result.tombstonesRemoved).toBe(2);
+      expect(result.nodesCompacted).toBe(0);
+      expect(result.edgesCompacted).toBe(0);
+      expect(result.tombstonesRemoved).toBe(0);
+      expect(state.nodeAlive.tombstones.has(encodeDot(dot1))).toBe(true);
+      expect(state.edgeAlive.tombstones.has(encodeDot(dot2))).toBe(true);
     });
   });
 });
