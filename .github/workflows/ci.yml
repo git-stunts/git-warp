@@ -6,11 +6,46 @@ on:
     tags: ['v*.*.*', 'v*.*.*-*']
   pull_request:
     branches: [main]
+  merge_group:
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels that pull request's older run. Pushes to
+# main, tags, and merge-queue runs are never cancelled.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # ── Test plan ─────────────────────────────────────────────────────────────
+  # A pull request that changes only documents runs no integration, BATS, Bun,
+  # Deno, or coverage job; it runs the unit tests that read those documents.
+  # A skipped job satisfies its required check. Every other event runs everything.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      unit_tests: ${{ steps.plan.outputs.unit_tests }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Use Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '22'
+      - name: Plan the test jobs
+        id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node scripts/ci/PlanCiTests.ts --event "$EVENT" --base "$BASE" --head "$HEAD" | tee -a "$GITHUB_OUTPUT"
+
   # ── IRONCLAD M9 static firewall ──────────────────────────────────────────
   # The `type-firewall` job below is the required aggregate status check. Its
   # child jobs run the static gates in parallel so PRs wait for the slowest
@@ -139,10 +174,16 @@ jobs:
 
   type-firewall-generated-sdk:
     runs-on: ubuntu-latest
+    env:
+      GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose the Actions cache to Docker builds
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Use Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
@@ -168,10 +209,16 @@ jobs:
 
   type-firewall-packed-consumer:
     runs-on: ubuntu-latest
+    env:
+      GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose the Actions cache to Docker builds
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Installed-package public API and attachment consumer gate
         run: |
           bash scripts/run-in-docker.sh bash -c '
@@ -278,35 +325,117 @@ jobs:
       - name: 'Advisory: JS test checkJs surface'
         run: npm run typecheck:test
 
-  test-node:
+  # ── Node test lanes ───────────────────────────────────────────────────────
+  # The unit suite runs once, inside coverage-threshold. The integration suite
+  # runs in parallel lanes; the writer-frontier convergence file, the slowest
+  # single file, gets its own lane. `test-node (22)` is the required aggregate.
+  test-integration:
+    needs: changes
+    if: ${{ needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        node: [22]
+        shard: [1, 2, 3]
+    env:
+      GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose the Actions cache to Docker builds
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Integration tests, shard ${{ matrix.shard }} of 3
+        run: npm run test:integration:shard -- --shard=${{ matrix.shard }}/3
+
+  test-convergence:
+    needs: changes
+    if: ${{ needs.changes.outputs.mode != 'docs' }}
+    runs-on: ubuntu-latest
+    env:
+      GIT_WARP_DOCKER_GHA_CACHE: '1'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          node-version: '${{ matrix.node }}'
-          cache: 'npm'
-      - name: Install BATS
-        run: sudo apt-get update && sudo apt-get install -y bats
-      - name: Install dependencies
-        run: npm ci
-      - name: Build CLI
-        run: npm run build --silent
-      - name: Install CLI shims
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose the Actions cache to Docker builds
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Writer-frontier convergence integration test
+        run: npm run test:integration:convergence
+
+  test-attachment-bats:
+    needs: changes
+    if: ${{ needs.changes.outputs.mode != 'docs' }}
+    runs-on: ubuntu-latest
+    env:
+      GIT_WARP_DOCKER_GHA_CACHE: '1'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose the Actions cache to Docker builds
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Pipe-sensitive attachment integration test, then BATS
+        run: npm run test:integration:attachment-bats
+
+  test-docs-units:
+    needs: changes
+    if: ${{ needs.changes.outputs.mode == 'docs' && needs.changes.outputs.unit_tests != '' }}
+    runs-on: ubuntu-latest
+    env:
+      GIT_WARP_DOCKER_GHA_CACHE: '1'
+      UNIT_TESTS: ${{ needs.changes.outputs.unit_tests }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose the Actions cache to Docker builds
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Unit tests that read the changed documents
+        shell: bash
         run: |
-          sudo install -m 0755 bin/git-warp /usr/local/bin/git-warp
-          sudo sh -c "printf '%s\n' '#!/usr/bin/env bash' 'exec node \"$GITHUB_WORKSPACE/dist/bin/warp-graph.js\" \"\$@\"' > /usr/local/bin/warp-graph"
-          sudo chmod +x /usr/local/bin/warp-graph
-      - name: Run unit + integration tests
-        run: npm run test:node22:ci
+          read -r -a files <<< "$UNIT_TESTS"
+          bash scripts/run-in-docker.sh sh -c 'vitest run "$@"' -- "${files[@]}"
+
+  test-node:
+    name: test-node (22)
+    needs: [changes, test-integration, test-convergence, test-attachment-bats, test-docs-units]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every planned Node test lane to pass
+        env:
+          MODE: ${{ needs.changes.outputs.mode }}
+          PLAN: ${{ needs.changes.result }}
+          INTEGRATION: ${{ needs.test-integration.result }}
+          CONVERGENCE: ${{ needs.test-convergence.result }}
+          ATTACHMENT_BATS: ${{ needs.test-attachment-bats.result }}
+          DOCS_UNITS: ${{ needs.test-docs-units.result }}
+        shell: bash
+        run: |
+          echo "plan: $PLAN (mode: ${MODE:-none})"
+          echo "integration: $INTEGRATION; convergence: $CONVERGENCE; attachment+bats: $ATTACHMENT_BATS; docs units: $DOCS_UNITS"
+          # A failed or empty plan never passes: it would otherwise skip every lane.
+          test "$PLAN" = success
+          if [ "$MODE" = docs ]; then
+            case "$DOCS_UNITS" in success|skipped) ;; *) exit 1 ;; esac
+          else
+            test "$INTEGRATION" = success
+            test "$CONVERGENCE" = success
+            test "$ATTACHMENT_BATS" = success
+          fi
 
   test-bun:
+    needs: changes
+    if: ${{ needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -316,6 +445,8 @@ jobs:
         run: docker compose -f docker/docker-compose.test.yml run --rm test-bun
 
   test-deno:
+    needs: changes
+    if: ${{ needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -324,17 +455,20 @@ jobs:
       - name: Run Deno integration tests
         run: docker compose -f docker/docker-compose.test.yml run --rm test-deno
 
+  # The one unit-suite run: every unit test, with coverage and its threshold.
   coverage-threshold:
+    needs: changes
+    if: ${{ needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
+    env:
+      GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - name: 'Gate 9: Unit and V18 optic coverage threshold'
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose the Actions cache to Docker builds
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: 'Gate 9: Unit tests and V18 optic coverage threshold'
         run: npm run test:coverage:ci

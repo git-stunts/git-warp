@@ -104,6 +104,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI is faster. The unit suite runs once per change, inside
+  `coverage-threshold`, instead of three times (`test-node`, `coverage-threshold`
+  and the Release Preflight job). The integration suite runs in parallel lanes:
+  three shards, the writer-frontier convergence file on its own, and the
+  attachment test with BATS; `test-node (22)` is now their aggregate check.
+  Release Preflight runs only on `release/vX.Y.Z` pull requests. A new push
+  cancels a pull request's older CI run. A pull request that changes only
+  documents skips the integration, BATS, Bun, Deno and coverage jobs and runs
+  only the unit tests that read those documents (`scripts/ci/CiTestPlan.ts`).
+  Docker test-image layers, including the ShellCheck and shfmt downloads, are
+  cached in the GitHub Actions cache. CI and the link check also run on
+  `merge_group` for a merge queue, and `AGENTS.md` lets a review approval carry
+  to a head that only merges `main` without conflicts.
 - Bound crash recovery's publication probe and the writer frontier
   ([#1075](https://github.com/git-stunts/git-warp/issues/1075)). The probe
   reads a writer chain in one `git log` (three Git processes a probe, however
