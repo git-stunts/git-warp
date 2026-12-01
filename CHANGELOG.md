@@ -1122,7 +1122,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the published dependency tree. minimatch 11.0.7 and later refuse an over-budget
   `**/..` split with a `RangeError` instead of truncating it, so
   `test/fixtures/minimatch-security-probe.mjs` now checks both sides of the budget: a
-  split that fits compiles within it, and one that does not is refused.
+  split that fits compiles within it, and one that does not is refused. The same change
+  moves `ws` from 8.22.1 to 8.23.1 inside its existing `^8.22.0` range, for
+  GHSA-37g9-w4hg-h9qr (high, unbounded automatic pong responses); `ws` is also
+  development-only.
 - Update development dependencies for two new advisories
   ([#1237](https://github.com/git-stunts/git-warp/issues/1237)): `cross-spawn`
   7.0.6 to 7.1.2 (GHSA-ghv9-86vm-4v8m, critical) and the `@vercel/nft` `glob`
