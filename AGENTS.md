@@ -343,9 +343,11 @@ they do not repeat these rules.
   `git patch-id --stable` at both heads). Record the carry in a PR comment that
   names both heads and the patch id. Only CI must rerun. Any other new commit
   needs a new review of the new head.
-- A GitHub merge queue for `main` is planned (#1231). The CI and link-check
-  workflows already run on `merge_group`; until the queue is turned on, PRs
-  merge directly once their required checks pass.
+- `main` uses a GitHub merge queue (#1231): up to five pull requests build
+  and merge together, by merge commit, once each head is green
+  (`HEADGREEN`). The CI and link-check workflows run on `merge_group`. Add a
+  ready pull request with `gh pr merge <N> --merge` (it joins the queue); a
+  queued change merges only after its queue run passes.
 
 ## Engineering Doctrine
 
