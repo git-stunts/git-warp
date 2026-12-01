@@ -337,6 +337,15 @@ they do not repeat these rules.
   changes only tooling, CI, or scripts needs a focused case. The merge gate
   requires a current case decision READY and green CI for the exact head to be
   merged. After new commits, reassess the case and record which head it covers.
+- A review approval carries to a new head when the new commits only merge
+  `main` without a conflict resolution: the change against the merge base is
+  the same (`git diff $(git merge-base origin/main <head>) <head>` has the same
+  `git patch-id --stable` at both heads). Record the carry in a PR comment that
+  names both heads and the patch id. Only CI must rerun. Any other new commit
+  needs a new review of the new head.
+- A GitHub merge queue for `main` is planned (#1231). The CI and link-check
+  workflows already run on `merge_group`; until the queue is turned on, PRs
+  merge directly once their required checks pass.
 
 ## Engineering Doctrine
 
@@ -457,9 +466,19 @@ they do not repeat these rules.
   (unpacked bytes, packed bytes, and entry count) are a budget that every PR
   shares. Before you open a PR, run
   `bash scripts/run-in-docker.sh npm run check:package-payload` and state the
-  deltas in the PR body. PR CI fails over the limit (`preflight`, `type-firewall-packed-consumer`,
-  and the BATS cases in `test-node (22)`). Do not raise the limit. A PR that does
-  not fit waits for headroom or frees bytes itself.
+  deltas in the PR body. PR CI fails over the limit (`type-firewall-packed-consumer`,
+  the BATS cases in the `test-attachment-bats` lane of `test-node (22)`, and
+  `preflight` on release PRs). Do not raise the limit. A PR that does not fit
+  waits for headroom or frees bytes itself.
+- CI test plan: a pull request whose every changed path is a document
+  (Markdown outside `test/`, anything under `docs/` or `.github/ISSUE_TEMPLATE/`,
+  `LICENSE`, `NOTICE`) skips the integration, BATS, Bun, Deno, and coverage
+  jobs and runs only the unit tests that name a changed document
+  (`scripts/ci/CiTestPlan.ts`). Pushes to `main`, tags, and merge-queue runs
+  always run every job. Outside docs-only PRs, the unit suite runs once per
+  change, inside `coverage-threshold`; a docs-only PR skips that job and runs
+  its selected unit tests in `test-docs-units`. A document that a non-unit test
+  source names, or an empty change, gets the full plan.
 
 ## Release Hygiene
 

@@ -18,6 +18,10 @@ shift
 project="git-warp-test-$$"
 container="$project-run"
 compose=(docker compose --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
+# CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
+if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
+  compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
+fi
 scratch=$(mktemp -d)
 created=0
 orchestration_started=0
