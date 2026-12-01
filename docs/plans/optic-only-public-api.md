@@ -286,11 +286,17 @@ stable identity and version (the `Observer` row in section 2) name the tuple, so
 a memo can answer only the same S (section 5).
 
 The fold streams. The executor applies K_S as the cone source yields each
-trace, within the read's budget, and never collects the visible node set before
-the first step. Budget exhaustion ends the fold with a typed exhausted receipt.
-The earlier `Observer.accumulate()` fold enumerated the whole visible node set
-first; [#1223](https://github.com/git-stunts/git-warp/issues/1223) removes it so
-that nothing builds on that path.
+trace, within the read's budget, and never collects the visible node or edge set
+before the first step. Budget exhaustion ends the fold with a typed exhausted
+receipt. The earlier `Observer.accumulate()` fold enumerated the whole visible
+node set first and read each node's properties. After that node loop it took the
+length of `getEdges()` and folded it in with `includeEdges()`, so its reading
+carried an edge count. [#1223](https://github.com/git-stunts/git-warp/issues/1223)
+removed that fold so that nothing builds on that path. Edge traces are therefore
+fold input as well as node traces: a reading that reports edges must fold each
+edge trace that the cone source yields, under the same budget, instead of
+counting a collected edge array. The order of node and edge traces in the cone
+source is a decision for the `witness(observer)` executor (#1052).
 
 ## 5. Authorization before evaluation
 

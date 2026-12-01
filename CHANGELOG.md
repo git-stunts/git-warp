@@ -359,9 +359,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
-  builds the slim Node 22 image, mounts no host path and runs with no network. The slim
-  image build now fails if any repository under `/app` has a Git remote, so no test in
-  that image can fetch from or push to the host checkout or a real remote.
+  builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
+  setting gives its tests no network, so in that service no test can reach the host
+  checkout or a real remote. Other services that run the slim image keep their own
+  network settings. As a separate guarantee, the slim image build now fails if any
+  repository under `/app`, bare or with a working tree, has a Git remote, so the image
+  ships with no configured remote.
 - `Warp.open(address, access, { logger })` accepts an optional `LoggerPort`, now exported from
   the package root with the `LogFields`, `LogFieldValue` and `WarpOpenOptions` types. The `warn`
   removal policy reports to it, and a logger that throws or rejects cannot affect a write. Without a
