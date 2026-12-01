@@ -1114,6 +1114,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Override `tar` to 8.0.4 under `@mapbox/node-pre-gyp` for GHSA-25mm-r35j-6hgm (high,
+  synchronous unpack never completes after a failing entry)
+  ([#1262](https://github.com/git-stunts/git-warp/issues/1262)). No 7.x release is patched,
+  so the override leaves node-pre-gyp's `^7.4.0` range. Only the development package tracer
+  reaches it; it is not in the published dependency tree.
 - Update the development dependency `ws` from 8.22.1 to 8.23.1 for GHSA-37g9-w4hg-h9qr
   (high, memory exhaustion through automatic pong responses)
   ([#1257](https://github.com/git-stunts/git-warp/issues/1257)). Only `puppeteer-core`
