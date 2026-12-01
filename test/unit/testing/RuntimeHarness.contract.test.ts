@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { GitStorage, RetainedWriteReceipt, Runtime, Warp, WarpAccessPort, WarpAddress, WarpWriteGrant } from '../../../index.ts';
+import { GitStorage, RetainedWriteReceipt, Runtime, Warp, WarpAccessPort, WarpAddress, WarpWriteGrant, type Lane } from '../../../index.ts';
 import { createEntityAdmissionInventoryObserver, intent } from '../../../advanced.ts';
 import {
   createRuntimeHarness,
@@ -56,7 +56,7 @@ describe('RuntimeHarness supported contract (#1250)', () => {
 
   it('closes the runtime before it removes the repository', async () => {
     const opened: Runtime[] = [];
-    let laneAtRemoval: Promise<unknown> = Promise.resolve();
+    let laneAtRemoval: Promise<Lane | null> = Promise.resolve(null);
     const defaultHost = createDefaultRuntimeHarnessHost();
     const host: RuntimeHarnessHost = Object.freeze({
       createRepository: defaultHost.createRepository,
@@ -67,8 +67,8 @@ describe('RuntimeHarness supported contract (#1250)', () => {
       },
       removeRepository: async (at) => {
         const runtime = opened[0];
-        laneAtRemoval = runtime === undefined ? Promise.resolve() : runtime.lane('events');
-        laneAtRemoval.catch(() => undefined);
+        laneAtRemoval = runtime === undefined ? Promise.resolve(null) : runtime.lane('events');
+        laneAtRemoval.catch(() => null);
         await defaultHost.removeRepository(at);
       },
     });
