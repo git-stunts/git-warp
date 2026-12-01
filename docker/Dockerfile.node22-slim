@@ -53,6 +53,10 @@ RUN npm ci
 COPY test/fixtures/v20-reader/package*.json ./test/fixtures/v20-reader/
 RUN npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund
 COPY . .
+# COPY keeps host file modes, so a restrictive host umask (such as 027) would make
+# source unreadable to the unprivileged users some tests run as. Normalize them.
+# The container's own npm installs already use its default umask.
+RUN find /app -path /app/node_modules -prune -o -exec chmod a+rX {} +
 RUN npm run build --silent
 RUN git init -q \
   && git config user.email "container@git-warp.local" \

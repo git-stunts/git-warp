@@ -435,6 +435,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The slim Node 22 test image makes copied source readable to every user. Before, a host
+  umask such as `027` kept file modes like `640` in the image, and tests that run a child
+  process as an unprivileged user could not import the source
+  ([#1221](https://github.com/git-stunts/git-warp/issues/1221)).
 - A clone that holds more than 4,096 writer chains writes again
   ([#1197](https://github.com/git-stunts/git-warp/issues/1197)). Before, a frontier past
   the writer limit, from first writes that new writers made at the same time or from

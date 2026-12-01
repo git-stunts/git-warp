@@ -102,6 +102,16 @@ describe('Docker source context', () => {
     expect(source.slice(seed, check)).toMatch(/exit 1/u);
   });
 
+  it('makes copied source readable to every user whatever the host umask', () => {
+    const source = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
+    const copy = source.search(/^COPY\s+\.\s+\.\/?$/mu);
+    const normalize = source.search(/^RUN .*chmod[^\n]*a\+rX/mu);
+
+    expect(copy).toBeGreaterThanOrEqual(0);
+    expect(normalize).toBeGreaterThan(copy);
+    expect(normalize).toBeLessThan(source.indexOf('RUN npm run build'));
+  });
+
   it('excludes Git metadata and host dependencies at every depth of the Docker context', () => {
     const entries = readFileSync(join(ROOT, '.dockerignore'), 'utf8')
       .split('\n')
