@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Remove the whole-state `Observer` fold: `accumulate()`, `emit()`, `readingEnvelope()`,
+  and the `ObserverAccumulation`, `ObserverEmission` and `ObserverReadingEnvelope` classes
+  ([#1223](https://github.com/git-stunts/git-warp/issues/1223)). The fold listed every
+  visible node before its first step. Nothing in the package called it, but its types were
+  reachable from `./advanced` through the legacy `captureCoordinate` and `Coordinate`
+  path that #1054 retires; eight `public-surface-ratchet` rows shrink. The structural fold
+  moves to the `witness(observer)` executor, which must stream over a budgeted cone source
+  (#1052). The receipt anchor type moves into `GitWarpReceiptEnvelopeBoundary.ts`.
 - Remove the legacy write, strand and settlement capabilities of `Runtime` and `Lane`
   ([#1054](https://github.com/git-stunts/git-warp/issues/1054)). Write with
   `warp.as(writer).execute(intent)`. `Runtime` keeps only the read path until #1052 adds
@@ -431,6 +439,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The slim Node 22 test image makes copied source readable to every user. Before, a host
+  umask such as `027` kept file modes like `640` in the image, and tests that run a child
+  process as an unprivileged user could not import the source
+  ([#1221](https://github.com/git-stunts/git-warp/issues/1221)).
 - A clone that holds more than 4,096 writer chains writes again
   ([#1197](https://github.com/git-stunts/git-warp/issues/1197)). Before, a frontier past
   the writer limit, from first writes that new writers made at the same time or from
