@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [16.0.2] — 2026-12-01
 
 ### Data-integrity advisory
 
@@ -42,6 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Witness tests on the 16.x line cover the four failure cases and a
   concurrent-addition control at the state level, through the public query
   method, and through checkpoint creation and load.
+
+### Release
+
+- Published under the **`maintenance-v16` npm dist-tag**, not `latest`. Install
+  this line with `npm install @git-stunts/git-warp@maintenance-v16`.
+- `package-lock.json` now records the package version (it still said 15.0.1).
+- CI now runs on pull requests to and pushes on `maintenance/**` branches.
 
 ## [16.0.1] — 2026-09-23
 
