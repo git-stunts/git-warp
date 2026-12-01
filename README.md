@@ -143,6 +143,18 @@ tracked files are included. Untracked files and locally excluded logs are
 omitted. A failed Git inventory or a symlinked parent directory refuses the run
 before Docker starts. Direct Compose invocations retain their own contexts.
 
+For a run with no network at all, use the hermetic service. It mounts no host
+path, and its image build fails if any repository in the image has a Git remote:
+
+```bash
+docker compose -f docker/docker-compose.hermetic.yml run --build --rm test \
+  npx vitest run test/unit/scripts/docker-source-context.test.ts
+```
+
+Its default context is the checkout root, filtered only by `.dockerignore`. Set
+`GIT_WARP_DOCKER_CONTEXT` to a copy of the tracked files to leave untracked
+files out of the image as well.
+
 ## v19 First-Use API
 
 Application code enters through one production composition root. Wesley-generated
