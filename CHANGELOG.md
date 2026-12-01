@@ -1114,6 +1114,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Move the scoped `minimatch` overrides for `eslint`, `@eslint/config-array`,
+  `@typescript-eslint/typescript-estree` and `markdownlint-cli` from 11.0.3 to 11.0.10
+  ([#1246](https://github.com/git-stunts/git-warp/issues/1246)), for GHSA-cf2h-pxjq-68xw
+  (high, quadratic compile time for long wildcard patterns in 11.0.0 to 11.0.6). The four
+  nested copies now dedupe to the hoisted 11.0.10. All are development tools; none is in
+  the published dependency tree.
 - Update development dependencies for two new advisories
   ([#1237](https://github.com/git-stunts/git-warp/issues/1237)): `cross-spawn`
   7.0.6 to 7.1.2 (GHSA-ghv9-86vm-4v8m, critical) and the `@vercel/nft` `glob`
