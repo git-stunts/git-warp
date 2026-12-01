@@ -1,5 +1,5 @@
 /**
- * Explicit Runtime testing support.
+ * Explicit testing support: the Runtime harness and the Warp composition override.
  *
  * The harness uses a disposable real Git repository so consumer tests exercise
  * the same production composition boundary as `Runtime.open()`.
@@ -26,3 +26,5 @@ export type {
   RuntimeHarnessHost,
   RuntimeHarnessOptions,
 } from './src/testing/RuntimeHarness.ts';
+export { overrideWarpComposition } from './src/testing/WarpCompositionOverride.ts';
+export type { WarpCompositionOverrideOptions } from './src/application/WarpCompositionOverrides.ts';

@@ -818,7 +818,7 @@ The shipped package families are:
 | `/charts`      | Derived graph-shaped Observers and Readings                            |
 | `/diagnostics` | Receipt inspection (`inspectReceipt`)                                  |
 | `/advanced`    | Formal reads and generic constructors for generated SDK infrastructure |
-| `/testing`     | Explicit fake ports, fixtures, and Runtime harnesses                   |
+| `/testing`     | The Runtime harness and the Warp composition override                  |
 
 `/advanced` is not a holding area for everything removed from root. Legacy
 graph-first APIs are removed rather than hidden under a new public contract.

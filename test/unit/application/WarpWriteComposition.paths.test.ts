@@ -3,7 +3,6 @@ import { intent } from '../../../advanced.ts';
 import { GitStorage, LoggerPort, WarpAddress } from '../../../index.ts';
 import {
   composeWarpWrites,
-  type WarpCompositionOverrides,
   type WarpWrites,
 } from '../../../src/application/WarpWriteComposition.ts';
 import StagedContent from '../../../src/domain/api/StagedContent.ts';
@@ -11,13 +10,14 @@ import ObservationCustodyService from '../../../src/domain/services/custody/Obse
 import { buildCheckpointRef } from '../../../src/domain/utils/RefLayout.ts';
 import GitCasMaterializationStoreAdapter from '../../../src/infrastructure/adapters/GitCasMaterializationStoreAdapter.ts';
 import type ObservationCustodyPort from '../../../src/ports/ObservationCustodyPort.ts';
+import type { WarpCompositionOverrideOptions } from '../../../testing.ts';
 import * as fixture from '../../helpers/WarpWriteFixture.ts';
 
 const STAGED = { content: 'staged text', metadata: undefined };
 const compositions: WarpWrites[] = [];
 
 /** Composes one graph's write path directly, on the fixture's fixed clock and the given overrides. */
-async function compose(path: string, overrides: WarpCompositionOverrides = {}): Promise<WarpWrites> {
+async function compose(path: string, overrides: WarpCompositionOverrideOptions = {}): Promise<WarpWrites> {
   const access = new fixture.TestAccess();
   fixture.overrideWithFixedClock(access, overrides);
   const writes = await composeWarpWrites({ address: WarpAddress.of(GitStorage.at(path), fixture.GRAPH), access, logger: undefined });
