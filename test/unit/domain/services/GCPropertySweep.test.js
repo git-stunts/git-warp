@@ -1,237 +1,232 @@
 /**
- * Property-sweep compaction in executeGC (16.x maintenance backport).
+ * executeGC retention witnesses at the state level (#1031, v16.0.2).
  *
- * Removing a node or edge tombstones its dot in the alive OR-Set but leaves
- * every property register keyed under that element in `state.prop`, and
- * nothing else deletes from that map. A graph under churn — retiring one
- * generation of elements to add the next, as an AST re-indexer does on every
- * file edit — grows it monotonically, ratcheting heap in long-lived processes
- * even across full GC runs.
+ * v16.0.1 added a property sweep to executeGC: it deleted every property
+ * register whose node or edge was dead, and the birth events of dead edges,
+ * after retiring tombstoned membership dots. Each deletion can make a replica
+ * that ran GC disagree with one that did not after a later join. v16.0.2
+ * retains all of that evidence and reports zero reclamation.
+ *
+ * Each witness builds two identical replicas, runs GC on one of them, joins the
+ * same later data into both, and requires the same visible answer. The
+ * expectations are the unswept answers; they do not encode the defect.
  */
 
 import { describe, it, expect } from 'vitest';
 import { executeGC } from '../../../../src/domain/services/GCPolicy.js';
-import { createEmptyStateV5 } from '../../../../src/domain/services/JoinReducer.js';
-import { orsetAdd, orsetRemove } from '../../../../src/domain/crdt/ORSet.js';
+import {
+  cloneStateV5,
+  createEmptyStateV5,
+  joinStates,
+} from '../../../../src/domain/services/JoinReducer.js';
+import { orsetAdd, orsetContains, orsetRemove } from '../../../../src/domain/crdt/ORSet.js';
 import { createDot, encodeDot } from '../../../../src/domain/crdt/Dot.js';
 import { createVersionVector } from '../../../../src/domain/crdt/VersionVector.js';
+import { compareEventIds } from '../../../../src/domain/utils/EventId.js';
 import {
-  EDGE_PROP_PREFIX,
   encodeEdgeKey,
   encodeEdgePropKey,
   encodePropKey,
 } from '../../../../src/domain/services/KeyCodec.js';
 
-let opCounter = 0;
-
 /**
- * Distinct EventIds per call so LWW writes never collide on identity.
+ * @param {string} writerId
+ * @param {number} lamport
  * @returns {import('../../../../src/domain/utils/EventId.js').EventId}
  */
-function nextEventId() {
-  opCounter += 1;
-  return { lamport: 1, writerId: 'A', patchSha: 'abcdef01', opIndex: opCounter };
+function eventAt(writerId, lamport) {
+  return { lamport, writerId, patchSha: 'abcdef01', opIndex: 0 };
 }
 
 /**
- * Writes a property register directly into state under an encoded key.
+ * A version vector covering every dot in the state, as runGC computes it.
  * @param {import('../../../../src/domain/services/JoinReducer.js').WarpStateV5} state
- * @param {string} encodedKey
- * @param {unknown} value
- * @returns {void}
- */
-function setProp(state, encodedKey, value) {
-  state.prop.set(encodedKey, { eventId: nextEventId(), value });
-}
-
-/**
- * Reads back a register's value, failing the test if the key is absent.
- * @param {import('../../../../src/domain/services/JoinReducer.js').WarpStateV5} state
- * @param {string} encodedKey
- * @returns {unknown}
- */
-function propValue(state, encodedKey) {
-  const register = state.prop.get(encodedKey);
-  expect(register).toBeDefined();
-  return register?.value;
-}
-
-/**
- * Adds a node, then tombstones its only dot, leaving it dead.
- * @param {import('../../../../src/domain/services/JoinReducer.js').WarpStateV5} state
- * @param {string} nodeId
- * @param {import('../../../../src/domain/crdt/Dot.js').Dot} dot
- * @returns {void}
- */
-function addThenRemoveNode(state, nodeId, dot) {
-  orsetAdd(state.nodeAlive, nodeId, dot);
-  orsetRemove(state.nodeAlive, new Set([encodeDot(dot)]));
-}
-
-/**
- * A VersionVector covering writer A through `counter`.
- * @param {number} counter
  * @returns {import('../../../../src/domain/crdt/VersionVector.js').VersionVector}
  */
-function appliedThrough(counter) {
+function coveringVV(state) {
   const vv = createVersionVector();
-  vv.set('A', counter);
+  for (const set of [state.nodeAlive, state.edgeAlive]) {
+    for (const dots of set.entries.values()) {
+      for (const encoded of dots) {
+        const [writerId, counter] = encoded.split(':');
+        vv.set(writerId, Math.max(vv.get(writerId) ?? 0, Number(counter)));
+      }
+    }
+  }
   return vv;
 }
 
-describe('executeGC property sweep', () => {
-  it('prunes property registers belonging to a dead node', () => {
-    const state = createEmptyStateV5();
-    addThenRemoveNode(state, 'ast:doomed', createDot('A', 1));
-    setProp(state, encodePropKey('ast:doomed', 'type'), 'identifier');
-    setProp(state, encodePropKey('ast:doomed', 'startRow'), 12);
+/**
+ * Returns [unswept, swept]: two copies of `state`, the second after GC.
+ * @param {import('../../../../src/domain/services/JoinReducer.js').WarpStateV5} state
+ * @returns {[import('../../../../src/domain/services/JoinReducer.js').WarpStateV5, import('../../../../src/domain/services/JoinReducer.js').WarpStateV5]}
+ */
+function forkAndSweep(state) {
+  const swept = cloneStateV5(state);
+  executeGC(swept, coveringVV(swept));
+  return [cloneStateV5(state), swept];
+}
 
-    expect(state.prop.size).toBe(2);
-
-    const result = executeGC(state, appliedThrough(1));
-
-    expect(result.propertiesPruned).toBe(2);
-    expect(state.prop.size).toBe(0);
-  });
-
-  it('leaves property registers of a live node untouched', () => {
-    const state = createEmptyStateV5();
-    orsetAdd(state.nodeAlive, 'ast:keeper', createDot('A', 1));
-    setProp(state, encodePropKey('ast:keeper', 'type'), 'function_declaration');
-
-    const result = executeGC(state, appliedThrough(1));
-
-    expect(result.propertiesPruned).toBe(0);
-    expect(propValue(state, encodePropKey('ast:keeper', 'type'))).toBe('function_declaration');
-  });
-
-  it('prunes dead nodes while preserving live ones in the same sweep', () => {
-    const state = createEmptyStateV5();
-    orsetAdd(state.nodeAlive, 'ast:keeper', createDot('A', 1));
-    setProp(state, encodePropKey('ast:keeper', 'type'), 'function_declaration');
-    addThenRemoveNode(state, 'ast:doomed', createDot('A', 2));
-    setProp(state, encodePropKey('ast:doomed', 'type'), 'identifier');
-
-    const result = executeGC(state, appliedThrough(2));
-
-    expect(result.propertiesPruned).toBe(1);
-    expect(state.prop.size).toBe(1);
-    expect(state.prop.has(encodePropKey('ast:keeper', 'type'))).toBe(true);
-  });
-
-  it('prunes property registers belonging to a dead edge', () => {
-    const state = createEmptyStateV5();
-    const edgeKey = encodeEdgeKey('file:a.ts', 'ast:root', 'contains_ast');
-    const dot = createDot('A', 1);
-    orsetAdd(state.edgeAlive, edgeKey, dot);
-    orsetRemove(state.edgeAlive, new Set([encodeDot(dot)]));
-    setProp(state, encodeEdgePropKey('file:a.ts', 'ast:root', 'contains_ast', 'weight'), 1);
-
-    const result = executeGC(state, appliedThrough(1));
-
-    expect(result.propertiesPruned).toBe(1);
-    expect(state.prop.size).toBe(0);
-  });
-
-  it('leaves property registers of a live edge untouched', () => {
-    const state = createEmptyStateV5();
-    const edgeKey = encodeEdgeKey('file:a.ts', 'ast:root', 'contains_ast');
-    orsetAdd(state.edgeAlive, edgeKey, createDot('A', 1));
-    const propKey = encodeEdgePropKey('file:a.ts', 'ast:root', 'contains_ast', 'weight');
-    setProp(state, propKey, 1);
-
-    const result = executeGC(state, appliedThrough(1));
-
-    expect(result.propertiesPruned).toBe(0);
-    expect(propValue(state, propKey)).toBe(1);
-  });
-
-  it('retains a property whose key does not decode unambiguously', () => {
-    // A live node whose id embeds the field separator. Its key decodes to a
-    // shorter, dead id, so a sweep trusting that decode would delete a live
-    // node's registers.
-    const state = createEmptyStateV5();
-    const nodeId = encodeEdgeKey('file:a.ts', 'ast:root', 'contains_ast');
-    orsetAdd(state.nodeAlive, nodeId, createDot('A', 1));
-    setProp(state, encodePropKey(nodeId, 'kind'), 'node');
-
-    const result = executeGC(state, appliedThrough(1));
-
-    expect(result.propertiesPruned).toBe(0);
-    expect(propValue(state, encodePropKey(nodeId, 'kind'))).toBe('node');
-  });
-
-  it('reclaims the edge birth event of a swept edge', () => {
-    const state = createEmptyStateV5();
-    const edgeKey = encodeEdgeKey('file:a.ts', 'ast:root', 'contains_ast');
-    const dot = createDot('A', 1);
-    orsetAdd(state.edgeAlive, edgeKey, dot);
-    state.edgeBirthEvent.set(edgeKey, nextEventId());
-    orsetRemove(state.edgeAlive, new Set([encodeDot(dot)]));
-
-    executeGC(state, appliedThrough(1));
-
-    expect(state.edgeBirthEvent.has(edgeKey)).toBe(false);
-  });
-
-  it('retains a malformed edge-property key instead of aborting the sweep', () => {
-    // Full-state deserialization accepts prop-map keys without validating
-    // their shape, and decodeEdgePropKey throws on the wrong field count.
-    // One such key must not take GC down with it.
-    const state = createEmptyStateV5();
-    const malformed = `${EDGE_PROP_PREFIX}a\0b\0c\0d\0e`;
-    setProp(state, malformed, 'kept');
-    addThenRemoveNode(state, 'ast:doomed', createDot('A', 1));
-    setProp(state, encodePropKey('ast:doomed', 'type'), 'identifier');
-
-    /** @type {import('../../../../src/domain/services/GCPolicy.js').GCExecuteResult | undefined} */
-    let result;
-    expect(() => { result = executeGC(state, appliedThrough(1)); }).not.toThrow();
-
-    // The unreadable key survives; the readable dead one is still swept.
-    expect(result?.propertiesPruned).toBe(1);
-    expect(state.prop.has(malformed)).toBe(true);
-    expect(state.prop.has(encodePropKey('ast:doomed', 'type'))).toBe(false);
-  });
-
-  it('surfaces a non-codec fault instead of silently skipping the sweep', () => {
-    // The decode guard exists for malformed keys. A fault in the liveness
-    // check itself is a bug, not data: swallowing it would report every
-    // owner as alive and disable the sweep with no signal.
-    //
-    // Only orsetContains calls entries.get, so faulting that method — and
-    // leaving iteration intact — reaches the sweep without disturbing the
-    // metrics collection and ORSet compaction that run before it.
-    const state = createEmptyStateV5();
-    setProp(state, encodePropKey('ast:doomed', 'type'), 'identifier');
-    const boom = new TypeError('alive-set fault');
-    state.nodeAlive.entries.get = () => { throw boom; };
-
-    expect(() => executeGC(state, appliedThrough(1))).toThrow(boom);
-  });
-
-  it('reports zero pruned properties for an empty state', () => {
-    const result = executeGC(createEmptyStateV5(), createVersionVector());
-    expect(result.propertiesPruned).toBe(0);
-  });
-
-  it('bounds prop growth across repeated churn', () => {
-    // The daemon's failure mode: re-index a file, retiring every prior AST
-    // anchor and adding fresh ones with the same seven properties each pass.
-    const state = createEmptyStateV5();
-    const keys = ['type', 'named', 'startRow', 'startCol', 'endRow', 'endCol', 'filePath'];
-
-    for (let generation = 1; generation <= 25; generation++) {
-      const anchorId = `ast:src/a.ts:gen${String(generation)}`;
-      orsetAdd(state.nodeAlive, anchorId, createDot('A', generation));
-      for (const key of keys) setProp(state, encodePropKey(anchorId, key), generation);
-
-      if (generation > 1) {
-        orsetRemove(state.nodeAlive, new Set([encodeDot(createDot('A', generation - 1))]));
-      }
-      executeGC(state, appliedThrough(generation));
+/**
+ * Visible node properties: none for a dead node, every register otherwise.
+ * @param {import('../../../../src/domain/services/JoinReducer.js').WarpStateV5} state
+ * @param {string} nodeId
+ * @returns {Record<string, unknown> | null}
+ */
+function visibleNodeProps(state, nodeId) {
+  if (!orsetContains(state.nodeAlive, nodeId)) {
+    return null;
+  }
+  /** @type {Record<string, unknown>} */
+  const props = {};
+  for (const key of ['color']) {
+    const register = state.prop.get(encodePropKey(nodeId, key));
+    if (register) {
+      props[key] = register.value;
     }
+  }
+  return props;
+}
 
-    expect(state.prop.size).toBe(keys.length);
+/**
+ * Visible edge properties for x→y [rel], with the birth-event filter that
+ * the public read path applies, or null when the edge is hidden.
+ * @param {import('../../../../src/domain/services/JoinReducer.js').WarpStateV5} state
+ * @returns {Record<string, unknown> | null}
+ */
+function visibleEdgeProps(state) {
+  const edgeKey = encodeEdgeKey('x', 'y', 'rel');
+  if (!orsetContains(state.edgeAlive, edgeKey)
+    || !orsetContains(state.nodeAlive, 'x')
+    || !orsetContains(state.nodeAlive, 'y')) {
+    return null;
+  }
+  const birth = state.edgeBirthEvent.get(edgeKey);
+  /** @type {Record<string, unknown>} */
+  const props = {};
+  const register = state.prop.get(encodeEdgePropKey('x', 'y', 'rel', 'weight'));
+  if (register && !(birth && compareEventIds(register.eventId, birth) < 0)) {
+    props.weight = register.value;
+  }
+  return props;
+}
+
+/**
+ * Adds an element under a dot, then removes exactly that dot.
+ * @param {import('../../../../src/domain/crdt/ORSet.js').ORSet} set
+ * @param {string} element
+ * @param {import('../../../../src/domain/crdt/Dot.js').Dot} dot
+ * @returns {void}
+ */
+function addThenRemove(set, element, dot) {
+  orsetAdd(set, element, dot);
+  orsetRemove(set, new Set([encodeDot(dot)]));
+}
+
+describe('executeGC retention witnesses (#1031)', () => {
+  it('keeps a node property written after removal visible after re-add', () => {
+    const base = createEmptyStateV5();
+    addThenRemove(base.nodeAlive, 'n', createDot('A', 1));
+    base.prop.set(encodePropKey('n', 'color'), { eventId: eventAt('A', 3), value: 'red' });
+
+    const reAdd = createEmptyStateV5();
+    orsetAdd(reAdd.nodeAlive, 'n', createDot('B', 1));
+
+    const [unswept, swept] = forkAndSweep(base);
+    expect(visibleNodeProps(joinStates(unswept, reAdd), 'n')).toEqual({ color: 'red' });
+    expect(visibleNodeProps(joinStates(swept, reAdd), 'n')).toEqual({ color: 'red' });
+  });
+
+  it('keeps an edge birth event that hides a delayed older property', () => {
+    const edgeKey = encodeEdgeKey('x', 'y', 'rel');
+    const base = createEmptyStateV5();
+    orsetAdd(base.nodeAlive, 'x', createDot('A', 1));
+    orsetAdd(base.nodeAlive, 'y', createDot('A', 2));
+    addThenRemove(base.edgeAlive, edgeKey, createDot('A', 3));
+    base.edgeBirthEvent.set(edgeKey, eventAt('A', 5));
+
+    // A concurrent, earlier incarnation with a property newer than its own
+    // birth but older than the retained birth.
+    const delayed = createEmptyStateV5();
+    orsetAdd(delayed.edgeAlive, edgeKey, createDot('B', 1));
+    delayed.edgeBirthEvent.set(edgeKey, eventAt('B', 1));
+    delayed.prop.set(encodeEdgePropKey('x', 'y', 'rel', 'weight'), { eventId: eventAt('B', 2), value: 1 });
+
+    const [unswept, swept] = forkAndSweep(base);
+    expect(visibleEdgeProps(joinStates(unswept, delayed))).toEqual({});
+    expect(visibleEdgeProps(joinStates(swept, delayed))).toEqual({});
+  });
+
+  it('keeps a removed node removed after joining a stale addition', () => {
+    const base = createEmptyStateV5();
+    addThenRemove(base.nodeAlive, 'n', createDot('A', 1));
+
+    const stale = createEmptyStateV5();
+    orsetAdd(stale.nodeAlive, 'n', createDot('A', 1));
+
+    const [unswept, swept] = forkAndSweep(base);
+    expect(orsetContains(joinStates(unswept, stale).nodeAlive, 'n')).toBe(false);
+    expect(orsetContains(joinStates(swept, stale).nodeAlive, 'n')).toBe(false);
+  });
+
+  it('keeps a removed edge removed after joining a stale addition', () => {
+    const edgeKey = encodeEdgeKey('x', 'y', 'rel');
+    const base = createEmptyStateV5();
+    orsetAdd(base.nodeAlive, 'x', createDot('A', 1));
+    orsetAdd(base.nodeAlive, 'y', createDot('A', 2));
+    addThenRemove(base.edgeAlive, edgeKey, createDot('A', 3));
+
+    const stale = createEmptyStateV5();
+    orsetAdd(stale.edgeAlive, edgeKey, createDot('A', 3));
+
+    const [unswept, swept] = forkAndSweep(base);
+    for (const replica of [joinStates(unswept, stale), joinStates(swept, stale)]) {
+      expect(orsetContains(replica.nodeAlive, 'x')).toBe(true);
+      expect(orsetContains(replica.nodeAlive, 'y')).toBe(true);
+      expect(orsetContains(replica.edgeAlive, edgeKey)).toBe(false);
+    }
+  });
+
+  it('control: keeps a genuinely unobserved concurrent addition', () => {
+    const base = createEmptyStateV5();
+    addThenRemove(base.nodeAlive, 'n', createDot('A', 1));
+
+    const concurrent = createEmptyStateV5();
+    orsetAdd(concurrent.nodeAlive, 'n', createDot('B', 1));
+
+    const [unswept, swept] = forkAndSweep(base);
+    expect(orsetContains(joinStates(unswept, concurrent).nodeAlive, 'n')).toBe(true);
+    expect(orsetContains(joinStates(swept, concurrent).nodeAlive, 'n')).toBe(true);
+  });
+});
+
+describe('executeGC containment contract (#1031)', () => {
+  it('retains membership, property, and birth evidence and reports zero', () => {
+    const edgeKey = encodeEdgeKey('x', 'y', 'rel');
+    const state = createEmptyStateV5();
+    addThenRemove(state.nodeAlive, 'n', createDot('A', 1));
+    addThenRemove(state.edgeAlive, edgeKey, createDot('A', 2));
+    state.prop.set(encodePropKey('n', 'color'), { eventId: eventAt('A', 3), value: 'red' });
+    state.prop.set(encodeEdgePropKey('x', 'y', 'rel', 'weight'), { eventId: eventAt('A', 3), value: 1 });
+    state.edgeBirthEvent.set(edgeKey, eventAt('A', 2));
+    const before = cloneStateV5(state);
+
+    const result = executeGC(state, coveringVV(state));
+
+    expect(result).toEqual({
+      nodesCompacted: 0,
+      edgesCompacted: 0,
+      tombstonesRemoved: 0,
+      propertiesPruned: 0,
+      durationMs: expect.any(Number),
+    });
+    expect(state).toEqual(before);
+  });
+
+  it('still rejects an applied version vector that is not a Map', () => {
+    const notAMap = /** @type {import('../../../../src/domain/crdt/VersionVector.js').VersionVector} */ (/** @type {unknown} */ ({}));
+    expect(() => executeGC(createEmptyStateV5(), notAMap)).toThrow(
+      expect.objectContaining({ code: 'E_GC_INVALID_VV' }),
+    );
   });
 });

@@ -409,7 +409,8 @@ export function maybeRunGC() {
 
 /**
  * Explicitly runs GC on the cached state.
- * Compacts tombstoned dots that are covered by the appliedVV.
+ * Since v16.0.2 it retains every tombstoned dot, property register, and edge
+ * birth event, and reports zero reclamation (#1031).
  *
  * Uses clone-then-swap pattern for snapshot isolation (B63):
  * clones state, runs executeGC on clone, verifies frontier unchanged,

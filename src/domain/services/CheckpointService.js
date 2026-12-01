@@ -21,10 +21,10 @@ import {
 } from './CheckpointSerializerV5.js';
 import { serializeFrontier, deserializeFrontier } from './Frontier.js';
 import { encodeCheckpointMessage, decodeCheckpointMessage } from './WarpMessageCodec.js';
-import { createORSet, orsetAdd, orsetCompact } from '../crdt/ORSet.js';
+import { createORSet, orsetAdd } from '../crdt/ORSet.js';
 import { createDot } from '../crdt/Dot.js';
 import { createVersionVector } from '../crdt/VersionVector.js';
-import { cloneStateV5, reduceV5 } from './JoinReducer.js';
+import { reduceV5 } from './JoinReducer.js';
 import { encodeEdgeKey, encodePropKey, CONTENT_PROPERTY_KEY, decodePropKey, isEdgePropKey, decodeEdgePropKey } from './KeyCodec.js';
 import { ProvenanceIndex } from './ProvenanceIndex.js';
 
@@ -219,8 +219,8 @@ function collectContentAnchorEntries(propMap) {
  * @param {{ persistence: import('../../ports/CommitPort.js').default & import('../../ports/BlobPort.js').default & import('../../ports/TreePort.js').default, graphName: string, state: import('./JoinReducer.js').WarpStateV5, frontier: import('./Frontier.js').Frontier, parents?: string[], compact?: boolean, provenanceIndex?: import('./ProvenanceIndex.js').ProvenanceIndex, codec?: import('../../ports/CodecPort.js').default, crypto?: import('../../ports/CryptoPort.js').default, indexTree?: Record<string, Uint8Array> }} options - Checkpoint creation options
  * @returns {Promise<string>} The checkpoint commit SHA
  */
-export async function create({ persistence, graphName, state, frontier, parents = [], compact = true, provenanceIndex, codec, crypto, indexTree }) {
-  return await createV5({ persistence, graphName, state, frontier, parents, compact, provenanceIndex, codec, crypto, indexTree });
+export async function create({ persistence, graphName, state, frontier, parents = [], provenanceIndex, codec, crypto, indexTree }) {
+  return await createV5({ persistence, graphName, state, frontier, parents, provenanceIndex, codec, crypto, indexTree });
 }
 
 /**
@@ -244,7 +244,6 @@ export async function createV5({
   state,
   frontier,
   parents = [],
-  compact = true,
   provenanceIndex,
   codec,
   crypto,
@@ -253,15 +252,13 @@ export async function createV5({
   // 1. Compute appliedVV from actual state dots
   const appliedVV = computeAppliedVV(state);
 
-  // 2. Optionally compact (only tombstoned dots <= appliedVV).
-  // When compact=false, checkpointState aliases the caller's state but the
-  // remaining path is read-only (serialize + hash), so no clone is needed.
-  let checkpointState = state;
-  if (compact) {
-    checkpointState = cloneStateV5(state);
-    orsetCompact(checkpointState.nodeAlive, appliedVV);
-    orsetCompact(checkpointState.edgeAlive, appliedVV);
-  }
+  // 2. Persist membership evidence unchanged (#1031, v16.0.2).
+  // `compact` is accepted for compatibility and ignored. Retiring tombstoned
+  // dots here let a later join with a stale state that still carries the
+  // original addition resurrect a removed node or edge after the checkpoint
+  // loads (#911). The remaining path is read-only (serialize + hash), so the
+  // caller's state is used directly.
+  const checkpointState = state;
 
   // 3. Serialize full state (AUTHORITATIVE)
   const stateBuffer = serializeFullStateV5(checkpointState, { codec });

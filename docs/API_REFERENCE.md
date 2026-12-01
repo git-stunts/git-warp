@@ -2145,7 +2145,15 @@ await close(); // shut down
 
 ### Appendix G: Garbage Collection
 
-Over time, tombstoned entries accumulate in ORSets. Garbage collection compacts these to reclaim memory.
+Over time, tombstoned entries accumulate in ORSets. Garbage collection was designed to compact these to reclaim memory.
+
+> **Data-integrity containment (v16.0.2, #1031).** On the 16.x line, GC and
+> checkpoint creation reclaim nothing. They retain every tombstoned dot,
+> property register, and edge birth event, because deleting that evidence can
+> make replicas disagree after later joins. `runGC()`, `maybeRunGC()`, and
+> automatic GC still run and return the same result shape, with every count
+> equal to `0`. Checkpoint creation ignores `compactOnCheckpoint` and
+> `compact`. The compaction model described below is not active on this line.
 
 #### Automatic GC
 
@@ -2177,7 +2185,8 @@ const { ran, result, reasons } = await graph.maybeRunGC();
 
 // Force GC
 const result = await graph.runGC();
-// { nodesCompacted, edgesCompacted, tombstonesRemoved, durationMs }
+// { nodesCompacted, edgesCompacted, tombstonesRemoved, propertiesPruned, durationMs }
+// Since v16.0.2 every count is 0 (see the containment note above).
 
 // Inspect metrics
 const metrics = graph.getGCMetrics();

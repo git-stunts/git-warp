@@ -5,6 +5,44 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Data-integrity advisory
+
+- **Garbage collection no longer deletes causal evidence (#1031)** — v16.0.1
+  can make replicas disagree. Its GC deleted three kinds of evidence at the
+  applied frontier: property registers of removed nodes and edges, birth events
+  of removed edges, and tombstoned membership dots. Each deletion can make a
+  replica that ran GC report a different graph from one that did not, after
+  later data arrives:
+
+  - a node property written after the node was removed disappears when the
+    node is added again;
+  - an older edge property, delivered late, becomes visible after a concurrent
+    re-add of the edge;
+  - a removed node or edge comes back after a join with a stale state that
+    still holds its original addition.
+
+  Checkpoint creation also retired tombstoned membership dots, so the last
+  case applies to every checkpoint, not only to explicit or automatic GC.
+
+  This release keeps the affected evidence and gives up reclamation to
+  preserve correctness. `runGC()`, `maybeRunGC()`, and automatic GC still run
+  and still return the same result shape, but every count is zero:
+  `nodesCompacted`, `edgesCompacted`, `tombstonesRemoved`, and
+  `propertiesPruned` always report 0. Checkpoint creation ignores its `compact`
+  option and persists membership evidence unchanged. Memory held by removed
+  elements, including the property growth that v16.0.1 reclaimed, is retained.
+
+  Updating does not reconstruct evidence that v16.0.1 already deleted, and does
+  not establish that replicas that diverged before the update have been
+  repaired. A replica or checkpoint written by v16.0.1 after GC keeps whatever
+  it lost.
+
+  Witness tests on the 16.x line cover the four failure cases and a
+  concurrent-addition control at the state level, through the public query
+  method, and through checkpoint creation and load.
+
 ## [16.0.1] — 2026-09-23
 
 ### Fixed

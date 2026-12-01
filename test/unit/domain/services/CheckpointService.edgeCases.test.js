@@ -553,7 +553,8 @@ describe('CheckpointService edge cases', () => {
   // --------------------------------------------------------------------------
 
   describe('checkpoint with all-tombstoned state', () => {
-    it('compacts a fully-tombstoned state to empty', async () => {
+    // v16.0.2 (#1031): checkpoint creation retains membership evidence.
+    it('persists a fully-tombstoned state with its tombstones', async () => {
       const state = createEmptyStateV5();
       const dot1 = createDot('w1', 1);
       const dot2 = createDot('w1', 2);
@@ -590,10 +591,10 @@ describe('CheckpointService edge cases', () => {
       });
 
       const restored = deserializeFullStateV5(capturedStateBuffer);
-      // After compaction, all tombstoned entries should be removed
+      // Nothing is visible, and every entry and tombstone survives.
       expect(orsetElements(restored.nodeAlive)).toHaveLength(0);
-      expect(restored.nodeAlive.entries.size).toBe(0);
-      expect(restored.nodeAlive.tombstones.size).toBe(0);
+      expect(restored.nodeAlive.entries.size).toBe(2);
+      expect(restored.nodeAlive.tombstones.size).toBe(2);
     });
   });
 

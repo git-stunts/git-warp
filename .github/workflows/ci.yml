@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'maintenance/**']
     tags: ['v*.*.*', 'v*.*.*-*']
   pull_request:
-    branches: [main]
+    branches: [main, 'maintenance/**']
 
 jobs:
   # ── IRONCLAD M9 static firewall ──────────────────────────────────────────

@@ -603,7 +603,9 @@ describe('CheckpointService', () => {
         expect(decoded.schema).toBe(2);
       });
 
-      it('compacts tombstoned dots when compact=true', async () => {
+      // v16.0.2 (#1031): `compact` is ignored. Retiring the tombstoned dot let
+      // a stale addition resurrect the removed node after the checkpoint loads.
+      it('preserves tombstoned dots even when compact=true', async () => {
         const state = createEmptyStateV5();
         const dot = createDot('alice', 1);
         orsetAdd(state.nodeAlive, 'deleted', dot);
@@ -632,11 +634,11 @@ describe('CheckpointService', () => {
           crypto,
         });
 
-        // Verify the state blob was compacted (tombstoned entry removed)
+        // The state blob keeps the tombstoned entry and its tombstone.
         const restoredState = deserializeFullStateV5(capturedStateBuffer);
-        // After compaction, the tombstoned entry should be removed
-        expect(restoredState.nodeAlive.entries.has('deleted')).toBe(false);
-        expect(restoredState.nodeAlive.tombstones.size).toBe(0);
+        expect(restoredState.nodeAlive.entries.has('deleted')).toBe(true);
+        expect(restoredState.nodeAlive.tombstones.has('alice:1')).toBe(true);
+        expect(orsetContains(restoredState.nodeAlive, 'deleted')).toBe(false);
       });
 
       it('preserves tombstoned dots when compact=false', async () => {
