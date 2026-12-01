@@ -328,9 +328,12 @@ they do not repeat these rules.
 
 ### Scope and review size
 
-- A defect found while a PR is under review gets its own issue. If its fix needs
-  a design choice, a time-boxed Spike measures the options first. Do not widen
-  the PR under review until the design is measured and decided.
+- A defect found while a PR is under review gets its own issue when it is
+  outside the scope that the PR's linked issue declares. If the PR has no
+  linked issue, or the issue declares no scope, the PR's diff is the scope.
+  Fix valid review findings inside that scope in the PR. If a new issue's fix
+  needs a design choice, a time-boxed Spike measures the options first. Do not
+  widen the PR under review until the design is measured and decided.
 - Size the review to the risk. A docs-only or test-only PR needs a Baker Street
   triage case. A PR that changes runtime semantics, persistence, the wire
   format, the public surface, or security needs a standard case. A PR that
