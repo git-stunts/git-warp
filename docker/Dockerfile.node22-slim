@@ -67,14 +67,24 @@ RUN git init -q \
 # in the image can fetch from or push to the host checkout or a real remote. The
 # tracked-files context and .dockerignore already keep host .git directories out;
 # this check fails the build loudly if a remote ever slips in anyway.
+# A Git directory is any directory with HEAD, objects/ and refs/: the .git of a
+# working tree or a bare repository. Paths are printed as literal printf data,
+# and a discovery or git failure fails the build instead of reading as "none".
 RUN set -eu; \
-  remotes=$(find /app -type d -name .git -prune 2>/dev/null | while IFS= read -r gitdir; do \
-    git -C "$(dirname "$gitdir")" remote 2>/dev/null | sed "s|^|$(dirname "$gitdir"): |" || true; \
-  done); \
-  if [ -n "$remotes" ]; then \
-    printf 'FATAL: hermetic image contains a git remote:\n%s\n' "$remotes" >&2; \
+  heads=$(mktemp); names=$(mktemp); found=$(mktemp); \
+  find /app -type f -name HEAD > "$heads"; \
+  while IFS= read -r head; do \
+    gitdir=$(dirname "$head"); \
+    if [ ! -d "$gitdir/objects" ] || [ ! -d "$gitdir/refs" ]; then continue; fi; \
+    git --git-dir="$gitdir" remote > "$names"; \
+    while IFS= read -r name; do printf '%s: %s\n' "$gitdir" "$name" >> "$found"; done < "$names"; \
+  done < "$heads"; \
+  if [ -s "$found" ]; then \
+    printf 'FATAL: hermetic image contains a git remote:\n' >&2; \
+    cat "$found" >&2; \
     exit 1; \
   fi; \
+  rm -f "$heads" "$names" "$found"; \
   echo "[hermetic] verified: no git remotes present in image"
 RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /app/dist/bin/git-warp.js "$@"' > /usr/local/bin/git-warp \
   && chmod +x /usr/local/bin/git-warp
