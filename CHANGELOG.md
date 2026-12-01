@@ -891,6 +891,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Update development dependencies for two new advisories
+  ([#1237](https://github.com/git-stunts/git-warp/issues/1237)): `cross-spawn`
+  7.0.6 to 7.1.2 (GHSA-ghv9-86vm-4v8m, critical) and the `@vercel/nft` `glob`
+  override from 14.0.3 to 14.0.7 (GHSA-qxr8-q827-836c, moderate). Neither
+  package is in the published dependency tree.
 - Bound the CBOR that git-warp reads through git-cas's CBOR codec. Asset manifests, Merkle
   sub-manifests, bundle descriptors and trust records now pass the same decode limits as
   git-warp's other repository blobs before cbor-x reads them: 5 MiB, depth 32, 1,000,000
