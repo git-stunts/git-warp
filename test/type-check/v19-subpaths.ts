@@ -27,9 +27,12 @@ import {
 } from '../../diagnostics.ts';
 import {
   createRuntimeHarness,
+  overrideWarpComposition,
   type RuntimeHarness,
   type RuntimeHarnessOptions,
+  type WarpCompositionOverrideOptions,
 } from '../../testing.ts';
+import type { WarpAccessPort } from '../../index.ts';
 
 declare const lane: Lane;
 const coordinate: InstanceType<typeof Coordinate> = await captureCoordinate(lane);
@@ -69,6 +72,11 @@ const chart: GraphNeighborhoodChart = (await neighborhood.one()).value;
 const isRuntimeChart: boolean = chart instanceof GraphNeighborhoodChart;
 const harnessOptions: RuntimeHarnessOptions = { writer: 'agent-1' };
 const harness: RuntimeHarness = await createRuntimeHarness(harnessOptions);
+declare const access: WarpAccessPort;
+const overrideOptions: WarpCompositionOverrideOptions = { attempts: () => 'a'.repeat(32), clock: () => 1, limit: 4 };
+overrideWarpComposition(access, overrideOptions);
+// @ts-expect-error the attempt source is a function that returns each id as text.
+overrideWarpComposition(access, { attempts: 'a'.repeat(32) });
 
 // @ts-expect-error receipt inspection accepts no storage composition option.
 inspectReceipt(receipt, { storage: null });

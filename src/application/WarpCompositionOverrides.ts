@@ -1,15 +1,19 @@
 import WarpError from '../domain/errors/WarpError.ts';
-import ObservationAttemptSourcePort from '../ports/ObservationAttemptSourcePort.ts';
+import type ObservationAttemptSourcePort from '../ports/ObservationAttemptSourcePort.ts';
 import type ObservationCustodyPort from '../ports/ObservationCustodyPort.ts';
 import WarpAccessPort from '../ports/WarpAccessPort.ts';
+import MintedAttemptSource from './MintedAttemptSource.ts';
 
 /** What a test may replace in the composition of Warps opened with one access port. */
 export type WarpCompositionOverrideOptions = {
-  readonly attempts?: ObservationAttemptSourcePort;
+  /** Returns the id of each new write attempt: 32 lowercase hexadecimal characters. */
+  readonly attempts?: () => string;
   readonly clock?: () => number;
   readonly wrapCustody?: (custody: ObservationCustodyPort) => ObservationCustodyPort;
   readonly limit?: number;
 };
+
+type OverrideFunction = NonNullable<WarpCompositionOverrideOptions['attempts' | 'clock' | 'wrapCustody']>;
 
 const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['attempts', 'clock', 'wrapCustody', 'limit']);
 const OVERRIDES_CODE = 'E_WARP_COMPOSITION_OVERRIDES';
@@ -31,11 +35,11 @@ export default class WarpCompositionOverrides {
   constructor(options: WarpCompositionOverrideOptions) {
     requirePlainOptions(options);
     const { attempts, clock, wrapCustody, limit } = options;
-    requireAttempts(attempts);
+    requireFunction(attempts, 'attempts');
     requireFunction(clock, 'clock');
     requireFunction(wrapCustody, 'wrapCustody');
     requireLimit(limit);
-    this.attempts = attempts;
+    this.attempts = attempts === undefined ? undefined : new MintedAttemptSource(attempts);
     this.clock = clock;
     this.wrapCustody = wrapCustody;
     this.limit = limit;
@@ -70,13 +74,7 @@ function isPlainObject(options: WarpCompositionOverrideOptions): boolean {
   return prototype === Object.prototype || prototype === null;
 }
 
-function requireAttempts(attempts: ObservationAttemptSourcePort | undefined): void {
-  if (attempts !== undefined && !(attempts instanceof ObservationAttemptSourcePort)) {
-    throw new WarpError('Composition override attempts must be an ObservationAttemptSourcePort', OVERRIDES_CODE);
-  }
-}
-
-function requireFunction(value: (() => number) | ((custody: ObservationCustodyPort) => ObservationCustodyPort) | undefined, name: string): void {
+function requireFunction(value: OverrideFunction | undefined, name: string): void {
   if (value !== undefined && typeof value !== 'function') {
     throw new WarpError(`Composition override ${name} must be a function`, OVERRIDES_CODE);
   }

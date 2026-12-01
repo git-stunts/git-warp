@@ -28,8 +28,6 @@ import EdgeAdd from '../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../src/domain/types/ops/NodeAdd.ts';
 import { openRuntimeHostProduct, type RuntimeHostProduct } from '../../src/domain/warp/RuntimeHostProduct.ts';
 import CustodyIndeterminate from '../../src/domain/services/custody/CustodyIndeterminate.ts';
-import ObservationAttemptSourcePort from '../../src/ports/ObservationAttemptSourcePort.ts';
-import type ObservationAttemptId from '../../src/domain/services/custody/ObservationAttemptId.ts';
 import type ObservationCustodyPort from '../../src/ports/ObservationCustodyPort.ts';
 
 export const GRAPH = 'todos';
@@ -105,20 +103,6 @@ export async function open(
 export async function composed(path: string, access: WarpAccessPort = new TestAccess()): Promise<WarpWrites> {
   overrideWithFixedClock(access);
   return await composeWarpWrites({ address: WarpAddress.of(GitStorage.at(path), GRAPH), access, logger: undefined });
-}
-
-/** An attempt-id source that mints each id with `next`, so a test can act as an attempt starts. */
-export class AttemptsFrom extends ObservationAttemptSourcePort {
-  readonly #next: () => ObservationAttemptId;
-
-  constructor(next: () => ObservationAttemptId) {
-    super();
-    this.#next = next;
-  }
-
-  override next(): ObservationAttemptId {
-    return this.#next();
-  }
 }
 
 /** An attempt id no writer has used, so asking about it only opens the write path. */

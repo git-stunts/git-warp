@@ -253,6 +253,7 @@ warp() {
 }
 cp "$ROOT/test/fixtures/packed-warp-write.mjs" ./packed-warp-write.mjs
 node packed-warp-write.mjs "$REPO" events smoke node.add user:alice > /dev/null
+cp "$ROOT/test/fixtures/packed-testing-override.mjs" . && node packed-testing-override.mjs "$REPO" override-smoke
 node packed-warp-write.mjs "$REPO" events smoke \
   property.set user:alice role admin > write.json
 warp repair --action materialization > /dev/null

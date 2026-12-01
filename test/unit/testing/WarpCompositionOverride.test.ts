@@ -7,11 +7,11 @@ import * as diagnostics from '../../../diagnostics.ts';
 import * as testing from '../../../testing.ts';
 import { overrideWarpComposition, type WarpCompositionOverrideOptions } from '../../../testing.ts';
 import * as composition from '../../../src/application/WarpWriteComposition.ts';
+import MintedAttemptSource from '../../../src/application/MintedAttemptSource.ts';
 import WarpCompositionOverrides from '../../../src/application/WarpCompositionOverrides.ts';
 import ObservationAttemptId from '../../../src/domain/services/custody/ObservationAttemptId.ts';
-import ObservationAttemptSourcePort from '../../../src/ports/ObservationAttemptSourcePort.ts';
+import ObservationCustodyError from '../../../src/domain/errors/ObservationCustodyError.ts';
 import type ObservationCustodyPort from '../../../src/ports/ObservationCustodyPort.ts';
-import { AttemptsFrom } from '../../helpers/WarpWriteFixture.ts';
 
 class DenyAll extends WarpAccessPort {
   override authorizeWrite(): Promise<WarpAccessDenied> {
@@ -19,11 +19,7 @@ class DenyAll extends WarpAccessPort {
   }
 }
 
-class FixedAttempts extends ObservationAttemptSourcePort {
-  override next(): ObservationAttemptId {
-    return new ObservationAttemptId('a'.repeat(32));
-  }
-}
+class NotPlain {}
 
 const keepCustody = (custody: ObservationCustodyPort): ObservationCustodyPort => custody;
 
@@ -49,13 +45,12 @@ describe('the /testing composition override (#1249)', () => {
 
   it('records validated overrides for the access port it is given', () => {
     const access = new DenyAll();
-    const attempts = new FixedAttempts();
     const clock = (): number => 7;
 
-    overrideWarpComposition(access, { attempts, clock, wrapCustody: keepCustody, limit: 3 });
+    overrideWarpComposition(access, { attempts: () => 'a'.repeat(32), clock, wrapCustody: keepCustody, limit: 3 });
     const overrides = WarpCompositionOverrides.for(access);
 
-    expect(overrides.attempts).toBe(attempts);
+    expect(overrides.attempts).toBeInstanceOf(MintedAttemptSource);
     expect(overrides.clock).toBe(clock);
     expect(overrides.wrapCustody).toBe(keepCustody);
     expect(overrides.limit).toBe(3);
@@ -63,13 +58,22 @@ describe('the /testing composition override (#1249)', () => {
     expect(WarpCompositionOverrides.for(new DenyAll()).clock).toBeUndefined();
   });
 
-  it('accepts the fixture attempt source, which mints each id on demand', () => {
+  it('mints each attempt id from the text the test returns, so a package consumer needs no internal class', () => {
     const access = new DenyAll();
-    const minted = new ObservationAttemptId('c'.repeat(32));
+    const ids = ['c'.repeat(32), 'd'.repeat(32)];
 
-    overrideWarpComposition(access, { attempts: new AttemptsFrom(() => minted) });
+    overrideWarpComposition(access, { attempts: () => ids.shift() ?? '' });
+    const attempts = WarpCompositionOverrides.for(access).attempts;
 
-    expect(WarpCompositionOverrides.for(access).attempts?.next()).toBe(minted);
+    expect(attempts?.next()).toEqual(new ObservationAttemptId('c'.repeat(32)));
+    expect(attempts?.next()).toEqual(new ObservationAttemptId('d'.repeat(32)));
+  });
+
+  it('fails the attempt that asks for a malformed id', () => {
+    const source = new MintedAttemptSource(() => 'not-an-attempt-id');
+
+    expect(Object.isFrozen(source)).toBe(true);
+    expect(() => source.next()).toThrow(ObservationCustodyError);
   });
 
   it('replaces earlier overrides for the same access port', () => {
@@ -87,11 +91,11 @@ describe('the /testing composition override (#1249)', () => {
 
   it.each<[string, WarpCompositionOverrideOptions]>([
     ['options that are not an object', null as never],
-    ['options with a class prototype', new FixedAttempts() as never],
+    ['options with a class prototype', new NotPlain() as never],
     ['an unknown option', { retries: 1 } as never],
     ['a clock that is not a function', { clock: 5 } as never],
     ['a custody wrapper that is not a function', { wrapCustody: 'proxy' } as never],
-    ['an attempt source that is not an ObservationAttemptSourcePort', { attempts: { next: () => new ObservationAttemptId('b'.repeat(32)) } } as never],
+    ['an attempt source that is not a function', { attempts: { next: () => 'b'.repeat(32) } } as never],
     ['a zero limit', { limit: 0 }],
     ['a fractional limit', { limit: 1.5 }],
     ['an unsafe limit', { limit: Number.MAX_SAFE_INTEGER + 1 }],
