@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Remove the whole-state `Observer` fold: `accumulate()`, `emit()`, `readingEnvelope()`,
+  and the `ObserverAccumulation`, `ObserverEmission` and `ObserverReadingEnvelope` classes
+  ([#1223](https://github.com/git-stunts/git-warp/issues/1223)). The fold listed every
+  visible node before its first step. Nothing in the package called it, but its types were
+  reachable from `./advanced` through the legacy `captureCoordinate` and `Coordinate`
+  path that #1054 retires; eight `public-surface-ratchet` rows shrink. The structural fold
+  moves to the `witness(observer)` executor, which must stream over a budgeted cone source
+  (#1052). The receipt anchor type moves into `GitWarpReceiptEnvelopeBoundary.ts`.
 - Remove the legacy write, strand and settlement capabilities of `Runtime` and `Lane`
   ([#1054](https://github.com/git-stunts/git-warp/issues/1054)). Write with
   `warp.as(writer).execute(intent)`. `Runtime` keeps only the read path until #1052 adds
@@ -112,12 +120,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before anything is reserved, with cause `writer-limit-reached` and repair
   `reuse_writer_id`; writers already in the frontier keep writing. A frontier
   can still pass the limit: through first writes that new writers make at the
-  same time, or through writer chains fetched from another clone. Such a graph
-  refuses every write by every writer ID, with cause
-  `retention-refused-writer-limit` and repair `compact_writer_frontier`.
-  Frontier compaction is not available yet
-  ([#1044](https://github.com/git-stunts/git-warp/issues/1044)), so until then
-  that graph accepts no writes.
+  same time, or through writer chains fetched from another clone. Every writer
+  in such a frontier keeps writing
+  ([#1197](https://github.com/git-stunts/git-warp/issues/1197), under Fixed).
 - Close the four accepted risks in `.github/SECURITY.md` whose acceptance
   expired on 2026-08-01, as the Option B decision on
   [#1032](https://github.com/git-stunts/git-warp/issues/1032) requires:
@@ -433,20 +438,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   retention, and independently mergeable delivery responsibilities. This is a
   design record; the target API and its acceptance witnesses remain unimplemented
   ([#1049](https://github.com/git-stunts/git-warp/issues/1049)).
-- Repair duplicate dots explicitly. `previewDotRepair()` lists each collision
-  the v21 migration recorded, which members are visible, and what each policy
-  would do, including that a remove an offline replica already holds stops
-  hiding a re-added member. `applyDotRepair({ dot, policy, targets })`
-  appends ordinary patches under `repair.<writer>`: `separate` gives every
-  visible member its own dot, and `restore` re-adds the members you select.
-  Each repair is recorded at `refs/warp/<graph>/repairs/<id>` before it
-  commits and again after, so retrying it, even after a crash between the two,
-  returns that record without minting again. `repair.` writer ids are reserved
-  for repairs (`E_WRITER_ID_RESERVED`). Until a lane collision is
-  repaired, a remove that would tombstone its shared dot is refused with
-  `E_PATCH_REMOVE_SHARED_DOT`. Collisions only visible inside a strand stay
-  guarded, because a strand's base is pinned
-  ([#1022](https://github.com/git-stunts/git-warp/issues/1022)).
+- Refuse writes that would extend recorded duplicate-dot damage. A write that
+  removes a node or an edge carrying a duplicate dot that the v21 migration
+  recorded for the lane is refused with `E_PATCH_REMOVE_SHARED_DOT`. A lane
+  whose history already removes a shared dot returns an
+  `UnpublishedWriteReceipt` with cause `cone_shared_dot` for every write.
+  `repair.` writer ids are reserved (`E_WRITER_ID_RESERVED`). v21.0.0 has no
+  supported duplicate-dot repair: the internal repair has no package or CLI
+  route ([#1022](https://github.com/git-stunts/git-warp/issues/1022),
+  [#1154](https://github.com/git-stunts/git-warp/issues/1154)).
 - Add the `git-warp-v20-to-v21` migration. It converts v19/v20 strands to
   immutable ids and per-writer chains without rewriting lane history,
   resolving every legacy dot by origin: a remove tombstones every identity
@@ -456,13 +456,119 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   advances the substrate marker last, so an interrupted run resumes. Ownerless
   strands wait for `--assign-owner`, and a strand whose view cannot be read is
   blocked while the rest of the graph migrates. `--check` reports v20 writes
-  that arrived after the migration. `resolveAllocationProvenance` returns what
-  a retained allocation dot denoted (`resolved`, `unmapped` or `ambiguous`)
-  with its original bytes. See `docs/migrations/v21/README.md`
+  that arrived after the migration. No package entry point or CLI command reads
+  the recorded allocation provenance in v21.0.0. See
+  `docs/migrations/v21/README.md`
   ([#1015](https://github.com/git-stunts/git-warp/issues/1015)).
 
 ### Fixed
 
+- The slim Node 22 test image makes copied source readable to every user. Before, a host
+  umask such as `027` kept file modes like `640` in the image, and tests that run a child
+  process as an unprivileged user could not import the source
+  ([#1221](https://github.com/git-stunts/git-warp/issues/1221)).
+- A clone that holds more than 4,096 writer chains writes again
+  ([#1197](https://github.com/git-stunts/git-warp/issues/1197)). Before, a frontier past
+  the writer limit, from first writes that new writers made at the same time or from
+  writer chains that `git fetch` brought in, refused every write with
+  `retention-refused-writer-limit` and the repair `compact_writer_frontier`, which did
+  not exist. Custody now retains a write's frontier through shared frontier anchors:
+  deterministic commits that group the writer heads by a fixed, versioned bucket of the
+  writer ID (63 branches of 63 leaves, at most 63 heads for each commit). Every write
+  and every clone over the same frontier shares them, so a write that changes one head
+  adds two anchor commits and one carrier, however many writers the graph has, unless
+  the writer IDs are chosen to collide in one bucket; then it costs about the same as
+  before: one commit for each 63 heads, plus a branch anchor and the carrier (68 commits
+  for 4,096 IDs in one bucket, against 66 before). The
+  writer chains, the fold, the readings and the documented `git fetch` recipe do not
+  change, and no patch, receipt, dot or tombstone is retired. The cause
+  `retention-refused-writer-limit` and the repair `compact_writer_frontier` are gone. A
+  new writer ID on a frontier of 4,096 or more is still refused with
+  `writer-limit-reached`. One bound remains: a basis frontier is one blob of at most
+  4 MiB, which names about 36,800 to 72,300 writer chains with SHA-1 object IDs and
+  about 30,400 to 51,100 with SHA-256, as writer IDs run from 64 to 9 characters. A
+  clone past it refuses every write with `retention-refused-frontier-limit` and the hint
+  `frontier_limit_reached`. Anchors have no ref of their own, and a reused anchor keeps
+  its age, so a `git gc` that runs during a write is not covered, as for the trees in
+  #1127. If it deletes a reused anchor before the write's carrier lands, the write
+  fails before it publishes. If it marked before the carrier landed and deletes after
+  the check before arm, the patch publishes, but its receipt is unretained
+  (`settlement-unverified`) or its Coordinate later reports `history-missing`; the
+  patch, its dots and the writer chains are not affected. Two writes that build the same
+  anchors at once can also fail on a keep-file race when `fastimport.unpackLimit` or
+  `transfer.unpackLimit` is lowered (7 of 100 races under a global
+  `transfer.unpackLimit=1` in a review run); the losing write fails before it publishes,
+  and nothing is corrupted. The plumbing gives no way to set the limit per process. The
+  custody carrier format changes with this; it was not in a release.
+- The package's internal HTTP sync client, which `syncWith` uses, no longer reads a
+  response of any size ([#1135](https://github.com/git-stunts/git-warp/issues/1135)).
+  v21.0.0 has no public HTTP sync route; see the
+  [v21 migration guide](docs/migrations/v21/README.md#http-sync-authentication).
+  Before, the client read the whole body with `response.json()` and no byte limit, so
+  a faulty or hostile peer could make it hold any amount of data in memory. The client
+  now reads at most
+  512 MiB (536,870,912 bytes, `DEFAULT_MAX_SYNC_RESPONSE_BYTES`) and refuses a larger
+  response before it parses it: from a decimal `Content-Length` over the limit, or when
+  the streamed body passes the limit, because the header can be absent or wrong. The
+  refusal is a `SyncError` with code `E_SYNC_RESPONSE_TOO_LARGE`, and `syncWith` does
+  not retry it. No option changes the limit. It is at the JavaScript string limit that
+  already bounded a response, so it refuses no response of ASCII JSON that a Node client
+  could decode before. See
+  [Sync: HTTP sync response limit](docs/topics/sync.md#http-sync-response-limit) for the
+  measured basis.
+- Refuse a `NodeRemove` without `node`, or an `EdgeRemove` without `from`,
+  `to` and `label`, with `PatchError` (`E_PATCH_MALFORMED`). Before, the
+  reducer dropped such an op without a receipt entry, even when it listed
+  observed dots. Stored patches are not affected, because the patch decoder
+  already refused these shapes. Sync responses do not pass through that
+  decoder: `applySyncResponse` now refuses a whole response that contains an
+  ownerless remove and leaves the caller's state unchanged. A remove that
+  names its owner and lists no observed dots is still a lawful no-op, and its
+  receipt reports `redundant`
+  ([#193](https://github.com/git-stunts/git-warp/issues/193)).
+- Make `materialize({ receipts: true })`, and `materialize()` without a
+  retained earlier state (for example in a fresh clone that fetched the
+  writer refs), agree with the patch history on Git storage. With two or
+  more writers, a remove could be applied before the add that it observed,
+  so a removed node or edge came back in the returned and cached state. A
+  full replay still lists receipts in writer order, so such an early remove
+  still reports `redundant`, but the element is now removed. A bounded
+  checkpoint-tail node or node-property read now gives the same answer as
+  `materialize()` after a checkpoint that holds the remove without the add,
+  when the removed dot belongs to one element only; a dot that a later patch
+  adds to another element is not covered (see the #1120 entry below): each
+  node's lifecycle record (`life_XX.cbor`) now lists the tombstoned dots
+  that the node's entry holds, and the read checks a tail add against them
+  and against the receipt (`life_receipt.cbor`), which still lists only the
+  tombstones that no entry holds. A dot that a node entry holds is listed
+  only with that node, in the node's shard, so the receipt, the one member
+  that is not sharded by node, does not grow with the number of removed
+  nodes in the graph. Lifecycle shards and the receipt move to schema 3 (a
+  record gains a field; the receipt keys do not change), and schema 2 roots
+  are still read. A node that is removed and re-added many times grows its
+  own record, as its trie leaf already does. One path is not fixed: a
+  session seeded from a state that holds the tombstone without the add drops
+  that tombstone, so the element is alive again when the add arrives. For
+  example, a host that receives the remove through `syncWith`, creates a
+  checkpoint, and then receives the add reports the element alive
+  ([#1153](https://github.com/git-stunts/git-warp/issues/1153)). Earlier
+  versions can have stored the wrong state of a full replay in the
+  checkpoint and in retained materializations, and the fix does not repair
+  them. On an affected repository using the default Git storage
+  configuration, close all runtime hosts and their backing storage
+  instances. Delete `refs/warp/<graph>/checkpoints/head` and
+  `refs/cas/caches/git-warp/materializations`, then reopen and materialize
+  from history. A still-open host can retain the wrong state after both refs
+  are deleted. The materializations cache ref is shared across graphs;
+  preserve all writer refs and history, and close all runtimes using the
+  repository. This procedure does not cover custom state-snapshot caches
+  ([#1119](https://github.com/git-stunts/git-warp/issues/1119)).
+- Refuse a patch in which a remove lists an observed dot that the same patch
+  adds to a different element, with `CrossOwnerRemoveError`
+  (`E_PATCH_CROSS_OWNER_REMOVE`, a `PatchError`), at the patch decoder and at
+  sync ingress. No git-warp writer produces this shape. A remove that lists
+  another element's dot from an earlier patch is not refused yet
+  ([#1120](https://github.com/git-stunts/git-warp/issues/1120)).
 - A rebuilt cone head no longer names a tree that a concurrent `git gc` deletes, unless
   that GC selects what to delete while the rebuild's fast-import process runs or prunes
   with `--prune=now`. `git fast-import` uses an object that it finds in any pack, a
@@ -576,7 +682,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   smaller integer and floating epoch encodings remain supported. Existing byte,
   depth and item limits remain unchanged
   ([#1088](https://github.com/git-stunts/git-warp/issues/1088)).
-
 - Run the installed `npm run upgrade` command directly from its compiled
   entry, without rebuilding or deleting the package's `dist` directory.
   Source-checkout operators must run `npm run build` first. The packed smoke
