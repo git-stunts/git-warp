@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Remove the whole-state `Observer` fold: `accumulate()`, `emit()`, `readingEnvelope()`,
+  and the `ObserverAccumulation`, `ObserverEmission` and `ObserverReadingEnvelope` classes
+  ([#1223](https://github.com/git-stunts/git-warp/issues/1223)). The fold listed every
+  visible node before its first step. Nothing in the package called it, but its types were
+  reachable from `./advanced` through the legacy `captureCoordinate` and `Coordinate`
+  path that #1054 retires; eight `public-surface-ratchet` rows shrink. The structural fold
+  moves to the `witness(observer)` executor, which must stream over a budgeted cone source
+  (#1052). The receipt anchor type moves into `GitWarpReceiptEnvelopeBoundary.ts`.
 - Remove the legacy write, strand and settlement capabilities of `Runtime` and `Lane`
   ([#1054](https://github.com/git-stunts/git-warp/issues/1054)). Write with
   `warp.as(writer).execute(intent)`. `Runtime` keeps only the read path until #1052 adds
