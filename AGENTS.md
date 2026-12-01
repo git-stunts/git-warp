@@ -343,8 +343,9 @@ they do not repeat these rules.
   `git patch-id --stable` at both heads). Record the carry in a PR comment that
   names both heads and the patch id. Only CI must rerun. Any other new commit
   needs a new review of the new head.
-- `main` uses a GitHub merge queue. The CI and link-check workflows run on
-  `merge_group`, and a queued change merges only after its queue run passes.
+- A GitHub merge queue for `main` is planned (#1231). The CI and link-check
+  workflows already run on `merge_group`; until the queue is turned on, PRs
+  merge directly once their required checks pass.
 
 ## Engineering Doctrine
 
@@ -474,8 +475,10 @@ they do not repeat these rules.
   `LICENSE`, `NOTICE`) skips the integration, BATS, Bun, Deno, and coverage
   jobs and runs only the unit tests that name a changed document
   (`scripts/ci/CiTestPlan.ts`). Pushes to `main`, tags, and merge-queue runs
-  always run every job. The unit suite runs once per change, inside
-  `coverage-threshold`.
+  always run every job. Outside docs-only PRs, the unit suite runs once per
+  change, inside `coverage-threshold`; a docs-only PR skips that job and runs
+  its selected unit tests in `test-docs-units`. A document that a non-unit test
+  source names, or an empty change, gets the full plan.
 
 ## Release Hygiene
 

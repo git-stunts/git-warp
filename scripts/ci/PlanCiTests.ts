@@ -16,7 +16,9 @@ import { fileURLToPath } from 'node:url';
 import CiTestPlan, { type UnitTestSource } from './CiTestPlan.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const TEST_ROOT = 'test';
 const UNIT_ROOT = 'test/unit';
+const OTHER_SOURCE_PATTERN = /\.(?:[cm]?[jt]s|[jt]sx|sh|bats)$/u;
 const TEST_FILE_PATTERN = /\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx)$/u;
 const PULL_REQUEST_EVENT = 'pull_request';
 const FAILURE_EXIT_CODE = 1;
@@ -41,20 +43,33 @@ function changedPaths(base: string, head: string): readonly string[] {
   return result.stdout.split('\n').map((line) => line.trim()).filter((line) => line.length > 0);
 }
 
-/** Every unit test file path under `relativeDirectory`, repository-relative. */
-function unitTestPaths(relativeDirectory: string): readonly string[] {
+/** Every file under `relativeDirectory` whose name matches `pattern`, repository-relative, skipping `skip`. */
+function filePaths(relativeDirectory: string, pattern: RegExp, skip: readonly string[]): readonly string[] {
   return readdirSync(join(ROOT, relativeDirectory), { withFileTypes: true }).flatMap((entry) => {
     const path = `${relativeDirectory}/${entry.name}`;
     if (entry.isDirectory()) {
-      return unitTestPaths(path);
+      return isSkipped(path, entry.name, skip) ? [] : filePaths(path, pattern, skip);
     }
-    return entry.isFile() && TEST_FILE_PATTERN.test(entry.name) ? [path] : [];
+    return entry.isFile() && pattern.test(entry.name) ? [path] : [];
   });
+}
+
+function isSkipped(path: string, name: string, skip: readonly string[]): boolean {
+  return name === 'node_modules' || skip.includes(path);
+}
+
+function sources(paths: readonly string[]): readonly UnitTestSource[] {
+  return paths.map((path) => ({ path, text: readFileSync(join(ROOT, path), 'utf8') }));
 }
 
 /** Every unit test source under test/unit, by repository-relative path. */
 function unitTestSources(): readonly UnitTestSource[] {
-  return unitTestPaths(UNIT_ROOT).map((path) => ({ path, text: readFileSync(join(ROOT, path), 'utf8') }));
+  return sources(filePaths(UNIT_ROOT, TEST_FILE_PATTERN, []));
+}
+
+/** Every code source under test/ outside test/unit: integration tests, helpers, BATS, fixture scripts. */
+function otherTestSources(): readonly UnitTestSource[] {
+  return sources(filePaths(TEST_ROOT, OTHER_SOURCE_PATTERN, [UNIT_ROOT]));
 }
 
 function plan(argv: readonly string[]): CiTestPlan {
@@ -67,7 +82,7 @@ function plan(argv: readonly string[]): CiTestPlan {
   if (base === null || head === null) {
     throw new Error('plan-ci-tests: a pull_request plan needs --base and --head');
   }
-  return CiTestPlan.fromChangedPaths(changedPaths(base, head), unitTestSources());
+  return CiTestPlan.fromChangedPaths(changedPaths(base, head), unitTestSources(), otherTestSources());
 }
 
 try {

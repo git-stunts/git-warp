@@ -62,11 +62,20 @@ describe('CiTestPlan', () => {
     expect(CiTestPlan.isDocument('docker/Dockerfile.node22-slim')).toBe(false);
   });
 
-  it('plans no tests for an empty change', () => {
-    const plan = CiTestPlan.fromChangedPaths([], SOURCES);
+  it('runs everything for an empty change', () => {
+    expect(CiTestPlan.fromChangedPaths([], SOURCES).mode).toBe('full');
+    expect(CiTestPlan.fromChangedPaths([''], SOURCES).mode).toBe('full');
+  });
 
-    expect(plan.mode).toBe('docs');
-    expect(plan.unitTests).toEqual([]);
+  it('runs everything when a non-unit test source runs a changed document', () => {
+    const helpers: readonly UnitTestSource[] = [
+      { path: 'test/helpers/WriterChainSeed.ts', text: "readFileSync(join(ROOT, 'docs/topics/sync.md'), 'utf8')" },
+    ];
+
+    expect(CiTestPlan.fromChangedPaths(['docs/topics/sync.md'], SOURCES, helpers).mode).toBe('full');
+    expect(CiTestPlan.fromChangedPaths(['docs/topics/attachments.md'], SOURCES, [
+      { path: 'test/helpers/Other.ts', text: "readFileSync('README.md')" },
+    ]).mode).toBe('docs');
   });
 
   it('never narrows the plan when another path is added', () => {

@@ -17,11 +17,12 @@ const MARKDOWN_GLOB_PATTERN = /(?:\*|['"`])\.md['"`]/u;
  * Plans the CI test jobs from the paths a change touches.
  *
  * A change whose every path is a document (Markdown outside `test/`, anything under
- * `docs/` or `.github/ISSUE_TEMPLATE/`, `LICENSE`, `NOTICE`) cannot change runtime
- * behavior, so it gets mode `docs`: no integration, BATS, Bun, Deno, or coverage run,
- * only the unit tests whose source names a changed document, one of its parent
- * directories, or a Markdown glob. Any other path, including an unknown one, gets mode
- * `full`. The plan never narrows when a path is added.
+ * `docs/` or `.github/ISSUE_TEMPLATE/`, `LICENSE`, `NOTICE`) does not change library code,
+ * so it gets mode `docs`: no integration, BATS, Bun, Deno, or coverage run, only the unit
+ * tests whose source names a changed document, one of its parent directories, or a
+ * Markdown glob. A document that a non-unit test source names (an integration test or a
+ * helper that runs a recipe from it, for example) gets mode `full`, and so does any other
+ * path, an unknown one, or an empty change. The plan never narrows when a path is added.
  */
 export default class CiTestPlan {
   readonly mode: CiTestMode;
@@ -38,10 +39,21 @@ export default class CiTestPlan {
     return new CiTestPlan('full', []);
   }
 
-  /** The plan for a pull request that changes `paths`. */
-  static fromChangedPaths(paths: readonly string[], unitTestSources: readonly UnitTestSource[]): CiTestPlan {
+  /**
+   * The plan for a pull request that changes `paths`. `otherTestSources` are the test sources
+   * outside `test/unit` (integration tests, helpers, BATS, fixtures): a document one of them
+   * names is test input that only a full run exercises, so it gets the full plan.
+   */
+  static fromChangedPaths(
+    paths: readonly string[],
+    unitTestSources: readonly UnitTestSource[],
+    otherTestSources: readonly UnitTestSource[] = [],
+  ): CiTestPlan {
     const changed = paths.filter((path) => path.length > 0);
-    if (!changed.every((path) => CiTestPlan.isDocument(path))) {
+    if (changed.length === 0 || !changed.every((path) => CiTestPlan.isDocument(path))) {
+      return CiTestPlan.full();
+    }
+    if (otherTestSources.some((source) => CiTestPlan.readsAnyDocument(source.text, changed))) {
       return CiTestPlan.full();
     }
     const selected = unitTestSources
