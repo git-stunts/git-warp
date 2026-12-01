@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync,
   symlinkSync, writeFileSync,
@@ -13,7 +14,11 @@ const COMPOSE_FILES = Object.freeze([
   Object.freeze({ path: 'docker/docker-compose.yml', buildCount: 2 }),
   Object.freeze({ path: 'docker/docker-compose.watch.yml', buildCount: 1 }),
   Object.freeze({ path: 'docker/docker-compose.test.yml', buildCount: 3 }),
+  Object.freeze({ path: 'docker/docker-compose.hermetic.yml', buildCount: 1 }),
 ]);
+
+const HERMETIC_COMPOSE = 'docker/docker-compose.hermetic.yml';
+const NO_REMOTES_MARKER = '[hermetic] verified: no git remotes present in image';
 
 const TEST_DOCKERFILES = Object.freeze([
   'docker/Dockerfile.node22',
@@ -77,6 +82,71 @@ describe('Docker source context', () => {
       expect(source).toMatch(/^COPY\s+\.\s+\.\/?$/mu);
     },
   );
+
+  it('runs the hermetic service with no network and no host mounts', () => {
+    const source = readFileSync(join(ROOT, HERMETIC_COMPOSE), 'utf8');
+
+    expect(captureValues(source, /^ {2}([\w-]+):$/gmu)).toEqual(['test']);
+    expect(source).toMatch(/^ {4}network_mode: "none"$/mu);
+    expect(source).not.toMatch(/^\s+volumes:/mu);
+    expect(source).not.toMatch(/^\s+develop:/mu);
+  });
+
+  it('fails the slim image build when any repository under /app keeps a Git remote', () => {
+    const source = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
+    const seed = source.indexOf('RUN git init');
+    const check = source.indexOf(NO_REMOTES_MARKER);
+
+    expect(seed).toBeGreaterThanOrEqual(0);
+    expect(check).toBeGreaterThan(seed);
+    expect(source.slice(seed, check)).toMatch(/find \/app /u);
+    expect(source.slice(seed, check)).toMatch(/exit 1/u);
+  });
+
+  it('formats repository paths as literal data and propagates discovery failures', () => {
+    const script = slimRemoteCheckScript();
+
+    expect(script).not.toMatch(/\bsed\b/u);
+    expect(script).not.toMatch(/\|\| true/u);
+    expect(script).not.toMatch(/2>\/dev\/null/u);
+  });
+
+  it('passes the remote check for an image whose repositories have no remote', () => {
+    const app = mkdtempSync(join(tmpdir(), 'hermetic-app-'));
+    try {
+      git(['init', '-q', app]);
+      git(['init', '-q', '--bare', join(app, 'fixtures/plain.git')]);
+
+      const result = runRemoteCheck(app);
+
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(NO_REMOTES_MARKER);
+    } finally {
+      rmSync(app, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { name: 'a bare repository', repository: 'fixtures/origin.git', bare: true },
+    { name: 'a working tree whose path holds sed metacharacters', repository: 'fixture|copy&more', bare: false },
+    { name: 'a bare repository whose path holds a newline', repository: 'fixtures/origin\ncopy.git', bare: true },
+  ])('fails the remote check for $name that keeps a remote', ({ repository, bare }) => {
+    const app = mkdtempSync(join(tmpdir(), 'hermetic-app-'));
+    try {
+      const path = join(app, repository);
+      git(['init', '-q', ...(bare ? ['--bare'] : []), path]);
+      git([...(bare ? ['--git-dir', path] : ['-C', path]), 'remote', 'add', 'origin', 'https://example.invalid/r.git']);
+
+      const result = runRemoteCheck(app);
+
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).not.toContain(NO_REMOTES_MARKER);
+      expect(result.stderr).toContain(`${path}`);
+      expect(result.stderr).toContain(': origin');
+    } finally {
+      rmSync(app, { recursive: true, force: true });
+    }
+  });
 
   it('makes copied source readable to every user whatever the host umask', () => {
     const source = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
@@ -159,6 +229,27 @@ const RUNNER_CONTEXT = /^\$\{GIT_WARP_DOCKER_CONTEXT:-(?<fallback>[^}]+)\}$/u;
 
 function runnerContextFallback(context: string): string {
   return RUNNER_CONTEXT.exec(context)?.groups?.['fallback'] ?? context;
+}
+
+/** Returns the slim image's no-remotes RUN step as one shell script, continuations joined. */
+function slimRemoteCheckScript(): string {
+  const source = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
+  const step = source.split(/\n(?=\S)/u).find((block) => block.includes(NO_REMOTES_MARKER));
+  if (step === undefined || !step.startsWith('RUN ')) {
+    throw new Error('slim Dockerfile has no no-remotes RUN step');
+  }
+  return step.slice('RUN '.length).replace(/\\\n/gu, '');
+}
+
+function runRemoteCheck(app: string): { status: number | null; stdout: string; stderr: string } {
+  const script = slimRemoteCheckScript().replaceAll('/app', app);
+  const result = spawnSync('sh', ['-c', script], { encoding: 'utf8' });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+function git(args: readonly string[]): void {
+  const result = spawnSync('git', ['-c', 'init.defaultBranch=main', ...args], { encoding: 'utf8' });
+  expect(result.status, result.stderr).toBe(0);
 }
 
 function captureValues(source: string, pattern: RegExp): readonly string[] {

@@ -1,0 +1,29 @@
+# Hermetic test runner.
+#
+# Runs the test suite, or one command, in a container cut off from the host:
+#   - the code is copied into the image and never bind-mounted, so writes in
+#     the container cannot reach the host checkout;
+#   - the image build fails if any repository under /app has a Git remote
+#     (see docker/Dockerfile.node22-slim);
+#   - the container has no network (network_mode: none), so nothing can reach
+#     the host or a remote even if a remote appeared at run time.
+#
+# Usage (from the checkout root):
+#   docker compose -f docker/docker-compose.hermetic.yml run --build --rm test \
+#     npx vitest run test/unit/scripts/docker-source-context.test.ts
+#
+#   # the full unit suite (the image CMD):
+#   docker compose -f docker/docker-compose.hermetic.yml run --build --rm test
+#
+# Without GIT_WARP_DOCKER_CONTEXT the build context is the checkout root,
+# filtered only by .dockerignore. Point GIT_WARP_DOCKER_CONTEXT at a copy of
+# the tracked files to keep untracked local files out of the image too.
+services:
+  test:
+    init: true
+    build:
+      context: ${GIT_WARP_DOCKER_CONTEXT:-..}
+      dockerfile: docker/Dockerfile.node22-slim
+    environment:
+      - GIT_STUNTS_DOCKER=1
+    network_mode: "none"

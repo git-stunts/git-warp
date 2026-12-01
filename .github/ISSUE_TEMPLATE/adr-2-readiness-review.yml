@@ -5,7 +5,6 @@ labels:
   - type:docs
   - priority:next
   - status:available
-  - area:architecture
 body:
   - type: markdown
     attributes:

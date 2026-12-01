@@ -39,8 +39,7 @@ docs/plans/README.md#task-plan-house-format.
 Do not write a Proposed Solution at filing. If the cause is not known,
 Diagnosis is required before fix work starts. If you cannot fill Blast
 radius, write "unknown"; a maintainer completes it.
-Labels: keep exactly one type:*, one status:*, and one priority:*, and add one
-area:*. The preset priority:later is a placeholder: correct it. Assign the
+Labels: keep exactly one type:*, one status:*, and one priority:*. The preset priority:later is a placeholder: correct it. Assign the
 GitHub Milestone that owns this work. Write "none" or "not applicable,
 because X" instead of padding a section.
 -->

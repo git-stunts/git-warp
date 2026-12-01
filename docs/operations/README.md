@@ -257,21 +257,22 @@ writes to the repository, and do not run GC while a cone head is rebuilt.
 A concurrent GC holds Git ref locks for a short time. A write that meets one
 of them can return, for example:
 
-- `UnpublishedWriteReceipt`, with a cause such as `write-basis-unavailable`
-  or `retention-unavailable`. It is known not to have published; submitting
-  the intent again is a new attempt.
+- `UnpublishedWriteReceipt`, with a cause such as `write-basis-unavailable`,
+  `attempt-journal-unavailable` (a lock on the write's attempt record ref) or
+  `retention-unavailable` (a lock on its support construction ref). It is
+  known not to have published; submitting the intent again is a new attempt.
+  After `retention-unavailable` the attempt can keep its record and a
+  retention slot until the recovery sweep finishes it. git-warp gives these
+  receipts only for failures it can identify by type as a held lock or a
+  failed git process; a defect behind the same Git error rejects `execute()`
+  (contract section 11 of `docs/plans/optic-only-public-api.md`).
 - `UnretainedWriteReceipt`, with the retention cause
   `settlement-unacknowledged`. The write is published; only its retention was
   not confirmed. Pass the receipt's `attempt` to
   `warp.as(writer).reconcile(attempt)`, which retries the retention. If it
-  returns `UnretainedWriteReceipt` again, call it again later. A `null` result
-  does not mean that the write was lost. The usual causes are that the
-  attempt was already answered or that a sweep finished it. `null` is also the
-  answer for an attempt of another writer and for a writer that the access
-  port denies now. One more cause applies only to a clone that ran a
-  pre-release build of `main`: the record still exists at the old ref
-  location, which this build does not read. See
-  [Finish in-flight refs from pre-release builds](../topics/sync.md#finish-in-flight-refs-from-pre-release-builds).
+  returns `UnretainedWriteReceipt` again, call it again later. If it returns
+  `null`, read [When `reconcile` returns `null`](#when-reconcile-returns-null)
+  before you do anything else.
 
 The first granted `execute` or `reconcile` of a `Warp` also opens the write
 path. A ref lock met during that step rejects the call instead of returning a
@@ -390,6 +391,66 @@ collection rule on this page was decided on 2026-11-08 under the maintainer's
 delegation; the read retention rule was decided by the maintainer on
 2026-11-06. Both are recorded on #1080.
 
+### When `reconcile` returns `null`
+
+`warp.as(writer).reconcile(attempt)` returns `null` when it reads no record of
+the attempt for that writer. `null` never means that the write did not publish.
+On some paths to `null` the write published, and the result does not tell you
+which path applies. Find the path in this table, then do its action. If you
+cannot tell which path applies, do the action of the row for a removed record.
+The probes that found these paths are in
+[#1113](https://github.com/git-stunts/git-warp/issues/1113).
+
+| Path to `null` | Can the write have published? | What the caller does |
+| --- | --- | --- |
+| This repository holds no record of the attempt for this writer. Its record names another writer, also when the record is in a layout that this build does not read ([#1072](https://github.com/git-stunts/git-warp/issues/1072)). Or no record of the attempt was ever saved for this graph in this repository. | Not from a record in this repository. A receipt from another clone can name a write that published there. A write of another writer can have published. | Nothing for this writer in this repository. Make sure that you pass the `attempt` of a receipt that this writer's `execute` returned for this graph in this repository. If the receipt came from another clone, ask in that clone. |
+| The access port gives the writer no grant when it calls `reconcile`. | Yes. The denied call does not remove the record. | Call `reconcile` again after access is restored. Meanwhile a sweep can remove a record that has no `reported` mark, so if `reconcile` returns `null` again, do the action of the row for a removed record. |
+| An earlier `reconcile` of the attempt gave the final receipt: `RetainedWriteReceipt`, `UnpublishedWriteReceipt`, or `UnretainedWriteReceipt` with `attempt` set to `null`. Then it removed the record. | Yes or no. The final receipt tells which. | Use that receipt. If you do not have it, for example because the process that asked stopped before it kept the receipt, do the action of the next row. |
+| The record was removed before the caller got the final receipt. Usually a sweep finished the attempt, because the `reported` mark of the record was not saved (see below). Someone can also delete the ref by hand, for example with `git update-ref -d`. | Yes or no. Nothing tells the caller which. The final receipt is lost. | Treat the outcome as unknown. Do not submit the intent again until a read of the graph shows that its effect is absent. |
+| The record is under `refs/warp/<graph>/write-attempts/`. Only pre-release builds of `main` saved records there, and this build does not read that location. | Yes or no. The record stays and keeps the answer. | Do the procedure in [Finish in-flight refs from pre-release builds](../topics/sync.md#finish-in-flight-refs-from-pre-release-builds). Then call `reconcile` again. A sweep can finish a moved record that has no `reported` mark, also inside that same call, so if `reconcile` returns `null`, do the action of the row for a removed record. |
+
+The `reported` mark keeps the answer for the caller, and a concurrent GC can
+stop it from being saved:
+
+- Before `execute` returns an `IndeterminateWriteReceipt`, or an
+  `UnretainedWriteReceipt` that names an `attempt`, it saves the attempt record
+  again with a `reported` mark. A sweep does not finish a record that has the
+  mark, so only `reconcile` gives its answer.
+- If that save fails, the receipt is still correct, but the record has no
+  mark. A sweep can then finish the attempt and remove the record before the
+  caller asks. A sweep runs once in each `Warp`, in its first granted
+  `execute` or `reconcile`, and it can finish the attempts of any writer of the
+  graph in this repository. That `Warp` can be in another process. A sweep that
+  read the record before the mark was saved can also finish the attempt.
+- A concurrent `git gc` can make the save fail through a lock on the attempt
+  ref: while it packs refs, it holds a short lock on each loose ref that it
+  moves into the `packed-refs` file. git-warp retries the ref update for a
+  short time. If the lock on the attempt ref stays for longer, the mark is not
+  saved. In the #1113 probes, on the code of 2026-11-08, a lock that the probe
+  held did this. Loops of real `git gc` and `git pack-refs` runs did not cause
+  a `null` in 450 `reconcile` calls and 50 marks. That does not prove that a
+  lock never stays for longer than the retries, for example in a large
+  repository.
+
+`Warp` has no read until
+[#1052](https://github.com/git-stunts/git-warp/issues/1052). Until then, read
+the graph through `Runtime.open()` and `lane.observe()`, as
+[Observe bounded values](../topics/getting-started.md#observe-bounded-values)
+shows. A read shows whether the effect of the intent is in the graph, not which
+write made it: another write, of this writer or of another writer, can have
+made the same change. An absent effect also does not prove that the write did
+not publish: a later write can have undone it. Submit the intent again only if
+it is still correct for what the graph holds now.
+
+A rejection is not a path to `null`. `reconcile` rejects when it cannot read
+what it needs, for example:
+
+- a store read fails;
+- the record of this writer is in a layout that this build does not read
+  (`E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`), or the record names no writer that
+  this build can read, which refuses every writer;
+- the record does not match what custody retained (`E_WRITE_CORE_MISMATCH`).
+
 ## Storage incidents
 
 Derived materialization repair may remove invalid entries; it cannot recreate
@@ -398,6 +459,39 @@ writer refs and content objects before attempting storage recovery.
 
 Do not move an authoritative writer ref backward without an isolated rehearsal,
 an additive recovery ref, and an exact replay plan.
+
+### A removed element is alive again after sync
+
+Use this procedure when all of these are true:
+
+- The host received patches through `syncWith`. Sync writes no writer ref, so
+  those patches are not in the host's writer refs.
+- On that host a removed node or edge reads as alive, while a host that holds
+  every writer ref reads it as removed.
+- An earlier version (v20.0.0, or a v21 build before
+  [#1153](https://github.com/git-stunts/git-warp/issues/1153)) ran
+  `materialize()` on the host after the sync, and stored a state without
+  the tombstone in a retained materialization or a checkpoint. This is true
+  whether that materialize ran before or after the add arrived.
+
+The procedure is verified on Git storage in the default configuration, for
+nodes and for edges:
+
+1. Close the runtime hosts that use the repository.
+2. From a peer that has them, fetch the writer refs of every writer whose
+   patches this host received through `syncWith`. For example:
+   `git fetch <peer> 'refs/warp/<graph>/writers/*:refs/warp/<graph>/writers/*'`.
+3. Reopen the hosts and run `materialize()`. The remove replays from history,
+   so `materialize()` and `hasNode` report the element removed. The next
+   `createCheckpoint()` stores the tombstone.
+
+You do not need to delete `refs/warp/<graph>/checkpoints/head` or
+`refs/cas/caches/git-warp/materializations`. Do not use the
+[#1119](https://github.com/git-stunts/git-warp/issues/1119) procedure (delete
+those two refs, then materialize) on such a host: it rebuilds the state from
+the writer refs, which do not hold a patch that arrived only through sync, so
+the element stays alive. Custom state-snapshot caches and HTTP sync were not
+tested. The CHANGELOG entries for #1119 and #1153 give the background.
 
 ## Deno consumer smoke
 

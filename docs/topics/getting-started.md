@@ -1,9 +1,10 @@
 # Getting Started
 
-Applications write validated Intents through `Warp`, consume Readings from
-generated Observers, and retain Receipts. Reads use the retained `Runtime` and
-`Lane.observe()` path until
-[#1052](https://github.com/git-stunts/git-warp/issues/1052) adds Optic reads.
+Applications write validated Intents through `Warp`, read node presence and
+properties through `Optic(warp.forObserver(observer))`, and retain Receipts.
+Generated Observers still produce Readings through the retained `Runtime` and
+`Lane.observe()` path until the rest of
+[#1052](https://github.com/git-stunts/git-warp/issues/1052) lands.
 Lanes are read-only.
 
 ## Install
@@ -25,14 +26,15 @@ two-stage generation scripts and expected files, and runs the small executable
 v21 writes go through `Warp`
 ([#1054](https://github.com/git-stunts/git-warp/issues/1054)). `Warp.open`
 requires a `WarpAccessPort` that your application implements. Opening a Warp
-grants nothing: the port decides each write.
+grants nothing: the port decides each write and each read. A port that does not
+override `authorizeRead` refuses every read.
 
 ```typescript
 import {
-  GitStorage, RetainedWriteReceipt, Runtime, Warp, WarpAccessPort,
-  WarpAddress, WarpWriteGrant,
+  GitStorage, ReadBudget, RetainedWriteReceipt, Runtime, Warp, WarpAccessPort,
+  WarpAddress, WarpReadGrant, WarpWriteGrant,
 } from '@git-stunts/git-warp';
-import type { WarpWriteRequest } from '@git-stunts/git-warp';
+import type { WarpReadRequest, WarpWriteRequest } from '@git-stunts/git-warp';
 import { users } from './users.generated.js';
 
 class LocalAccess extends WarpAccessPort {
@@ -40,6 +42,13 @@ class LocalAccess extends WarpAccessPort {
     return Promise.resolve(new WarpWriteGrant({
       authority: `local:${request.writer}`,
       budget: { records: 256, bytes: 1_048_576, work: 10_000 },
+    }));
+  }
+
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant> {
+    return Promise.resolve(new WarpReadGrant({
+      authority: `local:${request.observer.toString()}`,
+      budget: request.budget ?? ReadBudget.of({ records: 64, bytes: 65_536, work: 64 }),
     }));
   }
 }
@@ -80,7 +89,8 @@ so a write adds only a few commits, however many writers the graph has, as long
 as the writer IDs are not chosen to collide in one anchor bucket. IDs crafted to
 collide cost about the same as before #1197: one commit for each 63 heads in
 their bucket, plus a branch anchor and the carrier. With all 4,096 writer IDs
-crafted into one bucket, a write costs 68 commits, where it cost 66 before.
+crafted into one bucket, a write that moves the first head of that bucket costs
+68 commits, where it cost 66 before; one that moves its last head costs 3.
 
 One bound remains. A clone stores the frontier of its writers as one blob of at
 most 4 MiB. With SHA-1 object IDs, that holds about 36,800 writer chains with
@@ -104,9 +114,22 @@ subject of each `entity.add` by intent position.
 
 ## Observe bounded values
 
-Until [#1052](https://github.com/git-stunts/git-warp/issues/1052) adds the
-Optic read, reads use `Runtime.open()`, `runtime.lane()` and `lane.observe()`.
-A Lane has no writes.
+`Optic(warp.forObserver(observer)).forPurpose(purpose).node(id).prop(key).read()`
+answers node presence and property questions. Generated Observers read through
+`Runtime.open()`, `runtime.lane()` and `lane.observe()` until the rest of
+[#1052](https://github.com/git-stunts/git-warp/issues/1052) lands. A Lane has no writes.
+
+The port's `authorizeRead` gets a `WarpReadRequest` that names the observer,
+purpose, question, `subject` and `key`, so it can allow one node or property and
+refuse another. A reading larger than the granted `bytes` limit ends the read
+with status `budget-exhausted`. The `work` limit is validated but not enforced
+yet.
+
+A granted read can write refs, although it changes no graph data. On a graph that
+has no refs under `refs/warp/<graph>/`, it writes the substrate marker
+`refs/warp/<graph>/substrate-version`. When writer patches are not yet folded
+into the read cone, it folds them and moves `refs/warp/<graph>/cone/head`. Writes
+make the same refs. A refused read writes nothing.
 
 Prepare a missing local basis explicitly:
 

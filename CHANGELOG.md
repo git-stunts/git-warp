@@ -104,6 +104,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `CHANGELOG.md` merges with Git's union driver (`.gitattributes`), so
+  concurrent PRs that add entries no longer conflict on it. `AGENTS.md` now
+  says that valid review findings inside a PR's declared scope are fixed in
+  that PR. Issues no longer carry `area:*` labels; the subsystem goes in the
+  issue body.
 - CI is faster. Outside docs-only PRs, the unit suite runs once per change,
   inside `coverage-threshold`, instead of three times (`test-node`, `coverage-threshold`
   and the Release Preflight job). The integration suite runs in parallel lanes:
@@ -173,8 +178,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     meta shard) holds more than 2^24 values, which is more than one meta
     shard can address.
   - `E_ROARING_SHARD_TOO_LARGE`: one bitmap has more than 34,086,920 bytes.
-    With the default CBOR codec a stored bitmap cannot reach that size: the
-    codec refuses an index shard file above 5 MiB first, with its own error.
+    A stored bitmap cannot reach that size: an index shard file above the
+    16 MiB index-shard bound is refused first, with its own error.
   - `E_ROARING_SHARD_FORMAT`: a caller asked for a format other than the
     portable format.
 
@@ -184,12 +189,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refused: the boundary checks a bitmap only when it is read. The byte limit
   applies to one bitmap, not to an index shard file such as
   `fwd_<shard>.cbor` or `shards_*.cbor`. One file holds many bitmaps, and
-  memory still grows with the number of bitmaps in a file. A large edge
-  bitmap can still make an index shard file larger than the 5 MiB that the
-  default codec reads; that limit is older than this change. An in-process
-  read that expands a very large edge bitmap into an array is not bounded by
-  this change; [#1159](https://github.com/git-stunts/git-warp/issues/1159)
-  tracks it. A checkpoint neighbourhood page visits at most 4 × `limit` + 256
+  memory still grows with the number of bitmaps in a file. The index-shard
+  bound and the in-process reads that no longer expand an edge bitmap are
+  [#1159](https://github.com/git-stunts/git-warp/issues/1159) (see Fixed).
+  A checkpoint neighbourhood page visits at most 4 × `limit` + 256
   stored candidates. The budget bounds only stored-candidate visits, not total
   page work. Whole shards are decoded before candidate selection. When a stored
   edge bitmap names many ids that are not live nodes, a page can therefore be
@@ -254,19 +257,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`write-basis-unavailable`, `write-premise-unavailable`) and does not reject.
   At those steps, invalid input, a throwing access port, defects, broken
   invariants and repository corruption reject, and a store failure that the
-  adapter cannot identify as transient rejects. The attempt-journal and
-  custody-support steps still turn any failure into `attempt-journal-unavailable`
-  or `retention-unavailable` until #1109 classifies them by type. Corrupt patch
+  adapter cannot identify as transient rejects. #1109 classifies the
+  attempt-journal and custody-support steps the same way (next entry). Corrupt patch
   history met while reading the premise rejects as `WriteHistoryCorruptError`
   instead of a missing-basis refusal. Every failure of the patch feed or the
-  writer's runtime host now rejects too, transient or not, until #1109 classifies
-  them, and so does an error the fast-import writer creates above the store host;
-  on unreleased `main` such a failure returned `write-basis-unavailable`. A held
+  writer's runtime host now rejects too, transient or not, and so does an error the
+  fast-import writer creates above the store host; on unreleased `main` such a failure
+  returned `write-basis-unavailable`. The patch feed and the runtime host are not
+  classified by type yet. A held
   lock during fast-import still gives `write-basis-unavailable`. A git-cas `GIT_OBJECT_NOT_FOUND` read through the
   history adapter is now typed as `PersistenceError` `E_MISSING_OBJECT`, so on the
   checkpoint-shard read it becomes `E_OPTIC_NO_BOUNDED_BASIS`
   (`checkpoint-shard-unavailable`)
   ([#1079](https://github.com/git-stunts/git-warp/issues/1079)).
+- `AuthoredWarp.execute()` classifies the attempt-journal and custody-support steps by
+  type, as #1079 classified the basis-open and premise-read steps
+  ([#1109](https://github.com/git-stunts/git-warp/issues/1109)). The write-attempt
+  journal, when it saves a record, and the observation support adapter type a failure a
+  retry can clear as `WriteAttemptJournalUnavailableError` or
+  `ObservationSupportUnavailableError`, which still gives `attempt-journal-unavailable`
+  or `retention-unavailable`. That covers the shared list (`PersistenceError`
+  `E_REF_IO`, `GitRepositoryLockedError`) as it reaches the journal or the support host,
+  and a real held ref lock at either step: at the journal, the history adapter's retry
+  wrapper `OperationPolicyExhaustedError` whose typed `cause` is on the list; at
+  support, a git-cas `CasError` with code `PUBLICATION_REF_UPDATE_FAILED` whose
+  `meta.originalError` is a `GitProtocolError` or on the list. Every other failure at
+  those steps now rejects. On unreleased `main` each of these gave
+  `attempt-journal-unavailable` or `retention-unavailable` instead:
+
+  - a defect (`TypeError`, `RangeError`) or a thrown non-error;
+  - corruption, such as `PersistenceError` `E_MISSING_OBJECT`, and every git-cas code
+    other than the one above, integrity errors included;
+  - a retry wrapper around a defect or corruption, and an exhausted retry whose last
+    attempt failed with something not on the list, such as `resource temporarily
+    unavailable` from a failed spawn: the journal reads only the last attempt's cause;
+  - the journal's retry policy timing out (`OperationPolicyTimeoutError`);
+  - `PUBLICATION_REF_UPDATE_FAILED` around a defect, a non-error, another class or no
+    original error, and a bare `GitProtocolError`;
+  - an error a fast-import writer creates above the support host. The frontier-anchor
+    writer (`GitFastImportCommitWriter`, which runs on every write whose frontier gained a
+    head) and the support-page writer (`GitFastImportTreeWriter`) re-type an exit-128
+    failure, for example a permission failure, as `PersistenceError` `E_REF_IO`, and that
+    error rejects;
+  - a construction ref that holds no object id;
+  - an error neither adapter can identify.
+
+  A rejection at the journal step has reserved nothing. Before a rejection while support
+  is built, the write cancels its reservation; if the cancel itself fails, the call still
+  rejects with the original failure. Once custody confirms the cancel, the slot is free,
+  and the write releases the support construction ref and removes its attempt record,
+  each best effort. If custody cannot confirm the cancel, or the removal fails, the
+  record stays and the recovery sweep finishes the attempt, so attempt records and
+  retention slots stay accounted for. The construction ref
+  (`refs/warp-local/<graph>/observations/construction/<id>`) can stay behind, however,
+  when its release meets a held ref lock or the cancel acknowledgement is lost, because
+  the recovery sweep does not release it. `main` leaves it the same way through the
+  sweep. On unreleased `main` a failure while support was built gave
+  `retention-unavailable` and left the record and the reserved slot for the sweep. A
+  `retention-unavailable` from unavailable support, a held construction ref lock
+  included, keeps the attempt record and its reserved slot until the recovery sweep
+  finishes the attempt. A failure of the custody ledger itself still gives
+  `retention-unavailable`, whatever its type.
 - Generated writer ids, default strand names, fork names, index-verification
   seeds, and sync request nonces now come from the runtime's injected entropy
   source instead of host crypto globals. Their formats and validation are
@@ -331,6 +382,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   When #1052 Slice 3b lands, a read will retain, at about 30 objects and one
   ref, only when its query asks for a Coordinate
   ([#1080](https://github.com/git-stunts/git-warp/issues/1080)).
+- Document what a caller does when `AuthoredWarp.reconcile` returns `null`.
+  `null` never means that the write did not publish. The `reconcile` JSDoc and
+  [Operations: When `reconcile` returns `null`](docs/operations/README.md#when-reconcile-returns-null)
+  give each path to `null` and its caller action. On one path a sweep finished
+  the attempt because its `reported` mark was not saved, for example because a
+  lock that a concurrent `git gc` held on the attempt ref outlasted the retries.
+  The outcome is then unknown: do not submit the intent again until a read of the
+  graph shows that its effect is absent
+  ([#1125](https://github.com/git-stunts/git-warp/issues/1125)).
 - Adopt published `@git-stunts/git-cas` 7.2.0, compressing the reservation index
   to shortest unshared route prefixes so a native ledger update writes ~log16(records)
   trees instead of 64 ([#1080](https://github.com/git-stunts/git-warp/issues/1080)).
@@ -372,6 +432,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Release maintainers open the release-prep PR with a body from
+  `scripts/release-pr/ComposeReleasePullRequest.ts`. The helper requires the exact number
+  of the release goalpost issue (`--goalpost 804`) and writes `Goalpost: #804`, so the
+  required `PR Issue Reference` check passes when the PR opens. The body has no closing
+  keyword, so the merge leaves the goalpost open. A unit test runs the hosted check's own
+  script against the generated body. Ordinary PRs do not change
+  ([#804](https://github.com/git-stunts/git-warp/issues/804)).
+- Observer-bound Optic reads of node presence and node properties
+  ([#1052](https://github.com/git-stunts/git-warp/issues/1052)). `warp.forObserver(observer)`
+  returns an `ObservedWarp` for an `ObserverIdentity`, and
+  `Optic(view).forPurpose(purpose).node(subject)` or `.node(subject).prop(key)` builds an
+  `OpticQuery`. Its `read()` returns an `OpticObservation` that streams `OpticReading` values
+  and settles to one `OpticReceipt`, whose status is an `OpticReceiptStatus`: `completed`,
+  `cancelled`, `refused`, `failed` or `budget-exhausted`. A completed receipt has no
+  `Coordinate` yet. `Warp.close()` cancels the reads it holds and waits for reads that are
+  starting.
+  The injected port decides each read before anything is read, through the new
+  `WarpAccessPort.authorizeRead(request)`. Its `WarpReadRequest` names the graph, observer,
+  `Purpose`, question, subject, key and requested `ReadBudget`, so a port can allow one
+  subject or property and refuse another. It returns a `WarpReadGrant` or a
+  `WarpAccessDenied`. The default `authorizeRead` refuses every read, so an existing port
+  must override it to allow reads.
+  A read reads the subject's record only, and does no repair, checkpoint, fork or
+  whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
+  `budget-exhausted`. The `work` limit is validated but not enforced yet.
+  A granted read can write refs. On a graph that has no refs under `refs/warp/<graph>/`, it
+  writes the substrate marker `refs/warp/<graph>/substrate-version`. When writer patches are
+  not yet folded into the read cone, it folds them and moves `refs/warp/<graph>/cone/head`.
+  The write path writes the same refs. A refused read writes nothing.
+  The package root adds the values `Optic`, `ObserverIdentity`, `Purpose`, `ReadBudget`,
+  `WarpReadGrant` and `OpticReceipt`, and the types `ObservedWarp`, `OpticQuery`,
+  `WarpReadRequest`, `OpticReceiptStatus`, `OpticObservation` and `OpticReading`.
+- Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
+  builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
+  setting gives its tests no network, so in that service no test can reach the host
+  checkout or a real remote. Other services that run the slim image keep their own
+  network settings. As a separate guarantee, the slim image build now fails if any
+  repository under `/app`, bare or with a working tree, has a Git remote, so the image
+  ships with no configured remote.
 - `Warp.open(address, access, { logger })` accepts an optional `LoggerPort`, now exported from
   the package root with the `LogFields`, `LogFieldValue` and `WarpOpenOptions` types. The `warn`
   removal policy reports to it, and a logger that throws or rejects cannot affect a write. Without a
@@ -391,14 +490,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   first read. Both used to fail with an untyped git-cas error.
   See [Retained graph manifests](docs/topics/retained-manifests.md)
   ([#815](https://github.com/git-stunts/git-warp/issues/815)).
+- Add the internal liveness selection plane over the cone basis
+  ([#816](https://github.com/git-stunts/git-warp/issues/816), slice S1). The cone fold now keeps
+  the live dots of each OR-Set in the new `selection` record family, under "selection geometry v1:
+  chunk 65536, block 1024": a directory of the chunks of 65,536 ordinals that have a dot with an
+  owner, 256 entries to a page, each with a 64-bit mask of its blocks that have a live member; and
+  one record per block of 1,024 ordinals, its members stored as a canonical 128-byte bitset. A patch
+  rewrites only the blocks of the dot pages it changes; a patch that only sets properties writes
+  none. A stored bitset or mask of the wrong length is refused as corrupt. The record trie moves to
+  layout 5. A layout-4 cone head refuses with `E_CONE_LAYOUT_UNSUPPORTED` and is not rebuilt
+  automatically: a write to that lane throws and stores nothing, so submit it again after you
+  delete the lane's clone-local refs under `refs/warp/<graph>/cone/`; git-warp then folds the lane
+  again from the writer chains. A revert does not undo layout 5: older code refuses a layout-5 head,
+  so a revert needs the same deletion. No published release wrote layout 4. See
+  [Selection blocks](docs/topics/retained-manifests.md#selection-blocks).
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
   `warp.as(writer).execute(intent)`: cone writes through durable observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns
   `RetainedWriteReceipt`, `UnretainedWriteReceipt`, `UnpublishedWriteReceipt` or
   `IndeterminateWriteReceipt`; only the retained one has a `Coordinate`.
   `AuthoredWarp.reconcile` asks again after an indeterminate or unretained write, and
-  `AuthoredWarp.stage` stages text. `Warp` has no reads until
-  [#1052](https://github.com/git-stunts/git-warp/issues/1052)
+  `AuthoredWarp.stage` stages text
   ([#1051](https://github.com/git-stunts/git-warp/issues/1051)).
 - Add the private causal-cone engine foundation: validated records, incremental
   folding and ingest, admission indexes, concurrency/plurality, scoped bases,
@@ -453,6 +565,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Index shard writers and readers share one bound, so no writer stores an
+  index shard file that its reader refuses
+  ([#1159](https://github.com/git-stunts/git-warp/issues/1159)). The bound
+  is 16 MiB and 2,000,000 CBOR items, with depth 34 and 1,000,000 entries in
+  one container. It applies to the logical bitmap index, node lifecycle and
+  node property shards that checkpoints and session materialization retain,
+  to the in-memory view index, and to the legacy commit-DAG reader. The depth
+  holds every property value that the patch codec reads back: a patch is read
+  at depth 32 and adds 3 levels around a value, so a value can be nested 29
+  levels deep, and a property shard adds 5 levels around it. A writer refuses
+  a shard above the bound with `IndexError` `E_INDEX_SHARD_TOO_LARGE` (bytes)
+  or `E_INDEX_SHARD_MALFORMED` (structure). The readers refuse one in two
+  ways:
+  - The index store (`decodeShard`, `decodeShardAt`, `scanShards`,
+    `openShardAt`), which the materialization, property and logical index
+    readers use, and the in-memory view index give the same `IndexError`
+    codes, also when the content-addressed store refuses a page for its size.
+  - The checkpoint neighbourhood reader, and the checkpoint fact reader for
+    node lifecycle shards, decode the bytes themselves at the same bound and
+    give `MessageCodecError` `E_CBOR_DECODE_BOUNDS`. Bytes that they read
+    through `openShardAt` stop there first, with `E_INDEX_SHARD_TOO_LARGE`; a
+    checkpoint shard stored as a direct asset stops with
+    `E_BYTE_COLLECTION_LIMIT`. The fact reader reads meta and property shards
+    through the index store and reports `E_INDEX_SHARD_MALFORMED` there as
+    `QueryError` `E_OPTIC_NO_BOUNDED_BASIS` (reason `checkpoint-shard-invalid`).
+    The legacy `BitmapIndexReader` reports a refused shard as
+    `ShardCorruptionError` (reason `decode_error`) in strict mode, and logs it
+    and reads the shard as empty in lenient mode.
+
+  Before, the writer admitted 16 MiB and every reader decoded with the 5 MiB
+  default bound: two hub nodes whose ids share a shard key, with 654,322
+  neighbours each, gave a checkpoint whose neighbourhood reads failed with
+  `E_CBOR_DECODE_BOUNDS`, and the in-memory view index failed on its next
+  incremental update. Other repository blobs keep the 5 MiB default.
+  Measured decode memory for one file: about 66 MiB of heap for 17.6 MB of
+  bitmap entries (782,385 items), and about 205 MiB for 19.4 MB of 2.58
+  million small items; a file within the bound holds at most 2,000,000
+  items. The property root now has the structure limits of the logical index
+  root: depth 34 in place of 64 (its readers enforced 32, so a value nested
+  more than 27 levels deep was written but not read back), and 1,000,000
+  entries and 2,000,000 items in place of 100,000 and 1,000,000.
+
+  The in-memory view index now refuses at build a shard above the bound. A
+  runtime whose view index holds one marks the index degraded and logs only
+  the warning `index build failed`; its property and neighbour reads then scan
+  the materialized state instead of the index. Before, the view index had no
+  bound at build.
+
+  Rollback: a checkpoint written by this version can hold property shards
+  that readers before it, v20.0.0 included, refuse for the nodes in them. The
+  older readers refuse a shard with more than 100,000 entries in one
+  container (the new bound allows 1,000,000), for example a node with more
+  than 100,000 properties, or with more than 1,000,000 items, with
+  `E_INDEX_SHARD_MALFORMED`. They also decode at
+  5 MiB and depth 32, so they refuse a shard above 5 MiB, or one that holds a
+  value nested more than 27 levels deep, with `E_CBOR_DECODE_BOUNDS`.
+- A neighbour read no longer expands an edge bitmap into an array and a
+  `Set` ([#1159](https://github.com/git-stunts/git-warp/issues/1159)). The
+  in-memory view index (`LogicalIndex.getEdges`) iterates the bitmap, or
+  tests the nodes that the index knows for membership when the bitmap names
+  more ids; the legacy `BitmapIndexReader` tests the nodes of the meta shards
+  it scans; and the incremental purge of a removed node iterates its peers.
+  Memory therefore follows the smaller of the bitmap and the known nodes.
+  Result order is unchanged. Before, an admitted edge bitmap of 2^24 + 65,536
+  values (3,635 bytes) made `BitmapIndexReader` throw an untyped `RangeError`,
+  and one of 2^32 values (925,700 bytes) allocated about 2.5 GiB before it
+  failed; a 1 GiB container killed the process. Measured after the change, a
+  read of that bitmap against a small graph completes with about 155 MiB of
+  resident memory.
+- The Roaring bitmap class that the loader returns no longer extends the
+  library class ([#1159](https://github.com/git-stunts/git-warp/issues/1159)).
+  It wraps one library bitmap and exposes only the declared bitmap members and
+  the two boundary statics (`deserialize`, `deserializeAlive`). Before, every
+  bitmap was a library instance, so its inherited `deserialize` loaded bytes
+  without the shard boundary, including the library's unsafe frozen formats,
+  and statics such as `from` and `fromRange` were reachable. No call site used
+  them.
+- A checkpoint neighbourhood cursor at global id 4,294,967,295 over an edge
+  bitmap that holds every id ends the read
+  ([#1159](https://github.com/git-stunts/git-warp/issues/1159)). roaring-wasm
+  returns a rank modulo 2^32, so the label restarted at its first candidate.
 - The slim Node 22 test image makes copied source readable to every user. Before, a host
   umask such as `027` kept file modes like `640` in the image, and tests that run a child
   process as an unprivileged user could not import the source
@@ -469,7 +662,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adds two anchor commits and one carrier, however many writers the graph has, unless
   the writer IDs are chosen to collide in one bucket; then it costs about the same as
   before: one commit for each 63 heads, plus a branch anchor and the carrier (68 commits
-  for 4,096 IDs in one bucket, against 66 before). The
+  for 4,096 IDs in one bucket when the first head of that bucket moves, against 66
+  before; moving its last head adds 3). The
   writer chains, the fold, the readings and the documented `git fetch` recipe do not
   change, and no patch, receipt, dot or tombstone is retired. The cause
   `retention-refused-writer-limit` and the repair `compact_writer_frontier` are gone. A
@@ -486,24 +680,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`settlement-unverified`) or its Coordinate later reports `history-missing`; the
   patch, its dots and the writer chains are not affected. Two writes that build the same
   anchors at once can also fail on a keep-file race when `fastimport.unpackLimit` or
-  `transfer.unpackLimit` is lowered (7 of 100 races under a global
-  `transfer.unpackLimit=1` in a review run); the losing write fails before it publishes,
+  `transfer.unpackLimit` is lowered (7 of 100 races in a review run, with
+  `transfer.unpackLimit=1` in the repository's configuration); the losing write fails
+  before it publishes,
   and nothing is corrupted. The plumbing gives no way to set the limit per process. The
   custody carrier format changes with this; it was not in a release.
 - The package's internal HTTP sync client, which `syncWith` uses, no longer reads a
   response of any size ([#1135](https://github.com/git-stunts/git-warp/issues/1135)).
   v21.0.0 has no public HTTP sync route; see the
   [v21 migration guide](docs/migrations/v21/README.md#http-sync-authentication).
-  Before, the client read the whole body with `response.json()` and no byte limit, so
-  a faulty or hostile peer could make it hold any amount of data in memory. The client
-  now reads at most
-  512 MiB (536,870,912 bytes, `DEFAULT_MAX_SYNC_RESPONSE_BYTES`) and refuses a larger
-  response before it parses it: from a decimal `Content-Length` over the limit, or when
-  the streamed body passes the limit, because the header can be absent or wrong. The
-  refusal is a `SyncError` with code `E_SYNC_RESPONSE_TOO_LARGE`, and `syncWith` does
-  not retry it. No option changes the limit. It is at the JavaScript string limit that
-  already bounded a response, so it refuses no response of ASCII JSON that a Node client
-  could decode before. See
+  Before, the client read the whole body with `response.json()`, with no limit on the
+  bytes that it read. The client now reads at most 512 MiB (536,870,912 bytes,
+  `DEFAULT_MAX_SYNC_RESPONSE_BYTES`) and refuses a larger response before it parses it:
+  from a decimal `Content-Length` over the limit, or when the streamed body passes the
+  limit, because the header can be absent or wrong. The refusal is a `SyncError` with
+  code `E_SYNC_RESPONSE_TOO_LARGE`, and `syncWith` does not retry it. No option changes
+  the limit. The limit bounds the bytes that the client reads, not the memory that it
+  uses: decoding an accepted response can take several times the response size. The
+  limit is at the Node 22 JavaScript string limit that already bounded a response, so it
+  refuses no response of ASCII JSON that a Node client could decode before. See
   [Sync: HTTP sync response limit](docs/topics/sync.md#http-sync-response-limit) for the
   measured basis.
 - Refuse a `NodeRemove` without `node`, or an `EdgeRemove` without `from`,
@@ -536,12 +731,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nodes in the graph. Lifecycle shards and the receipt move to schema 3 (a
   record gains a field; the receipt keys do not change), and schema 2 roots
   are still read. A node that is removed and re-added many times grows its
-  own record, as its trie leaf already does. One path is not fixed: a
-  session seeded from a state that holds the tombstone without the add drops
-  that tombstone, so the element is alive again when the add arrives. For
-  example, a host that receives the remove through `syncWith`, creates a
-  checkpoint, and then receives the add reports the element alive
-  ([#1153](https://github.com/git-stunts/git-warp/issues/1153)). Earlier
+  own record, as its trie leaf already does. A session seeded from a state
+  that holds the tombstone without the add is fixed separately (see the
+  #1153 entry below). Earlier
   versions can have stored the wrong state of a full replay in the
   checkpoint and in retained materializations, and the fix does not repair
   them. On an affected repository using the default Git storage
@@ -551,7 +743,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from history. A still-open host can retain the wrong state after both refs
   are deleted. The materializations cache ref is shared across graphs;
   preserve all writer refs and history, and close all runtimes using the
-  repository. This procedure does not cover custom state-snapshot caches
+  repository. This procedure does not cover custom state-snapshot caches.
+  It rebuilds the state from the writer refs, and sync writes no writer
+  ref, so it loses every patch that the host received only through
+  `syncWith`; where the checkpoint still holds such a patch's effect,
+  deleting it discards the only local copy. On such a host, use the
+  procedure in the #1153 entry below instead
   ([#1119](https://github.com/git-stunts/git-warp/issues/1119)).
 - Refuse a patch in which a remove lists an observed dot that the same patch
   adds to a different element, with `CrossOwnerRemoveError`
@@ -559,6 +756,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sync ingress. No git-warp writer produces this shape. A remove that lists
   another element's dot from an earlier patch is not refused yet
   ([#1120](https://github.com/git-stunts/git-warp/issues/1120)).
+- Refuse a sync response patch whose `ops` is not an array with `PatchError`
+  (`E_PATCH_OPS`) again. After
+  [#1116](https://github.com/git-stunts/git-warp/pull/1116), `applySyncResponse`
+  threw a bare `TypeError` for it. Sync ingress also checks op types again
+  before it hydrates ops, as it did before #1116: a patch that carries an
+  unrecognised op type, or a canonical-only `NodePropSet` or `EdgePropSet`, is
+  refused with `SchemaUnsupportedError` even when that op or another op in the
+  patch has malformed fields, or holds a remove that lists a dot that the same
+  patch adds to a different element. After #1116 such a patch was refused with
+  `PatchError` (`E_PATCH_MALFORMED` or `E_PATCH_CROSS_OWNER_REMOVE`). An op
+  element that is `null` or `undefined` and comes before the unrecognised op
+  still gives a bare `TypeError`, as before #1116. In every case the whole
+  response is refused and the caller's state does not change.
+- Refuse to write a node lifecycle receipt (`life_receipt.cbor`) under a schema
+  other than 3, the schema that this runtime writes, with `WarpError`
+  (`E_INDEX_SHARD_SCHEMA`). A schema-2 receipt can still be read. No git-warp
+  writer builds a schema-2 receipt; before, the index encoder would have written
+  one unchanged, and so marked a root whose lifecycle shards hold schema-3
+  records as schema 2.
+- Keep a removed node or edge removed on Git storage when a materialize
+  starts from a state that holds the remove's tombstone but not the add it
+  observed. Sync applies patches with the in-memory reducer, so a host that
+  receives a remove through `syncWith` before its add holds such a
+  tombstone, and its checkpoint stores it. A session seeded from that state
+  (a checkpoint, a replay basis or a state-cache snapshot), or reopened on
+  retained trie roots beside it, copied entries only, so the tombstone was
+  lost: the materialized state dropped it, and the element came back in
+  `materialize()`, the cached state and `hasNode` when the add arrived
+  later, for example by a ref fetch. The bounded checkpoint-tail node read
+  already answered removed. The reducer frame now keeps such tombstones
+  beside its session: an add of one of their dots arrives tombstoned, as in
+  the in-memory reducer, and the projected state lists them again, so the
+  next checkpoint, replay basis and snapshot keep them. `materialize()` and
+  the cached state now agree with the in-memory reducer, and so does
+  `hasNode` once the host has materialized at that frontier. A host that has
+  not materialized since the add arrived answers `hasNode` from a bounded
+  replay of its writer refs; sync writes no writer ref, so that replay does
+  not hold a remove that arrived only through `syncWith`. No trie, state or
+  index format changes; the `full-v7` state already stores a tombstone that
+  no entry holds. A tombstone that is not a canonical dot (a sync peer's
+  malformed remove) is skipped, because no add can carry it. This fix does
+  not repair a state that an earlier version (v20.0.0, or a v21 build
+  before this fix) stored after such a materialize, in a retained
+  materialization or a later checkpoint: there the element is still alive.
+  The procedure below applies when a host that received patches through
+  `syncWith` reads a removed node or edge as alive, while a host that holds
+  every writer ref reads it removed. Verified on Git storage in the default
+  configuration, for nodes and edges: close the runtime hosts that use the
+  repository; from a peer that has them, fetch the writer refs of every
+  writer whose patches this host received through `syncWith`, for example
+  `git fetch <peer> 'refs/warp/<graph>/writers/*:refs/warp/<graph>/writers/*'`;
+  then reopen the hosts and run `materialize()`. The remove then replays
+  from history, the element is removed in `materialize()` and `hasNode`,
+  and the next `createCheckpoint()` stores the tombstone. No ref needs to be
+  deleted. Do not use the #1119 procedure here: it rebuilds the state from
+  the writer refs, which do not hold a remove that arrived only through
+  sync, so the element stays alive. Custom state-snapshot caches and HTTP sync were
+  not tested. See [Operations: A removed element is alive again after
+  sync](docs/operations/README.md#a-removed-element-is-alive-again-after-sync)
+  ([#1153](https://github.com/git-stunts/git-warp/issues/1153)).
 - A rebuilt cone head no longer names a tree that a concurrent `git gc` deletes, unless
   that GC selects what to delete while the rebuild's fast-import process runs or prunes
   with `--prune=now`. `git fast-import` uses an object that it finds in any pack, a
