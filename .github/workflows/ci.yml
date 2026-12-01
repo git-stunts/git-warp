@@ -381,7 +381,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Pipe-sensitive attachment integration test, then BATS
+      - name: Neighbor-provider contract, pipe-sensitive attachment integration test, then BATS
         run: npm run test:integration:attachment-bats
 
   test-docs-units:
