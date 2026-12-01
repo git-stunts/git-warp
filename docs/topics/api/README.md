@@ -841,8 +841,11 @@ small on purpose:
   is visible to `harness.runtime`.
 - `harness.close()` closes the runtime first and then removes the repository.
   Concurrent calls get the same promise, and a call after a successful close
-  resolves without doing anything again. If a close fails, the next call tries
-  again.
+  resolves without doing anything again. The repository is removed even when
+  the runtime close fails, and `close()` then rejects with that failure. After
+  a failed close, the next call runs both steps again: a failed repository
+  removal is retried, but `Runtime` does not retry a failed release of its
+  resources, so the runtime step reports the same failure again.
 - If the runtime does not open, for example because `writer` is not a valid
   writer identity, the harness removes the repository and rejects.
 - `createRuntimeHarnessWithHost(options, host)` takes the repository and runtime

@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GitStorage, RetainedWriteReceipt, Runtime, Warp, WarpAccessPort, WarpAddress, WarpWriteGrant, type Lane } from '../../../index.ts';
 import { createEntityAdmissionInventoryObserver, intent } from '../../../advanced.ts';
 import {
@@ -78,6 +78,21 @@ describe('RuntimeHarness supported contract (#1250)', () => {
 
     expect(opened).toHaveLength(1);
     await expect(laneAtRemoval).rejects.toThrow('Runtime is closing or closed');
+  });
+
+  it('removes the repository when the runtime close fails, rejects, and runs both steps on the next call', async () => {
+    const harness = await createRuntimeHarness({ writer: 'agent-1' });
+    const failure = new Error('release failed');
+    const close = vi.spyOn(Runtime.prototype, 'close').mockRejectedValue(failure);
+    try {
+      await expect(harness.close()).rejects.toBe(failure);
+      await expect(stat(harness.at)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(harness.close()).rejects.toBe(failure);
+      expect(close).toHaveBeenCalledTimes(2);
+    } finally {
+      close.mockRestore();
+    }
+    await expect(harness.close()).resolves.toBeUndefined();
   });
 
   it('gives concurrent close calls one close', async () => {

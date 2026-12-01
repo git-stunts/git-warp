@@ -448,8 +448,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([#1250](https://github.com/git-stunts/git-warp/issues/1250), decided on
   [#1122](https://github.com/git-stunts/git-warp/issues/1122)): a new real-Git repository
   per harness at `harness.at`, a `Runtime` open on it, a `close()` that closes the runtime
-  before it removes the repository (concurrent calls share one close; a failed close can be
-  retried), and no repository left behind when the runtime does not open. The API topic page
+  before it removes the repository (concurrent calls share one close; after a failed close the next call
+  retries the repository removal), and no repository left behind when the runtime does not open. The API topic page
   lists it and says what is implementation; the v21 migration guide summarizes it.
   `RuntimeHarness.contract.test.ts` pins each item. The harness is supported, not unstable.
 - `/testing` exports `overrideWarpComposition(access, options)` and its
