@@ -23,6 +23,13 @@ const DENO_IMPORT_MAP_SCHEMA = z.object({
   imports: z.record(z.string(), z.string()),
 });
 
+const PACKAGE_LOCK_SCHEMA = z.object({
+  packages: z.record(z.string(), z.object({ version: z.string().optional() })),
+});
+
+const PLUMBING_PACKAGE = '@git-stunts/plumbing';
+const PLUMBING_INSTALL_PATH = /(?:^|\/)node_modules\/@git-stunts\/plumbing$/u;
+
 const SHARED_RUNTIME_DEPENDENCIES: readonly string[] = [
   '@git-stunts/git-cas',
   '@git-stunts/plumbing',
@@ -76,6 +83,24 @@ describe('dependency hygiene', () => {
     for (const heading of DECLARATION_README_HEADINGS) {
       expect(readme).toContain(heading);
     }
+  });
+
+  it('locks exactly one @git-stunts/plumbing copy, shared by git-warp and git-cas', () => {
+    // git-cas recognises plumbing errors with instanceof; a nested second copy breaks that.
+    const reader = new PackedArtifactBoundaryAdapter();
+    const packageFile = reader.read(fileURLToPath(repoPath('package.json')), PACKAGE_FILE_SCHEMA);
+    const lock = reader.read(fileURLToPath(repoPath('package-lock.json')), PACKAGE_LOCK_SCHEMA);
+
+    const plumbingCopies = Object.entries(lock.packages)
+      .filter(([installPath]) => PLUMBING_INSTALL_PATH.test(installPath))
+      .map(([installPath, entry]) => ({ installPath, version: entry.version }));
+
+    expect(plumbingCopies).toEqual([
+      {
+        installPath: `node_modules/${PLUMBING_PACKAGE}`,
+        version: requireEntry(packageFile.dependencies, PLUMBING_PACKAGE),
+      },
+    ]);
   });
 
   it('keeps Deno on the same schema and git storage ranges as the package manifest', async () => {

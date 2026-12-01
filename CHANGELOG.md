@@ -96,18 +96,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Depend on `@git-stunts/plumbing` `4.0.0-rc.1` exactly, in `package.json` and in the Deno
-  test import map (`test/runtime/deno/deno.json`), which `test/unit/scripts/dependency-hygiene.test.ts`
-  keeps on the same range. git-warp's own code needs no change for 4.0.0: it does not
-  retry plumbing timeouts, it reads every stream it opens, it accepts 64-digit object ids
-  already, its CLI's `SIGINT` and `SIGTERM` listeners are ordinary `process.once()` listeners
-  that plumbing counts on Node, and it has no custom command runner. git-warp hands its
-  plumbing to `@git-stunts/git-cas`, whose 7.2.0 release still requires plumbing `^3.3.3`, so
-  npm installs a second, 3.3.3 copy for git-cas. git-cas then fails to recognise the 4.0.0
-  error classes (`GitProtocolError`, `GitObjectMissingError`) by `instanceof`: a broken mktree
-  pipe is not retried, and a missing object is not reported as `GIT_OBJECT_NOT_FOUND`. Until a
-  git-cas release accepts plumbing 4.0.0, `mktree-session-recovery.test.mjs` and
-  `GitRetainedGraphManifest.test.ts` fail.
+- Depend on `@git-stunts/plumbing` `4.0.0-rc.1` and `@git-stunts/git-cas` `8.0.0-rc.1`
+  exactly, in `package.json` and in the Deno test import map (`test/runtime/deno/deno.json`),
+  which `test/unit/scripts/dependency-hygiene.test.ts` keeps on the same ranges. git-warp's own
+  code needs no change for plumbing 4: it does not retry plumbing timeouts, it reads every
+  stream it opens, it accepts 64-digit object ids already, its CLI's `SIGINT` and `SIGTERM`
+  listeners are ordinary `process.once()` listeners that plumbing counts on Node, and it has no
+  custom command runner. git-warp hands its plumbing instance to git-cas, which recognises
+  plumbing's errors (`GitProtocolError`, `GitObjectMissingError`) by `instanceof`, so both must
+  share one installed plumbing copy. git-cas 7.2.0 required plumbing `^3.3.3` and made npm nest
+  a second, 3.3.3 copy, under which a broken mktree pipe was not retried and a missing object
+  was not reported as `GIT_OBJECT_NOT_FOUND`. git-cas 8.0.0-rc.1 requires `^4.0.0-rc.1`, so the
+  lock resolves one deduplicated 4.0.0-rc.1 copy, and `dependency-hygiene.test.ts` fails if the
+  lock ever nests a second copy. git-cas 8 also starts `readBlobStream()`'s one-shot
+  `git cat-file blob` lazily, on first read; git-warp's only caller,
+  `GitCasGraphReaderAdapter.readBlob()`, reads the stream to completion at once, so it is
+  unaffected. git-cas 8 keeps the stored data format, and 7.x readers accept the manifests it
+  writes.
 - Bound crash recovery's publication probe and the writer frontier
   ([#1075](https://github.com/git-stunts/git-warp/issues/1075)). The probe
   reads a writer chain in one `git log` (three Git processes a probe, however
