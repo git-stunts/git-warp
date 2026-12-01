@@ -159,8 +159,11 @@ It returns the read's lane, writer, outcome and checkpoint identity
 (`substrate.identity`), and the Git object IDs that identity names.
 
 - It accepts a receipt that a runtime read issued in the same process.
-  Provenance is not stored with a receipt, so a receipt that was saved,
-  copied or decoded is refused with `E_RECEIPT_PROVENANCE_UNAVAILABLE`.
+  Provenance is not stored with a receipt. A value that is not a `ReadReceipt`
+  instance, such as a plain-object copy (`{ ...receipt }`) or a decoded JSON
+  receipt, is refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`. A `ReadReceipt`
+  instance that no runtime issued in this process is refused with
+  `E_RECEIPT_PROVENANCE_UNAVAILABLE`.
 - It refuses a write or join receipt with `E_RECEIPT_INSPECTION_UNSUPPORTED`.
   The `write` and `join` variants of `ReceiptInspection` and
   `ReceiptSubstrateInspection` are removed. v20 returned write receipts from

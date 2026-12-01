@@ -107,6 +107,12 @@ describe('receipt diagnostics', () => {
     expect(Object.isFrozen(inspection.substrate)).toBe(true);
   });
 
+  it('refuses a plain-object copy of an issued read receipt as unsupported', async () => {
+    const receipt = await issuedReadReceipt(MemoryStorage.create());
+
+    expect(() => inspectReceipt({ ...receipt } as never)).toThrow(expect.objectContaining({ code: 'E_RECEIPT_INSPECTION_UNSUPPORTED' }));
+  });
+
   it('rejects receipts that were not issued by a Runtime', () => {
     expect(() => inspectReceipt(unissuedReadReceipt())).toThrow('Receipt was not issued by a Runtime');
   });
