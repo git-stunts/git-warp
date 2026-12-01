@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `/diagnostics` `inspectReceipt` inspects read receipts only
+  ([#1251](https://github.com/git-stunts/git-warp/issues/1251), decided on
+  [#1122](https://github.com/git-stunts/git-warp/issues/1122)). A write or join receipt is
+  refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`, and the `write` and `join` variants of
+  `ReceiptInspection` and `ReceiptSubstrateInspection` are removed; 19
+  `public-surface-ratchet` rows shrink. No supported consumer used them: provenance lives
+  only in the issuing process, so no saved or historical receipt could reach them;
+  `git warp receipt show`, the migration commands and MCP do not import `/diagnostics`; and
+  v21 has no public write or join receipt they accepted. The internal write and join runtimes
+  no longer record diagnostic provenance, and the internal `Receipt` union is deleted. The
+  read path, with its checkpoint identity, is unchanged. The v21 migration guide states the
+  inspection boundary.
 - Remove the whole-state `Observer` fold: `accumulate()`, `emit()`, `readingEnvelope()`,
   and the `ObserverAccumulation`, `ObserverEmission` and `ObserverReadingEnvelope` classes
   ([#1223](https://github.com/git-stunts/git-warp/issues/1223)). The fold listed every
@@ -440,6 +452,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   retried), and no repository left behind when the runtime does not open. The API topic page
   lists it and says what is implementation; the v21 migration guide summarizes it.
   `RuntimeHarness.contract.test.ts` pins each item. The harness is supported, not unstable.
+- `/testing` exports `overrideWarpComposition(access, options)` and its
+  `WarpCompositionOverrideOptions` type ([#1249](https://github.com/git-stunts/git-warp/issues/1249),
+  decided on [#1122](https://github.com/git-stunts/git-warp/issues/1122)). A test can replace
+  the clock, the attempt-id source (a function that returns each 32-character hex id, so a
+  package consumer needs no internal class), the retention slot limit and a custody wrapper
+  for the Warps that later open with one access port. The packed-artifact smoke writes
+  through the installed package with a deterministic attempt source. The seam left
+  production composition: the values are a validated `WarpCompositionOverrides` class, and the export refuses an access
+  value that is not a `WarpAccessPort` (`E_WARP_COMPOSITION_ACCESS`) and unknown or
+  ill-typed options (`E_WARP_COMPOSITION_OVERRIDES`). No other entry point exports it.
+  `ObservationCustodyPort.attempts` now declares its generator completion types, so the
+  export adds no `public-surface-ratchet` row.
 - Release maintainers open the release-prep PR with a body from
   `scripts/release-pr/ComposeReleasePullRequest.ts`. The helper requires the exact number
   of the release goalpost issue (`--goalpost 804`) and writes `Goalpost: #804`, so the
@@ -1122,6 +1146,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Override `tar` to 8.0.4 under `@mapbox/node-pre-gyp` for GHSA-25mm-r35j-6hgm (high,
+  synchronous unpack never completes after a failing entry)
+  ([#1262](https://github.com/git-stunts/git-warp/issues/1262)). No 7.x release is patched,
+  so the override leaves node-pre-gyp's `^7.4.0` range. Only the development package tracer
+  reaches it; it is not in the published dependency tree.
 - Update the development dependency `ws` from 8.22.1 to 8.23.1 for GHSA-37g9-w4hg-h9qr
   (high, memory exhaustion through automatic pong responses)
   ([#1257](https://github.com/git-stunts/git-warp/issues/1257)). Only `puppeteer-core`

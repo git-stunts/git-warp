@@ -152,14 +152,12 @@ async function obstructedWriteReceipt(
     throw error;
   }
   const prepared = requirePreparedWriteAttempt(attempt, error);
-  const receipt = await createObstructionReceipt({
+  return await createObstructionReceipt({
     write,
     prepared,
     recoveryEvidence,
     obstruction: failure,
   });
-  write.context.bindReceipt(receipt, { operation: 'write', patchSha: undefined });
-  return receipt;
 }
 
 async function createObstructionReceipt(
@@ -218,10 +216,10 @@ function missingPublishedBasisError(): WarpError {
 async function derivedWriteReceipt(
   fields: PublishedWriteFields & PublishedWriteAttempt,
 ): Promise<TimelineWriteReceipt<WriteIntentInput>> {
-  const { runtime, context, sequence, publication } = fields;
+  const { runtime, sequence } = fields;
   const evidence = await committedWriteEvidence(fields);
   const occurrences = publishedEntityOccurrences(fields, evidence);
-  const receipt = new TimelineWriteReceipt({
+  return new TimelineWriteReceipt({
     lane: runtime.worldlineName,
     writer: runtime.writerId,
     intent: sequence.input,
@@ -229,8 +227,6 @@ async function derivedWriteReceipt(
     evidence,
     ...(occurrences.length === 0 ? {} : { occurrences }),
   });
-  context.bindReceipt(receipt, { operation: 'write', patchSha: publication.sha });
-  return receipt;
 }
 
 function publishedEntityOccurrences(

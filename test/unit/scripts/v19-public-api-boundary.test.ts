@@ -291,14 +291,14 @@ describe('v19 public API boundary', () => {
     );
   });
 
-  it('keeps testing limited to the explicit Runtime harness', () => {
+  it('keeps testing limited to the Runtime harness and the composition override', () => {
     const surface = moduleSurface('testing.ts');
     expect(surface.starExports).toEqual([]);
     expect(surface.valueExports).toEqual(
-      sorted(['createRuntimeHarness', 'createRuntimeHarnessWithHost'])
+      sorted(['createRuntimeHarness', 'createRuntimeHarnessWithHost', 'overrideWarpComposition'])
     );
     expect(surface.typeExports).toEqual(
-      sorted(['RuntimeHarness', 'RuntimeHarnessHost', 'RuntimeHarnessOptions'])
+      sorted(['RuntimeHarness', 'RuntimeHarnessHost', 'RuntimeHarnessOptions', 'WarpCompositionOverrideOptions'])
     );
   });
 
