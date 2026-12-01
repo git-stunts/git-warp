@@ -41,7 +41,7 @@ representations; schema generation belongs at transport boundaries.
 | `WarpAddress` | `of(storage, name)` validates the storage/name pair | Reject malformed or reserved names; contains no writer or observer |
 | `Warp` | `open(address, access)` opens resources; `forObserver(identity)`, `as(writer)`, `close()` | `access` is an injected `WarpAccessPort`; opening does not grant data access and changes nothing in the repository. The write path opens in the first granted `execute` or `reconcile` (#1078) |
 | `ObservedWarp` | Returned only by `forObserver`; accepted by `Optic`; `fork(coordinate)` | Binds an observer identity; current rights are checked on execution |
-| `AuthoredWarp` | Returned only by `as`; `execute(intentOrIntents): Promise<WriteReceipt>`, `settle(plan)` | Authorizes the writer and operation; `execute` obtains its own bounded admission observation and returns the write receipt variant specified in section 7. While it fixes the basis or reads the premise records, an unavailable store returns `UnpublishedWriteReceipt`, and invalid input, a throwing injected access port, a defect, a broken invariant, corruption or a store failure the adapter cannot identify as transient rejects. The attempt-journal and custody-support steps are not yet classified by type (#1109). Before those steps, a granted `execute` or `reconcile` opens the Warp's write path if it is not open yet; any failure there rejects, an unavailable store included, and the next granted operation tries the open again (#1078) (section 11) |
+| `AuthoredWarp` | Returned only by `as`; `execute(intentOrIntents): Promise<WriteReceipt>`, `settle(plan)` | Authorizes the writer and operation; `execute` obtains its own bounded admission observation and returns the write receipt variant specified in section 7. While it fixes the basis, reads the premise records, saves the attempt record or builds the attempt's support, an unavailable store returns `UnpublishedWriteReceipt`, and invalid input, a throwing injected access port, a defect, a broken invariant, corruption or a store failure the adapter cannot identify as transient rejects (#1079, #1109). Before those steps, a granted `execute` or `reconcile` opens the Warp's write path if it is not open yet; any failure there rejects, an unavailable store included, and the next granted operation tries the open again (#1078) (section 11) |
 | `ObserverIdentity` | `of(namespace, subject)` validates a principal name | A name is not an authentication credential or a grant |
 | `Purpose` | `of(namespace, name, version)` will validate a registered purpose identifier (#1052) | Will refuse unknown or undeclared purposes by policy. There is no runtime purpose registry; the runtime-backed `Purpose` class arrives with caller-supplied purposes in #1052 (section 11) |
 | `ReadBudget` | `of(limits)` validates named finite limits for records, emitted bytes, and work | Invalid limits fail construction; execution accounts for aggregate work |
@@ -79,6 +79,31 @@ Root exports provide these application constructors and type contracts.
 `/diagnostics` may inspect public receipts and typed failures. It does not expose
 storage maintenance as an application capability.
 
+**Location, graph, and writer layers.** The handles above sit on three causal
+layers. None of them is a public capability.
+
+1. **Location.** `GitStorage` names one repository's object store and refs.
+   Warp data lives only under `refs/warp/<graph>/…` (`REF_PREFIX` in
+   `src/domain/utils/RefLayout.ts`), never under `refs/heads/`. The checked-out
+   Git branch has no effect on a Warp, and all worktrees of one repository see
+   the same graphs. A worktree is only a path that `GitStorage` resolves.
+2. **Graph.** One repository holds many named graphs. `WarpAddress.of(storage,
+   name)` selects one. It has exactly these two fields and never gains a writer
+   or an observer. A graph has a mainline and Strands; an Optic binds to one of
+   them and does not switch (section 8).
+3. **Writer chain.** Each writer appends patches only to its own
+   `refs/warp/<graph>/writers/<writer_id>`. Each patch carries its writer,
+   Lamport tick, and version-vector context. The graph's state at a basis is the
+   deterministic CRDT join of all writer chains.
+
+This is why authorship attaches only at `as(writer)`. A write extends one writer
+chain, so it needs location, graph, and writer. A read observes the join of all
+chains, so it never names a writer and never appends a patch (section 3). A read
+does name an observer: `forObserver(identity)` binds the standpoint to which
+authorization, purpose, and budget apply (section 5). Writer and observer are
+separate identities. The writer says whose chain a patch extends; the observer
+says who may see which answer. `open` takes neither.
+
 ## 3. One application journey
 
 This is target syntax, not a runnable example of today's package. The application
@@ -103,16 +128,20 @@ for await (const reading of observation) {
   display(reading);
 }
 const receipt = await observation.receipt;
-if (receipt instanceof CompletedObservationReceipt) {
-  saveToken(receipt.coordinate.toString());
+if (receipt.status === 'completed') {
+  recordObservation(receipt);
 }
 await warp.close();
 ```
 
-The example's successful receipt has a Coordinate. A typed failure before an
+In the initial read slice (`#1052`), `observation.receipt` resolves to an
+`OpticReceipt` whose `status` is `'completed'`, `'cancelled'`, `'refused'`,
+`'failed'`, or `'budget-exhausted'` without a `Coordinate`. When a read explicitly
+requests Coordinate retention (`#1080` and the follow-on `#1052` slice), a
+retained completed receipt carries a `Coordinate`; a typed failure before an
 observation can be established need not fabricate one. Application branching
-uses the validated outcome variant before accessing success-only fields;
-`display` and `saveToken` are application-owned presentation and persistence.
+uses the validated outcome before accessing status-specific fields;
+`display` and `recordObservation` are application-owned presentation and persistence.
 Expected denials and operational failures are returned as validated variants;
 exceptions are reserved for programmer misuse or broken runtime invariants.
 Closing a Warp closes its owned live handles and streams, not the persisted
@@ -230,6 +259,48 @@ Charge logical work consistently for the represented question, including work
 represented by a reused memo. Actual I/O, memory pressure, and elapsed time belong
 in separately bounded execution diagnostics. A physical failure produces its own
 failed attempt; it cannot manufacture a successful canonical observation receipt.
+
+**The question plan as a structural observer.** The `Observer` plan that
+`witness(observer)` accepts is a structural observer
+S = (O, 𝓑_S, M_S, K_S, E_S) in the sense of Observer Geometry I (definition
+*structural-observer*). The plan parts already exist in
+`src/domain/services/query/`; the fold parts belong to the `witness(observer)`
+executor:
+
+| Part | Meaning | Owner |
+| --- | --- | --- |
+| O | Projection: which distinctions enter the trace, and which are forgotten | `match`, `expose`, and `redact` on `Observer`, described by `ObserverPlan` |
+| 𝓑_S | Basis: the native distinctions in which the reading is stated | `ObserverBasis` |
+| M_S | Observational state space: the memory carrier | `witness(observer)` executor (#1052) |
+| K_S | Update rule: one fold step per witnessed trace | `witness(observer)` executor (#1052) |
+| E_S | Emission map: the accumulated description made available | `witness(observer)` executor (#1052), emitting Readings |
+
+Accumulation is a left fold from an initial state m₀ over a prefix chain
+p₀ ⪯ … ⪯ pₙ: xᵢ = O(pᵢ), mᵢ₊₁ = K_S(mᵢ, xᵢ), and x̂ᵢ = E_S(mᵢ₊₁). A memoryless
+observer, whose emission is its trace, is the exact one-shot question:
+`node(id)`, `prop(key)`, or `edge(id)`. Neighborhood and traversal pages are
+accumulative observers over a bounded cone. OG-I puts no algebraic structure on
+M_S: it is a state space, not a monoid. Join order and commutativity belong to
+the writer-chain join (section 2), not to the observer.
+
+This contract bounds the tuple; it does not add a second vocabulary. The
+question and the effective aperture bound where O and 𝓑_S apply. The budget and
+the declared support requirements bound how far K_S may reach. The observer's
+stable identity and version (the `Observer` row in section 2) name the tuple, so
+a memo can answer only the same S (section 5).
+
+The fold streams. The executor applies K_S as the cone source yields each
+trace, within the read's budget, and never collects the visible node or edge set
+before the first step. Budget exhaustion ends the fold with a typed exhausted
+receipt. The earlier `Observer.accumulate()` fold enumerated the whole visible
+node set first and read each node's properties. After that node loop it took the
+length of `getEdges()` and folded it in with `includeEdges()`, so its reading
+carried an edge count. [#1223](https://github.com/git-stunts/git-warp/issues/1223)
+removed that fold so that nothing builds on that path. Edge traces are therefore
+fold input as well as node traces: a reading that reports edges must fold each
+edge trace that the cone source yields, under the same budget, instead of
+counting a collected edge array. The order of node and edge traces in the cone
+source is a decision for the `witness(observer)` executor (#1052).
 
 ## 5. Authorization before evaluation
 
@@ -556,9 +627,10 @@ with the bytes the legacy deletion frees. Measure again after #1054. If #1052
 still needs more, it deletes the legacy code it replaces in its own PR, or it gets
 a separate budget decision.
 
-**Pre-permission I/O.** At the basis-open and premise-read steps, only an
-unavailable store gives a typed failure result instead of a rejection. The
-attempt-journal and custody-support steps are not yet classified by type (#1109).
+**Pre-permission I/O.** Four steps run before publication permission: the basis
+open, the premise read, the attempt-journal save and the custody-support build. At
+each of them, only an unavailable store gives a typed failure receipt instead of a
+rejection: #1079 classified the first two steps, and #1109 the last two.
 
 **Opening the write path is outside that rule (#1078).** A
 Warp opens its write path (the cone with its substrate marker, custody with its
@@ -582,10 +654,11 @@ was published in either case, so both are safe to retry; a `policy-mismatch` onl
 rejects again. On `main` before #1078 these
 failures rejected `Warp.open`, where no receipt rule applied.
 
-"Unavailable" is a positive verdict: the cone store adapter (`GitConeStoreHost`)
-gives it only to a failure it can identify as transient, as its real producer
-throws it, and nothing else. The list (`TRANSIENT_PERSISTENCE_CODES` and
-`TRANSIENT_HOST_ERRORS` in that file) is exactly:
+"Unavailable" is a positive verdict. The cone store adapter (`GitConeStoreHost`),
+the write-attempt journal when it saves a record (`GitWriteAttemptJournalAdapter`)
+and the observation support adapter (`GitObservationSupportHost`, #1109) give it
+only to a failure they can identify as transient, as it reaches them, and nothing
+else. The list (`isTransientGitFailure` in `GitTransientFailure.ts`) is exactly:
 
 - `PersistenceError` `E_REF_IO`, a ref the history adapter cannot lock or read for
   permission (decided 2026-11-08, since a retry can clear it);
@@ -604,26 +677,80 @@ store adapter, including the plumbing calls fast-import makes through the host: 
 held lock during fast-import gives `write-basis-unavailable`. The host turns those
 into `ConeStoreUnavailableError`, which carries the failure as its `cause`. An error
 that `GitFastImportTreeWriter` creates above the host is not on the list and rejects,
-for example an `E_REF_IO` it re-types from an exit-128 failure. Every failure from
-the patch feed or the writer's runtime host rejects, transient or not. Classifying
-those sources is #1109. Domain code dispatches on that class with `instanceof`, never on a
-message. The cause stays on the error and off the public receipt, whose `cause` is a
-policy-safe string (decided 2026-11-08). #1107 will report the underlying cause
-through the injected logger; until then the underlying host failure is not recorded.
-A `GitProtocolError` rejects (decided 2026-11-08, option A): a crashed `git` process
-and a truncated object look the same, git-cas has already retried it once on the
-object-session path, and on other paths it cannot be identified as transient.
+for example an `E_REF_IO` it re-types from an exit-128 failure. The support host
+works the same way for both of its fast-import writers: `GitFastImportTreeWriter`
+(support pages) and `GitFastImportCommitWriter` (frontier anchors, #1197). So an
+exit-128 failure that either writer re-types, for example a permission failure
+re-typed as `PersistenceError` `E_REF_IO`, rejects at the support step; on unreleased
+`main` it gave `retention-unavailable`. Every failure
+from the patch feed or the writer's runtime host rejects, transient or not; those
+sources are not classified by type yet. The journal and support adapters raise
+`WriteAttemptJournalUnavailableError` and `ObservationSupportUnavailableError`, which
+also carry the failure as their `cause`. Domain code dispatches on these classes with
+`instanceof`, never on a message. The cause stays on the error and off the public
+receipt, whose `cause` is a policy-safe string (decided 2026-11-08). #1107 will report
+the underlying cause through the injected logger; until then the underlying host
+failure is not recorded. A `GitProtocolError` rejects (decided 2026-11-08, option A): a
+crashed `git` process and a truncated object look the same, git-cas has already
+retried it once on the object-session path, and on other paths it cannot be identified
+as transient.
+
+A real held ref lock reaches the journal and support steps in an envelope outside the
+list, and each such envelope also counts as unavailable (decided 2026-11-17 on #1109):
+
+- **D1, journal.** The history adapter retries a ref update, so a held lock on the
+  attempt record ref arrives as `OperationPolicyExhaustedError` whose `cause` is
+  `GitRepositoryLockedError`. The journal adapter treats a retry wrapper as unavailable
+  when its typed `cause` is on the list. A retry wrapper around a defect or around
+  corruption still rejects.
+- **D2, support (amended 2026-11-17).** git-cas reports a held lock on the support
+  construction ref as a `CasError` with code `PUBLICATION_REF_UPDATE_FAILED`, which
+  keeps the failure of its ref update as `meta.originalError`. git-cas wraps any such
+  failure in that code, a JavaScript defect included, so the support host treats the
+  code as unavailable only when `meta.originalError` is a `GitProtocolError` (a failed
+  git process, as the held lock gives) or is on the list. That is the support step's
+  form of `E_REF_IO`. Around a `TypeError`, a `RangeError`, a thrown non-error, any
+  other class, or no original error at all, the code rejects. The host reads only
+  types and the typed code, never a message. Every other git-cas code keeps its class,
+  so an integrity error such as `GIT_OBJECT_NOT_FOUND` stays corruption and rejects, and
+  a bare `GitProtocolError` that git-cas does not wrap in this code still rejects.
 
 - `AuthoredWarp.execute()` returns `UnpublishedWriteReceipt` with
   `write-basis-unavailable` when the store is unavailable while it fixes the write
   basis, and with `write-premise-unavailable` while it reads the premise records.
   Nothing was reserved or published at either step, so the receipt is true. An
   expected write refusal met while reading keeps its own cause and repair hints.
-- The attempt-journal and custody-support steps still give
-  `attempt-journal-unavailable` or `retention-unavailable` for any failure, defects
-  included, until #1109 classifies them by type. Nothing was published at those
-  steps either, but a `retention-unavailable` attempt can keep its saved attempt
-  record, and a reserved retention slot, until the recovery sweep finishes it.
+- It returns `attempt-journal-unavailable` when the store is unavailable while it
+  saves the attempt record, a held lock on that record's ref included (D1). Nothing
+  was saved, reserved or published.
+- It returns `retention-unavailable` when the store is unavailable while custody
+  builds or checks the attempt's support (#1109), a held lock on the construction ref
+  included (D2), and when the custody ledger does not
+  answer a reserve, inspect, prepare or arm step. The custody ledger adapter still
+  turns every failure of its own into that answer, whatever its type. Nothing was
+  published, but the attempt record stays saved and a retention slot can stay
+  reserved until the recovery sweep finishes the attempt. The receipt does not claim
+  that nothing was reserved.
+- At the journal and support steps, every other failure rejects (#1109): a defect
+  (`TypeError`, `RangeError`), a thrown non-error, corruption such as a
+  `PersistenceError` `E_MISSING_OBJECT`, a retry wrapper around a defect or around
+  corruption, an exhausted retry whose last attempt failed with something not on the
+  list (D1 reads only the last attempt's cause), the journal's retry policy timing out
+  (`OperationPolicyTimeoutError`), every git-cas code except
+  `PUBLICATION_REF_UPDATE_FAILED` around a failed git process or a listed failure at
+  the support step, an error a fast-import writer creates above the support host, a
+  construction ref that holds no object id, and an error the adapter cannot identify.
+  A rejection at the journal step has reserved nothing; a record whose save landed
+  before the failure is finished by the recovery sweep. Before a rejection while
+  support is built or checked, the write cancels its reservation; if the cancel
+  itself fails, the call still rejects with the original failure. Once custody confirms
+  the cancel, the slot is free, and the write releases the construction ref and
+  removes the attempt record, each best effort. A cancel that custody cannot confirm,
+  or a removal that fails, keeps the record, and the recovery sweep finishes the
+  attempt: attempt records and retention slots stay accounted for. The construction
+  ref (`refs/warp-local/<graph>/observations/construction/<id>`) can stay behind when
+  its release meets a held ref lock or the cancel acknowledgement is lost, because the
+  recovery sweep does not release it; `main` leaves it the same way.
 - **Corruption rejects** (decided 2026-11-08). At the basis-open and premise-read
   steps, every store failure the adapter cannot identify as transient rejects,
   having published nothing. That includes a `ConeRecordError` (a stored record that
@@ -640,8 +767,8 @@ object-session path, and on other paths it cannot be identified as transient.
   `WriteHistoryCorruptError`, not as a missing-basis refusal, because materializing
   cannot repair it. Only a writer with no history to observe (`E_PATCH_NO_STATE`)
   keeps the missing-basis refusal. Every failure from the patch feed or the writer's
-  runtime host also rejects at those steps, transient or not, until #1109 classifies
-  them, and so does an error that `GitFastImportTreeWriter` creates above the host.
+  runtime host also rejects at those steps, transient or not, and so does an error
+  that `GitFastImportTreeWriter` creates above the host.
 - The injected `WarpAccessPort` is a caller-owned capability, not a store. If it
   throws, the operation rejects and publishes nothing.
 - #1052 must give an Optic read the same rule: an unavailable store before read

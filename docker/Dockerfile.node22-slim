@@ -63,6 +63,32 @@ RUN git init -q \
   && git config user.name "Git Warp Container" \
   && git add -A \
   && git commit --allow-empty -m "seed git-warp" >/dev/null
+# Hermetic invariant: no repository under /app may carry a Git remote, so nothing
+# in the image can fetch from or push to the host checkout or a real remote. The
+# tracked-files context and .dockerignore already keep host .git directories out;
+# this check fails the build loudly if a remote ever slips in anyway.
+# A Git directory is any directory with HEAD, objects/ and refs/: the .git of a
+# working tree or a bare repository. find passes each path as an argument, so
+# no character in a path (newline included) splits or rewrites it; paths are
+# printed as literal printf data. A find or git failure fails the build instead
+# of reading as "no remote".
+RUN set -eu; \
+  found=$(mktemp); \
+  find /app -type f -name HEAD -exec sh -euf -c ' \
+    found=$1; shift; \
+    for head in "$@"; do \
+      gitdir=${head%/HEAD}; \
+      if [ ! -d "$gitdir/objects" ] || [ ! -d "$gitdir/refs" ]; then continue; fi; \
+      names=$(git --git-dir="$gitdir" remote); \
+      for name in $names; do printf "%s: %s\n" "$gitdir" "$name" >> "$found"; done; \
+    done' sh "$found" {} +; \
+  if [ -s "$found" ]; then \
+    printf 'FATAL: hermetic image contains a git remote:\n' >&2; \
+    cat "$found" >&2; \
+    exit 1; \
+  fi; \
+  rm -f "$found"; \
+  echo "[hermetic] verified: no git remotes present in image"
 RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /app/dist/bin/git-warp.js "$@"' > /usr/local/bin/git-warp \
   && chmod +x /usr/local/bin/git-warp
 ENV GIT_STUNTS_DOCKER=1

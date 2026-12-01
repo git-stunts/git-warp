@@ -151,6 +151,9 @@
     "uninstall:git-warp": "bash scripts/uninstall-git-warp.sh",
     "test:node22": "docker compose -f docker/docker-compose.test.yml --profile node22 run --build --rm test-node22",
     "test:integration:ci": "bash scripts/run-in-docker.sh sh -c 'vitest run test/integration --exclude test/integration/api/content-attachment.test.ts --maxWorkers=2 && vitest run test/integration/api/content-attachment.test.ts --maxWorkers=1 \"$@\"' --",
+    "test:integration:shard": "bash scripts/run-in-docker.sh sh -c 'vitest run test/integration --exclude test/integration/api/content-attachment.test.ts --exclude test/integration/application/WriterFrontierConvergence.integration.test.ts --maxWorkers=2 \"$@\"' --",
+    "test:integration:convergence": "bash scripts/run-in-docker.sh sh -c 'vitest run test/integration/application/WriterFrontierConvergence.integration.test.ts \"$@\"' --",
+    "test:integration:attachment-bats": "bash scripts/run-in-docker.sh sh -c 'vitest run test/contract/NeighborProviderPort.contract.test.ts && vitest run test/integration/api/content-attachment.test.ts --maxWorkers=1 && bats test/bats/ \"$@\"' --",
     "test:node22:ci": "bash scripts/run-in-docker.sh sh -c 'sh -c '\"'\"'npm run test:local && npm run test:integration:ci && bats test/bats/'\"'\"' \"$@\"' --",
     "test:bun": "docker compose -f docker/docker-compose.test.yml --profile bun run --build --rm test-bun",
     "test:deno:smoke": "docker compose -f docker/docker-compose.test.yml --profile deno run --build --rm test-deno bash scripts/smoke-deno-packed.sh",
@@ -164,7 +167,8 @@
     "typecheck:surface": "npm run build --silent && node scripts/check-dts-surface.ts",
     "ratchet:snapshot": "bash scripts/run-in-docker.sh --snapshot -- sh -c 'node scripts/ratchet-snapshot.ts \"$@\"' --",
     "ratchet:delta": "node scripts/ratchet-delta.ts",
-    "test:attachment-memory": "bash scripts/RunAttachmentMemoryWitness.sh"
+    "test:attachment-memory": "bash scripts/RunAttachmentMemoryWitness.sh",
+    "test:selection-memory": "bash scripts/RunSelectionMemoryWitness.sh"
   },
   "dependencies": {
     "@flyingrobots/bijou": "^7.2.0",

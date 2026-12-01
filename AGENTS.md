@@ -159,16 +159,13 @@ DTO and stop there**. Do not hallucinate fake domain models.
     Taskalisk does not read labels. It reads `.status` (`active`, `parked`,
     or `blocked`) in the issue frontmatter, so set both when the state
     changes.
-  - `area:*` answers where the work primarily lives. Prefer one of `area:api`,
-    `area:runtime`, `area:storage`, `area:query`, `area:sync`, `area:docs`,
-    `area:testing`, `area:tooling`, `area:release`, or `area:architecture`.
   - GitHub Milestones own release targeting. Do not create release-target
     labels for new work.
 
 - Legacy planning labels are migration-only. Do not add `lane:bad-code`,
   `lane:cool-ideas`, `lane:release`, `lane:v*`, `release-home:v*`,
-  `feature:*`, `legend:*`, `blocked`, or `work-in-progress` to new issues
-  unless a cleanup cycle is deliberately migrating or removing them.
+  `feature:*`, `legend:*`, `area:*`, `blocked`, or `work-in-progress` to new
+  issues unless a cleanup cycle is deliberately migrating or removing them.
 - Canonical replacements:
 
   | Legacy label | Replacement |
@@ -182,7 +179,7 @@ DTO and stop there**. Do not hallucinate fake domain models.
   | `work-in-progress` | `status:active` |
   | no legacy workflow label | `status:available` |
   | `release-home:vX.Y.Z` / `lane:vX.Y.Z` | GitHub Milestone `vX.Y.Z` |
-  | `feature:*` / `legend:*` | One `area:*` label, with doctrine in the body |
+  | `feature:*` / `legend:*` / `area:*` | No label; write the subsystem and doctrine in the body |
 
 - `.coderabbit.yaml` stops CodeRabbit from applying issue labels and review
   labels, so issue labels stay under human control. It does not override
@@ -255,8 +252,8 @@ DTO and stop there**. Do not hallucinate fake domain models.
 - Each typed template presets `priority:later` and `status:available`; the
   Feature and Bug templates also preset their `type:*`. `priority:later` is a
   placeholder, not a triage result: the filer must correct it. Also add the
-  `area:*` label and, where the template could not preset it, the `type:*`
-  label, and assign the GitHub Milestone.
+  `type:*` label where the template could not preset it, and assign the GitHub
+  Milestone.
 - Dependencies live only in the frontmatter. *A blocks B* means that B's
   `.blocked_by` names A: A must be closed (for code work, merged on `main`)
   before B is correct. Containers never block and are never blocked. Labels,
@@ -328,15 +325,29 @@ they do not repeat these rules.
 
 ### Scope and review size
 
-- A defect found while a PR is under review gets its own issue. If its fix needs
-  a design choice, a time-boxed Spike measures the options first. Do not widen
-  the PR under review until the design is measured and decided.
+- A defect found while a PR is under review gets its own issue when it is
+  outside the scope that the PR's linked issue declares. If the PR has no
+  linked issue, or the issue declares no scope, the PR's diff is the scope.
+  Fix valid review findings inside that scope in the PR. If a new issue's fix
+  needs a design choice, a time-boxed Spike measures the options first. Do not
+  widen the PR under review until the design is measured and decided.
 - Size the review to the risk. A docs-only or test-only PR needs a Baker Street
   triage case. A PR that changes runtime semantics, persistence, the wire
   format, the public surface, or security needs a standard case. A PR that
   changes only tooling, CI, or scripts needs a focused case. The merge gate
   requires a current case decision READY and green CI for the exact head to be
   merged. After new commits, reassess the case and record which head it covers.
+- A review approval carries to a new head when the new commits only merge
+  `main` without a conflict resolution: the change against the merge base is
+  the same (`git diff $(git merge-base origin/main <head>) <head>` has the same
+  `git patch-id --stable` at both heads). Record the carry in a PR comment that
+  names both heads and the patch id. Only CI must rerun. Any other new commit
+  needs a new review of the new head.
+- `main` uses a GitHub merge queue (#1231): up to five pull requests build
+  and merge together, by merge commit, once each head is green
+  (`HEADGREEN`). The CI and link-check workflows run on `merge_group`. Add a
+  ready pull request with `gh pr merge <N> --merge` (it joins the queue); a
+  queued change merges only after its queue run passes.
 
 ## Engineering Doctrine
 
@@ -457,9 +468,19 @@ they do not repeat these rules.
   (unpacked bytes, packed bytes, and entry count) are a budget that every PR
   shares. Before you open a PR, run
   `bash scripts/run-in-docker.sh npm run check:package-payload` and state the
-  deltas in the PR body. PR CI fails over the limit (`preflight`, `type-firewall-packed-consumer`,
-  and the BATS cases in `test-node (22)`). Do not raise the limit. A PR that does
-  not fit waits for headroom or frees bytes itself.
+  deltas in the PR body. PR CI fails over the limit (`type-firewall-packed-consumer`,
+  the BATS cases in the `test-attachment-bats` lane of `test-node (22)`, and
+  `preflight` on release PRs). Do not raise the limit. A PR that does not fit
+  waits for headroom or frees bytes itself.
+- CI test plan: a pull request whose every changed path is a document
+  (Markdown outside `test/`, anything under `docs/` or `.github/ISSUE_TEMPLATE/`,
+  `LICENSE`, `NOTICE`) skips the integration, BATS, Bun, Deno, and coverage
+  jobs and runs only the unit tests that name a changed document
+  (`scripts/ci/CiTestPlan.ts`). Pushes to `main`, tags, and merge-queue runs
+  always run every job. Outside docs-only PRs, the unit suite runs once per
+  change, inside `coverage-threshold`; a docs-only PR skips that job and runs
+  its selected unit tests in `test-docs-units`. A document that a non-unit test
+  source names, or an empty change, gets the full plan.
 
 ## Release Hygiene
 

@@ -15,15 +15,24 @@ COPY --from=node22 /usr/local/bin/npx /usr/local/bin/npx
 COPY --from=node22 /usr/local/lib/node_modules /usr/local/lib/node_modules
 ENV DEBIAN_FRONTEND=noninteractive
 ENV DENO_DIR=/deno-dir
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    curl \
-    git \
-    g++ \
-    make \
-    python3 \
-    unzip \
-    && rm -rf /var/lib/apt/lists/*
+# apt retries each download, and if archive.ubuntu.com or security.ubuntu.com
+# stays unreachable (as on 2026-12-01 from GitHub's runners), installs again
+# through Azure's public Ubuntu mirror, which serves the same pockets.
+RUN set -eu; \
+    apt_install() { \
+      apt-get -o Acquire::Retries=3 update \
+      && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+        ca-certificates curl git g++ make python3 unzip; \
+    }; \
+    if ! apt_install; then \
+      echo 'Ubuntu mirror unreachable; retrying through azure.archive.ubuntu.com' >&2; \
+      sed -i \
+        -e 's|http://archive.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' \
+        -e 's|http://security.ubuntu.com/ubuntu|http://azure.archive.ubuntu.com/ubuntu|g' \
+        /etc/apt/sources.list.d/ubuntu.sources; \
+      apt_install; \
+    fi; \
+    rm -rf /var/lib/apt/lists/*
 RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
   && case "${arch}" in \
     amd64) deno_arch="x86_64" ;; \

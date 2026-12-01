@@ -13,7 +13,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Release prep only. A release PR comes from a release/vX.Y.Z branch
+  # (.github/RELEASE.md). Every other PR gets the same lint, typecheck, unit,
+  # and package-payload gates from the CI workflow, without this job's second
+  # copy of the unit suite.
   preflight:
+    if: ${{ startsWith(github.head_ref, 'release/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
