@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Remove the whole-state `Observer` fold: `accumulate()`, `emit()`, `readingEnvelope()`,
+  and the `ObserverAccumulation`, `ObserverEmission` and `ObserverReadingEnvelope` classes
+  ([#1223](https://github.com/git-stunts/git-warp/issues/1223)). The fold listed every
+  visible node before its first step. Nothing in the package called it, but its types were
+  reachable from `./advanced` through the legacy `captureCoordinate` and `Coordinate`
+  path that #1054 retires; eight `public-surface-ratchet` rows shrink. The structural fold
+  moves to the `witness(observer)` executor, which must stream over a budgeted cone source
+  (#1052). The receipt anchor type moves into `GitWarpReceiptEnvelopeBoundary.ts`.
 - Remove the legacy write, strand and settlement capabilities of `Runtime` and `Lane`
   ([#1054](https://github.com/git-stunts/git-warp/issues/1054)). Write with
   `warp.as(writer).execute(intent)`. `Runtime` keeps only the read path until #1052 adds
@@ -431,6 +439,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The slim Node 22 test image makes copied source readable to every user. Before, a host
+  umask such as `027` kept file modes like `640` in the image, and tests that run a child
+  process as an unprivileged user could not import the source
+  ([#1221](https://github.com/git-stunts/git-warp/issues/1221)).
 - A clone that holds more than 4,096 writer chains writes again
   ([#1197](https://github.com/git-stunts/git-warp/issues/1197)). Before, a frontier past
   the writer limit, from first writes that new writers made at the same time or from
@@ -874,6 +886,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Update development dependencies for two new advisories
+  ([#1237](https://github.com/git-stunts/git-warp/issues/1237)): `cross-spawn`
+  7.0.6 to 7.1.2 (GHSA-ghv9-86vm-4v8m, critical) and the `@vercel/nft` `glob`
+  override from 14.0.3 to 14.0.7 (GHSA-qxr8-q827-836c, moderate). Neither
+  package is in the published dependency tree.
 - Bound the CBOR that git-warp reads through git-cas's CBOR codec. Asset manifests, Merkle
   sub-manifests, bundle descriptors and trust records now pass the same decode limits as
   git-warp's other repository blobs before cbor-x reads them: 5 MiB, depth 32, 1,000,000
