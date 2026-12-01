@@ -196,6 +196,17 @@ export async function addAndListTodos(at: string): Promise<string[]> {
 }
 ```
 
+## Testing harness
+
+`@git-stunts/git-warp/testing` keeps `createRuntimeHarness` and
+`createRuntimeHarnessWithHost` in v21. Test suites can rely on this: each
+harness has its own real-Git repository at `harness.at`; `harness.runtime` is a
+`Runtime` open on it; `harness.close()` closes the runtime and then removes the
+repository; and a runtime that does not open leaves no repository behind. The
+repository location and its Git configuration are not part of the contract
+([#1250](https://github.com/git-stunts/git-warp/issues/1250)). Writes in a test
+go through `Warp`, as in the example above, opened at `harness.at`.
+
 ## HTTP sync authentication
 
 v21.0.0 has no public HTTP sync client or server. No package entry point
