@@ -96,6 +96,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Depend on `@git-stunts/plumbing` `4.0.0-rc.1` exactly, in `package.json` and in the Deno
+  test import map (`test/runtime/deno/deno.json`), which `test/unit/scripts/dependency-hygiene.test.ts`
+  keeps on the same range. git-warp's own code needs no change for 4.0.0: it does not
+  retry plumbing timeouts, it reads every stream it opens, it accepts 64-digit object ids
+  already, its CLI's `SIGINT` and `SIGTERM` listeners are ordinary `process.once()` listeners
+  that plumbing counts on Node, and it has no custom command runner. git-warp hands its
+  plumbing to `@git-stunts/git-cas`, whose 7.2.0 release still requires plumbing `^3.3.3`, so
+  npm installs a second, 3.3.3 copy for git-cas. git-cas then fails to recognise the 4.0.0
+  error classes (`GitProtocolError`, `GitObjectMissingError`) by `instanceof`: a broken mktree
+  pipe is not retried, and a missing object is not reported as `GIT_OBJECT_NOT_FOUND`. Until a
+  git-cas release accepts plumbing 4.0.0, `mktree-session-recovery.test.mjs` and
+  `GitRetainedGraphManifest.test.ts` fail.
 - Bound crash recovery's publication probe and the writer frontier
   ([#1075](https://github.com/git-stunts/git-warp/issues/1075)). The probe
   reads a writer chain in one `git log` (three Git processes a probe, however
