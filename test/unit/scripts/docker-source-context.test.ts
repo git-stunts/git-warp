@@ -129,6 +129,7 @@ describe('Docker source context', () => {
   it.each([
     { name: 'a bare repository', repository: 'fixtures/origin.git', bare: true },
     { name: 'a working tree whose path holds sed metacharacters', repository: 'fixture|copy&more', bare: false },
+    { name: 'a bare repository whose path holds a newline', repository: 'fixtures/origin\ncopy.git', bare: true },
   ])('fails the remote check for $name that keeps a remote', ({ repository, bare }) => {
     const app = mkdtempSync(join(tmpdir(), 'hermetic-app-'));
     try {
