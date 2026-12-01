@@ -1,0 +1,5 @@
+# Every PR adds bullets to the CHANGELOG.md "Unreleased" section. A union
+# merge keeps the lines from both sides, so concurrent PRs do not conflict on
+# it. If two branches edit the same existing bullet, both versions survive;
+# review the merged section.
+CHANGELOG.md merge=union

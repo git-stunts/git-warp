@@ -96,6 +96,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `CHANGELOG.md` merges with Git's union driver (`.gitattributes`), so
+  concurrent PRs that add entries no longer conflict on it. `AGENTS.md` now
+  says that valid review findings inside a PR's declared scope are fixed in
+  that PR.
 - Bound crash recovery's publication probe and the writer frontier
   ([#1075](https://github.com/git-stunts/git-warp/issues/1075)). The probe
   reads a writer chain in one `git log` (three Git processes a probe, however
