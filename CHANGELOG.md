@@ -1126,6 +1126,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Update the development dependency `ws` from 8.22.1 to 8.23.1 for GHSA-37g9-w4hg-h9qr
+  (high, memory exhaustion through automatic pong responses)
+  ([#1257](https://github.com/git-stunts/git-warp/issues/1257)). Only `puppeteer-core`
+  reaches it, inside its `^8.22.0` range. It is not in the published dependency tree.
+- Move the scoped `minimatch` overrides for `eslint`, `@eslint/config-array`,
+  `@typescript-eslint/typescript-estree` and `markdownlint-cli` from 11.0.3 to 11.0.10
+  ([#1246](https://github.com/git-stunts/git-warp/issues/1246)), for GHSA-cf2h-pxjq-68xw
+  (high, quadratic compile time for long wildcard patterns in 11.0.0 to 11.0.6). The four
+  nested copies now dedupe to the hoisted 11.0.10. All are development tools; none is in
+  the published dependency tree. minimatch 11.0.7 and later refuse an over-budget
+  `**/..` split with a `RangeError` instead of truncating it, so
+  `test/fixtures/minimatch-security-probe.mjs` now checks both sides of the budget: a
+  split that fits compiles within it, and one that does not is refused.
 - Update development dependencies for two new advisories
   ([#1237](https://github.com/git-stunts/git-warp/issues/1237)): `cross-spawn`
   7.0.6 to 7.1.2 (GHSA-ghv9-86vm-4v8m, critical) and the `@vercel/nft` `glob`
