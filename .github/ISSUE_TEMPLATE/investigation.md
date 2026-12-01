@@ -39,8 +39,7 @@ docs/plans/README.md#task-plan-house-format.
 If you have one question, file Research instead.
 Labels: add exactly one type:*. This card has no type:* label of its own: use the
 type of the work it gates, usually type:debt or type:feature (type:docs for
-documentation work). Keep one status:* and one priority:*, and add one
-area:*. The preset priority:later is a placeholder: correct it. Assign the
+documentation work). Keep one status:* and one priority:*. The preset priority:later is a placeholder: correct it. Assign the
 GitHub Milestone that owns this work. Write "none" or "not applicable,
 because X" instead of padding a section.
 -->

@@ -159,16 +159,13 @@ DTO and stop there**. Do not hallucinate fake domain models.
     Taskalisk does not read labels. It reads `.status` (`active`, `parked`,
     or `blocked`) in the issue frontmatter, so set both when the state
     changes.
-  - `area:*` answers where the work primarily lives. Prefer one of `area:api`,
-    `area:runtime`, `area:storage`, `area:query`, `area:sync`, `area:docs`,
-    `area:testing`, `area:tooling`, `area:release`, or `area:architecture`.
   - GitHub Milestones own release targeting. Do not create release-target
     labels for new work.
 
 - Legacy planning labels are migration-only. Do not add `lane:bad-code`,
   `lane:cool-ideas`, `lane:release`, `lane:v*`, `release-home:v*`,
-  `feature:*`, `legend:*`, `blocked`, or `work-in-progress` to new issues
-  unless a cleanup cycle is deliberately migrating or removing them.
+  `feature:*`, `legend:*`, `area:*`, `blocked`, or `work-in-progress` to new
+  issues unless a cleanup cycle is deliberately migrating or removing them.
 - Canonical replacements:
 
   | Legacy label | Replacement |
@@ -182,7 +179,7 @@ DTO and stop there**. Do not hallucinate fake domain models.
   | `work-in-progress` | `status:active` |
   | no legacy workflow label | `status:available` |
   | `release-home:vX.Y.Z` / `lane:vX.Y.Z` | GitHub Milestone `vX.Y.Z` |
-  | `feature:*` / `legend:*` | One `area:*` label, with doctrine in the body |
+  | `feature:*` / `legend:*` / `area:*` | No label; write the subsystem and doctrine in the body |
 
 - `.coderabbit.yaml` stops CodeRabbit from applying issue labels and review
   labels, so issue labels stay under human control. It does not override
@@ -255,8 +252,8 @@ DTO and stop there**. Do not hallucinate fake domain models.
 - Each typed template presets `priority:later` and `status:available`; the
   Feature and Bug templates also preset their `type:*`. `priority:later` is a
   placeholder, not a triage result: the filer must correct it. Also add the
-  `area:*` label and, where the template could not preset it, the `type:*`
-  label, and assign the GitHub Milestone.
+  `type:*` label where the template could not preset it, and assign the GitHub
+  Milestone.
 - Dependencies live only in the frontmatter. *A blocks B* means that B's
   `.blocked_by` names A: A must be closed (for code work, merged on `main`)
   before B is correct. Containers never block and are never blocked. Labels,

@@ -35,8 +35,7 @@ do, Taskalisk refuses the block, and every run that includes this issue fails.
 Write each prerequisite in .blocked_by as owner/repo#N. Add .holds or .meters
 only for a resource that the task holds for its whole duration. See
 docs/plans/README.md#task-plan-house-format.
-Labels: keep exactly one type:*, one status:*, and one priority:*, and add one
-area:*. The preset priority:later is a placeholder: correct it. Assign the
+Labels: keep exactly one type:*, one status:*, and one priority:*. The preset priority:later is a placeholder: correct it. Assign the
 GitHub Milestone that owns this work. Write "none" or "not applicable,
 because X" instead of padding a section.
 -->
