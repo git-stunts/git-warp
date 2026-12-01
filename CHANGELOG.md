@@ -104,6 +104,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `AGENTS.md` records the maintainer's 2026-12-01 rulings. An out-of-scope
+  review defect gets a new issue that links back to the PR thread, and the PR
+  gets the comment "Out of scope. Posted a new issue as a follow-up <link>."
+  Pull requests join the merge queue through the `enqueuePullRequest`
+  mutation. The `JSON.parse` / `JSON.stringify` ban in `AGENTS.md` and in
+  section 14 of `docs/ANTI_SLUDGE_POLICY.md` now names the scope that the
+  Semgrep gate enforces, `src/domain/**` and `src/ports/**` (#1239). Issues no
+  longer carry `domain:*` labels; #1245 records them. `status:*` labels follow
+  the actual work state, the orchestrating session removes leftover worktrees
+  that are integrated and inactive, and a recorded ruling authorizes its whole
+  execution path.
 - `CHANGELOG.md` merges with Git's union driver (`.gitattributes`), so
   concurrent PRs that add entries no longer conflict on it. `AGENTS.md` now
   says that valid review findings inside a PR's declared scope are fixed in
