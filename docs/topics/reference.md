@@ -156,7 +156,7 @@ Operator inspection helpers that consume public receipt handles.
 Source: `diagnostics.ts`. Count: 1.
 
 ```text
-inspectReceipt @ diagnostics.ts#L35
+inspectReceipt @ diagnostics.ts#L30
 ```
 
 ### Type exports
@@ -164,8 +164,8 @@ inspectReceipt @ diagnostics.ts#L35
 Source: `diagnostics.ts`. Count: 2.
 
 ```text
-ReceiptInspection @ diagnostics.ts#L24
-ReceiptSubstrateInspection @ diagnostics.ts#L10
+ReceiptInspection @ diagnostics.ts#L19
+ReceiptSubstrateInspection @ diagnostics.ts#L14
 ```
 
 ## Charts export surface

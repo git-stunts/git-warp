@@ -387,10 +387,6 @@ async function joinResult(fields: JoinResultFields): Promise<JoinResult> {
     fields.outcome === 'accepted'
       ? await acceptedJoinReceipt(fields, context)
       : await unacceptedJoinReceipt(fields, context);
-  context.bindReceipt(receipt, {
-    operation: 'join',
-    patchShas: fields.patchShas,
-  });
   return new JoinResult({
     receipt,
   });

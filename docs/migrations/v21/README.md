@@ -149,6 +149,31 @@ adds the Optic read, reads keep `Runtime.open()`, `runtime.lane()`,
 | `LaneDescriptor`, `LaneKind`, `LaneReference`, `CoordinateReference`, `ContentInput` | Removed |
 | `git warp write`, `fork`, `settle`, `--strand` | Removed; write through `Warp` |
 | MCP `warp_lane_describe`, `warp_intent_write`, `warp_settlement_*` | Removed |
+| `inspectReceipt` on a write or join receipt | Refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`; see below |
+
+### Inspection boundary
+
+In v21, `inspectReceipt` from `@git-stunts/git-warp/diagnostics` inspects
+read receipts only ([#1251](https://github.com/git-stunts/git-warp/issues/1251)).
+It returns the read's lane, writer, outcome and checkpoint identity
+(`substrate.identity`), and the Git object IDs that identity names.
+
+- It accepts a receipt that a runtime read issued in the same process.
+  Provenance is not stored with a receipt. A value that is not a `ReadReceipt`
+  instance, such as a plain-object copy (`{ ...receipt }`) or a decoded JSON
+  receipt, is refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`. A `ReadReceipt`
+  instance that no runtime issued in this process is refused with
+  `E_RECEIPT_PROVENANCE_UNAVAILABLE`.
+- It refuses a write or join receipt with `E_RECEIPT_INSPECTION_UNSUPPORTED`.
+  The `write` and `join` variants of `ReceiptInspection` and
+  `ReceiptSubstrateInspection` are removed. v20 returned write receipts from
+  `Lane.write`, which v21 removes. No public v20 or v21 call returns a join
+  receipt.
+- A `WriteReceipt` from `warp.as(writer).execute()` has no inspection. Its
+  variant (`RetainedWriteReceipt` and its siblings) carries what the write
+  established.
+- To read a saved receipt file, use `git warp receipt show --input <path>`.
+  It does not use `/diagnostics`, and this change does not affect it.
 
 `Warp.open` takes a `WarpAccessPort` that you implement. This example is
 executed by `test/integration/application/V21MigrationExample.integration.test.ts`:

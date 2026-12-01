@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- `/diagnostics` `inspectReceipt` inspects read receipts only
+  ([#1251](https://github.com/git-stunts/git-warp/issues/1251), decided on
+  [#1122](https://github.com/git-stunts/git-warp/issues/1122)). A write or join receipt is
+  refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`, and the `write` and `join` variants of
+  `ReceiptInspection` and `ReceiptSubstrateInspection` are removed; 19
+  `public-surface-ratchet` rows shrink. No supported consumer used them: provenance lives
+  only in the issuing process, so no saved or historical receipt could reach them;
+  `git warp receipt show`, the migration commands and MCP do not import `/diagnostics`; and
+  v21 has no public write or join receipt they accepted. The internal write and join runtimes
+  no longer record diagnostic provenance, and the internal `Receipt` union is deleted. The
+  read path, with its checkpoint identity, is unchanged. The v21 migration guide states the
+  inspection boundary.
 - Remove the whole-state `Observer` fold: `accumulate()`, `emit()`, `readingEnvelope()`,
   and the `ObserverAccumulation`, `ObserverEmission` and `ObserverReadingEnvelope` classes
   ([#1223](https://github.com/git-stunts/git-warp/issues/1223)). The fold listed every

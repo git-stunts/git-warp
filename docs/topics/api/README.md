@@ -143,7 +143,7 @@ reference:
 | `Observer`    | [`src/domain/api/Observer.ts`](../../../src/domain/api/Observer.ts)             |
 | `Observation` | [`src/domain/api/Observation.ts`](../../../src/domain/api/Observation.ts)       |
 | `Reading`     | [`src/domain/api/Reading.ts`](../../../src/domain/api/Reading.ts)               |
-| `Receipt`     | [`src/domain/api/Receipt.ts`](../../../src/domain/api/Receipt.ts)               |
+| `Receipt`     | [`src/domain/api/PublicReceipt.ts`](../../../src/domain/api/PublicReceipt.ts)   |
 | Generated SDK | [`users.generated.ts`](../../../test/fixtures/generated-sdk/users.generated.ts) |
 
 ## Disclosure Order
@@ -816,7 +816,7 @@ The shipped package families are:
 | -------------- | ---------------------------------------------------------------------- |
 | root           | `Warp` and its write values, `Runtime` reads, type-only contracts      |
 | `/charts`      | Derived graph-shaped Observers and Readings                            |
-| `/diagnostics` | Receipt inspection (`inspectReceipt`)                                  |
+| `/diagnostics` | Read-receipt inspection (`inspectReceipt`)                             |
 | `/advanced`    | Formal reads and generic constructors for generated SDK infrastructure |
 | `/testing`     | The Runtime harness and the Warp composition override                  |
 
