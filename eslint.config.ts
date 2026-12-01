@@ -64,6 +64,8 @@ export default tseslint.config(
       "!scripts/determinism/**",
       "!scripts/ci",
       "!scripts/ci/**",
+      "!scripts/release-pr",
+      "!scripts/release-pr/**",
       ".claude/**",
       ".obsidian/**",
       "test/type-check/**",
@@ -117,8 +119,9 @@ export default tseslint.config(
     },
   },
 
-  // Package-payload, public-surface, source-reachability, determinism and CI-plan code execute merge/release law,
-  // so they receive the normal typed structural caps instead of the global maintainer-script exclusion.
+  // Package-payload, public-surface, source-reachability, determinism, CI-plan and release-PR code execute
+  // merge/release law, so they receive the normal typed structural caps instead of the global maintainer-script
+  // exclusion.
   {
     files: [
       "scripts/package-payload/**/*.ts",
@@ -126,6 +129,7 @@ export default tseslint.config(
       "scripts/source-reachability/**/*.ts",
       "scripts/determinism/**/*.ts",
       "scripts/ci/**/*.ts",
+      "scripts/release-pr/**/*.ts",
     ],
     languageOptions: {
       ecmaVersion: 2022,
