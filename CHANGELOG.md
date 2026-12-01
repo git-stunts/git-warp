@@ -112,11 +112,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listeners are ordinary `process.once()` listeners that plumbing counts on Node, and it has no
   custom command runner. git-warp hands its plumbing instance to git-cas, which recognises
   plumbing's errors (`GitProtocolError`, `GitObjectMissingError`) by `instanceof`, so both must
-  share one installed plumbing copy. git-cas 7.2.0 required plumbing `^3.3.3` and made npm nest
-  a second, 3.3.3 copy, under which a broken mktree pipe was not retried and a missing object
-  was not reported as `GIT_OBJECT_NOT_FOUND`. git-cas 8.0.0-rc.1 requires `^4.0.0-rc.1`, so the
-  lock resolves one deduplicated 4.0.0-rc.1 copy, and `dependency-hygiene.test.ts` fails if the
-  lock ever nests a second copy. git-cas 8 also starts `readBlobStream()`'s one-shot
+  share one installed plumbing copy. The two must move together: git-cas 7.2.0 requires plumbing
+  `^3.3.3`, so upgrading plumbing alone makes npm nest a second, 3.3.3 copy for git-cas, under
+  which a broken mktree pipe is not retried and a missing object is not reported as
+  `GIT_OBJECT_NOT_FOUND`. git-cas 8.0.0-rc.1 requires `^4.0.0-rc.1`, so the lock resolves one
+  deduplicated 4.0.0-rc.1 copy, and `dependency-hygiene.test.ts` fails if the lock ever nests a
+  second copy. git-cas 8 also starts `readBlobStream()`'s one-shot
   `git cat-file blob` lazily, on first read; git-warp's only caller,
   `GitCasGraphReaderAdapter.readBlob()`, reads the stream to completion at once, so it is
   unaffected. git-cas 8 keeps the stored data format, and 7.x readers accept the manifests it
