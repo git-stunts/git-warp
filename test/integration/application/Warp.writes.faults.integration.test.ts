@@ -24,6 +24,7 @@ import type ObservationCustodyPort from '../../../src/ports/ObservationCustodyPo
 import {
   GRAPH,
   TestAccess,
+  AttemptsFrom,
   attemptRefs,
   composed,
   disposeWarpFixtures,
@@ -543,9 +544,7 @@ describe('a record that outlives its attempt', () => {
     const rival = await open(path);
     let raced = false;
     const warp = await open(path, {
-      attempts: {
-        next: () => new ObservationAttemptId(globalThis.crypto.randomUUID().replaceAll('-', '')),
-      },
+      attempts: new AttemptsFrom(() => new ObservationAttemptId(globalThis.crypto.randomUUID().replaceAll('-', ''))),
       wrapCustody: (custody) => new Proxy(custody, {
         get(target: ObservationCustodyPort, name: string | symbol) {
           const value = Reflect.get(target, name) as unknown;

@@ -18,7 +18,8 @@ import {
 import type { WriteReceipt, WarpOpenOptions, WarpReadRequest, WarpWriteRequest } from '../../index.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../src/application/RuntimeHostNodeDefaults.ts';
 import { resolveWarpStorage } from '../../src/application/WarpStorageRegistry.ts';
-import { composeWarpWrites, overrideWarpComposition, type WarpCompositionOverrides, type WarpWrites } from '../../src/application/WarpWriteComposition.ts';
+import { overrideWarpComposition, type WarpCompositionOverrideOptions } from '../../testing.ts';
+import { composeWarpWrites, type WarpWrites } from '../../src/application/WarpWriteComposition.ts';
 import { buildWriterRef } from '../../src/domain/utils/RefLayout.ts';
 import { buildWriteAttemptsPrefix } from '../../src/domain/utils/WriteAttemptRefLayout.ts';
 import type ObservationReceiptCore from '../../src/domain/services/custody/ObservationReceiptCore.ts';
@@ -27,6 +28,8 @@ import EdgeAdd from '../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../src/domain/types/ops/NodeAdd.ts';
 import { openRuntimeHostProduct, type RuntimeHostProduct } from '../../src/domain/warp/RuntimeHostProduct.ts';
 import CustodyIndeterminate from '../../src/domain/services/custody/CustodyIndeterminate.ts';
+import ObservationAttemptSourcePort from '../../src/ports/ObservationAttemptSourcePort.ts';
+import type ObservationAttemptId from '../../src/domain/services/custody/ObservationAttemptId.ts';
 import type ObservationCustodyPort from '../../src/ports/ObservationCustodyPort.ts';
 
 export const GRAPH = 'todos';
@@ -82,13 +85,13 @@ export async function repository(): Promise<string> {
 export const FIXED_NOW = 1_000_000;
 
 /** Gives Warps opened with `access` the fixed clock, under any overrides a test supplies. */
-export function overrideWithFixedClock(access: WarpAccessPort, overrides: WarpCompositionOverrides = {}): void {
+export function overrideWithFixedClock(access: WarpAccessPort, overrides: WarpCompositionOverrideOptions = {}): void {
   overrideWarpComposition(access, { clock: () => FIXED_NOW, ...overrides });
 }
 
 export async function open(
   path: string,
-  overrides: WarpCompositionOverrides = {},
+  overrides: WarpCompositionOverrideOptions = {},
   access: WarpAccessPort = new TestAccess(),
   options: WarpOpenOptions = {},
 ): Promise<Warp> {
@@ -104,11 +107,25 @@ export async function composed(path: string, access: WarpAccessPort = new TestAc
   return await composeWarpWrites({ address: WarpAddress.of(GitStorage.at(path), GRAPH), access, logger: undefined });
 }
 
+/** An attempt-id source that mints each id with `next`, so a test can act as an attempt starts. */
+export class AttemptsFrom extends ObservationAttemptSourcePort {
+  readonly #next: () => ObservationAttemptId;
+
+  constructor(next: () => ObservationAttemptId) {
+    super();
+    this.#next = next;
+  }
+
+  override next(): ObservationAttemptId {
+    return this.#next();
+  }
+}
+
 /** An attempt id no writer has used, so asking about it only opens the write path. */
 const UNUSED_ATTEMPT = '0'.repeat(32);
 
 /** Opens a Warp and makes its first granted operation, which opens custody and sweeps (#1078). */
-export async function openSwept(path: string, overrides: WarpCompositionOverrides = {}): Promise<Warp> {
+export async function openSwept(path: string, overrides: WarpCompositionOverrideOptions = {}): Promise<Warp> {
   const warp = await open(path, overrides);
   if (await warp.as('sweeper').reconcile(UNUSED_ATTEMPT) !== null) {
     throw new Error('An unused attempt had an answer');

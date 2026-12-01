@@ -11,7 +11,7 @@ import {
   WarpAddress,
   WarpWriteGrant,
 } from '../../../index.ts';
-import type { WarpCompositionOverrides } from '../../../src/application/WarpWriteComposition.ts';
+import type { WarpCompositionOverrideOptions } from '../../../testing.ts';
 import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
 import type ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
 import WritePublicationProbe from '../../../src/domain/services/write/WritePublicationProbe.ts';
@@ -31,6 +31,7 @@ import { openRuntimeHostProduct } from '../../../src/domain/warp/RuntimeHostProd
 import {
   GRAPH,
   TestAccess,
+  AttemptsFrom,
   attemptRefs,
   composed,
   crashingAt,
@@ -345,9 +346,9 @@ describe('refusals before publication', () => {
 
 describe('the write premise is never recaptured', () => {
   /** Runs `during` after a write's premises are bound and before it can arm. */
-  function interposing(during: () => Promise<void>): WarpCompositionOverrides {
+  function interposing(during: () => Promise<void>): WarpCompositionOverrideOptions {
     return {
-      attempts: { next: () => { pending = during(); return new ObservationAttemptId(globalThis.crypto.randomUUID().replaceAll('-', '')); } },
+      attempts: new AttemptsFrom(() => { pending = during(); return new ObservationAttemptId(globalThis.crypto.randomUUID().replaceAll('-', '')); }),
       wrapCustody: (custody) => new Proxy(custody, {
         get(target: ObservationCustodyPort, name: string | symbol) {
           const value = Reflect.get(target, name) as unknown;

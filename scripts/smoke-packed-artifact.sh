@@ -91,7 +91,7 @@ const expectedSubpathExports = new Map([
   ['@git-stunts/git-warp/advanced', ['Coordinate', 'Optic', 'captureCoordinate', 'intent', 'reading']],
   ['@git-stunts/git-warp/diagnostics', ['inspectReceipt']],
   ['@git-stunts/git-warp/charts', ['GraphNeighborhoodChart', 'GraphNeighborhoodEdge', 'graph']],
-  ['@git-stunts/git-warp/testing', ['createRuntimeHarness', 'createRuntimeHarnessWithHost']],
+  ['@git-stunts/git-warp/testing', ['createRuntimeHarness', 'createRuntimeHarnessWithHost', 'overrideWarpComposition']],
 ]);
 
 for (const [specifier, expectedNames] of expectedSubpathExports) {

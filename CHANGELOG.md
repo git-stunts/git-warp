@@ -432,6 +432,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `/testing` exports `overrideWarpComposition(access, options)` and its
+  `WarpCompositionOverrideOptions` type ([#1249](https://github.com/git-stunts/git-warp/issues/1249),
+  decided on [#1122](https://github.com/git-stunts/git-warp/issues/1122)). A test can replace
+  the clock, the attempt-id source, the retention slot limit and a custody wrapper for the
+  Warps that later open with one access port. The seam left production composition: the
+  values are a validated `WarpCompositionOverrides` class, and the export refuses an access
+  value that is not a `WarpAccessPort` (`E_WARP_COMPOSITION_ACCESS`) and unknown or
+  ill-typed options (`E_WARP_COMPOSITION_OVERRIDES`). No other entry point exports it.
+  `ObservationCustodyPort.attempts` now declares its generator completion types, so the
+  export adds no `public-surface-ratchet` row.
 - Release maintainers open the release-prep PR with a body from
   `scripts/release-pr/ComposeReleasePullRequest.ts`. The helper requires the exact number
   of the release goalpost issue (`--goalpost 804`) and writes `Goalpost: #804`, so the
