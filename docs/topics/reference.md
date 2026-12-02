@@ -156,7 +156,7 @@ Operator inspection helpers that consume public receipt handles.
 Source: `diagnostics.ts`. Count: 1.
 
 ```text
-inspectReceipt @ diagnostics.ts#L35
+inspectReceipt @ diagnostics.ts#L30
 ```
 
 ### Type exports
@@ -164,8 +164,8 @@ inspectReceipt @ diagnostics.ts#L35
 Source: `diagnostics.ts`. Count: 2.
 
 ```text
-ReceiptInspection @ diagnostics.ts#L24
-ReceiptSubstrateInspection @ diagnostics.ts#L10
+ReceiptInspection @ diagnostics.ts#L19
+ReceiptSubstrateInspection @ diagnostics.ts#L14
 ```
 
 ## Charts export surface
@@ -199,21 +199,23 @@ Disposable real-Git Runtime harnesses for consumer tests.
 
 ### Value exports
 
-Source: `testing.ts`. Count: 2.
+Source: `testing.ts`. Count: 3.
 
 ```text
 createRuntimeHarness @ testing.ts#L17
 createRuntimeHarnessWithHost @ testing.ts#L23
+overrideWarpComposition @ testing.ts#L29
 ```
 
 ### Type exports
 
-Source: `testing.ts`. Count: 3.
+Source: `testing.ts`. Count: 4.
 
 ```text
 RuntimeHarness @ testing.ts#L25
 RuntimeHarnessHost @ testing.ts#L26
 RuntimeHarnessOptions @ testing.ts#L27
+WarpCompositionOverrideOptions @ testing.ts#L30
 ```
 
 ## CLI command registry

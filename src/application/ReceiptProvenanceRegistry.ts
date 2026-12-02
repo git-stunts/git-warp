@@ -1,7 +1,7 @@
 import type ContentStagingAuthority from '../domain/services/ContentStagingAuthority.ts';
 import WarpError from '../domain/errors/WarpError.ts';
 import type { ApiRuntimeContext, ReceiptProvenance } from '../domain/api/ApiRuntimeContext.ts';
-import type { Receipt } from '../domain/api/Receipt.ts';
+import type ReadReceipt from '../domain/api/ReadReceipt.ts';
 import type CryptoPort from '../ports/CryptoPort.ts';
 import type WarpStorage from './WarpStorage.ts';
 
@@ -14,7 +14,7 @@ type RecoveryNonceState = {
   sequence: number;
 };
 
-const RECEIPT_PROVENANCE = new WeakMap<Receipt, ReceiptProvenanceBinding>();
+const RECEIPT_PROVENANCE = new WeakMap<ReadReceipt, ReceiptProvenanceBinding>();
 const RECOVERY_NONCES = new WeakMap<WarpStorage, RecoveryNonceState>();
 
 export function createApiRuntimeContext(
@@ -61,7 +61,7 @@ function encodeOpaqueIdPart(part: string | number): string {
   return `${type}${value.length}:${value}`;
 }
 
-export function resolveReceiptProvenance(receipt: Receipt): ReceiptProvenance {
+export function resolveReceiptProvenance(receipt: ReadReceipt): ReceiptProvenance {
   const binding = RECEIPT_PROVENANCE.get(receipt);
   if (binding === undefined) {
     throw new WarpError(
@@ -73,11 +73,5 @@ export function resolveReceiptProvenance(receipt: Receipt): ReceiptProvenance {
 }
 
 function freezeProvenance(provenance: ReceiptProvenance): ReceiptProvenance {
-  if (provenance.operation === 'join') {
-    return Object.freeze({
-      operation: provenance.operation,
-      patchShas: Object.freeze([...provenance.patchShas]),
-    });
-  }
   return Object.freeze({ ...provenance });
 }

@@ -13,7 +13,6 @@ import CustodyIndeterminate from '../../../src/domain/services/custody/CustodyIn
 import CustodyRefused from '../../../src/domain/services/custody/CustodyRefused.ts';
 import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
 import ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
-import ObservationAttemptId from '../../../src/domain/services/custody/ObservationAttemptId.ts';
 import { textDecode } from '../../../src/domain/utils/bytes.ts';
 import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import GitCasMaterializationStoreAdapter from '../../../src/infrastructure/adapters/GitCasMaterializationStoreAdapter.ts';
@@ -543,9 +542,7 @@ describe('a record that outlives its attempt', () => {
     const rival = await open(path);
     let raced = false;
     const warp = await open(path, {
-      attempts: {
-        next: () => new ObservationAttemptId(globalThis.crypto.randomUUID().replaceAll('-', '')),
-      },
+      attempts: () => globalThis.crypto.randomUUID().replaceAll('-', ''),
       wrapCustody: (custody) => new Proxy(custody, {
         get(target: ObservationCustodyPort, name: string | symbol) {
           const value = Reflect.get(target, name) as unknown;

@@ -11,14 +11,13 @@ import {
   WarpAddress,
   WarpWriteGrant,
 } from '../../../index.ts';
-import type { WarpCompositionOverrides } from '../../../src/application/WarpWriteComposition.ts';
+import type { WarpCompositionOverrideOptions } from '../../../testing.ts';
 import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
 import type ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
 import WritePublicationProbe from '../../../src/domain/services/write/WritePublicationProbe.ts';
 import { textEncode } from '../../../src/domain/utils/bytes.ts';
 import { canonicalStringify } from '../../../src/domain/utils/canonicalStringify.ts';
 import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
-import ObservationAttemptId from '../../../src/domain/services/custody/ObservationAttemptId.ts';
 import CustodyIndeterminate from '../../../src/domain/services/custody/CustodyIndeterminate.ts';
 import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import { buildWriteAttemptsPrefix } from '../../../src/domain/utils/WriteAttemptRefLayout.ts';
@@ -345,9 +344,9 @@ describe('refusals before publication', () => {
 
 describe('the write premise is never recaptured', () => {
   /** Runs `during` after a write's premises are bound and before it can arm. */
-  function interposing(during: () => Promise<void>): WarpCompositionOverrides {
+  function interposing(during: () => Promise<void>): WarpCompositionOverrideOptions {
     return {
-      attempts: { next: () => { pending = during(); return new ObservationAttemptId(globalThis.crypto.randomUUID().replaceAll('-', '')); } },
+      attempts: () => { pending = during(); return globalThis.crypto.randomUUID().replaceAll('-', ''); },
       wrapCustody: (custody) => new Proxy(custody, {
         get(target: ObservationCustodyPort, name: string | symbol) {
           const value = Reflect.get(target, name) as unknown;

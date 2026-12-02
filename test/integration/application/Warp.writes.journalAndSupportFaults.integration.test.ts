@@ -5,11 +5,9 @@ import { CasError } from '@git-stunts/git-cas';
 import { GitRepositoryLockedError } from '@git-stunts/plumbing/errors';
 import { intent } from '../../../advanced.ts';
 import OperationPolicyExhaustedError from '../../../src/domain/errors/OperationPolicyExhaustedError.ts';
-import ObservationAttemptId from '../../../src/domain/services/custody/ObservationAttemptId.ts';
 import { buildObservationConstructionRef } from '../../../src/domain/utils/ObservationRefLayout.ts';
 import { buildWriteAttemptRef } from '../../../src/domain/utils/WriteAttemptRefLayout.ts';
 import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
-import ObservationAttemptSourcePort from '../../../src/ports/ObservationAttemptSourcePort.ts';
 import { GRAPH, attemptRefs, disposeWarpFixtures, git, open, openSwept, repository, retained, tip, unpublished } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(async () => {
@@ -22,14 +20,13 @@ const FIRST = '1'.repeat(32);
 /** The id of a write made after one other, once the frontier names a writer whose history support must retain. */
 const SECOND = '2'.repeat(32);
 
-class FixedAttempts extends ObservationAttemptSourcePort {
-  #issued = 0;
-
-  override next(): ObservationAttemptId {
-    this.#issued += 1;
-    const fixed = [FIRST, SECOND][this.#issued - 1];
-    return new ObservationAttemptId(fixed ?? this.#issued.toString(16).padStart(32, '0'));
-  }
+/** Mints FIRST, then SECOND, then ids from the issue count. */
+function fixedAttempts(): () => string {
+  let issued = 0;
+  return () => {
+    issued += 1;
+    return [FIRST, SECOND][issued - 1] ?? issued.toString(16).padStart(32, '0');
+  };
 }
 
 function constructionRefs(path: string): string[] {
@@ -89,7 +86,7 @@ const LOCKED = new GitRepositoryLockedError('Git command failed: repository is l
 describe('the attempt-journal step classifies failures by type (#1109)', () => {
   it('reports a held lock met while saving the attempt record as attempt-journal-unavailable, then writes', async () => {
     const path = await repository();
-    const warp = await open(path, { attempts: new FixedAttempts(), limit: 1 });
+    const warp = await open(path, { attempts: fixedAttempts(), limit: 1 });
     failRefUpdateOnce(buildWriteAttemptRef(GRAPH, FIRST), LOCKED);
 
     expect(unpublished(await warp.as('alice').execute(intent.node.add({ subject: 'x' }))).cause).toBe('attempt-journal-unavailable');
@@ -100,7 +97,7 @@ describe('the attempt-journal step classifies failures by type (#1109)', () => {
 
   it('reports a real held lock on the attempt record ref as attempt-journal-unavailable, publishing and reserving nothing', async () => {
     const path = await repository();
-    const warp = await open(path, { attempts: new FixedAttempts(), limit: 1 });
+    const warp = await open(path, { attempts: fixedAttempts(), limit: 1 });
     const release = holdRefLock(path, buildWriteAttemptRef(GRAPH, FIRST));
 
     expect(unpublished(await warp.as('alice').execute(intent.node.add({ subject: 'x' }))).cause).toBe('attempt-journal-unavailable');
@@ -112,7 +109,7 @@ describe('the attempt-journal step classifies failures by type (#1109)', () => {
 
   it('rejects a retry wrapper around a defect met while saving the attempt record', async () => {
     const path = await repository();
-    const warp = await open(path, { attempts: new FixedAttempts(), limit: 1 });
+    const warp = await open(path, { attempts: fixedAttempts(), limit: 1 });
     const wrapped = new OperationPolicyExhaustedError(4, new TypeError("Cannot read properties of undefined (reading 'oid')"));
     failRefUpdateOnce(buildWriteAttemptRef(GRAPH, FIRST), wrapped);
 
@@ -123,7 +120,7 @@ describe('the attempt-journal step classifies failures by type (#1109)', () => {
 
   it('rejects a defect thrown while saving the attempt record, having published and reserved nothing', async () => {
     const path = await repository();
-    const warp = await open(path, { attempts: new FixedAttempts(), limit: 1 });
+    const warp = await open(path, { attempts: fixedAttempts(), limit: 1 });
     const defect = new TypeError("Cannot read properties of undefined (reading 'oid')");
     failRefUpdateOnce(buildWriteAttemptRef(GRAPH, FIRST), defect);
 
@@ -137,7 +134,7 @@ describe('the attempt-journal step classifies failures by type (#1109)', () => {
 describe('the custody-support step classifies failures by type (#1109)', () => {
   it('reports unavailable support as retention-unavailable, keeping the record of the slot it reserved', async () => {
     const path = await repository();
-    const warp = await open(path, { attempts: new FixedAttempts(), limit: 2 });
+    const warp = await open(path, { attempts: fixedAttempts(), limit: 2 });
     retained(await warp.as('alice').execute(intent.node.add({ subject: 'first' })));
     const before = tip(path, 'alice');
     failRefReadOnce(buildObservationConstructionRef(GRAPH, SECOND), LOCKED);
@@ -152,7 +149,7 @@ describe('the custody-support step classifies failures by type (#1109)', () => {
     const path = await repository();
     let now = 1_000;
     const clock = (): number => now;
-    const warp = await open(path, { attempts: new FixedAttempts(), limit: 2, clock });
+    const warp = await open(path, { attempts: fixedAttempts(), limit: 2, clock });
     retained(await warp.as('alice').execute(intent.node.add({ subject: 'first' })));
     const before = tip(path, 'alice');
     const release = holdRefLock(path, buildObservationConstructionRef(GRAPH, SECOND));
@@ -172,7 +169,7 @@ describe('the custody-support step classifies failures by type (#1109)', () => {
 
   it.each(WRAPPED_NON_GIT)('rejects a git-cas ref update failure around %s met while building support, leaving no attempt ref', async (_name, original) => {
     const path = await repository();
-    const warp = await open(path, { attempts: new FixedAttempts(), limit: 2 });
+    const warp = await open(path, { attempts: fixedAttempts(), limit: 2 });
     retained(await warp.as('alice').execute(intent.node.add({ subject: 'first' })));
     const before = tip(path, 'alice');
     const failure = new CasError('Application publication ref update failed', 'PUBLICATION_REF_UPDATE_FAILED', original === undefined ? {} : { originalError: original });
@@ -186,7 +183,7 @@ describe('the custody-support step classifies failures by type (#1109)', () => {
 
   it('rejects a defect thrown while building support, and leaves no attempt ref or reserved slot behind', async () => {
     const path = await repository();
-    const warp = await open(path, { attempts: new FixedAttempts(), limit: 2 });
+    const warp = await open(path, { attempts: fixedAttempts(), limit: 2 });
     retained(await warp.as('alice').execute(intent.node.add({ subject: 'first' })));
     const before = tip(path, 'alice');
     const defect = new RangeError('Invalid array length');

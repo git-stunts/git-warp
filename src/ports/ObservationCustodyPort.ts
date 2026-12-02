@@ -37,7 +37,7 @@ export default abstract class ObservationCustodyPort {
   abstract inspect(_identity: ObservationCustodyIdentity): Promise<CustodyObservation>;
 
   /** Attempts the ledger last recorded in a phase, paged; a store failure ends the stream as an indeterminate item. */
-  abstract attempts(_phase: CustodyPhase): AsyncGenerator<ObservationCustodyIdentity | CustodyIndeterminate>;
+  abstract attempts(_phase: CustodyPhase): AsyncGenerator<ObservationCustodyIdentity | CustodyIndeterminate, void, undefined>;
 
   /** Reads the acknowledged evidence of one stage. */
   abstract readEvidence(_identity: ObservationCustodyIdentity, _stage: CustodyStage): Promise<CustodyEvidenceOutcome>;
