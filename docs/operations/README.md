@@ -194,6 +194,13 @@ index), upgrade every process that reads or writes a shared clone before any
 version gate for mixed-version clone access; coordinating the rollout across all
 concurrent processes is required.
 
+`git-cas` 8.0.0-rc.1 keeps the 7.2.0 stored format, and 7.2.0 readers accept
+the manifests it writes. When every process that shares the clone already runs
+`git-cas` 7.2.0 or later, moving to 8.0.0-rc.1 needs no further coordination.
+When a process on 7.1.0 or earlier can still access the clone, the coordinated
+upgrade above still applies. 8.0.0-rc.1 also requires `@git-stunts/plumbing` 4,
+installed as the single copy git-warp also uses.
+
 ## Garbage collection
 
 git-warp stores its graph in the repository that `GitStorage.root()` names,

@@ -167,6 +167,8 @@ port. Its runtime storage boundary owns two sibling adapters:
 The same composition also supplies repository tooling, such as hook-path
 resolution, through narrow ports backed by the same plumbing instance.
 
+`GitTimelineHistoryAdapter` hands its plumbing instance to git-cas's `GitPersistenceAdapter`. git-cas recognises plumbing failures by class (`instanceof GitProtocolError`, `instanceof GitObjectMissingError`), so the installed graph must resolve one copy of `@git-stunts/plumbing` for git-warp and git-cas. When git-cas's plumbing range excludes git-warp's, npm installs a second copy, and git-cas stops retrying broken sessions and stops typing missing objects. git-warp pins plumbing 4.0.0-rc.1 and git-cas 8.0.0-rc.1, whose range `^4.0.0-rc.1` admits it, and `test/unit/scripts/dependency-hygiene.test.ts` fails if `package-lock.json` resolves more than one plumbing copy.
+
 The domain receives `CorePersistence` and `RuntimeStorageProviderPort`. It does
 not inspect plumbing fields, dynamically import adapters, or construct CAS
 services.

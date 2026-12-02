@@ -48,9 +48,11 @@ describe('v18 v17 public-read legacy reading builder', () => {
     ]);
     // git-cas stamps its package version into the manifest formatVersion, so dependency
     // bumps intentionally advance this migration-reading golden handle and manifestHash.
-    // Verified against published git-cas 7.2.0: chunks and payload match 7.0.0; only the stamp and its hash differ.
+    // Verified against published git-cas 8.0.0-rc.1 (stamp "8.0.0"): re-stamping its manifest
+    // as "7.2.0" and recomputing manifestHash rebuilds the 7.2.0 tree 5c6f8f60f0…, so chunks
+    // and payload are unchanged; only the stamp and its hash differ.
     expect(reading.facts.find((fact) => fact.factKey === 'node:alpha:_content')?.value)
-      .toBe('git-cas:1:asset:manifest-tree:cbor:sha1:5c6f8f60f055986ba07be9e01743362998b6c77c');
+      .toBe('git-cas:1:asset:manifest-tree:cbor:sha1:dba3ea1fbd0df0211543a464237e8a5642052a57');
   });
 
   it('fails closed when a restored v17 writer ref drifts after restore', async () => {
