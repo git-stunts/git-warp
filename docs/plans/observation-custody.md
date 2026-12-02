@@ -522,9 +522,10 @@ Otherwise the attempt stays charged until a successful `cancel`, which is imposs
   ([ruling 13](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)).
   As examples only, that names about 36,800 to 72,300 writers with SHA-1 object IDs and about
   30,400 to 51,100 with SHA-256, as writer IDs run from 64 to 9 characters; the count depends
-  on object format, identifier length and other encoded fields. Past it every write is refused
-  explicitly before arm (`retention-refused-frontier-limit`, hint
-  `frontier_limit_reached`); history is kept, the frontier is never truncated, no writer is
+  on object format, identifier length and other encoded fields. Past it every write by a writer
+  already in the frontier is refused explicitly before arm (`retention-refused-frontier-limit`,
+  hint `frontier_limit_reached`); a new writer ID meets the admission rule first
+  (`writer-limit-reached`), because such a frontier always holds more than 4,096 writers. History is kept, the frontier is never truncated, no writer is
   omitted, and no command reduces the frontier.
 - **The sweep:** it runs once for each Warp, inside that Warp's first granted `execute` or `reconcile`
   (#1078; before that change it ran in `Warp.open`). A Warp that is only denied, or that only

@@ -99,10 +99,13 @@ fit depends on the object format, the length of the writer IDs and the other
 encoded fields. For example, with SHA-1 object IDs about 36,800 writer chains
 with 64-character writer IDs fit, and about 72,300 with 9-character IDs; with
 SHA-256 object IDs, about 30,400 and about 51,100. These counts are examples
-only. When the frontier is larger than the limit, every write by every writer
-ID is refused explicitly: `execute` returns an `UnpublishedWriteReceipt` with
-cause `retention-refused-frontier-limit` and the repair hint code
-`frontier_limit_reached`, and publishes nothing. Existing history is kept. The
+only. When the frontier is larger than the limit, every write is refused
+explicitly and publishes nothing. For a writer ID already in the frontier,
+`execute` returns an `UnpublishedWriteReceipt` with cause
+`retention-refused-frontier-limit` and the repair hint code
+`frontier_limit_reached`. Such a frontier always holds more than 4,096 writers,
+so a new writer ID is refused earlier, with `writer-limit-reached`. Existing
+history is kept. The
 frontier is never truncated, and no writer is silently omitted. v21.0.0 has no
 supported recovery: no git-warp command reduces the frontier, and no option
 raises the limit. Keep the total number of writer IDs across all clones of a

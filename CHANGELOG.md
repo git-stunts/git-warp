@@ -19,10 +19,12 @@ that the maintainer accepted for this release
   the writer IDs and the other encoded fields. For example, with SHA-1 object IDs about
   36,800 chains with 64-character writer IDs fit, and about 72,300 with 9-character IDs;
   with SHA-256 object IDs, about 30,400 and about 51,100. These counts are examples only.
-  When a clone's frontier is larger than the limit, every write by every writer ID is
-  refused explicitly: `warp.as(writer).execute()` returns an `UnpublishedWriteReceipt`
-  with cause `retention-refused-frontier-limit` and the repair hint code
-  `frontier_limit_reached`, and publishes nothing. Existing history is kept. The frontier
+  When a clone's frontier is larger than the limit, every write is refused explicitly
+  and publishes nothing. For a writer ID already in the frontier,
+  `warp.as(writer).execute()` returns an `UnpublishedWriteReceipt` with cause
+  `retention-refused-frontier-limit` and the repair hint code `frontier_limit_reached`.
+  Such a frontier always holds more than 4,096 writers, so a new writer ID is refused
+  earlier, with `writer-limit-reached`. Existing history is kept. The frontier
   is never truncated, and no writer is silently omitted. v21.0.0 has no supported
   recovery: no git-warp command reduces the frontier, and no option raises the limit.
   Keep the total number of writer IDs across all clones of a graph well below the limit
@@ -35,7 +37,7 @@ that the maintainer accepted for this release
   or user Git configuration lowers `fastimport.unpackLimit` or `transfer.unpackLimit`,
   two writes that create the same new frontier anchors at the same time can race, and
   one of them can fail with an error. The losing write fails before it publishes, and
-  nothing is corrupted. v21.0.0 does not report this failure as a typed retryable
+  no corruption is reported. v21.0.0 does not report this failure as a typed retryable
   refusal and does not recover from it automatically. Do not treat every error from a
   write as retryable. At Git's default unpack limit (100), these anchor writes do not
   race. The fix is planned for v21.1.0.
@@ -773,8 +775,9 @@ that the maintainer accepted for this release
   new writer ID on a frontier of 4,096 or more is still refused with
   `writer-limit-reached`. One capacity limit remains, separate from that rule: a basis
   frontier is one blob of at most 4,194,304 encoded bytes. A clone whose frontier is
-  larger refuses every write with `retention-refused-frontier-limit` and the hint
-  `frontier_limit_reached`, keeps its history, and truncates nothing; see
+  larger refuses every write by a writer already in it with
+  `retention-refused-frontier-limit` and the hint `frontier_limit_reached` (a new
+  writer ID gets `writer-limit-reached` first), keeps its history, and truncates nothing; see
   [Release notes](#release-notes) for the limit, the refusal and the recovery. Anchors have no ref of their own, and a reused anchor keeps
   its age, so a `git gc` that runs during a write is not covered, as for the trees in
   #1127. If it deletes a reused anchor before the write's carrier lands, the write
@@ -785,7 +788,7 @@ that the maintainer accepted for this release
   anchors at once can also fail on a keep-file race when `fastimport.unpackLimit` or
   `transfer.unpackLimit` is lowered (7 of 100 races in a review run, with
   `transfer.unpackLimit=1` in the repository's configuration); the losing write fails
-  with an error before it publishes, and nothing is corrupted. That failure has no typed
+  with an error before it publishes, and no corruption is reported. That failure has no typed
   retryable cause yet ([#1252](https://github.com/git-stunts/git-warp/issues/1252); see
   [Release notes](#release-notes)). The plumbing gives no way to set the limit per process. The
   custody carrier format changes with this; it was not in a release. v21.0.0 is the first

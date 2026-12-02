@@ -139,10 +139,12 @@ v21.0.0 has two separate writer rules
   limit. Writer-chain counts are examples only: with SHA-1 object IDs about
   36,800 to 72,300 chains fit, and with SHA-256 about 30,400 to 51,100, as
   writer IDs run from 64 to 9 characters. When the frontier is larger, every
-  write is refused explicitly: `warp.as(writer).execute()` returns an
+  write is refused explicitly and publishes nothing. For a writer ID already in
+  the frontier, `warp.as(writer).execute()` returns an
   `UnpublishedWriteReceipt` with cause `retention-refused-frontier-limit` and
-  the repair hint code `frontier_limit_reached`, and publishes nothing.
-  Existing history is kept, the frontier is never truncated, and no writer is
+  the repair hint code `frontier_limit_reached`. Such a frontier always holds
+  more than 4,096 writers, so a new writer ID is refused earlier, with
+  `writer-limit-reached`. Existing history is kept, the frontier is never truncated, and no writer is
   silently omitted. v21.0.0 has no supported recovery: no git-warp command
   reduces the frontier, and no option raises the limit. Keep the total number
   of writer IDs across all clones of a graph well below the limit.
@@ -154,7 +156,7 @@ or `transfer.unpackLimit`, two writes that create the same new frontier anchors
 at the same time can race, and one of them can fail with an error
 ([#1252](https://github.com/git-stunts/git-warp/issues/1252),
 [ruling 14](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)).
-The losing write fails before it publishes, and nothing is corrupted. v21.0.0
+The losing write fails before it publishes, and no corruption is reported. v21.0.0
 does not report this failure as a typed retryable refusal and does not recover
 from it automatically. Do not treat every error from a write as retryable. At
 Git's default unpack limit (100), these anchor writes do not race. The fix is
