@@ -18,7 +18,8 @@ import {
 import type { WriteReceipt, WarpOpenOptions, WarpReadRequest, WarpWriteRequest } from '../../index.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../src/application/RuntimeHostNodeDefaults.ts';
 import { resolveWarpStorage } from '../../src/application/WarpStorageRegistry.ts';
-import { composeWarpWrites, overrideWarpComposition, type WarpCompositionOverrides, type WarpWrites } from '../../src/application/WarpWriteComposition.ts';
+import { overrideWarpComposition, type WarpCompositionOverrideOptions } from '../../testing.ts';
+import { composeWarpWrites, type WarpWrites } from '../../src/application/WarpWriteComposition.ts';
 import { buildWriterRef } from '../../src/domain/utils/RefLayout.ts';
 import { buildWriteAttemptsPrefix } from '../../src/domain/utils/WriteAttemptRefLayout.ts';
 import type ObservationReceiptCore from '../../src/domain/services/custody/ObservationReceiptCore.ts';
@@ -82,13 +83,13 @@ export async function repository(): Promise<string> {
 export const FIXED_NOW = 1_000_000;
 
 /** Gives Warps opened with `access` the fixed clock, under any overrides a test supplies. */
-export function overrideWithFixedClock(access: WarpAccessPort, overrides: WarpCompositionOverrides = {}): void {
+export function overrideWithFixedClock(access: WarpAccessPort, overrides: WarpCompositionOverrideOptions = {}): void {
   overrideWarpComposition(access, { clock: () => FIXED_NOW, ...overrides });
 }
 
 export async function open(
   path: string,
-  overrides: WarpCompositionOverrides = {},
+  overrides: WarpCompositionOverrideOptions = {},
   access: WarpAccessPort = new TestAccess(),
   options: WarpOpenOptions = {},
 ): Promise<Warp> {
@@ -108,7 +109,7 @@ export async function composed(path: string, access: WarpAccessPort = new TestAc
 const UNUSED_ATTEMPT = '0'.repeat(32);
 
 /** Opens a Warp and makes its first granted operation, which opens custody and sweeps (#1078). */
-export async function openSwept(path: string, overrides: WarpCompositionOverrides = {}): Promise<Warp> {
+export async function openSwept(path: string, overrides: WarpCompositionOverrideOptions = {}): Promise<Warp> {
   const warp = await open(path, overrides);
   if (await warp.as('sweeper').reconcile(UNUSED_ATTEMPT) !== null) {
     throw new Error('An unused attempt had an answer');

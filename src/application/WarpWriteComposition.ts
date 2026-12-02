@@ -24,11 +24,10 @@ import GitWriteAttemptJournalAdapter from '../infrastructure/adapters/GitWriteAt
 import GitWritePublicationHistoryAdapter from '../infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import ObservationCustodyCborCodec from '../infrastructure/adapters/ObservationCustodyCborCodec.ts';
 import type LoggerPort from '../ports/LoggerPort.ts';
-import type ObservationAttemptSourcePort from '../ports/ObservationAttemptSourcePort.ts';
-import type ObservationCustodyPort from '../ports/ObservationCustodyPort.ts';
 import type WarpAccessPort from '../ports/WarpAccessPort.ts';
 import GitStorage from './GitStorage.ts';
 import GuardedLogger from './GuardedLogger.ts';
+import WarpCompositionOverrides from './WarpCompositionOverrides.ts';
 import { gitStorageLocation } from './GitStorageLocation.ts';
 import { getDefaultRuntimeHostNodePorts, type RuntimeHostNodePorts } from './RuntimeHostNodeDefaults.ts';
 import type WarpAddress from './WarpAddress.ts';
@@ -59,20 +58,6 @@ export const WARP_WRITER_LIMIT = 4096;
 export const WARP_SUPPORT_LIMITS = new ObservationSupportLimits({
   dependencies: 4096, frontierBytes: 4 * 1024 * 1024, work: 1_000_000,
 });
-
-export type WarpCompositionOverrides = {
-  readonly attempts?: ObservationAttemptSourcePort;
-  readonly clock?: () => number;
-  readonly wrapCustody?: (custody: ObservationCustodyPort) => ObservationCustodyPort;
-  readonly limit?: number;
-};
-
-const COMPOSITION_OVERRIDES = new WeakMap<WarpAccessPort, WarpCompositionOverrides>();
-
-/** Replaces capabilities for Warps opened with `access`. A test seam, outside the package surface. */
-export function overrideWarpComposition(access: WarpAccessPort, overrides: WarpCompositionOverrides): void {
-  COMPOSITION_OVERRIDES.set(access, overrides);
-}
 
 /** What a Warp drives. */
 export type WarpWrites = {
@@ -105,7 +90,7 @@ export async function composeWarpWrites(opening: {
   readonly logger: LoggerPort | undefined;
 }): Promise<WarpWrites> {
   const { address, access } = opening;
-  const overrides = COMPOSITION_OVERRIDES.get(access) ?? {};
+  const overrides = WarpCompositionOverrides.for(access);
   const logger = opening.logger === undefined ? undefined : new GuardedLogger(opening.logger);
   return composeOverStorage({ address, access, overrides, logger, storage: await GitStorage.open({ cwd: gitStorageLocation(address.storage) }) });
 }

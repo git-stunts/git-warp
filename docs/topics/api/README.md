@@ -143,7 +143,7 @@ reference:
 | `Observer`    | [`src/domain/api/Observer.ts`](../../../src/domain/api/Observer.ts)             |
 | `Observation` | [`src/domain/api/Observation.ts`](../../../src/domain/api/Observation.ts)       |
 | `Reading`     | [`src/domain/api/Reading.ts`](../../../src/domain/api/Reading.ts)               |
-| `Receipt`     | [`src/domain/api/Receipt.ts`](../../../src/domain/api/Receipt.ts)               |
+| `Receipt`     | [`src/domain/api/PublicReceipt.ts`](../../../src/domain/api/PublicReceipt.ts)   |
 | Generated SDK | [`users.generated.ts`](../../../test/fixtures/generated-sdk/users.generated.ts) |
 
 ## Disclosure Order
@@ -816,15 +816,50 @@ The shipped package families are:
 | -------------- | ---------------------------------------------------------------------- |
 | root           | `Warp` and its write values, `Runtime` reads, type-only contracts      |
 | `/charts`      | Derived graph-shaped Observers and Readings                            |
-| `/diagnostics` | Receipt inspection (`inspectReceipt`)                                  |
+| `/diagnostics` | Read-receipt inspection (`inspectReceipt`)                             |
 | `/advanced`    | Formal reads and generic constructors for generated SDK infrastructure |
-| `/testing`     | Explicit fake ports, fixtures, and Runtime harnesses                   |
+| `/testing`     | The Runtime harness and the Warp composition override                  |
 
 `/advanced` is not a holding area for everything removed from root. Legacy
 graph-first APIs are removed rather than hidden under a new public contract.
 Its generic `intent`, `reading`, and Observer constructors exist so generated
 domain modules can return runtime-backed root contracts without importing
 graph or storage substrate.
+
+### `/testing` harness contract
+
+`createRuntimeHarness` and `createRuntimeHarnessWithHost` are a supported v21
+surface for downstream test suites
+([#1250](https://github.com/git-stunts/git-warp/issues/1250), decided on
+[#1122](https://github.com/git-stunts/git-warp/issues/1122)). The contract is
+small on purpose:
+
+- `createRuntimeHarness({ writer })` makes a new real-Git repository for each
+  call and returns a frozen harness.
+- `harness.at` is the path of that repository. `harness.runtime` is a `Runtime`
+  open on it, opened with `writer`. A write that opens a `Warp` at `harness.at`
+  is visible to `harness.runtime`.
+- `harness.close()` closes the runtime first and then removes the repository.
+  Concurrent calls get the same promise, and a call after a successful close
+  resolves without doing anything again. The repository is removed even when
+  the runtime close fails, and `close()` then rejects with that failure. After
+  a failed close, the next call runs both steps again: a failed repository
+  removal is retried, but `Runtime` does not retry a failed release of its
+  resources, so the runtime step reports the same failure again.
+- If the runtime does not open, for example because `writer` is not a valid
+  writer identity, the harness removes the repository and rejects.
+- `createRuntimeHarnessWithHost(options, host)` takes the repository and runtime
+  capabilities from `host` (`createRepository`, `openRuntime`,
+  `removeRepository`). It refuses missing options with
+  `E_RUNTIME_HARNESS_OPTIONS`, and a missing or incomplete host with
+  `E_RUNTIME_HARNESS_HOST`, before it makes a repository.
+
+Everything else is implementation and can change without notice: where the
+repository is made, its Git configuration, and how the runtime is composed.
+`test/unit/testing/RuntimeHarness.contract.test.ts` pins each item above.
+`harness.runtime` is the legacy read `Runtime`; if
+[#1052](https://github.com/git-stunts/git-warp/issues/1052) removes `Runtime`,
+this contract changes with it, and the migration guide will say so.
 
 WARP DRIVE, WARP-TTD, offline bundles, and other ecosystem products are not
 advertised as shipped git-warp surfaces until their implementations and
