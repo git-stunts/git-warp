@@ -315,9 +315,12 @@ they do not repeat these rules.
   delete them. The orchestrating session removes a leftover worktree (`unlink`
   its `node_modules` link, then `git worktree unlock` if locked and `git
   worktree remove`, never `--force`) when it is inactive, it holds no
-  local change other than its `node_modules` link, and every commit on it is
-  in `origin/main` (check with `git cherry origin/main <branch>` so that a
-  squash merge counts). It keeps an active or uncertain worktree, reports why,
+  local change other than its `node_modules` link, and its work is in
+  `origin/main`. The work is in `origin/main` when `git cherry origin/main
+  <branch>` lists no `+` commit, or when the branch's pull request is merged
+  and the branch tip is that pull request's head commit (`gh pr view <N>
+  --json state,headRefOid`). `git cherry` alone misses a squash merge of more
+  than one commit. It keeps an active or uncertain worktree, reports why,
   and reports each removal. The report is a record, not a request for
   approval. Repository tooling that cleans up its own temporary files (for
   example `scripts/run-in-docker.sh` and the Git hooks) is allowed.
