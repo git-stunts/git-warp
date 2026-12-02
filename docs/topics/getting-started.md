@@ -92,14 +92,21 @@ their bucket, plus a branch anchor and the carrier. With all 4,096 writer IDs
 crafted into one bucket, a write that moves the first head of that bucket costs
 68 commits, where it cost 66 before; one that moves its last head costs 3.
 
-One bound remains. A clone stores the frontier of its writers as one blob of at
-most 4 MiB. With SHA-1 object IDs, that holds about 36,800 writer chains with
-64-character writer IDs and about 72,300 with 9-character IDs. With SHA-256
-object IDs, it holds about 30,400 and about 51,100. A clone that holds more
-refuses every write by every writer ID, with cause
-`retention-refused-frontier-limit`, and no git-warp command reduces the
-frontier. Keep the total number of writer IDs across all clones of a graph well
-below that bound.
+One capacity limit remains, and it is separate from the 4,096-writer rule for
+new writer IDs. A clone stores the frontier of its writer chains as one encoded
+blob, and the binding limit is 4,194,304 encoded bytes. How many writer chains
+fit depends on the object format, the length of the writer IDs and the other
+encoded fields. For example, with SHA-1 object IDs about 36,800 writer chains
+with 64-character writer IDs fit, and about 72,300 with 9-character IDs; with
+SHA-256 object IDs, about 30,400 and about 51,100. These counts are examples
+only. When the frontier is larger than the limit, every write by every writer
+ID is refused explicitly: `execute` returns an `UnpublishedWriteReceipt` with
+cause `retention-refused-frontier-limit` and the repair hint code
+`frontier_limit_reached`, and publishes nothing. Existing history is kept. The
+frontier is never truncated, and no writer is silently omitted. v21.0.0 has no
+supported recovery: no git-warp command reduces the frontier, and no option
+raises the limit. Keep the total number of writer IDs across all clones of a
+graph well below the limit.
 
 `execute` accepts one Intent or one non-empty ordered array. The array lowers
 through one patch publication: either all of its edits become visible, or none
