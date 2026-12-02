@@ -316,11 +316,16 @@ they do not repeat these rules.
   its `node_modules` link, then `git worktree unlock` if locked and `git
   worktree remove`, never `--force`) when it is inactive, it holds no
   local change other than its `node_modules` link, and its work is in
-  `origin/main`. The work is in `origin/main` when `git cherry origin/main
-  <branch>` lists no `+` commit, or when the branch's pull request is merged
-  and the branch tip is that pull request's head commit (`gh pr view <N>
-  --json state,headRefOid`). `git cherry` alone misses a squash merge of more
-  than one commit. It keeps an active or uncertain worktree, reports why,
+  `origin/main`. The work is in `origin/main` when one of these is true:
+  1. The branch's pull request is merged, its base is `main`, and the branch
+     tip is its head commit (`gh pr view <N> --json
+     state,baseRefName,headRefOid`).
+  2. `git cherry origin/main <branch>` lists no `+` commit, and `git log
+     --merges origin/main..<branch>` lists no merge commit. `git cherry`
+     skips merge commits, so a conflict resolution can hide in one.
+
+  `git cherry` alone also misses a squash merge of more than one commit; use
+  the first test for that branch. It keeps an active or uncertain worktree, reports why,
   and reports each removal. The report is a record, not a request for
   approval. Repository tooling that cleans up its own temporary files (for
   example `scripts/run-in-docker.sh` and the Git hooks) is allowed.
