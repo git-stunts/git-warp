@@ -29,7 +29,10 @@ following in non-adapter code (i.e. anywhere except
 - `unknown` (outside adapters)
 - `Record<string, unknown>` (outside adapters)
 - `*Like` placeholder types (`FooLike`, `BarLike`, `ThingLike`, etc.) (anywhere)
-- `JSON.parse` / `JSON.stringify` (outside adapters)
+- `JSON.parse` / `JSON.stringify` (in `src/domain/**` and `src/ports/**`;
+  the Semgrep rules `ts-no-json-parse-in-core` and
+  `ts-no-json-stringify-in-core` enforce this scope. Tests and scripts may
+  serialize fixtures.)
 - `fetch` (outside adapters)
 - `process.env` (outside adapters)
 - `Date.now()` / `new Date()` / `Date()` / `performance.now()` (in `src/domain/**`)
@@ -156,6 +159,11 @@ DTO and stop there**. Do not hallucinate fake domain models.
     stays `status:available`. `status:parked` means work was started and
     stopped, and its branch is pushed to `origin`, so anyone can resume it
     rather than restart it. A local-only worktree does not make work parked.
+    Set the label from the actual work state, not from one signal: no open
+    pull request does not make an issue available, and a pushed branch does
+    not make it parked. Implementation can be active before its pull request
+    opens, and a goalpost is active while its children are. Use ownership,
+    recent activity, and dependencies to decide.
     Taskalisk does not read labels. It reads `.status` (`active`, `parked`,
     or `blocked`) in the issue frontmatter, so set both when the state
     changes.
@@ -164,8 +172,13 @@ DTO and stop there**. Do not hallucinate fake domain models.
 
 - Legacy planning labels are migration-only. Do not add `lane:bad-code`,
   `lane:cool-ideas`, `lane:release`, `lane:v*`, `release-home:v*`,
-  `feature:*`, `legend:*`, `area:*`, `blocked`, or `work-in-progress` to new
-  issues unless a cleanup cycle is deliberately migrating or removing them.
+  `feature:*`, `legend:*`, `area:*`, `domain:*`, `blocked`, or
+  `work-in-progress` to new issues unless a cleanup cycle is deliberately
+  migrating or removing them. Before a label family is deleted, record each
+  label's name, color, description, and every assignment (issues and pull
+  requests, open and closed) in a GitHub issue, and update every workflow,
+  script, template, and document that reads it. #1245 holds the `domain:*`
+  and `area:*` records.
 - Canonical replacements:
 
   | Legacy label | Replacement |
@@ -179,7 +192,7 @@ DTO and stop there**. Do not hallucinate fake domain models.
   | `work-in-progress` | `status:active` |
   | no legacy workflow label | `status:available` |
   | `release-home:vX.Y.Z` / `lane:vX.Y.Z` | GitHub Milestone `vX.Y.Z` |
-  | `feature:*` / `legend:*` / `area:*` | No label; write the subsystem and doctrine in the body |
+  | `feature:*` / `legend:*` / `area:*` / `domain:*` | No label; write the subsystem and doctrine in the body |
 
 - `.coderabbit.yaml` stops CodeRabbit from applying issue labels and review
   labels, so issue labels stay under human control. It does not override
@@ -299,7 +312,22 @@ they do not repeat these rules.
 
 - Never run `rm` or `rmdir` on the host yourself. Put scratch data in the session
   scratchpad or inside containers. Report leftover files and worktrees; do not
-  delete them. Repository tooling that cleans up its own temporary files (for
+  delete them. The orchestrating session removes a leftover worktree (`unlink`
+  its `node_modules` link, then `git worktree unlock` if locked and `git
+  worktree remove`, never `--force`) when it is inactive, it holds no
+  local change other than its `node_modules` link, and its work is in
+  `origin/main`. The work is in `origin/main` when one of these is true:
+  1. The branch's pull request is merged, its base is `main`, and the branch
+     tip is its head commit (`gh pr view <N> --json
+     state,baseRefName,headRefOid`).
+  2. `git cherry origin/main <branch>` lists no `+` commit, and `git log
+     --merges origin/main..<branch>` lists no merge commit. `git cherry`
+     skips merge commits, so a conflict resolution can hide in one.
+
+  `git cherry` alone also misses a squash merge of more than one commit; use
+  the first test for that branch. It keeps an active or uncertain worktree, reports why,
+  and reports each removal. The report is a record, not a request for
+  approval. Repository tooling that cleans up its own temporary files (for
   example `scripts/run-in-docker.sh` and the Git hooks) is allowed.
 - Link `node_modules` in a worktree with a relative symlink to the main
   checkout's `node_modules`, for example `ln -s ../git-warp/node_modules
@@ -310,6 +338,10 @@ they do not repeat these rules.
   At a Decision card, a design fork the issue does not settle, or a format or
   compatibility question, stop and report the options with evidence. The
   orchestrating session or the maintainer decides and records it on GitHub.
+  A recorded maintainer ruling authorizes its whole execution path:
+  implementation, routine test corrections, review fixes, verification, and
+  the release or cleanup action it names. Escalate only a new material
+  decision; do not ask again for a choice that is already recorded.
 - Before you push for review, run `git fetch origin`. If `origin/main` has
   commits that the branch does not contain, merge it into the branch with a
   merge commit. If `origin/main` is already an ancestor, no merge is needed.
@@ -328,7 +360,10 @@ they do not repeat these rules.
 - A defect found while a PR is under review gets its own issue when it is
   outside the scope that the PR's linked issue declares. If the PR has no
   linked issue, or the issue declares no scope, the PR's diff is the scope.
-  Fix valid review findings inside that scope in the PR. If a new issue's fix
+  Fix valid review findings inside that scope in the PR. For a defect outside
+  that scope, open a new issue that links back to the PR review thread, then
+  post this comment on the PR and continue the review: "Out of scope. Posted a
+  new issue as a follow-up <link>." If a new issue's fix
   needs a design choice, a time-boxed Spike measures the options first. Do not
   widen the PR under review until the design is measured and decided.
 - Size the review to the risk. A docs-only or test-only PR needs a Baker Street
@@ -346,8 +381,17 @@ they do not repeat these rules.
 - `main` uses a GitHub merge queue (#1231): up to five pull requests build
   and merge together, by merge commit, once each head is green
   (`HEADGREEN`). The CI and link-check workflows run on `merge_group`. Add a
-  ready pull request with `gh pr merge <N> --merge` (it joins the queue); a
-  queued change merges only after its queue run passes.
+  ready pull request to the queue with GitHub's `enqueuePullRequest`
+  mutation. It needs no auto-merge setting:
+
+  ```sh
+  gh api graphql -F id="$(gh pr view <N> --json id --jq .id)" \
+    -f query='mutation($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { mergeQueueEntry { position } } }'
+  ```
+
+  A queued change merges only after its queue run passes. Do not change the
+  repository's auto-merge setting to make `gh pr merge` work: GitHub's
+  auto-merge setting does not apply to branches that require a merge queue.
 
 ## Engineering Doctrine
 

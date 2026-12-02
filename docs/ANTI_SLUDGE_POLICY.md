@@ -512,8 +512,8 @@ in non-adapter code:
 - `Record<string, unknown>`
 - `as unknown as`
 - `*Like` placeholder types
-- `JSON.parse`
-- `JSON.stringify`
+- `JSON.parse` / `JSON.stringify` (in `src/domain/**` and `src/ports/**`,
+  as in section 1; tests and scripts may serialize fixtures)
 - `fetch`
 - `process.env`
 - `Date.now()` / `new Date()` / `Date()` / `performance.now()`
