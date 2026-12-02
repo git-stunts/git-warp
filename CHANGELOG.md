@@ -160,6 +160,14 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The issue templates in `.github/ISSUE_TEMPLATE/` are now copies of the
+  canonical Taskalisk templates: Feature, Bug, Decision, Investigation,
+  Research and Spike are replaced, and Task is new. Each body starts with the
+  `issue-dag/2` frontmatter and the six sections that `taskalisk doctor`
+  checks (Outcome, Scope, Out of scope, Prerequisites, Safe intermediate
+  state, Acceptance). Only `.id` and the `labels:` header are local.
+  `AGENTS.md`, `docs/plans/README.md` and `ROADMAP.md` describe the new
+  format, and `AGENTS.md` names the valid `.type` values.
 - `AGENTS.md` records the maintainer's 2026-12-01 rulings. An out-of-scope
   review defect gets a new issue that links back to the PR thread, and the PR
   gets the comment "Out of scope. Posted a new issue as a follow-up <link>."
