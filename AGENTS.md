@@ -240,29 +240,35 @@ DTO and stop there**. Do not hallucinate fake domain models.
 - A modeled issue starts with an `issue-dag/2` frontmatter block: the first
   fenced `yaml` block of the body, with only blank lines before it. It holds
   `.dag: issue-dag/2`, `.id` (the issue's own `owner/repo#N`), and `.kind`
-  (`task` or `container`). A task also holds `.type` and `.blocked_by` (`[]`
-  for none); a container holds `.children` instead. `.holds`, `.meters`,
+  (`task` or `container`). A task also holds `.type` (`feature`, `bug`,
+  `decision`, `research`, `investigation`, `spike`, or `task`; debt, docs,
+  and maintenance work use `task`) and `.blocked_by` (`[]` for none); a
+  container holds `.children` instead. `.holds`, `.meters`,
   `.status`, and `.size_hours` are optional. Every reference is
   `owner/repo#N`; a bare `#N` is invalid. An unknown key that starts with `.`
   fails the run. The schema is `references/frontmatter-model.md` in the
   Taskalisk skill. An open issue without frontmatter is unmodeled: Taskalisk
   lists it and leaves it out of the graph.
-- New GitHub issues use one of the six typed house card templates in
+- New GitHub issues use one of the seven typed templates in
   `.github/ISSUE_TEMPLATE/`: Feature, Bug, Decision, Investigation,
-  Research, or Spike. Blank issues are disabled. Use the web chooser or
-  `gh issue create --template "<Name>"`. Each template starts with a
-  frontmatter skeleton whose `.id` is `git-stunts/git-warp#NEW`. After GitHub
-  numbers the issue, change `.id` to the issue's own reference; until then
-  Taskalisk refuses the block, and every run that includes the issue fails.
-  Keep the frontmatter block first, then the `# <Type>` heading, the fenced
-  `text` execution prompt, and the numbered `## 1.` to `## 9.` headings. No
-  tool checks these headings; reviewers do. Write "none" or "not applicable,
-  because X" instead of padding a section. Write in ASD-STE100 Simplified
-  Technical English.
+  Research, Spike, or Task. They are copies of the canonical Taskalisk
+  templates (`templates/issue/` in the Taskalisk skill); only `.id` and the
+  `labels:` header are specific to this repository. Change a template's body
+  in the canonical copy, then copy it here. Blank issues are disabled. Use the
+  web chooser or `gh issue create --template "<Name>"`. Each template starts
+  with a frontmatter skeleton whose `.id` is `git-stunts/git-warp#NEW`. After
+  GitHub numbers the issue, change `.id` to the issue's own reference; until
+  then Taskalisk refuses the block, and every run that includes the issue
+  fails. Keep the frontmatter block first, then the six required sections in
+  this order: `## Outcome`, `## Scope`, `## Out of scope`, `## Prerequisites`,
+  `## Safe intermediate state`, and `## Acceptance`. The template's other
+  sections follow them. `taskalisk doctor` checks the required headings.
+  Write "none" or "not applicable, because X" instead of padding a section.
+  Write in ASD-STE100 Simplified Technical English.
 - The ADR 2 readiness review form (`adr-2-readiness-review.yml`) is the one
   sanctioned non-house form. Its issues have no frontmatter, so Taskalisk
   lists them as unmodeled.
-- Each typed template presets `priority:later` and `status:available`; the
+- Each template presets `priority:later` and `status:available`; the
   Feature and Bug templates also preset their `type:*`. `priority:later` is a
   placeholder, not a triage result: the filer must correct it. Also add the
   `type:*` label where the template could not preset it, and assign the GitHub
