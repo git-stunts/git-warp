@@ -39,8 +39,8 @@ that the maintainer accepted for this release
   one of them can fail with an error. The losing write fails before it publishes, and
   no corruption is reported. v21.0.0 does not report this failure as a typed retryable
   refusal and does not recover from it automatically. Do not treat every error from a
-  write as retryable. At Git's default unpack limit (100), these anchor writes do not
-  race. The fix is planned for v21.1.0.
+  write as retryable. At Git's default unpack limit of 100, Git stores
+  these anchors as loose objects, and both writes succeed. The fix is planned for v21.1.0.
 - **Forward-fix only for the frontier anchor representation
   ([PR #1205](https://github.com/git-stunts/git-warp/pull/1205)).** v21.0.0 Coordinates
   are backed by frontier anchors. For this representation the project chose a
