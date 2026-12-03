@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest';
 import {
   GitStorage,
-  GraphReferenceError,
   LiveGraphReference,
   OwnedGraphReference,
   Warp,
@@ -79,7 +78,7 @@ it('refuses an owned graph reference on the public Warp while owned admission is
     try {
       const reference = OwnedGraphReference.of({ graph: 'team/child', commitment: 'ab'.repeat(32) });
       await expect(warp.as('bob').execute(intent.node.attachReference({ subject: 'user:alice', slot: SLOT, reference })))
-        .rejects.toBeInstanceOf(GraphReferenceError);
+        .rejects.toMatchObject({ code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', kind: 'admission-closed' });
     } finally {
       await warp.close();
     }

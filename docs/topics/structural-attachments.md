@@ -87,7 +87,7 @@ A singular slot read never selects a winner among different owned targets:
 
 ### Local admission (amendment 5)
 
-The patch builder refuses, with `ReferenceOwnershipError`, a write that would invalidate a position that bears an observed ownership fact. This includes facts attached earlier in the same write. The refused writes are:
+The patch builder refuses, with code `E_REFERENCE_OWNERSHIP_REFUSED`, a write that would invalidate a position that bears an observed ownership fact. This includes facts attached earlier in the same write. The refused writes are:
 
 - removal of an owner node or owner edge;
 - removal of an endpoint of an owner edge, including the cascade of a node removal;
@@ -108,6 +108,25 @@ This page does not promise global stale-basis refusal. The ruling separates four
 
 The stale-basis outcome in "Conflicts, atomicity and receipts" applies to the reference model's captured basis. For graph references, a writer refuses only what it observed. A concurrent write is reconciled by the join, not refused.
 
+### Error codes and kinds
+
+The package root does not export the graph-reference error classes ([#1285 ruling](https://github.com/git-stunts/git-warp/issues/1285#issuecomment-7390007454)). Every graph-reference error carries a stable `code` and `kind`. Dispatch on these two fields, not on the message or the class. The pair names exactly one refusal.
+
+| `code` | `kind` | Meaning |
+| --- | --- | --- |
+| `E_GRAPH_REFERENCE_INVALID` | `invalid` | A reference part violates its invariants, for example an empty graph name. |
+| `E_GRAPH_REFERENCE_UNDECODABLE` | `undecodable` | The bytes are not a version 1 graph-reference record. |
+| `E_GRAPH_REFERENCE_NON_CANONICAL` | `non-canonical` | The bytes decode, but re-encoding the reference gives other bytes. |
+| `E_GRAPH_REFERENCE_RESOLUTION_MISMATCH` | `resolution-mismatch` | A resolver answered for a reference that it was not asked about (#820). |
+| `E_GRAPH_REFERENCE_SELF_OWNED` | `self-owned` | An owned reference would make a graph own itself. |
+| `E_GRAPH_REFERENCE_ADMISSION_CLOSED` | `admission-closed` | Owned admission is closed until #821 retains the referenced manifests. |
+| `E_GRAPH_REFERENCE_OWNER_UNOBSERVED` | `owner-unobserved` | An attach names an owner that the write does not observe. The public write surface reports it as an unpublished receipt. |
+| `E_REFERENCE_OWNERSHIP_REFUSED` | `owner-removal` | The change removes a node or edge that bears an observed ownership fact. |
+| `E_REFERENCE_OWNERSHIP_REFUSED` | `endpoint-removal` | The change removes an endpoint node of an edge that bears an observed ownership fact. |
+| `E_REFERENCE_OWNERSHIP_REFUSED` | `owned-slot-change` | The change clears or replaces a slot that holds an observed ownership fact. |
+
+While owned admission is closed, the public package cannot create an ownership fact, so it cannot see the three `E_REFERENCE_OWNERSHIP_REFUSED` kinds. The packed-consumer smoke (`test/fixtures/packed-graph-reference-errors.mjs`) shows that an installed caller tells `invalid` and `admission-closed` apart by `code` and `kind`, with no error class imported.
+
 ### Receipts (M4)
 
 A `ReferenceAttach` tick receipt is a final historical fact. An owned attach reports applied, or redundant when its fact is already present. A live attach reports applied, or superseded by the winning event. A removal receipt names only the membership dots that its writer observed. It does not promise that the owner is globally absent. A later read at a new causal cut discloses plurality that was found after the write. It does not change the historical receipt.
@@ -121,7 +140,7 @@ A `ReferenceAttach` tick receipt is a final historical fact. An owned attach rep
 | Owned admission | Closed. `OWNED_REFERENCE_ADMISSION_OPEN` is `false` until #821 retains the referenced manifests (amendment 9). Live admission works. |
 | Checkpoints and the replay basis | `full-v8` holds the relation as canonical reference bytes. The checkpoint serializer and the CBOR full-state codec both write it, and both refuse a `full-v8` envelope without its references field. |
 | Cone records | The cone fold keeps each node's and each edge's references in a graph-reference record (family directory `g`). A node's record holds its own facts and the facts of each incident edge. The family joined cone layout 5 without a layout bump, because no release wrote a cone trie. |
-| Public writes | The `./advanced` intent builders add `reference.attach` (`intent.node.attachReference`, `intent.edge.attachReference`). A live attach publishes through `warp.as(writer).execute()`. An owned attach rejects with `GraphReferenceError` while owned admission is closed. An attach on an owner that the write does not observe is an unpublished receipt (`write-target-does-not-exist`). |
+| Public writes | The `./advanced` intent builders add `reference.attach` (`intent.node.attachReference`, `intent.edge.attachReference`). A live attach publishes through `warp.as(writer).execute()`. An owned attach rejects with code `E_GRAPH_REFERENCE_ADMISSION_CLOSED` (kind `admission-closed`) while owned admission is closed. An attach on an owner that the write does not observe is an unpublished receipt (`write-target-does-not-exist`). |
 | Session replay and checkpoint fact streams | Refuse the operation (fail closed). No fact is dropped. |
 | Retention and doctor | Owned by #821 |
 

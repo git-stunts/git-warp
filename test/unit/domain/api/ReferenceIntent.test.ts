@@ -4,8 +4,7 @@ import Intent from '../../../../src/domain/api/Intent.ts';
 import IntentSequence from '../../../../src/domain/api/IntentSequence.ts';
 import { applyIntentSequenceToPatch, intentSequenceFromPatch } from '../../../../src/domain/api/IntentSequenceRuntime.ts';
 import { inspectPublishedIntentSequence } from '../../../../src/domain/api/PublishedIntentSequence.ts';
-import GraphReferenceError from '../../../../src/domain/errors/GraphReferenceError.ts';
-import ReferenceOwnershipError from '../../../../src/domain/errors/ReferenceOwnershipError.ts';
+import GraphReferenceError, { GRAPH_REFERENCE_ERROR_KINDS } from '../../../../src/domain/errors/GraphReferenceError.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import EdgeRecord from '../../../../src/domain/graph/EdgeRecord.ts';
 import GraphReference from '../../../../src/domain/graph/reference/GraphReference.ts';
@@ -95,12 +94,36 @@ describe('graph reference values from plain fields (#819)', () => {
 });
 
 describe('the root graph-reference exports (#819)', () => {
-  it('are the domain classes, so callers can dispatch with instanceof', () => {
+  it('are the domain value classes, so callers can dispatch with instanceof', () => {
     expect(root.GraphReference).toBe(GraphReference);
     expect(root.OwnedGraphReference).toBe(OwnedGraphReference);
     expect(root.LiveGraphReference).toBe(LiveGraphReference);
-    expect(root.GraphReferenceError).toBe(GraphReferenceError);
     expect(root.ReferenceSlotPlurality).toBe(ReferenceSlotPlurality);
-    expect(root.ReferenceOwnershipError).toBe(ReferenceOwnershipError);
+  });
+
+  it('keep the error classes internal; callers dispatch on code and kind (#1285 ruling)', () => {
+    expect(Object.keys(root)).not.toContain('GraphReferenceError');
+    expect(Object.keys(root)).not.toContain('ReferenceOwnershipError');
+  });
+});
+
+describe('graph-reference error discriminants (#1285 ruling)', () => {
+  it('names each GraphReferenceError code with one stable kind', () => {
+    const codes = ['E_GRAPH_REFERENCE_INVALID', 'E_GRAPH_REFERENCE_UNDECODABLE', 'E_GRAPH_REFERENCE_NON_CANONICAL', 'E_GRAPH_REFERENCE_RESOLUTION_MISMATCH',
+      'E_GRAPH_REFERENCE_SELF_OWNED', 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', 'E_GRAPH_REFERENCE_OWNER_UNOBSERVED'] satisfies ReadonlyArray<keyof typeof GRAPH_REFERENCE_ERROR_KINDS>;
+    const kinds = codes.map((code) => new GraphReferenceError('refused', code)).map((error) => `${error.code} ${error.kind}`);
+    expect(kinds).toEqual(['E_GRAPH_REFERENCE_INVALID invalid', 'E_GRAPH_REFERENCE_UNDECODABLE undecodable', 'E_GRAPH_REFERENCE_NON_CANONICAL non-canonical',
+      'E_GRAPH_REFERENCE_RESOLUTION_MISMATCH resolution-mismatch', 'E_GRAPH_REFERENCE_SELF_OWNED self-owned', 'E_GRAPH_REFERENCE_ADMISSION_CLOSED admission-closed',
+      'E_GRAPH_REFERENCE_OWNER_UNOBSERVED owner-unobserved']);
+    expect(Object.keys(GRAPH_REFERENCE_ERROR_KINDS)).toEqual(codes);
+    expect(Object.isFrozen(GRAPH_REFERENCE_ERROR_KINDS)).toBe(true);
+  });
+
+  it('names a ReferenceOwnershipError kind by its refusal reason', () => {
+    const base = seeded(['user:alice']);
+    const builder = writer('carol', base);
+    builder.attachReference(node('user:alice'), SLOT_NAME, owned('team/child'));
+    const refusal = (() => { try { builder.removeNode('user:alice'); return null; } catch (error) { return error; } })();
+    expect(refusal).toMatchObject({ code: 'E_REFERENCE_OWNERSHIP_REFUSED', kind: 'owner-removal' });
   });
 });

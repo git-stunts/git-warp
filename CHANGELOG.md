@@ -534,7 +534,7 @@ that the maintainer accepted for this release
   the fact. A live attach is last-writer-wins per slot. A slot with different owned targets
   reads as a `ReferenceSlotPlurality` obstruction. The patch builder refuses a removal that
   would invalidate an observed ownership fact, including endpoint, cascading and bulk removal
-  (`ReferenceOwnershipError`). Checkpoints that hold references use `full-v8`; a state with no
+  (code `E_REFERENCE_OWNERSHIP_REFUSED`). Checkpoints that hold references use `full-v8`; a state with no
   reference keeps its `full-v7` bytes. Older readers refuse the operation explicitly. Owned
   admission stays closed (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`) until #821 retains the referenced
   manifests. The CBOR full-state codec also writes `full-v8` for a state with references.
@@ -544,9 +544,15 @@ that the maintainer accepted for this release
   (`intent.node.attachReference`, `intent.edge.attachReference`); a live attach publishes
   through `warp.as(writer).execute()`, and an attach on an owner that the write does not
   observe is an unpublished receipt. The package root exports `GraphReference`,
-  `OwnedGraphReference`, `LiveGraphReference`, `GraphReferenceError`,
-  `ReferenceSlotPlurality` and `ReferenceOwnershipError`; `OwnedGraphReference.of` and
-  `LiveGraphReference.of` build references from plain fields. Session replay and the
+  `OwnedGraphReference`, `LiveGraphReference` and `ReferenceSlotPlurality`;
+  `OwnedGraphReference.of` and `LiveGraphReference.of` build references from plain fields.
+  The graph-reference error classes stay internal
+  ([#1285 ruling](https://github.com/git-stunts/git-warp/issues/1285#issuecomment-7390007454)):
+  every graph-reference error carries a stable `code` and `kind`. A malformed or refused
+  reference has a code that starts with `E_GRAPH_REFERENCE_` and one of the kinds `invalid`,
+  `undecodable`, `non-canonical`, `resolution-mismatch`, `self-owned`, `admission-closed` or
+  `owner-unobserved`. A refused ownership change has code `E_REFERENCE_OWNERSHIP_REFUSED`
+  and kind `owner-removal`, `endpoint-removal` or `owned-slot-change`. Session replay and the
   checkpoint fact stream still refuse the operation explicitly. See
   `docs/topics/structural-attachments.md`.
 - The `/testing` harness has a stated v21 contract
