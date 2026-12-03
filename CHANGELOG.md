@@ -632,8 +632,9 @@ that the maintainer accepted for this release
   that sorts first writes 545,452 bytes against 186,752 (+192%), because it now rewrites three
   directories instead of one. 4,096 successive newcomers write 2.91 times the bytes. A listed
   writer whose first edge comes from a populated node, goes into a populated node or uses a
-  populated label also rewrites that index's directory from its entry onward. An edge that is
-  added again writes three more blocks. `npm run test:selection-cost -- <baseline-ref>` prints
+  populated label also rewrites that index's directory from its entry onward, once for each
+  chunk of 65,536 of its counters that lands in that index. An edge that is added again writes
+  three more blocks. The topic page gives a charging certificate for both costs. `npm run test:selection-cost -- <baseline-ref>` prints
   this cost displacement ledger for each workload, with directory pages rewritten, directory
   bytes, index block bytes and write latency as separate figures. A regression fixture holds the
   directory pages that a newcomer, a listed writer in its own blocks, a listed writer's first

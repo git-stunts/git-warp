@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryPage, { SELECTION_DIRECTORY_PAGE_SIZE } from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
@@ -59,10 +60,10 @@ async function listedHub(): Promise<{ store: InMemoryConeRecordStore; root: Cone
   return { store, root: await session.commit() };
 }
 
-/** Folds one patch as one write; returns the directory pages it rewrote, counted by index and OR-Set. */
+/** Folds one patch as one write; returns the directory pages and the selection blocks it wrote, counted by index family and OR-Set. */
 async function directoryPagesOf(
   store: InMemoryConeRecordStore, root: ConeRoot, patch: PatchEntry, flushRecords?: number,
-): Promise<{ root: ConeRoot; pages: Map<string, number> }> {
+): Promise<{ root: ConeRoot; pages: Map<string, number>; blocks: Map<string, number> }> {
   const staged: ConeRecord[] = [];
   const write = store.writeRecords.bind(store);
   store.writeRecords = async (at, records) => {
@@ -74,13 +75,19 @@ async function directoryPagesOf(
   const next = await session.commit();
   store.writeRecords = write;
   const pages = new Map<string, number>();
+  const blocks = new Map<string, number>();
   for (const record of staged) {
     if (record instanceof SelectionDirectoryPage) {
       const name = `${record.index.toString()} ${record.set}`;
       pages.set(name, (pages.get(name) ?? 0) + 1);
     }
+    if (record instanceof OrdinalBitmapBlock) {
+      const name = `${record.index.toString()} ${record.chunk.segment.kind}`;
+      blocks.set(name, (blocks.get(name) ?? 0) + 1);
+    }
   }
-  return { root: next, pages: new Map([...pages].sort(([left], [right]) => left.localeCompare(right))) };
+  const sorted = (counts: Map<string, number>): Map<string, number> => new Map([...counts].sort(([left], [right]) => left.localeCompare(right)));
+  return { root: next, pages: sorted(pages), blocks: sorted(blocks) };
 }
 
 /** The writer that sorts first, already listed (live, its own out) through an edge into hub1 under `other`; then LISTED writers each add `src → hub2` under `cites`. */
@@ -163,6 +170,8 @@ describe('hub-newcomer regression fixture (#816)', () => {
     expect(removed.pages).toEqual(NOTHING);
     const readded = await directoryPagesOf(store, removed.root, joinEdge(3));
     expect(readded.pages).toEqual(NOTHING);
+    // The re-add is the recurring cost of ruling Q-2: one block of each of its four indexes, every time.
+    expect(readded.blocks).toEqual(new Map([['in/hub2 edge', 1], ['label/cites edge', 1], ['live edge', 1], ['out/src edge', 1]]));
     // A session that writes through after every staged record stages each page of the join once.
     const flushed = await foldAll(populatedIndexes());
     expect((await directoryPagesOf(flushed.store, flushed.root, joinEdge(2), 1)).pages).toEqual(JOIN_PAGES);
