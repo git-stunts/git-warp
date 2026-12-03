@@ -61,8 +61,10 @@ export default class AuthoredWarp {
    * behind its writer's tip, this call runs the same bounded probe and returns the same indeterminate
    * answer unless custody already holds the outcome, and nothing resolves such an attempt yet. An
    * unretained answer that names the attempt saves its commit on the record, marked `reported` as
-   * `execute` marks it, so no sweep finishes the attempt before the caller asks again; the mark is
-   * saved only while the record is still pending.
+   * `execute` marks it, so a later sweep skips the attempt until the caller asks again; the mark is
+   * saved only while the record is still pending. The save is best-effort: if it fails, the receipt
+   * is the same and the record stays unmarked, and it cannot stop a sweep that read the record before
+   * the mark was saved. Such a sweep keeps the final outcome it reaches, so a later ask still gives it.
    *
    * Null never means that the write did not publish or that it failed. It means that this call read
    * no record and no retained outcome of the attempt for this writer. Each path to null, and what the
