@@ -140,7 +140,8 @@ the pages read so far. Generated Observers read through
 The port's `authorizeRead` gets a `WarpReadRequest` that names the observer,
 purpose, question, `subject`, `key` and `edge`, so it can allow one node, property or edge and
 refuse another. A reading larger than the granted `bytes` limit ends the read
-with a `BudgetExhaustedObservationReceipt`. The `work` limit is validated but not
+with a `BudgetExhaustedObservationReceipt`. The size of a reading includes the
+values in its `RegisterPlurality`. The `work` limit is validated but not
 enforced yet. Each terminal status has its own receipt class, such as
 `CompletedObservationReceipt` or `RefusedObservationReceipt`. Narrow the receipt
 with `instanceof`.

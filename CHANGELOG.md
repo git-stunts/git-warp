@@ -579,7 +579,8 @@ that the maintainer accepted for this release
   must override it to allow reads.
   A read reads the subject's record only, and does no repair, checkpoint, fork or
   whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
-  `budget-exhausted`. The `work` limit is validated but not enforced yet.
+  `budget-exhausted`. A reading's size counts its value and every value that its
+  `RegisterPlurality` carries (the winner and each sibling). The `work` limit is validated but not enforced yet.
   A granted read can write refs. On a graph that has no refs under `refs/warp/<graph>/`, it
   writes the substrate marker `refs/warp/<graph>/substrate-version`. When writer patches are
   not yet folded into the read cone, it folds them and moves `refs/warp/<graph>/cone/head`.
@@ -589,7 +590,9 @@ that the maintainer accepted for this release
   `WarpReadRequest`, `OpticReceiptStatus`, `OpticObservation` and `OpticReading`.
   Each question an `OpticQuery` builds is a validated, frozen runtime value: a
   `NodeQuestion` or a `NodePropertyQuestion`, both subclasses of `OpticQuestion`. The read
-  selects its answer with `instanceof`. An invalid question (an empty subject or key, a
+  uses `instanceof` to find the node and property that the question names, and gives
+  both to the access port. It then answers a presence reading when no property is named,
+  and a property reading otherwise. An invalid question (an empty subject or key, a
   property asked before a node, or a read without a question) throws `OpticQuestionError`,
   a subclass of `OpticError` with code `E_OPTIC_QUESTION`. A read that is given an object
   that is not an `OpticQuestion` throws the same error before the access port decides
@@ -736,6 +739,20 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- When `warp.as(writer).reconcile(attempt)` returns an `UnretainedWriteReceipt`
+  that names an `attempt`, it now saves the published commit on the attempt
+  record and marks the record `reported`, as `execute` does
+  ([#1074](https://github.com/git-stunts/git-warp/issues/1074)). Before, a
+  record without the mark, for example one whose mark `execute` could not save,
+  stayed without the commit and the mark. Each later `reconcile` had to find the
+  commit in the writer chain again, and a sweep could finish the attempt and
+  remove the record before the caller asked again. The save is
+  best-effort. If it fails, the receipt is the same and the record stays
+  unmarked. A sweep that read the record before the mark was saved can still
+  finish it. A later `reconcile` then finds the commit in the chain only while
+  the record exists and the bounded probe reaches it; after a sweep removes the
+  record, the outcome is unknown, and `null` does not mean that the write did
+  not publish.
 - Index shard writers and readers share one bound, so no writer stores an
   index shard file that its reader refuses
   ([#1159](https://github.com/git-stunts/git-warp/issues/1159)). The bound

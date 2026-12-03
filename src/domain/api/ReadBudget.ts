@@ -2,9 +2,9 @@ import ReadBudgetError from '../errors/ReadBudgetError.ts';
 
 /**
  * Finite limits on one read: records it may read, bytes it may emit, and work it may do. A read
- * checks each reading against `bytes` and charges the records it reads against `records`. A node or
- * property read takes one record, which every budget allows; an edge read takes up to three. `work`
- * is validated but not enforced yet.
+ * checks each reading, with the values its register pluralities carry, against `bytes`, and charges
+ * the records it reads against `records`. A node or property read takes one record, which every
+ * budget allows; an edge read takes up to three. `work` is validated but not enforced yet.
  */
 export default class ReadBudget {
   readonly records: number;

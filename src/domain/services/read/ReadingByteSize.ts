@@ -1,20 +1,34 @@
 import OpticReading from '../../api/OpticReading.ts';
 import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import type { OpticValue } from '../../api/OpticValue.ts';
+import type { Plurality } from '../../api/Plurality.ts';
+import RegisterPlurality from '../../api/RegisterPlurality.ts';
 import { textEncode } from '../../utils/bytes.ts';
 import { canonicalStringify } from '../../utils/canonicalStringify.ts';
 import ImmutableBytes from '../snapshot/ImmutableBytes.ts';
 
 /**
  * The bytes a reading emits, which a read charges to its `ReadBudget` `bytes` limit: the
- * canonical size of a present property's value. A presence answer about a node or an edge
- * emits no value, so it costs no bytes.
+ * canonical size of a present property's value, plus the winner and sibling values of each
+ * `RegisterPlurality` it carries. A presence answer about a node or an edge emits no value, and a
+ * `LifecyclePlurality` names writers only, so neither costs bytes.
  */
 export default function readingByteSize(reading: OpticReading | OpticEdgeReading): number {
+  return reading.plurality.reduce((total, plurality) => total + pluralityByteLength(plurality), presentValueByteLength(reading));
+}
+
+function presentValueByteLength(reading: OpticReading | OpticEdgeReading): number {
   if (!(reading instanceof OpticReading) || reading.key === null || !reading.present) {
     return 0;
   }
   return valueByteLength(reading.value);
+}
+
+function pluralityByteLength(plurality: Plurality): number {
+  if (!(plurality instanceof RegisterPlurality)) {
+    return 0;
+  }
+  return plurality.siblings.reduce((total, sibling) => total + valueByteLength(sibling.value), valueByteLength(plurality.winner.value));
 }
 
 function isOpticValueArray(value: OpticValue | null): value is readonly OpticValue[] {

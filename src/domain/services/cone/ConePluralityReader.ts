@@ -31,8 +31,14 @@ export default class ConePluralityReader {
       // The hint rules out a race, so the stored sibling set stays undecoded.
       return null;
     }
+    const state = hydrateConeState([record], []);
+    const stale = (register: LWWRegister<PropValue>): boolean => state.isStaleNodeRegister(record.nodeId, register);
+    if (stale(winner)) {
+      // The node's latest clear hides the winner, and every sibling is older than the winner.
+      return null;
+    }
     const set = record.concurrency.register(key);
-    const siblings = visibleSiblings(record, set, winner.eventId);
+    const siblings = visibleSiblings(set, winner.eventId, stale);
     if (siblings.length + set.overflow === 0) {
       return null;
     }
@@ -59,13 +65,12 @@ export default class ConePluralityReader {
 
 /** The members other than the winner that the node's latest clear has not made stale. */
 function visibleSiblings(
-  record: ConeNodeRecord,
   set: ConeConcurrentSet<ConeConcurrentValue>,
   winner: LWWRegister<PropValue>['eventId'],
+  stale: (register: LWWRegister<PropValue>) => boolean,
 ): ConeConcurrentValue[] {
-  const state = hydrateConeState([record], []);
   return set.members.filter((member) => compareEventIds(member.event, winner) !== 0
-    && !state.isStaleNodeRegister(record.nodeId, new LWWRegister<PropValue>(member.event, member.value)));
+    && !stale(new LWWRegister<PropValue>(member.event, member.value)));
 }
 
 /**
