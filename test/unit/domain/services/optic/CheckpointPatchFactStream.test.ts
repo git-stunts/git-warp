@@ -26,6 +26,8 @@ import OpApplied from '../../../../../src/domain/types/ops/OpApplied.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
 import MockIndexStorage from '../../../../helpers/MockIndexStorage.ts';
 import type CodecPort from '../../../../../src/ports/CodecPort.ts';
+import { live } from '../../../../helpers/graphReferenceFixtures.ts';
+import { node, seeded, SLOT_NAME, writer as referenceWriter } from '../../graph/reference/referenceAttachHarness.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
 const STREAM_SOURCE = 'src/domain/services/optic/CheckpointPatchFactStream.ts';
@@ -291,6 +293,18 @@ describe('CheckpointPatchFactStream', () => {
         reason: 'unsupported-operation',
       },
     });
+  });
+
+  it('refuses a graph-reference attach instead of dropping its facts (#819)', async () => {
+    const base = seeded(['user:alice']);
+    const [attach] = referenceWriter('carol', base).attachReference(node('user:alice'), SLOT_NAME, live('team/live')).build().ops;
+    const source = new TestPatchFactStreamSource();
+    source.setChain('aaaa', [patchEntry({ sha: 'aaaa', writer: 'writer-a', lamport: 1, ops: attach === undefined ? [] : [attach] })]);
+    const stream = new CheckpointPatchFactStream({ source });
+    await expect(collectFacts(stream.stream({
+      previousCheckpoint: checkpoint(new Map([['writer-a', 'base-a']])),
+      targetFrontier: new Map([['writer-a', 'aaaa']]),
+    }))).rejects.toMatchObject({ code: 'E_CHECKPOINT_PATCH_FACT_STREAM', context: { field: 'patch.ops', reason: 'unsupported-operation' } });
   });
 
   it('keeps the patch fact stream source off full-read operations', () => {

@@ -58,6 +58,10 @@ it('observes all live additions, respects removals, and captures incident edges 
   expect(basis.containsEdge('n', 'm', 'live')).toBe(true);
   expect(basis.containsEdge('m', 'n', 'dead')).toBe(false);
   expect(basis.containsEdge('x', 'y', 'other')).toBe(false);
+  expect(basis.nodeDots('n')).toEqual(['alice:3']);
+  expect(basis.nodeDots('outside')).toEqual([]);
+  expect(basis.edgeDots('n', 'm', 'live')).toEqual(['alice:4']);
+  expect(basis.edgeDots('m', 'n', 'dead')).toEqual([]);
   const observation = basis.node('n');
   expect(observation.operations('cascade', nullLogger)).toMatchObject([
     { type: 'EdgeRemove', observedDots: ['alice:4'] }, { type: 'NodeRemove', observedDots: ['alice:3'] },

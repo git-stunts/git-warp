@@ -93,7 +93,7 @@ The patch builder refuses, with `ReferenceOwnershipError`, a write that would in
 - removal of an endpoint of an owner edge, including the cascade of a node removal;
 - every removal call of a bulk or cascading operation.
 
-The refusal happens before the write records the operation, so a refused transaction publishes nothing. Admission checks only what the writer observed: the materialized snapshot, or else the write basis. A bounded removal basis loads every fact of the history it replays. A cone write basis covers no fact, because cone records hold no reference and the cone fold refuses every `ReferenceAttach` patch. A concurrent removal that did not observe the fact is admitted, and the join keeps the owner alive through the reassertion dots (S4).
+The refusal happens before the write records the operation, so a refused transaction publishes nothing. Admission checks only what the writer observed: the materialized snapshot, or else the write basis. A bounded removal basis loads every fact of the history it replays. A cone write basis loads the graph-reference records of its target nodes and edges, so it holds every fact whose owner closure contains a target. The same basis also supplies owner visibility and closure dots to an attach when no materialized snapshot exists. A concurrent removal that did not observe the fact is admitted, and the join keeps the owner alive through the reassertion dots (S4).
 
 ### Validity layers (M5)
 
@@ -119,8 +119,10 @@ A `ReferenceAttach` tick receipt is a final historical fact. An owned attach rep
 | Ownership facts, owner reassertion, slot projection, local admission | Enforced in the patch builder and the reducer |
 | Older readers | Refuse the operation explicitly. The v20 reducer refuses it with `E_PATCH_UNKNOWN_OP`, and the v20 patch decoder refuses it as malformed. |
 | Owned admission | Closed. `OWNED_REFERENCE_ADMISSION_OPEN` is `false` until #821 retains the referenced manifests (amendment 9). Live admission works. |
-| Checkpoints | `full-v8` holds the relation as canonical reference bytes. The CBOR full-state codec and the cone fold refuse references until their record family exists. |
-| Session replay and checkpoint fact streams | Refuse the operation (fail closed) |
+| Checkpoints and the replay basis | `full-v8` holds the relation as canonical reference bytes. The checkpoint serializer and the CBOR full-state codec both write it, and both refuse a `full-v8` envelope without its references field. |
+| Cone records | The cone fold keeps each node's and each edge's references in a graph-reference record (family directory `g`). A node's record holds its own facts and the facts of each incident edge. The family joined cone layout 5 without a layout bump, because no release wrote a cone trie. |
+| Public writes | The `./advanced` intent builders add `reference.attach` (`intent.node.attachReference`, `intent.edge.attachReference`). A live attach publishes through `warp.as(writer).execute()`. An owned attach rejects with `GraphReferenceError` while owned admission is closed. An attach on an owner that the write does not observe is an unpublished receipt (`write-target-does-not-exist`). |
+| Session replay and checkpoint fact streams | Refuse the operation (fail closed). No fact is dropped. |
 | Retention and doctor | Owned by #821 |
 
 ## Executable contract witnesses

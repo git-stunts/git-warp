@@ -537,8 +537,18 @@ that the maintainer accepted for this release
   (`ReferenceOwnershipError`). Checkpoints that hold references use `full-v8`; a state with no
   reference keeps its `full-v7` bytes. Older readers refuse the operation explicitly. Owned
   admission stays closed (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`) until #821 retains the referenced
-  manifests. The CBOR full-state codec and the cone fold refuse references until their record
-  family exists. See `docs/topics/structural-attachments.md`.
+  manifests. The CBOR full-state codec also writes `full-v8` for a state with references.
+  The cone fold keeps each node's and edge's references in a graph-reference record (cone
+  layout 5, which no release wrote), so a cone write basis loads the ownership facts that
+  its removal guard needs. The `./advanced` intent builders add `reference.attach`
+  (`intent.node.attachReference`, `intent.edge.attachReference`); a live attach publishes
+  through `warp.as(writer).execute()`, and an attach on an owner that the write does not
+  observe is an unpublished receipt. The package root exports `GraphReference`,
+  `OwnedGraphReference`, `LiveGraphReference`, `GraphReferenceError`,
+  `ReferenceSlotPlurality` and `ReferenceOwnershipError`; `OwnedGraphReference.of` and
+  `LiveGraphReference.of` build references from plain fields. Session replay and the
+  checkpoint fact stream still refuse the operation explicitly. See
+  `docs/topics/structural-attachments.md`.
 - The `/testing` harness has a stated v21 contract
   ([#1250](https://github.com/git-stunts/git-warp/issues/1250), decided on
   [#1122](https://github.com/git-stunts/git-warp/issues/1122)): a new real-Git repository

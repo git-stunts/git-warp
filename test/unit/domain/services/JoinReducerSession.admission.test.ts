@@ -28,6 +28,8 @@ import { ReducerSessionFrame, applyFastInSession, applyWithDiffInSession,
   applyWithReceiptInSession, applyLivenessInSession, joinFrames } from '../../../../src/domain/services/JoinReducerSession.ts';
 import codec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import { InMemoryTrieStore } from '../../../helpers/trieHelpers.ts';
+import { live } from '../../../helpers/graphReferenceFixtures.ts';
+import { node, seeded, SLOT_NAME, writer as referenceWriter } from '../graph/reference/referenceAttachHarness.ts';
 
 const SHA = 'aaaa';
 const EDGE = 'n\0m\0link';
@@ -170,5 +172,16 @@ it('refuses an unsupported runtime operation before session mutation', async () 
     await expect(Reflect.apply(apply, undefined, [value, input, SHA])).rejects.toThrow('Unsupported canonical op');
   }
   expect(value.propSize()).toBe(0);
+  await value.session.close();
+});
+
+it('refuses a graph-reference attach instead of dropping it from session replay (#819)', async () => {
+  const value = await frame();
+  const base = seeded(['user:alice']);
+  const ops = referenceWriter('carol', base).attachReference(node('user:alice'), SLOT_NAME, live('team/live')).build().ops;
+  const input = { writer: 'A', lamport: 1, ops, context: {} };
+  for (const apply of [applyFastInSession, applyWithDiffInSession, applyWithReceiptInSession]) {
+    await expect(Reflect.apply(apply, undefined, [value, input, SHA])).rejects.toThrow('Unsupported canonical op for session replay: ReferenceAttach');
+  }
   await value.session.close();
 });

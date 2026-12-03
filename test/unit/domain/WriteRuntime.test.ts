@@ -20,6 +20,7 @@ import { vi } from 'vitest';
 import { encodeEdgeKey } from '../../../src/domain/services/KeyCodec.ts';
 import type { PatchBuilder } from '../../../src/domain/services/PatchBuilder.ts';
 import WarpState from '../../../src/domain/services/state/WarpState.ts';
+import LiveGraphReference from '../../../src/domain/graph/reference/LiveGraphReference.ts';
 import WarpWorldline from '../../../src/domain/WarpWorldline.ts';
 import { testDerivedIntentAdmissionReceipt } from '../../helpers/intentAdmission.ts';
 import {
@@ -160,6 +161,24 @@ describe('WriteRuntime admission classification', () => {
       family: 'law-violation',
       code: 'git-warp.write.entity-not-found',
     });
+  });
+
+  it('reads graph-reference owners as write targets, and obstructs an attach on an unobserved owner (#819)', async () => {
+    for (const [request, targets] of [
+      [intent.node.attachReference({ subject: 'user:alice', slot: 'child', reference: LiveGraphReference.of({ graph: 'team/live' }) }), ['user:alice']],
+      [intent.edge.attachReference({ from: 'user:alice', to: 'user:bob', label: 'follows', slot: 'child', reference: LiveGraphReference.of({ graph: 'team/live' }) }), ['user:alice', 'user:bob']],
+    ] as const) {
+      const patch = builder({ getCurrentState: () => WarpState.empty() });
+      const prepare = vi.spyOn(patch, 'prepareWriteBasis');
+      const receipt = await executeIntentWrite({
+        runtime: createRuntime(), context: createContext().context, intent: request,
+        commit: async (build) => { await build(patch); throw new Error('unreachable publication'); },
+      });
+      expect(prepare).toHaveBeenCalledWith(targets);
+      expect(receipt.outcome.kind).toBe('obstruction');
+      if (receipt.outcome.kind !== 'obstruction') { throw new Error('an unobserved owner must produce an obstruction'); }
+      expect(receipt.outcome.witness.reason).toMatchObject({ family: 'law-violation', code: 'git-warp.write.entity-not-found' });
+    }
   });
 
   it('keeps operational failures outside the causal outcome union', async () => {
