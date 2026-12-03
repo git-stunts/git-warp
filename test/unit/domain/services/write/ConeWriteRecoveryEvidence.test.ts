@@ -355,3 +355,28 @@ describe('ConeWriteRecovery against a finalization between its reads (#1074 revi
     expect(await recoveryOver(journal, new UnreadChain(), unavailableLedger()).reconcile('alice', ATTEMPT)).toEqual(first);
   });
 });
+
+describe('ConeWriteRecovery keeps the chain-verified commit on a settlement conflict (#1074 review F-6, decision B)', () => {
+  it('names the commit the chain verified when a settlement landed since custody reported none', async () => {
+    const journal = new MemoryWriteAttemptJournal([attemptRecord()]);
+    const attempted = vi.spyOn(ConeWriteSettlement.prototype, 'attempted').mockResolvedValue('settlement-conflict');
+
+    const answer = indeterminate(await recoveryOver(journal, new PublishedChain()).reconcile('alice', ATTEMPT));
+
+    attempted.mockRestore();
+    expect(claims(answer)).toEqual(['retention-unavailable', OWN_COMMIT, false]);
+    expect(journal.records.has(ATTEMPT)).toBe(true);
+  });
+
+  it('names a commit the record saved only once the chain verifies it', async () => {
+    const journal = new MemoryWriteAttemptJournal([attemptRecord().asReported(OWN_COMMIT)]);
+    const attempted = vi.spyOn(ConeWriteSettlement.prototype, 'attempted').mockResolvedValue('settlement-conflict');
+
+    const verified = indeterminate(await recoveryOver(journal, new PublishedChain()).reconcile('alice', ATTEMPT));
+    const altered = indeterminate(await recoveryOver(journal, new ForeignChain()).reconcile('alice', ATTEMPT));
+
+    attempted.mockRestore();
+    expect(claims(verified)).toEqual(['retention-unavailable', OWN_COMMIT, false]);
+    expect(claims(altered)).toEqual(['retention-unavailable', null, false]);
+  });
+});

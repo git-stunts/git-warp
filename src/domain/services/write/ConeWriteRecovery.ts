@@ -315,7 +315,7 @@ export default class ConeWriteRecovery {
 
   async #fromChain(record: WriteAttemptRecord, attempt: ObservationAttempt): Promise<WriteReceipt> {
     if (record.commit !== null) {
-      return await this.#settled({ attempt, record, commit: record.commit });
+      return await this.#settled({ attempt, record, commit: record.commit }, { verified: false });
     }
     const found = await this.#probe.locate(record);
     if (found.kind === 'other') {
@@ -326,15 +326,20 @@ export default class ConeWriteRecovery {
     }
     return found.kind === 'none'
       ? this.#indeterminate(record, PUBLICATION_UNRESOLVED)
-      : await this.#settled({ attempt, record, commit: found.commit });
+      : await this.#settled({ attempt, record, commit: found.commit }, { verified: true });
   }
 
-  /** A conflict after custody reported no settlement means one landed since, which this record may not rebuild. */
-  async #settled(published: PublishedAttempt): Promise<WriteReceipt> {
+  /**
+   * A conflict after custody reported no settlement means one landed since, which this record may not
+   * rebuild. Its commit is still reported when the chain verified it (decision B); one only the record
+   * names is verified on the chain first.
+   */
+  async #settled(published: PublishedAttempt, chain: { readonly verified: boolean }): Promise<WriteReceipt> {
     const settled = await this.#settlement.attempted(published);
-    return settled === 'settlement-conflict'
-      ? this.#indeterminate(published.record, RECOVERY_UNAVAILABLE)
-      : await this.#settlement.concluded(published, settled);
+    if (settled !== 'settlement-conflict') {
+      return await this.#settlement.concluded(published, settled);
+    }
+    return chain.verified ? this.#indeterminate(published.record, RECOVERY_UNAVAILABLE, published.commit) : await this.#settlementUnknown(published.record);
   }
 
   /**
