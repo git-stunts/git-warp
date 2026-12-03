@@ -1308,6 +1308,10 @@ that the maintainer accepted for this release
 
 ### Security
 
+- Update the locked development dependency DOMPurify from 3.4.17 to 3.5.1 for
+  GHSA-qm7q-q8h9-jg8q (moderate) ([#1287](https://github.com/git-stunts/git-warp/issues/1287)).
+  Only `@mermaid-js/mermaid-cli` reaches it, through `mermaid` and `@zenuml/core`, inside
+  their ranges. It is not in the published dependency tree.
 - Override `tar` to 8.0.4 under `@mapbox/node-pre-gyp` for GHSA-25mm-r35j-6hgm (high,
   synchronous unpack never completes after a failing entry)
   ([#1262](https://github.com/git-stunts/git-warp/issues/1262)). No 7.x release is patched,
