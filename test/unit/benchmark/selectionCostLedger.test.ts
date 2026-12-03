@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import CostDisplacement, { NET_STOP_RATIO } from '../../performance/selection-cost/CostDisplacement.ts';
 import SelectionCostLedger from '../../performance/selection-cost/SelectionCostLedger.ts';
 import WorkloadCost, { nearestRank, type WorkloadRole } from '../../performance/selection-cost/WorkloadCost.ts';
+import WriteSample from '../../performance/selection-cost/WriteSample.ts';
 
 const LIVE = 'selection:OrdinalBitmapBlock:live';
 const IN = 'selection:OrdinalBitmapBlock:in';
+const IN_PAGE = 'selection:SelectionDirectoryPage:in';
 
 /** A cost of one write per sample whose categories are exactly `plane` and `nonPlane` bytes. */
 function cost(workload: string, plane: number, nonPlane: number, role: WorkloadRole = 'representative'): WorkloadCost {
@@ -13,7 +15,13 @@ function cost(workload: string, plane: number, nonPlane: number, role: WorkloadR
   return new WorkloadCost({
     workload, role, writes: 2_000, total, plane, nonPlane, p95: total, p99: total, max: total,
     categories: { [LIVE]: plane, node: nonPlane },
+    directoryPages: { mean: 0, max: 0 }, latencyMs: { mean: 0, p99: 0, max: 0 },
   });
+}
+
+/** One measured write of the given bytes, directory pages and latency. */
+function sample(bytes: ReadonlyArray<readonly [string, number]>, directoryPages = 0, latencyMs = 0): WriteSample {
+  return new WriteSample({ bytes: new Map(bytes), directoryPages, latencyMs });
 }
 
 /** The F1 numbers of the 2026-12-03 ruling on #816: main against S2. */
@@ -32,9 +40,9 @@ describe('selection cost displacement ledger (#816)', () => {
   });
 
   it('measures the mean of each category, the plane split and the tail of the total write', () => {
-    const writes = Array.from({ length: 100 }, (_unused, index) => new Map([[LIVE, index + 1], ['node', 100], ['edge', 0]]));
+    const writes = Array.from({ length: 100 }, (_unused, index) => sample([[LIVE, index + 1], ['node', 100], ['edge', 0]]));
     // Totals 101..200, then 1,100: the 96th of 101 is 196 and the 100th is 200.
-    writes.push(new Map([[IN, 1_000], ['node', 100]]));
+    writes.push(sample([[IN, 1_000], ['node', 100]]));
     const measured = WorkloadCost.fromWrites('w', 'representative', writes);
     expect(measured.writes).toBe(101);
     expect(measured.plane).toBeCloseTo((5_050 + 1_000) / 101, 9);
@@ -46,12 +54,42 @@ describe('selection cost displacement ledger (#816)', () => {
     expect(() => WorkloadCost.fromWrites('w', 'representative', [])).toThrow(/measured no writes/);
   });
 
+  it('measures the directory pages and the latency of each write apart from the bytes', () => {
+    // 99 writes in their own blocks, then one newcomer that rewrites 10 directory pages.
+    const writes = Array.from({ length: 99 }, (_unused, index) => sample([[IN, 100], ['edge', 50]], 0, index + 1));
+    writes.push(sample([[IN, 100], [IN_PAGE, 3_000], ['edge', 50]], 10, 500));
+    const measured = WorkloadCost.fromWrites('hub', 'worst-case', writes);
+    expect(measured.directoryPages).toEqual({ mean: 0.1, max: 10 });
+    expect(measured.latencyMs.mean).toBeCloseTo((4_950 + 500) / 100, 9);
+    expect([measured.latencyMs.p99, measured.latencyMs.max]).toEqual([99, 500]);
+    expect(measured.directoryBytes).toBeCloseTo(30, 9);
+    expect(measured.blockBytes).toBeCloseTo(100, 9);
+    expect(measured.plane).toBeCloseTo(measured.directoryBytes + measured.blockBytes, 9);
+    expect(measured.windowTotal).toBeCloseTo(100 * 100 + 3_000 + 50 * 100, 6);
+    expect(Object.isFrozen(measured.directoryPages) && Object.isFrozen(measured.latencyMs)).toBe(true);
+  });
+
+  it('refuses a write sample with a part page, a negative page count, or a negative or missing latency', () => {
+    expect(() => sample([], 1.5)).toThrow(/whole number/);
+    expect(() => sample([], -1)).toThrow(/whole number/);
+    expect(() => sample([], 0, -0.5)).toThrow(/non-negative latency/);
+    expect(() => sample([], 0, Number.NaN)).toThrow(/non-negative latency/);
+    const kept = new Map([['node', 1]]);
+    const written = new WriteSample({ bytes: kept, directoryPages: 2, latencyMs: 0 });
+    kept.set('node', 9);
+    expect(written.bytes.get('node')).toBe(1);
+    expect(Object.isFrozen(written)).toBe(true);
+  });
+
   it('refuses a cost whose parts do not add up, whose tail is unordered, or whose fields are malformed', () => {
     const fields = F1_MAIN.toJSON();
     expect(() => new WorkloadCost({ ...fields, total: fields.total + 1 })).toThrow(/do not add up/);
     expect(() => new WorkloadCost({ ...fields, plane: 0, nonPlane: fields.total })).toThrow(/do not add up/);
     expect(() => new WorkloadCost({ ...fields, categories: { node: fields.total } })).toThrow(/do not add up/);
     expect(() => new WorkloadCost({ ...fields, p95: fields.max + 1 })).toThrow(/not ordered/);
+    expect(() => new WorkloadCost({ ...fields, latencyMs: { mean: 1, p99: 3, max: 2 } })).toThrow(/not ordered/);
+    expect(() => new WorkloadCost({ ...fields, directoryPages: { mean: 2, max: 1 } })).toThrow(/not ordered/);
+    expect(() => new WorkloadCost({ ...fields, directoryPages: { mean: 0, max: 0.5 } })).toThrow();
     expect(() => new WorkloadCost({ ...fields, writes: 0 })).toThrow();
     expect(() => new WorkloadCost({ ...fields, workload: '' })).toThrow();
     expect(Object.isFrozen(F1_MAIN)).toBe(true);
@@ -119,6 +157,13 @@ describe('selection cost displacement ledger (#816)', () => {
   it('prints a worst-case witness as a diagnostic, whatever its net', () => {
     const text = new SelectionCostLedger([cost('hub', 10, 90, 'worst-case')], [cost('hub', 1_000, 90, 'worst-case')]).markdown();
     expect(text).toContain('| +990.00% | 1,090.0 | diagnostic |');
+  });
+
+  it('prints directory reorganization apart from index blocks, with the window total and the latency', () => {
+    const before = WorkloadCost.fromWrites('hub', 'worst-case', [sample([['edge', 200]], 0, 1.25)]);
+    const after = WorkloadCost.fromWrites('hub', 'worst-case', [sample([[IN, 100], [IN_PAGE, 3_000], ['edge', 50]], 10, 2.5)]);
+    const text = new SelectionCostLedger([before], [after]).markdown();
+    expect(text).toContain('| hub | 0.00 → 10.00 | 0 → 10 | 0.0 → 3,000.0 | 0.0 → 100.0 | 200 → 3,150 | 1.250 → 2.500 | 1.250 → 2.500 | 1.250 → 2.500 |');
   });
 
   it('prints a stopping workload as stop', () => {

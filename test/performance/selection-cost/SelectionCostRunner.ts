@@ -13,8 +13,12 @@ import InMemoryConeRecordStore from '../../helpers/InMemoryConeRecordStore.ts';
 import itemAt from './ListItem.ts';
 import type SelectionWorkload from './SelectionWorkload.ts';
 import WorkloadCost from './WorkloadCost.ts';
+import WriteSample from './WriteSample.ts';
 
 const codec = new ConeRecordCborCodec(new CborCodec());
+
+/** A monotonic clock in milliseconds; the measurement entry point passes the real one, tests a fake one. */
+export type MeasurementClock = () => number;
 
 /**
  * The category a record's bytes count under: its family, and for a selection
@@ -35,7 +39,22 @@ export function costCategory(record: ConeRecord): string {
  */
 class CountingStore extends InMemoryConeRecordStore {
   batch = new Map<string, number>();
+  directoryPages = 0;
+  /** Time spent encoding records only to count their bytes; the write latency leaves it out. */
+  countingMs = 0;
   readonly #latest = new Map<string, ConeRecord>();
+  readonly #clock: MeasurementClock;
+
+  constructor(clock: MeasurementClock) {
+    super();
+    this.#clock = clock;
+  }
+
+  reset(): void {
+    this.batch = new Map();
+    this.directoryPages = 0;
+    this.countingMs = 0;
+  }
 
   override async readRecords(_root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
     return new ConeRecordSnapshot(keys.flatMap((key) => {
@@ -45,29 +64,38 @@ class CountingStore extends InMemoryConeRecordStore {
   }
 
   override async writeRecords(_root: ConeRoot, records: readonly ConeRecord[]): Promise<ConeRoot> {
+    const started = this.#clock();
     for (const record of records) {
       const category = costCategory(record);
       this.batch.set(category, (this.batch.get(category) ?? 0) + codec.encode(record).byteLength);
+      this.directoryPages += record instanceof SelectionDirectoryPage ? 1 : 0;
       this.#latest.set(record.key().toString(), record);
     }
+    this.countingMs += this.#clock() - started;
     return await super.writeRecords(ConeRoot.empty(), []);
   }
 }
 
-/** Folds every patch of `workload` as one write (one session, one commit) and measures the last `window` writes. */
-export async function measureWorkload(workload: SelectionWorkload): Promise<WorkloadCost> {
-  const store = new CountingStore();
+/**
+ * Folds every patch of `workload` as one write (one session, one commit) and
+ * measures the last `window` writes. The latency is wall time of the fold and
+ * commit, less the time the counting store spent encoding records to count them.
+ */
+export async function measureWorkload(workload: SelectionWorkload, clock: MeasurementClock): Promise<WorkloadCost> {
+  const store = new CountingStore(clock);
   let root = ConeRoot.empty();
-  const writes: Array<ReadonlyMap<string, number>> = [];
+  const writes: WriteSample[] = [];
   for (const entry of workload.patches()) {
-    store.batch = new Map();
+    store.reset();
+    const started = clock();
     const session = new ConeFoldSession({ store, root });
     const outcome = await ConeFold.fold(session, entry);
     if (!(outcome instanceof ConeFolded)) {
       throw new RangeError(`Workload ${workload.name}: patch ${entry.sha} was obstructed`);
     }
     root = await session.commit();
-    writes.push(store.batch);
+    const latencyMs = Math.max(0, clock() - started - store.countingMs);
+    writes.push(new WriteSample({ bytes: store.batch, directoryPages: store.directoryPages, latencyMs }));
     if (writes.length > workload.window) {
       writes.shift();
     }

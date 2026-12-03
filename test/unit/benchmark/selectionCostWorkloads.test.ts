@@ -13,6 +13,8 @@ import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
+import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
+import HubHistory, { EXISTING_WRITER_WRITES, hubWriter } from '../../performance/selection-cost/HubHistory.ts';
 import itemAt from '../../performance/selection-cost/ListItem.ts';
 import MarginsHistory from '../../performance/selection-cost/MarginsHistory.ts';
 import PatchMint from '../../performance/selection-cost/PatchMint.ts';
@@ -29,12 +31,17 @@ const byName = (name: string, f1Count = 60): SelectionWorkload => {
   return workload;
 };
 
-const opsOf = (patches: Iterable<PatchEntry>): string[] => [...patches].flatMap((entry) => entry.patch.ops.map((op) => op.constructor.name));
+/** A clock that never moves: the bytes and pages measure the same, and every latency is 0. */
+const still = (): number => 0;
+
+const opsOf =(patches: Iterable<PatchEntry>): string[] => [...patches].flatMap((entry) => entry.patch.ops.map((op) => op.constructor.name));
 
 describe('selection cost workloads (#816 ledger)', () => {
   it('lists the representative workloads and the hub worst case, each windowed', () => {
     expect(selectionWorkloads().map((workload) => [workload.name, workload.role, workload.window])).toEqual([
-      ['f1', 'representative', 2_000], ['history-8w', 'representative', 2_000], ['margins', 'representative', 2_000], ['hub-first-writer', 'worst-case', 1],
+      ['f1', 'representative', 2_000], ['history-8w', 'representative', 2_000], ['margins', 'representative', 2_000],
+      ['hub-newcomer-legal', 'worst-case', 1], ['hub-first-writer', 'worst-case', 1],
+      ['hub-existing-writer', 'worst-case', EXISTING_WRITER_WRITES], ['hub-successive-newcomers', 'worst-case', WARP_WRITER_LIMIT],
     ]);
     expect(byName('f1', 60).window).toBe(60);
   });
@@ -66,11 +73,56 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(opsOf(new MarginsHistory(816, 10).patches())).toEqual(ops);
   });
 
-  it('generates the hub worst case: one hub, 4,096 incoming writers, then a new writer that sorts first', () => {
-    const patches = [...byName('hub-first-writer').patches()];
-    expect(patches).toHaveLength(4_098);
-    const last = patches.at(-1)?.patch;
-    expect(patches.slice(1, -1).every((entry) => last !== undefined && entry.patch.writer > last.writer)).toBe(true);
+  it('generates the hub worst case at the writer ceiling and one past it: a hub, the listed writers, then a newcomer that sorts first', () => {
+    for (const [name, listed] of [['hub-newcomer-legal', WARP_WRITER_LIMIT - 1], ['hub-first-writer', WARP_WRITER_LIMIT]] as const) {
+      const patches = [...byName(name).patches()];
+      expect(patches).toHaveLength(listed + 2);
+      const last = patches.at(-1)?.patch;
+      expect(patches.slice(1, -1).every((entry) => last !== undefined && entry.patch.writer > last.writer)).toBe(true);
+      expect(new Set(patches.map((entry) => entry.patch.writer)).size).toBe(listed + 1);
+    }
+    expect(hubWriter(0) < hubWriter(1) && hubWriter(31) < hubWriter(32)).toBe(true);
+    expect(hubWriter(WARP_WRITER_LIMIT)).toMatch(/^w_[0-9a-v]{26}$/);
+  });
+
+  it('generates existing writers after the newcomer, and successive newcomers that each sort first', () => {
+    const existing = [...new HubHistory().existingWriters(4)];
+    expect(existing).toHaveLength(1 + 4 + 1 + EXISTING_WRITER_WRITES);
+    expect(new Set(existing.slice(-EXISTING_WRITER_WRITES).map((entry) => entry.patch.writer))).toEqual(new Set([hubWriter(0), hubWriter(4)]));
+    expect([...byName('hub-existing-writer').patches()]).toHaveLength(1 + WARP_WRITER_LIMIT + 1 + EXISTING_WRITER_WRITES);
+    expect([...byName('hub-successive-newcomers').patches()]).toHaveLength(1 + WARP_WRITER_LIMIT);
+    const successive = [...new HubHistory().successiveNewcomers(5)].map((entry) => entry.patch.writer);
+    expect(successive).toEqual([5, 4, 3, 2, 1].reduce((ids, index) => [...ids, hubWriter(index)], [hubWriter(6)]));
+  });
+
+  it('rewrites one page per directory page in each hub directory for a newcomer, and none for an existing writer in its blocks', async () => {
+    const newcomer = await measureWorkload(new SelectionWorkload({ name: 'newcomer', role: 'worst-case', window: 1, patches: () => new HubHistory().newcomer(512) }), still);
+    // ceil(513 / 256) = 3 pages in each of live edge, in/hub and label/cites, and 1 for the newcomer's own out directory.
+    expect(newcomer.directoryPages).toEqual({ mean: 10, max: 10 });
+    const existing = await measureWorkload(new SelectionWorkload({
+      name: 'existing', role: 'worst-case', window: EXISTING_WRITER_WRITES, patches: () => new HubHistory().existingWriters(512),
+    }), still);
+    // Only the shared out/m directory changes: its first page, then the second writer's first entry.
+    expect(existing.directoryPages).toEqual({ mean: 2 / EXISTING_WRITER_WRITES, max: 1 });
+    const successive = await measureWorkload(new SelectionWorkload({
+      name: 'successive', role: 'worst-case', window: 300, patches: () => new HubHistory().successiveNewcomers(300),
+    }), still);
+    // Newcomer N rewrites ceil(N / 256) pages in each of the three hub directories, and 1 out page.
+    expect(successive.directoryPages.max).toBe(7);
+    expect(successive.directoryPages.mean).toBeCloseTo((300 + 3 * (256 + 44 * 2)) / 300, 9);
+  });
+
+  it('reports the latency of a write less the time the store spent counting bytes', async () => {
+    let now = 0;
+    const ticking = (): number => {
+      now += 1;
+      return now;
+    };
+    const timed = await measureWorkload(new SelectionWorkload({ name: 'timed', role: 'representative', window: 3, patches: () => byName('f1', 3).patches() }), ticking);
+    // One tick to start, two around each store write (counted out), one to end: two ticks remain.
+    expect(timed.latencyMs).toEqual({ mean: 2, p99: 2, max: 2 });
+    const stillCost = await measureWorkload(new SelectionWorkload({ name: 'timed', role: 'representative', window: 3, patches: () => byName('f1', 3).patches() }), still);
+    expect(stillCost.latencyMs).toEqual({ mean: 0, p99: 0, max: 0 });
   });
 
   it('generates the 8-writer history and the margins history through the catalog', () => {
@@ -89,12 +141,12 @@ describe('selection cost workloads (#816 ledger)', () => {
   });
 
   it('measures only the last window of writes, the same bytes on every run', async () => {
-    const tail = await measureWorkload(new SelectionWorkload({ name: 'tail', role: 'representative', window: 2, patches: () => byName('f1', 5).patches() }));
-    const all = await measureWorkload(new SelectionWorkload({ name: 'tail', role: 'representative', window: 5, patches: () => byName('f1', 5).patches() }));
+    const tail = await measureWorkload(new SelectionWorkload({ name: 'tail', role: 'representative', window: 2, patches: () => byName('f1', 5).patches() }), still);
+    const all = await measureWorkload(new SelectionWorkload({ name: 'tail', role: 'representative', window: 5, patches: () => byName('f1', 5).patches() }), still);
     expect(tail.writes).toBe(2);
     expect(tail.total).not.toBe(all.total);
-    const first = await measureWorkload(byName('f1', 60));
-    const second = await measureWorkload(byName('f1', 60));
+    const first = await measureWorkload(byName('f1', 60), still);
+    const second = await measureWorkload(byName('f1', 60), still);
     expect(first.writes).toBe(60);
     expect(first.plane).toBeGreaterThan(0);
     expect(first.nonPlane).toBeGreaterThan(0);
@@ -103,7 +155,7 @@ describe('selection cost workloads (#816 ledger)', () => {
 
   it('refuses a workload that writes fewer patches than its window, or that has a malformed name or window', async () => {
     const short = new SelectionWorkload({ name: 'short', role: 'representative', window: 5, patches: () => [...byName('f1', 2).patches()] });
-    await expect(measureWorkload(short)).rejects.toThrow(/fewer than its window/);
+    await expect(measureWorkload(short, still)).rejects.toThrow(/fewer than its window/);
     expect(() => new SelectionWorkload({ name: 'Bad Name', role: 'representative', window: 1, patches: () => [] })).toThrow(RangeError);
     expect(() => new SelectionWorkload({ name: 'ok', role: 'representative', window: 0, patches: () => [] })).toThrow(RangeError);
   });
@@ -114,7 +166,7 @@ describe('selection cost workloads (#816 ledger)', () => {
       name: 'obstructed', role: 'representative', window: 1,
       patches: () => [mint.patch('w', [new NodeAdd('n', new Dot('w', 2)), new NodeAdd('m', new Dot('w', 2))]), mint.patch('w', [new NodeRemove('n', ['w:2'])])],
     });
-    await expect(measureWorkload(obstructed)).rejects.toThrow(/obstructed/);
+    await expect(measureWorkload(obstructed, still)).rejects.toThrow(/obstructed/);
   });
 
   it('counts a selection record under its class and index family, and any other record under its family', () => {

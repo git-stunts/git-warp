@@ -81,6 +81,13 @@ export default class SelectionCostLedger {
       '| --- | ---: | ---: | ---: | ---: | ---: |',
       ...tail,
       '',
+      'Directory reorganization apart from index blocks, baseline → candidate (per write, except the window total)',
+      '',
+      '| Workload | Directory pages, mean | Directory pages, max | Directory bytes | Index block bytes | Window total bytes '
+        + '| Latency ms, mean | Latency ms, p99 | Latency ms, max |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      ...this.entries.map((entry) => reorganization(entry)),
+      '',
       'Components, bytes per write, baseline → candidate (diagnostics only)',
       '',
       '| Workload | Category | Baseline | Candidate |',
@@ -97,6 +104,29 @@ function rule(entry: CostDisplacement): string {
     return 'diagnostic';
   }
   return entry.stops ? 'stop' : 'pass';
+}
+
+/** One figure of both sides, `baseline → candidate`, in the given format. */
+function pair(entry: CostDisplacement, figure: (cost: WorkloadCost) => number, format: (value: number) => string): string {
+  return `${format(figure(entry.baseline))} → ${format(figure(entry.candidate))}`;
+}
+
+const fixed = (digits: number) => (value: number): string => value.toFixed(digits);
+const whole = (value: number): string => Math.round(value).toLocaleString('en-US');
+
+/** Directory pages rewritten, directory bytes and index block bytes as separate figures, with the window total and the latency. */
+function reorganization(entry: CostDisplacement): string {
+  return [
+    entry.workload,
+    pair(entry, (cost) => cost.directoryPages.mean, fixed(2)),
+    pair(entry, (cost) => cost.directoryPages.max, whole),
+    pair(entry, (cost) => cost.directoryBytes, bytes),
+    pair(entry, (cost) => cost.blockBytes, bytes),
+    pair(entry, (cost) => cost.windowTotal, whole),
+    pair(entry, (cost) => cost.latencyMs.mean, fixed(3)),
+    pair(entry, (cost) => cost.latencyMs.p99, fixed(3)),
+    pair(entry, (cost) => cost.latencyMs.max, fixed(3)),
+  ].reduce((row, cell) => `${row} ${cell} |`, '|');
 }
 
 function components(entry: CostDisplacement): string[] {

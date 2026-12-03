@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import itemAt from './ListItem.ts';
+import type WriteSample from './WriteSample.ts';
 
 /** Categories whose names start with this prefix are selection-plane records. */
 export const PLANE_PREFIX = 'selection';
+/** Plane categories that hold this marker are directory pages: the reorganization overhead, apart from index blocks. */
+const DIRECTORY_MARKER = ':SelectionDirectoryPage:';
 
 /** A representative workload gates the net stop rule; a worst-case witness is a diagnostic. */
 export type WorkloadRole = 'representative' | 'worst-case';
@@ -20,6 +23,8 @@ export const WORKLOAD_COST_WIRE = z.object({
   p99: BYTES,
   max: BYTES,
   categories: z.record(z.string().min(1), BYTES),
+  directoryPages: z.object({ mean: BYTES, max: z.number().int().nonnegative() }).strict(),
+  latencyMs: z.object({ mean: BYTES, p99: BYTES, max: BYTES }).strict(),
 }).strict();
 
 type WorkloadCostFields = z.infer<typeof WORKLOAD_COST_WIRE>;
@@ -39,10 +44,15 @@ function isPlane(category: string): boolean {
   return category.startsWith(PLANE_PREFIX);
 }
 
+function ascending(values: readonly number[]): number[] {
+  return [...values].sort((left, right) => left - right);
+}
+
 /**
  * The cost of one workload's measured writes: mean bytes per write in total,
- * in the selection plane and outside it, the tail of the total write, and the
- * mean bytes per write of each record category.
+ * in the selection plane and outside it, the tail of the total write, the
+ * mean bytes per write of each record category, the directory pages each
+ * write rewrote, and the write latency.
  */
 export default class WorkloadCost {
   readonly workload: string;
@@ -55,6 +65,8 @@ export default class WorkloadCost {
   readonly p99: number;
   readonly max: number;
   readonly categories: ReadonlyMap<string, number>;
+  readonly directoryPages: Readonly<{ mean: number; max: number }>;
+  readonly latencyMs: Readonly<{ mean: number; p99: number; max: number }>;
 
   constructor(fields: WorkloadCostFields) {
     const valid = WORKLOAD_COST_WIRE.parse(fields);
@@ -64,8 +76,9 @@ export default class WorkloadCost {
       || Math.abs(planeSum - valid.plane) > SUM_TOLERANCE || Math.abs(allSum - valid.total) > SUM_TOLERANCE) {
       throw new RangeError(`The costs of ${valid.workload} do not add up to its categories`);
     }
-    if (!(valid.p95 <= valid.p99 && valid.p99 <= valid.max)) {
-      throw new RangeError(`The tail of ${valid.workload} is not ordered p95 <= p99 <= max`);
+    if (!(valid.p95 <= valid.p99 && valid.p99 <= valid.max)
+      || !(valid.latencyMs.p99 <= valid.latencyMs.max) || !(valid.directoryPages.mean <= valid.directoryPages.max)) {
+      throw new RangeError(`The tail of ${valid.workload} is not ordered`);
     }
     this.workload = valid.workload;
     this.role = valid.role;
@@ -77,11 +90,13 @@ export default class WorkloadCost {
     this.p99 = valid.p99;
     this.max = valid.max;
     this.categories = new Map(Object.entries(valid.categories).sort(([left], [right]) => left.localeCompare(right)));
+    this.directoryPages = Object.freeze({ ...valid.directoryPages });
+    this.latencyMs = Object.freeze({ ...valid.latencyMs });
     Object.freeze(this);
   }
 
-  /** The cost of the given writes, each a map from record category to the bytes that write stored. */
-  static fromWrites(workload: string, role: WorkloadRole, writes: ReadonlyArray<ReadonlyMap<string, number>>): WorkloadCost {
+  /** The cost of the given measured writes. */
+  static fromWrites(workload: string, role: WorkloadRole, writes: readonly WriteSample[]): WorkloadCost {
     if (writes.length === 0) {
       throw new RangeError(`Workload ${workload} measured no writes`);
     }
@@ -89,20 +104,39 @@ export default class WorkloadCost {
     const totals: number[] = [];
     for (const write of writes) {
       let total = 0;
-      for (const [category, bytes] of write) {
+      for (const [category, bytes] of write.bytes) {
         sums.set(category, (sums.get(category) ?? 0) + bytes);
         total += bytes;
       }
       totals.push(total);
     }
     const categories = Object.fromEntries([...sums].map(([category, bytes]) => [category, bytes / writes.length]));
-    const sorted = [...totals].sort((left, right) => left - right);
+    const sorted = ascending(totals);
+    const latency = ascending(writes.map((write) => write.latencyMs));
+    const pages = writes.map((write) => write.directoryPages);
     const plane = Object.entries(categories).filter(([name]) => isPlane(name)).reduce((sum, [, bytes]) => sum + bytes, 0);
     const total = Object.values(categories).reduce((sum, bytes) => sum + bytes, 0);
     return new WorkloadCost({
       workload, role, writes: writes.length, total, plane, nonPlane: total - plane,
       p95: nearestRank(sorted, 0.95), p99: nearestRank(sorted, 0.99), max: nearestRank(sorted, 1), categories,
+      directoryPages: { mean: pages.reduce((sum, count) => sum + count, 0) / writes.length, max: Math.max(...pages) },
+      latencyMs: { mean: latency.reduce((sum, value) => sum + value, 0) / writes.length, p99: nearestRank(latency, 0.99), max: nearestRank(latency, 1) },
     });
+  }
+
+  /** Mean bytes per write of selection directory pages: the directory-reorganization overhead. */
+  get directoryBytes(): number {
+    return [...this.categories].filter(([name]) => name.includes(DIRECTORY_MARKER)).reduce((sum, [, bytes]) => sum + bytes, 0);
+  }
+
+  /** Mean bytes per write of selection index blocks: the per-index cost. */
+  get blockBytes(): number {
+    return this.plane - this.directoryBytes;
+  }
+
+  /** Every byte the measured writes stored, for the cumulative cost of a window. */
+  get windowTotal(): number {
+    return this.total * this.writes;
   }
 
   /** The plain fields of this cost, for a measurement run to print. */
@@ -110,6 +144,7 @@ export default class WorkloadCost {
     return {
       workload: this.workload, role: this.role, writes: this.writes, total: this.total, plane: this.plane,
       nonPlane: this.nonPlane, p95: this.p95, p99: this.p99, max: this.max, categories: Object.fromEntries(this.categories),
+      directoryPages: { ...this.directoryPages }, latencyMs: { ...this.latencyMs },
     };
   }
 }

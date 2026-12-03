@@ -16,6 +16,7 @@ const workloads = selectionWorkloads(Number.parseInt(count ?? '30000', 10))
   .filter((workload) => names.length === 0 || names.includes(workload.name));
 const costs: WorkloadCost[] = [];
 for (const workload of workloads) {
-  costs.push(await measureWorkload(workload));
+  // eslint-disable-next-line no-restricted-syntax -- benchmark measurement: the ledger reports write latency; time decides no assertion
+  costs.push(await measureWorkload(workload, () => performance.now()));
 }
 process.stdout.write(`${JSON.stringify(costs, null, 2)}\n`);

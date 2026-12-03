@@ -629,7 +629,12 @@ that the maintainer accepted for this release
   concept; no property values are indexed in v21.0.0. On the F1 workload the whole write falls from
   6,520.5 to 6,237.0 bytes per write (−4.35%). The added plane cost (+1,153.1) is smaller than the
   non-plane cost it removes (−1,436.6). `npm run test:selection-cost -- <baseline-ref>` prints this cost
-  displacement ledger for each representative workload. The record trie moves to layout 6. A
+  displacement ledger for each representative workload. It also measures the hub worst case as
+  diagnostics: a newcomer that sorts first at the writer limit and one past it, the existing
+  writers after it, and 4,096 successive newcomers. For each, it gives directory pages rewritten,
+  directory bytes, index block bytes and write latency as separate figures. A regression fixture
+  holds the directory pages that a newcomer, an existing writer, a new block and a new chunk
+  rewrite. The record trie moves to layout 6. A
   layout-5 cone head refuses with `E_CONE_LAYOUT_UNSUPPORTED` and needs the same deletion of the
   lane's clone-local cone refs as layout 4. No published release wrote layout 5.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and

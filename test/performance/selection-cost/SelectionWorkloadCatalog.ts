@@ -8,6 +8,8 @@ import type { PatchOp } from '../../../src/domain/types/ops/unions.ts';
 import ConeHistoryGenerator from '../../helpers/ConeHistoryGenerator.ts';
 import itemAt from './ListItem.ts';
 import SeededPicker from './SeededPicker.ts';
+import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
+import HubHistory, { EXISTING_WRITER_WRITES } from './HubHistory.ts';
 import MarginsHistory from './MarginsHistory.ts';
 import PatchMint from './PatchMint.ts';
 import SelectionWorkload from './SelectionWorkload.ts';
@@ -16,7 +18,6 @@ const SEED = 816;
 const WINDOW = 2_000;
 const F1_WRITER = 'w_0000000000000000000000000f1';
 const F1_LABELS = ['knows', 'likes', 'owns', 'cites'];
-const HUB_WRITERS = 4_096;
 const HISTORY_PATCHES = 2_000;
 
 /**
@@ -54,33 +55,32 @@ function historyPatches(): readonly PatchEntry[] {
   return [...history.chains.values()].flat();
 }
 
-/** A writer id of the generated form (`w_` and 26 base32 digits) that sorts at `index`. */
-function hubWriter(index: number): string {
-  return `w_${index.toString(32).padStart(26, '0')}`;
-}
-
 /**
- * The hub directory worst case: 4,096 writers each add one edge into one hub
- * node under one label, then a new writer that sorts before all of them adds
- * its first edge into the hub. Only that last write is measured.
+ * The workloads the cost displacement ledger measures, by name. The hub
+ * workloads are worst-case diagnostics and regression fixtures (#816 ruling
+ * of 2026-12-03):
+ * - `hub-newcomer-legal`: 4,095 writers point into one hub, then a writer that
+ *   sorts first joins; the clone then holds WARP_WRITER_LIMIT writers, the most
+ *   that local writes allow.
+ * - `hub-first-writer`: the same with 4,096 listed writers. Local writes refuse
+ *   a 4,097th writer, but sync can bring more, up to the frontier byte limit.
+ * - `hub-existing-writer`: after that newcomer, writers already listed keep
+ *   writing into the hub; every one of those writes is measured.
+ * - `hub-successive-newcomers`: 4,096 writers join one by one, each sorting
+ *   first; every join is measured, so the window total is the cumulative cost.
  */
-function* hubPatches(): Generator<PatchEntry> {
-  const mint = new PatchMint();
-  const first = hubWriter(0);
-  yield mint.patch(hubWriter(1), [new NodeAdd('hub', mint.dot(hubWriter(1)))]);
-  for (let index = 1; index <= HUB_WRITERS; index += 1) {
-    const writer = hubWriter(index);
-    yield mint.patch(writer, [new EdgeAdd({ from: `n-${String(index)}`, to: 'hub', label: 'cites', dot: mint.dot(writer) })]);
-  }
-  yield mint.patch(first, [new EdgeAdd({ from: 'n-0', to: 'hub', label: 'cites', dot: mint.dot(first) })]);
-}
-
-/** The workloads the cost displacement ledger measures, by name. */
 export function selectionWorkloads(f1Count = 30_000): readonly SelectionWorkload[] {
   return Object.freeze([
     new SelectionWorkload({ name: 'f1', role: 'representative', window: Math.min(WINDOW, f1Count), patches: () => f1Patches(f1Count) }),
     new SelectionWorkload({ name: 'history-8w', role: 'representative', window: HISTORY_PATCHES, patches: historyPatches }),
     new SelectionWorkload({ name: 'margins', role: 'representative', window: WINDOW, patches: () => new MarginsHistory(SEED, WINDOW).patches() }),
-    new SelectionWorkload({ name: 'hub-first-writer', role: 'worst-case', window: 1, patches: hubPatches }),
+    new SelectionWorkload({ name: 'hub-newcomer-legal', role: 'worst-case', window: 1, patches: () => new HubHistory().newcomer(WARP_WRITER_LIMIT - 1) }),
+    new SelectionWorkload({ name: 'hub-first-writer', role: 'worst-case', window: 1, patches: () => new HubHistory().newcomer(WARP_WRITER_LIMIT) }),
+    new SelectionWorkload({
+      name: 'hub-existing-writer', role: 'worst-case', window: EXISTING_WRITER_WRITES, patches: () => new HubHistory().existingWriters(WARP_WRITER_LIMIT),
+    }),
+    new SelectionWorkload({
+      name: 'hub-successive-newcomers', role: 'worst-case', window: WARP_WRITER_LIMIT, patches: () => new HubHistory().successiveNewcomers(WARP_WRITER_LIMIT),
+    }),
   ]);
 }
