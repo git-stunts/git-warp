@@ -685,9 +685,13 @@ that the maintainer accepted for this release
   record without the mark, for example one whose mark `execute` could not save,
   stayed without the commit and the mark. Each later `reconcile` had to find the
   commit in the writer chain again, and a sweep could finish the attempt and
-  remove the record before the caller asked again. If the
-  save fails, the receipt is the same, and a later `reconcile` finds the commit
-  in the chain.
+  remove the record before the caller asked again. The save is
+  best-effort. If it fails, the receipt is the same and the record stays
+  unmarked. A sweep that read the record before the mark was saved can still
+  finish it. A later `reconcile` then finds the commit in the chain only while
+  the record exists and the bounded probe reaches it; after a sweep removes the
+  record, the outcome is unknown, and `null` does not mean that the write did
+  not publish.
 - Index shard writers and readers share one bound, so no writer stores an
   index shard file that its reader refuses
   ([#1159](https://github.com/git-stunts/git-warp/issues/1159)). The bound
