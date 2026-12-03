@@ -8,6 +8,9 @@ import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSes
 import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
+import EdgeRemove from '../../../../../src/domain/types/ops/EdgeRemove.ts';
+import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
+import { CborCodec } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
@@ -57,14 +60,16 @@ async function listedHub(): Promise<{ store: InMemoryConeRecordStore; root: Cone
 }
 
 /** Folds one patch as one write; returns the directory pages it rewrote, counted by index and OR-Set. */
-async function directoryPagesOf(store: InMemoryConeRecordStore, root: ConeRoot, patch: PatchEntry): Promise<{ root: ConeRoot; pages: Map<string, number> }> {
+async function directoryPagesOf(
+  store: InMemoryConeRecordStore, root: ConeRoot, patch: PatchEntry, flushRecords?: number,
+): Promise<{ root: ConeRoot; pages: Map<string, number> }> {
   const staged: ConeRecord[] = [];
   const write = store.writeRecords.bind(store);
   store.writeRecords = async (at, records) => {
     staged.push(...records);
     return await write(at, records);
   };
-  const session = new ConeFoldSession({ store, root });
+  const session = new ConeFoldSession({ store, root, ...(flushRecords === undefined ? {} : { flushRecords }) });
   expect(await ConeFold.fold(session, patch)).toBeInstanceOf(ConeFolded);
   const next = await session.commit();
   store.writeRecords = write;
@@ -76,6 +81,38 @@ async function directoryPagesOf(store: InMemoryConeRecordStore, root: ConeRoot, 
     }
   }
   return { root: next, pages: new Map([...pages].sort(([left], [right]) => left.localeCompare(right))) };
+}
+
+/** The writer that sorts first, already listed (live, its own out) through an edge into hub1 under `other`; then LISTED writers each add `src → hub2` under `cites`. */
+function populatedIndexes(order: 'ascending' | 'descending' = 'ascending'): PatchEntry[] {
+  const listed = Array.from({ length: LISTED }, (_unused, position) => position + 1);
+  return [
+    entry(writerAt(1), [new NodeAdd('hub2', new Dot(writerAt(1), 1))]),
+    entry(NEWCOMER, [new EdgeAdd({ from: `n-${NEWCOMER}`, to: 'hub1', label: 'other', dot: new Dot(NEWCOMER, 1) })]),
+    ...(order === 'ascending' ? listed : listed.reverse())
+      .map((index) => entry(writerAt(index), [new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites', dot: new Dot(writerAt(index), 2) })])),
+  ];
+}
+
+/** The writer that sorts first adds `src → hub2` under `cites` with dot `counter`. */
+const joinEdge = (counter: number): PatchEntry => entry(NEWCOMER, [new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites', dot: new Dot(NEWCOMER, counter) })]);
+const JOIN_PAGES = new Map([['in/hub2 edge', PAGES_AFTER_NEWCOMER], ['label/cites edge', PAGES_AFTER_NEWCOMER], ['out/src edge', PAGES_AFTER_NEWCOMER]]);
+
+/** Folds `patches` into `store` in one session, and keeps the latest record of each key for a reopen. */
+async function foldAll(patches: readonly PatchEntry[], store = new InMemoryConeRecordStore()): Promise<{ store: InMemoryConeRecordStore; root: ConeRoot; records: Map<string, ConeRecord> }> {
+  const records = new Map<string, ConeRecord>();
+  const write = store.writeRecords.bind(store);
+  store.writeRecords = async (at, written) => {
+    written.forEach((record) => records.set(record.key().toString(), record));
+    return await write(at, written);
+  };
+  const session = new ConeFoldSession({ store, root: ConeRoot.empty() });
+  for (const patch of patches) {
+    expect(await ConeFold.fold(session, patch)).toBeInstanceOf(ConeFolded);
+  }
+  const root = await session.commit();
+  store.writeRecords = write;
+  return { store, root, records };
 }
 
 const properties = (count: number): NodePropSet[] =>
@@ -106,23 +143,41 @@ describe('hub-newcomer regression fixture (#816)', () => {
   });
 
   it('a listed writer\'s first edge into a populated hub or label rewrites that directory from its entry onward', async () => {
-    // The writer that sorts first is already listed (live, its own out) through an edge into another hub under another label.
-    const store = new InMemoryConeRecordStore();
-    const session = new ConeFoldSession({ store, root: ConeRoot.empty() });
-    const fill = [entry(writerAt(1), [new NodeAdd('hub2', new Dot(writerAt(1), 1))]), entry(NEWCOMER, [new EdgeAdd({ from: `n-${NEWCOMER}`, to: 'hub1', label: 'other', dot: new Dot(NEWCOMER, 1) })])];
-    for (let index = 1; index <= LISTED; index += 1) {
-      fill.push(entry(writerAt(index), [new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites', dot: new Dot(writerAt(index), 2) })]));
-    }
-    for (const patch of fill) {
-      expect(await ConeFold.fold(session, patch)).toBeInstanceOf(ConeFolded);
-    }
-    const root = await session.commit();
+    const { store, root } = await foldAll(populatedIndexes());
     // Its first edge from the populated `src` into the populated `hub2` under the populated `cites`, in the block it already holds.
-    const join = await directoryPagesOf(store, root, entry(NEWCOMER, [new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites', dot: new Dot(NEWCOMER, 2) })]));
-    expect(join.pages).toEqual(new Map([['in/hub2 edge', PAGES_AFTER_NEWCOMER], ['label/cites edge', PAGES_AFTER_NEWCOMER], ['out/src edge', PAGES_AFTER_NEWCOMER]]));
+    const join = await directoryPagesOf(store, root, joinEdge(2));
+    expect(join.pages).toEqual(JOIN_PAGES);
     // Control: the same writer's edge into hub2 from a fresh node under a fresh label rewrites only in/hub2 whole.
     const control = await directoryPagesOf(store, root, entry(NEWCOMER, [new EdgeAdd({ from: 'n-fresh', to: 'hub2', label: 'fresh', dot: new Dot(NEWCOMER, 2) })]));
     expect(control.pages).toEqual(new Map([['in/hub2 edge', PAGES_AFTER_NEWCOMER], ['label/fresh edge', 1], ['out/n-fresh edge', 1]]));
+  });
+
+  it('charges the join once per writer, index and chunk: removal, re-add, flushes, reopen and rebuild do not charge it again', async () => {
+    const NOTHING = new Map<string, number>();
+    const { store, root } = await foldAll(populatedIndexes());
+    const joined = await directoryPagesOf(store, root, joinEdge(2));
+    // Remove the joined edge, then add it again with a new dot: its entries stay listed, so no directory moves.
+    const removed = await directoryPagesOf(store, joined.root, entry(NEWCOMER, [
+      new EdgeRemove({ from: 'src', to: 'hub2', label: 'cites', observedDots: [Dot.encode(new Dot(NEWCOMER, 2))] }),
+    ]));
+    expect(removed.pages).toEqual(NOTHING);
+    const readded = await directoryPagesOf(store, removed.root, joinEdge(3));
+    expect(readded.pages).toEqual(NOTHING);
+    // A session that writes through after every staged record stages each page of the join once.
+    const flushed = await foldAll(populatedIndexes());
+    expect((await directoryPagesOf(flushed.store, flushed.root, joinEdge(2), 1)).pages).toEqual(JOIN_PAGES);
+    // Reopen: every record through the CBOR codec into a fresh store; then rebuild the same history in another fold order.
+    const codec = new ConeRecordCborCodec(new CborCodec());
+    const history = await foldAll([...populatedIndexes(), joinEdge(2)]);
+    const reopened = new InMemoryConeRecordStore();
+    const reopenedRoot = await reopened.writeRecords(ConeRoot.empty(), [...history.records.values()].map((record) => codec.decode(codec.encode(record))));
+    expect((await directoryPagesOf(reopened, reopenedRoot, joinEdge(3))).pages).toEqual(NOTHING);
+    const rebuilt = await foldAll([...populatedIndexes('descending'), joinEdge(2)]);
+    expect((await directoryPagesOf(rebuilt.store, rebuilt.root, joinEdge(3))).pages).toEqual(NOTHING);
+    // The unit is the chunk: the writer's first counter in a new chunk is a new entry in each index it lands in, so it charges again once per 65,536 counters.
+    const nextChunk = await directoryPagesOf(store, readded.root, joinEdge(CHUNK + 1));
+    expect(nextChunk.pages).toEqual(new Map([...JOIN_PAGES, ['live edge', PAGES_AFTER_NEWCOMER]].sort(([left], [right]) => left.localeCompare(right))));
+    expect((await directoryPagesOf(store, nextChunk.root, joinEdge(CHUNK + 2))).pages).toEqual(NOTHING);
   });
 
   it('a listed writer entering a new block changes one page per directory, and a new chunk rewrites from its entry onward', async () => {
