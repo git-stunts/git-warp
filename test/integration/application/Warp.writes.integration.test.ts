@@ -429,7 +429,8 @@ describe('uncertainty after permission', () => {
     retained(await writer.execute(intent.node.add({ subject: 'fifth' })));
 
     expect(unpublished(await writer.reconcile(receipt.attempt)).cause).toBe('stale-predecessor');
-    expect(await writer.reconcile(receipt.attempt)).toBeNull();
+    expect(unpublished(await writer.reconcile(receipt.attempt)).cause).toBe('stale-predecessor');
+    expect(attemptRefs(path)).toEqual([]);
     expect((await materialized(path)).nodes).toEqual(['fifth', 'first', 'fourth', 'third']);
   });
 
@@ -456,7 +457,9 @@ describe('uncertainty after permission', () => {
     const answered = retained(await reopened.as('alice').reconcile(receipt.attempt));
 
     expect(answered.publication.toString()).toBe(landed);
-    expect(await reopened.as('alice').reconcile(receipt.attempt)).toBeNull();
+    const again = retained(await reopened.as('alice').reconcile(receipt.attempt));
+    expect(again.publication.toString()).toBe(landed);
+    expect(again.coordinate.toString()).toBe(answered.coordinate.toString());
   });
 
   it('recognises its own publication when the acknowledgement was lost', async () => {
@@ -508,28 +511,29 @@ describe('uncertainty after permission', () => {
     expect((await materialized(path)).nodes).toEqual(['landed']);
   });
 
-  /** Oracle: the swept path of #1125, probe N4a of #1113. The write published, and null tells the caller nothing more. */
-  it('answers null after a published attempt whose reported mark was not saved is swept (#1125)', async () => {
+  /**
+   * Oracle: the swept path of #1125, probe N4a of #1113. Under the 2026-12-02 ruling (#1074) the
+   * sweep keeps the final outcome, so the swept attempt answers its retained receipt, not null.
+   */
+  it('answers the kept final outcome after a published attempt whose reported mark was not saved is swept (#1125, #1074)', async () => {
     const path = await repository();
-    const save = GitWriteAttemptJournalAdapter.prototype.save;
-    const marking = vi.spyOn(GitWriteAttemptJournalAdapter.prototype, 'save').mockImplementation(async function lockHeld(this: GitWriteAttemptJournalAdapter, record) {
-      if (record.reported) {
-        throw new Error('a lock on the attempt ref outlasted the retries');
-      }
-      await save.call(this, record);
-    });
+    const marking = vi.spyOn(GitWriteAttemptJournalAdapter.prototype, 'markReported')
+      .mockRejectedValue(new Error('a lock on the attempt ref outlasted the retries'));
     const warp = await open(path, { wrapCustody: crashingAt('settle') });
     const receipt = await warp.as('alice').execute(intent.node.add({ subject: 'landed' }));
     if (!(receipt instanceof UnretainedWriteReceipt) || receipt.attempt === null) {
       throw new Error('Expected a repeatable unretained receipt');
     }
     await warp.close();
+    expect(marking).toHaveBeenCalledOnce();
     marking.mockRestore();
 
     const swept = await openSwept(path);
 
     expect(attemptRefs(path)).toEqual([]);
-    expect(await swept.as('alice').reconcile(receipt.attempt)).toBeNull();
+    const answered = retained(await swept.as('alice').reconcile(receipt.attempt));
+    expect(answered.publication.toString()).toBe(receipt.publication.toString());
+    expect(retained(await swept.as('alice').reconcile(receipt.attempt)).coordinate.toString()).toBe(answered.coordinate.toString());
     expect(tip(path, 'alice')).toBe(receipt.publication.toString());
     expect((await materialized(path)).nodes).toEqual(['landed']);
   });
