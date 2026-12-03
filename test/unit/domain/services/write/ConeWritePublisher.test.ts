@@ -19,6 +19,7 @@ import ObservationIndeterminate from '../../../../../src/domain/services/custody
 import ObservationKnownUnpublished from '../../../../../src/domain/services/custody/ObservationKnownUnpublished.ts';
 import ObservationPreparation from '../../../../../src/domain/services/custody/ObservationPreparation.ts';
 import ObservationPrepared from '../../../../../src/domain/services/custody/ObservationPrepared.ts';
+import ObservationPublicationFailed from '../../../../../src/domain/services/custody/ObservationPublicationFailed.ts';
 import ObservationPublicationPermission from '../../../../../src/domain/services/custody/ObservationPublicationPermission.ts';
 import ObservationQuestion from '../../../../../src/domain/services/custody/ObservationQuestion.ts';
 import ObservationReconcileOnly from '../../../../../src/domain/services/custody/ObservationReconcileOnly.ts';
@@ -232,6 +233,17 @@ describe('ConeWritePublisher before permission', () => {
     expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : '').toBe('retention-refused-frontier-limit');
   });
 
+  it('cancels an attempt whose authority was revoked before arming, and finalizes it unpublished with that cause', async () => {
+    const cancel = vi.fn(() => Promise.resolve(new ObservationKnownUnpublished(RESERVED_ATTEMPT)));
+    const { publisher, lowered, finalize } = publisherOf({ custody: { cancel } });
+
+    const receipt = await publisher.publish(lowered, () => Promise.resolve('authority-changed'));
+
+    expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : '').toBe('authority-changed');
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(finalize.mock.calls.map((call) => call[1])).toEqual([new UnpublishedWriteOutcome('authority-changed')]);
+  });
+
   it('finalizes an attempt custody says was cancelled as unpublished', async () => {
     const attempt = { identity: {} } as ObservationAttempt;
     const { publisher, lowered, finalize } = publisherOf({ custody: { prepare: () => Promise.resolve(new ObservationKnownUnpublished(attempt)) } });
@@ -270,6 +282,19 @@ describe('ConeWritePublisher after permission', () => {
 
     expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : '').toBe('stale-predecessor');
     expect(finalize).not.toHaveBeenCalled();
+  });
+
+  it('finalizes a lost race unpublished once custody settles it as failed', async () => {
+    const { publisher, lowered, finalize } = publisherOf({
+      commit: () => Promise.reject(conflict()),
+      probe: { locate: () => Promise.resolve({ kind: 'other' }) },
+      custody: { settleFailedPublication: () => Promise.resolve(new ObservationPublicationFailed(RESERVED_ATTEMPT.identity)) },
+    });
+
+    const receipt = await publisher.publish(lowered, NOT_REVOKED);
+
+    expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : '').toBe('stale-predecessor');
+    expect(finalize.mock.calls.map((call) => call[1])).toEqual([new UnpublishedWriteOutcome('stale-predecessor')]);
   });
 
   it('does not take a compare-and-swap error as proof, since the chain found nothing', async () => {
