@@ -6,7 +6,8 @@ import NodePropSet from '../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
 import type { PatchOp } from '../../../src/domain/types/ops/unions.ts';
 import ConeHistoryGenerator from '../../helpers/ConeHistoryGenerator.ts';
-import { createRng } from '../../helpers/seededRng.ts';
+import itemAt from './ListItem.ts';
+import SeededPicker from './SeededPicker.ts';
 import MarginsHistory from './MarginsHistory.ts';
 import PatchMint from './PatchMint.ts';
 import SelectionWorkload from './SelectionWorkload.ts';
@@ -24,27 +25,23 @@ const HISTORY_PATCHES = 2_000;
  * earlier node. The patches are the same as the S1 and S2 measurements.
  */
 function* f1Patches(patches: number): Generator<PatchEntry> {
-  const rng = createRng(SEED);
+  const picker = new SeededPicker(SEED);
   const mint = new PatchMint();
   const nodes: Array<{ readonly id: string; readonly dot: string }> = [];
   for (let index = 0; index < patches; index += 1) {
     const id = `node-${String(index)}`;
     const dot = mint.dot(F1_WRITER);
     const ops: PatchOp[] = [new NodeAdd(id, dot)];
-    const edges = nodes.length === 0 ? 0 : rng.nextInt(0, 4);
+    const edges = nodes.length === 0 ? 0 : picker.nextInt(0, 4);
     for (let edge = 0; edge < edges; edge += 1) {
       const edgeDot = mint.dot(F1_WRITER);
-      const target = nodes[rng.nextInt(0, nodes.length)];
-      if (target !== undefined) {
-        ops.push(new EdgeAdd({ from: id, to: target.id, label: F1_LABELS[rng.nextInt(0, F1_LABELS.length)] ?? 'knows', dot: edgeDot }));
-      }
+      const target = picker.pick(nodes);
+      ops.push(new EdgeAdd({ from: id, to: target.id, label: picker.pick(F1_LABELS), dot: edgeDot }));
     }
     ops.push(new NodePropSet(id, 'title', `title ${String(index)}`), new NodePropSet(id, 'rank', index));
     if (index % 20 === 19 && nodes.length > 1) {
-      const [victim] = nodes.splice(rng.nextInt(0, nodes.length - 1), 1);
-      if (victim !== undefined) {
-        ops.push(new NodeRemove(victim.id, [victim.dot]));
-      }
+      const victim = itemAt(nodes.splice(picker.nextInt(0, nodes.length - 1), 1), 0);
+      ops.push(new NodeRemove(victim.id, [victim.dot]));
     }
     nodes.push({ id, dot: Dot.encode(dot) });
     yield mint.patch(F1_WRITER, ops);

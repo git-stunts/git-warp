@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import itemAt from './ListItem.ts';
 
 /** Categories whose names start with this prefix are selection-plane records. */
 export const PLANE_PREFIX = 'selection';
@@ -28,10 +29,10 @@ const SUM_TOLERANCE = 1e-6;
 
 /** The nearest-rank percentile of an ascending list: the smallest value with at least `fraction` of the list at or below it. */
 export function nearestRank(sorted: readonly number[], fraction: number): number {
-  if (sorted.length === 0 || !(fraction > 0 && fraction <= 1)) {
-    throw new RangeError('A percentile needs at least one value and a fraction in (0, 1]');
+  if (!(fraction > 0 && fraction <= 1)) {
+    throw new RangeError('A percentile needs a fraction in (0, 1]');
   }
-  return sorted[Math.ceil(fraction * sorted.length) - 1] ?? 0;
+  return itemAt(sorted, Math.ceil(fraction * sorted.length) - 1);
 }
 
 function isPlane(category: string): boolean {

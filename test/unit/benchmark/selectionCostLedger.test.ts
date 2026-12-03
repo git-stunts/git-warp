@@ -26,7 +26,7 @@ describe('selection cost displacement ledger (#816)', () => {
     expect([nearestRank(hundred, 0.95), nearestRank(hundred, 0.99), nearestRank(hundred, 1)]).toEqual([95, 99, 100]);
     expect(nearestRank([7], 0.95)).toBe(7);
     expect(nearestRank([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], 0.95)).toBe(19);
-    expect(() => nearestRank([], 0.5)).toThrow(RangeError);
+    expect(() => nearestRank([], 0.5)).toThrow(/No item/);
     expect(() => nearestRank([1], 0)).toThrow(RangeError);
     expect(() => nearestRank([1], 1.5)).toThrow(RangeError);
   });
@@ -106,6 +106,14 @@ describe('selection cost displacement ledger (#816)', () => {
     expect(text).toContain('| f1 | node | 6,082.9 | 4,646.3 |');
     expect(() => SelectionCostLedger.fromJson(JSON.stringify({ baseline: [], candidate: [], extra: 1 }))).toThrow();
     expect(() => SelectionCostLedger.fromJson(JSON.stringify({ baseline: [{ ...F1_MAIN.toJSON(), extra: 1 }], candidate: [F1_S2] }))).toThrow();
+  });
+
+  it('prints a category that only one side wrote as 0.0 on the other', () => {
+    const before = new WorkloadCost({ ...cost('w', 0, 100).toJSON(), categories: { adjacency: 40, node: 60 } });
+    const after = new WorkloadCost({ ...cost('w', 30, 50).toJSON(), categories: { [IN]: 30, node: 50 } });
+    const text = new SelectionCostLedger([before], [after]).markdown();
+    expect(text).toContain('| w | adjacency | 40.0 | 0.0 |');
+    expect(text).toContain(`| w | ${IN} | 0.0 | 30.0 |`);
   });
 
   it('prints a stopping workload as stop', () => {

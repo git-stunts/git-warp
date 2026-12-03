@@ -1,3 +1,5 @@
+import OrdinalBitmapBlock from '../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import SelectionDirectoryPage from '../../../src/domain/retained/SelectionDirectoryPage.ts';
 import ConeFold from '../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../src/domain/services/cone/ConeFoldSession.ts';
@@ -8,6 +10,7 @@ import ConeRoot from '../../../src/domain/services/cone/ConeRoot.ts';
 import ConeRecordCborCodec from '../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryConeRecordStore from '../../helpers/InMemoryConeRecordStore.ts';
+import itemAt from './ListItem.ts';
 import type SelectionWorkload from './SelectionWorkload.ts';
 import WorkloadCost from './WorkloadCost.ts';
 
@@ -19,11 +22,10 @@ const codec = new ConeRecordCborCodec(new CborCodec());
  * the liveness plane has, so the same runner measures the baseline.
  */
 export function costCategory(record: ConeRecord): string {
-  const family = record.key().family;
-  if (family !== 'selection' || !('index' in record)) {
-    return family;
+  if (!(record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryPage)) {
+    return record.key().family;
   }
-  return `selection:${record.constructor.name}:${String(record.index).split('/')[0] ?? ''}`;
+  return `selection:${record.constructor.name}:${itemAt(String(record.index).split('/'), 0)}`;
 }
 
 /**
