@@ -81,6 +81,30 @@ describe('ConeReadExecutor counts plurality against the byte budget', () => {
     expect(receipt).toMatchObject({ status: 'budget-exhausted', cause: 'budget-exhausted' });
   });
 
+  // The value "b" is 3 canonical bytes, the winner "b" 3 more, and the sibling "x" * 5000 is 5002.
+  it('completes when the grant equals the value, the winner and the sibling together', async () => {
+    const { readings, receipt } = await read(racedLargeSibling(), 3 + 3 + 5002);
+
+    expect(receipt.status).toBe('completed');
+    expect(readings).toHaveLength(1);
+  });
+
+  it('ends budget-exhausted one byte short, so the winner\'s bytes count as well as the sibling\'s', async () => {
+    const { readings, receipt } = await read(racedLargeSibling(), 3 + 3 + 5002 - 1);
+
+    expect(readings).toEqual([]);
+    expect(receipt.status).toBe('budget-exhausted');
+  });
+
+  it('counts a raced byte-array sibling by its length', async () => {
+    const feed = new MemoryConeFeed('graph');
+    feed.append('alice', [new NodeAdd('todo', new Dot('alice', 1)), new NodePropSet('todo', 'title', new Uint8Array(5000))]);
+    feed.append('bob', [new NodePropSet('todo', 'title', 'b')]);
+
+    expect((await read(feed, 3 + 3 + 5000)).receipt.status).toBe('completed');
+    expect((await read(feed, 3 + 3 + 5000 - 1)).receipt.status).toBe('budget-exhausted');
+  });
+
   it('still emits the reading and its plurality when they fit the granted bytes', async () => {
     const { readings, receipt } = await read(racedLargeSibling(), 8192);
 
