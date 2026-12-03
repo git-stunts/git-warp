@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import UnretainedWriteReceipt from '../../../../../src/domain/api/UnretainedWriteReceipt.ts';
+import IndeterminateWriteReceipt from '../../../../../src/domain/api/IndeterminateWriteReceipt.ts';
 import CustodyAcknowledged from '../../../../../src/domain/services/custody/CustodyAcknowledged.ts';
+import CustodyIndeterminate from '../../../../../src/domain/services/custody/CustodyIndeterminate.ts';
 import CustodyRefused from '../../../../../src/domain/services/custody/CustodyRefused.ts';
 import ObservationAttemptId from '../../../../../src/domain/services/custody/ObservationAttemptId.ts';
 import ObservationBindings from '../../../../../src/domain/services/custody/ObservationBindings.ts';
@@ -110,9 +112,42 @@ function armedUnsettledLedger(): ScriptedCustody {
   return ledger;
 }
 
-function recoveryOver(journal: MemoryJournal, chain: WritePublicationHistory): ConeWriteRecovery {
+/** A ledger whose reads fail for a while, as a held lock or a failed git process leaves it. */
+function unavailableLedger(): ScriptedCustody {
+  const ledger = new ScriptedCustody();
+  ledger.reserved = new CustodyIndeterminate(new Error('custody ledger read failed'));
+  return ledger;
+}
+
+/** A ledger that holds the attempt armed, whose settlement evidence cannot be read now. */
+function armedUnreadLedger(): ScriptedCustody {
+  const ledger = new ScriptedCustody();
+  ledger.reserved = new CustodyAcknowledged('recovered', 'armed');
+  ledger.evidence.settlement = new CustodyIndeterminate(new Error('settlement evidence read failed'));
+  return ledger;
+}
+
+/** Alice's chain still ends at the attempt's predecessor: nothing published. */
+class UnmovedChain extends PublishedChain {
+  override readRef(): Promise<string | null> {
+    return Promise.resolve(PREDECESSOR);
+  }
+}
+
+/** Alice's chain, whose tip names another attempt: a record that names this commit was altered. */
+class ForeignChain extends PublishedChain {
+  override getNodeInfo(sha: string): Promise<NodeInfo> {
+    const message = DEFAULT_COMMIT_MESSAGE_CODEC.encodePatch({
+      kind: 'patch', graph: 'g', writer: 'alice', lamport: 1, schema: 2, patchHandle: new AssetHandle('asset:other-patch'),
+      storage: createGitCasPatchStorage({ encrypted: false }), publicationAttempt: 'f'.repeat(32),
+    });
+    return Promise.resolve({ sha, message, author: 'a', date: 'd', parents: [PREDECESSOR] });
+  }
+}
+
+function recoveryOver(journal: MemoryJournal, chain: WritePublicationHistory, ledger: ScriptedCustody = armedUnsettledLedger()): ConeWriteRecovery {
   const custody = new ObservationCustodyService({
-    custody: armedUnsettledLedger(), support: new ScriptedSupport(), codec: new ObservationCustodyCborCodec(codec), crypto: new NodeCryptoAdapter(),
+    custody: ledger, support: new ScriptedSupport(), codec: new ObservationCustodyCborCodec(codec), crypto: new NodeCryptoAdapter(),
     attempts: { next: () => new ObservationAttemptId('9'.repeat(32)) },
   });
   return new ConeWriteRecovery({
@@ -167,5 +202,60 @@ describe('ConeWriteRecovery saves the commit of an unretained answer it gives (#
     await recoveryOver(journal, new PublishedChain()).sweep();
 
     expect(journal.records.get(ATTEMPT)?.reported).toBe(false);
+  });
+});
+
+function indeterminate(receipt: object | null): IndeterminateWriteReceipt {
+  if (!(receipt instanceof IndeterminateWriteReceipt)) {
+    throw new Error('expected an IndeterminateWriteReceipt');
+  }
+  return receipt;
+}
+
+/** What an indeterminate answer claims: its requirement, its verified commit, and whether it carries any races. */
+function claims(receipt: IndeterminateWriteReceipt): readonly [string, string | null, boolean] {
+  return [receipt.requirement, receipt.publication?.toString() ?? null, 'outcome' in receipt];
+}
+
+describe('ConeWriteRecovery reports a verified commit when custody cannot answer (#1074, decision B)', () => {
+  it('names the commit the chain verifies when custody cannot resume, with no races', async () => {
+    const journal = new MemoryJournal(attemptRecord());
+
+    const answer = indeterminate(await recoveryOver(journal, new PublishedChain(), unavailableLedger()).reconcile('alice', ATTEMPT));
+
+    expect(claims(answer)).toEqual(['retention-unavailable', OWN_COMMIT, false]);
+  });
+
+  it('names the commit a record saved only after the chain verifies it again', async () => {
+    const journal = new MemoryJournal(attemptRecord().asReported(OWN_COMMIT));
+
+    const answer = indeterminate(await recoveryOver(journal, new PublishedChain(), armedUnreadLedger()).reconcile('alice', ATTEMPT));
+
+    expect(claims(answer)).toEqual(['retention-unavailable', OWN_COMMIT, false]);
+  });
+
+  it('does not trust an altered record: a commit the chain does not verify is not reported', async () => {
+    const journal = new MemoryJournal(attemptRecord().asReported(OWN_COMMIT));
+
+    const answer = indeterminate(await recoveryOver(journal, new ForeignChain(), armedUnreadLedger()).reconcile('alice', ATTEMPT));
+
+    expect(claims(answer)).toEqual(['retention-unavailable', null, false]);
+  });
+
+  it('reports no commit when nothing verifies one', async () => {
+    const journal = new MemoryJournal(attemptRecord());
+
+    const answer = indeterminate(await recoveryOver(journal, new UnmovedChain(), unavailableLedger()).reconcile('alice', ATTEMPT));
+
+    expect(claims(answer)).toEqual(['retention-unavailable', null, false]);
+  });
+
+  it('keeps the record pending, so a later ask recovers the settlement once custody answers', async () => {
+    const journal = new MemoryJournal(attemptRecord());
+    indeterminate(await recoveryOver(journal, new PublishedChain(), unavailableLedger()).reconcile('alice', ATTEMPT));
+
+    const later = unretained(await recoveryOver(journal, new PublishedChain()).reconcile('alice', ATTEMPT));
+
+    expect([later.publication.toString(), later.attempt]).toEqual([OWN_COMMIT, ATTEMPT]);
   });
 });

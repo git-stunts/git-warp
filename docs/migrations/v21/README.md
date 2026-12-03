@@ -221,6 +221,14 @@ It returns the read's lane, writer, outcome and checkpoint identity
 - A `WriteReceipt` from `warp.as(writer).execute()` has no inspection. Its
   variant (`RetainedWriteReceipt` and its siblings) carries what the write
   established.
+- `IndeterminateWriteReceipt` has a new field, `publication`
+  ([#1074](https://github.com/git-stunts/git-warp/issues/1074)). It is a
+  `WritePublication` when the writer chain shows the attempt's own commit,
+  but custody's settlement cannot be read now: the write published, and its
+  retention is not known. Otherwise it is `null`. The receipt still has no
+  `outcome` and no races, and it is not a final answer: call
+  `warp.as(writer).reconcile(attempt)` again. Code that copies receipt fields,
+  or that tests receipts for deep equality, must include the new field.
 - To read a saved receipt file, use `git warp receipt show --input <path>`.
   It does not use `/diagnostics`, and this change does not affect it.
 

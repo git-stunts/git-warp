@@ -100,7 +100,8 @@ export default class AuthoredWarp {
    * writer. It rejects with code `E_WRITE_CORE_MISMATCH`, keeping the record, when the record does
    * not rebuild the receipt core custody retained: the record is altered or corrupt. Report it; the
    * sweep does not yet. Races come from the record alone only when custody holds no settlement;
-   * while custody's copy cannot be compared, the answer is indeterminate. Like `execute`, a
+   * while custody's copy cannot be compared, the answer is indeterminate, with no races. Its
+   * `publication` names the attempt's commit only when the writer's chain shows that commit now. Like `execute`, a
    * granted call rejects while this Warp's write path (cone and custody) cannot open, and the
    * next granted call tries the open again (#1078).
    */

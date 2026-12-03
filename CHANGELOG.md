@@ -53,6 +53,14 @@ that the maintainer accepted for this release
 
 ### Breaking
 
+- `IndeterminateWriteReceipt` has a new field, `publication: WritePublication | null`
+  ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer decision B on
+  2026-12-03). When `reconcile` cannot read custody's settlement, it now checks the writer
+  chain. If the chain shows the attempt's own commit, the indeterminate receipt names that
+  commit. It never carries races, because custody's settlement cannot be compared (#1072),
+  and a later `reconcile` can still give the final receipt. The commit comes from the chain,
+  never from the attempt record alone, which can be altered. See the
+  [v21 migration guide](docs/migrations/v21/README.md#api-changes).
 - `/diagnostics` `inspectReceipt` inspects read receipts only
   ([#1251](https://github.com/git-stunts/git-warp/issues/1251), decided on
   [#1122](https://github.com/git-stunts/git-warp/issues/1122)). A write or join receipt is

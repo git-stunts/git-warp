@@ -3,6 +3,7 @@ import type { WriteReceipt } from '../../api/WriteReceipt.ts';
 import IndeterminateWriteReceipt from '../../api/IndeterminateWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../api/UnpublishedWriteReceipt.ts';
 import UnretainedWriteReceipt from '../../api/UnretainedWriteReceipt.ts';
+import WritePublication from '../../api/WritePublication.ts';
 import ObservationAdmitted from '../custody/ObservationAdmitted.ts';
 import type ObservationAttempt from '../custody/ObservationAttempt.ts';
 import type ObservationCoordinate from '../custody/ObservationCoordinate.ts';
@@ -168,7 +169,7 @@ export default class ConeWriteRecovery {
     }
     return admitted instanceof ObservationRefused && FINISHED_REFUSALS.has(admitted.reason)
       ? await this.#finishedUnpublished(record, admitted.reason === 'cancelled' ? CANCELLED : RETENTION_EXHAUSTED)
-      : this.#indeterminate(record, RECOVERY_UNAVAILABLE);
+      : await this.#settlementUnknown(record);
   }
 
   async #recoverAdmitted(record: WriteAttemptRecord, admitted: ObservationAdmitted): Promise<WriteReceipt> {
@@ -196,7 +197,7 @@ export default class ConeWriteRecovery {
     }
     return recovered instanceof ObservationRefused && recovered.reason === 'not-settled'
       ? await this.#fromChain(record, attempt)
-      : this.#indeterminate(record, RECOVERY_UNAVAILABLE);
+      : await this.#settlementUnknown(record);
   }
 
   /**
@@ -207,13 +208,13 @@ export default class ConeWriteRecovery {
    */
   async #recoverUnarmed(record: WriteAttemptRecord, attempt: ObservationAttempt): Promise<WriteReceipt> {
     if (record.commit !== null) {
-      return this.#indeterminate(record, RECOVERY_UNAVAILABLE);
+      return await this.#settlementUnknown(record);
     }
     const found = await this.#probe.locate(record);
     if (found.kind === 'exhausted') {
       return await this.#outOfReach(record);
     }
-    return found.kind === 'own' ? this.#indeterminate(record, RECOVERY_UNAVAILABLE) : await this.#abandonedOnceStale(record, attempt);
+    return found.kind === 'own' ? this.#indeterminate(record, RECOVERY_UNAVAILABLE, found.commit) : await this.#abandonedOnceStale(record, attempt);
   }
 
   /** The chain shows no commit of this attempt, so an attempt older than its grace is abandoned. */
@@ -237,7 +238,7 @@ export default class ConeWriteRecovery {
     readonly coordinate: ObservationCoordinate;
   }): Promise<WriteReceipt> {
     const resolved = await this.#custody.resolve(run.coordinate);
-    return resolved instanceof ResolvedObservation ? await this.#fromResolved(resolved, run) : this.#indeterminate(run.record, RECOVERY_UNAVAILABLE);
+    return resolved instanceof ResolvedObservation ? await this.#fromResolved(resolved, run) : await this.#settlementUnknown(run.record);
   }
 
   async #fromResolved(resolved: ResolvedObservation, run: {
@@ -310,9 +311,21 @@ export default class ConeWriteRecovery {
     return new UnpublishedWriteReceipt({ graph: this.#graph, writer: record.premise.writerId, cause });
   }
 
-  #indeterminate(record: WriteAttemptRecord, requirement: string): IndeterminateWriteReceipt {
+  /**
+   * Custody could not say whether it holds a settlement, which is not evidence that it holds none
+   * (#1072): the answer stays indeterminate and carries no races. Publication is separate evidence:
+   * the commit is reported only when the writer's chain shows it now, never on the record's word,
+   * since the record may be altered. A chain that moved past a probe's reach verifies nothing.
+   */
+  async #settlementUnknown(record: WriteAttemptRecord): Promise<IndeterminateWriteReceipt> {
+    const found = await this.#probe.locate(record);
+    return this.#indeterminate(record, RECOVERY_UNAVAILABLE, found.kind === 'own' ? found.commit : null);
+  }
+
+  #indeterminate(record: WriteAttemptRecord, requirement: string, commit: string | null = null): IndeterminateWriteReceipt {
     return new IndeterminateWriteReceipt({
       graph: this.#graph, writer: record.premise.writerId, attempt: record.attemptId.value, requirement,
+      publication: commit === null ? null : new WritePublication(commit),
     });
   }
 }

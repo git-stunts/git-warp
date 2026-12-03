@@ -3,6 +3,7 @@ import { intent } from '../../../advanced.ts';
 import { execFileSync } from 'node:child_process';
 import { IndeterminateWriteReceipt, UnretainedWriteReceipt, type WriteReceipt, type Warp } from '../../../index.ts';
 import WarpError from '../../../src/domain/errors/WarpError.ts';
+import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import CustodyIndeterminate from '../../../src/domain/services/custody/CustodyIndeterminate.ts';
 import CustodyRefused from '../../../src/domain/services/custody/CustodyRefused.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
@@ -149,6 +150,19 @@ describe('recovery of a write whose settlement custody may hold', () => {
 
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({ settlement: unavailable, ...answers }) }), ref)).toEqual(INDETERMINATE);
     expect(attemptRefs(path)).toEqual([ref]);
+    expect(await asked(await open(path, { clock }), ref)).toEqual(MISMATCH);
+  });
+
+  it('names the commit the chain verifies, with no races, for an altered record whose settlement cannot be read (#1074)', async () => {
+    const path = await repository();
+    const ref = await settledWithRecord(path);
+    rewrite(path, ref, { races: MALLORY, reported: true });
+
+    const answer = await (await open(path, { clock, wrapCustody: custodyAnswering({ settlement: unavailable }) })).as('alice').reconcile(ref.split('/').at(-1) ?? '');
+
+    const receipt = narrowed(answer, IndeterminateWriteReceipt);
+    expect(receipt.publication?.toString()).toBe(git(path, ['rev-parse', buildWriterRef(GRAPH, 'alice')]));
+    expect('outcome' in receipt).toBe(false);
     expect(await asked(await open(path, { clock }), ref)).toEqual(MISMATCH);
   });
 
