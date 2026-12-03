@@ -16,8 +16,10 @@ import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore
 
 /*
  * Regression fixture for the hub-newcomer worst case (#816 ruling of
- * 2026-12-03). Later stages must keep it green: S3's directory
- * reorganization must not grow with the number of property keys.
+ * 2026-12-03). Later stages must keep it green. Its 0/1/8 property-key
+ * loop passes trivially in S2 and does not discriminate the S3 bound
+ * (3D + Kb, not KD + Kb); S3 must replace it with a case whose per-key
+ * directories the listed writers already fill (#816 hub ruling).
  */
 
 /** Listed writers: two full directory pages, so the newcomer's entry makes a third and shifts every entry. */
@@ -80,7 +82,7 @@ const properties = (count: number): NodePropSet[] =>
   Array.from({ length: count }, (_unused, key) => new NodePropSet('hub', `key-${String(key)}`, key));
 
 describe('hub-newcomer regression fixture (#816)', () => {
-  it('a newcomer that sorts first rewrites three whole directories, however many property keys its patch sets', async () => {
+  it('a newcomer that sorts first rewrites three whole directories, with 0, 1 or 8 property keys on the hub (S2 indexes none)', async () => {
     const expected = new Map([
       [`in/hub edge`, PAGES_AFTER_NEWCOMER], [`label/cites edge`, PAGES_AFTER_NEWCOMER], [`live edge`, PAGES_AFTER_NEWCOMER], [`out/n-${NEWCOMER} edge`, 1],
     ]);
@@ -91,7 +93,7 @@ describe('hub-newcomer regression fixture (#816)', () => {
     }
   });
 
-  it('later writes by a writer already listed rewrite no directory page while they stay in its blocks', async () => {
+  it('later writes by a listed writer rewrite no directory page while they stay in its blocks of indexes where it already has entries', async () => {
     const listed = await listedHub();
     let { root } = await directoryPagesOf(listed.store, listed.root, entry(NEWCOMER, [intoHub(NEWCOMER, 1)]));
     for (let counter = 2; counter <= 20; counter += 1) {
@@ -101,6 +103,26 @@ describe('hub-newcomer regression fixture (#816)', () => {
       expect([...next.pages.values()].reduce((sum, count) => sum + count, 0), `write ${String(counter)}`).toBe(ownOut);
       root = next.root;
     }
+  });
+
+  it('a listed writer\'s first edge into a populated hub or label rewrites that directory from its entry onward', async () => {
+    // The writer that sorts first is already listed (live, its own out) through an edge into another hub under another label.
+    const store = new InMemoryConeRecordStore();
+    const session = new ConeFoldSession({ store, root: ConeRoot.empty() });
+    const fill = [entry(writerAt(1), [new NodeAdd('hub2', new Dot(writerAt(1), 1))]), entry(NEWCOMER, [new EdgeAdd({ from: `n-${NEWCOMER}`, to: 'hub1', label: 'other', dot: new Dot(NEWCOMER, 1) })])];
+    for (let index = 1; index <= LISTED; index += 1) {
+      fill.push(entry(writerAt(index), [new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites', dot: new Dot(writerAt(index), 2) })]));
+    }
+    for (const patch of fill) {
+      expect(await ConeFold.fold(session, patch)).toBeInstanceOf(ConeFolded);
+    }
+    const root = await session.commit();
+    // Its first edge from the populated `src` into the populated `hub2` under the populated `cites`, in the block it already holds.
+    const join = await directoryPagesOf(store, root, entry(NEWCOMER, [new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites', dot: new Dot(NEWCOMER, 2) })]));
+    expect(join.pages).toEqual(new Map([['in/hub2 edge', PAGES_AFTER_NEWCOMER], ['label/cites edge', PAGES_AFTER_NEWCOMER], ['out/src edge', PAGES_AFTER_NEWCOMER]]));
+    // Control: the same writer's edge into hub2 from a fresh node under a fresh label rewrites only in/hub2 whole.
+    const control = await directoryPagesOf(store, root, entry(NEWCOMER, [new EdgeAdd({ from: 'n-fresh', to: 'hub2', label: 'fresh', dot: new Dot(NEWCOMER, 2) })]));
+    expect(control.pages).toEqual(new Map([['in/hub2 edge', PAGES_AFTER_NEWCOMER], ['label/fresh edge', 1], ['out/n-fresh edge', 1]]));
   });
 
   it('a listed writer entering a new block changes one page per directory, and a new chunk rewrites from its entry onward', async () => {
