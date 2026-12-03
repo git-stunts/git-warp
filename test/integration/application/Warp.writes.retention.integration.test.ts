@@ -68,6 +68,19 @@ async function reconciled(warp: Warp, attempt: string): Promise<WriteReceipt | n
   return await warp.as('alice').reconcile(attempt);
 }
 
+/** The Coordinate and the commit a receipt names, as text: `toEqual` does not compare their private fields. */
+function namedBy(receipt: WriteReceipt | null): readonly [string | null, string | null] {
+  const coordinate = receipt instanceof RetainedWriteReceipt ? receipt.coordinate.toString() : null;
+  const publication = receipt !== null && 'publication' in receipt ? receipt.publication?.toString() ?? null : null;
+  return [coordinate, publication];
+}
+
+/** The same receipt: equal fields, and the same Coordinate and commit (#1074 review F-4). */
+function expectSameReceipt(actual: WriteReceipt | null, expected: WriteReceipt | null): void {
+  expect(actual).toEqual(expected);
+  expect(namedBy(actual)).toEqual(namedBy(expected));
+}
+
 describe('a writer recovers an attempt after a crash after publication (#1074)', () => {
   it('lists the attempt after reopening, and gets the same retained receipt twice in a row', async () => {
     const path = await repository();
@@ -79,7 +92,7 @@ describe('a writer recovers an attempt after a crash after publication (#1074)',
     const again = await reconciled(warp, attempt);
 
     expect(first).toBeInstanceOf(RetainedWriteReceipt);
-    expect(again).toEqual(first);
+    expectSameReceipt(again, first);
     expect(attemptRefs(path)).toEqual([]);
   });
 
@@ -108,10 +121,10 @@ describe('the reconciliation transparency law (#1074, 2026-12-02 ruling)', () =>
     expect(attemptRefs(path)).toEqual([]);
     const outcome = await reconciled(swept, attempt);
     expect(outcome).toBeInstanceOf(RetainedWriteReceipt);
-    expect(await reconciled(swept, attempt)).toEqual(outcome);
+    expectSameReceipt(await reconciled(swept, attempt), outcome);
     await swept.close();
 
-    expect(await reconciled(await open(path, { clock }), attempt)).toEqual(outcome);
+    expectSameReceipt(await reconciled(await open(path, { clock }), attempt), outcome);
   });
 });
 
@@ -126,7 +139,7 @@ describe('the reported mark (#1074)', () => {
     expect(await attemptsOf(warp)).toEqual([attempt]);
     const first = await reconciled(warp, attempt);
     expect(first).toBeInstanceOf(RetainedWriteReceipt);
-    expect(await reconciled(warp, attempt)).toEqual(first);
+    expectSameReceipt(await reconciled(warp, attempt), first);
     expect(await attemptsOf(warp)).toEqual([attempt]);
   });
 
