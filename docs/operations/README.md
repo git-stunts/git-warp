@@ -398,37 +398,114 @@ collection rule on this page was decided on 2026-11-08 under the maintainer's
 delegation; the read retention rule was decided by the maintainer on
 2026-11-06. Both are recorded on #1080.
 
+### How long `reconcile` keeps an answer
+
+`warp.as(writer).reconcile(attempt)` does not consume its answer
+([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer
+rulings of
+[2026-12-02](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7371560558)
+and
+[2026-12-03](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7384841037)).
+Ask as many times as you like, from the same `Warp` or after you reopen it.
+An unresolved attempt gives an indeterminate answer, or an unretained answer
+that names the attempt, until it is resolved. A final answer comes back the
+same on every ask. A final answer is one of these receipts:
+
+- `RetainedWriteReceipt`
+- `UnpublishedWriteReceipt`
+- `UnretainedWriteReceipt` with `attempt` set to `null`
+
+`execute`, an earlier `reconcile` or a recovery sweep can finalize an attempt.
+All three keep the final outcome in the same way.
+`warp.as(writer).attempts()` lists the attempts that `reconcile` can answer
+for that writer: first the unresolved attempts in attempt-id order, then the
+final outcomes in the order they were finalized. Listing and asking change
+nothing: no answer, order or count.
+
+The attempt journal is local to the clone and keeps each graph's attempts in
+two sets:
+
+- **Unresolved attempts** are recovery obligations. Retention never counts or
+  evicts them. A sweep or a `reconcile` resolves them.
+- **Final outcomes** are bounded evidence. Each final outcome gets the next
+  number of a persisted finalization sequence, in the same atomic update of
+  the ref `refs/warp-local/<graph>/write-outcomes` that saves it. After that
+  update, the journal evicts the outcome with the lowest sequence number for
+  as long as it holds more than 4,096 final outcomes, or more than the byte
+  budget.
+
+Retention counts events, not time. An answer becomes unavailable only after
+4,096 later attempts of the same graph are finalized in the same clone. No
+clock, TTL, read or custody state changes this. Another clone has its own
+journal and its own window, so the window is not the same in all clones.
+
+One finalized record can hold at most 64 KiB (65,536 bytes) of encoded data,
+so the byte budget is 4,096 × 64 KiB = 256 MiB. The largest records that the
+write test suites save are about 1 KiB (1,034 bytes in the measurement for
+#1074), so the count bound applies first. A record over 64 KiB is refused
+whole when it is finalized, with code `E_WRITE_OUTCOME_TOO_LARGE`, and is
+never truncated. The attempt then stays unresolved, and each `reconcile`
+works out its answer again.
+
+Records saved by earlier builds (layout 2) are read as unresolved attempts.
+They get no outcome until `reconcile` or a sweep works one out from the
+evidence. An unavailable custody store does not give such a record an
+outcome.
+
+The receipt tells you how much is known about the write:
+
+| Evidence available | Receipt |
+| --- | --- |
+| Publication and settlement verified | `RetainedWriteReceipt`, a final outcome. |
+| Publication verified; settlement known to be absent | `UnretainedWriteReceipt`. It is final when `attempt` is `null`. |
+| Publication verified; settlement indeterminate | `IndeterminateWriteReceipt` whose `publication` names the commit. Not final: ask again. |
+| Publication indeterminate | `IndeterminateWriteReceipt` whose `publication` is `null`. Not final: ask again. |
+
+A retained final outcome needs custody to show its Coordinate again. While
+custody cannot, `reconcile` answers indeterminate and keeps the outcome, so a
+later ask can give the retained receipt.
+
 ### When `reconcile` returns `null`
 
-`warp.as(writer).reconcile(attempt)` returns `null` when it reads no record of
-the attempt for that writer. `null` never means that the write did not publish.
+`warp.as(writer).reconcile(attempt)` returns `null` when it reads no record
+and no final outcome of the attempt for that writer. `null` is not evidence
+that the attempt failed or that it never committed.
 On some paths to `null` the write published, and the result does not tell you
 which path applies. Find the path in this table, then do its action. If you
-cannot tell which path applies, do the action of the row for a removed record.
+cannot tell which path applies, do the action of the row for an evicted outcome.
 The probes that found these paths are in
 [#1113](https://github.com/git-stunts/git-warp/issues/1113).
 
 | Path to `null` | Can the write have published? | What the caller does |
 | --- | --- | --- |
 | This repository holds no record of the attempt for this writer. Its record names another writer, also when the record is in a layout that this build does not read ([#1072](https://github.com/git-stunts/git-warp/issues/1072)). Or no record of the attempt was ever saved for this graph in this repository. | Not from a record in this repository. A receipt from another clone can name a write that published there. A write of another writer can have published. | Nothing for this writer in this repository. Make sure that you pass the `attempt` of a receipt that this writer's `execute` returned for this graph in this repository. If the receipt came from another clone, ask in that clone. |
-| The access port gives the writer no grant when it calls `reconcile`. | Yes. The denied call does not remove the record. | Call `reconcile` again after access is restored. Meanwhile a sweep can remove a record that has no `reported` mark, so if `reconcile` returns `null` again, do the action of the row for a removed record. |
-| An earlier `reconcile` of the attempt gave the final receipt: `RetainedWriteReceipt`, `UnpublishedWriteReceipt`, or `UnretainedWriteReceipt` with `attempt` set to `null`. Then it removed the record. | Yes or no. The final receipt tells which. | Use that receipt. If you do not have it, for example because the process that asked stopped before it kept the receipt, do the action of the next row. |
-| The record was removed before the caller got the final receipt. Usually a sweep finished the attempt, because the `reported` mark of the record was not saved (see below). Someone can also delete the ref by hand, for example with `git update-ref -d`. | Yes or no. Nothing tells the caller which. The final receipt is lost. | Treat the outcome as unknown. Do not submit the intent again until a read of the graph shows that its effect is absent. |
-| The record is under `refs/warp/<graph>/write-attempts/`. Only pre-release builds of `main` saved records there, and this build does not read that location. | Yes or no. The record stays and keeps the answer. | Do the procedure in [Finish in-flight refs from pre-release builds](../topics/sync.md#finish-in-flight-refs-from-pre-release-builds). Then call `reconcile` again. A sweep can finish a moved record that has no `reported` mark, also inside that same call, so if `reconcile` returns `null`, do the action of the row for a removed record. |
+| The access port gives the writer no grant when it calls `reconcile`. | Yes. The denied call does not remove the record. | Call `reconcile` again after access is restored. Meanwhile a sweep can finish the attempt; it keeps the final outcome, which `reconcile` then gives. If `reconcile` returns `null` again, do the action of the row for an evicted outcome. |
+| Retention evicted the final outcome, because 4,096 later attempts of this graph were finalized in this clone. Or someone deleted the attempt ref or the `write-outcomes` ref by hand, for example with `git update-ref -d`. | Yes or no. Nothing tells the caller which. The final receipt is lost. | Treat the outcome as unknown. Do not submit the intent again until a read of the graph shows that its effect is absent. |
+| The record is under `refs/warp/<graph>/write-attempts/`. Only pre-release builds of `main` saved records there, and this build does not read that location. | Yes or no. The record stays and keeps the answer. | Do the procedure in [Finish in-flight refs from pre-release builds](../topics/sync.md#finish-in-flight-refs-from-pre-release-builds). Then call `reconcile` again. A sweep can finish a moved record that has no `reported` mark, also inside that same call; it keeps the final outcome, which `reconcile` then gives. If `reconcile` returns `null`, do the action of the row for an evicted outcome. |
 
-The `reported` mark keeps the answer for the caller, and a concurrent GC can
-stop it from being saved:
+The `reported` mark tells a sweep that a caller holds a receipt that says to
+ask again. It no longer decides whether the answer is kept: a sweep that
+finishes an attempt keeps its final outcome, and `reconcile` gives that
+outcome.
 
 - Before `execute` returns an `IndeterminateWriteReceipt`, or an
   `UnretainedWriteReceipt` that names an `attempt`, it saves the attempt record
-  again with a `reported` mark. A sweep does not finish a record that has the
-  mark, so only `reconcile` gives its answer.
-- If that save fails, the receipt is still correct, but the record has no
-  mark. A sweep can then finish the attempt and remove the record before the
-  caller asks. A sweep runs once in each `Warp`, in its first granted
-  `execute` or `reconcile`, and it can finish the attempts of any writer of the
-  graph in this repository. That `Warp` can be in another process. A sweep that
-  read the record before the mark was saved can also finish the attempt.
+  again with a `reported` mark. `reconcile` does the same before it returns an
+  `UnretainedWriteReceipt` that names an `attempt`, and that save also keeps
+  the attempt's commit. A sweep does not finish a record that has the mark.
+- The mark is saved only while the record is still unresolved. The save
+  replaces the record only if the record has not changed since it was read.
+  If a concurrent sweep finalized the attempt meanwhile, the save does nothing,
+  and the final outcome stays.
+- If the save fails, for example because a lock on the attempt ref stays (see
+  below), the receipt is still correct, but the record has no mark. A sweep can
+  then finish the attempt. A sweep runs once in each `Warp`, in its first
+  granted `execute`, `reconcile` or `attempts`, and it can finish the attempts
+  of any writer of the graph in this repository. That `Warp` can be in another
+  process. The sweep keeps the final outcome, so `reconcile` still gives it
+  until retention evicts it.
+- A process that stops between the mark and the return leaves a marked,
+  unresolved record. `attempts()` lists it, and `reconcile` answers it.
 - A concurrent `git gc` can make the save fail through a lock on the attempt
   ref: while it packs refs, it holds a short lock on each loose ref that it
   moves into the `packed-refs` file. git-warp retries the ref update for a

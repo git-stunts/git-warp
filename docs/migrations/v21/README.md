@@ -200,6 +200,29 @@ adds the Optic read, reads keep `Runtime.open()`, `runtime.lane()`,
 | MCP `warp_lane_describe`, `warp_intent_write`, `warp_settlement_*` | Removed |
 | `inspectReceipt` on a write or join receipt | Refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`; see below |
 
+### Write attempt recovery
+
+v20 has no write attempt journal, so a v20 caller has nothing to migrate.
+These notes are for code written against pre-release builds of `main`
+([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
+
+- `warp.as(writer).reconcile(attempt)` no longer answers only once. A final
+  answer comes back the same on every ask, also after you reopen `Warp`,
+  until 4,096 later attempts of the graph are finalized in the same clone.
+  Code that treated `null` after a final answer as "already answered" must
+  keep the receipt it got instead.
+- `warp.as(writer).attempts()` is new. It lists the writer's unresolved
+  attempts, then its final outcomes in finalization order, or returns
+  `WarpAccessDenied`.
+- Attempt records now use layout 3, and final outcomes are kept under
+  `refs/warp-local/<graph>/write-outcomes`. This build reads layout 2 records
+  as unresolved attempts. An earlier pre-release build refuses a layout 3
+  record with `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`, so do not go back to such
+  a build while attempt records exist.
+
+[How long `reconcile` keeps an answer](../../operations/README.md#how-long-reconcile-keeps-an-answer)
+gives the retention rule and the byte budget.
+
 ### Inspection boundary
 
 In v21, `inspectReceipt` from `@git-stunts/git-warp/diagnostics` inspects

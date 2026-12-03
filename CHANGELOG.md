@@ -53,6 +53,19 @@ that the maintainer accepted for this release
 
 ### Breaking
 
+- `warp.as(writer).reconcile(attempt)` keeps final answers instead of answering
+  once ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer rulings
+  of 2026-12-02 and 2026-12-03, decision A). A final receipt now comes back the same on every
+  ask, also after a reopen, whether `execute`, an earlier `reconcile` or a recovery sweep
+  finalized the attempt. Attempt records use layout 3 and read layout 2. Final outcomes
+  are kept in one atomically updated ref per graph, `refs/warp-local/<graph>/write-outcomes`,
+  with a persisted finalization sequence. Retention keeps the 4,096 most recently finalized
+  outcomes and at most 4,096 × 64 KiB = 256 MiB. It evicts the lowest sequence first and
+  never evicts an unresolved attempt. A record over 64 KiB is refused whole with
+  `E_WRITE_OUTCOME_TOO_LARGE` and stays unresolved. Pre-release builds that read only
+  layout 2 refuse a layout 3 record. See the
+  [v21 migration guide](docs/migrations/v21/README.md#write-attempt-recovery) and
+  [How long `reconcile` keeps an answer](docs/operations/README.md#how-long-reconcile-keeps-an-answer).
 - `IndeterminateWriteReceipt` has a new field, `publication: WritePublication | null`
   ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer decision B on
   2026-12-03). When `reconcile` cannot read custody's settlement, it now checks the writer
@@ -533,6 +546,16 @@ that the maintainer accepted for this release
 
 ### Added
 
+- `warp.as(writer).attempts()` lists the attempts that `reconcile` can answer for that
+  writer in this repository ([#1074](https://github.com/git-stunts/git-warp/issues/1074)):
+  first the unresolved attempts in attempt-id order, then the final outcomes in finalization
+  order. A writer without a grant gets `WarpAccessDenied`. A writer whose process stopped
+  after its write published, but before `execute` returned, can find the attempt and ask
+  `reconcile` again. Listing and asking change no answer, order or count.
+- The `reported` mark is saved only while the attempt record is still unresolved, by a
+  compare-and-swap on the record ref ([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
+  An `execute` or `reconcile` that saves the mark after a concurrent sweep finalized the
+  attempt no longer writes the record back.
 - The `/testing` harness has a stated v21 contract
   ([#1250](https://github.com/git-stunts/git-warp/issues/1250), decided on
   [#1122](https://github.com/git-stunts/git-warp/issues/1122)): a new real-Git repository
