@@ -599,7 +599,9 @@ that the maintainer accepted for this release
   anything.
   An `OpticReading` reports the concurrency behind its answer in `plurality`, a frozen list.
   A property reading reports a `RegisterPlurality` when writes that did not observe each
-  other set the property; the reading's value stays the last-writer-wins value. A presence
+  other set the property; the reading's value stays the last-writer-wins value. When the
+  node's latest remove made that value stale (the node was removed and added again, and
+  nothing set the property after that), the reading reports no `RegisterPlurality`. A presence
   or property reading reports a `LifecyclePlurality` when a remove of the node raced an add
   or an edit. The list is empty when nothing raced, and the read then does not decode the
   stored sibling sets.
