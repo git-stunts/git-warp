@@ -29,7 +29,9 @@ import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import EdgeRemove from '../../../../../src/domain/types/ops/EdgeRemove.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
+import type LogFields from '../../../../../src/domain/types/log/LogFields.ts';
 import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
+import LoggerPort from '../../../../../src/ports/LoggerPort.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
@@ -197,6 +199,15 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     expect(second.receipt).toMatchObject({ records: 1, aggregate: { pages: 2, records: 7 } });
   });
 
+  it('ends budget-exhausted before an edge whose records would pass the budget', async () => {
+    // The node and its first adjacency page cost 2; the edge h>t0 and its endpoint t0 cost 2 more.
+    const { readings, receipt } = await page(setup(hub(1, 0), new Access(3)), new EdgesAroundQuestion('h'));
+
+    expect(readings).toEqual([]);
+    expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    expect(receipt).toMatchObject({ records: 2, aggregate: { pages: 1, records: 2 } });
+  });
+
   it('ends budget-exhausted before reading the node when no record is left', async () => {
     const executor = setup(hub(3, 0), new Access(6));
     const question = new EdgesAroundQuestion('h', PageSize.of(2));
@@ -256,6 +267,21 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
   });
 });
 
+/** Keeps every error-level entry it is given. */
+class ErrorLog extends LoggerPort {
+  readonly errors: Array<{ readonly message: string; readonly context: LogFields | undefined }> = [];
+
+  override debug(): void {}
+  override info(): void {}
+  override warn(): void {}
+  override error(message: string, context?: LogFields): void {
+    this.errors.push({ message, context });
+  }
+  override child(): LoggerPort {
+    return this;
+  }
+}
+
 /** A store that rejects every read once `failure` is set. */
 class FailingStore extends InMemoryConeRecordStore {
   failure: Error | null = null;
@@ -296,6 +322,36 @@ describe('ConeReadExecutor edgesAround failures and cancellation', () => {
     store.failure = new Error('defect');
 
     await expect(page(executor, question, continuationOf(first.receipt))).rejects.toThrow('defect');
+  });
+
+  it('passes a thrown value that is not an Error through a page unchanged', async () => {
+    const thrown = Object.freeze({ reason: 'not an Error' });
+    const store = new (class extends InMemoryConeRecordStore {
+      override readRecords(): ReturnType<InMemoryConeRecordStore['readRecords']> { return Promise.reject(thrown); }
+    })();
+    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: hub(1, 0) });
+    const executor = new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => await Promise.resolve(basis) });
+
+    await expect(page(executor, new EdgesAroundQuestion('h'))).rejects.toBe(thrown);
+  });
+
+  it('gives a defect on a page nobody iterates to the logger, and settles the page failed', async () => {
+    const store = new FailingStore();
+    const logger = new ErrorLog();
+    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: hub(3, 0) });
+    const executor = new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => await Promise.resolve(basis), logger });
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+    const failure = new Error('private implementation detail');
+    store.failure = failure;
+
+    const receipt = await (await executor.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question, continuation: continuationOf(first.receipt) })).receipt;
+
+    expect(receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(logger.errors).toEqual([{
+      message: 'A read nobody iterated failed with a defect; its receipt says observation-failed',
+      context: { error: failure, graph: 'graph', observer: 'person:reader', purpose: 'tasks:display/v1', question: 'node.edges-around/v1' },
+    }]);
   });
 
   it('settles a page cancelled, with the session aggregate, when iteration stops early', async () => {
