@@ -678,6 +678,16 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- When `warp.as(writer).reconcile(attempt)` returns an `UnretainedWriteReceipt`
+  that names an `attempt`, it now saves the published commit on the attempt
+  record and marks the record `reported`, as `execute` does
+  ([#1074](https://github.com/git-stunts/git-warp/issues/1074)). Before, a
+  record without the mark, for example one whose mark `execute` could not save,
+  stayed without the commit and the mark. Each later `reconcile` had to find the
+  commit in the writer chain again, and a sweep could finish the attempt and
+  remove the record before the caller asked again. If the
+  save fails, the receipt is the same, and a later `reconcile` finds the commit
+  in the chain.
 - Index shard writers and readers share one bound, so no writer stores an
   index shard file that its reader refuses
   ([#1159](https://github.com/git-stunts/git-warp/issues/1159)). The bound

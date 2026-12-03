@@ -2,6 +2,7 @@ import type WriteAttemptJournalPort from '../../../ports/WriteAttemptJournalPort
 import type { WriteReceipt } from '../../api/WriteReceipt.ts';
 import IndeterminateWriteReceipt from '../../api/IndeterminateWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../api/UnpublishedWriteReceipt.ts';
+import UnretainedWriteReceipt from '../../api/UnretainedWriteReceipt.ts';
 import ObservationAdmitted from '../custody/ObservationAdmitted.ts';
 import type ObservationAttempt from '../custody/ObservationAttempt.ts';
 import type ObservationCoordinate from '../custody/ObservationCoordinate.ts';
@@ -124,7 +125,29 @@ export default class ConeWriteRecovery {
    */
   async reconcile(writer: string, attemptText: string): Promise<WriteReceipt | null> {
     const record = await this.#ownRecord(writer, new ObservationAttemptId(attemptText));
-    return record === null ? null : await this.#recover(record);
+    if (record === null) {
+      return null;
+    }
+    const receipt = await this.#recover(record);
+    if (receipt instanceof UnretainedWriteReceipt && receipt.attempt !== null) {
+      await this.#keepCommit(record, receipt.publication.toString());
+    }
+    return receipt;
+  }
+
+  /**
+   * An unretained answer tells its caller to ask again, so its record keeps the commit, marked
+   * reported as `execute` marks it: a later ask needs no chain read to know the write published.
+   */
+  async #keepCommit(record: WriteAttemptRecord, commit: string): Promise<void> {
+    if (record.reported && record.commit === commit) {
+      return;
+    }
+    try {
+      await this.#journal.save(record.asReported(commit));
+    } catch {
+      // The receipt is still true, and the chain still proves the commit to a later ask.
+    }
   }
 
   async #ownRecord(writer: string, attemptId: ObservationAttemptId): Promise<WriteAttemptRecord | null> {
