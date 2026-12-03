@@ -73,7 +73,7 @@ The writer mints these dots in the patch builder. The reducer adds them and reco
 
 Each fact keeps the owner dots that the attach observed and asserted. A node or edge identifier that is used again later does not take over a fact.
 
-Ownership facts are a grow-only relation beside membership, keyed by attachment identity. They are not a property register. Removal, clear, replacement, property reclamation and compaction never remove a fact (amendment 4). The relation goes into the `full-v8` checkpoint. A state with no reference keeps its `full-v7` bytes.
+Ownership facts are a grow-only relation beside membership, keyed by attachment identity. They are not a property register. Removal, clear, replacement, property reclamation and compaction never remove a fact (amendment 4). The relation goes into the `full-v8` checkpoint, which stores each reference as canonical `git-warp/graph-reference` v1 bytes through the injected `GraphReferenceCodecPort`. A state with no reference keeps its `full-v7` bytes.
 
 Live references stay last-writer-wins registers per slot, ordered by event id.
 
@@ -93,7 +93,7 @@ The patch builder refuses, with `ReferenceOwnershipError`, a write that would in
 - removal of an endpoint of an owner edge, including the cascade of a node removal;
 - every removal call of a bulk or cascading operation.
 
-The refusal happens before the write records the operation, so a refused transaction publishes nothing. Admission checks only what the writer observed. A concurrent removal that did not observe the fact is admitted, and the join keeps the owner alive through the reassertion dots (S4).
+The refusal happens before the write records the operation, so a refused transaction publishes nothing. Admission checks only what the writer observed: the materialized snapshot, or else the write basis. A bounded removal basis loads every fact of the history it replays. A cone write basis covers no fact, because cone records hold no reference and the cone fold refuses every `ReferenceAttach` patch. A concurrent removal that did not observe the fact is admitted, and the join keeps the owner alive through the reassertion dots (S4).
 
 ### Validity layers (M5)
 
@@ -119,7 +119,7 @@ A `ReferenceAttach` tick receipt is a final historical fact. An owned attach rep
 | Ownership facts, owner reassertion, slot projection, local admission | Enforced in the patch builder and the reducer |
 | Older readers | Refuse the operation explicitly. The v20 reducer refuses it with `E_PATCH_UNKNOWN_OP`, and the v20 patch decoder refuses it as malformed. |
 | Owned admission | Closed. `OWNED_REFERENCE_ADMISSION_OPEN` is `false` until #821 retains the referenced manifests (amendment 9). Live admission works. |
-| Checkpoints | `full-v8` holds the relation. The CBOR full-state codec and the cone record trie refuse a state with references until their record family exists. |
+| Checkpoints | `full-v8` holds the relation as canonical reference bytes. The CBOR full-state codec and the cone fold refuse references until their record family exists. |
 | Session replay and checkpoint fact streams | Refuse the operation (fail closed) |
 | Retention and doctor | Owned by #821 |
 
