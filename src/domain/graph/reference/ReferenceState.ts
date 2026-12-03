@@ -80,7 +80,7 @@ export default class ReferenceState {
     return ReferenceSlotProjection.read({ facts: this.#facts.inSlot(owner, slot), live: live?.reference ?? null });
   }
 
-  /** The encoded owner dots that identify the incarnation a fact binds to; empty for an unknown attachment. */
+  /** The encoded owner dots that identify the incarnation a fact binds to; empty for an attachment that is not admitted. */
   incarnation(attachment: ReferenceAttachmentId): readonly string[] {
     return this.#incarnations.get(attachment.toString()) ?? Object.freeze([]);
   }
