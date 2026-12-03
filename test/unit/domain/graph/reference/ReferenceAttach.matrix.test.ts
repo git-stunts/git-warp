@@ -7,6 +7,7 @@ import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/
 import { OWNERSHIP_CHANGE_REFUSALS } from '../../../../../src/domain/graph/reference/OwnershipChangeRefusal.ts';
 import type { ReferenceOwner } from '../../../../../src/domain/graph/reference/OwnershipFact.ts';
 import ReferenceAttach from '../../../../../src/domain/types/ops/ReferenceAttach.ts';
+import { applyWithReceipt } from '../../../../../src/domain/services/JoinReducer.ts';
 import { live, NEWER_PIN, owned } from '../../../../helpers/graphReferenceFixtures.ts';
 import { apply, node, seeded, SLOT_NAME, summary, writer, written, type Written } from './referenceAttachHarness.ts';
 
@@ -194,5 +195,26 @@ describe('ReferenceAttach incarnation and restoration', () => {
     const state = apply(base, removal, attach, concurrentEdge);
     expect(state.hasEdgeRecord(other.id)).toBe(false);
     expect(state.hasEdgeRecord(late.id)).toBe(true);
+  });
+});
+
+describe('ReferenceAttach tick receipts (amendment 6, M4)', () => {
+  function results(state: ReturnType<typeof seeded>, attach: Written): string[] {
+    return applyWithReceipt(state, attach.patch, attach.sha).receipt.ops.map((op) => `${op.op} ${op.result}`);
+  }
+
+  it('reports an owned attach as applied, and its replay as redundant', () => {
+    const base = seeded(['user:alice']);
+    const attach = written(writer('carol', base).attachReference(ALICE, SLOT_NAME, owned('team/child')));
+    expect(results(base, attach)).toEqual(['ReferenceAttach applied']);
+    expect(results(apply(base, attach), attach)).toEqual(['ReferenceAttach redundant']);
+  });
+
+  it('reports a live attach as applied, or as superseded by the winning event', () => {
+    const base = seeded(['user:alice']);
+    const later = written(writer('dave', base).attachReference(ALICE, SLOT_NAME, live('team/later')));
+    const earlier = written(writer('carol', base).attachReference(ALICE, SLOT_NAME, live('team/earlier')));
+    expect(results(base, later)).toEqual(['ReferenceAttach applied']);
+    expect(results(apply(base, later), earlier)).toEqual(['ReferenceAttach superseded']);
   });
 });
