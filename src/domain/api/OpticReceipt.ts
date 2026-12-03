@@ -1,4 +1,5 @@
 import OpticError from '../errors/OpticError.ts';
+import ReadAccounting from './ReadAccounting.ts';
 
 export type OpticReceiptStatus = 'completed' | 'cancelled' | 'refused' | 'failed' | 'budget-exhausted';
 
@@ -9,6 +10,10 @@ export type OpticReceiptFields = {
   readonly purpose: string;
   readonly question: string;
   readonly records: number;
+  /** Bytes emitted; zero when omitted. */
+  readonly bytes?: number;
+  /** The paged read's total so far; one page of this receipt's counts when omitted. */
+  readonly aggregate?: ReadAccounting;
 };
 
 /** The fields of a receipt that ends a read without answering it. */
@@ -26,10 +31,19 @@ function validateIdentityFields(fields: OpticReceiptFields): void {
   }
 }
 
-function validateRecords(records: number): void {
-  if (!Number.isSafeInteger(records) || records < 0) {
-    throw new OpticError('An optic receipt needs a non-negative integer record count');
+function validateCounts(records: number, bytes: number): void {
+  if (![records, bytes].every((count) => Number.isSafeInteger(count) && count >= 0)) {
+    throw new OpticError('An optic receipt needs non-negative integer record and byte counts');
   }
+}
+
+/** The aggregate of a paged read includes this page, so it is never smaller than the page. */
+function aggregateOf(fields: OpticReceiptFields, bytes: number): ReadAccounting {
+  const aggregate = fields.aggregate ?? ReadAccounting.NONE.withPage({ records: fields.records, bytes });
+  if (!(aggregate instanceof ReadAccounting) || !aggregate.covers({ records: fields.records, bytes })) {
+    throw new OpticError('An optic receipt aggregate must be ReadAccounting that includes its own page');
+  }
+  return aggregate;
 }
 
 /**
@@ -51,17 +65,24 @@ export default abstract class OpticReceipt {
   readonly cause: string | null;
   /** Records read before it ended. */
   readonly records: number;
+  /** Bytes it emitted. */
+  readonly bytes: number;
+  /** What the whole read spent, across its pages up to and including this one. */
+  readonly aggregate: ReadAccounting;
 
   /** Each subclass freezes itself after its own fields are set. */
   protected constructor(fields: OpticReceiptFields, cause: string | null) {
+    const bytes = fields.bytes ?? 0;
     validateIdentityFields(fields);
-    validateRecords(fields.records);
+    validateCounts(fields.records, bytes);
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;
     this.question = fields.question;
     this.cause = cause;
     this.records = fields.records;
+    this.bytes = bytes;
+    this.aggregate = aggregateOf(fields, bytes);
   }
 
   /** The reason an incomplete receipt carries: a non-empty string. */

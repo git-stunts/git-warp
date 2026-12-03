@@ -1,0 +1,318 @@
+import { describe, expect, it } from 'vitest';
+import BudgetExhaustedObservationReceipt from '../../../../../src/domain/api/BudgetExhaustedObservationReceipt.ts';
+import CancelledObservationReceipt from '../../../../../src/domain/api/CancelledObservationReceipt.ts';
+import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
+import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
+import ConeStoreUnavailableError from '../../../../../src/domain/errors/ConeStoreUnavailableError.ts';
+import OpticError from '../../../../../src/domain/errors/OpticError.ts';
+import ConeNeighbourhoodCursor from '../../../../../src/domain/services/read/ConeNeighbourhoodCursor.ts';
+import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts';
+import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
+import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
+import EdgesAroundQuestion from '../../../../../src/domain/api/EdgesAroundQuestion.ts';
+import LifecyclePlurality from '../../../../../src/domain/api/LifecyclePlurality.ts';
+import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
+import type OpticEdgeReading from '../../../../../src/domain/api/OpticEdgeReading.ts';
+import type OpticReceipt from '../../../../../src/domain/api/OpticReceipt.ts';
+import PageContinuation from '../../../../../src/domain/api/PageContinuation.ts';
+import PageSize from '../../../../../src/domain/api/PageSize.ts';
+import Purpose from '../../../../../src/domain/api/Purpose.ts';
+import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
+import RefusedObservationReceipt from '../../../../../src/domain/api/RefusedObservationReceipt.ts';
+import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts';
+import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
+import type WarpReadRequest from '../../../../../src/domain/api/WarpReadRequest.ts';
+import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
+import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
+import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
+import EdgeRemove from '../../../../../src/domain/types/ops/EdgeRemove.ts';
+import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
+import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
+import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
+import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
+import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
+import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
+import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
+
+/** #1052, decision D1: `edgesAround` returns one edge reading per present edge, in pages. */
+const OBSERVER = ObserverIdentity.of('person', 'reader');
+const PURPOSE = Purpose.of('tasks', 'display', 1);
+
+class Access extends WarpAccessPort {
+  readonly asked: WarpReadRequest[] = [];
+  records: number;
+  denyAfter: number;
+
+  constructor(records = 1000, denyAfter = Number.POSITIVE_INFINITY) {
+    super();
+    this.records = records;
+    this.denyAfter = denyAfter;
+  }
+
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpAccessDenied> {
+    this.asked.push(request);
+    if (this.asked.length > this.denyAfter) {
+      return Promise.resolve(new WarpAccessDenied('revoked'));
+    }
+    return Promise.resolve(new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: this.records, bytes: 4096, work: 1 }) }));
+  }
+
+  override authorizeWrite(): Promise<WarpAccessDenied> {
+    return Promise.resolve(new WarpAccessDenied('read only'));
+  }
+}
+
+type Page = { readonly readings: OpticEdgeReading[]; readonly receipt: OpticReceipt };
+
+function setup(feed: MemoryConeFeed, access: Access = new Access()): ConeReadExecutor {
+  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed });
+  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await Promise.resolve(basis) });
+}
+
+async function page(executor: ConeReadExecutor, question: EdgesAroundQuestion, continuation: PageContinuation | null = null, observer = OBSERVER): Promise<Page> {
+  const observation = await executor.read({ observer, purpose: PURPOSE, budget: null, question, continuation });
+  const readings: OpticEdgeReading[] = [];
+  for await (const reading of observation) {
+    readings.push(edgeReadingOf(reading));
+  }
+  return { readings, receipt: await observation.receipt };
+}
+
+function continuationOf(receipt: OpticReceipt): PageContinuation {
+  if (!(receipt instanceof CompletedObservationReceipt) || !(receipt.coverage instanceof ContinuedCoverage)) {
+    throw new TypeError('expected a continued page');
+  }
+  return receipt.coverage.continuation;
+}
+
+/** Hub `h` with outgoing edges to t0..t(n-1) and incoming edges from s0..s(m-1). */
+function hub(outgoing: number, incoming: number): MemoryConeFeed {
+  const feed = new MemoryConeFeed('graph');
+  let counter = 1;
+  const ops: PatchOp[] = [new NodeAdd('h', new Dot('alice', counter))];
+  for (let i = 0; i < outgoing; i += 1) {
+    ops.push(new NodeAdd(`t${i}`, new Dot('alice', ++counter)));
+    ops.push(new EdgeAdd({ from: 'h', to: `t${i}`, label: 'links', dot: new Dot('alice', ++counter) }));
+  }
+  for (let i = 0; i < incoming; i += 1) {
+    ops.push(new NodeAdd(`s${i}`, new Dot('alice', ++counter)));
+    ops.push(new EdgeAdd({ from: `s${i}`, to: 'h', label: 'links', dot: new Dot('alice', ++counter) }));
+  }
+  feed.append('alice', ops);
+  return feed;
+}
+
+function names(readings: readonly OpticEdgeReading[]): string[] {
+  return readings.map((reading) => `${reading.from}>${reading.to}`);
+}
+
+describe('ConeReadExecutor answers edgesAround in pages', () => {
+  it('reads every present edge, outgoing first, in one complete page when it fits', async () => {
+    const { readings, receipt } = await page(setup(hub(2, 1)), new EdgesAroundQuestion('h', PageSize.of(10)));
+
+    expect(names(readings)).toEqual(['h>t0', 'h>t1', 's0>h']);
+    expect(readings.every((reading) => reading.present && reading.label === 'links')).toBe(true);
+    expect(receipt).toBeInstanceOf(CompletedObservationReceipt);
+    expect(receipt instanceof CompletedObservationReceipt ? receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+    // The node, one adjacency page per direction, and an edge and its other endpoint per edge.
+    expect(receipt).toMatchObject({ question: 'node.edges-around/v1', records: 1 + 2 + 3 * 2, bytes: 0, aggregate: { pages: 1, records: 9, bytes: 0 } });
+  });
+
+  it('reads a 3-page neighbourhood through continuations and accounts for it across pages', async () => {
+    const executor = setup(hub(3, 2));
+    const question = new EdgesAroundQuestion('h', PageSize.of(2));
+
+    const first = await page(executor, question);
+    const second = await page(executor, question, continuationOf(first.receipt));
+    const third = await page(executor, question, continuationOf(second.receipt));
+
+    expect([names(first.readings), names(second.readings), names(third.readings)]).toEqual([['h>t0', 'h>t1'], ['h>t2', 's0>h'], ['s1>h']]);
+    expect(third.receipt instanceof CompletedObservationReceipt ? third.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+    expect(first.receipt).toMatchObject({ records: 1 + 1 + 4, aggregate: { pages: 1, records: 6 } });
+    expect(second.receipt).toMatchObject({ records: 1 + 1 + 2 + 1 + 2, aggregate: { pages: 2, records: 13 } });
+    expect(third.receipt).toMatchObject({ records: 1 + 1 + 2, aggregate: { pages: 3, records: 17, bytes: 0 } });
+  });
+
+  it('answers an empty, complete page for a node with no edges and for a node that is not alive', async () => {
+    const feed = hub(1, 0);
+    feed.append('alice', [new NodeAdd('lonely', new Dot('alice', 4))]);
+    feed.append('alice', [new NodeRemove('h', ['alice:1'])]);
+    const executor = setup(feed);
+
+    for (const subject of ['lonely', 'h', 'never-written']) {
+      const { readings, receipt } = await page(executor, new EdgesAroundQuestion(subject));
+      expect(readings).toEqual([]);
+      expect(receipt instanceof CompletedObservationReceipt ? receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+    }
+  });
+
+  it('skips removed edges and edges whose other endpoint is gone, and reads a self-loop once', async () => {
+    const feed = hub(3, 0);
+    feed.append('alice', [new EdgeRemove({ from: 'h', to: 't0', label: 'links', observedDots: ['alice:3'] })]);
+    feed.append('alice', [new NodeRemove('t1', ['alice:4'])]);
+    feed.append('alice', [new EdgeAdd({ from: 'h', to: 'h', label: 'self', dot: new Dot('alice', 8) })]);
+
+    const { readings } = await page(setup(feed), new EdgesAroundQuestion('h'));
+
+    expect(readings.map((reading) => `${reading.from}>${reading.to}:${reading.label}`)).toEqual(['h>t2:links', 'h>h:self']);
+  });
+
+  it('reports LifecyclePlurality on an edge whose remove raced an add', async () => {
+    const feed = hub(1, 0);
+    feed.append('alice', [new EdgeRemove({ from: 'h', to: 't0', label: 'links', observedDots: ['alice:3'] })]);
+    feed.append('bob', [new EdgeAdd({ from: 'h', to: 't0', label: 'links', dot: new Dot('bob', 1) })]);
+
+    const { readings } = await page(setup(feed), new EdgesAroundQuestion('h'));
+
+    expect(readings).toHaveLength(1);
+    expect(readings[0]?.plurality[0]).toBeInstanceOf(LifecyclePlurality);
+  });
+
+  it('keeps every page at the first page\'s basis', async () => {
+    const feed = hub(2, 0);
+    const executor = setup(feed);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+
+    const first = await page(executor, question);
+    feed.append('alice', [new NodeAdd('late', new Dot('alice', 6)), new EdgeAdd({ from: 'h', to: 'late', label: 'links', dot: new Dot('alice', 7) })]);
+    const second = await page(executor, question, continuationOf(first.receipt));
+    const fresh = await page(executor, new EdgesAroundQuestion('h'));
+
+    expect(names(second.readings)).toEqual(['h>t1']);
+    expect(second.receipt instanceof CompletedObservationReceipt ? second.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+    expect(names(fresh.readings)).toEqual(['h>t0', 'h>t1', 'h>late']);
+  });
+
+  it('ends budget-exhausted, with no continuation, when the session runs out of records mid-page', async () => {
+    const executor = setup(hub(3, 0), new Access(7));
+    const question = new EdgesAroundQuestion('h', PageSize.of(2));
+
+    const first = await page(executor, question);
+    const second = await page(executor, question, continuationOf(first.receipt));
+
+    expect(names(first.readings)).toEqual(['h>t0', 'h>t1']);
+    expect(second.readings).toEqual([]);
+    expect(second.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    expect(second.receipt).toMatchObject({ records: 1, aggregate: { pages: 2, records: 7 } });
+  });
+
+  it('ends budget-exhausted before reading the node when no record is left', async () => {
+    const executor = setup(hub(3, 0), new Access(6));
+    const question = new EdgesAroundQuestion('h', PageSize.of(2));
+
+    const first = await page(executor, question);
+    const second = await page(executor, question, continuationOf(first.receipt));
+
+    expect(second.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    expect(second.receipt).toMatchObject({ records: 0, aggregate: { pages: 2, records: 6 } });
+  });
+
+  it('refuses a consumed, a foreign and a rebound continuation, and a revoked resume', async () => {
+    const access = new Access(1000, 3);
+    const executor = setup(hub(4, 0), access);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+    const continuation = continuationOf(first.receipt);
+
+    const second = await page(executor, question, continuation);
+    const again = await page(executor, question, continuation);
+    const foreign = await page(executor, question, new PageContinuation());
+    const rebound = await page(executor, new EdgesAroundQuestion('t0'), continuationOf(second.receipt));
+    const other = await page(setup(hub(4, 0)), question, continuationOf((await page(executor, question)).receipt), ObserverIdentity.of('person', 'other'));
+
+    expect(names(second.readings)).toEqual(['h>t1']);
+    expect([again, foreign, rebound].map((refused) => refused.receipt.cause)).toEqual(['continuation-consumed', 'continuation-unknown', 'continuation-binding-mismatch']);
+    expect(other.receipt.cause).toBe('continuation-unknown');
+    for (const refused of [again, foreign, rebound, other]) {
+      expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
+      expect(refused.readings).toEqual([]);
+    }
+  });
+
+  it('asks the access port again on resume, and refuses a resume it denies', async () => {
+    const access = new Access(1000, 1);
+    const executor = setup(hub(2, 0), access);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+
+    const resumed = await page(executor, question, continuationOf(first.receipt));
+
+    expect(resumed.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(resumed.receipt.cause).toBe('access-denied: revoked');
+    expect(access.asked.map((request) => [request.question, request.subject])).toEqual([['node.edges-around/v1', 'h'], ['node.edges-around/v1', 'h']]);
+  });
+
+  it('refuses every resume after close, without reading', async () => {
+    const executor = setup(hub(2, 0));
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+
+    executor.close();
+    const resumed = await page(executor, question, continuationOf(first.receipt));
+
+    expect(resumed.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(resumed.receipt.cause).toBe('continuation-session-closed');
+  });
+});
+
+/** A store that rejects every read once `failure` is set. */
+class FailingStore extends InMemoryConeRecordStore {
+  failure: Error | null = null;
+
+  override async readRecords(...args: Parameters<InMemoryConeRecordStore['readRecords']>): ReturnType<InMemoryConeRecordStore['readRecords']> {
+    if (this.failure !== null) {
+      throw this.failure;
+    }
+    return await super.readRecords(...args);
+  }
+}
+
+describe('ConeReadExecutor edgesAround failures and cancellation', () => {
+  function over(store: FailingStore): ConeReadExecutor {
+    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: hub(3, 0) });
+    return new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => await Promise.resolve(basis) });
+  }
+
+  it('ends a page failed, with the session aggregate, when the store becomes unavailable', async () => {
+    const store = new FailingStore();
+    const executor = over(store);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+
+    store.failure = new ConeStoreUnavailableError('read a tree', new Error('locked'));
+    const second = await page(executor, question, continuationOf(first.receipt));
+
+    expect(second.receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(second.receipt).toMatchObject({ records: 1, aggregate: { pages: 2, records: 5 } });
+  });
+
+  it('rethrows a defect that is not an operational failure', async () => {
+    const store = new FailingStore();
+    const executor = over(store);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+
+    store.failure = new Error('defect');
+
+    await expect(page(executor, question, continuationOf(first.receipt))).rejects.toThrow('defect');
+  });
+
+  it('settles a page cancelled, with the session aggregate, when iteration stops early', async () => {
+    const observation = await over(new FailingStore()).read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new EdgesAroundQuestion('h', PageSize.of(3)) });
+    for await (const reading of observation) {
+      expect(edgeReadingOf(reading).to).toBe('t0');
+      break;
+    }
+
+    const receipt = await observation.receipt;
+    expect(receipt).toBeInstanceOf(CancelledObservationReceipt);
+    expect(receipt).toMatchObject({ records: 4, aggregate: { pages: 1, records: 4 } });
+  });
+
+  it('refuses a cursor at a negative position and a completed receipt without real coverage', () => {
+    expect(() => new ConeNeighbourhoodCursor('out', -1)).toThrow(ConeRecordError);
+    // A string is structurally an empty CompleteCoverage; the runtime check still refuses it.
+    expect(() => new CompletedObservationReceipt({ graph: 'g', observer: 'o', purpose: 'p', question: 'q', records: 0, coverage: 'complete' })).toThrow(OpticError);
+  });
+});

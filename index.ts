@@ -35,6 +35,11 @@ export type { default as OpticObservation } from './src/domain/api/OpticObservat
 export type { default as OpticReading } from './src/domain/api/OpticReading.ts';
 export type { default as OpticEdgeReading } from './src/domain/api/OpticEdgeReading.ts';
 export type { OpticAnswer } from './src/domain/api/OpticAnswer.ts';
+export { default as PageSize } from './src/domain/api/PageSize.ts';
+export { default as CompleteCoverage } from './src/domain/api/CompleteCoverage.ts';
+export { default as ContinuedCoverage } from './src/domain/api/ContinuedCoverage.ts';
+export type { default as PageContinuation } from './src/domain/api/PageContinuation.ts';
+export type { default as ReadAccounting } from './src/domain/api/ReadAccounting.ts';
 export { default as GitStorage } from './src/application/GitStorage.ts';
 export { default as WarpAccessPort } from './src/ports/WarpAccessPort.ts';
 export { default as WarpWriteGrant } from './src/domain/api/WarpWriteGrant.ts';

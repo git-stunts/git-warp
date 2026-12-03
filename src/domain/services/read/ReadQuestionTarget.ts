@@ -1,4 +1,5 @@
 import type EdgeQuestion from '../../api/EdgeQuestion.ts';
+import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type { EdgeIntentFields } from '../../api/Intent.ts';
 import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
 import NodeQuestion from '../../api/NodeQuestion.ts';
@@ -10,12 +11,12 @@ export type ReadQuestionTarget = {
   readonly edge: EdgeIntentFields | null;
 };
 
-/** The target an answerable question names. */
-export default function readQuestionTarget(question: NodeQuestion | NodePropertyQuestion | EdgeQuestion): ReadQuestionTarget {
+/** The target an answerable question names. An edges-around question names its node. */
+export default function readQuestionTarget(question: NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion): ReadQuestionTarget {
   if (question instanceof NodePropertyQuestion) {
     return { subject: question.subject, key: question.key, edge: null };
   }
-  if (question instanceof NodeQuestion) {
+  if (question instanceof NodeQuestion || question instanceof EdgesAroundQuestion) {
     return { subject: question.subject, key: null, edge: null };
   }
   return { subject: null, key: null, edge: { from: question.from, to: question.to, label: question.label } };

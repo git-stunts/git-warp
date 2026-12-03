@@ -1,0 +1,83 @@
+import CompleteCoverage from '../../api/CompleteCoverage.ts';
+import ContinuedCoverage from '../../api/ContinuedCoverage.ts';
+import type EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
+import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
+import type { OpticExecution } from '../../api/OpticObservation.ts';
+import type OpticReceipt from '../../api/OpticReceipt.ts';
+import type ReadAccounting from '../../api/ReadAccounting.ts';
+import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
+import ConeNeighbourhoodPager, { type NeighbourhoodPageEnd } from './ConeNeighbourhoodPager.ts';
+import type ObservationReceipts from './ObservationReceipts.ts';
+import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
+import ReadMeter from './ReadMeter.ts';
+import readOperationalFailure from './ReadOperationalFailure.ts';
+import type ReadPageSession from './ReadPageSession.ts';
+import type ReadPageSessions from './ReadPageSessions.ts';
+
+/** Edge readings emit no value, so a page of them emits no bytes. */
+const EDGE_PAGE_BYTES = 0;
+
+type EdgesAroundRun = {
+  readonly question: EdgesAroundQuestion;
+  readonly session: ReadPageSession;
+  readonly sessions: ReadPageSessions;
+  readonly receipt: ObservationReceipts;
+  readonly reportDefect: (error: Error) => void;
+};
+
+/**
+ * One page of an edges-around read (#1052). It reads at the session's basis, within what is
+ * left of the session's record budget. A page that stops at its size with positions left
+ * completes with `ContinuedCoverage`; a page that reaches the end completes with
+ * `CompleteCoverage`; a page whose next record passes the budget ends budget-exhausted, with
+ * no continuation. Every receipt carries the session's aggregate up to and including this page.
+ */
+export default class EdgesAroundExecution implements OpticExecution {
+  readonly #run: EdgesAroundRun;
+  readonly #meter: ReadMeter;
+  readonly reportDefect: (error: Error) => void;
+
+  constructor(run: EdgesAroundRun) {
+    this.#run = run;
+    this.#meter = new ReadMeter(run.session.remainingRecords());
+    this.reportDefect = run.reportDefect;
+    Object.freeze(this);
+  }
+
+  cancelled(): OpticReceipt {
+    return this.#run.receipt.cancelled(this.#meter.spent, this.#aggregate());
+  }
+
+  failed(cause: string): OpticReceipt {
+    return this.#run.receipt.failed(cause, { records: this.#meter.spent, aggregate: this.#aggregate() });
+  }
+
+  async *readings(): AsyncGenerator<OpticEdgeReading, OpticReceipt, undefined> {
+    const { question, session } = this.#run;
+    const pager = new ConeNeighbourhoodPager({ cone: session.cone, basis: session.basis, subject: question.subject });
+    try {
+      return this.#settled(yield* pager.page(session.cursor, question.pageSize.records, this.#meter));
+    } catch (error) {
+      const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+      if (cause === null) { throw error; }
+      return this.failed(cause);
+    }
+  }
+
+  #aggregate(): ReadAccounting {
+    return this.#run.session.spent.withPage({ records: this.#meter.spent, bytes: EDGE_PAGE_BYTES });
+  }
+
+  #settled(end: NeighbourhoodPageEnd): OpticReceipt {
+    const { receipt, session, sessions } = this.#run;
+    const aggregate = this.#aggregate();
+    if (end instanceof ReadBudgetExhausted) {
+      return receipt.exhausted(this.#meter.spent, aggregate);
+    }
+    if (end instanceof ConeNeighbourhoodCursor) {
+      const coverage = new ContinuedCoverage(sessions.issue(session.next(aggregate, end)));
+      return receipt.completed(this.#meter.spent, { aggregate, coverage });
+    }
+    return receipt.completed(this.#meter.spent, { aggregate, coverage: CompleteCoverage.INSTANCE });
+  }
+}

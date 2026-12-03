@@ -128,7 +128,12 @@ subject of each `entity.add` by intent position.
 answers node presence and property questions.
 `Optic(view).forPurpose(purpose).edge(from, to, label).read()` answers whether one
 edge is present. It names the edge the way `intent.edge.add` does, and emits one
-`OpticEdgeReading`. Generated Observers read through
+`OpticEdgeReading`.
+`Optic(view).forPurpose(purpose).node(id).edgesAround().page(PageSize.of(50)).read()`
+reads one page of the edges around a node. When the completed receipt's
+`coverage` is a `ContinuedCoverage`, read the next page with
+`query.resume(coverage.continuation).read()`. The receipt's `aggregate` totals
+the pages read so far. Generated Observers read through
 `Runtime.open()`, `runtime.lane()` and `lane.observe()` until the rest of
 [#1052](https://github.com/git-stunts/git-warp/issues/1052) lands. A Lane has no writes.
 

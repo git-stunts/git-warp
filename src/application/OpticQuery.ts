@@ -1,4 +1,8 @@
 import EdgeQuestion from '../domain/api/EdgeQuestion.ts';
+import EdgesAroundQuestion from '../domain/api/EdgesAroundQuestion.ts';
+import PageContinuation from '../domain/api/PageContinuation.ts';
+import PageSize from '../domain/api/PageSize.ts';
+import PageSizeError from '../domain/errors/PageSizeError.ts';
 import NodePropertyQuestion from '../domain/api/NodePropertyQuestion.ts';
 import NodeQuestion from '../domain/api/NodeQuestion.ts';
 import type OpticObservation from '../domain/api/OpticObservation.ts';
@@ -15,6 +19,8 @@ type QueryFields = {
   readonly purpose: Purpose | null;
   readonly budget: ReadBudget | null;
   readonly question: OpticQuestion | null;
+  /** The page this query resumes; omitted or null for a first read. */
+  readonly continuation?: PageContinuation | null;
 };
 
 /** An immutable question. Building one reads nothing: `read` starts its one execution. */
@@ -63,8 +69,41 @@ export default class OpticQuery {
     return new OpticQuery({ ...this.#fields, question: new NodePropertyQuestion(question.subject, key) });
   }
 
+  /** Asks for the edges around the node asked about, one page per read (#1052, D1). */
+  edgesAround(): OpticQuery {
+    const { question } = this.#fields;
+    if (!(question instanceof NodeQuestion)) {
+      throw new OpticQuestionError('Ask about a node before the edges around it');
+    }
+    return new OpticQuery({ ...this.#fields, question: new EdgesAroundQuestion(question.subject) });
+  }
+
+  /** Sets how many readings one page emits. Only a pageable question has pages. */
+  page(size: PageSize): OpticQuery {
+    const { question } = this.#fields;
+    if (!(question instanceof EdgesAroundQuestion)) {
+      throw new OpticQuestionError('Only a pageable question, such as edgesAround, has pages');
+    }
+    if (!(size instanceof PageSize)) {
+      throw new PageSizeError('page requires a PageSize instance');
+    }
+    return new OpticQuery({ ...this.#fields, question: new EdgesAroundQuestion(question.subject, size) });
+  }
+
+  /**
+   * Reads the next page of a paged read. The continuation comes from the previous page's
+   * `ContinuedCoverage`, admits one read, and must be asked with the same question, observer
+   * and purpose.
+   */
+  resume(continuation: PageContinuation): OpticQuery {
+    if (!(continuation instanceof PageContinuation)) {
+      throw new OpticError('resume requires a PageContinuation from a ContinuedCoverage', { code: 'E_OPTIC_CONTINUATION' });
+    }
+    return new OpticQuery({ ...this.#fields, continuation });
+  }
+
   async read(): Promise<OpticObservation> {
-    const { view, purpose, budget, question } = this.#fields;
+    const { view, purpose, budget, question, continuation } = this.#fields;
     if (purpose === null) {
       throw new OpticError('A read needs a purpose: call forPurpose', {
         code: 'E_OPTIC_PURPOSE',
@@ -73,6 +112,6 @@ export default class OpticQuery {
     if (question === null) {
       throw new OpticQuestionError('A read needs a question');
     }
-    return await askObservedWarp(view, { purpose, budget, question });
+    return await askObservedWarp(view, { purpose, budget, question, continuation: continuation ?? null });
   }
 }

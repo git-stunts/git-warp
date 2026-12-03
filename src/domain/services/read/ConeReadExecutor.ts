@@ -22,12 +22,23 @@ import ObservationReceipts from './ObservationReceipts.ts';
 import readingByteSize from './ReadingByteSize.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
 import readQuestionTarget from './ReadQuestionTarget.ts';
+import ReadPageSession from './ReadPageSession.ts';
+import ReadPageSessions from './ReadPageSessions.ts';
+import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
+import EdgesAroundExecution from './EdgesAroundExecution.ts';
+import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
+import type PageContinuation from '../../api/PageContinuation.ts';
+import ReadAccounting from '../../api/ReadAccounting.ts';
+
+const BINDING_MISMATCH = 'continuation-binding-mismatch';
 
 export type ConeReadRequest = {
   readonly observer: ObserverIdentity;
   readonly purpose: Purpose;
   readonly budget: ReadBudget | null;
   readonly question: OpticQuestion;
+  /** The continuation of a paged read this read resumes; omitted or null for a first read. */
+  readonly continuation?: PageContinuation | null;
   readonly onSettled?: () => void;
 };
 
@@ -50,6 +61,7 @@ export default class ConeReadExecutor {
   readonly #access: WarpAccessPort;
   readonly #cone: () => Promise<ConeLaneBasis>;
   readonly #logger: LoggerPort;
+  readonly #sessions = new ReadPageSessions();
 
   /** `logger` hears defects on reads nobody iterates (#1052); without one they are not reported. */
   constructor(fields: {
@@ -67,20 +79,66 @@ export default class ConeReadExecutor {
 
   async read(asked: ConeReadRequest): Promise<OpticObservation> {
     const { onSettled, question } = asked;
-    if (!ConeExactReader.answers(question)) {
-      throw new OpticQuestionError('A cone read answers a node, node property or edge question');
+    if (!answerable(question)) {
+      throw new OpticQuestionError('A cone read answers a node, node property, edge or edges-around question');
     }
     const request = this.#fixed(asked, question);
     const receipt = new ObservationReceipts(request);
+    const resumed = this.#resumed(asked.continuation ?? null, request);
+    if (typeof resumed === 'string') {
+      return new OpticObservation(receipt.refused(resumed), onSettled);
+    }
     const grant = await this.#access.authorizeRead(request);
     if (!(grant instanceof WarpReadGrant)) {
       return new OpticObservation(receipt.refused(deniedCause(grant)), onSettled);
+    }
+    return await this.#granted({ request, question, grant, receipt, resumed }, onSettled);
+  }
+
+  /** Ends every pagination session: a later resume is refused without reading. */
+  close(): void {
+    this.#sessions.close();
+  }
+
+  /** The session a continuation resumes, null for a first read, or the cause of a refusal. */
+  #resumed(continuation: PageContinuation | null, request: WarpReadRequest): ReadPageSession | string | null {
+    if (continuation === null) {
+      return null;
+    }
+    const session = this.#sessions.take(continuation);
+    if (typeof session === 'string' || session.binds(request)) {
+      return session;
+    }
+    return BINDING_MISMATCH;
+  }
+
+  async #granted(run: {
+    readonly request: WarpReadRequest;
+    readonly question: ExactQuestion | EdgesAroundQuestion;
+    readonly grant: WarpReadGrant;
+    readonly receipt: ObservationReceipts;
+    readonly resumed: ReadPageSession | null;
+  }, onSettled?: () => void): Promise<OpticObservation> {
+    const { request, question, grant, receipt, resumed } = run;
+    if (resumed !== null && question instanceof EdgesAroundQuestion) {
+      return new OpticObservation(this.#page(question, resumed, receipt), onSettled);
     }
     const opened = await this.#basis(receipt, onSettled);
     if (opened instanceof OpticObservation) {
       return opened;
     }
+    if (question instanceof EdgesAroundQuestion) {
+      const session = new ReadPageSession({ request, ...opened, budget: grant.budget, spent: ReadAccounting.NONE, cursor: ConeNeighbourhoodCursor.START });
+      return new OpticObservation(this.#page(question, session, receipt), onSettled);
+    }
     return new OpticObservation(this.#execution({ request, question, grant, ...opened, receipt }), onSettled);
+  }
+
+  #page(question: EdgesAroundQuestion, session: ReadPageSession, receipt: ObservationReceipts): OpticExecution {
+    return new EdgesAroundExecution({
+      question, session, sessions: this.#sessions, receipt,
+      reportDefect: (error: Error) => { this.#reportDefect(session.request, error); },
+    });
   }
 
   /** Opens the cone and fixes the read's basis, or settles the read as failed. */
@@ -102,7 +160,7 @@ export default class ConeReadExecutor {
    * request, and the read answers it, so a caller that changes its question object afterwards
    * changes nothing.
    */
-  #fixed(asked: ConeReadRequest, question: ExactQuestion): WarpReadRequest {
+  #fixed(asked: ConeReadRequest, question: ExactQuestion | EdgesAroundQuestion): WarpReadRequest {
     const { observer, purpose, budget } = asked;
     const target = readQuestionTarget(question);
     return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: question.name, ...target, budget });
@@ -169,6 +227,10 @@ async function exactReading(run: ExactRun): Promise<OpticReading | OpticEdgeRead
     if (cause === null) { throw error; }
     return run.receipt.failed(cause);
   }
+}
+
+function answerable(question: OpticQuestion): question is ExactQuestion | EdgesAroundQuestion {
+  return ConeExactReader.answers(question) || question instanceof EdgesAroundQuestion;
 }
 
 function deniedCause(decision: WarpAccessDenied | WarpReadGrant): string {

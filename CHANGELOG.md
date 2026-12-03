@@ -615,6 +615,26 @@ that the maintainer accepted for this release
   with `instanceof`. `prop(key)` after `edge(...)` throws `OpticQuestionError`: v21 asks no
   property of an edge ([#1277](https://github.com/git-stunts/git-warp/issues/1277)). The
   package root adds the types `OpticEdgeReading` and `OpticAnswer`.
+  `node(subject).edgesAround()` asks for the edges around one node, in pages
+  (`node.edges-around/v1`). Each present edge, outgoing first and then incoming, in the order
+  the edges were first written, is one `OpticEdgeReading`; a self-loop is read once.
+  `.page(PageSize.of(n))` sets how many readings a page emits; without it a page holds
+  `PageSize.DEFAULT` (64). A `CompletedObservationReceipt` now has `coverage`: a
+  `CompleteCoverage` when the read reached the end, or a `ContinuedCoverage` whose
+  `continuation` reads the next page through `query.resume(continuation).read()`. Every page
+  reads at the first page's basis, so later writes do not move a paged read. A continuation
+  admits one read: a second resume is refused with `continuation-consumed`, a resume that
+  asks another question, observer or purpose with `continuation-binding-mismatch`, a
+  continuation from another `Warp` with `continuation-unknown`, and any resume after
+  `warp.close()` with `continuation-session-closed`. Each resume asks the access port again.
+  The pages share the first grant's `records` limit: a page whose next record would pass it
+  ends with a `BudgetExhaustedObservationReceipt` and no continuation. Every receipt has
+  `bytes` and an `aggregate` `ReadAccounting` (`pages`, `records`, `bytes`) up to and
+  including its own page. A page reads the node record, the adjacency pages it walks, and
+  one edge record and one endpoint record for each edge it reaches. An invalid page size
+  throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
+  the values `PageSize`, `CompleteCoverage` and `ContinuedCoverage`, and the types
+  `PageContinuation` and `ReadAccounting`.
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
   setting gives its tests no network, so in that service no test can reach the host
