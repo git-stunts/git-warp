@@ -116,6 +116,11 @@ describe('selection cost displacement ledger (#816)', () => {
     expect(text).toContain(`| w | ${IN} | 0.0 | 30.0 |`);
   });
 
+  it('prints a worst-case witness as a diagnostic, whatever its net', () => {
+    const text = new SelectionCostLedger([cost('hub', 10, 90, 'worst-case')], [cost('hub', 1_000, 90, 'worst-case')]).markdown();
+    expect(text).toContain('| +990.00% | 1,090.0 | diagnostic |');
+  });
+
   it('prints a stopping workload as stop', () => {
     const text = new SelectionCostLedger([cost('w', 100, 900)], [cost('w', 300, 900)]).markdown();
     expect(text).toContain('| w | representative | 1,000.0 | +200.0 | 0.0 | +200.0 | +20.00% | 1,200.0 | stop |');

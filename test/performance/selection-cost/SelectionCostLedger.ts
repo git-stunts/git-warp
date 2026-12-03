@@ -64,7 +64,7 @@ export default class SelectionCostLedger {
   markdown(): string {
     const ledger = this.entries.map((entry) => `| ${entry.workload} | ${entry.candidate.role} | ${bytes(entry.baseline.total)} | `
       + `${signed(entry.addedPlane)} | ${signed(-entry.eliminatedNonPlane)} | ${signed(entry.net)} | ${percent(entry.netRatio)} | `
-      + `${bytes(entry.candidate.total)} | ${entry.stops ? 'stop' : 'pass'} |`);
+      + `${bytes(entry.candidate.total)} | ${rule(entry)} |`);
     const tail = this.entries.map((entry) => `| ${entry.workload} | ${String(entry.candidate.writes)} | `
       + `${bytes(entry.baseline.total)} → ${bytes(entry.candidate.total)} | ${bytes(entry.baseline.p95)} → ${bytes(entry.candidate.p95)} | `
       + `${bytes(entry.baseline.p99)} → ${bytes(entry.candidate.p99)} | ${bytes(entry.baseline.max)} → ${bytes(entry.candidate.max)} |`);
@@ -89,6 +89,14 @@ export default class SelectionCostLedger {
       '',
     ].join('\n');
   }
+}
+
+/** A worst-case witness is a diagnostic; a representative workload passes or stops. */
+function rule(entry: CostDisplacement): string {
+  if (entry.candidate.role === 'worst-case') {
+    return 'diagnostic';
+  }
+  return entry.stops ? 'stop' : 'pass';
 }
 
 function components(entry: CostDisplacement): string[] {
