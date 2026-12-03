@@ -17,13 +17,15 @@ import ReferenceAttach from '../../../../../src/domain/types/ops/ReferenceAttach
 import { EventId } from '../../../../../src/domain/utils/EventId.ts';
 import defaultCborCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import { hydratePatchAtDecodeBoundary } from '../../../../../src/infrastructure/adapters/PatchHydrationAdapter.ts';
-import { live, owned } from '../../../../helpers/graphReferenceFixtures.ts';
+import { live, owned, PIN } from '../../../../helpers/graphReferenceFixtures.ts';
+import DotMint from '../../../../../src/domain/crdt/DotMint.ts';
+import { createPatchBuilder, createPatchBuilderMockPersistence, createPatchJournal, decodeWrittenPatch } from '../../services/PatchBuilderTestHarness.ts';
 import type { ReferenceStateWire } from '../../../../../src/domain/graph/reference/ReferenceStateWireBoundary.ts';
 import { deserializeFullState, serializeFullState } from '../../../../../src/domain/services/state/CheckpointSerializer.ts';
 import CborFullStateLifecycleDecoder from '../../../../../src/infrastructure/adapters/CborFullStateLifecycleDecoder.ts';
 import GraphReferenceCborCodec from '../../../../../src/infrastructure/adapters/GraphReferenceCborCodec.ts';
 import decodeReferenceStateWire from '../../../../../src/infrastructure/adapters/ReferenceStateWireDecoder.ts';
-import { apply, node, seeded, SLOT_NAME, writer, written } from './referenceAttachHarness.ts';
+import { apply, node, OPEN_GATE, seeded, SLOT_NAME, writer, written } from './referenceAttachHarness.ts';
 
 /** The known operation types of the v20.0.0 reader (`src/domain/services/OpValidator.ts` at tag v20.0.0). */
 const V20_RAW_KNOWN_OPS: ReadonlySet<string> = new Set(['NodeAdd', 'NodeRemove', 'EdgeAdd', 'EdgeRemove', 'PropSet', 'BlobValue']);
@@ -84,6 +86,24 @@ describe('ReferenceAttach on the wire (#819)', () => {
     const decoded: { readonly ops: readonly object[] } = Object(defaultCborCodec.decode(defaultCborCodec.encode(patch)));
     const tampered = { ...decoded, ops: decoded.ops.map((op) => ({ ...op, owner: ['a', 'b'] })) };
     expect(() => hydratePatchAtDecodeBoundary(tampered)).toThrow(PatchError);
+  });
+
+  it('commits an owned reference by its pinned commitment with zero child reads', async () => {
+    const persistence = createPatchBuilderMockPersistence();
+    const journal = createPatchJournal(persistence);
+    const base = seeded(['user:alice']);
+    const builder = createPatchBuilder({
+      persistence, patchJournal: journal, writerId: 'carol', lamport: 2, versionVector: base.observedFrontier.clone(),
+      dotMint: DotMint.after('carol', 0), getCurrentState: () => base, referenceActivation: OPEN_GATE,
+    });
+    builder.attachReference(ALICE, SLOT_NAME, owned('team/child'));
+    await builder.commit();
+    const [attach] = decodeWrittenPatch(persistence).ops;
+    expect(attach instanceof ReferenceAttach && attach.payload instanceof OwnedReferenceAttachment
+      ? attach.payload.fact.reference : null).toEqual(owned('team/child'));
+    const calls = Object.values(persistence).flatMap((port) => (vi.isMockFunction(port) ? port.mock.calls : []));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((args) => args.some((arg) => typeof arg === 'string' && arg.includes(PIN)))).toEqual([]);
   });
 
   it('is folded by the cone fold into the owner\'s graph-reference record', async () => {
