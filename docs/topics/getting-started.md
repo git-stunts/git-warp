@@ -125,12 +125,15 @@ subject of each `entity.add` by intent position.
 ## Observe bounded values
 
 `Optic(warp.forObserver(observer)).forPurpose(purpose).node(id).prop(key).read()`
-answers node presence and property questions. Generated Observers read through
+answers node presence and property questions.
+`Optic(view).forPurpose(purpose).edge(from, to, label).read()` answers whether one
+edge is present. It names the edge the way `intent.edge.add` does, and emits one
+`OpticEdgeReading`. Generated Observers read through
 `Runtime.open()`, `runtime.lane()` and `lane.observe()` until the rest of
 [#1052](https://github.com/git-stunts/git-warp/issues/1052) lands. A Lane has no writes.
 
 The port's `authorizeRead` gets a `WarpReadRequest` that names the observer,
-purpose, question, `subject` and `key`, so it can allow one node or property and
+purpose, question, `subject`, `key` and `edge`, so it can allow one node, property or edge and
 refuse another. A reading larger than the granted `bytes` limit ends the read
 with a `BudgetExhaustedObservationReceipt`. The `work` limit is validated but not
 enforced yet. Each terminal status has its own receipt class, such as

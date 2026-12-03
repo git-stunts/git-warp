@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nodeReadingOf } from '../../../helpers/opticAnswers.ts';
 import OpticObservation from '../../../../src/domain/api/OpticObservation.ts';
 import OpticReading from '../../../../src/domain/api/OpticReading.ts';
 import CancelledObservationReceipt from '../../../../src/domain/api/CancelledObservationReceipt.ts';
@@ -67,7 +68,7 @@ describe('OpticObservation cancellation owns outstanding reads', () => {
       failed: () => receipt('failed'),
     }, () => { events.push('settled'); });
     for await (const reading of observation) {
-      expect(reading.subject).toBe('a');
+      expect(nodeReadingOf(reading).subject).toBe('a');
       break;
     }
     expect(events).toEqual(['generator-closed', 'settled']);

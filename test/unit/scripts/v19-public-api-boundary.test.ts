@@ -63,6 +63,8 @@ const ROOT_TYPE_EXPORTS = [
   'ContentOwnerDescriptor',
   'SupportReport',
   'ObservedWarp',
+  'OpticAnswer',
+  'OpticEdgeReading',
   'OpticObservation',
   'OpticQuery',
   'OpticReading',

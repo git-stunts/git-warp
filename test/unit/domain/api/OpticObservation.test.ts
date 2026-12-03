@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { nodeReadingOf } from '../../../helpers/opticAnswers.ts';
 import OpticObservation, { type OpticExecution } from '../../../../src/domain/api/OpticObservation.ts';
 import OpticReading from '../../../../src/domain/api/OpticReading.ts';
 import CancelledObservationReceipt from '../../../../src/domain/api/CancelledObservationReceipt.ts';
@@ -48,7 +49,7 @@ describe('OpticObservation', () => {
     const obs = new OpticObservation(makeExecution([reading]));
     const collected: OpticReading[] = [];
     for await (const r of obs) {
-      collected.push(r);
+      collected.push(nodeReadingOf(r));
     }
     expect(collected).toEqual([reading]);
     const receipt = await obs.receipt;

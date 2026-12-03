@@ -600,6 +600,21 @@ that the maintainer accepted for this release
   or property reading reports a `LifecyclePlurality` when a remove of the node raced an add
   or an edit. The list is empty when nothing raced, and the read then does not decode the
   stored sibling sets.
+  `OpticQuery.edge(from, to, label)` asks whether one edge is present. It names the edge
+  the way a write does (decision D1 on
+  [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)), and
+  its question is an `EdgeQuestion` (`edge.presence/v1`). The read emits one
+  `OpticEdgeReading` with `from`, `to`, `label`, `present` and `plurality`. An edge is present
+  when it is alive and both endpoints are alive. A `LifecyclePlurality` reports a remove of
+  the edge that raced an add. The read reads the edge record and its endpoint records (two
+  records for a self-loop) and charges them to the `records` limit; a smaller limit ends the
+  read with a `BudgetExhaustedObservationReceipt` before it reads anything. The
+  `WarpReadRequest` of an edge question has `subject` and `key` null and names the edge in
+  `edge`, so a port can decide on the edge. `subject` is now `string | null`. An observation
+  now yields an `OpticAnswer`, which is an `OpticReading` or an `OpticEdgeReading`; narrow it
+  with `instanceof`. `prop(key)` after `edge(...)` throws `OpticQuestionError`: v21 asks no
+  property of an edge ([#1277](https://github.com/git-stunts/git-warp/issues/1277)). The
+  package root adds the types `OpticEdgeReading` and `OpticAnswer`.
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
   setting gives its tests no network, so in that service no test can reach the host

@@ -218,6 +218,12 @@ An Optic read settles to one receipt class per terminal status
 
 `status` stays on each receipt as a display name.
 
+An `OpticObservation` yields an `OpticAnswer`: an `OpticReading` for a node or
+property question, or an `OpticEdgeReading` for an edge question. Narrow each
+answer with `instanceof` before you read `subject`, `key` or `value`. A
+`WarpAccessPort` that reads `request.subject` must accept `null`: an edge
+question names its edge in `request.edge` and has no subject.
+
 ### Inspection boundary
 
 In v21, `inspectReceipt` from `@git-stunts/git-warp/diagnostics` inspects

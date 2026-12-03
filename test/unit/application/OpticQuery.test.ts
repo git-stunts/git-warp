@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import ObservedWarp from '../../../src/application/ObservedWarp.ts';
 import { bindObservedWarp } from '../../../src/application/ObservedWarpRuntime.ts';
 import OpticQuery from '../../../src/application/OpticQuery.ts';
+import EdgeQuestion from '../../../src/domain/api/EdgeQuestion.ts';
 import NodePropertyQuestion from '../../../src/domain/api/NodePropertyQuestion.ts';
 import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../src/domain/api/Purpose.ts';
@@ -112,5 +113,27 @@ describe('OpticQuery', () => {
     const runMock = vi.fn().mockResolvedValue('mock-observation');
     await new OpticQuery({ view: createView(runMock), purpose, budget: null, question: null }).node('item-1').prop('a').prop('b').read();
     expect(runMock.mock.calls[0]?.[0].question).toStrictEqual(new NodePropertyQuestion('item-1', 'b'));
+  });
+});
+
+describe('OpticQuery edge questions (decision D1)', () => {
+  const purpose = Purpose.of('audit', 'investigation', 1);
+
+  function createView(runFn = vi.fn()) {
+    const view = new ObservedWarp(ObserverIdentity.of('audit', 'agent-1'));
+    bindObservedWarp(view, runFn);
+    return view;
+  }
+
+  it('asks about one edge by from, to and label', async () => {
+    const runMock = vi.fn().mockResolvedValue('mock-observation');
+    await new OpticQuery({ view: createView(runMock), purpose, budget: null, question: null }).edge('task:1', 'person:ada', 'assignedTo').read();
+    expect(runMock.mock.calls[0]?.[0].question).toStrictEqual(new EdgeQuestion('task:1', 'person:ada', 'assignedTo'));
+  });
+
+  it('refuses an invalid edge and a property of an edge, which v21 does not answer (#1277)', () => {
+    const query = new OpticQuery({ view: createView(), purpose, budget: null, question: null });
+    expect(() => query.edge('', 'b', 'l')).toThrow(OpticQuestionError);
+    expect(() => query.edge('a', 'b', 'l').prop('weight')).toThrow(OpticQuestionError);
   });
 });

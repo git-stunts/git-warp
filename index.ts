@@ -33,6 +33,8 @@ export { default as FailedObservationReceipt } from './src/domain/api/FailedObse
 export { default as BudgetExhaustedObservationReceipt } from './src/domain/api/BudgetExhaustedObservationReceipt.ts';
 export type { default as OpticObservation } from './src/domain/api/OpticObservation.ts';
 export type { default as OpticReading } from './src/domain/api/OpticReading.ts';
+export type { default as OpticEdgeReading } from './src/domain/api/OpticEdgeReading.ts';
+export type { OpticAnswer } from './src/domain/api/OpticAnswer.ts';
 export { default as GitStorage } from './src/application/GitStorage.ts';
 export { default as WarpAccessPort } from './src/ports/WarpAccessPort.ts';
 export { default as WarpWriteGrant } from './src/domain/api/WarpWriteGrant.ts';

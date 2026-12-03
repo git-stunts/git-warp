@@ -1,14 +1,11 @@
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
 import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
+import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import OpticObservation, { type OpticExecution } from '../../api/OpticObservation.ts';
-import OpticReading from '../../api/OpticReading.ts';
+import type OpticReading from '../../api/OpticReading.ts';
 import OpticReceipt from '../../api/OpticReceipt.ts';
-import type { Plurality } from '../../api/Plurality.ts';
-import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
-import NodeQuestion from '../../api/NodeQuestion.ts';
 import type OpticQuestion from '../../api/OpticQuestion.ts';
-import type { OpticValue } from '../../api/OpticValue.ts';
 import type ObserverIdentity from '../../api/ObserverIdentity.ts';
 import type Purpose from '../../api/Purpose.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
@@ -16,18 +13,15 @@ import WarpReadGrant from '../../api/WarpReadGrant.ts';
 import WarpReadRequest from '../../api/WarpReadRequest.ts';
 import WarpAccessDenied from '../../api/WarpAccessDenied.ts';
 import OpticQuestionError from '../../errors/OpticQuestionError.ts';
-import ImmutableBytes from '../snapshot/ImmutableBytes.ts';
-import { canonicalStringify } from '../../utils/canonicalStringify.ts';
-import { textEncode } from '../../utils/bytes.ts';
 import nullLogger from '../../utils/nullLogger.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeObstruction from '../cone/ConeObstruction.ts';
-import ConePluralityReader from '../cone/ConePluralityReader.ts';
-import { hydrateConeState } from '../cone/ConeStateHydration.ts';
-import { createStateReader } from '../state/StateReader.ts';
+import ConeExactReader, { type ExactQuestion } from './ConeExactReader.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
+import readingByteSize from './ReadingByteSize.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
+import readQuestionTarget from './ReadQuestionTarget.ts';
 
 export type ConeReadRequest = {
   readonly observer: ObserverIdentity;
@@ -37,12 +31,19 @@ export type ConeReadRequest = {
   readonly onSettled?: () => void;
 };
 
-const RECORDS_PER_EXACT_READ = 1;
+type ExactRun = {
+  readonly request: WarpReadRequest;
+  readonly question: ExactQuestion;
+  readonly grant: WarpReadGrant;
+  readonly cone: ConeLaneBasis;
+  readonly basis: ConeBasis;
+  readonly receipt: ObservationReceipts;
+};
 
 /**
  * Runs one bounded read (#1052). Access is decided before the basis is touched, and
  * the basis is fixed when `read` starts, so a read neither asks for repair nor
- * falls back on whole state. It reads only the subject's record.
+ * falls back on whole state. It reads only the records its question names.
  */
 export default class ConeReadExecutor {
   readonly #graph: string;
@@ -65,24 +66,35 @@ export default class ConeReadExecutor {
   }
 
   async read(asked: ConeReadRequest): Promise<OpticObservation> {
-    const { onSettled } = asked;
-    const request = this.#fixed(asked);
+    const { onSettled, question } = asked;
+    if (!ConeExactReader.answers(question)) {
+      throw new OpticQuestionError('A cone read answers a node, node property or edge question');
+    }
+    const request = this.#fixed(asked, question);
     const receipt = new ObservationReceipts(request);
     const grant = await this.#access.authorizeRead(request);
     if (!(grant instanceof WarpReadGrant)) {
       return new OpticObservation(receipt.refused(deniedCause(grant)), onSettled);
     }
+    const opened = await this.#basis(receipt, onSettled);
+    if (opened instanceof OpticObservation) {
+      return opened;
+    }
+    return new OpticObservation(this.#execution({ request, question, grant, ...opened, receipt }), onSettled);
+  }
+
+  /** Opens the cone and fixes the read's basis, or settles the read as failed. */
+  async #basis(receipt: ObservationReceipts, onSettled?: () => void): Promise<{ readonly cone: ConeLaneBasis; readonly basis: ConeBasis } | OpticObservation> {
     const cone = await this.#openCone(receipt, onSettled);
     if (cone instanceof OpticObservation) {
       return cone;
     }
     const basis = await this.#advance(cone, receipt, onSettled);
-    if (basis instanceof OpticObservation) { return basis; }
     if (basis instanceof ConeObstruction) {
       const failure = coneObstructionFailure(basis);
       return new OpticObservation(receipt.failed(failure.reason, { repairHints: failure.repairHints }), onSettled);
     }
-    return new OpticObservation(this.#execution({ request, grant, cone, basis, receipt }), onSettled);
+    return basis instanceof OpticObservation ? basis : { cone, basis };
   }
 
   /**
@@ -90,10 +102,10 @@ export default class ConeReadExecutor {
    * request, and the read answers it, so a caller that changes its question object afterwards
    * changes nothing.
    */
-  #fixed(asked: ConeReadRequest): WarpReadRequest {
-    const { observer, purpose, budget, question } = asked;
-    const { subject, key } = questionTarget(question);
-    return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: question.name, subject, key, budget });
+  #fixed(asked: ConeReadRequest, question: ExactQuestion): WarpReadRequest {
+    const { observer, purpose, budget } = asked;
+    const target = readQuestionTarget(question);
+    return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: question.name, ...target, budget });
   }
 
   async #advance(cone: ConeLaneBasis, receipt: ObservationReceipts, onSettled?: () => void): Promise<ConeBasis | ConeObstruction | OpticObservation> {
@@ -116,54 +128,29 @@ export default class ConeReadExecutor {
     }
   }
 
-  #execution(run: {
-    readonly request: WarpReadRequest;
-    readonly grant: WarpReadGrant;
-    readonly cone: ConeLaneBasis;
-    readonly basis: ConeBasis;
-    readonly receipt: ObservationReceipts;
-  }): OpticExecution {
+  /** One exact answer: its records are charged before it reads, and its bytes before it is emitted. */
+  #execution(run: ExactRun): OpticExecution {
     const { receipt } = run;
-    const answered = this.#reading.bind(this);
+    const cost = ConeExactReader.cost(run.question);
     let records = 0;
     return {
       cancelled: () => receipt.cancelled(records),
       failed: (cause: string) => receipt.failed(cause, { records }),
       reportDefect: (error: Error) => { this.#reportDefect(run.request, error); },
-      async *readings(): AsyncGenerator<OpticReading, OpticReceipt, undefined> {
-        const reading = await answered(run.request, run, receipt);
+      async *readings(): AsyncGenerator<OpticReading | OpticEdgeReading, OpticReceipt, undefined> {
+        if (cost > run.grant.budget.records) {
+          return receipt.exhausted(records);
+        }
+        const reading = await exactReading(run);
         if (reading instanceof OpticReceipt) { return reading; }
-        records += RECORDS_PER_EXACT_READ;
-        if (encodedSize(reading) > run.grant.budget.bytes) {
-          return receipt.exhausted(RECORDS_PER_EXACT_READ);
+        records += cost;
+        if (readingByteSize(reading) > run.grant.budget.bytes) {
+          return receipt.exhausted(records);
         }
         yield reading;
-        return receipt.completed(RECORDS_PER_EXACT_READ);
+        return receipt.completed(records);
       },
     };
-  }
-
-  async #reading(request: WarpReadRequest, scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, receipt: ObservationReceipts): Promise<OpticReading | OpticReceipt> {
-    try {
-      return await this.#answered(request, scope.cone, scope.basis);
-    } catch (error) {
-      const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
-      if (cause === null) { throw error; }
-      return receipt.failed(cause);
-    }
-  }
-
-  async #answered(request: WarpReadRequest, cone: ConeLaneBasis, basis: ConeBasis): Promise<OpticReading> {
-    const { subject, key } = request;
-    const record = await cone.reader.node(basis.root, subject);
-    const state = createStateReader(hydrateConeState([record], []));
-    const alive = state.hasNode(subject);
-    if (key === null) {
-      return new OpticReading({ subject, key: null, present: alive, value: null, plurality: raced([ConePluralityReader.node(record)]) });
-    }
-    const props = alive ? state.getNodeProps(subject) : null;
-    const plurality = raced([ConePluralityReader.register(record, key), ConePluralityReader.node(record)]);
-    return propertyReading({ subject, key, props, plurality });
   }
 
   #reportDefect(request: WarpReadRequest, error: Error): void {
@@ -173,75 +160,17 @@ export default class ConeReadExecutor {
   }
 }
 
-/** The node and property a question names, for the access boundary to decide. */
-function questionTarget(question: OpticQuestion): { readonly subject: string; readonly key: string | null } {
-  if (question instanceof NodePropertyQuestion) {
-    return { subject: question.subject, key: question.key };
+/** The exact answer, or a failed receipt when the store reports a known operational failure. */
+async function exactReading(run: ExactRun): Promise<OpticReading | OpticEdgeReading | OpticReceipt> {
+  try {
+    return await ConeExactReader.answer(run.question, run);
+  } catch (error) {
+    const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+    if (cause === null) { throw error; }
+    return run.receipt.failed(cause);
   }
-  if (question instanceof NodeQuestion) {
-    return { subject: question.subject, key: null };
-  }
-  throw new OpticQuestionError('A cone read answers a node or node property question');
-}
-
-function propertyReading(answer: {
-  readonly subject: string;
-  readonly key: string;
-  readonly props: Readonly<Record<string, OpticValue>> | null;
-  readonly plurality: readonly Plurality[];
-}): OpticReading {
-  const { subject, key, props, plurality } = answer;
-  const present = props !== null && Object.hasOwn(props, key);
-  const value = present ? (props[key] ?? null) : null;
-  return new OpticReading({ subject, key, present, value, plurality });
-}
-
-/** The pluralities that hold; the reader answers null for an element nothing raced. */
-function raced(candidates: ReadonlyArray<Plurality | null>): Plurality[] {
-  return candidates.filter((candidate) => candidate !== null);
 }
 
 function deniedCause(decision: WarpAccessDenied | WarpReadGrant): string {
   return `access-denied: ${decision instanceof WarpAccessDenied ? decision.cause : 'the access boundary gave no grant'}`;
-}
-
-function encodedSize(reading: OpticReading): number {
-  if (reading.key === null || !reading.present) {
-    return 0;
-  }
-  return valueByteLength(reading.value);
-}
-
-function isOpticValueArray(value: OpticValue | null): value is readonly OpticValue[] {
-  return Array.isArray(value);
-}
-
-function valueByteLength(value: OpticValue | null): number {
-  if (value instanceof ImmutableBytes) {
-    return value.length;
-  }
-  if (isOpticValueArray(value)) {
-    return arrayByteLength(value);
-  }
-  if (value !== null && typeof value === 'object') {
-    return objectByteLength(value);
-  }
-  return textEncode(canonicalStringify(value)).length;
-}
-
-function arrayByteLength(items: readonly OpticValue[]): number {
-  let total = 2;
-  for (const item of items) {
-    total += valueByteLength(item) + 1;
-  }
-  return items.length > 0 ? total - 1 : 2;
-}
-
-function objectByteLength(record: { readonly [key: string]: OpticValue }): number {
-  const entries = Object.entries(record);
-  let total = 2;
-  for (const [key, val] of entries) {
-    total += textEncode(canonicalStringify(key)).length + 1 + valueByteLength(val) + 1;
-  }
-  return entries.length > 0 ? total - 1 : 2;
 }

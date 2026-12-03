@@ -1,3 +1,4 @@
+import EdgeQuestion from '../domain/api/EdgeQuestion.ts';
 import NodePropertyQuestion from '../domain/api/NodePropertyQuestion.ts';
 import NodeQuestion from '../domain/api/NodeQuestion.ts';
 import type OpticObservation from '../domain/api/OpticObservation.ts';
@@ -48,6 +49,12 @@ export default class OpticQuery {
     return new OpticQuery({ ...this.#fields, question: new NodeQuestion(subject) });
   }
 
+  /** Asks whether the edge `from -label-> to` is present, named as a write names it (#1052, D1). */
+  edge(from: string, to: string, label: string): OpticQuery {
+    return new OpticQuery({ ...this.#fields, question: new EdgeQuestion(from, to, label) });
+  }
+
+  /** Asks for a property of the node asked about. v21 asks no property of an edge (#1277). */
   prop(key: string): OpticQuery {
     const { question } = this.#fields;
     if (!(question instanceof NodeQuestion) && !(question instanceof NodePropertyQuestion)) {
