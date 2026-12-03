@@ -20,6 +20,11 @@ export default class GraphCapabilitySet {
     Object.freeze(this);
   }
 
+  /** The set of the named tokens. */
+  static of(tokens: readonly string[]): GraphCapabilitySet {
+    return new GraphCapabilitySet(tokens.map((token) => new GraphCapabilityToken(token)));
+  }
+
   /** The token names, in code-unit order. */
   tokens(): readonly string[] {
     return this.#tokens;

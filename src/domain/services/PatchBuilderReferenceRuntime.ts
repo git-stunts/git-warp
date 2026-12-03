@@ -17,11 +17,14 @@ import OwnershipFactSet from '../graph/reference/OwnershipFactSet.ts';
 import OwnershipRemovalGuard, { type OwnershipChangeDecision } from '../graph/reference/OwnershipRemovalGuard.ts';
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import { compareStrings } from '../utils/StringComparison.ts';
-import { encodeEdgeKey } from './KeyCodec.ts';
+import { decodeEdgeKey, encodeEdgeKey } from './KeyCodec.ts';
 import type BoundedNodeRemovalBasis from './BoundedNodeRemovalBasis.ts';
 import type ConeWriteBasis from './cone/ConeWriteBasis.ts';
 import type WarpState from './state/WarpState.ts';
 import type { OwnershipRemovalIntent } from './PatchBuilderRemovalRuntime.ts';
+
+/** A bounded or cone write basis. */
+type WriteBasis = BoundedNodeRemovalBasis | ConeWriteBasis;
 
 /** What the reference runtime reads from its patch builder. */
 export type PatchBuilderReferenceContext = {
@@ -30,7 +33,7 @@ export type PatchBuilderReferenceContext = {
   /** The materialized state the write observes, or null. */
   readonly getSnapshotState: () => WarpState | null;
   /** The bounded or cone write basis, or null; its ownership facts join the observed facts. */
-  readonly getWriteBasis: () => BoundedNodeRemovalBasis | ConeWriteBasis | null;
+  readonly getWriteBasis: () => WriteBasis | null;
   /** True when this write added the node or edge with this membership key. */
   readonly addedInWrite: (element: string) => boolean;
   /** The encoded add dots this write issued for the element with this membership key. */
@@ -126,20 +129,22 @@ export default class PatchBuilderReferenceRuntime {
     const closure = OwnerReassertion.of(owner);
     const elements = [...closure.nodes.map((node) => node.toString()), ...(closure.edge === null ? [] : [edgeKeyOf(closure.edge)])];
     const state = this.#context.getSnapshotState();
-    this.#requireObserved(owner, state);
+    const basis = this.#context.getWriteBasis();
+    this.#requireObserved(owner, state, basis);
     const observed = new Set<string>();
     for (const [index, element] of elements.entries()) {
       const isEdge = closure.edge !== null && index === elements.length - 1;
-      for (const dot of [...stateDotsOf(state, element, isEdge), ...this.#context.inWriteDots(element)]) {
+      for (const dot of [...stateDotsOf(state, element, isEdge), ...basisDotsOf(basis, element, isEdge), ...this.#context.inWriteDots(element)]) {
         observed.add(dot);
       }
     }
     return { elements, observed: [...observed].sort(compareStrings) };
   }
 
-  /** Refuses an owner that is neither visible in the observed state nor added in this write. */
-  #requireObserved(owner: ReferenceOwner, state: WarpState | null): void {
-    if (!isVisible(owner, state) && !this.#context.addedInWrite(PatchBuilderReferenceRuntime.elementOf(owner))) {
+  /** Refuses an owner that is visible neither in the observed state nor in the write basis, and not added in this write. */
+  #requireObserved(owner: ReferenceOwner, state: WarpState | null, basis: WriteBasis | null): void {
+    const seen = isVisible(owner, state) || basisSees(owner, basis);
+    if (!seen && !this.#context.addedInWrite(PatchBuilderReferenceRuntime.elementOf(owner))) {
       throw new GraphReferenceError('attachReference needs an owner that the write observes', 'E_GRAPH_REFERENCE_OWNER_UNOBSERVED', {
         context: { owner: owner.id.toString() },
       });
@@ -170,6 +175,28 @@ function isVisible(owner: ReferenceOwner, state: WarpState | null): boolean {
     return false;
   }
   return owner instanceof NodeRecord ? state.hasNodeRecord(owner.id) : state.getEdgeRecord(owner.id)?.equals(owner) === true;
+}
+
+/** True when the write basis observes `owner` alive. */
+function basisSees(owner: ReferenceOwner, basis: WriteBasis | null): boolean {
+  if (basis === null) {
+    return false;
+  }
+  return owner instanceof NodeRecord
+    ? basis.containsNode(owner.id.toString())
+    : basis.containsEdge(owner.from.toString(), owner.to.toString(), owner.typeId.toString());
+}
+
+/** The live add dots that the write basis observes for one closure element. */
+function basisDotsOf(basis: WriteBasis | null, element: string, isEdge: boolean): readonly string[] {
+  if (basis === null) {
+    return [];
+  }
+  if (!isEdge) {
+    return basis.nodeDots(element);
+  }
+  const { from, to, label } = decodeEdgeKey(element);
+  return basis.containsEdge(from, to, label) ? basis.edgeDots(from, to, label) : [];
 }
 
 function stateDotsOf(state: WarpState | null, element: string, isEdge: boolean): readonly string[] {

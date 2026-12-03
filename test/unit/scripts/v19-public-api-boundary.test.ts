@@ -7,13 +7,19 @@ const REPO_ROOT = new URL('../../../', import.meta.url);
 const ROOT_VALUE_EXPORTS = [
   'Coordinate',
   'GitStorage',
+  'GraphReference',
+  'GraphReferenceError',
   'IndeterminateWriteReceipt',
+  'LiveGraphReference',
   'LoggerPort',
   'ObserverIdentity',
   'Optic',
   'OpticReceipt',
+  'OwnedGraphReference',
   'Purpose',
   'ReadBudget',
+  'ReferenceOwnershipError',
+  'ReferenceSlotPlurality',
   'RetainedWriteReceipt',
   'Runtime',
   'UnpublishedWriteReceipt',
@@ -216,7 +222,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 describe('v19 public API boundary', () => {
-  it('exports only the Runtime and Warp application values from the package root', () => {
+  it('exports exactly the listed application values from the package root', () => {
     const surface = moduleSurface();
     expect(surface.starExports).toEqual([]);
     expect(surface.valueExports).toEqual(sorted(ROOT_VALUE_EXPORTS));

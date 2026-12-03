@@ -16,6 +16,7 @@ import type { PatchOp } from '../types/ops/unions.ts';
 import { buildWritersPrefix, parseWriterIdFromRef } from '../utils/RefLayout.ts';
 import { graphFrontierCoordinateRef } from './admission/GraphCoordinateRef.ts';
 import { decodeEdgeKey, encodeEdgeKey } from './KeyCodec.ts';
+import { compareStrings } from '../utils/StringComparison.ts';
 import NodeRemovalObservation from './NodeRemovalObservation.ts';
 import type ObservedWriteFrontier from '../types/ObservedWriteFrontier.ts';
 
@@ -77,6 +78,16 @@ export default class BoundedNodeRemovalBasis {
   containsEdge(from: string, to: string, label: string): boolean {
     return (this.#targets.has(from) || this.#targets.has(to))
       && this.#edges.contains(encodeEdgeKey(from, to, label));
+  }
+
+  /** The live add dots of a target node in code-unit order; none for a node outside the targets or not alive. */
+  nodeDots(nodeId: string): readonly string[] {
+    return this.containsNode(nodeId) ? Object.freeze([...this.#nodes.getDots(nodeId)].sort(compareStrings)) : Object.freeze([]);
+  }
+
+  /** The live add dots of an edge incident to a target node, in code-unit order. */
+  edgeDots(from: string, to: string, label: string): readonly string[] {
+    return Object.freeze([...this.#edges.getDots(encodeEdgeKey(from, to, label))].sort(compareStrings));
   }
 
   node(nodeId: string): NodeRemovalObservation {

@@ -2,6 +2,11 @@ import GraphReferenceError from '../../errors/GraphReferenceError.ts';
 import GraphReference, { type GraphReferenceParts } from './GraphReference.ts';
 import GraphReferenceRetention from './GraphReferenceRetention.ts';
 import ResolverAuthority from './ResolverAuthority.ts';
+import GraphCapabilitySet from './GraphCapabilitySet.ts';
+import GraphIdentity from './GraphIdentity.ts';
+import GraphReferenceHandle from './GraphReferenceHandle.ts';
+import RemoteRepositoryAuthority from './RemoteRepositoryAuthority.ts';
+import SameRepositoryAuthority from './SameRepositoryAuthority.ts';
 
 /** The descriptor parts of a live reference. */
 export type LiveGraphReferenceParts = GraphReferenceParts & {
@@ -21,6 +26,19 @@ export default class LiveGraphReference extends GraphReference {
     super(parts);
     this.#authority = requireAuthority(parts.authority);
     Object.freeze(this);
+  }
+
+  /**
+   * A live reference to `graph` in `repository` (absent: the parent's own
+   * repository), for the current retained-manifest handle.
+   */
+  static of(fields: { readonly graph: string; readonly repository?: string; readonly capabilities?: readonly string[] }): LiveGraphReference {
+    return new LiveGraphReference({
+      graph: new GraphIdentity(fields.graph),
+      handle: GraphReferenceHandle.retainedManifest(),
+      capabilities: GraphCapabilitySet.of(fields.capabilities ?? []),
+      authority: fields.repository === undefined ? SameRepositoryAuthority.INSTANCE : new RemoteRepositoryAuthority(fields.repository),
+    });
   }
 
   override get authority(): ResolverAuthority {

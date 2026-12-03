@@ -10,6 +10,11 @@
 1054	. EntityAdmissionInventoryCertificate EntityAdmissionInventoryCertificate%3Adeclared%3C0%3E.lane lane
 1054	. EntityAdmissionInventoryCertificate EntityAdmissionInventoryCertificate%3Adeclared%3C0%3E%3Adeclared%3Aliteral lane
 1054	. Evidence Evidence%3Adeclared.basis basis
+1054	. GraphReferenceError GraphReferenceError.cause uninspectable-type
+1054	. GraphReferenceError GraphReferenceError.context%3C1%3E uninspectable-type
+1054	. GraphReferenceError GraphReferenceError.context%5B%5D uninspectable-type
+1054	. GraphReferenceError GraphReferenceError%3Adeclared.cause uninspectable-type
+1054	. GraphReferenceError GraphReferenceError%3Adeclared%3Adeclared uninspectable-type
 1054	. Lane export lane
 1054	. Lane Lane%3Adeclared.receipt%3Adeclared.lane lane
 1054	. Lane Lane%3Adeclared.receipt%3Adeclared%3Adeclared.lane lane
@@ -73,6 +78,12 @@
 1054	. Receipt Receipt%3Adeclared.lane lane
 1054	. Receipt Receipt%3Adeclared%3Adeclared.lane lane
 1054	. Receipt Receipt%3Adeclared%3C0%3E.basis basis
+1054	. ReferenceOwnershipError ReferenceOwnershipError.cause uninspectable-type
+1054	. ReferenceOwnershipError ReferenceOwnershipError.context%3C1%3E uninspectable-type
+1054	. ReferenceOwnershipError ReferenceOwnershipError.context%5B%5D uninspectable-type
+1054	. ReferenceOwnershipError ReferenceOwnershipError%3Adeclared.cause uninspectable-type
+1054	. ReferenceOwnershipError ReferenceOwnershipError%3Adeclared%3Adeclared uninspectable-type
+1054	. ReferenceOwnershipError ReferenceOwnershipError%3Adeclared%3Adeclared%3Adeclared uninspectable-type
 1054	. Runtime export runtime
 1054	. Runtime runtime-export runtime
 1054	. Runtime Runtime.lane lane

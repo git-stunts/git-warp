@@ -2,6 +2,9 @@ import GraphReferenceError from '../../errors/GraphReferenceError.ts';
 import ManifestCommitment from '../../retained/ManifestCommitment.ts';
 import GraphReference, { type GraphReferenceParts } from './GraphReference.ts';
 import GraphReferenceRetention from './GraphReferenceRetention.ts';
+import GraphCapabilitySet from './GraphCapabilitySet.ts';
+import GraphIdentity from './GraphIdentity.ts';
+import GraphReferenceHandle from './GraphReferenceHandle.ts';
 import SameRepositoryAuthority from './SameRepositoryAuthority.ts';
 
 /** The descriptor parts of an owned reference. */
@@ -22,6 +25,19 @@ export default class OwnedGraphReference extends GraphReference {
     super(parts);
     this.commitment = requireCommitment(parts.commitment);
     Object.freeze(this);
+  }
+
+  /**
+   * An owned reference to `graph`, pinned to the manifest commitment `commitment`
+   * (64 lowercase hex characters), for the current retained-manifest handle.
+   */
+  static of(fields: { readonly graph: string; readonly commitment: string; readonly capabilities?: readonly string[] }): OwnedGraphReference {
+    return new OwnedGraphReference({
+      graph: new GraphIdentity(fields.graph),
+      handle: GraphReferenceHandle.retainedManifest(),
+      capabilities: GraphCapabilitySet.of(fields.capabilities ?? []),
+      commitment: new ManifestCommitment(fields.commitment),
+    });
   }
 
   override get authority(): SameRepositoryAuthority {
