@@ -1,4 +1,5 @@
-node_modules/
+# A directory, or the relative symlink a worktree links to the main checkout's node_modules.
+node_modules
 .DS_Store
 .obsidian/
 .vite/

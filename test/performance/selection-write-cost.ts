@@ -9,11 +9,12 @@
 import process from 'node:process';
 import { measureWorkload } from './selection-cost/SelectionCostRunner.ts';
 import { selectionWorkloads } from './selection-cost/SelectionWorkloadCatalog.ts';
+import type WorkloadCost from './selection-cost/WorkloadCost.ts';
 
 const [count, ...names] = process.argv.slice(2);
 const workloads = selectionWorkloads(Number.parseInt(count ?? '30000', 10))
   .filter((workload) => names.length === 0 || names.includes(workload.name));
-const costs = [];
+const costs: WorkloadCost[] = [];
 for (const workload of workloads) {
   costs.push(await measureWorkload(workload));
 }
