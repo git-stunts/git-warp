@@ -41,6 +41,12 @@ export default class OrdinalAddressPage {
 
   /** The record `ordinal` addresses, or a typed refusal. */
   resolve(ordinal: GraphOrdinal): OrdinalAddress {
+    const owner = this.element(ordinal);
+    return new OrdinalAddress(ordinal, ordinal.kind === 'node' ? ConeRecordKey.forNode(owner) : ConeRecordKey.forEdge(owner));
+  }
+
+  /** The node id or edge key `ordinal` addresses, or a typed refusal. */
+  element(ordinal: GraphOrdinal): string {
     if (ordinal.kind !== this.page.set) {
       throw new RetainedGraphError('Ordinal is of another kind than its address page', 'E_RETAINED_ADDRESS_KIND_MISMATCH', {
         context: { ordinal: ordinal.toString(), page: this.page.set },
@@ -51,7 +57,7 @@ export default class OrdinalAddressPage {
         context: { ordinal: ordinal.toString(), writerId: this.page.writerId, pageIndex: this.page.pageIndex },
       });
     }
-    return addressOf(ordinal, this.page.claim(ordinal.counter));
+    return ownerOf(ordinal, this.page.claim(ordinal.counter));
   }
 
   /** Every owned address on the page, in counter order; removed-only claims are skipped; fails closed on any duplicated ordinal. */
@@ -65,7 +71,7 @@ export default class OrdinalAddressPage {
   }
 }
 
-function addressOf(ordinal: GraphOrdinal, claim: ConeDotClaim): OrdinalAddress {
+function ownerOf(ordinal: GraphOrdinal, claim: ConeDotClaim): string {
   const owners = [...claim.owners];
   if (owners.length > 1) {
     throw new RetainedGraphError('Ordinal addresses more than one element', 'E_RETAINED_ADDRESS_DUPLICATE', {
@@ -78,5 +84,5 @@ function addressOf(ordinal: GraphOrdinal, claim: ConeDotClaim): OrdinalAddress {
       context: { ordinal: ordinal.toString() },
     });
   }
-  return new OrdinalAddress(ordinal, ordinal.kind === 'node' ? ConeRecordKey.forNode(owner) : ConeRecordKey.forEdge(owner));
+  return owner;
 }

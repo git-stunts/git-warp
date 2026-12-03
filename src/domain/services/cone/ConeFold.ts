@@ -1,12 +1,11 @@
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
-import ConeAdjacencyRegistrar from './ConeAdjacencyRegistrar.ts';
 import ConeAdmissionIndexer from './ConeAdmissionIndexer.ts';
 import ConeConcurrencyFold from './ConeConcurrencyFold.ts';
 import ConeDotLedger from './ConeDotLedger.ts';
-import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import ConeFolded from './ConeFolded.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import ConeFootprint from './ConeFootprint.ts';
+import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import ConeSharedDotObstruction from './ConeSharedDotObstruction.ts';
@@ -22,9 +21,9 @@ import ConeWorkspace from './ConeWorkspace.ts';
  * dot claims, applies the patch through the reducer over a workspace of
  * those records, folds its register writes and lifecycle effects into the
  * concurrency those records retain, restores selected evicted values from
- * directly addressed patches, registers newly recorded edges with
- * their endpoints, indexes its entity admissions, keeps the liveness
- * selection blocks of its changed dot pages current, and stages exactly the
+ * directly addressed patches, indexes its entity admissions, keeps the
+ * liveness selection blocks of its changed dot pages and the adjacency and
+ * edge-label blocks of its edge add-dots current (#816), and stages exactly the
  * records that changed. Work follows the patch footprint and its retained
  * evidence, with at most sixteen source reads per affected register, never
  * a graph-wide history walk.
@@ -46,25 +45,16 @@ export default class ConeFold {
       return prepared;
     }
     const { nodes, edges } = prepared;
-    const adjacency = await ConeAdjacencyRegistrar.register(session, nodes, createdEdges(snapshot, edges));
     const changed = [
-      ...changedNodes(snapshot, adjacency.nodes),
+      ...changedNodes(snapshot, nodes),
       ...changedEdges(snapshot, edges),
       ...dots,
-      ...adjacency.pages,
       ...await ConeAdmissionIndexer.index(session, entry),
-      ...await ConeSelectionIndexer.index(session, dots),
+      ...await ConeSelectionIndexer.index(session, dots, footprint.mentions),
     ];
     await session.stage(changed);
     return new ConeFolded(entry.sha, changed.length);
   }
-}
-
-/** Edge keys whose record this patch creates; only those join adjacency. */
-function createdEdges(snapshot: ConeRecordSnapshot, edges: readonly ConeEdgeRecord[]): string[] {
-  return edges
-    .filter((edge) => snapshot.storedEdge(edge.edgeKey) === null && !edge.isEmpty())
-    .map((edge) => edge.edgeKey);
 }
 
 function changedNodes(snapshot: ConeRecordSnapshot, nodes: readonly ConeNodeRecord[]): ConeNodeRecord[] {

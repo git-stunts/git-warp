@@ -4,18 +4,14 @@ import ConeRecordKey from '../services/cone/ConeRecordKey.ts';
 import type GraphOrdinal from './GraphOrdinal.ts';
 import OrdinalChunk from './OrdinalChunk.ts';
 import type SelectionGeometry from './SelectionGeometry.ts';
+import SelectionIndex from './SelectionIndex.ts';
 
 /** The liveness index: the live dots of the node or edge OR-Set (#816 S1). */
-export const LIVENESS_INDEX = 'live';
-
-/** The selection indexes the record trie stores. */
-export type SelectionIndexName = typeof LIVENESS_INDEX;
-
-const INDEXES: ReadonlySet<string> = new Set([LIVENESS_INDEX]);
+export const LIVENESS_INDEX = SelectionIndex.liveness();
 
 /** Constructor fields of an ordinal bitmap block. */
 export type OrdinalBitmapBlockFields = {
-  readonly index: SelectionIndexName;
+  readonly index: SelectionIndex;
   readonly chunk: OrdinalChunk;
   /** The block's position in its chunk. */
   readonly block: number;
@@ -29,20 +25,27 @@ export type OrdinalBitmapBlockFields = {
  *
  * A block covers `geometry.blockSpan` ordinals, 1,024 in version 1, and the
  * fold keeps it current from the dot pages it changes, so a fold rewrites
- * only the blocks it touches. A block exists once its block has a dot with
- * an owner, and its members are the live dots, which can be none (E1).
+ * only the blocks it touches. A liveness block exists once its block has a
+ * dot with an owner, and its members are the live dots, which can be none
+ * (E1). An adjacency or label block (S2) exists once it has a member, and
+ * its members only grow.
  * Members are offsets from the block's first ordinal; the record holds plain
  * integers, and the store encodes them as a fixed-size bitset.
  */
 export default class OrdinalBitmapBlock {
-  readonly index: SelectionIndexName;
+  readonly index: SelectionIndex;
   readonly chunk: OrdinalChunk;
   readonly block: number;
   readonly #offsets: Uint16Array;
 
   constructor(fields: OrdinalBitmapBlockFields) {
-    if (!INDEXES.has(fields.index) || !(fields.chunk instanceof OrdinalChunk)) {
-      throw new ConeRecordError('A selection block needs a known index and an ordinal chunk', { context: { index: String(fields.index) } });
+    if (!(fields.index instanceof SelectionIndex) || !(fields.chunk instanceof OrdinalChunk)) {
+      throw new ConeRecordError('A selection block needs a selection index and an ordinal chunk', { context: { index: String(fields.index) } });
+    }
+    if (!fields.index.holds(fields.chunk.segment.kind)) {
+      throw new ConeRecordError('A selection index holds no ordinals of this kind', {
+        context: { index: fields.index.toString(), kind: fields.chunk.segment.kind },
+      });
     }
     this.index = fields.index;
     this.chunk = fields.chunk;
@@ -52,14 +55,20 @@ export default class OrdinalBitmapBlock {
   }
 
   /** The block of `chunk` at `block` with no members. */
-  static empty(index: SelectionIndexName, chunk: OrdinalChunk, block: number): OrdinalBitmapBlock {
+  static empty(index: SelectionIndex, chunk: OrdinalChunk, block: number): OrdinalBitmapBlock {
     return new OrdinalBitmapBlock({ index, chunk, block, offsets: [] });
   }
 
   /** The empty block that holds every counter of a cone dot page. */
-  static emptyOfDotPage(index: SelectionIndexName, page: ConeDotPage, geometry: SelectionGeometry): OrdinalBitmapBlock {
+  static emptyOfDotPage(index: SelectionIndex, page: ConeDotPage, geometry: SelectionGeometry): OrdinalBitmapBlock {
     const chunk = OrdinalChunk.ofDotPage(page, geometry);
     return OrdinalBitmapBlock.empty(index, chunk, Math.floor(chunk.offsetOfDotPage(page) / geometry.blockSpan));
+  }
+
+  /** The empty block of `index` that holds `ordinal`. */
+  static emptyOfOrdinal(index: SelectionIndex, ordinal: GraphOrdinal, geometry: SelectionGeometry): OrdinalBitmapBlock {
+    const chunk = OrdinalChunk.of(ordinal, geometry);
+    return OrdinalBitmapBlock.empty(index, chunk, Math.floor(chunk.offsetOf(ordinal) / geometry.blockSpan));
   }
 
   /** The number of members. */
@@ -102,8 +111,41 @@ export default class OrdinalBitmapBlock {
     return new OrdinalBitmapBlock({ index: this.index, chunk: this.chunk, block: this.block, offsets });
   }
 
+  /** This block with `ordinal` a member; an ordinal that is already a member changes nothing. */
+  withOrdinal(ordinal: GraphOrdinal): OrdinalBitmapBlock {
+    const offset = this.chunk.holds(ordinal) ? this.chunk.offsetOf(ordinal) - this.firstOffset() : -1;
+    if (offset < 0 || offset >= this.chunk.geometry.blockSpan) {
+      throw new ConeRecordError('Ordinal lies outside the selection block', {
+        context: { chunk: this.chunk.toString(), block: this.block, ordinal: ordinal.toString() },
+      });
+    }
+    if (this.#offsets.includes(offset)) {
+      return this;
+    }
+    const offsets = [...this.#offsets, offset].sort((left, right) => left - right);
+    return new OrdinalBitmapBlock({ index: this.index, chunk: this.chunk, block: this.block, offsets });
+  }
+
+  /** The member ordinals, ascending. */
+  ordinals(): readonly GraphOrdinal[] {
+    const first = this.firstOffset();
+    return Object.freeze(Array.from(this.#offsets, (offset) => this.chunk.ordinalAt(first + offset)));
+  }
+
+  /** The member ordinals that are also members of `other`, a block of another index over the same ordinals. */
+  sharedOrdinals(other: OrdinalBitmapBlock): readonly GraphOrdinal[] {
+    if (!other.chunk.equals(this.chunk) || other.block !== this.block) {
+      throw new ConeRecordError('Only blocks over the same ordinals intersect', {
+        context: { chunk: this.chunk.toString(), block: this.block, other: `${other.chunk.toString()}/${String(other.block)}` },
+      });
+    }
+    const theirs = new Set(other.#offsets);
+    const first = this.firstOffset();
+    return Object.freeze(Array.from(this.#offsets).filter((offset) => theirs.has(offset)).map((offset) => this.chunk.ordinalAt(first + offset)));
+  }
+
   equals(other: OrdinalBitmapBlock): boolean {
-    return other.index === this.index && other.chunk.equals(this.chunk) && other.block === this.block
+    return other.index.equals(this.index) && other.chunk.equals(this.chunk) && other.block === this.block
       && other.#offsets.length === this.#offsets.length
       && other.#offsets.every((offset, position) => offset === this.#offsets[position]);
   }

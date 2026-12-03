@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import RouteKey from '../../../../src/domain/orset/route/RouteKey.ts';
+import GraphOrdinal from '../../../../src/domain/retained/GraphOrdinal.ts';
+import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import OrdinalChunk from '../../../../src/domain/retained/OrdinalChunk.ts';
+import SelectionDirectoryEntry from '../../../../src/domain/retained/SelectionDirectoryEntry.ts';
+import SelectionDirectoryPage from '../../../../src/domain/retained/SelectionDirectoryPage.ts';
+import SelectionGeometry from '../../../../src/domain/retained/SelectionGeometry.ts';
+import SelectionIndex from '../../../../src/domain/retained/SelectionIndex.ts';
+import type { ConeDirection } from '../../../../src/domain/services/cone/ConeRecordKey.ts';
+
+const V1 = SelectionGeometry.chunks();
+const edge = (counter: number, writerId = 'w1'): GraphOrdinal => new GraphOrdinal({ kind: 'edge', writerId, counter });
+const out = SelectionIndex.adjacency('out', 'a');
+
+/** A value whose runtime shape contradicts its static type, as a corrupt decode would produce. */
+function untyped<T>(json: string): T {
+  const value: T = JSON.parse(json);
+  return value;
+}
+
+describe('SelectionIndex (#816 S2)', () => {
+  it('names the liveness, adjacency and label indexes by family and subject', () => {
+    expect(SelectionIndex.liveness()).toBe(LIVENESS_INDEX);
+    expect(LIVENESS_INDEX.parts()).toEqual(['live']);
+    expect(out.parts()).toEqual(['out', 'a']);
+    expect(SelectionIndex.adjacency('in', 'a').parts()).toEqual(['in', 'a']);
+    expect(SelectionIndex.label('').parts()).toEqual(['label', '']);
+    expect(out.toString()).toBe('out/a');
+    expect(out.equals(SelectionIndex.adjacency('out', 'a'))).toBe(true);
+    expect(out.equals(SelectionIndex.adjacency('in', 'a'))).toBe(false);
+    expect(out.equals(SelectionIndex.adjacency('out', 'b'))).toBe(false);
+    expect(Object.isFrozen(out)).toBe(true);
+  });
+
+  it('holds node ordinals only for liveness, and edge ordinals for every family', () => {
+    expect(LIVENESS_INDEX.holds('node')).toBe(true);
+    expect(LIVENESS_INDEX.holds('edge')).toBe(true);
+    expect(out.holds('edge')).toBe(true);
+    expect(out.holds('node')).toBe(false);
+    expect(SelectionIndex.label('x').holds('node')).toBe(false);
+  });
+
+  it('refuses a direction other than out or in, an empty node id and a label that is not a string', () => {
+    expect(() => SelectionIndex.adjacency(untyped<ConeDirection>('"both"'), 'a')).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    expect(() => SelectionIndex.adjacency('out', '')).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    expect(() => SelectionIndex.label(untyped<string>('7'))).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+  });
+
+  it('routes adjacency block and directory keys on the index parts', () => {
+    const block = OrdinalBitmapBlock.emptyOfOrdinal(out, edge(3), V1);
+    expect(block.key().route).toBe(RouteKey.fromElement(['block', 'out', 'a', 'edge', 'w1', '0', '0', '0'].join('\u0000')).toHex());
+    expect(block.key().equals(OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('in', 'a'), edge(3), V1).key())).toBe(false);
+  });
+});
+
+describe('OrdinalBitmapBlock membership (#816 S2)', () => {
+  it('adds members once, lists them as ordinals and intersects blocks over the same ordinals', () => {
+    const empty = OrdinalBitmapBlock.emptyOfOrdinal(out, edge(5), V1);
+    const one = empty.withOrdinal(edge(5));
+    expect(one.withOrdinal(edge(5))).toBe(one);
+    const two = one.withOrdinal(edge(2));
+    expect(two.offsets()).toEqual([2, 5]);
+    expect(two.ordinals().map((ordinal) => ordinal.counter)).toEqual([2, 5]);
+    const live = OrdinalBitmapBlock.empty(LIVENESS_INDEX, empty.chunk, empty.block).withOrdinal(edge(5)).withOrdinal(edge(9));
+    expect(two.sharedOrdinals(live).map((ordinal) => ordinal.counter)).toEqual([5]);
+  });
+
+  it('refuses an ordinal outside the block, blocks over other ordinals, and an index that holds no ordinals of the kind', () => {
+    const block = OrdinalBitmapBlock.emptyOfOrdinal(out, edge(5), V1);
+    expect(() => block.withOrdinal(edge(5, 'w2'))).toThrow('outside the selection block');
+    expect(() => block.withOrdinal(edge(1_024 + 5))).toThrow('outside the selection block');
+    const other = OrdinalBitmapBlock.emptyOfOrdinal(LIVENESS_INDEX, edge(1_024 + 5), V1);
+    expect(() => block.sharedOrdinals(other)).toThrow('same ordinals');
+    const nodeChunk = OrdinalChunk.of(new GraphOrdinal({ kind: 'node', writerId: 'w1', counter: 5 }), V1);
+    expect(() => OrdinalBitmapBlock.empty(out, nodeChunk, 0)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    expect(() => new SelectionDirectoryPage({ index: out, set: 'node', pageIndex: 0, entries: [new SelectionDirectoryEntry({ chunk: nodeChunk, liveBlocks: 1n })] }))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+  });
+});

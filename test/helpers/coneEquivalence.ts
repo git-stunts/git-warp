@@ -7,8 +7,9 @@ import ConeFrontier from '../../src/domain/services/cone/ConeFrontier.ts';
 import ConeWriterPosition from '../../src/domain/services/cone/ConeWriterPosition.ts';
 import { entityAdmissionsFromPatch } from '../../src/domain/entity/EntityAdmissionPatchReader.ts';
 import type RetainedEntityAdmission from '../../src/domain/entity/RetainedEntityAdmission.ts';
-import { CONE_ADJACENCY_PAGE_SIZE } from '../../src/domain/services/cone/ConeAdjacencyPage.ts';
+import SelectionIndex from '../../src/domain/retained/SelectionIndex.ts';
 import ConeReader from '../../src/domain/services/cone/ConeReader.ts';
+import ConeSelectionReader from '../../src/domain/services/cone/ConeSelectionReader.ts';
 import type { ConeDirection } from '../../src/domain/services/cone/ConeRecordKey.ts';
 import type ConeRoot from '../../src/domain/services/cone/ConeRoot.ts';
 import { decodeEdgeKey } from '../../src/domain/services/KeyCodec.ts';
@@ -76,7 +77,7 @@ export async function assertConeEquivalent(history: ConeUniverse, full: WarpStat
       expect(neighbourhood.getEdgeProps(nodeId, neighbour.nodeId, neighbour.label))
         .toEqual(fullReader.getEdgeProps(nodeId, neighbour.nodeId, neighbour.label));
     }
-    await assertAdjacencyComplete(reader, cone.root, { history, full, nodeId });
+    await assertAdjacencyComplete(new ConeSelectionReader(cone.store), cone.root, { history, full, nodeId });
   }
   for (const edgeKey of history.edgeKeys) {
     expect((await reader.edge(cone.root, edgeKey)).isAlive(), `edge liveness, seed ${history.seed}`).toBe(full.edgeAlive.contains(edgeKey));
@@ -84,27 +85,24 @@ export async function assertConeEquivalent(history: ConeUniverse, full: WarpStat
   return history.nodeIds.length + history.edgeKeys.length;
 }
 
-/** Every edge the full state knows with this node as an endpoint is registered exactly once. */
+/**
+ * The adjacency selection blocks (#816 S2), intersected with edge liveness,
+ * name exactly the edges the full state keeps alive with this node at that
+ * end, each once.
+ */
 async function assertAdjacencyComplete(
-  reader: ConeReader,
+  selection: ConeSelectionReader,
   root: ConeRoot,
   context: { readonly history: ConeUniverse; readonly full: WarpState; readonly nodeId: string },
 ): Promise<void> {
-  const record = await reader.node(root, context.nodeId);
   const directions: readonly ConeDirection[] = ['out', 'in'];
   for (const direction of directions) {
-    const registered: string[] = [];
-    for (let index = 0; index * CONE_ADJACENCY_PAGE_SIZE < record.degree(direction); index += 1) {
-      registered.push(...(await reader.adjacencyPage(root, context.nodeId, { direction, index })).edgeKeys);
-    }
+    const selected = await selection.liveEdges(root, SelectionIndex.adjacency(direction, context.nodeId));
     const expected = [...context.full.edgeAlive.entries.keys()].filter((edgeKey) => {
       const { from, to } = decodeEdgeKey(edgeKey);
-      return (direction === 'out' ? from : to) === context.nodeId;
+      return (direction === 'out' ? from : to) === context.nodeId && context.full.edgeAlive.contains(edgeKey);
     });
-    expect(new Set(registered).size).toBe(registered.length);
-    for (const edgeKey of expected) {
-      expect(registered).toContain(edgeKey);
-    }
+    expect([...selected.edgeKeys].sort(), `${direction} adjacency of ${context.nodeId}, seed ${context.history.seed}`).toEqual(expected.sort());
   }
 }
 

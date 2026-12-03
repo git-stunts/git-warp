@@ -84,8 +84,9 @@ async function readPlane(store: InMemoryConeRecordStore, root: ConeRoot, totals:
     }
   }
   const selection = store.allRecords(root).filter((record) => record.key().family === 'selection');
-  const blocks = new Set(selection.flatMap((record) => (record instanceof OrdinalBitmapBlock ? [`${record.chunk.toString()}/${String(record.block)}`] : [])));
-  totals.emptyBlocks += selection.filter((record) => record instanceof OrdinalBitmapBlock && record.cardinality === 0).length;
+  const liveness = selection.filter((record) => record instanceof OrdinalBitmapBlock && record.index.equals(LIVENESS_INDEX));
+  const blocks = new Set(liveness.flatMap((record) => (record instanceof OrdinalBitmapBlock ? [`${record.chunk.toString()}/${String(record.block)}`] : [])));
+  totals.emptyBlocks += liveness.filter((record) => record instanceof OrdinalBitmapBlock && record.cardinality === 0).length;
   const bytes = new Map(selection.map((record) => [record.key().toString(), Buffer.from(codec.encode(record)).toString('hex')]));
   return { live, chunks, blocks, bytes };
 }

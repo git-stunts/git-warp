@@ -59,7 +59,7 @@ describe('GitConeRecordStoreAdapter selection blocks (#816)', () => {
     const { history, store } = await fixture();
     const block = OrdinalBitmapBlock.empty(LIVENESS_INDEX, chunkOf(1), 0);
     const corrupt = new CborCodec().encode({
-      kind: 'selection-block', index: 'live', set: 'node', writer: 'w1', segment: 0, chunk: 0, block: 0, members: new Uint8Array(9000),
+      kind: 'selection-block', index: ['live'], set: 'node', writer: 'w1', segment: 0, chunk: 0, block: 0, members: new Uint8Array(9000),
     });
     const family = await history.writeTree([`100644 blob ${await history.writeBlob(corrupt)}\t${block.key().route}`]);
     const root = ConeRoot.at(await history.writeTree([`040000 tree ${family}\ts`]));

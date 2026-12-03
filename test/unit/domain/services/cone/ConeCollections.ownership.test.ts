@@ -106,7 +106,7 @@ describe('retained cone collection ownership', () => {
     const props = new Map<string, LWWRegister<PropValue>>([['title', new LWWRegister(event, value)]]);
     const fields = { addDots, tombstones, birth: event, props };
     const record = kind === 'node'
-      ? new ConeNodeRecord({ ...fields, nodeId: 'a', clear: null, outDegree: 0, inDegree: 0 })
+      ? new ConeNodeRecord({ ...fields, nodeId: 'a', clear: null })
       : new ConeEdgeRecord({ ...fields, edgeKey, remove: null });
     addDots.clear();
     tombstones.clear();

@@ -133,8 +133,6 @@
 #819	src/domain/retained/IdentifierDictionary.ts
 #819	src/domain/retained/ManifestCommitment.ts
 #819	src/domain/retained/ManifestOrdinal.ts
-#819	src/domain/retained/OrdinalAddress.ts
-#819	src/domain/retained/OrdinalAddressPage.ts
 #819	src/domain/retained/OrdinalAddressResolver.ts
 #819	src/domain/retained/RetainedGraphManifest.ts
 #819	src/domain/retained/RetainedGraphManifestReader.ts

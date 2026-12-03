@@ -1,7 +1,6 @@
 import z from 'zod';
 import { LWWRegister } from '../../domain/crdt/LWW.ts';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
-import ConeAdjacencyPage from '../../domain/services/cone/ConeAdjacencyPage.ts';
 import ConeAdmissionRecord from '../../domain/services/cone/ConeAdmissionRecord.ts';
 import ConeAdmissionTally from '../../domain/services/cone/ConeAdmissionTally.ts';
 import ConeUnprovenAdmissionRecord from '../../domain/services/cone/ConeUnprovenAdmissionRecord.ts';
@@ -29,7 +28,7 @@ const EVENT_WIRE = z.tuple([z.number(), z.string(), z.string(), z.number()]).nul
 const PROPS_WIRE = z.array(z.tuple([z.string(), EVENT_WIRE, z.unknown()]));
 const NODE_WIRE = z.object({
   kind: z.literal('node'), id: z.string(), adds: z.array(z.string()), tombs: z.array(z.string()),
-  birth: EVENT_WIRE, clear: EVENT_WIRE, props: PROPS_WIRE, out: z.number(), in: z.number(),
+  birth: EVENT_WIRE, clear: EVENT_WIRE, props: PROPS_WIRE,
   conc: z.unknown().optional(),
 });
 const EDGE_WIRE = z.object({
@@ -39,10 +38,6 @@ const EDGE_WIRE = z.object({
 const DOT_WIRE = z.object({
   kind: z.literal('dot'), set: z.enum(['node', 'edge']), writer: z.string(), page: z.number(),
   claims: z.array(z.tuple([z.number(), z.array(z.string()), z.array(z.string())])),
-});
-const ADJACENCY_WIRE = z.object({
-  kind: z.literal('adjacency'), node: z.string(), dir: z.enum(['out', 'in']), page: z.number(),
-  edges: z.array(z.string()),
 });
 
 const TALLY_WIRE = z.object({ kind: z.literal('admission-tally'), writer: z.string(), count: z.number() });
@@ -98,7 +93,7 @@ function encodeRecord(record: ConeRecord, codec: CodecPort): object {
     return {
       kind: 'node', id: record.nodeId, adds: sorted(record.addDots), tombs: sorted(record.tombstones),
       birth: encodeEvent(record.birth), clear: encodeEvent(record.clear), props: encodeProps(record.props),
-      out: record.outDegree, in: record.inDegree, ...encodeConcurrency(record.concurrency, codec),
+      ...encodeConcurrency(record.concurrency, codec),
     };
   }
   if (record instanceof ConeEdgeRecord) {
@@ -115,21 +110,18 @@ function isSelectionRecord(record: ConeRecord): record is OrdinalBitmapBlock | S
   return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryPage;
 }
 
-function encodePage(record: ConeDotPage | ConeAdjacencyPage | AdmissionIndexRecord): object {
+function encodePage(record: ConeDotPage | AdmissionIndexRecord): object {
   if (record instanceof ConeAdmissionTally || record instanceof ConeAdmissionRecord || record instanceof ConeUnprovenAdmissionRecord) {
     return encodeAdmissionIndex(record);
   }
-  if (record instanceof ConeDotPage) {
-    const claims = [...record.claims].sort(([left], [right]) => left - right)
-      .map(([counter, claim]) => [counter, sorted(claim.owners), sorted(claim.removers)]);
-    return { kind: 'dot', set: record.set, writer: record.writerId, page: record.pageIndex, claims };
-  }
-  return { kind: 'adjacency', node: record.nodeId, dir: record.direction, page: record.pageIndex, edges: [...record.edgeKeys] };
+  const claims = [...record.claims].sort(([left], [right]) => left - right)
+    .map(([counter, claim]) => [counter, sorted(claim.owners), sorted(claim.removers)]);
+  return { kind: 'dot', set: record.set, writer: record.writerId, page: record.pageIndex, claims };
 }
 
-/** A page or index record: a dot page, an adjacency page, an admission index record or a selection shard. */
+/** A page or index record: a dot page, an admission index record or a selection record. */
 function decodeIndexRecord(raw: unknown): ConeRecord | null {
-  return decodeDotPage(raw) ?? decodeAdjacencyPage(raw) ?? decodeAdmissionIndex(raw) ?? decodeSelectionRecord(raw);
+  return decodeDotPage(raw) ?? decodeAdmissionIndex(raw) ?? decodeSelectionRecord(raw);
 }
 
 function decodeElement(raw: unknown, codec: CodecPort): ConeNodeRecord | ConeEdgeRecord | null {
@@ -145,7 +137,7 @@ function decodeNode(raw: unknown, codec: CodecPort): ConeNodeRecord | null {
   return new ConeNodeRecord({
     nodeId: wire.id, addDots: new Set(wire.adds), tombstones: new Set(wire.tombs),
     birth: decodeEvent(wire.birth), clear: decodeEvent(wire.clear), props: decodeProps(wire.props),
-    outDegree: wire.out, inDegree: wire.in, concurrency: decodeConcurrency(wire.conc, codec),
+    concurrency: decodeConcurrency(wire.conc, codec),
   });
 }
 
@@ -176,14 +168,6 @@ function decodeDotPage(raw: unknown): ConeDotPage | null {
   });
 }
 
-function decodeAdjacencyPage(raw: unknown): ConeAdjacencyPage | null {
-  const parsed = ADJACENCY_WIRE.safeParse(raw);
-  if (!parsed.success) {
-    return null;
-  }
-  const wire = parsed.data;
-  return new ConeAdjacencyPage({ nodeId: wire.node, direction: wire.dir, pageIndex: wire.page, edgeKeys: wire.edges });
-}
 
 function encodeAdmissionIndex(record: AdmissionIndexRecord): object {
   if (record instanceof ConeAdmissionTally) {
