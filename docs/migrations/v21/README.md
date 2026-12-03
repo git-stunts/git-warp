@@ -220,8 +220,8 @@ These notes are for code written against pre-release builds of `main`
   record with `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`, so do not go back to such
   a build while attempt records exist.
 
-[How long `reconcile` keeps an answer](../../operations/README.md#how-long-reconcile-keeps-an-answer)
-gives the retention rule and the byte budget.
+[How long `reconcile` keeps an answer](https://github.com/git-stunts/git-warp/blob/5278c362450a50af93203b684275d0788c63f17f/docs/operations/README.md#how-long-reconcile-keeps-an-answer)
+in the operations guide gives the retention rule and the byte budget.
 
 ### Inspection boundary
 
