@@ -164,10 +164,12 @@ describe('WriteRuntime admission classification', () => {
   });
 
   it('reads graph-reference owners as write targets, and obstructs an attach on an unobserved owner (#819)', async () => {
-    for (const [request, targets] of [
-      [intent.node.attachReference({ subject: 'user:alice', slot: 'child', reference: LiveGraphReference.of({ graph: 'team/live' }) }), ['user:alice']],
-      [intent.edge.attachReference({ from: 'user:alice', to: 'user:bob', label: 'follows', slot: 'child', reference: LiveGraphReference.of({ graph: 'team/live' }) }), ['user:alice', 'user:bob']],
-    ] as const) {
+    const reference = LiveGraphReference.of({ graph: 'team/live' });
+    const cases: ReadonlyArray<{ readonly request: ReturnType<typeof intent.node.attachReference>; readonly targets: readonly string[] }> = [
+      { request: intent.node.attachReference({ subject: 'user:alice', slot: 'child', reference }), targets: ['user:alice'] },
+      { request: intent.edge.attachReference({ from: 'user:alice', to: 'user:bob', label: 'follows', slot: 'child', reference }), targets: ['user:alice', 'user:bob'] },
+    ];
+    for (const { request, targets } of cases) {
       const patch = builder({ getCurrentState: () => WarpState.empty() });
       const prepare = vi.spyOn(patch, 'prepareWriteBasis');
       const receipt = await executeIntentWrite({
