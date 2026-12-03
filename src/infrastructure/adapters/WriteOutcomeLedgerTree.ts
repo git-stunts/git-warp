@@ -104,10 +104,10 @@ export default class WriteOutcomeLedgerTree {
   async evictLowest(): Promise<LedgerEntry | null> {
     for (const name of [...this.#sequenceBuckets.keys(), ...this.#loadedNames(BY_SEQUENCE)].sort()) {
       const bucket = await this.#bucket(BY_SEQUENCE, name);
-      const lowest = [...bucket.keys()].sort()[0];
+      const [lowest] = [...bucket].sort(([left], [right]) => Number(left > right) - Number(left < right));
       if (lowest !== undefined) {
-        const entry = LedgerEntry.named(lowest, bucket.get(lowest) ?? '');
-        (await this.#bucket(BY_SEQUENCE, name, { changed: true })).delete(lowest);
+        const entry = LedgerEntry.named(...lowest);
+        (await this.#bucket(BY_SEQUENCE, name, { changed: true })).delete(lowest[0]);
         (await this.#bucket(BY_ATTEMPT, entry.attempt.slice(0, ATTEMPT_BUCKET_DIGITS), { changed: true })).delete(entry.attempt);
         return entry;
       }

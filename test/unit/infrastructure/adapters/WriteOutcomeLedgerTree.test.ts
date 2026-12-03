@@ -33,6 +33,19 @@ describe('the write outcome ledger tree (#1074 decision A)', () => {
     expect((await reread.entries()).map(({ attempt }) => attempt)).toEqual([FIRST, SECOND]);
   });
 
+  it('evicts the lowest sequence with its own record blob, whatever order the entries were added in', async () => {
+    const history = new InMemoryGraphAdapter({ clock: { now: () => 1 } });
+    const tree = WriteOutcomeLedgerTree.empty(history);
+    await tree.add(entryOf(3, 'cc'.repeat(16), 'c'.repeat(40)));
+    await tree.add(entryOf(1, FIRST, 'a'.repeat(40)));
+    await tree.add(entryOf(2, SECOND, 'b'.repeat(40)));
+
+    expect(await tree.evictLowest()).toEqual(entryOf(1, FIRST, 'a'.repeat(40)));
+    expect(await tree.evictLowest()).toEqual(entryOf(2, SECOND, 'b'.repeat(40)));
+    expect(await tree.recordOf(FIRST)).toBeNull();
+    expect(await tree.recordOf('cc'.repeat(16))).toBe('c'.repeat(40));
+  });
+
   it('evicts nothing from a tree that holds no entry', async () => {
     const tree = WriteOutcomeLedgerTree.empty(new InMemoryGraphAdapter({ clock: { now: () => 1 } }));
 
