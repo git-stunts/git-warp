@@ -1,0 +1,98 @@
+import { z } from 'zod';
+import CostDisplacement, { NET_STOP_RATIO } from './CostDisplacement.ts';
+import WorkloadCost, { WORKLOAD_COST_WIRE } from './WorkloadCost.ts';
+
+const RUNS_WIRE = z.object({ baseline: WORKLOAD_COST_WIRE.array(), candidate: WORKLOAD_COST_WIRE.array() }).strict();
+
+function bytes(value: number): string {
+  return value.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+function signed(value: number): string {
+  if (value === 0) {
+    return bytes(0);
+  }
+  return `${value > 0 ? '+' : ''}${bytes(value)}`;
+}
+
+function percent(ratio: number): string {
+  return `${ratio > 0 ? '+' : ''}${(ratio * 100).toFixed(2)}%`;
+}
+
+/**
+ * The cost displacement ledger of #816: one CostDisplacement per workload,
+ * each candidate matched to the baseline of the same workload. Every
+ * workload is judged on its own, so an improvement in one cannot hide a
+ * regression in another.
+ */
+export default class SelectionCostLedger {
+  readonly entries: readonly CostDisplacement[];
+
+  constructor(baseline: readonly WorkloadCost[], candidate: readonly WorkloadCost[]) {
+    const byName = new Map(baseline.map((cost) => [cost.workload, cost]));
+    if (byName.size !== baseline.length || new Set(candidate.map((cost) => cost.workload)).size !== candidate.length) {
+      throw new RangeError('A cost run names a workload more than once');
+    }
+    if (candidate.length === 0 || candidate.length !== baseline.length) {
+      throw new RangeError('The baseline and candidate runs must measure the same workloads');
+    }
+    this.entries = Object.freeze(candidate.map((cost) => {
+      const matched = byName.get(cost.workload);
+      if (matched === undefined) {
+        throw new RangeError(`Workload ${cost.workload} has no matched baseline`);
+      }
+      return new CostDisplacement(matched, cost);
+    }));
+    Object.freeze(this);
+  }
+
+  /** The ledger of a baseline run and a candidate run, given as one JSON object `{"baseline": [...], "candidate": [...]}`. */
+  static fromJson(text: string): SelectionCostLedger {
+    const runs = RUNS_WIRE.parse(JSON.parse(text));
+    return new SelectionCostLedger(
+      runs.baseline.map((fields) => new WorkloadCost(fields)),
+      runs.candidate.map((fields) => new WorkloadCost(fields)),
+    );
+  }
+
+  /** The representative workloads whose net regression stops the slice. */
+  get stops(): readonly CostDisplacement[] {
+    return this.entries.filter((entry) => entry.stops);
+  }
+
+  /** The ledger as Markdown tables: the displacement, then the tail write beside the mean. */
+  markdown(): string {
+    const ledger = this.entries.map((entry) => `| ${entry.workload} | ${entry.candidate.role} | ${bytes(entry.baseline.total)} | `
+      + `${signed(entry.addedPlane)} | ${signed(-entry.eliminatedNonPlane)} | ${signed(entry.net)} | ${percent(entry.netRatio)} | `
+      + `${bytes(entry.candidate.total)} | ${entry.stops ? 'stop' : 'pass'} |`);
+    const tail = this.entries.map((entry) => `| ${entry.workload} | ${String(entry.candidate.writes)} | `
+      + `${bytes(entry.baseline.total)} → ${bytes(entry.candidate.total)} | ${bytes(entry.baseline.p95)} → ${bytes(entry.candidate.p95)} | `
+      + `${bytes(entry.baseline.p99)} → ${bytes(entry.candidate.p99)} | ${bytes(entry.baseline.max)} → ${bytes(entry.candidate.max)} |`);
+    return [
+      `Cost displacement, bytes per write (stop: a representative workload's net above +${String(NET_STOP_RATIO * 100)}%)`,
+      '',
+      '| Workload | Role | Baseline write | Added plane | Eliminated non-plane | Net | Net % | Candidate write | Rule |',
+      '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+      ...ledger,
+      '',
+      'Write cost, mean and tail, baseline → candidate (bytes per write)',
+      '',
+      '| Workload | Writes | Mean | p95 | p99 | Max |',
+      '| --- | ---: | ---: | ---: | ---: | ---: |',
+      ...tail,
+      '',
+      'Components, bytes per write, baseline → candidate (diagnostics only)',
+      '',
+      '| Workload | Category | Baseline | Candidate |',
+      '| --- | --- | ---: | ---: |',
+      ...this.entries.flatMap((entry) => components(entry)),
+      '',
+    ].join('\n');
+  }
+}
+
+function components(entry: CostDisplacement): string[] {
+  const names = [...new Set([...entry.baseline.categories.keys(), ...entry.candidate.categories.keys()])].sort();
+  return names.map((name) => `| ${entry.workload} | ${name} | ${bytes(entry.baseline.categories.get(name) ?? 0)} | `
+    + `${bytes(entry.candidate.categories.get(name) ?? 0)} |`);
+}
