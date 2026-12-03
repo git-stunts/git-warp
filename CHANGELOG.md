@@ -617,6 +617,21 @@ that the maintainer accepted for this release
   again from the writer chains. A revert does not undo layout 5: older code refuses a layout-5 head,
   so a revert needs the same deletion. No published release wrote layout 4. See
   [Selection blocks](docs/topics/retained-manifests.md#selection-blocks).
+- Index cone edges by direction and label in the selection plane
+  ([#816](https://github.com/git-stunts/git-warp/issues/816), slice S2). Three edge indexes
+  replace the adjacency pages: `out/<node>`, `in/<node>` and `label/<label>`, each a set of edge
+  add-dots kept in the same blocks and directories as the liveness index. Their members only grow,
+  so every fold order writes the same bytes. Node records no longer carry degrees, so an edge add
+  no longer rewrites its two endpoint node records. A neighbourhood read now intersects each
+  adjacency block with the liveness block over the same ordinals, and resolves the live ordinals
+  through the dot address pages. A marked block that is absent or has no members, or an edge that is
+  not incident to its node, refuses with `E_CONE_RECORD_CORRUPT`. Edge labels are the only label
+  concept; no property values are indexed in v21.0.0. On the F1 workload the whole write falls from
+  6,520.5 to 6,237.0 bytes per write (−4.35%). The added plane cost (+1,153.1) is smaller than the
+  non-plane cost it removes (−1,436.6). `npm run test:selection-cost -- <baseline-ref>` prints this cost
+  displacement ledger for each representative workload. The record trie moves to layout 6. A
+  layout-5 cone head refuses with `E_CONE_LAYOUT_UNSUPPORTED` and needs the same deletion of the
+  lane's clone-local cone refs as layout 4. No published release wrote layout 5.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
   `warp.as(writer).execute(intent)`: cone writes through durable observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns

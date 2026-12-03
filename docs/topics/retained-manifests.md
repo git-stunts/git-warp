@@ -2,7 +2,7 @@
 
 > **Status:** Internal in the unreleased v21.0.0 line ([#815](https://github.com/git-stunts/git-warp/issues/815), [#816](https://github.com/git-stunts/git-warp/issues/816)). No public API exposes these types yet. This page is the contract for their consumers, such as the Roaring selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) and recursive graph references ([#819](https://github.com/git-stunts/git-warp/issues/819)).
 
-A retained graph manifest is the cone basis seen as the one retained representation of a graph at a writer frontier. It adds no second persisted format. The selection plane is one more record family of the same record trie (layout 5, see [Selection blocks](#selection-blocks)), not a second root.
+A retained graph manifest is the cone basis seen as the one retained representation of a graph at a writer frontier. It adds no second persisted format. The selection plane is one more record family of the same record trie (layout 6, see [Selection blocks](#selection-blocks)), not a second root.
 
 ```text
 RetainedGraphManifest
@@ -76,7 +76,16 @@ A writer that exhausts a segment continues in the next segment. No global limit 
 
 ## Selection blocks
 
-The liveness selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816), slice S1) keeps, for each OR-Set, the set of live ordinals in the `selection` record family of the record trie. The fold keeps it current; no reader uses it yet (#816 S4).
+The selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) keeps sets of ordinals in the `selection` record family of the record trie. The fold keeps every index current. Each index has its own blocks and its own directory:
+
+| Index | Its members | Since |
+| --- | --- | --- |
+| `live` | For each OR-Set, the live ordinals | S1 |
+| `out/<node>` | Every edge add-dot whose edge starts at the node | S2 |
+| `in/<node>` | Every edge add-dot whose edge ends at the node | S2 |
+| `label/<label>` | Every edge add-dot whose edge has that label | S2 |
+
+The three edge indexes replace the adjacency pages, and node records no longer carry degrees. Edge index members only grow: an edge add-dot joins its indexes once, when the dot gets its owner, and never leaves them. A remove changes only the `live` index. The edge labels are the only label concept. There is no node-label index, and no index of property values in v21.0.0.
 
 **Geometry.** Selection geometry v1, "chunk 65536, block 1024", cuts each 2^32 ordinal segment of ordinal geometry v1 into chunks of 65,536 local ordinals, the unit the directory lists, and stores each chunk in up to 64 blocks of 1,024 ordinals, one record each. A 256-counter dot page lies inside exactly one block.
 
@@ -84,14 +93,16 @@ The liveness selection plane ([#816](https://github.com/git-stunts/git-warp/issu
 | --- | --- |
 | Chunk | `floor(local / 65536)` inside the ordinal's segment |
 | Block | `floor((local mod 65536) / 1024)` inside the chunk; the block offset is `local mod 1024` |
-| Block record | One per OR-Set, writer, segment, chunk and block. Its members are stored as one canonical bitset of exactly 128 bytes: bit `i mod 8` of byte `floor(i / 8)`, least significant bit first, is block offset `i`. Every block record has the same size, and one set of members always gives the same bytes. The stored form is not a Roaring serialization |
+| Block record | One per index, OR-Set, writer, segment, chunk and block. An edge index holds only the edge OR-Set. Its members are stored as one canonical bitset of exactly 128 bytes: bit `i mod 8` of byte `floor(i / 8)`, least significant bit first, is block offset `i`. Every block record has the same size, and one set of members always gives the same bytes. The stored form is not a Roaring serialization |
 | Live dot | An add tagged an element with the dot, and no remove of that element named it. A dot that two adds tagged is live while one of them is; resolution then refuses it with `E_RETAINED_ADDRESS_DUPLICATE` |
-| Block exists | When its block has at least one dot with an owner. Its members are the live dots and can be none, because the record trie never removes a record. An absent block is an empty set |
-| Directory | One per OR-Set: the chunks that have at least one dot with an owner, sorted by writer, segment and chunk, 256 to a page, densely packed. Each entry carries a 64-bit mask of the chunk's blocks that have a live member, so a reader opens only those blocks. A reader opens page 0, 1, 2 and on until one is absent |
+| Block exists | A `live` block exists when its block has at least one dot with an owner. Its members are the live dots and can be none, because the record trie never removes a record. An edge index block exists when it has a member, and it always has one. An absent block is an empty set |
+| Directory | One per index and OR-Set: the chunks that have a block of that index, sorted by writer, segment and chunk, 256 to a page, densely packed. Each entry carries a 64-bit mask of the chunk's blocks that have a member (for `live`, a live member), so a reader opens only those blocks. A reader opens page 0, 1, 2 and on until one is absent |
 
-Owners only grow and the live set is a function of the folded patches, so the block records, their members, the directory entries and their masks do not depend on fold order: every fold order writes the same bytes. A remove folded before its add makes no block; when the add comes, the block appears, empty, exactly as after add then remove.
+Owners only grow, the live set is a function of the folded patches, and edge index members only grow, so the block records, their members, the directory entries and their masks do not depend on fold order: every fold order writes the same bytes. A remove folded before its add makes no block; when the add comes, the block appears, empty, exactly as after add then remove.
 
-**What a fold writes.** A patch rewrites only the blocks whose dot pages it changes: one 128-byte bitset and its framing for each. A patch that changes no dot page, for example one that only sets properties, writes no selection record. The directory changes in two cases. When a chunk gets its first dot with an owner, the new entry is inserted and the pages from its position to the end are rewritten. When a block gains its first live member or loses its last, the entry's mask changes and only that entry's page is rewritten. When 4,096 writers that each hold one chunk are listed, the first dot of a new writer that sorts first rewrites all 17 pages of the 4,097-entry directory. That patch writes 20 records whatever the writer ids are. The directory pages are 181,354 bytes with writer ids of the form git-warp generates (`w_` and 26 characters), and 83,022 bytes with 5-character ids; each entry's 8-byte mask is included. Strand writer ids are longer, so their pages are larger. The fold session never holds more than 4,096 staged records, block and directory records included: it writes them through as soon as it holds that many, also between two records of one patch.
+**What a fold writes.** A patch rewrites only the blocks whose dot pages it changes: one 128-byte bitset and its framing for each. A patch that changes no dot page, for example one that only sets properties, writes no selection record. The directory changes in two cases. When a chunk gets its first dot with an owner, the new entry is inserted and the pages from its position to the end are rewritten. When a block gains its first live member or loses its last, the entry's mask changes and only that entry's page is rewritten. When 4,096 writers that each hold one chunk are listed, the first dot of a new writer that sorts first rewrites all 17 pages of the 4,097-entry directory. That patch writes 20 records whatever the writer ids are. The directory pages are 181,354 bytes with writer ids of the form git-warp generates (`w_` and 26 characters), and 83,022 bytes with 5-character ids; each entry's 8-byte mask is included. Strand writer ids are longer, so their pages are larger.
+
+An edge add writes, beside its `live` block, one block of each of its three edge indexes, `out/<from>`, `in/<to>` and `label/<label>`, and the directory page of each index whose entry is new or whose mask changes. It writes no node record: an edge add no longer rewrites its endpoints. A remove writes no edge index record. The directory worst case of an index is the same as for `live`. When 4,096 writers have each added one edge into one hub node under one label, the first edge of a new writer that sorts first rewrites all 17 pages of three directories: `live`, `in/<hub>` and `label/<label>`. That write is 545,782 bytes, of which 544,266 bytes are directory pages (`npm run test:selection-cost`, workload `hub-first-writer`). The S1 layout wrote about a third of that for the same write, in its `live` directory. The fold session never holds more than 4,096 staged records, block and directory records included: it writes them through as soon as it holds that many, also between two records of one patch.
 
 **Page limits.**
 
@@ -104,12 +115,24 @@ Owners only grow and the live set is a function of the folded patches, so the bl
 
 The codec decodes a block bitset by length and bit position only; no WASM code reads stored selection records. `npm run test:selection-memory` folds two generated histories under a 384 MiB container limit and reports the peak staged records and the peak RSS. The `roaring-wasm` conditions of the #816 decision record (D10) apply to the bitmaps that later slices build in memory, not to stored blocks.
 
+**Neighbourhood reads.** `ConeReader.neighbourhoodRecords` reads a node's live incident edges through the plane, in two passes: one for `out/<node>`, one for `in/<node>`. Each pass reads the index's directory pages over the edge OR-Set, then the blocks that the masks mark and the `live` blocks over the same ordinals, in one batch. It keeps the ordinals that are in both, block by block. It then reads each kept ordinal's dot page (#815) and resolves the ordinal to its edge. No Roaring or WASM code is involved: the read merges stored 128-byte blocks. Each pass gives its edges in ordinal order, so the result does not depend on fold order. The neighbourhood's `selectionKeys` name every directory page, block and dot page the read opened, the absent page that ends each directory included.
+
+**Cost accounting.** The [#816 ruling of 2026-12-03](https://github.com/git-stunts/git-warp/issues/816#issuecomment-7384541200) judges the plane by the net cost of the whole write, against a matched baseline, on each representative workload. A workload stops a slice when its mean write grows by more than 10%. The cost of the selection records alone is a diagnostic. The original rule compared the selection bytes with the bytes outside the plane. That boundary stopped being useful in S2: the edge indexes made the plane larger, but they also removed the adjacency pages and the endpoint node rewrites outside the plane. On F1 the plane grew from 437.6 to 1,590.7 bytes per write, and the bytes outside it fell from 6,082.9 to 4,646.3, so the whole write fell by 4.35%. The old ratio counted the moved cost against the plane and did not count the saving. `npm run test:selection-cost -- <baseline-ref>` builds one COPY image from `HEAD`, measures each workload on `HEAD`'s `src/`, then on the baseline's `src/` with the same measurement code. It then prints the cost displacement ledger:
+
+- the added plane cost, the eliminated non-plane cost and the net cost per write of each workload;
+- the p95, p99 and maximum write beside the mean;
+- the bytes per write of each record category.
+
+It exits 1 when a representative workload stops. The workloads are F1 (one writer, 30,000 patches, last 2,000 writes measured), `history-8w` (the eight-writer S1 history, 2,000 patches), `margins` (the cone showcase shape, 2,000 saves after the load) and the `hub-first-writer` worst case, which is a diagnostic.
+
 **Refusals.**
 
 | Code | When |
 | --- | --- |
 | `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | A stored block bitset is not exactly 128 bytes, or a stored directory mask is not exactly 8 bytes |
 | `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | The directory marks a block live whose record is absent, or a block exists whose chunk the directory does not list, found when the fold next writes that block and the write moves the directory; or the directory pages are not densely packed in ascending order, found when the fold next changes that OR-Set's directory. See [Consistency checks](#consistency-checks) for what S1 does not detect |
+| `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | A neighbourhood read finds an edge index directory whose pages are not densely packed in ascending order, a block that a mask marks whose record is absent or has no members, or an edge in `out/<node>` or `in/<node>` that does not start or end at that node |
+| `E_RETAINED_ADDRESS_MISSING`, `E_RETAINED_ADDRESS_DUPLICATE` | A neighbourhood read resolves a live ordinal whose dot page has no owner for it, or more than one |
 | `E_CONE_RECORD_INVALID` (`ConeRecordError`) | A block's offsets do not ascend inside the block, or name counter 0, or its index is outside the chunk; a directory mask names a block outside the chunk; a directory page lists no entry, more than 256, or entries out of order |
 | `E_RETAINED_GEOMETRY_UNSUPPORTED` | A block or directory page to encode is of a selection geometry other than v1 |
 
@@ -121,7 +144,7 @@ The fold checks a block against its directory entry only when it next writes tha
 - a block with live members whose mask bit is clear;
 - a block with live members whose chunk the directory does not list.
 
-The reader of #816 S4 must refuse a block that its mask marks when that block is absent or has no members. A mask that leaves out a live block cannot be found by a reader that opens only the masked blocks, so S4 or a later slice must own a separate consistency check for that shape.
+The S2 neighbourhood read refuses an edge index block that its mask marks when that block is absent or has no members. An absent `live` block over the same ordinals reads as no live members, as the table above says. The reader of #816 S4 must refuse the same shapes for the indexes it reads. A mask that leaves out a block cannot be found by a reader that opens only the masked blocks, so S4 or a later slice must own a separate consistency check for that shape.
 
 ## Refusals
 
@@ -146,7 +169,7 @@ Every refusal is a typed `WarpError`. The codes this contract owns are `Retained
 | `E_CRDT_INVALID_COUNTER` (`CrdtError`) | The ordinal's counter is not a positive safe integer |
 | `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | The basis tree's `records` entry is not a tree, the records root or a trie directory below it is not a tree, or a stored record or page does not decode or does not match its trie path. Opening the manifest refuses the first case; the others refuse at the first read. The `cone/retained` ring is read through the same check, so one such entry refuses `retained(lane)` as a whole |
 | `E_CONE_RECORD_INVALID` (`ConeRecordError`) | The identifier of an `edge` lookup is not an encoded edge key |
-| `E_CONE_LAYOUT_UNSUPPORTED` (`ConeRecordError`) | The basis head or a retained entry uses another record-trie layout, layout 4 included. A write to that lane throws this error and stores nothing: no writer-chain commit and no attempt ref. The application must submit the write again after the recovery in [Upgrade and recovery](#upgrade-and-recovery) |
+| `E_CONE_LAYOUT_UNSUPPORTED` (`ConeRecordError`) | The basis head or a retained entry uses another record-trie layout, layouts 4 and 5 included. A write to that lane throws this error and stores nothing: no writer-chain commit and no attempt ref. The application must submit the write again after the recovery in [Upgrade and recovery](#upgrade-and-recovery) |
 | `E_CBOR_DECODE_BOUNDS` (`MessageCodecError`) | The basis frontier blob does not decode |
 | `E_CONE_STORE_UNAVAILABLE` (`ConeStoreUnavailableError`) | The store could not be reached. This is not corruption, so the caller may retry |
 
@@ -161,16 +184,16 @@ The commitment is BLAKE3 over these fields, in order. Each field is written as i
 5. `frontier N`, where N is the number of writers
 6. for each writer, in writer-id order: the writer id, the patch sha, and the Lamport clock in decimal
 
-The record-trie root is not committed. In a CRDT the frontier fixes the logical state, and ordinals derive only from writer chains. The root is a physical artifact of fold order: adjacency pages keep arrival order until #1044 slice 1. So a live clone and a rebuild at the same frontier share one commitment, and a pin survives recovery.
+The record-trie root is not committed. In a CRDT the frontier fixes the logical state, and ordinals derive only from writer chains. The root is a physical artifact, and schema 1 does not prove it independent of fold order. Layout 6 removed the adjacency pages, which kept arrival order; #1044 slice 1 owns the canonical basis commitment. So a live clone and a rebuild at the same frontier share one commitment, and a pin survives recovery.
 
 The manifest commitment is not the basis commitment that [#1044](https://github.com/git-stunts/git-warp/issues/1044) slice 1 owns. That one is a digest over record digests.
 
 ## Upgrade and recovery
 
-- A **layout-5** cone head opens as a schema-1 manifest. A layout-5 head is what this release writes.
-- A head or retained entry of an older layout (1 to 4) refuses with `E_CONE_LAYOUT_UNSUPPORTED`. Layout 4 has no selection blocks (#816), so a selection over it would read every chunk as empty. Nothing rebuilds such a head automatically. A write to the lane throws the refusal and stores nothing, so the application must submit it again after the recovery. Delete the clone-local cone refs of the lane: `refs/warp/<graph>/cone/head`, the strand refs under `refs/warp/<graph>/cone/strands/`, and `refs/warp/<graph>/cone/retained`, whose layout-4 entries also refuse. git-warp then folds the lane again from the writer chains, as [operations](../operations/README.md) describes for a damaged cone head. Writer chains are not changed. No published release wrote layout 4: the latest release, v20.0.0, has no cone record store, so only repositories that ran unreleased v21 code have layout-4 heads.
-- A revert does not undo layout 5. Code from before layout 5 refuses a layout-5 head with `E_CONE_LAYOUT_UNSUPPORTED`, so after a revert the operator deletes the same cone refs again, and the lane folds again under the reverted code. The writer chains are not changed in either direction.
-- The layout marker is part of the schema-1 commitment, so a manifest of a layout-5 basis has another commitment than the layout-4 manifest at the same frontier. A pin made under layout 4 refuses with `E_RETAINED_MANIFEST_MISMATCH`. Pin it again; ordinals do not change.
+- A **layout-6** cone head opens as a schema-1 manifest. A layout-6 head is what this release writes.
+- A head or retained entry of an older layout (1 to 5) refuses with `E_CONE_LAYOUT_UNSUPPORTED`. Layout 4 has no selection blocks (#816), so a selection over it would read every chunk as empty. Layout 5 has adjacency pages and node degrees but no edge indexes, so a neighbourhood read over it would find no edges. Nothing rebuilds such a head automatically. A write to the lane throws the refusal and stores nothing, so the application must submit it again after the recovery. Delete the clone-local cone refs of the lane: `refs/warp/<graph>/cone/head`, the strand refs under `refs/warp/<graph>/cone/strands/`, and `refs/warp/<graph>/cone/retained`, whose older entries also refuse. git-warp then folds the lane again from the writer chains, as [operations](../operations/README.md) describes for a damaged cone head. Writer chains are not changed. No published release wrote layout 4 or 5: the latest release, v20.0.0, has no cone record store, so only repositories that ran unreleased v21 code have such heads (ruling M3 on #816 allows this refusal only before v21.0.0).
+- A revert does not undo layout 6. Code from before layout 6 refuses a layout-6 head with `E_CONE_LAYOUT_UNSUPPORTED`, so after a revert the operator deletes the same cone refs again, and the lane folds again under the reverted code. The writer chains are not changed in either direction.
+- The layout marker is part of the schema-1 commitment, so a manifest of a layout-6 basis has another commitment than a layout-4 or layout-5 manifest at the same frontier. A pin made under an older layout refuses with `E_RETAINED_MANIFEST_MISMATCH`. Pin it again; ordinals do not change.
 - Manifests and bases are derived, clone-local state. To recover, rebuild from the writer chains. The commitment at the same frontier is unchanged, so pins still resolve.
 - Schema 2 will add #1044 slice 1's canonical basis commitment to the preimage. Schema-1 pins then fail with `E_RETAINED_MANIFEST_MISMATCH`. Pin them again; ordinals do not change, so no data is lost.
 - Schema 1 cannot detect a records root that is not the fold of its frontier, for example a stale graft or a store defect. A pin resolves under that root without refusal. Structural corruption still refuses (`E_CONE_RECORD_CORRUPT`, `E_MISSING_OBJECT`). Detection arrives with schema 2, which commits to #1044 slice 1's basis commitment over record digests.
