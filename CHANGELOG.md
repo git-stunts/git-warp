@@ -525,6 +525,20 @@ that the maintainer accepted for this release
 
 ### Added
 
+- Graph references and the `ReferenceAttach` patch operation
+  ([#819](https://github.com/git-stunts/git-warp/issues/819), ruling on
+  [#1200](https://github.com/git-stunts/git-warp/issues/1200#issuecomment-7370863471)). An owned
+  reference pins a child graph manifest. A live reference names an external locator. An owned
+  attach records a grow-only ownership fact and reasserts the owner's structural closure with
+  fresh membership dots. Removal, clearing, property reclamation and compaction do not remove
+  the fact. A live attach is last-writer-wins per slot. A slot with different owned targets
+  reads as a `ReferenceSlotPlurality` obstruction. The patch builder refuses a removal that
+  would invalidate an observed ownership fact, including endpoint, cascading and bulk removal
+  (`ReferenceOwnershipError`). Checkpoints that hold references use `full-v8`; a state with no
+  reference keeps its `full-v7` bytes. Older readers refuse the operation explicitly. Owned
+  admission stays closed (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`) until #821 retains the referenced
+  manifests. The CBOR full-state codec and the cone fold refuse references until their record
+  family exists. See `docs/topics/structural-attachments.md`.
 - The `/testing` harness has a stated v21 contract
   ([#1250](https://github.com/git-stunts/git-warp/issues/1250), decided on
   [#1122](https://github.com/git-stunts/git-warp/issues/1122)): a new real-Git repository

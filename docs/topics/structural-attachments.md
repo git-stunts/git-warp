@@ -53,6 +53,76 @@ A batch is validated against one captured immutable basis. Publication against a
 
 Canonical transport of a preserved attachment commutes with its independent local update in the reference projection. This does not establish the full Paper II theorem: production DPOI rule/match validation, typed graph isomorphism, interface/gluing conditions, scheduler completeness, tick-event posets, persistence and failure recovery remain outside this proof. No claim of Paper II compliance follows from these witnesses or ordinary CRDT convergence.
 
+## Graph references and ownership facts (#819)
+
+The [#1200 ruling](https://github.com/git-stunts/git-warp/issues/1200#issuecomment-7370863471) amends this contract for graph references. Where this page and the ruling differ, the ruling wins.
+
+### Owner reassertion (amendment 2)
+
+An owned attach (`ReferenceAttach`) asserts an ownership fact and fresh membership dots for the owner's minimum structural closure:
+
+- a node owner: one dot for the node;
+- an edge owner: one dot for each endpoint, then one for the edge.
+
+The writer mints these dots in the patch builder. The reducer adds them and records no birth event, so:
+
+- a property that a concurrent removal reclaimed stays reclaimed;
+- an incident edge that the attach did not name is not restored;
+- replay of the same patch adds the same dots, so it changes nothing;
+- materialization never mints a dot.
+
+Each fact keeps the owner dots that the attach observed and asserted. A node or edge identifier that is used again later does not take over a fact.
+
+Ownership facts are a grow-only relation beside membership, keyed by attachment identity. They are not a property register. Removal, clear, replacement, property reclamation and compaction never remove a fact (amendment 4). The relation goes into the `full-v8` checkpoint. A state with no reference keeps its `full-v7` bytes.
+
+Live references stay last-writer-wins registers per slot, ordered by event id.
+
+### Slot reads (amendment 3)
+
+A singular slot read never selects a winner among different owned targets:
+
+- different owned targets give a `ReferenceSlotPlurality` obstruction;
+- identical owned targets are deduplicated in the read, and every fact stays in the history;
+- an owned fact takes precedence over a live value in the same slot, and the read discloses the live value.
+
+### Local admission (amendment 5)
+
+The patch builder refuses, with `ReferenceOwnershipError`, a write that would invalidate a position that bears an observed ownership fact. This includes facts attached earlier in the same write. The refused writes are:
+
+- removal of an owner node or owner edge;
+- removal of an endpoint of an owner edge, including the cascade of a node removal;
+- every removal call of a bulk or cascading operation.
+
+The refusal happens before the write records the operation, so a refused transaction publishes nothing. Admission checks only what the writer observed. A concurrent removal that did not observe the fact is admitted, and the join keeps the owner alive through the reassertion dots (S4).
+
+### Validity layers (M5)
+
+This page does not promise global stale-basis refusal. The ruling separates four layers:
+
+| Validity | Enforcement |
+| --- | --- |
+| Writer-tip validity | Ref compare-and-swap on the writer's own ref. It is not global stale-basis protection. |
+| Observed structural validity | Local admission in the patch builder |
+| Concurrent-history reconciliation | CRDT join |
+| Deterministic materialization | Canonical state interpretation |
+
+The stale-basis outcome in "Conflicts, atomicity and receipts" applies to the reference model's captured basis. For graph references, a writer refuses only what it observed. A concurrent write is reconciled by the join, not refused.
+
+### Receipts (M4)
+
+A `ReferenceAttach` tick receipt is a final historical fact. An owned attach reports applied, or redundant when its fact is already present. A live attach reports applied, or superseded by the winning event. A removal receipt names only the membership dots that its writer observed. It does not promise that the owner is globally absent. A later read at a new causal cut discloses plurality that was found after the write. It does not change the historical receipt.
+
+### Enforcement status
+
+| Behavior | Status |
+| --- | --- |
+| Ownership facts, owner reassertion, slot projection, local admission | Enforced in the patch builder and the reducer |
+| Older readers | Refuse the operation explicitly. The v20 reducer refuses it with `E_PATCH_UNKNOWN_OP`, and the v20 patch decoder refuses it as malformed. |
+| Owned admission | Closed. `OWNED_REFERENCE_ADMISSION_OPEN` is `false` until #821 retains the referenced manifests (amendment 9). Live admission works. |
+| Checkpoints | `full-v8` holds the relation. The CBOR full-state codec and the cone record trie refuse a state with references until their record family exists. |
+| Session replay and checkpoint fact streams | Refuse the operation (fail closed) |
+| Retention and doctor | Owned by #821 |
+
 ## Executable contract witnesses
 
 `test/unit/specs/StructuralAttachments.test.ts` runs through the existing stable unit shard and normal unit CI. Its model under `test/helpers/structuralAttachments/` is test-only, immutable, and finite; it projects ownership positions and containment links rather than implementing graph-reference storage or a full typed open graph rewriting engine. The mutation candidates do not create new containment links; admission of a supplied complete ownership forest is checked separately.
