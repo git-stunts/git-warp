@@ -147,6 +147,11 @@ describe('a plural write saves its races before it arms', () => {
       read: (id) => fixture.journal.read(id),
       remove: (id) => fixture.journal.remove(id),
       list: (limit) => fixture.journal.list(limit),
+      markReported: (id, commit) => fixture.journal.markReported(id, commit),
+      readOutcome: (id) => fixture.journal.readOutcome(id),
+      finalize: (record, outcome) => fixture.journal.finalize(record, outcome),
+      attemptsOf: (writer) => fixture.journal.attemptsOf(writer),
+      usage: () => fixture.journal.usage(),
     };
     const publisher = new ConeWritePublisher({
       graph: 'g', clock: () => 1, custody, journal, attempts: { next: () => ATTEMPT },
@@ -297,6 +302,9 @@ describe('the journal keeps a record\'s races', () => {
       readRef: (ref) => Promise.resolve(refs.get(ref) ?? null),
       deleteRef: (ref) => { refs.delete(ref); return Promise.resolve(); },
       readRefTargets: () => Promise.resolve(new Map(refs)),
+      compareAndSwapRef: () => Promise.reject(new Error('this journal test never finalizes')),
+      writeTree: () => Promise.reject(new Error('this journal test never finalizes')),
+      readTreeObjectEntries: () => Promise.reject(new Error('this journal test never finalizes')),
     };
   }
 
@@ -312,7 +320,7 @@ describe('the journal keeps a record\'s races', () => {
     const read = await journal(store).read(ATTEMPT);
 
     const [blob] = [...store.blobs.values()];
-    expect(codec.decode(blob ?? new Uint8Array())).toMatchObject({ version: 2 });
+    expect(codec.decode(blob ?? new Uint8Array())).toMatchObject({ version: 3, sequence: null, outcome: null });
     expect(read?.races.map(wire)).toEqual(saved.races.map(wire));
     expect(read === null ? null : publishedWriteCore('g', read, COMMIT).outcome()).toEqual(publishedWriteCore('g', saved, COMMIT).outcome());
   });

@@ -8,6 +8,7 @@ import type WarpAccessDenied from '../domain/api/WarpAccessDenied.ts';
 export type AuthoredWarpBackend = {
   execute(writer: string, input: WriteIntentInput): Promise<WriteReceipt>;
   reconcile(writer: string, attempt: string): Promise<WriteReceipt | null>;
+  attempts(writer: string): Promise<readonly string[] | WarpAccessDenied>;
   stage(writer: string, content: { readonly content: string; readonly metadata: ContentMetadataInput | undefined }): Promise<StagedContent | WarpAccessDenied>;
 };
 
@@ -42,25 +43,31 @@ export default class AuthoredWarp {
    * `cause` is the store's failure when it could not answer. A cone store that did not open
    * rejects with that store's own error, passed through and not classified. Nothing was
    * published in either case, so calling again is safe.
-   * A process that dies here leaves no receipt, and no way yet to ask what became of the write.
+   * A process that dies here leaves no receipt. Once the attempt's record is saved, `attempts`
+   * lists it, and `reconcile` answers what became of the write (#1074).
    */
   async execute(input: WriteIntentInput): Promise<WriteReceipt> {
     return await this.#backend.execute(this.writer, input);
   }
 
   /**
-   * Asks again what became of an indeterminate or unretained write's `attempt`. Ask again
-   * while it stays so; a final answer is given once. The requirement `publication-walk-exhausted`
-   * is the exception: the attempt's predecessor lies more than 4,096 commits behind its writer's
-   * tip, this call runs the same bounded probe and returns the same indeterminate answer unless custody
-   * already holds the outcome, and nothing resolves such an attempt yet. An unretained answer
-   * that names the attempt saves its commit on the record, marked `reported` as `execute` marks
-   * it, so no sweep finishes the attempt before the caller asks again (#1074).
+   * Asks what became of a write's `attempt`, as many times as you like: asking never changes or
+   * consumes the answer (#1074). While the attempt is unresolved the answer is indeterminate or
+   * unretained, and naming the attempt; ask again. Once it is final, the same final receipt comes
+   * back on every ask, from this or a reopened `Warp`, whether `execute`, an earlier `reconcile` or a
+   * sweep finalized it. This clone keeps a final answer until 4,096 later attempts of this graph are
+   * finalized here; then retention can evict it, and the ask answers null. The requirement
+   * `publication-walk-exhausted` is the exception: the attempt's predecessor lies more than 4,096 commits
+   * behind its writer's tip, this call runs the same bounded probe and returns the same indeterminate
+   * answer unless custody already holds the outcome, and nothing resolves such an attempt yet. An
+   * unretained answer that names the attempt saves its commit on the record, marked `reported` as
+   * `execute` marks it, so no sweep finishes the attempt before the caller asks again; the mark is
+   * saved only while the record is still pending.
    *
-   * Null never means that the write did not publish. It means that this call read no record of the
-   * attempt for this writer. Each path to null, and what the caller does (the probes are in #1113;
-   * `docs/operations/README.md`, "When `reconcile` returns `null`", gives the same paths as a table).
-   * If you cannot tell which path applies, act as for a removed record.
+   * Null never means that the write did not publish or that it failed. It means that this call read
+   * no record and no retained outcome of the attempt for this writer. Each path to null, and what the
+   * caller does (`docs/operations/README.md`, "When `reconcile` returns `null`", gives the same paths
+   * as a table). If you cannot tell which path applies, act as for an evicted outcome.
    * - This repository holds no record of the attempt for this writer: its record names another
    *   writer, also when the record is in a layout this build does not read (#1072), or no record of
    *   it was ever saved for this graph in this repository. Whether it published is not known from a
@@ -69,28 +76,17 @@ export default class AuthoredWarp {
    *   writer's `execute` returned for this graph in this repository, and ask in the clone that gave
    *   the receipt.
    * - The access port gives this writer no grant now. The write can have published. The denied call
-   *   does not remove the record. Ask again after access is restored. Meanwhile a sweep can remove a
-   *   record that has no `reported` mark, so if `reconcile` returns null again, act as for a removed
-   *   record (below).
-   * - An earlier `reconcile` of the attempt, in this or another process, gave its final receipt and
-   *   removed the record. The write published or not, as that final receipt said. Use that receipt.
-   *   Without it, act as for the next path.
-   * - The record was removed before the caller got a final receipt. Usually a sweep finished the
-   *   attempt because `execute` could not save the record's `reported` mark, for example because a
-   *   lock that a concurrent `git gc` held on the attempt ref outlasted the retries. A sweep that
-   *   read the record before the mark was saved can do the same. A sweep runs in the first granted
-   *   `execute` or `reconcile` of each `Warp` on the repository. Someone can also delete the ref by
-   *   hand, for example with `git update-ref -d`. The write published or not, and nothing tells the
-   *   caller which. Treat the outcome as unknown: do not submit the intent again until a read of the
-   *   graph shows that its effect is absent. A read shows whether the effect is present, not which
-   *   write made it. An absent effect also does not prove that the write did not publish: a later
-   *   write can have undone it. Submit again only if the intent is still correct for what the graph
-   *   holds now. `Warp` has no read until #1052.
+   *   changes nothing. Ask again after access is restored.
+   * - Retention evicted the final outcome after 4,096 later attempts of this graph were finalized in
+   *   this clone, or someone deleted the attempt or outcome refs by hand. The write published or not,
+   *   and nothing tells the caller which. Treat the outcome as unknown: do not submit the intent again
+   *   until a read of the graph shows that its effect is absent. A read shows whether the effect is
+   *   present, not which write made it. An absent effect also does not prove that the write did not
+   *   publish: a later write can have undone it. Submit again only if the intent is still correct for
+   *   what the graph holds now. `Warp` has no read until #1052.
    * - The record is under `refs/warp/<graph>/write-attempts/`, where only pre-release builds of
    *   `main` saved it; this build does not read there. The record stays, and the write can have
-   *   published. `docs/topics/sync.md` says how to move the ref; then ask again. A sweep can finish
-   *   a moved record that has no `reported` mark, also inside that same call, so if `reconcile`
-   *   returns null, act as for a removed record.
+   *   published. `docs/topics/sync.md` says how to move the ref; then ask again.
    *
    * It rejects if a store read fails: it reads after an attempt exists, so contract section 7
    * governs it, not the pre-permission rule. It also rejects, with code
@@ -100,13 +96,24 @@ export default class AuthoredWarp {
    * writer. It rejects with code `E_WRITE_CORE_MISMATCH`, keeping the record, when the record does
    * not rebuild the receipt core custody retained: the record is altered or corrupt. Report it; the
    * sweep does not yet. Races come from the record alone only when custody holds no settlement;
-   * while custody's copy cannot be compared, the answer is indeterminate, with no races. Its
-   * `publication` names the attempt's commit only when the writer's chain shows that commit now. Like `execute`, a
-   * granted call rejects while this Warp's write path (cone and custody) cannot open, and the
-   * next granted call tries the open again (#1078).
+   * while custody's copy cannot be compared, the answer is indeterminate, with no races, also for a
+   * retained final outcome. Its `publication` names the attempt's commit only when the writer's chain
+   * shows that commit now. Like `execute`, a granted call rejects while this Warp's write path (cone
+   * and custody) cannot open, and the next granted call tries the open again (#1078).
    */
   async reconcile(attempt: string): Promise<WriteReceipt | null> {
     return await this.#backend.reconcile(this.writer, attempt);
+  }
+
+  /**
+   * This writer's attempts that `reconcile` can answer in this repository: unresolved attempts in
+   * attempt-id order, then retained final outcomes in the order they were finalized. Listing never
+   * changes an answer, an order or a count. A writer the access port gives no grant gets its denial
+   * and learns nothing. Like `reconcile`, a granted call opens this Warp's write path first, which
+   * runs one bounded sweep (#1074, #1078).
+   */
+  async attempts(): Promise<readonly string[] | WarpAccessDenied> {
+    return await this.#backend.attempts(this.writer);
   }
 
   /** Stages text for a later attach intent on this Warp, changing nothing in the graph until then. It stages text only. */

@@ -17,9 +17,15 @@ import RetainedObservation from '../custody/RetainedObservation.ts';
 import ObservationAttemptId from '../custody/ObservationAttemptId.ts';
 import type ConeWriteSettlement from './ConeWriteSettlement.ts';
 import type { PublishedAttempt } from './ConeWriteSettlement.ts';
+import RetainedWriteReceipt from '../../api/RetainedWriteReceipt.ts';
 import RetainedWriteCoreMismatchError from '../../errors/RetainedWriteCoreMismatchError.ts';
 import UnsupportedWriteAttemptLayoutError from '../../errors/UnsupportedWriteAttemptLayoutError.ts';
+import type FinalizedWriteAttempt from './FinalizedWriteAttempt.ts';
+import RetainedWriteOutcome from './RetainedWriteOutcome.ts';
+import UnpublishedWriteOutcome from './UnpublishedWriteOutcome.ts';
+import UnretainedWriteOutcome from './UnretainedWriteOutcome.ts';
 import WriteAttemptListing from './WriteAttemptListing.ts';
+import { repairHintsFor } from './WriteRefusalRepairs.ts';
 import { publishedWriteCore } from './writeReceiptCore.ts';
 import type WriteAttemptRecord from './WriteAttemptRecord.ts';
 import { PUBLICATION_PROBE_READS, type default as WritePublicationProbe } from './WritePublicationProbe.ts';
@@ -109,9 +115,12 @@ export default class ConeWriteRecovery {
     }
   }
 
+  /** A pending record whose attempt is already finalized only outlived an interrupted finalization, so it goes. */
   async #swept(record: WriteAttemptRecord): Promise<void> {
     try {
-      if (!record.reported) {
+      if (await this.#journal.readOutcome(record.attemptId) !== null) {
+        await this.#journal.remove(record.attemptId);
+      } else if (!record.reported) {
         await this.#recover(record);
       }
     } catch {
@@ -120,15 +129,22 @@ export default class ConeWriteRecovery {
   }
 
   /**
-   * The current receipt of one writer's attempt, or null if it has no record: already answered, or never this writer's.
+   * The current receipt of one writer's attempt, or null if it has no record: never this writer's, or its finalized
+   * outcome was evicted by later finalizations. A finalized outcome answers the same each time; no read consumes it.
    * Ownership is checked before any refusal, so another writer's record in an unreadable layout also answers null.
    * A record that names no writer this build can read cannot be proved foreign, so it refuses every writer.
    */
   async reconcile(writer: string, attemptText: string): Promise<WriteReceipt | null> {
-    const record = await this.#ownRecord(writer, new ObservationAttemptId(attemptText));
-    if (record === null) {
-      return null;
+    const attemptId = new ObservationAttemptId(attemptText);
+    const finalized = await this.#journal.readOutcome(attemptId);
+    if (finalized !== null) {
+      return finalized.writer === writer ? await this.#answered(finalized) : null;
     }
+    const record = await this.#ownRecord(writer, attemptId);
+    return record === null ? null : await this.#pendingAnswer(record);
+  }
+
+  async #pendingAnswer(record: WriteAttemptRecord): Promise<WriteReceipt> {
     const receipt = await this.#recover(record);
     if (receipt instanceof UnretainedWriteReceipt && receipt.attempt !== null) {
       await this.#keepCommit(record, receipt.publication.toString());
@@ -137,15 +153,39 @@ export default class ConeWriteRecovery {
   }
 
   /**
+   * One writer's attempts that `reconcile` can answer: pending ones in attempt-id order, then retained
+   * finalized ones in finalization order. Listing changes nothing, so it never ages an outcome.
+   */
+  async attempts(writer: string): Promise<readonly string[]> {
+    return await this.#journal.attemptsOf(writer);
+  }
+
+  /**
+   * The receipt of a finalized outcome, rebuilt from its record. A retained one is rebuilt only once custody
+   * shows that it still holds the record's exact core; while custody cannot answer, it is indeterminate.
+   */
+  async #answered({ record, outcome }: FinalizedWriteAttempt): Promise<WriteReceipt> {
+    if (outcome instanceof UnpublishedWriteOutcome) {
+      return this.#unpublished(record, outcome.cause);
+    }
+    if (outcome instanceof UnretainedWriteOutcome) {
+      return this.#settlement.unretained({ record, commit: outcome.commit }, { retention: outcome.retention, attempt: null });
+    }
+    const retained = await this.#retainedAt(record, outcome.coordinate);
+    return retained ?? await this.#settlementUnknown(record);
+  }
+
+  /**
    * An unretained answer tells its caller to ask again, so its record keeps the commit, marked
    * reported as `execute` marks it: a later ask needs no chain read to know the write published.
+   * The mark is saved only while the record is: one that a concurrent sweep finalized stays finalized.
    */
   async #keepCommit(record: WriteAttemptRecord, commit: string): Promise<void> {
     if (record.reported && record.commit === commit) {
       return;
     }
     try {
-      await this.#journal.save(record.asReported(commit));
+      await this.#journal.markReported(record.attemptId, commit);
     } catch {
       // The receipt is still true, and the chain still proves the commit to a later ask.
     }
@@ -193,7 +233,7 @@ export default class ConeWriteRecovery {
       return await this.#finishedUnpublished(record, STALE_PREDECESSOR);
     }
     if (recovered instanceof RetainedObservation) {
-      return await this.#fromCustody({ record, attempt, coordinate: recovered.coordinate });
+      return await this.#fromCustody(record, recovered.coordinate);
     }
     return recovered instanceof ObservationRefused && recovered.reason === 'not-settled'
       ? await this.#fromChain(record, attempt)
@@ -232,21 +272,24 @@ export default class ConeWriteRecovery {
    * Custody settled a publication, and that outranks whatever the chain says now. The record must
    * rebuild exactly the core custody retained, or the receipt would contradict its own Coordinate.
    */
-  async #fromCustody(run: {
-    readonly record: WriteAttemptRecord;
-    readonly attempt: ObservationAttempt;
-    readonly coordinate: ObservationCoordinate;
-  }): Promise<WriteReceipt> {
-    const resolved = await this.#custody.resolve(run.coordinate);
-    return resolved instanceof ResolvedObservation ? await this.#fromResolved(resolved, run) : await this.#settlementUnknown(run.record);
+  async #fromCustody(record: WriteAttemptRecord, coordinate: ObservationCoordinate): Promise<WriteReceipt> {
+    const retained = await this.#retainedAt(record, coordinate);
+    if (!(retained instanceof RetainedWriteReceipt)) {
+      return retained ?? await this.#settlementUnknown(record);
+    }
+    await this.#settlement.finalize(record, new RetainedWriteOutcome({ commit: retained.publication.toString(), coordinate }));
+    return retained;
   }
 
-  async #fromResolved(resolved: ResolvedObservation, run: {
-    readonly record: WriteAttemptRecord;
-    readonly attempt: ObservationAttempt;
-    readonly coordinate: ObservationCoordinate;
-  }): Promise<WriteReceipt> {
-    const { record, attempt, coordinate } = run;
+  /**
+   * The retained receipt custody holds at `coordinate`, or null while custody cannot show it. A retained
+   * core the record does not rebuild rejects: the record is altered or corrupt.
+   */
+  async #retainedAt(record: WriteAttemptRecord, coordinate: ObservationCoordinate): Promise<RetainedWriteReceipt | IndeterminateWriteReceipt | null> {
+    const resolved = await this.#custody.resolve(coordinate);
+    if (!(resolved instanceof ResolvedObservation)) {
+      return null;
+    }
     const commit = resolved.record.publication?.commit;
     if (commit === undefined) {
       return this.#indeterminate(record, RECOVERY_UNAVAILABLE);
@@ -254,8 +297,7 @@ export default class ConeWriteRecovery {
     if (!this.#custody.holdsCore(resolved, publishedWriteCore(this.#graph, record, commit))) {
       throw new RetainedWriteCoreMismatchError(record.attemptId.value);
     }
-    await this.#forget(record);
-    return this.#settlement.retained({ attempt, record, commit }, coordinate);
+    return this.#settlement.retained({ record, commit }, coordinate);
   }
 
   async #fromChain(record: WriteAttemptRecord, attempt: ObservationAttempt): Promise<WriteReceipt> {
@@ -290,7 +332,7 @@ export default class ConeWriteRecovery {
   async #outOfReach(record: WriteAttemptRecord): Promise<IndeterminateWriteReceipt> {
     try {
       if (!record.reported) {
-        await this.#journal.save(record.asReported(null));
+        await this.#journal.markReported(record.attemptId, null);
       }
     } catch {
       // The next sweep finds it out of reach again, and tries again to save that.
@@ -298,17 +340,14 @@ export default class ConeWriteRecovery {
     return this.#indeterminate(record, PUBLICATION_OUT_OF_REACH);
   }
 
-  async #forget(record: WriteAttemptRecord): Promise<void> {
-    try {
-      await this.#journal.remove(record.attemptId);
-    } catch {
-      // The next sweep or reconcile finds this attempt finished and removes the record.
-    }
+  /** Keeps the known-unpublished outcome until retention evicts it, so every later ask gets this same receipt. */
+  async #finishedUnpublished(record: WriteAttemptRecord, cause: string): Promise<UnpublishedWriteReceipt> {
+    await this.#settlement.finalize(record, new UnpublishedWriteOutcome(cause));
+    return this.#unpublished(record, cause);
   }
 
-  async #finishedUnpublished(record: WriteAttemptRecord, cause: string): Promise<UnpublishedWriteReceipt> {
-    await this.#forget(record);
-    return new UnpublishedWriteReceipt({ graph: this.#graph, writer: record.premise.writerId, cause });
+  #unpublished(record: WriteAttemptRecord, cause: string): UnpublishedWriteReceipt {
+    return new UnpublishedWriteReceipt({ graph: this.#graph, writer: record.premise.writerId, cause, repairHints: repairHintsFor(cause) });
   }
 
   /**

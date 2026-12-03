@@ -1,0 +1,325 @@
+import { describe, expect, it, vi } from 'vitest';
+import UnsupportedWriteAttemptLayoutError from '../../../../src/domain/errors/UnsupportedWriteAttemptLayoutError.ts';
+import WriteOutcomeTooLargeError from '../../../../src/domain/errors/WriteOutcomeTooLargeError.ts';
+import ObservationAttemptId from '../../../../src/domain/services/custody/ObservationAttemptId.ts';
+import ObservationBindings from '../../../../src/domain/services/custody/ObservationBindings.ts';
+import ObservationBudget from '../../../../src/domain/services/custody/ObservationBudget.ts';
+import ObservationDependencyClaim from '../../../../src/domain/services/custody/ObservationDependencyClaim.ts';
+import ObservationDigest from '../../../../src/domain/services/custody/ObservationDigest.ts';
+import ObservationPreparation from '../../../../src/domain/services/custody/ObservationPreparation.ts';
+import ObservationQuestion from '../../../../src/domain/services/custody/ObservationQuestion.ts';
+import ObservationWritePremise from '../../../../src/domain/services/custody/ObservationWritePremise.ts';
+import FinalizedWriteAttempt from '../../../../src/domain/services/write/FinalizedWriteAttempt.ts';
+import UnpublishedWriteOutcome from '../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
+import WriteAttemptRecord from '../../../../src/domain/services/write/WriteAttemptRecord.ts';
+import WriteJournalUsage from '../../../../src/domain/services/write/WriteJournalUsage.ts';
+import WriteOutcomeRetention, { WRITE_OUTCOME_RETENTION } from '../../../../src/domain/services/write/WriteOutcomeRetention.ts';
+import { buildWriteAttemptRef, buildWriteOutcomesRef } from '../../../../src/domain/utils/WriteAttemptRefLayout.ts';
+import GitWriteAttemptJournalAdapter, { type WriteAttemptHistory } from '../../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
+import ObservationCustodyCborCodec from '../../../../src/infrastructure/adapters/ObservationCustodyCborCodec.ts';
+import codec from '../../../../src/infrastructure/codecs/CborCodec.ts';
+import InMemoryGraphAdapter from '../../../helpers/InMemoryGraphAdapter.ts';
+
+const custodyCodec = new ObservationCustodyCborCodec(codec);
+const LEDGER = buildWriteOutcomesRef('g');
+const RETAINED = WRITE_OUTCOME_RETENTION.records;
+const OUTCOME = new UnpublishedWriteOutcome('stale-predecessor');
+
+function attemptOf(index: number): string {
+  return index.toString(16).padStart(32, '0');
+}
+
+function recordOf(index: number, writer = 'alice'): WriteAttemptRecord {
+  return new WriteAttemptRecord({
+    preparation: new ObservationPreparation(new ObservationAttemptId(attemptOf(index)), new ObservationBindings({
+      basis: 'c'.repeat(40), observer: `writer:${writer}`, question: new ObservationQuestion('q', 1), purpose: 'p',
+      budget: new ObservationBudget({ records: 1, bytes: 1, work: 1 }), evidence: [], dependencies: ObservationDependencyClaim.NONE,
+      writePremise: new ObservationWritePremise({ intents: new ObservationDigest('b'.repeat(64)), writerId: writer, predecessor: null }),
+    })),
+    admission: 'derived', races: [], occurrences: [], savedAt: index,
+  });
+}
+
+function journalOver(history: InMemoryGraphAdapter, retention?: WriteOutcomeRetention): GitWriteAttemptJournalAdapter {
+  return new GitWriteAttemptJournalAdapter({ graph: 'g', history, codec, custodyCodec, ...(retention === undefined ? {} : { retention }) });
+}
+
+function fixture(retention?: WriteOutcomeRetention): { readonly history: InMemoryGraphAdapter; readonly journal: GitWriteAttemptJournalAdapter } {
+  const history = new InMemoryGraphAdapter({ clock: { now: () => 1 } });
+  return { history, journal: journalOver(history, retention) };
+}
+
+async function saveAndFinalize(journal: GitWriteAttemptJournalAdapter, record: WriteAttemptRecord): Promise<FinalizedWriteAttempt> {
+  await journal.save(record);
+  return await journal.finalize(record, OUTCOME);
+}
+
+/**
+ * Git's object surface with counted object ids and each tree kept as its mktree text: 4,097
+ * finalizations write millions of tree entries, which hashed in-memory objects cannot hold.
+ */
+function leanHistory(): WriteAttemptHistory {
+  const objects = new Map<string, Uint8Array | string>();
+  const refs = new Map<string, string>();
+  const store = (object: Uint8Array | string): string => {
+    const oid = objects.size.toString(16).padStart(40, '0');
+    objects.set(oid, object);
+    return oid;
+  };
+  return {
+    writeBlob: (content) => Promise.resolve(store(content)),
+    readBlob: (oid) => { const blob = objects.get(oid); return blob instanceof Uint8Array ? Promise.resolve(blob) : Promise.reject(new Error(`no blob ${oid}`)); },
+    writeTree: (entries) => Promise.resolve(store(entries.join('\n'))),
+    readTreeObjectEntries: (oid) => {
+      const tree = objects.get(oid);
+      return typeof tree !== 'string' ? Promise.reject(new Error(`no tree ${oid}`)) : Promise.resolve(tree === '' ? [] : tree.split('\n').map((line) => {
+        const [meta = '', name = ''] = line.split('\t');
+        const [mode = '', type = '', entry = ''] = meta.split(' ');
+        return { mode, type, oid: entry, name };
+      }));
+    },
+    readRef: (ref) => Promise.resolve(refs.get(ref) ?? null),
+    updateRef: (ref, oid) => { refs.set(ref, oid); return Promise.resolve(); },
+    deleteRef: (ref) => { refs.delete(ref); return Promise.resolve(); },
+    compareAndSwapRef: (ref, next, expected) => {
+      if ((refs.get(ref) ?? null) !== expected) {
+        return Promise.reject(new Error(`moved ${ref}`));
+      }
+      refs.set(ref, next);
+      return Promise.resolve();
+    },
+    readRefTargets: (prefix) => Promise.resolve(new Map([...refs].filter(([ref]) => ref.startsWith(prefix)))),
+  };
+}
+
+describe('the write outcome ledger retains finalized outcomes by finalization order (#1074 decision A)', () => {
+  it('evicts the earliest-finalized outcome at 4,097 and keeps a slow attempt created first but finalized last', async () => {
+    const journal = new GitWriteAttemptJournalAdapter({ graph: 'g', history: leanHistory(), codec, custodyCodec });
+    const slow = recordOf(0);
+    await journal.save(slow);
+    for (let index = 1; index <= RETAINED; index += 1) {
+      await saveAndFinalize(journal, recordOf(index));
+    }
+
+    const last = await journal.finalize(slow, OUTCOME);
+
+    expect(last.sequence).toBe(RETAINED + 1);
+    expect(await journal.readOutcome(new ObservationAttemptId(attemptOf(1)))).toBeNull();
+    expect((await journal.readOutcome(new ObservationAttemptId(attemptOf(2))))?.sequence).toBe(2);
+    expect((await journal.readOutcome(slow.attemptId))?.sequence).toBe(RETAINED + 1);
+    expect(await journal.usage()).toMatchObject({ pending: 0, finalized: RETAINED, evicted: 1, lastSequence: RETAINED + 1 });
+  });
+
+  it('never counts or evicts pending attempts', async () => {
+    const { journal } = fixture(new WriteOutcomeRetention({ records: 4, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes }));
+    const pending = [recordOf(100), recordOf(101), recordOf(102)];
+    for (const record of pending) {
+      await journal.save(record);
+    }
+    for (let index = 1; index <= 6; index += 1) {
+      await saveAndFinalize(journal, recordOf(index));
+    }
+
+    for (const record of pending) {
+      expect(await journal.read(record.attemptId)).toEqual(record);
+    }
+    expect(await journal.usage()).toMatchObject({ pending: 3, finalized: 4, evicted: 2, lastSequence: 6 });
+  });
+
+  it('keeps the first outcome and sequence when an attempt is finalized again', async () => {
+    const { journal } = fixture();
+    const first = await saveAndFinalize(journal, recordOf(1));
+
+    const again = await journal.finalize(recordOf(1), new UnpublishedWriteOutcome('attempt-cancelled'));
+
+    expect(again).toEqual(first);
+    expect((await journal.usage()).lastSequence).toBe(1);
+  });
+
+  it('accounts retained bytes, within the budget of 4,096 records at the per-record limit', async () => {
+    const { history, journal } = fixture();
+    await saveAndFinalize(journal, recordOf(1));
+    await saveAndFinalize(journal, recordOf(2));
+
+    const usage = await journal.usage();
+    const sizes = await Promise.all([1, 2].map(async (index) => (await history.readBlob(await blobOf(history, index))).length));
+    expect(usage.finalizedBytes).toBe(sizes.reduce((sum, size) => sum + size, 0));
+    expect(WRITE_OUTCOME_RETENTION.bytes).toBe(4096 * 64 * 1024);
+  });
+});
+
+/** The record blob the ledger holds for one attempt, found by its by-attempt entry. */
+async function blobOf(history: InMemoryGraphAdapter, index: number): Promise<string> {
+  const top = await history.readTreeObjectEntries((await history.readRef(LEDGER)) ?? '');
+  const byAttempt = await history.readTreeObjectEntries(top.find(({ name }) => name === 'a')?.oid ?? '');
+  const bucket = await history.readTreeObjectEntries(byAttempt.find(({ name }) => name === attemptOf(index).slice(0, 2))?.oid ?? '');
+  return bucket.find(({ name }) => name === attemptOf(index))?.oid ?? '';
+}
+
+describe('reads of the write outcome ledger change nothing (#1074 decision A)', () => {
+  it('leaves the ledger, its order and its counts as they were after outcome reads, listings and usage', async () => {
+    const { history, journal } = fixture();
+    await journal.save(recordOf(9));
+    for (const index of [3, 1, 2]) {
+      await saveAndFinalize(journal, recordOf(index));
+    }
+    const before = await history.readRef(LEDGER);
+    const usage = await journal.usage();
+
+    for (let read = 0; read < 3; read += 1) {
+      await journal.readOutcome(new ObservationAttemptId(attemptOf(1)));
+      await journal.attemptsOf('alice');
+      await journal.list(64);
+    }
+
+    expect(await history.readRef(LEDGER)).toBe(before);
+    expect(await journal.usage()).toEqual(usage);
+    expect(await journal.attemptsOf('alice')).toEqual([attemptOf(9), attemptOf(3), attemptOf(1), attemptOf(2)]);
+  });
+
+  it('lists only the named writer, pending first in attempt order, then finalized in finalization order', async () => {
+    const { journal } = fixture();
+    await journal.save(recordOf(7, 'bob'));
+    await journal.save(recordOf(8));
+    await saveAndFinalize(journal, recordOf(5, 'bob'));
+    await saveAndFinalize(journal, recordOf(4));
+
+    expect(await journal.attemptsOf('bob')).toEqual([attemptOf(7), attemptOf(5)]);
+    expect(await journal.attemptsOf('alice')).toEqual([attemptOf(8), attemptOf(4)]);
+    expect(await journal.attemptsOf('carol')).toEqual([]);
+  });
+});
+
+describe('finalization and eviction are one atomic ledger update (#1074 decision A)', () => {
+  it('leaves the old ledger and the pending record when the swap is interrupted', async () => {
+    const { history, journal } = fixture();
+    await saveAndFinalize(journal, recordOf(1));
+    const before = await history.readRef(LEDGER);
+    await journal.save(recordOf(2));
+    vi.spyOn(history, 'compareAndSwapRef').mockRejectedValueOnce(new Error('the process died'));
+
+    await expect(journal.finalize(recordOf(2), OUTCOME)).rejects.toThrow('the process died');
+
+    expect(await history.readRef(LEDGER)).toBe(before);
+    expect(await journal.readOutcome(recordOf(2).attemptId)).toBeNull();
+    expect(await journal.read(recordOf(2).attemptId)).toEqual(recordOf(2));
+  });
+
+  it('leaves the old ledger when an interruption falls between the new outcome and its eviction', async () => {
+    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 2, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes }));
+    await saveAndFinalize(journal, recordOf(1));
+    await saveAndFinalize(journal, recordOf(2));
+    const before = await history.readRef(LEDGER);
+    await journal.save(recordOf(3));
+    const writeTree = history.writeTree.bind(history);
+    let trees = 0;
+    vi.spyOn(history, 'writeTree').mockImplementation(async (entries) => {
+      trees += 1;
+      if (trees === 2) {
+        throw new Error('the process died');
+      }
+      return await writeTree(entries);
+    });
+
+    await expect(journal.finalize(recordOf(3), OUTCOME)).rejects.toThrow('the process died');
+
+    expect(await history.readRef(LEDGER)).toBe(before);
+    expect((await journal.readOutcome(recordOf(1).attemptId))?.sequence).toBe(1);
+    expect(await journal.usage()).toMatchObject({ pending: 1, finalized: 2, evicted: 0, lastSequence: 2 });
+  });
+
+  it('keeps the outcome with its sequence when the pending record cannot be removed after the swap', async () => {
+    const { history, journal } = fixture();
+    await journal.save(recordOf(1));
+    vi.spyOn(history, 'deleteRef').mockRejectedValueOnce(new Error('the process died'));
+
+    const finalized = await journal.finalize(recordOf(1), OUTCOME);
+
+    expect(finalized.sequence).toBe(1);
+    expect((await journal.readOutcome(recordOf(1).attemptId))?.sequence).toBe(1);
+    expect(await history.readRef(buildWriteAttemptRef('g', attemptOf(1)))).not.toBeNull();
+  });
+
+  it('retries a swap another process won, giving the next sequence', async () => {
+    const { history, journal } = fixture();
+    const other = journalOver(history);
+    await journal.save(recordOf(1));
+    await other.save(recordOf(2));
+    const swap = history.compareAndSwapRef.bind(history);
+    vi.spyOn(history, 'compareAndSwapRef').mockImplementationOnce(async (ref, next, expected) => {
+      await other.finalize(recordOf(2), OUTCOME);
+      await swap(ref, next, expected);
+    });
+
+    const finalized = await journal.finalize(recordOf(1), OUTCOME);
+
+    expect(finalized.sequence).toBe(2);
+    expect((await journal.readOutcome(recordOf(2).attemptId))?.sequence).toBe(1);
+  });
+});
+
+describe('the write outcome ledger refuses a record over the per-record limit (#1074 decision A)', () => {
+  it('throws a typed error, keeps the record pending and leaves the ledger unchanged', async () => {
+    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 4, recordBytes: 64 }));
+    await journal.save(recordOf(1));
+
+    const refused = await journal.finalize(recordOf(1), OUTCOME).then(() => null, (error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(WriteOutcomeTooLargeError);
+    expect(refused).toMatchObject({ code: 'E_WRITE_OUTCOME_TOO_LARGE', attempt: attemptOf(1), limit: 64 });
+    expect(await history.readRef(LEDGER)).toBeNull();
+    expect(await journal.read(recordOf(1).attemptId)).toEqual(recordOf(1));
+  });
+
+  it('refuses a ledger whose layout this build does not read, never rewriting it', async () => {
+    const { history, journal } = fixture();
+    await saveAndFinalize(journal, recordOf(1));
+    const top = await history.readTreeObjectEntries((await history.readRef(LEDGER)) ?? '');
+    const meta = await history.writeBlob(codec.encode({ version: 2, last: 1, records: 1, bytes: 1, evicted: 0 }));
+    const rewritten = await history.writeTree(top.map(({ mode, type, oid, name }) => `${mode} ${type} ${name === 'meta' ? meta : oid}\t${name}`));
+    await history.updateRef(LEDGER, rewritten);
+
+    await expect(journal.readOutcome(recordOf(1).attemptId)).rejects.toBeInstanceOf(UnsupportedWriteAttemptLayoutError);
+    await journal.save(recordOf(2));
+    await expect(journal.finalize(recordOf(2), OUTCOME)).rejects.toBeInstanceOf(UnsupportedWriteAttemptLayoutError);
+    expect(await history.readRef(LEDGER)).toBe(rewritten);
+  });
+});
+
+describe('the reported mark is saved only while the pending record is (#1074 review of #1274)', () => {
+  it('does not save a record that another process finalized meanwhile', async () => {
+    const { history, journal } = fixture();
+    await saveAndFinalize(journal, recordOf(1));
+
+    expect(await journal.markReported(recordOf(1).attemptId, 'c'.repeat(40))).toBe(false);
+    expect(await history.readRef(buildWriteAttemptRef('g', attemptOf(1)))).toBeNull();
+  });
+
+  it('does not overwrite a record another process changed between the read and the swap', async () => {
+    const { history, journal } = fixture();
+    await journal.save(recordOf(1));
+    const swap = history.compareAndSwapRef.bind(history);
+    vi.spyOn(history, 'compareAndSwapRef').mockImplementationOnce(async (ref, next, expected) => {
+      await history.deleteRef(ref);
+      await swap(ref, next, expected);
+    });
+
+    expect(await journal.markReported(recordOf(1).attemptId, 'c'.repeat(40))).toBe(false);
+    expect(await history.readRef(buildWriteAttemptRef('g', attemptOf(1)))).toBeNull();
+  });
+
+  it('marks a record still saved, keeping its commit', async () => {
+    const { journal } = fixture();
+    await journal.save(recordOf(1));
+
+    expect(await journal.markReported(recordOf(1).attemptId, 'c'.repeat(40))).toBe(true);
+    expect(await journal.read(recordOf(1).attemptId)).toEqual(recordOf(1).asReported('c'.repeat(40)));
+    expect(await journal.markReported(recordOf(1).attemptId, 'c'.repeat(40))).toBe(true);
+  });
+});
+
+describe('write journal usage', () => {
+  it('reports an empty journal', async () => {
+    expect(await fixture().journal.usage()).toEqual(new WriteJournalUsage({ pending: 0, finalized: 0, finalizedBytes: 0, evicted: 0, lastSequence: 0 }));
+  });
+});

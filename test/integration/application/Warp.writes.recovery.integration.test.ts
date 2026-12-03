@@ -58,12 +58,10 @@ async function settledWithRecord(path: string): Promise<string> {
     clock, wrapCustody: (custody) => { captured = new WriteAttemptJournalCapture(custody, path, GRAPH); return captured; },
   });
   retained(await raced(warp));
-  const { records } = narrowed(captured, WriteAttemptJournalCapture);
-  expect(records.size).toBe(1);
+  const capture = narrowed(captured, WriteAttemptJournalCapture);
+  expect(capture.records.size).toBe(1);
   expect(attemptRefs(path)).toEqual([]);
-  for (const [ref, oid] of records) {
-    git(path, ['update-ref', ref, oid]);
-  }
+  capture.restore();
   return attemptRefs(path)[0] ?? '';
 }
 
@@ -189,16 +187,19 @@ describe('recovery of a write custody reports not settled', () => {
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({}) }), ref)).toEqual({ receipt: 'RetainedWriteReceipt', races: [['bob']] });
   });
 
-  it('keeps a final unretained outcome from the record, and removes it', async () => {
+  it('answers a final unretained outcome too large to retain, refused whole: the record stays pending and answers the same again', async () => {
     const path = await repository();
     const ref = await unsettled(path);
-    // Over custody's 4 MiB page, under the journal's 5 MiB record decode limit.
+    // Over custody's 4 MiB page, so custody can never hold it, and over the 64 KiB a retained outcome may hold.
     rewrite(path, ref, { occurrences: [[0, 'x'.repeat(4_600_000)]] });
+    const attempt = ref.split('/').at(-1) ?? '';
 
-    const answer = await (await open(path, { clock })).as('alice').reconcile(ref.split('/').at(-1) ?? '');
+    const answer = await (await open(path, { clock })).as('alice').reconcile(attempt);
+    const again = await (await open(path, { clock })).as('alice').reconcile(attempt);
 
     expect(answer instanceof UnretainedWriteReceipt ? [answer.retention, answer.attempt] : answer).toEqual(['evidence-too-large', null]);
-    expect(attemptRefs(path)).toEqual([]);
+    expect(again).toEqual(answer);
+    expect(attemptRefs(path)).toEqual([ref]);
   });
 });
 

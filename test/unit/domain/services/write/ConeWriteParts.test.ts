@@ -155,33 +155,33 @@ describe('WritePublicationProbe', () => {
 describe('ConeWriteSettlement', () => {
   const attempt = {} as ObservationAttempt;
 
-  function settlement(settled: () => Promise<object>): { readonly settling: ConeWriteSettlement; readonly remove: ReturnType<typeof vi.fn> } {
-    const remove = vi.fn(() => Promise.reject(new Error('journal went away')));
+  function settlement(settled: () => Promise<object>): { readonly settling: ConeWriteSettlement; readonly finalize: ReturnType<typeof vi.fn> } {
+    const finalize = vi.fn(() => Promise.reject(new Error('journal went away')));
     return {
-      remove,
+      finalize,
       settling: new ConeWriteSettlement({
         graph: 'g',
         custody: { settle: settled } as unknown as ObservationCustodyService,
-        journal: { remove } as unknown as WriteAttemptJournalPort,
+        journal: { finalize } as unknown as WriteAttemptJournalPort,
       }),
     };
   }
 
   it('reports an unretained write however custody fails, keeping a record worth repeating', async () => {
-    const { settling, remove } = settlement(() => Promise.reject(new Error('boom')));
+    const { settling, finalize } = settlement(() => Promise.reject(new Error('boom')));
     const receipt = await settling.settle({ attempt, record: recordOf(), commit: OID });
 
     expect(receipt).toBeInstanceOf(UnretainedWriteReceipt);
     expect(receipt instanceof UnretainedWriteReceipt ? receipt.retention : '').toBe('settlement-unacknowledged');
-    expect(remove).not.toHaveBeenCalled();
+    expect(finalize).not.toHaveBeenCalled();
   });
 
-  it('drops the record when custody can never hold this core, even if removing it fails', async () => {
-    const { settling, remove } = settlement(() => Promise.resolve(new ObservationUnretained(attempt, 'settlement-conflict')));
+  it('finalizes the outcome when custody can never hold this core, even if finalizing fails', async () => {
+    const { settling, finalize } = settlement(() => Promise.resolve(new ObservationUnretained(attempt, 'settlement-conflict')));
     const receipt = await settling.settle({ attempt, record: recordOf(), commit: OID });
 
     expect(receipt instanceof UnretainedWriteReceipt ? receipt.retention : '').toBe('settlement-conflict');
-    expect(remove).toHaveBeenCalledOnce();
+    expect(finalize).toHaveBeenCalledOnce();
   });
 
   it('calls any other settlement answer unacknowledged', async () => {
@@ -194,7 +194,7 @@ describe('ConeWriteSettlement', () => {
   it('refuses a Coordinate whose text custody cannot have issued', () => {
     const { settling } = settlement(() => Promise.resolve({}));
     const coordinate = { toString: () => 'nope' } as ObservationCoordinate;
-    expect(() => settling.retained({ attempt, record: recordOf(), commit: OID }, coordinate)).toThrow(WarpError);
+    expect(() => settling.retained({ record: recordOf(), commit: OID }, coordinate)).toThrow(WarpError);
   });
 });
 
@@ -229,9 +229,9 @@ describe('ConeWriteRecovery', () => {
     return new ConeWriteRecovery({
       graph: 'g', clock: () => 1,
       custody: fields.custody as ObservationCustodyService,
-      journal: fields.journal as WriteAttemptJournalPort,
+      journal: { readOutcome: () => Promise.resolve(null), ...fields.journal } as unknown as WriteAttemptJournalPort,
       probe: probe({}),
-      settlement: {} as ConeWriteSettlement,
+      settlement: { finalize: () => Promise.resolve() } as unknown as ConeWriteSettlement,
     });
   }
 
@@ -259,9 +259,9 @@ describe('ConeWriteRecovery', () => {
     const run = async (record: WriteAttemptRecord, kind: 'own' | 'none'): Promise<object | null> => await new ConeWriteRecovery({
       graph: 'g', clock: () => 1e12,
       custody: { resume: () => Promise.resolve(new ObservationAdmitted(attempt, 'reserved')), abandon } as unknown as ObservationCustodyService,
-      journal: { read: () => Promise.resolve(record), remove } as unknown as WriteAttemptJournalPort,
+      journal: { read: () => Promise.resolve(record), readOutcome: () => Promise.resolve(null), remove } as unknown as WriteAttemptJournalPort,
       probe: { locate: () => Promise.resolve({ kind, commit: OID }) } as unknown as WritePublicationProbe,
-      settlement: {} as ConeWriteSettlement,
+      settlement: { finalize: () => Promise.resolve() } as unknown as ConeWriteSettlement,
     }).reconcile('alice', ATTEMPT.value);
 
     expect(await run(recordOf().asReported(OID), 'none')).toBeInstanceOf(IndeterminateWriteReceipt);

@@ -32,6 +32,7 @@ import type PatchEntryFold from '../../../../../src/domain/services/write/PatchE
 import type WritePublicationProbe from '../../../../../src/domain/services/write/WritePublicationProbe.ts';
 import type { PatchBuilder } from '../../../../../src/domain/services/PatchBuilder.ts';
 import type WriteAttemptJournalPort from '../../../../../src/ports/WriteAttemptJournalPort.ts';
+import UnpublishedWriteOutcome from '../../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
 
 const OID = 'c'.repeat(40);
 const BINDINGS = new ObservationBindings({
@@ -46,11 +47,12 @@ type Stubs = {
   readonly commit?: () => Promise<object>;
   readonly probe?: Partial<Record<'proves' | 'locate', () => Promise<boolean | object>>>;
   readonly save?: () => Promise<void>;
-  readonly remove?: () => Promise<void>;
+  readonly markReported?: () => Promise<boolean>;
+  readonly finalize?: () => Promise<void>;
 };
 
-function publisherOf(stubs: Stubs): { readonly publisher: ConeWritePublisher; readonly lowered: LoweredConeWrite; readonly remove: ReturnType<typeof vi.fn> } {
-  const remove = vi.fn(stubs.remove ?? (() => Promise.resolve()));
+function publisherOf(stubs: Stubs): { readonly publisher: ConeWritePublisher; readonly lowered: LoweredConeWrite; readonly finalize: ReturnType<typeof vi.fn> } {
+  const finalize = vi.fn(stubs.finalize ?? (() => Promise.resolve()));
   const attempt = { identity: {} } as ObservationAttempt;
   const custody = {
     resume: () => Promise.resolve(new ObservationAdmitted(attempt, 'reserved')),
@@ -60,7 +62,7 @@ function publisherOf(stubs: Stubs): { readonly publisher: ConeWritePublisher; re
     ...stubs.custody,
   } as unknown as ObservationCustodyService;
   return {
-    remove,
+    finalize,
     lowered: new LoweredConeWrite({
       writer: 'alice', bindings: BINDINGS, admission: 'derived', races: [], occurrences: [],
       builder: { commitWithEvidence: stubs.commit ?? (() => Promise.resolve({ sha: OID })) } as unknown as PatchBuilder,
@@ -68,7 +70,7 @@ function publisherOf(stubs: Stubs): { readonly publisher: ConeWritePublisher; re
     }),
     publisher: new ConeWritePublisher({
       graph: 'g', custody, clock: () => 1,
-      journal: { save: stubs.save ?? (() => Promise.resolve()), remove } as unknown as WriteAttemptJournalPort,
+      journal: { save: stubs.save ?? (() => Promise.resolve()), markReported: stubs.markReported ?? (() => Promise.resolve(true)), finalize } as unknown as WriteAttemptJournalPort,
       attempts: { next: () => new ObservationAttemptId('a'.repeat(32)) },
       probe: { proves: () => Promise.resolve(true), locate: () => Promise.resolve({ kind: 'none' }), ...stubs.probe } as unknown as WritePublicationProbe,
       settlement: { settle: () => Promise.reject(new Error('not reached')) } as unknown as ConeWriteSettlement,
@@ -126,25 +128,25 @@ describe('ConeWritePublisher before permission', () => {
     expect(resume).not.toHaveBeenCalled();
   });
 
-  it.each(UNTYPED)('rejects a preparation that fails with %s, and cancels and forgets the attempt it reserved', async (_name, failure) => {
+  it.each(UNTYPED)('rejects a preparation that fails with %s, and cancels and finalizes the attempt it reserved', async (_name, failure) => {
     const cancel = vi.fn(() => Promise.resolve(new ObservationKnownUnpublished(RESERVED_ATTEMPT)));
-    const { publisher, lowered, remove } = publisherOf({ custody: { prepare: () => Promise.reject(failure), cancel } });
+    const { publisher, lowered, finalize } = publisherOf({ custody: { prepare: () => Promise.reject(failure), cancel } });
 
     await expect(publisher.publish(lowered, NOT_REVOKED)).rejects.toBe(failure);
     expect(cancel).toHaveBeenCalledOnce();
-    expect(remove).toHaveBeenCalledOnce();
+    expect(finalize).toHaveBeenCalledOnce();
   });
 
   it('still rejects with the preparation failure when removing the cancelled record fails, leaving it for the sweep', async () => {
     const failure = new RangeError('Invalid array length');
     const cancel = vi.fn(() => Promise.resolve(new ObservationKnownUnpublished(RESERVED_ATTEMPT)));
-    const { publisher, lowered, remove } = publisherOf({
+    const { publisher, lowered, finalize } = publisherOf({
       custody: { prepare: () => Promise.reject(failure), cancel },
-      remove: () => Promise.reject(REF_IO),
+      finalize: () => Promise.reject(REF_IO),
     });
 
     await expect(publisher.publish(lowered, NOT_REVOKED)).rejects.toBe(failure);
-    expect(remove).toHaveBeenCalledOnce();
+    expect(finalize).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -154,36 +156,36 @@ describe('ConeWritePublisher before permission', () => {
   ])('keeps the record of a rejected preparation whose cancel is %s, since it may still hold a slot', async (_name, outcome) => {
     const failure = new RangeError('Invalid array length');
     const cancel = vi.fn(() => Promise.resolve(outcome));
-    const { publisher, lowered, remove } = publisherOf({ custody: { prepare: () => Promise.reject(failure), cancel } });
+    const { publisher, lowered, finalize } = publisherOf({ custody: { prepare: () => Promise.reject(failure), cancel } });
 
     await expect(publisher.publish(lowered, NOT_REVOKED)).rejects.toBe(failure);
     expect(cancel).toHaveBeenCalledOnce();
-    expect(remove).not.toHaveBeenCalled();
+    expect(finalize).not.toHaveBeenCalled();
   });
 
   it('still rejects with the preparation failure when cancelling the attempt throws, and keeps the record', async () => {
     const failure = new RangeError('Invalid array length');
     const cancel = vi.fn(() => Promise.reject(new Error('cancel went away')));
-    const { publisher, lowered, remove } = publisherOf({ custody: { prepare: () => Promise.reject(failure), cancel } });
+    const { publisher, lowered, finalize } = publisherOf({ custody: { prepare: () => Promise.reject(failure), cancel } });
 
     await expect(publisher.publish(lowered, NOT_REVOKED)).rejects.toBe(failure);
     expect(cancel).toHaveBeenCalledOnce();
-    expect(remove).not.toHaveBeenCalled();
+    expect(finalize).not.toHaveBeenCalled();
   });
 
   it('still rejects with the access port failure when cancelling the attempt throws, and keeps the record', async () => {
     const failure = new RangeError('boundary went away');
     const cancel = vi.fn(() => Promise.reject(new Error('cancel went away')));
-    const { publisher, lowered, remove } = publisherOf({ custody: { cancel } });
+    const { publisher, lowered, finalize } = publisherOf({ custody: { cancel } });
 
     await expect(publisher.publish(lowered, () => Promise.reject(failure))).rejects.toBe(failure);
     expect(cancel).toHaveBeenCalledOnce();
-    expect(remove).not.toHaveBeenCalled();
+    expect(finalize).not.toHaveBeenCalled();
   });
 
   it('reports retention-unavailable for unavailable support, and keeps the record for the sweep', async () => {
     const cancel = vi.fn(() => Promise.reject(new Error('not reached')));
-    const { publisher, lowered, remove } = publisherOf({
+    const { publisher, lowered, finalize } = publisherOf({
       custody: { prepare: () => Promise.resolve(new ObservationIndeterminate('preparation', SUPPORT_UNAVAILABLE)), cancel },
     });
 
@@ -191,12 +193,12 @@ describe('ConeWritePublisher before permission', () => {
 
     expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : '').toBe('retention-unavailable');
     expect(cancel).not.toHaveBeenCalled();
-    expect(remove).not.toHaveBeenCalled();
+    expect(finalize).not.toHaveBeenCalled();
   });
 
-  it('cancels and forgets an attempt whose preparation is refused', async () => {
+  it('cancels an attempt whose preparation is refused, and finalizes it unpublished with its cause', async () => {
     const cancel = vi.fn(() => Promise.resolve(new ObservationKnownUnpublished({ identity: {} } as ObservationAttempt)));
-    const { publisher, lowered, remove } = publisherOf({ custody: { prepare: () => Promise.resolve(new ObservationRefused('frontier-limit')), cancel } });
+    const { publisher, lowered, finalize } = publisherOf({ custody: { prepare: () => Promise.resolve(new ObservationRefused('frontier-limit')), cancel } });
 
     const receipt = await publisher.publish(lowered, NOT_REVOKED);
 
@@ -206,15 +208,16 @@ describe('ConeWritePublisher before permission', () => {
     // Oracle: the 4 MiB frontier measured with the production codec for each object format (#1197, F3).
     expect(receipt instanceof UnpublishedWriteReceipt ? receipt.repairHints[0]?.message : '').toContain('about 36,800 to 72,300 with SHA-1 object IDs, about 30,400 to 51,100 with SHA-256');
     expect(cancel).toHaveBeenCalledOnce();
-    expect(remove).toHaveBeenCalledOnce();
+    expect(finalize).toHaveBeenCalledOnce();
+    expect(finalize.mock.calls[0]?.[1]).toEqual(new UnpublishedWriteOutcome('retention-refused-frontier-limit'));
   });
 
   it('keeps the record of an attempt it could not cancel, which still holds a slot', async () => {
-    const { publisher, lowered, remove } = publisherOf({ custody: { prepare: () => Promise.resolve(new ObservationRefused('frontier-limit')), cancel: () => Promise.resolve({}) } });
+    const { publisher, lowered, finalize } = publisherOf({ custody: { prepare: () => Promise.resolve(new ObservationRefused('frontier-limit')), cancel: () => Promise.resolve({}) } });
 
     await publisher.publish(lowered, NOT_REVOKED);
 
-    expect(remove).not.toHaveBeenCalled();
+    expect(finalize).not.toHaveBeenCalled();
   });
 
   it('repeats a preparation another builder holds', async () => {
@@ -229,14 +232,14 @@ describe('ConeWritePublisher before permission', () => {
     expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : '').toBe('retention-refused-frontier-limit');
   });
 
-  it('forgets an attempt custody says was cancelled', async () => {
+  it('finalizes an attempt custody says was cancelled as unpublished', async () => {
     const attempt = { identity: {} } as ObservationAttempt;
-    const { publisher, lowered, remove } = publisherOf({ custody: { prepare: () => Promise.resolve(new ObservationKnownUnpublished(attempt)) } });
+    const { publisher, lowered, finalize } = publisherOf({ custody: { prepare: () => Promise.resolve(new ObservationKnownUnpublished(attempt)) } });
 
     const receipt = await publisher.publish(lowered, NOT_REVOKED);
 
     expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : '').toBe('attempt-cancelled');
-    expect(remove).toHaveBeenCalledOnce();
+    expect(finalize).toHaveBeenCalledOnce();
   });
 });
 
@@ -257,7 +260,7 @@ describe('ConeWritePublisher after permission', () => {
   });
 
   it('reports a lost race unpublished however recording it goes, and keeps the record', async () => {
-    const { publisher, lowered, remove } = publisherOf({
+    const { publisher, lowered, finalize } = publisherOf({
       commit: () => Promise.reject(conflict()),
       probe: { locate: () => Promise.resolve({ kind: 'other' }) },
       custody: { settleFailedPublication: () => Promise.reject(new Error('store went away')) },
@@ -266,7 +269,7 @@ describe('ConeWritePublisher after permission', () => {
     const receipt = await publisher.publish(lowered, NOT_REVOKED);
 
     expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : '').toBe('stale-predecessor');
-    expect(remove).not.toHaveBeenCalled();
+    expect(finalize).not.toHaveBeenCalled();
   });
 
   it('does not take a compare-and-swap error as proof, since the chain found nothing', async () => {
@@ -296,7 +299,7 @@ describe('ConeWritePublisher after permission', () => {
   });
 
   it('still reports indeterminate when marking the record fails', async () => {
-    const { publisher, lowered } = publisherOf({ commit: () => Promise.reject(new Error('disk')), save: vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('full')) });
+    const { publisher, lowered } = publisherOf({ commit: () => Promise.reject(new Error('disk')), markReported: () => Promise.reject(new Error('full')) });
 
     expect(await publisher.publish(lowered, NOT_REVOKED)).toBeInstanceOf(IndeterminateWriteReceipt);
   });

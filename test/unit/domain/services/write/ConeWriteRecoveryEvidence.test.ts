@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import UnretainedWriteReceipt from '../../../../../src/domain/api/UnretainedWriteReceipt.ts';
+import UnpublishedWriteReceipt from '../../../../../src/domain/api/UnpublishedWriteReceipt.ts';
 import IndeterminateWriteReceipt from '../../../../../src/domain/api/IndeterminateWriteReceipt.ts';
+import ObservationCoordinate from '../../../../../src/domain/services/custody/ObservationCoordinate.ts';
+import type { FinalWriteOutcome } from '../../../../../src/domain/services/write/FinalizedWriteAttempt.ts';
+import RetainedWriteOutcome from '../../../../../src/domain/services/write/RetainedWriteOutcome.ts';
+import UnpublishedWriteOutcome from '../../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
+import UnretainedWriteOutcome from '../../../../../src/domain/services/write/UnretainedWriteOutcome.ts';
 import CustodyAcknowledged from '../../../../../src/domain/services/custody/CustodyAcknowledged.ts';
 import CustodyIndeterminate from '../../../../../src/domain/services/custody/CustodyIndeterminate.ts';
 import CustodyRefused from '../../../../../src/domain/services/custody/CustodyRefused.ts';
@@ -15,7 +21,6 @@ import ObservationQuestion from '../../../../../src/domain/services/custody/Obse
 import ObservationWritePremise from '../../../../../src/domain/services/custody/ObservationWritePremise.ts';
 import ConeWriteRecovery from '../../../../../src/domain/services/write/ConeWriteRecovery.ts';
 import ConeWriteSettlement from '../../../../../src/domain/services/write/ConeWriteSettlement.ts';
-import WriteAttemptListing from '../../../../../src/domain/services/write/WriteAttemptListing.ts';
 import WriteAttemptRecord from '../../../../../src/domain/services/write/WriteAttemptRecord.ts';
 import WritePublicationProbe, { type WritePublicationHistory } from '../../../../../src/domain/services/write/WritePublicationProbe.ts';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
@@ -25,7 +30,7 @@ import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../../src/infrastructure/
 import codec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type { NodeInfo } from '../../../../../src/ports/CommitPort.ts';
 import { createGitCasPatchStorage } from '../../../../../src/ports/CommitMessageCodecPort.ts';
-import WriteAttemptJournalPort from '../../../../../src/ports/WriteAttemptJournalPort.ts';
+import MemoryWriteAttemptJournal from '../../../../helpers/MemoryWriteAttemptJournal.ts';
 import { ScriptedCustody, ScriptedSupport } from '../../../../helpers/ScriptedObservationPorts.ts';
 
 const PREDECESSOR = 'd'.repeat(40);
@@ -70,37 +75,6 @@ class UnreadChain extends PublishedChain {
   }
 }
 
-class MemoryJournal extends WriteAttemptJournalPort {
-  readonly records = new Map<string, WriteAttemptRecord>();
-  failSaves = false;
-
-  constructor(record: WriteAttemptRecord) {
-    super();
-    this.records.set(record.attemptId.value, record);
-  }
-
-  override save(record: WriteAttemptRecord): Promise<void> {
-    if (this.failSaves) {
-      return Promise.reject(new Error('the record ref is locked'));
-    }
-    this.records.set(record.attemptId.value, record);
-    return Promise.resolve();
-  }
-
-  override read(attemptId: ObservationAttemptId): Promise<WriteAttemptRecord | null> {
-    return Promise.resolve(this.records.get(attemptId.value) ?? null);
-  }
-
-  override remove(attemptId: ObservationAttemptId): Promise<void> {
-    this.records.delete(attemptId.value);
-    return Promise.resolve();
-  }
-
-  override list(limit: number): Promise<WriteAttemptListing> {
-    return Promise.resolve(new WriteAttemptListing({ records: [...this.records.values()].slice(0, limit), unsupportedRefs: [] }));
-  }
-}
-
 /**
  * A ledger that holds the attempt armed and positively holds no settlement, so the record's
  * races may stand alone (#1072). It cannot read preparation evidence now, so settling stays unacknowledged.
@@ -127,6 +101,21 @@ function armedUnreadLedger(): ScriptedCustody {
   return ledger;
 }
 
+/** Alice's published chain, read while another Warp's sweep finalizes the same attempt (#1274 review). */
+class SweptMeanwhileChain extends PublishedChain {
+  readonly #journal: MemoryWriteAttemptJournal;
+
+  constructor(journal: MemoryWriteAttemptJournal) {
+    super();
+    this.#journal = journal;
+  }
+
+  override async readRef(): Promise<string | null> {
+    await this.#journal.finalize(attemptRecord(), new UnpublishedWriteOutcome('swept elsewhere'));
+    return await super.readRef();
+  }
+}
+
 /** Alice's chain still ends at the attempt's predecessor: nothing published. */
 class UnmovedChain extends PublishedChain {
   override readRef(): Promise<string | null> {
@@ -145,7 +134,7 @@ class ForeignChain extends PublishedChain {
   }
 }
 
-function recoveryOver(journal: MemoryJournal, chain: WritePublicationHistory, ledger: ScriptedCustody = armedUnsettledLedger()): ConeWriteRecovery {
+function recoveryOver(journal: MemoryWriteAttemptJournal, chain: WritePublicationHistory, ledger: ScriptedCustody = armedUnsettledLedger()): ConeWriteRecovery {
   const custody = new ObservationCustodyService({
     custody: ledger, support: new ScriptedSupport(), codec: new ObservationCustodyCborCodec(codec), crypto: new NodeCryptoAdapter(),
     attempts: { next: () => new ObservationAttemptId('9'.repeat(32)) },
@@ -166,7 +155,7 @@ function unretained(receipt: object | null): UnretainedWriteReceipt {
 
 describe('ConeWriteRecovery saves the commit of an unretained answer it gives (#1074)', () => {
   it('saves the commit the chain proved, marked reported, so the next ask needs no chain read', async () => {
-    const journal = new MemoryJournal(attemptRecord());
+    const journal = new MemoryWriteAttemptJournal([attemptRecord()]);
 
     const first = unretained(await recoveryOver(journal, new PublishedChain()).reconcile('alice', ATTEMPT));
 
@@ -178,16 +167,30 @@ describe('ConeWriteRecovery saves the commit of an unretained answer it gives (#
   });
 
   it('does not save again a record that already holds the reported commit', async () => {
-    const journal = new MemoryJournal(attemptRecord().asReported(OWN_COMMIT));
+    const journal = new MemoryWriteAttemptJournal([attemptRecord().asReported(OWN_COMMIT)]);
     const save = vi.spyOn(journal, 'save');
+    const mark = vi.spyOn(journal, 'markReported');
 
     unretained(await recoveryOver(journal, new UnreadChain()).reconcile('alice', ATTEMPT));
 
     expect(save).not.toHaveBeenCalled();
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('never saves again a record that a concurrent sweep finalized after this ask read it', async () => {
+    const journal = new MemoryWriteAttemptJournal([attemptRecord()]);
+    const save = vi.spyOn(journal, 'save');
+
+    const answer = unretained(await recoveryOver(journal, new SweptMeanwhileChain(journal)).reconcile('alice', ATTEMPT));
+
+    expect(answer.attempt).toBe(ATTEMPT);
+    expect(save).not.toHaveBeenCalled();
+    expect(journal.records.has(ATTEMPT)).toBe(false);
+    expect(journal.finalized.get(ATTEMPT)?.outcome).toEqual(new UnpublishedWriteOutcome('swept elsewhere'));
   });
 
   it('still gives the unretained answer when the commit cannot be saved', async () => {
-    const journal = new MemoryJournal(attemptRecord());
+    const journal = new MemoryWriteAttemptJournal([attemptRecord()]);
     journal.failSaves = true;
 
     const answer = unretained(await recoveryOver(journal, new PublishedChain()).reconcile('alice', ATTEMPT));
@@ -197,7 +200,7 @@ describe('ConeWriteRecovery saves the commit of an unretained answer it gives (#
   });
 
   it('does not mark a sweep finding reported: nobody holds its attempt name yet', async () => {
-    const journal = new MemoryJournal(attemptRecord());
+    const journal = new MemoryWriteAttemptJournal([attemptRecord()]);
 
     await recoveryOver(journal, new PublishedChain()).sweep();
 
@@ -219,7 +222,7 @@ function claims(receipt: IndeterminateWriteReceipt): readonly [string, string | 
 
 describe('ConeWriteRecovery reports a verified commit when custody cannot answer (#1074, decision B)', () => {
   it('names the commit the chain verifies when custody cannot resume, with no races', async () => {
-    const journal = new MemoryJournal(attemptRecord());
+    const journal = new MemoryWriteAttemptJournal([attemptRecord()]);
 
     const answer = indeterminate(await recoveryOver(journal, new PublishedChain(), unavailableLedger()).reconcile('alice', ATTEMPT));
 
@@ -227,7 +230,7 @@ describe('ConeWriteRecovery reports a verified commit when custody cannot answer
   });
 
   it('names the commit a record saved only after the chain verifies it again', async () => {
-    const journal = new MemoryJournal(attemptRecord().asReported(OWN_COMMIT));
+    const journal = new MemoryWriteAttemptJournal([attemptRecord().asReported(OWN_COMMIT)]);
 
     const answer = indeterminate(await recoveryOver(journal, new PublishedChain(), armedUnreadLedger()).reconcile('alice', ATTEMPT));
 
@@ -235,7 +238,7 @@ describe('ConeWriteRecovery reports a verified commit when custody cannot answer
   });
 
   it('does not trust an altered record: a commit the chain does not verify is not reported', async () => {
-    const journal = new MemoryJournal(attemptRecord().asReported(OWN_COMMIT));
+    const journal = new MemoryWriteAttemptJournal([attemptRecord().asReported(OWN_COMMIT)]);
 
     const answer = indeterminate(await recoveryOver(journal, new ForeignChain(), armedUnreadLedger()).reconcile('alice', ATTEMPT));
 
@@ -243,7 +246,7 @@ describe('ConeWriteRecovery reports a verified commit when custody cannot answer
   });
 
   it('reports no commit when nothing verifies one', async () => {
-    const journal = new MemoryJournal(attemptRecord());
+    const journal = new MemoryWriteAttemptJournal([attemptRecord()]);
 
     const answer = indeterminate(await recoveryOver(journal, new UnmovedChain(), unavailableLedger()).reconcile('alice', ATTEMPT));
 
@@ -251,11 +254,76 @@ describe('ConeWriteRecovery reports a verified commit when custody cannot answer
   });
 
   it('keeps the record pending, so a later ask recovers the settlement once custody answers', async () => {
-    const journal = new MemoryJournal(attemptRecord());
+    const journal = new MemoryWriteAttemptJournal([attemptRecord()]);
     indeterminate(await recoveryOver(journal, new PublishedChain(), unavailableLedger()).reconcile('alice', ATTEMPT));
 
     const later = unretained(await recoveryOver(journal, new PublishedChain()).reconcile('alice', ATTEMPT));
 
     expect([later.publication.toString(), later.attempt]).toEqual([OWN_COMMIT, ATTEMPT]);
+  });
+});
+
+/** A journal that holds only the attempt's finalized outcome, as after a sweep or an earlier final answer. */
+async function finalizedWith(outcome: FinalWriteOutcome): Promise<MemoryWriteAttemptJournal> {
+  const journal = new MemoryWriteAttemptJournal([attemptRecord()]);
+  await journal.finalize(attemptRecord(), outcome);
+  return journal;
+}
+
+describe('ConeWriteRecovery answers a finalized outcome on every ask (#1074, 2026-12-02 ruling)', () => {
+  it('rebuilds the same unpublished receipt each time, with the repair hints of its cause, reading neither custody nor the chain', async () => {
+    const journal = await finalizedWith(new UnpublishedWriteOutcome('retention-capacity-exhausted'));
+    const recovery = recoveryOver(journal, new UnreadChain(), unavailableLedger());
+
+    const first = await recovery.reconcile('alice', ATTEMPT);
+    const again = await recovery.reconcile('alice', ATTEMPT);
+
+    expect(first).toBeInstanceOf(UnpublishedWriteReceipt);
+    expect(again).toEqual(first);
+    expect(first instanceof UnpublishedWriteReceipt ? [first.cause, first.repairHints.map(({ code }) => code)] : null)
+      .toEqual(['retention-capacity-exhausted', ['retention_capacity_exhausted']]);
+    expect(journal.finalized.get(ATTEMPT)?.sequence).toBe(1);
+  });
+
+  it('rebuilds the same final unretained receipt each time, naming no attempt', async () => {
+    const journal = await finalizedWith(new UnretainedWriteOutcome({ commit: OWN_COMMIT, retention: 'evidence-too-large' }));
+    const recovery = recoveryOver(journal, new UnreadChain(), unavailableLedger());
+
+    const first = unretained(await recovery.reconcile('alice', ATTEMPT));
+
+    expect([first.retention, first.attempt, first.publication.toString()]).toEqual(['evidence-too-large', null, OWN_COMMIT]);
+    expect(await recovery.reconcile('alice', ATTEMPT)).toEqual(first);
+  });
+
+  it('answers indeterminate for a retained outcome while custody cannot show the Coordinate, and keeps the outcome', async () => {
+    const coordinate = ObservationCoordinate.parse(`warp-observation:1:${ATTEMPT}:${'a'.repeat(64)}:${'b'.repeat(64)}`);
+    if (coordinate === null) {
+      throw new Error('expected a Coordinate');
+    }
+    const journal = await finalizedWith(new RetainedWriteOutcome({ commit: OWN_COMMIT, coordinate }));
+
+    const answer = indeterminate(await recoveryOver(journal, new PublishedChain(), unavailableLedger()).reconcile('alice', ATTEMPT));
+
+    expect(claims(answer)).toEqual(['retention-unavailable', OWN_COMMIT, false]);
+    expect(journal.finalized.has(ATTEMPT)).toBe(true);
+  });
+
+  it('answers another writer null, and lists the attempt only for its own writer', async () => {
+    const journal = await finalizedWith(new UnpublishedWriteOutcome('stale-predecessor'));
+    const recovery = recoveryOver(journal, new UnreadChain(), unavailableLedger());
+
+    expect(await recovery.reconcile('bob', ATTEMPT)).toBeNull();
+    expect(await recovery.attempts('bob')).toEqual([]);
+    expect(await recovery.attempts('alice')).toEqual([ATTEMPT]);
+  });
+
+  it('has a sweep remove a pending record whose attempt is already finalized, keeping the outcome', async () => {
+    const journal = await finalizedWith(new UnpublishedWriteOutcome('stale-predecessor'));
+    journal.records.set(ATTEMPT, attemptRecord());
+
+    await recoveryOver(journal, new UnreadChain(), unavailableLedger()).sweep();
+
+    expect(journal.records.has(ATTEMPT)).toBe(false);
+    expect(journal.finalized.get(ATTEMPT)?.sequence).toBe(1);
   });
 });

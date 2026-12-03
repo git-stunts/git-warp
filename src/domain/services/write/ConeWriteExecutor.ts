@@ -44,19 +44,29 @@ export default class ConeWriteExecutor {
 
   /** Asks again after a writer's indeterminate write. A writer denied now learns nothing of it, as if no record remained. */
   async reconcile(writer: string, attempt: string): Promise<WriteReceipt | null> {
-    const request = new WarpWriteRequest({ graph: this.#graph, writer, purpose: WRITE_PURPOSE, intents: [] });
-    const grant = await this.#access.authorizeWrite(request);
+    const grant = await this.#writerGrant(writer);
     return grant instanceof WarpWriteGrant ? await (await this.#path()).recovery.reconcile(writer, attempt) : null;
+  }
+
+  /** Lists a writer's attempts that `reconcile` can answer. A writer denied now learns nothing of them. */
+  async attempts(writer: string): Promise<readonly string[] | WarpAccessDenied> {
+    const grant = await this.#writerGrant(writer);
+    return grant instanceof WarpWriteGrant ? await (await this.#path()).recovery.attempts(writer) : grant;
   }
 
   /** Asks whether a writer may stage content, which writes objects before any intent exists. */
   async authorizeStage(writer: string, size: number): Promise<WarpAccessDenied | null> {
-    const request = new WarpWriteRequest({ graph: this.#graph, writer, purpose: WRITE_PURPOSE, intents: [] });
-    const grant = await this.#access.authorizeWrite(request);
+    const grant = await this.#writerGrant(writer);
     if (!(grant instanceof WarpWriteGrant)) {
-      return grant instanceof WarpAccessDenied ? grant : new WarpAccessDenied(UNRECOGNIZED_DECISION);
+      return grant;
     }
     return size > grant.budget.bytes ? new WarpAccessDenied('budget-exhausted') : null;
+  }
+
+  /** The grant for a call that names no intent. Only a real grant authorizes; anything else a port returns is a denial. */
+  async #writerGrant(writer: string): Promise<WarpWriteGrant | WarpAccessDenied> {
+    const grant = await this.#access.authorizeWrite(new WarpWriteRequest({ graph: this.#graph, writer, purpose: WRITE_PURPOSE, intents: [] }));
+    return grant instanceof WarpWriteGrant || grant instanceof WarpAccessDenied ? grant : new WarpAccessDenied(UNRECOGNIZED_DECISION);
   }
 
   /**

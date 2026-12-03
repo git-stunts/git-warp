@@ -1,29 +1,65 @@
 import type ObservationAttemptId from '../domain/services/custody/ObservationAttemptId.ts';
+import type FinalizedWriteAttempt from '../domain/services/write/FinalizedWriteAttempt.ts';
+import type { FinalWriteOutcome } from '../domain/services/write/FinalizedWriteAttempt.ts';
 import type WriteAttemptListing from '../domain/services/write/WriteAttemptListing.ts';
 import type WriteAttemptRecord from '../domain/services/write/WriteAttemptRecord.ts';
+import type WriteJournalUsage from '../domain/services/write/WriteJournalUsage.ts';
 
-/** Durable, clone-local records of a graph's in-flight write attempts (#1051). */
+/**
+ * Durable, clone-local records of a graph's write attempts (#1051). It holds two logical sets
+ * (#1074 decision A): pending attempts, which are recovery obligations that retention never
+ * evicts, and finalized outcomes, which are bounded evidence ordered by finalization sequence.
+ * No read changes either set, a sequence, a count or the order.
+ */
 export default abstract class WriteAttemptJournalPort {
   /**
-   * Saves the record durably before returning. A host failure a retry can clear throws
+   * Saves a pending record durably before returning. A host failure a retry can clear throws
    * `WriteAttemptJournalUnavailableError` (#1109); any other failure passes through and rejects the write.
    */
   abstract save(_record: WriteAttemptRecord): Promise<void>;
 
   /**
-   * The record of one attempt, or null when none is saved. A saved record that cannot be read
-   * throws; one with a non-negative integer layout version other than 2 throws `UnsupportedWriteAttemptLayoutError`,
+   * Marks a pending record `reported`, with the commit a receipt reported, only while its record is
+   * still saved: compare-and-swap on what this call read, so an attempt that another process
+   * finalized or removed meanwhile is never saved again. False when nothing was saved.
+   */
+  abstract markReported(_attemptId: ObservationAttemptId, _commit: string | null): Promise<boolean>;
+
+  /**
+   * The pending record of one attempt, or null when none is saved. A saved record that cannot be read
+   * throws; one in a layout this build does not read throws `UnsupportedWriteAttemptLayoutError`,
    * naming its ref, its layout and, while it still names one, its writer.
    */
   abstract read(_attemptId: ObservationAttemptId): Promise<WriteAttemptRecord | null>;
 
-  /** Forgets a finished attempt; an absent one is ignored. */
+  /** The finalized outcome of one attempt, or null when retention holds none. A read changes nothing. */
+  abstract readOutcome(_attemptId: ObservationAttemptId): Promise<FinalizedWriteAttempt | null>;
+
+  /**
+   * Finalizes an attempt in one atomic update: the next finalization sequence, the outcome, and the
+   * eviction of the lowest sequences while retention is exceeded. Only then is the pending record
+   * removed, so an interruption leaves the old journal or the new one. An attempt already finalized
+   * keeps its first outcome and sequence. A record over the retention limit for one record throws
+   * `WriteOutcomeTooLargeError` and stays pending.
+   */
+  abstract finalize(_record: WriteAttemptRecord, _outcome: FinalWriteOutcome): Promise<FinalizedWriteAttempt>;
+
+  /** Forgets a pending record, such as one whose attempt is already finalized; an absent one is ignored. */
   abstract remove(_attemptId: ObservationAttemptId): Promise<void>;
 
   /**
-   * Up to `limit` saved records, from a varying start. A record that cannot be decoded is skipped,
+   * Up to `limit` pending records, from a varying start. A record that cannot be decoded is skipped,
    * not removed. A record in another layout is skipped, returned by its ref in `unsupportedRefs`,
    * and not counted against `limit`; at most `limit` such refs are passed over in one listing.
    */
   abstract list(_limit: number): Promise<WriteAttemptListing>;
+
+  /**
+   * One writer's attempts: its readable pending attempts in attempt-id order, then its retained
+   * finalized outcomes in finalization order. Records it cannot read are left out.
+   */
+  abstract attemptsOf(_writer: string): Promise<readonly string[]>;
+
+  /** Pending and finalized counts, retained bytes, evictions and the last sequence, for diagnostics. */
+  abstract usage(): Promise<WriteJournalUsage>;
 }

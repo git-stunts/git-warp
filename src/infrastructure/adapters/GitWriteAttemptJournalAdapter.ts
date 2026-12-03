@@ -1,98 +1,57 @@
-import { z } from 'zod';
 import type ObservationAttemptId from '../../domain/services/custody/ObservationAttemptId.ts';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import OperationPolicyExhaustedError from '../../domain/errors/OperationPolicyExhaustedError.ts';
 import UnsupportedWriteAttemptLayoutError from '../../domain/errors/UnsupportedWriteAttemptLayoutError.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import WriteAttemptJournalUnavailableError from '../../domain/errors/WriteAttemptJournalUnavailableError.ts';
-import ObservationDecodeFailure from '../../domain/services/custody/ObservationDecodeFailure.ts';
-import WriteOccurrence from '../../domain/api/WriteOccurrence.ts';
-import WriteRace from '../../domain/api/WriteRace.ts';
+import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../domain/services/write/FinalizedWriteAttempt.ts';
 import WriteAttemptListing from '../../domain/services/write/WriteAttemptListing.ts';
 import WriteAttemptRecord from '../../domain/services/write/WriteAttemptRecord.ts';
-import { buildWriteAttemptRef, buildWriteAttemptsPrefix } from '../../domain/utils/WriteAttemptRefLayout.ts';
+import WriteJournalUsage from '../../domain/services/write/WriteJournalUsage.ts';
+import { WRITE_OUTCOME_RETENTION, type default as WriteOutcomeRetention } from '../../domain/services/write/WriteOutcomeRetention.ts';
+import { buildWriteAttemptRef, buildWriteAttemptsPrefix, buildWriteOutcomesRef } from '../../domain/utils/WriteAttemptRefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type ObservationCustodyCodecPort from '../../ports/ObservationCustodyCodecPort.ts';
 import WriteAttemptJournalPort from '../../ports/WriteAttemptJournalPort.ts';
+import GitWriteOutcomeLedger, { type WriteOutcomeHistory } from './GitWriteOutcomeLedger.ts';
 import { isTransientGitFailure } from './GitTransientFailure.ts';
+import WriteAttemptRecordCodec, { OtherLayoutRecord, RECORD_VERSION, type DecodedWriteAttempt } from './WriteAttemptRecordCodec.ts';
 
-/**
- * 2: saves `races` (#1072). A well-formed record in any other layout is refused by its ref,
- * never read: version 1 came only from clones of unreleased `main` and saved no races.
- */
-const RECORD_VERSION = 2;
-const otherLayoutSchema = z.object({
-  version: z.number().int().nonnegative().refine((version) => version !== RECORD_VERSION),
-});
-const preparedSchema = z.object({ preparation: z.instanceof(Uint8Array) });
-
-/** A record in a layout this build does not read, known by its layout and, while it still names one, its writer. */
-class OtherLayoutRecord {
-  readonly version: number;
-  readonly writer: string | null;
-
-  constructor(version: number, writer: string | null) {
-    this.version = version;
-    this.writer = writer;
-    Object.freeze(this);
-  }
-}
-
-const writersSchema = z.array(z.string());
-const overflowSchema = z.number().int().nonnegative();
-const causalitySchema = z.enum(['observed', 'underdetermined']);
-
-/** A register race names its property; a lifecycle race names none. */
-const storedRaceSchema = z.union([
-  z.tuple([z.literal('register'), z.string(), z.string(), writersSchema, overflowSchema, causalitySchema]),
-  z.tuple([z.literal('lifecycle'), z.string(), z.null(), writersSchema, overflowSchema, causalitySchema]),
-]);
-
-/** Exactly a `plural` write saved a race, as its record requires. */
-const storedRecordSchema = z.object({
-  version: z.literal(RECORD_VERSION),
-  preparation: z.instanceof(Uint8Array),
-  admission: z.enum(['derived', 'plural']),
-  races: z.array(storedRaceSchema),
-  occurrences: z.array(z.tuple([z.number(), z.string()])),
-  savedAt: z.number(),
-  reported: z.boolean(),
-  commit: z.string().nullable(),
-}).refine(({ admission, races }) => (admission === 'plural') === (races.length > 0));
-
-/** The Git surface the journal uses: a blob per record, held by one ref each. */
-export type WriteAttemptHistory = {
-  writeBlob(content: Uint8Array): Promise<string>;
-  readBlob(oid: string): Promise<Uint8Array>;
+/** The Git surface the journal uses: a blob per pending record, held by one ref each, and the outcome ledger's trees. */
+export type WriteAttemptHistory = WriteOutcomeHistory & {
   updateRef(ref: string, oid: string): Promise<void>;
-  readRef(ref: string): Promise<string | null>;
   deleteRef(ref: string): Promise<void>;
   readRefTargets(prefix: string): Promise<ReadonlyMap<string, string>>;
 };
 
 /**
- * Keeps each in-flight attempt in a clone-local ref, so a finished attempt leaves
- * nothing behind and the prefix lists exactly what is unfinished. Updating the ref
- * is the durable step: a record is saved once `save` returns. A listing starts somewhere
- * random, so records that never clear cannot starve the rest of a bounded sweep.
+ * Keeps each pending attempt in a clone-local ref, so the prefix lists exactly what is
+ * unfinished, and each finalized outcome in the outcome ledger until retention evicts it
+ * (#1074 decision A). Updating the ref is the durable step: a record is saved once `save`
+ * returns. A listing starts somewhere random, so records that never clear cannot starve the
+ * rest of a bounded sweep.
  */
 export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPort {
   readonly #graph: string;
   readonly #history: WriteAttemptHistory;
-  readonly #codec: CodecPort;
-  readonly #custodyCodec: ObservationCustodyCodecPort;
+  readonly #records: WriteAttemptRecordCodec;
+  readonly #ledger: GitWriteOutcomeLedger;
 
   constructor(fields: {
     readonly graph: string;
     readonly history: WriteAttemptHistory;
     readonly codec: CodecPort;
     readonly custodyCodec: ObservationCustodyCodecPort;
+    readonly retention?: WriteOutcomeRetention;
   }) {
     super();
     this.#graph = fields.graph;
     this.#history = fields.history;
-    this.#codec = fields.codec;
-    this.#custodyCodec = fields.custodyCodec;
+    this.#records = new WriteAttemptRecordCodec({ codec: fields.codec, custodyCodec: fields.custodyCodec });
+    this.#ledger = new GitWriteOutcomeLedger({
+      ref: buildWriteOutcomesRef(fields.graph), history: fields.history, codec: fields.codec,
+      records: this.#records, retention: fields.retention ?? WRITE_OUTCOME_RETENTION,
+    });
   }
 
   /**
@@ -102,28 +61,65 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
    * retry wrapper around a defect or corruption included, passes through as it is.
    */
   override async save(record: WriteAttemptRecord): Promise<void> {
-    const bytes = this.#codec.encode({
-      version: RECORD_VERSION,
-      preparation: this.#custodyCodec.encodePreparation(record.preparation),
-      admission: record.admission,
-      races: record.races.map(({ kind, subject, key, writers, overflow, causality }) => [kind, subject, key, writers, overflow, causality]),
-      occurrences: record.occurrences.map(({ intentIndex, subject }) => [intentIndex, subject]),
-      savedAt: record.savedAt,
-      reported: record.reported,
-      commit: record.commit,
-    });
+    const bytes = this.#records.encodePending(record);
     const oid = await journalCall('write a record', async () => await this.#history.writeBlob(bytes));
-    await journalCall('update a record ref', async () => { await this.#history.updateRef(buildWriteAttemptRef(this.#graph, record.attemptId.value), oid); });
+    await journalCall('update a record ref', async () => { await this.#history.updateRef(this.#refOf(record.attemptId), oid); });
+  }
+
+  override async markReported(attemptId: ObservationAttemptId, commit: string | null): Promise<boolean> {
+    const ref = this.#refOf(attemptId);
+    const oid = await this.#history.readRef(ref);
+    if (oid === null) {
+      return false;
+    }
+    const record = this.#records.decode(await this.#history.readBlob(oid));
+    if (!(record instanceof WriteAttemptRecord)) {
+      return false;
+    }
+    return record.reported && record.commit === commit ? true : await this.#swapPending(ref, oid, record.asReported(commit));
+  }
+
+  /** False when another process moved or removed the pending ref since `oid` was read; any other failure passes through. */
+  async #swapPending(ref: string, oid: string, record: WriteAttemptRecord): Promise<boolean> {
+    const marked = await this.#history.writeBlob(this.#records.encodePending(record));
+    try {
+      await this.#history.compareAndSwapRef(ref, marked, oid);
+      return true;
+    } catch (error) {
+      if (await this.#history.readRef(ref) !== oid) {
+        return false;
+      }
+      throw error;
+    }
   }
 
   override async read(attemptId: ObservationAttemptId): Promise<WriteAttemptRecord | null> {
-    const ref = buildWriteAttemptRef(this.#graph, attemptId.value);
+    const ref = this.#refOf(attemptId);
     const oid = await this.#history.readRef(ref);
     return oid === null ? null : this.#requireRecord(await this.#history.readBlob(oid), ref);
   }
 
+  override async readOutcome(attemptId: ObservationAttemptId): Promise<FinalizedWriteAttempt | null> {
+    return await this.#ledger.read(attemptId.value);
+  }
+
+  /**
+   * The ledger swap is the durable step; the pending ref goes only after it, and a failure to
+   * remove it leaves a stale ref that reads answer past and the next sweep removes. A ledger
+   * update that keeps losing to other processes throws `WriteAttemptJournalUnavailableError`.
+   */
+  override async finalize(record: WriteAttemptRecord, outcome: FinalWriteOutcome): Promise<FinalizedWriteAttempt> {
+    const finalized = await journalCall('finalize a record', async () => await this.#ledger.finalize(record, outcome));
+    try {
+      await this.remove(record.attemptId);
+    } catch {
+      // The outcome is durable. A stale pending ref is answered past, and the next sweep removes it.
+    }
+    return finalized;
+  }
+
   override async remove(attemptId: ObservationAttemptId): Promise<void> {
-    await this.#history.deleteRef(buildWriteAttemptRef(this.#graph, attemptId.value));
+    await this.#history.deleteRef(this.#refOf(attemptId));
   }
 
   /**
@@ -147,29 +143,28 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
     return new WriteAttemptListing({ records, unsupportedRefs });
   }
 
-  /** A blob that does not decode is not a record, however it came to be there. */
-  #decoded(bytes: Uint8Array): z.infer<typeof storedRecordSchema> | OtherLayoutRecord | null {
-    try {
-      const value = this.#codec.decode(bytes);
-      const other = otherLayoutSchema.safeParse(value);
-      if (other.success) {
-        return new OtherLayoutRecord(other.data.version, this.#writerOf(value));
+  /** Reads every pending record once, then the ledger's entry names; no outcome blob is read. */
+  override async attemptsOf(writer: string): Promise<readonly string[]> {
+    const pending: string[] = [];
+    for (const oid of (await this.#history.readRefTargets(buildWriteAttemptsPrefix(this.#graph))).values()) {
+      const record = await this.#readRecord(oid);
+      if (record instanceof WriteAttemptRecord && record.premise.writerId === writer) {
+        pending.push(record.attemptId.value);
       }
-      const parsed = storedRecordSchema.safeParse(value);
-      return parsed.success ? parsed.data : null;
-    } catch {
-      return null;
     }
+    const finalized = await this.#ledger.attemptsOf(writer);
+    const retained = new Set(finalized);
+    return [...pending.filter((attempt) => !retained.has(attempt)).sort(), ...finalized];
   }
 
-  /** The writer an other-layout record still names, or null when its preparation is gone, unreadable or not a write. */
-  #writerOf(value: unknown): string | null {
-    const prepared = preparedSchema.safeParse(value);
-    if (!prepared.success) {
-      return null;
-    }
-    const preparation = this.#custodyCodec.decodePreparation(prepared.data.preparation);
-    return preparation instanceof ObservationDecodeFailure ? null : preparation.bindings.writePremise?.writerId ?? null;
+  override async usage(): Promise<WriteJournalUsage> {
+    const pending = (await this.#history.readRefTargets(buildWriteAttemptsPrefix(this.#graph))).size;
+    const { last, records, bytes, evicted } = await this.#ledger.counters();
+    return new WriteJournalUsage({ pending, finalized: records, finalizedBytes: bytes, evicted, lastSequence: last });
+  }
+
+  #refOf(attemptId: ObservationAttemptId): string {
+    return buildWriteAttemptRef(this.#graph, attemptId.value);
   }
 
   /**
@@ -177,46 +172,23 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
    * One in another layout names its ref, its layout and, if it still names one, its writer.
    */
   #requireRecord(bytes: Uint8Array, ref: string): WriteAttemptRecord {
-    const record = this.#decodedRecord(bytes);
+    const record = this.#records.decode(bytes);
     if (record instanceof OtherLayoutRecord) {
       throw new UnsupportedWriteAttemptLayoutError({ ref, version: record.version, writer: record.writer, readable: RECORD_VERSION });
     }
-    if (record === null) {
+    if (!(record instanceof WriteAttemptRecord)) {
       throw new AdapterValidationError('A saved write attempt record could not be decoded');
     }
     return record;
   }
 
-  #decodedRecord(bytes: Uint8Array): WriteAttemptRecord | OtherLayoutRecord | null {
-    const decoded = this.#decoded(bytes);
-    if (decoded instanceof OtherLayoutRecord) {
-      return decoded;
-    }
-    return decoded === null ? null : this.#recordOf(decoded);
-  }
-
-  /** For a listing: one unreadable blob must not stop the rest. */
-  async #readRecord(oid: string): Promise<WriteAttemptRecord | OtherLayoutRecord | null> {
+  /** For a listing: one unreadable blob must not stop the rest. A finalized record never sits at a pending ref. */
+  async #readRecord(oid: string): Promise<DecodedWriteAttempt> {
     try {
-      return this.#decodedRecord(await this.#history.readBlob(oid));
+      const decoded = this.#records.decode(await this.#history.readBlob(oid));
+      return decoded instanceof FinalizedWriteAttempt ? null : decoded;
     } catch {
       return null;
-    }
-  }
-
-  #recordOf({ preparation: bytes, admission, races, occurrences, savedAt, reported, commit }: z.infer<typeof storedRecordSchema>): WriteAttemptRecord | null {
-    const preparation = this.#custodyCodec.decodePreparation(bytes);
-    if (preparation instanceof ObservationDecodeFailure || preparation.bindings.writePremise === null) {
-      return null;
-    }
-    try {
-      return new WriteAttemptRecord({
-        preparation, admission, savedAt, reported, commit,
-        races: races.map(([kind, subject, key, writers, overflow, causality]) => new WriteRace({ kind, subject, key, writers, overflow, causality })),
-        occurrences: occurrences.map(([index, subject]) => new WriteOccurrence(index, subject)),
-      });
-    } catch (error) {
-      return refusedRecord(error);
     }
   }
 }
@@ -247,22 +219,14 @@ function isJournalTransient(error: Error): boolean {
 }
 
 /** Sorts one listed blob into the page: a record, an other-layout ref, or nothing. */
-function collect(record: WriteAttemptRecord | OtherLayoutRecord | null, into: {
+function collect(record: DecodedWriteAttempt, into: {
   readonly ref: string;
   readonly records: WriteAttemptRecord[];
   readonly unsupportedRefs: string[];
 }): void {
   if (record instanceof OtherLayoutRecord) {
     into.unsupportedRefs.push(into.ref);
-  } else if (record !== null) {
+  } else if (record instanceof WriteAttemptRecord) {
     into.records.push(record);
   }
-}
-
-/** A record the domain refuses to hold, such as two races on one key, is no record; any other failure is not ours to hide. */
-function refusedRecord(error: unknown): null {
-  if (error instanceof WarpError) {
-    return null;
-  }
-  throw error;
 }
