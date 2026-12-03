@@ -95,7 +95,7 @@ export async function measureWorkload(workload: SelectionWorkload, clock: Measur
     }
     root = await session.commit();
     const latencyMs = Math.max(0, clock() - started - store.countingMs);
-    writes.push(new WriteSample({ bytes: store.batch, directoryPages: store.directoryPages, latencyMs }));
+    writes.push(new WriteSample({ bytes: store.batch, directoryPages: store.directoryPages, latencyMs, operation: workload.operationOf(entry) }));
     if (writes.length > workload.window) {
       writes.shift();
     }

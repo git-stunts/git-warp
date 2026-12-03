@@ -88,6 +88,7 @@ export default class SelectionCostLedger {
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
       ...this.entries.map((entry) => reorganization(entry)),
       '',
+      ...perOperation(this.entries),
       'Components, bytes per write, baseline → candidate (diagnostics only)',
       '',
       '| Workload | Category | Baseline | Candidate |',
@@ -127,6 +128,26 @@ function reorganization(entry: CostDisplacement): string {
     pair(entry, (cost) => cost.latencyMs.p99, fixed(3)),
     pair(entry, (cost) => cost.latencyMs.max, fixed(3)),
   ].reduce((row, cell) => `${row} ${cell} |`, '|');
+}
+
+/** The mean write of each labelled operation, baseline → candidate, for the workloads that label operations; nothing when none does. */
+function perOperation(entries: readonly CostDisplacement[]): string[] {
+  const rows = entries.flatMap((entry) => [...entry.candidate.operations].map(([name, operation]) => {
+    const before = entry.baseline.operations.get(name)?.mean ?? 0;
+    const change = before === 0 ? 'n/a' : percent((operation.mean - before) / before);
+    return `| ${entry.workload} | ${name} | ${String(operation.writes)} | ${bytes(before)} → ${bytes(operation.mean)} | ${change} |`;
+  }));
+  if (rows.length === 0) {
+    return [];
+  }
+  return [
+    'Per operation, mean bytes per write, baseline → candidate',
+    '',
+    '| Workload | Operation | Writes | Mean write | Change |',
+    '| --- | --- | ---: | ---: | ---: |',
+    ...rows,
+    '',
+  ];
 }
 
 function components(entry: CostDisplacement): string[] {

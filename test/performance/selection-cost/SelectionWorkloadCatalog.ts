@@ -9,6 +9,7 @@ import ConeHistoryGenerator from '../../helpers/ConeHistoryGenerator.ts';
 import itemAt from './ListItem.ts';
 import SeededPicker from './SeededPicker.ts';
 import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
+import EdgeUpsertHistory, { edgeUpsertOperation } from './EdgeUpsertHistory.ts';
 import HubHistory, { EXISTING_WRITER_WRITES } from './HubHistory.ts';
 import MarginsHistory from './MarginsHistory.ts';
 import PatchMint from './PatchMint.ts';
@@ -74,6 +75,9 @@ export function selectionWorkloads(f1Count = 30_000): readonly SelectionWorkload
     new SelectionWorkload({ name: 'f1', role: 'representative', window: Math.min(WINDOW, f1Count), patches: () => f1Patches(f1Count) }),
     new SelectionWorkload({ name: 'history-8w', role: 'representative', window: HISTORY_PATCHES, patches: historyPatches }),
     new SelectionWorkload({ name: 'margins', role: 'representative', window: WINDOW, patches: () => new MarginsHistory(SEED, WINDOW).patches() }),
+    new SelectionWorkload({
+      name: 'edge-upsert', role: 'representative', window: WINDOW, patches: () => new EdgeUpsertHistory(SEED, WINDOW).patches(), operationOf: edgeUpsertOperation,
+    }),
     new SelectionWorkload({ name: 'hub-newcomer-legal', role: 'worst-case', window: 1, patches: () => new HubHistory().newcomer(WARP_WRITER_LIMIT - 1) }),
     new SelectionWorkload({ name: 'hub-first-writer', role: 'worst-case', window: 1, patches: () => new HubHistory().newcomer(WARP_WRITER_LIMIT) }),
     new SelectionWorkload({

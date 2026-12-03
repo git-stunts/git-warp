@@ -15,13 +15,13 @@ function cost(workload: string, plane: number, nonPlane: number, role: WorkloadR
   return new WorkloadCost({
     workload, role, writes: 2_000, total, plane, nonPlane, p95: total, p99: total, max: total,
     categories: { [LIVE]: plane, node: nonPlane },
-    directoryPages: { mean: 0, max: 0 }, latencyMs: { mean: 0, p99: 0, max: 0 },
+    directoryPages: { mean: 0, max: 0 }, latencyMs: { mean: 0, p99: 0, max: 0 }, operations: {},
   });
 }
 
-/** One measured write of the given bytes, directory pages and latency. */
-function sample(bytes: ReadonlyArray<readonly [string, number]>, directoryPages = 0, latencyMs = 0): WriteSample {
-  return new WriteSample({ bytes: new Map(bytes), directoryPages, latencyMs });
+/** One measured write of the given bytes, directory pages, latency and operation. */
+function sample(bytes: ReadonlyArray<readonly [string, number]>, directoryPages = 0, latencyMs = 0, operation: string | null = null): WriteSample {
+  return new WriteSample({ bytes: new Map(bytes), directoryPages, latencyMs, operation });
 }
 
 /** The F1 numbers of the 2026-12-03 ruling on #816: main against S2. */
@@ -75,7 +75,7 @@ describe('selection cost displacement ledger (#816)', () => {
     expect(() => sample([], 0, -0.5)).toThrow(/non-negative latency/);
     expect(() => sample([], 0, Number.NaN)).toThrow(/non-negative latency/);
     const kept = new Map([['node', 1]]);
-    const written = new WriteSample({ bytes: kept, directoryPages: 2, latencyMs: 0 });
+    const written = new WriteSample({ bytes: kept, directoryPages: 2, latencyMs: 0, operation: null });
     kept.set('node', 9);
     expect(written.bytes.get('node')).toBe(1);
     expect(Object.isFrozen(written)).toBe(true);
@@ -164,6 +164,33 @@ describe('selection cost displacement ledger (#816)', () => {
     const after = WorkloadCost.fromWrites('hub', 'worst-case', [sample([[IN, 100], [IN_PAGE, 3_000], ['edge', 50]], 10, 2.5)]);
     const text = new SelectionCostLedger([before], [after]).markdown();
     expect(text).toContain('| hub | 0.00 → 10.00 | 0 → 10 | 0.0 → 3,000.0 | 0.0 → 100.0 | 200 → 3,150 | 1.250 → 2.500 | 1.250 → 2.500 | 1.250 → 2.500 |');
+  });
+
+  it('measures the mean write of each labelled operation apart from the aggregate', () => {
+    const writes = [
+      sample([['edge', 100]], 0, 0, 'readd'), sample([['edge', 300]], 0, 0, 'readd'), sample([['node', 50]], 0, 0, 'new-edge'), sample([['node', 7]]),
+    ];
+    const measured = WorkloadCost.fromWrites('upsert', 'representative', writes);
+    expect(measured.operations).toEqual(new Map([['new-edge', { writes: 1, mean: 50 }], ['readd', { writes: 2, mean: 200 }]]));
+    expect(measured.total).toBeCloseTo(457 / 4, 9);
+    expect(measured.toJSON().operations).toEqual({ 'new-edge': { writes: 1, mean: 50 }, readd: { writes: 2, mean: 200 } });
+    expect(WorkloadCost.fromWrites('w', 'representative', [sample([['node', 1]])]).operations.size).toBe(0);
+    const fields = measured.toJSON();
+    expect(() => new WorkloadCost({ ...fields, operations: { readd: { writes: 5, mean: 1 } } })).toThrow(/more operations/);
+    expect(() => new WorkloadCost({ ...fields, operations: { readd: { writes: 0, mean: 1 } } })).toThrow();
+  });
+
+  it('prints the per-operation cost of both runs beside the aggregate', () => {
+    const before = WorkloadCost.fromWrites('upsert', 'representative', [sample([['edge', 100]], 0, 0, 'readd'), sample([['node', 40]], 0, 0, 'node-property')]);
+    const after = WorkloadCost.fromWrites('upsert', 'representative', [sample([['edge', 250]], 0, 0, 'readd'), sample([['node', 30]], 0, 0, 'node-property')]);
+    const text = new SelectionCostLedger([before], [after]).markdown();
+    expect(text).toContain('| upsert | node-property | 1 | 40.0 → 30.0 | -25.00% |');
+    expect(text).toContain('| upsert | readd | 1 | 100.0 → 250.0 | +150.00% |');
+    const plain = new SelectionCostLedger([cost('w', 1, 1)], [cost('w', 1, 1)]).markdown();
+    expect(plain).not.toContain('Per operation');
+    const unlabelled = WorkloadCost.fromWrites('upsert', 'representative', [sample([['edge', 100]]), sample([['node', 40]])]);
+    expect(new SelectionCostLedger([unlabelled], [after]).markdown()).toContain('| upsert | readd | 1 | 0.0 → 250.0 | n/a |');
+    expect(() => new WriteSample({ bytes: new Map(), directoryPages: 0, latencyMs: 0, operation: '' })).toThrow(/empty/);
   });
 
   it('prints a stopping workload as stop', () => {

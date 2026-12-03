@@ -21,6 +21,8 @@ import PatchMint from '../../performance/selection-cost/PatchMint.ts';
 import SeededPicker from '../../performance/selection-cost/SeededPicker.ts';
 import { costCategory, measureWorkload } from '../../performance/selection-cost/SelectionCostRunner.ts';
 import SelectionWorkload from '../../performance/selection-cost/SelectionWorkload.ts';
+import EdgeUpsertHistory, { EDGE_UPSERT_SHARES, edgeUpsertOperation } from '../../performance/selection-cost/EdgeUpsertHistory.ts';
+import EdgeRemove from '../../../src/domain/types/ops/EdgeRemove.ts';
 import { selectionWorkloads } from '../../performance/selection-cost/SelectionWorkloadCatalog.ts';
 
 const byName = (name: string, f1Count = 60): SelectionWorkload => {
@@ -40,7 +42,7 @@ describe('selection cost workloads (#816 ledger)', () => {
   it('lists the representative workloads and the hub worst case, each windowed', () => {
     expect(selectionWorkloads().map((workload) => [workload.name, workload.role, workload.window])).toEqual([
       ['f1', 'representative', 2_000], ['history-8w', 'representative', 2_000], ['margins', 'representative', 2_000],
-      ['hub-newcomer-legal', 'worst-case', 1], ['hub-first-writer', 'worst-case', 1],
+      ['edge-upsert', 'representative', 2_000], ['hub-newcomer-legal', 'worst-case', 1], ['hub-first-writer', 'worst-case', 1],
       ['hub-existing-writer', 'worst-case', EXISTING_WRITER_WRITES], ['hub-successive-newcomers', 'worst-case', WARP_WRITER_LIMIT],
     ]);
     expect(byName('f1', 60).window).toBe(60);
@@ -125,6 +127,72 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(stillCost.latencyMs).toEqual({ mean: 0, p99: 0, max: 0 });
   });
 
+  it('generates the edge-upsert history: a load, then labelled saves with the fixed shares', () => {
+    const history = new EdgeUpsertHistory(816, 400);
+    const patches = [...history.patches()];
+    const ops = opsOf(patches);
+    expect(ops.filter((name) => name === NodeAdd.name).length).toBeGreaterThanOrEqual(1_000);
+    expect(ops.filter((name) => name === EdgeAdd.name).length).toBeGreaterThanOrEqual(3_000);
+    expect(() => [...history.patches()]).toThrow(/once/);
+    expect(opsOf(new EdgeUpsertHistory(816, 400).patches())).toEqual(ops);
+    const saves = patches.slice(-400);
+    const labels = saves.map((entry) => edgeUpsertOperation(entry));
+    const counts = new Map<string | null, number>();
+    labels.forEach((label) => counts.set(label, (counts.get(label) ?? 0) + 1));
+    expect(new Set(counts.keys())).toEqual(new Set(['readd', 'new-edge', 'node-property', 'new-node', 'remove-edge']));
+    expect(Math.abs((counts.get('readd') ?? 0) / 400 - EDGE_UPSERT_SHARES.readd)).toBeLessThan(0.08);
+    expect(patches.slice(0, -400).every((entry) => edgeUpsertOperation(entry) === null)).toBe(true);
+    // A re-add names an edge that is live at that point; a remove observes every add-dot of its edge.
+    const live = new Map<string, string[]>();
+    for (const entry of patches) {
+      for (const op of entry.patch.ops) {
+        if (op instanceof EdgeAdd) {
+          const key = `${op.from}\0${op.to}\0${op.label}`;
+          if (edgeUpsertOperation(entry) === 'readd') {
+            expect(live.has(key)).toBe(true);
+          }
+          live.set(key, [...live.get(key) ?? [], Dot.encode(op.dot)]);
+        }
+        if (op instanceof EdgeRemove) {
+          const key = `${op.from}\0${op.to}\0${op.label}`;
+          expect([...op.observedDots]).toEqual(live.get(key));
+          live.delete(key);
+        }
+      }
+    }
+  });
+
+  it('labels a new-edge draw that lands on a live edge as a re-add', () => {
+    // Two nodes and one label leave four possible edges, so new-edge draws soon land on live ones.
+    const patches = [...new EdgeUpsertHistory(816, 200, { nodes: 2, edges: 8 }).patches()];
+    const live = new Set<string>();
+    let landed = 0;
+    for (const entry of patches) {
+      for (const op of entry.patch.ops) {
+        if (op instanceof EdgeAdd) {
+          const key = `${op.from}\0${op.to}\0${op.label}`;
+          landed += edgeUpsertOperation(entry) === 'readd' && live.has(key) ? 1 : 0;
+          expect(edgeUpsertOperation(entry) === 'new-edge' && live.has(key)).toBe(false);
+          live.add(key);
+        }
+        if (op instanceof EdgeRemove) {
+          live.delete(`${op.from}\0${op.to}\0${op.label}`);
+        }
+      }
+    }
+    expect(landed).toBeGreaterThan(0);
+  });
+
+  it('measures the cost of each edge-upsert operation beside the aggregate', async () => {
+    const upsert = new SelectionWorkload({
+      name: 'upsert', role: 'representative', window: 40, patches: () => new EdgeUpsertHistory(816, 40).patches(), operationOf: edgeUpsertOperation,
+    });
+    const measured = await measureWorkload(upsert, still);
+    expect([...measured.operations.values()].reduce((sum, operation) => sum + operation.writes, 0)).toBe(40);
+    expect([...measured.operations.keys()].every((name) => ['readd', 'new-edge', 'node-property', 'new-node', 'remove-edge'].includes(name))).toBe(true);
+    expect([...byName('edge-upsert').patches()].length).toBeGreaterThan(2_000);
+  });
+
   it('generates the 8-writer history and the margins history through the catalog', () => {
     expect([...byName('history-8w').patches()]).toHaveLength(2_000);
     expect(new Set([...byName('history-8w').patches()].map((entry) => entry.patch.writer)).size).toBe(8);
@@ -148,6 +216,7 @@ describe('selection cost workloads (#816 ledger)', () => {
     const first = await measureWorkload(byName('f1', 60), still);
     const second = await measureWorkload(byName('f1', 60), still);
     expect(first.writes).toBe(60);
+    expect(first.operations.size).toBe(0);
     expect(first.plane).toBeGreaterThan(0);
     expect(first.nonPlane).toBeGreaterThan(0);
     expect(second.toJSON()).toEqual(first.toJSON());

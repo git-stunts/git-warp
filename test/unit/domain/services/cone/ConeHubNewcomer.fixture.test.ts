@@ -176,7 +176,7 @@ describe('hub-newcomer regression fixture (#816)', () => {
     expect((await directoryPagesOf(rebuilt.store, rebuilt.root, joinEdge(3))).pages).toEqual(NOTHING);
     // The unit is the chunk: the writer's first counter in a new chunk is a new entry in each index it lands in, so it charges again once per 65,536 counters.
     const nextChunk = await directoryPagesOf(store, readded.root, joinEdge(CHUNK + 1));
-    expect(nextChunk.pages).toEqual(new Map([...JOIN_PAGES, ['live edge', PAGES_AFTER_NEWCOMER]].sort(([left], [right]) => left.localeCompare(right))));
+    expect(nextChunk.pages).toEqual(new Map([['in/hub2 edge', PAGES_AFTER_NEWCOMER], ['label/cites edge', PAGES_AFTER_NEWCOMER], ['live edge', PAGES_AFTER_NEWCOMER], ['out/src edge', PAGES_AFTER_NEWCOMER]]));
     expect((await directoryPagesOf(store, nextChunk.root, joinEdge(CHUNK + 2))).pages).toEqual(NOTHING);
   });
 

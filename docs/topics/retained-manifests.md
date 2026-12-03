@@ -125,14 +125,14 @@ The codec decodes a block bitset by length and bit position only; no WASM code r
 - the p95, p99 and maximum write beside the mean;
 - the bytes per write of each record category.
 
-It also prints the directory pages each write rewrote, the directory bytes, the index block bytes, the window total and the write latency, each as a separate figure. It exits 1 when a representative workload stops. The representative workloads are F1 (one writer, 30,000 patches, last 2,000 writes measured), `history-8w` (the eight-writer S1 history, 2,000 patches) and `margins` (the cone showcase shape, 2,000 saves after the load). The hub workloads do not gate the rule:
+It also prints the directory pages each write rewrote, the directory bytes, the index block bytes, the window total and the write latency, each as a separate figure. It exits 1 when a representative workload stops. The representative workloads are F1 (one writer, 30,000 patches, last 2,000 writes measured), `history-8w` (the eight-writer S1 history, 2,000 patches) and `margins` (the cone showcase shape, 2,000 saves after the load) and `edge-upsert`. `edge-upsert` loads 1,000 nodes and 3,000 edges from 4 writers. Then it measures 2,000 one-action saves with shares that were fixed before its first measurement ([ruling Q-2](https://github.com/git-stunts/git-warp/issues/816#issuecomment-7391437948)): 40% add a live edge again with a new dot, 30% add a new edge, 20% set a node property, 5% add a node with a property and an edge, and 5% remove an edge. The ledger also prints its mean write per operation. The hub workloads do not gate the rule:
 
 - `hub-newcomer-legal`: 4,095 writers listed, then a newcomer that sorts first, so the clone holds the 4,096-writer limit. This is the worst legal insertion.
 - `hub-first-writer`: 4,096 writers listed, so the newcomer is the 4,097th. Local writes refuse it; only sync can bring it.
 - `hub-existing-writer`: after the `hub-first-writer` newcomer, two listed writers alternate 200 writes of the edge `m → hub`. The first write creates that edge; the other 199 add it again, and each of them mints a new dot.
 - `hub-successive-newcomers`: 4,096 writers join one at a time, each sorting first. The window total is the cumulative cost.
 
-`hub-newcomer-legal`, `hub-first-writer` and `hub-successive-newcomers` are diagnostics under the hub ruling. The classification of `hub-existing-writer` waits for a maintainer ruling.
+`hub-newcomer-legal`, `hub-first-writer` and `hub-successive-newcomers` are diagnostics under the hub ruling. `hub-existing-writer` is a stress witness for edge re-adds. Under ruling Q-2 it is a diagnostic only when `edge-upsert` passes the stop rule.
 
 **Refusals.**
 

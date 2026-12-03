@@ -25,6 +25,7 @@ export const WORKLOAD_COST_WIRE = z.object({
   categories: z.record(z.string().min(1), BYTES),
   directoryPages: z.object({ mean: BYTES, max: z.number().int().nonnegative() }).strict(),
   latencyMs: z.object({ mean: BYTES, p99: BYTES, max: BYTES }).strict(),
+  operations: z.record(z.string().min(1), z.object({ writes: z.number().int().positive(), mean: BYTES }).strict()),
 }).strict();
 
 type WorkloadCostFields = z.infer<typeof WORKLOAD_COST_WIRE>;
@@ -67,6 +68,8 @@ export default class WorkloadCost {
   readonly categories: ReadonlyMap<string, number>;
   readonly directoryPages: Readonly<{ mean: number; max: number }>;
   readonly latencyMs: Readonly<{ mean: number; p99: number; max: number }>;
+  /** Mean bytes per write of each labelled operation, by label. */
+  readonly operations: ReadonlyMap<string, Readonly<{ writes: number; mean: number }>>;
 
   constructor(fields: WorkloadCostFields) {
     const valid = WORKLOAD_COST_WIRE.parse(fields);
@@ -80,6 +83,9 @@ export default class WorkloadCost {
       || !(valid.latencyMs.p99 <= valid.latencyMs.max) || !(valid.directoryPages.mean <= valid.directoryPages.max)) {
       throw new RangeError(`The tail of ${valid.workload} is not ordered`);
     }
+    if (Object.values(valid.operations).reduce((sum, operation) => sum + operation.writes, 0) > valid.writes) {
+      throw new RangeError(`The costs of ${valid.workload} label more operations than writes`);
+    }
     this.workload = valid.workload;
     this.role = valid.role;
     this.writes = valid.writes;
@@ -92,6 +98,8 @@ export default class WorkloadCost {
     this.categories = new Map(Object.entries(valid.categories).sort(([left], [right]) => left.localeCompare(right)));
     this.directoryPages = Object.freeze({ ...valid.directoryPages });
     this.latencyMs = Object.freeze({ ...valid.latencyMs });
+    this.operations = new Map(Object.entries(valid.operations).sort(([left], [right]) => left.localeCompare(right))
+      .map(([name, operation]) => [name, Object.freeze({ ...operation })]));
     Object.freeze(this);
   }
 
@@ -102,6 +110,7 @@ export default class WorkloadCost {
     }
     const sums = new Map<string, number>();
     const totals: number[] = [];
+    const byOperation = new Map<string, { writes: number; bytes: number }>();
     for (const write of writes) {
       let total = 0;
       for (const [category, bytes] of write.bytes) {
@@ -109,7 +118,12 @@ export default class WorkloadCost {
         total += bytes;
       }
       totals.push(total);
+      if (write.operation !== null) {
+        const group = byOperation.get(write.operation) ?? { writes: 0, bytes: 0 };
+        byOperation.set(write.operation, { writes: group.writes + 1, bytes: group.bytes + total });
+      }
     }
+    const operations = Object.fromEntries([...byOperation].map(([name, group]) => [name, { writes: group.writes, mean: group.bytes / group.writes }]));
     const categories = Object.fromEntries([...sums].map(([category, bytes]) => [category, bytes / writes.length]));
     const sorted = ascending(totals);
     const latency = ascending(writes.map((write) => write.latencyMs));
@@ -121,6 +135,7 @@ export default class WorkloadCost {
       p95: nearestRank(sorted, 0.95), p99: nearestRank(sorted, 0.99), max: nearestRank(sorted, 1), categories,
       directoryPages: { mean: pages.reduce((sum, count) => sum + count, 0) / writes.length, max: Math.max(...pages) },
       latencyMs: { mean: latency.reduce((sum, value) => sum + value, 0) / writes.length, p99: nearestRank(latency, 0.99), max: nearestRank(latency, 1) },
+      operations,
     });
   }
 
@@ -145,6 +160,7 @@ export default class WorkloadCost {
       workload: this.workload, role: this.role, writes: this.writes, total: this.total, plane: this.plane,
       nonPlane: this.nonPlane, p95: this.p95, p99: this.p99, max: this.max, categories: Object.fromEntries(this.categories),
       directoryPages: { ...this.directoryPages }, latencyMs: { ...this.latencyMs },
+      operations: Object.fromEntries([...this.operations].map(([name, operation]) => [name, { ...operation }])),
     };
   }
 }
