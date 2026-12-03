@@ -158,6 +158,18 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     await expect(new ConeReader(store).neighbourhoodRecords(hollow, 'a')).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
   });
 
+  it('fails closed when a marked block has members but no liveness block lies over its ordinals', async () => {
+    // A member dot has an owner, so its liveness block exists (E1); only a corrupt store lacks it.
+    const store = new InMemoryConeRecordStore();
+    const dot = new Dot('w1', 3);
+    const block = OrdinalBitmapBlock.emptyOfOrdinal(out('a'), edgeOrdinal(dot), V1).withOrdinal(edgeOrdinal(dot));
+    const page = new SelectionDirectoryPage({ index: out('a'), set: 'edge', pageIndex: 0, entries: [new SelectionDirectoryEntry({ chunk: block.chunk, liveBlocks: 1n })] });
+    const corrupt = await store.writeRecords(ConeRoot.empty(), [block, page]);
+    await expect(new ConeSelectionReader(store).liveEdges(corrupt, out('a'))).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Selection block has members but no liveness block lies over its ordinals',
+    });
+  });
+
   it('fails closed when an adjacency block names an edge that is not incident to its node', async () => {
     const store = new InMemoryConeRecordStore();
     const dot = new Dot('w1', 3);

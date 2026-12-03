@@ -53,14 +53,20 @@ export default class ConeSelectionReader {
   }
 }
 
-/** The members of a marked block that the liveness block over the same ordinals also holds. */
+/**
+ * The members of a marked block that the liveness block over the same
+ * ordinals also holds. Every member dot has an owner, so that liveness block
+ * exists (E1); a store without it is corrupt.
+ */
 function liveOrdinals(blocks: ConeRecordSnapshot, empty: OrdinalBitmapBlock): readonly GraphOrdinal[] {
+  const context = { index: empty.index.toString(), chunk: empty.chunk.toString(), block: empty.block };
   const members = blocks.selectionBlock(empty.index, empty.chunk, empty.block);
   if (members === null || members.cardinality === 0) {
-    throw new ConeRecordError('Selection directory marks a block whose record has no members', {
-      code: 'E_CONE_RECORD_CORRUPT', context: { index: empty.index.toString(), chunk: empty.chunk.toString(), block: empty.block },
-    });
+    throw new ConeRecordError('Selection directory marks a block whose record has no members', { code: 'E_CONE_RECORD_CORRUPT', context });
   }
   const live = blocks.selectionBlock(LIVENESS_INDEX, empty.chunk, empty.block);
-  return live === null ? [] : members.sharedOrdinals(live);
+  if (live === null) {
+    throw new ConeRecordError('Selection block has members but no liveness block lies over its ordinals', { code: 'E_CONE_RECORD_CORRUPT', context });
+  }
+  return members.sharedOrdinals(live);
 }

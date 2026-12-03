@@ -131,7 +131,7 @@ It exits 1 when a representative workload stops. The workloads are F1 (one write
 | --- | --- |
 | `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | A stored block bitset is not exactly 128 bytes, or a stored directory mask is not exactly 8 bytes |
 | `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | The directory marks a block live whose record is absent, or a block exists whose chunk the directory does not list, found when the fold next writes that block and the write moves the directory; or the directory pages are not densely packed in ascending order, found when the fold next changes that OR-Set's directory. See [Consistency checks](#consistency-checks) for what S1 does not detect |
-| `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | A neighbourhood read finds an edge index directory whose pages are not densely packed in ascending order, a block that a mask marks whose record is absent or has no members, or an edge in `out/<node>` or `in/<node>` that does not start or end at that node |
+| `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | A neighbourhood read finds an edge index directory whose pages are not densely packed in ascending order, a block that a mask marks whose record is absent or has no members, a marked block with no `live` block over its ordinals, or an edge in `out/<node>` or `in/<node>` that does not start or end at that node |
 | `E_RETAINED_ADDRESS_MISSING`, `E_RETAINED_ADDRESS_DUPLICATE` | A neighbourhood read resolves a live ordinal whose dot page has no owner for it, or more than one |
 | `E_CONE_RECORD_INVALID` (`ConeRecordError`) | A block's offsets do not ascend inside the block, or name counter 0, or its index is outside the chunk; a directory mask names a block outside the chunk; a directory page lists no entry, more than 256, or entries out of order |
 | `E_RETAINED_GEOMETRY_UNSUPPORTED` | A block or directory page to encode is of a selection geometry other than v1 |
@@ -144,7 +144,7 @@ The fold checks a block against its directory entry only when it next writes tha
 - a block with live members whose mask bit is clear;
 - a block with live members whose chunk the directory does not list.
 
-The S2 neighbourhood read refuses an edge index block that its mask marks when that block is absent or has no members. An absent `live` block over the same ordinals reads as no live members, as the table above says. The reader of #816 S4 must refuse the same shapes for the indexes it reads. A mask that leaves out a block cannot be found by a reader that opens only the masked blocks, so S4 or a later slice must own a separate consistency check for that shape.
+The S2 neighbourhood read refuses an edge index block that its mask marks when that block is absent or has no members. It also refuses a marked block that has no `live` block over its ordinals: every member dot has an owner, so that `live` block exists. The reader of #816 S4 must refuse the same shapes for the indexes it reads. A mask that leaves out a block cannot be found by a reader that opens only the masked blocks, so S4 or a later slice must own a separate consistency check for that shape.
 
 ## Refusals
 
