@@ -27,9 +27,13 @@ export default class ConePluralityReader {
   /** The plurality of the visible register `key` of a live node, or null. */
   static register(record: ConeNodeRecord, key: string): RegisterPlurality | null {
     const winner = racingWinner(record, key);
+    if (winner === null) {
+      // The hint rules out a race, so the stored sibling set stays undecoded.
+      return null;
+    }
     const set = record.concurrency.register(key);
-    const siblings = winner === null ? [] : visibleSiblings(record, set, winner.eventId);
-    if (winner === null || siblings.length + set.overflow === 0) {
+    const siblings = visibleSiblings(record, set, winner.eventId);
+    if (siblings.length + set.overflow === 0) {
       return null;
     }
     return new RegisterPlurality({

@@ -584,6 +584,12 @@ that the maintainer accepted for this release
   a subclass of `OpticError` with code `E_OPTIC_QUESTION`. A read that is given an object
   that is not an `OpticQuestion` throws the same error before the access port decides
   anything.
+  An `OpticReading` reports the concurrency behind its answer in `plurality`, a frozen list.
+  A property reading reports a `RegisterPlurality` when writes that did not observe each
+  other set the property; the reading's value stays the last-writer-wins value. A presence
+  or property reading reports a `LifecyclePlurality` when a remove of the node raced an add
+  or an edit. The list is empty when nothing raced, and the read then does not decode the
+  stored sibling sets.
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
   setting gives its tests no network, so in that service no test can reach the host

@@ -4,6 +4,7 @@ import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
 import OpticObservation, { type OpticExecution } from '../../api/OpticObservation.ts';
 import OpticReading from '../../api/OpticReading.ts';
 import OpticReceipt, { type OpticReceiptStatus } from '../../api/OpticReceipt.ts';
+import type { Plurality } from '../../api/Plurality.ts';
 import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
 import NodeQuestion from '../../api/NodeQuestion.ts';
 import type OpticQuestion from '../../api/OpticQuestion.ts';
@@ -22,6 +23,7 @@ import nullLogger from '../../utils/nullLogger.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeObstruction from '../cone/ConeObstruction.ts';
+import ConePluralityReader from '../cone/ConePluralityReader.ts';
 import { hydrateConeState } from '../cone/ConeStateHydration.ts';
 import { createStateReader } from '../state/StateReader.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
@@ -156,10 +158,11 @@ export default class ConeReadExecutor {
     const state = createStateReader(hydrateConeState([record], []));
     const alive = state.hasNode(subject);
     if (key === null) {
-      return new OpticReading({ subject, key: null, present: alive, value: null });
+      return new OpticReading({ subject, key: null, present: alive, value: null, plurality: raced([ConePluralityReader.node(record)]) });
     }
     const props = alive ? state.getNodeProps(subject) : null;
-    return propertyReading(subject, key, props);
+    const plurality = raced([ConePluralityReader.register(record, key), ConePluralityReader.node(record)]);
+    return propertyReading({ subject, key, props, plurality });
   }
 
   #reportDefect(request: WarpReadRequest, error: Error): void {
@@ -195,14 +198,21 @@ function questionTarget(question: OpticQuestion): { readonly subject: string; re
   throw new OpticQuestionError('A cone read answers a node or node property question');
 }
 
-function propertyReading(
-  subject: string,
-  key: string,
-  props: Readonly<Record<string, OpticValue>> | null,
-): OpticReading {
+function propertyReading(answer: {
+  readonly subject: string;
+  readonly key: string;
+  readonly props: Readonly<Record<string, OpticValue>> | null;
+  readonly plurality: readonly Plurality[];
+}): OpticReading {
+  const { subject, key, props, plurality } = answer;
   const present = props !== null && Object.hasOwn(props, key);
   const value = present ? (props[key] ?? null) : null;
-  return new OpticReading({ subject, key, present, value });
+  return new OpticReading({ subject, key, present, value, plurality });
+}
+
+/** The pluralities that hold; the reader answers null for an element nothing raced. */
+function raced(candidates: ReadonlyArray<Plurality | null>): Plurality[] {
+  return candidates.filter((candidate) => candidate !== null);
 }
 
 function deniedCause(decision: WarpAccessDenied | WarpReadGrant): string {
