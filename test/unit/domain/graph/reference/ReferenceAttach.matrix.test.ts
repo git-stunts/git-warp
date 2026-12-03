@@ -5,6 +5,7 @@ import GraphReferenceError from '../../../../../src/domain/errors/GraphReference
 import ReferenceOwnershipError from '../../../../../src/domain/errors/ReferenceOwnershipError.ts';
 import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
 import { OWNERSHIP_CHANGE_REFUSALS } from '../../../../../src/domain/graph/reference/OwnershipChangeRefusal.ts';
+import type { ReferenceOwner } from '../../../../../src/domain/graph/reference/OwnershipFact.ts';
 import ReferenceAttach from '../../../../../src/domain/types/ops/ReferenceAttach.ts';
 import { live, NEWER_PIN, owned } from '../../../../helpers/graphReferenceFixtures.ts';
 import { apply, node, seeded, SLOT_NAME, summary, writer, written, type Written } from './referenceAttachHarness.ts';
@@ -21,7 +22,7 @@ function permutations<T>(items: readonly T[]): T[][] {
 }
 
 /** The summary after every order of `patches` on `base`; all orders must agree. */
-function convergedSummary(base: ReturnType<typeof seeded>, patches: readonly Written[], owners = [ALICE]): string[] {
+function convergedSummary(base: ReturnType<typeof seeded>, patches: readonly Written[], owners: readonly ReferenceOwner[] = [ALICE]): string[] {
   const results = permutations(patches).map((order) => summary(apply(base, ...order), owners));
   for (const result of results) {
     expect(result).toEqual(results[0]);

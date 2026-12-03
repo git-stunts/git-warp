@@ -25,12 +25,25 @@ export type PatchBuilderRemovalContext = {
   readonly edgesRemoved: Set<string>;
   readonly observedOperands: Set<string>;
   readonly ops: PatchOp[];
+  /**
+   * Throws when one removal call would invalidate an observed ownership fact (#819). A node removal
+   * names only its node: every edge that its cascade removes is incident to it, so an owned edge
+   * among them is refused as an endpoint removal.
+   */
+  readonly guardOwnership: (removal: OwnershipRemovalIntent) => void;
+};
+
+/** The nodes and edges that one removal call names. */
+export type OwnershipRemovalIntent = {
+  readonly nodes: readonly string[];
+  readonly edges: readonly { readonly from: string; readonly to: string; readonly label: string }[];
 };
 
 /**
  * The removal part of a patch builder: it lowers a node or edge removal into
  * the remove operations that observe the dots the write saw, from the write
- * basis or else from materialized state, and records them.
+ * basis or else from materialized state, and records them. A call whose
+ * operations would invalidate an observed ownership fact records nothing.
  */
 export default class PatchBuilderRemovalRuntime {
   readonly #context: PatchBuilderRemovalContext;
@@ -47,6 +60,7 @@ export default class PatchBuilderRemovalRuntime {
       ? basis.node(nodeId)
       : state === null ? null : NodeRemovalObservation.fromState(state, nodeId);
     if (observation === null) { throw new PatchError(`Cannot remove node '${nodeId}': graph must be materialized or a bounded removal basis prepared`, { code: 'E_PATCH_NO_STATE' }); }
+    this.#context.guardOwnership({ nodes: [nodeId], edges: [] });
     const ops = observation.withAddDots(this.#inWriteDots(this.#context.nodeAddDots, nodeId)).operations(this.#context.deletePolicy, this.#context.logger);
     for (const op of ops) {
       this.#record(op);
@@ -58,6 +72,7 @@ export default class PatchBuilderRemovalRuntime {
     const edgeKey = encodeEdgeKey(from, to, label);
     const observedDots = [...new Set([...this.#edgeRemovalDots(from, to, label), ...this.#inWriteDots(this.#context.edgeAddDots, edgeKey)])];
     assertObservedDotsForRemove(observedDots, 'edge', { edgeKey });
+    this.#context.guardOwnership({ nodes: [], edges: [{ from, to, label }] });
     this.#record(new EdgeRemove({ from, to, label, observedDots }));
   }
 

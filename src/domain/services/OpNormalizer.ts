@@ -27,6 +27,7 @@ import NodeAdd from '../types/ops/NodeAdd.ts';
 import NodePropSet from '../types/ops/NodePropSet.ts';
 import NodeRemove from '../types/ops/NodeRemove.ts';
 import PropSet from '../types/ops/PropSet.ts';
+import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import type { CanonicalPatchOp, PatchOp } from '../types/ops/unions.ts';
 import type { OpLike } from './OpLike.ts'; // nosemgrep: ts-no-like-types -- 0025C
 import { isLegacyEdgePropNode, decodeLegacyEdgePropNode, encodeLegacyEdgePropNode } from './KeyCodec.ts';
@@ -40,6 +41,7 @@ const RUNTIME_OP_CLASSES = [
   NodePropSet,
   EdgePropSet,
   BlobValue,
+  ReferenceAttach,
 ];
 
 function expectString(value: string | undefined, opType: string, field: string): string {
@@ -211,6 +213,18 @@ function hydrateBlobValue(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-type
   return new BlobValue(rawOp.node, rawOp.oid);
 }
 
+/**
+ * A `ReferenceAttach` (#819) is hydrated where its patch is decoded, because
+ * its graph reference needs typed parts. A plain record that reaches the
+ * reducer is refused rather than dropped.
+ */
+function refuseUnhydratedReferenceAttach(): never {
+  throw new PatchError('ReferenceAttach must be hydrated at the patch decode boundary', {
+    code: 'E_PATCH_UNHYDRATED_OP',
+    context: { opType: 'ReferenceAttach' },
+  });
+}
+
 const HYDRATORS: ReadonlyMap<string, (rawOp: OpLike) => OpLike> = Object.freeze(new Map([ // nosemgrep: ts-no-like-types -- 0025C
   ['NodeAdd', hydrateNodeAdd],
   ['NodeRemove', hydrateNodeRemove],
@@ -220,6 +234,7 @@ const HYDRATORS: ReadonlyMap<string, (rawOp: OpLike) => OpLike> = Object.freeze(
   ['NodePropSet', hydrateNodePropSet],
   ['EdgePropSet', hydrateEdgePropSet],
   ['BlobValue', hydrateBlobValue],
+  ['ReferenceAttach', refuseUnhydratedReferenceAttach],
 ]));
 
 function isRuntimeOp(rawOp: OpLike): rawOp is PatchOp { // nosemgrep: ts-no-like-types -- 0025C
@@ -253,7 +268,7 @@ export function hydrateKnownDecodedOp(rawOp: OpLike): PatchOp { // nosemgrep: ts
     return hydratedOp;
   }
   throw new PatchError(`Cannot hydrate unknown decoded op type '${rawOp.type}'`, { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-    context: { opType: rawOp.type },
+    context: { opType: 'ReferenceAttach' },
   });
 }
 

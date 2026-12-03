@@ -1,4 +1,6 @@
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
+import ConeRecordError from '../../errors/ConeRecordError.ts';
+import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
 import ConeAdjacencyRegistrar from './ConeAdjacencyRegistrar.ts';
 import ConeAdmissionIndexer from './ConeAdmissionIndexer.ts';
 import ConeConcurrencyFold from './ConeConcurrencyFold.ts';
@@ -32,6 +34,7 @@ import ConeWorkspace from './ConeWorkspace.ts';
 export default class ConeFold {
   /** Folds `entry`, or returns the obstruction that stops it without staging anything. */
   static async fold(session: ConeFoldSession, entry: PatchEntry): Promise<ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstruction> {
+    refuseReferences(entry);
     const footprint = ConeFootprint.of(entry.patch);
     const snapshot = await session.read(footprint.recordKeys());
     const dots = ConeDotLedger.settle(snapshot, footprint, entry.sha);
@@ -57,6 +60,13 @@ export default class ConeFold {
     ];
     await session.stage(changed);
     return new ConeFolded(entry.sha, changed.length);
+  }
+}
+
+/** Cone records have no graph-reference record family yet, so folding a reference would drop its facts (#819). */
+function refuseReferences(entry: PatchEntry): void {
+  if (entry.patch.ops.some((op) => op instanceof ReferenceAttach)) {
+    throw new ConeRecordError('Cone records cannot hold graph references yet', { code: 'E_CONE_REFERENCES_UNSUPPORTED', context: { sha: entry.sha } });
   }
 }
 

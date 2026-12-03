@@ -21,6 +21,8 @@ import { decodeDot } from '../../crdt/Dot.ts';
 import { requireCodec } from '../codec/CodecRequirement.ts';
 import type { WarpState as WarpStateType } from '../JoinReducer.ts';
 import WarpState from './WarpState.ts';
+import ReferenceState from '../../graph/reference/ReferenceState.ts';
+import ReferenceStateWireBoundary from '../../graph/reference/ReferenceStateWireBoundary.ts';
 import SchemaUnsupportedError from '../../errors/SchemaUnsupportedError.ts';
 import WarpError from '../../errors/WarpError.ts';
 import type CodecPort from '../../../ports/CodecPort.ts';
@@ -47,8 +49,15 @@ type SerializedLWWRegister = {
 
 /** Current full-state interpretation: immediate node-wide LWW property clears. */
 const FULL_STATE_VERSION = 'full-v7';
+/**
+ * full-v7 plus graph references (#819). Written only when the state holds a
+ * reference, so a state without one keeps its full-v7 bytes. Older readers
+ * refuse this version instead of dropping the references.
+ */
+const REFERENCE_FULL_STATE_VERSION = 'full-v8';
 /** Previous version, still read: it carries no node or remove events. */
 const LEGACY_FULL_STATE_VERSION = 'full-v5';
+const READ_VERSIONS: ReadonlySet<string> = new Set([LEGACY_FULL_STATE_VERSION, FULL_STATE_VERSION, REFERENCE_FULL_STATE_VERSION]);
 
 /**
  * Serializes full state including ORSet internals (entries + tombstones).
@@ -59,8 +68,10 @@ export function serializeFullState(
   { codec }: { codec?: CodecPort } = {},
 ): Uint8Array {
   const c = requireCodec(codec, 'serializeFullState');
+  const references = state.references.isEmpty ? {} : { references: ReferenceStateWireBoundary.wireOf(state.references) };
   return c.encode({
-    version: FULL_STATE_VERSION,
+    ...references,
+    version: state.references.isEmpty ? FULL_STATE_VERSION : REFERENCE_FULL_STATE_VERSION,
     nodeAlive: serializeORSet(state.nodeAlive),
     edgeAlive: serializeORSet(state.edgeAlive),
     prop: serializePropsArray(WarpState.allPropEntriesFromState(state)),
@@ -134,9 +145,9 @@ export function deserializeFullState(
       'E_CHECKPOINT_STATE_PAYLOAD_MISSING',
     );
   }
-  if (obj.version !== undefined && obj.version !== LEGACY_FULL_STATE_VERSION && obj.version !== FULL_STATE_VERSION) {
+  if (obj.version !== undefined && !READ_VERSIONS.has(obj.version)) {
     throw new SchemaUnsupportedError(
-      `Unsupported full state version: expected '${LEGACY_FULL_STATE_VERSION}' or '${FULL_STATE_VERSION}', got '${obj.version}'`,
+      `Unsupported full state version: expected one of ${[...READ_VERSIONS].join(', ')}, got '${obj.version}'`,
       { context: { version: obj.version } },
     );
   }
@@ -147,7 +158,7 @@ export function deserializeFullState(
     observedFrontier: VersionVector.from(obj.observedFrontier ?? {}),
     edgeBirthEvent: deserializeEdgeBirthEvent(obj),
   };
-  if (obj.version !== FULL_STATE_VERSION) {
+  if (obj.version !== FULL_STATE_VERSION && obj.version !== REFERENCE_FULL_STATE_VERSION) {
     return new WarpState(legacyFields);
   }
   const records = requireLifecycleDecoder(lifecycle).decode(buffer);
@@ -155,7 +166,16 @@ export function deserializeFullState(
     ...legacyFields,
     ...mergeNodeLifecycles({}, records),
     edgeRemoveEvent: records.edgeRemoveEvent,
+    references: obj.version === REFERENCE_FULL_STATE_VERSION ? requireReferences(records.references) : ReferenceState.empty(),
   });
+}
+
+/** A full-v8 state must carry its references; a missing field is refused, never read as empty. */
+function requireReferences(references: ReferenceState | undefined): ReferenceState {
+  if (references === undefined) {
+    throw new WarpError(`A ${REFERENCE_FULL_STATE_VERSION} state requires its references field`, 'E_FULL_STATE_REFERENCES_MISSING');
+  }
+  return references;
 }
 
 function requireLifecycleDecoder(

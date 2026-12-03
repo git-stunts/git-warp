@@ -7,6 +7,9 @@ import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
 import PropSet from '../../types/ops/PropSet.ts';
+import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
+import NodeRecord from '../../graph/NodeRecord.ts';
+import OwnedReferenceAttachment from '../../graph/reference/OwnedReferenceAttachment.ts';
 import type { PatchOp } from '../../types/ops/unions.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { decodeLegacyEdgePropNode, encodeEdgeKey, isLegacyEdgePropNode } from '../KeyCodec.ts';
@@ -42,6 +45,8 @@ export default class ConeFootprintCollector {
   collect(op: PatchOp): void {
     if (op instanceof PropSet) {
       this.#collectLegacyPropSet(op);
+    } else if (op instanceof ReferenceAttach) {
+      this.#collectReferenceAttach(op);
     } else if (!this.#collectNodeOp(op) && !this.#collectEdgeOp(op)) {
       throw new ConeRecordError('Cone footprint requires runtime patch operations', {
         code: 'E_CONE_UNKNOWN_OP',
@@ -62,6 +67,27 @@ export default class ConeFootprintCollector {
       this.#edge(decodeLegacyEdgePropNode(op.node));
     } else {
       this.#nodes.add(op.node);
+    }
+  }
+
+  /** Names the attach's owner; an owned attach also mentions each reassertion dot as the owner of its closure element (#819). */
+  #collectReferenceAttach(op: ReferenceAttach): void {
+    const { owner } = op.parts;
+    const { payload } = op;
+    if (owner instanceof NodeRecord) {
+      this.#nodes.add(owner.id.toString());
+    } else {
+      this.#edge({ from: owner.from.toString(), to: owner.to.toString(), label: owner.typeId.toString() });
+    }
+    if (!(payload instanceof OwnedReferenceAttachment)) {
+      return;
+    }
+    for (const [node, dot] of payload.nodes) {
+      this.#nodes.add(node);
+      this.#mention({ set: 'node', encodedDot: Dot.encode(dot), element: node, role: 'owner' });
+    }
+    if (payload.edge !== null) {
+      this.#mention({ set: 'edge', encodedDot: Dot.encode(payload.edge.dot), element: payload.edge.key, role: 'owner' });
     }
   }
 

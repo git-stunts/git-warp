@@ -11,6 +11,7 @@ import type { Dot } from '../../domain/crdt/Dot.ts';
 import defaultCborCodec from '../codecs/CborCodec.ts';
 import type Patch from '../../domain/types/Patch.ts';
 import type { PatchOp } from '../../domain/types/ops/unions.ts';
+import type ReferenceAttach from '../../domain/types/ops/ReferenceAttach.ts';
 import type { PatchEntry } from '../../domain/services/provenance/BoundaryTransitionProvenance.ts';
 import type {
   BtrCanonicalPatch,
@@ -194,6 +195,8 @@ function toBtrCanonicalOperation(op: PatchOp): BtrWireOperation {
         node: op.node,
         oid: op.oid,
       };
+    case 'ReferenceAttach':
+      return toBtrReferenceAttach(op);
     default:
       return failUnsupportedBtrOperation(op);
   }
@@ -203,6 +206,19 @@ function failUnsupportedBtrOperation(_op: never): never {
   throw new MessageCodecError('Unsupported BTR operation type', {
     code: 'E_BTR_WIRE_UNSUPPORTED_OPERATION',
   });
+}
+
+/** A graph reference attach (#819) in the canonical BTR operation form. */
+function toBtrReferenceAttach(op: ReferenceAttach): BtrWireOperation {
+  return {
+    type: op.type,
+    graph: op.graph,
+    owner: [...op.owner],
+    slot: op.slot,
+    reference: op.reference,
+    observed: [...op.observed],
+    dots: op.dots.map(toBtrCanonicalDot),
+  };
 }
 
 function sortedStrings(values: readonly string[] | undefined): readonly string[] | undefined {

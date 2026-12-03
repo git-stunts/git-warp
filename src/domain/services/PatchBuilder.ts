@@ -29,6 +29,10 @@ import type { ContentInput, ContentMetadataInput } from './PatchBuilderContent.t
 import { allocateEntityCapture, planEntityCapturePayload } from './PatchBuilderEntity.ts';
 import PatchBuilderPropertyRuntime from './PatchBuilderPropertyRuntime.ts';
 import PatchBuilderRemovalRuntime from './PatchBuilderRemovalRuntime.ts';
+import PatchBuilderReferenceRuntime from './PatchBuilderReferenceRuntime.ts';
+import OwnedReferenceActivation from '../graph/reference/OwnedReferenceActivation.ts';
+import type GraphReference from '../graph/reference/GraphReference.ts';
+import type { ReferenceOwner } from '../graph/reference/OwnershipFact.ts';
 import type { EntityCapturePayload } from '../types/EntityCapturePayload.ts';
 import EntityAdmissionBoundary from '../types/EntityAdmissionBoundary.ts';
 import EntityAdmissionOrigin from '../types/EntityAdmissionOrigin.ts';
@@ -68,6 +72,8 @@ type PatchBuilderOptions = {
   logger?: LoggerPort;
   assetStorage?: AssetStoragePort;
   removalGuard?: SharedDotRemovalGuard;
+  /** The owned-reference activation gate (#819); closed unless #821 opens it. */
+  referenceActivation?: OwnedReferenceActivation;
 };
 
 export class PatchBuilder {
@@ -91,6 +97,7 @@ export class PatchBuilder {
   private readonly _commitMessageCodec: CommitMessageCodecPort | null;
   private readonly _logger: LoggerPort;
   private readonly _properties: PatchBuilderPropertyRuntime;
+  private readonly _references: PatchBuilderReferenceRuntime;
   private readonly _ops: PatchOp[] = [];
   private readonly _nodesAdded = new Set<string>();
   private readonly _nodesRemoved = new Set<string>();
@@ -128,11 +135,18 @@ export class PatchBuilder {
       graphName: this._graphName, nodesAdded: this._nodesAdded, observedOperands: this._observedOperands,
       ops: this._ops, writes: this._writes,
     });
+    this._references = new PatchBuilderReferenceRuntime({
+      graphName: this._graphName, activation: options.referenceActivation ?? OwnedReferenceActivation.CURRENT,
+      getSnapshotState: () => this._getSnapshotState(), addedInWrite: (element) => this._nodesAdded.has(element) || this._edgesAdded.has(element),
+      inWriteDots: (element) => [...this._nodeAddDots.of(element), ...this._edgeAddDots.of(element)],
+      mint: () => { const dot = this._dotMint.issue(); this._vv.include(dot); return dot; },
+    });
     this._removals = new PatchBuilderRemovalRuntime({
       getSnapshotState: () => this._getSnapshotState(), getWriteBasis: () => this._removalBasis,
       deletePolicy: this._onDeleteWithData, logger: this._logger, removalGuard: options.removalGuard ?? SharedDotRemovalGuard.NONE,
       nodeAddDots: this._nodeAddDots, edgeAddDots: this._edgeAddDots, nodesRemoved: this._nodesRemoved,
       edgesRemoved: this._edgesRemoved, observedOperands: this._observedOperands, ops: this._ops,
+      guardOwnership: (ops) => this._references.guardRemoval(ops),
     });
     capturePatchBuilderCausalBasis(this, {
       graphName: options.graphName, writerId: options.writerId, participantId: options.admissionParticipantId ?? options.writerId,
@@ -353,6 +367,16 @@ export class PatchBuilder {
   setEdgeProperty<T>(from: string, to: string, label: string, key: string, value: T): PatchBuilder {
     this._assertNotCommitted();
     this._properties.setEdgeProperty({ from, to, label, key, value });
+    return this;
+  }
+
+  /** Attaches a graph reference to `slot` of `owner` (#819). Refusals throw `GraphReferenceError` or `ReferenceOwnershipError`. */
+  attachReference(owner: ReferenceOwner, slot: string, reference: GraphReference): PatchBuilder {
+    this._assertNotCommitted();
+    this._ops.push(this._references.attach(owner, slot, reference));
+    const element = PatchBuilderReferenceRuntime.elementOf(owner);
+    this._observedOperands.add(element);
+    this._writes.add(element);
     return this;
   }
 

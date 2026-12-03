@@ -7,7 +7,7 @@ import OwnedSlotOccupant from '../../../../../src/domain/graph/reference/OwnedSl
 import LiveSlotOccupant from '../../../../../src/domain/graph/reference/LiveSlotOccupant.ts';
 import ReferenceSlotPlurality from '../../../../../src/domain/graph/reference/ReferenceSlotPlurality.ts';
 import type { ReferenceOwner } from '../../../../../src/domain/graph/reference/OwnershipFact.ts';
-import type PatchBuilder from '../../../../../src/domain/services/PatchBuilder.ts';
+import type { PatchBuilder } from '../../../../../src/domain/services/PatchBuilder.ts';
 import { reducePatches } from '../../../../../src/domain/services/JoinReducer.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
 import type Patch from '../../../../../src/domain/types/Patch.ts';

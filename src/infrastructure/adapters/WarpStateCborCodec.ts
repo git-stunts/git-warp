@@ -63,6 +63,10 @@ function decodeEnvelope(value: unknown): DecodedFullState {
 }
 
 export function encodeWarpFullState(state: WarpState, codec: CodecPort): Uint8Array {
+  if (!state.references.isEmpty) {
+    // This replay-basis codec has no full-v8 form yet (#819); refuse rather than drop the references.
+    throw new WarpError('Full state with graph references needs the full-v8 encoding', 'E_FULL_STATE_REFERENCES_UNSUPPORTED');
+  }
   return encodeFullStateVersion(state, codec, FULL_STATE_VERSION);
 }
 

@@ -26,10 +26,11 @@ import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
 import PropSet from '../../types/ops/PropSet.ts';
+import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
 import type { PatchOp } from '../../types/ops/unions.ts';
 
 const RUNTIME_OP_CLASSES = Object.freeze([
-  NodeAdd, NodeRemove, EdgeAdd, EdgeRemove, PropSet, NodePropSet, EdgePropSet, BlobValue,
+  NodeAdd, NodeRemove, EdgeAdd, EdgeRemove, PropSet, NodePropSet, EdgePropSet, BlobValue, ReferenceAttach,
 ]);
 
 function isRuntimePatchOp(op: object): op is PatchOp {
