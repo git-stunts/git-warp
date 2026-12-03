@@ -23,7 +23,7 @@ import ConeWorkspace from './ConeWorkspace.ts';
  * concurrency those records retain, restores selected evicted values from
  * directly addressed patches, indexes its entity admissions, keeps the
  * liveness selection blocks of its changed dot pages and the adjacency and
- * edge-label blocks of its edge add-dots current (#816), and stages exactly the
+ * edge-label blocks of its edges' representatives current (#816), and stages exactly the
  * records that changed. Work follows the patch footprint and its retained
  * evidence, with at most sixteen source reads per affected register, never
  * a graph-wide history walk.
@@ -50,7 +50,7 @@ export default class ConeFold {
       ...changedEdges(snapshot, edges),
       ...dots,
       ...await ConeAdmissionIndexer.index(session, entry),
-      ...await ConeSelectionIndexer.index(session, dots, footprint.mentions),
+      ...await ConeSelectionIndexer.index(session, dots, { before: snapshot, after: edges }),
     ];
     await session.stage(changed);
     return new ConeFolded(entry.sha, changed.length);

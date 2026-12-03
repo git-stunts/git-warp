@@ -1,3 +1,4 @@
+import { Dot } from '../../crdt/Dot.ts';
 import type { LWWRegister } from '../../crdt/LWW.ts';
 import type { PropValue } from '../../types/PropValue.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
@@ -92,6 +93,24 @@ export default class ConeEdgeRecord {
   /** The add dots no remove of this edge has observed. */
   liveDots(): ReadonlySet<string> {
     return new Set([...this.#addDots].filter((dot) => !this.#tombstones.has(dot)));
+  }
+
+  /**
+   * The edge's representatives in the selection indexes (#816 S2, #1288):
+   * the first add-dot of each writer that added it. A writer's
+   * chain folds in order, so its first add-dot arrives before its later ones;
+   * the set only grows, and is a function of the folded patches.
+   */
+  representatives(): readonly Dot[] {
+    const first = new Map<string, Dot>();
+    for (const encoded of this.#addDots) {
+      const dot = Dot.decode(encoded);
+      const known = first.get(dot.writerId);
+      if (known === undefined || dot.counter < known.counter) {
+        first.set(dot.writerId, dot);
+      }
+    }
+    return Object.freeze([...first.values()]);
   }
 
   /** OR-Set membership of the edge itself, before endpoint liveness. */

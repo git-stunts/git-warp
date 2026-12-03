@@ -59,8 +59,9 @@ type Reference = { live: Set<string>; owned: Set<string>; indexes: Map<string, s
 
 /**
  * Reference: the live and owned dots of every element record, and the S2
- * edge index members (every add-dot of each edge under `out/<from>`,
- * `in/<to>` and `label/<label>`), independent of the selection plane.
+ * edge index members (#1288: the first add-dot of each writer that added
+ * the edge, under `out/<from>`, `in/<to>` and `label/<label>`), computed
+ * here from the add-dots, independent of the selection plane.
  */
 async function reference(history: ConeHistory, store: InMemoryConeRecordStore, root: ConeRoot): Promise<Reference> {
   const reader = new ConeReader(store);
@@ -72,7 +73,7 @@ async function reference(history: ConeHistory, store: InMemoryConeRecordStore, r
   for (const { key, record } of edges) {
     const { from, to, label } = decodeEdgeKey(key);
     for (const index of [`out/${from}`, `in/${to}`, `label/${label}`]) {
-      indexes.set(index, [...(indexes.get(index) ?? []), ...tag('edge', record.addDots)]);
+      indexes.set(index, [...(indexes.get(index) ?? []), ...tag('edge', firstPerWriter(record.addDots))]);
     }
   }
   return {
@@ -80,6 +81,17 @@ async function reference(history: ConeHistory, store: InMemoryConeRecordStore, r
     owned: new Set(records.flatMap(({ kind, record }) => tag(kind, record.addDots))),
     indexes: new Map([...indexes].filter(([, members]) => members.length > 0).map(([index, members]) => [index, members.sort()])),
   };
+}
+
+/** The add-dot with the lowest counter of each writer. */
+function firstPerWriter(dots: ReadonlySet<string>): ReadonlySet<string> {
+  const first = new Map<string, Dot>();
+  for (const dot of [...dots].map((encoded) => Dot.decode(encoded))) {
+    if ((first.get(dot.writerId)?.counter ?? Number.POSITIVE_INFINITY) > dot.counter) {
+      first.set(dot.writerId, dot);
+    }
+  }
+  return new Set([...first.values()].map((dot) => Dot.encode(dot)));
 }
 
 /** The members of every stored edge index block, by index. */

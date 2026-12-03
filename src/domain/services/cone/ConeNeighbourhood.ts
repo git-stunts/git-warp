@@ -14,7 +14,11 @@ export default class ConeNeighbourhood {
   readonly node: ConeNodeRecord;
   readonly edges: readonly ConeEdgeRecord[];
   readonly neighbours: readonly ConeNodeRecord[];
-  /** The selection records read to find the live edges: directory pages, blocks and address pages (#816 S2). */
+  /**
+   * The records the selection reads opened to find the live edges (#816 S2):
+   * directory pages, blocks, address pages, and the record of every edge the
+   * indexes named, which holds each live edge's record (#1288).
+   */
   readonly selectionKeys: readonly ConeRecordKey[];
 
   constructor(fields: {
@@ -40,7 +44,6 @@ export default class ConeNeighbourhood {
     return Object.freeze([
       this.node.key(),
       ...this.selectionKeys,
-      ...this.edges.map((edge) => edge.key()),
       ...this.neighbours.map((neighbour) => ConeRecordKey.forNode(neighbour.nodeId)),
     ]);
   }

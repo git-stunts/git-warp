@@ -11,10 +11,11 @@ const NO_SUBJECT = '';
  * and directory pages hold.
  *
  * - `live`: the live dots of the node or edge OR-Set (S1).
- * - `out` and `in`: every edge add-dot whose edge has the subject node as
- *   `from` or `to` (S2, D8). Membership only grows; a read intersects it with
- *   `live` to find the live incident edges.
- * - `label`: every edge add-dot whose edge has the subject label (S2, M1).
+ * - `out` and `in`: the representatives of every edge that has the subject
+ *   node as `from` or `to` (S2, D8, #1288): the first add-dot of each writer
+ *   that added the edge. Membership only grows; a read opens each named
+ *   edge's record to keep the live edges.
+ * - `label`: the representatives of every edge with the subject label (S2, M1).
  *
  * Only `live` holds node ordinals; the other families hold edge ordinals.
  */

@@ -19,9 +19,10 @@ const DIRECTIONS: readonly ConeDirection[] = ['out', 'in'];
  * Reads cone records under one root.
  *
  * Record reads cost one record each. A neighbourhood read costs the node's
- * record, the adjacency selection reads of both directions (#816 S2), the
- * live incident edge records and the neighbour records that decide endpoint
- * liveness; it is degree-bounded, never graph-bounded. Visibility is
+ * record, the adjacency selection reads of both directions (#816 S2), which
+ * open the record of every incident edge the indexes name, and the neighbour
+ * records that decide endpoint liveness; it is bounded by the edges ever
+ * incident to the node, never by the graph. Visibility is
  * computed by the existing state reader over a state holding only those
  * records, so the rules match a full reduction.
  */
@@ -65,9 +66,9 @@ export default class ConeReader {
       requireIncident(edges.edgeKeys, nodeId, direction);
       selected.push(edges);
     }
-    const edgeKeys = [...new Set(selected.flatMap((read) => read.edgeKeys))];
-    const edges = await this.#store.readRecords(root, edgeKeys.map((edgeKey) => ConeRecordKey.forEdge(edgeKey)));
-    const edgeRecords = edgeKeys.map((edgeKey) => edges.edge(edgeKey));
+    // The selection reads opened each named edge's record to decide liveness (#1288); a self-loop is selected in both directions, once here.
+    const byKey = new Map(selected.flatMap((read) => read.edges).map((edge) => [edge.edgeKey, edge]));
+    const edgeRecords = [...byKey.values()];
     const neighbourIds = [...new Set(edgeRecords.flatMap((edge) => [edge.from, edge.to]))].filter((id) => id !== nodeId);
     const neighbours = await this.#store.readRecords(root, neighbourIds.map((id) => ConeRecordKey.forNode(id)));
     return new ConeNeighbourhood({

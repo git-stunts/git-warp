@@ -170,8 +170,8 @@ describe('hub-newcomer regression fixture (#816)', () => {
     expect(removed.pages).toEqual(NOTHING);
     const readded = await directoryPagesOf(store, removed.root, joinEdge(3));
     expect(readded.pages).toEqual(NOTHING);
-    // The re-add is the recurring cost of ruling Q-2: one block of each of its four indexes, every time.
-    expect(readded.blocks).toEqual(new Map([['in/hub2 edge', 1], ['label/cites edge', 1], ['live edge', 1], ['out/src edge', 1]]));
+    // A writer's re-add of an edge it already added changes only liveness (#1288): its first add-dot already represents it.
+    expect(readded.blocks).toEqual(new Map([['live edge', 1]]));
     // A session that writes through after every staged record stages each page of the join once.
     const flushed = await foldAll(populatedIndexes());
     expect((await directoryPagesOf(flushed.store, flushed.root, joinEdge(2), 1)).pages).toEqual(JOIN_PAGES);
@@ -183,20 +183,41 @@ describe('hub-newcomer regression fixture (#816)', () => {
     expect((await directoryPagesOf(reopened, reopenedRoot, joinEdge(3))).pages).toEqual(NOTHING);
     const rebuilt = await foldAll([...populatedIndexes('descending'), joinEdge(2)]);
     expect((await directoryPagesOf(rebuilt.store, rebuilt.root, joinEdge(3))).pages).toEqual(NOTHING);
-    // The unit is the chunk: the writer's first counter in a new chunk is a new entry in each index it lands in, so it charges again once per 65,536 counters.
-    const nextChunk = await directoryPagesOf(store, readded.root, joinEdge(CHUNK + 1));
-    expect(nextChunk.pages).toEqual(new Map([['in/hub2 edge', PAGES_AFTER_NEWCOMER], ['label/cites edge', PAGES_AFTER_NEWCOMER], ['live edge', PAGES_AFTER_NEWCOMER], ['out/src edge', PAGES_AFTER_NEWCOMER]]));
-    expect((await directoryPagesOf(store, nextChunk.root, joinEdge(CHUNK + 2))).pages).toEqual(NOTHING);
+    // A re-add of the same edge in a new chunk lands only in the liveness index: the adjacency and label entries stay with the first add-dot.
+    const sameEdge = await directoryPagesOf(store, readded.root, joinEdge(CHUNK + 1));
+    expect(sameEdge.pages).toEqual(new Map([['live edge', PAGES_AFTER_NEWCOMER]]));
+    // The unit is the chunk: the writer's first add-dot of another edge in that chunk is a new entry in each index it lands in.
+    const otherEdge = await directoryPagesOf(store, sameEdge.root, entry(NEWCOMER, [
+      new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites-too', dot: new Dot(NEWCOMER, CHUNK + 2) }),
+    ]));
+    expect(otherEdge.pages).toEqual(new Map([['in/hub2 edge', PAGES_AFTER_NEWCOMER], ['label/cites-too edge', 1], ['out/src edge', PAGES_AFTER_NEWCOMER]]));
+    expect((await directoryPagesOf(store, otherEdge.root, joinEdge(CHUNK + 3))).pages).toEqual(NOTHING);
+  });
+
+  it('charges a writer\'s first add-dot of an edge once: another writer\'s re-add is that writer\'s first touch and writes the three blocks once', async () => {
+    const { store, root } = await foldAll(populatedIndexes());
+    // writerAt(1) already added src → hub2; the writer that sorts first has not.
+    const firstTouch = await directoryPagesOf(store, root, joinEdge(2));
+    expect(firstTouch.blocks).toEqual(new Map([['in/hub2 edge', 1], ['label/cites edge', 1], ['live edge', 1], ['out/src edge', 1]]));
+    const again = await directoryPagesOf(store, firstTouch.root, joinEdge(3));
+    expect(again.blocks).toEqual(new Map([['live edge', 1]]));
+    const listedAgain = await directoryPagesOf(store, again.root, entry(writerAt(1), [
+      new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites', dot: new Dot(writerAt(1), 3) }),
+    ]));
+    expect(listedAgain.blocks).toEqual(new Map([['live edge', 1]]));
   });
 
   it('a listed writer entering a new block changes one page per directory, and a new chunk rewrites from its entry onward', async () => {
     const listed = await listedHub();
     const { root } = await directoryPagesOf(listed.store, listed.root, entry(NEWCOMER, [intoHub(NEWCOMER, 1)]));
-    const block = await directoryPagesOf(listed.store, root, entry(NEWCOMER, [intoHub(NEWCOMER, BLOCK + 1)]));
-    expect(block.pages).toEqual(new Map([['in/hub edge', 1], ['label/cites edge', 1], ['live edge', 1], [`out/n-${NEWCOMER} edge`, 1]]));
-    const chunk = await directoryPagesOf(listed.store, block.root, entry(NEWCOMER, [intoHub(NEWCOMER, CHUNK + 1)]));
+    const block = await directoryPagesOf(listed.store, root, entry(NEWCOMER, [intoHub(NEWCOMER, BLOCK + 1, 'n-block')]));
+    expect(block.pages).toEqual(new Map([['in/hub edge', 1], ['label/cites edge', 1], ['live edge', 1], ['out/n-block edge', 1]]));
+    const chunk = await directoryPagesOf(listed.store, block.root, entry(NEWCOMER, [intoHub(NEWCOMER, CHUNK + 1, 'n-chunk')]));
     expect(chunk.pages).toEqual(new Map([
-      ['in/hub edge', PAGES_AFTER_NEWCOMER], ['label/cites edge', PAGES_AFTER_NEWCOMER], ['live edge', PAGES_AFTER_NEWCOMER], [`out/n-${NEWCOMER} edge`, 1],
+      ['in/hub edge', PAGES_AFTER_NEWCOMER], ['label/cites edge', PAGES_AFTER_NEWCOMER], ['live edge', PAGES_AFTER_NEWCOMER], ['out/n-chunk edge', 1],
     ]));
+    // Its re-add of the first edge in a new block changes only liveness.
+    const readd = await directoryPagesOf(listed.store, chunk.root, entry(NEWCOMER, [intoHub(NEWCOMER, CHUNK + BLOCK + 1)]));
+    expect(readd.pages).toEqual(new Map([['live edge', 1]]));
   });
 });

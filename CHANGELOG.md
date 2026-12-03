@@ -619,13 +619,17 @@ that the maintainer accepted for this release
   [Selection blocks](docs/topics/retained-manifests.md#selection-blocks).
 - Index cone edges by direction and label in the selection plane
   ([#816](https://github.com/git-stunts/git-warp/issues/816), slice S2). Three edge indexes
-  replace the adjacency pages: `out/<node>`, `in/<node>` and `label/<label>`, each a set of edge
-  add-dots kept in the same blocks and directories as the liveness index. Their members only grow,
-  so every fold order writes the same bytes. Node records no longer carry degrees, so an edge add
-  no longer rewrites its two endpoint node records. A neighbourhood read now intersects each
-  adjacency block with the liveness block over the same ordinals, and resolves the live ordinals
-  through the dot address pages. A marked block that is absent or has no members, or an edge that is
-  not incident to its node, refuses with `E_CONE_RECORD_CORRUPT`. Edge labels are the only label
+  replace the adjacency pages: `out/<node>`, `in/<node>` and `label/<label>`, kept in the same
+  blocks and directories as the liveness index. Each holds the representatives of its edges: the
+  first add-dot of each writer that added the edge
+  ([#1288](https://github.com/git-stunts/git-warp/issues/1288)). A writer's later re-adds of an
+  edge it already added change only the liveness index. Representatives only grow, so every fold
+  order writes the same bytes. Node records no longer carry degrees, so an edge add no longer
+  rewrites its two endpoint node records. A neighbourhood or label read resolves each member of
+  the marked blocks through the dot address pages and opens the record of each edge the index
+  names, which decides liveness. A marked block that is absent or has no members, an edge whose
+  record is absent, or an edge that is not incident to its node refuses with
+  `E_CONE_RECORD_CORRUPT`. Edge labels are the only label
   concept; no property values are indexed in v21.0.0. On the F1 workload the whole write falls from
   6,520.5 to 6,237.0 bytes per write (−4.35%). The added plane cost (+1,153.1) is smaller than the
   non-plane cost it removes (−1,436.6). The hub diagnostics grow. At the writer limit, a newcomer
@@ -633,8 +637,9 @@ that the maintainer accepted for this release
   directories instead of one. 4,096 successive newcomers write 2.91 times the bytes. A listed
   writer whose first edge comes from a populated node, goes into a populated node or uses a
   populated label also rewrites that index's directory from its entry onward, once for each
-  chunk of 65,536 of its counters that lands in that index. An edge that is added again writes
-  three more blocks. The topic page gives a charging certificate for both costs. `npm run test:selection-cost -- <baseline-ref>` prints
+  chunk of 65,536 of its counters that lands in that index. A writer's first add of an edge
+  that another writer added writes three more blocks, once per writer and edge. The topic page
+  gives a charging certificate for both costs. `npm run test:selection-cost -- <baseline-ref>` prints
   this cost displacement ledger for each workload, with directory pages rewritten, directory
   bytes, index block bytes and write latency as separate figures. A regression fixture holds the
   directory pages that a newcomer, a listed writer in its own blocks, a listed writer's first

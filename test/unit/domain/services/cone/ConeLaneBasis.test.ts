@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeObstructedError from '../../../../../src/domain/errors/ConeObstructedError.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
-import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
@@ -138,20 +138,20 @@ describe('ConeReader.neighbourhoodRecords', () => {
     expect(neighbourhood.neighbours.map((node) => node.nodeId).sort()).toEqual(['m', 'n']);
     const out = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('out', 'hub'), new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 4 }), SelectionGeometry.chunks());
     const into = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('in', 'hub'), new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 5 }), SelectionGeometry.chunks());
-    const live = OrdinalBitmapBlock.empty(LIVENESS_INDEX, out.chunk, out.block);
-    // Per direction: directory pages 0 and the absent 1, the marked block, its liveness block and the address page.
+    // Per direction: directory pages 0 and the absent 1, the marked block, the address page and each named edge's record (#1288).
     expect(neighbourhood.selectionKeys.map((key) => key.toString())).toEqual([
       ConeRecordKey.forSelectionDirectoryPage({ index: out.index, set: 'edge', pageIndex: 0 }),
       ConeRecordKey.forSelectionDirectoryPage({ index: out.index, set: 'edge', pageIndex: 1 }),
-      out.key(), live.key(), ConeRecordKey.forDotPage('edge', 'w1', 0),
+      out.key(), ConeRecordKey.forDotPage('edge', 'w1', 0), ConeRecordKey.forEdge(encodeEdgeKey('hub', 'n', 'has')),
       ConeRecordKey.forSelectionDirectoryPage({ index: into.index, set: 'edge', pageIndex: 0 }),
       ConeRecordKey.forSelectionDirectoryPage({ index: into.index, set: 'edge', pageIndex: 1 }),
-      into.key(), live.key(), ConeRecordKey.forDotPage('edge', 'w1', 0),
+      into.key(), ConeRecordKey.forDotPage('edge', 'w1', 0), ConeRecordKey.forEdge(encodeEdgeKey('m', 'hub', 'has')),
     ].map((key) => key.toString()));
     const keys = neighbourhood.recordKeys().map((key) => key.toString());
     expect(keys).toContain(ConeRecordKey.forNode('hub').toString());
     expect(keys).toContain(ConeRecordKey.forEdge(encodeEdgeKey('hub', 'n', 'has')).toString());
-    expect(keys).toHaveLength(15);
+    // The node, ten selection keys and two neighbours; the edge records the selection reads opened are not read again.
+    expect(keys).toHaveLength(13);
     const state = neighbourhood.state();
     expect(state.nodeAlive.contains('n')).toBe(false);
     expect(state.nodeAlive.contains('m')).toBe(true);

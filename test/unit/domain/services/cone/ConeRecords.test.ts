@@ -120,6 +120,14 @@ describe('ConeEdgeRecord', () => {
     expect(populated.isEmpty()).toBe(false);
   });
 
+  it('names the first add-dot of each writer as its representatives, removed ones included, in any set order (#1288)', () => {
+    const record = new ConeEdgeRecord({
+      edgeKey, addDots: new Set(['w2:9', 'w1:10', 'w2:4', 'w1:7', 'w1:12']), tombstones: new Set(['w1:7']), birth: event(1), remove: null, props: new Map(),
+    });
+    expect(record.representatives().map((dot) => `${dot.writerId}:${String(dot.counter)}`).sort()).toEqual(['w1:7', 'w2:4']);
+    expect(ConeEdgeRecord.empty(edgeKey).representatives()).toEqual([]);
+  });
+
   it('rejects edge keys without three parts', () => {
     expect(() => ConeEdgeRecord.empty('lonely')).toThrow('to must be a non-empty string');
     expect(() => ConeEdgeRecord.empty(encodeEdgeKey('a', 'b', ''))).toThrow('label must be a non-empty string');

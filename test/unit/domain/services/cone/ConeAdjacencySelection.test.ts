@@ -7,6 +7,8 @@ import SelectionDirectoryEntry from '../../../../../src/domain/retained/Selectio
 import SelectionDirectoryPage, { SELECTION_DIRECTORY_PAGE_SIZE } from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
+import ConeDotClaim from '../../../../../src/domain/services/cone/ConeDotClaim.ts';
+import ConeDotPage from '../../../../../src/domain/services/cone/ConeDotPage.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSession.ts';
@@ -107,8 +109,56 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     expect(neighbourhood.neighbours.map((record) => record.nodeId).sort()).toEqual(['b', 'c']);
     const read = new Set(neighbourhood.recordKeys().map((key) => key.toString()));
     expect(read.has(blockKey(out('a'), knows))).toBe(true);
-    expect(read.has(blockKey(LIVENESS_INDEX, knows))).toBe(true);
-    expect(read.has(ConeRecordKey.forEdge(encodeEdgeKey('a', 'c', 'old')).toString())).toBe(false);
+    // Liveness comes from the edge records (#1288): no liveness block is read, and the removed edge's record is read to rule it out.
+    expect(read.has(blockKey(LIVENESS_INDEX, knows))).toBe(false);
+    expect(read.has(ConeRecordKey.forEdge(encodeEdgeKey('a', 'c', 'old')).toString())).toBe(true);
+  });
+
+  it('a writer\'s re-add of an edge it already added stages no adjacency or label block (#1288)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const first = new Dot('w1', 3);
+    const { staged } = await foldEach(store, [
+      entry('w1', [node('a', 'w1', 1), node('b', 'w1', 2), edge('a', 'b', 'knows', first)]),
+      entry('w1', [edge('a', 'b', 'knows', new Dot('w1', 4))]),
+      entry('w1', [new EdgeRemove({ from: 'a', to: 'b', label: 'knows', observedDots: [Dot.encode(first), 'w1:4'] })]),
+      entry('w1', [edge('a', 'b', 'knows', new Dot('w1', 6))]),
+    ]);
+    for (const batch of staged.slice(1)) {
+      const blocks = batch.filter((record) => record instanceof OrdinalBitmapBlock).map((record) => record.key().toString());
+      expect(blocks).toEqual([blockKey(LIVENESS_INDEX, first)]);
+    }
+  });
+
+  it('another writer\'s first add-dot of an edge joins each index once, and its later re-adds stage none (#1288)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const second = new Dot('w2', 1);
+    const { staged } = await foldEach(store, [
+      entry('w1', [node('a', 'w1', 1), node('b', 'w1', 2), edge('a', 'b', 'knows', new Dot('w1', 3))]),
+      entry('w2', [edge('a', 'b', 'knows', second)]),
+      entry('w2', [edge('a', 'b', 'knows', new Dot('w2', 2))]),
+    ]);
+    const blocksOf = (batch: readonly ConeRecord[]): string[] => keysOf(batch.filter((record) => record instanceof OrdinalBitmapBlock));
+    expect(blocksOf(staged[1] ?? [])).toEqual([
+      blockKey(LIVENESS_INDEX, second), blockKey(out('a'), second), blockKey(into('b'), second), blockKey(SelectionIndex.label('knows'), second),
+    ].sort());
+    expect(blocksOf(staged[2] ?? [])).toEqual([blockKey(LIVENESS_INDEX, second)]);
+  });
+
+  it('selects an edge its writer removed and added again, though the first add-dot the indexes hold is dead (#1288)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const first = new Dot('w1', 3);
+    const { root } = await foldEach(store, [
+      entry('w1', [node('a', 'w1', 1), node('b', 'w1', 2), edge('a', 'b', 'knows', first)]),
+      entry('w1', [new EdgeRemove({ from: 'a', to: 'b', label: 'knows', observedDots: [Dot.encode(first)] })]),
+    ]);
+    const selection = new ConeSelectionReader(store);
+    expect((await selection.liveEdges(root, out('a'))).edgeKeys).toEqual([]);
+    const { root: readded } = await foldEach(store, [entry('w1', [edge('a', 'b', 'knows', new Dot('w1', 5))])], root);
+    for (const index of [out('a'), into('b'), SelectionIndex.label('knows')]) {
+      const selected = await selection.liveEdges(readded, index);
+      expect(selected.edgeKeys).toEqual([encodeEdgeKey('a', 'b', 'knows')]);
+      expect(selected.edges.map((record) => record.edgeKey)).toEqual([encodeEdgeKey('a', 'b', 'knows')]);
+    }
   });
 
   it('selects the live edges of a label across writers, chunks and directory pages', async () => {
@@ -158,15 +208,16 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     await expect(new ConeReader(store).neighbourhoodRecords(hollow, 'a')).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
   });
 
-  it('fails closed when a marked block has members but no liveness block lies over its ordinals', async () => {
-    // A member dot has an owner, so its liveness block exists (E1); only a corrupt store lacks it.
+  it('fails closed when an index names an edge whose record is absent', async () => {
+    // A member is an add-dot that the fold took from the edge's record, so the record exists; only a corrupt store lacks it.
     const store = new InMemoryConeRecordStore();
     const dot = new Dot('w1', 3);
     const block = OrdinalBitmapBlock.emptyOfOrdinal(out('a'), edgeOrdinal(dot), V1).withOrdinal(edgeOrdinal(dot));
     const page = new SelectionDirectoryPage({ index: out('a'), set: 'edge', pageIndex: 0, entries: [new SelectionDirectoryEntry({ chunk: block.chunk, liveBlocks: 1n })] });
-    const corrupt = await store.writeRecords(ConeRoot.empty(), [block, page]);
+    const dots = ConeDotPage.empty('edge', 'w1', 0).withClaim(3, ConeDotClaim.none().withOwner(encodeEdgeKey('a', 'b', 'x')));
+    const corrupt = await store.writeRecords(ConeRoot.empty(), [block, page, dots]);
     await expect(new ConeSelectionReader(store).liveEdges(corrupt, out('a'))).rejects.toMatchObject({
-      code: 'E_CONE_RECORD_CORRUPT', message: 'Selection block has members but no liveness block lies over its ordinals',
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Selection index names an edge whose record is absent',
     });
   });
 
