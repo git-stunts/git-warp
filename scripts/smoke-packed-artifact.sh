@@ -71,7 +71,7 @@ class PackedArtifactSmokeError extends Error {
 const mod = await import('@git-stunts/git-warp');
 
 const rootValues = Object.keys(mod).sort();
-const expectedRootValues = ['Coordinate','GitStorage','IndeterminateWriteReceipt','LoggerPort','ObserverIdentity','Optic','OpticReceipt','Purpose','ReadBudget','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
+const expectedRootValues = ['Coordinate','GitStorage','GraphReference','IndeterminateWriteReceipt','LiveGraphReference','LoggerPort','ObserverIdentity','Optic','OpticReceipt','OwnedGraphReference','Purpose','ReadBudget','ReferenceSlotPlurality','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
 if (rootValues.join() !== expectedRootValues.join()) {
   throw new PackedArtifactSmokeError(`package root values must be exactly ${expectedRootValues.join(', ')}; received ${rootValues.join(', ')}`);
 }
