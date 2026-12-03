@@ -11,20 +11,20 @@ import ObservedGraphRoot from '../../../../../src/domain/graph/reference/Observe
 import OwnedGraphReference from '../../../../../src/domain/graph/reference/OwnedGraphReference.ts';
 import PinnedGraphRoot from '../../../../../src/domain/graph/reference/PinnedGraphRoot.ts';
 import SameRepositoryAuthority from '../../../../../src/domain/graph/reference/SameRepositoryAuthority.ts';
-import UnresolvedGraphLocator from '../../../../../src/domain/graph/reference/UnresolvedGraphLocator.ts';
+import UnavailableGraphTarget from '../../../../../src/domain/graph/reference/UnavailableGraphTarget.ts';
 import UnsupportedGraphReferenceSchema from '../../../../../src/domain/graph/reference/UnsupportedGraphReferenceSchema.ts';
 import ManifestCommitment from '../../../../../src/domain/retained/ManifestCommitment.ts';
 import GraphReferenceResolverPort from '../../../../../src/ports/GraphReferenceResolverPort.ts';
-import { capabilities, live, NEWER_PIN, owned, PIN } from '../../../../helpers/graphReferenceFixtures.ts';
+import { capabilities, live, NEWER_PIN, owned, PIN, ThirdKindReference } from '../../../../helpers/graphReferenceFixtures.ts';
 
 /** A resolver that counts its calls and observes `root` for every locator except `missing`. */
 class CountingResolver extends GraphReferenceResolverPort {
   calls = 0;
 
-  override resolve(reference: LiveGraphReference): Promise<ObservedGraphRoot | UnresolvedGraphLocator> {
+  override resolve(reference: LiveGraphReference): Promise<ObservedGraphRoot | UnavailableGraphTarget> {
     this.calls += 1;
     if (reference.graph.toString() === 'missing') {
-      return Promise.resolve(new UnresolvedGraphLocator(reference));
+      return Promise.resolve(new UnavailableGraphTarget(reference));
     }
     return Promise.resolve(new ObservedGraphRoot(reference, new ManifestCommitment(this.calls === 1 ? PIN : NEWER_PIN)));
   }
@@ -92,11 +92,11 @@ describe('GraphReferenceReading', () => {
     expect(run.resolver.calls).toBe(0);
   });
 
-  it('gives an unresolved locator obstruction from the resolver', async () => {
+  it('gives an unavailable target obstruction from the resolver', async () => {
     const run = reading();
     const resolution = await run.reading.resolve(live('missing', 'remote'));
 
-    expect(resolution).toBeInstanceOf(UnresolvedGraphLocator);
+    expect(resolution).toBeInstanceOf(UnavailableGraphTarget);
     expect(resolution).toBeInstanceOf(GraphReferenceObstruction);
     expect(run.resolver.calls).toBe(1);
     await run.reading.resolve(live('missing', 'remote'));
@@ -105,12 +105,18 @@ describe('GraphReferenceReading', () => {
 
   it('refuses a resolver answer for another reference', async () => {
     class StrayResolver extends GraphReferenceResolverPort {
-      override resolve(): Promise<ObservedGraphRoot | UnresolvedGraphLocator> {
+      override resolve(): Promise<ObservedGraphRoot | UnavailableGraphTarget> {
         return Promise.resolve(new ObservedGraphRoot(live('team/stray'), new ManifestCommitment(PIN)));
       }
     }
     const run = new GraphReferenceReading({ resolver: new StrayResolver(), grant: GraphCapabilitySet.EMPTY });
     await expect(run.resolve(live('team/other'))).rejects.toThrow(GraphReferenceError);
+  });
+
+  it('refuses a reference of neither kind as an impossible state', async () => {
+    const run = reading();
+    await expect(run.reading.resolve(new ThirdKindReference())).rejects.toThrow(GraphReferenceError);
+    expect(run.resolver.calls).toBe(0);
   });
 
   it('refuses malformed reading parts and resolution parts', () => {
@@ -125,7 +131,7 @@ describe('GraphReferenceReading', () => {
     // @ts-expect-error Exercise the JavaScript boundary.
     expect(() => new PinnedGraphRoot(live('a'))).toThrow(GraphReferenceError);
     // @ts-expect-error Exercise the JavaScript boundary.
-    expect(() => new UnresolvedGraphLocator(owned('a'))).toThrow(GraphReferenceError);
+    expect(() => new UnavailableGraphTarget(owned('a'))).toThrow(GraphReferenceError);
     // @ts-expect-error Exercise the JavaScript boundary.
     expect(() => new MissingGraphCapability(live('a'), [])).toThrow(GraphReferenceError);
     // @ts-expect-error Exercise the JavaScript boundary.
@@ -135,7 +141,7 @@ describe('GraphReferenceReading', () => {
   it('gives the domain no write operation through the resolver port', () => {
     expectTypeOf<keyof GraphReferenceResolverPort>().toEqualTypeOf<'resolve'>();
     expectTypeOf<GraphReferenceResolverPort['resolve']>().parameters.toEqualTypeOf<[LiveGraphReference]>();
-    expectTypeOf<GraphReferenceResolverPort['resolve']>().returns.toEqualTypeOf<Promise<ObservedGraphRoot | UnresolvedGraphLocator>>();
+    expectTypeOf<GraphReferenceResolverPort['resolve']>().returns.toEqualTypeOf<Promise<ObservedGraphRoot | UnavailableGraphTarget>>();
     expect(Object.getOwnPropertyNames(CountingResolver.prototype)).toEqual(['constructor', 'resolve']);
   });
 });

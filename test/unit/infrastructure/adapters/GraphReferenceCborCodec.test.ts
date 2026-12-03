@@ -8,7 +8,7 @@ import RemoteRepositoryAuthority from '../../../../src/domain/graph/reference/Re
 import GraphReferenceCborCodec, { GRAPH_REFERENCE_DOMAIN } from '../../../../src/infrastructure/adapters/GraphReferenceCborCodec.ts';
 import codec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import GraphReferenceCodecPort from '../../../../src/ports/GraphReferenceCodecPort.ts';
-import { GRAPH_REFERENCES, live, owned, PIN } from '../../../helpers/graphReferenceFixtures.ts';
+import { GRAPH_REFERENCES, live, owned, PIN, ThirdKindReference } from '../../../helpers/graphReferenceFixtures.ts';
 
 const references = new GraphReferenceCborCodec(codec);
 /** Fixed fast-check seed, so every run checks the same descriptors. */
@@ -89,6 +89,13 @@ describe('GraphReferenceCborCodec', () => {
     }), { seed: SEED, numRuns: 400 });
   });
 
+  it('throws GraphReferenceError for a pin that is not a manifest commitment', () => {
+    for (const pin of ['AB'.repeat(32), 'ab', '']) {
+      const wire = { ...wireOf(owned('team/child')), pin };
+      expect(() => references.decode(codec.encode(wire))).toThrow(expect.objectContaining({ code: 'E_GRAPH_REFERENCE_INVALID' }));
+    }
+  });
+
   it('throws GraphReferenceError for arbitrary bytes that are not a canonical reference', () => {
     fc.assert(fc.property(fc.uint8Array({ maxLength: 96 }), (bytes) => {
       expect(() => references.decode(bytes)).toThrow(GraphReferenceError);
@@ -106,5 +113,6 @@ describe('GraphReferenceCborCodec', () => {
   it('refuses a value that is not a graph reference at encode time', () => {
     // @ts-expect-error Exercise the JavaScript boundary.
     expect(() => references.encode({ graph: 'a' })).toThrow(GraphReferenceError);
+    expect(() => references.encode(new ThirdKindReference())).toThrow(GraphReferenceError);
   });
 });

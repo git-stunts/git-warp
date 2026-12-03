@@ -3,8 +3,9 @@ import ManifestCommitment from '../../src/domain/retained/ManifestCommitment.ts'
 import GraphCapabilitySet from '../../src/domain/graph/reference/GraphCapabilitySet.ts';
 import GraphCapabilityToken from '../../src/domain/graph/reference/GraphCapabilityToken.ts';
 import GraphIdentity from '../../src/domain/graph/reference/GraphIdentity.ts';
-import type GraphReference from '../../src/domain/graph/reference/GraphReference.ts';
+import GraphReference from '../../src/domain/graph/reference/GraphReference.ts';
 import GraphReferenceHandle from '../../src/domain/graph/reference/GraphReferenceHandle.ts';
+import GraphReferenceRetention from '../../src/domain/graph/reference/GraphReferenceRetention.ts';
 import LiveGraphReference from '../../src/domain/graph/reference/LiveGraphReference.ts';
 import OwnedGraphReference from '../../src/domain/graph/reference/OwnedGraphReference.ts';
 import RemoteRepositoryAuthority from '../../src/domain/graph/reference/RemoteRepositoryAuthority.ts';
@@ -13,6 +14,25 @@ import { RESERVED_GRAPH_NAME_SEGMENTS } from '../../src/domain/utils/RefLayout.t
 
 export const PIN = 'ab'.repeat(32);
 export const NEWER_PIN = 'cd'.repeat(32);
+
+/** A reference of neither shipped kind: the impossible state that dispatch must refuse. */
+export class ThirdKindReference extends GraphReference {
+  constructor() {
+    super({ graph: new GraphIdentity('third'), handle: GraphReferenceHandle.retainedManifest(), capabilities: GraphCapabilitySet.EMPTY });
+  }
+
+  override get authority(): SameRepositoryAuthority {
+    return SameRepositoryAuthority.INSTANCE;
+  }
+
+  override get retention(): GraphReferenceRetention {
+    return GraphReferenceRetention.NOT_RETAINED;
+  }
+
+  override equals(other: GraphReference): boolean {
+    return other === this;
+  }
+}
 
 /** A capability set over `tokens`. */
 export function capabilities(...tokens: string[]): GraphCapabilitySet {
