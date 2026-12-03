@@ -569,7 +569,8 @@ that the maintainer accepted for this release
   must override it to allow reads.
   A read reads the subject's record only, and does no repair, checkpoint, fork or
   whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
-  `budget-exhausted`. The `work` limit is validated but not enforced yet.
+  `budget-exhausted`. A reading's size counts its value and every value that its
+  `RegisterPlurality` carries (the winner and each sibling). The `work` limit is validated but not enforced yet.
   A granted read can write refs. On a graph that has no refs under `refs/warp/<graph>/`, it
   writes the substrate marker `refs/warp/<graph>/substrate-version`. When writer patches are
   not yet folded into the read cone, it folds them and moves `refs/warp/<graph>/cone/head`.
@@ -579,7 +580,9 @@ that the maintainer accepted for this release
   `WarpReadRequest`, `OpticReceiptStatus`, `OpticObservation` and `OpticReading`.
   Each question an `OpticQuery` builds is a validated, frozen runtime value: a
   `NodeQuestion` or a `NodePropertyQuestion`, both subclasses of `OpticQuestion`. The read
-  selects its answer with `instanceof`. An invalid question (an empty subject or key, a
+  uses `instanceof` to find the node and property that the question names, and gives
+  both to the access port. It then answers a presence reading when no property is named,
+  and a property reading otherwise. An invalid question (an empty subject or key, a
   property asked before a node, or a read without a question) throws `OpticQuestionError`,
   a subclass of `OpticError` with code `E_OPTIC_QUESTION`. A read that is given an object
   that is not an `OpticQuestion` throws the same error before the access port decides

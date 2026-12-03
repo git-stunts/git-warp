@@ -12,6 +12,7 @@ import type { OpticValue } from '../../api/OpticValue.ts';
 import type ObserverIdentity from '../../api/ObserverIdentity.ts';
 import type Purpose from '../../api/Purpose.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
+import RegisterPlurality from '../../api/RegisterPlurality.ts';
 import WarpReadGrant from '../../api/WarpReadGrant.ts';
 import WarpReadRequest from '../../api/WarpReadRequest.ts';
 import WarpAccessDenied from '../../api/WarpAccessDenied.ts';
@@ -219,11 +220,18 @@ function deniedCause(decision: WarpAccessDenied | WarpReadGrant): string {
   return `access-denied: ${decision instanceof WarpAccessDenied ? decision.cause : 'the access boundary gave no grant'}`;
 }
 
+/** The bytes a reading emits: its present value plus every value its register pluralities carry. */
 function encodedSize(reading: OpticReading): number {
-  if (reading.key === null || !reading.present) {
+  const value = reading.key === null || !reading.present ? 0 : valueByteLength(reading.value);
+  return reading.plurality.reduce((total, plurality) => total + pluralityByteLength(plurality), value);
+}
+
+/** A register plurality carries its winner's value and each sibling's; a lifecycle plurality carries none. */
+function pluralityByteLength(plurality: Plurality): number {
+  if (!(plurality instanceof RegisterPlurality)) {
     return 0;
   }
-  return valueByteLength(reading.value);
+  return plurality.siblings.reduce((total, sibling) => total + valueByteLength(sibling.value), valueByteLength(plurality.winner.value));
 }
 
 function isOpticValueArray(value: OpticValue | null): value is readonly OpticValue[] {
