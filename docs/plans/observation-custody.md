@@ -166,7 +166,11 @@ write the same anchors at once both succeed. A lowered `fastimport.unpackLimit` 
 second of two identical packs fails on the first one's keep file (`cannot create keep file`).
 A review run saw 7 failures in 100 such races with `transfer.unpackLimit=1` in the
 repository's configuration. The losing write throws before it publishes, and nothing is
-corrupted. The plumbing gives no way to set the limit per process: it refuses `-c`, accepts
+corrupted. v21.0.0 ships with this residual
+([ruling 14](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)): the
+caller gets an error, not a typed retryable refusal, and nothing recovers automatically.
+#1252 owns the fix for v21.1.0: both writes succeed, or the losing write returns a typed
+retryable refusal with no partial publication. The plumbing gives no way to set the limit per process: it refuses `-c`, accepts
 no per-call override that sets a configuration value (`GIT_CONFIG_PARAMETERS` is blocked,
 `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*` are not on its allowlist, and
 `GIT_CONFIG_GLOBAL`, `HOME` and `XDG_CONFIG_HOME`, which locate configuration files, pass only
@@ -211,6 +215,15 @@ rewrites every link: one commit for each 63 heads, plus the branch anchor and th
 With all 4,096 writer IDs crafted into one leaf, that is 68 commits, against the 66 carriers
 that the #1067 format published for the same frontier.
 A frontier of one writer pays 3 commits for each write where the #1067 carrier paid 1.
+
+Support policy for this representation
+([ruling 15](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)):
+anchor-backed Coordinates are supported forward-fix only. After v21 emits them, later fixes
+must keep the ability to interpret them with their original meaning. A source revert that
+strands them is unsupported. A downgrade needs reader compatibility retained in the target
+release, or a separately validated migration; no downgrade tool is required for v21.0.0. The
+project chose this policy for this representation; it is not a claim that persisted formats
+cannot be reverted.
 
 Dependency trees use bounded pages rather than an unbounded support array. The iterator,
 each page and the overall operation have explicit work/byte/count limits. Crossing a bound
@@ -504,11 +517,16 @@ Otherwise the attempt stays charged until a successful `cancel`, which is imposs
   (`writer-limit-reached`, repair `reuse_writer_id`), and the writers already in it keep writing. A
   frontier can still pass 4,096, through concurrent first writes by new writers or writer chains
   fetched from another clone; custody retains it through frontier anchors, so its writers keep
-  writing (#1197). The bound custody has is `frontierBytes`: a frontier blob of 4 MiB names about
-  36,800 to 72,300 writers with SHA-1 object IDs and about 30,400 to 51,100 with SHA-256, as
-  writer IDs run from 64 to 9 characters. Past it every write is
-  refused (`retention-refused-frontier-limit`, hint `frontier_limit_reached`), and no command
-  reduces the frontier.
+  writing (#1197). The capacity bound custody has is `frontierBytes`, separate from that
+  admission rule: the binding limit is a frontier blob of 4,194,304 encoded bytes
+  ([ruling 13](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)).
+  As examples only, that names about 36,800 to 72,300 writers with SHA-1 object IDs and about
+  30,400 to 51,100 with SHA-256, as writer IDs run from 64 to 9 characters; the count depends
+  on object format, identifier length and other encoded fields. Past it every write by a writer
+  already in the frontier is refused explicitly before arm (`retention-refused-frontier-limit`,
+  hint `frontier_limit_reached`); a new writer ID meets the admission rule first
+  (`writer-limit-reached`), because such a frontier always holds more than 4,096 writers. History is kept, the frontier is never truncated, no writer is
+  omitted, and no command reduces the frontier.
 - **The sweep:** it runs once for each Warp, inside that Warp's first granted `execute` or `reconcile`
   (#1078; before that change it ran in `Warp.open`). A Warp that is only denied, or that only
   stages, never sweeps. It covers at most 64 saved attempts from a random start,
