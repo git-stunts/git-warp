@@ -138,10 +138,23 @@ export default class ConeWriteRecovery {
     const attemptId = new ObservationAttemptId(attemptText);
     const finalized = await this.#journal.readOutcome(attemptId);
     if (finalized !== null) {
-      return finalized.writer === writer ? await this.#answered(finalized) : null;
+      return await this.#finalAnswer(writer, finalized);
     }
     const record = await this.#ownRecord(writer, attemptId);
-    return record === null ? null : await this.#pendingAnswer(record);
+    return record === null ? await this.#finalizedMeanwhile(writer, attemptId) : await this.#pendingAnswer(record);
+  }
+
+  /**
+   * A finalization swaps the ledger first and removes the pending record after, so a record gone
+   * since the ledger read may have been finalized in between: the ledger is read again before null.
+   */
+  async #finalizedMeanwhile(writer: string, attemptId: ObservationAttemptId): Promise<WriteReceipt | null> {
+    const finalized = await this.#journal.readOutcome(attemptId);
+    return finalized === null ? null : await this.#finalAnswer(writer, finalized);
+  }
+
+  async #finalAnswer(writer: string, finalized: FinalizedWriteAttempt): Promise<WriteReceipt | null> {
+    return finalized.writer === writer ? await this.#answered(finalized) : null;
   }
 
   async #pendingAnswer(record: WriteAttemptRecord): Promise<WriteReceipt> {

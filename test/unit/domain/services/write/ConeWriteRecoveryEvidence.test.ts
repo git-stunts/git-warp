@@ -327,3 +327,31 @@ describe('ConeWriteRecovery answers a finalized outcome on every ask (#1074, 202
     expect(journal.finalized.get(ATTEMPT)?.sequence).toBe(1);
   });
 });
+
+/**
+ * Another Warp's sweep finalizes the attempt between this ask's two reads, in the journal's own
+ * order: the ledger swap first, then the pending record goes (#1074 review F-1).
+ */
+class FinalizedBetweenReads extends MemoryWriteAttemptJournal {
+  #raced = false;
+
+  override async read(attemptId: ObservationAttemptId): Promise<WriteAttemptRecord | null> {
+    if (!this.#raced) {
+      this.#raced = true;
+      await this.finalize(attemptRecord(), new UnpublishedWriteOutcome('stale-predecessor'));
+    }
+    return await super.read(attemptId);
+  }
+}
+
+describe('ConeWriteRecovery against a finalization between its reads (#1074 review F-1)', () => {
+  it('answers the retained outcome, never null, when the pending record goes after the ledger read', async () => {
+    const journal = new FinalizedBetweenReads([attemptRecord()]);
+
+    const first = await recoveryOver(journal, new UnreadChain(), unavailableLedger()).reconcile('alice', ATTEMPT);
+
+    expect(journal.records.has(ATTEMPT)).toBe(false);
+    expect(first).not.toBeNull();
+    expect(await recoveryOver(journal, new UnreadChain(), unavailableLedger()).reconcile('alice', ATTEMPT)).toEqual(first);
+  });
+});
