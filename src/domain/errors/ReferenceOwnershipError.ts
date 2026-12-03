@@ -1,4 +1,4 @@
-import OwnershipChangeRefusal from '../graph/reference/OwnershipChangeRefusal.ts';
+import type OwnershipChangeRefusal from '../graph/reference/OwnershipChangeRefusal.ts';
 import WarpError from './WarpError.ts';
 
 /**
