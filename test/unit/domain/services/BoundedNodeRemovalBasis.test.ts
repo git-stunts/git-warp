@@ -19,6 +19,11 @@ import WarpStream from '../../../../src/domain/stream/WarpStream.ts';
 import nullLogger from '../../../../src/domain/utils/nullLogger.ts';
 import WarpState from '../../../../src/domain/services/state/WarpState.ts';
 import { createPatchBuilderMockPersistence, RecordingPatchJournal } from './PatchBuilderTestHarness.ts';
+import NodeRecord from '../../../../src/domain/graph/NodeRecord.ts';
+import ReferenceOwnershipError from '../../../../src/domain/errors/ReferenceOwnershipError.ts';
+import ReferenceAttach from '../../../../src/domain/types/ops/ReferenceAttach.ts';
+import { owned } from '../../../helpers/graphReferenceFixtures.ts';
+import { seeded, SLOT_NAME, writer } from '../graph/reference/referenceAttachHarness.ts';
 
 const SHA = 'a'.repeat(40);
 function entry(ops: readonly PatchOp[], lamport = 3): PatchEntry {
@@ -194,4 +199,17 @@ it('keeps cached membership and durable observation at the selected frontier', a
   expect(readPatchBuilderCausalBasis(patch).evaluationCoordinateRef).not.toContain('later-tip');
   expect(patch.build().ops).toMatchObject([{ type: 'NodeRemove', observedDots: ['alice:1'] }]);
   expect(fields.refs.listRefs).not.toHaveBeenCalled();
+});
+
+it('loads the ownership facts of its history and refuses a removal that would invalidate one, with no snapshot (#819)', async () => {
+  const owner = NodeRecord.fromLegacyNodeId('n');
+  const [attach] = writer('carol', seeded(['n'])).attachReference(owner, SLOT_NAME, owned('team/child')).build().ops;
+  if (!(attach instanceof ReferenceAttach)) { throw new Error('expected a ReferenceAttach'); }
+  const fields = fixture([entry([new NodeAdd('n', new Dot('alice', 1)), attach])]);
+  const basis = await BoundedNodeRemovalBasis.capture(fields);
+  expect(basis.ownershipFacts().facts()).toEqual([attach.fact]);
+  const patch = builder(fields, { onDeleteWithData: 'cascade' });
+  await patch.prepareWriteBasis(['n']);
+  expect(() => patch.removeNode('n')).toThrow(ReferenceOwnershipError);
+  expect(patch.ops).toEqual([]);
 });

@@ -1,4 +1,5 @@
 import PatchError from '../../errors/PatchError.ts';
+import OwnershipFactSet from '../../graph/reference/OwnershipFactSet.ts';
 import { encodeEdgeKey } from '../KeyCodec.ts';
 import NodeRemovalObservation from '../NodeRemovalObservation.ts';
 import type ConeBasis from './ConeBasis.ts';
@@ -58,6 +59,16 @@ export default class ConeWriteBasis {
     }
     const owners = await fields.reader.records(fields.basis.root, fields.targets.registerNodes.map((nodeId) => ConeRecordKey.forNode(nodeId)));
     return new ConeWriteBasis(removals, edges, new Map(fields.targets.registerNodes.map((nodeId) => [nodeId, owners.node(nodeId)])));
+  }
+
+  /**
+   * The ownership facts this basis covers (#819): none. Cone records have no
+   * graph-reference record family, and `ConeFold` refuses every patch that
+   * holds a `ReferenceAttach`, so no cone root covers a fact. A fact written
+   * past the root is unobserved here, like any concurrent write (ruling S4).
+   */
+  ownershipFacts(): OwnershipFactSet {
+    return OwnershipFactSet.unbound();
   }
 
   /** Whether a target node is alive; a node outside the targets is unobserved. */

@@ -18,6 +18,8 @@ import OwnershipRemovalGuard, { type OwnershipChangeDecision } from '../graph/re
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import { compareStrings } from '../utils/StringComparison.ts';
 import { encodeEdgeKey } from './KeyCodec.ts';
+import type BoundedNodeRemovalBasis from './BoundedNodeRemovalBasis.ts';
+import type ConeWriteBasis from './cone/ConeWriteBasis.ts';
 import type WarpState from './state/WarpState.ts';
 import type { OwnershipRemovalIntent } from './PatchBuilderRemovalRuntime.ts';
 
@@ -27,6 +29,8 @@ export type PatchBuilderReferenceContext = {
   readonly activation: OwnedReferenceActivation;
   /** The materialized state the write observes, or null. */
   readonly getSnapshotState: () => WarpState | null;
+  /** The bounded or cone write basis, or null; its ownership facts join the observed facts. */
+  readonly getWriteBasis: () => BoundedNodeRemovalBasis | ConeWriteBasis | null;
   /** True when this write added the node or edge with this membership key. */
   readonly addedInWrite: (element: string) => boolean;
   /** The encoded add dots this write issued for the element with this membership key. */
@@ -142,11 +146,16 @@ export default class PatchBuilderReferenceRuntime {
     }
   }
 
-  /** The guard over the facts the write observes, including its own; null when there is none. */
+  /** The guard over the facts the write observes (snapshot, write basis and its own); null when there is none. */
   #guard(): OwnershipRemovalGuard | null {
-    const observed = this.#context.getSnapshotState()?.references.facts() ?? OwnershipFactSet.unbound();
-    const facts = observed.join(this.#inWrite);
+    const facts = this.#observedFacts().join(this.#inWrite);
     return facts.size === 0 ? null : new OwnershipRemovalGuard(facts);
+  }
+
+  /** The facts from the materialized snapshot joined with the facts the write basis loaded. */
+  #observedFacts(): OwnershipFactSet {
+    const snapshot = this.#context.getSnapshotState()?.references.facts() ?? OwnershipFactSet.unbound();
+    return snapshot.join(this.#context.getWriteBasis()?.ownershipFacts() ?? OwnershipFactSet.unbound());
   }
 
   #refuse(decision: OwnershipChangeDecision): void {

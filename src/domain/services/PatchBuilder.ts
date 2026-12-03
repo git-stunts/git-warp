@@ -137,7 +137,8 @@ export class PatchBuilder {
     });
     this._references = new PatchBuilderReferenceRuntime({
       graphName: this._graphName, activation: options.referenceActivation ?? OwnedReferenceActivation.CURRENT,
-      getSnapshotState: () => this._getSnapshotState(), addedInWrite: (element) => this._nodesAdded.has(element) || this._edgesAdded.has(element),
+      getSnapshotState: () => this._getSnapshotState(), getWriteBasis: () => this._removalBasis,
+      addedInWrite: (element) => this._nodesAdded.has(element) || this._edgesAdded.has(element),
       inWriteDots: (element) => [...this._nodeAddDots.of(element), ...this._edgeAddDots.of(element)],
       mint: () => { const dot = this._dotMint.issue(); this._vv.include(dot); return dot; },
     });
