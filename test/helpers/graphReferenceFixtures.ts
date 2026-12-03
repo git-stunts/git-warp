@@ -10,10 +10,28 @@ import LiveGraphReference from '../../src/domain/graph/reference/LiveGraphRefere
 import OwnedGraphReference from '../../src/domain/graph/reference/OwnedGraphReference.ts';
 import RemoteRepositoryAuthority from '../../src/domain/graph/reference/RemoteRepositoryAuthority.ts';
 import SameRepositoryAuthority from '../../src/domain/graph/reference/SameRepositoryAuthority.ts';
+import OwnershipFact, { type ReferenceOwner } from '../../src/domain/graph/reference/OwnershipFact.ts';
+import ReferenceAttachmentId from '../../src/domain/graph/reference/ReferenceAttachmentId.ts';
+import AttachmentKey from '../../src/domain/graph/AttachmentKey.ts';
+import NodeRecord from '../../src/domain/graph/NodeRecord.ts';
 import { RESERVED_GRAPH_NAME_SEGMENTS } from '../../src/domain/utils/RefLayout.ts';
 
 export const PIN = 'ab'.repeat(32);
 export const NEWER_PIN = 'cd'.repeat(32);
+export const PARENT = new GraphIdentity('team/parent');
+export const NODE = NodeRecord.fromLegacyNodeId('user:alice');
+export const SLOT = new AttachmentKey('avatar-graph');
+
+/** An ownership fact of `reference` in the parent graph; defaults: owner NODE, slot SLOT, attachment `attachment-1`. */
+export function fact(reference: OwnedGraphReference, options: { owner?: ReferenceOwner; slot?: string; attachment?: string } = {}): OwnershipFact {
+  return new OwnershipFact({
+    parent: PARENT,
+    owner: options.owner ?? NODE,
+    slot: new AttachmentKey(options.slot ?? SLOT.toString()),
+    attachment: new ReferenceAttachmentId(options.attachment ?? 'attachment-1'),
+    reference,
+  });
+}
 
 /** A reference of neither shipped kind: the impossible state that dispatch must refuse. */
 export class ThirdKindReference extends GraphReference {

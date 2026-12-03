@@ -1,28 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import GraphReferenceError from '../../../../../src/domain/errors/GraphReferenceError.ts';
 import AttachmentKey from '../../../../../src/domain/graph/AttachmentKey.ts';
-import EdgeId from '../../../../../src/domain/graph/EdgeId.ts';
-import NodeId from '../../../../../src/domain/graph/NodeId.ts';
+import EdgeRecord from '../../../../../src/domain/graph/EdgeRecord.ts';
+import NodeRecord from '../../../../../src/domain/graph/NodeRecord.ts';
 import GraphIdentity from '../../../../../src/domain/graph/reference/GraphIdentity.ts';
-import OwnershipFact, { type ReferenceOwner } from '../../../../../src/domain/graph/reference/OwnershipFact.ts';
+import OwnershipFact from '../../../../../src/domain/graph/reference/OwnershipFact.ts';
 import ReferenceAttachmentId from '../../../../../src/domain/graph/reference/ReferenceAttachmentId.ts';
 import ReferenceSlotPlurality from '../../../../../src/domain/graph/reference/ReferenceSlotPlurality.ts';
-import type OwnedGraphReference from '../../../../../src/domain/graph/reference/OwnedGraphReference.ts';
-import { live, NEWER_PIN, owned, PIN } from '../../../../helpers/graphReferenceFixtures.ts';
+import { fact, live, NEWER_PIN, NODE, owned, PARENT, PIN, SLOT } from '../../../../helpers/graphReferenceFixtures.ts';
 
-const PARENT = new GraphIdentity('team/parent');
-const NODE = new NodeId('user:alice');
-const SLOT = new AttachmentKey('avatar-graph');
-
-function fact(reference: OwnedGraphReference, options: { owner?: ReferenceOwner; slot?: string; attachment?: string } = {}): OwnershipFact {
-  return new OwnershipFact({
-    parent: PARENT,
-    owner: options.owner ?? NODE,
-    slot: new AttachmentKey(options.slot ?? SLOT.toString()),
-    attachment: new ReferenceAttachmentId(options.attachment ?? 'attachment-1'),
-    reference,
-  });
-}
+const EDGE = EdgeRecord.fromLegacyEdge({ from: 'user:alice', to: 'user:bob', label: 'follows' });
 
 describe('OwnershipFact', () => {
   it('relates an owner position and slot key to a child manifest commitment', () => {
@@ -40,12 +27,17 @@ describe('OwnershipFact', () => {
     const first = fact(owned('team/child'), { attachment: 'x' });
     const second = fact(owned('team/child'), { attachment: 'y' });
     expect(first.reference.equals(second.reference)).toBe(true);
-    expect(first.attachment.equals(second.attachment)).toBe(false);
+    expect(first.equals(second)).toBe(false);
+    expect(first.equals(fact(owned('team/child'), { attachment: 'x' }))).toBe(true);
     expect(first.attachment.equals(new ReferenceAttachmentId('x'))).toBe(true);
   });
 
-  it('accepts an edge as owner position', () => {
-    expect(fact(owned('team/child'), { owner: new EdgeId('e1') }).owner).toBeInstanceOf(EdgeId);
+  it('binds an edge owner with its exact endpoints', () => {
+    const edgeFact = fact(owned('team/child'), { owner: EDGE });
+    expect(edgeFact.isOwnedBy(EDGE)).toBe(true);
+    expect(edgeFact.isOwnedBy(EdgeRecord.fromLegacyEdge({ from: 'user:bob', to: 'user:alice', label: 'follows' }))).toBe(false);
+    expect(edgeFact.isOwnedBy(NODE)).toBe(false);
+    expect(fact(owned('team/child')).isOwnedBy(EDGE)).toBe(false);
   });
 
   it('refuses a reference that owns its own graph', () => {
@@ -62,11 +54,7 @@ describe('OwnershipFact', () => {
     const base = fact(owned('team/child'));
     expect(base.sharesSlot(fact(owned('team/other'), { attachment: 'attachment-2' }))).toBe(true);
     expect(base.sharesSlot(fact(owned('team/child'), { slot: 'other-slot' }))).toBe(false);
-    expect(base.sharesSlot(fact(owned('team/child'), { owner: new NodeId('user:bob') }))).toBe(false);
-    expect(base.sharesSlot(fact(owned('team/child'), { owner: new EdgeId('user:alice') }))).toBe(false);
-    const edgeFact = fact(owned('team/child'), { owner: new EdgeId('e1') });
-    expect(edgeFact.sharesSlot(fact(owned('team/other'), { owner: new EdgeId('e1') }))).toBe(true);
-    expect(edgeFact.sharesSlot(base)).toBe(false);
+    expect(base.sharesSlot(fact(owned('team/child'), { owner: NodeRecord.fromLegacyNodeId('user:bob') }))).toBe(false);
     const otherParent = new OwnershipFact({
       parent: new GraphIdentity('team/elsewhere'), owner: NODE, slot: SLOT, attachment: new ReferenceAttachmentId('a'), reference: owned('team/child'),
     });
@@ -76,19 +64,20 @@ describe('OwnershipFact', () => {
   it('refuses malformed fact parts', () => {
     const reference = owned('team/child');
     const attachment = new ReferenceAttachmentId('a');
+    const slot = new AttachmentKey('avatar');
     const refusals: Array<() => unknown> = [
       () => new ReferenceAttachmentId(''),
       () => new ReferenceAttachmentId('a\x00b'),
       // @ts-expect-error Exercise the JavaScript boundary.
-      () => new OwnershipFact({ parent: 'team/parent', owner: NODE, slot: SLOT, attachment, reference }),
+      () => new OwnershipFact({ parent: 'team/parent', owner: NODE, slot, attachment, reference }),
       // @ts-expect-error Exercise the JavaScript boundary.
-      () => new OwnershipFact({ parent: PARENT, owner: 'user:alice', slot: SLOT, attachment, reference }),
+      () => new OwnershipFact({ parent: PARENT, owner: 'user:alice', slot, attachment, reference }),
       // @ts-expect-error Exercise the JavaScript boundary.
       () => new OwnershipFact({ parent: PARENT, owner: NODE, slot: 'avatar', attachment, reference }),
       // @ts-expect-error Exercise the JavaScript boundary.
-      () => new OwnershipFact({ parent: PARENT, owner: NODE, slot: SLOT, attachment: 'a', reference }),
+      () => new OwnershipFact({ parent: PARENT, owner: NODE, slot, attachment: 'a', reference }),
       // @ts-expect-error Exercise the JavaScript boundary.
-      () => new OwnershipFact({ parent: PARENT, owner: NODE, slot: SLOT, attachment, reference: live('team/child') }),
+      () => new OwnershipFact({ parent: PARENT, owner: NODE, slot, attachment, reference: live('team/child') }),
     ];
     for (const refuse of refusals) {
       expect(refuse).toThrow(GraphReferenceError);
@@ -97,15 +86,19 @@ describe('OwnershipFact', () => {
 });
 
 describe('ReferenceSlotPlurality', () => {
-  it('lists every surviving owned candidate of one slot', () => {
+  it('lists every surviving candidate and deduplicates identical targets in reads only', () => {
     const first = fact(owned('team/child'), { attachment: 'x' });
+    const twin = fact(owned('team/child'), { attachment: 'z' });
     const second = fact(owned('team/child', NEWER_PIN), { attachment: 'y' });
-    const plurality = new ReferenceSlotPlurality([first, second]);
-    expect(plurality.candidates).toEqual([first, second]);
+    const plurality = new ReferenceSlotPlurality([first, twin, second], live('team/live'));
+    expect(plurality.candidates).toEqual([first, twin, second]);
+    expect(plurality.targets()).toEqual([first.reference, second.reference]);
+    expect(plurality.shadowedLive?.graph.toString()).toBe('team/live');
     expect(Object.isFrozen(plurality.candidates)).toBe(true);
+    expect(new ReferenceSlotPlurality([first, second]).shadowedLive).toBeNull();
   });
 
-  it('refuses fewer than two candidates, other slots, identical targets and non-facts', () => {
+  it('refuses fewer than two targets, other slots and non-facts', () => {
     const first = fact(owned('team/child'), { attachment: 'x' });
     expect(() => new ReferenceSlotPlurality([])).toThrow(GraphReferenceError);
     expect(() => new ReferenceSlotPlurality([first])).toThrow(GraphReferenceError);
@@ -115,5 +108,7 @@ describe('ReferenceSlotPlurality', () => {
     expect(() => new ReferenceSlotPlurality([first, owned('team/other')])).toThrow(GraphReferenceError);
     // @ts-expect-error Exercise the JavaScript boundary.
     expect(() => new ReferenceSlotPlurality('x')).toThrow(GraphReferenceError);
+    // @ts-expect-error Exercise the JavaScript boundary.
+    expect(() => new ReferenceSlotPlurality([first, fact(owned('team/other'), { attachment: 'y' })], 'live')).toThrow(GraphReferenceError);
   });
 });

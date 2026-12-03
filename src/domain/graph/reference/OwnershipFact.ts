@@ -1,14 +1,17 @@
 import GraphReferenceError from '../../errors/GraphReferenceError.ts';
 import type ManifestCommitment from '../../retained/ManifestCommitment.ts';
 import AttachmentKey from '../AttachmentKey.ts';
-import EdgeId from '../EdgeId.ts';
-import NodeId from '../NodeId.ts';
+import EdgeRecord from '../EdgeRecord.ts';
+import NodeRecord from '../NodeRecord.ts';
 import GraphIdentity from './GraphIdentity.ts';
 import OwnedGraphReference from './OwnedGraphReference.ts';
 import ReferenceAttachmentId from './ReferenceAttachmentId.ts';
 
-/** The node or edge position that owns a child graph. */
-export type ReferenceOwner = NodeId | EdgeId;
+/**
+ * The node or edge position that owns a child graph. An edge owner is the
+ * whole edge record, so the fact keeps its exact endpoint bindings.
+ */
+export type ReferenceOwner = NodeRecord | EdgeRecord;
 
 /** The parts of one structural ownership fact. */
 export type OwnershipFactParts = {
@@ -58,21 +61,27 @@ export default class OwnershipFact {
     return this.reference.commitment;
   }
 
+  /** True when `owner` is this fact's owner position. */
+  isOwnedBy(owner: ReferenceOwner): boolean {
+    if (this.owner instanceof NodeRecord) {
+      return owner instanceof NodeRecord && owner.equals(this.owner);
+    }
+    return owner instanceof EdgeRecord && owner.equals(this.owner);
+  }
+
   /** True when `other` relates the same owner position and slot. */
   sharesSlot(other: OwnershipFact): boolean {
-    return other.parent.equals(this.parent) && sameOwner(other.owner, this.owner) && other.slot.equals(this.slot);
+    return other.parent.equals(this.parent) && this.isOwnedBy(other.owner) && other.slot.equals(this.slot);
   }
-}
 
-function sameOwner(left: ReferenceOwner, right: ReferenceOwner): boolean {
-  if (left instanceof NodeId) {
-    return right instanceof NodeId && left.equals(right);
+  /** True when `other` is the same fact: equal attachment identity and equal parts. */
+  equals(other: OwnershipFact): boolean {
+    return other.attachment.equals(this.attachment) && this.sharesSlot(other) && other.reference.equals(this.reference);
   }
-  return right instanceof EdgeId && left.equals(right);
 }
 
 function isOwner(owner: ReferenceOwner): boolean {
-  return owner instanceof NodeId || owner instanceof EdgeId;
+  return owner instanceof NodeRecord || owner instanceof EdgeRecord;
 }
 
 function requireParts(parts: OwnershipFactParts): void {
