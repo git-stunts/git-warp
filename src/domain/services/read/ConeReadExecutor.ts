@@ -4,7 +4,9 @@ import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
 import OpticObservation, { type OpticExecution } from '../../api/OpticObservation.ts';
 import OpticReading from '../../api/OpticReading.ts';
 import OpticReceipt, { type OpticReceiptStatus } from '../../api/OpticReceipt.ts';
-import type { OpticQuestion } from '../../api/OpticQuestion.ts';
+import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
+import NodeQuestion from '../../api/NodeQuestion.ts';
+import type OpticQuestion from '../../api/OpticQuestion.ts';
 import type { OpticValue } from '../../api/OpticValue.ts';
 import type ObserverIdentity from '../../api/ObserverIdentity.ts';
 import type Purpose from '../../api/Purpose.ts';
@@ -12,6 +14,7 @@ import type ReadBudget from '../../api/ReadBudget.ts';
 import WarpReadGrant from '../../api/WarpReadGrant.ts';
 import WarpReadRequest from '../../api/WarpReadRequest.ts';
 import WarpAccessDenied from '../../api/WarpAccessDenied.ts';
+import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import ImmutableBytes from '../snapshot/ImmutableBytes.ts';
 import { canonicalStringify } from '../../utils/canonicalStringify.ts';
 import { textEncode } from '../../utils/bytes.ts';
@@ -31,8 +34,6 @@ export type ConeReadRequest = {
   readonly onSettled?: () => void;
 };
 
-const NODE_QUESTION = 'node.presence/v1';
-const PROPERTY_QUESTION = 'node.property/v1';
 const RECORDS_PER_EXACT_READ = 1;
 
 /**
@@ -88,8 +89,8 @@ export default class ConeReadExecutor {
    */
   #fixed(asked: ConeReadRequest): WarpReadRequest {
     const { observer, purpose, budget, question } = asked;
-    const { subject, key } = question;
-    return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: questionName(key), subject, key, budget });
+    const { subject, key } = questionTarget(question);
+    return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: question.name, subject, key, budget });
   }
 
   async #advance(cone: ConeLaneBasis, receipt: ReceiptMaker, onSettled?: () => void): Promise<ConeBasis | ConeObstruction | OpticObservation> {
@@ -183,8 +184,15 @@ type ReceiptDetail = {
 };
 type ReceiptMaker = (status: OpticReceiptStatus, detail: ReceiptDetail) => OpticReceipt;
 
-function questionName(key: string | null): string {
-  return key === null ? NODE_QUESTION : PROPERTY_QUESTION;
+/** The node and property a question names, for the access boundary to decide. */
+function questionTarget(question: OpticQuestion): { readonly subject: string; readonly key: string | null } {
+  if (question instanceof NodePropertyQuestion) {
+    return { subject: question.subject, key: question.key };
+  }
+  if (question instanceof NodeQuestion) {
+    return { subject: question.subject, key: null };
+  }
+  throw new OpticQuestionError('A cone read answers a node or node property question');
 }
 
 function propertyReading(

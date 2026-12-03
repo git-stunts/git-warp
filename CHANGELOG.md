@@ -577,6 +577,13 @@ that the maintainer accepted for this release
   The package root adds the values `Optic`, `ObserverIdentity`, `Purpose`, `ReadBudget`,
   `WarpReadGrant` and `OpticReceipt`, and the types `ObservedWarp`, `OpticQuery`,
   `WarpReadRequest`, `OpticReceiptStatus`, `OpticObservation` and `OpticReading`.
+  Each question an `OpticQuery` builds is a validated, frozen runtime value: a
+  `NodeQuestion` or a `NodePropertyQuestion`, both subclasses of `OpticQuestion`. The read
+  selects its answer with `instanceof`. An invalid question (an empty subject or key, a
+  property asked before a node, or a read without a question) throws `OpticQuestionError`,
+  a subclass of `OpticError` with code `E_OPTIC_QUESTION`. A read that is given an object
+  that is not an `OpticQuestion` throws the same error before the access port decides
+  anything.
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
   setting gives its tests no network, so in that service no test can reach the host
