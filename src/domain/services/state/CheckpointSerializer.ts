@@ -26,6 +26,7 @@ import ReferenceStateWireBoundary from '../../graph/reference/ReferenceStateWire
 import SchemaUnsupportedError from '../../errors/SchemaUnsupportedError.ts';
 import WarpError from '../../errors/WarpError.ts';
 import type CodecPort from '../../../ports/CodecPort.ts';
+import type GraphReferenceCodecPort from '../../../ports/GraphReferenceCodecPort.ts';
 import type FullStateLifecycleDecoderPort from '../../../ports/FullStateLifecycleDecoderPort.ts';
 import { LWWRegister } from '../../crdt/LWW.ts';
 import { compareEventIds, type EventId } from '../../utils/EventId.ts';
@@ -65,10 +66,10 @@ const READ_VERSIONS: ReadonlySet<string> = new Set([LEGACY_FULL_STATE_VERSION, F
  */
 export function serializeFullState(
   state: WarpStateType,
-  { codec }: { codec?: CodecPort } = {},
+  { codec, referenceCodec }: { codec?: CodecPort; referenceCodec?: GraphReferenceCodecPort } = {},
 ): Uint8Array {
   const c = requireCodec(codec, 'serializeFullState');
-  const references = state.references.isEmpty ? {} : { references: ReferenceStateWireBoundary.wireOf(state.references) };
+  const references = state.references.isEmpty ? {} : { references: ReferenceStateWireBoundary.wireOf(state.references, requireReferenceCodec(referenceCodec)) };
   return c.encode({
     ...references,
     version: state.references.isEmpty ? FULL_STATE_VERSION : REFERENCE_FULL_STATE_VERSION,
@@ -168,6 +169,14 @@ export function deserializeFullState(
     edgeRemoveEvent: records.edgeRemoveEvent,
     references: obj.version === REFERENCE_FULL_STATE_VERSION ? requireReferences(records.references) : ReferenceState.empty(),
   });
+}
+
+/** A state with references needs the graph-reference codec, which stores each reference as canonical bytes (#819). */
+function requireReferenceCodec(codec: GraphReferenceCodecPort | undefined): GraphReferenceCodecPort {
+  if (codec === undefined) {
+    throw new WarpError(`A ${REFERENCE_FULL_STATE_VERSION} state requires a graph-reference codec`, 'E_FULL_STATE_REFERENCE_CODEC_MISSING');
+  }
+  return codec;
 }
 
 /** A full-v8 state must carry its references; a missing field is refused, never read as empty. */

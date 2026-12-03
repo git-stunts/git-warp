@@ -1,6 +1,8 @@
 import WarpError from '../../domain/errors/WarpError.ts';
 import { EventId } from '../../domain/utils/EventId.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
+import type GraphReferenceCodecPort from '../../ports/GraphReferenceCodecPort.ts';
+import GraphReferenceCborCodec from './GraphReferenceCborCodec.ts';
 import decodeReferenceStateWire from './ReferenceStateWireDecoder.ts';
 import FullStateLifecycleDecoderPort, {
   type FullStateLifecycle,
@@ -17,10 +19,12 @@ import FullStateLifecycleDecoderPort, {
  */
 export default class CborFullStateLifecycleDecoder extends FullStateLifecycleDecoderPort {
   readonly #codec: CodecPort;
+  readonly #referenceCodec: GraphReferenceCodecPort;
 
-  constructor(codec: CodecPort) {
+  constructor(codec: CodecPort, referenceCodec: GraphReferenceCodecPort = new GraphReferenceCborCodec(codec)) {
     super();
     this.#codec = codec;
+    this.#referenceCodec = referenceCodec;
   }
 
   override decode(buffer: Uint8Array): FullStateLifecycle {
@@ -33,7 +37,7 @@ export default class CborFullStateLifecycleDecoder extends FullStateLifecycleDec
       nodeClearEvent: decodeEventArray(fields, 'nodeClearEvent'),
       nodePendingRemoveEvents: decodeEventListArray(fields),
       edgeRemoveEvent: decodeEventArray(fields, 'edgeRemoveEvent'),
-      ...(fields['references'] === undefined ? {} : { references: decodeReferenceStateWire(fields['references']) }),
+      ...(fields['references'] === undefined ? {} : { references: decodeReferenceStateWire(fields['references'], this.#referenceCodec) }),
     });
   }
 }

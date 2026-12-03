@@ -149,11 +149,12 @@ describe('ReferenceAttach M7 convergence matrix (#1200 ruling)', () => {
     const { serializeFullState, deserializeFullState } = await import('../../../../../src/domain/services/state/CheckpointSerializer.ts');
     const { default: codec } = await import('../../../../../src/infrastructure/codecs/CborCodec.ts');
     const { default: lifecycle } = await import('../../../../../src/infrastructure/adapters/CborFullStateLifecycleDecoder.ts');
+    const { default: ReferenceCodec } = await import('../../../../../src/infrastructure/adapters/GraphReferenceCborCodec.ts');
     const base = seeded(['user:alice']);
     const state = apply(base, written(writer('bob', base).attachReference(ALICE, SLOT_NAME, owned('team/x'))),
       written(writer('carol', base).removeNode('user:alice')));
     state.compactDeadProperties();
-    const reopened = deserializeFullState(serializeFullState(state, { codec }), { codec, lifecycle: new lifecycle(codec) });
+    const reopened = deserializeFullState(serializeFullState(state, { codec, referenceCodec: new ReferenceCodec(codec) }), { codec, lifecycle: new lifecycle(codec) });
     expect(summary(reopened, [ALICE])).toEqual(summary(state, [ALICE]));
   });
 

@@ -2,7 +2,9 @@ import GraphReferenceError from '../../errors/GraphReferenceError.ts';
 import { EventId } from '../../utils/EventId.ts';
 import AttachmentKey from '../AttachmentKey.ts';
 import GraphIdentity from './GraphIdentity.ts';
-import GraphReferenceWireBoundary, { type GraphReferenceWire } from './GraphReferenceWireBoundary.ts';
+import type GraphReferenceCodecPort from '../../../ports/GraphReferenceCodecPort.ts';
+import type GraphReference from './GraphReference.ts';
+import GraphReferenceWireBoundary from './GraphReferenceWireBoundary.ts';
 import LiveGraphReference from './LiveGraphReference.ts';
 import LiveSlotRegister from './LiveSlotRegister.ts';
 import OwnedGraphReference from './OwnedGraphReference.ts';
@@ -16,7 +18,7 @@ export type OwnedReferenceWire = {
   readonly owner: readonly string[];
   readonly slot: string;
   readonly attachment: string;
-  readonly reference: GraphReferenceWire;
+  readonly reference: Uint8Array;
   readonly incarnation: readonly string[];
 };
 
@@ -27,7 +29,7 @@ export type ReferenceEventWire = { readonly lamport: number; readonly writerId: 
 export type LiveReferenceWire = {
   readonly owner: readonly string[];
   readonly slot: string;
-  readonly reference: GraphReferenceWire;
+  readonly reference: Uint8Array;
   readonly eventId: ReferenceEventWire;
 };
 
@@ -46,20 +48,20 @@ export type ReferenceStateWire = {
  */
 export default class ReferenceStateWireBoundary {
   /** The checkpoint fields of `state`, in attachment and slot order. */
-  static wireOf(state: ReferenceState): ReferenceStateWire {
+  static wireOf(state: ReferenceState, codec: GraphReferenceCodecPort): ReferenceStateWire {
     return {
       owned: state.ownedEntries().map(({ fact, incarnation }) => ({
         graph: fact.parent.toString(),
         owner: GraphReferenceWireBoundary.ownerWireOf(fact.owner),
         slot: fact.slot.toString(),
         attachment: fact.attachment.toString(),
-        reference: GraphReferenceWireBoundary.wireOf(fact.reference),
+        reference: codec.encode(fact.reference),
         incarnation: [...incarnation],
       })),
       live: state.liveRegisters().map((register) => ({
         owner: GraphReferenceWireBoundary.ownerWireOf(register.owner),
         slot: register.slot.toString(),
-        reference: GraphReferenceWireBoundary.wireOf(register.reference),
+        reference: codec.encode(register.reference),
         eventId: {
           lamport: register.eventId.lamport,
           writerId: register.eventId.writerId,
@@ -71,7 +73,7 @@ export default class ReferenceStateWireBoundary {
   }
 
   /** The reference state of `wire`. */
-  static stateOf(wire: ReferenceStateWire): ReferenceState {
+  static stateOf(wire: ReferenceStateWire, codec: GraphReferenceCodecPort): ReferenceState {
     return ReferenceState.from({
       owned: wire.owned.map((entry) => ({
         fact: new OwnershipFact({
@@ -79,14 +81,14 @@ export default class ReferenceStateWireBoundary {
           owner: ownerOf(entry.owner),
           slot: new AttachmentKey(entry.slot),
           attachment: new ReferenceAttachmentId(entry.attachment),
-          reference: referenceOf(entry.reference, OwnedGraphReference),
+          reference: referenceOf(codec.decode(entry.reference), OwnedGraphReference),
         }),
         incarnation: entry.incarnation,
       })),
       live: wire.live.map((entry) => new LiveSlotRegister({
         owner: ownerOf(entry.owner),
         slot: new AttachmentKey(entry.slot),
-        reference: referenceOf(entry.reference, LiveGraphReference),
+        reference: referenceOf(codec.decode(entry.reference), LiveGraphReference),
         eventId: new EventId(entry.eventId.lamport, entry.eventId.writerId, entry.eventId.patchSha, entry.eventId.opIndex),
       })),
     });
@@ -102,10 +104,9 @@ function ownerOf(wire: readonly string[]): ReferenceOwner {
 }
 
 function referenceOf<TReference extends OwnedGraphReference | LiveGraphReference>(
-  wire: GraphReferenceWire,
+  reference: GraphReference,
   kind: abstract new (...args: never[]) => TReference,
 ): TReference {
-  const reference = GraphReferenceWireBoundary.referenceOf(wire);
   if (!(reference instanceof kind)) {
     throw new GraphReferenceError('A checkpoint reference entry holds the wrong reference kind', 'E_GRAPH_REFERENCE_INVALID');
   }

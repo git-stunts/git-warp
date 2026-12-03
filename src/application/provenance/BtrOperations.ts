@@ -18,6 +18,8 @@ import {
   computeStateHash,
 } from '../../domain/services/state/StateSerializer.ts';
 import CborFullStateLifecycleDecoder from '../../infrastructure/adapters/CborFullStateLifecycleDecoder.ts';
+import GraphReferenceCborCodec from '../../infrastructure/adapters/GraphReferenceCborCodec.ts';
+import type GraphReferenceCodecPort from '../../ports/GraphReferenceCodecPort.ts';
 
 const HMAC_ALGORITHM = 'sha256';
 
@@ -28,6 +30,7 @@ type BtrCryptoDependencies = {
 
 type StateCodecOptions = {
   readonly codec?: CodecPort;
+  readonly referenceCodec?: GraphReferenceCodecPort;
 };
 
 type CreateBTROptions = {
@@ -58,7 +61,7 @@ type ReplayBTRResult = {
 type BTRVerificationResult = VerificationResult;
 
 function stateCodecOptions(stateCodec: CodecPort | undefined): StateCodecOptions {
-  return stateCodec === undefined ? {} : { codec: stateCodec };
+  return stateCodec === undefined ? {} : { codec: stateCodec, referenceCodec: new GraphReferenceCborCodec(stateCodec) };
 }
 
 /** The state codec plus the adapter that decodes full-v7 lifecycle records with it. */
