@@ -53,7 +53,11 @@ export default class AuthoredWarp {
    * while it stays so; a final answer is given once. The requirement `publication-walk-exhausted`
    * is the exception: the attempt's predecessor lies more than 4,096 commits behind its writer's
    * tip, this call runs the same bounded probe and returns the same indeterminate answer unless custody
-   * already holds the outcome, and nothing resolves such an attempt yet.
+   * already holds the outcome, and nothing resolves such an attempt yet. An unretained answer
+   * that names the attempt saves its commit on the record, marked `reported` as `execute` marks
+   * it, so a later sweep skips the attempt until the caller asks again (#1074). The save is
+   * best-effort: if it fails, the receipt is the same and the record stays unmarked, and it cannot
+   * stop a sweep that read the record before the mark was saved (see the removed-record path below).
    *
    * Null never means that the write did not publish. It means that this call read no record of the
    * attempt for this writer. Each path to null, and what the caller does (the probes are in #1113;
