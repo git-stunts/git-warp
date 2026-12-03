@@ -4,6 +4,7 @@ import NodeRemove from '../types/ops/NodeRemove.ts';
 import EdgeRemove from '../types/ops/EdgeRemove.ts';
 import type WarpState from './state/WarpState.ts';
 import { decodeEdgeKey } from './KeyCodec.ts';
+import { compareStrings } from '../utils/StringComparison.ts';
 import { assertObservedDotsForRemove, findAttachedData } from './PatchBuilderValidation.ts';
 
 /** Exact observed membership and attached-data summary for one removal target. */
@@ -35,6 +36,11 @@ export default class NodeRemovalObservation {
   /** True when the target node had at least one live add dot when observed. */
   isObservedAlive(): boolean {
     return this.#node.observedDots.length > 0;
+  }
+
+  /** The live add dots of the target node when observed, in code-unit order. */
+  nodeDots(): readonly string[] {
+    return Object.freeze([...this.#node.observedDots].sort(compareStrings));
   }
 
   /** This observation with add dots the removing write itself issued for the node (#1039). */

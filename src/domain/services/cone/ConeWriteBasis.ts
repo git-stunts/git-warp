@@ -1,5 +1,8 @@
 import PatchError from '../../errors/PatchError.ts';
-import OwnershipFactSet from '../../graph/reference/OwnershipFactSet.ts';
+import type OwnershipFactSet from '../../graph/reference/OwnershipFactSet.ts';
+import type { ReferenceOwner } from '../../graph/reference/OwnershipFact.ts';
+import EdgeRecord from '../../graph/EdgeRecord.ts';
+import NodeRecord from '../../graph/NodeRecord.ts';
 import { encodeEdgeKey } from '../KeyCodec.ts';
 import NodeRemovalObservation from '../NodeRemovalObservation.ts';
 import type ConeBasis from './ConeBasis.ts';
@@ -25,20 +28,24 @@ export default class ConeWriteBasis {
   readonly #edges: ReadonlyMap<string, ConeEdgeRecord>;
   /** Records of the nodes whose registers the write sets, for its race check. */
   readonly #registerOwners: ReadonlyMap<string, ConeNodeRecord>;
+  /** The ownership facts of the targets' reference records (#819). */
+  readonly #facts: OwnershipFactSet;
 
   /** A detached index of the captured register owners. */
   get registerOwners(): ReadonlyMap<string, ConeNodeRecord> {
     return new Map(this.#registerOwners);
   }
 
-  private constructor(
-    removals: ReadonlyMap<string, NodeRemovalObservation>,
-    edges: ReadonlyMap<string, ConeEdgeRecord>,
-    registerOwners: ReadonlyMap<string, ConeNodeRecord>,
-  ) {
-    this.#removals = removals;
-    this.#edges = edges;
-    this.#registerOwners = registerOwners;
+  private constructor(fields: {
+    readonly removals: ReadonlyMap<string, NodeRemovalObservation>;
+    readonly edges: ReadonlyMap<string, ConeEdgeRecord>;
+    readonly registerOwners: ReadonlyMap<string, ConeNodeRecord>;
+    readonly facts: OwnershipFactSet;
+  }) {
+    this.#removals = fields.removals;
+    this.#edges = fields.edges;
+    this.#registerOwners = fields.registerOwners;
+    this.#facts = fields.facts;
     Object.freeze(this);
   }
 
@@ -58,17 +65,25 @@ export default class ConeWriteBasis {
       edges.set(edgeKey, await fields.reader.edge(fields.basis.root, edgeKey));
     }
     const owners = await fields.reader.records(fields.basis.root, fields.targets.registerNodes.map((nodeId) => ConeRecordKey.forNode(nodeId)));
-    return new ConeWriteBasis(removals, edges, new Map(fields.targets.registerNodes.map((nodeId) => [nodeId, owners.node(nodeId)])));
+    const facts = await fields.reader.references(fields.basis.root, referenceOwners(fields.targets));
+    const registerOwners = new Map(fields.targets.registerNodes.map((nodeId) => [nodeId, owners.node(nodeId)]));
+    return new ConeWriteBasis({ removals, edges, registerOwners, facts: facts.facts() });
   }
 
   /**
-   * The ownership facts this basis covers (#819): none. Cone records have no
-   * graph-reference record family, and `ConeFold` refuses every patch that
-   * holds a `ReferenceAttach`, so no cone root covers a fact. A fact written
-   * past the root is unobserved here, like any concurrent write (ruling S4).
+   * The ownership facts this basis covers (#819): those in the reference
+   * records of its target nodes and edges. A node's record also holds the
+   * facts of its incident edges, so a node removal sees every fact it would
+   * invalidate. A fact written past the root is unobserved here, like any
+   * concurrent write (ruling S4).
    */
   ownershipFacts(): OwnershipFactSet {
-    return OwnershipFactSet.unbound();
+    return this.#facts;
+  }
+
+  /** The live add dots of a target node in code-unit order; none for a node outside the targets. */
+  nodeDots(nodeId: string): readonly string[] {
+    return this.#removals.get(nodeId)?.nodeDots() ?? Object.freeze([]);
   }
 
   /** Whether a target node is alive; a node outside the targets is unobserved. */
@@ -110,6 +125,14 @@ async function observeNode(
   }
   const neighbourhood = await fields.reader.neighbourhoodRecords(fields.basis.root, nodeId);
   return NodeRemovalObservation.fromState(neighbourhood.state(), nodeId);
+}
+
+/** The nodes and edges whose reference records the targets read. */
+function referenceOwners(targets: ConeWriteTargets): ReferenceOwner[] {
+  return [
+    ...targets.nodes.map((nodeId) => NodeRecord.fromLegacyNodeId(nodeId)),
+    ...targets.edges.map((edge) => EdgeRecord.fromLegacyEdge(edge)),
+  ];
 }
 
 function unobserved(): PatchError {

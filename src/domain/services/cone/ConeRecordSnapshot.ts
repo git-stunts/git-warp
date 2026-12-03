@@ -5,6 +5,8 @@ import ConeUnprovenAdmissionRecord from './ConeUnprovenAdmissionRecord.ts';
 import ConeDotPage from './ConeDotPage.ts';
 import ConeEdgeRecord from './ConeEdgeRecord.ts';
 import ConeNodeRecord from './ConeNodeRecord.ts';
+import ConeReferenceRecord from './ConeReferenceRecord.ts';
+import type { ReferenceOwner } from '../../graph/reference/OwnershipFact.ts';
 import type { ConeRecord } from './ConeRecord.ts';
 import ConeRecordKey, { type ConeDirection, type ConeDotSet } from './ConeRecordKey.ts';
 import OrdinalBitmapBlock, { type SelectionIndexName } from '../../retained/OrdinalBitmapBlock.ts';
@@ -49,6 +51,11 @@ export default class ConeRecordSnapshot {
 
   edge(edgeKey: string): ConeEdgeRecord {
     return this.storedEdge(edgeKey) ?? ConeEdgeRecord.empty(edgeKey);
+  }
+
+  /** The graph-reference record of a node or edge (#819); an element no reference names has the empty record. */
+  references(element: ReferenceOwner): ConeReferenceRecord {
+    return this.#typed(ConeReferenceRecord.keyOf(element), ConeReferenceRecord) ?? ConeReferenceRecord.empty(element);
   }
 
   dotPage(set: ConeDotSet, writerId: string, pageIndex: number): ConeDotPage {

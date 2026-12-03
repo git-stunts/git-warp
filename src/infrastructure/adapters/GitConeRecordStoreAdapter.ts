@@ -34,7 +34,7 @@ export type ConeTrieHistory = {
   deleteRef(ref: string): Promise<void>;
 };
 
-const FAMILY_DIRECTORIES = Object.freeze({ node: 'n', edge: 'e', dot: 'd', adjacency: 'a', admission: 'i', selection: 's' });
+const FAMILY_DIRECTORIES = Object.freeze({ node: 'n', edge: 'e', dot: 'd', adjacency: 'a', admission: 'i', selection: 's', reference: 'g' });
 const ROOT_DIRECTORIES: ReadonlySet<string> = new Set(Object.values(FAMILY_DIRECTORIES));
 const FRONTIER_ENTRY = 'frontier';
 const LAYOUT_ENTRY = 'layout';
@@ -48,7 +48,11 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
  * inventory and are refused rather than read as empty; layout 3 records kept
  * no concurrent register writes or lifecycle effects, so their readings would
  * hide plurality; layout 4 bases have no selection blocks (#816), so a
- * selection over them would read every chunk as empty.
+ * selection over them would read every chunk as empty. The graph-reference
+ * family (`g`, #819) joined layout 5 without a new layout number: no release
+ * has written a cone trie, and no layout-5 basis written before the family
+ * existed can hold a reference, because the fold refused every
+ * `ReferenceAttach` until then. An absent `g` directory reads as no reference.
  */
 export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 5: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
   + 'ordinal liveness selection blocks of 1024 ordinals in chunks of 65536\n';
@@ -66,7 +70,7 @@ type BasisLocation = { readonly ref: string; readonly lane: string };
 
 /**
  * Stores cone records as a Git tree trie (layout 5). The records root holds
- * one directory per family (`n`, `e`, `d`, `a`, `i`, `s`); each is an adaptive 16-way
+ * one directory per family (`n`, `e`, `d`, `a`, `i`, `s`, `g`); each is an adaptive 16-way
  * trie on the record key's BLAKE3 route (`GitConeRecordTrie`), with record
  * blobs named by their full route.
  *

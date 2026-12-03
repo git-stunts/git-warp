@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
-import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
+import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
+import ConeReferenceRecord from '../../../../../src/domain/services/cone/ConeReferenceRecord.ts';
 import EdgeRecord from '../../../../../src/domain/graph/EdgeRecord.ts';
 import PatchError from '../../../../../src/domain/errors/PatchError.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
@@ -85,14 +86,14 @@ describe('ReferenceAttach on the wire (#819)', () => {
     expect(() => hydratePatchAtDecodeBoundary(tampered)).toThrow(PatchError);
   });
 
-  it('is refused by the cone fold, which has no graph-reference record family yet, before it reads a record', async () => {
+  it('is folded by the cone fold into the owner\'s graph-reference record', async () => {
     const base = seeded(['user:alice']);
     const patch = writer('carol', base).attachReference(ALICE, SLOT_NAME, live('team/live')).build();
     const entry = new PatchEntry({ sha: 'e'.repeat(40), patch });
     const store = new InMemoryConeRecordStore();
     const session = new ConeFoldSession({ store, root: ConeRoot.empty(), source: { feed: new MemoryConeFeed('lane'), lane: 'lane' } });
-    await expect(ConeFold.fold(session, entry)).rejects.toMatchObject({ code: 'E_CONE_REFERENCES_UNSUPPORTED' });
-    await expect(ConeFold.fold(session, entry)).rejects.toBeInstanceOf(ConeRecordError);
+    await expect(ConeFold.fold(session, entry)).resolves.toBeInstanceOf(ConeFolded);
+    expect((await session.read([ConeReferenceRecord.keyOf(ALICE)])).references(ALICE).live).toHaveLength(1);
   });
 
   it('stores each checkpoint reference as canonical graph-reference bytes and reads them back', () => {

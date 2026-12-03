@@ -41,7 +41,7 @@ describe('ConeWriteTargets', () => {
 });
 
 describe('ConeWriteBasis', () => {
-  it('covers no ownership fact, because cone records hold no graph reference (#819)', async () => {
+  it('covers no ownership fact when no target holds a graph reference (#819)', async () => {
     const basis = await capture('warn', new ConeWriteTargets({ nodes: ['a'], edges: [] }));
     expect(basis.ownershipFacts().size).toBe(0);
   });

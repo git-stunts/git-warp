@@ -9,6 +9,7 @@ import ConeEdgeRecord from './ConeEdgeRecord.ts';
 import { hydrateConeState } from './ConeStateHydration.ts';
 import type ConeFootprint from './ConeFootprint.ts';
 import ConeNodeRecord from './ConeNodeRecord.ts';
+import ConeReferenceRecord from './ConeReferenceRecord.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import { requireAdmittedEvent } from './ConeRecordValidation.ts';
 
@@ -26,13 +27,15 @@ export default class ConeWorkspace {
   readonly #footprint: ConeFootprint;
   readonly #nodes: ReadonlyMap<string, ConeNodeRecord>;
   readonly #edges: ReadonlyMap<string, ConeEdgeRecord>;
+  readonly #references: readonly ConeReferenceRecord[];
   readonly #state: WarpState;
 
   private constructor(footprint: ConeFootprint, snapshot: ConeRecordSnapshot) {
     this.#footprint = footprint;
     this.#nodes = new Map([...footprint.nodes].map((nodeId) => [nodeId, snapshot.node(nodeId)]));
     this.#edges = new Map([...footprint.edges].map((edgeKey) => [edgeKey, snapshot.edge(edgeKey)]));
-    this.#state = hydrateConeState([...this.#nodes.values()], [...this.#edges.values()]);
+    this.#references = footprint.references.map((element) => snapshot.references(element));
+    this.#state = hydrateConeState([...this.#nodes.values()], [...this.#edges.values()], this.#references);
   }
 
   /** A workspace over the footprint's records as `snapshot` holds them. */
@@ -56,6 +59,11 @@ export default class ConeWorkspace {
       clear: requireAdmittedEvent(this.#state.nodeClearEvent.get(previous.nodeId), 'node clear'),
       props: props.get(previous.nodeId) ?? new Map(),
     }));
+  }
+
+  /** The footprint's graph-reference records as the reducer left them (#819). */
+  referenceRecords(): readonly ConeReferenceRecord[] {
+    return this.#references.map((previous) => ConeReferenceRecord.of(previous.element, this.#state.references));
   }
 
   /** The footprint's edge records as the reducer left them. */

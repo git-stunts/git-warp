@@ -18,11 +18,17 @@ import { encodeEdgePropKey, encodePropKey } from '../KeyCodec.ts';
 import WarpState from '../state/WarpState.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
+import type ConeReferenceRecord from './ConeReferenceRecord.ts';
+import ReferenceState from '../../graph/reference/ReferenceState.ts';
 
 type Membership = { readonly element: string; readonly addDots: ReadonlySet<string>; readonly tombstones: ReadonlySet<string> };
 
-/** A state holding exactly `nodes` and `edges`. */
-export function hydrateConeState(nodes: readonly ConeNodeRecord[], edges: readonly ConeEdgeRecord[]): WarpState {
+/** A state holding exactly `nodes` and `edges`, and the graph references of `references` (#819). */
+export function hydrateConeState(
+  nodes: readonly ConeNodeRecord[],
+  edges: readonly ConeEdgeRecord[],
+  references: readonly ConeReferenceRecord[] = [],
+): WarpState {
   return new WarpState({
     nodeAlive: membership(nodes.map((node) => ({ element: node.nodeId, addDots: node.addDots, tombstones: node.tombstones }))),
     edgeAlive: membership(edges.map((edge) => ({ element: edge.edgeKey, addDots: edge.addDots, tombstones: edge.tombstones }))),
@@ -32,6 +38,7 @@ export function hydrateConeState(nodes: readonly ConeNodeRecord[], edges: readon
     nodeClearEvent: events(nodes.map((node) => [node.nodeId, node.clear])),
     edgeBirthEvent: events(edges.map((edge) => [edge.edgeKey, edge.birth])),
     edgeRemoveEvent: events(edges.map((edge) => [edge.edgeKey, edge.remove])),
+    references: references.reduce((state, record) => state.join(record.state()), ReferenceState.empty()),
   });
 }
 

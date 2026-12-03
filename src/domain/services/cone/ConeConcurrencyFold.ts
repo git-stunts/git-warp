@@ -6,6 +6,8 @@ import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
 import PropSet from '../../types/ops/PropSet.ts';
+import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
+import OwnedReferenceAttachment from '../../graph/reference/OwnedReferenceAttachment.ts';
 import type { PatchOp } from '../../types/ops/unions.ts';
 import { EventId } from '../../utils/EventId.ts';
 import { decodeLegacyEdgePropNode, encodeEdgeKey, isLegacyEdgePropNode } from '../KeyCodec.ts';
@@ -35,7 +37,7 @@ export default class ConeConcurrencyFold {
     this.#edges = new ConeElementEffects(this.#observation);
     entry.patch.ops.forEach((op, index) => {
       const event = new EventId(entry.patch.lamport, entry.patch.writer, entry.sha, index);
-      if (!this.#collectNode(op, event)) {
+      if (!this.#collectReassertion(op, event) && !this.#collectNode(op, event)) {
         this.#collectEdge(op, event);
       }
     });
@@ -60,6 +62,23 @@ export default class ConeConcurrencyFold {
   value(record: ConeNodeRecord | ConeEdgeRecord, key: string): ConeConcurrentValue | null {
     const effect = record instanceof ConeNodeRecord ? this.#nodes.of(record.nodeId) : this.#edges.of(record.edgeKey);
     return effect?.value(key) ?? null;
+  }
+
+  /** An owned attach reasserts its owner closure: each element it re-adds gets an add-like lifecycle edit (#819). */
+  #collectReassertion(op: PatchOp, event: EventId): boolean {
+    if (!(op instanceof ReferenceAttach)) {
+      return false;
+    }
+    const { payload } = op;
+    if (payload instanceof OwnedReferenceAttachment) {
+      for (const [node] of payload.nodes) {
+        this.#nodes.lifecycle(node, { event, role: 'edit' });
+      }
+      if (payload.edge !== null) {
+        this.#edges.lifecycle(payload.edge.key, { event, role: 'edit' });
+      }
+    }
+    return true;
   }
 
   #collectNode(op: PatchOp, event: EventId): boolean {

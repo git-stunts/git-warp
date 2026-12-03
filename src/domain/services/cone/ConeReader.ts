@@ -8,6 +8,9 @@ import ConeRecordKey, { type ConeDirection } from './ConeRecordKey.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import type ConeRoot from './ConeRoot.ts';
 import ConeNeighbourhood from './ConeNeighbourhood.ts';
+import ConeReferenceRecord from './ConeReferenceRecord.ts';
+import type { ReferenceOwner } from '../../graph/reference/OwnershipFact.ts';
+import ReferenceState from '../../graph/reference/ReferenceState.ts';
 
 const DIRECTIONS: readonly ConeDirection[] = ['out', 'in'];
 
@@ -38,6 +41,16 @@ export default class ConeReader {
 
   async edge(root: ConeRoot, edgeKey: string): Promise<ConeEdgeRecord> {
     return (await this.#store.readRecords(root, [ConeRecordKey.forEdge(edgeKey)])).edge(edgeKey);
+  }
+
+  /**
+   * The graph references of `owners` (#819): every ownership fact whose owner
+   * closure contains one of them, and the live values they own, read in one
+   * batch of one reference record per owner.
+   */
+  async references(root: ConeRoot, owners: readonly ReferenceOwner[]): Promise<ReferenceState> {
+    const records = await this.#store.readRecords(root, owners.map((owner) => ConeReferenceRecord.keyOf(owner)));
+    return owners.reduce((state, owner) => state.join(records.references(owner).state()), ReferenceState.empty());
   }
 
   /** One page of the edge keys registered with `nodeId` in `direction`. */
