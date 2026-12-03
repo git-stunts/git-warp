@@ -29,28 +29,33 @@ First-use product API: the `Warp` write and bounded `Optic` read surface with it
 
 ### Value exports
 
-Source: `index.ts`. Count: 19.
+Source: `index.ts`. Count: 24.
 
 ```text
-Coordinate @ index.ts#L37
-GitStorage @ index.ts#L31
-IndeterminateWriteReceipt @ index.ts#L41
-LoggerPort @ index.ts#L42
+BudgetExhaustedObservationReceipt @ index.ts#L33
+CancelledObservationReceipt @ index.ts#L30
+CompletedObservationReceipt @ index.ts#L29
+Coordinate @ index.ts#L42
+FailedObservationReceipt @ index.ts#L32
+GitStorage @ index.ts#L36
+IndeterminateWriteReceipt @ index.ts#L46
+LoggerPort @ index.ts#L47
 ObserverIdentity @ index.ts#L22
 Optic @ index.ts#L19
 OpticReceipt @ index.ts#L27
 Purpose @ index.ts#L23
 ReadBudget @ index.ts#L24
-RetainedWriteReceipt @ index.ts#L38
+RefusedObservationReceipt @ index.ts#L31
+RetainedWriteReceipt @ index.ts#L43
 Runtime @ index.ts#L15
-UnpublishedWriteReceipt @ index.ts#L40
-UnretainedWriteReceipt @ index.ts#L39
+UnpublishedWriteReceipt @ index.ts#L45
+UnretainedWriteReceipt @ index.ts#L44
 Warp @ index.ts#L16
-WarpAccessDenied @ index.ts#L35
-WarpAccessPort @ index.ts#L32
+WarpAccessDenied @ index.ts#L40
+WarpAccessPort @ index.ts#L37
 WarpAddress @ index.ts#L18
 WarpReadGrant @ index.ts#L25
-WarpWriteGrant @ index.ts#L33
+WarpWriteGrant @ index.ts#L38
 ```
 
 ### Type exports
@@ -59,53 +64,53 @@ Source: `index.ts`. Count: 48.
 
 ```text
 AuthoredWarp @ index.ts#L17
-ContentAttachment @ index.ts#L83
-ContentMetadataInput @ index.ts#L56
-ContentOwnerDescriptor @ index.ts#L84
-EntityAdmission @ index.ts#L72
-EntityAdmissionInitialProperties @ index.ts#L73
-EntityAdmissionInventoryCertificate @ index.ts#L79
-EntityAdmissionOccurrenceReference @ index.ts#L74
-EntityAdmissionOrdering @ index.ts#L75
-EntityAdmissionOriginReading @ index.ts#L76
-EntityAdmissionRepresentationReference @ index.ts#L77
-Evidence @ index.ts#L52
-EvidenceHandle @ index.ts#L52
-Intent @ index.ts#L53
-Lane @ index.ts#L55
-LogFields @ index.ts#L44
-LogFieldValue @ index.ts#L45
-Observation @ index.ts#L58
-ObservationReceipt @ index.ts#L59
-ObservationStatus @ index.ts#L60
+ContentAttachment @ index.ts#L88
+ContentMetadataInput @ index.ts#L61
+ContentOwnerDescriptor @ index.ts#L89
+EntityAdmission @ index.ts#L77
+EntityAdmissionInitialProperties @ index.ts#L78
+EntityAdmissionInventoryCertificate @ index.ts#L84
+EntityAdmissionOccurrenceReference @ index.ts#L79
+EntityAdmissionOrdering @ index.ts#L80
+EntityAdmissionOriginReading @ index.ts#L81
+EntityAdmissionRepresentationReference @ index.ts#L82
+Evidence @ index.ts#L57
+EvidenceHandle @ index.ts#L57
+Intent @ index.ts#L58
+Lane @ index.ts#L60
+LogFields @ index.ts#L49
+LogFieldValue @ index.ts#L50
+Observation @ index.ts#L63
+ObservationReceipt @ index.ts#L64
+ObservationStatus @ index.ts#L65
 ObservedWarp @ index.ts#L21
-Observer @ index.ts#L61
-ObserverCardinality @ index.ts#L62
-OpticObservation @ index.ts#L29
+Observer @ index.ts#L66
+ObserverCardinality @ index.ts#L67
+OpticObservation @ index.ts#L34
 OpticQuery @ index.ts#L20
-OpticReading @ index.ts#L30
+OpticReading @ index.ts#L35
 OpticReceiptStatus @ index.ts#L28
-Reading @ index.ts#L63
-ReadingCoordinate @ index.ts#L65
-ReadingValue @ index.ts#L66
-Receipt @ index.ts#L80
-RepairHint @ index.ts#L81
-RuntimeOpenOptions @ index.ts#L51
-StagedContent @ index.ts#L57
-SupportReport @ index.ts#L67
-Tick @ index.ts#L70
-WarpOpenOptions @ index.ts#L43
+Reading @ index.ts#L68
+ReadingCoordinate @ index.ts#L70
+ReadingValue @ index.ts#L71
+Receipt @ index.ts#L85
+RepairHint @ index.ts#L86
+RuntimeOpenOptions @ index.ts#L56
+StagedContent @ index.ts#L62
+SupportReport @ index.ts#L72
+Tick @ index.ts#L75
+WarpOpenOptions @ index.ts#L48
 WarpReadRequest @ index.ts#L26
-WarpWriteBudget @ index.ts#L34
-WarpWriteRequest @ index.ts#L36
-WitnessReference @ index.ts#L68
-WriteAdmission @ index.ts#L47
-WriteAdmissionKind @ index.ts#L47
-WriteIntentInput @ index.ts#L54
-WriteOccurrence @ index.ts#L48
-WritePublication @ index.ts#L49
-WriteRace @ index.ts#L50
-WriteReceipt @ index.ts#L46
+WarpWriteBudget @ index.ts#L39
+WarpWriteRequest @ index.ts#L41
+WitnessReference @ index.ts#L73
+WriteAdmission @ index.ts#L52
+WriteAdmissionKind @ index.ts#L52
+WriteIntentInput @ index.ts#L59
+WriteOccurrence @ index.ts#L53
+WritePublication @ index.ts#L54
+WriteRace @ index.ts#L55
+WriteReceipt @ index.ts#L51
 ```
 
 ## Advanced export surface

@@ -5,7 +5,11 @@ import { describe, expect, it } from 'vitest';
 const REPO_ROOT = new URL('../../../', import.meta.url);
 
 const ROOT_VALUE_EXPORTS = [
+  'BudgetExhaustedObservationReceipt',
+  'CancelledObservationReceipt',
+  'CompletedObservationReceipt',
   'Coordinate',
+  'FailedObservationReceipt',
   'GitStorage',
   'IndeterminateWriteReceipt',
   'LoggerPort',
@@ -14,6 +18,7 @@ const ROOT_VALUE_EXPORTS = [
   'OpticReceipt',
   'Purpose',
   'ReadBudget',
+  'RefusedObservationReceipt',
   'RetainedWriteReceipt',
   'Runtime',
   'UnpublishedWriteReceipt',

@@ -132,8 +132,10 @@ answers node presence and property questions. Generated Observers read through
 The port's `authorizeRead` gets a `WarpReadRequest` that names the observer,
 purpose, question, `subject` and `key`, so it can allow one node or property and
 refuse another. A reading larger than the granted `bytes` limit ends the read
-with status `budget-exhausted`. The `work` limit is validated but not enforced
-yet.
+with a `BudgetExhaustedObservationReceipt`. The `work` limit is validated but not
+enforced yet. Each terminal status has its own receipt class, such as
+`CompletedObservationReceipt` or `RefusedObservationReceipt`. Narrow the receipt
+with `instanceof`.
 
 A granted read can write refs, although it changes no graph data. On a graph that
 has no refs under `refs/warp/<graph>/`, it writes the substrate marker

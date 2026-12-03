@@ -1,44 +1,21 @@
 import OpticError from '../errors/OpticError.ts';
-import { freezeRepairHints, type RepairHint } from './ReceiptSupport.ts';
 
 export type OpticReceiptStatus = 'completed' | 'cancelled' | 'refused' | 'failed' | 'budget-exhausted';
 
-const VALID_STATUSES: ReadonlySet<string> = new Set<OpticReceiptStatus>([
-  'completed',
-  'cancelled',
-  'refused',
-  'failed',
-  'budget-exhausted',
-]);
-
-type OpticReceiptFields = {
-  readonly status: OpticReceiptStatus;
+/** What every terminal receipt names: the read it ends and the records it read. */
+export type OpticReceiptFields = {
   readonly graph: string;
   readonly observer: string;
   readonly purpose: string;
   readonly question: string;
-  readonly cause: string | null;
-  readonly repairHints?: readonly RepairHint[];
   readonly records: number;
 };
 
-function validateStatus(status: OpticReceiptStatus): void {
-  if (!VALID_STATUSES.has(status)) {
-    throw new OpticError(`Invalid optic receipt status: ${String(status)}`);
-  }
-}
-
-function validateCause(status: OpticReceiptStatus, cause: string | null): void {
-  if (status === 'completed') {
-    if (cause !== null) {
-      throw new OpticError('A completed optic receipt must have a null cause');
-    }
-    return;
-  }
-  if (typeof cause !== 'string' || cause.length === 0) {
-    throw new OpticError('A non-completed optic receipt needs a non-empty cause');
-  }
-}
+/** The fields of a receipt that ends a read without answering it. */
+export type IncompleteOpticReceiptFields = OpticReceiptFields & {
+  /** The policy-safe reason. */
+  readonly cause: string;
+};
 
 function validateIdentityFields(fields: OpticReceiptFields): void {
   const valid = [fields.graph, fields.observer, fields.purpose, fields.question].every(
@@ -56,36 +33,42 @@ function validateRecords(records: number): void {
 }
 
 /**
- * How one read ended. Exactly one terminal result wins, and later cancellation
- * leaves it unchanged. Only `completed` claims the question was answered. Durable
- * retention and its Coordinate are not part of this yet (#1052).
+ * How one read ended (#1052, decision D3). Each terminal status is its own frozen subclass:
+ * `CompletedObservationReceipt`, `CancelledObservationReceipt`, `RefusedObservationReceipt`,
+ * `FailedObservationReceipt` and `BudgetExhaustedObservationReceipt`. Dispatch on them with
+ * `instanceof`. Exactly one terminal result wins, and later cancellation leaves it unchanged.
+ * Only a completed receipt claims the question was answered.
  */
-export default class OpticReceipt {
+export default abstract class OpticReceipt {
   readonly operation: 'observation' = 'observation';
-  readonly status: OpticReceiptStatus;
+  /** The status name, for display. Branch on the receipt class, not on this name. */
+  abstract readonly status: OpticReceiptStatus;
   readonly graph: string;
   readonly observer: string;
   readonly purpose: string;
   readonly question: string;
-  /** The policy-safe reason, for anything but `completed`. */
+  /** The policy-safe reason, for any receipt but a completed one. */
   readonly cause: string | null;
-  readonly repairHints: readonly RepairHint[];
   /** Records read before it ended. */
   readonly records: number;
 
-  constructor(fields: OpticReceiptFields) {
-    validateStatus(fields.status);
-    validateCause(fields.status, fields.cause);
+  /** Each subclass freezes itself after its own fields are set. */
+  protected constructor(fields: OpticReceiptFields, cause: string | null) {
     validateIdentityFields(fields);
     validateRecords(fields.records);
-    this.status = fields.status;
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;
     this.question = fields.question;
-    this.cause = fields.cause;
-    this.repairHints = freezeRepairHints(fields.repairHints ?? []);
+    this.cause = cause;
     this.records = fields.records;
-    Object.freeze(this);
+  }
+
+  /** The reason an incomplete receipt carries: a non-empty string. */
+  protected static requireCause(cause: string): string {
+    if (typeof cause !== 'string' || cause.length === 0) {
+      throw new OpticError('A receipt that ends a read without an answer needs a non-empty cause');
+    }
+    return cause;
   }
 }

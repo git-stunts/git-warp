@@ -200,6 +200,24 @@ adds the Optic read, reads keep `Runtime.open()`, `runtime.lane()`,
 | MCP `warp_lane_describe`, `warp_intent_write`, `warp_settlement_*` | Removed |
 | `inspectReceipt` on a write or join receipt | Refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`; see below |
 
+### Optic read receipts
+
+An Optic read settles to one receipt class per terminal status
+([#1052](https://github.com/git-stunts/git-warp/issues/1052)). Code that compared
+`receipt.status` with a string, or constructed an `OpticReceipt`, changes as follows:
+
+| Before | After |
+| --- | --- |
+| `receipt.status === 'completed'` | `receipt instanceof CompletedObservationReceipt` |
+| `receipt.status === 'cancelled'` | `receipt instanceof CancelledObservationReceipt` |
+| `receipt.status === 'refused'` | `receipt instanceof RefusedObservationReceipt` |
+| `receipt.status === 'failed'` | `receipt instanceof FailedObservationReceipt` |
+| `receipt.status === 'budget-exhausted'` | `receipt instanceof BudgetExhaustedObservationReceipt` |
+| `receipt.repairHints` on any receipt | `repairHints` on a `FailedObservationReceipt` only |
+| `new OpticReceipt({ status, ... })` | Not supported: only a read makes its receipt |
+
+`status` stays on each receipt as a display name.
+
 ### Inspection boundary
 
 In v21, `inspectReceipt` from `@git-stunts/git-warp/diagnostics` inspects

@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import CancelledObservationReceipt from '../../../../../src/domain/api/CancelledObservationReceipt.ts';
+import RefusedObservationReceipt from '../../../../../src/domain/api/RefusedObservationReceipt.ts';
+import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
 import NodeQuestion from '../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
@@ -64,6 +67,7 @@ describe('ConeReadExecutor', () => {
     const receipt = await observation.receipt;
     expect(receipt.status).toBe('refused');
     expect(receipt.cause).toBe('access-denied: unauthorized');
+    expect(receipt).toBeInstanceOf(RefusedObservationReceipt);
     expect(receipt.records).toBe(0);
   });
 
@@ -108,9 +112,9 @@ describe('ConeReadExecutor', () => {
     });
 
     const receipt = await observation.receipt;
-    expect(receipt.status).toBe('failed');
+    expect(receipt).toBeInstanceOf(FailedObservationReceipt);
     expect(receipt.cause).toBe('cone_writer_diverged');
-    expect(receipt.repairHints.length).toBeGreaterThan(0);
+    expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.length : 0).toBeGreaterThan(0);
   });
 
   it('answers node presence question for an alive node and dead node', async () => {
@@ -257,6 +261,7 @@ describe('ConeReadExecutor', () => {
     const receipt = await observation.cancel();
     expect(receipt.status).toBe('cancelled');
     expect(receipt.cause).toBe('cancelled');
+    expect(receipt).toBeInstanceOf(CancelledObservationReceipt);
   });
 
   it('ended observation preserves terminal status even if cancel() is called before draining', async () => {

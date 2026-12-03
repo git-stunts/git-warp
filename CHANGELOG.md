@@ -53,6 +53,16 @@ that the maintainer accepted for this release
 
 ### Breaking
 
+- Each terminal status of an Optic read is its own frozen receipt class
+  ([#1052](https://github.com/git-stunts/git-warp/issues/1052), decision D3 on
+  [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)).
+  An `OpticObservation` settles to a `CompletedObservationReceipt`,
+  `CancelledObservationReceipt`, `RefusedObservationReceipt`, `FailedObservationReceipt` or
+  `BudgetExhaustedObservationReceipt`. Each extends `OpticReceipt`, which is now abstract:
+  `new OpticReceipt(...)` no longer compiles or runs. Branch on the class with `instanceof`.
+  The `status` field stays as a display name that the class fixes. `repairHints` moved to
+  `FailedObservationReceipt`, the only receipt that has them. The package root adds the five
+  classes as values.
 - `/diagnostics` `inspectReceipt` inspects read receipts only
   ([#1251](https://github.com/git-stunts/git-warp/issues/1251), decided on
   [#1122](https://github.com/git-stunts/git-warp/issues/1122)). A write or join receipt is
