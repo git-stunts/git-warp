@@ -644,10 +644,12 @@ too. git-warp then folds the lane again from the writer chains, which are not
 changed. Then submit the write again. A pin made under the older layout
 refuses with `E_RETAINED_MANIFEST_MISMATCH`; pin it again, ordinals do not
 change. A revert to older code needs the same deletion. No published release
-wrote such a layout. A layout-6 head that unreleased code wrote before the
-selection rules were final reads without this refusal, but a neighbourhood
-read can refuse it with `E_CONE_RECORD_CORRUPT`; the same deletion rebuilds
-it. See
+wrote such a layout. Layout 7
+([#1292](https://github.com/git-stunts/git-warp/issues/1292)) stores each
+selection directory in content-defined leaves under a root, so a layout-6 head,
+which stores dense directory pages, refuses this way and needs this deletion.
+v20.0.0 has no cone store, so only a clone that ran unreleased v21 code holds
+one. See
 [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
 
 ### A removed element is alive again after sync
