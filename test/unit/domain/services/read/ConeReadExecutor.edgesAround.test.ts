@@ -340,13 +340,17 @@ class ErrorLog extends LoggerPort {
   }
 }
 
-/** A store that rejects every read once `failure` is set. */
+/** A store that rejects every read once `failure`, or `rejection` (a value that is not an Error), is set. */
 class FailingStore extends InMemoryConeRecordStore {
   failure: Error | null = null;
+  rejection: Readonly<{ reason: string }> | null = null;
 
   override async readRecords(...args: Parameters<InMemoryConeRecordStore['readRecords']>): ReturnType<InMemoryConeRecordStore['readRecords']> {
     if (this.failure !== null) {
       throw this.failure;
+    }
+    if (this.rejection !== null) {
+      return await Promise.reject(this.rejection);
     }
     return await super.readRecords(...args);
   }
@@ -391,6 +395,18 @@ describe('ConeReadExecutor edgesAround failures and cancellation', () => {
     const executor = new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => await Promise.resolve(basis) });
 
     await expect(page(executor, new EdgesAroundQuestion('h'))).rejects.toBe(thrown);
+  });
+
+  it('passes a thrown value that is not an Error through a resumed page unchanged, after the basis is open', async () => {
+    const store = new FailingStore();
+    const executor = over(store);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+    const thrown = Object.freeze({ reason: 'not an Error' });
+
+    store.rejection = thrown;
+
+    await expect(page(executor, question, continuationOf(first.receipt))).rejects.toBe(thrown);
   });
 
   it('gives a defect on a page nobody iterates to the logger, and settles the page failed', async () => {

@@ -164,10 +164,11 @@ function directionsFrom(cursor: ConeNeighbourhoodCursor): readonly ConeDirection
 
 /**
  * True when `member` is the edge's first member in walk order: its least representative by
- * writer, then counter. Each representative is a member of both endpoints' indexes, so this
- * emits a multi-writer edge exactly once.
+ * writer. An edge keeps one representative per writer, so the writer alone orders them. Each
+ * representative is a member of both endpoints' indexes, so this emits a multi-writer edge
+ * exactly once.
  */
 function firstMember(edge: ConeEdgeRecord, member: ConeAdjacencyMember): boolean {
-  const [first] = [...edge.representatives()].sort((left, right) => compareStrings(left.writerId, right.writerId) || left.counter - right.counter);
+  const [first] = [...edge.representatives()].sort((left, right) => compareStrings(left.writerId, right.writerId));
   return first !== undefined && first.writerId === member.ordinal.writerId && first.counter === member.ordinal.counter;
 }
