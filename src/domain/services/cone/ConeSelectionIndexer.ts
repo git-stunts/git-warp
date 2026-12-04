@@ -8,6 +8,7 @@ import ConeDotPage from './ConeDotPage.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import ConeRecordKey from './ConeRecordKey.ts';
+import ConeRecordOverBound from './ConeRecordOverBound.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import ConeSelectionDirectory, { type ConeSelectionBlockChange, type ConeSelectionDirectoryRecord } from './ConeSelectionDirectory.ts';
 
@@ -45,12 +46,16 @@ export type ConeFoldedEdges = { readonly before: ConeRecordSnapshot; readonly af
  * representative reads and writes nothing.
  */
 export default class ConeSelectionIndexer {
-  /** The blocks and directory records to stage for one fold's changed dot pages and edges. */
+  /**
+   * The blocks and directory records to stage for one fold's changed dot
+   * pages and edges, or the directory record whose encoding the store's
+   * reader would refuse (#1292 F-1).
+   */
   static async index(
     session: ConeFoldSession,
     dots: readonly ConeDotPage[],
     edges: ConeFoldedEdges,
-  ): Promise<readonly IndexedRecord[]> {
+  ): Promise<readonly IndexedRecord[] | ConeRecordOverBound> {
     const liveness = [...blockPages(dots, session).values()];
     const membership = [...(await blockMembers(edges, dots, session)).values()];
     if (liveness.length === 0 && membership.length === 0) {
@@ -62,7 +67,8 @@ export default class ConeSelectionIndexer {
       ...membership.map((members) => membershipChange(stored, members)),
     ];
     const blocks = changes.flatMap(({ before, after }) => (after === null || (before !== null && after.equals(before)) ? [] : [after]));
-    return [...blocks, ...await ConeSelectionDirectory.records(session, changes)];
+    const directory = await ConeSelectionDirectory.records(session, changes);
+    return directory instanceof ConeRecordOverBound ? directory : [...blocks, ...directory];
   }
 }
 

@@ -6,6 +6,12 @@ import ConeRecordSnapshot from '../../src/domain/services/cone/ConeRecordSnapsho
 import ConeRoot from '../../src/domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../src/domain/services/cone/StoredConeBasis.ts';
 import ConeRecordStorePort from '../../src/ports/ConeRecordStorePort.ts';
+import type ConeRecordOverBound from '../../src/domain/services/cone/ConeRecordOverBound.ts';
+import ConeRecordCborCodec from '../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
+import { CborCodec } from '../../src/infrastructure/codecs/CborCodec.ts';
+import RetainedGraphError from '../../src/domain/errors/RetainedGraphError.ts';
+
+const RECORD_CODEC = new ConeRecordCborCodec(new CborCodec());
 
 /** The record layout marker of the in-memory store. */
 export const IN_MEMORY_CONE_LAYOUT = 'in-memory cone record trie\n';
@@ -36,6 +42,22 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
       const record = records.get(key.toString());
       return record === undefined ? [] : [record];
     }));
+  }
+
+  /**
+   * The Git store's check: the CBOR encoding of the record against the
+   * decode bound it is read under. This store also holds selection records
+   * of geometries that the CBOR layout cannot encode; those have no bound.
+   */
+  override recordOverBound(record: ConeRecord): ConeRecordOverBound | null {
+    try {
+      return RECORD_CODEC.overBound(record);
+    } catch (error) {
+      if (error instanceof RetainedGraphError && error.code === 'E_RETAINED_GEOMETRY_UNSUPPORTED') {
+        return null;
+      }
+      throw error;
+    }
   }
 
   override async writeRecords(root: ConeRoot, records: readonly ConeRecord[]): Promise<ConeRoot> {

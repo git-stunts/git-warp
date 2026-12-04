@@ -19,6 +19,9 @@ import { EventId } from '../../domain/utils/EventId.ts';
 import { compareStrings } from '../../domain/utils/StringComparison.ts';
 import { requireAdmittedEvent } from '../../domain/services/cone/ConeRecordValidation.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
+import MessageCodecError from '../../domain/errors/MessageCodecError.ts';
+import ConeRecordOverBound from '../../domain/services/cone/ConeRecordOverBound.ts';
+import { requireBoundedCbor } from '../codecs/CborCodec.ts';
 import { decodeConcurrency, encodeConcurrency } from './ConeConcurrencyCborWire.ts';
 import { decodeSelectionRecord, encodeSelectionRecord, type SelectionRecord } from './ConeSelectionCborWire.ts';
 import { decodeReferenceRecord, encodeReferenceRecord } from './ConeReferenceCborWire.ts';
@@ -60,6 +63,9 @@ const UNPROVEN_WIRE = z.object({
   code: z.string(), message: z.string(),
 });
 
+/** The code of a refusal by the write-side decode-bound check. */
+const OVER_BOUND = 'E_CONE_RECORD_OVER_BOUND';
+
 type EventWire = z.infer<typeof EVENT_WIRE>;
 type OriginWire = z.infer<typeof ORIGIN_WIRE>;
 type AdmissionIndexRecord = ConeAdmissionTally | ConeAdmissionRecord | ConeUnprovenAdmissionRecord;
@@ -82,6 +88,26 @@ export default class ConeRecordCborCodec {
 
   encode(record: ConeRecord): Uint8Array {
     return this.#codec.encode(record instanceof ConeReferenceRecord ? encodeReferenceRecord(record, this.#references) : encodeRecord(record, this.#codec));
+  }
+
+  /**
+   * Why `decode` would refuse the encoding of `record`, or null when it
+   * reads back (#1292 F-1). The check is the default decode bound of
+   * `CborCodec`, the one every stored cone record is read under.
+   */
+  overBound(record: ConeRecord): ConeRecordOverBound | null {
+    const bytes = this.encode(record);
+    // Every refusal of the check goes through this factory; a defect that bypasses it leaves no reason, which the constructor refuses.
+    const refusals: string[] = [];
+    try {
+      requireBoundedCbor(bytes, (reason) => {
+        refusals.push(reason);
+        return new MessageCodecError(reason, { code: OVER_BOUND, context: { reason } });
+      });
+    } catch {
+      return new ConeRecordOverBound({ key: record.key(), encodedBytes: bytes.byteLength, reason: refusals.join('; ') });
+    }
+    return null;
   }
 
   decode(bytes: Uint8Array): ConeRecord {

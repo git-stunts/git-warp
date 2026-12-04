@@ -6,6 +6,7 @@ import ConeBasis from '../../domain/services/cone/ConeBasis.ts';
 import type ConeBasisHead from '../../domain/services/cone/ConeBasisHead.ts';
 import type { ConeRecord } from '../../domain/services/cone/ConeRecord.ts';
 import type ConeRecordKey from '../../domain/services/cone/ConeRecordKey.ts';
+import type ConeRecordOverBound from '../../domain/services/cone/ConeRecordOverBound.ts';
 import ConeRecordSnapshot from '../../domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../domain/services/cone/StoredConeBasis.ts';
@@ -134,6 +135,10 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
       }
     }
     return new ConeRecordSnapshot(records);
+  }
+
+  override recordOverBound(record: ConeRecord): ConeRecordOverBound | null {
+    return this.#records.overBound(record);
   }
 
   override async writeRecords(root: ConeRoot, records: readonly ConeRecord[]): Promise<ConeRoot> {

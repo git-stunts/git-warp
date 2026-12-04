@@ -8,6 +8,7 @@ import SelectionLeafBoundary from '../../retained/SelectionLeafBoundary.ts';
 import type SelectionIndex from '../../retained/SelectionIndex.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import ConeRecordKey, { type ConeDotSet } from './ConeRecordKey.ts';
+import type ConeRecordOverBound from './ConeRecordOverBound.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 
 /** What one fold does to one block. `after` is null while the block has no record to write. */
@@ -61,19 +62,26 @@ const leafName = (end: OrdinalChunk | null): string => (end === null ? TAIL : en
  * number of entries.
  */
 export default class ConeSelectionDirectory {
-  /** The directory records to stage for `changes`. */
-  static async records(session: ConeFoldSession, changes: readonly ConeSelectionBlockChange[]): Promise<ConeSelectionDirectoryRecord[]> {
+  /**
+   * The directory records to stage for `changes`, or the first of them, in
+   * directory order, whose encoding the store's reader would refuse
+   * (#1292 F-1). Such a record is never staged: the fold stops instead.
+   */
+  static async records(session: ConeFoldSession, changes: readonly ConeSelectionBlockChange[]): Promise<ConeSelectionDirectoryRecord[] | ConeRecordOverBound> {
     const records: ConeSelectionDirectoryRecord[] = [];
     for (const group of groups(changes)) {
       records.push(...await changedRecords(async (keys) => await session.read(keys), group));
     }
-    return records;
+    return firstOverBound(session, records) ?? records;
   }
 
   /**
    * Every entry of one directory, ascending, and the keys read: the root,
-   * the tail and each leaf the root lists. Refuses a lost leaf, root or
-   * tail, and a leaf whose entries lie outside its range.
+   * the tail and each leaf the root lists. In a directory with a root, it
+   * refuses a lost root, tail or listed leaf, and a leaf whose entries lie
+   * outside its range. A directory without a root that lost its tail, or
+   * that lost its root and its tail together, reads as empty; see
+   * "Consistency checks" in the retained-manifests topic.
    */
   static async read(source: RecordSource, directory: DirectoryAddress): Promise<ConeSelectionDirectoryRead> {
     const head = await readHead(source, directory);
@@ -87,6 +95,17 @@ export default class ConeSelectionDirectory {
     const entries = [...leaves, tail].flatMap((leaf) => [...requireInRange(leaf, root).entries]);
     return { entries, keys: [...keys, ...leafKeys] };
   }
+}
+
+/** The first record, in staging order, that the store's reader would refuse; null when every one reads back. */
+function firstOverBound(session: ConeFoldSession, records: readonly ConeSelectionDirectoryRecord[]): ConeRecordOverBound | null {
+  for (const record of records) {
+    const overBound = session.overBound(record);
+    if (overBound !== null) {
+      return overBound;
+    }
+  }
+  return null;
 }
 
 /** True when the change creates the block's record or flips whether it has a member. */
@@ -170,7 +189,7 @@ async function changedRecords(source: RecordSource, group: DirectoryGroup): Prom
   const added = working.flatMap(({ leaf, changes }) => changes.flatMap((change) => applyChange(leaf, change)));
   const nextRoot = nextRootOf(group, root, added);
   // Without a stored root every change lands in the tail, so a first root always finds the tail among the working leaves.
-  const leaves = working.flatMap(({ leaf }) => splitLeaf(leaf, group, nextRoot !== null));
+  const leaves = working.flatMap(({ leaf }) => splitLeaf(leaf, group, nextRoot));
   const changedLeaves = leaves.filter(({ next, stored }) => stored?.equals(next) !== true).map(({ next }) => next);
   return [...changedLeaves, ...changedRoot(root, nextRoot)];
 }
@@ -232,11 +251,13 @@ function nextRootOf(directory: DirectoryAddress, root: SelectionDirectoryRoot | 
  * One working leaf cut at its boundary chunks: each piece up to a boundary
  * is the leaf that boundary ends, and the rest keeps the working leaf's own
  * end (its last boundary, or the tail). Each piece is paired with the record
- * stored under its key, if the fold read it.
+ * stored under its key, if the fold read it. The tail names a root when the
+ * directory has one after the fold (`nextRoot`).
  */
 function splitLeaf(
-  leaf: WorkingLeaf, directory: DirectoryAddress, rooted: boolean,
+  leaf: WorkingLeaf, directory: DirectoryAddress, nextRoot: SelectionDirectoryRoot | null,
 ): Array<{ readonly next: SelectionDirectoryLeaf; readonly stored: SelectionDirectoryLeaf | null }> {
+  const rooted = nextRoot !== null;
   const pieces: Array<{ readonly next: SelectionDirectoryLeaf; readonly stored: SelectionDirectoryLeaf | null }> = [];
   let run: SelectionDirectoryEntry[] = [];
   for (const entry of [...leaf.entries.values()].sort((left, right) => left.chunk.compare(right.chunk))) {

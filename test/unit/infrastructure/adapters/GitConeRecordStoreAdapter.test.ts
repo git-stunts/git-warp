@@ -22,6 +22,9 @@ import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
 import StoredConeBasis from '../../../../src/domain/services/cone/StoredConeBasis.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
+import SelectionDirectoryLeaf from '../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
+import { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import { entryOfChunk, writerChunks } from '../../../helpers/selectionLeafChunks.ts';
 
 const LANE = 'events';
 
@@ -516,5 +519,26 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
     });
 
     await expect(store.publishBasis(HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER), null)).rejects.toThrow('disk full');
+  });
+});
+
+describe('GitConeRecordStoreAdapter decode bound on write (#1292 F-1)', () => {
+  const longWriter = `w${'x'.repeat(63)}`;
+  const tail = (count: number): SelectionDirectoryLeaf => new SelectionDirectoryLeaf({
+    index: LIVENESS_INDEX, set: 'node', end: null, rooted: false,
+    entries: writerChunks(longWriter, count, 'interior').map((chunk) => entryOfChunk(chunk)),
+  });
+
+  it('reports a directory record that its own reader would refuse, and passes one it reads back', async () => {
+    const { store } = await fixture();
+    const small = tail(1);
+    expect(store.recordOverBound(small)).toBeNull();
+    const root = await store.writeRecords(ConeRoot.empty(), [small]);
+    expect((await store.readRecords(root, [small.key()])).records()).toHaveLength(1);
+    // 70,000 entries of a 64-character writer id encode past the 5 MiB decode bound.
+    const over = store.recordOverBound(tail(70_000));
+    expect(over?.key.equals(small.key())).toBe(true);
+    expect(over?.reason).toContain('encoded byte length');
+    expect(over?.encodedBytes).toBeGreaterThan(5 * 1024 * 1024);
   });
 });

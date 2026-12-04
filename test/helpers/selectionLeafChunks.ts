@@ -76,6 +76,36 @@ export function referenceDirectory(
   return records;
 }
 
+const SEGMENT_CAPACITY = 2 ** 32;
+const CHUNK_SPAN = 65_536;
+/** Chunk indexes with three-byte CBOR integers, so every end of one writer and one-byte segment encodes to the same size. */
+const FIRST_WIDE_CHUNK = 256;
+const LAST_ONE_BYTE_SEGMENT = 23;
+
+/** The dot counter of `writerId` whose ordinal lies in segment `segment`, chunk `index`: the gapped counter that opens that chunk. */
+export function counterOfChunk(segment: number, index: number): number {
+  return segment * SEGMENT_CAPACITY + index * CHUNK_SPAN + 1;
+}
+
+/**
+ * The first `count` chunks of one writer, ascending, that do (or do not)
+ * end a leaf, taken from segments 0 to 23 and chunk indexes 256 and up, so
+ * every one encodes to the same number of bytes. A writer reaches each one
+ * with one gapped dot counter (`counterOfChunk`).
+ */
+export function writerChunks(writerId: string, count: number, boundary: 'boundary' | 'interior', kind: 'node' | 'edge' = 'node'): OrdinalChunk[] {
+  const found: OrdinalChunk[] = [];
+  for (let segment = 0; segment <= LAST_ONE_BYTE_SEGMENT && found.length < count; segment += 1) {
+    for (let index = FIRST_WIDE_CHUNK; index < CHUNK_SPAN && found.length < count; index += 1) {
+      const chunk = chunkOf(writerId, counterOfChunk(segment, index), kind);
+      if (endsLeaf(chunk) === (boundary === 'boundary')) {
+        found.push(chunk);
+      }
+    }
+  }
+  return found;
+}
+
 /** True when two directory records have the same class and contents. */
 function sameRecord(left: SelectionDirectoryLeaf | SelectionDirectoryRoot, right: SelectionDirectoryLeaf | SelectionDirectoryRoot | undefined): boolean {
   if (left instanceof SelectionDirectoryLeaf) {
