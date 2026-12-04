@@ -16,7 +16,6 @@ import ObservationQuestion from '../../../../../src/domain/services/custody/Obse
 import ObservationWritePremise from '../../../../../src/domain/services/custody/ObservationWritePremise.ts';
 import ConeWriteRecovery, { SWEEP_READ_BUDGET, UNARMED_ATTEMPT_GRACE_MS } from '../../../../../src/domain/services/write/ConeWriteRecovery.ts';
 import ConeWriteSettlement from '../../../../../src/domain/services/write/ConeWriteSettlement.ts';
-import WriteAttemptListing from '../../../../../src/domain/services/write/WriteAttemptListing.ts';
 import WriteAttemptRecord from '../../../../../src/domain/services/write/WriteAttemptRecord.ts';
 import WritePublicationProbe, {
   PUBLICATION_PROBE_READS,
@@ -29,7 +28,7 @@ import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../../src/infrastructure/
 import codec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type { NodeInfo } from '../../../../../src/ports/CommitPort.ts';
 import { createGitCasPatchStorage } from '../../../../../src/ports/CommitMessageCodecPort.ts';
-import WriteAttemptJournalPort from '../../../../../src/ports/WriteAttemptJournalPort.ts';
+import MemoryJournal from '../../../../helpers/MemoryWriteAttemptJournal.ts';
 import { ScriptedCustody, ScriptedSupport } from '../../../../helpers/ScriptedObservationPorts.ts';
 
 const TIP = 'c'.repeat(40);
@@ -69,39 +68,9 @@ class EndlessChain implements WritePublicationHistory {
     this.listed += range.limit;
     return Promise.resolve(Array.from({ length: range.limit }, () => TIP));
   }
-}
 
-/** Records kept the way a Git journal keeps them: one per attempt, replaced by a save. */
-class MemoryJournal extends WriteAttemptJournalPort {
-  readonly records = new Map<string, WriteAttemptRecord>();
-  failSaves = false;
-
-  constructor(records: readonly WriteAttemptRecord[]) {
-    super();
-    for (const record of records) {
-      this.records.set(record.attemptId.value, record);
-    }
-  }
-
-  override save(record: WriteAttemptRecord): Promise<void> {
-    if (this.failSaves) {
-      return Promise.reject(new Error('disk full'));
-    }
-    this.records.set(record.attemptId.value, record);
-    return Promise.resolve();
-  }
-
-  override read(attemptId: ObservationAttemptId): Promise<WriteAttemptRecord | null> {
-    return Promise.resolve(this.records.get(attemptId.value) ?? null);
-  }
-
-  override remove(attemptId: ObservationAttemptId): Promise<void> {
-    this.records.delete(attemptId.value);
-    return Promise.resolve();
-  }
-
-  override list(limit: number): Promise<WriteAttemptListing> {
-    return Promise.resolve(new WriteAttemptListing({ records: [...this.records.values()].slice(0, limit), unsupportedRefs: [] }));
+  isAncestor(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 }
 

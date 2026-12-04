@@ -53,6 +53,56 @@ that the maintainer accepted for this release
 
 ### Breaking
 
+- `warp.as(writer).reconcile(attempt)` keeps final answers instead of answering
+  once ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer rulings
+  of 2026-12-02 and 2026-12-03, decision A). A final receipt now comes back the same on every
+  ask, also after a reopen, whether `execute`, an earlier `reconcile` or a recovery sweep
+  finalized the attempt. Attempt records use layout 3 and read layout 2. Final outcomes
+  are kept in one atomically updated ref per graph, `refs/warp-local/<graph>/write-outcomes`,
+  with a persisted finalization sequence, in a bucketed tree (`layout.1`) so that each
+  finalization writes 3 Git objects, or 4 with an eviction from another bucket. Retention keeps
+  the 4,096 most recently finalized outcomes and at most 256 MiB of record blobs, each record at
+  most 5 MiB. It evicts the lowest sequence first and never evicts an unresolved attempt.
+  `execute` works out the largest size of the finalized record before it saves or publishes
+  anything, and refuses a write over 5 MiB with an `UnpublishedWriteReceipt` whose cause is
+  `write-outcome-too-large`, so a published write always keeps its final outcome. Before it
+  answers a kept outcome, `reconcile` checks it against custody and the writer chain (review
+  F-11): it answers indeterminate while they cannot be read, and rejects with
+  `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when they contradict the outcome. The check covers the
+  recorded reason and cause (review F-26): `evidence-too-large` and `evidence-undecodable` must
+  be the reason that settling the record's core gives now, worked out without writing, and an
+  unpublished cause must belong to the family that custody's cancelled or never-reserved state
+  allows. A sweep keeps the pending record of an attempt whose kept outcome is not established.
+  `reconcile` and the sweep settle custody with a commit that a saved record names only after
+  the writer chain shows it is the attempt's own commit (review F-25); a record that names another
+  commit answers indeterminate and stays. A final unretained outcome whose finalization failed
+  keeps its commit on its record, so a later sweep or `reconcile` still finalizes it after the
+  writer chain moves past a probe's reach (review F-27), and the attempt stays visible through
+  `attempts()` and `reconcile` without a logger (review F-28). A settlement conflict is never
+  a final outcome (review F-27(1), maintainer ruling): custody and the chain cannot show which
+  races are true, and the record that holds them can be altered. `execute`, `reconcile` and the
+  sweep answer `IndeterminateWriteReceipt` with the chain-verified commit, finalize nothing, and
+  keep the pending record and its commit for a later `reconcile`. A kept `settlement-conflict`
+  outcome is answered indeterminate, or rejected when custody contradicts it. Every later
+  `reconcile`, sweep and reopened Warp answers the same `IndeterminateWriteReceipt` with that
+  commit while custody holds the other core, and the record stays (review F-45). Known limit:
+  such an attempt never gets a final answer. A record whose core custody contradicts and that
+  names no commit the chain verifies still rejects with `E_WRITE_CORE_MISMATCH`. A defect met while checking the
+  writer chain now rejects instead of reading as unavailable evidence (review F-39). Unpublished
+  causes are kept whole: a revocation cause is no longer replaced by `access-revoked` when it is
+  long (review F-34). Because retention also bounds bytes, an answer can be evicted after about
+  51 later outcomes of 5 MiB each, before 4,096 (review F-32). Pre-release builds that read only
+  layout 2 refuse a layout 3 record. See the
+  [v21 migration guide](docs/migrations/v21/README.md#write-attempt-recovery) and
+  [How long `reconcile` keeps an answer](docs/operations/README.md#how-long-reconcile-keeps-an-answer).
+- `IndeterminateWriteReceipt` has a new field, `publication: WritePublication | null`
+  ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer decision B on
+  2026-12-03). When `reconcile` cannot read custody's settlement, it now checks the writer
+  chain. If the chain shows the attempt's own commit, the indeterminate receipt names that
+  commit. It never carries races, because custody's settlement cannot be compared (#1072),
+  and a later `reconcile` can still give the final receipt. The commit comes from the chain,
+  never from the attempt record alone, which can be altered. See the
+  [v21 migration guide](docs/migrations/v21/README.md#api-changes).
 - `/diagnostics` `inspectReceipt` inspects read receipts only
   ([#1251](https://github.com/git-stunts/git-warp/issues/1251), decided on
   [#1122](https://github.com/git-stunts/git-warp/issues/1122)). A write or join receipt is
@@ -620,6 +670,16 @@ that the maintainer accepted for this release
   (`git warp repair --action materialization`) a graph that holds references, with the same
   result as the in-memory reducer. See
   `docs/topics/structural-attachments.md`.
+- `warp.as(writer).attempts()` lists the attempts that `reconcile` can answer for that
+  writer in this repository ([#1074](https://github.com/git-stunts/git-warp/issues/1074)):
+  first the unresolved attempts in attempt-id order, then the final outcomes in finalization
+  order. A writer without a grant gets `WarpAccessDenied`. A writer whose process stopped
+  after its write published, but before `execute` returned, can find the attempt and ask
+  `reconcile` again. Listing and asking change no answer, order or count.
+- The `reported` mark is saved only while the attempt record is still unresolved, by a
+  compare-and-swap on the record ref ([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
+  An `execute` or `reconcile` that saves the mark after a concurrent sweep finalized the
+  attempt no longer writes the record back.
 - The `/testing` harness has a stated v21 contract
   ([#1250](https://github.com/git-stunts/git-warp/issues/1250), decided on
   [#1122](https://github.com/git-stunts/git-warp/issues/1122)): a new real-Git repository
@@ -828,7 +888,9 @@ that the maintainer accepted for this release
   finish it. A later `reconcile` then finds the commit in the chain only while
   the record exists and the bounded probe reaches it; after a sweep removes the
   record, the outcome is unknown, and `null` does not mean that the write did
-  not publish.
+  not publish. With final-outcome retention (see Breaking), a sweep that
+  finishes the attempt keeps its final outcome, so `reconcile` gives it until
+  retention evicts it.
 - Index shard writers and readers share one bound, so no writer stores an
   index shard file that its reader refuses
   ([#1159](https://github.com/git-stunts/git-warp/issues/1159)). The bound
@@ -1174,7 +1236,9 @@ that the maintainer accepted for this release
   ([#1072](https://github.com/git-stunts/git-warp/issues/1072); reporting is [#1107](https://github.com/git-stunts/git-warp/issues/1107)).
 - `AuthoredWarp.reconcile` rejects with code `E_WRITE_CORE_MISMATCH` when a saved write
   attempt record does not rebuild, byte for byte, the receipt core that custody retained for
-  it. The record is altered or corrupt, so it is kept. Report it. The sweep does not report it
+  it, and names no commit that the writer chain verifies (a record that names one answers
+  `IndeterminateWriteReceipt` with that commit instead; #1074 review F-45). The record is altered
+  or corrupt, so it is kept. Report it. The sweep does not report it
   yet ([#1072](https://github.com/git-stunts/git-warp/issues/1072); reporting is [#1107](https://github.com/git-stunts/git-warp/issues/1107)).
   - Recovery builds a receipt from the record's races only when custody reports that it holds
     no settlement for the attempt, or when custody's retained core matched the record.

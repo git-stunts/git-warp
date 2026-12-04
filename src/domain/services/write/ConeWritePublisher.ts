@@ -2,10 +2,10 @@ import type ObservationAttemptSourcePort from '../../../ports/ObservationAttempt
 import type WriteAttemptJournalPort from '../../../ports/WriteAttemptJournalPort.ts';
 import type { WriteReceipt } from '../../api/WriteReceipt.ts';
 import IndeterminateWriteReceipt from '../../api/IndeterminateWriteReceipt.ts';
-import type { RepairHint } from '../../api/ReceiptSupport.ts';
 import UnpublishedWriteReceipt from '../../api/UnpublishedWriteReceipt.ts';
 import UnretainedWriteReceipt from '../../api/UnretainedWriteReceipt.ts';
 import WriteAttemptJournalUnavailableError from '../../errors/WriteAttemptJournalUnavailableError.ts';
+import WriteOutcomeTooLargeError from '../../errors/WriteOutcomeTooLargeError.ts';
 import type { PatchCommitResult } from '../../types/PatchCommitResult.ts';
 import ObservationAdmitted from '../custody/ObservationAdmitted.ts';
 import type ObservationAttempt from '../custody/ObservationAttempt.ts';
@@ -19,32 +19,20 @@ import ObservationRefused from '../custody/ObservationRefused.ts';
 import ObservationUnretained from '../custody/ObservationUnretained.ts';
 import type { default as ConeWriteSettlement, PublishedAttempt } from './ConeWriteSettlement.ts';
 import type LoweredConeWrite from './LoweredConeWrite.ts';
+import { ATTEMPT_CANCELLED, CAPACITY_EXHAUSTED, RETENTION_REFUSED_PREFIX } from './UnpublishedWriteCause.ts';
+import UnpublishedWriteOutcome from './UnpublishedWriteOutcome.ts';
 import WriteAttemptRecord from './WriteAttemptRecord.ts';
 import type WritePublicationProbe from './WritePublicationProbe.ts';
 import { failedWriteCore } from './writeReceiptCore.ts';
+import { repairHintsFor } from './WriteRefusalRepairs.ts';
 
 const CONTENDED_STEP_ATTEMPTS = 4;
 const STALE_PREDECESSOR = 'stale-predecessor';
 const PUBLICATION_UNRESOLVED = 'publication-unresolved';
 const NO_DEPENDENCIES = async function* noDependencies(): AsyncGenerator<never> { /* A write claims none. */ };
-const CAPACITY_REPAIR = Object.freeze([Object.freeze({
-  code: 'retention_capacity_exhausted',
-  message: 'This graph has used every retention slot it was opened with, and the limit cannot be raised yet.',
-})]);
-/**
- * A frontier whose stored bytes pass `frontierBytes` names more writers than one basis can
- * record, about 36,800 to 72,300 with SHA-1 object IDs and about 30,400 to 51,100 with
- * SHA-256, so custody retains no write over it (#1197).
- */
-const FRONTIER_LIMIT_REPAIR = Object.freeze([Object.freeze({
-  code: 'frontier_limit_reached',
-  message: 'This clone holds more writer chains than one basis frontier can record (4 MiB: about 36,800 to 72,300 with SHA-1 object IDs, about 30,400 to 51,100 with SHA-256), so it accepts no write. No git-warp command reduces the frontier; docs/topics/getting-started.md states the bound and how to stay below it.',
-})]);
-/** What repairs a refusal, by cause. */
-const REPAIRS: ReadonlyMap<string, readonly RepairHint[]> = new Map<string, readonly RepairHint[]>([
-  ['retention-capacity-exhausted', CAPACITY_REPAIR],
-  ['retention-refused-frontier-limit', FRONTIER_LIMIT_REPAIR],
-]);
+const CANCELLED = ATTEMPT_CANCELLED;
+const JOURNAL_UNAVAILABLE = 'attempt-journal-unavailable';
+const OUTCOME_TOO_LARGE = 'write-outcome-too-large';
 
 /** How the one publication went: landed, definitely did not, or cannot be told. */
 type PublicationFate =
@@ -104,8 +92,9 @@ export default class ConeWritePublisher {
   }
 
   async #permission(record: WriteAttemptRecord, revocation: () => Promise<string | null>): Promise<ObservationPublicationPermission | UnpublishedWriteReceipt> {
-    if (!await this.#saved(record)) {
-      return this.#unpublished(record, 'attempt-journal-unavailable');
+    const unsaved = await this.#unsaved(record);
+    if (unsaved !== null) {
+      return this.#unpublished(record, unsaved);
     }
     const admitted = await contended(async () => await this.#custody.resume(record.attemptId, record.bindings));
     if (!(admitted instanceof ObservationAdmitted)) {
@@ -149,45 +138,47 @@ export default class ConeWritePublisher {
    */
   async #stopBeforeRejecting(reserved: { readonly record: WriteAttemptRecord; readonly attempt: ObservationAttempt }): Promise<void> {
     try {
-      await this.#stop(reserved.record, reserved.attempt);
+      await this.#stop(reserved.record, reserved.attempt, CANCELLED);
     } catch {
       // The caller sees the step's failure. The record stays for the sweep.
     }
   }
 
-  async #revoked(record: WriteAttemptRecord, attempt: ObservationAttempt, cause: string): Promise<UnpublishedWriteReceipt> {
-    await this.#stop(record, attempt);
-    return this.#unpublished(record, cause);
+  /** The revocation's cause is kept whole in the receipt and the outcome alike (#1074 review F-34). */
+  async #revoked(record: WriteAttemptRecord, attempt: ObservationAttempt, revoked: string): Promise<UnpublishedWriteReceipt> {
+    await this.#stop(record, attempt, revoked);
+    return this.#unpublished(record, revoked);
   }
 
-  /** Forgets an attempt only once it holds no slot. One still charged keeps its record, so a sweep can end it. */
-  async #stop(record: WriteAttemptRecord, attempt: ObservationAttempt | null): Promise<void> {
+  /** Finalizes an attempt only once it holds no slot. One still charged stays pending, so a sweep can end it. */
+  async #stop(record: WriteAttemptRecord, attempt: ObservationAttempt | null, cause: string): Promise<void> {
     const ended = attempt === null || await this.#custody.cancel(attempt) instanceof ObservationKnownUnpublished;
     if (ended) {
-      await this.#forget(record);
+      await this.#finished(record, cause);
     }
   }
 
-  async #forget(record: WriteAttemptRecord): Promise<void> {
-    try {
-      await this.#journal.remove(record.attemptId);
-    } catch {
-      // The next sweep finds this attempt finished and removes the record.
-    }
+  /** Keeps the known-unpublished outcome as evidence until retention evicts it (#1074 decision A). */
+  async #finished(record: WriteAttemptRecord, cause: string): Promise<void> {
+    await this.#settlement.finalize(record, new UnpublishedWriteOutcome(cause));
   }
 
   /**
    * Nothing is reserved until the record is durable, so an attempt that fails here has no trace
-   * to recover. Only a journal the adapter typed as unavailable gives a receipt (#1109); a defect,
-   * a broken invariant or corruption rejects.
+   * to recover. A journal the adapter typed as unavailable (#1109), or a record whose outcome the
+   * journal could not keep (#1074 review F-3), gives a receipt with that cause; a defect, a broken
+   * invariant or corruption rejects. Null once the record is saved.
    */
-  async #saved(record: WriteAttemptRecord): Promise<boolean> {
+  async #unsaved(record: WriteAttemptRecord): Promise<string | null> {
     try {
       await this.#journal.save(record);
-      return true;
+      return null;
     } catch (error) {
       if (error instanceof WriteAttemptJournalUnavailableError) {
-        return false;
+        return JOURNAL_UNAVAILABLE;
+      }
+      if (error instanceof WriteOutcomeTooLargeError) {
+        return OUTCOME_TOO_LARGE;
       }
       throw error;
     }
@@ -202,13 +193,14 @@ export default class ConeWritePublisher {
     readonly attempt: ObservationAttempt | null;
   }): Promise<UnpublishedWriteReceipt> {
     const { step, attempt } = failure;
+    const cause = refusalCause(step);
     if (step instanceof ObservationKnownUnpublished) {
-      await this.#forget(record);
+      await this.#finished(record, cause);
     }
     if (step instanceof ObservationRefused) {
-      await this.#stop(record, attempt);
+      await this.#stop(record, attempt, cause);
     }
-    return this.#unpublished(record, refusalCause(step));
+    return this.#unpublished(record, cause);
   }
 
   async #publishPermitted(run: {
@@ -268,7 +260,7 @@ export default class ConeWritePublisher {
     try {
       const settled = await this.#custody.settleFailedPublication(permission, failedWriteCore(this.#graph, record, STALE_PREDECESSOR));
       if (settled instanceof ObservationPublicationFailed) {
-        await this.#forget(record);
+        await this.#finished(record, STALE_PREDECESSOR);
       }
       return isSettledOtherwise(settled) ? await this.#indeterminate(record) : this.#unpublished(record, STALE_PREDECESSOR);
     } catch {
@@ -285,20 +277,21 @@ export default class ConeWritePublisher {
     });
   }
 
-  /** Only here does a caller hold the attempt's name. If this fails a sweep may answer first, and `reconcile` then reports null. */
+  /**
+   * Only here does a caller hold the attempt's name. The mark is saved only while the record is
+   * still saved, so a record that a concurrent sweep finalized is never saved again. If the mark
+   * fails, a sweep may finalize the attempt first; `reconcile` then answers with that outcome.
+   */
   async #markReported(record: WriteAttemptRecord, commit: string | null): Promise<void> {
     try {
-      await this.#journal.save(record.asReported(commit));
+      await this.#journal.markReported(record.attemptId, commit);
     } catch {
       // The receipt is still true, and the original record still recovers.
     }
   }
 
   #unpublished(record: WriteAttemptRecord, cause: string): UnpublishedWriteReceipt {
-    return new UnpublishedWriteReceipt({
-      graph: this.#graph, writer: record.premise.writerId, cause,
-      repairHints: REPAIRS.get(cause) ?? [],
-    });
+    return new UnpublishedWriteReceipt({ graph: this.#graph, writer: record.premise.writerId, cause, repairHints: repairHintsFor(cause) });
   }
 }
 
@@ -322,7 +315,7 @@ function isContention(result: object): boolean {
 
 function refusalCause(step: object): string {
   if (step instanceof ObservationRefused) {
-    return step.reason === 'capacity-full' ? 'retention-capacity-exhausted' : `retention-refused-${step.reason}`;
+    return step.reason === 'capacity-full' ? CAPACITY_EXHAUSTED : `${RETENTION_REFUSED_PREFIX}${step.reason}`;
   }
-  return step instanceof ObservationKnownUnpublished ? 'attempt-cancelled' : 'retention-unavailable';
+  return step instanceof ObservationKnownUnpublished ? ATTEMPT_CANCELLED : 'retention-unavailable';
 }

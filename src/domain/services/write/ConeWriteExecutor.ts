@@ -7,6 +7,7 @@ import WarpWriteGrant from '../../api/WarpWriteGrant.ts';
 import WarpWriteRequest from '../../api/WarpWriteRequest.ts';
 import { WRITE_PURPOSE } from './ConeWriteLowering.ts';
 import type ConeWritePath from './ConeWritePath.ts';
+import { ACCESS_DENIED_PREFIX, AUTHORITY_CHANGED } from './UnpublishedWriteCause.ts';
 
 const UNRECOGNIZED_DECISION = 'the access boundary gave no grant';
 
@@ -44,19 +45,29 @@ export default class ConeWriteExecutor {
 
   /** Asks again after a writer's indeterminate write. A writer denied now learns nothing of it, as if no record remained. */
   async reconcile(writer: string, attempt: string): Promise<WriteReceipt | null> {
-    const request = new WarpWriteRequest({ graph: this.#graph, writer, purpose: WRITE_PURPOSE, intents: [] });
-    const grant = await this.#access.authorizeWrite(request);
+    const grant = await this.#writerGrant(writer);
     return grant instanceof WarpWriteGrant ? await (await this.#path()).recovery.reconcile(writer, attempt) : null;
+  }
+
+  /** Lists a writer's attempts that `reconcile` can answer. A writer denied now learns nothing of them. */
+  async attempts(writer: string): Promise<readonly string[] | WarpAccessDenied> {
+    const grant = await this.#writerGrant(writer);
+    return grant instanceof WarpWriteGrant ? await (await this.#path()).recovery.attempts(writer) : grant;
   }
 
   /** Asks whether a writer may stage content, which writes objects before any intent exists. */
   async authorizeStage(writer: string, size: number): Promise<WarpAccessDenied | null> {
-    const request = new WarpWriteRequest({ graph: this.#graph, writer, purpose: WRITE_PURPOSE, intents: [] });
-    const grant = await this.#access.authorizeWrite(request);
+    const grant = await this.#writerGrant(writer);
     if (!(grant instanceof WarpWriteGrant)) {
-      return grant instanceof WarpAccessDenied ? grant : new WarpAccessDenied(UNRECOGNIZED_DECISION);
+      return grant;
     }
     return size > grant.budget.bytes ? new WarpAccessDenied('budget-exhausted') : null;
+  }
+
+  /** The grant for a call that names no intent. Only a real grant authorizes; anything else a port returns is a denial. */
+  async #writerGrant(writer: string): Promise<WarpWriteGrant | WarpAccessDenied> {
+    const grant = await this.#access.authorizeWrite(new WarpWriteRequest({ graph: this.#graph, writer, purpose: WRITE_PURPOSE, intents: [] }));
+    return grant instanceof WarpWriteGrant || grant instanceof WarpAccessDenied ? grant : new WarpAccessDenied(UNRECOGNIZED_DECISION);
   }
 
   /**
@@ -68,7 +79,7 @@ export default class ConeWriteExecutor {
     if (!(current instanceof WarpWriteGrant)) {
       return accessDeniedCause(current);
     }
-    return sameGrant(current, grant) ? null : 'authority-changed';
+    return sameGrant(current, grant) ? null : AUTHORITY_CHANGED;
   }
 }
 
@@ -79,5 +90,5 @@ function sameGrant(left: WarpWriteGrant, right: WarpWriteGrant): boolean {
 
 /** Only a real grant authorizes. Anything else a port returns is a denial, whatever it claims. */
 function accessDeniedCause(decision: WarpAccessDenied | WarpWriteGrant): string {
-  return `access-denied: ${decision instanceof WarpAccessDenied ? decision.cause : UNRECOGNIZED_DECISION}`;
+  return `${ACCESS_DENIED_PREFIX}${decision instanceof WarpAccessDenied ? decision.cause : UNRECOGNIZED_DECISION}`;
 }

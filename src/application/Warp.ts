@@ -69,6 +69,7 @@ export default class Warp {
     return new AuthoredWarp(writer, {
       execute: async (name: string, input: WriteIntentInput) => await this.#queued(async () => await this.#writes.executor.execute(name, input)),
       reconcile: async (name: string, attempt: string) => await this.#queued(async () => await this.#writes.executor.reconcile(name, attempt)),
+      attempts: async (name: string) => await this.#queued(async () => await this.#writes.executor.attempts(name)),
       stage: async (name: string, staged: { readonly content: string; readonly metadata: ContentMetadataInput | undefined }) => await this.#queued(async () => await this.#staged(name, staged)),
     });
   }
