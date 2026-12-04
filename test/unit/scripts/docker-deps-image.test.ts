@@ -42,6 +42,7 @@ case "$1" in
       case "$2" in --tag) tag=$3; shift 2;; --target|--file) shift 2;; *) context=$2; shift;; esac
     done
     (cd "$context" && find . -type f | sort) > "$IMAGES/$tag.context"
+    cp "$context/package-lock.json" "$IMAGES/$tag.lockfile"
     while [[ -n "\${BUILD_GATE:-}" && ! -f "$BUILD_GATE" ]]; do sleep 0.05; done
     touch "$IMAGES/$tag"
     ;;
@@ -198,18 +199,118 @@ describe('shared Docker dependency image', () => {
     expect(existsSync(lock)).toBe(false);
   });
 
-  it('keeps the wait bounded when a stale lock cannot be moved aside', () => {
+  it('keeps the wait bounded when a stale lock cannot be removed', () => {
     const input = fixture();
     const { lock } = heldLock(input, `${ENDED_PID}\n`);
-    const refusingMove = join(input.commands, 'mv');
-    writeFileSync(refusingMove, `#!${shell}\nexit 1\n`);
-    chmodSync(refusingMove, 0o755);
+    // Refuses to remove the lock only; other removals (the staged context) still work.
+    const refusingRemove = join(input.commands, 'rm');
+    writeFileSync(refusingRemove, `#!${shell}
+for arg in "$@"; do [[ "$arg" == *.lock ]] && exit 1; done
+exec /bin/rm "$@"
+`);
+    chmodSync(refusingRemove, 0o755);
 
     const result = resolveImage(input, { GIT_WARP_DEPS_LOCK_WAIT: '0' });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Timed out after 0s waiting for the dependency image lock');
     expect(existsSync(lock)).toBe(true);
+    // The taker gives its takeover guard back, so the next taker is not blocked by it.
+    expect(existsSync(`${lock}.takeover`)).toBe(false);
+  });
+
+  it('builds the tag from the bytes it hashed when an input changes while it waits', async () => {
+    const input = fixture();
+    const hashed = readFileSync(join(input.root, 'package-lock.json'), 'utf8');
+    const { lock, tag } = heldLock(input, `${process.pid}\n`);
+    rmSync(join(input.images, `${tag}.lockfile`));
+    // The waiting run, not the holder, does the build: while it waits, the lockfile in its
+    // worktree changes, then the holder exits without building and releases the lock.
+    const waiter = await new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
+      const child = spawn(shell, [join(input.root, 'scripts/DockerDepsImage.sh')],
+        { env: environment(input, { GIT_WARP_DEPS_LOCK_WAIT: '20' }) });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString();
+        if (stderr.includes('Waiting for another job') && existsSync(lock)) {
+          writeFileSync(join(input.root, 'package-lock.json'), 'edited during the wait\n');
+          rmSync(lock, { recursive: true });
+        }
+      });
+      child.on('close', (status) => done({ status, stdout, stderr }));
+    });
+
+    expect(waiter.status, waiter.stderr).toBe(0);
+    expect(waiter.stdout.trim()).toBe(tag);
+    expect(builds(input)).toHaveLength(2);
+    expect(readFileSync(join(input.images, `${tag}.lockfile`), 'utf8')).toBe(hashed);
+  });
+
+  it('never removes a live lock when two takers and a fresh creator race', async () => {
+    const realFind = execFileSync('sh', ['-c', 'command -v find'], { encoding: 'utf8' }).trim();
+    for (const creatorOwner of [null, `${process.pid}\n`]) {
+      const input = fixture();
+      const { lock } = heldLock(input, null);
+      utimesSync(lock, new Date(0), new Date(0));
+      // Taker B pauses right after its first stale verdict, before it acts on it.
+      const gate = join(input.directory, 'find-gate');
+      writeFileSync(join(input.commands, 'find'), `#!${shell}
+status=0
+out=$("${realFind}" "$@") || status=$?
+if [[ -n "\${FIND_GATE:-}" && ! -e "$FIND_GATE.reached" ]]; then
+  touch "$FIND_GATE.reached"
+  # The script discards find's stderr, so the pause is announced on descriptor 3.
+  echo 'taker paused after its stale verdict' >&3
+  for ((i = 0; i < 400; i++)); do [[ -e "$FIND_GATE" ]] && break; sleep 0.05; done
+fi
+[[ -z "$out" ]] || printf '%s\\n' "$out"
+exit "$status"
+`);
+      chmodSync(join(input.commands, 'find'), 0o755);
+      let announcePause: () => void = () => undefined;
+      const paused = new Promise<void>((reached) => { announcePause = reached; });
+      const takerB = new Promise<{ status: number | null }>((done) => {
+        const child = spawn(shell, [join(input.root, 'scripts/DockerDepsImage.sh')], {
+          env: environment(input, { GIT_WARP_DEPS_LOCK_WAIT: '0', FIND_GATE: gate }),
+          stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
+        });
+        child.stdio[3]?.on('data', () => { announcePause(); });
+        child.on('close', (status) => { announcePause(); done({ status }); });
+      });
+      await paused;
+      expect(existsSync(`${gate}.reached`)).toBe(true);
+
+      // Taker A takes over the same stale lock, builds and releases.
+      const takerA = resolveImage(input, { GIT_WARP_DEPS_LOCK_WAIT: '0' });
+      expect(takerA.status, takerA.stderr).toBe(0);
+      expect(takerA.stderr).toContain('Took over the dependency image lock');
+      // A fresh creator takes the lock: before its owner write (null), or after it.
+      mkdirSync(lock);
+      if (creatorOwner !== null) writeFileSync(join(lock, 'owner'), creatorOwner);
+      writeFileSync(gate, '');
+
+      const resultB = await takerB;
+      expect(resultB.status).toBe(1);
+      expect(existsSync(lock)).toBe(true);
+      expect(readdirSync(lock)).toEqual(creatorOwner === null ? [] : ['owner']);
+      expect(builds(input)).toHaveLength(2);
+    }
+  });
+
+  it('waits, bounded, while another taker holds the takeover guard', () => {
+    const input = fixture();
+    const { lock } = heldLock(input, `${ENDED_PID}\n`);
+    // A taker that died while holding the guard leaves it behind.
+    mkdirSync(`${lock}.takeover`);
+
+    const result = resolveImage(input, { GIT_WARP_DEPS_LOCK_WAIT: '0' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Timed out after 0s waiting for the dependency image lock');
+    expect(result.stderr).toContain(`${lock}.takeover`);
+    expect(existsSync(lock)).toBe(true);
+    expect(builds(input)).toHaveLength(1);
   });
 
   it('refuses a lock wait that is not a whole number of seconds and reads leading zeros as decimal', () => {

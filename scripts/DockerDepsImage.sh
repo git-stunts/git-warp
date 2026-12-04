@@ -5,9 +5,15 @@
 # source. <hash> covers exactly the files that stage copies, so a change to any of
 # them selects a new image, and every other change reuses the existing one.
 #
+# The inputs are copied into a private build context first. <hash> is computed from
+# those copies and the build reads the same copies, so an input that changes in the
+# worktree later (while this job waits for the lock, for example) can never enter an
+# image under this tag.
+#
 # Concurrent callers (agents in other worktrees) wait on one host lock instead of
-# building the same image at once. A lock whose owner process is gone is taken over.
-# This script never deletes the image; jobs share it.
+# building the same image at once. A lock whose owner process is gone is taken over
+# (see take_over). Every wait is bounded. This script never deletes the image; jobs
+# share it.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -29,11 +35,30 @@ git -C "$ROOT" ls-files -z --cached -- patches > "$patch_list" || { rm -f "$patc
 while IFS= read -r -d '' path; do inputs+=("$path"); done < "$patch_list"
 rm -f "$patch_list"
 
-manifest=$(for path in "${inputs[@]}"; do
+context=$(mktemp -d)
+lock=''
+guard=''
+holding_guard=0
+release() {
+  local status=$?
+  rm -rf "$context"
+  if [[ "$holding_guard" == 1 ]]; then rmdir "$guard" 2>/dev/null || true; fi
+  if [[ -n "$lock" && -f "$lock/owner" && "$(cat "$lock/owner" 2>/dev/null)" == "$$" ]]; then rm -rf "$lock"; fi
+  exit "$status"
+}
+trap release EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+manifest=''
+for path in "${inputs[@]}"; do
   [[ -f "$ROOT/$path" && ! -L "$ROOT/$path" ]] || { echo "Missing dependency input: $path" >&2; exit 1; }
-  printf '%s %s\n' "$(git hash-object --no-filters -- "$ROOT/$path")" "$path"
-done)
-hash=$(printf '%s\n' "$manifest" | git hash-object --stdin)
+  mkdir -p "$context/$(dirname "$path")"
+  cp "$ROOT/$path" "$context/$path"
+  object=$(git hash-object --no-filters -- "$context/$path")
+  manifest+="$object $path"$'\n'
+done
+hash=$(printf '%s' "$manifest" | git hash-object --stdin)
 image="git-warp-deps:${hash:0:16}"
 
 if docker image inspect "$image" >/dev/null 2>&1; then
@@ -42,16 +67,7 @@ if docker image inspect "$image" >/dev/null 2>&1; then
 fi
 
 lock="$lock_root/git-warp-deps-${hash:0:16}.lock"
-context=''
-release() {
-  local status=$?
-  [[ -z "$context" ]] || rm -rf "$context"
-  if [[ -f "$lock/owner" && "$(cat "$lock/owner" 2>/dev/null)" == "$$" ]]; then rm -rf "$lock"; fi
-  exit "$status"
-}
-trap release EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+guard="$lock.takeover"
 
 # Succeeds when the lock is stale: its owner process has ended, or it has had no owner for
 # longer than ownerless_minutes.
@@ -66,32 +82,43 @@ lock_is_stale() {
   fi
 }
 
-# Moves a stale lock aside and removes it. Rename, then confirm that the renamed lock is
-# still the stale one, so a lock that another waiter took over in between is put back.
-# Two waiters can still both take over one stale lock and build once each; both builds
-# produce the same tag from the same inputs, so the cost is time, not correctness.
+# Removes a stale lock. Only the holder of the takeover guard (the mkdir lock $lock.takeover)
+# removes another job's lock, and it reads the owner and judges the lock stale again while it
+# holds the guard. From then until the removal, nobody else can remove or replace the lock:
+# other takers need the guard, an ended owner never releases it, and nobody can create the
+# lock while it exists. A lock that is live when the guard is taken is therefore never
+# removed, and a lock that one taker removed and another job then created is judged afresh.
+# A taker that dies while it holds the guard (SIGKILL; other exits give it back) leaves the
+# guard behind: later jobs then cannot take over, and wait until their bound.
 take_over() {
-  local owner=$1 stale="$lock.stale.$$"
-  mv "$lock" "$stale" 2>/dev/null || return 1
-  if [[ "$(cat "$stale/owner" 2>/dev/null || true)" == "$owner" ]]; then
+  local owner
+  mkdir "$guard" 2>/dev/null || return 1
+  holding_guard=1
+  owner=$(cat "$lock/owner" 2>/dev/null || true)
+  if lock_is_stale "$owner" && rm -rf "$lock" 2>/dev/null; then
+    rmdir "$guard"
+    holding_guard=0
     echo "Took over the dependency image lock of ${owner:+ended process }${owner:-a creator that never recorded its owner}" >&2
-    rm -rf "$stale"
     return 0
   fi
-  mv "$stale" "$lock" 2>/dev/null || rm -rf "$stale"
+  rmdir "$guard"
+  holding_guard=0
   return 1
 }
 
 waited=0
 until mkdir "$lock" 2>/dev/null; do
   owner=$(cat "$lock/owner" 2>/dev/null || true)
-  # A takeover that fails (the lock cannot be renamed, or changed hands) falls through to
-  # the bounded wait below, so the loop never spins without counting.
-  if lock_is_stale "$owner" && take_over "$owner"; then
+  # A takeover that fails (the guard is held, the lock is no longer stale, or it cannot be
+  # removed) falls through to the bounded wait below, so the loop never spins without counting.
+  if lock_is_stale "$owner" && take_over; then
     continue
   fi
   if (( waited >= lock_wait )); then
     echo "Timed out after ${lock_wait}s waiting for the dependency image lock $lock" >&2
+    if [[ -d "$guard" ]]; then
+      echo "The takeover guard $guard exists. If no job is taking the lock over, remove both directories." >&2
+    fi
     exit 1
   fi
   if (( waited % 30 == 0 )); then echo "Waiting for another job to build $image" >&2; fi
@@ -102,11 +129,6 @@ printf '%s\n' "$$" > "$lock/owner"
 
 # Another job may have built it while this one waited.
 if ! docker image inspect "$image" >/dev/null 2>&1; then
-  context=$(mktemp -d)
-  for path in "${inputs[@]}"; do
-    mkdir -p "$context/$(dirname "$path")"
-    cp "$ROOT/$path" "$context/$path"
-  done
   echo "Building shared dependency image $image" >&2
   docker build --target deps --tag "$image" \
     --file "$context/docker/Dockerfile.node22-slim" "$context" >&2
