@@ -4,6 +4,7 @@ import CompletedObservationReceipt from '../../../../../src/domain/api/Completed
 import EdgeQuestion from '../../../../../src/domain/api/EdgeQuestion.ts';
 import LifecyclePlurality from '../../../../../src/domain/api/LifecyclePlurality.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
+import type { OpticAnswer } from '../../../../../src/domain/api/OpticAnswer.ts';
 import OpticEdgeReading from '../../../../../src/domain/api/OpticEdgeReading.ts';
 import type OpticReceipt from '../../../../../src/domain/api/OpticReceipt.ts';
 import Purpose from '../../../../../src/domain/api/Purpose.ts';
@@ -50,9 +51,9 @@ function executorOver(feed: MemoryConeFeed, access: WarpAccessPort = new Recordi
   return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await Promise.resolve(basis) });
 }
 
-async function read(executor: ConeReadExecutor, question: EdgeQuestion): Promise<{ readonly readings: unknown[]; readonly receipt: OpticReceipt }> {
+async function read(executor: ConeReadExecutor, question: EdgeQuestion): Promise<{ readonly readings: OpticAnswer[]; readonly receipt: OpticReceipt }> {
   const observation = await executor.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question });
-  const readings: unknown[] = [];
+  const readings: OpticAnswer[] = [];
   for await (const reading of observation) {
     readings.push(reading);
   }

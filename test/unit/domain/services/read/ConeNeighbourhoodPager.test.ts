@@ -15,6 +15,7 @@ import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
 import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts';
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryPage, { SELECTION_DIRECTORY_PAGE_SIZE } from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
@@ -247,6 +248,36 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
 
     expect(pages.flatMap((each) => names(each.readings))).toEqual(['h>a', 'h>b']);
     expect(pages.at(-1)?.receipt).toBeInstanceOf(CompletedObservationReceipt);
+  });
+
+  it('emits the edges of one shared legacy add-dot in edge-key order, not in the order the patch added them (r4800595354)', async () => {
+    const feed = new MemoryConeFeed('graph');
+    const shared = new Dot('alice', 4);
+    feed.append('alice', [new NodeAdd('h', new Dot('alice', 1)), new NodeAdd('a', new Dot('alice', 2)), new NodeAdd('b', new Dot('alice', 3))]);
+    feed.append('alice', [new EdgeAdd({ from: 'h', to: 'b', label: 'links', dot: shared }), new EdgeAdd({ from: 'h', to: 'a', label: 'links', dot: shared })]);
+
+    expect(names((await page(over(feed), new EdgesAroundQuestion('h'))).readings)).toEqual(['h>a', 'h>b']);
+  });
+
+  it('reads an edge record once for each reached member that names the edge, so one writer can cost more than one read (r4799958489)', async () => {
+    const feed = new MemoryConeFeed('graph');
+    feed.append('alice', [
+      new NodeAdd('h', new Dot('alice', 1)), new NodeAdd('a', new Dot('alice', 2)), new NodeAdd('b', new Dot('alice', 5)),
+      new EdgeAdd({ from: 'h', to: 'a', label: 'links', dot: new Dot('alice', 3) }),
+    ]);
+    // A legacy patch adds h>a again and h>b under one shared add-dot (#1022).
+    const shared = new Dot('alice', 4);
+    feed.append('alice', [new EdgeAdd({ from: 'h', to: 'a', label: 'links', dot: shared }), new EdgeAdd({ from: 'h', to: 'b', label: 'links', dot: shared })]);
+    const store = new WatchedStore();
+    const executor = over(feed, store);
+    // A first read folds the patches; the count starts after it.
+    await page(executor, new EdgesAroundQuestion('h'));
+    store.read.length = 0;
+
+    const { readings } = await page(executor, new EdgesAroundQuestion('h'));
+
+    expect(names(readings)).toEqual(['h>a', 'h>b']);
+    expect(store.read.filter((key) => key === ConeRecordKey.forEdge(encodeEdgeKey('h', 'a', 'links')).toString())).toHaveLength(2);
   });
 
   it('reads ahead 4 records after a full page that ends a full out directory page (F-34)', async () => {

@@ -800,7 +800,9 @@ that the maintainer accepted for this release
   incoming; a self-loop is read once. In each direction, edges come in the order of their first
   add-dot: by writer ID, then by counter. An edge that several writers added comes once, at the
   least add-dot of the first such writer, even when that add was later removed. Within one
-  patch, edges come in the order the patch added them. The order is the same for every fold
+  patch, edges come in the order the patch added them, because each add has its own counter.
+  Edges that share one legacy add-dot ([#1022](https://github.com/git-stunts/git-warp/issues/1022))
+  come in edge-key order instead. The order is the same for every fold
   order, because the adjacency selection index of a node is a function of the edge records.
   `.page(PageSize.of(n))` sets how many readings a page emits; without it a page holds
   `PageSize.DEFAULT` (64). A `CompletedObservationReceipt` now has `coverage`: a
@@ -832,8 +834,11 @@ that the maintainer accepted for this release
   walks the directory pages, blocks and address pages of the node's adjacency selection index,
   each when it reaches it, and reads each address page at most once per page. A member is one
   add-dot. The page reads one edge record for each reached member and each edge that the member
-  names, so it can read the same edge record more than once: an edge that W writers added costs
-  up to W edge-record reads. The page also reads the record of a removed edge. It does not read
+  names, so it can read the same edge record more than once: each reached member that names an
+  edge reads that edge's record. An edge that W writers added has one member for each writer,
+  so it costs up to W edge-record reads, unless a legacy shared add-dot (#1022) names it again
+  at another member of the same writer: each such member adds one read. The page also reads
+  the record of a removed edge. It does not read
   the record of an incoming self-loop. It reads one endpoint record for each live edge it
   reaches at that edge's first add-dot, except a self-loop. A page that has emitted its full
   size walks on to the next member to tell a continued page from a complete one. This
