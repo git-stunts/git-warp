@@ -6,6 +6,7 @@ node_modules/
 .codex/
 .mcp.json
 coverage/
+coverage-shards/
 dist/
 .performance/
 .ratchet/

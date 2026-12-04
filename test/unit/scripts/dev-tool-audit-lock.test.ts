@@ -86,9 +86,14 @@ describe('development-tool audit lock', () => {
     };
 
     expect(packageJson.scripts['audit:locked']).toBe('npm audit --audit-level=low');
-    expect(ci).toContain('type-firewall-audit:');
-    expect(ci).toContain('- type-firewall-audit');
-    expect(ci).toContain("test \"${{ needs['type-firewall-audit'].result }}\" = \"success\"");
+    // The audit is a gate step of the static firewall job, which the required
+    // type-firewall aggregate needs (#1327); the step is not advisory.
+    const staticJob = ci.slice(ci.indexOf('\n  type-firewall-static:\n'), ci.indexOf('\n  type-firewall-path-hygiene:\n'));
+    const auditStep = staticJob.slice(staticJob.indexOf("- name: 'Gate 8s: Full locked dependency audit'"));
+    expect(auditStep.slice(0, auditStep.indexOf('run: npm run audit:locked'))).not.toContain('continue-on-error');
+    expect(auditStep).toContain('run: npm run audit:locked\n');
+    expect(ci).toContain('- type-firewall-static');
+    expect(ci).toContain("test \"${{ needs['type-firewall-static'].result }}\" = \"success\"");
     expect(ci).not.toContain('type-firewall-audit-advisory:');
     expect(preflight).toContain('npm run audit:locked');
   });
