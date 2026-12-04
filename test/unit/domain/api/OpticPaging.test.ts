@@ -58,6 +58,15 @@ describe('Optic paging nouns (#1052)', () => {
     expect(() => new ContinuedCoverage({})).toThrow(OpticError);
   });
 
+  it('says which limit stopped a continued page: the page size unless the grant is named (r4799958562)', () => {
+    const continuation = new PageContinuation();
+
+    expect(new ContinuedCoverage(continuation).limit).toBe('page-size');
+    expect(new ContinuedCoverage(continuation, 'grant').limit).toBe('grant');
+    // @ts-expect-error A JavaScript caller can pass any string; the constructor refuses it.
+    expect(() => new ContinuedCoverage(continuation, 'session')).toThrow(OpticError);
+  });
+
   it('carries this page\'s bytes and the aggregate up to it on every receipt', () => {
     const aggregate = new ReadAccounting({ pages: 3, records: 17, bytes: 0 });
     const page = new BudgetExhaustedObservationReceipt({ ...READ, cause: 'budget-exhausted', bytes: 0, aggregate });

@@ -828,8 +828,15 @@ that the maintainer accepted for this release
   the smaller of the new grant's `records` limit and what is left of the first grant: a narrower
   new grant caps that page, and a wider one does not extend the read. With a first grant of 100
   records and 60 spent, a new grant of 100 or 500 lets the page read 40, and a new grant of 20
-  lets it read 20. A denied resume is refused. A page whose next record would pass its limit
-  ends with a `BudgetExhaustedObservationReceipt` and no continuation. Every receipt has
+  lets it read 20. A grant cannot carry a `records` limit of 0, so a withdrawn grant is a denial,
+  and a denied resume is refused. `ContinuedCoverage` has `limit`, which says what stopped the
+  page: `'page-size'` when the page emitted its full size, or `'grant'` when the new grant's
+  limit, below what the first grant has left, stopped it. A `'grant'` page completes with a
+  continuation at the position after the last one it finished, so a resume under a wider grant
+  reads the remaining edges once each, still within what the first grant has left. A page whose
+  next record would pass what the first grant has left ends with a
+  `BudgetExhaustedObservationReceipt` and no continuation, because the read's allowance is
+  spent. Every receipt has
   `bytes`, the bytes charged against the grant, and an `aggregate` `ReadAccounting` (`pages`,
   `records`, `bytes`) up to and including its own page. A reading is charged before it is
   delivered, so a read cancelled while the consumer's `next()` is pending can report bytes it

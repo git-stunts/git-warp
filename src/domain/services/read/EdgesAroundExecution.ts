@@ -1,5 +1,5 @@
 import CompleteCoverage from '../../api/CompleteCoverage.ts';
-import ContinuedCoverage from '../../api/ContinuedCoverage.ts';
+import ContinuedCoverage, { GRANT_LIMIT } from '../../api/ContinuedCoverage.ts';
 import type EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
@@ -9,7 +9,7 @@ import type ReadBudget from '../../api/ReadBudget.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ConeNeighbourhoodPager, { type NeighbourhoodPageEnd } from './ConeNeighbourhoodPager.ts';
 import type ObservationReceipts from './ObservationReceipts.ts';
-import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
+import ReadBudgetStop from './ReadBudgetStop.ts';
 import ReadMeter from './ReadMeter.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
 import type ReadPageSession from './ReadPageSession.ts';
@@ -33,9 +33,12 @@ type EdgesAroundRun = {
  * of this page's granted `records` and what is left of the session's first grant: a
  * continuation preserves progress, not permission. It reads one edge record for each reached adjacency
  * member and each edge that member names, not one for each edge. A page that stops at its size
- * with positions left completes with `ContinuedCoverage`; a page that reaches the end completes
- * with `CompleteCoverage`; a page whose next record passes the budget ends budget-exhausted,
- * with no continuation. After a page emits its full size, it walks on to the next member to tell
+ * with positions left completes with `ContinuedCoverage` (limit `page-size`); a page that reaches
+ * the end completes with `CompleteCoverage`. A page whose next record passes its own grant's
+ * limit, while the session still has more records left, completes with `ContinuedCoverage`
+ * (limit `grant`) at the position after the last one it finished, so a resume under a wider
+ * grant loses and repeats no edge. A page whose next record passes what the session has left
+ * ends budget-exhausted, with no continuation. After a page emits its full size, it walks on to the next member to tell
  * continued from complete. That read-ahead is 0 to 4 records. It is 4 when the last edge ends a
  * full `out` directory page: the walk reads the empty last `out` page that such a directory
  * keeps, the first `in` directory page, its first block and that member's address page. It is 0
@@ -83,8 +86,12 @@ export default class EdgesAroundExecution implements OpticExecution {
   #settled(end: NeighbourhoodPageEnd): OpticReceipt {
     const { receipt, session, sessions } = this.#run;
     const aggregate = this.#aggregate();
-    if (end instanceof ReadBudgetExhausted) {
-      return receipt.exhausted(this.#meter.spent, aggregate);
+    if (end instanceof ReadBudgetStop) {
+      if (!session.grantLimits(this.#run.grant)) {
+        return receipt.exhausted(this.#meter.spent, aggregate);
+      }
+      const coverage = new ContinuedCoverage(sessions.issue(session.next(aggregate, end.resume)), GRANT_LIMIT);
+      return receipt.completed(this.#meter.spent, { aggregate, coverage });
     }
     if (end instanceof ConeNeighbourhoodCursor) {
       const coverage = new ContinuedCoverage(sessions.issue(session.next(aggregate, end)));

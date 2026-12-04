@@ -40,6 +40,14 @@ describe('ReadPageSession limits each resumed page', () => {
     expect((await session(100, 60)).pageRecordLimit(records(current))).toBe(limit);
   });
 
+  it.each([
+    { current: 20, limited: true },
+    { current: 40, limited: false },
+    { current: 500, limited: false },
+  ])('says whether a grant of $current, not the 40 records the session has left, limits the page: $limited', async ({ current, limited }) => {
+    expect((await session(100, 60)).grantLimits(records(current))).toBe(limited);
+  });
+
   it('allows no record on a page once the session has spent its whole first grant, whatever the new grant', async () => {
     const spent = await session(100, 100);
 

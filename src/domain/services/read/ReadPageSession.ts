@@ -53,6 +53,14 @@ export default class ReadPageSession {
     return Math.min(grant.records, this.remainingRecords());
   }
 
+  /**
+   * Whether `grant`, not the session remainder, limits a page: its `records` limit is below
+   * what the session has left. A page that such a grant stops can continue under a wider one.
+   */
+  grantLimits(grant: ReadBudget): boolean {
+    return grant.records < this.remainingRecords();
+  }
+
   /** The session after one more page, which spent `spent` in total and stopped at `cursor`. */
   next(spent: ReadAccounting, cursor: ConeNeighbourhoodCursor): ReadPageSession {
     return new ReadPageSession({ ...this, spent, cursor });

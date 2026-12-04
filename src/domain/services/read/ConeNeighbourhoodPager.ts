@@ -16,10 +16,11 @@ import { edgeVisible } from '../state/StateSerializer.ts';
 import ConeAdjacencyMembers, { type ConeAdjacencyMember } from './ConeAdjacencyMembers.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
+import ReadBudgetStop from './ReadBudgetStop.ts';
 import type ReadMeter from './ReadMeter.ts';
 
-/** How a page ends: at a cursor with more positions to read, at the end, or at the budget. */
-export type NeighbourhoodPageEnd = ConeNeighbourhoodCursor | CompleteCoverage | ReadBudgetExhausted;
+/** How a page ends: at a cursor with more positions to read, at the end, or at its record limit. */
+export type NeighbourhoodPageEnd = ConeNeighbourhoodCursor | CompleteCoverage | ReadBudgetStop;
 
 type Walk = {
   readonly node: ConeNodeRecord;
@@ -28,6 +29,8 @@ type Walk = {
   /** The address pages this page opened, shared by both directions. */
   readonly addresses: Map<string, OrdinalAddressPage>;
   emitted: number;
+  /** Where a later page resumes if a record limit stops this one: after the last edge position this page finished. */
+  resume: ConeNeighbourhoodCursor;
 };
 
 /** One edge a member names, in the direction being walked. */
@@ -62,19 +65,22 @@ export default class ConeNeighbourhoodPager {
   /** Emits at most `size` readings from `from`, charging each record it reads to `meter`. */
   async *page(from: ConeNeighbourhoodCursor, size: number, meter: ReadMeter): AsyncGenerator<OpticEdgeReading, NeighbourhoodPageEnd, undefined> {
     if (!meter.charge(ONE_RECORD)) {
-      return ReadBudgetExhausted.INSTANCE;
+      return new ReadBudgetStop(from);
     }
     const node = await this.#cone.reader.node(this.#basis.root, this.#subject);
     if (!node.isAlive()) {
       // No edge of a node that is not alive is present.
       return CompleteCoverage.INSTANCE;
     }
-    return yield* this.#directions({ node, size, meter, addresses: new Map(), emitted: 0 }, from);
+    return yield* this.#directions({ node, size, meter, addresses: new Map(), emitted: 0, resume: from }, from);
   }
 
   async *#directions(walk: Walk, from: ConeNeighbourhoodCursor): AsyncGenerator<OpticEdgeReading, NeighbourhoodPageEnd, undefined> {
     for (const direction of directionsFrom(from)) {
-      const end = yield* this.#direction(walk, from.direction === direction ? from : ConeNeighbourhoodCursor.startOf(direction));
+      const start = from.direction === direction ? from : ConeNeighbourhoodCursor.startOf(direction);
+      // A direction is reached only after the one before it is finished.
+      walk.resume = start;
+      const end = yield* this.#direction(walk, start);
       if (end !== null) {
         return end;
       }
@@ -93,7 +99,7 @@ export default class ConeNeighbourhoodPager {
       }
       next = await members.next();
     }
-    return next.value;
+    return next.value instanceof ReadBudgetExhausted ? new ReadBudgetStop(walk.resume) : null;
   }
 
   async *#owners(walk: Walk, direction: ConeDirection, member: ConeAdjacencyMember): ReadingGenerator {
@@ -104,8 +110,10 @@ export default class ConeNeighbourhoodPager {
       }
       const reading = await this.#edge(walk, { direction, member, edgeKey });
       if (reading instanceof ReadBudgetExhausted) {
-        return reading;
+        return new ReadBudgetStop(walk.resume);
       }
+      // This position is finished: a later page resumes at the next one.
+      walk.resume = new ConeNeighbourhoodCursor({ direction, page: member.page, member: member.ordinal, owner: owner + 1 });
       if (reading !== null) {
         walk.emitted += 1;
         yield reading;

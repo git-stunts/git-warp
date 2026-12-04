@@ -136,7 +136,13 @@ their first add-dot, by writer ID and then by counter, for every fold order. Whe
 `query.resume(coverage.continuation).read()`. A continuation preserves progress,
 not permission: each resume asks the access port again, and a resumed page may
 read at most the smaller of the new grant's `records` limit and what is left of
-the first grant's. A wider new grant does not extend the read. The receipt's `aggregate` totals
+the first grant's. A wider new grant does not extend the read. A grant cannot
+carry a `records` limit of 0, so a withdrawn grant is a denial, and the resume
+is refused. `coverage.limit` says what stopped a continued page: `'page-size'`
+when the page emitted its full size, or `'grant'` when the new grant's smaller
+limit stopped it. After a `'grant'` page, resume with a wider grant to read the
+rest of the edges, each once. When what the first grant has left stops a page,
+the page ends with a `BudgetExhaustedObservationReceipt` and no continuation. The receipt's `aggregate` totals
 the pages read so far. A refused resume counts no page. When this `Warp` issued the refused
 continuation, the receipt reports the `aggregate` of the receipt that issued it, a snapshot that
 a later page can exceed. A continuation from another `Warp` reports the default of one page with
