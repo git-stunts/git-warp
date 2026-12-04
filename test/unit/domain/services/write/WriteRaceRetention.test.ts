@@ -220,9 +220,9 @@ describe('a settled write reports the races its core binds', () => {
     const settled = narrowed(custodyCodec.decodeSettlementPage(page.record()), ObservationSettlementPage);
     const core = narrowed(custodyCodec.decodeCore(settled.core()), ObservationReceiptCore);
 
-    expect(receipt).toBeInstanceOf(UnretainedWriteReceipt);
-    expect(receipt.outcome.kind).toBe('plural');
-    expect(boundRaces(core)).toBe(canonicalStringify(receipt.outcome.races.map(wire)));
+    const unretained = narrowed(receipt, UnretainedWriteReceipt);
+    expect(unretained.outcome.kind).toBe('plural');
+    expect(boundRaces(core)).toBe(canonicalStringify(unretained.outcome.races.map(wire)));
   });
 
   /** A real retained publication; only the journal's race set may differ from what custody kept. */

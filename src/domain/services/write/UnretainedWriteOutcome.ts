@@ -2,7 +2,11 @@ import WarpError from '../../errors/WarpError.ts';
 import type { ObservationUnretainedReason } from '../custody/ObservationUnretained.ts';
 import { requireWriteCommit } from './WriteCommitText.ts';
 
-/** Custody will never hold this core, so repeating `settle` cannot help. */
+/**
+ * Custody will never hold this core, so repeating `settle` cannot help. This build never keeps a
+ * `settlement-conflict` outcome, since no evidence can establish one (#1074 review F-27(1)). It still
+ * reads one, as earlier pre-release builds or an altered ledger wrote it, and never answers it as final.
+ */
 export type FinalUnretainedReason = Extract<ObservationUnretainedReason, 'evidence-too-large' | 'evidence-undecodable' | 'settlement-conflict'>;
 const FINAL_REASONS: ReadonlySet<string> = new Set<FinalUnretainedReason>(['evidence-too-large', 'evidence-undecodable', 'settlement-conflict']);
 

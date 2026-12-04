@@ -10,6 +10,8 @@ import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../../src/doma
 import RetainedWriteOutcome from '../../../src/domain/services/write/RetainedWriteOutcome.ts';
 import UnpublishedWriteOutcome from '../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
 import UnretainedWriteOutcome from '../../../src/domain/services/write/UnretainedWriteOutcome.ts';
+import WriteAttemptRecord from '../../../src/domain/services/write/WriteAttemptRecord.ts';
+import WriteRace from '../../../src/domain/api/WriteRace.ts';
 import { buildWriteOutcomesRef } from '../../../src/domain/utils/WriteAttemptRefLayout.ts';
 import ObservationCustodyCborCodec from '../../../src/infrastructure/adapters/ObservationCustodyCborCodec.ts';
 import WriteAttemptRecordCodec from '../../../src/infrastructure/adapters/WriteAttemptRecordCodec.ts';
@@ -37,14 +39,18 @@ function onlyEntry(path: string): { readonly bucket: string; readonly oid: strin
   return { bucket, oid: mode.split(' ')[2] ?? '', name };
 }
 
-/** Rewrites the ledger's only entry so that it holds `outcome` for the same attempt and sequence. */
-function tamper(path: string, outcomeOf: (finalized: FinalizedWriteAttempt) => FinalWriteOutcome): void {
+/** Rewrites the ledger's only entry so that it holds `outcome`, and the record `recordOf` gives, for the same attempt and sequence. */
+function tamper(
+  path: string,
+  outcomeOf: (finalized: FinalizedWriteAttempt) => FinalWriteOutcome,
+  recordOf: (record: WriteAttemptRecord) => WriteAttemptRecord = (record) => record,
+): void {
   const { bucket, oid, name } = onlyEntry(path);
   const finalized = records.decode(execFileSync('git', ['cat-file', 'blob', oid], { cwd: path }));
   if (!(finalized instanceof FinalizedWriteAttempt)) {
     throw new Error('expected a finalized outcome');
   }
-  const bytes = records.encodeFinalized(new FinalizedWriteAttempt({ record: finalized.record, sequence: finalized.sequence, outcome: outcomeOf(finalized) }));
+  const bytes = records.encodeFinalized(new FinalizedWriteAttempt({ record: recordOf(finalized.record), sequence: finalized.sequence, outcome: outcomeOf(finalized) }));
   const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: path, input: bytes, encoding: 'utf8' }).trim();
   const entry = WriteOutcomeLedgerEntry.named(name, oid);
   const renamed = new WriteOutcomeLedgerEntry({ ...entry, bytes: bytes.length, oid: blob });
@@ -99,6 +105,33 @@ describe('an altered outcome ledger entry is refused (#1074 review F-11)', () =>
     expect(refused).toBeInstanceOf(WriteOutcomeEvidenceMismatchError);
     expect(refused).toMatchObject({ attempt, claim });
     expect(await refusalOf(warp.as('alice').reconcile(attempt))).toMatchObject({ attempt, claim });
+  });
+});
+
+/** A race the attacker chose, which the write never had. */
+const CHOSEN_RACE = new WriteRace({ kind: 'register', subject: 'doc', key: 'title', writers: ['mallory'], overflow: 0, causality: 'observed' });
+
+/** The finalized record with races the attacker chose, so it no longer rebuilds custody's core, and its outcome changed to a settlement conflict. */
+function chosenConflict(path: string): void {
+  tamper(path, (finalized) => new UnretainedWriteOutcome({ commit: retainedOf(finalized).commit, retention: 'settlement-conflict' }), (record) => new WriteAttemptRecord({
+    preparation: record.preparation, admission: 'plural', races: [CHOSEN_RACE], occurrences: record.occurrences, savedAt: record.savedAt,
+  }));
+}
+
+describe('a ledger entry altered to a settlement conflict with races it chose (#1074 review F-27(1))', () => {
+  it('is never answered as a final receipt with those races: it stays indeterminate, naming the chain-verified commit, after reopening', async () => {
+    const path = await repository();
+    const { attempt } = await retainedWrite(path);
+    const commit = tip(path, 'alice');
+    chosenConflict(path);
+
+    const first = await (await open(path, { clock })).as('alice').reconcile(attempt);
+    const again = await (await open(path, { clock })).as('alice').reconcile(attempt);
+
+    expect(first).not.toBeInstanceOf(UnretainedWriteReceipt);
+    expect(first).toBeInstanceOf(IndeterminateWriteReceipt);
+    expect(first instanceof IndeterminateWriteReceipt ? [first.requirement, first.publication?.toString() ?? null, 'outcome' in first] : null).toEqual(['retention-unavailable', commit, false]);
+    expect(again).toEqual(first);
   });
 });
 

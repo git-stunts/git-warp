@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { IndeterminateWriteReceipt, UnretainedWriteReceipt, type WriteReceipt, type Warp } from '../../../index.ts';
 import WarpError from '../../../src/domain/errors/WarpError.ts';
 import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
+import { buildWriteOutcomesRef } from '../../../src/domain/utils/WriteAttemptRefLayout.ts';
 import CustodyIndeterminate from '../../../src/domain/services/custody/CustodyIndeterminate.ts';
 import CustodyRefused from '../../../src/domain/services/custody/CustodyRefused.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
@@ -182,6 +183,28 @@ describe('recovery of a write custody reports not settled', () => {
     const ref = await unsettled(path);
     const conflict = (): CustodyRefused => new CustodyRefused('settlement-mismatch');
 
+    expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({ settle: conflict }) }), ref)).toEqual(INDETERMINATE);
+    expect(attemptRefs(path)).toEqual([ref]);
+    expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({}) }), ref)).toEqual({ receipt: 'RetainedWriteReceipt', races: [['bob']] });
+  });
+
+  it('answers a write whose settle reports a conflict as indeterminate with its verified commit, keeps its record and finalizes nothing; a later reconcile refines it (#1074 review F-27(1))', async () => {
+    const path = await repository();
+    await seeded(path);
+    const conflict = (): CustodyRefused => new CustodyRefused('settlement-mismatch');
+    const ledger = git(path, ['rev-parse', buildWriteOutcomesRef(GRAPH)]);
+
+    const receipt = await raced(await open(path, { clock, wrapCustody: custodyAnswering({ settle: conflict }) }));
+
+    // The settle answer alone cannot establish a conflict, so the write's own races are never reported final.
+    expect(receipt).toBeInstanceOf(IndeterminateWriteReceipt);
+    const commit = git(path, ['rev-parse', buildWriterRef(GRAPH, 'alice')]);
+    expect(receipt instanceof IndeterminateWriteReceipt ? [receipt.requirement, receipt.publication?.toString() ?? null] : null).toEqual(['retention-unavailable', commit]);
+    const [ref = ''] = attemptRefs(path);
+    expect(attemptRefs(path)).toEqual([ref]);
+    // Nothing was finalized, and the pending record keeps the verified commit for a later ask.
+    expect(git(path, ['rev-parse', buildWriteOutcomesRef(GRAPH)])).toBe(ledger);
+    expect(codec.decode(execFileSync('git', ['cat-file', 'blob', git(path, ['rev-parse', ref])], { cwd: path }))).toMatchObject({ commit });
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({ settle: conflict }) }), ref)).toEqual(INDETERMINATE);
     expect(attemptRefs(path)).toEqual([ref]);
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({}) }), ref)).toEqual({ receipt: 'RetainedWriteReceipt', races: [['bob']] });

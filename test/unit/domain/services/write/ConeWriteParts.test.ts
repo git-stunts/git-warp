@@ -175,16 +175,18 @@ describe('ConeWriteSettlement', () => {
 
   function settlement(
     settled: () => Promise<object>,
-    options: { readonly logger?: LoggerPort; readonly failure?: Error } = {},
-  ): { readonly settling: ConeWriteSettlement; readonly finalize: ReturnType<typeof vi.fn> } {
+    options: { readonly logger?: LoggerPort; readonly failure?: Error; readonly unmarkable?: boolean } = {},
+  ): { readonly settling: ConeWriteSettlement; readonly finalize: ReturnType<typeof vi.fn>; readonly markReported: ReturnType<typeof vi.fn> } {
     const finalize = vi.fn(() => Promise.reject(options.failure ?? new Error('journal went away')));
+    const markReported = vi.fn(() => (options.unmarkable === true ? Promise.reject(new Error('journal went away')) : Promise.resolve(true)));
     return {
       finalize,
+      markReported,
       settling: new ConeWriteSettlement({
         graph: 'g',
         ...(options.logger === undefined ? {} : { logger: options.logger }),
         custody: { settle: settled } as unknown as ObservationCustodyService,
-        journal: new StubbedWriteAttemptJournal({ finalize }),
+        journal: new StubbedWriteAttemptJournal({ finalize, markReported }),
       }),
     };
   }
@@ -199,11 +201,26 @@ describe('ConeWriteSettlement', () => {
   });
 
   it('finalizes the outcome when custody can never hold this core, even if finalizing fails', async () => {
-    const { settling, finalize } = settlement(() => Promise.resolve(new ObservationUnretained(attempt, 'settlement-conflict')));
+    const { settling, finalize } = settlement(() => Promise.resolve(new ObservationUnretained(attempt, 'evidence-too-large')));
     const receipt = await settling.settle({ attempt, record: recordOf(), commit: OID });
 
-    expect(receipt instanceof UnretainedWriteReceipt ? receipt.retention : '').toBe('settlement-conflict');
+    expect(receipt instanceof UnretainedWriteReceipt ? receipt.retention : '').toBe('evidence-too-large');
     expect(finalize).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['keeps the commit on the record', false],
+    ['answers the same when the commit cannot be kept on the record', true],
+  ] as const)('answers a settlement conflict as indeterminate with the verified commit, finalizes nothing, and %s (#1074 review F-27(1))', async (_case, unmarkable) => {
+    // Finalization would fail here too: an honest conflict must not depend on whether it could be kept.
+    const { settling, finalize, markReported } = settlement(() => Promise.resolve(new ObservationUnretained(attempt, 'settlement-conflict')), { unmarkable });
+    const receipt = await settling.settle({ attempt, record: recordOf(), commit: OID });
+
+    expect(receipt).toBeInstanceOf(IndeterminateWriteReceipt);
+    expect(receipt instanceof IndeterminateWriteReceipt ? [receipt.requirement, receipt.publication?.toString() ?? null, 'outcome' in receipt] : null)
+      .toEqual(['retention-unavailable', OID, false]);
+    expect(finalize).not.toHaveBeenCalled();
+    expect(markReported).toHaveBeenCalledWith(recordOf().attemptId, OID);
   });
 
   it.each([
@@ -211,11 +228,11 @@ describe('ConeWriteSettlement', () => {
     ['a defect, as an error', new TypeError('broken'), 'error'],
   ] as const)('does not hide a finalization that fails after publication: the logger hears %s (#1074 review F-3)', async (_case, failure, level) => {
     const logger = new RecordingLogger();
-    const { settling } = settlement(() => Promise.resolve(new ObservationUnretained(attempt, 'settlement-conflict')), { logger, failure });
+    const { settling } = settlement(() => Promise.resolve(new ObservationUnretained(attempt, 'evidence-too-large')), { logger, failure });
 
     const receipt = await settling.settle({ attempt, record: recordOf(), commit: OID });
 
-    expect(receipt instanceof UnretainedWriteReceipt ? receipt.retention : '').toBe('settlement-conflict');
+    expect(receipt instanceof UnretainedWriteReceipt ? receipt.retention : '').toBe('evidence-too-large');
     expect(logger.heard).toEqual([[level, expect.objectContaining({ graph: 'g', attempt: recordOf().attemptId.value })]]);
   });
 

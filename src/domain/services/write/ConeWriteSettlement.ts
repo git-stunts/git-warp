@@ -3,6 +3,7 @@ import type LoggerPort from '../../../ports/LoggerPort.ts';
 import WarpError from '../../errors/WarpError.ts';
 import nullLogger from '../../utils/nullLogger.ts';
 import Coordinate from '../../api/Coordinate.ts';
+import IndeterminateWriteReceipt from '../../api/IndeterminateWriteReceipt.ts';
 import RetainedWriteReceipt from '../../api/RetainedWriteReceipt.ts';
 import UnretainedWriteReceipt from '../../api/UnretainedWriteReceipt.ts';
 import WriteAdmission from '../../api/WriteAdmission.ts';
@@ -20,6 +21,11 @@ import { publishedWriteCore } from './writeReceiptCore.ts';
 import type WriteAttemptRecord from './WriteAttemptRecord.ts';
 
 const SETTLEMENT_UNACKNOWLEDGED: ObservationUnretainedReason = 'settlement-unacknowledged';
+const SETTLEMENT_CONFLICT: ObservationUnretainedReason = 'settlement-conflict';
+const RETENTION_UNAVAILABLE = 'retention-unavailable';
+
+/** What settling a publication that landed answers: indeterminate only for a settlement conflict. */
+export type SettledWriteReceipt = RetainedWriteReceipt | UnretainedWriteReceipt | IndeterminateWriteReceipt;
 
 /** One write's record and the commit it is known to have published. */
 export type PublishedRecord = {
@@ -32,7 +38,11 @@ export type PublishedAttempt = PublishedRecord & {
   readonly attempt: ObservationAttempt;
 };
 
-/** Turns a publication that landed into its Retained or Unretained receipt; it can never be called unapplied. */
+/**
+ * Turns a publication that landed into its Retained or Unretained receipt, or into an Indeterminate
+ * receipt that names its commit while a settlement conflict cannot be established. It can never be
+ * called unapplied.
+ */
 export default class ConeWriteSettlement {
   readonly #graph: string;
   readonly #custody: ObservationCustodyService;
@@ -52,16 +62,19 @@ export default class ConeWriteSettlement {
     Object.freeze(this);
   }
 
-  async settle(published: PublishedAttempt): Promise<RetainedWriteReceipt | UnretainedWriteReceipt> {
-    return await this.concluded(published, await this.attempted(published));
+  async settle(published: PublishedAttempt): Promise<SettledWriteReceipt> {
+    return await this.#concluded(published, await this.attempted(published));
   }
 
   /** The receipt one settle outcome gives; a final outcome also finalizes the record (#1074 decision A). */
-  async concluded(published: PublishedAttempt, settled: RetainedObservation | ObservationUnretainedReason): Promise<RetainedWriteReceipt | UnretainedWriteReceipt> {
+  async #concluded(published: PublishedAttempt, settled: RetainedObservation | ObservationUnretainedReason): Promise<SettledWriteReceipt> {
     const { record, commit } = published;
     if (settled instanceof RetainedObservation) {
       await this.finalize(record, new RetainedWriteOutcome({ commit, coordinate: settled.coordinate }));
       return this.retained(published, settled.coordinate);
+    }
+    if (settled === SETTLEMENT_CONFLICT) {
+      return await this.#conflicted(published);
     }
     if (UnretainedWriteOutcome.isFinal(settled)) {
       await this.finalize(record, new UnretainedWriteOutcome({ commit, retention: settled }));
@@ -108,6 +121,21 @@ export default class ConeWriteSettlement {
         await this.#keepCommit(record, outcome.commit);
       }
     }
+  }
+
+  /**
+   * Custody already holds another core for this attempt. Neither custody nor the chain can show
+   * why, so a conflict is never established, and the record's races are never reported as final
+   * (#1074 review F-27(1)): the answer is indeterminate and names the commit the chain verified.
+   * Nothing is finalized. The record stays pending and keeps that commit, so a later `reconcile`
+   * asks custody again and can refine the answer.
+   */
+  async #conflicted({ record, commit }: PublishedAttempt): Promise<IndeterminateWriteReceipt> {
+    await this.#keepCommit(record, commit);
+    return new IndeterminateWriteReceipt({
+      graph: this.#graph, writer: record.premise.writerId, attempt: record.attemptId.value,
+      requirement: RETENTION_UNAVAILABLE, publication: new WritePublication(commit),
+    });
   }
 
   async #keepCommit(record: WriteAttemptRecord, commit: string): Promise<void> {

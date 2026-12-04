@@ -115,12 +115,13 @@ describe('the verifier on custody that holds a settlement (#1074 review F-11)', 
     expect(await refusalOf(verifierOver(custody).unretained(chainedAttemptRecord(), unretained('evidence-too-large')))).toMatchObject({ claim: 'outcome' });
   });
 
-  it('establishes a settlement conflict only when custody\'s core is not the one this record rebuilds', async () => {
+  it('never establishes a settlement conflict: custody\'s other core leaves it open, naming the verified commit, and this record\'s own core contradicts it (#1074 review F-27(1))', async () => {
     const custody = new ScriptedEvidence();
     custody.recovered = retainedObservation();
     custody.resolved = resolvedAt(OTHER_COMMIT);
 
-    expect(await verifierOver(custody).unretained(chainedAttemptRecord(), unretained('settlement-conflict'))).toBe(WriteOutcomeEvidence.ESTABLISHED);
+    // The ledger entry's races are unverified, so a core that differs from what it rebuilds cannot establish the conflict.
+    expect(await verifierOver(custody).unretained(chainedAttemptRecord(), unretained('settlement-conflict'))).toEqual(WriteOutcomeEvidence.unavailable(OWN_COMMIT));
     custody.holds = true;
     expect(await refusalOf(verifierOver(custody).unretained(chainedAttemptRecord(), unretained('settlement-conflict')))).toMatchObject({ claim: 'outcome' });
   });

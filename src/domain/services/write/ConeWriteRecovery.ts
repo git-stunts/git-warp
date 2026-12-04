@@ -381,14 +381,11 @@ export default class ConeWriteRecovery {
 
   /**
    * Settles a commit the chain verified. A conflict after custody reported no settlement means one
-   * landed since, which this record may not rebuild; the verified commit is still reported (decision B).
+   * landed since, which this record may not rebuild: the settlement answers indeterminate, still
+   * naming the verified commit (decision B, #1074 review F-27(1)).
    */
   async #settled(published: PublishedAttempt): Promise<WriteReceipt> {
-    const settled = await this.#settlement.attempted(published);
-    if (settled !== 'settlement-conflict') {
-      return await this.#settlement.concluded(published, settled);
-    }
-    return this.#indeterminate(published.record, RECOVERY_UNAVAILABLE, published.commit);
+    return await this.#settlement.settle(published);
   }
 
   /**

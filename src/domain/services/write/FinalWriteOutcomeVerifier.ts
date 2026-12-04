@@ -44,8 +44,8 @@ export default class FinalWriteOutcomeVerifier {
   /**
    * The commit must be this attempt's own and on its writer's chain, and custody must show why it
    * holds no retained core: no settlement, with the same reason settling this record's core gives
-   * now (#1074 review F-26), or another core for a settlement conflict. A settlement that holds this
-   * core contradicts the outcome.
+   * now (#1074 review F-26). A settlement that holds this core contradicts the outcome; another core
+   * leaves a settlement conflict open, since nothing can establish one (review F-27(1)).
    */
   async unretained(record: WriteAttemptRecord, outcome: UnretainedWriteOutcome): Promise<WriteOutcomeEvidence> {
     const published = await this.#probe.published(outcome.commit, record);
@@ -119,17 +119,22 @@ export default class FinalWriteOutcomeVerifier {
     return displaced === 'established' ? WriteOutcomeEvidence.ESTABLISHED : this.#unless(record, displaced, 'cause');
   }
 
-  /** Custody holds a settlement: only a settlement conflict, whose core this record does not rebuild, allows that. */
+  /**
+   * Custody holds a settlement, which only a settlement conflict could explain. Custody and the
+   * chain can contradict a conflict, but never establish one (#1074 review F-27(1)): a core this
+   * record does not rebuild may only mean that the record's races were altered, and the record's
+   * races are no evidence. So the answer stays open, naming the commit the chain verified.
+   */
   async #conflicting(record: WriteAttemptRecord, outcome: UnretainedWriteOutcome, retained: RetainedObservation): Promise<WriteOutcomeEvidence> {
     if (outcome.retention !== 'settlement-conflict') {
       return this.#mismatch(record, 'outcome');
     }
     const { commit } = outcome;
     const resolved = await this.#custody.resolve(retained.coordinate);
-    if (!(resolved instanceof ResolvedObservation)) {
-      return WriteOutcomeEvidence.unavailable(commit);
+    if (resolved instanceof ResolvedObservation && this.#custody.holdsCore(resolved, publishedWriteCore(this.#graph, record, commit))) {
+      return this.#mismatch(record, 'outcome');
     }
-    return this.#custody.holdsCore(resolved, publishedWriteCore(this.#graph, record, commit)) ? this.#mismatch(record, 'outcome') : WriteOutcomeEvidence.ESTABLISHED;
+    return WriteOutcomeEvidence.unavailable(commit);
   }
 
   /**

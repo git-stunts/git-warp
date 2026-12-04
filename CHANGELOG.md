@@ -78,7 +78,14 @@ that the maintainer accepted for this release
   commit answers indeterminate and stays. A final unretained outcome whose finalization failed
   keeps its commit on its record, so a later sweep or `reconcile` still finalizes it after the
   writer chain moves past a probe's reach (review F-27), and the attempt stays visible through
-  `attempts()` and `reconcile` without a logger (review F-28). A defect met while checking the
+  `attempts()` and `reconcile` without a logger (review F-28). A settlement conflict is never
+  a final outcome (review F-27(1), maintainer ruling): custody and the chain cannot show which
+  races are true, and the record that holds them can be altered. `execute`, `reconcile` and the
+  sweep answer `IndeterminateWriteReceipt` with the chain-verified commit, finalize nothing, and
+  keep the pending record and its commit for a later `reconcile`. A kept `settlement-conflict`
+  outcome is answered indeterminate, or rejected when custody contradicts it. Known limit: an
+  attempt whose custody holds a different core gets no final answer, and its `reconcile`
+  rejects with `E_WRITE_CORE_MISMATCH`. A defect met while checking the
   writer chain now rejects instead of reading as unavailable evidence (review F-39). Unpublished
   causes are kept whole: a revocation cause is no longer replaced by `access-revoked` when it is
   long (review F-34). Because retention also bounds bytes, an answer can be evicted after about
