@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import StorageOwnershipSource from './StorageOwnershipSource.ts';
 import {
   DOMAIN_STORAGE_ROOTS,
   FORBIDDEN_CAS_MANAGEMENT_IDENTIFIERS,
@@ -33,12 +34,9 @@ function walk(directory: string): string[] {
 }
 
 export function forbiddenRemovedReferences(
-  repoRoot: string,
-  path: string,
-  sourceText = readFileSync(path, 'utf8')
+  file: StorageOwnershipSource
 ): string[] {
-  const source = sourceFile(path, sourceText);
-  const relativePath = relative(repoRoot, path);
+  const { syntax: source, relativePath } = file;
   const violations = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (
@@ -61,12 +59,9 @@ export function forbiddenRemovedReferences(
 }
 
 export function forbiddenDomainStorageReferences(
-  repoRoot: string,
-  path: string,
-  sourceText = readFileSync(path, 'utf8')
+  file: StorageOwnershipSource
 ): string[] {
-  const source = sourceFile(path, sourceText);
-  const relativePath = relative(repoRoot, path);
+  const { syntax: source, relativePath } = file;
   const violations = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && FORBIDDEN_DOMAIN_STORAGE_IDENTIFIERS.has(node.text)) {
@@ -83,12 +78,9 @@ export function forbiddenDomainStorageReferences(
 }
 
 export function forbiddenStorageModulePlacement(
-  repoRoot: string,
-  path: string,
-  sourceText = readFileSync(path, 'utf8')
+  file: StorageOwnershipSource
 ): string[] {
-  const source = sourceFile(path, sourceText);
-  const relativePath = relative(repoRoot, path);
+  const { syntax: source, relativePath } = file;
   if (relativePath.startsWith(STORAGE_ADAPTER_ROOT)) {
     return [];
   }
@@ -107,12 +99,9 @@ export function forbiddenStorageModulePlacement(
 }
 
 export function forbiddenCasManagementImplementations(
-  repoRoot: string,
-  path: string,
-  sourceText = readFileSync(path, 'utf8')
+  file: StorageOwnershipSource
 ): string[] {
-  const source = sourceFile(path, sourceText);
-  const relativePath = relative(repoRoot, path);
+  const { syntax: source, relativePath } = file;
   const violations = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && FORBIDDEN_CAS_MANAGEMENT_IDENTIFIERS.has(node.text)) {
@@ -125,12 +114,9 @@ export function forbiddenCasManagementImplementations(
 }
 
 export function forbiddenRawGitObjectWrites(
-  repoRoot: string,
-  path: string,
-  sourceText = readFileSync(path, 'utf8')
+  file: StorageOwnershipSource
 ): string[] {
-  const source = sourceFile(path, sourceText);
-  const relativePath = relative(repoRoot, path);
+  const { syntax: source, relativePath } = file;
   const violations = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (
@@ -158,12 +144,9 @@ function rawGitObjectWriteCommand(value: string): string | null {
 }
 
 export function forbiddenPlumbingReflection(
-  repoRoot: string,
-  path: string,
-  sourceText = readFileSync(path, 'utf8')
+  file: StorageOwnershipSource
 ): string[] {
-  const source = sourceFile(path, sourceText);
-  const relativePath = relative(repoRoot, path);
+  const { syntax: source, relativePath } = file;
   const violations = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (isReflectGet(node)) {
@@ -179,27 +162,34 @@ export function forbiddenPlumbingReflection(
 }
 
 export function findStorageOwnershipViolations(repoRoot: string): string[] {
+  // Each file is read and parsed once; the domain roots lie inside the production roots.
+  const parsed = new Map<string, StorageOwnershipSource>();
+  const parse = (path: string): StorageOwnershipSource => {
+    const known = parsed.get(path);
+    if (known !== undefined) {
+      return known;
+    }
+    const file = StorageOwnershipSource.parse(repoRoot, path);
+    parsed.set(path, file);
+    return file;
+  };
   const productionFiles = [
     ...PRODUCTION_ROOTS.flatMap((root) => productionTypeScriptFiles(repoRoot, root)),
     ...PRODUCTION_ENTRYPOINTS.map((path) => resolve(repoRoot, path)),
-  ];
+  ].map(parse);
   const domainFiles = DOMAIN_STORAGE_ROOTS.flatMap((root) =>
     productionTypeScriptFiles(repoRoot, root)
-  );
+  ).map(parse);
   return [
     ...new Set([
-      ...productionFiles.flatMap((path) => forbiddenRemovedReferences(repoRoot, path)),
-      ...productionFiles.flatMap((path) => forbiddenStorageModulePlacement(repoRoot, path)),
-      ...productionFiles.flatMap((path) => forbiddenCasManagementImplementations(repoRoot, path)),
-      ...productionFiles.flatMap((path) => forbiddenRawGitObjectWrites(repoRoot, path)),
-      ...productionFiles.flatMap((path) => forbiddenPlumbingReflection(repoRoot, path)),
-      ...domainFiles.flatMap((path) => forbiddenDomainStorageReferences(repoRoot, path)),
+      ...productionFiles.flatMap(forbiddenRemovedReferences),
+      ...productionFiles.flatMap(forbiddenStorageModulePlacement),
+      ...productionFiles.flatMap(forbiddenCasManagementImplementations),
+      ...productionFiles.flatMap(forbiddenRawGitObjectWrites),
+      ...productionFiles.flatMap(forbiddenPlumbingReflection),
+      ...domainFiles.flatMap(forbiddenDomainStorageReferences),
     ]),
   ].sort();
-}
-
-function sourceFile(path: string, sourceText: string): ts.SourceFile {
-  return ts.createSourceFile(path, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 }
 
 function importedModuleName(node: ts.Node): string | null {

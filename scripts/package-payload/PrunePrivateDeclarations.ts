@@ -5,7 +5,11 @@ import PackagePayloadError from './PackagePayloadError.ts';
 import { listFiles } from './PackedArtifactFiles.ts';
 import PUBLIC_PACKAGE_ENTRYPOINTS from './PublicPackageEntrypoints.ts';
 
-/** Keeps exactly the declaration closure required by the supported public exports. */
+/**
+ * Keeps exactly the declaration closure required by the supported public exports.
+ * The closure's declarations are type-checked; TypeScript's default library files
+ * are not, because the packed-artifact smoke compiles the public surfaces against them.
+ */
 export default function prunePrivateDeclarations(directory: string): void {
   const roots = PUBLIC_PACKAGE_ENTRYPOINTS
     .map((name) => join(directory, `${name}.d.ts`));
@@ -13,6 +17,7 @@ export default function prunePrivateDeclarations(directory: string): void {
     module: ts.ModuleKind.NodeNext,
     moduleResolution: ts.ModuleResolutionKind.NodeNext,
     skipLibCheck: false,
+    skipDefaultLibCheck: true,
     noEmit: true,
     target: ts.ScriptTarget.ESNext,
     strict: true,

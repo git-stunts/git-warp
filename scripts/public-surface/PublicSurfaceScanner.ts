@@ -95,10 +95,16 @@ function moduleExports(program: ts.Program, file: string): readonly ts.Symbol[] 
   return module === undefined ? new SurfaceRefusal('Executable export target is not a module') : checker.getExportsOfModule(module);
 }
 
+/**
+ * Package and dependency declarations are type-checked (`skipLibCheck: false`).
+ * TypeScript's own default library files are not: the packed-artifact smoke
+ * (`scripts/smoke-packed-artifact.sh`) compiles every public type surface
+ * against them with full library checks.
+ */
 function compilerOptions(): ts.CompilerOptions {
   return {
     module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
     target: ts.ScriptTarget.ESNext, strict: true, noEmit: true, skipLibCheck: false,
-    types: [],
+    skipDefaultLibCheck: true, types: [],
   };
 }

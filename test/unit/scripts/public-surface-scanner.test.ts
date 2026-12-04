@@ -168,6 +168,16 @@ describe('public capability surface', () => {
     expect(new PublicSurfaceScanner(item.root).scan()).toBeInstanceOf(SurfaceRefusal);
   });
 
+  // Oracle: the scanner skips only TypeScript's default library files, so a
+  // compiler error inside a dependency declaration still refuses the scan.
+  it('refuses a dependency declaration that has compiler errors', () => {
+    const item = fixture();
+    item.write('node_modules/engine/package.json', '{"name":"engine","type":"module","types":"index.d.ts"}');
+    item.write('node_modules/engine/index.d.ts', 'export declare class Handle { read(): Missing; }');
+    item.write('index.d.ts', "export declare function open(): import('engine').Handle;");
+    expect(new PublicSurfaceScanner(item.root).scan()).toBeInstanceOf(SurfaceRefusal);
+  });
+
   it('refuses runtime exports that disagree with the generated declaration surface', () => {
     const item = fixture();
     item.write('package.json', '{"type":"module","exports":{".":"./index.js"}}');

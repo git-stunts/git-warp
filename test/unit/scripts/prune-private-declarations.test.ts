@@ -40,3 +40,12 @@ it('refuses to delete declarations when the public closure is invalid', () => {
   expect(() => prunePrivateDeclarations(root)).toThrow('refusing to prune');
   expect(existsSync(join(root, 'src/private.d.ts'))).toBe(true);
 });
+
+// Oracle: the prune skips only TypeScript's default library files, so a compiler
+// error in a declaration that the public closure reaches still refuses the prune.
+it('refuses to delete declarations when a reached declaration has compiler errors', () => {
+  const root = fixture();
+  writeFileSync(join(root, 'src/value.d.ts'), 'export declare class Value { readonly id: Missing; }');
+  expect(() => prunePrivateDeclarations(root)).toThrow('refusing to prune');
+  expect(existsSync(join(root, 'src/private.d.ts'))).toBe(true);
+});
