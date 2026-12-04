@@ -168,30 +168,51 @@ describe('public capability surface', () => {
     expect(new PublicSurfaceScanner(item.root).scan()).toBeInstanceOf(SurfaceRefusal);
   });
 
-  // Oracle: the scanner skips only TypeScript's default library files, so a
-  // compiler error inside a dependency declaration still refuses the scan.
-  it('refuses a dependency declaration that has compiler errors', () => {
+  /** A package whose dependency `engine` declares `source`; the public `open()` returns its Handle. */
+  function withEngine(source: string): SurfacePackageFixture {
     const item = fixture();
     item.write('node_modules/engine/package.json', '{"name":"engine","type":"module","types":"index.d.ts"}');
-    item.write('node_modules/engine/index.d.ts', 'export declare class Handle { read(): Missing; }');
+    item.write('node_modules/engine/index.d.ts', source);
     item.write('index.d.ts', "export declare function open(): import('engine').Handle;");
-    expect(new PublicSurfaceScanner(item.root).scan()).toBeInstanceOf(SurfaceRefusal);
+    return item;
+  }
+
+  /** The diagnostics refusal, with its count of diagnostics replaced by N. */
+  const DIAGNOSTICS_REFUSAL = 'Public declarations have N compiler diagnostics';
+
+  function refusalReason(item: SurfacePackageFixture): string | null {
+    const result = new PublicSurfaceScanner(item.root).scan();
+    return result instanceof SurfaceRefusal ? result.reason.replace(/\d+/u, 'N') : null;
+  }
+
+  // Oracle: the scanner skips only the files in TypeScript's own library
+  // directory, so a compiler error inside a dependency declaration refuses the
+  // scan for its diagnostics; the same dependency with a valid type does not.
+  it.each([
+    ['Missing', DIAGNOSTICS_REFUSAL],
+    ['string', null],
+  ])('refuses a dependency declaration for its compiler errors: read() returns %s', (type, expected) => {
+    const item = withEngine(`export declare class Handle { read(): ${type}; }`);
+    const reason = refusalReason(item);
+    expect(reason).toBe(expected);
   });
 
   // Oracle: a `no-default-lib` directive does not make a dependency file one of
   // TypeScript's own library files, so its compiler errors still refuse the scan,
-  // even in a declaration that the public walk never reaches.
-  it('refuses a dependency declaration that has compiler errors behind a no-default-lib directive', () => {
-    const item = fixture();
-    item.write('node_modules/engine/package.json', '{"name":"engine","type":"module","types":"index.d.ts"}');
-    item.write('node_modules/engine/index.d.ts', [
+  // even in a declaration that the public walk never reaches. Control: the same
+  // dependency with a valid type is not refused.
+  it.each([
+    ['Missing', DIAGNOSTICS_REFUSAL],
+    ['string', null],
+  ])('refuses a dependency declaration behind a no-default-lib directive for its compiler errors: broken is %s', (type, expected) => {
+    const item = withEngine([
       '/// <reference no-default-lib="true"/>',
       '/// <reference lib="esnext"/>',
       'export declare class Handle { read(): string; }',
-      'declare const broken: Missing;',
+      `declare const broken: ${type};`,
     ].join('\n'));
-    item.write('index.d.ts', "export declare function open(): import('engine').Handle;");
-    expect(new PublicSurfaceScanner(item.root).scan()).toBeInstanceOf(SurfaceRefusal);
+    const reason = refusalReason(item);
+    expect(reason).toBe(expected);
   });
 
   it('refuses runtime exports that disagree with the generated declaration surface', () => {

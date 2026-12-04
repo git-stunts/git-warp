@@ -7,7 +7,10 @@ import InMemoryConeRecordStore from '../../helpers/InMemoryConeRecordStore.ts';
  * fork() gives a test an isolated copy of a seed store (#1341, #1349).
  * Oracle: a fork reads every root and head of its seed, and its own writes,
  * publications, retains, drops and counters reach neither the seed nor
- * another fork. Each assertion fails when fork() returns `this`.
+ * another fork, and the seed's later changes do not reach a fork. The first
+ * test checks only what a fork reads, so it passes when fork() returns
+ * `this`; every later test fails then. The retained-lane test also fails when
+ * a fork shares the seed's retained arrays.
  */
 describe('InMemoryConeRecordStore.fork', () => {
   const lane = ConeBasisHead.forLane('events');
@@ -48,5 +51,34 @@ describe('InMemoryConeRecordStore.fork', () => {
       expect(await store.readBasis(lane)).toBe(seedHead);
       expect({ reads: store.recordReads, writes: store.recordWrites }).toEqual({ reads: 0, writes: 0 });
     }
+  });
+
+  it('keeps a retain on a lane that the seed already retains out of the seed and other forks', async () => {
+    const { seed } = await seeded();
+    const seedRetained = seed.forceHead(other);
+    await seed.retainBasis('events', seedRetained);
+    const first = seed.fork();
+    const second = seed.fork();
+
+    expect(first.retained('events')).toEqual([seedRetained]);
+    await first.retainBasis('events', first.forceHead(other));
+
+    expect(first.retained('events')).toHaveLength(2);
+    for (const store of [seed, second]) {
+      expect(store.retained('events')).toEqual([seedRetained]);
+    }
+  });
+
+  it('keeps the seed\'s writes, publications and retains after the fork out of the fork', async () => {
+    const { seed, seedRoot } = await seeded();
+    const fork = seed.fork();
+
+    const written = await seed.writeRecords(seedRoot, []);
+    const published = seed.forceHead(other);
+    await seed.retainBasis('events', published);
+
+    expect(() => fork.allRecords(written)).toThrow('Unknown cone root');
+    expect(await fork.readBasis(other)).toBeNull();
+    expect(fork.retained('events')).toEqual([]);
   });
 });

@@ -41,7 +41,7 @@ it('refuses to delete declarations when the public closure is invalid', () => {
   expect(existsSync(join(root, 'src/private.d.ts'))).toBe(true);
 });
 
-// Oracle: the prune skips only TypeScript's default library files, so a compiler
+// Oracle: the prune skips only the files in TypeScript's own library directory, so a compiler
 // error in a declaration that the public closure reaches still refuses the prune.
 it('refuses to delete declarations when a reached declaration has compiler errors', () => {
   const root = fixture();
@@ -54,15 +54,28 @@ it('refuses to delete declarations when a reached declaration has compiler error
 // TypeScript's own library files, so its compiler errors still refuse the prune.
 // The DOM references stand in for the default library that the directive drops,
 // so the `@types` packages the program includes report no error of their own.
-it('refuses to delete declarations when a reached declaration has compiler errors behind a no-default-lib directive', () => {
-  const root = fixture();
+function withDirective(root: string, type: string): void {
   writeFileSync(join(root, 'src/value.d.ts'), [
     '/// <reference no-default-lib="true"/>',
     '/// <reference lib="esnext"/>',
     '/// <reference lib="dom"/>',
     '/// <reference lib="dom.iterable"/>',
-    'export declare class Value { readonly id: Missing; }',
+    `export declare class Value { readonly id: ${type}; }`,
   ].join('\n'));
-  expect(() => prunePrivateDeclarations(root)).toThrow('refusing to prune');
+}
+
+it('refuses to delete declarations when a reached declaration has compiler errors behind a no-default-lib directive', () => {
+  const root = fixture();
+  withDirective(root, 'Missing');
+  expect(() => prunePrivateDeclarations(root)).toThrow('public declaration closure has compiler errors; refusing to prune');
   expect(existsSync(join(root, 'src/private.d.ts'))).toBe(true);
+});
+
+// Control: the same fixture with a valid type prunes, so the case above refuses for `Missing` alone.
+it('prunes a closure whose reached declaration carries a no-default-lib directive and no compiler error', () => {
+  const root = fixture();
+  withDirective(root, 'string');
+  prunePrivateDeclarations(root);
+  expect(existsSync(join(root, 'src/value.d.ts'))).toBe(true);
+  expect(existsSync(join(root, 'src/private.d.ts'))).toBe(false);
 });
