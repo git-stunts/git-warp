@@ -4,11 +4,12 @@ import RetainedGraphError from '../../../../../src/domain/errors/RetainedGraphEr
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryPage from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
+import SelectionDirectoryPage, { SELECTION_DIRECTORY_PAGE_SIZE } from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeReader from '../../../../../src/domain/services/cone/ConeReader.ts';
-import type ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
+import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeSelectionReader from '../../../../../src/domain/services/cone/ConeSelectionReader.ts';
 import EdgeRemove from '../../../../../src/domain/types/ops/EdgeRemove.ts';
 import { edgeAdd, foldSelection, nodeAdd, selectionEntry } from '../../../../helpers/coneSelectionFolds.ts';
@@ -65,4 +66,26 @@ describe('fail-closed selection reads (#816 S2)', () => {
     expect(refusal?.cause).toBeInstanceOf(RetainedGraphError);
     expect(refusal?.cause).toMatchObject({ code: 'E_RETAINED_ADDRESS_MISSING' });
   });
+
+  it.each([
+    { name: 'one entry on the second page', writers: SELECTION_DIRECTORY_PAGE_SIZE + 1 },
+    { name: 'a full first page and an empty last page', writers: SELECTION_DIRECTORY_PAGE_SIZE },
+  ])('refuses a directory that lost its page after a full page: $name (M-F-5)', async ({ writers }) => {
+    const store = new InMemoryConeRecordStore();
+    const ids = Array.from({ length: writers }, (_unused, position) => `w${String(position).padStart(4, '0')}`);
+    const root = await foldSelection(store, [
+      selectionEntry('s', [nodeAdd('a', 's', 1)]),
+      ...ids.map((writer, position) => selectionEntry(writer, [nodeAdd(`n${String(position)}`, writer, 1), edgeAdd('a', `n${String(position)}`, 'k', new Dot(writer, 2))])),
+    ]);
+    const intact = await new ConeSelectionReader(store).liveEdges(root, out('a'));
+    expect(intact.edgeKeys).toHaveLength(writers);
+    const lost = ConeRecordKey.forSelectionDirectoryPage({ index: out('a'), set: 'edge', pageIndex: 1 }).toString();
+    const kept = store.allRecords(root).filter((record) => record.key().toString() !== lost);
+    expect(kept).toHaveLength(store.allRecords(root).length - 1);
+    const damaged = new InMemoryConeRecordStore();
+    const damagedRoot = await damaged.writeRecords(ConeRoot.empty(), kept);
+    await expect(new ConeSelectionReader(damaged).liveEdges(damagedRoot, out('a'))).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory ends on a full page, so its next page is lost',
+    });
+  }, 120_000);
 });

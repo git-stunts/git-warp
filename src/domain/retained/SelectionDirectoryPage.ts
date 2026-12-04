@@ -13,7 +13,7 @@ export type SelectionDirectoryPageFields = {
   readonly index: SelectionIndex;
   readonly set: ConeDotSet;
   readonly pageIndex: number;
-  /** The entries this page lists, strictly ascending by writer, segment and chunk index. */
+  /** The entries this page lists, strictly ascending by writer, segment and chunk index; none only on a page after a full page. */
   readonly entries: readonly SelectionDirectoryEntry[];
 };
 
@@ -27,8 +27,11 @@ export type SelectionDirectoryPageFields = {
  * member, each with the mask of its blocks that have a member.
  * Its entries are sorted by writer, segment and chunk index and packed
  * densely, 256 to a page, so the pages are a function of the folded state.
- * A reader opens pages 0, 1, 2 and on until one is absent. Records are never
- * removed, so the entries only grow; a mask changes in place.
+ * The last page is never full: a directory whose entry count is a multiple
+ * of 256 ends with a page that lists none. A reader opens pages 0, 1, 2 and
+ * on until one is absent, and a directory that ends on a full page has lost
+ * its next page (M-F-5). Records are never removed, so the entries only
+ * grow; a mask changes in place.
  */
 export default class SelectionDirectoryPage {
   readonly index: SelectionIndex;
@@ -45,7 +48,7 @@ export default class SelectionDirectoryPage {
     this.index = fields.index;
     this.set = fields.set;
     this.pageIndex = fields.pageIndex;
-    this.#entries = Object.freeze(requireEntries(fields.entries, fields.set));
+    this.#entries = Object.freeze(requireEntries(fields.entries, fields));
     Object.freeze(this);
   }
 
@@ -75,9 +78,10 @@ function validAddress(fields: SelectionDirectoryPageFields): boolean {
     && Number.isSafeInteger(fields.pageIndex) && fields.pageIndex >= 0;
 }
 
-function requireEntries(entries: readonly SelectionDirectoryEntry[], set: ConeDotSet): readonly SelectionDirectoryEntry[] {
-  if (!(entries instanceof Array) || entries.length === 0 || entries.length > SELECTION_DIRECTORY_PAGE_SIZE) {
-    throw new ConeRecordError(`A selection directory page lists 1 to ${String(SELECTION_DIRECTORY_PAGE_SIZE)} entries`);
+function requireEntries(entries: readonly SelectionDirectoryEntry[], { set, pageIndex }: SelectionDirectoryPageFields): readonly SelectionDirectoryEntry[] {
+  const least = pageIndex === 0 ? 1 : 0;
+  if (!(entries instanceof Array) || entries.length < least || entries.length > SELECTION_DIRECTORY_PAGE_SIZE) {
+    throw new ConeRecordError(`A selection directory page lists ${String(least)} to ${String(SELECTION_DIRECTORY_PAGE_SIZE)} entries`, { context: { pageIndex } });
   }
   entries.reduce<SelectionDirectoryEntry | null>((previous, entry) => requireNextEntry(entry, previous, set), null);
   return [...entries];

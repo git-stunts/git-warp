@@ -88,7 +88,15 @@ function groups(changes: readonly ConeSelectionBlockChange[]): DirectoryGroup[] 
   return [...byDirectory].sort(([left], [right]) => (left < right ? -1 : 1)).map(([, group]) => group);
 }
 
+/**
+ * The pages, refused unless every page but the last is full and the entries
+ * ascend. The last page is never full, so a directory that ends on a full
+ * page has lost its next page (M-F-5).
+ */
 function requireDense(pages: readonly SelectionDirectoryPage[], set: ConeDotSet): SelectionDirectoryPage[] {
+  if (pages.at(-1)?.isFull() === true) {
+    throw corrupt('Selection directory ends on a full page, so its next page is lost', { set, pages: pages.length });
+  }
   const dense = pages.every((page, position) => position === pages.length - 1 || page.isFull())
     && ascending(pages.flatMap((page) => [...page.entries]));
   if (!dense) {
@@ -148,14 +156,18 @@ function markBlock(entry: SelectionDirectoryEntry, change: WritingChange): Selec
   return hasMembers(change.after) ? entry.withLiveBlock(change.empty.block) : entry.withoutLiveBlock(change.empty.block);
 }
 
-/** The pages of `entries`, 256 to a page, that differ from the stored pages. */
+/**
+ * The pages of `entries`, 256 to a page, that differ from the stored pages.
+ * The last page is never full: a multiple of 256 entries ends with a page
+ * that lists none.
+ */
 function changedPages(
   stored: readonly SelectionDirectoryPage[],
   entries: readonly SelectionDirectoryEntry[],
   directory: { readonly index: SelectionIndex; readonly set: ConeDotSet },
 ): SelectionDirectoryPage[] {
   const pages: SelectionDirectoryPage[] = [];
-  for (let start = 0; start < entries.length; start += SELECTION_DIRECTORY_PAGE_SIZE) {
+  for (let start = 0; start <= entries.length; start += SELECTION_DIRECTORY_PAGE_SIZE) {
     const pageIndex = start / SELECTION_DIRECTORY_PAGE_SIZE;
     const page = new SelectionDirectoryPage({ ...directory, pageIndex, entries: entries.slice(start, start + SELECTION_DIRECTORY_PAGE_SIZE) });
     if (stored[pageIndex]?.equals(page) !== true) {
