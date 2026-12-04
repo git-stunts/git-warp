@@ -228,7 +228,7 @@ These notes are for code written against pre-release builds of `main`
 - A revocation cause is kept whole. Earlier pre-release builds replaced a revocation cause over 1,024 bytes with `access-revoked`.
 - The outcome ledger `refs/warp-local/<graph>/write-outcomes` holds a new tree layout (`layout.1`). This build cannot read a ledger in the layout that earlier pre-release builds wrote: it names no layout, so `reconcile` rejects with `E_ADAPTER_VALIDATION`.
 
-[How long `reconcile` keeps an answer](https://github.com/git-stunts/git-warp/blob/39648bd84ff72bf0351ab406f67dfdcc7326beb5/docs/operations/README.md#how-long-reconcile-keeps-an-answer)
+[How long `reconcile` keeps an answer](https://github.com/git-stunts/git-warp/blob/f8f85be957a75f3e6767426b26bd7526a8e36a48/docs/operations/README.md#how-long-reconcile-keeps-an-answer)
 in the operations guide gives the retention rule and the byte budget.
 
 ### Inspection boundary
