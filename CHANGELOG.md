@@ -678,6 +678,15 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- The Mermaid shutdown test (`test/unit/scripts/mermaid-shutdown.test.ts`)
+  no longer fails when other heavy Docker work runs on the host
+  ([#1295](https://github.com/git-stunts/git-warp/issues/1295)). Before, one
+  15-second window covered the Chromium launch, the real render, and the
+  browser-shutdown deadline, so a slow launch and render could use all of it.
+  Now launch and render have a 120-second bound that ends when the browser
+  probe writes its marker. The shutdown phase then has its own 30-second bound,
+  which still holds the validator's 10-second shutdown deadline. Each bound
+  fails with a message that names its phase. The assertions do not change.
 - When `warp.as(writer).reconcile(attempt)` returns an `UnretainedWriteReceipt`
   that names an `attempt`, it now saves the published commit on the attempt
   record and marks the record `reported`, as `execute` does
