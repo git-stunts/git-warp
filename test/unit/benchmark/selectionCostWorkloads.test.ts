@@ -109,9 +109,10 @@ describe('selection cost workloads (#816 ledger)', () => {
     const successive = await measureWorkload(new SelectionWorkload({
       name: 'successive', role: 'worst-case', window: 300, patches: () => new HubHistory().successiveNewcomers(300),
     }), still);
-    // Newcomer N rewrites ceil(N / 256) pages in each of the three hub directories, and 1 out page.
+    // Newcomer N rewrites floor(N / 256) + 1 pages in each of the three hub directories (the
+    // directory end page counts), and 1 out page: 255 newcomers touch 1 page, 45 touch 2.
     expect(successive.directoryPages.max).toBe(7);
-    expect(successive.directoryPages.mean).toBeCloseTo((300 + 3 * (256 + 44 * 2)) / 300, 9);
+    expect(successive.directoryPages.mean).toBeCloseTo((300 + 3 * (255 + 45 * 2)) / 300, 9);
   });
 
   it('reports the latency of a write less the time the store spent counting bytes', async () => {
