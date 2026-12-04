@@ -268,7 +268,7 @@ export function hydrateKnownDecodedOp(rawOp: OpLike): PatchOp { // nosemgrep: ts
     return hydratedOp;
   }
   throw new PatchError(`Cannot hydrate unknown decoded op type '${rawOp.type}'`, { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-    context: { opType: 'ReferenceAttach' },
+    context: { opType: rawOp.type },
   });
 }
 
