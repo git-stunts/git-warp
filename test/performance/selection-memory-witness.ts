@@ -91,8 +91,10 @@ async function membersInPlane(store: GitConeRecordStoreAdapter, root: ConeRoot, 
     for (const entry of page.entries) {
       counts.chunks += 1;
       for (const block of entry.blocks()) {
-        const key = OrdinalBitmapBlock.empty(index, entry.chunk, block).key();
-        counts.members += (await store.readRecords(root, [key])).selectionBlock(index, entry.chunk, block)?.cardinality ?? 0;
+        // A marked block that is absent adds no member, so the member check below fails.
+        const blocks = (await store.readRecords(root, [OrdinalBitmapBlock.empty(index, entry.chunk, block).key()])).records()
+          .filter((record): record is OrdinalBitmapBlock => record instanceof OrdinalBitmapBlock);
+        counts.members += blocks.reduce((sum, stored) => sum + stored.cardinality, 0);
         counts.blocks += 1;
       }
     }
