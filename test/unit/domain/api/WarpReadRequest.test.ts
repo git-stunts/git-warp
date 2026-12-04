@@ -62,7 +62,7 @@ describe('WarpReadRequest', () => {
 
   it('refuses a missing or empty subject', () => {
     expect(() => new WarpReadRequest({ ...valid, subject: '' })).toThrow('non-empty subject');
-    // @ts-expect-error Invalid subject
+    // A null subject is allowed only beside an edge (decision D1); a node question still needs one.
     expect(() => new WarpReadRequest({ ...valid, subject: null })).toThrow('non-empty subject');
   });
 
@@ -81,5 +81,36 @@ describe('WarpReadRequest', () => {
 
   it('thrown error is an instance of WarpError', () => {
     expect(() => new WarpReadRequest({ ...valid, graph: '' })).toThrow(WarpError);
+  });
+});
+
+describe('WarpReadRequest for an edge question (decision D1)', () => {
+  const observer = ObserverIdentity.of('audit', 'agent-1');
+  const purpose = Purpose.of('audit', 'incident-investigation', 1);
+  const edge = { from: 'task:1', to: 'person:ada', label: 'assignedTo' };
+  const asked = { graph: 'graph-1', observer, purpose, question: 'edge.presence/v1', subject: null, key: null, edge, budget: null };
+
+  it('names the edge with the triple a write uses, and no subject', () => {
+    const request = new WarpReadRequest(asked);
+    expect(request).toMatchObject({ subject: null, key: null, edge });
+    expect(Object.isFrozen(request.edge)).toBe(true);
+    expect(request.edge).not.toBe(edge);
+  });
+
+  it('names no edge for a node question', () => {
+    expect(new WarpReadRequest({ ...asked, question: 'node.presence/v1', subject: 'task:1', edge: null }).edge).toBeNull();
+    expect(new WarpReadRequest({ graph: 'graph-1', observer, purpose, question: 'node.presence/v1', subject: 'task:1', key: null, budget: null }).edge).toBeNull();
+  });
+
+  it('refuses a request that names both or neither of a subject and an edge', () => {
+    expect(() => new WarpReadRequest({ ...asked, subject: 'task:1' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, edge: null })).toThrow(WarpReadRequestError);
+  });
+
+  it('refuses a key on an edge request and an edge with an empty part', () => {
+    expect(() => new WarpReadRequest({ ...asked, key: 'weight' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, edge: { ...edge, label: '' } })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, edge: { ...edge, from: '' } })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, edge: { ...edge, to: '' } })).toThrow(WarpReadRequestError);
   });
 });

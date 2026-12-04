@@ -2,6 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import ObservedWarp from '../../../src/application/ObservedWarp.ts';
 import { bindObservedWarp } from '../../../src/application/ObservedWarpRuntime.ts';
 import OpticQuery from '../../../src/application/OpticQuery.ts';
+import EdgeQuestion from '../../../src/domain/api/EdgeQuestion.ts';
+import EdgesAroundQuestion from '../../../src/domain/api/EdgesAroundQuestion.ts';
+import PageContinuation from '../../../src/domain/api/PageContinuation.ts';
+import PageSize from '../../../src/domain/api/PageSize.ts';
+import PageSizeError from '../../../src/domain/errors/PageSizeError.ts';
 import NodePropertyQuestion from '../../../src/domain/api/NodePropertyQuestion.ts';
 import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../src/domain/api/Purpose.ts';
@@ -96,6 +101,7 @@ describe('OpticQuery', () => {
       purpose,
       budget,
       question: new NodePropertyQuestion('item-1', 'title'),
+      continuation: null,
     });
     expect(runMock.mock.calls[0]?.[0].question).toBeInstanceOf(NodePropertyQuestion);
   });
@@ -112,5 +118,54 @@ describe('OpticQuery', () => {
     const runMock = vi.fn().mockResolvedValue('mock-observation');
     await new OpticQuery({ view: createView(runMock), purpose, budget: null, question: null }).node('item-1').prop('a').prop('b').read();
     expect(runMock.mock.calls[0]?.[0].question).toStrictEqual(new NodePropertyQuestion('item-1', 'b'));
+  });
+});
+
+describe('OpticQuery edge questions (decision D1)', () => {
+  const purpose = Purpose.of('audit', 'investigation', 1);
+
+  function createView(runFn = vi.fn()) {
+    const view = new ObservedWarp(ObserverIdentity.of('audit', 'agent-1'));
+    bindObservedWarp(view, runFn);
+    return view;
+  }
+
+  it('asks about one edge by from, to and label', async () => {
+    const runMock = vi.fn().mockResolvedValue('mock-observation');
+    await new OpticQuery({ view: createView(runMock), purpose, budget: null, question: null }).edge('task:1', 'person:ada', 'assignedTo').read();
+    expect(runMock.mock.calls[0]?.[0].question).toStrictEqual(new EdgeQuestion('task:1', 'person:ada', 'assignedTo'));
+  });
+
+  it('asks for the edges around a node, in pages of the size asked, and resumes from a continuation', async () => {
+    const runMock = vi.fn().mockResolvedValue('mock-observation');
+    const around = new OpticQuery({ view: createView(runMock), purpose, budget: null, question: null }).node('h').edgesAround();
+    const continuation = new PageContinuation();
+
+    await around.read();
+    await around.page(PageSize.of(3)).read();
+    await around.page(PageSize.of(3)).resume(continuation).read();
+
+    expect(runMock.mock.calls.map((call) => [call[0].question, call[0].continuation])).toEqual([
+      [new EdgesAroundQuestion('h'), null],
+      [new EdgesAroundQuestion('h', PageSize.of(3)), null],
+      [new EdgesAroundQuestion('h', PageSize.of(3)), continuation],
+    ]);
+  });
+
+  it('refuses edgesAround without a node, page() on a question that has no pages, and an invalid page size or continuation', () => {
+    const query = new OpticQuery({ view: createView(), purpose, budget: null, question: null });
+    expect(() => query.edgesAround()).toThrow(OpticQuestionError);
+    expect(() => query.node('h').prop('k').edgesAround()).toThrow(OpticQuestionError);
+    expect(() => query.node('h').page(PageSize.of(2))).toThrow(OpticQuestionError);
+    // @ts-expect-error a page size must be a PageSize
+    expect(() => query.node('h').edgesAround().page(2)).toThrow(PageSizeError);
+    // A plain object is structurally a PageContinuation; the runtime check still refuses it.
+    expect(() => query.node('h').edgesAround().resume({})).toThrow(expect.objectContaining({ code: 'E_OPTIC_CONTINUATION' }));
+  });
+
+  it('refuses an invalid edge and a property of an edge, which v21 does not answer (#1277)', () => {
+    const query = new OpticQuery({ view: createView(), purpose, budget: null, question: null });
+    expect(() => query.edge('', 'b', 'l')).toThrow(OpticQuestionError);
+    expect(() => query.edge('a', 'b', 'l').prop('weight')).toThrow(OpticQuestionError);
   });
 });
