@@ -1,183 +1,159 @@
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
-import { hexEncode, textEncode } from '../../domain/utils/bytes.ts';
+import UnsupportedWriteAttemptLayoutError from '../../domain/errors/UnsupportedWriteAttemptLayoutError.ts';
 import type { GitTreeObjectEntry } from './GitTreeObjectEntry.ts';
+import WriteOutcomeLedgerEntry from './WriteOutcomeLedgerEntry.ts';
 
-/** Finalized outcomes per by-sequence bucket, so one finalization rewrites a few small trees. */
+/** Finalized outcomes per by-sequence bucket, so one finalization rewrites one small tree and the root. */
 export const SEQUENCE_BUCKET = 64;
-const SEQUENCE_DIGITS = 16;
+/** 1: the root holds `layout.1` and one tree per bucket of 64 sequences. Any other layout is refused, never rewritten. */
+export const LEDGER_LAYOUT = 1;
 const BUCKET_DIGITS = 12;
-const ATTEMPT_BUCKET_DIGITS = 2;
-export const META_ENTRY = 'meta';
-const BY_SEQUENCE = 's';
-const BY_ATTEMPT = 'a';
+const BUCKET_PATTERN = /^[0-9a-f]{12}$/u;
+const LAYOUT_PATTERN = /^layout\.(\d+)$/u;
 const BLOB_MODE = '100644';
 const TREE_MODE = '040000';
-const NAME_PATTERN = /^([0-9a-f]{16})\.([0-9a-f]{32})\.([0-9a-f]+)$/u;
+const EMPTY = new Uint8Array(0);
 
-/** The tree reads and writes one ledger revision needs. */
+/** The object reads and writes one ledger revision needs. */
 export type LedgerTreeHistory = {
+  writeBlob(content: Uint8Array): Promise<string>;
   writeTree(entries: string[]): Promise<string>;
   readTreeObjectEntries(treeOid: string): Promise<readonly GitTreeObjectEntry[]>;
 };
 
-/** One finalized outcome as the by-sequence index names it: no blob read is needed to order or filter it. */
-export class LedgerEntry {
-  readonly sequence: number;
-  readonly attempt: string;
-  readonly writerHex: string;
-  readonly oid: string;
-
-  constructor(fields: { readonly sequence: number; readonly attempt: string; readonly writerHex: string; readonly oid: string }) {
-    this.sequence = fields.sequence;
-    this.attempt = fields.attempt;
-    this.writerHex = fields.writerHex;
-    this.oid = fields.oid;
-    Object.freeze(this);
-  }
-
-  static named(name: string, oid: string): LedgerEntry {
-    const match = NAME_PATTERN.exec(name);
-    if (match === null) {
-      throw new AdapterValidationError(`The write outcome ledger holds an unknown entry ${name}`);
-    }
-    const [, sequence = '', attempt = '', writerHex = ''] = match;
-    return new LedgerEntry({ sequence: Number.parseInt(sequence, 16), attempt, writerHex, oid });
-  }
-
-  get name(): string {
-    return `${this.sequence.toString(16).padStart(SEQUENCE_DIGITS, '0')}.${this.attempt}.${this.writerHex}`;
-  }
-}
-
-/** A writer as a tree entry name holds it: hex, so no writer id can make an invalid name. */
-export function writerHexOf(writer: string): string {
-  return hexEncode(textEncode(writer));
-}
+/** What a ledger holds, derived from its entries: held sequences are contiguous, since eviction takes the lowest. */
+export type LedgerCounters = { readonly last: number; readonly records: number; readonly bytes: number; readonly evicted: number };
 
 /**
- * A working copy of one ledger revision: `meta`, then `s/<bucket>/<sequence>.<attempt>.<writer>`
- * and `a/<attempt prefix>/<attempt>`, both naming the same record blob. Buckets load on first use;
- * only changed ones are written again.
+ * A working copy of one ledger revision (#1074 decision A). The root names its layout and one tree
+ * per bucket of sequences; each bucket entry names its record blob, and its name carries its sequence,
+ * attempt, record size and writer. Nothing else is stored: the counters follow from the entries, and
+ * the by-attempt view is built in memory, so a finalization writes its record blob, one bucket and the
+ * root (#1074 review F-2). Only changed buckets are written again.
  */
 export default class WriteOutcomeLedgerTree {
-  readonly #history: LedgerTreeHistory;
-  readonly #sequenceBuckets: Map<string, string>;
-  readonly #attemptBuckets: Map<string, string>;
-  readonly #loaded = new Map<string, Map<string, string>>();
-  readonly #changed = new Set<string>();
+  readonly #buckets: Map<string, string>;
+  readonly #bySequence: Map<number, WriteOutcomeLedgerEntry>;
+  readonly #byAttempt: Map<string, WriteOutcomeLedgerEntry>;
+  readonly #changed: Set<string>;
 
-  private constructor(history: LedgerTreeHistory, buckets: { readonly sequence: Map<string, string>; readonly attempt: Map<string, string> }) {
-    this.#history = history;
-    this.#sequenceBuckets = buckets.sequence;
-    this.#attemptBuckets = buckets.attempt;
-  }
-
-  static empty(history: LedgerTreeHistory): WriteOutcomeLedgerTree {
-    return new WriteOutcomeLedgerTree(history, { sequence: new Map(), attempt: new Map() });
-  }
-
-  /** Reads one revision's top tree; its `meta` blob id is returned beside it. */
-  static async read(history: LedgerTreeHistory, root: string): Promise<{ readonly tree: WriteOutcomeLedgerTree; readonly meta: string }> {
-    const top = new Map((await history.readTreeObjectEntries(root)).map((entry) => [entry.name, entry.oid]));
-    const meta = top.get(META_ENTRY);
-    const bySequence = top.get(BY_SEQUENCE);
-    const byAttempt = top.get(BY_ATTEMPT);
-    if (meta === undefined || bySequence === undefined || byAttempt === undefined || top.size !== 3) {
-      throw new AdapterValidationError('The write outcome ledger tree must hold exactly meta, s and a');
+  private constructor(buckets: Map<string, string>, entries: Iterable<WriteOutcomeLedgerEntry>) {
+    this.#buckets = buckets;
+    this.#bySequence = new Map();
+    this.#byAttempt = new Map();
+    this.#changed = new Set();
+    for (const entry of entries) {
+      if (this.#bySequence.has(entry.sequence) || this.#byAttempt.has(entry.attempt)) {
+        throw new AdapterValidationError(`The write outcome ledger holds sequence ${String(entry.sequence)} or attempt ${entry.attempt} twice`);
+      }
+      this.#bySequence.set(entry.sequence, entry);
+      this.#byAttempt.set(entry.attempt, entry);
     }
-    const [sequence, attempt] = await Promise.all([namesOf(history, bySequence), namesOf(history, byAttempt)]);
-    return { tree: new WriteOutcomeLedgerTree(history, { sequence, attempt }), meta };
   }
 
-  /** The record blob of one attempt, or null when this revision holds none. */
-  async recordOf(attempt: string): Promise<string | null> {
-    const bucket = await this.#bucket(BY_ATTEMPT, attempt.slice(0, ATTEMPT_BUCKET_DIGITS));
-    return bucket.get(attempt) ?? null;
+  static empty(): WriteOutcomeLedgerTree {
+    return new WriteOutcomeLedgerTree(new Map(), []);
   }
 
-  async add(entry: LedgerEntry): Promise<void> {
-    (await this.#bucket(BY_SEQUENCE, bucketOf(entry.sequence), { changed: true })).set(entry.name, entry.oid);
-    (await this.#bucket(BY_ATTEMPT, entry.attempt.slice(0, ATTEMPT_BUCKET_DIGITS), { changed: true })).set(entry.attempt, entry.oid);
+  /** Reads one revision: its root and every bucket. A root in another layout refuses, naming `ref`. */
+  static async read(history: LedgerTreeHistory, root: string, ref: string): Promise<WriteOutcomeLedgerTree> {
+    const top = await history.readTreeObjectEntries(root);
+    requireLayout(top, ref);
+    const buckets = new Map<string, string>();
+    const entries: WriteOutcomeLedgerEntry[] = [];
+    for (const { name, oid, type } of top) {
+      if (LAYOUT_PATTERN.test(name)) {
+        continue;
+      }
+      if (!BUCKET_PATTERN.test(name) || type !== 'tree') {
+        throw new AdapterValidationError(`The write outcome ledger at ${ref} holds an unknown entry ${name}`);
+      }
+      buckets.set(name, oid);
+      entries.push(...await bucketEntries(history, name, oid));
+    }
+    return new WriteOutcomeLedgerTree(buckets, entries);
+  }
+
+  /** An independent working copy, so a cached revision is never changed by a finalization built on it. */
+  copy(): WriteOutcomeLedgerTree {
+    return new WriteOutcomeLedgerTree(new Map(this.#buckets), this.#bySequence.values());
+  }
+
+  recordOf(attempt: string): WriteOutcomeLedgerEntry | null {
+    return this.#byAttempt.get(attempt) ?? null;
+  }
+
+  /** Every held entry, in finalization order. */
+  entries(): readonly WriteOutcomeLedgerEntry[] {
+    return [...this.#bySequence.values()].sort((left, right) => left.sequence - right.sequence);
+  }
+
+  get counters(): LedgerCounters {
+    const sequences = [...this.#bySequence.keys()];
+    const bytes = [...this.#bySequence.values()].reduce((sum, entry) => sum + entry.bytes, 0);
+    if (sequences.length === 0) {
+      return { last: 0, records: 0, bytes: 0, evicted: 0 };
+    }
+    return { last: Math.max(...sequences), records: sequences.length, bytes, evicted: Math.min(...sequences) - 1 };
+  }
+
+  add(entry: WriteOutcomeLedgerEntry): void {
+    this.#bySequence.set(entry.sequence, entry);
+    this.#byAttempt.set(entry.attempt, entry);
+    this.#changed.add(bucketOf(entry.sequence));
   }
 
   /** Removes and returns the lowest finalization sequence, or null when none is held. */
-  async evictLowest(): Promise<LedgerEntry | null> {
-    for (const name of [...this.#sequenceBuckets.keys(), ...this.#loadedNames(BY_SEQUENCE)].sort()) {
-      const bucket = await this.#bucket(BY_SEQUENCE, name);
-      const [lowest] = [...bucket].sort(([left], [right]) => Number(left > right) - Number(left < right));
-      if (lowest !== undefined) {
-        const entry = LedgerEntry.named(...lowest);
-        (await this.#bucket(BY_SEQUENCE, name, { changed: true })).delete(lowest[0]);
-        (await this.#bucket(BY_ATTEMPT, entry.attempt.slice(0, ATTEMPT_BUCKET_DIGITS), { changed: true })).delete(entry.attempt);
-        return entry;
-      }
+  evictLowest(): WriteOutcomeLedgerEntry | null {
+    const [lowest] = this.entries();
+    if (lowest === undefined) {
+      return null;
     }
-    return null;
+    this.#bySequence.delete(lowest.sequence);
+    this.#byAttempt.delete(lowest.attempt);
+    this.#changed.add(bucketOf(lowest.sequence));
+    return lowest;
   }
 
-  /** Every held entry, in finalization order: one tree read per bucket, no blob read. */
-  async entries(): Promise<readonly LedgerEntry[]> {
-    const listed: LedgerEntry[] = [];
-    for (const name of [...this.#sequenceBuckets.keys()].sort()) {
-      for (const [entryName, oid] of await this.#bucket(BY_SEQUENCE, name)) {
-        listed.push(LedgerEntry.named(entryName, oid));
+  /** Writes the changed buckets and a new root. The layout blob is empty, so it is one object however often it is written. */
+  async write(history: LedgerTreeHistory): Promise<string> {
+    for (const name of this.#changed) {
+      const held = this.entries().filter((entry) => bucketOf(entry.sequence) === name);
+      if (held.length === 0) {
+        this.#buckets.delete(name);
+      } else {
+        this.#buckets.set(name, await history.writeTree(held.map((entry) => `${BLOB_MODE} blob ${entry.oid}\t${entry.name}`)));
       }
     }
-    return listed.sort((left, right) => left.sequence - right.sequence);
-  }
-
-  /** Writes the changed buckets and a new top tree around `meta`. */
-  async write(meta: string): Promise<string> {
-    const bySequence = await this.#writeIndex(BY_SEQUENCE, this.#sequenceBuckets);
-    const byAttempt = await this.#writeIndex(BY_ATTEMPT, this.#attemptBuckets);
-    return await this.#history.writeTree([
-      `${BLOB_MODE} blob ${meta}\t${META_ENTRY}`,
-      `${TREE_MODE} tree ${bySequence}\t${BY_SEQUENCE}`,
-      `${TREE_MODE} tree ${byAttempt}\t${BY_ATTEMPT}`,
+    this.#changed.clear();
+    const layout = await history.writeBlob(EMPTY);
+    return await history.writeTree([
+      `${BLOB_MODE} blob ${layout}\tlayout.${String(LEDGER_LAYOUT)}`,
+      ...[...this.#buckets].map(([name, oid]) => `${TREE_MODE} tree ${oid}\t${name}`),
     ]);
   }
+}
 
-  async #writeIndex(index: string, buckets: Map<string, string>): Promise<string> {
-    for (const name of this.#loadedNames(index)) {
-      const key = `${index}/${name}`;
-      const entries = this.#loaded.get(key);
-      if (!this.#changed.has(key) || entries === undefined) {
-        continue;
-      }
-      if (entries.size === 0) {
-        buckets.delete(name);
-      } else {
-        buckets.set(name, await this.#history.writeTree([...entries].map(([entry, oid]) => `${BLOB_MODE} blob ${oid}\t${entry}`)));
-      }
-      this.#changed.delete(key);
-    }
-    return await this.#history.writeTree([...buckets].map(([name, oid]) => `${TREE_MODE} tree ${oid}\t${name}`));
+function requireLayout(top: readonly GitTreeObjectEntry[], ref: string): void {
+  const layouts = top.map(({ name }) => LAYOUT_PATTERN.exec(name)).filter((match) => match !== null);
+  const [layout] = layouts;
+  if (layouts.length !== 1 || layout === undefined) {
+    throw new AdapterValidationError(`The write outcome ledger at ${ref} names no single layout`);
   }
+  const version = Number(layout[1]);
+  if (version !== LEDGER_LAYOUT) {
+    throw new UnsupportedWriteAttemptLayoutError({ ref, version, writer: null, readable: LEDGER_LAYOUT });
+  }
+}
 
-  #loadedNames(index: string): string[] {
-    return [...this.#loaded.keys()].filter((key) => key.startsWith(`${index}/`)).map((key) => key.slice(index.length + 1));
+async function bucketEntries(history: LedgerTreeHistory, bucket: string, oid: string): Promise<WriteOutcomeLedgerEntry[]> {
+  const entries = (await history.readTreeObjectEntries(oid)).map(({ name, oid: blob }) => WriteOutcomeLedgerEntry.named(name, blob));
+  if (entries.some((entry) => bucketOf(entry.sequence) !== bucket)) {
+    throw new AdapterValidationError(`The write outcome ledger bucket ${bucket} holds a sequence outside it`);
   }
-
-  async #bucket(index: string, name: string, use: { readonly changed: boolean } = { changed: false }): Promise<Map<string, string>> {
-    const key = `${index}/${name}`;
-    const bucket = this.#loaded.get(key) ?? await this.#load(key, (index === BY_SEQUENCE ? this.#sequenceBuckets : this.#attemptBuckets).get(name));
-    if (use.changed) {
-      this.#changed.add(key);
-    }
-    return bucket;
-  }
-
-  async #load(key: string, oid: string | undefined): Promise<Map<string, string>> {
-    const bucket = oid === undefined ? new Map<string, string>() : await namesOf(this.#history, oid);
-    this.#loaded.set(key, bucket);
-    return bucket;
-  }
+  return entries;
 }
 
 function bucketOf(sequence: number): string {
   return Math.floor((sequence - 1) / SEQUENCE_BUCKET).toString(16).padStart(BUCKET_DIGITS, '0');
-}
-
-async function namesOf(history: LedgerTreeHistory, tree: string): Promise<Map<string, string>> {
-  return new Map((await history.readTreeObjectEntries(tree)).map((entry) => [entry.name, entry.oid]));
 }

@@ -49,7 +49,7 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
     this.#history = fields.history;
     this.#records = new WriteAttemptRecordCodec({ codec: fields.codec, custodyCodec: fields.custodyCodec });
     this.#ledger = new GitWriteOutcomeLedger({
-      ref: buildWriteOutcomesRef(fields.graph), history: fields.history, codec: fields.codec,
+      ref: buildWriteOutcomesRef(fields.graph), history: fields.history,
       records: this.#records, retention: fields.retention ?? WRITE_OUTCOME_RETENTION,
     });
   }

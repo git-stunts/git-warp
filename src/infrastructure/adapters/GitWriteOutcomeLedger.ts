@@ -1,69 +1,50 @@
-import { z } from 'zod';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
-import UnsupportedWriteAttemptLayoutError from '../../domain/errors/UnsupportedWriteAttemptLayoutError.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import WriteAttemptJournalUnavailableError from '../../domain/errors/WriteAttemptJournalUnavailableError.ts';
 import WriteOutcomeTooLargeError from '../../domain/errors/WriteOutcomeTooLargeError.ts';
 import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../domain/services/write/FinalizedWriteAttempt.ts';
 import type WriteAttemptRecord from '../../domain/services/write/WriteAttemptRecord.ts';
 import type WriteOutcomeRetention from '../../domain/services/write/WriteOutcomeRetention.ts';
-import type CodecPort from '../../ports/CodecPort.ts';
 import type WriteAttemptRecordCodec from './WriteAttemptRecordCodec.ts';
-import WriteOutcomeLedgerTree, { LedgerEntry, writerHexOf, type LedgerTreeHistory } from './WriteOutcomeLedgerTree.ts';
+import WriteOutcomeLedgerEntry from './WriteOutcomeLedgerEntry.ts';
+import WriteOutcomeLedgerTree, { type LedgerCounters, type LedgerTreeHistory } from './WriteOutcomeLedgerTree.ts';
 
-/** 1: `meta`, `s/` by finalization sequence and `a/` by attempt id. A ledger in any other layout is refused, never rewritten. */
-const LEDGER_VERSION = 1;
 /** Finalizations that lose a compare-and-swap to another process before this one gives up; the attempt then stays pending. */
 const FINALIZE_ATTEMPTS = 8;
 
-const metaSchema = z.object({
-  version: z.number().int().nonnegative(),
-  last: z.number().int().nonnegative(),
-  records: z.number().int().nonnegative(),
-  bytes: z.number().int().nonnegative(),
-  evicted: z.number().int().nonnegative(),
-});
-
-/** The ledger's counters: the last sequence assigned, what it holds, and what retention evicted. */
-type LedgerMeta = Omit<z.infer<typeof metaSchema>, 'version'>;
-const EMPTY_META: LedgerMeta = Object.freeze({ last: 0, records: 0, bytes: 0, evicted: 0 });
-
 /** The Git surface the ledger uses: blobs, trees and one compare-and-swapped ref. */
 export type WriteOutcomeHistory = LedgerTreeHistory & {
-  writeBlob(content: Uint8Array): Promise<string>;
   readBlob(oid: string): Promise<Uint8Array>;
   readRef(ref: string): Promise<string | null>;
   compareAndSwapRef(ref: string, newOid: string, expectedOid: string | null): Promise<void>;
 };
 
-/** One read revision of the ledger: its ref target, tree and counters. */
-type LedgerRevision = { readonly head: string | null; readonly tree: WriteOutcomeLedgerTree; readonly meta: LedgerMeta };
+/** One read revision of the ledger: its ref target and a working copy of its tree. */
+type LedgerRevision = { readonly head: string | null; readonly tree: WriteOutcomeLedgerTree };
 
 /**
  * A graph's finalized write outcomes under one ref (#1074 decision A). One compare-and-swap of
  * that ref commits a finalization's sequence, its outcome and every eviction it causes, so an
- * interruption leaves the old ledger or the new one. Reads never write.
+ * interruption leaves the old ledger or the new one. Reads never write. A revision is named by
+ * its tree id, so the last one read is kept and read again only once the ref moves.
  */
 export default class GitWriteOutcomeLedger {
   readonly #ref: string;
   readonly #history: WriteOutcomeHistory;
-  readonly #codec: CodecPort;
   readonly #records: WriteAttemptRecordCodec;
   readonly #retention: WriteOutcomeRetention;
+  #cached: { readonly head: string; readonly tree: WriteOutcomeLedgerTree } | null = null;
 
   constructor(fields: {
     readonly ref: string;
     readonly history: WriteOutcomeHistory;
-    readonly codec: CodecPort;
     readonly records: WriteAttemptRecordCodec;
     readonly retention: WriteOutcomeRetention;
   }) {
     this.#ref = fields.ref;
     this.#history = fields.history;
-    this.#codec = fields.codec;
     this.#records = fields.records;
     this.#retention = fields.retention;
-    Object.freeze(this);
   }
 
   async read(attempt: string): Promise<FinalizedWriteAttempt | null> {
@@ -78,8 +59,8 @@ export default class GitWriteOutcomeLedger {
       if (known !== null) {
         return known;
       }
-      const finalized = new FinalizedWriteAttempt({ record, sequence: revision.meta.last + 1, outcome });
-      if (await this.#swapped(revision, await this.#next(revision, finalized))) {
+      const finalized = new FinalizedWriteAttempt({ record, sequence: revision.tree.counters.last + 1, outcome });
+      if (await this.#swapped(revision, await this.#next(revision.tree, finalized))) {
         return finalized;
       }
     }
@@ -90,70 +71,53 @@ export default class GitWriteOutcomeLedger {
 
   /** One writer's retained attempts, in finalization order, read from entry names alone. */
   async attemptsOf(writer: string): Promise<readonly string[]> {
-    const writerHex = writerHexOf(writer);
-    const { tree } = await this.#revision();
-    return (await tree.entries()).filter((entry) => entry.writerHex === writerHex).map((entry) => entry.attempt);
+    const writerHex = WriteOutcomeLedgerEntry.writerHexOf(writer);
+    return (await this.#revision()).tree.entries().filter((entry) => entry.writerHex === writerHex).map((entry) => entry.attempt);
   }
 
-  async counters(): Promise<LedgerMeta> {
-    return (await this.#revision()).meta;
+  async counters(): Promise<LedgerCounters> {
+    return (await this.#revision()).tree.counters;
   }
 
   async #revision(): Promise<LedgerRevision> {
     const head = await this.#history.readRef(this.#ref);
     if (head === null) {
-      return { head, tree: WriteOutcomeLedgerTree.empty(this.#history), meta: EMPTY_META };
+      return { head, tree: WriteOutcomeLedgerTree.empty() };
     }
-    const { tree, meta } = await WriteOutcomeLedgerTree.read(this.#history, head);
-    return { head, tree, meta: this.#meta(await this.#history.readBlob(meta)) };
-  }
-
-  #meta(bytes: Uint8Array): LedgerMeta {
-    const parsed = metaSchema.safeParse(this.#codec.decode(bytes));
-    if (!parsed.success) {
-      throw new AdapterValidationError(`The write outcome ledger at ${this.#ref} has unreadable counters`);
+    if (this.#cached?.head !== head) {
+      this.#cached = { head, tree: await WriteOutcomeLedgerTree.read(this.#history, head, this.#ref) };
     }
-    const { version, ...meta } = parsed.data;
-    if (version !== LEDGER_VERSION) {
-      throw new UnsupportedWriteAttemptLayoutError({ ref: this.#ref, version, writer: null, readable: LEDGER_VERSION });
-    }
-    return meta;
+    return { head, tree: this.#cached.tree.copy() };
   }
 
   async #outcomeIn(revision: LedgerRevision, attempt: string): Promise<FinalizedWriteAttempt | null> {
-    const oid = await revision.tree.recordOf(attempt);
-    if (oid === null) {
+    const entry = revision.tree.recordOf(attempt);
+    if (entry === null) {
       return null;
     }
-    const decoded = this.#records.decode(await this.#history.readBlob(oid));
-    if (!(decoded instanceof FinalizedWriteAttempt) || decoded.record.attemptId.value !== attempt) {
+    const decoded = this.#records.decode(await this.#history.readBlob(entry.oid));
+    if (!(decoded instanceof FinalizedWriteAttempt) || decoded.record.attemptId.value !== attempt || decoded.sequence !== entry.sequence) {
       throw new AdapterValidationError(`The write outcome ledger at ${this.#ref} holds an unreadable outcome for attempt ${attempt}`);
     }
     return decoded;
   }
 
-  /** The next revision's top tree: the new outcome in, then the lowest sequences out while either bound is exceeded. */
-  async #next(revision: LedgerRevision, finalized: FinalizedWriteAttempt): Promise<string> {
+  /** The next revision's root: the new outcome in, then the lowest sequences out while either bound is exceeded. */
+  async #next(tree: WriteOutcomeLedgerTree, finalized: FinalizedWriteAttempt): Promise<string> {
     const bytes = this.#records.encodeFinalized(finalized);
     if (!this.#retention.admits(bytes.length)) {
       throw new WriteOutcomeTooLargeError({ attempt: finalized.record.attemptId.value, bytes: bytes.length, limit: this.#retention.recordBytes });
     }
-    const { tree } = revision;
-    await tree.add(new LedgerEntry({
-      sequence: finalized.sequence, attempt: finalized.record.attemptId.value,
-      writerHex: writerHexOf(finalized.writer), oid: await this.#history.writeBlob(bytes),
+    tree.add(new WriteOutcomeLedgerEntry({
+      sequence: finalized.sequence, attempt: finalized.record.attemptId.value, bytes: bytes.length,
+      writerHex: WriteOutcomeLedgerEntry.writerHexOf(finalized.writer), oid: await this.#history.writeBlob(bytes),
     }));
-    const meta = { ...revision.meta, last: finalized.sequence, records: revision.meta.records + 1, bytes: revision.meta.bytes + bytes.length };
-    while (this.#retention.exceededBy(meta)) {
-      const evicted = await tree.evictLowest();
-      if (evicted === null) {
-        break;
-      }
-      meta.records -= 1;
-      meta.bytes -= (await this.#history.readBlob(evicted.oid)).length;
-      meta.evicted += 1;
+    while (this.#retention.exceededBy(tree.counters) && tree.evictLowest() !== null) {
+      // Each pass evicts the lowest finalization sequence.
     }
-    return await tree.write(await this.#history.writeBlob(this.#codec.encode({ version: LEDGER_VERSION, ...meta })));
+    const root = await tree.write(this.#history);
+    this.#cached = { head: root, tree: tree.copy() };
+    return root;
   }
 
   /** False when another process moved the ledger first; any other failure passes through. */

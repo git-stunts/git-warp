@@ -155,12 +155,15 @@ describe('the write outcome ledger retains finalized outcomes by finalization or
   });
 });
 
-/** The record blob the ledger holds for one attempt, found by its by-attempt entry. */
+/** The record blob the ledger holds for one attempt, found by its entry in a by-sequence bucket. */
 async function blobOf(history: InMemoryGraphAdapter, index: number): Promise<string> {
-  const top = await history.readTreeObjectEntries((await history.readRef(LEDGER)) ?? '');
-  const byAttempt = await history.readTreeObjectEntries(top.find(({ name }) => name === 'a')?.oid ?? '');
-  const bucket = await history.readTreeObjectEntries(byAttempt.find(({ name }) => name === attemptOf(index).slice(0, 2))?.oid ?? '');
-  return bucket.find(({ name }) => name === attemptOf(index))?.oid ?? '';
+  for (const bucket of await history.readTreeObjectEntries((await history.readRef(LEDGER)) ?? '')) {
+    const entry = bucket.type === 'tree' ? (await history.readTreeObjectEntries(bucket.oid)).find(({ name }) => name.split('.')[1] === attemptOf(index)) : undefined;
+    if (entry !== undefined) {
+      return entry.oid;
+    }
+  }
+  return '';
 }
 
 describe('reads of the write outcome ledger change nothing (#1074 decision A)', () => {
@@ -282,8 +285,7 @@ describe('the write outcome ledger refuses a record over the per-record limit (#
     const { history, journal } = fixture();
     await saveAndFinalize(journal, recordOf(1));
     const top = await history.readTreeObjectEntries((await history.readRef(LEDGER)) ?? '');
-    const meta = await history.writeBlob(codec.encode({ version: 2, last: 1, records: 1, bytes: 1, evicted: 0 }));
-    const rewritten = await history.writeTree(top.map(({ mode, type, oid, name }) => `${mode} ${type} ${name === 'meta' ? meta : oid}\t${name}`));
+    const rewritten = await history.writeTree(top.map(({ mode, type, oid, name }) => `${mode} ${type} ${oid}\t${name === 'layout.1' ? 'layout.2' : name}`));
     await history.updateRef(LEDGER, rewritten);
 
     await expect(journal.readOutcome(recordOf(1).attemptId)).rejects.toBeInstanceOf(UnsupportedWriteAttemptLayoutError);
@@ -345,20 +347,16 @@ async function rewriteLedger(history: InMemoryGraphAdapter, edit: TreeEdit): Pro
   await history.updateRef(LEDGER, await rewrittenTree(history, (await history.readRef(LEDGER)) ?? '', edit));
 }
 
-/** Applies `edit` to every bucket of the top-level index `index`. */
-async function rewriteIndex(history: InMemoryGraphAdapter, index: 's' | 'a', edit: TreeEdit): Promise<void> {
-  await rewriteLedger(history, async (top) => await Promise.all(top.map(async (entry) => (entry.name !== index ? entry : {
-    ...entry,
-    oid: await rewrittenTree(history, entry.oid, async (buckets) => await Promise.all(buckets.map(async (bucket) => ({
-      ...bucket, oid: await rewrittenTree(history, bucket.oid, edit),
-    })))),
+/** Applies `edit` to the entries of every by-sequence bucket. */
+async function rewriteBuckets(history: InMemoryGraphAdapter, edit: TreeEdit): Promise<void> {
+  await rewriteLedger(history, async (top) => await Promise.all(top.map(async (entry) => (entry.type !== 'tree' ? entry : {
+    ...entry, oid: await rewrittenTree(history, entry.oid, edit),
   }))));
 }
 
-/** The ledger top tree with its `meta` blob replaced by `meta`, encoded. */
-async function withMeta(history: InMemoryGraphAdapter, meta: Readonly<Record<string, number>>): Promise<void> {
-  const oid = await history.writeBlob(codec.encode(meta));
-  await rewriteLedger(history, (top) => top.map((entry) => (entry.name === 'meta' ? { ...entry, oid } : entry)));
+/** An entry name with its sequence, attempt, size or writer replaced. */
+function renamed(name: string, part: 0 | 1 | 2 | 3, value: string): string {
+  return name.split('.').map((field, index) => (index === part ? value : field)).join('.');
 }
 
 describe('a ledger update that keeps losing to other processes (#1074 decision A)', () => {
@@ -384,78 +382,81 @@ describe('a ledger update that keeps losing to other processes (#1074 decision A
 });
 
 describe('the write outcome ledger refuses a ledger it cannot read (#1074 decision A)', () => {
-  it('refuses counters that do not decode as counters', async () => {
-    const { history, journal } = fixture();
-    await saveAndFinalize(journal, recordOf(1));
-    await withMeta(history, { version: 1, last: 1 });
-
-    await expect(journal.readOutcome(recordOf(1).attemptId)).rejects.toBeInstanceOf(AdapterValidationError);
-    await expect(journal.usage()).rejects.toThrow('has unreadable counters');
-  });
-
-  it('refuses an outcome entry whose blob holds a pending record, or another attempt\'s outcome', async () => {
+  it('refuses an outcome entry whose blob holds a pending record, another attempt\'s outcome, or another sequence', async () => {
     const { history, journal } = fixture();
     await saveAndFinalize(journal, recordOf(1));
     await saveAndFinalize(journal, recordOf(2));
     const pending = await history.writeBlob(new WriteAttemptRecordCodec({ codec, custodyCodec }).encodePending(recordOf(1)));
     const other = await blobOf(history, 2);
-    const pointAt = async (oid: string): Promise<void> => {
-      await rewriteIndex(history, 'a', (names) => names.map((name) => (name.name === attemptOf(1) ? { ...name, oid } : name)));
+    const own = await blobOf(history, 1);
+    const pointAt = async (oid: string, sequence = '0000000000000001'): Promise<void> => {
+      await rewriteBuckets(history, (names) => names.map((name) => (name.name.split('.')[1] === attemptOf(1) ? { ...name, oid, name: renamed(name.name, 0, sequence) } : name)));
     };
 
-    await pointAt(pending);
-    await expect(journal.readOutcome(recordOf(1).attemptId)).rejects.toThrow(`holds an unreadable outcome for attempt ${attemptOf(1)}`);
-    await pointAt(other);
-    await expect(journal.readOutcome(recordOf(1).attemptId)).rejects.toThrow(`holds an unreadable outcome for attempt ${attemptOf(1)}`);
+    for (const [oid, sequence] of [[pending, undefined], [other, undefined], [own, '0000000000000003']] as const) {
+      await pointAt(oid, sequence);
+      await expect(journal.readOutcome(recordOf(1).attemptId)).rejects.toThrow(`holds an unreadable outcome for attempt ${attemptOf(1)}`);
+    }
   });
 
   it.each([
-    ['an extra entry', (top: readonly TreeLine[]): readonly TreeLine[] => [...top, ...top.filter(({ name }) => name === 'meta').map((entry) => ({ ...entry, name: 'extra' }))]],
-    ['no by-sequence index', (top: readonly TreeLine[]): readonly TreeLine[] => top.filter(({ name }) => name !== 's')],
-    ['no by-attempt index', (top: readonly TreeLine[]): readonly TreeLine[] => top.filter(({ name }) => name !== 'a')],
-    ['no counters', (top: readonly TreeLine[]): readonly TreeLine[] => top.filter(({ name }) => name !== 'meta')],
-  ])('refuses a top tree with %s', async (_case, edit) => {
+    ['no layout', (top: readonly TreeLine[]): readonly TreeLine[] => top.filter(({ name }) => name !== 'layout.1'), 'names no single layout'],
+    ['two layouts', (top: readonly TreeLine[]): readonly TreeLine[] => [...top, ...top.filter(({ name }) => name === 'layout.1').map((entry) => ({ ...entry, name: 'layout.3' }))], 'names no single layout'],
+    ['an unknown entry', (top: readonly TreeLine[]): readonly TreeLine[] => [...top, ...top.filter(({ name }) => name === 'layout.1').map((entry) => ({ ...entry, name: 'meta' }))], 'holds an unknown entry meta'],
+    ['a blob named as a bucket', (top: readonly TreeLine[]): readonly TreeLine[] => top.map((entry) => (entry.type === 'tree' ? { ...entry, mode: '100644', type: 'blob', oid: top.find(({ type }) => type === 'blob')?.oid ?? '' } : entry)), 'holds an unknown entry 000000000000'],
+  ])('refuses a root with %s', async (_case, edit, message) => {
     const { history, journal } = fixture();
     await saveAndFinalize(journal, recordOf(1));
     await rewriteLedger(history, edit);
 
-    await expect(journal.readOutcome(recordOf(1).attemptId)).rejects.toThrow('must hold exactly meta, s and a');
+    await expect(journal.readOutcome(recordOf(1).attemptId)).rejects.toThrow(message);
   });
 
-  it('refuses a by-sequence entry whose name it does not know', async () => {
+  it('refuses a bucket entry whose name it does not know, or whose sequence lies outside its bucket', async () => {
     const { history, journal } = fixture();
     await saveAndFinalize(journal, recordOf(1));
-    await rewriteIndex(history, 's', (names) => names.map((name) => ({ ...name, name: 'not-an-entry' })));
-
+    await rewriteBuckets(history, (names) => names.map((name) => ({ ...name, name: 'not-an-entry' })));
     await expect(journal.attemptsOf('alice')).rejects.toThrow('holds an unknown entry not-an-entry');
+
+    const moved = fixture();
+    await saveAndFinalize(moved.journal, recordOf(1));
+    await rewriteBuckets(moved.history, (names) => names.map((name) => ({ ...name, name: renamed(name.name, 0, '0000000000000041') })));
+    await expect(moved.journal.attemptsOf('alice')).rejects.toThrow('holds a sequence outside it');
   });
 
-  it('empties a ledger whose counters overstate its bytes, and stops there', async () => {
+  it('refuses a ledger that holds one attempt twice', async () => {
+    const { history, journal } = fixture();
+    await saveAndFinalize(journal, recordOf(1));
+    await rewriteBuckets(history, (names) => [...names, ...names.map((name) => ({ ...name, name: renamed(name.name, 0, '0000000000000002') }))]);
+
+    await expect(journal.usage()).rejects.toBeInstanceOf(AdapterValidationError);
+  });
+
+  it('evicts by the sizes its entry names state, so a name that overstates one empties the ledger and stops there', async () => {
     const { history, journal } = fixture(new WriteOutcomeRetention({ records: 4, recordBytes: 1024 }));
     await saveAndFinalize(journal, recordOf(1));
-    await withMeta(history, { version: 1, last: 1, records: 1, bytes: 1024 * 1024, evicted: 0 });
+    await rewriteBuckets(history, (names) => names.map((name) => ({ ...name, name: renamed(name.name, 2, (1024 * 1024).toString(16)) })));
 
     const finalized = await saveAndFinalize(journal, recordOf(2));
 
     expect(finalized.sequence).toBe(2);
     expect(await journal.readOutcome(recordOf(1).attemptId)).toBeNull();
-    expect(await journal.readOutcome(recordOf(2).attemptId)).toBeNull();
-    expect(await journal.usage()).toMatchObject({ finalized: 0, evicted: 2, lastSequence: 2 });
+    expect(await journal.readOutcome(recordOf(2).attemptId)).not.toBeNull();
+    expect(await journal.usage()).toMatchObject({ finalized: 1, evicted: 1, lastSequence: 2 });
   });
 });
 
-describe('eviction removes an attempt bucket it empties (#1074 decision A)', () => {
-  it('keeps no by-attempt bucket for an evicted attempt that was alone in it', async () => {
+describe('eviction removes a bucket it empties (#1074 decision A)', () => {
+  it('keeps no bucket once every sequence in it is evicted', async () => {
     const { history, journal } = fixture(new WriteOutcomeRetention({ records: 1, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes }));
-    await saveAndFinalize(journal, recordAt('aa'.repeat(16)));
-
-    await saveAndFinalize(journal, recordAt('bb'.repeat(16)));
+    for (let index = 1; index <= 65; index += 1) {
+      await saveAndFinalize(journal, recordOf(index));
+    }
 
     const top = await history.readTreeObjectEntries((await history.readRef(LEDGER)) ?? '');
-    const byAttempt = await history.readTreeObjectEntries(top.find(({ name }) => name === 'a')?.oid ?? '');
-    expect(byAttempt.map(({ name }) => name)).toEqual(['bb']);
-    expect(await journal.readOutcome(new ObservationAttemptId('aa'.repeat(16)))).toBeNull();
-    expect(await journal.attemptsOf('alice')).toEqual(['bb'.repeat(16)]);
+    expect(top.map(({ name }) => name).sort()).toEqual(['000000000001', 'layout.1']);
+    expect(await journal.readOutcome(recordOf(64).attemptId)).toBeNull();
+    expect(await journal.attemptsOf('alice')).toEqual([attemptOf(65)]);
   });
 });
 
