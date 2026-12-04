@@ -715,6 +715,17 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- The ESLint case in `test/unit/scripts/dependency-glob-compatibility.test.ts`
+  no longer fails with `spawnSync ... ETIMEDOUT` when other Docker test work
+  runs on the host ([#1282](https://github.com/git-stunts/git-warp/issues/1282)).
+  It used to start four ESLint processes, each with a 15-second limit, and the
+  typed input alone takes about 6 seconds in an idle container. It now lints
+  the four inputs in one child process
+  (`test/fixtures/eslint-policy-probe.mjs`) that uses the ESLint API, so the
+  configuration loads once and the typed program builds once. The four policy
+  checks (valid, typed, invalid and ignored input) are at least as strict as
+  before. The child has a 120-second limit and is killed with `SIGKILL` when it
+  reaches it, and the test then fails with a message that names the limit.
 - When `warp.as(writer).reconcile(attempt)` returns an `UnretainedWriteReceipt`
   that names an `attempt`, it now saves the published commit on the attempt
   record and marks the record `reported`, as `execute` does

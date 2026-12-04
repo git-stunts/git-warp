@@ -11,6 +11,13 @@ const require = createRequire(import.meta.url);
 const CHILD_TIMEOUT_MS = 15_000;
 const CHILD_OUTPUT_BYTES = 64 * 1024;
 const CHILD_HEAP_MIB = 96;
+// The ESLint probe takes about 7 s in an idle container and took 35 s while a
+// full coverage run shared the host. Up to three heavy jobs can share it, so
+// this bound leaves room for more load than that and still kills a hang.
+const ESLINT_PROBE_TIMEOUT_MS = 120_000;
+// Vitest waits this much longer than the child bound, so the probe's own
+// timeout message is the one that a hang reports.
+const ESLINT_PROBE_REPORT_MARGIN_MS = 10_000;
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const childLimits = { timeout: CHILD_TIMEOUT_MS, maxBuffer: CHILD_OUTPUT_BYTES, killSignal: 'SIGKILL' } satisfies SpawnSyncOptionsWithBufferEncoding;
 
@@ -31,26 +38,24 @@ it('stops filesystem traversal when the tracing dependency receives cancellation
 });
 
 it('keeps the actual ESLint policy active for included files and excludes generated files', () => {
-  const cli = join(dirname(require.resolve('eslint/package.json')), 'bin/eslint.js');
-  const args = [cli, '--stdin', '--stdin-filename', 'test/glob-probe.js', '--format', 'json'];
-  const valid = spawnSync(process.execPath, args, { ...childLimits, cwd: REPO_ROOT, input: 'export const value = 1;\n' });
-  expect(valid.error).toBeUndefined();
-  expect(valid.status, valid.stderr.toString()).toBe(0);
-  const typed = spawnSync(process.execPath, [cli, '--stdin', '--stdin-filename', 'test/unit/scripts/dependency-glob-compatibility.test.ts'], {
-    ...childLimits, cwd: REPO_ROOT, input: 'export function identity(value: number): number { return value; }\n',
+  // One child lints all four inputs, so the configuration loads once and the
+  // typed program builds once. SIGKILL at the bound stops a hang, which an
+  // in-process synchronous build would hide from the Vitest timer.
+  const fixture = fileURLToPath(new URL('../../fixtures/eslint-policy-probe.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [fixture], { ...childLimits, timeout: ESLINT_PROBE_TIMEOUT_MS, cwd: REPO_ROOT });
+  const killedAtBound = result.error !== undefined && 'code' in result.error && result.error.code === 'ETIMEDOUT';
+  expect(killedAtBound, `ESLint probe exceeded ${ESLINT_PROBE_TIMEOUT_MS} ms and was killed with ${String(result.signal)}`).toBe(false);
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr.toString()).toBe(0);
+  const stdout = result.stdout.toString();
+  expect(JSON.parse(stdout), stdout).toEqual({
+    valid: { results: 1, errors: 0, messages: expect.any(Array) },
+    typed: { results: 1, errors: 0, messages: expect.any(Array) },
+    invalid: { results: 1, errors: expect.any(Number), messages: expect.arrayContaining([expect.stringMatching(/^error (\S+\/)?no-unused-vars: /)]) },
+    ignoredPath: true,
+    ignored: { results: 0, errors: 0, messages: [] },
   });
-  expect(typed.error).toBeUndefined();
-  expect(typed.status, typed.stderr.toString() + typed.stdout.toString()).toBe(0);
-  const invalid = spawnSync(process.execPath, args, { ...childLimits, cwd: REPO_ROOT, input: 'const unused = 1;\n' });
-  expect(invalid.error).toBeUndefined();
-  expect(invalid.status).toBe(1);
-  expect(invalid.stdout.toString()).toContain('no-unused-vars');
-  const ignored = spawnSync(process.execPath, [cli, '--stdin', '--stdin-filename', 'dist/glob-probe.js', '--no-warn-ignored'], {
-    ...childLimits, cwd: REPO_ROOT, input: 'const unused = 1;\n',
-  });
-  expect(ignored.error).toBeUndefined();
-  expect(ignored.status, ignored.stderr.toString()).toBe(0);
-});
+}, ESLINT_PROBE_TIMEOUT_MS + ESLINT_PROBE_REPORT_MARGIN_MS);
 
 it('preserves Markdown CLI globs and exclusion rules', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'markdown-glob-'));
