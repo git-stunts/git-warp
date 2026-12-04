@@ -219,6 +219,9 @@ These notes are for code written against pre-release builds of `main`
   as unresolved attempts. An earlier pre-release build refuses a layout 3
   record with `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`, so do not go back to such
   a build while attempt records exist.
+- A write whose finalized record could be over 5 MiB is now refused before anything is saved or published: `execute` returns `UnpublishedWriteReceipt` with cause `write-outcome-too-large`. Split such a write into smaller writes. Earlier pre-release builds published such a write and then could not keep its final outcome.
+- `reconcile` now checks a kept final outcome against custody and the writer chain before it answers. It answers `IndeterminateWriteReceipt` while they cannot be read, and rejects with `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when they contradict the kept outcome.
+- The outcome ledger `refs/warp-local/<graph>/write-outcomes` holds a new tree layout (`layout.1`). This build cannot read a ledger in the layout that earlier pre-release builds wrote: it names no layout, so `reconcile` rejects with `E_ADAPTER_VALIDATION`.
 
 [How long `reconcile` keeps an answer](https://github.com/git-stunts/git-warp/blob/5278c362450a50af93203b684275d0788c63f17f/docs/operations/README.md#how-long-reconcile-keeps-an-answer)
 in the operations guide gives the retention rule and the byte budget.

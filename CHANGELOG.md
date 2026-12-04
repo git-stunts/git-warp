@@ -59,10 +59,16 @@ that the maintainer accepted for this release
   ask, also after a reopen, whether `execute`, an earlier `reconcile` or a recovery sweep
   finalized the attempt. Attempt records use layout 3 and read layout 2. Final outcomes
   are kept in one atomically updated ref per graph, `refs/warp-local/<graph>/write-outcomes`,
-  with a persisted finalization sequence. Retention keeps the 4,096 most recently finalized
-  outcomes and at most 4,096 × 64 KiB = 256 MiB. It evicts the lowest sequence first and
-  never evicts an unresolved attempt. A record over 64 KiB is refused whole with
-  `E_WRITE_OUTCOME_TOO_LARGE` and stays unresolved. Pre-release builds that read only
+  with a persisted finalization sequence, in a bucketed tree (`layout.1`) so that each
+  finalization writes 3 Git objects, or 4 with an eviction from another bucket. Retention keeps
+  the 4,096 most recently finalized outcomes and at most 256 MiB of record blobs, each record at
+  most 5 MiB. It evicts the lowest sequence first and never evicts an unresolved attempt.
+  `execute` works out the largest size of the finalized record before it saves or publishes
+  anything, and refuses a write over 5 MiB with an `UnpublishedWriteReceipt` whose cause is
+  `write-outcome-too-large`, so a published write always keeps its final outcome. Before it
+  answers a kept outcome, `reconcile` checks it against custody and the writer chain (review
+  F-11): it answers indeterminate while they cannot be read, and rejects with
+  `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when they contradict the outcome. Pre-release builds that read only
   layout 2 refuse a layout 3 record. See the
   [v21 migration guide](docs/migrations/v21/README.md#write-attempt-recovery) and
   [How long `reconcile` keeps an answer](docs/operations/README.md#how-long-reconcile-keeps-an-answer).

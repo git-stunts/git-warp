@@ -291,9 +291,7 @@ retention ledger, the rejection has code `E_WARP_RETENTION_OPEN`, its
 capacity differs from the capacity that this build uses, and no retry clears
 it.
 
-If nothing collects garbage, disk use grows by about 220 KiB for each
-retained write, with no upper limit. The default threshold is passed after
-about 120 retained writes.
+If nothing collects garbage, disk use grows by about 230 KiB for each retained write, with no upper limit. The default threshold is passed after about 115 retained writes. These figures include the 3 objects that the outcome ledger adds for each write ([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
 
 ### Schedule `git gc --cruft`
 
@@ -301,7 +299,7 @@ Run `git gc --cruft` on a schedule, for example once a day from cron. It
 needs Git 2.37 or later. From Git 2.41, `gc.cruftPacks` defaults to `true`,
 so a plain `git gc` does the same. On Git 2.37 to 2.40, also set
 `gc.cruftPacks` to `true` once in the repository. On Git older than 2.37,
-upgrade Git: a plain `git gc` is not enough above about 18 retained writes a
+upgrade Git: a plain `git gc` is not enough above about 16 retained writes a
 day. Set `REPOSITORY` to the repository behind `GitStorage.root()`:
 
 ```bash
@@ -329,15 +327,15 @@ each of these GCs writes a cruft pack and keeps the objects' ages.
 object into a cruft pack that keeps the object's age, and it removes the
 unreachable objects older than `gc.pruneExpire`. Between runs, an automatic
 `git gc --auto` from your own commands can still leave young garbage loose.
-If more than about 250 retained writes happen between runs (6,700 ÷ 26),
+If more than about 230 retained writes happen between runs (6,700 ÷ 29),
 schedule `git gc --cruft` more often, for example hourly. Do not
 run `git gc --prune=now` while git-warp writes: an unfinished write can hold
 objects that no ref reaches yet.
 
 On Git older than 2.41 without `--cruft` or `gc.cruftPacks=true`, a plain
 `git gc` leaves young unreachable objects loose until they are older than
-`gc.pruneExpire`. At steady state that is about 26 loose objects for each
-retained write in the last two weeks. Above about 18 retained writes a day, the repository stays
+`gc.pruneExpire`. At steady state that is about 29 loose objects for each
+retained write in the last two weeks. Above about 16 retained writes a day, the repository stays
 over `gc.auto`. Your own commands then print "There are too many unreachable
 loose objects" on every run. When that GC runs in the background, which is
 the default, Git also writes `gc.log` and stops automatic GC until `gc.log`
@@ -369,13 +367,14 @@ varies with random attempt ids.
 
 | Measure | Retained write | Retained read (projection) |
 | --- | --- | --- |
-| New loose objects | 48 to 57, average 55.1 over 400 writes | 26 to 35 in sampled reads (35 once, at read 100), average 29.9 over 200 reads |
-| Loose disk use | about 220 KiB | about 120 KiB |
-| Permanent refs | 1, under `refs/cas/reservation-custody/` | 1, under `refs/cas/reservation-custody/` |
+| New loose objects | 48 to 57, average 55.1 over 400 writes, measured before the outcome ledger; it adds 3 more (see the note after this table) | 26 to 35 in sampled reads (35 once, at read 100), average 29.9 over 200 reads |
+| Loose disk use | about 230 KiB | about 120 KiB |
+| Permanent refs | 1, under `refs/cas/reservation-custody/`, and 1 for each graph: the outcome ledger `refs/warp-local/<graph>/write-outcomes` | 1, under `refs/cas/reservation-custody/` |
 | Unreachable when the operation returns | 15 to 21 | 8 to 14 |
-| Unreachable in total, including objects that later operations replace | about 26 | about 16 |
+| Unreachable in total, including objects that later operations replace | about 28, and 29 once the ledger keeps 4,096 outcomes | about 16 |
 | Kept after `git gc --prune=now` | 29.4 objects, 5.45 KiB packed | about 14 objects |
 
+- The outcome ledger ([#1074](https://github.com/git-stunts/git-warp/issues/1074)) adds exactly 3 objects to each finalized write: the record blob, its bucket tree and the root tree. A write that evicts an outcome from another bucket adds 4. Each finalization replaces the previous root and bucket trees, so they become garbage, and an evicted record blob becomes garbage too. This was measured in Docker with the #1080 cost witness (23 writes, 4 runs on 2026-12-03): the largest write went from 60 objects on `main` to 63, under the witness ceiling of 64. The 400-write figures above were not measured again.
 - After 400 writes, the repository held 22,026 loose objects (88,104 KiB) and
   no packs. `git gc --prune=now` packed them into 2,181 KiB. A scheduled
   `git gc --cruft` reaches the same result once the garbage is older than
@@ -419,8 +418,7 @@ same on every ask. A final answer is one of these receipts:
 All three keep the final outcome in the same way.
 `warp.as(writer).attempts()` lists the attempts that `reconcile` can answer
 for that writer: first the unresolved attempts in attempt-id order, then the
-final outcomes in the order they were finalized. Listing and asking change
-nothing: no answer, order or count.
+final outcomes in the order they were finalized. Listing and asking do not consume or reorder an answer. The first granted `attempts` or `reconcile` of a `Warp` runs a recovery sweep, however, and that sweep can finalize unfinished attempts: this adds final outcomes, and can evict the oldest one.
 
 The attempt journal is local to the clone and keeps each graph's attempts in
 two sets:
@@ -439,13 +437,9 @@ Retention counts events, not time. An answer becomes unavailable only after
 clock, TTL, read or custody state changes this. Another clone has its own
 journal and its own window, so the window is not the same in all clones.
 
-One finalized record can hold at most 64 KiB (65,536 bytes) of encoded data,
-so the byte budget is 4,096 × 64 KiB = 256 MiB. The largest records that the
-write test suites save are about 1 KiB (1,034 bytes in the measurement for
-#1074), so the count bound applies first. A record over 64 KiB is refused
-whole when it is finalized, with code `E_WRITE_OUTCOME_TOO_LARGE`, and is
-never truncated. The attempt then stays unresolved, and each `reconcile`
-works out its answer again.
+One finalized record can hold at most 5 MiB (5,242,880 bytes) of encoded data, the most that the journal decodes. The record blobs of all kept outcomes can hold at most 256 MiB together; retention evicts the oldest outcomes to stay within it. The 256 MiB covers record blobs only: the ledger's trees add about 100 bytes for each kept outcome, and replaced trees and evicted blobs stay on disk as garbage until Git collects them. A write records each intent's occurrence, so a batch of 400 intents with long subjects makes a record of about 100 KiB.
+
+`execute` works out the largest size that the write's finalized record can have before it saves anything or publishes. If that size is over 5 MiB, `execute` returns an `UnpublishedWriteReceipt` with cause `write-outcome-too-large`, and nothing is saved or published. Split the write into smaller writes. So a write that publishes can always keep its final outcome: no finalization is refused for its size, and no attempt is left unresolved because of it.
 
 Records saved by earlier builds (layout 2) are read as unresolved attempts.
 They get no outcome until `reconcile` or a sweep works one out from the
@@ -464,6 +458,8 @@ The receipt tells you how much is known about the write:
 A retained final outcome needs custody to show its Coordinate again. While
 custody cannot, `reconcile` answers indeterminate and keeps the outcome, so a
 later ask can give the retained receipt.
+
+The outcome ledger is clone-local and nothing signs it, so `reconcile` does not trust a kept outcome on its word. Before it gives a final receipt, it checks the outcome against custody and the writer chain, and only reads them. A retained outcome must name the attempt's own Coordinate and the commit that custody retained. An unretained outcome needs the attempt's own commit on the writer chain, and custody must show why it holds no retained core. An unpublished outcome needs custody to show that the attempt was cancelled or never reserved, or that its publication failed, or the writer chain to show the other patch that took its place. Not finding a commit is never evidence that a write did not publish. While custody or the chain cannot be read, `reconcile` answers `IndeterminateWriteReceipt` and keeps the outcome; ask again later. When they contradict the kept outcome, `reconcile` rejects with code `E_WRITE_OUTCOME_EVIDENCE_MISMATCH`: the ledger entry is altered or corrupt. Keep the entry, and report it.
 
 ### When `reconcile` returns `null`
 

@@ -45,13 +45,9 @@ a writer mint above counters an older chain reset without rereading the whole
 chain on every write. It is clone-local and rebuilt from the writer chain when
 absent.
 
-Seek cursors and retained materializations live in git-cas cache sets under
-`refs/cas/caches/`, not under `refs/warp/`. While a `Warp` write is in flight, it
-holds two clone-local refs outside `refs/warp/`:
-`refs/warp-local/<graphName>/write-attempts/<id>` and
-`refs/warp-local/<graphName>/observations/construction/<id>`. It also adds one
-permanent custody ref under `refs/cas/reservation-custody/`. See
-[Sync WARP refs](sync.md) for which of these refs travel between clones.
+Seek cursors and retained materializations live in git-cas cache sets under `refs/cas/caches/`, not under `refs/warp/`. While a `Warp` write is in flight, it holds two clone-local refs outside `refs/warp/`: `refs/warp-local/<graphName>/write-attempts/<id>` and `refs/warp-local/<graphName>/observations/construction/<id>`. It also adds one permanent custody ref under `refs/cas/reservation-custody/`.
+
+Each graph also has one permanent clone-local ref, `refs/warp-local/<graphName>/write-outcomes`. It is the outcome ledger: a tree that holds the final outcome of each finalized write attempt of this clone, so that `reconcile` gives the same final receipt on every ask. It is evidence about this clone's custody ledger, not graph data. Do not delete it, copy it into another clone, or fetch it from one, except as part of a copy of every ref, such as a mirror clone, which carries the custody ledger with it: deleting it loses every kept final outcome, and a copy from another clone names attempts that this clone's custody ledger does not hold. `reconcile` checks each kept outcome against custody and the writer chain before it answers, and refuses an outcome that they contradict. See [Sync WARP refs](sync.md) for which of these refs travel between clones.
 
 Normal source code remains under refs such as `refs/heads/main`.
 
