@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import packageJson from '../../../package.json' with { type: 'json' };
+import { seedDockerRunner } from '../../helpers/DockerRunnerFixture.ts';
 
 // Size: medium. Actual launcher/runner/exporter, controlled Docker transport.
 // Oracle: only complete argument-free npm coverage may raise host thresholds.
@@ -23,7 +24,7 @@ function fixture(outcome: 'passed' | 'unhandled-error') {
   for (const path of [join(root, 'scripts'), join(copied, 'src'), join(copied, 'test/unit'), commands]) {
     mkdirSync(path, { recursive: true });
   }
-  copyFileSync(resolve('scripts/RunDockerTestContainer.sh'), join(root, 'scripts/RunDockerTestContainer.sh'));
+  seedDockerRunner(root);
   for (const path of [root, copied]) writeFileSync(join(path, 'vitest.config.ts'), baseline);
   writeFileSync(join(root, '.gitignore'), 'coverage/\n.ratchet/\n');
   execFileSync('git', ['init', '--initial-branch=main', root]);
@@ -45,9 +46,11 @@ it('passes', async () => {
 set -euo pipefail
 for arg in "$@"; do case "$arg" in --mount|--volume|-v) exit 91;; esac; done
 case "$1" in
-  compose) echo controlled-container;;
+  compose|run) echo controlled-container;;
+  image) [[ "$2" == inspect ]];;
   exec)
     shift
+    [[ "$2" == bash && "$3" == scripts/PrepareDockerWorkspace.sh ]] && exit 0
     [[ "$1" == --interactive ]] && shift
     shift
     cd "$COPIED"
@@ -57,6 +60,7 @@ case "$1" in
   stop|rm) :;;
   cp)
     case "$2" in
+      */context/.) :;;
       *:/app/coverage) cp -R "$COPIED/coverage" "$3";;
       *:/app/vitest.config.ts) cp "$COPIED/vitest.config.ts" "$3";;
       *) exit 92;;
@@ -76,7 +80,7 @@ function run(input: ReturnType<typeof fixture>, script: 'test:coverage' | 'test:
     ...receiving.split(' '), ...args], {
     encoding: 'utf8', timeout: 15000,
     env: { PATH: [input.commands, dirname(process.execPath), dirname(shell)].join(delimiter),
-      COPIED: input.copied, npm_lifecycle_event: script },
+      COPIED: input.copied, npm_lifecycle_event: script, GIT_WARP_DEPS_LOCK_DIR: input.directory },
   });
 }
 

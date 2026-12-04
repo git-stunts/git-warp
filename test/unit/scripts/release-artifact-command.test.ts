@@ -40,7 +40,7 @@ const SHARED_DIST_PRECONDITION_PATHS: readonly string[] = [
   ...DECLARATION_ROOTS.map((name) => `dist/${name}.d.ts`),
 ];
 const MISSING_SHARED_DIST = 'the shared dist/ lacks the listed paths, so the guard has no surface to protect. '
-  + 'The test image builds it (docker/Dockerfile.node22-slim: RUN npm run build --silent); '
+  + 'The test container builds it (scripts/PrepareDockerWorkspace.sh: npm run build --silent); '
   + 'run this file through scripts/run-in-docker.sh';
 
 /**

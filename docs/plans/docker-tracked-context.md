@@ -84,6 +84,35 @@ edits. Keep the checkout stable while the runner creates its context.
   unchanged.
 - No host repository or Git directory is mounted.
 
+### Shared dependency image (local runs)
+
+A later change keeps the tracked-files context, but stops building an image
+for each local run:
+
+1. `docker/Dockerfile.node22-slim` has a `deps` stage. It holds the system
+   packages, ShellCheck, shfmt and both `npm ci` installs. It copies only the
+   package manifests, `patches/`, and the two scripts that the `prepare`
+   script runs. It holds no project source. The `test` stage adds
+   `COPY . .` and runs `scripts/PrepareDockerWorkspace.sh`.
+2. `scripts/DockerDepsImage.sh` tags the `deps` stage
+   `git-warp-deps:<hash>`. The hash covers exactly the files that the stage
+   copies. If the image is absent, the script takes a host lock (a `mkdir`
+   lock with an owner PID), checks for the image again, and builds
+   `--target deps` from a context of those files only. Other runs wait for
+   the lock. A lock whose owner process has ended is taken over. The script
+   never deletes the image.
+3. `scripts/RunDockerTestContainer.sh` starts `git-warp-test-<pid>-run` from
+   that image, copies the tracked-files context into `/app`, and runs
+   `scripts/PrepareDockerWorkspace.sh` there. That script builds `dist/`,
+   creates the container Git repository, and runs
+   `scripts/CheckHermeticWorkspace.sh`. The run then continues as before. The
+   cleanup trap stops and removes the container, so no project source
+   survives the run.
+
+The GitHub Actions cache route (`GIT_WARP_DOCKER_GHA_CACHE=1`) and the memory
+witnesses still build the full `test` stage through Compose or
+`docker build`.
+
 ## Alternatives considered
 
 - **Add each offender to `.dockerignore`.** It fixes the reported file and

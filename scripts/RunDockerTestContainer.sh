@@ -19,8 +19,13 @@ project="git-warp-test-$$"
 container="$project-run"
 compose=(docker compose --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
 # CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
+# CI builds the whole test image through Compose. Local runs reuse the shared dependency
+# image (scripts/DockerDepsImage.sh) and copy this checkout into a per-job container.
 if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
   compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
+  local_image=0
+else
+  local_image=1
 fi
 scratch=$(mktemp -d)
 created=0
@@ -150,9 +155,19 @@ while IFS= read -r -d '' path; do
 done < "$scratch/tracked-paths" | tar -C "$ROOT" --null --no-recursion -T - -cf - | tar -C "$context" -xf -
 export GIT_WARP_DOCKER_CONTEXT="$context"
 
-orchestration_started=1
-"${compose[@]}" run --build --detach --no-deps --name "$container" test sleep infinity >/dev/null
-created=1
+if [[ "$local_image" == 1 ]]; then
+  deps_image=$(bash "$ROOT/scripts/DockerDepsImage.sh")
+  # The job container is the only place this checkout's source lives; cleanup removes it
+  # and keeps the shared image for the next job.
+  docker run --detach --init --name "$container" "$deps_image" sleep infinity >/dev/null
+  created=1
+  docker cp "$context/." "$container:/app/"
+  docker exec "$container" bash scripts/PrepareDockerWorkspace.sh >/dev/null
+else
+  orchestration_started=1
+  "${compose[@]}" run --build --detach --no-deps --name "$container" test sleep infinity >/dev/null
+  created=1
+fi
 if [[ "$source_history" == 1 ]]; then
   # Copy source refs only; graph-data refs and host Git configuration never enter the image.
   git -C "$ROOT" bundle create "$scratch/source.bundle" --branches --remotes --tags HEAD

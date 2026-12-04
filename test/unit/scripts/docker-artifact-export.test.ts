@@ -1,8 +1,9 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { seedDockerRunner } from '../../helpers/DockerRunnerFixture.ts';
 
 const shell = execFileSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).trim();
 const fixtures: string[] = [];
@@ -19,7 +20,7 @@ function fixture() {
   const commands = join(directory, 'commands');
   for (const path of [join(root, 'scripts'), join(copied, 'coverage'), commands])
     mkdirSync(path, { recursive: true });
-  copyFileSync(resolve('scripts/RunDockerTestContainer.sh'), join(root, 'scripts/RunDockerTestContainer.sh'));
+  seedDockerRunner(root);
   writeFileSync(join(root, 'vitest.config.ts'), 'baseline\n');
   writeFileSync(join(root, 'tracked.ts'), 'preserved source\n');
   writeFileSync(join(root, '.gitignore'), '.ratchet/\ncoverage/\n');
@@ -35,22 +36,25 @@ function fixture() {
   writeFileSync(docker, `#!${shell}
 set -euo pipefail
 echo "$1" >> "$TRACE"
+record_context() {
+  (cd "$1" && find . -type f | sort) > "$TRACE.context"
+  cp "$1/tracked.ts" "$TRACE.tracked" 2>/dev/null || true
+  if [[ -L "$1/source-link.ts" ]]; then readlink "$1/source-link.ts" > "$TRACE.link"; fi
+}
+for arg in "$@"; do case "$arg" in --rm|--mount|--volume|-v|--rmi) [[ "$1" == compose ]] || exit 91;; esac; done
 case "$1" in
   compose)
     for arg in "$@"; do case "$arg" in --rm|--mount|--volume|-v) exit 91;; esac; done
-    if [[ "$*" == *" run "* ]]; then
-      (cd "$GIT_WARP_DOCKER_CONTEXT" && find . -type f | sort) > "$TRACE.context"
-      cp "$GIT_WARP_DOCKER_CONTEXT/tracked.ts" "$TRACE.tracked" 2>/dev/null || true
-      if [[ -L "$GIT_WARP_DOCKER_CONTEXT/source-link.ts" ]]; then
-        readlink "$GIT_WARP_DOCKER_CONTEXT/source-link.ts" > "$TRACE.link"
-      fi
-    fi
+    if [[ "$*" == *" run "* ]]; then record_context "$GIT_WARP_DOCKER_CONTEXT"; fi
     if [[ "$*" == *" down "* ]]; then
       [[ "$*" == *"--rmi local"* ]]
     fi
     echo fixture-container
     ;;
+  image) [[ "$2" == inspect && "$3" == git-warp-deps:* ]];;
+  run) [[ "$*" == *" git-warp-deps:"* ]]; echo fixture-container;;
   exec)
+    if [[ "$3" == bash && "$4" == scripts/PrepareDockerWorkspace.sh ]]; then exit 0; fi
     if [[ "$3" == mkdir ]]; then mkdir -p "$COPIED/\${5#/app/}"; exit; fi
     if [[ "$CHANGE_HOST_CONFIG" == 1 ]]; then echo concurrent-edit > "$ROOT/vitest.config.ts"; fi
     if [[ "$SIGNAL" == 1 ]]; then
@@ -65,6 +69,10 @@ case "$1" in
     ;;
   cp)
     case "$2" in
+      */context/.)
+        [[ "$3" == *:/app/ ]]
+        record_context "\${2%/.}"
+        ;;
       */source.git/.)
         mkdir -p "$COPIED/.git"
         cp -R "$2" "$COPIED/.git/"
@@ -87,7 +95,8 @@ esac
 }
 
 function run(input: ReturnType<typeof fixture>, entries: string[], status = 0,
-  options = { updateRatchet: false, sourceHistory: false, concurrentEdit: false, signal: false }) {
+  options = { updateRatchet: false, sourceHistory: false, concurrentEdit: false, signal: false },
+  route: 'local' | 'ci' = 'local') {
   return spawnSync(shell, [join(input.root, 'scripts/RunDockerTestContainer.sh'),
     options.sourceHistory ? '1' : '0', options.updateRatchet ? '1' : '0',
     String(entries.length + 1), 'none', ...entries, '--', 'fixture-command'], {
@@ -95,7 +104,8 @@ function run(input: ReturnType<typeof fixture>, entries: string[], status = 0,
     env: { PATH: [input.commands, dirname(process.execPath), dirname(shell)].join(delimiter),
       ROOT: input.root, COPIED: input.copied, TRACE: join(input.directory, 'trace'),
       EXEC_STATUS: String(status), CHANGE_HOST_CONFIG: options.concurrentEdit ? '1' : '0',
-      SIGNAL: options.signal ? '1' : '0' },
+      SIGNAL: options.signal ? '1' : '0', GIT_WARP_DEPS_LOCK_DIR: input.directory,
+      GIT_WARP_DOCKER_GHA_CACHE: route === 'ci' ? '1' : '0' },
   });
 }
 
@@ -185,9 +195,24 @@ exit 73
     expect(result.status).toBe(status);
     expect(readFileSync(join(input.root, 'coverage/report.txt'), 'utf8')).toBe('coverage evidence\n');
     expect(readFileSync(join(input.root, 'vitest.config.ts'), 'utf8')).toBe('baseline\n');
+    // Local route: reuse the shared image, copy the checkout into a job container,
+    // prepare it, run, export, then remove only the container.
+    expect(readFileSync(join(input.directory, 'trace'), 'utf8').trim().split('\n'))
+      .toEqual(['image', 'run', 'cp', 'exec', 'exec', 'stop', 'cp', 'rm']);
+    expect(existsSync(join(input.copied, 'removed'))).toBe(true);
+  });
+
+  it.each([0, 7])('keeps the CI Compose route that builds and removes its own image (status %i)', (status) => {
+    const input = fixture();
+    const result = run(input, ['directory:coverage'], status,
+      { updateRatchet: false, sourceHistory: false, concurrentEdit: false, signal: false }, 'ci');
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(status);
+    expect(readFileSync(join(input.root, 'coverage/report.txt'), 'utf8')).toBe('coverage evidence\n');
     expect(readFileSync(join(input.directory, 'trace'), 'utf8').trim().split('\n'))
       .toEqual(['compose', 'exec', 'stop', 'cp', 'rm', 'compose']);
-    expect(existsSync(join(input.copied, 'removed'))).toBe(true);
+    expect(readFileSync(join(input.directory, 'trace.context'), 'utf8').trim().split('\n'))
+      .toEqual(['./.gitignore', './tracked.ts', './vitest.config.ts']);
   });
 
   it('applies an authorized coverage update after success', () => {

@@ -19,6 +19,8 @@ const COMPOSE_FILES = Object.freeze([
 
 const HERMETIC_COMPOSE = 'docker/docker-compose.hermetic.yml';
 const NO_REMOTES_MARKER = '[hermetic] verified: no git remotes present in image';
+const PREPARE_SCRIPT = 'scripts/PrepareDockerWorkspace.sh';
+const REMOTE_CHECK_SCRIPT = 'scripts/CheckHermeticWorkspace.sh';
 
 const TEST_DOCKERFILES = Object.freeze([
   'docker/Dockerfile.node22',
@@ -77,7 +79,8 @@ describe('Docker source context', () => {
 
       expect(source).not.toMatch(/^COPY\s+git-warp(?:\/|\s)/mu);
       expect(source).toMatch(/^COPY\s+package\*\.json\s+\.\/$/mu);
-      expect(source).toMatch(/^COPY\s+scripts\s+\.\/scripts$/mu);
+      // Either the whole scripts/ tree, or (slim deps stage) named files from it.
+      expect(source).toMatch(/^COPY\s+(?:scripts|scripts\/\S+(?:\s+scripts\/\S+)*)\s+\.\/scripts\/?$/mu);
       expect(source).toMatch(/^COPY\s+patches\s+\.\/patches$/mu);
       expect(source).toMatch(/^COPY\s+\.\s+\.\/?$/mu);
     },
@@ -92,15 +95,52 @@ describe('Docker source context', () => {
     expect(source).not.toMatch(/^\s+develop:/mu);
   });
 
-  it('fails the slim image build when any repository under /app keeps a Git remote', () => {
-    const source = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
-    const seed = source.indexOf('RUN git init');
-    const check = source.indexOf(NO_REMOTES_MARKER);
+  it('fails the slim workspace preparation when any repository under /app keeps a Git remote', () => {
+    const dockerfile = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
+    const prepare = readFileSync(join(ROOT, PREPARE_SCRIPT), 'utf8');
+    const check = readFileSync(join(ROOT, REMOTE_CHECK_SCRIPT), 'utf8');
 
-    expect(seed).toBeGreaterThanOrEqual(0);
-    expect(check).toBeGreaterThan(seed);
-    expect(source.slice(seed, check)).toMatch(/find \/app /u);
-    expect(source.slice(seed, check)).toMatch(/exit 1/u);
+    expect(dockerfile.indexOf(`RUN bash ${PREPARE_SCRIPT}`)).toBeGreaterThan(dockerfile.search(/^COPY\s+\.\s+\.\/?$/mu));
+    expect(prepare.indexOf(`sh /app/${REMOTE_CHECK_SCRIPT} /app`)).toBeGreaterThan(prepare.indexOf('git init'));
+    expect(prepare).toMatch(/^set -euo pipefail$/mu);
+    expect(check).toMatch(/find "\$root" /u);
+    expect(check).toMatch(/exit 1/u);
+    expect(check).toContain(NO_REMOTES_MARKER);
+  });
+
+  it('prepares local job containers with the same script as the test image', () => {
+    const runner = readFileSync(join(ROOT, 'scripts/RunDockerTestContainer.sh'), 'utf8');
+
+    expect(runner).toContain(`docker exec "$container" bash ${PREPARE_SCRIPT}`);
+  });
+
+  it('keeps project source out of the shared dependency stage', () => {
+    const stage = slimDepsStage();
+
+    expect(stage).not.toMatch(/^COPY\s+\.\s+\.\/?$/mu);
+    expect(stage).not.toMatch(/^COPY\s+scripts\s/mu);
+    expect(stage).not.toMatch(/^COPY\s+(src|bin)\b/mu);
+    // test/ contributes only the v20 reader's package manifests, for its npm ci.
+    expect(stage.match(/^COPY\s+test\b.*$/gmu)).toEqual([
+      'COPY test/fixtures/v20-reader/package*.json ./test/fixtures/v20-reader/',
+    ]);
+    expect(stage).toContain('RUN npm ci');
+  });
+
+  it('hashes exactly the files the shared dependency stage copies', () => {
+    const copied = [...slimDepsStage().matchAll(/^COPY\s+(.+)\s+\S+$/gmu)]
+      .flatMap((match) => (match[1] ?? '').split(/\s+/u));
+    const hashed = readFileSync(join(ROOT, 'scripts/DockerDepsImage.sh'), 'utf8');
+
+    for (const source of copied) {
+      const paths = source.endsWith('package*.json')
+        ? ['package.json', 'package-lock.json'].map((name) => source.replace('package*.json', name))
+        : [source];
+      for (const path of paths) {
+        expect(path === 'patches' ? hashed.includes('"$ROOT/patches"') : hashed.includes(path), path).toBe(true);
+      }
+    }
+    expect(hashed).toContain('docker/Dockerfile.node22-slim');
   });
 
   it('formats repository paths as literal data and propagates discovery failures', () => {
@@ -149,13 +189,11 @@ describe('Docker source context', () => {
   });
 
   it('makes copied source readable to every user whatever the host umask', () => {
-    const source = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
-    const copy = source.search(/^COPY\s+\.\s+\.\/?$/mu);
-    const normalize = source.search(/^RUN .*chmod[^\n]*a\+rX/mu);
+    const source = readFileSync(join(ROOT, PREPARE_SCRIPT), 'utf8');
+    const normalize = source.search(/^find \/app .*chmod[^\n]*a\+rX/mu);
 
-    expect(copy).toBeGreaterThanOrEqual(0);
-    expect(normalize).toBeGreaterThan(copy);
-    expect(normalize).toBeLessThan(source.indexOf('RUN npm run build'));
+    expect(normalize).toBeGreaterThanOrEqual(0);
+    expect(normalize).toBeLessThan(source.indexOf('npm run build'));
   });
 
   it('excludes Git metadata and host dependencies at every depth of the Docker context', () => {
@@ -231,19 +269,22 @@ function runnerContextFallback(context: string): string {
   return RUNNER_CONTEXT.exec(context)?.groups?.['fallback'] ?? context;
 }
 
-/** Returns the slim image's no-remotes RUN step as one shell script, continuations joined. */
+/** Returns the workspace no-remotes check script. */
 function slimRemoteCheckScript(): string {
+  return readFileSync(join(ROOT, REMOTE_CHECK_SCRIPT), 'utf8');
+}
+
+/** Returns the `deps` stage of the slim Dockerfile, up to the stage that adds the checkout. */
+function slimDepsStage(): string {
   const source = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
-  const step = source.split(/\n(?=\S)/u).find((block) => block.includes(NO_REMOTES_MARKER));
-  if (step === undefined || !step.startsWith('RUN ')) {
-    throw new Error('slim Dockerfile has no no-remotes RUN step');
-  }
-  return step.slice('RUN '.length).replace(/\\\n/gu, '');
+  const start = source.search(/^FROM node:22-slim AS deps$/mu);
+  const end = source.search(/^FROM deps AS test$/mu);
+  if (start < 0 || end <= start) throw new Error('slim Dockerfile has no deps stage before its test stage');
+  return source.slice(start, end);
 }
 
 function runRemoteCheck(app: string): { status: number | null; stdout: string; stderr: string } {
-  const script = slimRemoteCheckScript().replaceAll('/app', app);
-  const result = spawnSync('sh', ['-c', script], { encoding: 'utf8' });
+  const result = spawnSync('sh', [join(ROOT, REMOTE_CHECK_SCRIPT), app], { encoding: 'utf8' });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 

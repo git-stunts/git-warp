@@ -160,6 +160,20 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- Local Docker test runs reuse one shared dependency image instead of
+  building an image for each run. `docker/Dockerfile.node22-slim` has a
+  `deps` stage with the toolchain and the installed dependencies, but no
+  project source. `scripts/DockerDepsImage.sh` tags it
+  `git-warp-deps:<hash>`, where the hash covers only the files that stage
+  copies. It builds the image once under a host lock, so concurrent runs in
+  other worktrees wait for that build, and it never deletes the image.
+  `scripts/RunDockerTestContainer.sh` starts a per-run container from that
+  image, copies the tracked files into `/app`, and runs
+  `scripts/PrepareDockerWorkspace.sh` (build, container Git repository,
+  `scripts/CheckHermeticWorkspace.sh`). It removes the container when the
+  run ends. A run with unchanged dependencies runs no `docker build` and no
+  `npm ci`. The GitHub Actions cache route and the memory witnesses still
+  build the full `test` stage.
 - The issue templates in `.github/ISSUE_TEMPLATE/` are now copies of the
   canonical Taskalisk templates: Feature, Bug, Decision, Investigation,
   Research and Spike are replaced, and Task is new. Each body starts with the
