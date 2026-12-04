@@ -1,9 +1,11 @@
 import GraphReferenceError from '../errors/GraphReferenceError.ts';
+import OwnedGraphReference from '../graph/reference/OwnedGraphReference.ts';
 import OwnedReferenceActivation from '../graph/reference/OwnedReferenceActivation.ts';
 import OwnedReferenceAdmissionClosed from '../graph/reference/OwnedReferenceAdmissionClosed.ts';
 import ReferenceState from '../graph/reference/ReferenceState.ts';
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import type { EventId } from '../utils/EventId.ts';
+import OwnedReferenceMarkObstruction from './OwnedReferenceMarkObstruction.ts';
 import OwnedReferencePatchObstruction from './OwnedReferencePatchObstruction.ts';
 import OwnedReferenceStateObstruction from './OwnedReferenceStateObstruction.ts';
 
@@ -85,6 +87,20 @@ export default class ReferenceAdmissionPolicy {
       return null;
     }
     return new OwnedReferenceStateObstruction({ fact: first, factCount: facts.length });
+  }
+
+  /**
+   * The obstruction for a saved basis that carries the owned-fact mark while
+   * the gate is closed; null when admitted (#1310). The mark says only that
+   * the basis holds an owned fact, so this reads no fact.
+   */
+  markObstruction(basis: string): OwnedReferenceMarkObstruction | null {
+    return this.#activation.isOpen ? null : new OwnedReferenceMarkObstruction({ basis });
+  }
+
+  /** Whether `patch` attaches an owned reference, whatever the gate; a fold that admits it holds an owned fact (#1310). */
+  attachesOwnedReference(patch: AdmissionPatch): boolean {
+    return patch.ops.some((op) => op instanceof ReferenceAttach && op.parts.reference instanceof OwnedGraphReference);
   }
 
   /** Throws the typed admission error when `patch` is refused; reducer entries call this before any op. */

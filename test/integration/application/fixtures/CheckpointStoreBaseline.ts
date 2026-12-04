@@ -10,6 +10,7 @@ import {
 import { computeAppliedVV } from '../../../../src/domain/services/state/CheckpointSerializer.ts';
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../../../src/domain/services/state/checkpointHelpers.ts';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
+import SavedOwnedReferenceMark from '../../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import type BundleHandle from '../../../../src/domain/storage/BundleHandle.ts';
 import { buildCheckpointRef, buildCoverageRef } from '../../../../src/domain/utils/RefLayout.ts';
 import CheckpointStorePort, {
@@ -203,6 +204,8 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
       indexShardHandles: EMPTY_INDEX_SHARD_HANDLES,
       indexRoot: layout.indexRoot,
       propertyRoot: layout.propertyRoot,
+      // v20.0.0 predates the #1310 owned-references mark and cannot read it.
+      ownedReferences: SavedOwnedReferenceMark.NONE,
     });
   }
 

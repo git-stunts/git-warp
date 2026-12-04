@@ -14,6 +14,7 @@ import CheckpointBasisManifest, {
   CheckpointBasisShardRootMap,
   CheckpointBasisSupportPosture,
 } from './CheckpointBasisManifest.ts';
+import CheckpointTailAdmissionBinding from './CheckpointTailAdmissionBinding.ts';
 import type CheckpointTailOpticSource from './CheckpointTailOpticSource.ts';
 
 export type CheckpointTailShardIdentityMap = {
@@ -88,6 +89,8 @@ export default class CheckpointTailBasisLoader {
     if (!isCurrentCheckpointSchema(basis.schema)) {
       throwNoBoundedBasis(this._source.graphName, 'checkpoint-without-index-tree');
     }
+    // #1310: the mark refusal, from the bounded basis alone; #814 removes it with this path.
+    CheckpointTailAdmissionBinding.requireAdmittedMark(this._source, checkpointSha, basis.ownedReferences);
     const shards = await loadBasisShards(this._source, basis);
     if (shardReferenceCount(shards) === 0) {
       throwNoBoundedBasis(this._source.graphName, 'checkpoint-missing-index-shards');

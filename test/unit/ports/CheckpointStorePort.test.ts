@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import VersionVector from '../../../src/domain/crdt/VersionVector.ts';
+import SavedOwnedReferenceMark from '../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import WarpState from '../../../src/domain/services/state/WarpState.ts';
 import BundleHandle from '../../../src/domain/storage/BundleHandle.ts';
 import StorageRetentionWitness, {
@@ -65,6 +66,7 @@ describe('CheckpointStorePort', () => {
         indexShardHandles: {},
         indexRoot: null,
         propertyRoot: null,
+        ownedReferences: SavedOwnedReferenceMark.NONE,
         };
       }
       async publishCoverage() { return 'coverage-sha'; }
