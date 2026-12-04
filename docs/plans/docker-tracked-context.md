@@ -95,19 +95,23 @@ for each local run:
    script runs. It holds no project source. The `test` stage adds
    `COPY . .` and runs `scripts/PrepareDockerWorkspace.sh`.
 2. `scripts/DockerDepsImage.sh` tags the `deps` stage
-   `git-warp-deps:<hash>`. The hash covers exactly the files that the stage
-   copies. If the image is absent, the script takes a host lock (a `mkdir`
+   `git-warp-deps:<hash>`. It first copies the files that the stage copies
+   into a private build context. The hash covers exactly those copies, and a
+   build reads the same copies, so a file that changes in the worktree later
+   (for example while the run waits for the lock) cannot enter an image under
+   that tag. If the image is absent, the script takes a host lock (a `mkdir`
    lock with an owner PID), checks for the image again, and builds
-   `--target deps` from a context of those files only. Other runs wait for
-   the lock. A lock whose owner process has ended is taken over. The script
-   never deletes the image.
+   `--target deps` from that context. Other runs wait for the lock. A lock
+   whose owner process has ended is taken over. The script never deletes the
+   image.
 3. `scripts/RunDockerTestContainer.sh` starts `git-warp-test-<pid>-run` from
    that image, copies the tracked-files context into `/app`, and runs
    `scripts/PrepareDockerWorkspace.sh` there. That script builds `dist/`,
    creates the container Git repository, and runs
-   `scripts/CheckHermeticWorkspace.sh`. The run then continues as before. The
-   cleanup trap stops and removes the container, so no project source
-   survives the run.
+   `scripts/CheckHermeticWorkspace.sh`. Its output, including compile errors,
+   goes to the run's stderr. The run then continues as before. The cleanup
+   trap stops and removes the container, so no project source survives the
+   run.
 
 The CI workflow's Actions cache route (`GIT_WARP_DOCKER_GHA_CACHE=1`) and the
 memory witnesses still build the full `test` stage through Compose or
@@ -121,15 +125,33 @@ context. An untracked patch is not used until it is staged.
 | --- | --- | --- |
 | `GIT_WARP_DEPS_LOCK_DIR` | `/tmp` | Directory of the build lock `git-warp-deps-<hash>.lock` |
 | `GIT_WARP_DEPS_LOCK_WAIT` | `1800` | Seconds a run waits for another run's build before it fails |
+| `GIT_WARP_DOCKER_TIMINGS` | unset | `1` prints one `[docker-timing] <phase> <seconds>s` line on stderr per phase |
 
 _Table 1. Shared dependency image settings._
 
 A lock is stale when its owner process has ended, or when it has had no owner
-file for more than one minute. A run takes over a stale lock. If the lock
-cannot be moved aside, the run keeps waiting until the bound, then fails with
-`Timed out after <n>s waiting for the dependency image lock <path>`. To recover
-by hand, confirm that no `DockerDepsImage.sh` process is running, then remove
-that lock directory.
+file for more than one minute. To take over a stale lock, a run first creates
+the takeover guard `git-warp-deps-<hash>.lock.takeover` (also a `mkdir`
+lock). Holding the guard, it reads the owner again and removes the lock only if
+the lock is still stale; then it removes the guard. While the guard is held,
+nobody else can remove or replace the lock, so a live lock is never removed.
+If the guard is held, or the lock cannot be removed, the run keeps waiting
+until the bound, then fails with
+`Timed out after <n>s waiting for the dependency image lock <path>`. The
+message also names the guard if it exists. A run gives the guard back on every
+exit except `SIGKILL`. To recover by hand, confirm that no
+`DockerDepsImage.sh` process is running, then remove the lock directory and
+its `.takeover` directory. A reused PID can make a dead owner look alive; such
+a lock also ends in the bounded timeout (a known limit, deferred).
+
+With `GIT_WARP_DOCKER_TIMINGS=1` the runner times `stage-context`,
+`deps-image`, `docker-run`, `docker-cp`, `prepare`, `source-history`,
+`test-command`, `docker-stop`, `export` and `docker-rm`, and the preparation
+times `prepare-chmod`, `prepare-build`, `prepare-git-seed` and
+`prepare-hermetic-check` in the container. The timing is plain bash
+(`EPOCHREALTIME`, or whole seconds from `SECONDS` in an older bash). On macOS
+the context is staged with `COPYFILE_DISABLE=1`, so `bsdtar` does not archive
+extended attributes and ACLs; that host metadata is not project content.
 
 Each change to a `deps` input adds an image of about 3 GB. The runner never
 deletes one. List them with `docker image ls git-warp-deps` and remove old
