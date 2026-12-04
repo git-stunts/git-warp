@@ -59,7 +59,11 @@ case "$1" in
     echo fixture-container
     ;;
   exec)
-    if [[ "$3" == bash && "$4" == scripts/PrepareDockerWorkspace.sh ]]; then exit 0; fi
+    if [[ "$3" == bash && "$4" == scripts/PrepareDockerWorkspace.sh ]]; then
+      # tsc prints compile errors on stdout.
+      if [[ "\${FAIL_PREPARE:-0}" == 1 ]]; then echo "src/fixture.ts(1,7): error TS2322: fixture type error"; exit 2; fi
+      exit 0
+    fi
     if [[ "$3" == mkdir ]]; then mkdir -p "$COPIED/\${5#/app/}"; exit; fi
     if [[ "$CHANGE_HOST_CONFIG" == 1 ]]; then echo concurrent-edit > "$ROOT/vitest.config.ts"; fi
     if [[ "$SIGNAL" == 1 ]]; then
@@ -217,6 +221,17 @@ exit 73
     // No copy, prepare or export: only the removal of whatever docker run left behind.
     expect(readFileSync(join(input.directory, 'trace'), 'utf8').trim().split('\n'))
       .toEqual(['image', 'run', 'stop', 'rm']);
+    expect(existsSync(join(input.copied, 'removed'))).toBe(true);
+  });
+
+  it('shows a failed workspace preparation on stderr and still removes the container', () => {
+    const input = fixture();
+    const result = run(input, [], 0,
+      { updateRatchet: false, sourceHistory: false, concurrentEdit: false, signal: false },
+      'local', { FAIL_PREPARE: '1' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('src/fixture.ts(1,7): error TS2322: fixture type error');
+    expect(result.stdout).not.toContain('error TS2322');
     expect(existsSync(join(input.copied, 'removed'))).toBe(true);
   });
 

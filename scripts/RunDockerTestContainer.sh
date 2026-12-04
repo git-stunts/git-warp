@@ -47,6 +47,7 @@ validate_path() {
   done
 }
 
+# shellcheck disable=SC2329 # cleanup (the EXIT trap) runs export_entry.
 export_entry() {
   local entry=$1 path=${1#*:} target="$scratch/export" links
   rm -rf "$target"
@@ -71,6 +72,7 @@ export_entry() {
     cp "$target/payload" "$ROOT/$path"
   fi
 }
+# shellcheck disable=SC2329 # The EXIT trap below runs cleanup.
 cleanup() {
   status=$?
   trap - EXIT
@@ -171,7 +173,9 @@ if [[ "$local_image" == 1 ]]; then
   docker run --detach --init --name "$container" "$deps_image" sleep infinity >/dev/null
   created=1
   docker cp "$context/." "$container:/app/"
-  docker exec "$container" bash scripts/PrepareDockerWorkspace.sh >/dev/null
+  # The build log (tsc reports compile errors on stdout) goes to stderr, so a failed
+  # preparation shows its cause and the run's stdout stays the test command's own.
+  docker exec "$container" bash scripts/PrepareDockerWorkspace.sh >&2
 else
   orchestration_started=1
   "${compose[@]}" run --build --detach --no-deps --name "$container" test sleep infinity >/dev/null
