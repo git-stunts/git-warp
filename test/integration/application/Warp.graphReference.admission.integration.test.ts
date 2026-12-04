@@ -10,7 +10,7 @@
  */
 
 import { afterEach, expect, it } from 'vitest';
-import { LiveGraphReference } from '../../../index.ts';
+import { GitStorage, LiveGraphReference, UnpublishedWriteReceipt, Warp, WarpAccessPort, WarpAddress, WarpWriteGrant } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
 import DotMint from '../../../src/domain/crdt/DotMint.ts';
@@ -62,6 +62,32 @@ async function importOwnedAttach(repository: Repository): Promise<void> {
   builder.attachReference(NodeRecord.fromLegacyNodeId('user:alice'), 'child', OwnedGraphReference.of({ graph: 'team/child', commitment: 'ab'.repeat(32) }));
   await builder.commit();
 }
+
+/** Grants every write, so the receipt shows what the cone write path decides. */
+class GrantingWriteAccess extends WarpAccessPort {
+  override authorizeWrite(request: { readonly writer: string }): Promise<WarpWriteGrant> {
+    return Promise.resolve(new WarpWriteGrant({ authority: `test:${request.writer}`, budget: { records: 4096, bytes: 16_777_216, work: 1_000_000 } }));
+  }
+}
+
+it('refuses a public write on imported owned history with the admission code and no rebuild hint (#819, F-24)', async () => {
+  const repository = await createTestRepo('graph-reference-admission-write');
+  cleanups.push(async () => await repository.cleanup());
+  await writeThroughWarp(repository.tempDir, GRAPH, 'alice', [Intent.addNode({ subject: 'user:alice' })]);
+  await importOwnedAttach(repository);
+
+  const warp = await Warp.open(WarpAddress.of(GitStorage.at(repository.tempDir), GRAPH), new GrantingWriteAccess());
+  try {
+    const receipt = await warp.as('alice').execute([Intent.addNode({ subject: 'user:bob' })]);
+    if (!(receipt instanceof UnpublishedWriteReceipt)) {
+      throw new TypeError(`expected an UnpublishedWriteReceipt, got ${receipt.constructor.name}`);
+    }
+    expect(receipt.cause).toBe('E_GRAPH_REFERENCE_ADMISSION_CLOSED');
+    expect(receipt.repairHints.map((hint) => hint.code)).toEqual(['await_owned_reference_admission']);
+  } finally {
+    await warp.close();
+  }
+});
 
 it('refuses to materialize imported owned history after reopen, keeps the patch, and admits it under an open policy (#819, F-8)', async () => {
   const repository = await createTestRepo('graph-reference-admission');
