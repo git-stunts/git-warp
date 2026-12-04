@@ -10,12 +10,14 @@ import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts'
 import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
 import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
 import EdgesAroundQuestion from '../../../../../src/domain/api/EdgesAroundQuestion.ts';
+import GrantLimitedContinuedCoverage from '../../../../../src/domain/api/GrantLimitedContinuedCoverage.ts';
 import LifecyclePlurality from '../../../../../src/domain/api/LifecyclePlurality.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import type OpticEdgeReading from '../../../../../src/domain/api/OpticEdgeReading.ts';
 import type OpticReceipt from '../../../../../src/domain/api/OpticReceipt.ts';
 import PageContinuation from '../../../../../src/domain/api/PageContinuation.ts';
 import PageSize from '../../../../../src/domain/api/PageSize.ts';
+import PageSizeContinuedCoverage from '../../../../../src/domain/api/PageSizeContinuedCoverage.ts';
 import Purpose from '../../../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
 import RefusedObservationReceipt from '../../../../../src/domain/api/RefusedObservationReceipt.ts';
@@ -242,7 +244,8 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     expect(second.receipt).toBeInstanceOf(CompletedObservationReceipt);
     const coverage = second.receipt instanceof CompletedObservationReceipt ? second.receipt.coverage : null;
     expect(coverage).toBeInstanceOf(ContinuedCoverage);
-    expect(coverage instanceof ContinuedCoverage ? coverage.limit : null).toBe('grant');
+    expect(coverage).toBeInstanceOf(GrantLimitedContinuedCoverage);
+    expect(coverage instanceof GrantLimitedContinuedCoverage ? coverage.recordLimit : null).toBe(7);
     expect(second.receipt).toMatchObject({ records: 7, aggregate: { pages: 2, records: 15 } });
     expect(third.receipt instanceof CompletedObservationReceipt ? third.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
   });
@@ -264,7 +267,8 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     expect([first, stalled, again, second, third].map((each) => names(each.readings))).toEqual([['h>t0'], [], [], ['h>t1'], ['h>t2']]);
     for (const each of [stalled, again]) {
       const coverage = each.receipt instanceof CompletedObservationReceipt ? each.receipt.coverage : null;
-      expect(coverage instanceof ContinuedCoverage ? coverage.limit : null).toBe('grant');
+      expect(coverage).toBeInstanceOf(GrantLimitedContinuedCoverage);
+      expect(coverage instanceof GrantLimitedContinuedCoverage ? coverage.recordLimit : null).toBe(3);
       expect(each.receipt.records).toBe(3);
     }
     // Every stopped page still counts against the session.
@@ -272,11 +276,13 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     expect(third.receipt instanceof CompletedObservationReceipt ? third.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
   });
 
-  it('marks a page that its page size stops as limited by the page size', async () => {
+  it('gives a page that its page size stops page-size continued coverage', async () => {
     const { receipt } = await page(setup(hub(2, 0)), new EdgesAroundQuestion('h', PageSize.of(1)));
     const coverage = receipt instanceof CompletedObservationReceipt ? receipt.coverage : null;
 
-    expect(coverage instanceof ContinuedCoverage ? coverage.limit : null).toBe('page-size');
+    expect(coverage).toBeInstanceOf(PageSizeContinuedCoverage);
+    expect(coverage).not.toBeInstanceOf(GrantLimitedContinuedCoverage);
+    expect(coverage instanceof PageSizeContinuedCoverage ? coverage.pageSize.records : null).toBe(1);
   });
 
   it('ends budget-exhausted, with no continuation, when a new grant equal to the session remainder stops the page (r4799958562)', async () => {

@@ -829,10 +829,12 @@ that the maintainer accepted for this release
   new grant caps that page, and a wider one does not extend the read. With a first grant of 100
   records and 60 spent, a new grant of 100 or 500 lets the page read 40, and a new grant of 20
   lets it read 20. A grant cannot carry a `records` limit of 0, so a withdrawn grant is a denial,
-  and a denied resume is refused. `ContinuedCoverage` has `limit`, which says what stopped the
-  page: `'page-size'` when the page emitted its full size, or `'grant'` when the new grant's
-  limit, below what the first grant has left, stopped it. A `'grant'` page completes with a
-  continuation at the position after the last one it finished, so a resume under a wider grant
+  and a denied resume is refused. `ContinuedCoverage` is abstract, and its class says what
+  stopped the page: a `PageSizeContinuedCoverage` (with `pageSize`) when the page emitted its
+  full size, or a `GrantLimitedContinuedCoverage` (with `recordLimit`) when the new grant's
+  limit, below what the first grant has left, stopped it. Narrow with `instanceof`; check
+  `instanceof ContinuedCoverage` to know only that more pages exist. A grant-limited page
+  completes with a continuation at the position after the last one it finished, so a resume under a wider grant
   reads the remaining edges once each, still within what the first grant has left. A page whose
   next record would pass what the first grant has left ends with a
   `BudgetExhaustedObservationReceipt` and no continuation, because the read's allowance is
@@ -866,7 +868,8 @@ that the maintainer accepted for this release
   with no continuation, if its read-ahead needs at least one record; if it needs none, the page
   completes. An invalid page size
   throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
-  the values `PageSize`, `CompleteCoverage` and `ContinuedCoverage`, and the types
+  the values `PageSize`, `CompleteCoverage`, `ContinuedCoverage`, `PageSizeContinuedCoverage`
+  and `GrantLimitedContinuedCoverage`, and the types
   `PageContinuation` and `ReadAccounting`.
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`

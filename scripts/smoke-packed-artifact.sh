@@ -71,7 +71,7 @@ class PackedArtifactSmokeError extends Error {
 const mod = await import('@git-stunts/git-warp');
 
 const rootValues = Object.keys(mod).sort();
-const expectedRootValues = ['BudgetExhaustedObservationReceipt','CancelledObservationReceipt','CompleteCoverage','CompletedObservationReceipt','ContinuedCoverage','Coordinate','FailedObservationReceipt','GitStorage','GraphReference','IndeterminateWriteReceipt','LiveGraphReference','LoggerPort','ObserverIdentity','Optic','OpticEdgeReading','OpticReading','OpticReceipt','OwnedGraphReference','PageSize','Purpose','ReadBudget','ReferenceSlotPlurality','RefusedObservationReceipt','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
+const expectedRootValues = ['BudgetExhaustedObservationReceipt','CancelledObservationReceipt','CompleteCoverage','CompletedObservationReceipt','ContinuedCoverage','Coordinate','FailedObservationReceipt','GitStorage','GrantLimitedContinuedCoverage','GraphReference','IndeterminateWriteReceipt','LiveGraphReference','LoggerPort','ObserverIdentity','Optic','OpticEdgeReading','OpticReading','OpticReceipt','OwnedGraphReference','PageSize','PageSizeContinuedCoverage','Purpose','ReadBudget','ReferenceSlotPlurality','RefusedObservationReceipt','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
 if (rootValues.join() !== expectedRootValues.join()) {
   throw new PackedArtifactSmokeError(`package root values must be exactly ${expectedRootValues.join(', ')}; received ${rootValues.join(', ')}`);
 }

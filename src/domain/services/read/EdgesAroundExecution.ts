@@ -1,9 +1,10 @@
 import CompleteCoverage from '../../api/CompleteCoverage.ts';
-import ContinuedCoverage, { GRANT_LIMIT } from '../../api/ContinuedCoverage.ts';
+import GrantLimitedContinuedCoverage from '../../api/GrantLimitedContinuedCoverage.ts';
 import type EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
 import type OpticReceipt from '../../api/OpticReceipt.ts';
+import PageSizeContinuedCoverage from '../../api/PageSizeContinuedCoverage.ts';
 import type ReadAccounting from '../../api/ReadAccounting.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
@@ -33,10 +34,10 @@ type EdgesAroundRun = {
  * of this page's granted `records` and what is left of the session's first grant: a
  * continuation preserves progress, not permission. It reads one edge record for each reached adjacency
  * member and each edge that member names, not one for each edge. A page that stops at its size
- * with positions left completes with `ContinuedCoverage` (limit `page-size`); a page that reaches
+ * with positions left completes with `PageSizeContinuedCoverage`; a page that reaches
  * the end completes with `CompleteCoverage`. A page whose next record passes its own grant's
- * limit, while the session still has more records left, completes with `ContinuedCoverage`
- * (limit `grant`) at the position after the last one it finished, so a resume under a wider
+ * limit, while the session still has more records left, completes with
+ * `GrantLimitedContinuedCoverage` at the position after the last one it finished, so a resume under a wider
  * grant loses and repeats no edge. A page whose next record passes what the session has left
  * ends budget-exhausted, with no continuation. After a page emits its full size, it walks on to the next member to tell
  * continued from complete. That read-ahead is 0 to 4 records. It is 4 when the last edge ends a
@@ -90,11 +91,13 @@ export default class EdgesAroundExecution implements OpticExecution {
       if (!session.grantLimits(this.#run.grant)) {
         return receipt.exhausted(this.#meter.spent, aggregate);
       }
-      const coverage = new ContinuedCoverage(sessions.issue(session.next(aggregate, end.resume)), GRANT_LIMIT);
+      const continuation = sessions.issue(session.next(aggregate, end.resume));
+      const coverage = new GrantLimitedContinuedCoverage({ continuation, recordLimit: this.#run.grant.records });
       return receipt.completed(this.#meter.spent, { aggregate, coverage });
     }
     if (end instanceof ConeNeighbourhoodCursor) {
-      const coverage = new ContinuedCoverage(sessions.issue(session.next(aggregate, end)));
+      const continuation = sessions.issue(session.next(aggregate, end));
+      const coverage = new PageSizeContinuedCoverage({ continuation, pageSize: this.#run.question.pageSize });
       return receipt.completed(this.#meter.spent, { aggregate, coverage });
     }
     return receipt.completed(this.#meter.spent, { aggregate, coverage: CompleteCoverage.INSTANCE });

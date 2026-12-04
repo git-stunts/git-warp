@@ -38,6 +38,8 @@ export type { OpticAnswer } from './src/domain/api/OpticAnswer.ts';
 export { default as PageSize } from './src/domain/api/PageSize.ts';
 export { default as CompleteCoverage } from './src/domain/api/CompleteCoverage.ts';
 export { default as ContinuedCoverage } from './src/domain/api/ContinuedCoverage.ts';
+export { default as PageSizeContinuedCoverage } from './src/domain/api/PageSizeContinuedCoverage.ts';
+export { default as GrantLimitedContinuedCoverage } from './src/domain/api/GrantLimitedContinuedCoverage.ts';
 export type { default as PageContinuation } from './src/domain/api/PageContinuation.ts';
 export type { default as ReadAccounting } from './src/domain/api/ReadAccounting.ts';
 export { default as GitStorage } from './src/application/GitStorage.ts';

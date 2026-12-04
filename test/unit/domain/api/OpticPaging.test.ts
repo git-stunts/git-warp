@@ -4,9 +4,11 @@ import CompleteCoverage from '../../../../src/domain/api/CompleteCoverage.ts';
 import CompletedObservationReceipt from '../../../../src/domain/api/CompletedObservationReceipt.ts';
 import ContinuedCoverage from '../../../../src/domain/api/ContinuedCoverage.ts';
 import EdgesAroundQuestion from '../../../../src/domain/api/EdgesAroundQuestion.ts';
+import GrantLimitedContinuedCoverage from '../../../../src/domain/api/GrantLimitedContinuedCoverage.ts';
 import OpticQuestion from '../../../../src/domain/api/OpticQuestion.ts';
 import PageContinuation from '../../../../src/domain/api/PageContinuation.ts';
 import PageSize from '../../../../src/domain/api/PageSize.ts';
+import PageSizeContinuedCoverage from '../../../../src/domain/api/PageSizeContinuedCoverage.ts';
 import ReadAccounting from '../../../../src/domain/api/ReadAccounting.ts';
 import OpticError from '../../../../src/domain/errors/OpticError.ts';
 import OpticQuestionError from '../../../../src/domain/errors/OpticQuestionError.ts';
@@ -48,23 +50,39 @@ describe('Optic paging nouns (#1052)', () => {
   it('gives a completed receipt coverage, complete unless a continuation is given', () => {
     const complete = new CompletedObservationReceipt(READ);
     const continuation = new PageContinuation();
-    const continued = new CompletedObservationReceipt({ ...READ, coverage: new ContinuedCoverage(continuation) });
+    const continued = new CompletedObservationReceipt({ ...READ, coverage: new PageSizeContinuedCoverage({ continuation, pageSize: PageSize.of(2) }) });
 
     expect(complete.coverage).toBe(CompleteCoverage.INSTANCE);
     expect(continued.coverage).toBeInstanceOf(ContinuedCoverage);
     expect(continued.coverage instanceof ContinuedCoverage ? continued.coverage.continuation : null).toBe(continuation);
     expect(Object.isFrozen(continuation)).toBe(true);
     // A plain object is structurally a PageContinuation; the runtime check still refuses it.
-    expect(() => new ContinuedCoverage({})).toThrow(OpticError);
+    expect(() => new PageSizeContinuedCoverage({ continuation: {}, pageSize: PageSize.of(2) })).toThrow(OpticError);
+    expect(() => new GrantLimitedContinuedCoverage({ continuation: {}, recordLimit: 5 })).toThrow(OpticError);
   });
 
-  it('says which limit stopped a continued page: the page size unless the grant is named (r4799958562)', () => {
+  it('names what stopped a continued page by its class, and each class is a ContinuedCoverage (r4799958562)', () => {
+    const continuation = new PageContinuation();
+    const full = new PageSizeContinuedCoverage({ continuation, pageSize: PageSize.of(2) });
+    const limited = new GrantLimitedContinuedCoverage({ continuation, recordLimit: 5 });
+
+    expect(full).toBeInstanceOf(ContinuedCoverage);
+    expect(limited).toBeInstanceOf(ContinuedCoverage);
+    expect(full).not.toBeInstanceOf(GrantLimitedContinuedCoverage);
+    expect(limited).not.toBeInstanceOf(PageSizeContinuedCoverage);
+    expect(full.pageSize.records).toBe(2);
+    expect(limited.recordLimit).toBe(5);
+    expect(Object.isFrozen(full) && Object.isFrozen(limited)).toBe(true);
+  });
+
+  it('refuses a page-size continued coverage without a PageSize, and a grant-limited one without a positive integer limit', () => {
     const continuation = new PageContinuation();
 
-    expect(new ContinuedCoverage(continuation).limit).toBe('page-size');
-    expect(new ContinuedCoverage(continuation, 'grant').limit).toBe('grant');
-    // @ts-expect-error A JavaScript caller can pass any string; the constructor refuses it.
-    expect(() => new ContinuedCoverage(continuation, 'session')).toThrow(OpticError);
+    // A plain object is structurally a PageSize; the runtime check still refuses it.
+    expect(() => new PageSizeContinuedCoverage({ continuation, pageSize: { records: 2 } })).toThrow(OpticError);
+    for (const recordLimit of [0, -1, 1.5, Number.POSITIVE_INFINITY]) {
+      expect(() => new GrantLimitedContinuedCoverage({ continuation, recordLimit })).toThrow(OpticError);
+    }
   });
 
   it('carries this page\'s bytes and the aggregate up to it on every receipt', () => {
