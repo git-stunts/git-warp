@@ -857,17 +857,26 @@ that the maintainer accepted for this release
   BLAKE3 boundary route are zero, so a leaf holds 16 entries on average. The root lists the leaf
   ends, and the tail records whether a root exists. A new entry rewrites its own leaf, and also
   the new leaf and the root when it is itself a boundary. A mask change rewrites one leaf. No
-  other leaf moves, whatever the number of entries. The root grows with the directory, about 8 KB
-  at 4,096 writers, and about 1 new entry in 16 rewrites it. A lost root, tail or listed leaf, or
-  a leaf that lists an entry of another leaf, refuses with `E_CONE_RECORD_CORRUPT`. The hub
+  other leaf moves, whatever the number of entries. The root grows with the directory (about 8 KB
+  with 4,096 generated writer ids), and about 1 new entry in 16 rewrites it. In a directory with a
+  root, a lost root, tail or listed leaf, or a leaf that lists an entry of another leaf, refuses
+  with `E_CONE_RECORD_CORRUPT`; a directory without a root that lost its tail reads as empty. One
+  directory record must decode under the cone record bound (5 MiB, 1,000,000 items): a root holds
+  at most 73,842 ends with 64-character writer ids, about 1.18 million entries. A fold that would
+  publish a larger root or leaf returns `E_CONE_DIRECTORY_CAPACITY` (receipt reason
+  `cone_directory_capacity`) and publishes nothing; the patch stays in its writer chain, and a
+  retry or a rebuild of the cone basis meets the same limit. Ordinary workloads do not reach it, but
+  a writer chain with gapped dot counters can, through sync; #1344 tracks a directory of more than
+  one level. A full read of one directory opens more, smaller records: at 4,097 entries, 244
+  records and 215,071 bytes against 17 pages and 181,405 bytes. The hub
   diagnostics fall by about 99%: a newcomer that sorts first at the writer limit writes 3,314
   bytes against 545,650. The mean of 4,096 successive newcomers falls from 273,660.4 to 4,705.3
   bytes per write. Every representative workload stays within 0.5% of its net write: F1 +0.45%,
   `history-8w` +0.17%, `margins` +0.45% and `edge-upsert` +0.36%. The ledger reports the root
-  costs apart from the leaf costs. The record trie moves to layout 7. A layout-6 cone head
-  refuses with `E_CONE_LAYOUT_UNSUPPORTED` and needs the same deletion of the lane's clone-local
-  cone refs. No published release wrote layout 6. A revert does not undo layout 7, so a revert
-  needs the same deletion.
+  costs apart from the leaf costs. The record trie moves to layout 7. Every read and write of a
+  lane whose cone head is in layout 6 refuses with `E_CONE_LAYOUT_UNSUPPORTED`, and the head needs
+  the same deletion of the lane's clone-local cone refs. No published release wrote layout 6. A
+  revert does not undo layout 7, so a revert needs the same deletion.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
   `warp.as(writer).execute(intent)`: cone writes through persisted observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns

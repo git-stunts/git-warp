@@ -648,9 +648,29 @@ wrote such a layout. Layout 7
 ([#1292](https://github.com/git-stunts/git-warp/issues/1292)) stores each
 selection directory in content-defined leaves under a root, so a layout-6 head,
 which stores dense directory pages, refuses this way and needs this deletion.
-v20.0.0 has no cone store, so only a clone that ran unreleased v21 code holds
-one. See
+Reads of that lane refuse with the same code, not only writes. v20.0.0 has no
+cone store, so only a clone that ran unreleased v21 code holds one. See
 [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
+
+### A cone write or read reports `cone_directory_capacity`
+
+One selection directory of the lane has reached the capacity of one stored
+record: a root of about 73,800 leaf ends with 64-character writer IDs, or a
+leaf of about 65,500 entries
+([#1292](https://github.com/git-stunts/git-warp/issues/1292)). The fold
+returns `E_CONE_DIRECTORY_CAPACITY` and publishes nothing. The lane cone stays
+at its last basis, and the patch that would pass the limit stays in its writer
+chain. The obstruction names that patch.
+
+Do not delete the cone refs to repair it. A rebuild folds the same history to
+the same record and refuses again. No supported repair exists in this version.
+Ordinary workloads do not reach the limit, because a directory entry is a chunk
+of 65,536 counters of one writer. A writer chain whose dot counters have large
+gaps can reach it; the named patch identifies that writer. A directory of more
+than one level
+([#1344](https://github.com/git-stunts/git-warp/issues/1344)) removes the
+limit. See
+[Directory capacity](../topics/retained-manifests.md#selection-blocks).
 
 ### A removed element is alive again after sync
 
