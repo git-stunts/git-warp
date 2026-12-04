@@ -1,9 +1,11 @@
 import ReadBudgetError from '../errors/ReadBudgetError.ts';
 
 /**
- * Finite limits on one read: records it may read, bytes it may emit, and work it may do. A read
- * checks each reading against `bytes`, and a node or property read takes one record, which every
- * budget allows. `work` is validated but not enforced yet.
+ * Finite limits on one read: records it may read, value bytes it may emit, and work it may do. A
+ * read checks each reading against `bytes`. It counts the canonical bytes of the reading's present
+ * value and of each value its register pluralities carry (the winner and each sibling). Identifiers,
+ * keys and the writer lists of a lifecycle plurality are not counted. A node or property read takes
+ * one record, which every budget allows. `work` is validated but not enforced yet.
  */
 export default class ReadBudget {
   readonly records: number;

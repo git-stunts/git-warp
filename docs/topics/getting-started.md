@@ -132,7 +132,8 @@ answers node presence and property questions. Generated Observers read through
 The port's `authorizeRead` gets a `WarpReadRequest` that names the observer,
 purpose, question, `subject` and `key`, so it can allow one node or property and
 refuse another. A reading larger than the granted `bytes` limit ends the read
-with status `budget-exhausted`. The `work` limit is validated but not enforced
+with status `budget-exhausted`. The size of a reading includes the values in its
+`RegisterPlurality`. The `work` limit is validated but not enforced
 yet.
 
 A granted read can write refs, although it changes no graph data. On a graph that

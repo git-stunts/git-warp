@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import NodeQuestion from '../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../../../../../src/domain/api/OpticObservation.ts';
 import type OpticReading from '../../../../../src/domain/api/OpticReading.ts';
@@ -23,7 +24,7 @@ import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 
 const REQUEST = {
   observer: ObserverIdentity.of('person', 'reader'), purpose: Purpose.of('todos', 'display', 1),
-  budget: null, question: { subject: 'todo', key: null },
+  budget: null, question: new NodeQuestion('todo'),
 };
 const GRANT = new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 1, bytes: 4096, work: 1 }) });
 

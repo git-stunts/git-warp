@@ -64,6 +64,8 @@ export default tseslint.config(
       "!scripts/determinism/**",
       "!scripts/ci",
       "!scripts/ci/**",
+      "!scripts/coverage-evidence",
+      "!scripts/coverage-evidence/**",
       "!scripts/release-pr",
       "!scripts/release-pr/**",
       ".claude/**",
@@ -119,9 +121,9 @@ export default tseslint.config(
     },
   },
 
-  // Package-payload, public-surface, source-reachability, determinism, CI-plan and release-PR code execute
-  // merge/release law, so they receive the normal typed structural caps instead of the global maintainer-script
-  // exclusion.
+  // Package-payload, public-surface, source-reachability, determinism, CI-plan, coverage-evidence and release-PR
+  // code execute merge/release law, so they receive the normal typed structural caps instead of the global
+  // maintainer-script exclusion.
   {
     files: [
       "scripts/package-payload/**/*.ts",
@@ -129,6 +131,7 @@ export default tseslint.config(
       "scripts/source-reachability/**/*.ts",
       "scripts/determinism/**/*.ts",
       "scripts/ci/**/*.ts",
+      "scripts/coverage-evidence/**/*.ts",
       "scripts/release-pr/**/*.ts",
     ],
     languageOptions: {
@@ -154,6 +157,9 @@ export default tseslint.config(
       "max-depth": ["error", 3],
       "max-lines-per-function": ["error", 30],
       "max-params": ["error", 3],
+      // The base rule reports the parameters of interface method signatures (ports).
+      "no-unused-vars": "off",
+      "@typescript-eslint/no-unused-vars": "error",
       "@typescript-eslint/await-thenable": "error",
       "@typescript-eslint/consistent-type-imports": "error",
       "@typescript-eslint/no-explicit-any": "error",

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import './RequireDockerTests.ts';
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createVitest, parseCLI, type Vitest } from 'vitest/node';
-import { coverageRunCompleted, raisedLineThreshold } from './coverage-ratchet.ts';
-import { readCoverageLines } from './coverage-runner/ReadCoverageSummary.ts';
+import { coverageRunCompleted } from './coverage-ratchet.ts';
+import { applyLineRatchet } from './coverage-runner/ApplyLineRatchet.ts';
 
 const COVERAGE_INCLUDE = [
   'test/unit/**/*.{test,spec}.?(c|m)[jt]s?(x)',
@@ -64,22 +64,8 @@ async function closeVitest(vitest: Vitest): Promise<boolean> {
 }
 
 async function updateRatchet(path: string, baseline: string, reportsDirectory: string): Promise<void> {
-  const percentage = await readCoverageLines(resolve(reportsDirectory, 'coverage-summary.json'));
-  const candidate = raisedLineThreshold(baseline, percentage);
-  if (readFileSync(path, 'utf8') !== baseline) throw new Error('coverage-ratchet: configuration changed during the run');
-  if (candidate === baseline) return;
-  const temporary = `${path}.coverage-candidate`;
-  writeFileSync(temporary, candidate, { flag: 'wx' });
-  try {
-    renameSync(temporary, path);
-  } catch (replacementError) {
-    try {
-      unlinkSync(temporary);
-    } catch (cleanupError) {
-      throw new AggregateError([replacementError, cleanupError], 'coverage-ratchet: replacement and candidate cleanup failed');
-    }
-    throw replacementError;
-  }
+  const percentage = await applyLineRatchet(path, baseline, resolve(reportsDirectory, 'coverage-summary.json'));
+  if (percentage === null) return;
   console.log(`coverage-tests: completed full-suite line ratchet raised from measured ${percentage}% less one reporting step`);
 }
 
