@@ -33,6 +33,11 @@ import RetainedObservation from '../../../../../src/domain/services/custody/Reta
 import ConeWritePublisher from '../../../../../src/domain/services/write/ConeWritePublisher.ts';
 import LoweredConeWrite from '../../../../../src/domain/services/write/LoweredConeWrite.ts';
 import PatchEntryFold from '../../../../../src/domain/services/write/PatchEntryFold.ts';
+import ConeWriteRecovery from '../../../../../src/domain/services/write/ConeWriteRecovery.ts';
+import WritePublicationProbe, { type WritePublicationHistory } from '../../../../../src/domain/services/write/WritePublicationProbe.ts';
+import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
+import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
+import { createGitCasPatchStorage } from '../../../../../src/ports/CommitMessageCodecPort.ts';
 import WriteAttemptListing from '../../../../../src/domain/services/write/WriteAttemptListing.ts';
 import WriteAttemptRecord from '../../../../../src/domain/services/write/WriteAttemptRecord.ts';
 import { failedWriteCore, publishedWriteCore } from '../../../../../src/domain/services/write/writeReceiptCore.ts';
@@ -147,6 +152,11 @@ describe('a plural write saves its races before it arms', () => {
       read: (id) => fixture.journal.read(id),
       remove: (id) => fixture.journal.remove(id),
       list: (limit) => fixture.journal.list(limit),
+      markReported: (id, commit) => fixture.journal.markReported(id, commit),
+      readOutcome: (id) => fixture.journal.readOutcome(id),
+      finalize: (record, outcome) => fixture.journal.finalize(record, outcome),
+      attemptsOf: (writer) => fixture.journal.attemptsOf(writer),
+      usage: () => fixture.journal.usage(),
     };
     const publisher = new ConeWritePublisher({
       graph: 'g', clock: () => 1, custody, journal, attempts: { next: () => ATTEMPT },
@@ -215,9 +225,9 @@ describe('a settled write reports the races its core binds', () => {
     const settled = narrowed(custodyCodec.decodeSettlementPage(page.record()), ObservationSettlementPage);
     const core = narrowed(custodyCodec.decodeCore(settled.core()), ObservationReceiptCore);
 
-    expect(receipt).toBeInstanceOf(UnretainedWriteReceipt);
-    expect(receipt.outcome.kind).toBe('plural');
-    expect(boundRaces(core)).toBe(canonicalStringify(receipt.outcome.races.map(wire)));
+    const unretained = narrowed(receipt, UnretainedWriteReceipt);
+    expect(unretained.outcome.kind).toBe('plural');
+    expect(boundRaces(core)).toBe(canonicalStringify(unretained.outcome.races.map(wire)));
   });
 
   /** A real retained publication; only the journal's race set may differ from what custody kept. */
@@ -245,7 +255,7 @@ describe('a settled write reports the races its core binds', () => {
     }), RetainedObservation);
     const fixture = new WriteRecoveryFixture(opened.service);
     await fixture.journal.save(saved);
-    return { fixture, core, interruption, saved };
+    return { fixture, core, interruption, saved, commit, custody: opened.service };
   }
 
   it('rebuilds a settled receipt from its record with the exact race set its retained core binds', async () => {
@@ -283,6 +293,48 @@ describe('a settled write reports the races its core binds', () => {
     expect(refused instanceof RetainedWriteCoreMismatchError ? refused.code : null).toBe('E_WRITE_CORE_MISMATCH');
     expect(await fixture.journal.read(ATTEMPT)).toEqual(saved);
   });
+
+  /** Alice's chain, whose tip `commit` is the attempt's own first patch: the evidence a probe verifies a named commit with. */
+  function chainShowing(commit: string): WritePublicationHistory {
+    const message = DEFAULT_COMMIT_MESSAGE_CODEC.encodePatch({
+      kind: 'patch', graph: 'g', writer: 'alice', lamport: 1, schema: 2, patchHandle: new AssetHandle(`asset:${ATTEMPT.value}`),
+      storage: createGitCasPatchStorage({ encrypted: false }), publicationAttempt: ATTEMPT.value,
+    });
+    return {
+      readRef: () => Promise.resolve(commit),
+      getNodeInfo: (sha) => Promise.resolve({ sha, message, author: 'a', date: 'd', parents: [] }),
+      firstParentsSince: ({ tip }) => Promise.resolve([tip]),
+      isAncestor: (ancestor, descendant) => Promise.resolve(ancestor === commit && descendant === commit),
+    };
+  }
+
+  it('answers indeterminate with the chain-verified commit, every time, when custody holds another core for a record that names that commit (#1074 review F-45)', async () => {
+    const { fixture, saved, commit, custody } = await rebuilding([DAVE_BODY], record().races);
+    await fixture.journal.markReported(ATTEMPT, commit);
+    const reported = await fixture.journal.read(ATTEMPT);
+    const recovery = new ConeWriteRecovery({
+      graph: 'g', custody, journal: fixture.journal, settlement: fixture.settlement, clock: () => 1,
+      probe: new WritePublicationProbe({ graph: 'g', history: chainShowing(commit), messages: DEFAULT_COMMIT_MESSAGE_CODEC }),
+    });
+
+    for (const answer of [await recovery.reconcile('alice', ATTEMPT.value), await recovery.reconcile('alice', ATTEMPT.value)]) {
+      const indeterminate = narrowed(answer, IndeterminateWriteReceipt);
+      expect([indeterminate.requirement, indeterminate.publication?.toString() ?? null, 'outcome' in indeterminate]).toEqual(['retention-unavailable', commit, false]);
+    }
+    expect(reported).toEqual(saved.asReported(commit));
+    expect(await fixture.journal.read(ATTEMPT)).toEqual(reported);
+  });
+
+  it('still refuses such a record when the chain does not verify the commit it names, keeping the record', async () => {
+    const { fixture } = await rebuilding([DAVE_BODY], record().races);
+    await fixture.journal.markReported(ATTEMPT, COMMIT);
+    const reported = await fixture.journal.read(ATTEMPT);
+
+    const refused = await fixture.recovery.reconcile('alice', ATTEMPT.value).then(() => null, (error: Error) => error);
+
+    expect(refused instanceof RetainedWriteCoreMismatchError ? refused.code : refused).toBe('E_WRITE_CORE_MISMATCH');
+    expect(await fixture.journal.read(ATTEMPT)).toEqual(reported);
+  });
 });
 
 describe('the journal keeps a record\'s races', () => {
@@ -297,6 +349,9 @@ describe('the journal keeps a record\'s races', () => {
       readRef: (ref) => Promise.resolve(refs.get(ref) ?? null),
       deleteRef: (ref) => { refs.delete(ref); return Promise.resolve(); },
       readRefTargets: () => Promise.resolve(new Map(refs)),
+      compareAndSwapRef: () => Promise.reject(new Error('this journal test never finalizes')),
+      writeTree: () => Promise.reject(new Error('this journal test never finalizes')),
+      readTreeObjectEntries: () => Promise.reject(new Error('this journal test never finalizes')),
     };
   }
 
@@ -312,7 +367,7 @@ describe('the journal keeps a record\'s races', () => {
     const read = await journal(store).read(ATTEMPT);
 
     const [blob] = [...store.blobs.values()];
-    expect(codec.decode(blob ?? new Uint8Array())).toMatchObject({ version: 2 });
+    expect(codec.decode(blob ?? new Uint8Array())).toMatchObject({ version: 3, sequence: null, outcome: null });
     expect(read?.races.map(wire)).toEqual(saved.races.map(wire));
     expect(read === null ? null : publishedWriteCore('g', read, COMMIT).outcome()).toEqual(publishedWriteCore('g', saved, COMMIT).outcome());
   });

@@ -155,6 +155,15 @@ export default class InMemoryGraphAdapter extends GraphPersistencePort {
     return new TreeEntryPrefixBatch({ prefix, limit, entries: matches.slice(0, limit.value) });
   }
 
+  /** One tree object's own entries, as the real object session reads them: no recursion into subtrees. */
+  async readTreeObjectEntries(treeOid: string): Promise<readonly { readonly mode: string; readonly type: string; readonly oid: string; readonly name: string }[]> {
+    validateOid(treeOid);
+    if (treeOid === EMPTY_TREE_OID) {
+      return [];
+    }
+    return this._requireTreeEntries(treeOid).map(({ mode, path, oid }) => ({ mode, type: mode === '040000' ? 'tree' : 'blob', oid, name: path }));
+  }
+
   async readTree(treeOid: string): Promise<Record<string, Uint8Array>> {
     const oids = await this.readTreeOids(treeOid);
     const files = new Map<string, Uint8Array>();

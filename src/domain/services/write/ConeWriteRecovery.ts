@@ -3,6 +3,7 @@ import type { WriteReceipt } from '../../api/WriteReceipt.ts';
 import IndeterminateWriteReceipt from '../../api/IndeterminateWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../api/UnpublishedWriteReceipt.ts';
 import UnretainedWriteReceipt from '../../api/UnretainedWriteReceipt.ts';
+import WritePublication from '../../api/WritePublication.ts';
 import ObservationAdmitted from '../custody/ObservationAdmitted.ts';
 import type ObservationAttempt from '../custody/ObservationAttempt.ts';
 import type ObservationCoordinate from '../custody/ObservationCoordinate.ts';
@@ -16,9 +17,18 @@ import RetainedObservation from '../custody/RetainedObservation.ts';
 import ObservationAttemptId from '../custody/ObservationAttemptId.ts';
 import type ConeWriteSettlement from './ConeWriteSettlement.ts';
 import type { PublishedAttempt } from './ConeWriteSettlement.ts';
+import RetainedWriteReceipt from '../../api/RetainedWriteReceipt.ts';
 import RetainedWriteCoreMismatchError from '../../errors/RetainedWriteCoreMismatchError.ts';
+import WriteOutcomeEvidenceMismatchError from '../../errors/WriteOutcomeEvidenceMismatchError.ts';
 import UnsupportedWriteAttemptLayoutError from '../../errors/UnsupportedWriteAttemptLayoutError.ts';
+import type FinalizedWriteAttempt from './FinalizedWriteAttempt.ts';
+import FinalWriteOutcomeVerifier from './FinalWriteOutcomeVerifier.ts';
+import RetainedWriteOutcome from './RetainedWriteOutcome.ts';
+import { ATTEMPT_CANCELLED, CAPACITY_EXHAUSTED } from './UnpublishedWriteCause.ts';
+import UnpublishedWriteOutcome from './UnpublishedWriteOutcome.ts';
+import UnretainedWriteOutcome from './UnretainedWriteOutcome.ts';
 import WriteAttemptListing from './WriteAttemptListing.ts';
+import { repairHintsFor } from './WriteRefusalRepairs.ts';
 import { publishedWriteCore } from './writeReceiptCore.ts';
 import type WriteAttemptRecord from './WriteAttemptRecord.ts';
 import { PUBLICATION_PROBE_READS, type default as WritePublicationProbe } from './WritePublicationProbe.ts';
@@ -38,8 +48,8 @@ const PUBLICATION_UNRESOLVED = 'publication-unresolved';
 const PUBLICATION_OUT_OF_REACH = 'publication-walk-exhausted';
 const RECOVERY_UNAVAILABLE = 'retention-unavailable';
 const STALE_PREDECESSOR = 'stale-predecessor';
-const CANCELLED = 'attempt-cancelled';
-const RETENTION_EXHAUSTED = 'retention-capacity-exhausted';
+const CANCELLED = ATTEMPT_CANCELLED;
+const RETENTION_EXHAUSTED = CAPACITY_EXHAUSTED;
 /** It was cancelled, or never held a slot: either way it cannot have published. Anything else may clear, so its record stays. */
 const FINISHED_REFUSALS: ReadonlySet<ObservationRefusalReason> = new Set<ObservationRefusalReason>(['cancelled', 'capacity-full']);
 
@@ -60,6 +70,7 @@ export default class ConeWriteRecovery {
   readonly #probe: WritePublicationProbe;
   readonly #settlement: ConeWriteSettlement;
   readonly #clock: () => number;
+  readonly #verifier: FinalWriteOutcomeVerifier;
 
   constructor(fields: {
     readonly graph: string;
@@ -76,13 +87,15 @@ export default class ConeWriteRecovery {
     this.#probe = fields.probe;
     this.#settlement = fields.settlement;
     this.#clock = fields.clock;
+    this.#verifier = new FinalWriteOutcomeVerifier({ graph: fields.graph, custody: fields.custody, probe: fields.probe });
     Object.freeze(this);
   }
 
   /**
-   * Resolves what it can of a bounded page of attempts nobody holds a receipt for: a
-   * reported one waits for its owner's `reconcile`, or its only answer would be lost, or
-   * it is out of a probe's reach and nothing resolves it yet.
+   * Resolves what it can of a bounded page of pending attempts: a reported one that names no
+   * commit waits for its owner's `reconcile`, since it is out of a probe's reach or its
+   * publication is unresolved; a reported one that names its commit is checked on the chain
+   * and finished, since the ledger keeps whatever final answer it reaches.
    * A failure on one record, or the listing, only leaves work for a later sweep. So does
    * a spent read budget: a sweep stops once it could not afford another full probe. It is
    * graph-wide housekeeping run under whichever writer's operation was granted first: it
@@ -108,9 +121,19 @@ export default class ConeWriteRecovery {
     }
   }
 
+  /**
+   * A pending record whose attempt is already finalized only outlived an interrupted finalization,
+   * so it goes, but only once the evidence establishes that outcome: an altered ledger entry must
+   * not discard the record a later ask recovers from (#1074 review F-26). A reported record is left
+   * to its owner's `reconcile`, unless it names a commit: then its answer is kept in the ledger
+   * either way, and a final answer whose finalization failed has no other way to be kept (review F-27).
+   */
   async #swept(record: WriteAttemptRecord): Promise<void> {
     try {
-      if (!record.reported) {
+      const finalized = await this.#journal.readOutcome(record.attemptId);
+      if (finalized !== null) {
+        await this.#forgetEstablished(finalized);
+      } else if (!record.reported || record.commit !== null) {
         await this.#recover(record);
       }
     } catch {
@@ -118,16 +141,42 @@ export default class ConeWriteRecovery {
     }
   }
 
+  async #forgetEstablished(finalized: FinalizedWriteAttempt): Promise<void> {
+    if (!(await this.#answered(finalized) instanceof IndeterminateWriteReceipt)) {
+      await this.#journal.remove(finalized.record.attemptId);
+    }
+  }
+
   /**
-   * The current receipt of one writer's attempt, or null if it has no record: already answered, or never this writer's.
+   * The current receipt of one writer's attempt, or null if it has no record: never this writer's, or its finalized
+   * outcome was evicted by later finalizations. A finalized outcome answers the same each time; no read consumes it.
    * Ownership is checked before any refusal, so another writer's record in an unreadable layout also answers null.
    * A record that names no writer this build can read cannot be proved foreign, so it refuses every writer.
    */
   async reconcile(writer: string, attemptText: string): Promise<WriteReceipt | null> {
-    const record = await this.#ownRecord(writer, new ObservationAttemptId(attemptText));
-    if (record === null) {
-      return null;
+    const attemptId = new ObservationAttemptId(attemptText);
+    const finalized = await this.#journal.readOutcome(attemptId);
+    if (finalized !== null) {
+      return await this.#finalAnswer(writer, finalized);
     }
+    const record = await this.#ownRecord(writer, attemptId);
+    return record === null ? await this.#finalizedMeanwhile(writer, attemptId) : await this.#pendingAnswer(record);
+  }
+
+  /**
+   * A finalization swaps the ledger first and removes the pending record after, so a record gone
+   * since the ledger read may have been finalized in between: the ledger is read again before null.
+   */
+  async #finalizedMeanwhile(writer: string, attemptId: ObservationAttemptId): Promise<WriteReceipt | null> {
+    const finalized = await this.#journal.readOutcome(attemptId);
+    return finalized === null ? null : await this.#finalAnswer(writer, finalized);
+  }
+
+  async #finalAnswer(writer: string, finalized: FinalizedWriteAttempt): Promise<WriteReceipt | null> {
+    return finalized.writer === writer ? await this.#answered(finalized) : null;
+  }
+
+  async #pendingAnswer(record: WriteAttemptRecord): Promise<WriteReceipt> {
     const receipt = await this.#recover(record);
     if (receipt instanceof UnretainedWriteReceipt && receipt.attempt !== null) {
       await this.#keepCommit(record, receipt.publication.toString());
@@ -136,15 +185,65 @@ export default class ConeWriteRecovery {
   }
 
   /**
+   * One writer's attempts that `reconcile` can answer: pending ones in attempt-id order, then retained
+   * finalized ones in finalization order. Listing changes nothing, so it never ages an outcome.
+   */
+  async attempts(writer: string): Promise<readonly string[]> {
+    return await this.#journal.attemptsOf(writer);
+  }
+
+  /**
+   * The receipt of a finalized outcome, rebuilt from its record only once the evidence establishes it (#1074
+   * review F-11): custody holds the record's exact core at the attempt's own Coordinate and commit, or custody
+   * and the chain show why the write was not retained or not published. While that evidence cannot be read,
+   * the answer is indeterminate; evidence that contradicts the outcome rejects.
+   */
+  async #answered({ record, outcome }: FinalizedWriteAttempt): Promise<WriteReceipt> {
+    if (outcome instanceof UnpublishedWriteOutcome) {
+      return (await this.#verifier.unpublished(record, outcome)).established ? this.#unpublished(record, outcome.cause) : this.#indeterminate(record, RECOVERY_UNAVAILABLE);
+    }
+    if (outcome instanceof UnretainedWriteOutcome) {
+      const evidence = await this.#verifier.unretained(record, outcome);
+      return evidence.established
+        ? this.#settlement.unretained({ record, commit: outcome.commit }, { retention: outcome.retention, attempt: null })
+        : this.#indeterminate(record, RECOVERY_UNAVAILABLE, evidence.commit);
+    }
+    return await this.#answeredRetained(record, outcome);
+  }
+
+  /** A retained outcome holds only at the attempt's own Coordinate, and only for the commit custody retained. */
+  async #answeredRetained(record: WriteAttemptRecord, outcome: RetainedWriteOutcome): Promise<WriteReceipt> {
+    if (outcome.coordinate.attemptId.value !== record.attemptId.value) {
+      throw new WriteOutcomeEvidenceMismatchError(record.attemptId.value, 'attempt');
+    }
+    const retained = await this.#keptRetainedAt(record, outcome.coordinate);
+    if (retained instanceof RetainedWriteReceipt && retained.publication.toString() !== outcome.commit) {
+      throw new WriteOutcomeEvidenceMismatchError(record.attemptId.value, 'commit');
+    }
+    return retained ?? await this.#settlementUnknown(record);
+  }
+
+  /** What custody holds for a kept retained outcome. No settlement conflict is kept as retained, so a core the record does not rebuild rejects. */
+  async #keptRetainedAt(record: WriteAttemptRecord, coordinate: ObservationCoordinate): Promise<RetainedWriteReceipt | IndeterminateWriteReceipt | null> {
+    const retained = await this.#retainedAt(record, coordinate);
+    if (retained instanceof RetainedWriteCoreMismatchError) {
+      throw retained;
+    }
+    return retained;
+  }
+
+  /**
    * An unretained answer tells its caller to ask again, so its record keeps the commit, marked
-   * reported as `execute` marks it: a later ask needs no chain read to know the write published.
+   * reported as `execute` marks it: a later ask checks that commit on the chain in a few reads,
+   * however far the chain has moved, and settles with it only once the chain shows it (review F-25).
+   * The mark is saved only while the record is: one that a concurrent sweep finalized stays finalized.
    */
   async #keepCommit(record: WriteAttemptRecord, commit: string): Promise<void> {
     if (record.reported && record.commit === commit) {
       return;
     }
     try {
-      await this.#journal.save(record.asReported(commit));
+      await this.#journal.markReported(record.attemptId, commit);
     } catch {
       // The receipt is still true, and the chain still proves the commit to a later ask.
     }
@@ -168,7 +267,7 @@ export default class ConeWriteRecovery {
     }
     return admitted instanceof ObservationRefused && FINISHED_REFUSALS.has(admitted.reason)
       ? await this.#finishedUnpublished(record, admitted.reason === 'cancelled' ? CANCELLED : RETENTION_EXHAUSTED)
-      : this.#indeterminate(record, RECOVERY_UNAVAILABLE);
+      : await this.#settlementUnknown(record);
   }
 
   async #recoverAdmitted(record: WriteAttemptRecord, admitted: ObservationAdmitted): Promise<WriteReceipt> {
@@ -192,11 +291,11 @@ export default class ConeWriteRecovery {
       return await this.#finishedUnpublished(record, STALE_PREDECESSOR);
     }
     if (recovered instanceof RetainedObservation) {
-      return await this.#fromCustody({ record, attempt, coordinate: recovered.coordinate });
+      return await this.#fromCustody(record, recovered.coordinate);
     }
     return recovered instanceof ObservationRefused && recovered.reason === 'not-settled'
       ? await this.#fromChain(record, attempt)
-      : this.#indeterminate(record, RECOVERY_UNAVAILABLE);
+      : await this.#settlementUnknown(record);
   }
 
   /**
@@ -207,13 +306,13 @@ export default class ConeWriteRecovery {
    */
   async #recoverUnarmed(record: WriteAttemptRecord, attempt: ObservationAttempt): Promise<WriteReceipt> {
     if (record.commit !== null) {
-      return this.#indeterminate(record, RECOVERY_UNAVAILABLE);
+      return await this.#settlementUnknown(record);
     }
     const found = await this.#probe.locate(record);
     if (found.kind === 'exhausted') {
       return await this.#outOfReach(record);
     }
-    return found.kind === 'own' ? this.#indeterminate(record, RECOVERY_UNAVAILABLE) : await this.#abandonedOnceStale(record, attempt);
+    return found.kind === 'own' ? this.#indeterminate(record, RECOVERY_UNAVAILABLE, found.commit) : await this.#abandonedOnceStale(record, attempt);
   }
 
   /** The chain shows no commit of this attempt, so an attempt older than its grace is abandoned. */
@@ -231,39 +330,61 @@ export default class ConeWriteRecovery {
    * Custody settled a publication, and that outranks whatever the chain says now. The record must
    * rebuild exactly the core custody retained, or the receipt would contradict its own Coordinate.
    */
-  async #fromCustody(run: {
-    readonly record: WriteAttemptRecord;
-    readonly attempt: ObservationAttempt;
-    readonly coordinate: ObservationCoordinate;
-  }): Promise<WriteReceipt> {
-    const resolved = await this.#custody.resolve(run.coordinate);
-    return resolved instanceof ResolvedObservation ? await this.#fromResolved(resolved, run) : this.#indeterminate(run.record, RECOVERY_UNAVAILABLE);
+  async #fromCustody(record: WriteAttemptRecord, coordinate: ObservationCoordinate): Promise<WriteReceipt> {
+    const retained = await this.#retainedAt(record, coordinate);
+    if (retained instanceof RetainedWriteCoreMismatchError) {
+      return await this.#unrebuilt(record, retained);
+    }
+    if (!(retained instanceof RetainedWriteReceipt)) {
+      return retained ?? await this.#settlementUnknown(record);
+    }
+    await this.#settlement.finalize(record, new RetainedWriteOutcome({ commit: retained.publication.toString(), coordinate }));
+    return retained;
   }
 
-  async #fromResolved(resolved: ResolvedObservation, run: {
-    readonly record: WriteAttemptRecord;
-    readonly attempt: ObservationAttempt;
-    readonly coordinate: ObservationCoordinate;
-  }): Promise<WriteReceipt> {
-    const { record, attempt, coordinate } = run;
+  /**
+   * Custody retained a core this pending record does not rebuild. A record that names a commit the
+   * writer's chain shows is this attempt's own may have met a settlement conflict, which no evidence
+   * can tell apart from an altered record: every ask answers indeterminate with that commit and no
+   * races, and the record stays (#1074 review F-27(1), F-45). Any other such record rejects.
+   */
+  async #unrebuilt(record: WriteAttemptRecord, mismatch: RetainedWriteCoreMismatchError): Promise<IndeterminateWriteReceipt> {
+    if (record.commit !== null && await this.#probe.published(record.commit, record) === 'established') {
+      return this.#indeterminate(record, RECOVERY_UNAVAILABLE, record.commit);
+    }
+    throw mismatch;
+  }
+
+  /**
+   * The retained receipt custody holds at `coordinate`, or null while custody cannot show it. A retained
+   * core the record does not rebuild is the mismatch it returns: the record is altered or corrupt, unless
+   * its caller has evidence of a settlement conflict.
+   */
+  async #retainedAt(
+    record: WriteAttemptRecord,
+    coordinate: ObservationCoordinate,
+  ): Promise<RetainedWriteReceipt | IndeterminateWriteReceipt | RetainedWriteCoreMismatchError | null> {
+    const resolved = await this.#custody.resolve(coordinate);
+    if (!(resolved instanceof ResolvedObservation)) {
+      return null;
+    }
     const commit = resolved.record.publication?.commit;
     if (commit === undefined) {
       return this.#indeterminate(record, RECOVERY_UNAVAILABLE);
     }
     if (!this.#custody.holdsCore(resolved, publishedWriteCore(this.#graph, record, commit))) {
-      throw new RetainedWriteCoreMismatchError(record.attemptId.value);
+      return new RetainedWriteCoreMismatchError(record.attemptId.value);
     }
-    await this.#forget(record);
-    return this.#settlement.retained({ attempt, record, commit }, coordinate);
+    return this.#settlement.retained({ record, commit }, coordinate);
   }
 
   async #fromChain(record: WriteAttemptRecord, attempt: ObservationAttempt): Promise<WriteReceipt> {
     if (record.commit !== null) {
-      return await this.#settled({ attempt, record, commit: record.commit });
+      return await this.#fromRecordCommit(record, attempt, record.commit);
     }
     const found = await this.#probe.locate(record);
     if (found.kind === 'other') {
-      return await this.#finishedUnpublished(record, STALE_PREDECESSOR);
+      return await this.#finishedUnpublished(record, STALE_PREDECESSOR, found.commit);
     }
     if (found.kind === 'exhausted') {
       return await this.#outOfReach(record);
@@ -273,12 +394,27 @@ export default class ConeWriteRecovery {
       : await this.#settled({ attempt, record, commit: found.commit });
   }
 
-  /** A conflict after custody reported no settlement means one landed since, which this record may not rebuild. */
+  /**
+   * A commit the record names settles custody only once the writer's chain shows it is this
+   * attempt's own (decision B, #1074 review F-25), in a few reads however far the chain has moved.
+   * A record the chain contradicts was altered, and a chain that cannot be read verifies nothing:
+   * neither settles anything, and the record stays for a later ask.
+   */
+  async #fromRecordCommit(record: WriteAttemptRecord, attempt: ObservationAttempt, commit: string): Promise<WriteReceipt> {
+    const published = await this.#probe.published(commit, record);
+    if (published === 'established') {
+      return await this.#settled({ attempt, record, commit });
+    }
+    return published === 'contradicted' ? await this.#settlementUnknown(record) : this.#indeterminate(record, RECOVERY_UNAVAILABLE);
+  }
+
+  /**
+   * Settles a commit the chain verified. A conflict after custody reported no settlement means one
+   * landed since, which this record may not rebuild: the settlement answers indeterminate, still
+   * naming the verified commit (decision B, #1074 review F-27(1)).
+   */
   async #settled(published: PublishedAttempt): Promise<WriteReceipt> {
-    const settled = await this.#settlement.attempted(published);
-    return settled === 'settlement-conflict'
-      ? this.#indeterminate(published.record, RECOVERY_UNAVAILABLE)
-      : await this.#settlement.concluded(published, settled);
+    return await this.#settlement.settle(published);
   }
 
   /**
@@ -289,7 +425,7 @@ export default class ConeWriteRecovery {
   async #outOfReach(record: WriteAttemptRecord): Promise<IndeterminateWriteReceipt> {
     try {
       if (!record.reported) {
-        await this.#journal.save(record.asReported(null));
+        await this.#journal.markReported(record.attemptId, null);
       }
     } catch {
       // The next sweep finds it out of reach again, and tries again to save that.
@@ -297,22 +433,31 @@ export default class ConeWriteRecovery {
     return this.#indeterminate(record, PUBLICATION_OUT_OF_REACH);
   }
 
-  async #forget(record: WriteAttemptRecord): Promise<void> {
-    try {
-      await this.#journal.remove(record.attemptId);
-    } catch {
-      // The next sweep or reconcile finds this attempt finished and removes the record.
-    }
+  /** Keeps the known-unpublished outcome until retention evicts it, so every later ask gets this same receipt. */
+  async #finishedUnpublished(record: WriteAttemptRecord, cause: string, successor: string | null = null): Promise<UnpublishedWriteReceipt> {
+    await this.#settlement.finalize(record, new UnpublishedWriteOutcome(cause, successor));
+    return this.#unpublished(record, cause);
   }
 
-  async #finishedUnpublished(record: WriteAttemptRecord, cause: string): Promise<UnpublishedWriteReceipt> {
-    await this.#forget(record);
-    return new UnpublishedWriteReceipt({ graph: this.#graph, writer: record.premise.writerId, cause });
+  #unpublished(record: WriteAttemptRecord, cause: string): UnpublishedWriteReceipt {
+    return new UnpublishedWriteReceipt({ graph: this.#graph, writer: record.premise.writerId, cause, repairHints: repairHintsFor(cause) });
   }
 
-  #indeterminate(record: WriteAttemptRecord, requirement: string): IndeterminateWriteReceipt {
+  /**
+   * Custody could not say whether it holds a settlement, which is not evidence that it holds none
+   * (#1072): the answer stays indeterminate and carries no races. Publication is separate evidence:
+   * the commit is reported only when the writer's chain shows it now, never on the record's word,
+   * since the record may be altered. A chain that moved past a probe's reach verifies nothing.
+   */
+  async #settlementUnknown(record: WriteAttemptRecord): Promise<IndeterminateWriteReceipt> {
+    const found = await this.#probe.locate(record);
+    return this.#indeterminate(record, RECOVERY_UNAVAILABLE, found.kind === 'own' ? found.commit : null);
+  }
+
+  #indeterminate(record: WriteAttemptRecord, requirement: string, commit: string | null = null): IndeterminateWriteReceipt {
     return new IndeterminateWriteReceipt({
       graph: this.#graph, writer: record.premise.writerId, attempt: record.attemptId.value, requirement,
+      publication: commit === null ? null : new WritePublication(commit),
     });
   }
 }

@@ -141,12 +141,10 @@ describe('a receipt rebuilt from custody', () => {
       wrapCustody: (custody) => { captured = new WriteAttemptJournalCapture(custody, path, GRAPH); return captured; },
     });
     const receipt = retained(await warp.as('alice').execute(intent.property.set({ subject: 'doc', key: 'title', value: 'two' })));
-    const { records } = narrowed(captured, WriteAttemptJournalCapture);
-    expect(records.size).toBe(1);
+    const capture = narrowed(captured, WriteAttemptJournalCapture);
+    expect(capture.records.size).toBe(1);
     expect(attemptRefs(path)).toEqual([]);
-    for (const [ref, oid] of records) {
-      git(path, ['update-ref', ref, oid]);
-    }
+    capture.restore();
     const [ref = ''] = attemptRefs(path);
     return { warp, receipt, ref };
   }

@@ -77,7 +77,7 @@ describe('WritePublicationProbe over a deep Git chain (#1075)', () => {
   it('settles a predecessor at the window edge in a bounded number of Git processes', async () => {
     const { found, processes } = await processesFor(chain.shas[PUBLICATION_PROBE_WINDOW] ?? '');
 
-    expect(found).toEqual({ kind: 'other' });
+    expect(found).toEqual({ kind: 'other', commit: chain.shas[PUBLICATION_PROBE_WINDOW - 1] });
     expect(processes).toBeLessThanOrEqual(PROBE_PROCESS_CEILING);
   }, CASE_TIMEOUT_MS);
 

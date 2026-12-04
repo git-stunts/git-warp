@@ -1,4 +1,4 @@
-# Operations
+| Retention evicted the final outcome, because the later final outcomes of this graph in this clone reached 4,096, or needed more than the 256 MiB byte budget. Or# Operations
 
 Use this page when maintaining or diagnosing a Runtime repository. For
 application code, start with [Getting started](../topics/getting-started.md).
@@ -291,9 +291,7 @@ retention ledger, the rejection has code `E_WARP_RETENTION_OPEN`, its
 capacity differs from the capacity that this build uses, and no retry clears
 it.
 
-If nothing collects garbage, disk use grows by about 220 KiB for each
-retained write, with no upper limit. The default threshold is passed after
-about 120 retained writes.
+If nothing collects garbage, disk use grows by about 230 KiB for each retained write, with no upper limit. The default threshold is passed after about 115 retained writes. These figures include the 3 objects that the outcome ledger adds for each write ([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
 
 ### Schedule `git gc --cruft`
 
@@ -301,7 +299,7 @@ Run `git gc --cruft` on a schedule, for example once a day from cron. It
 needs Git 2.37 or later. From Git 2.41, `gc.cruftPacks` defaults to `true`,
 so a plain `git gc` does the same. On Git 2.37 to 2.40, also set
 `gc.cruftPacks` to `true` once in the repository. On Git older than 2.37,
-upgrade Git: a plain `git gc` is not enough above about 18 retained writes a
+upgrade Git: a plain `git gc` is not enough above about 16 retained writes a
 day. Set `REPOSITORY` to the repository behind `GitStorage.root()`:
 
 ```bash
@@ -329,15 +327,15 @@ each of these GCs writes a cruft pack and keeps the objects' ages.
 object into a cruft pack that keeps the object's age, and it removes the
 unreachable objects older than `gc.pruneExpire`. Between runs, an automatic
 `git gc --auto` from your own commands can still leave young garbage loose.
-If more than about 250 retained writes happen between runs (6,700 ÷ 26),
+If more than about 230 retained writes happen between runs (6,700 ÷ 29),
 schedule `git gc --cruft` more often, for example hourly. Do not
 run `git gc --prune=now` while git-warp writes: an unfinished write can hold
 objects that no ref reaches yet.
 
 On Git older than 2.41 without `--cruft` or `gc.cruftPacks=true`, a plain
 `git gc` leaves young unreachable objects loose until they are older than
-`gc.pruneExpire`. At steady state that is about 26 loose objects for each
-retained write in the last two weeks. Above about 18 retained writes a day, the repository stays
+`gc.pruneExpire`. At steady state that is about 29 loose objects for each
+retained write in the last two weeks. Above about 16 retained writes a day, the repository stays
 over `gc.auto`. Your own commands then print "There are too many unreachable
 loose objects" on every run. When that GC runs in the background, which is
 the default, Git also writes `gc.log` and stops automatic GC until `gc.log`
@@ -369,13 +367,14 @@ varies with random attempt ids.
 
 | Measure | Retained write | Retained read (projection) |
 | --- | --- | --- |
-| New loose objects | 48 to 57, average 55.1 over 400 writes | 26 to 35 in sampled reads (35 once, at read 100), average 29.9 over 200 reads |
-| Loose disk use | about 220 KiB | about 120 KiB |
-| Permanent refs | 1, under `refs/cas/reservation-custody/` | 1, under `refs/cas/reservation-custody/` |
+| New loose objects | 48 to 57, average 55.1 over 400 writes, measured before the outcome ledger; it adds 3 more (see the note after this table) | 26 to 35 in sampled reads (35 once, at read 100), average 29.9 over 200 reads |
+| Loose disk use | about 230 KiB | about 120 KiB |
+| Permanent refs | 1, under `refs/cas/reservation-custody/`, and 1 for each graph: the outcome ledger `refs/warp-local/<graph>/write-outcomes` | 1, under `refs/cas/reservation-custody/` |
 | Unreachable when the operation returns | 15 to 21 | 8 to 14 |
-| Unreachable in total, including objects that later operations replace | about 26 | about 16 |
+| Unreachable in total, including objects that later operations replace | about 28, and 29 once the ledger keeps 4,096 outcomes | about 16 |
 | Kept after `git gc --prune=now` | 29.4 objects, 5.45 KiB packed | about 14 objects |
 
+- The outcome ledger ([#1074](https://github.com/git-stunts/git-warp/issues/1074)) adds exactly 3 objects to each finalized write: the record blob, its bucket tree and the root tree. A write that evicts an outcome from another bucket adds 4. Each finalization replaces the previous root and bucket trees, so they become garbage, and an evicted record blob becomes garbage too. This was measured in Docker with the #1080 cost witness (23 writes, 4 runs on 2026-12-03): the largest write went from 60 objects on `main` to 63, under the witness ceiling of 64. The 400-write figures above were not measured again.
 - After 400 writes, the repository held 22,026 loose objects (88,104 KiB) and
   no packs. `git gc --prune=now` packed them into 2,181 KiB. A scheduled
   `git gc --cruft` reaches the same result once the garbage is older than
@@ -398,37 +397,126 @@ collection rule on this page was decided on 2026-11-08 under the maintainer's
 delegation; the read retention rule was decided by the maintainer on
 2026-11-06. Both are recorded on #1080.
 
+### How long `reconcile` keeps an answer
+
+`warp.as(writer).reconcile(attempt)` does not consume its answer
+([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer
+rulings of
+[2026-12-02](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7371560558)
+and
+[2026-12-03](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7384841037)).
+Ask as many times as you like, from the same `Warp` or after you reopen it.
+An unresolved attempt gives an indeterminate answer, or an unretained answer
+that names the attempt, until it is resolved. A final answer comes back the
+same on every ask. A final answer is one of these receipts:
+
+- `RetainedWriteReceipt`
+- `UnpublishedWriteReceipt`
+- `UnretainedWriteReceipt` with `attempt` set to `null`
+
+`execute`, an earlier `reconcile` or a recovery sweep can finalize an attempt.
+All three keep the final outcome in the same way.
+`warp.as(writer).attempts()` lists the attempts that `reconcile` can answer
+for that writer: first the unresolved attempts in attempt-id order, then the
+final outcomes in the order they were finalized. Listing and asking do not consume or reorder an answer. The first granted `attempts` or `reconcile` of a `Warp` runs a recovery sweep, however, and that sweep can finalize unfinished attempts: this adds final outcomes, and can evict the oldest one.
+
+The attempt journal is local to the clone and keeps each graph's attempts in
+two sets:
+
+- **Unresolved attempts** are recovery obligations. Retention never counts or
+  evicts them. A sweep or a `reconcile` resolves them.
+- **Final outcomes** are bounded evidence. Each final outcome gets the next
+  number of a persisted finalization sequence, in the same atomic update of
+  the ref `refs/warp-local/<graph>/write-outcomes` that saves it. After that
+  update, the journal evicts the outcome with the lowest sequence number for
+  as long as it holds more than 4,096 final outcomes, or more than the byte
+  budget.
+
+Retention counts events, not time. An answer becomes unavailable when the
+later final outcomes of the same graph in the same clone reach 4,096 records,
+or when their record blobs need more than 256 MiB together, whichever comes
+first. Records reach 5 MiB each, so an answer can become unavailable after
+about 51 later outcomes of that size; at the 100 KiB of a 400-intent write it
+is about 2,600. The count of later attempts alone does not tell you how long
+an answer stays. No clock, TTL, read or custody state changes this. Another clone has its own
+journal and its own window, so the window is not the same in all clones.
+
+One finalized record can hold at most 5 MiB (5,242,880 bytes) of encoded data, the most that the journal decodes. The record blobs of all kept outcomes can hold at most 256 MiB together; retention evicts the oldest outcomes to stay within it. The 256 MiB covers record blobs only: the ledger's trees add about 100 bytes for each kept outcome, and replaced trees and evicted blobs stay on disk as garbage until Git collects them. A write records each intent's occurrence, so a batch of 400 intents with long subjects makes a record of about 100 KiB.
+
+`execute` works out the largest size that the write's finalized record can have if the write publishes, before it saves anything or publishes. If that size is over 5 MiB, `execute` returns an `UnpublishedWriteReceipt` with cause `write-outcome-too-large`, and nothing is saved or published. Split the write into smaller writes. So a write that publishes can always keep its final outcome: no finalization is refused for its size, and no attempt is left unresolved because of it.
+
+An unpublished outcome keeps its cause whole, however long. A revocation cause from your access port (`access-denied: <cause>`) is not shortened or replaced. It counts toward its record's size. In the rare case that a write which never published has a cause that makes its record over 5 MiB, the journal refuses to keep that outcome. The attempt then stays unresolved until a sweep finalizes it with custody's own cause, `attempt-cancelled`. The receipt that `execute` returned keeps the long cause.
+
+If keeping a final outcome fails after a write published, for example because the ledger update kept losing to other processes, the receipt is still correct. The attempt stays unresolved: `attempts()` lists it, and `reconcile` answers it and then keeps the outcome. You do not need a logger to see this. An unretained outcome's record also keeps its commit, so a later sweep or `reconcile` checks it in a few reads, however far the writer chain has moved.
+
+Records saved by earlier builds (layout 2) are read as unresolved attempts.
+They get no outcome until `reconcile` or a sweep works one out from the
+evidence. An unavailable custody store does not give such a record an
+outcome.
+
+The receipt tells you how much is known about the write:
+
+| Evidence available | Receipt |
+| --- | --- |
+| Publication and settlement verified | `RetainedWriteReceipt`, a final outcome. |
+| Publication verified; settlement known to be absent | `UnretainedWriteReceipt`. It is final when `attempt` is `null`. |
+| Publication verified; settlement indeterminate | `IndeterminateWriteReceipt` whose `publication` names the commit. Not final: ask again. |
+| Publication indeterminate | `IndeterminateWriteReceipt` whose `publication` is `null`. Not final: ask again. |
+
+A retained final outcome needs custody to show its Coordinate again. While
+custody cannot, `reconcile` answers indeterminate and keeps the outcome, so a
+later ask can give the retained receipt.
+
+The outcome ledger is clone-local and nothing signs it, so `reconcile` does not trust a kept outcome on its word. Before it gives a final receipt, it checks the outcome against custody and the writer chain, and only reads them. A retained outcome must name the attempt's own Coordinate and the commit that custody retained. An unretained outcome needs the attempt's own commit on the writer chain. For `evidence-too-large` or `evidence-undecodable`, custody must hold no settlement, and settling the record's core must give that same reason now; `reconcile` works this out without writing. A kept `settlement-conflict` outcome is never final: see the settlement conflict limit below. An unpublished outcome needs custody to show that its publication failed, or the writer chain to show the other patch that took its place, or custody to show that the attempt was cancelled or never reserved. For those last two, custody does not record why, so the cause is checked by family: a cancelled attempt allows `attempt-cancelled`, `authority-changed`, a cause that starts with `access-denied: ` or with `retention-refused-`; an attempt that custody never reserved allows `retention-capacity-exhausted` or a cause that starts with `retention-refused-`. Inside a family, custody cannot tell one revocation or refusal cause from another. Not finding a commit is never evidence that a write did not publish. While custody or the chain cannot be read, `reconcile` answers `IndeterminateWriteReceipt` and keeps the outcome; ask again later. When they contradict the kept outcome, `reconcile` rejects with code `E_WRITE_OUTCOME_EVIDENCE_MISMATCH`: the ledger entry is altered or corrupt. The write may or may not have published. Treat its outcome as unknown, as for an evicted outcome: do not submit the intent again until a read of the graph shows that its effect is absent. Keep the entry, and report it. A sweep keeps the pending record of an attempt whose kept outcome the evidence does not establish.
+
+Settlement conflict limit ([#1074](https://github.com/git-stunts/git-warp/issues/1074) review F-27(1), maintainer ruling): when custody already holds a different core for an attempt, custody and the writer chain cannot show which races are true, and the attempt record that holds the races can be altered. So git-warp never gives a final receipt for a settlement conflict. `execute`, `reconcile` and the sweep answer `IndeterminateWriteReceipt` with `requirement` set to `retention-unavailable`; its `publication` names the commit when the writer chain verified it. Nothing is finalized. The pending record stays and keeps that commit, so a later `reconcile` asks custody again. If custody then holds no settlement, the attempt can still settle and give a final receipt. While custody holds the other core, every later `reconcile`, sweep and reopened Warp gives the same `IndeterminateWriteReceipt` with that commit and no races, and the record stays ([#1074](https://github.com/git-stunts/git-warp/issues/1074) review F-45). This build cannot tell an honest conflict from an altered record, so such an attempt does not get a final answer. A record that does not match the core custody retained, and that names no commit the writer chain verifies, is altered or corrupt: `reconcile` rejects it with `E_WRITE_CORE_MISMATCH`, and the record stays. A kept `settlement-conflict` outcome from an earlier pre-release build, or from an altered ledger, is never answered as final either: `reconcile` answers indeterminate and names the verified commit, or rejects with `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when custody holds the core that the record rebuilds, or holds no settlement.
+
 ### When `reconcile` returns `null`
 
-`warp.as(writer).reconcile(attempt)` returns `null` when it reads no record of
-the attempt for that writer. `null` never means that the write did not publish.
+`warp.as(writer).reconcile(attempt)` returns `null` when it reads no record
+and no final outcome of the attempt for that writer. `null` is not evidence
+that the attempt failed or that it never committed.
 On some paths to `null` the write published, and the result does not tell you
 which path applies. Find the path in this table, then do its action. If you
-cannot tell which path applies, do the action of the row for a removed record.
+cannot tell which path applies, do the action of the row for an evicted outcome.
 The probes that found these paths are in
 [#1113](https://github.com/git-stunts/git-warp/issues/1113).
 
 | Path to `null` | Can the write have published? | What the caller does |
 | --- | --- | --- |
 | This repository holds no record of the attempt for this writer. Its record names another writer, also when the record is in a layout that this build does not read ([#1072](https://github.com/git-stunts/git-warp/issues/1072)). Or no record of the attempt was ever saved for this graph in this repository. | Not from a record in this repository. A receipt from another clone can name a write that published there. A write of another writer can have published. | Nothing for this writer in this repository. Make sure that you pass the `attempt` of a receipt that this writer's `execute` returned for this graph in this repository. If the receipt came from another clone, ask in that clone. |
-| The access port gives the writer no grant when it calls `reconcile`. | Yes. The denied call does not remove the record. | Call `reconcile` again after access is restored. Meanwhile a sweep can remove a record that has no `reported` mark, so if `reconcile` returns `null` again, do the action of the row for a removed record. |
-| An earlier `reconcile` of the attempt gave the final receipt: `RetainedWriteReceipt`, `UnpublishedWriteReceipt`, or `UnretainedWriteReceipt` with `attempt` set to `null`. Then it removed the record. | Yes or no. The final receipt tells which. | Use that receipt. If you do not have it, for example because the process that asked stopped before it kept the receipt, do the action of the next row. |
-| The record was removed before the caller got the final receipt. Usually a sweep finished the attempt, because the `reported` mark of the record was not saved (see below). Someone can also delete the ref by hand, for example with `git update-ref -d`. | Yes or no. Nothing tells the caller which. The final receipt is lost. | Treat the outcome as unknown. Do not submit the intent again until a read of the graph shows that its effect is absent. |
-| The record is under `refs/warp/<graph>/write-attempts/`. Only pre-release builds of `main` saved records there, and this build does not read that location. | Yes or no. The record stays and keeps the answer. | Do the procedure in [Finish in-flight refs from pre-release builds](../topics/sync.md#finish-in-flight-refs-from-pre-release-builds). Then call `reconcile` again. A sweep can finish a moved record that has no `reported` mark, also inside that same call, so if `reconcile` returns `null`, do the action of the row for a removed record. |
+| The access port gives the writer no grant when it calls `reconcile`. | Yes. The denied call does not remove the record. | Call `reconcile` again after access is restored. Meanwhile a sweep can finish the attempt; it keeps the final outcome, which `reconcile` then gives. If `reconcile` returns `null` again, do the action of the row for an evicted outcome. |
+| Retention evicted the final outcome, because the later final outcomes of this graph in this clone reached 4,096, or needed more than the 256 MiB byte budget. Or someone deleted the attempt ref or the `write-outcomes` ref by hand, for example with `git update-ref -d`. | Yes or no. Nothing tells the caller which. The final receipt is lost. | Treat the outcome as unknown. Do not submit the intent again until a read of the graph shows that its effect is absent. |
+| The record is under `refs/warp/<graph>/write-attempts/`. Only pre-release builds of `main` saved records there, and this build does not read that location. | Yes or no. The record stays and keeps the answer. | Do the procedure in [Finish in-flight refs from pre-release builds](../topics/sync.md#finish-in-flight-refs-from-pre-release-builds). Then call `reconcile` again. A sweep can finish a moved record that has no `reported` mark, also inside that same call; it keeps the final outcome, which `reconcile` then gives. If `reconcile` returns `null`, do the action of the row for an evicted outcome. |
 
-The `reported` mark keeps the answer for the caller, and a concurrent GC can
-stop it from being saved:
+The `reported` mark tells a sweep that a caller holds a receipt that says to
+ask again. It no longer decides whether the answer is kept: a sweep that
+finishes an attempt keeps its final outcome, and `reconcile` gives that
+outcome. A commit that a record names is never trusted on the record's word:
+`reconcile` and the sweep settle custody with it only after the writer chain
+shows that it is the attempt's own commit. A record that names another commit
+answers `IndeterminateWriteReceipt` and stays.
 
 - Before `execute` returns an `IndeterminateWriteReceipt`, or an
   `UnretainedWriteReceipt` that names an `attempt`, it saves the attempt record
-  again with a `reported` mark. A sweep does not finish a record that has the
-  mark, so only `reconcile` gives its answer.
-- If that save fails, the receipt is still correct, but the record has no
-  mark. A sweep can then finish the attempt and remove the record before the
-  caller asks. A sweep runs once in each `Warp`, in its first granted
-  `execute` or `reconcile`, and it can finish the attempts of any writer of the
-  graph in this repository. That `Warp` can be in another process. A sweep that
-  read the record before the mark was saved can also finish the attempt.
+  again with a `reported` mark. `reconcile` does the same before it returns an
+  `UnretainedWriteReceipt` that names an `attempt`, and that save also keeps
+  the attempt's commit. A sweep does not finish a marked record that names no
+  commit. It does finish a marked record that names its commit: it checks the
+  commit on the writer chain first, and keeps the final outcome that it reaches.
+- The mark is saved only while the record is still unresolved. The save
+  replaces the record only if the record has not changed since it was read.
+  If a concurrent sweep finalized the attempt meanwhile, the save does nothing,
+  and the final outcome stays.
+- If the save fails, for example because a lock on the attempt ref stays (see
+  below), the receipt is still correct, but the record has no mark. A sweep can
+  then finish the attempt. A sweep runs once in each `Warp`, in its first
+  granted `execute`, `reconcile` or `attempts`, and it can finish the attempts
+  of any writer of the graph in this repository. That `Warp` can be in another
+  process. The sweep keeps the final outcome, so `reconcile` still gives it
+  until retention evicts it.
+- A process that stops between the mark and the return leaves a marked,
+  unresolved record. `attempts()` lists it, and `reconcile` answers it.
 - A concurrent `git gc` can make the save fail through a lock on the attempt
   ref: while it packs refs, it holds a short lock on each loose ref that it
   moves into the `packed-refs` file. git-warp retries the ref update for a
@@ -456,7 +544,8 @@ what it needs, for example:
 - the record of this writer is in a layout that this build does not read
   (`E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`), or the record names no writer that
   this build can read, which refuses every writer;
-- the record does not match what custody retained (`E_WRITE_CORE_MISMATCH`).
+- the record does not match what custody retained and names no commit that
+  the writer chain verifies (`E_WRITE_CORE_MISMATCH`).
 
 ## Storage incidents
 
