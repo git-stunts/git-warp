@@ -127,8 +127,8 @@ export default class ConeWriteSettlement {
    * Custody already holds another core for this attempt. Neither custody nor the chain can show
    * why, so a conflict is never established, and the record's races are never reported as final
    * (#1074 review F-27(1)): the answer is indeterminate and names the commit the chain verified.
-   * Nothing is finalized. The record stays pending and keeps that commit, so a later `reconcile`
-   * asks custody again and can refine the answer.
+   * Nothing is finalized. The record stays pending and keeps that commit, so every later ask and
+   * sweep that finds custody holding the other core gives this same answer (review F-45).
    */
   async #conflicted({ record, commit }: PublishedAttempt): Promise<IndeterminateWriteReceipt> {
     await this.#keepCommit(record, commit);

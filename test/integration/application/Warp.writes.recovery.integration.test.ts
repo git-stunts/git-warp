@@ -12,6 +12,7 @@ import type CodecValue from '../../../src/domain/types/codec/CodecValue.ts';
 import type ObservationCustodyPort from '../../../src/ports/ObservationCustodyPort.ts';
 import { GRAPH, attemptRefs, disposeWarpFixtures, git, open, openSwept, repository, retained, unseen } from '../../helpers/WarpWriteFixture.ts';
 import WriteRecoveryCustody from '../../helpers/WriteRecoveryCustody.ts';
+import RivalSettlementCustody from '../../helpers/RivalSettlementCustody.ts';
 import WriteAttemptJournalCapture from '../../helpers/WriteAttemptJournalCapture.ts';
 import { narrowed } from '../../helpers/ObservationCustodyFixture.ts';
 
@@ -92,6 +93,20 @@ async function asked(warp: Warp, ref: string) {
       receipt: receipt?.constructor.name ?? null,
       races: receipt !== null && 'outcome' in receipt ? receipt.outcome.races.map(({ writers }) => [...writers]) : null,
     }),
+    (error: Error) => ({ error: error instanceof WarpError ? error.code : error.message }),
+  );
+}
+
+/** What an indeterminate answer reports: its requirement, the publication it names, and whether it carries races. */
+function verified(receipt: WriteReceipt | null) {
+  return receipt instanceof IndeterminateWriteReceipt
+    ? { receipt: receipt.constructor.name, requirement: receipt.requirement, commit: receipt.publication?.toString() ?? null, races: 'outcome' in receipt }
+    : { receipt: receipt?.constructor.name ?? null };
+}
+
+async function verifiedAsk(warp: Warp, ref: string) {
+  return await warp.as('alice').reconcile(ref.split('/').at(-1) ?? '').then(
+    verified,
     (error: Error) => ({ error: error instanceof WarpError ? error.code : error.message }),
   );
 }
@@ -188,7 +203,7 @@ describe('recovery of a write custody reports not settled', () => {
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({}) }), ref)).toEqual({ receipt: 'RetainedWriteReceipt', races: [['bob']] });
   });
 
-  it('answers a write whose settle reports a conflict as indeterminate with its verified commit, keeps its record and finalizes nothing; a later reconcile refines it (#1074 review F-27(1))', async () => {
+  it('answers a write whose settle reports a conflict as indeterminate with its verified commit, keeps its record and finalizes nothing; once custody accepts the settle, a later reconcile retains it (#1074 review F-27(1))', async () => {
     const path = await repository();
     await seeded(path);
     const conflict = (): CustodyRefused => new CustodyRefused('settlement-mismatch');
@@ -208,6 +223,27 @@ describe('recovery of a write custody reports not settled', () => {
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({ settle: conflict }) }), ref)).toEqual(INDETERMINATE);
     expect(attemptRefs(path)).toEqual([ref]);
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({}) }), ref)).toEqual({ receipt: 'RetainedWriteReceipt', races: [['bob']] });
+  });
+
+  it('answers every ask after a real settlement conflict with the same indeterminate receipt and its verified commit, and keeps the record (#1074 review F-45)', async () => {
+    const path = await repository();
+    await seeded(path);
+    const ledger = git(path, ['rev-parse', buildWriteOutcomesRef(GRAPH)]);
+
+    // Custody really holds another writer's core for this attempt, so the write's own settle conflicts.
+    const receipt = await raced(await open(path, { clock, wrapCustody: (custody) => new RivalSettlementCustody(custody, 'mallory') }));
+    const commit = git(path, ['rev-parse', buildWriterRef(GRAPH, 'alice')]);
+    const [ref = ''] = attemptRefs(path);
+    const expected = { receipt: IndeterminateWriteReceipt.name, requirement: 'retention-unavailable', commit, races: false };
+
+    expect(verified(receipt)).toEqual(expected);
+    const warp = await open(path, { clock });
+    expect(await verifiedAsk(warp, ref)).toEqual(expected);
+    expect(await verifiedAsk(warp, ref)).toEqual(expected);
+    // A reopened Warp sweeps the record first, and neither the sweep nor the ask finalizes or drops it.
+    expect(await verifiedAsk(await openSwept(path, { clock }), ref)).toEqual(expected);
+    expect(attemptRefs(path)).toEqual([ref]);
+    expect(git(path, ['rev-parse', buildWriteOutcomesRef(GRAPH)])).toBe(ledger);
   });
 
   it('answers a final unretained outcome too large to retain, finalizes it within the 5 MiB record limit, and answers the same again', async () => {

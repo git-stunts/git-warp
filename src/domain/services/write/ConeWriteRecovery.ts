@@ -216,11 +216,20 @@ export default class ConeWriteRecovery {
     if (outcome.coordinate.attemptId.value !== record.attemptId.value) {
       throw new WriteOutcomeEvidenceMismatchError(record.attemptId.value, 'attempt');
     }
-    const retained = await this.#retainedAt(record, outcome.coordinate);
+    const retained = await this.#keptRetainedAt(record, outcome.coordinate);
     if (retained instanceof RetainedWriteReceipt && retained.publication.toString() !== outcome.commit) {
       throw new WriteOutcomeEvidenceMismatchError(record.attemptId.value, 'commit');
     }
     return retained ?? await this.#settlementUnknown(record);
+  }
+
+  /** What custody holds for a kept retained outcome. No settlement conflict is kept as retained, so a core the record does not rebuild rejects. */
+  async #keptRetainedAt(record: WriteAttemptRecord, coordinate: ObservationCoordinate): Promise<RetainedWriteReceipt | IndeterminateWriteReceipt | null> {
+    const retained = await this.#retainedAt(record, coordinate);
+    if (retained instanceof RetainedWriteCoreMismatchError) {
+      throw retained;
+    }
+    return retained;
   }
 
   /**
@@ -323,6 +332,9 @@ export default class ConeWriteRecovery {
    */
   async #fromCustody(record: WriteAttemptRecord, coordinate: ObservationCoordinate): Promise<WriteReceipt> {
     const retained = await this.#retainedAt(record, coordinate);
+    if (retained instanceof RetainedWriteCoreMismatchError) {
+      return await this.#unrebuilt(record, retained);
+    }
     if (!(retained instanceof RetainedWriteReceipt)) {
       return retained ?? await this.#settlementUnknown(record);
     }
@@ -331,10 +343,27 @@ export default class ConeWriteRecovery {
   }
 
   /**
-   * The retained receipt custody holds at `coordinate`, or null while custody cannot show it. A retained
-   * core the record does not rebuild rejects: the record is altered or corrupt.
+   * Custody retained a core this pending record does not rebuild. A record that names a commit the
+   * writer's chain shows is this attempt's own may have met a settlement conflict, which no evidence
+   * can tell apart from an altered record: every ask answers indeterminate with that commit and no
+   * races, and the record stays (#1074 review F-27(1), F-45). Any other such record rejects.
    */
-  async #retainedAt(record: WriteAttemptRecord, coordinate: ObservationCoordinate): Promise<RetainedWriteReceipt | IndeterminateWriteReceipt | null> {
+  async #unrebuilt(record: WriteAttemptRecord, mismatch: RetainedWriteCoreMismatchError): Promise<IndeterminateWriteReceipt> {
+    if (record.commit !== null && await this.#probe.published(record.commit, record) === 'established') {
+      return this.#indeterminate(record, RECOVERY_UNAVAILABLE, record.commit);
+    }
+    throw mismatch;
+  }
+
+  /**
+   * The retained receipt custody holds at `coordinate`, or null while custody cannot show it. A retained
+   * core the record does not rebuild is the mismatch it returns: the record is altered or corrupt, unless
+   * its caller has evidence of a settlement conflict.
+   */
+  async #retainedAt(
+    record: WriteAttemptRecord,
+    coordinate: ObservationCoordinate,
+  ): Promise<RetainedWriteReceipt | IndeterminateWriteReceipt | RetainedWriteCoreMismatchError | null> {
     const resolved = await this.#custody.resolve(coordinate);
     if (!(resolved instanceof ResolvedObservation)) {
       return null;
@@ -344,7 +373,7 @@ export default class ConeWriteRecovery {
       return this.#indeterminate(record, RECOVERY_UNAVAILABLE);
     }
     if (!this.#custody.holdsCore(resolved, publishedWriteCore(this.#graph, record, commit))) {
-      throw new RetainedWriteCoreMismatchError(record.attemptId.value);
+      return new RetainedWriteCoreMismatchError(record.attemptId.value);
     }
     return this.#settlement.retained({ record, commit }, coordinate);
   }

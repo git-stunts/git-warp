@@ -83,9 +83,11 @@ that the maintainer accepted for this release
   races are true, and the record that holds them can be altered. `execute`, `reconcile` and the
   sweep answer `IndeterminateWriteReceipt` with the chain-verified commit, finalize nothing, and
   keep the pending record and its commit for a later `reconcile`. A kept `settlement-conflict`
-  outcome is answered indeterminate, or rejected when custody contradicts it. Known limit: an
-  attempt whose custody holds a different core gets no final answer, and its `reconcile`
-  rejects with `E_WRITE_CORE_MISMATCH`. A defect met while checking the
+  outcome is answered indeterminate, or rejected when custody contradicts it. Every later
+  `reconcile`, sweep and reopened Warp answers the same `IndeterminateWriteReceipt` with that
+  commit while custody holds the other core, and the record stays (review F-45). Known limit:
+  such an attempt never gets a final answer. A record whose core custody contradicts and that
+  names no commit the chain verifies still rejects with `E_WRITE_CORE_MISMATCH`. A defect met while checking the
   writer chain now rejects instead of reading as unavailable evidence (review F-39). Unpublished
   causes are kept whole: a revocation cause is no longer replaced by `access-revoked` when it is
   long (review F-34). Because retention also bounds bytes, an answer can be evicted after about
@@ -1108,7 +1110,9 @@ that the maintainer accepted for this release
   ([#1072](https://github.com/git-stunts/git-warp/issues/1072); reporting is [#1107](https://github.com/git-stunts/git-warp/issues/1107)).
 - `AuthoredWarp.reconcile` rejects with code `E_WRITE_CORE_MISMATCH` when a saved write
   attempt record does not rebuild, byte for byte, the receipt core that custody retained for
-  it. The record is altered or corrupt, so it is kept. Report it. The sweep does not report it
+  it, and names no commit that the writer chain verifies (a record that names one answers
+  `IndeterminateWriteReceipt` with that commit instead; #1074 review F-45). The record is altered
+  or corrupt, so it is kept. Report it. The sweep does not report it
   yet ([#1072](https://github.com/git-stunts/git-warp/issues/1072); reporting is [#1107](https://github.com/git-stunts/git-warp/issues/1107)).
   - Recovery builds a receipt from the record's races only when custody reports that it holds
     no settlement for the attempt, or when custody's retained core matched the record.

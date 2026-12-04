@@ -100,8 +100,11 @@ export default class AuthoredWarp {
    * `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`, when this writer's saved record uses a layout this
    * git-warp does not read; the error names the ref and says what to do. Another writer's such
    * record answers null, unless the record no longer names a readable writer, which refuses every
-   * writer. It rejects with code `E_WRITE_CORE_MISMATCH`, keeping the record, when the record does
-   * not rebuild the receipt core custody retained: the record is altered or corrupt. Report it; the
+   * writer. When the record does not rebuild the receipt core custody retained, but names a commit
+   * that the writer's chain shows is the attempt's own, a settlement conflict cannot be told apart
+   * from an altered record: it answers indeterminate with that commit and no races, each time, and
+   * keeps the record. It rejects with code `E_WRITE_CORE_MISMATCH`, keeping the record, when such a
+   * record names no commit that the chain verifies: the record is altered or corrupt. Report it; the
    * sweep does not yet. It rejects with code `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when custody or the
    * writer's chain contradicts a kept final outcome: the outcome ledger entry is altered or corrupt.
    * The write may or may not have published, so treat its outcome as unknown, as for an evicted
