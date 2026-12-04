@@ -18,6 +18,7 @@ import ConeWriterDivergedObstruction from './ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from './ConeWriterPosition.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 
 /** Publication attempts before an advance reports contention. */
 export const CONE_INGEST_ATTEMPTS = 4;
@@ -43,6 +44,7 @@ export default class ConeIngest {
   readonly #scope: ConeBasisScope;
   readonly #attempts: number;
   readonly #admission: ReferenceAdmissionPolicy;
+  readonly #directory: SelectionDirectoryLayout;
 
   constructor(options: {
     readonly store: ConeRecordStorePort;
@@ -51,7 +53,10 @@ export default class ConeIngest {
     readonly attempts?: number;
     /** Owned-reference admission each fold runs (#819, F-8); the production policy when absent. */
     readonly admission?: ReferenceAdmissionPolicy;
+    /** SPIKE #1344: the selection directory layout; the production layout when absent. */
+    readonly directory?: SelectionDirectoryLayout;
   }) {
+    this.#directory = options.directory ?? SelectionDirectoryLayout.standard();
     this.#store = options.store;
     this.#feed = options.feed;
     this.#scope = options.scope;
@@ -168,7 +173,7 @@ export default class ConeIngest {
 
   #session(basis: ConeBasis): ConeFoldSession {
     return new ConeFoldSession({ store: this.#store, root: basis.root, from: basis.frontier,
-      source: { feed: this.#feed, lane: this.#scope.head.lane }, admission: this.#admission });
+      source: { feed: this.#feed, lane: this.#scope.head.lane }, admission: this.#admission, directory: this.#directory });
   }
 
   async #publish(run: {

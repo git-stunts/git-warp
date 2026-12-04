@@ -1,10 +1,9 @@
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import type OrdinalBitmapBlock from '../../retained/OrdinalBitmapBlock.ts';
-import type OrdinalChunk from '../../retained/OrdinalChunk.ts';
+import SelectionDirectoryBranch from '../../retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryEntry from '../../retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryLeaf from '../../retained/SelectionDirectoryLeaf.ts';
-import SelectionDirectoryRoot from '../../retained/SelectionDirectoryRoot.ts';
-import SelectionLeafBoundary from '../../retained/SelectionLeafBoundary.ts';
+import SelectionDirectoryLayout, { SELECTION_DIRECTORY_MAX_DEPTH } from '../../retained/SelectionDirectoryLayout.ts';
 import type SelectionIndex from '../../retained/SelectionIndex.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import ConeRecordKey, { type ConeDotSet } from './ConeRecordKey.ts';
@@ -19,10 +18,13 @@ export type ConeSelectionBlockChange = {
 };
 
 /** A record of a selection directory. */
-export type ConeSelectionDirectoryRecord = SelectionDirectoryLeaf | SelectionDirectoryRoot;
+export type ConeSelectionDirectoryRecord = SelectionDirectoryBucket | SelectionDirectoryBranch;
 
 /** A change that writes a block record and so may move the directory. */
 type WritingChange = ConeSelectionBlockChange & { readonly after: OrdinalBitmapBlock };
+
+/** A writing change with the route of its chunk. */
+type RoutedChange = { readonly change: WritingChange; readonly route: string };
 
 type DirectoryAddress = { readonly index: SelectionIndex; readonly set: ConeDotSet };
 
@@ -34,66 +36,65 @@ type RecordSource = (keys: readonly ConeRecordKey[]) => Promise<ConeRecordSnapsh
 /** The entries of one directory, ascending, and every key read to find them. */
 export type ConeSelectionDirectoryRead = { readonly entries: readonly SelectionDirectoryEntry[]; readonly keys: readonly ConeRecordKey[] };
 
-/** The root and the tail of a directory, checked against each other: a directory without a root, or one with both. */
-type DirectoryHead =
-  | { readonly root: null; readonly tail: SelectionDirectoryLeaf | null; readonly keys: readonly ConeRecordKey[] }
-  | { readonly root: SelectionDirectoryRoot; readonly tail: SelectionDirectoryLeaf; readonly keys: readonly ConeRecordKey[] };
+/** A node a fold visits: its path, the changes under it, and whether its parent lists it (`listed`) or it is new. */
+type Visit = { readonly path: string; readonly changes: readonly RoutedChange[]; readonly listed: boolean };
 
-/** The entries of one leaf while a fold changes them, by chunk. */
-type WorkingLeaf = { readonly end: OrdinalChunk | null; readonly stored: SelectionDirectoryLeaf | null; readonly entries: Map<string, SelectionDirectoryEntry> };
-
-const TAIL = 'tail';
 const hasMembers = (block: OrdinalBitmapBlock): boolean => block.cardinality > 0;
-const leafName = (end: OrdinalChunk | null): string => (end === null ? TAIL : end.toString());
 
 /**
- * Keeps the directories of the selection plane (#816 D3; #1292, #1281 C2)
- * current for the block changes of one fold, and reads them.
+ * SPIKE #1344: keeps the recursively bounded selection directories current
+ * for the block changes of one fold, and reads them.
  *
- * A directory belongs to one index and OR-Set. It changes only when a chunk
- * gets its first block (a new entry) or a block gains or loses its last
- * member (the entry's mask, in place). Its entries are cut into leaves at
- * content-defined boundaries (`SelectionLeafBoundary`), under a root that
- * lists the leaf ends once there is one. A fold reads the root and the
- * tail, then only the leaves its changes land in, and stages only the
- * records that differ: a mask change rewrites one leaf; a new entry
- * rewrites its leaf, and when the entry is itself a boundary it also writes
- * the new leaf it ends and the root. No other leaf moves, whatever the
- * number of entries.
+ * A directory is an add-only hash trie on the route of each entry's chunk
+ * (`SelectionDirectoryLayout`). A fold walks one level at a time, reading
+ * in one batch the nodes its changes land in, and stages only the nodes
+ * that differ: a mask change rewrites one bucket; a new entry rewrites its
+ * bucket, or adds a bucket under a branch and rewrites the branch, or splits
+ * a bucket past the capacity into a branch and its children. The shape is a
+ * function of the entry set, so every fold order and batch split gives the
+ * same records.
  */
 export default class ConeSelectionDirectory {
   /**
-   * The directory records to stage for `changes`, or the first of them, in
-   * directory order, whose encoding the store's reader would refuse
-   * (#1292 F-1). Such a record is never staged: the fold stops instead.
+   * The directory records to stage for `changes`, or the first of them whose
+   * encoding the store's reader would refuse. With bounded records, the
+   * refusal is a defence in depth: no admissible history reaches it.
    */
   static async records(session: ConeFoldSession, changes: readonly ConeSelectionBlockChange[]): Promise<ConeSelectionDirectoryRecord[] | ConeRecordOverBound> {
     const records: ConeSelectionDirectoryRecord[] = [];
     for (const group of groups(changes)) {
-      records.push(...await changedRecords(async (keys) => await session.read(keys), group));
+      records.push(...await changedRecords(async (keys) => await session.read(keys), group, session.directory));
     }
     return firstOverBound(session, records) ?? records;
   }
 
   /**
-   * Every entry of one directory, ascending, and the keys read: the root,
-   * the tail and each leaf the root lists. In a directory with a root, it
-   * refuses a lost root, tail or listed leaf, and a leaf whose entries lie
-   * outside its range. A directory without a root that lost its tail, or
-   * that lost its root and its tail together, reads as empty; see
-   * "Consistency checks" in the retained-manifests topic.
+   * Every entry of one directory, ascending, and the keys read: the root and
+   * each node a branch lists, one level per batch. It refuses a node a
+   * branch lists whose record is absent; a directory without a root is empty.
    */
   static async read(source: RecordSource, directory: DirectoryAddress): Promise<ConeSelectionDirectoryRead> {
-    const head = await readHead(source, directory);
-    if (head.root === null) {
-      return { entries: head.tail?.entries ?? [], keys: head.keys };
+    const keys: ConeRecordKey[] = [];
+    const entries: SelectionDirectoryEntry[] = [];
+    let level = [''];
+    while (level.length > 0) {
+      const levelKeys = level.map((path) => ConeRecordKey.forSelectionDirectoryNode(directory, path));
+      keys.push(...levelKeys);
+      const stored = await source(levelKeys);
+      const next: string[] = [];
+      for (const [position, path] of level.entries()) {
+        const record = stored.get(levelKeys[position] ?? ConeRecordKey.forSelectionDirectoryNode(directory, path));
+        if (record instanceof SelectionDirectoryBranch) {
+          next.push(...record.childPaths());
+        } else if (record instanceof SelectionDirectoryBucket) {
+          entries.push(...record.entries);
+        } else if (path !== '') {
+          throw corrupt('Selection directory branch lists a node whose record is absent', { index: directory.index.toString(), set: directory.set, path });
+        }
+      }
+      level = next;
     }
-    const { root, tail, keys } = head;
-    const leafKeys = root.leafKeys().slice(0, -1);
-    const stored = await source(leafKeys);
-    const leaves = root.ends.map((end) => requireListedLeaf(stored, root, end));
-    const entries = [...leaves, tail].flatMap((leaf) => [...requireInRange(leaf, root).entries]);
-    return { entries, keys: [...keys, ...leafKeys] };
+    return { entries: entries.sort((left, right) => left.chunk.compare(right.chunk)), keys };
   }
 }
 
@@ -127,155 +128,108 @@ function groups(changes: readonly ConeSelectionBlockChange[]): DirectoryGroup[] 
   return [...byDirectory].sort(([left], [right]) => (left < right ? -1 : 1)).map(([, group]) => group);
 }
 
-/**
- * The root and the tail of a directory, read together. A root without a
- * tail, or a tail that names a root that is absent, or the reverse, has
- * lost a record.
- */
-async function readHead(source: RecordSource, directory: DirectoryAddress): Promise<DirectoryHead> {
-  const rootKey = ConeRecordKey.forSelectionDirectoryRoot(directory);
-  const tailKey = ConeRecordKey.forSelectionDirectoryLeaf({ ...directory, end: null });
-  const stored = await source([rootKey, tailKey]);
-  const root = stored.get(rootKey);
-  const tail = stored.get(tailKey);
-  const keys = [rootKey, tailKey];
-  const context = { index: directory.index.toString(), set: directory.set };
-  const storedTail = tail instanceof SelectionDirectoryLeaf ? tail : null;
-  if (!(root instanceof SelectionDirectoryRoot)) {
-    return { root: null, tail: requireUnrootedTail(storedTail, context), keys };
-  }
-  return { root, tail: requireRootedTail(storedTail, context), keys };
-}
-
-/** The tail of a directory without a root; one that names a root has lost it. */
-function requireUnrootedTail(tail: SelectionDirectoryLeaf | null, context: Readonly<Record<string, string>>): SelectionDirectoryLeaf | null {
-  if (tail !== null && tail.rooted) {
-    throw corrupt('Selection directory tail names a root that is absent', context);
-  }
-  return tail;
-}
-
-/** The tail of a directory with a root; its absence, or a tail that names no root, is a lost record. */
-function requireRootedTail(tail: SelectionDirectoryLeaf | null, context: Readonly<Record<string, string>>): SelectionDirectoryLeaf {
-  if (tail === null || !tail.rooted) {
-    throw corrupt('Selection directory root has no tail that names it', context);
-  }
-  return tail;
-}
-
-/** The leaf the root lists at `end`; its absence is a lost record. */
-function requireListedLeaf(stored: ConeRecordSnapshot, root: SelectionDirectoryRoot, end: OrdinalChunk): SelectionDirectoryLeaf {
-  const leaf = stored.get(ConeRecordKey.forSelectionDirectoryLeaf({ index: root.index, set: root.set, end }));
-  if (!(leaf instanceof SelectionDirectoryLeaf)) {
-    throw corrupt('Selection directory root lists a leaf whose record is absent', { index: root.index.toString(), set: root.set, end: end.toString() });
-  }
-  return leaf;
-}
-
-/** The leaf, refused unless its first entry lies after the end before it, so the root names it as that entry's leaf. */
-function requireInRange(leaf: SelectionDirectoryLeaf, root: SelectionDirectoryRoot): SelectionDirectoryLeaf {
-  const first = leaf.entries[0];
-  if (first !== undefined && leafName(root.leafOf(first.chunk)) !== leafName(leaf.end)) {
-    throw corrupt('Selection directory leaf lists an entry of another leaf', { set: leaf.set, end: leafName(leaf.end), entry: first.chunk.toString() });
-  }
-  return leaf;
-}
-
-/** The records of one directory that its moving changes rewrite. */
-async function changedRecords(source: RecordSource, group: DirectoryGroup): Promise<ConeSelectionDirectoryRecord[]> {
-  const head = await readHead(source, group);
-  const { root } = head;
-  const working = await workingLeaves(source, group, head);
-  const added = working.flatMap(({ leaf, changes }) => changes.flatMap((change) => applyChange(leaf, change)));
-  const nextRoot = nextRootOf(group, root, added);
-  // Without a stored root every change lands in the tail, so a first root always finds the tail among the working leaves.
-  const leaves = working.flatMap(({ leaf }) => splitLeaf(leaf, group, nextRoot));
-  const changedLeaves = leaves.filter(({ next, stored }) => stored?.equals(next) !== true).map(({ next }) => next);
-  return [...changedLeaves, ...changedRoot(root, nextRoot)];
-}
-
-/** Applies one change to its working leaf; returns the chunk when it is a new entry that ends a leaf. */
-function applyChange(leaf: WorkingLeaf, change: WritingChange): OrdinalChunk[] {
-  const { chunk } = change.empty;
-  const listed = leaf.entries.get(chunk.toString()) ?? null;
-  leaf.entries.set(chunk.toString(), markBlock(requireConsistent(listed, change), change));
-  return listed === null && SelectionLeafBoundary.ends(chunk) ? [chunk] : [];
-}
-
-/** The root to write: the next one when it is new or differs from the stored one. */
-function changedRoot(root: SelectionDirectoryRoot | null, nextRoot: SelectionDirectoryRoot | null): SelectionDirectoryRoot[] {
-  if (nextRoot === null || root?.equals(nextRoot) === true) {
-    return [];
-  }
-  return [nextRoot];
-}
-
-/**
- * The leaves the changes land in, each with its changes: the tail from the
- * head, the others read through the root in one batch.
- */
-async function workingLeaves(
-  source: RecordSource, group: DirectoryGroup, head: DirectoryHead,
-): Promise<Array<{ readonly leaf: WorkingLeaf; readonly changes: readonly WritingChange[] }>> {
-  if (head.root === null) {
-    return [{ leaf: workingLeaf(null, head.tail), changes: group.changes }];
-  }
-  const { root, tail } = head;
-  const byLeaf = new Map<string, { readonly end: OrdinalChunk | null; readonly changes: WritingChange[] }>();
-  for (const change of group.changes) {
-    const end = root.leafOf(change.empty.chunk);
-    const landing = byLeaf.get(leafName(end)) ?? { end, changes: [] };
-    landing.changes.push(change);
-    byLeaf.set(leafName(end), landing);
-  }
-  const ends = [...byLeaf.values()].flatMap(({ end }) => (end === null ? [] : [end]));
-  const stored = await source(ends.map((end) => ConeRecordKey.forSelectionDirectoryLeaf({ index: group.index, set: group.set, end })));
-  return [...byLeaf.values()].map(({ end, changes }) => ({
-    leaf: workingLeaf(end, requireInRange(end === null ? tail : requireListedLeaf(stored, root, end), root)), changes,
-  }));
-}
-
-function workingLeaf(end: OrdinalChunk | null, stored: SelectionDirectoryLeaf | null): WorkingLeaf {
-  return { end, stored, entries: new Map(stored?.entries.map((entry) => [entry.chunk.toString(), entry]) ?? []) };
-}
-
-/** The root after the fold: the stored one with the new boundary chunks, a new one for the first boundary, or none. */
-function nextRootOf(directory: DirectoryAddress, root: SelectionDirectoryRoot | null, added: readonly OrdinalChunk[]): SelectionDirectoryRoot | null {
-  if (root !== null) {
-    return root.withEnds(added);
-  }
-  return added.length === 0 ? null : new SelectionDirectoryRoot({ ...directory, ends: [...added].sort((left, right) => left.compare(right)) });
-}
-
-/**
- * One working leaf cut at its boundary chunks: each piece up to a boundary
- * is the leaf that boundary ends, and the rest keeps the working leaf's own
- * end (its last boundary, or the tail). Each piece is paired with the record
- * stored under its key, if the fold read it. The tail names a root when the
- * directory has one after the fold (`nextRoot`).
- */
-function splitLeaf(
-  leaf: WorkingLeaf, directory: DirectoryAddress, nextRoot: SelectionDirectoryRoot | null,
-): Array<{ readonly next: SelectionDirectoryLeaf; readonly stored: SelectionDirectoryLeaf | null }> {
-  const rooted = nextRoot !== null;
-  const pieces: Array<{ readonly next: SelectionDirectoryLeaf; readonly stored: SelectionDirectoryLeaf | null }> = [];
-  let run: SelectionDirectoryEntry[] = [];
-  for (const entry of [...leaf.entries.values()].sort((left, right) => left.chunk.compare(right.chunk))) {
-    run.push(entry);
-    if (SelectionLeafBoundary.ends(entry.chunk)) {
-      pieces.push({ next: new SelectionDirectoryLeaf({ ...directory, end: entry.chunk, rooted: true, entries: run }), stored: storedAt(leaf, entry.chunk) });
-      run = [];
+/** The records of one directory that its moving changes rewrite, walking the trie one level per batch. */
+async function changedRecords(source: RecordSource, group: DirectoryGroup, layout: SelectionDirectoryLayout): Promise<ConeSelectionDirectoryRecord[]> {
+  const routes = new Map<string, string>();
+  const routed = group.changes.map((change) => ({ change, route: routeOf(routes, change.empty.chunk) }));
+  const out: ConeSelectionDirectoryRecord[] = [];
+  let level: Visit[] = [{ path: '', changes: routed, listed: true }];
+  while (level.length > 0) {
+    const reading = level.filter((visit) => visit.listed);
+    const stored = await source(reading.map((visit) => nodeKey(group, visit.path)));
+    const next: Visit[] = [];
+    for (const visit of level) {
+      const record = visit.listed ? stored.get(nodeKey(group, visit.path)) : null;
+      if (record instanceof SelectionDirectoryBranch) {
+        next.push(...descend(record, visit, out));
+        continue;
+      }
+      if (record !== null && !(record instanceof SelectionDirectoryBucket)) {
+        throw corrupt('Selection directory node holds a record of another kind', { set: group.set, path: visit.path });
+      }
+      if (record === null && visit.listed && visit.path !== '') {
+        throw corrupt('Selection directory branch lists a node whose record is absent', { set: group.set, path: visit.path });
+      }
+      out.push(...rebuiltBucket(group, layout, routes, { visit, stored: record }));
     }
+    level = next;
   }
-  if (leaf.end === null) {
-    pieces.push({ next: new SelectionDirectoryLeaf({ ...directory, end: null, rooted, entries: run }), stored: leaf.stored });
-  }
-  return pieces;
+  return out;
 }
 
-/** The stored record of the working leaf when `end` is its own end; a piece cut at a new boundary has none. */
-function storedAt(leaf: WorkingLeaf, end: OrdinalChunk): SelectionDirectoryLeaf | null {
-  return leaf.end !== null && end.equals(leaf.end) ? leaf.stored : null;
+/** The visits under a branch, by digit; a branch that gains a digit is restaged. */
+function descend(branch: SelectionDirectoryBranch, visit: Visit, out: ConeSelectionDirectoryRecord[]): Visit[] {
+  const byDigit = new Map<string, RoutedChange[]>();
+  for (const routed of visit.changes) {
+    const digit = routed.route.charAt(visit.path.length);
+    const changes = byDigit.get(digit) ?? [];
+    changes.push(routed);
+    byDigit.set(digit, changes);
+  }
+  const added = [...byDigit.keys()].filter((digit) => !branch.has(digit));
+  if (added.length > 0) {
+    out.push(branch.withChildren(added));
+  }
+  return [...byDigit].map(([digit, changes]) => ({ path: `${visit.path}${digit}`, changes, listed: branch.has(digit) }));
+}
+
+/** The records of a bucket (or a new node) after its changes: the bucket itself, or the subtree it splits into. */
+function rebuiltBucket(
+  group: DirectoryGroup, layout: SelectionDirectoryLayout, routes: Map<string, string>,
+  node: { readonly visit: Visit; readonly stored: SelectionDirectoryBucket | null },
+): ConeSelectionDirectoryRecord[] {
+  const entries = new Map(node.stored?.entries.map((entry) => [entry.chunk.toString(), entry]) ?? []);
+  for (const { change } of node.visit.changes) {
+    const name = change.empty.chunk.toString();
+    entries.set(name, markBlock(requireConsistent(entries.get(name) ?? null, change), change));
+  }
+  const sorted = [...entries.values()].sort((left, right) => left.chunk.compare(right.chunk));
+  const built = buildSubtree(group, layout, routes, { path: node.visit.path, entries: sorted });
+  const [head, ...rest] = built;
+  if (head instanceof SelectionDirectoryBucket && node.stored?.equals(head) === true) {
+    return rest;
+  }
+  return built;
+}
+
+/**
+ * The canonical subtree of `entries` at `path`: a bucket while they fit the
+ * capacity (or the path is a whole route), else a branch over the digits
+ * they use and the subtree of each digit. It is a function of the entries.
+ */
+function buildSubtree(
+  address: DirectoryAddress, layout: SelectionDirectoryLayout, routes: Map<string, string>,
+  node: { readonly path: string; readonly entries: readonly SelectionDirectoryEntry[] },
+): ConeSelectionDirectoryRecord[] {
+  const { path, entries } = node;
+  if (entries.length <= layout.bucketCapacity || path.length >= SELECTION_DIRECTORY_MAX_DEPTH) {
+    return [new SelectionDirectoryBucket({ index: address.index, set: address.set, path, entries })];
+  }
+  const byDigit = new Map<string, SelectionDirectoryEntry[]>();
+  for (const entry of entries) {
+    const digit = routeOf(routes, entry.chunk).charAt(path.length);
+    const children = byDigit.get(digit) ?? [];
+    children.push(entry);
+    byDigit.set(digit, children);
+  }
+  const digits = [...byDigit.keys()].sort();
+  const branch = new SelectionDirectoryBranch({ index: address.index, set: address.set, path, children: SelectionDirectoryBranch.maskOf(digits) });
+  return [branch, ...digits.flatMap((digit) => buildSubtree(address, layout, routes, { path: `${path}${digit}`, entries: byDigit.get(digit) ?? [] }))];
+}
+
+function routeOf(routes: Map<string, string>, chunk: SelectionDirectoryEntry['chunk']): string {
+  const name = chunk.toString();
+  const known = routes.get(name);
+  if (known !== undefined) {
+    return known;
+  }
+  const route = SelectionDirectoryLayout.routeOf(chunk);
+  routes.set(name, route);
+  return route;
+}
+
+function nodeKey(address: DirectoryAddress, path: string): ConeRecordKey {
+  return ConeRecordKey.forSelectionDirectoryNode(address, path);
 }
 
 /**

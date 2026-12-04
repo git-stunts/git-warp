@@ -11,6 +11,7 @@ import ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import type ConeRoot from './ConeRoot.ts';
 import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
 import SelectionGeometry from '../../retained/SelectionGeometry.ts';
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** Staged records a session holds before writing them through to the trie. */
@@ -27,6 +28,7 @@ export const CONE_SESSION_FLUSH_RECORDS = 4096;
  */
 export default class ConeFoldSession {
   readonly selection: SelectionGeometry;
+  readonly directory: SelectionDirectoryLayout;
   readonly admission: ReferenceAdmissionPolicy;
   readonly #store: ConeRecordStorePort;
   readonly #flushRecords: number;
@@ -48,7 +50,10 @@ export default class ConeFoldSession {
     readonly selection?: SelectionGeometry;
     /** Owned-reference admission each fold runs before it reads records (#819, F-8); the production policy when absent. */
     readonly admission?: ReferenceAdmissionPolicy;
+    /** SPIKE #1344: the selection directory layout; the production layout when absent. */
+    readonly directory?: SelectionDirectoryLayout;
   }) {
+    this.directory = options.directory ?? SelectionDirectoryLayout.standard();
     this.selection = selectionGeometry(options.selection);
     this.admission = admissionPolicy(options.admission);
     this.#store = options.store;

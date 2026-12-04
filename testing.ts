@@ -28,3 +28,6 @@ export type {
 } from './src/testing/RuntimeHarness.ts';
 export { overrideWarpComposition } from './src/testing/WarpCompositionOverride.ts';
 export type { WarpCompositionOverrideOptions } from './src/application/WarpCompositionOverrides.ts';
+
+/** SPIKE #1344: a selection directory layout with a small bucket capacity reaches deep directories with a few operations. */
+export { default as SelectionDirectoryLayout } from './src/domain/retained/SelectionDirectoryLayout.ts';

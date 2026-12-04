@@ -7,6 +7,8 @@ import OrdinalSegment from '../../domain/retained/OrdinalSegment.ts';
 import SelectionDirectoryEntry from '../../domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryLeaf from '../../domain/retained/SelectionDirectoryLeaf.ts';
 import SelectionDirectoryRoot from '../../domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryBucket from '../../domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryBranch from '../../domain/retained/SelectionDirectoryBranch.ts';
 import SelectionGeometry from '../../domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../domain/retained/SelectionIndex.ts';
 
@@ -32,10 +34,18 @@ const ROOT_WIRE = z.object({
   kind: z.literal('selection-directory-root'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), ends: z.array(CHUNK_WIRE),
 });
 
+const BUCKET_WIRE = z.object({
+  kind: z.literal('selection-directory-bucket'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), path: z.string(),
+  chunks: z.array(z.tuple([z.string(), z.number(), z.number(), z.instanceof(Uint8Array)])),
+});
+const BRANCH_WIRE = z.object({
+  kind: z.literal('selection-directory-branch'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), path: z.string(), children: z.number(),
+});
+
 type ChunkFields = { readonly kind: 'node' | 'edge'; readonly writerId: string; readonly segment: number; readonly index: number };
 
 /** A selection record of the cone record trie. */
-export type SelectionRecord = OrdinalBitmapBlock | SelectionDirectoryLeaf | SelectionDirectoryRoot;
+export type SelectionRecord = OrdinalBitmapBlock | SelectionDirectoryLeaf | SelectionDirectoryRoot | SelectionDirectoryBucket | SelectionDirectoryBranch;
 
 /**
  * The CBOR wire form of a selection record (#816, F1 decision; #1292): a
@@ -55,12 +65,43 @@ export function encodeSelectionRecord(record: SelectionRecord): object {
   if (record instanceof OrdinalBitmapBlock) {
     return encodeBlock(record);
   }
+  if (record instanceof SelectionDirectoryBucket) {
+    return encodeBucket(record);
+  }
+  if (record instanceof SelectionDirectoryBranch) {
+    return { kind: 'selection-directory-branch', index: [...record.index.parts()], set: record.set, path: record.path, children: record.children };
+  }
   return record instanceof SelectionDirectoryLeaf ? encodeLeaf(record) : encodeRoot(record);
 }
 
 /** The selection record a decoded CBOR value names, null when it is none of them. */
 export function decodeSelectionRecord(raw: unknown): SelectionRecord | null {
-  return decodeBlock(raw) ?? decodeLeaf(raw) ?? decodeRoot(raw);
+  return decodeBlock(raw) ?? decodeBucket(raw) ?? decodeBranch(raw) ?? decodeLeaf(raw) ?? decodeRoot(raw);
+}
+
+function encodeBucket(bucket: SelectionDirectoryBucket): object {
+  const chunks = bucket.entries.map((entry) => [...encodeChunk(entry.chunk), maskBytes(entry.liveBlocks)]);
+  return { kind: 'selection-directory-bucket', index: [...bucket.index.parts()], set: bucket.set, path: bucket.path, chunks };
+}
+
+function decodeBucket(raw: unknown): SelectionDirectoryBucket | null {
+  const parsed = BUCKET_WIRE.safeParse(raw);
+  if (!parsed.success) {
+    return null;
+  }
+  const wire = parsed.data;
+  const entries = wire.chunks.map(([writerId, segment, index, mask]) =>
+    new SelectionDirectoryEntry({ chunk: chunkOf({ kind: wire.set, writerId, segment, index }), liveBlocks: maskOf(mask) }));
+  return new SelectionDirectoryBucket({ index: indexOf(wire.index), set: wire.set, path: wire.path, entries });
+}
+
+function decodeBranch(raw: unknown): SelectionDirectoryBranch | null {
+  const parsed = BRANCH_WIRE.safeParse(raw);
+  if (!parsed.success) {
+    return null;
+  }
+  const wire = parsed.data;
+  return new SelectionDirectoryBranch({ index: indexOf(wire.index), set: wire.set, path: wire.path, children: wire.children });
 }
 
 function encodeBlock(block: OrdinalBitmapBlock): object {

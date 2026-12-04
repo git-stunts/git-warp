@@ -109,6 +109,11 @@ export default class ConeRecordKey {
     return new ConeRecordKey('selection', routeOf(['directory-leaf', ...index.parts(), set, segment.writerId, String(segment.index), String(end.index)]));
   }
 
+  /** SPIKE #1344: the key of the node at hex route prefix `path` of a recursively bounded selection directory. */
+  static forSelectionDirectoryNode(address: ConeSelectionDirectoryAddress, path: string): ConeRecordKey {
+    return new ConeRecordKey('selection', routeOf(['directory-node', ...address.index.parts(), address.set, `/${path}`]));
+  }
+
   /** The key of a node's graph-reference record (#819): its facts, its incident edges' facts and its live values. */
   static forNodeReferences(nodeId: string): ConeRecordKey {
     return new ConeRecordKey('reference', routeOf(['node', nodeId]));
