@@ -53,6 +53,19 @@ that the maintainer accepted for this release
 
 ### Breaking
 
+- Each terminal status of an Optic read is its own frozen receipt class
+  ([#1052](https://github.com/git-stunts/git-warp/issues/1052), decision D3 on
+  [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)).
+  An `OpticObservation` settles to a `CompletedObservationReceipt`,
+  `CancelledObservationReceipt`, `RefusedObservationReceipt`, `FailedObservationReceipt` or
+  `BudgetExhaustedObservationReceipt`. Each extends `OpticReceipt`, which is now abstract in
+  TypeScript: `new OpticReceipt(...)` no longer compiles. Plain JavaScript can still call it,
+  and gets an unfrozen object with no `status`, so do not construct `OpticReceipt`. The five
+  subclasses are public and can be constructed directly, for example in tests; a read makes
+  its own receipt. Branch on the class with `instanceof`.
+  The `status` field stays as a display name that the class fixes. `repairHints` moved to
+  `FailedObservationReceipt`, the only receipt that has them. The package root adds the five
+  classes as values.
 - `warp.as(writer).reconcile(attempt)` keeps final answers instead of answering
   once ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer rulings
   of 2026-12-02 and 2026-12-03, decision A). A final receipt now comes back the same on every
@@ -739,8 +752,9 @@ that the maintainer accepted for this release
   subject or property and refuse another. It returns a `WarpReadGrant` or a
   `WarpAccessDenied`. The default `authorizeRead` refuses every read, so an existing port
   must override it to allow reads.
-  A read reads the subject's record only, and does no repair, checkpoint, fork or
-  whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
+  A node or property read reads the subject's node record only. An edge read reads the edge
+  record and its endpoint records, and an `edgesAround` page reads the records described in
+  the `edgesAround` entry. No read does repair, checkpoint, fork or whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
   `budget-exhausted`. A reading's size counts its value and every value that its
   `RegisterPlurality` carries (the winner and each sibling). The `work` limit is validated but not enforced yet.
   A granted read can write refs. On a graph that has no refs under `refs/warp/<graph>/`, it
@@ -748,8 +762,9 @@ that the maintainer accepted for this release
   not yet folded into the read cone, it folds them and moves `refs/warp/<graph>/cone/head`.
   The write path writes the same refs. A refused read writes nothing.
   The package root adds the values `Optic`, `ObserverIdentity`, `Purpose`, `ReadBudget`,
-  `WarpReadGrant` and `OpticReceipt`, and the types `ObservedWarp`, `OpticQuery`,
-  `WarpReadRequest`, `OpticReceiptStatus`, `OpticObservation` and `OpticReading`.
+  `WarpReadGrant`, `OpticReceipt` and `OpticReading`, and the types `ObservedWarp`,
+  `OpticQuery`, `WarpReadRequest`, `OpticReceiptStatus` and `OpticObservation`. `OpticReading`
+  is a value export so that a consumer can narrow with `instanceof`.
   Each question an `OpticQuery` builds is a validated, frozen runtime value: a
   `NodeQuestion` or a `NodePropertyQuestion`, both subclasses of `OpticQuestion`. The read
   uses `instanceof` to find the node and property that the question names, and gives
@@ -771,6 +786,91 @@ that the maintainer accepted for this release
   stored sibling sets. No entry point exports the plurality classes. A consumer tells the
   entries apart by their `kind` field: `'register'` for a `RegisterPlurality` and
   `'lifecycle'` for a `LifecyclePlurality`.
+  `OpticQuery.edge(from, to, label)` asks whether one edge is present. It names the edge
+  the way a write does (decision D1 on
+  [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)), and
+  its question is an `EdgeQuestion` (`edge.presence/v1`). The read emits one
+  `OpticEdgeReading` with `from`, `to`, `label`, `present` and `plurality`. An edge is present
+  when it is alive and both endpoints are alive. A `LifecyclePlurality` reports a remove of
+  the edge that raced an add. The read reads the edge record and its endpoint records (two
+  records for a self-loop) and charges them to the `records` limit; a smaller limit ends the
+  read with a `BudgetExhaustedObservationReceipt` before it reads anything. The
+  `WarpReadRequest` of an edge question has `subject` and `key` null and names the edge in
+  `edge`, so a port can decide on the edge. `subject` is now `string | null`. An observation
+  now yields an `OpticAnswer`, which is an `OpticReading` or an `OpticEdgeReading`; narrow it
+  with `instanceof`. `prop(key)` after `edge(...)` throws `OpticQuestionError`: v21 asks no
+  property of an edge ([#1277](https://github.com/git-stunts/git-warp/issues/1277)). The
+  package root exports `OpticReading` and `OpticEdgeReading` as values, so a consumer can
+  narrow with `instanceof`, and adds the type `OpticAnswer`.
+  `node(subject).edgesAround()` asks for the edges around one node, in pages
+  (`node.edges-around/v1`). Each present edge is one `OpticEdgeReading`, outgoing first and then
+  incoming; a self-loop is read once. In each direction, edges come in the order of their first
+  add-dot: by writer ID, then by counter. An edge that several writers added comes once, at the
+  least add-dot of the first such writer, even when that add was later removed. Within one
+  patch, edges come in the order the patch added them, because each add has its own counter.
+  Edges that share one legacy add-dot ([#1022](https://github.com/git-stunts/git-warp/issues/1022))
+  come in edge-key order instead. The order is the same for every fold
+  order, because the adjacency selection index of a node is a function of the edge records.
+  `.page(PageSize.of(n))` sets how many readings a page emits; without it a page holds
+  `PageSize.DEFAULT` (64). A `CompletedObservationReceipt` now has `coverage`: a
+  `CompleteCoverage` when the read reached the end, or a `ContinuedCoverage` whose
+  `continuation` reads the next page through `query.resume(continuation).read()`. Every page
+  reads at the first page's basis, so later writes do not move a paged read. A continuation
+  admits one read: a second resume is refused with `continuation-consumed`, a resume that
+  asks another question, observer or purpose with `continuation-binding-mismatch`, a
+  continuation from another `Warp` with `continuation-unrecognized`, and any resume after
+  `warp.close()` with `continuation-session-closed`. Each resume asks the access port again.
+  The `WarpReadRequest` of an `edgesAround` read names only the centre node as `subject`; the
+  port does not see each edge or neighbour, and a grant discloses the ID, label and liveness
+  of every neighbour.
+  A continuation preserves progress, not permission. The first grant's `records` limit caps the
+  whole paged read, and every page's records count against it. A resumed page may read at most
+  the smaller of the new grant's `records` limit and what is left of the first grant: a narrower
+  new grant caps that page, and a wider one does not extend the read. With a first grant of 100
+  records and 60 spent, a new grant of 100 or 500 lets the page read 40, and a new grant of 20
+  lets it read 20. A grant cannot carry a `records` limit of 0, so a withdrawn grant is a denial,
+  and a denied resume is refused. `ContinuedCoverage` is abstract, and its class says what
+  stopped the page: a `PageSizeContinuedCoverage` (with `pageSize`) when the page emitted its
+  full size, or a `GrantLimitedContinuedCoverage` (with `recordLimit`) when the new grant's
+  limit, below what the first grant has left, stopped it. Narrow with `instanceof`; check
+  `instanceof ContinuedCoverage` to know only that more pages exist. A grant-limited page
+  completes with a continuation at the position after the last one it finished, so a resume under a wider grant
+  reads the remaining edges once each, still within what the first grant has left. A page whose
+  next record would pass what the first grant has left ends with a
+  `BudgetExhaustedObservationReceipt` and no continuation, because the read's allowance is
+  spent. Every receipt has
+  `bytes`, the bytes charged against the grant, and an `aggregate` `ReadAccounting` (`pages`,
+  `records`, `bytes`) up to and including its own page. A reading is charged before it is
+  delivered, so a read cancelled while the consumer's `next()` is pending can report bytes it
+  never delivered. A refused resume reads nothing and counts no page: when the `Warp` issued
+  its continuation, the receipt reports the aggregate of the receipt that issued it, a
+  snapshot that a later page can exceed; a continuation from another `Warp` reports the
+  default of one page with zero records. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
+  the `bytes` limit does not end it. A page reads the node record, then for each direction it
+  walks the directory pages, blocks and address pages of the node's adjacency selection index,
+  each when it reaches it, and reads each address page at most once per page. A member is one
+  add-dot. The page reads one edge record for each reached member and each edge that the member
+  names, so it can read the same edge record more than once: each reached member that names an
+  edge reads that edge's record. An edge that W writers added has one member for each writer,
+  so it costs up to W edge-record reads, unless a legacy shared add-dot (#1022) names it again
+  at another member of the same writer: each such member adds one read. The page also reads
+  the record of a removed edge. It does not read
+  the record of an incoming self-loop. It reads one endpoint record for each live edge it
+  reaches at that edge's first add-dot, except a self-loop. A page that has emitted its full
+  size walks on to the next member to tell a continued page from a complete one. This
+  read-ahead is 0 to 4 records: the next directory page of the direction, the first `in`
+  directory page, the next block, and that member's address page. It is 4 when the page's last
+  edge ends a full `out` directory page: a directory whose entry count is a multiple of 256
+  ends with an empty page, and the walk reads that page, then the first `in` directory page,
+  its first block and that member's address page. It is 0 when the member that gave the last
+  reading names another edge, or when the last reading ends a non-full `in` directory page. So
+  when the budget holds exactly the records of a full page, that page ends budget-exhausted,
+  with no continuation, if its read-ahead needs at least one record; if it needs none, the page
+  completes. An invalid page size
+  throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
+  the values `PageSize`, `CompleteCoverage`, `ContinuedCoverage`, `PageSizeContinuedCoverage`
+  and `GrantLimitedContinuedCoverage`, and the types
+  `PageContinuation` and `ReadAccounting`.
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
   setting gives its tests no network, so in that service no test can reach the host

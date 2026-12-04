@@ -1,6 +1,7 @@
 import type ObserverIdentity from '../domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../domain/api/OpticObservation.ts';
 import type OpticQuestion from '../domain/api/OpticQuestion.ts';
+import type PageContinuation from '../domain/api/PageContinuation.ts';
 import type Purpose from '../domain/api/Purpose.ts';
 import type ReadBudget from '../domain/api/ReadBudget.ts';
 import OpticError from '../domain/errors/OpticError.ts';
@@ -11,6 +12,7 @@ export type ObservedQuestion = {
   readonly purpose: Purpose;
   readonly budget: ReadBudget | null;
   readonly question: OpticQuestion;
+  readonly continuation?: PageContinuation | null;
 };
 
 /** What an observed handle asks of its Warp: the checked question, as the view's observer. */
@@ -19,6 +21,7 @@ export type ObservedWarpBackend = (request: {
   readonly purpose: Purpose;
   readonly budget: ReadBudget | null;
   readonly question: OpticQuestion;
+  readonly continuation?: PageContinuation | null;
 }) => Promise<OpticObservation>;
 
 const BACKENDS = new WeakMap<ObservedWarp, ObservedWarpBackend>();
@@ -38,5 +41,5 @@ export async function askObservedWarp(view: ObservedWarp, asked: ObservedQuestio
   if (backend === undefined) {
     throw new OpticError('Optic requires a handle from forObserver', { code: 'E_OPTIC_VIEW' });
   }
-  return await backend({ observer: view.observer, purpose: asked.purpose, budget: asked.budget, question: asked.question });
+  return await backend({ observer: view.observer, purpose: asked.purpose, budget: asked.budget, question: asked.question, continuation: asked.continuation ?? null });
 }

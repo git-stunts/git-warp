@@ -1,4 +1,5 @@
 import WarpReadRequestError from '../errors/WarpReadRequestError.ts';
+import type { EdgeIntentFields } from './Intent.ts';
 import ObserverIdentity from './ObserverIdentity.ts';
 import Purpose from './Purpose.ts';
 import ReadBudget from './ReadBudget.ts';
@@ -8,8 +9,10 @@ type WarpReadRequestFields = {
   readonly observer: ObserverIdentity;
   readonly purpose: Purpose;
   readonly question: string;
-  readonly subject: string;
+  readonly subject: string | null;
   readonly key: string | null;
+  /** The edge an edge question names; omitted or null for a node question. */
+  readonly edge?: EdgeIntentFields | null;
   readonly budget: ReadBudget | null;
 };
 
@@ -22,15 +25,39 @@ function validateIdentifiers(graph: string, question: string): void {
   }
 }
 
-function validateSubject(subject: string): void {
-  if (typeof subject !== 'string' || subject.length === 0) {
-    throw new WarpReadRequestError('A read request needs a non-empty subject');
+function isNonEmpty(value: string): boolean {
+  return typeof value === 'string' && value.length > 0;
+}
+
+/** A question names a node (`subject`) or an edge, never both. */
+function validateTarget(subject: string | null, edge: EdgeIntentFields | null): void {
+  if (edge === null) {
+    validateSubject(subject);
+    return;
+  }
+  if (subject !== null) {
+    throw new WarpReadRequestError('A read request names a subject or an edge, not both');
+  }
+  if (![edge.from, edge.to, edge.label].every(isNonEmpty)) {
+    throw new WarpReadRequestError('A read request edge needs a non-empty from, to and label');
   }
 }
 
-function validateKey(key: string | null): void {
-  if (key !== null && (typeof key !== 'string' || key.length === 0)) {
+function validateSubject(subject: string | null): void {
+  if (subject === null || !isNonEmpty(subject)) {
+    throw new WarpReadRequestError('A read request needs a non-empty subject or an edge');
+  }
+}
+
+function validateKey(key: string | null, edge: EdgeIntentFields | null): void {
+  if (key === null) {
+    return;
+  }
+  if (!isNonEmpty(key)) {
     throw new WarpReadRequestError('A read request key must be a non-empty string or null');
+  }
+  if (edge !== null) {
+    throw new WarpReadRequestError('A read request asks no property of an edge');
   }
 }
 
@@ -46,16 +73,21 @@ function validateScope(observer: ObserverIdentity, purpose: Purpose, budget: Rea
   }
 }
 
-function validateFields(fields: WarpReadRequestFields): void {
+function validateFields(fields: WarpReadRequestFields, edge: EdgeIntentFields | null): void {
   validateIdentifiers(fields.graph, fields.question);
-  validateSubject(fields.subject);
-  validateKey(fields.key);
+  validateTarget(fields.subject, edge);
+  validateKey(fields.key, edge);
   validateScope(fields.observer, fields.purpose, fields.budget);
 }
 
 /**
- * What the access boundary is asked to authorize before anything is read. It names the
- * exact question, so a port can grant one subject or property and refuse another.
+ * What the access boundary is asked to authorize before anything is read. For a node,
+ * property or edge question it names the exact target, so a port can grant one subject,
+ * property or edge and refuse another. An edges-around question (`node.edges-around/v1`)
+ * names only its centre node as `subject`; the port does not see each edge or neighbour,
+ * and a grant discloses the ID, label and liveness of every neighbour. An edge question
+ * (`edge.presence/v1`) discloses whether both endpoints are alive. A port decides on
+ * `question` as well as on the target.
  */
 export default class WarpReadRequest {
   readonly graph: string;
@@ -63,21 +95,25 @@ export default class WarpReadRequest {
   readonly purpose: Purpose;
   /** The versioned question, such as `node.property/v1`. */
   readonly question: string;
-  /** The node the question asks about. */
-  readonly subject: string;
-  /** The property the question asks about, or null when it asks about the node itself. */
+  /** The node the question asks about, or null when it asks about an edge. */
+  readonly subject: string | null;
+  /** The property the question asks about, or null when it asks about a node or an edge itself. */
   readonly key: string | null;
+  /** The edge the question asks about, named as a write names it, or null for a node question. */
+  readonly edge: Readonly<EdgeIntentFields> | null;
   /** The budget the caller asked for, or null to take the observer's default. */
   readonly budget: ReadBudget | null;
 
   constructor(fields: WarpReadRequestFields) {
-    validateFields(fields);
+    const edge = fields.edge ?? null;
+    validateFields(fields, edge);
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;
     this.question = fields.question;
     this.subject = fields.subject;
     this.key = fields.key;
+    this.edge = edge === null ? null : Object.freeze({ from: edge.from, to: edge.to, label: edge.label });
     this.budget = fields.budget;
     Object.freeze(this);
   }

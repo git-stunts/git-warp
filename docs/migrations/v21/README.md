@@ -200,6 +200,30 @@ adds the Optic read, reads keep `Runtime.open()`, `runtime.lane()`,
 | MCP `warp_lane_describe`, `warp_intent_write`, `warp_settlement_*` | Removed |
 | `inspectReceipt` on a write or join receipt | Refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`; see below |
 
+### Optic read receipts
+
+An Optic read settles to one receipt class per terminal status
+([#1052](https://github.com/git-stunts/git-warp/issues/1052)). Code that compared
+`receipt.status` with a string, or constructed an `OpticReceipt`, changes as follows:
+
+| Before | After |
+| --- | --- |
+| `receipt.status === 'completed'` | `receipt instanceof CompletedObservationReceipt` |
+| `receipt.status === 'cancelled'` | `receipt instanceof CancelledObservationReceipt` |
+| `receipt.status === 'refused'` | `receipt instanceof RefusedObservationReceipt` |
+| `receipt.status === 'failed'` | `receipt instanceof FailedObservationReceipt` |
+| `receipt.status === 'budget-exhausted'` | `receipt instanceof BudgetExhaustedObservationReceipt` |
+| `receipt.repairHints` on any receipt | `repairHints` on a `FailedObservationReceipt` only |
+| `new OpticReceipt({ status, ... })` | Construct a subclass, such as `new CompletedObservationReceipt({ ... })`. `OpticReceipt` is abstract in TypeScript; plain JavaScript can still call it, but the result has no `status` and is not frozen. A read makes its own receipt. |
+
+`status` stays on each receipt as a display name.
+
+An `OpticObservation` yields an `OpticAnswer`: an `OpticReading` for a node or
+property question, or an `OpticEdgeReading` for an edge question. Narrow each
+answer with `instanceof` before you read `subject`, `key` or `value`. A
+`WarpAccessPort` that reads `request.subject` must accept `null`: an edge
+question names its edge in `request.edge` and has no subject.
+
 ### Write attempt recovery
 
 v20 has no write attempt journal, so a v20 caller has nothing to migrate.
