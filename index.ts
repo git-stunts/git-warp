@@ -32,8 +32,8 @@ export { default as RefusedObservationReceipt } from './src/domain/api/RefusedOb
 export { default as FailedObservationReceipt } from './src/domain/api/FailedObservationReceipt.ts';
 export { default as BudgetExhaustedObservationReceipt } from './src/domain/api/BudgetExhaustedObservationReceipt.ts';
 export type { default as OpticObservation } from './src/domain/api/OpticObservation.ts';
-export type { default as OpticReading } from './src/domain/api/OpticReading.ts';
-export type { default as OpticEdgeReading } from './src/domain/api/OpticEdgeReading.ts';
+export { default as OpticReading } from './src/domain/api/OpticReading.ts';
+export { default as OpticEdgeReading } from './src/domain/api/OpticEdgeReading.ts';
 export type { OpticAnswer } from './src/domain/api/OpticAnswer.ts';
 export { default as PageSize } from './src/domain/api/PageSize.ts';
 export { default as CompleteCoverage } from './src/domain/api/CompleteCoverage.ts';

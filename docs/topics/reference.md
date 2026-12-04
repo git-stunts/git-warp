@@ -29,7 +29,7 @@ First-use product API: the `Warp` write and bounded `Optic` read surface with it
 
 ### Value exports
 
-Source: `index.ts`. Count: 27.
+Source: `index.ts`. Count: 29.
 
 ```text
 BudgetExhaustedObservationReceipt @ index.ts#L33
@@ -44,6 +44,8 @@ IndeterminateWriteReceipt @ index.ts#L53
 LoggerPort @ index.ts#L54
 ObserverIdentity @ index.ts#L22
 Optic @ index.ts#L19
+OpticEdgeReading @ index.ts#L36
+OpticReading @ index.ts#L35
 OpticReceipt @ index.ts#L27
 PageSize @ index.ts#L38
 Purpose @ index.ts#L23
@@ -63,7 +65,7 @@ WarpWriteGrant @ index.ts#L45
 
 ### Type exports
 
-Source: `index.ts`. Count: 52.
+Source: `index.ts`. Count: 50.
 
 ```text
 AuthoredWarp @ index.ts#L17
@@ -90,10 +92,8 @@ ObservedWarp @ index.ts#L21
 Observer @ index.ts#L73
 ObserverCardinality @ index.ts#L74
 OpticAnswer @ index.ts#L37
-OpticEdgeReading @ index.ts#L36
 OpticObservation @ index.ts#L34
 OpticQuery @ index.ts#L20
-OpticReading @ index.ts#L35
 OpticReceiptStatus @ index.ts#L28
 PageContinuation @ index.ts#L41
 ReadAccounting @ index.ts#L42

@@ -71,7 +71,7 @@ class PackedArtifactSmokeError extends Error {
 const mod = await import('@git-stunts/git-warp');
 
 const rootValues = Object.keys(mod).sort();
-const expectedRootValues = ['BudgetExhaustedObservationReceipt','CancelledObservationReceipt','CompleteCoverage','CompletedObservationReceipt','ContinuedCoverage','Coordinate','FailedObservationReceipt','GitStorage','IndeterminateWriteReceipt','LoggerPort','ObserverIdentity','Optic','OpticReceipt','PageSize','Purpose','ReadBudget','RefusedObservationReceipt','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
+const expectedRootValues = ['BudgetExhaustedObservationReceipt','CancelledObservationReceipt','CompleteCoverage','CompletedObservationReceipt','ContinuedCoverage','Coordinate','FailedObservationReceipt','GitStorage','IndeterminateWriteReceipt','LoggerPort','ObserverIdentity','Optic','OpticEdgeReading','OpticReading','OpticReceipt','PageSize','Purpose','ReadBudget','RefusedObservationReceipt','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
 if (rootValues.join() !== expectedRootValues.join()) {
   throw new PackedArtifactSmokeError(`package root values must be exactly ${expectedRootValues.join(', ')}; received ${rootValues.join(', ')}`);
 }
