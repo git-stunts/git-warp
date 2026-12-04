@@ -142,12 +142,17 @@ function missingOid(path: string, digit: string): string {
   return digit.repeat(git(path, ['rev-parse', '--show-object-format']) === 'sha256' ? 64 : 40);
 }
 
+/** The type of each object, or `missing`, from one `git cat-file` (#1341: not one process per object). */
+function objectTypes(path: string, oids: readonly string[]): string[] {
+  return git(path, ['cat-file', '--batch-check=%(objecttype)'], `${oids.join('\n')}\n`).split('\n').map((line) => line.endsWith(' missing') ? 'missing' : line);
+}
+
 describe.each(['sha1', 'sha256'])('shared observation custody on published git-cas (%s)', (format) => {
   it('resolves the oldest of more than 64 observations, with 129 writers and ancestors, after reopen and GC', async () => {
     const path = await fixture.repository(format);
     const first = await fixture.open(path, { limit: 80 });
     const heads = writerCommits(path, 129);
-    const ancestors = heads.map((head) => git(path, ['rev-parse', `${head}^`]));
+    const ancestors = git(path, ['rev-parse', ...heads.map((head) => `${head}^`)]).split('\n');
     const content = blob(path, 'retained content');
     const basis = basisTree(path, 'oldest', heads);
     const oldest = await retainRead(first.service, { basis, label: 'oldest', dependencies: [blobDependency(content)] });
@@ -164,9 +169,7 @@ describe.each(['sha1', 'sha256'])('shared observation custody on published git-c
     const reopened = await fixture.open(path, { limit: 80 });
     const coordinate = narrowed(ObservationCoordinate.parse(token), ObservationCoordinate);
     expect(narrowed(await reopened.service.resolve(coordinate), ResolvedObservation).core()).toEqual(oldest.core());
-    for (const commit of [...heads, ...ancestors]) {
-      expect(git(path, ['cat-file', '-t', commit])).toBe('commit');
-    }
+    expect(objectTypes(path, [...heads, ...ancestors])).toEqual(Array.from({ length: 2 * heads.length }, () => 'commit'));
     expect(git(path, ['cat-file', '-p', content])).toBe('retained content');
     expect(git(path, ['ls-tree', '--name-only', basis]).split('\n')).toEqual(['frontier', 'layout']);
     expect(narrowed(await reopened.service.resolve(newest.coordinate), ResolvedObservation).core()).toEqual(newest.core());

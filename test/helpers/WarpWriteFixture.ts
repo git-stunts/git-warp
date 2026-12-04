@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -71,11 +71,25 @@ export function git(path: string, args: readonly string[]): string {
 }
 
 export async function repository(): Promise<string> {
-  const path = await mkdtemp(join(tmpdir(), 'warp-writes-'));
+  const path = await seedRepository();
   directories.push(path);
+  return path;
+}
+
+/** A repository like {@link repository} that {@link disposeWarpFixtures} leaves: the caller removes it. */
+export async function seedRepository(): Promise<string> {
+  const path = await mkdtemp(join(tmpdir(), 'warp-writes-'));
   git(path, ['init', '--quiet']);
   git(path, ['config', 'user.name', 'Warp test']);
   git(path, ['config', 'user.email', 'warp@example.invalid']);
+  return path;
+}
+
+/** A copy of the closed repository at `seed`, removed with the rest, so a test changes only its own copy (#1341). */
+export async function copiedRepository(seed: string): Promise<string> {
+  const path = await mkdtemp(join(tmpdir(), 'warp-writes-'));
+  directories.push(path);
+  await cp(seed, path, { recursive: true });
   return path;
 }
 

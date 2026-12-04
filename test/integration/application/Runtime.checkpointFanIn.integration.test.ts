@@ -27,7 +27,20 @@ const COMMAND_TIMEOUT_MS = 60_000;
 const CASE_TIMEOUT_MS = 120_000;
 const CLI = fileURLToPath(new URL('../../../dist/bin/git-warp.js', import.meta.url));
 const READER = fileURLToPath(new URL('./fixtures/CheckpointFanInReader.ts', import.meta.url));
-const CASES = ['sha1', 'sha256'].flatMap(format => [63, 64, 65, 129].map(writers => ({ format, writers })));
+/*
+ * Invariant: a checkpoint names at most 64 parents, and every writer head stays reachable from it
+ * through bounded anchors, before and after GC. Smallest falsifying cases (#1341): SHA-1 at 64
+ * (the most parents one commit takes, with no anchor), 65 (the first anchor level and a remainder
+ * group of one) and 129 (three anchors, the last again a remainder of one), and SHA-256 at 65,
+ * which crosses the anchor edge with 64-hex object names. 63 heads sit under the edge like 64, and
+ * SHA-256 at 63, 64 and 129 repeat SHA-1 cases with no other format edge.
+ */
+const CASES = [
+  { format: 'sha1', writers: 64 },
+  { format: 'sha1', writers: 65 },
+  { format: 'sha1', writers: 129 },
+  { format: 'sha256', writers: 65 },
+];
 
 function checkpointDependencies(history: GitTimelineHistoryAdapter, cas: ContentAddressableStore) {
   return { history, cas, codec, crypto: new NodeCryptoAdapter(), commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC };
