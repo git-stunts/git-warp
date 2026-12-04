@@ -639,7 +639,7 @@ that the maintainer accepted for this release
   6,520.5 to 6,237.0 bytes per write (−4.35%). The added plane cost (+1,153.1) is smaller than the
   non-plane cost it removes (−1,436.6). Every representative workload stays within the 10%
   net-write stop: `history-8w` −25.45%, `margins` +5.01% and `edge-upsert` +8.25%. The hub diagnostics grow. At the writer limit, a newcomer
-  that sorts first writes 545,452 bytes against 186,752 (+192%), because it now rewrites three
+  that sorts first writes 545,650 bytes against 186,752 (+192%), because it now rewrites three
   directories instead of one. 4,096 successive newcomers write 2.91 times the bytes. A listed
   writer whose first edge comes from a populated node, goes into a populated node or uses a
   populated label also rewrites that index's directory from its entry onward, once for each
