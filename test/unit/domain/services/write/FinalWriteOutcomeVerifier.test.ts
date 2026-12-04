@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import RetainedWriteReceipt from '../../../../../src/domain/api/RetainedWriteReceipt.ts';
+import RetainedWriteCoreMismatchError from '../../../../../src/domain/errors/RetainedWriteCoreMismatchError.ts';
 import WriteOutcomeEvidenceMismatchError from '../../../../../src/domain/errors/WriteOutcomeEvidenceMismatchError.ts';
 import type { CustodyPhase } from '../../../../../src/domain/services/custody/CustodyVocabulary.ts';
 import ObservationAttemptId from '../../../../../src/domain/services/custody/ObservationAttemptId.ts';
@@ -32,7 +33,7 @@ import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../../src/infrastructure/
 import codec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import MemoryWriteAttemptJournal from '../../../../helpers/MemoryWriteAttemptJournal.ts';
 import { ScriptedCustody, ScriptedSupport } from '../../../../helpers/ScriptedObservationPorts.ts';
-import ScriptedWriterChain, { ATTEMPT, OTHER_COMMIT, OWN_COMMIT, PREDECESSOR, chainedAttemptRecord } from '../../../../helpers/ScriptedWriterChain.ts';
+import ScriptedWriterChain, { ATTEMPT, OTHER_COMMIT, OWN_COMMIT, PREDECESSOR, UnreadableWriterChain, chainedAttemptRecord } from '../../../../helpers/ScriptedWriterChain.ts';
 
 /**
  * #1074 review F-11: the verifier's answers for each kind of custody evidence, including the
@@ -82,6 +83,20 @@ class ScriptedEvidence extends ObservationCustodyService {
 
   override unretainable(): Promise<ObservationUnretainableReason | null | ObservationRefused | ObservationIndeterminate> {
     return Promise.resolve(this.unretainableAs);
+  }
+}
+
+/** A chain whose ref read fails with a defect, not with a typed host failure. */
+class DefectiveWriterChain extends ScriptedWriterChain {
+  readonly #defect: TypeError;
+
+  constructor(tip: string, defect: TypeError) {
+    super(tip);
+    this.#defect = defect;
+  }
+
+  override readRef(): Promise<string | null> {
+    return Promise.reject(this.#defect);
   }
 }
 
@@ -189,6 +204,45 @@ describe('a retained outcome names the commit custody retained (#1074 review F-1
     expect(await refusalOf(recovery.reconcile('alice', ATTEMPT))).toMatchObject({ claim: 'commit' });
     custody.resolved = resolvedAt(OWN_COMMIT);
     expect(await recovery.reconcile('alice', ATTEMPT)).toBeInstanceOf(RetainedWriteReceipt);
+  });
+
+  it('refuses a kept retained outcome whose record does not rebuild the core custody retained, and keeps the record', async () => {
+    const custody = new ScriptedEvidence();
+    custody.resolved = resolvedAt(OWN_COMMIT);
+    const journal = new MemoryWriteAttemptJournal();
+    await journal.finalize(chainedAttemptRecord(), new RetainedWriteOutcome({ commit: OWN_COMMIT, coordinate: COORDINATE }));
+    const recovery = new ConeWriteRecovery({
+      graph: 'g', clock: () => 1, journal, custody,
+      probe: new WritePublicationProbe({ graph: 'g', history: new ScriptedWriterChain(OWN_COMMIT), messages: DEFAULT_COMMIT_MESSAGE_CODEC }),
+      settlement: new ConeWriteSettlement({ graph: 'g', custody, journal }),
+    });
+
+    const refused = await refusalOf(recovery.reconcile('alice', ATTEMPT));
+
+    expect(refused).toBeInstanceOf(RetainedWriteCoreMismatchError);
+    expect(refused).toMatchObject({ attempt: ATTEMPT });
+    expect(journal.finalized.has(ATTEMPT)).toBe(true);
+  });
+});
+
+describe('the verifier on a chain it cannot read (#1074 review F-39)', () => {
+  it('leaves an unpublished outcome open when the host fails the chain read with a typed failure', async () => {
+    const verifier = new FinalWriteOutcomeVerifier({
+      graph: 'g', custody: new ScriptedEvidence(),
+      probe: new WritePublicationProbe({ graph: 'g', history: new UnreadableWriterChain(OWN_COMMIT), messages: DEFAULT_COMMIT_MESSAGE_CODEC }),
+    });
+
+    expect(await verifier.unpublished(chainedAttemptRecord(), new UnpublishedWriteOutcome('attempt-cancelled'))).toEqual(WriteOutcomeEvidence.unavailable(null));
+  });
+
+  it('rejects with the defect itself when the chain read fails with an untyped error', async () => {
+    const defect = new TypeError('the chain reader is broken');
+    const verifier = new FinalWriteOutcomeVerifier({
+      graph: 'g', custody: new ScriptedEvidence(),
+      probe: new WritePublicationProbe({ graph: 'g', history: new DefectiveWriterChain(OWN_COMMIT, defect), messages: DEFAULT_COMMIT_MESSAGE_CODEC }),
+    });
+
+    expect(await refusalOf(verifier.unpublished(chainedAttemptRecord(), new UnpublishedWriteOutcome('attempt-cancelled')))).toBe(defect);
   });
 });
 

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
 import WarpAccessDenied from '../../../src/domain/api/WarpAccessDenied.ts';
-import type WarpWriteGrant from '../../../src/domain/api/WarpWriteGrant.ts';
+import WarpWriteGrant from '../../../src/domain/api/WarpWriteGrant.ts';
+import type WarpWriteRequest from '../../../src/domain/api/WarpWriteRequest.ts';
 import WriterFrontierLimit from '../../../src/domain/services/write/WriterFrontierLimit.ts';
 import GitWritePublicationHistoryAdapter from '../../../src/infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import * as fixture from '../../helpers/WarpWriteFixture.ts';
@@ -77,5 +78,52 @@ describe('Warp write attempts and staging by grant (#1074)', () => {
     const warp = await fixture.open(await fixture.repository(), { clock: CLOCK }, new NonGrantAccess());
 
     expect(await warp.as('alice').attempts()).toEqual(new WarpAccessDenied('the access boundary gave no grant'));
+  });
+});
+
+/** An access port that grants the first write it is asked about, then answers each later ask with `later`. */
+class ChangingAccess extends fixture.TestAccess {
+  readonly #later: () => WarpWriteGrant | WarpAccessDenied;
+  #asked = 0;
+
+  constructor(later: () => WarpWriteGrant | WarpAccessDenied) {
+    super();
+    this.#later = later;
+  }
+
+  override authorizeWrite(request: WarpWriteRequest): Promise<WarpWriteGrant | WarpAccessDenied> {
+    this.#asked += 1;
+    return this.#asked === 1 ? super.authorizeWrite(request) : Promise.resolve(this.#later());
+  }
+}
+
+describe('Warp write authority at submission and at arming (#1074)', () => {
+  it('refuses a denied writer\'s write with the access port\'s cause, and publishes nothing', async () => {
+    const path = await fixture.repository();
+    const warp = await fixture.open(path, { clock: CLOCK }, new fixture.TestAccess(['mallory']));
+
+    expect(fixture.unpublished(await warp.as('mallory').execute(intent.node.add({ subject: 'n' }))).cause)
+      .toBe('access-denied: this writer may not write');
+    expect(fixture.tip(path, 'mallory')).toBeNull();
+  });
+
+  it('refuses a write whose access answer is not a grant, as a denial', async () => {
+    const warp = await fixture.open(await fixture.repository(), { clock: CLOCK }, new NonGrantAccess());
+
+    expect(fixture.unpublished(await warp.as('alice').execute(intent.node.add({ subject: 'n' }))).cause)
+      .toBe('access-denied: the access boundary gave no grant');
+  });
+
+  it('refuses a write whose grant changed before it could arm', async () => {
+    const access = new ChangingAccess(() => new WarpWriteGrant({ authority: 'test:another', budget: { records: 9, bytes: 9999, work: 9 } }));
+    const warp = await fixture.open(await fixture.repository(), { clock: CLOCK }, access);
+
+    expect(fixture.unpublished(await warp.as('alice').execute(intent.node.add({ subject: 'n' }))).cause).toBe('authority-changed');
+  });
+
+  it('refuses a write whose authority was revoked before it could arm', async () => {
+    const warp = await fixture.open(await fixture.repository(), { clock: CLOCK }, new ChangingAccess(() => new WarpAccessDenied('grant expired')));
+
+    expect(fixture.unpublished(await warp.as('alice').execute(intent.node.add({ subject: 'n' }))).cause).toBe('access-denied: grant expired');
   });
 });

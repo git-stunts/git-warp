@@ -11,6 +11,7 @@ import ObservationQuestion from '../../../../../src/domain/services/custody/Obse
 import ObservationWritePremise from '../../../../../src/domain/services/custody/ObservationWritePremise.ts';
 import FinalizedWriteAttempt from '../../../../../src/domain/services/write/FinalizedWriteAttempt.ts';
 import RetainedWriteOutcome from '../../../../../src/domain/services/write/RetainedWriteOutcome.ts';
+import UnpublishedWriteCause from '../../../../../src/domain/services/write/UnpublishedWriteCause.ts';
 import UnpublishedWriteOutcome from '../../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
 import UnretainedWriteOutcome from '../../../../../src/domain/services/write/UnretainedWriteOutcome.ts';
 import WriteAttemptRecord from '../../../../../src/domain/services/write/WriteAttemptRecord.ts';
@@ -80,6 +81,12 @@ describe('final write outcomes (#1074 decision A)', () => {
     expect(new UnpublishedWriteOutcome('x'.repeat(64 * 1024)).cause).toHaveLength(64 * 1024);
     expect(new UnpublishedWriteOutcome('\u00e9'.repeat(4096)).cause).toBe('\u00e9'.repeat(4096));
     expect(refusal(() => new UnpublishedWriteOutcome(''))).toMatchObject({ code: 'E_WRITE_OUTCOME' });
+  });
+
+  it('refuses an empty unpublished cause to check, and freezes a cause it holds (#1074 review F-26)', () => {
+    expect(refusal(() => new UnpublishedWriteCause(''))).toMatchObject({ code: 'E_WRITE_OUTCOME', message: 'An unpublished write cause is not empty' });
+    expect(new UnpublishedWriteCause('attempt-cancelled').text).toBe('attempt-cancelled');
+    expect(Object.isFrozen(new UnpublishedWriteCause('attempt-cancelled'))).toBe(true);
   });
 
   it.each(['settlement-refused', 'settlement-unacknowledged', 'settlement-unverified'] as const)(
