@@ -68,6 +68,10 @@ class EndlessChain implements WritePublicationHistory {
     this.listed += range.limit;
     return Promise.resolve(Array.from({ length: range.limit }, () => TIP));
   }
+
+  isAncestor(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
 }
 
 const LOST_PREDECESSOR = 'e'.repeat(40);

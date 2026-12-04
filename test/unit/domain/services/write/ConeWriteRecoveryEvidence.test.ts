@@ -66,6 +66,11 @@ class PublishedChain implements WritePublicationHistory {
   firstParentsSince(): Promise<readonly string[]> {
     return Promise.resolve([OWN_COMMIT]);
   }
+
+  /** Only the tip and its predecessor are on this chain. */
+  isAncestor(ancestor: string, descendant: string): Promise<boolean> {
+    return Promise.resolve(descendant === OWN_COMMIT && (ancestor === OWN_COMMIT || ancestor === PREDECESSOR));
+  }
 }
 
 /** A chain no ask may read: the record already names the commit. */
@@ -271,9 +276,11 @@ async function finalizedWith(outcome: FinalWriteOutcome): Promise<MemoryWriteAtt
 }
 
 describe('ConeWriteRecovery answers a finalized outcome on every ask (#1074, 2026-12-02 ruling)', () => {
-  it('rebuilds the same unpublished receipt each time, with the repair hints of its cause, reading neither custody nor the chain', async () => {
+  it('rebuilds the same unpublished receipt each time, with the repair hints of its cause, once custody shows it was never reserved (review F-11)', async () => {
     const journal = await finalizedWith(new UnpublishedWriteOutcome('retention-capacity-exhausted'));
-    const recovery = recoveryOver(journal, new UnreadChain(), unavailableLedger());
+    const ledger = new ScriptedCustody();
+    ledger.inspected = new CustodyRefused('not-reserved');
+    const recovery = recoveryOver(journal, new UnreadChain(), ledger);
 
     const first = await recovery.reconcile('alice', ATTEMPT);
     const again = await recovery.reconcile('alice', ATTEMPT);
@@ -285,9 +292,9 @@ describe('ConeWriteRecovery answers a finalized outcome on every ask (#1074, 202
     expect(journal.finalized.get(ATTEMPT)?.sequence).toBe(1);
   });
 
-  it('rebuilds the same final unretained receipt each time, naming no attempt', async () => {
+  it('rebuilds the same final unretained receipt each time, naming no attempt, once the chain and custody establish it (review F-11)', async () => {
     const journal = await finalizedWith(new UnretainedWriteOutcome({ commit: OWN_COMMIT, retention: 'evidence-too-large' }));
-    const recovery = recoveryOver(journal, new UnreadChain(), unavailableLedger());
+    const recovery = recoveryOver(journal, new PublishedChain(), armedUnsettledLedger());
 
     const first = unretained(await recovery.reconcile('alice', ATTEMPT));
 

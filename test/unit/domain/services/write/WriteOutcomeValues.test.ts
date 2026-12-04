@@ -47,7 +47,7 @@ describe('a finalized write attempt (#1074 decision A)', () => {
   });
 
   it('refuses an outcome that is not one of the three final outcome types, even one of the same shape', () => {
-    expect(refusal(() => new FinalizedWriteAttempt({ record: RECORD, sequence: 1, outcome: { cause: 'stale-predecessor' } })))
+    expect(refusal(() => new FinalizedWriteAttempt({ record: RECORD, sequence: 1, outcome: { cause: 'stale-predecessor', successor: null } })))
       .toMatchObject({ code: 'E_WRITE_OUTCOME', message: 'A finalized write attempt holds a final outcome' });
   });
 
@@ -68,6 +68,12 @@ describe('a finalized write attempt (#1074 decision A)', () => {
 describe('final write outcomes (#1074 decision A)', () => {
   it('refuses an unpublished outcome with no cause', () => {
     expect(refusal(() => new UnpublishedWriteOutcome(''))).toMatchObject({ code: 'E_WRITE_OUTCOME' });
+  });
+
+  it('names a successor only by its full commit id (review F-11)', () => {
+    expect(new UnpublishedWriteOutcome('stale-predecessor', COMMIT).successor).toBe(COMMIT);
+    expect(new UnpublishedWriteOutcome('stale-predecessor').successor).toBeNull();
+    expect(refusal(() => new UnpublishedWriteOutcome('stale-predecessor', 'c'.repeat(12)))).toMatchObject({ code: 'E_WRITE_OUTCOME' });
   });
 
   it('holds a cause of up to 1,024 UTF-8 bytes, so a finalized record has a known largest size (#1074 review F-3)', () => {

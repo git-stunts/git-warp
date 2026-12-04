@@ -9,6 +9,7 @@ export type WriterChainHistory = {
   readRef(ref: string): Promise<string | null>;
   getNodeInfo(sha: string): Promise<NodeInfo>;
   logNodes(options: LogNodesOptions): Promise<string>;
+  isAncestor(potentialAncestor: string, descendant: string): Promise<boolean>;
 };
 
 /**
@@ -30,6 +31,10 @@ export default class GitWritePublicationHistoryAdapter implements WritePublicati
 
   async getNodeInfo(sha: string): Promise<NodeInfo> {
     return await this.#history.getNodeInfo(sha);
+  }
+
+  async isAncestor(ancestor: string, descendant: string): Promise<boolean> {
+    return await this.#history.isAncestor(ancestor, descendant);
   }
 
   async firstParentsSince(range: { readonly tip: string; readonly stopAt: string | null; readonly limit: number }): Promise<readonly string[]> {

@@ -230,10 +230,9 @@ export default class ObservationCustodyService {
   }
 
   /**
-   * The outcome of a settled attempt, rebuilt from retained evidence and its identity.
-   * This is how a producer that lost an acknowledgement, or its process, gets a token
-   * back. It completes storage first, so settlement evidence pinned just before a
-   * crash is found. Unverified evidence may be a transient read failure, so may be retried.
+   * The outcome of a settled attempt, rebuilt from retained evidence and its identity. This is how a producer
+   * that lost an acknowledgement, or its process, gets a token back. It completes storage first, so settlement
+   * evidence pinned just before a crash is found. Unverified evidence may be a transient read failure, so may be retried.
    */
   async recoverCoordinate(identity: ObservationCustodyIdentity): Promise<RetainedObservation | ObservationPublicationFailed | ObservationRefused | ObservationIndeterminate> {
     return await this.#recovery.recoverCoordinate(identity);
@@ -261,6 +260,17 @@ export default class ObservationCustodyService {
     }
     await this.#releaseConstruction(identity);
     return new ObservationReconciled('cancelled');
+  }
+
+  /** The custody identity of an attempt, derived as `resume` derives it; nothing is read or reserved. */
+  async identityOf(attemptId: ObservationAttemptId, bindings: ObservationBindings): Promise<ObservationCustodyIdentity> {
+    return (await this.#attemptOf(attemptId, bindings)).identity;
+  }
+
+  /** The ledger phase of an attempt, only read: unlike `resume`, it never reserves an attempt it does not hold. */
+  async phaseOf(identity: ObservationCustodyIdentity): Promise<CustodyPhase | ObservationRefused | ObservationIndeterminate> {
+    const inspected = await this.#custody.inspect(identity);
+    return inspected instanceof CustodyInspection ? inspected.phase : failureOf(inspected, 'reservation');
   }
 
   /** Whether resolved evidence holds exactly `core`, byte for byte as settling it would have kept it. */

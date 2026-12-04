@@ -60,6 +60,7 @@ describe('the write attempt record codec keeps every final outcome (#1074 decisi
     ['retained', new RetainedWriteOutcome({ commit: COMMIT, coordinate: new ObservationCoordinate({ attemptId: ATTEMPT, binding: DIGEST, record: DIGEST }) })],
     ['unretained', new UnretainedWriteOutcome({ commit: COMMIT, retention: 'evidence-undecodable' })],
     ['unpublished', new UnpublishedWriteOutcome('stale-predecessor')],
+    ['unpublished, with the successor the chain showed (review F-11)', new UnpublishedWriteOutcome('stale-predecessor', COMMIT)],
   ])('reads a finalized record with a %s outcome back as it was saved', (_kind, outcome) => {
     const finalized = new FinalizedWriteAttempt({ record: RECORD, sequence: 3, outcome });
 
@@ -74,6 +75,7 @@ describe('the write attempt record codec refuses what the domain will not hold (
 
   it('reads an outcome whose commit is not a full object id as no record', () => {
     expect(records.decode(layout3(['unretained', 'c'.repeat(12), 'settlement-conflict']))).toBeNull();
+    expect(records.decode(layout3(['unpublished', 'stale-predecessor', 'c'.repeat(12)]))).toBeNull();
   });
 
   it('reads bytes that do not decode as no record', () => {

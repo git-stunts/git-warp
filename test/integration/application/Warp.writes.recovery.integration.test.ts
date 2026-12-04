@@ -187,10 +187,10 @@ describe('recovery of a write custody reports not settled', () => {
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({}) }), ref)).toEqual({ receipt: 'RetainedWriteReceipt', races: [['bob']] });
   });
 
-  it('answers a final unretained outcome too large to retain, refused whole: the record stays pending and answers the same again', async () => {
+  it('answers a final unretained outcome too large to retain, finalizes it within the 5 MiB record limit, and answers the same again', async () => {
     const path = await repository();
     const ref = await unsettled(path);
-    // Over custody's 4 MiB page, so custody can never hold it, and over the 64 KiB a retained outcome may hold.
+    // Over custody's 4 MiB page, so custody can never hold it, and within the 5 MiB a finalized record may hold (review F-3).
     rewrite(path, ref, { occurrences: [[0, 'x'.repeat(4_600_000)]] });
     const attempt = ref.split('/').at(-1) ?? '';
 
@@ -199,7 +199,8 @@ describe('recovery of a write custody reports not settled', () => {
 
     expect(answer instanceof UnretainedWriteReceipt ? [answer.retention, answer.attempt] : answer).toEqual(['evidence-too-large', null]);
     expect(again).toEqual(answer);
-    expect(attemptRefs(path)).toEqual([ref]);
+    // The second ask was answered from the ledger, once the chain and custody established the outcome (review F-11).
+    expect(attemptRefs(path)).toEqual([]);
   });
 });
 

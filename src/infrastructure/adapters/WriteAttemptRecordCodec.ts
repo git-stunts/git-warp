@@ -43,7 +43,7 @@ const storedRaceSchema = z.union([
 const storedOutcomeSchema = z.union([
   z.tuple([z.literal('retained'), z.string(), z.string()]),
   z.tuple([z.literal('unretained'), z.string(), z.enum(['evidence-too-large', 'evidence-undecodable', 'settlement-conflict'])]),
-  z.tuple([z.literal('unpublished'), z.string()]),
+  z.tuple([z.literal('unpublished'), z.string(), z.string().nullable()]),
 ]);
 
 const attemptFields = {
@@ -184,7 +184,7 @@ function longestOutcomes(): readonly FinalWriteOutcome[] {
   return [
     new RetainedWriteOutcome({ commit: LONGEST_COMMIT, coordinate }),
     ...(['evidence-too-large', 'evidence-undecodable', 'settlement-conflict'] as const).map((retention) => new UnretainedWriteOutcome({ commit: LONGEST_COMMIT, retention })),
-    new UnpublishedWriteOutcome('x'.repeat(WRITE_OUTCOME_CAUSE_BYTES)),
+    new UnpublishedWriteOutcome('x'.repeat(WRITE_OUTCOME_CAUSE_BYTES), LONGEST_COMMIT),
   ];
 }
 
@@ -200,12 +200,12 @@ function storedOutcomeOf(outcome: FinalWriteOutcome): StoredOutcome {
   if (outcome instanceof RetainedWriteOutcome) {
     return ['retained', outcome.commit, outcome.coordinate.toString()];
   }
-  return outcome instanceof UnretainedWriteOutcome ? ['unretained', outcome.commit, outcome.retention] : ['unpublished', outcome.cause];
+  return outcome instanceof UnretainedWriteOutcome ? ['unretained', outcome.commit, outcome.retention] : ['unpublished', outcome.cause, outcome.successor];
 }
 
 function outcomeOf(stored: StoredOutcome): FinalWriteOutcome {
   if (stored[0] === 'unpublished') {
-    return new UnpublishedWriteOutcome(stored[1]);
+    return new UnpublishedWriteOutcome(stored[1], stored[2]);
   }
   if (stored[0] === 'unretained') {
     return new UnretainedWriteOutcome({ commit: stored[1], retention: stored[2] });

@@ -12,6 +12,7 @@ function adapterOver(output: string): { readonly adapter: GitWritePublicationHis
     readRef: (ref) => Promise.resolve(ref === 'refs/x' ? TIP : null),
     getNodeInfo: (sha): Promise<NodeInfo> => Promise.resolve({ sha, message: 'm', author: 'a', date: 'd', parents: [] }),
     logNodes,
+    isAncestor: (ancestor, descendant) => Promise.resolve(ancestor === PREDECESSOR && descendant === TIP),
   };
   return { adapter: new GitWritePublicationHistoryAdapter(history), logNodes };
 }
@@ -37,10 +38,12 @@ describe('GitWritePublicationHistoryAdapter', () => {
     await expect(adapter.firstParentsSince({ tip: TIP, stopAt: PREDECESSOR, limit: 3 })).rejects.toBeInstanceOf(AdapterValidationError);
   });
 
-  it('reads refs and commits through the history it wraps', async () => {
+  it('reads refs, commits and ancestry through the history it wraps', async () => {
     const { adapter } = adapterOver('');
 
     await expect(adapter.readRef('refs/x')).resolves.toBe(TIP);
     await expect(adapter.getNodeInfo(TIP)).resolves.toMatchObject({ sha: TIP });
+    await expect(adapter.isAncestor(PREDECESSOR, TIP)).resolves.toBe(true);
+    await expect(adapter.isAncestor(TIP, PREDECESSOR)).resolves.toBe(false);
   });
 });

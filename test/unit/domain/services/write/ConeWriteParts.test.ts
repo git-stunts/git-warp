@@ -89,6 +89,7 @@ function probe(fields: {
       readRef: () => Promise.resolve(fields.tip === undefined ? OID : fields.tip),
       getNodeInfo: (sha) => Promise.resolve({ sha, message: 'm', author: 'a', date: 'd', parents: [...(fields.parents ?? [PARENT])] }),
       firstParentsSince: () => Promise.resolve([OID]),
+      isAncestor: () => Promise.resolve(true),
     },
   });
 }
@@ -150,7 +151,7 @@ describe('WritePublicationProbe', () => {
 
   it('tells its own commit from another that took its place', async () => {
     await expect(probe({}).locate(recordOf())).resolves.toEqual({ kind: 'own', commit: OID });
-    await expect(probe({ decode: () => ({ graph: 'g', writer: 'alice', publicationAttempt: 'f'.repeat(32) }) }).locate(recordOf())).resolves.toEqual({ kind: 'other' });
+    await expect(probe({ decode: () => ({ graph: 'g', writer: 'alice', publicationAttempt: 'f'.repeat(32) }) }).locate(recordOf())).resolves.toEqual({ kind: 'other', commit: OID });
   });
 });
 
