@@ -147,7 +147,7 @@ async function openPath(fields: {
 }): Promise<OpenedPath> {
   const { graph, git, ports, overrides, storage, content, hosts, logger } = fields;
   const cone = await openCone({ graph, git, ports, storage });
-  const lowering = new ConeWriteLowering({ graph, cone: cone.basis, content, crypto: ports.crypto, writers: new WriterFrontierLimit(WARP_WRITER_LIMIT), openPatch: async (writer) => await (await hosts(writer)).createPatch() });
+  const lowering = new ConeWriteLowering({ graph, cone: cone.basis, content, crypto: ports.crypto, writers: new WriterFrontierLimit(overrides.writers ?? WARP_WRITER_LIMIT), openPatch: async (writer) => await (await hosts(writer)).createPatch() });
   const custody = await custodyOrRelease(cone, async () => await openCustodyService({ graph, git, ports, overrides }));
   const journal = new GitWriteAttemptJournalAdapter({ graph, history: git.history, codec: ports.codec, custodyCodec: new ObservationCustodyCborCodec(ports.codec) });
   const probe = new WritePublicationProbe({ graph, history: new GitWritePublicationHistoryAdapter(git.history), messages: ports.commitMessageCodec });

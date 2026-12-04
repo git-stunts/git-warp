@@ -11,11 +11,13 @@ export type WarpCompositionOverrideOptions = {
   readonly clock?: () => number;
   readonly wrapCustody?: (custody: ObservationCustodyPort) => ObservationCustodyPort;
   readonly limit?: number;
+  /** The most writers a graph admits, in place of the production writer limit (#1329). */
+  readonly writers?: number;
 };
 
 type OverrideFunction = NonNullable<WarpCompositionOverrideOptions['attempts' | 'clock' | 'wrapCustody']>;
 
-const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['attempts', 'clock', 'wrapCustody', 'limit']);
+const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['attempts', 'clock', 'wrapCustody', 'limit', 'writers']);
 const OVERRIDES_CODE = 'E_WARP_COMPOSITION_OVERRIDES';
 
 /**
@@ -31,18 +33,21 @@ export default class WarpCompositionOverrides {
   readonly clock: (() => number) | undefined;
   readonly wrapCustody: ((custody: ObservationCustodyPort) => ObservationCustodyPort) | undefined;
   readonly limit: number | undefined;
+  readonly writers: number | undefined;
 
   constructor(options: WarpCompositionOverrideOptions) {
     requirePlainOptions(options);
-    const { attempts, clock, wrapCustody, limit } = options;
+    const { attempts, clock, wrapCustody, limit, writers } = options;
     requireFunction(attempts, 'attempts');
     requireFunction(clock, 'clock');
     requireFunction(wrapCustody, 'wrapCustody');
-    requireLimit(limit);
+    requireCount(limit, 'limit');
+    requireCount(writers, 'writers');
     this.attempts = attempts === undefined ? undefined : new MintedAttemptSource(attempts);
     this.clock = clock;
     this.wrapCustody = wrapCustody;
     this.limit = limit;
+    this.writers = writers;
     Object.freeze(this);
   }
 
@@ -62,7 +67,7 @@ export default class WarpCompositionOverrides {
 
 function requirePlainOptions(options: WarpCompositionOverrideOptions): void {
   if (!isPlainObject(options) || !Object.keys(options).every((key) => KNOWN_OPTIONS.has(key))) {
-    throw new WarpError('Composition overrides must be a plain object naming only attempts, clock, wrapCustody and limit', OVERRIDES_CODE);
+    throw new WarpError('Composition overrides must be a plain object naming only attempts, clock, wrapCustody, limit and writers', OVERRIDES_CODE);
   }
 }
 
@@ -80,8 +85,8 @@ function requireFunction(value: OverrideFunction | undefined, name: string): voi
   }
 }
 
-function requireLimit(limit: number | undefined): void {
-  if (limit !== undefined && !(Number.isSafeInteger(limit) && limit > 0)) {
-    throw new WarpError('Composition override limit must be a positive safe integer', OVERRIDES_CODE);
+function requireCount(count: number | undefined, name: string): void {
+  if (count !== undefined && !(Number.isSafeInteger(count) && count > 0)) {
+    throw new WarpError(`Composition override ${name} must be a positive safe integer`, OVERRIDES_CODE);
   }
 }

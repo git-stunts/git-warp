@@ -15,6 +15,7 @@ import { CborPatchJournalAdapter } from '../../src/infrastructure/adapters/CborP
 import GitCasAssetStorageAdapter from '../../src/infrastructure/adapters/GitCasAssetStorageAdapter.ts';
 import GitTimelineHistoryAdapter from '../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import codec from '../../src/infrastructure/codecs/CborCodec.ts';
+import type { WarpCompositionOverrideOptions } from '../../testing.ts';
 import * as fixture from './WarpWriteFixture.ts';
 import { importPool, PoolChainPattern, type PoolWriter } from './WriterPoolImport.ts';
 
@@ -85,18 +86,19 @@ export async function appendPool(path: string, pool: readonly string[]): Promise
  * checkpoint each write and each reading first checks every writer's head for retired
  * patches, two more Git processes for each writer chain: at 4,095 writer chains a write
  * started about 12,550 Git processes, and starts about 4,360 with it (#1197 fixture cost).
+ * Its Warps open with `overrides`, such as the writer limit of the test (#1329).
  */
-export async function seedRepository(pool: readonly string[]): Promise<string> {
+export async function seedRepository(pool: readonly string[], overrides: WarpCompositionOverrideOptions = {}): Promise<string> {
   const path = await scratchDirectory('writer-chain-seed-');
   fixture.git(path, ['init', '--quiet']);
   fixture.git(path, ['config', 'user.name', 'Warp test']);
   fixture.git(path, ['config', 'user.email', 'warp@example.invalid']);
-  const first = await fixture.openSwept(path);
+  const first = await fixture.openSwept(path, overrides);
   fixture.retained(await first.as(EXISTING_WRITER).execute(intent.node.add({ subject: 'seed' })));
   await first.close();
   await appendPool(path, pool);
   await fixture.checkpointed(path);
-  const folding = await fixture.open(path);
+  const folding = await fixture.open(path, overrides);
   fixture.retained(await folding.as(EXISTING_WRITER).execute(intent.node.add({ subject: 'pool-folded' })));
   await folding.close();
   return path;
@@ -140,9 +142,9 @@ export function outcome(receipt: WriteReceipt): string {
   return receipt instanceof UnpublishedWriteReceipt ? `unpublished: ${receipt.cause}` : receipt.constructor.name;
 }
 
-/** A Warp opened on `path` writes once as `writer`, and closes. */
-export async function writeOnce(path: string, writer: string, subject: string): Promise<string> {
-  const warp = await fixture.open(path);
+/** A Warp opened on `path` with `overrides` writes once as `writer`, and closes. */
+export async function writeOnce(path: string, writer: string, subject: string, overrides: WarpCompositionOverrideOptions = {}): Promise<string> {
+  const warp = await fixture.open(path, overrides);
   const written = outcome(await warp.as(writer).execute(intent.node.add({ subject })));
   await warp.close();
   return written;

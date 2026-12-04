@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import type { WriteReceipt } from '../../../index.ts';
-import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
 import { encodeDot, Dot } from '../../../src/domain/crdt/Dot.ts';
 import ConeBasis from '../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
@@ -24,34 +23,44 @@ import * as seeds from '../../helpers/WriterChainSeed.ts';
 
 /**
  * Every route by which a clone's writer frontier passes the writer limit (#1197, section 2),
- * on the production path with the production limits and real writer chains. The golden
- * promise is the same for every route: afterwards an existing writer writes, and writes
- * again through a Warp opened anew on the same repository. Route 3 (already admitted) also
- * carries the section 2e evidence for frontier anchors: readings over the admitted history
- * do not change, no writer chain, dot, tombstone or receipt is lost, and a writer whose
- * head was folded writes again.
+ * on the production path with real writer chains. The writer limit is the one setting
+ * changed: every Warp here opens with a writer limit of {@link LIMIT} through the `/testing`
+ * composition override (#1329), so the routes need a few writer chains, not 4,095. The
+ * guarantees do not depend on the number; the edge case shows that the override reached the
+ * write path, because the refusal comes at {@link LIMIT} writers. The golden promise is the
+ * same for every route: afterwards an existing writer writes, and writes again through a
+ * Warp opened anew on the same repository. Route 3 (already admitted) also carries the
+ * section 2e evidence for frontier anchors: readings over the admitted history do not
+ * change, no writer chain, dot, tombstone or receipt is lost, and a writer whose head was
+ * folded writes again.
  *
  * One seed repository holds `LIMIT - 1` real writer chains, every one folded and
  * checkpointed; each route runs on its own copy.
  */
-const LIMIT = WARP_WRITER_LIMIT;
+const LIMIT = 2;
+const OVERRIDES = { writers: LIMIT };
 const EXISTING = seeds.EXISTING_WRITER;
 const POOL = seeds.poolOf(LIMIT - 2);
-const SEED_TIMEOUT_MS = 480_000;
-const CASE_TIMEOUT_MS = 240_000;
+const SEED_TIMEOUT_MS = 60_000;
+const CASE_TIMEOUT_MS = 30_000;
+/** The Git processes one write starts whatever the number of writer chains: 208 at one chain (#1329). */
+const WRITE_FIXED_PROCESSES = 300;
+/** The Git processes the seed starts whatever the number of writer chains: 460 at one chain (#1329). */
+const SEED_FIXED_PROCESSES = 600;
 /**
- * Git processes one write on a copy of the seed may start: 1.5 for each writer chain. The
- * write reads each writer's head once, about 4,360 processes; on a seed without its
- * checkpoint it read each head three times, about 12,550 (#1197 fixture cost).
+ * Git processes one write on a copy of the seed may start: a fixed cost, plus 1.5 for each
+ * writer chain. The write reads each writer's head once; on a seed without its checkpoint it
+ * read each head three times (#1197 fixture cost). At {@link LIMIT} writers the fixed cost
+ * dominates the count, so this bound no longer shows the cost for each writer chain.
  */
-const WRITE_PROCESS_BOUND = Math.floor(1.5 * (LIMIT - 1));
+const WRITE_PROCESS_BOUND = WRITE_FIXED_PROCESSES + Math.floor(1.5 * (LIMIT - 1));
 /**
- * Git processes the seed may start: 10 for each writer chain. It starts about 8.2 today (33,608
- * for 4,095 chains); appending the pool through the journal, one chain at a time, adds 28,660.
+ * Git processes the seed may start: a fixed cost, plus 10 for each writer chain. Appending
+ * the pool through the journal, one chain at a time, cost about 7 more for each chain. At
+ * {@link LIMIT} writers the fixed cost dominates the count, as for one write.
  */
-const SEED_PROCESS_BOUND = 10 * (LIMIT - 1);
-/** Removing the seed and its copies, thousands of objects each, outlasts the default hook timeout on a CI runner. */
-const CLEANUP_TIMEOUT_MS = 120_000;
+const SEED_PROCESS_BOUND = SEED_FIXED_PROCESSES + 10 * (LIMIT - 1);
+const CLEANUP_TIMEOUT_MS = 30_000;
 
 let seed = '';
 let seedProcesses = 0;
@@ -93,8 +102,8 @@ async function advancedWriters(path: string): Promise<number> {
 /** The existing writer writes, then writes again through a Warp opened anew on the same repository. */
 async function writesAcrossReopen(path: string): Promise<readonly string[]> {
   return [
-    await seeds.writeOnce(path, EXISTING, 'after-the-route'),
-    await seeds.writeOnce(path, EXISTING, 'after-the-reopen'),
+    await seeds.writeOnce(path, EXISTING, 'after-the-route', OVERRIDES),
+    await seeds.writeOnce(path, EXISTING, 'after-the-reopen', OVERRIDES),
   ];
 }
 
@@ -142,7 +151,7 @@ async function heldOrSettled(latch: CallLatch, write: Promise<WriteReceipt>): Pr
 
 beforeAll(async () => {
   seedProcesses = await gitProcesses(async () => {
-    seed = await seeds.seedRepository(POOL);
+    seed = await seeds.seedRepository(POOL, OVERRIDES);
   });
 }, SEED_TIMEOUT_MS);
 
@@ -156,9 +165,8 @@ it('seeds one writer chain fewer than the limit, every one folded', async () => 
 }, CASE_TIMEOUT_MS);
 
 it(`keeps the seed to at most ${SEED_PROCESS_BOUND} Git processes (#1197 fixture cost)`, () => {
+  // gitProcesses throws when it counts no Git process, so a blind counter cannot pass.
   expect(seedProcesses, `Git processes to seed ${LIMIT - 1} writer chains`).toBeLessThanOrEqual(SEED_PROCESS_BOUND);
-  // A floor, so a counter that misses Git starts cannot pass: the seed's checkpoint reads every writer ref.
-  expect(seedProcesses, 'Git processes the counter saw while seeding').toBeGreaterThanOrEqual(LIMIT - 1);
 });
 
 it(`keeps one write on a copy of the seed to at most ${WRITE_PROCESS_BOUND} Git processes (#1197 fixture cost)`, async () => {
@@ -166,26 +174,25 @@ it(`keeps one write on a copy of the seed to at most ${WRITE_PROCESS_BOUND} Git 
   let written = '';
 
   const processes = await gitProcesses(async () => {
-    written = await seeds.writeOnce(path, EXISTING, 'measured');
+    written = await seeds.writeOnce(path, EXISTING, 'measured', OVERRIDES);
   });
 
   expect(written).toBe('retained');
+  // gitProcesses throws when it counts no Git process, so a blind counter cannot pass.
   expect(processes, `Git processes for one write at ${LIMIT - 1} writer chains`).toBeLessThanOrEqual(WRITE_PROCESS_BOUND);
-  // A floor, so a counter that misses Git starts cannot pass: the write reads every writer's head once.
-  expect(processes, 'Git processes the counter saw for one write').toBeGreaterThanOrEqual(LIMIT - 1);
 }, CASE_TIMEOUT_MS);
 
-describe('the edge: exactly 4,096 writer chains (#1197)', () => {
+describe(`the edge: exactly ${LIMIT} writer chains, the configured limit (#1197, #1329)`, () => {
   let path = '';
   let admitted = '';
 
   beforeAll(async () => {
     path = await seeds.copyOf(seed);
-    admitted = await seeds.writeOnce(path, 'newcomer-at-the-edge', 'from-the-edge');
+    admitted = await seeds.writeOnce(path, 'newcomer-at-the-edge', 'from-the-edge', OVERRIDES);
   }, CASE_TIMEOUT_MS);
 
-  it('admits the 4,096th writer and refuses the 4,097th with the newcomer repair', async () => {
-    const refused = await seeds.writeOnce(path, 'newcomer-past-the-edge', 'refused');
+  it(`admits the writer that makes ${LIMIT} and refuses the next newcomer with the newcomer repair`, async () => {
+    const refused = await seeds.writeOnce(path, 'newcomer-past-the-edge', 'refused', OVERRIDES);
 
     expect([admitted, refused, seeds.writerChains(path)]).toEqual(['retained', 'unpublished: writer-limit-reached', LIMIT]);
   }, CASE_TIMEOUT_MS);
@@ -195,7 +202,7 @@ describe('the edge: exactly 4,096 writer chains (#1197)', () => {
   }, CASE_TIMEOUT_MS);
 });
 
-describe('route 1: two first writes that both validate against 4,095 writers before either publishes (#1197)', () => {
+describe(`route 1: two first writes that both validate against ${LIMIT - 1} writers before either publishes (#1197)`, () => {
   let path = '';
   let interleaving: Readonly<Record<string, string | number>> = {};
   let landed: { readonly receipts: readonly string[]; readonly chains: number } = { receipts: [], chains: 0 };
@@ -204,8 +211,8 @@ describe('route 1: two first writes that both validate against 4,095 writers bef
     path = await seeds.copyOf(seed);
     const slotA = new CustodySlot();
     const slotB = new CustodySlot();
-    const one = await fixture.openSwept(path, { wrapCustody: slotA.wrap });
-    const two = await fixture.openSwept(path, { wrapCustody: slotB.wrap });
+    const one = await fixture.openSwept(path, { ...OVERRIDES, wrapCustody: slotA.wrap });
+    const two = await fixture.openSwept(path, { ...OVERRIDES, wrapCustody: slotB.wrap });
     const latchA = slotA.holdPrepare();
     const latchB = slotB.holdPrepare();
     try {
@@ -226,11 +233,11 @@ describe('route 1: two first writes that both validate against 4,095 writers bef
     await Promise.all([one.close(), two.close()]);
   }, CASE_TIMEOUT_MS);
 
-  it('holds both newcomers after they lowered against 4,095 writer chains, before either published', () => {
+  it(`holds both newcomers after they lowered against ${LIMIT - 1} writer chains, before either published`, () => {
     expect(interleaving).toEqual({ a: 'held', b: 'held', chainsWhileHeld: LIMIT - 1, publishedWhileHeld: 0 });
   });
 
-  it('retains both newcomers\' writes, which take the clone to 4,097 writer chains', () => {
+  it(`retains both newcomers' writes, which take the clone to ${LIMIT + 1} writer chains`, () => {
     expect(landed).toEqual({ receipts: ['retained', 'retained'], chains: LIMIT + 1 });
   });
 
@@ -278,10 +285,10 @@ describe('the edge: a fetch that takes the clone past the limit while a write is
     path = await seeds.copyOf(seed);
     fixture.git(path, ['remote', 'add', 'origin', hub]);
     const slot = new CustodySlot();
-    const warp = await fixture.openSwept(path, { wrapCustody: slot.wrap });
+    const warp = await fixture.openSwept(path, { ...OVERRIDES, wrapCustody: slot.wrap });
     const latch = slot.holdPrepare();
     try {
-      // The write has fixed its basis at 4,095 writer chains; the fetch lands before custody retains it.
+      // The write has fixed its basis at LIMIT - 1 writer chains; the fetch lands before custody retains it.
       const writing = warp.as(EXISTING).execute(intent.node.add({ subject: 'during-the-fetch' }));
       held = await heldOrSettled(latch, writing);
       execFileSync('sh', ['-c', `LANE=${fixture.GRAPH}\nWRITER=${EXISTING}\n${await seeds.syncRecipe('Receive other writers')}`], { cwd: path, stdio: 'pipe' });
@@ -310,7 +317,7 @@ describe('route 3, not admitted: an oversized writer set in local refs that no b
     await seeds.appendChains(path, ['stray-a', 'stray-b']);
   }, CASE_TIMEOUT_MS);
 
-  it('holds 4,097 writer chains, of which the published basis has folded 4,095', async () => {
+  it(`holds ${LIMIT + 1} writer chains, of which the published basis has folded ${LIMIT - 1}`, async () => {
     expect([seeds.writerChains(path), await foldedWriters(path)]).toEqual([LIMIT + 1, LIMIT - 1]);
   }, CASE_TIMEOUT_MS);
 
@@ -320,7 +327,13 @@ describe('route 3, not admitted: an oversized writer set in local refs that no b
 });
 
 describe('route 3, already admitted: an oversized writer set the published basis has folded (#1197)', () => {
-  const tombstoned = POOL[0] ?? '';
+  /**
+   * The newcomer this route admits, which the advance folds and anchors. At a limit of 2 the
+   * seed holds no writer but the existing one, so this writer stands where a pool writer did:
+   * another clone's writer removes its node, and it writes again once folded.
+   */
+  const folded = 'newcomer-x';
+  const foldedNode = 'from-newcomer-x';
   let path = '';
   let newcomer: RetainedWriteReceipt | null = null;
   let advanced = 0;
@@ -331,11 +344,11 @@ describe('route 3, already admitted: an oversized writer set the published basis
 
   beforeAll(async () => {
     path = await seeds.copyOf(seed);
-    const warp = await fixture.open(path);
-    newcomer = fixture.retained(await warp.as('newcomer-x').execute(intent.node.add({ subject: 'from-newcomer-x' })));
+    const warp = await fixture.open(path, OVERRIDES);
+    newcomer = fixture.retained(await warp.as(folded).execute(intent.node.add({ subject: foldedNode })));
     await warp.close();
-    // Another clone's writer removed a pool writer's node: its tombstone names that writer's dot.
-    await seeds.appendChains(path, ['stray-y'], () => [new NodeRemove(seeds.nodeOf(tombstoned), [encodeDot(new Dot(tombstoned, 1))])]);
+    // Another clone's writer removed the newcomer's node: its tombstone names that writer's dot.
+    await seeds.appendChains(path, ['stray-y'], () => [new NodeRemove(foldedNode, [encodeDot(new Dot(folded, 1))])]);
     advanced = await advancedWriters(path);
     readingsBefore = await fixture.materialized(path);
     tipsBefore = seeds.writerTips(path);
@@ -343,8 +356,8 @@ describe('route 3, already admitted: an oversized writer set the published basis
     readingsAfter = await fixture.materialized(path);
   }, SEED_TIMEOUT_MS);
 
-  it('folds 4,097 writer chains into the published basis, one of them a newcomer whose write custody retained', () => {
-    expect([newcomer?.writer, advanced]).toEqual(['newcomer-x', LIMIT + 1]);
+  it(`folds ${LIMIT + 1} writer chains into the published basis, one of them a newcomer whose write custody retained`, () => {
+    expect([newcomer?.writer, advanced]).toEqual([folded, LIMIT + 1]);
   });
 
   it('lets an existing writer write afterwards, and again after a reopen', () => {
@@ -359,12 +372,9 @@ describe('route 3, already admitted: an oversized writer set the published basis
     expect(readingsAfter.edges).toEqual(readingsBefore.edges);
   });
 
-  it('keeps every pool writer\'s dot and the tombstone that removes one of them', () => {
-    const poolNodes = readingsAfter.nodes.filter((node) => node.startsWith(seeds.nodeOf('pool-')));
-
-    expect(poolNodes).toHaveLength(POOL.length - 1);
-    expect(readingsAfter.nodes).not.toContain(seeds.nodeOf(tombstoned));
-    expect(readingsAfter.nodes).toContain(seeds.nodeOf('stray-y'));
+  it('keeps every seeded writer\'s dot and the tombstone that removes the newcomer\'s node', () => {
+    expect(readingsAfter.nodes).toEqual(expect.arrayContaining(['seed', 'pool-folded', seeds.nodeOf('stray-y')]));
+    expect(readingsAfter.nodes).not.toContain(foldedNode);
   });
 
   it('rewrites no writer chain: only the existing writer\'s advances, and fast-forward', () => {
@@ -381,6 +391,6 @@ describe('route 3, already admitted: an oversized writer set the published basis
   }, CASE_TIMEOUT_MS);
 
   it('lets a writer whose head was folded and anchored write again', async () => {
-    expect(await seeds.writeOnce(path, POOL[1] ?? '', 'from-a-folded-writer')).toBe('retained');
+    expect(await seeds.writeOnce(path, folded, 'from-a-folded-writer', OVERRIDES)).toBe('retained');
   }, CASE_TIMEOUT_MS);
 });
