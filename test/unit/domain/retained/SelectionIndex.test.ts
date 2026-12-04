@@ -8,6 +8,7 @@ import SelectionDirectoryPage from '../../../../src/domain/retained/SelectionDir
 import SelectionGeometry from '../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../src/domain/retained/SelectionIndex.ts';
 import type { ConeDirection } from '../../../../src/domain/services/cone/ConeRecordKey.ts';
+import { encodeEdgeKey } from '../../../../src/domain/services/KeyCodec.ts';
 
 const V1 = SelectionGeometry.chunks();
 const edge = (counter: number, writerId = 'w1'): GraphOrdinal => new GraphOrdinal({ kind: 'edge', writerId, counter });
@@ -39,6 +40,17 @@ describe('SelectionIndex (#816 S2)', () => {
     expect(out.holds('edge')).toBe(true);
     expect(out.holds('node')).toBe(false);
     expect(SelectionIndex.label('x').holds('node')).toBe(false);
+  });
+
+  it('selects an edge by the subject its family names: from, to or label; liveness selects every edge', () => {
+    const ab = encodeEdgeKey('a', 'b', 'x');
+    expect(out.selects(ab)).toBe(true);
+    expect(out.selects(encodeEdgeKey('b', 'a', 'x'))).toBe(false);
+    expect(SelectionIndex.adjacency('in', 'b').selects(ab)).toBe(true);
+    expect(SelectionIndex.adjacency('in', 'a').selects(ab)).toBe(false);
+    expect(SelectionIndex.label('x').selects(ab)).toBe(true);
+    expect(SelectionIndex.label('y').selects(ab)).toBe(false);
+    expect(LIVENESS_INDEX.selects(ab)).toBe(true);
   });
 
   it('refuses a direction other than out or in, an empty node id and a label that is not a string', () => {

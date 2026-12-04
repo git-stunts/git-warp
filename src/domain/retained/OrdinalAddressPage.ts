@@ -47,6 +47,22 @@ export default class OrdinalAddressPage {
 
   /** The node id or edge key `ordinal` addresses, or a typed refusal. */
   element(ordinal: GraphOrdinal): string {
+    const owners = this.owners(ordinal);
+    if (owners.length > 1) {
+      throw new RetainedGraphError('Ordinal addresses more than one element', 'E_RETAINED_ADDRESS_DUPLICATE', {
+        context: { ordinal: ordinal.toString(), owners: owners.length },
+      });
+    }
+    return owners[0];
+  }
+
+  /**
+   * Every element an add tagged with `ordinal`, sorted, or a typed refusal
+   * when none did. A legacy dot that two adds tagged (#1022) addresses each
+   * of them; a caller that knows which elements it wants, such as a
+   * selection index whose subject decides incidence, keeps those.
+   */
+  owners(ordinal: GraphOrdinal): readonly [string, ...string[]] {
     if (ordinal.kind !== this.page.set) {
       throw new RetainedGraphError('Ordinal is of another kind than its address page', 'E_RETAINED_ADDRESS_KIND_MISMATCH', {
         context: { ordinal: ordinal.toString(), page: this.page.set },
@@ -57,7 +73,7 @@ export default class OrdinalAddressPage {
         context: { ordinal: ordinal.toString(), writerId: this.page.writerId, pageIndex: this.page.pageIndex },
       });
     }
-    return ownerOf(ordinal, this.page.claim(ordinal.counter));
+    return ownersOf(ordinal, this.page.claim(ordinal.counter));
   }
 
   /** Every owned address on the page, in counter order; removed-only claims are skipped; fails closed on any duplicated ordinal. */
@@ -71,18 +87,13 @@ export default class OrdinalAddressPage {
   }
 }
 
-function ownerOf(ordinal: GraphOrdinal, claim: ConeDotClaim): string {
-  const owners = [...claim.owners];
-  if (owners.length > 1) {
-    throw new RetainedGraphError('Ordinal addresses more than one element', 'E_RETAINED_ADDRESS_DUPLICATE', {
-      context: { ordinal: ordinal.toString(), owners: owners.length },
-    });
-  }
-  const [owner] = owners;
-  if (owner === undefined) {
+function ownersOf(ordinal: GraphOrdinal, claim: ConeDotClaim): readonly [string, ...string[]] {
+  const [first, ...rest] = [...claim.owners].sort();
+  if (first === undefined) {
     throw new RetainedGraphError('No element was added under this ordinal', 'E_RETAINED_ADDRESS_MISSING', {
       context: { ordinal: ordinal.toString() },
     });
   }
-  return owner;
+  const owners: readonly [string, ...string[]] = [first, ...rest];
+  return Object.freeze(owners);
 }

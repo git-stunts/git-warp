@@ -1,8 +1,6 @@
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
-import ConeRecordError from '../../errors/ConeRecordError.ts';
 import SelectionIndex from '../../retained/SelectionIndex.ts';
 import type { VisibleStateReader } from '../../types/VisibleStateReader.ts';
-import { decodeEdgeKey } from '../KeyCodec.ts';
 import { createStateReader } from '../state/StateReader.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
@@ -62,9 +60,8 @@ export default class ConeReader {
     const node = await this.node(root, nodeId);
     const selected: ConeSelectedEdges[] = [];
     for (const direction of DIRECTIONS) {
-      const edges = await this.#selection.liveEdges(root, SelectionIndex.adjacency(direction, nodeId));
-      requireIncident(edges.edgeKeys, nodeId, direction);
-      selected.push(edges);
+      // The selection read refuses a member whose edges are not incident to `nodeId` at `direction`.
+      selected.push(await this.#selection.liveEdges(root, SelectionIndex.adjacency(direction, nodeId)));
     }
     // The selection reads opened each named edge's record to decide liveness (#1288); a self-loop is selected in both directions, once here.
     const byKey = new Map(selected.flatMap((read) => read.edges).map((edge) => [edge.edgeKey, edge]));
@@ -80,14 +77,3 @@ export default class ConeReader {
   }
 }
 
-/** Refuses an adjacency index that resolves to an edge without `nodeId` at its `direction` end. */
-function requireIncident(edgeKeys: readonly string[], nodeId: string, direction: ConeDirection): void {
-  for (const edgeKey of edgeKeys) {
-    const { from, to } = decodeEdgeKey(edgeKey);
-    if ((direction === 'out' ? from : to) !== nodeId) {
-      throw new ConeRecordError('Adjacency selection names an edge that is not incident to its node', {
-        code: 'E_CONE_RECORD_CORRUPT', context: { nodeId, direction, edgeKey },
-      });
-    }
-  }
-}

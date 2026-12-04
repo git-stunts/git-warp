@@ -1,5 +1,6 @@
 import ConeRecordError from '../errors/ConeRecordError.ts';
 import type { ConeDirection, ConeDotSet } from '../services/cone/ConeRecordKey.ts';
+import { decodeEdgeKey } from '../services/KeyCodec.ts';
 
 /** The families of selection index the record trie stores. */
 export type SelectionIndexFamily = 'live' | 'out' | 'in' | 'label';
@@ -59,6 +60,21 @@ export default class SelectionIndex {
   /** True when this index holds ordinals of `set`. */
   holds(set: ConeDotSet): boolean {
     return this.family === 'live' ? set === 'node' || set === 'edge' : set === 'edge';
+  }
+
+  /**
+   * True when this index's subject makes the edge `edgeKey` a member: the
+   * `from` node of an `out` index, the `to` node of an `in` index, the label
+   * of a label index. The liveness index has no subject and selects every
+   * element.
+   */
+  selects(edgeKey: string): boolean {
+    if (this.family === 'live') {
+      return true;
+    }
+    const { from, to, label } = decodeEdgeKey(edgeKey);
+    const subjects: Readonly<Record<Exclude<SelectionIndexFamily, 'live'>, string>> = { out: from, in: to, label };
+    return subjects[this.family] === this.subject;
   }
 
   /** The identity parts a record key routes on: the family, then the subject when there is one. */

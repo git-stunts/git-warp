@@ -1,5 +1,6 @@
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
+import RetainedGraphError from '../../errors/RetainedGraphError.ts';
 import type GraphOrdinal from '../../retained/GraphOrdinal.ts';
 import OrdinalAddressPage from '../../retained/OrdinalAddressPage.ts';
 import OrdinalBitmapBlock from '../../retained/OrdinalBitmapBlock.ts';
@@ -17,12 +18,17 @@ import ConeSelectionDirectory from './ConeSelectionDirectory.ts';
  * S2, D8, #1288).
  *
  * It opens the index's directory pages, then each block its masks mark. Each
- * member is an edge's representative (the first add-dot of a writer that
+ * member is an edge's representative (the least add-dot of a writer that
  * added it), which may be dead while the edge lives through a later add, so
- * it resolves each member through its address page (#815) to the edge it
- * names and opens that edge's record, which decides liveness. The cost
- * follows the index's blocks and the edges it names, never the graph: no
- * complete state, no scan.
+ * it resolves each member through its address page (#815) to the edges that
+ * dot tagged, keeps the edges the index subject makes incident, and opens
+ * their records, which decide liveness. A legacy dot that tagged two edges
+ * (#1022) resolves to both. The cost follows the index's blocks and the
+ * edges it names, never the graph: no complete state, no scan.
+ *
+ * Every refusal is `E_CONE_RECORD_CORRUPT`: a marked block without members,
+ * a member no add tagged, a member whose edges the subject does not make
+ * incident (checked before liveness), and a named edge without a record.
  */
 export default class ConeSelectionReader {
   readonly #store: ConeRecordStorePort;
@@ -47,9 +53,9 @@ export default class ConeSelectionReader {
     }
     const pageKeys = [...unique.values()];
     const pages = await this.#store.readRecords(root, pageKeys);
-    const named = [...new Set(ordinals.map((ordinal) => {
+    const named = [...new Set(ordinals.flatMap((ordinal) => {
       const page = pages.dotPage('edge', ordinal.writerId, this.#addresses.pageIndexOf(ordinal.counter));
-      return new OrdinalAddressPage(this.#addresses, page).element(ordinal);
+      return incidentOwners(new OrdinalAddressPage(this.#addresses, page), ordinal, index);
     }))];
     const edgeKeys = named.map((edgeKey) => ConeRecordKey.forEdge(edgeKey));
     const records = await this.#store.readRecords(root, edgeKeys);
@@ -67,6 +73,37 @@ function memberOrdinals(blocks: ConeRecordSnapshot, empty: OrdinalBitmapBlock): 
     });
   }
   return members.ordinals();
+}
+
+/**
+ * The edges `ordinal` tagged that `index` selects. The fold put the member
+ * in this index for one of them, so a member that tagged none is corrupt.
+ */
+function incidentOwners(page: OrdinalAddressPage, ordinal: GraphOrdinal, index: SelectionIndex): readonly string[] {
+  const owners = addressedOwners(page, ordinal, index);
+  const incident = owners.filter((edgeKey) => index.selects(edgeKey));
+  if (incident.length === 0) {
+    throw new ConeRecordError('Selection index names a member whose edges its subject does not select', {
+      code: 'E_CONE_RECORD_CORRUPT', context: { index: index.toString(), ordinal: ordinal.toString(), owners: owners.join(', ') },
+    });
+  }
+  return incident;
+}
+
+/** Every edge `ordinal` tagged; an address refusal is a corrupt index, with the refusal kept as its cause. */
+function addressedOwners(page: OrdinalAddressPage, ordinal: GraphOrdinal, index: SelectionIndex): readonly string[] {
+  try {
+    return page.owners(ordinal);
+  } catch (error) {
+    if (!(error instanceof RetainedGraphError)) {
+      throw error;
+    }
+    const corrupt = new ConeRecordError('Selection index names a member its address page does not resolve', {
+      code: 'E_CONE_RECORD_CORRUPT', context: { index: index.toString(), ordinal: ordinal.toString(), cause: error.code },
+    });
+    corrupt.cause = error;
+    throw corrupt;
+  }
 }
 
 /** The record of an edge the index names. The fold took each member from that record, so a store without it is corrupt. */
