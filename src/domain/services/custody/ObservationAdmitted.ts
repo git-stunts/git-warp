@@ -1,7 +1,7 @@
 import type { CustodyPhase } from './CustodyVocabulary.ts';
 import type ObservationAttempt from './ObservationAttempt.ts';
 
-/** Capacity exists for this attempt. No publication or durable Coordinate is claimed. */
+/** Capacity exists for this attempt. No publication or retained Coordinate is claimed. */
 export default class ObservationAdmitted {
   readonly attempt: ObservationAttempt;
   /** Where a recovered attempt had reached; a fresh attempt is `reserved`. */

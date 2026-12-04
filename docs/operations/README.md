@@ -397,6 +397,36 @@ collection rule on this page was decided on 2026-11-08 under the maintainer's
 delegation; the read retention rule was decided by the maintainer on
 2026-11-06. Both are recorded on #1080.
 
+### Ref growth and write latency at 1,000 writes
+
+Measured on 2026-12-04 in Docker
+([#1077](https://github.com/git-stunts/git-warp/issues/1077)): one writer, one
+node per write, no GC. The image was the test image from
+`docker/Dockerfile.node22-slim` (Node v22.23.5, Git 2.39.5, linux arm64).
+Other agents shared the host. The command was:
+
+```bash
+bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=1000 npx vitest run test/benchmark/WarpWriteRefGrowth.benchmark.ts'
+```
+
+| Measured at 1,000 writes | Value |
+| --- | --- |
+| Refs under `refs/cas/reservation-custody/warp` | 1,000: exactly 1 permanent ref for each write |
+| Other refs | 6, and the count does not grow |
+| Loose objects | 64,111 (256,444 KiB), about 64 objects and 256 KiB for each write |
+| Write latency, writes 101 to 1,000 | mean 818.9 ms, p50 680.4 ms, p99 3,019.7 ms |
+| Custody transitions in that mean | 267.2 ms (`reserve` 31.6, `prepare` 72.3, `arm` 62.3, `settle` 101.0) |
+
+The following figures are a linear extrapolation of that sample, not a
+measurement: 100,006 refs at 100,000 writes; about 25 GiB of loose objects
+with no GC; under 1 GiB with `git gc --prune=now` every 1,000 writes; and about
+23 hours of writing. The maintainer accepted this sample and its extrapolation
+for #1077 on 2026-12-04. The 100,000-write measurement is
+[#1320](https://github.com/git-stunts/git-warp/issues/1320), and the latency
+investigation is [#1321](https://github.com/git-stunts/git-warp/issues/1321).
+PR #1071 measured 190 to 225 ms for each write. Nobody has shown that its
+environment matches the one above, so do not compare the two figures directly.
+
 ### How long `reconcile` keeps an answer
 
 `warp.as(writer).reconcile(attempt)` does not consume its answer
@@ -546,6 +576,51 @@ what it needs, for example:
   this build can read, which refuses every writer;
 - the record does not match what custody retained and names no commit that
   the writer chain verifies (`E_WRITE_CORE_MISMATCH`).
+
+## Failure model: process termination, not power loss
+
+A `Warp` write recovers from the termination of its process. It is not
+hardened against power loss or an operating-system crash (maintainer ruling on
+[#1077](https://github.com/git-stunts/git-warp/issues/1077), 2026-12-04).
+These terms do not mean the same thing:
+
+| Term | What it means here |
+| --- | --- |
+| Published | The patch commit is on the writer's ref |
+| Persisted (saved) | Git wrote the object or ref, and another process reads it |
+| Process-crash recovery | After the writing process is killed after it saved its attempt record, a reopened `Warp` lists the attempt with `attempts` and answers it with `reconcile`, the same way on each ask |
+| Power-loss durability | What a write keeps after the machine loses power before the operating system writes its cache to disk. git-warp does not claim it |
+
+What supports process-crash recovery: real child processes, killed with
+SIGKILL after their attempt arms, are recovered by a parent process. The
+witnesses are in
+`test/integration/application/Warp.writes.crash.integration.test.ts`. They
+kill at three points: armed, published, and settled. A seeded run of 50 child
+writes kills each at a random one of the three points or lets it finish
+(seed 1077: 37 killed, 13 finished). The real SIGKILL witnesses cover only
+these three points, each after arm. Before arm, only single-process tests
+cover the case, and they simulate the crash instead of killing a process.
+
+Why that is not power-loss durability:
+
+- git-warp writes its objects as loose objects and its refs as loose refs. The
+  objects are patch commits, custody objects, and attempt-journal and
+  outcome-ledger blobs and trees.
+- git-warp sets no `core.fsync` and changes no repository configuration.
+- Git's platform default is `core.fsync=committed,-loose-object`, which
+  hardens packs only (git-config(1), `core.fsync`). It does not harden loose
+  objects or refs. On macOS the default `core.fsyncMethod` is `writeout-only`.
+- A process-kill test shows only process-crash recovery. The kernel keeps the
+  page cache when a process dies, so the test cannot show what survives a
+  power loss. An `fsync` setting alone does not show it either.
+
+`test/integration/application/Warp.writes.fsyncConfiguration.integration.test.ts`
+reads the configuration of a repository that a `Warp` has written to. It
+checks that git-warp left `core.fsync` and `core.fsyncMethod` unset. An
+operator may set `core.fsync`. git-warp neither tests nor claims that doing
+so gives power-loss durability.
+[#1319](https://github.com/git-stunts/git-warp/issues/1319)
+investigates publication ordering, hardening, recovery and its cost.
 
 ## Storage incidents
 

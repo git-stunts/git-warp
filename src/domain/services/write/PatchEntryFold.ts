@@ -18,7 +18,7 @@ export default class PatchEntryFold {
     try {
       await this.#cone.foldCommitted(new PatchEntry({ patch: publication.patch, sha: publication.sha }), this.#parent);
     } catch {
-      // The patch is durable and the next advance folds it.
+      // The patch is published and the next advance folds it.
     }
   }
 }

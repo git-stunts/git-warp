@@ -324,7 +324,9 @@ Keeping stock Git avoids reimplementing or weakening those guarantees.
 2. A checkpoint closes and indexes the current pack; only then are its objects
    externally visible.
 3. Retention publication must happen after checkpoint visibility and before a
-   caller receives a durable retained result.
+   caller receives a retained result. Retained means saved for process-crash
+   recovery, not hardened against power loss
+   ([operations failure model](../operations/README.md#failure-model-process-termination-not-power-loss)).
 4. Graceful cancellation should finish or checkpoint the valid protocol when
    possible. A hard kill can leave an unreachable `tmp_pack_*` plus a
    `fast_import_crash_*` report; another run exited before creating either.
