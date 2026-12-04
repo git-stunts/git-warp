@@ -157,6 +157,9 @@ fi
 
 # The build context holds only Git-tracked paths (their working-tree content), so ignored
 # and untracked local files never enter the image, whatever .dockerignore or a local exclude says.
+# COPYFILE_DISABLE=1 keeps macOS bsdtar from archiving each file's extended attributes and
+# ACLs as AppleDouble entries: that host metadata is not project content, and reading it
+# was most of the staging time. Other tars ignore the variable.
 context="$scratch/context"
 mkdir "$context"
 timing_start
@@ -171,7 +174,7 @@ while IFS= read -r -d '' path; do
     fi
   done
   if [[ -e "$ROOT/$path" || -L "$ROOT/$path" ]]; then printf '%s\0' "$path"; fi
-done < "$scratch/tracked-paths" | tar -C "$ROOT" --null --no-recursion -T - -cf - | tar -C "$context" -xf -
+done < "$scratch/tracked-paths" | COPYFILE_DISABLE=1 tar -C "$ROOT" --null --no-recursion -T - -cf - | tar -C "$context" -xf -
 export GIT_WARP_DOCKER_CONTEXT="$context"
 timing_end stage-context
 

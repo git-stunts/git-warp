@@ -157,6 +157,22 @@ describe('Docker artifact exports', () => {
     expect(readFileSync(join(input.directory, 'trace.tracked'), 'utf8')).toBe('unstaged edit\n');
   });
 
+  it('stages the context without host file metadata (macOS AppleDouble entries)', () => {
+    const input = fixture();
+    const realTar = execFileSync('sh', ['-c', 'command -v tar'], { encoding: 'utf8' }).trim();
+    const recordingTar = join(input.commands, 'tar');
+    writeFileSync(recordingTar, `#!${shell}
+if [[ " $* " == *" -cf "* ]]; then echo "create COPYFILE_DISABLE=\${COPYFILE_DISABLE:-unset}" >> "$TRACE.tar"; fi
+exec "${realTar}" "$@"
+`);
+    chmodSync(recordingTar, 0o755);
+    const result = run(input, [], 0);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(join(input.directory, 'trace.tar'), 'utf8')).toBe('create COPYFILE_DISABLE=1\n');
+    expect(readFileSync(join(input.directory, 'trace.context'), 'utf8').trim().split('\n'))
+      .toEqual(['./.gitignore', './tracked.ts', './vitest.config.ts']);
+  });
+
   it('refuses a partial Git inventory before starting Docker', () => {
     const input = fixture();
     const failingGit = join(input.commands, 'git');
