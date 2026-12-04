@@ -1,4 +1,9 @@
-FROM node:22-slim
+# Stage `deps` holds the toolchain and installed dependencies, and no project source.
+# scripts/RunDockerTestContainer.sh builds it once per dependency-content hash as
+# git-warp-deps:<hash>, keeps it between jobs, and copies each job's tracked files into
+# a fresh container. Only the inputs that npm ci reads are copied here; the hash in
+# scripts/DockerDepsImage.sh covers exactly these files.
+FROM node:22-slim AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bats \
     ca-certificates \
@@ -44,53 +49,25 @@ WORKDIR /app
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     GIT_WARP_MERMAID_DISABLE_SANDBOX=1
-# Copy the current checkout.
+# npm ci runs the `prepare` script, which needs only these two scripts and patches/.
+# The rest of scripts/ stays out, so editing it does not invalidate this layer.
 COPY package*.json ./
-COPY scripts ./scripts
 COPY patches ./patches
+COPY scripts/TrailerCodecDeclarationInstaller.ts scripts/setup-hooks.ts ./scripts/
 RUN npm ci
 # The released v20 package, run as an old reader by the #1079 compatibility witness.
 COPY test/fixtures/v20-reader/package*.json ./test/fixtures/v20-reader/
 RUN npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund
-COPY . .
-# COPY keeps host file modes, so a restrictive host umask (such as 027) would make
-# source unreadable to the unprivileged users some tests run as. Normalize them.
-# The container's own npm installs already use its default umask.
-RUN find /app -path /app/node_modules -prune -o -exec chmod a+rX {} +
-RUN npm run build --silent
-RUN git init -q \
-  && git config user.email "container@git-warp.local" \
-  && git config user.name "Git Warp Container" \
-  && git add -A \
-  && git commit --allow-empty -m "seed git-warp" >/dev/null
-# Hermetic invariant: no repository under /app may carry a Git remote, so nothing
-# in the image can fetch from or push to the host checkout or a real remote. The
-# tracked-files context and .dockerignore already keep host .git directories out;
-# this check fails the build loudly if a remote ever slips in anyway.
-# A Git directory is any directory with HEAD, objects/ and refs/: the .git of a
-# working tree or a bare repository. find passes each path as an argument, so
-# no character in a path (newline included) splits or rewrites it; paths are
-# printed as literal printf data. A find or git failure fails the build instead
-# of reading as "no remote".
-RUN set -eu; \
-  found=$(mktemp); \
-  find /app -type f -name HEAD -exec sh -euf -c ' \
-    found=$1; shift; \
-    for head in "$@"; do \
-      gitdir=${head%/HEAD}; \
-      if [ ! -d "$gitdir/objects" ] || [ ! -d "$gitdir/refs" ]; then continue; fi; \
-      names=$(git --git-dir="$gitdir" remote); \
-      for name in $names; do printf "%s: %s\n" "$gitdir" "$name" >> "$found"; done; \
-    done' sh "$found" {} +; \
-  if [ -s "$found" ]; then \
-    printf 'FATAL: hermetic image contains a git remote:\n' >&2; \
-    cat "$found" >&2; \
-    exit 1; \
-  fi; \
-  rm -f "$found"; \
-  echo "[hermetic] verified: no git remotes present in image"
 RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /app/dist/bin/git-warp.js "$@"' > /usr/local/bin/git-warp \
   && chmod +x /usr/local/bin/git-warp
 ENV GIT_STUNTS_DOCKER=1
+
+# Stage `test` (the default, last stage) adds the checkout. CI's Compose path and the
+# memory witnesses build it; local runs prepare the same workspace in a job container.
+FROM deps AS test
+COPY . .
+# Normalizes modes, builds dist/, seeds the image repository and checks that no
+# repository under /app keeps a Git remote.
+RUN bash scripts/PrepareDockerWorkspace.sh
 # Default to tests, but can be overridden for benchmark
 CMD ["npm", "test"]

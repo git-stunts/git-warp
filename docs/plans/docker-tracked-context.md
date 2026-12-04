@@ -84,6 +84,76 @@ edits. Keep the checkout stable while the runner creates its context.
   unchanged.
 - No host repository or Git directory is mounted.
 
+### Shared dependency image (local runs)
+
+A later change keeps the tracked-files context, but stops building an image
+for each local run:
+
+1. `docker/Dockerfile.node22-slim` has a `deps` stage. It holds the system
+   packages, ShellCheck, shfmt and both `npm ci` installs. It copies only the
+   package manifests, `patches/`, and the two scripts that the `prepare`
+   script runs. It holds no project source. The `test` stage adds
+   `COPY . .` and runs `scripts/PrepareDockerWorkspace.sh`.
+2. `scripts/DockerDepsImage.sh` tags the `deps` stage
+   `git-warp-deps:<hash>`. It first copies the files that the stage copies
+   into a private build context. The hash covers exactly those copies, and a
+   build reads the same copies, so a file that changes in the worktree later
+   (for example while the run waits for the lock) cannot enter an image under
+   that tag. If the image is absent, the script takes a host lock (a `mkdir`
+   lock with an owner PID), checks for the image again, and builds
+   `--target deps` from that context. Other runs wait for the lock. A stale
+   lock stops the run (see below). The script never deletes the image.
+3. `scripts/RunDockerTestContainer.sh` starts `git-warp-test-<pid>-run` from
+   that image, copies the tracked-files context into `/app`, and runs
+   `scripts/PrepareDockerWorkspace.sh` there. That script builds `dist/`,
+   creates the container Git repository, and runs
+   `scripts/CheckHermeticWorkspace.sh`. Its output, including compile errors,
+   goes to the run's stderr. The run then continues as before. The cleanup
+   trap stops and removes the container, so no project source survives the
+   run.
+
+The CI workflow's Actions cache route (`GIT_WARP_DOCKER_GHA_CACHE=1`) and the
+memory witnesses still build the full `test` stage through Compose or
+`docker build`. The release workflows do not set that variable, so they take
+the shared-image route. On a fresh runner that builds `deps` once.
+
+`patches/` enters the hash and the image from the index, like the test
+context. An untracked patch is not used until it is staged.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GIT_WARP_DEPS_LOCK_DIR` | `/tmp` | Directory of the build lock `git-warp-deps-<hash>.lock` |
+| `GIT_WARP_DEPS_LOCK_WAIT` | `1800` | Seconds a run waits for another run's build before it fails |
+| `GIT_WARP_DOCKER_TIMINGS` | unset | `1` prints one `[docker-timing] <phase> <seconds>s` line on stderr per phase |
+
+_Table 1. Shared dependency image settings._
+
+A lock is stale when its owner process has ended, or when it has had no owner
+file for more than one minute. No run removes another run's lock: a directory
+lock has no atomic compare-and-swap, so an automatic takeover can delete a lock
+that a live run created between the takeover's check and its removal. A run
+that finds a stale lock reads the owner a second time; if it is unchanged, the
+run stops at once with `The dependency image lock <path> is stale: ...` and the
+exact `rm -r` command. To recover, confirm that no `DockerDepsImage.sh` process
+is running, then run that command. A run that waits on a live lock fails after
+the bound with
+`Timed out after <n>s waiting for the dependency image lock <path>`. A reused
+PID can make a dead owner look alive; such a lock also ends in the bounded
+timeout (a known limit, deferred).
+
+With `GIT_WARP_DOCKER_TIMINGS=1` the runner times `stage-context`,
+`deps-image`, `docker-run`, `docker-cp`, `prepare`, `source-history`,
+`test-command`, `docker-stop`, `export` and `docker-rm`, and the preparation
+times `prepare-chmod`, `prepare-build`, `prepare-git-seed` and
+`prepare-hermetic-check` in the container. The timing is plain bash
+(`EPOCHREALTIME`, or whole seconds from `SECONDS` in an older bash). On macOS
+the context is staged with `COPYFILE_DISABLE=1`, so `bsdtar` does not archive
+extended attributes and ACLs; that host metadata is not project content.
+
+Each change to a `deps` input adds an image of about 3 GB. The runner never
+deletes one. List them with `docker image ls git-warp-deps` and remove old
+tags with `docker image rm git-warp-deps:<tag>`.
+
 ## Alternatives considered
 
 - **Add each offender to `.dockerignore`.** It fixes the reported file and

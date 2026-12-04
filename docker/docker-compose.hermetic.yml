@@ -4,7 +4,7 @@
 #   - the code is copied into the image and never bind-mounted, so writes in
 #     the container cannot reach the host checkout;
 #   - the image build fails if any repository under /app has a Git remote
-#     (see docker/Dockerfile.node22-slim);
+#     (see scripts/CheckHermeticWorkspace.sh);
 #   - the container has no network (network_mode: none), so nothing can reach
 #     the host or a remote even if a remote appeared at run time.
 #

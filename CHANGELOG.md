@@ -210,6 +210,32 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- Local Docker test runs reuse one shared dependency image instead of
+  building an image for each run. `docker/Dockerfile.node22-slim` has a
+  `deps` stage with the toolchain and the installed dependencies, but no
+  project source. `scripts/DockerDepsImage.sh` tags it
+  `git-warp-deps:<hash>`, where the hash covers only the files that stage
+  copies. It builds the image once under a host lock, so concurrent runs in
+  other worktrees wait for that build, and it never deletes the image.
+  `scripts/RunDockerTestContainer.sh` starts a per-run container from that
+  image, copies the tracked files into `/app`, and runs
+  `scripts/PrepareDockerWorkspace.sh` (build, container Git repository,
+  `scripts/CheckHermeticWorkspace.sh`). It removes the container when the
+  run ends. A run with unchanged dependencies runs no `docker build` and no
+  `npm ci`. The CI workflow's Actions cache route
+  (`GIT_WARP_DOCKER_GHA_CACHE=1`) and the memory witnesses still build the
+  full `test` stage. The release workflows do not set that variable, so they
+  now take the shared-image route. `GIT_WARP_DEPS_LOCK_DIR` (default `/tmp`)
+  and `GIT_WARP_DEPS_LOCK_WAIT` (seconds, default 1,800) set the lock place
+  and the wait bound. The script copies the dependency inputs into its build
+  context first, and hashes and builds from those same copies. No run
+  removes another run's lock: a stale lock (its owner has ended, or it has had
+  no owner for over a minute) stops the
+  run at once with the command that removes it. Every lock wait is bounded. The preparation's
+  output, including compile errors, goes to stderr.
+  `GIT_WARP_DOCKER_TIMINGS=1` prints the time of each phase of a run on
+  stderr. On macOS the context is staged with `COPYFILE_DISABLE=1`, which
+  cut the staging phase from about 3 to 5 seconds to about 1 second.
 - The issue templates in `.github/ISSUE_TEMPLATE/` are now copies of the
   canonical Taskalisk templates: Feature, Bug, Decision, Investigation,
   Research and Spike are replaced, and Task is new. Each body starts with the
