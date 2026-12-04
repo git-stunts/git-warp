@@ -60,6 +60,18 @@ describe('source version-name policy', () => {
     expect(violations).toEqual([]);
   });
 
+  it('allows the Optic read question wire names, and no other dotted question name', () => {
+    const violations = findSourceVersionNameViolations([
+      { path: 'src/domain/api/NodeQuestion.ts', source: "const NODE_PRESENCE_QUESTION = 'node.presence/v1';" },
+      { path: 'src/domain/api/EdgeQuestion.ts', source: "const EDGE_PRESENCE_QUESTION = 'edge.presence/v1';" },
+      { path: 'src/domain/api/EdgesAroundQuestion.ts', source: "const EDGES_AROUND_QUESTION = 'node.edges-around/v1';" },
+      { path: 'src/domain/api/Example.ts', source: "const QUESTION = 'edge.property/v1';" },
+    ]);
+
+    expect(violations.map((violation) => violation.token)).toEqual(['v1']);
+    expect(violations[0]?.path).toBe('src/domain/api/Example.ts');
+  });
+
   it('documents every exception with a reason', () => {
     const missingReasons = SOURCE_VERSION_NAME_EXCEPTIONS
       .filter((exception) => exception.reason.length === 0)

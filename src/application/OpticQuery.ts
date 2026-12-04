@@ -60,7 +60,7 @@ export default class OpticQuery {
     return new OpticQuery({ ...this.#fields, question: new EdgeQuestion(from, to, label) });
   }
 
-  /** Asks for a property of the node asked about. v21 asks no property of an edge (#1277). */
+  /** Asks for a property of the node asked about. An edge property question is not yet supported (#1277). */
   prop(key: string): OpticQuery {
     const { question } = this.#fields;
     if (!(question instanceof NodeQuestion) && !(question instanceof NodePropertyQuestion)) {
