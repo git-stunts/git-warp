@@ -1,12 +1,9 @@
-# CI-only override for docker/docker-compose.yml. scripts/RunDockerTestContainer.sh
-# adds this file when GIT_WARP_DOCKER_GHA_CACHE=1, after the workflow has set up
-# Buildx and exposed the GitHub Actions cache runtime. It stores the test image's
-# layers in the Actions cache, so later jobs reuse the apt, ShellCheck/shfmt, and
-# npm ci layers instead of rebuilding or downloading them. Local runs never load it.
+# CI-only read-only cache override for docker/docker-compose.yml.
+# scripts/RunDockerTestContainer.sh adds this file when GIT_WARP_DOCKER_GHA_CACHE=1.
+# Cache writes are isolated to docker-compose.gha-cache-write.yml so parallel PR jobs
+# do not race-upload mode=max layers and evict main's warm cache.
 services:
   test:
     build:
       cache_from:
         - type=gha,scope=git-warp-test-node22-slim
-      cache_to:
-        - type=gha,scope=git-warp-test-node22-slim,mode=max
