@@ -14,3 +14,13 @@ export function buildWriteAttemptsPrefix(graphName: string): string {
 export function buildWriteAttemptRef(graphName: string, attemptId: string): string {
   return `${buildWriteAttemptsPrefix(graphName)}${attemptId}`;
 }
+
+/**
+ * The one ref naming a graph's finalized write outcomes (#1074 decision A). One ref, so a
+ * compare-and-swap commits the finalization sequence, the outcome and any eviction together.
+ * It sits outside the attempts prefix, so a listing of pending attempts never sees it.
+ */
+export function buildWriteOutcomesRef(graphName: string): string {
+  validateGraphName(graphName);
+  return `${LOCAL_REF_PREFIX}/${graphName}/write-outcomes`;
+}

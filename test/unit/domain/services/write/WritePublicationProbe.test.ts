@@ -69,6 +69,12 @@ class CountedChain implements WritePublicationHistory {
     const shas = Array.from({ length: Math.min(end, this.#length, range.limit) }, (_, depth) => shaAt(depth));
     return Promise.resolve(shas);
   }
+
+  /** In a linear chain, a commit is an ancestor of every commit no deeper than it. */
+  isAncestor(ancestor: string, descendant: string): Promise<boolean> {
+    this.reads += 1;
+    return Promise.resolve(parseInt(ancestor, 16) >= parseInt(descendant, 16));
+  }
 }
 
 function recordAfter(predecessor: string | null): WriteAttemptRecord {
@@ -117,7 +123,7 @@ describe('WritePublicationProbe on a deep chain (#1075)', () => {
   });
 
   it('tells another patch in its place, and a first patch from the root', async () => {
-    await expect(probeOver(chainNaming(10, -1)).locate(recordAfter(shaAt(5)))).resolves.toEqual({ kind: 'other' });
+    await expect(probeOver(chainNaming(10, -1)).locate(recordAfter(shaAt(5)))).resolves.toEqual({ kind: 'other', commit: shaAt(4) });
     await expect(probeOver(chainNaming(10, 9)).locate(recordAfter(null))).resolves.toEqual({ kind: 'own', commit: shaAt(9) });
   });
 
