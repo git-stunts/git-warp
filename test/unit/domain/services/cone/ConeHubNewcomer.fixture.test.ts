@@ -66,8 +66,25 @@ function entry(writer: string, ops: PatchOp[]): PatchEntry {
 const intoHub = (writer: string, counter: number, from = `n-${writer}`): EdgeAdd =>
   new EdgeAdd({ from, to: 'hub', label: 'cites', dot: new Dot(writer, counter) });
 
+type Seed = { store: InMemoryConeRecordStore; root: ConeRoot };
+
+/** An isolated fork of a seed that is folded once per file: tests write only to their own fork. */
+async function forkOf(seed: Promise<Seed>): Promise<Seed> {
+  const { store, root } = await seed;
+  return { store: store.fork(), root };
+}
+
+/** The listed-hub seeds, one per writer count, each folded once per file. */
+const listedSeeds = new Map<number, Promise<Seed>>();
+
 /** A store holding the hub and `count` listed writers that each added one edge into it. */
-async function listedHub(count = LISTED): Promise<{ store: InMemoryConeRecordStore; root: ConeRoot }> {
+async function listedHub(count = LISTED): Promise<Seed> {
+  const seed = listedSeeds.get(count) ?? foldListedHub(count);
+  listedSeeds.set(count, seed);
+  return await forkOf(seed);
+}
+
+async function foldListedHub(count: number): Promise<Seed> {
   const store = new InMemoryConeRecordStore();
   const session = new ConeFoldSession({ store, root: ConeRoot.empty() });
   const fill = [entry(listed(1), [new NodeAdd('hub', new Dot(listed(1), 1))])];
@@ -151,6 +168,14 @@ async function foldAll(patches: readonly PatchEntry[], store = new InMemoryConeR
   return { store, root, records };
 }
 
+let populatedSeed: Promise<Seed> | null = null;
+
+/** The ascending populated indexes, folded in one session. */
+async function populatedHub(): Promise<Seed> {
+  populatedSeed ??= foldAll(populatedIndexes());
+  return await forkOf(populatedSeed);
+}
+
 const properties = (count: number): NodePropSet[] =>
   Array.from({ length: count }, (_unused, key) => new NodePropSet('hub', `key-${String(key)}`, key));
 
@@ -197,7 +222,7 @@ describe('hub-newcomer regression fixture (#816, #1292)', () => {
   });
 
   it('a listed writer\'s first edge into a populated hub or label rewrites one leaf of each directory it enters', async () => {
-    const { store, root } = await foldAll(populatedIndexes());
+    const { store, root } = await populatedHub();
     // Its first edge from the populated `src` into the populated `hub2` under the populated `cites`, in the block it already holds.
     const join = await directoryRecordsOf(store, root, joinEdge(2));
     expect(join.records).toEqual(JOIN);
@@ -207,7 +232,7 @@ describe('hub-newcomer regression fixture (#816, #1292)', () => {
   });
 
   it('charges the join once per writer, index and chunk: removal, re-add, flushes, reopen and rebuild do not charge it again', async () => {
-    const { store, root } = await foldAll(populatedIndexes());
+    const { store, root } = await populatedHub();
     const joined = await directoryRecordsOf(store, root, joinEdge(2));
     // Remove the joined edge, then add it again with a new dot: its entries stay listed, so no directory moves.
     const removed = await directoryRecordsOf(store, joined.root, entry(NEWCOMER, [
@@ -219,7 +244,7 @@ describe('hub-newcomer regression fixture (#816, #1292)', () => {
     // A writer's re-add of an edge it already added changes only liveness (#1288): its first add-dot already represents it.
     expect(readded.blocks).toEqual(new Map([['live edge', 1]]));
     // A session that writes through after every staged record stages each leaf of the join once.
-    const flushed = await foldAll(populatedIndexes());
+    const flushed = await populatedHub();
     expect((await directoryRecordsOf(flushed.store, flushed.root, joinEdge(2), 1)).records).toEqual(JOIN);
     // Reopen: every record through the CBOR codec into a fresh store; then rebuild the same history in another fold order.
     const codec = new ConeRecordCborCodec(new CborCodec());
@@ -241,7 +266,7 @@ describe('hub-newcomer regression fixture (#816, #1292)', () => {
   });
 
   it('charges a writer\'s first add-dot of an edge once: another writer\'s re-add is that writer\'s first touch and writes the three blocks once', async () => {
-    const { store, root } = await foldAll(populatedIndexes());
+    const { store, root } = await populatedHub();
     // listed(1) already added src → hub2; the newcomer has not.
     const firstTouch = await directoryRecordsOf(store, root, joinEdge(2));
     expect(firstTouch.blocks).toEqual(new Map([['in/hub2 edge', 1], ['label/cites edge', 1], ['live edge', 1], ['out/src edge', 1]]));

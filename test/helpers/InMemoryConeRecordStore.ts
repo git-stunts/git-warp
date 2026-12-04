@@ -112,6 +112,23 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     return [...this.#records(root).values()];
   }
 
+  /**
+   * An isolated copy for reuse of a seed store: it reads every root and head
+   * of this store, and later writes, publications and counters of either store
+   * stay out of the other. Root record maps are never changed after a write,
+   * so the copy shares them.
+   */
+  fork(): InMemoryConeRecordStore {
+    const copy = new InMemoryConeRecordStore();
+    for (const [revision, records] of this.#roots) copy.#roots.set(revision, records);
+    for (const [ref, stored] of this.#heads) copy.#heads.set(ref, stored);
+    for (const [lane, stored] of this.#retained) copy.#retained.set(lane, [...stored]);
+    copy.#revisions = this.#revisions;
+    copy.recordReads = this.recordReads;
+    copy.recordWrites = this.recordWrites;
+    return copy;
+  }
+
   /** Publishes a basis directly, as another clone process would. */
   forceHead(head: ConeBasisHead, basis: ConeBasis = ConeBasis.empty()): StoredConeBasis {
     const stored = new StoredConeBasis(basis, this.#nextRevision());

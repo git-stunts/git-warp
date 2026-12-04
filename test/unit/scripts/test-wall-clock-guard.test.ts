@@ -52,8 +52,14 @@ const ACCEPTED = Object.freeze([
   { form: 'an event-loop turn', source: "import { setImmediate as nextTurn } from 'node:timers/promises';\nawait nextTurn();\n" },
 ]);
 
+// One ESLint instance for the file: each new instance loads the repository
+// config and builds a typed program again. lintText reads the given source,
+// not the file on disk, so the ACCEPTED cases that follow REJECTED cases at the
+// same path show that no earlier source stays in the shared program.
+const eslint = new ESLint({ cwd: repoRoot });
+
 async function restrictedSyntaxHits(path: string, source: string): Promise<{ hits: number; fatal: string[] }> {
-  const [result] = await new ESLint({ cwd: repoRoot }).lintText(source, { filePath: path });
+  const [result] = await eslint.lintText(source, { filePath: path });
   const messages = result?.messages ?? [];
   return {
     hits: messages.filter((message) => message.ruleId === RULE).length,

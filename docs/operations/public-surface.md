@@ -12,7 +12,12 @@ APIs until their replacement and removal under
 fallback arrays, resolves aliases through the existing TypeScript compiler, and
 compares JavaScript export names with their generated declarations. JSON data
 exports are excluded. Missing files, syntax or declaration errors, unsupported
-targets and wildcard maps refuse analysis.
+targets and wildcard maps refuse analysis. The scanner type-checks every package
+and dependency declaration, also one with a `no-default-lib` directive, but not
+the files in TypeScript's own library directory
+(`scripts/package-payload/PackageDeclarationDiagnostics.ts`). The packed-artifact
+smoke compiles every public type surface with `skipLibCheck: false` against the
+ESNext library and `@types/node`.
 
 The declaration walk follows public members, inheritance, inputs, outputs,
 generic arguments, constraints, index values and declared conditional branches.
