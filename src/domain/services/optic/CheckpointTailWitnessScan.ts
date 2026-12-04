@@ -1,4 +1,5 @@
 import QueryError from '../../errors/QueryError.ts';
+import CheckpointTailAdmissionBinding from './CheckpointTailAdmissionBinding.ts';
 import type CheckpointTailOpticSource from './CheckpointTailOpticSource.ts';
 import type { CheckpointTailPatchEntry } from './CheckpointTailOpticSource.ts';
 import type { ReadIdentityTailWitness } from './ReadIdentity.ts';
@@ -88,8 +89,9 @@ export default class CheckpointTailWitnessScan {
    * also when the refused patch does not touch the read's subject.
    */
   private _admitWriterTail(writerTail: readonly CheckpointTailPatchEntry[]): void {
+    const admission = CheckpointTailAdmissionBinding.of(this._source);
     for (const entry of writerTail) {
-      this._source._referenceAdmission.requirePatch(entry.patch, entry.sha);
+      admission.requirePatch(entry.patch, entry.sha);
     }
   }
 

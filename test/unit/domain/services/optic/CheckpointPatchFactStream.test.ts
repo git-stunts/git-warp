@@ -16,7 +16,6 @@ import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
-import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
@@ -325,7 +324,6 @@ class TestPatchFactStreamSource extends CheckpointTailOpticSource {
   readonly _codec: CodecPort = defaultCodec;
   readonly _checkpointStore = new InMemoryCheckpointStore();
   readonly _indexStore = new MockIndexStorage();
-  readonly _referenceAdmission = ReferenceAdmissionPolicy.CURRENT;
   readonly loadCalls: Array<{ readonly tipSha: string; readonly stopAtSha: string | null }> = [];
   readonly validationCalls: Array<{ readonly writerId: string; readonly incomingSha: string }> = [];
   private readonly _chains: Map<string, readonly CheckpointTailPatchEntry[]> = new Map();

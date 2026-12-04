@@ -23,7 +23,6 @@ import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
 } from '../../src/domain/services/optic/CheckpointTailOpticSource.ts';
-import ReferenceAdmissionPolicy from '../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import CheckpointTailFactReducer from '../../src/domain/services/optic/CheckpointTailFactReducer.ts';
 import CheckpointTailWitnessLocator from '../../src/domain/services/optic/CheckpointTailWitnessLocator.ts';
 import Optic from '../../src/domain/services/optic/Optic.ts';
@@ -325,7 +324,6 @@ class HarnessSource extends CheckpointTailOpticSource {
   readonly _codec: CodecPort = defaultCodec;
   readonly _checkpointStore: HarnessCheckpointStore;
   readonly _indexStore: MockIndexStorage;
-  readonly _referenceAdmission = ReferenceAdmissionPolicy.CURRENT;
   readonly #tail: readonly HarnessPatch[];
 
   constructor(options: Readonly<{

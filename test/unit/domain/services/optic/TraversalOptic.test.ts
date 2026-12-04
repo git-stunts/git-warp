@@ -8,7 +8,6 @@ import CheckpointTailOpticSource, {
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
 import Optic from '../../../../../src/domain/services/optic/Optic.ts';
-import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import OpticAperturePosture from '../../../../../src/domain/services/optic/OpticAperturePosture.ts';
 import OpticBasisPosture from '../../../../../src/domain/services/optic/OpticBasisPosture.ts';
 import OpticCoordinatePosture from '../../../../../src/domain/services/optic/OpticCoordinatePosture.ts';
@@ -72,7 +71,6 @@ class TestCheckpointTailOpticSource extends CheckpointTailOpticSource {
   readonly _codec: CodecPort = defaultCodec;
   readonly _checkpointStore = new InMemoryCheckpointStore();
   readonly _indexStore = new MockIndexStorage();
-  readonly _referenceAdmission = ReferenceAdmissionPolicy.CURRENT;
 
   discoverWriters(): Promise<string[]> {
     return Promise.resolve([]);

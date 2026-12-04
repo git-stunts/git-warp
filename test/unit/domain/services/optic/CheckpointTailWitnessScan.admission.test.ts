@@ -12,6 +12,7 @@ import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
+import CheckpointTailAdmissionBinding from '../../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
 import CheckpointTailWitnessScan from '../../../../../src/domain/services/optic/CheckpointTailWitnessScan.ts';
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../../../../src/domain/services/state/checkpointHelpers.ts';
@@ -32,13 +33,12 @@ class TailSource extends CheckpointTailOpticSource {
   readonly _codec: CodecPort = defaultCodec;
   readonly _checkpointStore = new InMemoryCheckpointStore();
   readonly _indexStore = new MockIndexStorage();
-  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   readonly #tail: readonly CheckpointTailPatchEntry[];
 
   constructor(tail: readonly CheckpointTailPatchEntry[], admission: ReferenceAdmissionPolicy) {
     super();
     this.#tail = tail;
-    this._referenceAdmission = admission;
+    CheckpointTailAdmissionBinding.bind(this, admission);
   }
 
   discoverWriters(): Promise<string[]> {

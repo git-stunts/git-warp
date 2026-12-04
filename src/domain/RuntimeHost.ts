@@ -80,6 +80,7 @@ import type MaterializationHandle from './materialization/MaterializationHandle.
 import type RuntimeStorageProviderPort from '../ports/RuntimeStorageProviderPort.ts';
 import type SyncReplayProtectionPort from '../ports/SyncReplayProtectionPort.ts';
 import ReferenceAdmissionPolicy from './services/ReferenceAdmissionPolicy.ts';
+import CheckpointTailAdmissionBinding from './services/optic/CheckpointTailAdmissionBinding.ts';
 import type { EffectPipeline } from './services/EffectPipeline.ts';
 import type WarpState from './services/state/WarpState.ts';
 import type SnapshotWarpState from './services/snapshot/SnapshotWarpState.ts';
@@ -374,6 +375,7 @@ export default class RuntimeHost {
     this._stateHashService = stateHashService;
     this._syncReplayProtection = syncReplayProtection ?? null;
     this._referenceAdmission = referenceAdmission;
+    CheckpointTailAdmissionBinding.bind(this, referenceAdmission);
 
     this._createSyncTrustGate = (override) => {
       const config = normalizeTrustConfig(override ?? this._trustConfig);

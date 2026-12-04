@@ -2,7 +2,6 @@ import type CodecPort from '../../../ports/CodecPort.ts';
 import type CheckpointStorePort from '../../../ports/CheckpointStorePort.ts';
 import type IndexStorePort from '../../../ports/IndexStorePort.ts';
 import type Patch from '../../types/Patch.ts';
-import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 export type CheckpointTailPatchEntry = {
   readonly patch: Patch;
@@ -19,12 +18,9 @@ export default abstract class CheckpointTailOpticSource {
   abstract readonly _codec: CodecPort;
   abstract readonly _checkpointStore: CheckpointStorePort;
   abstract readonly _indexStore: IndexStorePort;
-  /**
-   * Owned-reference admission that each tail patch passes as a whole before
-   * any of its ops is read (#819, F-23): the same policy the source's
-   * canonical materialization runs.
-   */
-  abstract readonly _referenceAdmission: ReferenceAdmissionPolicy;
+  // The owned-reference admission of the tail (#819, F-23) is bound through
+  // CheckpointTailAdmissionBinding, not declared here, so it stays off the
+  // public Optic and Coordinate declarations.
 
   abstract discoverWriters(): Promise<string[]>;
 

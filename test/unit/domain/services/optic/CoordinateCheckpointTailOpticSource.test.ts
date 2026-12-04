@@ -6,7 +6,9 @@ import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
+import CheckpointTailAdmissionBinding from '../../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
+import { OPEN_ADMISSION } from '../../graph/reference/referenceAttachHarness.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type CodecPort from '../../../../../src/ports/CodecPort.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
@@ -17,7 +19,6 @@ class TestCheckpointTailOpticSource extends CheckpointTailOpticSource {
   readonly _codec: CodecPort = defaultCodec;
   readonly _checkpointStore = new InMemoryCheckpointStore();
   readonly _indexStore = new MockIndexStorage();
-  readonly _referenceAdmission = ReferenceAdmissionPolicy.CURRENT;
   readonly chainCalls: Array<{ readonly tipSha: string; readonly stopAtSha: string | null }> = [];
   readonly validationCalls: Array<{ readonly writerId: string; readonly incomingSha: string }> = [];
 
@@ -72,7 +73,16 @@ describe('CoordinateCheckpointTailOpticSource', () => {
     expect(coordinate._codec).toBe(source._codec);
     expect(coordinate._checkpointStore).toBe(source._checkpointStore);
     expect(coordinate._indexStore).toBe(source._indexStore);
-    expect(coordinate._referenceAdmission).toBe(source._referenceAdmission);
+  });
+
+  it('reads under the owned-reference admission bound to its source (#819, F-23)', () => {
+    const open = new TestCheckpointTailOpticSource();
+    CheckpointTailAdmissionBinding.bind(open, OPEN_ADMISSION);
+    const coordinate = (source: CheckpointTailOpticSource): CoordinateCheckpointTailOpticSource =>
+      new CoordinateCheckpointTailOpticSource({ source, checkpointSha: 'checkpoint-sha', frontier: new Map() });
+
+    expect(CheckpointTailAdmissionBinding.of(coordinate(open))).toBe(OPEN_ADMISSION);
+    expect(CheckpointTailAdmissionBinding.of(coordinate(new TestCheckpointTailOpticSource()))).toBe(ReferenceAdmissionPolicy.CURRENT);
   });
 
   it('loads writer patches from the captured coordinate tip', async () => {
@@ -154,13 +164,8 @@ describe('CoordinateCheckpointTailOpticSource', () => {
     Object.defineProperty(malformedCodec, '_codec', {
       value: { encode: () => new Uint8Array() },
     });
-    // #819, F-23: a look-alike admission policy would let a coordinate read skip owned-reference admission.
-    const malformedAdmission = new TestCheckpointTailOpticSource();
-    Object.defineProperty(malformedAdmission, '_referenceAdmission', {
-      value: { requirePatch: () => undefined },
-    });
 
-    for (const source of [malformedCheckpointStore, malformedIndexStore, malformedCodec, malformedAdmission]) {
+    for (const source of [malformedCheckpointStore, malformedIndexStore, malformedCodec]) {
       expect(
         () =>
           new CoordinateCheckpointTailOpticSource({
