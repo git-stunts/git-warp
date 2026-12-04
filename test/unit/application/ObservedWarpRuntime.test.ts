@@ -18,7 +18,7 @@ describe('ObservedWarpRuntime', () => {
     bindObservedWarp(view, backend);
 
     expect(await askObservedWarp(view, { purpose, budget, question })).toBe('observation-result');
-    expect(backend).toHaveBeenCalledWith({ observer, purpose, budget, question });
+    expect(backend).toHaveBeenCalledWith({ observer, purpose, budget, question, continuation: null });
   });
 
   it('takes the observer from the view, never from the request it is given', async () => {
@@ -29,7 +29,7 @@ describe('ObservedWarpRuntime', () => {
 
     await askObservedWarp(view, smuggled);
 
-    expect(backend).toHaveBeenCalledWith({ observer, purpose, budget, question });
+    expect(backend).toHaveBeenCalledWith({ observer, purpose, budget, question, continuation: null });
   });
 
   it('refuses a view that no Warp bound (E_OPTIC_VIEW)', async () => {

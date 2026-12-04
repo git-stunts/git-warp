@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
+import CancelledObservationReceipt from '../../../../../src/domain/api/CancelledObservationReceipt.ts';
+import RefusedObservationReceipt from '../../../../../src/domain/api/RefusedObservationReceipt.ts';
+import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
 import NodeQuestion from '../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
@@ -64,6 +68,7 @@ describe('ConeReadExecutor', () => {
     const receipt = await observation.receipt;
     expect(receipt.status).toBe('refused');
     expect(receipt.cause).toBe('access-denied: unauthorized');
+    expect(receipt).toBeInstanceOf(RefusedObservationReceipt);
     expect(receipt.records).toBe(0);
   });
 
@@ -108,9 +113,9 @@ describe('ConeReadExecutor', () => {
     });
 
     const receipt = await observation.receipt;
-    expect(receipt.status).toBe('failed');
+    expect(receipt).toBeInstanceOf(FailedObservationReceipt);
     expect(receipt.cause).toBe('cone_writer_diverged');
-    expect(receipt.repairHints.length).toBeGreaterThan(0);
+    expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.length : 0).toBeGreaterThan(0);
   });
 
   it('answers node presence question for an alive node and dead node', async () => {
@@ -125,7 +130,7 @@ describe('ConeReadExecutor', () => {
     });
     const liveReadings: OpticReading[] = [];
     for await (const r of liveObs) {
-      liveReadings.push(r);
+      liveReadings.push(nodeReadingOf(r));
     }
     expect(liveReadings).toHaveLength(1);
     expect(liveReadings[0]?.present).toBe(true);
@@ -143,7 +148,7 @@ describe('ConeReadExecutor', () => {
     });
     const deadReadings: OpticReading[] = [];
     for await (const r of deadObs) {
-      deadReadings.push(r);
+      deadReadings.push(nodeReadingOf(r));
     }
     expect(deadReadings).toHaveLength(1);
     expect(deadReadings[0]?.present).toBe(false);
@@ -165,7 +170,7 @@ describe('ConeReadExecutor', () => {
     });
     const readings: OpticReading[] = [];
     for await (const r of propObs) {
-      readings.push(r);
+      readings.push(nodeReadingOf(r));
     }
     expect(readings[0]?.present).toBe(true);
     expect(readings[0]?.value).toBe('green');
@@ -178,7 +183,7 @@ describe('ConeReadExecutor', () => {
     });
     const missingReadings: OpticReading[] = [];
     for await (const r of missingPropObs) {
-      missingReadings.push(r);
+      missingReadings.push(nodeReadingOf(r));
     }
     expect(missingReadings[0]?.present).toBe(false);
     expect(missingReadings[0]?.value).toBeNull();
@@ -191,7 +196,7 @@ describe('ConeReadExecutor', () => {
     });
     const deadReadings: OpticReading[] = [];
     for await (const r of deadPropObs) {
-      deadReadings.push(r);
+      deadReadings.push(nodeReadingOf(r));
     }
     expect(deadReadings[0]?.present).toBe(false);
     expect(deadReadings[0]?.value).toBeNull();
@@ -215,7 +220,7 @@ describe('ConeReadExecutor', () => {
 
     const readings: OpticReading[] = [];
     for await (const r of observation) {
-      readings.push(r);
+      readings.push(nodeReadingOf(r));
     }
     expect(readings).toHaveLength(0);
     const receipt = await observation.receipt;
@@ -235,13 +240,43 @@ describe('ConeReadExecutor', () => {
     const exact = await fixture(5).read({ observer, purpose, budget: null, question });
     const exactReadings: OpticReading[] = [];
     for await (const r of exact) {
-      exactReadings.push(r);
+      exactReadings.push(nodeReadingOf(r));
     }
     const over = await fixture(4).read({ observer, purpose, budget: null, question });
 
     expect(exactReadings).toEqual([expect.objectContaining({ value: 'abc', present: true })]);
     expect(await exact.receipt).toMatchObject({ status: 'completed', records: 1 });
     expect(await over.receipt).toMatchObject({ status: 'budget-exhausted', records: 1 });
+  });
+
+  it('reports on the completed receipt the bytes the reading was charged (F-1)', async () => {
+    // Oracle: 'green' is charged the 7 bytes of its canonical JSON text "green".
+    const { feed, executor } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1)), new NodePropSet('item-1', 'color', 'green')]);
+
+    const property = await executor.read({ observer, purpose, budget: null, question: new NodePropertyQuestion('item-1', 'color') });
+    for await (const r of property) {
+      expect(nodeReadingOf(r).value).toBe('green');
+    }
+    const node = await executor.read({ observer, purpose, budget: null, question: new NodeQuestion('item-1') });
+
+    expect(await property.receipt).toMatchObject({ status: 'completed', records: 1, bytes: 7, aggregate: { pages: 1, records: 1, bytes: 7 } });
+    expect(await node.receipt).toMatchObject({ status: 'completed', records: 1, bytes: 0, aggregate: { pages: 1, records: 1, bytes: 0 } });
+  });
+
+  it('reports the charged bytes when iteration stops after the reading was emitted (F-1)', async () => {
+    const { feed, executor } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1)), new NodePropSet('item-1', 'color', 'green')]);
+
+    const observation = await executor.read({ observer, purpose, budget: null, question: new NodePropertyQuestion('item-1', 'color') });
+    for await (const r of observation) {
+      expect(nodeReadingOf(r).value).toBe('green');
+      break;
+    }
+
+    const receipt = await observation.receipt;
+    expect(receipt).toBeInstanceOf(CancelledObservationReceipt);
+    expect(receipt).toMatchObject({ records: 1, bytes: 7, aggregate: { pages: 1, records: 1, bytes: 7 } });
   });
 
   it('reports cancelled when cancel() is called on an active observation', async () => {
@@ -257,6 +292,7 @@ describe('ConeReadExecutor', () => {
     const receipt = await observation.cancel();
     expect(receipt.status).toBe('cancelled');
     expect(receipt.cause).toBe('cancelled');
+    expect(receipt).toBeInstanceOf(CancelledObservationReceipt);
   });
 
   it('ended observation preserves terminal status even if cancel() is called before draining', async () => {
@@ -291,7 +327,7 @@ describe('ConeReadExecutor', () => {
       });
       const protoReadings: OpticReading[] = [];
       for await (const r of protoObs) {
-        protoReadings.push(r);
+        protoReadings.push(nodeReadingOf(r));
       }
       expect(protoReadings[0]?.present).toBe(false);
       expect(protoReadings[0]?.value).toBeNull();
@@ -305,7 +341,7 @@ describe('ConeReadExecutor', () => {
     });
     const nullReadings: OpticReading[] = [];
     for await (const r of nullPropObs) {
-      nullReadings.push(r);
+      nullReadings.push(nodeReadingOf(r));
     }
     expect(nullReadings[0]?.present).toBe(true);
     expect(nullReadings[0]?.value).toBeNull();
@@ -318,7 +354,7 @@ describe('ConeReadExecutor', () => {
     const observation = await executor.read({ observer, purpose, budget: null, question: new NodePropertyQuestion('item-1', '__proto__') });
     const readings: OpticReading[] = [];
     for await (const r of observation) {
-      readings.push(r);
+      readings.push(nodeReadingOf(r));
     }
 
     expect(readings).toEqual([expect.objectContaining({ subject: 'item-1', key: '__proto__', present: true, value: 'stored' })]);

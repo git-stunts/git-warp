@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import ConcurrentValue from '../../../../../src/domain/api/ConcurrentValue.ts';
 import LifecyclePlurality from '../../../../../src/domain/api/LifecyclePlurality.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
@@ -86,7 +87,7 @@ function executorOver(feed: MemoryConeFeed, store: InMemoryConeRecordStore = new
 async function readingOf(executor: ConeReadExecutor, question: OpticQuestion): Promise<OpticReading | undefined> {
   const readings: OpticReading[] = [];
   for await (const reading of await executor.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question })) {
-    readings.push(reading);
+    readings.push(nodeReadingOf(reading));
   }
   return readings[0];
 }

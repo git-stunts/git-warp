@@ -15,6 +15,7 @@ import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
+import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 
@@ -50,7 +51,7 @@ async function read(feed: MemoryConeFeed, bytes: number): Promise<{ readonly rea
   const observation = await executor.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: QUESTION });
   const readings: OpticReading[] = [];
   for await (const reading of observation) {
-    readings.push(reading);
+    readings.push(nodeReadingOf(reading));
   }
   return { readings, receipt: await observation.receipt };
 }

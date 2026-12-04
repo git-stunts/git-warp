@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nodeReadingOf } from '../../helpers/opticAnswers.ts';
 import { intent } from '../../../advanced.ts';
 import { LoggerPort, ObserverIdentity, Optic, OpticReceipt, Purpose, ReadBudget, Warp, WarpAccessDenied, WarpAccessPort, WarpWriteGrant } from '../../../index.ts';
 import type { LogFields, OpticObservation, OpticReading, WarpReadGrant, WarpReadRequest } from '../../../index.ts';
@@ -21,7 +22,7 @@ afterEach(async () => {
 async function drained(observation: OpticObservation): Promise<{ readonly readings: OpticReading[]; readonly receipt: OpticReceipt }> {
   const readings: OpticReading[] = [];
   for await (const reading of observation) {
-    readings.push(reading);
+    readings.push(nodeReadingOf(reading));
   }
   return { readings, receipt: await observation.receipt };
 }
@@ -148,7 +149,7 @@ describe('access comes before evaluation', () => {
 
   it('lets a port grant one subject and refuse another, deciding on the subject and key it is asked', async () => {
     const path = await repository();
-    const asked: Array<{ readonly subject: string; readonly key: string | null }> = [];
+    const asked: Array<{ readonly subject: string | null; readonly key: string | null }> = [];
     const narrowed = new (class extends TestAccess {
       override async authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpAccessDenied> {
         asked.push({ subject: request.subject, key: request.key });

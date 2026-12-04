@@ -81,6 +81,7 @@ export default class Warp {
   }
 
   async #stopAll(): Promise<void> {
+    this.#writes.reads.close();
     await Promise.all([...this.#observations].map(async (observation) => await observation.cancel()));
     await Promise.allSettled([...this.#starting]);
     await this.#tail;
@@ -89,8 +90,9 @@ export default class Warp {
 
   /** A read isn't queued behind writes, but `close` stops it and waits for it. */
   async #tracked(request: ConeReadRequest): Promise<OpticObservation> {
-    if (this.#closing !== null) {
-      throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
+    const afterClose = this.#afterClose(request);
+    if (afterClose !== null) {
+      return await afterClose;
     }
     let tracked: OpticObservation | null = null;
     let settled = false;
@@ -115,6 +117,20 @@ export default class Warp {
     } finally {
       this.#starting.delete(starting);
     }
+  }
+
+  /**
+   * Null while the Warp is open. Once it is closing, a new read throws; a resume reaches the
+   * read executor, whose closed sessions refuse it without reading anything.
+   */
+  #afterClose(request: ConeReadRequest): Promise<OpticObservation> | null {
+    if (this.#closing === null) {
+      return null;
+    }
+    if ((request.continuation ?? null) === null) {
+      throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
+    }
+    return this.#writes.reads.read(request);
   }
 
   #retainUnsettled(observation: OpticObservation, settled: boolean): void {
