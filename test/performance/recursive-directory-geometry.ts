@@ -86,7 +86,7 @@ for (const count of counts) {
       const branchBytesOnPath = levels - 1;
       process.stdout.write(`${JSON.stringify({
         entries: count, radix: 2 ** width, capacity, records: nodes.length, bytes: nodes.reduce((sum, node) => sum + node.bytes, 0),
-        meanBucket: +(count / leaves.length).toFixed(1), meanLevels: +levels.toFixed(2), maxLevels: Math.max(...leaves.map((leaf) => leaf.depth + 1)),
+        meanBucket: +(count / leaves.length).toFixed(1), meanLevels: +levels.toFixed(2), maxLevels: leaves.reduce((most, leaf) => Math.max(most, leaf.depth + 1), 0),
         maskWriteBytes: Math.round(writeBytes), pointReadBytes: Math.round(writeBytes + branchBytesOnPath * (BRANCH_BYTES + levels)),
       })}\n`);
     }

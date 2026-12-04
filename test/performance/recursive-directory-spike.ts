@@ -91,9 +91,9 @@ function trieCost(entries: readonly SelectionDirectoryEntry[], fresh: readonly S
   const byPath = new Map(records.map((record) => [record.path, record]));
   const sizes = new Map(records.map((record) => [record.path, bytesOf(record)]));
   const buckets = records.filter((record) => record instanceof SelectionDirectoryBucket);
-  const levels = Math.max(...buckets.map((bucket) => bucket.path.length)) + 1;
+  const levels = buckets.reduce((most, bucket) => Math.max(most, bucket.path.length), 0) + 1;
   const totalBytes = [...sizes.values()].reduce((sum, value) => sum + value, 0);
-  const maxRecord = Math.max(...sizes.values());
+  const maxRecord = [...sizes.values()].reduce((most, value) => Math.max(most, value), 0);
   const bucketOf = (route: string): { path: string; depth: number } => {
     let path = '';
     for (;;) {
@@ -183,7 +183,7 @@ function s3aCost(entries: readonly SelectionDirectoryEntry[], fresh: readonly Se
     insertRecords += 1 + (boundary ? 2 : 0);
   }
   return {
-    records: records.length, bytes: [...sizes.values()].reduce((sum, value) => sum + value, 0), rootBytes, maxRecord: Math.max(...sizes.values()),
+    records: records.length, bytes: [...sizes.values()].reduce((sum, value) => sum + value, 0), rootBytes, maxRecord: [...sizes.values()].reduce((most, value) => Math.max(most, value), 0),
     pointReadRecords: root === undefined ? 1 : 3, pointReadBytes: Math.round(readBytes / SAMPLES),
     maskWriteBytes: Math.round(maskBytes / SAMPLES), insertWriteRecords: +(insertRecords / fresh.length).toFixed(2), insertWriteBytes: Math.round(insertBytes / fresh.length),
   };
