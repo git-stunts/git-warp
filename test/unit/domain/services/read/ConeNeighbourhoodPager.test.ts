@@ -249,7 +249,43 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(pages.at(-1)?.receipt).toBeInstanceOf(CompletedObservationReceipt);
   });
 
-  it.each([6, 7])('ends a full page budget-exhausted, with no continuation, when its read-ahead passes a budget of %i (F-34)', async (records) => {
+  it('reads ahead 4 records after a full page that ends a full out directory page (F-34)', async () => {
+    // 256 writers fill out-directory page 0 of h exactly, so page 1 exists and is empty; one in-edge follows.
+    const writers = writerIds(SELECTION_DIRECTORY_PAGE_SIZE);
+    const feed = edgesFrom(writers);
+    feed.append('source', [new NodeAdd('src', new Dot('source', 1)), new EdgeAdd({ from: 'src', to: 'h', label: 'links', dot: new Dot('source', 2) })]);
+    const question = new EdgesAroundQuestion('h', PageSize.of(SELECTION_DIRECTORY_PAGE_SIZE));
+    // node + out directory page 0 + 256 × (block, address page, edge, endpoint) = 1026 records for the full page.
+    const cost = 2 + 4 * SELECTION_DIRECTORY_PAGE_SIZE;
+
+    const short = await page(over(feed, new WatchedStore(), new Access(cost + 3)), question);
+    const enough = await page(over(feed, new WatchedStore(), new Access(cost + 4)), question);
+
+    // The read-ahead is the empty out directory page 1, in directory page 0, its first block and that member's address page.
+    expect(short.readings).toHaveLength(SELECTION_DIRECTORY_PAGE_SIZE);
+    expect(short.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    expect(short.receipt.records).toBe(cost + 3);
+    expect(enough.readings).toHaveLength(SELECTION_DIRECTORY_PAGE_SIZE);
+    expect(continued(enough.receipt)).not.toBeNull();
+    expect(enough.receipt.records).toBe(cost + 4);
+  });
+
+  it('completes a full page at a budget of exactly its records when nothing is left to read ahead (F-34)', async () => {
+    const feed = new MemoryConeFeed('graph');
+    feed.append('alice', [new NodeAdd('h', new Dot('alice', 1)), new NodeAdd('src', new Dot('alice', 2))]);
+    feed.append('alice', [new EdgeAdd({ from: 'src', to: 'h', label: 'links', dot: new Dot('alice', 3) })]);
+    // node, absent out directory page 0, in directory page 0, block, address page, edge, endpoint.
+    const cost = 7;
+
+    const { readings, receipt } = await page(over(feed, new WatchedStore(), new Access(cost)), new EdgesAroundQuestion('h', PageSize.of(1)));
+
+    // The in directory page is not full, so the walk ends after the last reading without another record.
+    expect(names(readings)).toEqual(['src>h']);
+    expect(receipt instanceof CompletedObservationReceipt ? receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+    expect(receipt.records).toBe(cost);
+  });
+
+  it.each([6, 7])('ends a full page budget-exhausted, with no continuation, when its 2-record read-ahead passes a budget of %i (F-34)', async (records) => {
     const access = new Access(records);
 
     const { readings, receipt } = await page(over(edgesFrom([['alice', 'a'], ['bob', 'b']]), new WatchedStore(), access), new EdgesAroundQuestion('h', PageSize.of(1)));

@@ -749,12 +749,19 @@ that the maintainer accepted for this release
   each when it reaches it, and reads each address page at most once per page. A member is one
   add-dot. The page reads one edge record for each reached member and each edge that the member
   names, so it can read the same edge record more than once: an edge that W writers added costs
-  up to W edge-record reads. The page also reads the record of a removed edge. It does not read the record of an incoming self-loop.
-  It reads one endpoint record for each live edge it reaches at that edge's first add-dot, except
-  a self-loop. A page that has emitted its full size reads ahead up to 3 more records (the next
-  block and its address page, the next directory page, or the first `in` directory page) to
-  tell a continued page from a complete one. So when the budget holds exactly the records of a
-  full page, that page ends budget-exhausted, with no continuation. An invalid page size
+  up to W edge-record reads. The page also reads the record of a removed edge. It does not read
+  the record of an incoming self-loop. It reads one endpoint record for each live edge it
+  reaches at that edge's first add-dot, except a self-loop. A page that has emitted its full
+  size walks on to the next member to tell a continued page from a complete one. This
+  read-ahead is 0 to 4 records: the next directory page of the direction, the first `in`
+  directory page, the next block, and that member's address page. It is 4 when the page's last
+  edge ends a full `out` directory page: a directory whose entry count is a multiple of 256
+  ends with an empty page, and the walk reads that page, then the first `in` directory page,
+  its first block and that member's address page. It is 0 when the member that gave the last
+  reading names another edge, or when the last reading ends a non-full `in` directory page. So
+  when the budget holds exactly the records of a full page, that page ends budget-exhausted,
+  with no continuation, if its read-ahead needs at least one record; if it needs none, the page
+  completes. An invalid page size
   throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
   the values `PageSize`, `CompleteCoverage` and `ContinuedCoverage`, and the types
   `PageContinuation` and `ReadAccounting`.

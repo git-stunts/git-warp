@@ -31,11 +31,14 @@ type EdgesAroundRun = {
  * member and each edge that member names, not one for each edge. A page that stops at its size
  * with positions left completes with `ContinuedCoverage`; a page that reaches the end completes
  * with `CompleteCoverage`; a page whose next record passes the budget ends budget-exhausted,
- * with no continuation. After a page emits its full size, it reads ahead up to 3 records (the
- * next block and address page, the next directory page, or the first `in` directory page) to
- * tell continued from complete, so with a budget of exactly the full page's records, that page
- * ends budget-exhausted, with no continuation. Every receipt carries the session's aggregate up
- * to and including this page.
+ * with no continuation. After a page emits its full size, it walks on to the next member to tell
+ * continued from complete. That read-ahead is 0 to 4 records. It is 4 when the last edge ends a
+ * full `out` directory page: the walk reads the empty last `out` page that such a directory
+ * keeps, the first `in` directory page, its first block and that member's address page. It is 0
+ * when the last edge's member names another edge, or when the last edge ends a non-full `in`
+ * directory page. So with a budget of exactly the full page's records, the page ends
+ * budget-exhausted, with no continuation, when its read-ahead needs a record, and completes when
+ * it needs none. Every receipt carries the session's aggregate up to and including this page.
  */
 export default class EdgesAroundExecution implements OpticExecution {
   readonly #run: EdgesAroundRun;
