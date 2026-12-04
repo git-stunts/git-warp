@@ -14,6 +14,7 @@
  */
 
 import { afterEach, expect, it } from 'vitest';
+import { createEntityAdmissionInventoryObserver } from '../../../advanced.ts';
 import { Runtime } from '../../../index.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
 import { createObserver } from '../../../src/domain/api/ObserverRuntime.ts';
@@ -131,6 +132,35 @@ it('admits the same tail patch on the checkpoint-tail reader only when admission
 
   const opened = new WorldlineOptic({ source: await gitRuntime(repository, 'reader-open', OPEN_ADMISSION) });
   expect((await opened.node(HUB).prop('status').read()).value).toBe(OWNED_VALUE);
+});
+
+it('refuses the public entity admission inventory over a patch that admits an entity and attaches an owned reference (#819, F-25)', async () => {
+  const repository = await checkpointedRepository('graph-reference-observer-inventory');
+  const host = await gitRuntime(repository, 'mallory');
+  await host.materialize();
+  const state = host._cachedState ?? WarpState.empty();
+  const builder = new PatchBuilder({
+    persistence: host._persistence, graphName: LANE, writerId: 'mallory', lamport: 10,
+    versionVector: state.observedFrontier.clone(), dotMint: DotMint.after('mallory', 0), getCurrentState: () => state,
+    expectedParentSha: null, patchJournal: host._patchJournal, commitMessageCodec: host._commitMessageCodec, referenceActivation: OPEN_GATE,
+  });
+  builder.addEntity('capture:owned', { body: 'from-owned-patch' });
+  builder.attachReference(NodeRecord.fromLegacyNodeId(HUB), 'child', OwnedGraphReference.of({ graph: 'team/child', commitment: 'ab'.repeat(32) }));
+  await builder.commit();
+
+  const runtime = await Runtime.open({ at: repository.tempDir, writer: 'reader' });
+  try {
+    const observation = (await runtime.lane(LANE)).observe(createEntityAdmissionInventoryObserver('events.inventory'));
+    const listed: string[] = [];
+    for await (const reading of observation) {
+      listed.push(reading.value.representation.subject);
+    }
+    // The inventory reports every expected failure as an obstructed receipt whose reason is the error code.
+    expect(listed).not.toContain('capture:owned');
+    expect(await observation.receipt).toMatchObject({ status: 'obstructed', reason: ADMISSION_CLOSED.code });
+  } finally {
+    await runtime.close();
+  }
 });
 
 it('keeps the public Observer read of a tail patch with a live attach (#819, F-23)', async () => {

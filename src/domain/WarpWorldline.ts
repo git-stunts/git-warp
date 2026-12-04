@@ -376,7 +376,7 @@ function createWarpWorldline(worldlineName: string, graph: RuntimeGraph): WarpWo
   });
   bindEntityAdmissionInventoryRuntime(worldline, {
     getFrontier: async () => await graph.getFrontier(),
-    inventory: new PatchJournalEntityAdmissionInventory({ journal: graph._patchJournal }),
+    inventory: new PatchJournalEntityAdmissionInventory({ journal: graph._patchJournal, admission: graph._referenceAdmission }),
   });
   bindContentReadRuntime(worldline, { refs: graph._persistence, journal: graph._patchJournal });
   return worldline;
