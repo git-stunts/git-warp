@@ -588,15 +588,18 @@ These terms do not mean the same thing:
 | --- | --- |
 | Published | The patch commit is on the writer's ref |
 | Persisted (saved) | Git wrote the object or ref, and another process reads it |
-| Process-crash recovery | After the writing process is killed at any point, a reopened `Warp` lists the attempt with `attempts` and answers it with `reconcile`, the same way on each ask |
+| Process-crash recovery | After the writing process is killed after it saved its attempt record, a reopened `Warp` lists the attempt with `attempts` and answers it with `reconcile`, the same way on each ask |
 | Power-loss durability | What a write keeps after the machine loses power before the operating system writes its cache to disk. git-warp does not claim it |
 
 What supports process-crash recovery: real child processes, killed with
 SIGKILL after their attempt arms, are recovered by a parent process. The
 witnesses are in
 `test/integration/application/Warp.writes.crash.integration.test.ts`. They
-kill at three points: armed, published, and settled. A seeded run kills 50
-child writes at random points.
+kill at three points: armed, published, and settled. A seeded run of 50 child
+writes kills each at a random one of the three points or lets it finish
+(seed 1077: 37 killed, 13 finished). The real SIGKILL witnesses cover only
+these three points, each after arm. Before arm, only single-process tests
+cover the case, and they simulate the crash instead of killing a process.
 
 Why that is not power-loss durability:
 

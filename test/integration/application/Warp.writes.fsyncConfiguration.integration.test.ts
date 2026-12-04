@@ -30,6 +30,7 @@ const WRITE_PATH = [
   'src/domain/api/UnretainedWriteReceipt.ts',
   'src/domain/api/IndeterminateWriteReceipt.ts',
   'src/domain/api/UnpublishedWriteReceipt.ts',
+  'src/domain/api/WriteRuntime.ts',
   'src/ports/WriteAttemptJournalPort.ts',
   'src/ports/ObservationCustodyPort.ts',
   'src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts',
