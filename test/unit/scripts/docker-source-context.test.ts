@@ -77,7 +77,11 @@ describe('Docker source context', () => {
 
       expect(source).not.toMatch(/^COPY\s+git-warp(?:\/|\s)/mu);
       expect(source).toMatch(/^COPY\s+package\*\.json\s+\.\/$/mu);
-      expect(source).toMatch(/^COPY\s+scripts\s+\.\/scripts$/mu);
+      if (path === 'docker/Dockerfile.node22-slim') {
+        expect(source).toMatch(/^COPY\s+scripts\/TrailerCodecDeclarationInstaller\.ts\s+scripts\/setup-hooks\.ts\s+\.\/scripts\/$/mu);
+      } else {
+        expect(source).toMatch(/^COPY\s+scripts\s+\.\/scripts$/mu);
+      }
       expect(source).toMatch(/^COPY\s+patches\s+\.\/patches$/mu);
       expect(source).toMatch(/^COPY\s+\.\s+\.\/?$/mu);
     },

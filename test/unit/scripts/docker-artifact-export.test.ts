@@ -36,6 +36,18 @@ function fixture() {
 set -euo pipefail
 echo "$1" >> "$TRACE"
 case "$1" in
+  image)
+    exit 0
+    ;;
+  run)
+    for arg in "$@"; do case "$arg" in --rm|--mount|--volume|-v) exit 91;; esac; done
+    (cd "$GIT_WARP_DOCKER_CONTEXT" && find . -type f | sort) > "$TRACE.context"
+    cp "$GIT_WARP_DOCKER_CONTEXT/tracked.ts" "$TRACE.tracked" 2>/dev/null || true
+    if [[ -L "$GIT_WARP_DOCKER_CONTEXT/source-link.ts" ]]; then
+      readlink "$GIT_WARP_DOCKER_CONTEXT/source-link.ts" > "$TRACE.link"
+    fi
+    echo fixture-container
+    ;;
   compose)
     for arg in "$@"; do case "$arg" in --rm|--mount|--volume|-v) exit 91;; esac; done
     if [[ "$*" == *" run "* ]]; then
@@ -51,6 +63,7 @@ case "$1" in
     echo fixture-container
     ;;
   exec)
+    if [[ "$*" == *"tar "* || "$*" == *"sh -euf -s"* ]]; then cat >/dev/null; exit; fi
     if [[ "$3" == mkdir ]]; then mkdir -p "$COPIED/\${5#/app/}"; exit; fi
     if [[ "$CHANGE_HOST_CONFIG" == 1 ]]; then echo concurrent-edit > "$ROOT/vitest.config.ts"; fi
     if [[ "$SIGNAL" == 1 ]]; then
@@ -186,7 +199,7 @@ exit 73
     expect(readFileSync(join(input.root, 'coverage/report.txt'), 'utf8')).toBe('coverage evidence\n');
     expect(readFileSync(join(input.root, 'vitest.config.ts'), 'utf8')).toBe('baseline\n');
     expect(readFileSync(join(input.directory, 'trace'), 'utf8').trim().split('\n'))
-      .toEqual(['compose', 'exec', 'stop', 'cp', 'rm', 'compose']);
+      .toEqual(['image', 'run', 'exec', 'exec', 'exec', 'stop', 'cp', 'rm']);
     expect(existsSync(join(input.copied, 'removed'))).toBe(true);
   });
 
