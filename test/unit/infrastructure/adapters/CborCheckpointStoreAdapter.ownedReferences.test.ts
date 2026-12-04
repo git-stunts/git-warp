@@ -26,6 +26,7 @@ import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCrypt
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import type { CheckpointRecord } from '../../../../src/ports/CheckpointStorePort.ts';
+import { CborCheckpointStoreAdapter as V20CheckpointStoreAdapter } from '../../../integration/application/fixtures/CheckpointStoreBaseline.ts';
 import { live, owned } from '../../../helpers/graphReferenceFixtures.ts';
 import InMemoryBlobStorageAdapter from '../../../helpers/InMemoryBlobStorageAdapter.ts';
 import InMemoryGitCasFacade from '../../../helpers/InMemoryGitCasFacade.ts';
@@ -94,6 +95,16 @@ describe('checkpoint owned-references mark (#1310)', () => {
     expect(basis.ownedReferences).toBe(SavedOwnedReferenceMark.HELD);
     expect(open).not.toHaveBeenCalled();
     expect(loadCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it('is read without its mark by the frozen v20.0.0 reader, which ignores the trailer (the unsupported-downgrade limit)', async () => {
+    const fixture = createFixture();
+    const published = await fixture.checkpoints.publishCheckpoint(await record(fixture, attachedState('owned')));
+    const v20Reader = new V20CheckpointStoreAdapter({
+      codec: fixture.codec, crypto: fixture.crypto, commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC, history: fixture.history, cas: fixture.cas,
+    });
+
+    expect((await v20Reader.loadBasis(published.checkpointSha, 'test')).ownedReferences).toBe(SavedOwnedReferenceMark.NONE);
   });
 
   it('leaves a checkpoint unmarked when its state holds only a live reference or none', async () => {

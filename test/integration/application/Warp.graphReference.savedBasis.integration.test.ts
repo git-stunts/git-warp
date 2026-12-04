@@ -241,7 +241,7 @@ it('refuses both saved bases of a store that holds an open checkpoint and an ope
   // F-29: no writer is behind, so before #1310 the closed cone answered from the open-folded basis.
   const refused = await withLaneBasis(repository, null, async (basis) => await basis.advance());
   expect(refused).toBeInstanceOf(ConeOwnedReferenceObstruction);
-  expect(refused instanceof ConeOwnedReferenceObstruction ? refused.code : null).toBe(ADMISSION_CLOSED.code);
+  expect(refused).toMatchObject({ code: ADMISSION_CLOSED.code });
 
   const closed = new WorldlineOptic({ source: await gitRuntime(repository, 'reader-closed') });
   await expect(closed.node(HUB).prop('status').read()).rejects.toMatchObject(ADMISSION_CLOSED);
