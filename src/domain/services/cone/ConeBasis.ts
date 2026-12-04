@@ -15,8 +15,11 @@ export default class ConeBasis {
   readonly ownedReferences: ConeOwnedReferenceMark;
 
   constructor(root: ConeRoot, frontier: ConeFrontier, ownedReferences: ConeOwnedReferenceMark = ConeOwnedReferenceMark.NONE) {
-    if (!(root instanceof ConeRoot) || !(frontier instanceof ConeFrontier) || !(ownedReferences instanceof ConeOwnedReferenceMark)) {
-      throw new ConeRecordError('Cone basis needs a root, a frontier and an owned-reference mark');
+    if (!(root instanceof ConeRoot) || !(frontier instanceof ConeFrontier)) {
+      throw new ConeRecordError('Cone basis needs a root and a frontier');
+    }
+    if (!(ownedReferences instanceof ConeOwnedReferenceMark)) {
+      throw new ConeRecordError('Cone basis needs an owned-reference mark');
     }
     this.root = root;
     this.frontier = frontier;

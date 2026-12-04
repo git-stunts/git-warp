@@ -21,6 +21,7 @@ import ConeIngestObstructed from '../../../../../src/domain/services/cone/ConeIn
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeOwnedReferenceMark from '../../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
 import ConeOwnedReferenceObstruction from '../../../../../src/domain/services/cone/ConeOwnedReferenceObstruction.ts';
+import OwnedReferenceMarkObstruction from '../../../../../src/domain/services/OwnedReferenceMarkObstruction.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import type ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
@@ -80,6 +81,14 @@ function expectAdmissionClosed(outcome: unknown): void {
 }
 
 describe('cone basis owned-reference mark (#1310)', () => {
+  it('is part of the basis value and refuses a look-alike mark', () => {
+    const unmarked = ConeBasis.empty();
+    expect(unmarked.ownedReferences).toBe(ConeOwnedReferenceMark.NONE);
+    expect(unmarked.equals(new ConeBasis(unmarked.root, unmarked.frontier, ConeOwnedReferenceMark.HELD))).toBe(false);
+    // A structural impostor type-checks as a mark; the constructor refuses it at runtime.
+    expect(() => new ConeBasis(unmarked.root, unmarked.frontier, { holdsOwnedFacts: true })).toThrow('needs an owned-reference mark');
+  });
+
   it('marks the basis an open cone folds over an owned attach', async () => {
     const { basis } = await openFolded();
     expect(basis.ownedReferences).toBe(ConeOwnedReferenceMark.HELD);
@@ -91,6 +100,16 @@ describe('cone basis owned-reference mark (#1310)', () => {
 
     expectAdmissionClosed(await cone(store, feed).refresh());
     expect(store.recordReads).toBe(readsBefore);
+  });
+
+  it('names the refused basis, and needs one', async () => {
+    const { store, feed } = await openFolded();
+    const outcome = await cone(store, feed).refresh();
+    const obstruction = outcome instanceof ConeIngestObstructed ? outcome.obstruction : null;
+
+    expect(obstruction instanceof ConeOwnedReferenceObstruction ? obstruction.refusal : null).toBeInstanceOf(OwnedReferenceMarkObstruction);
+    expect(obstruction?.describe()).toContain(`cone basis ${HEAD.ref()} holds owned graph reference facts`);
+    expect(() => new OwnedReferenceMarkObstruction({ basis: '' })).toThrow(expect.objectContaining({ code: 'E_GRAPH_REFERENCE_INVALID' }));
   });
 
   it('refuses a marked basis before it folds a later admissible patch, and publishes nothing', async () => {

@@ -14,6 +14,8 @@ import ConeIngestCurrent from './ConeIngestCurrent.ts';
 import ConeIngestObstructed from './ConeIngestObstructed.ts';
 import type ConeIngestOutcome from './ConeIngestOutcome.ts';
 import ConeObstruction from './ConeObstruction.ts';
+import ConeOwnedReferenceMark from './ConeOwnedReferenceMark.ts';
+import ConeOwnedReferenceObstruction from './ConeOwnedReferenceObstruction.ts';
 import ConeWriterDivergedObstruction from './ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from './ConeWriterPosition.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
@@ -22,7 +24,7 @@ import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 /** Publication attempts before an advance reports contention. */
 export const CONE_INGEST_ATTEMPTS = 4;
 
-type Progress = { readonly frontier: ConeFrontier; readonly folded: number };
+type Progress = { readonly frontier: ConeFrontier; readonly folded: number; readonly ownedReferences: ConeOwnedReferenceMark };
 
 /**
  * Advances one cone basis to its writers' tips (#1039). The scope names the
@@ -35,7 +37,9 @@ type Progress = { readonly frontier: ConeFrontier; readonly folded: number };
  * evicted values by direct patch reads when partial retirement frees slots;
  * this does not replay writer history. The new root and
  * frontier publish with compare-and-swap; a lost race re-reads the head and
- * retries. Nothing is published when any patch is obstructed.
+ * retries. Nothing is published when any patch is obstructed. Each published
+ * basis carries the owned-reference mark of what it folded (#1310), and a
+ * closed advance refuses a marked basis before it reads any record.
  */
 export default class ConeIngest {
   readonly #store: ConeRecordStorePort;
@@ -96,7 +100,7 @@ export default class ConeIngest {
       return await this.advance();
     }
     const session = this.#session(basis);
-    const result = await this.#foldEntries(session, { frontier: basis.frontier, folded: 0 }, [entry]);
+    const result = await this.#foldEntries(session, startOf(basis), [entry]);
     if (result instanceof ConeObstruction) {
       return new ConeIngestObstructed(result);
     }
@@ -104,14 +108,27 @@ export default class ConeIngest {
     return published ?? await this.advance();
   }
 
-  /** The published basis, or the scope's seed while nothing is published under its head. */
+  /**
+   * The published basis, or the scope's seed while nothing is published under
+   * its head. A basis marked as holding owned facts is refused here while
+   * admission is closed (#1310), before any record is read, so no advance,
+   * read or write goes on over it.
+   */
   async #readBasis(): Promise<{ readonly stored: StoredConeBasis | null; readonly basis: ConeBasis } | ConeObstruction> {
     const stored = await this.#store.readBasis(this.#scope.head);
     if (stored !== null) {
-      return { stored, basis: stored.basis };
+      return this.#markObstruction(stored.basis) ?? { stored, basis: stored.basis };
     }
     const seed = await this.#scope.seed();
     return seed instanceof ConeObstruction ? seed : { stored: null, basis: seed };
+  }
+
+  #markObstruction(basis: ConeBasis): ConeOwnedReferenceObstruction | null {
+    if (!basis.ownedReferences.holdsOwnedFacts) {
+      return null;
+    }
+    const refusal = this.#admission.markObstruction(`cone basis ${this.#scope.head.ref()}`);
+    return refusal === null ? null : new ConeOwnedReferenceObstruction(refusal);
   }
 
   async #attemptAdvance(): Promise<ConeIngestOutcome | null> {
@@ -125,7 +142,7 @@ export default class ConeIngest {
       return new ConeIngestCurrent(stored, basis);
     }
     const session = this.#session(basis);
-    let progress: Progress = { frontier: basis.frontier, folded: 0 };
+    let progress = startOf(basis);
     for (const [writerId, tipSha] of behind) {
       const next = await this.#foldWriter(session, progress, { writerId, tipSha });
       if (next instanceof ConeObstruction) {
@@ -161,7 +178,11 @@ export default class ConeIngest {
         return result;
       }
       const position = new ConeWriterPosition(entry.sha, entry.patch.lamport);
-      progress = { frontier: progress.frontier.advanced(entry.patch.writer, position), folded: progress.folded + 1 };
+      progress = {
+        frontier: progress.frontier.advanced(entry.patch.writer, position),
+        folded: progress.folded + 1,
+        ownedReferences: session.admission.attachesOwnedReference(entry.patch) ? ConeOwnedReferenceMark.HELD : progress.ownedReferences,
+      };
     }
     return progress;
   }
@@ -177,10 +198,15 @@ export default class ConeIngest {
     readonly progress: Progress;
     readonly from: ConeBasis;
   }): Promise<ConeIngestAdvanced | null> {
-    const basis = new ConeBasis(await run.session.commit(), run.progress.frontier);
+    const basis = new ConeBasis(await run.session.commit(), run.progress.frontier, run.progress.ownedReferences);
     const published = await this.#store.publishBasis(this.#scope.head, basis, run.stored);
     return published === null ? null : new ConeIngestAdvanced(published, run.progress.folded, run.from);
   }
+}
+
+/** The progress of a run that starts from `basis`: its frontier and owned-reference mark, nothing folded yet. */
+function startOf(basis: ConeBasis): Progress {
+  return { frontier: basis.frontier, folded: 0, ownedReferences: basis.ownedReferences };
 }
 
 /** The last folded patch of a writer, or null when none is folded. */

@@ -1,6 +1,3 @@
-import OwnedGraphReference from '../../graph/reference/OwnedGraphReference.ts';
-import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
-
 /**
  * Whether a cone basis holds owned graph reference facts (#1310, ruling on
  * #1310 issuecomment-7414903894). Ownership facts are grow-only: removal,
@@ -24,16 +21,4 @@ export default class ConeOwnedReferenceMark {
     this.holdsOwnedFacts = state.held;
     Object.freeze(this);
   }
-
-  /** The mark after a fold admitted `patch`: held when it was held, or when the patch attaches an owned reference. */
-  afterPatch(patch: { readonly ops: ReadonlyArray<object | undefined> }): ConeOwnedReferenceMark {
-    if (this.holdsOwnedFacts) {
-      return this;
-    }
-    return patch.ops.some(isOwnedAttach) ? ConeOwnedReferenceMark.HELD : this;
-  }
-}
-
-function isOwnedAttach(op: object | undefined): boolean {
-  return op instanceof ReferenceAttach && op.parts.reference instanceof OwnedGraphReference;
 }

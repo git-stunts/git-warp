@@ -4,6 +4,7 @@ import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import ConeBasis from '../../domain/services/cone/ConeBasis.ts';
 import type ConeBasisHead from '../../domain/services/cone/ConeBasisHead.ts';
+import ConeOwnedReferenceMark from '../../domain/services/cone/ConeOwnedReferenceMark.ts';
 import type { ConeRecord } from '../../domain/services/cone/ConeRecord.ts';
 import type ConeRecordKey from '../../domain/services/cone/ConeRecordKey.ts';
 import ConeRecordSnapshot from '../../domain/services/cone/ConeRecordSnapshot.ts';
@@ -39,6 +40,13 @@ const ROOT_DIRECTORIES: ReadonlySet<string> = new Set(Object.values(FAMILY_DIREC
 const FRONTIER_ENTRY = 'frontier';
 const LAYOUT_ENTRY = 'layout';
 const RECORDS_ENTRY = 'records';
+/**
+ * The basis-tree entry that marks a basis whose records hold an owned graph
+ * reference fact (#1310). Only its presence is read, so the mark costs no
+ * blob read; a basis without owned facts has no such entry.
+ */
+const OWNED_REFERENCES_ENTRY = 'owned-references';
+const OWNED_REFERENCES_MARK = 'git-warp cone basis\nholds owned graph reference facts\n';
 /** The git-cas code for an object read as a tree that is not one. */
 const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
 /**
@@ -55,6 +63,9 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
  * layout number: no release has written a cone trie, and no basis written
  * before the family existed can hold a reference, because no fold wrote a
  * `ReferenceAttach` until then. An absent `g` directory reads as no reference.
+ * The `owned-references` mark of a basis tree (#1310) belongs to layout 6 on
+ * the same grounds: an absent mark reads as no owned fact, and a closed fold
+ * never wrote an owned fact, because it refuses an owned attach.
  */
 export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 6: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
   + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages\n';
@@ -88,8 +99,10 @@ type BasisLocation = { readonly ref: string; readonly lane: string };
  *
  * A basis head (`refs/warp/<lane>/cone/head`, or a strand's
  * `cone/strands/<id>/base` and `cone/strands/<id>/head`) points at a tree of
- * the `frontier` blob, the `layout` marker blob and, once anything is
- * folded, the `records` trie. A head with another layout or none is refused.
+ * the `frontier` blob, the `layout` marker blob, the `owned-references` mark
+ * blob when the records hold an owned graph reference fact (#1310) and, once
+ * anything is folded, the `records` trie. A head with another layout or none
+ * is refused.
  * `refs/warp/<lane>/cone/retained` points at a tree whose `r/` directory
  * names the last {@link CONE_RETAINED_BASES} captured basis trees, keeping
  * them reachable through `git gc`. All of them are clone-local derived state
@@ -303,7 +316,11 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     if (frontier === undefined) {
       throw new ConeRecordError('Cone basis head has no frontier', { code: 'E_CONE_RECORD_CORRUPT', context: { ref } });
     }
-    const basis = new ConeBasis(recordsRoot(entries.get(RECORDS_ENTRY), { ref, lane }), this.#frontiers.decode(await this.#history.readBlob(frontier.oid)));
+    const basis = new ConeBasis(
+      recordsRoot(entries.get(RECORDS_ENTRY), { ref, lane }),
+      this.#frontiers.decode(await this.#history.readBlob(frontier.oid)),
+      ownedReferenceMark(entries.get(OWNED_REFERENCES_ENTRY), { ref, lane }),
+    );
     return new StoredConeBasis(basis, revision);
   }
 
@@ -325,6 +342,9 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     const script = new GitFastImportTreeScript();
     script.write(FRONTIER_ENTRY, this.#frontiers.encode(basis.frontier));
     script.write(LAYOUT_ENTRY, textEncode(CONE_TRIE_LAYOUT));
+    if (basis.ownedReferences.holdsOwnedFacts) {
+      script.write(OWNED_REFERENCES_ENTRY, textEncode(OWNED_REFERENCES_MARK));
+    }
     if (!basis.root.isEmpty()) {
       script.graft(RECORDS_ENTRY, basis.root.revision());
     }
@@ -370,6 +390,19 @@ function recordsRoot(entry: GitTreeObjectEntry | undefined, at: BasisLocation): 
     });
   }
   return ConeRoot.at(entry.oid);
+}
+
+/** The owned-reference mark a basis tree names: held when the mark blob is present; any other object kind is corruption. */
+function ownedReferenceMark(entry: GitTreeObjectEntry | undefined, at: BasisLocation): ConeOwnedReferenceMark {
+  if (entry === undefined) {
+    return ConeOwnedReferenceMark.NONE;
+  }
+  if (entry.type !== 'blob') {
+    throw new ConeRecordError(`Cone basis tree at ${at.ref} names an owned-references entry of type ${entry.type}, not a blob`, {
+      code: 'E_CONE_RECORD_CORRUPT', context: { lane: at.lane, ref: at.ref, type: entry.type, oid: entry.oid },
+    });
+  }
+  return ConeOwnedReferenceMark.HELD;
 }
 
 /**
