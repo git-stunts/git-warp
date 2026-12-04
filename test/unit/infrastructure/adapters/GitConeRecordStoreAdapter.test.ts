@@ -428,7 +428,8 @@ describe('GitConeRecordStoreAdapter host failures (#1079)', () => {
     const forged = ConeRoot.at(await history.writeTree([`040000 tree ${family}\tn`]));
     await expect(store.readRecords(forged, [ConeRecordKey.forNode('b')])).rejects.toMatchObject({ name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT' });
     const defect = new TypeError('a decoder defect');
-    vi.spyOn(CborCodec.prototype, 'decode').mockImplementationOnce(() => { throw defect; });
+    // Cone records decode under the bound the write check uses (#1292 F-15), through `decodeWithin`.
+    vi.spyOn(CborCodec.prototype, 'decodeWithin').mockImplementationOnce(() => { throw defect; });
     await expect(store.readRecords(forged, [ConeRecordKey.forNode('b')])).rejects.toBe(defect);
   });
 
