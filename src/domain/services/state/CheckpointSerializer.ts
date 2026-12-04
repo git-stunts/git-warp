@@ -160,7 +160,8 @@ export function deserializeFullState(
     edgeBirthEvent: deserializeEdgeBirthEvent(obj),
   };
   if (obj.version !== FULL_STATE_VERSION && obj.version !== REFERENCE_FULL_STATE_VERSION) {
-    return new WarpState(legacyFields);
+    // full-v5 predates graph references (#819).
+    return new WarpState({ ...legacyFields, references: ReferenceState.empty() });
   }
   const records = requireLifecycleDecoder(lifecycle).decode(buffer);
   return new WarpState({
@@ -245,6 +246,8 @@ export function deserializeCheckpointStateEnvelope(
     edgeBirthEvent: deserializeCurrentEdgeBirthEvent(
       decodeEnvelopeBlob<CurrentEdgeBirthEventWire>(c, buffers.edgeBirthEvent, []),
     ),
+    // The v17 envelope has no references blob; it predates graph references (#819).
+    references: ReferenceState.empty(),
   });
 }
 

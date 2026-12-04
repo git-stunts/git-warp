@@ -2,6 +2,7 @@ import { Dot } from "../crdt/Dot.ts";
 import { LWWRegister } from "../crdt/LWW.ts";
 import VersionVector from "../crdt/VersionVector.ts";
 import PatchError from "../errors/PatchError.ts";
+import ReferenceState from "../graph/reference/ReferenceState.ts";
 import FloatingTombstones from "../orset/session/FloatingTombstones.ts";
 import StateSession from "../orset/session/StateSession.ts";
 import { createTickReceipt, type OpOutcome, type TickReceipt } from "../types/TickReceipt.ts";
@@ -79,6 +80,8 @@ export class ReducerSessionFrame {
   readonly edgeRemoveEvent: Map<string, EventId>;
   /** Tombstones of the base state that no entry holds; the trie cannot store them (#1153). */
   readonly floatingTombstones: FloatingTombstones;
+  /** Graph references of the base state (#819); the trie holds only membership. A frame opened without a base holds none. */
+  readonly references: ReferenceState;
 
   constructor(fields: StateLifecycleSource & {
     readonly session: StateSession;
@@ -86,6 +89,7 @@ export class ReducerSessionFrame {
     readonly observedFrontier: VersionVector;
     readonly edgeBirthEvent: Map<string, EventId | LegacyEventId>;
     readonly floatingTombstones?: FloatingTombstones;
+    readonly references?: ReferenceState;
   }) {
     if (!(fields.session instanceof StateSession)) {
       throw new PatchError("ReducerSessionFrame requires a StateSession");
@@ -103,6 +107,10 @@ export class ReducerSessionFrame {
     if (!(fields.edgeBirthEvent instanceof Map)) {
       throw new PatchError("ReducerSessionFrame requires an edgeBirthEvent Map");
     }
+    const references = fields.references ?? ReferenceState.empty();
+    if (!(references instanceof ReferenceState)) {
+      throw new PatchError("ReducerSessionFrame requires a ReferenceState");
+    }
     this.session = fields.session;
     this.prop = fields.prop;
     this.observedFrontier = fields.observedFrontier;
@@ -112,6 +120,7 @@ export class ReducerSessionFrame {
     this.nodePendingRemoveEvents = optionalLifecycleMap(fields.nodePendingRemoveEvents, "nodePendingRemoveEvents");
     this.edgeRemoveEvent = optionalLifecycleMap(fields.edgeRemoveEvent, "edgeRemoveEvent");
     this.floatingTombstones = floatingTombstones;
+    this.references = references;
     Object.freeze(this);
   }
 
@@ -243,6 +252,7 @@ export async function joinFrames(
     observedFrontier: left.observedFrontier.merge(right.observedFrontier),
     ...joinStateLifecycles(left, right),
     floatingTombstones,
+    references: left.references.join(right.references),
   });
 }
 

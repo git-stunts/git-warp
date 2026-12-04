@@ -26,6 +26,7 @@ import WarpError from "../../errors/WarpError.ts";
 import type { PatchDiff } from "../../types/PatchDiff.ts";
 import type { TickReceipt } from "../../types/TickReceipt.ts";
 import WarpStateClass from "../state/WarpState.ts";
+import ReferenceState from "../../graph/reference/ReferenceState.ts";
 import { copyNodeLifecycle } from "../state/NodeLifecycle.ts";
 import {
   ReducerSessionFrame,
@@ -305,6 +306,8 @@ async function openReducerSessionFrame(
     edgeBirthEvent: new Map(baseState?.edgeBirthEvent ?? []),
     ...copyNodeLifecycle(baseState ?? {}),
     edgeRemoveEvent: new Map(baseState?.edgeRemoveEvent ?? []),
+    // The trie holds membership only, so the base's graph references ride in the frame (#819).
+    references: baseState?.references.clone() ?? ReferenceState.empty(),
   });
 }
 
@@ -436,6 +439,7 @@ async function projectFrameToState(
     nodeClearEvent: frame.nodeClearEvent,
     nodePendingRemoveEvents: frame.nodePendingRemoveEvents,
     edgeRemoveEvent: frame.edgeRemoveEvent,
+    references: frame.references,
   });
 }
 

@@ -16,6 +16,7 @@ import { LWWRegister } from '../../crdt/LWW.ts';
 import { EventId } from '../../utils/EventId.ts';
 import { reducePatches } from '../JoinReducer.ts';
 import WarpState from './WarpState.ts';
+import ReferenceState from '../../graph/reference/ReferenceState.ts';
 import { unlessStaleCheckpoint } from './StaleCheckpointMaterialization.ts';
 import { encodeEdgeKey, encodePropKey } from '../KeyCodec.ts';
 import WarpError from '../../errors/WarpError.ts';
@@ -194,8 +195,8 @@ export function reconstructStateFromCheckpoint(
     prop.set(propKey, LWWRegister.set(syntheticEventId, requireCheckpointPropertyValue(p.value)));
   }
 
-  // Visible projections carry no lifecycle witnesses; leave birth maps empty.
-  return new WarpState({ nodeAlive, edgeAlive, prop, observedFrontier });
+  // Visible projections carry no lifecycle witnesses and predate graph references (#819).
+  return new WarpState({ nodeAlive, edgeAlive, prop, observedFrontier, references: ReferenceState.empty() });
 }
 
 /**

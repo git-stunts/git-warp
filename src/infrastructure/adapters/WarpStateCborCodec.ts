@@ -171,7 +171,8 @@ function assertSupportedFullStateVersion(version: string | undefined): void {
 function hydrateWarpState(obj: DecodedFullState, lifecycle: FullStateLifecycle | null): WarpState {
   const legacyFields = hydrateLegacyFields(obj);
   if (lifecycle === null) {
-    return new WarpState(legacyFields);
+    // A state without lifecycle records predates graph references (#819).
+    return new WarpState({ ...legacyFields, references: ReferenceState.empty() });
   }
   return new WarpState({
     ...legacyFields,
@@ -193,8 +194,8 @@ function lifecycleReferences(version: string | undefined, lifecycle: FullStateLi
   return lifecycle.references;
 }
 
-/** The fields every full-state version carries. */
-function hydrateLegacyFields(obj: DecodedFullState): WarpStateFields {
+/** The fields every full-state version carries; each caller decides the graph references. */
+function hydrateLegacyFields(obj: DecodedFullState): Omit<WarpStateFields, 'references'> {
   return {
     nodeAlive: decodeAliveSet(obj.nodeAlive),
     edgeAlive: decodeAliveSet(obj.edgeAlive),
