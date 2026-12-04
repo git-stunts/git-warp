@@ -5,12 +5,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { nodeFileTrace } from '@vercel/nft';
+import { ESLint } from 'eslint';
 import { expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
 const CHILD_TIMEOUT_MS = 15_000;
 const CHILD_OUTPUT_BYTES = 64 * 1024;
 const CHILD_HEAP_MIB = 96;
+// One typed ESLint program build takes about 7 s in an idle container; this bound
+// is about 9 times that, so it leaves room for host load and still stops a hang.
+const ESLINT_CASE_TIMEOUT_MS = 60_000;
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const childLimits = { timeout: CHILD_TIMEOUT_MS, maxBuffer: CHILD_OUTPUT_BYTES, killSignal: 'SIGKILL' } satisfies SpawnSyncOptionsWithBufferEncoding;
 
@@ -30,27 +34,26 @@ it('stops filesystem traversal when the tracing dependency receives cancellation
   expect(result.stdout.toString()).toContain('glob cancellation stopped traversal');
 });
 
-it('keeps the actual ESLint policy active for included files and excludes generated files', () => {
-  const cli = join(dirname(require.resolve('eslint/package.json')), 'bin/eslint.js');
-  const args = [cli, '--stdin', '--stdin-filename', 'test/glob-probe.js', '--format', 'json'];
-  const valid = spawnSync(process.execPath, args, { ...childLimits, cwd: REPO_ROOT, input: 'export const value = 1;\n' });
-  expect(valid.error).toBeUndefined();
-  expect(valid.status, valid.stderr.toString()).toBe(0);
-  const typed = spawnSync(process.execPath, [cli, '--stdin', '--stdin-filename', 'test/unit/scripts/dependency-glob-compatibility.test.ts'], {
-    ...childLimits, cwd: REPO_ROOT, input: 'export function identity(value: number): number { return value; }\n',
-  });
-  expect(typed.error).toBeUndefined();
-  expect(typed.status, typed.stderr.toString() + typed.stdout.toString()).toBe(0);
-  const invalid = spawnSync(process.execPath, args, { ...childLimits, cwd: REPO_ROOT, input: 'const unused = 1;\n' });
-  expect(invalid.error).toBeUndefined();
-  expect(invalid.status).toBe(1);
-  expect(invalid.stdout.toString()).toContain('no-unused-vars');
-  const ignored = spawnSync(process.execPath, [cli, '--stdin', '--stdin-filename', 'dist/glob-probe.js', '--no-warn-ignored'], {
-    ...childLimits, cwd: REPO_ROOT, input: 'const unused = 1;\n',
-  });
-  expect(ignored.error).toBeUndefined();
-  expect(ignored.status, ignored.stderr.toString()).toBe(0);
-});
+it('keeps the actual ESLint policy active for included files and excludes generated files', async () => {
+  // One in-process ESLint instance loads the configuration once and builds the
+  // typed program once, so host load cannot push four process startups past a
+  // per-child limit. A real hang still fails at the Vitest test timeout.
+  const eslint = new ESLint({ cwd: REPO_ROOT });
+  const lint = async (text: string, file: string): Promise<ESLint.LintResult[]> => eslint.lintText(text, { filePath: join(REPO_ROOT, file), warnIgnored: false });
+  const describeMessages = (results: ESLint.LintResult[]): string => results.flatMap((result) => result.messages).map((message) => `${message.ruleId ?? 'fatal'}: ${message.message}`).join('\n');
+  const valid = await lint('export const value = 1;\n', 'test/glob-probe.js');
+  expect(valid).toHaveLength(1);
+  expect(valid[0]?.errorCount, describeMessages(valid)).toBe(0);
+  const typed = await lint('export function identity(value: number): number { return value; }\n', 'test/unit/scripts/dependency-glob-compatibility.test.ts');
+  expect(typed).toHaveLength(1);
+  expect(typed[0]?.errorCount, describeMessages(typed)).toBe(0);
+  const invalid = await lint('const unused = 1;\n', 'test/glob-probe.js');
+  expect(invalid).toHaveLength(1);
+  expect(invalid[0]?.errorCount).toBeGreaterThan(0);
+  expect(describeMessages(invalid)).toContain('no-unused-vars');
+  expect(await eslint.isPathIgnored(join(REPO_ROOT, 'dist/glob-probe.js'))).toBe(true);
+  expect(await lint('const unused = 1;\n', 'dist/glob-probe.js')).toEqual([]);
+}, ESLINT_CASE_TIMEOUT_MS);
 
 it('preserves Markdown CLI globs and exclusion rules', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'markdown-glob-'));
