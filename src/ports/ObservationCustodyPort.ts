@@ -9,7 +9,7 @@ import type ObservationCustodyIdentity from '../domain/services/custody/Observat
 import type ObservationCustodyPage from '../domain/services/custody/ObservationCustodyPage.ts';
 
 /**
- * Durable record-slot admission and evidence custody for observations (#1067).
+ * Persisted record-slot admission and evidence custody for observations (#1067).
  * The store owns capacity; there is no second counter above this port. Every
  * expected failure is a returned variant, and only a fresh `armed`
  * acknowledgement from `arm` permits a producer's one external effect.

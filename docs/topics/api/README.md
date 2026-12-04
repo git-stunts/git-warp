@@ -52,7 +52,7 @@ The four observation nouns are not aliases:
 | `Observer`    | Reusable immutable executable observation plan               |
 | `Observation` | One resource-bounded execution of an Observer against a Lane |
 | `Reading`     | One bounded semantic result emitted by an Observation        |
-| `Receipt`     | Durable terminal record of an operation                      |
+| `Receipt`     | Persisted terminal record of an operation                    |
 
 The canonical sentence is:
 
@@ -104,7 +104,7 @@ classDiagram
   }
 
   class Receipt {
-    <<durable terminal record>>
+    <<persisted terminal record>>
   }
 
   class GeneratedDomainSDK {

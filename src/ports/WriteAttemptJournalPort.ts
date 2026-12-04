@@ -6,14 +6,15 @@ import type WriteAttemptRecord from '../domain/services/write/WriteAttemptRecord
 import type WriteJournalUsage from '../domain/services/write/WriteJournalUsage.ts';
 
 /**
- * Durable, clone-local records of a graph's write attempts (#1051). It holds two logical sets
+ * Persisted, clone-local records of a graph's write attempts (#1051). It holds two logical sets
  * (#1074 decision A): pending attempts, which are recovery obligations that retention never
  * evicts, and finalized outcomes, which are bounded evidence ordered by finalization sequence.
- * No read changes either set, a sequence, a count or the order.
+ * No read changes either set, a sequence, a count or the order. A saved record survives the end
+ * of the process that saved it; power-loss hardening is not part of this contract (#1077).
  */
 export default abstract class WriteAttemptJournalPort {
   /**
-   * Saves a pending record durably before returning. A record whose finalized form could exceed the
+   * Saves a pending record before returning, so a later process reads it even if this one is killed. A record whose finalized form could exceed the
    * per-record retention limit throws `WriteOutcomeTooLargeError` and saves nothing (#1074 review F-3).
    * A host failure a retry can clear throws `WriteAttemptJournalUnavailableError` (#1109); any other
    * failure passes through and rejects the write.

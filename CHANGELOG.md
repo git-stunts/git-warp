@@ -223,6 +223,16 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The documented guarantee of a `Warp` write is now recovery from the termination of its
+  process, not power-loss durability (maintainer ruling on
+  [#1077](https://github.com/git-stunts/git-warp/issues/1077), 2026-12-04). git-warp writes
+  loose objects and loose refs, sets no `core.fsync`, and Git's default hardens packs only.
+  `RetainedWriteReceipt`, the write-attempt journal port and the custody comments no longer
+  say "durably". The behavior and the configuration do not change. See
+  [Failure model](docs/operations/README.md#failure-model-process-termination-not-power-loss).
+  Real multi-process witnesses now cover SIGKILL recovery at three kill points, concurrent
+  writers and sweeps, the 64-record sweep page and the `execute` byte ceilings. Power-loss
+  durability is investigated in [#1319](https://github.com/git-stunts/git-warp/issues/1319).
 - The issue templates in `.github/ISSUE_TEMPLATE/` are now copies of the
   canonical Taskalisk templates: Feature, Bug, Decision, Investigation,
   Research and Spike are replaced, and Task is new. Each body starts with the
@@ -577,7 +587,7 @@ that the maintainer accepted for this release
   different handles for identical content
   ([#1067](https://github.com/git-stunts/git-warp/issues/1067)).
 - Add the private shared observation identity and custody that the final write and
-  observation receipts will consume, on that version's durable record-slot reservations
+  observation receipts will consume, on that version's persisted record-slot reservations
   ([#1067](https://github.com/git-stunts/git-warp/issues/1067)). It is not exported or
   wired into `Warp` yet, so no public API changes.
 - Upgrade `zod` from 3 to 4 (`^4.6.7`) to clear GHSA-mrhx-c7xc-m3w5, an
@@ -829,7 +839,7 @@ that the maintainer accepted for this release
   A revert does not undo layout 6: older code refuses a layout-6 head, so a revert needs the same
   deletion.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
-  `warp.as(writer).execute(intent)`: cone writes through durable observation custody,
+  `warp.as(writer).execute(intent)`: cone writes through persisted observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns
   `RetainedWriteReceipt`, `UnretainedWriteReceipt`, `UnpublishedWriteReceipt` or
   `IndeterminateWriteReceipt`; only the retained one has a `Coordinate`.
@@ -860,7 +870,7 @@ that the maintainer accepted for this release
   Intermediate import/export alias names retain Coordinate identity across
   re-export chains, including type-only exports.
 - Define the v21 observer-bound Optic implementation contract, including write
-  premises, cancellation, page continuation, memo identity, durable Coordinate
+  premises, cancellation, page continuation, memo identity, retained Coordinate
   retention, and independently mergeable delivery responsibilities. This is a
   design record; the target API and its acceptance witnesses remain unimplemented
   ([#1049](https://github.com/git-stunts/git-warp/issues/1049)).

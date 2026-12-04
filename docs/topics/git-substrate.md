@@ -105,7 +105,7 @@ encryption posture.
 
 ## Strands and braids
 
-Strands are durable speculative lanes built on pinned observations and overlay
+Strands are persisted speculative lanes built on pinned observations and overlay
 patch logs. Braid refs record pinned support overlays for strand composition.
 
 Use [Strands](strands.md) for user-facing strand and braid workflows.

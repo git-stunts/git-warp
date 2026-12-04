@@ -49,7 +49,7 @@ streamed staging ([#1054](https://github.com/git-stunts/git-warp/issues/1054)).
 
 A staging failure publishes no graph patch. The returned value records staging
 provenance; copied metadata cannot substitute for that value. It does not
-establish durable retention or constitute a node/edge attachment by itself.
+establish retention or constitute a node/edge attachment by itself.
 
 ## Staging is not a graph causal event
 
@@ -69,7 +69,7 @@ asset across owners, and stage several text assets concurrently before attaching
 them in one atomic write. Staging completion order is not an ordering of graph
 events. The atomic boundary covers the graph edits, not the preceding storage
 operations: failed staging or an obstructed write can leave unreferenced storage
-objects. Staging alone provides no durable retention guarantee, and a failed
+objects. Staging alone provides no retention guarantee, and a failed
 write does not promise immediate deletion of staged bytes. `Promise.all` rejects
 when one staging operation fails but does not cancel the other staging operations.
 
@@ -130,7 +130,7 @@ Concurrent writers may propose different assets for the same owner. Causal mater
 
 A missing write owner is an obstruction and preserves the other array members' prior values. A missing observation association emits `null` only when the bounded history establishes that absence. Unavailable/truncated history or an exceeded observation budget obstructs the observation. Missing payload storage can instead fail when an already captured attachment is opened; metadata alone does not prove current byte availability. Invalid or copied staging metadata and foreign Warp provenance are failures, not admitted writes.
 
-Durable attachment publication retains its asset with owner metadata; staging alone does not. Clearing, replacing, or removing an owner does not rewrite historical facts or promise immediate physical collection. Retained history is not permission to prune arbitrary repositories or a promise that an attachment stays available after its Runtime or required storage/history is gone. No recursive ownership retention follows from a byte asset.
+Attachment publication retains its asset with owner metadata; staging alone does not. Clearing, replacing, or removing an owner does not rewrite historical facts or promise immediate physical collection. Retained history is not permission to prune arbitrary repositories or a promise that an attachment stays available after its Runtime or required storage/history is gone. No recursive ownership retention follows from a byte asset.
 
 ## Run the installed-package example
 

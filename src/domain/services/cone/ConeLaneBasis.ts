@@ -30,7 +30,7 @@ type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatch
  * nothing published yet starts from its scope's seed, so nothing has to be
  * prepared first. `foldCommitted()` keeps this clone's own writes folded at
  * commit time. `capture()` advances and asks the store to retain the result
- * under its cache policy. This is not durable Coordinate retention.
+ * under its cache policy. This is not repository-lifetime Coordinate retention.
  */
 export default class ConeLaneBasis {
   readonly lane: string;
@@ -93,7 +93,7 @@ export default class ConeLaneBasis {
   /**
    * Advances like `advance()` and requests retention under the store's policy.
    * The Git adapter uses a bounded basis cache; it can evict earlier captures.
-   * Repository-lifetime Coordinates require a separate durable retention path.
+   * Repository-lifetime Coordinates require a separate retention path.
    */
   async capture(): Promise<ConeBasis | ConeObstruction> {
     const outcome = await this.refresh();

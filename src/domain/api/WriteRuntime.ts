@@ -259,7 +259,7 @@ async function committedWriteEvidence(fields: PublishedWriteFields): Promise<Evi
       retentionWitness: fields.publication.retention,
     });
   } catch {
-    // The patch is durable; return an honest basis without claiming correlated support.
+    // The patch is published; return an honest basis without claiming correlated support.
     return fields.recoveryEvidence;
   }
 }
