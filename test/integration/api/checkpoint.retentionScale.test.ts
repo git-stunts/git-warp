@@ -4,13 +4,21 @@ import { createTestRepo } from './helpers/setup.ts';
 /**
  * Regression witness for #958: retained checkpoints must not fail once the
  * retention root set exceeds one backend metadata request (1000 objects).
+ *
+ * Invariant: a checkpoint whose root set needs more than one metadata request
+ * is retained, survives churn and repeated checkpoints, and reads back exactly.
+ * Smallest falsifying scale (#1341): one case past the window. Before the fix,
+ * 1,500 nodes passed and 1,600 failed (01bf72ffc); 2,000 nodes stay past the
+ * window with margin. The 500, 1,500 and 5,000 cases added no other edge: 500
+ * and 1,500 sit under it, and 5,000 only crosses it more times.
  */
 const GRAPH = 'retention-scale';
 const WRITER = 'writer-1';
 const NODES_PER_PATCH = 500;
 const CHECKPOINT_ROUNDS = 3;
 const CHURN_NODES = 50;
-const CASE_TIMEOUT_MS = 600_000;
+const LIVE_NODES = 2000;
+const CASE_TIMEOUT_MS = 300_000;
 
 function nodeId(index: number): string {
   return `node:${String(index).padStart(5, '0')}`;
@@ -52,7 +60,7 @@ describe('API: retained checkpoints beyond one metadata request', () => {
     await repo?.cleanup();
   });
 
-  it.each([500, 1500, 1600, 5000])(
+  it.each([LIVE_NODES])(
     'retains %i live nodes across repeated checkpoints, churn, and reopen',
     async (nodeCount) => {
       const graph = await repo.openGraph(GRAPH, WRITER);

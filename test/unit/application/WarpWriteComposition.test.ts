@@ -4,7 +4,9 @@ import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition
 import WarpAccessDenied from '../../../src/domain/api/WarpAccessDenied.ts';
 import WarpWriteGrant from '../../../src/domain/api/WarpWriteGrant.ts';
 import type WarpWriteRequest from '../../../src/domain/api/WarpWriteRequest.ts';
+import { SWEEP_LIMIT } from '../../../src/domain/services/write/ConeWriteRecovery.ts';
 import WriterFrontierLimit from '../../../src/domain/services/write/WriterFrontierLimit.ts';
+import GitWriteAttemptJournalAdapter from '../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import GitWritePublicationHistoryAdapter from '../../../src/infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import * as fixture from '../../helpers/WarpWriteFixture.ts';
 
@@ -48,6 +50,23 @@ describe('Warp write composition (#1075)', () => {
     expect(refused.cause).toBe('writer-limit-reached');
     expect(fixture.tip(path, 'bob')).toBeNull();
     expect(fixture.retained(await warp.as('alice').execute(intent.node.add({ subject: 'again' }))).writer).toBe('alice');
+  });
+
+  it('sweeps a page of the 64 pending attempts the production composition reads', async () => {
+    const list = vi.spyOn(GitWriteAttemptJournalAdapter.prototype, 'list');
+
+    await fixture.openSwept(await fixture.repository(), { clock: CLOCK });
+
+    expect(list.mock.calls).toEqual([[SWEEP_LIMIT]]);
+    expect(SWEEP_LIMIT).toBe(64);
+  });
+
+  it('sweeps the page a test override sets (#1341)', async () => {
+    const list = vi.spyOn(GitWriteAttemptJournalAdapter.prototype, 'list');
+
+    await fixture.openSwept(await fixture.repository(), { clock: CLOCK, sweepPage: 2 });
+
+    expect(list.mock.calls).toEqual([[2]]);
   });
 
   it('proves a publication through the Git publication history adapter', async () => {

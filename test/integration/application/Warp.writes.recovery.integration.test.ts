@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { execFileSync } from 'node:child_process';
 import { IndeterminateWriteReceipt, UnretainedWriteReceipt, type WriteReceipt, type Warp } from '../../../index.ts';
@@ -10,7 +10,8 @@ import CustodyRefused from '../../../src/domain/services/custody/CustodyRefused.
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
 import type CodecValue from '../../../src/domain/types/codec/CodecValue.ts';
 import type ObservationCustodyPort from '../../../src/ports/ObservationCustodyPort.ts';
-import { GRAPH, attemptRefs, disposeWarpFixtures, git, open, openSwept, repository, retained, unseen } from '../../helpers/WarpWriteFixture.ts';
+import { GRAPH, attemptRefs, disposeWarpFixtures, git, open, openSwept, retained, unseen } from '../../helpers/WarpWriteFixture.ts';
+import WarpWriteSeed from '../../helpers/WarpWriteSeed.ts';
 import WriteRecoveryCustody from '../../helpers/WriteRecoveryCustody.ts';
 import RivalSettlementCustody from '../../helpers/RivalSettlementCustody.ts';
 import WriteAttemptJournalCapture from '../../helpers/WriteAttemptJournalCapture.ts';
@@ -77,6 +78,20 @@ async function unsettled(path: string): Promise<string> {
   return attemptRefs(path)[0] ?? '';
 }
 
+/*
+ * Immutable seeds, each built once and copied for each test (#1341). Invariant: each test starts
+ * from the same repository state its own build would make, and no test sees another's changes.
+ * The copy holds the same refs and objects, so the attempt ids and refs a seed returns name the
+ * same records in every copy; a test that alters its copy cannot reach the seed or another copy.
+ */
+const SEEDED = new WarpWriteSeed(seeded);
+const SETTLED = new WarpWriteSeed(settledWithRecord);
+const UNSETTLED = new WarpWriteSeed(unsettled);
+
+afterAll(async () => {
+  await Promise.all([SEEDED.dispose(), SETTLED.dispose(), UNSETTLED.dispose()]);
+});
+
 /** Rewrites the saved record, as a corrupt or altered ref would. */
 function rewrite(path: string, ref: string, fields: { readonly [field: string]: CodecValue }): void {
   const stored = codec.decode(execFileSync('git', ['cat-file', 'blob', git(path, ['rev-parse', ref])], { cwd: path }));
@@ -133,8 +148,7 @@ function refsAt(path: string, ref: string): string[] {
 
 describe('recovery of a write whose settlement custody may hold', () => {
   it('control: refuses an altered record when custody can be read, and keeps it', async () => {
-    const path = await repository();
-    const ref = await settledWithRecord(path);
+    const { path, seeded: ref } = await SETTLED.copy();
     rewrite(path, ref, { races: MALLORY });
 
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({}) }), ref)).toEqual(MISMATCH);
@@ -142,8 +156,7 @@ describe('recovery of a write whose settlement custody may hold', () => {
   });
 
   it('keeps an altered record through a sweep that cannot read the settlement', async () => {
-    const path = await repository();
-    const ref = await settledWithRecord(path);
+    const { path, seeded: ref } = await SETTLED.copy();
     rewrite(path, ref, { races: MALLORY });
 
     let settlementReads = 0;
@@ -158,8 +171,7 @@ describe('recovery of a write whose settlement custody may hold', () => {
     ['custody conflicts', {}],
     ['settle is indeterminate', { settle: unavailable }],
   ])('answers indeterminate for an altered record whose settlement cannot be read when %s', async (_, answers) => {
-    const path = await repository();
-    const ref = await settledWithRecord(path);
+    const { path, seeded: ref } = await SETTLED.copy();
     rewrite(path, ref, { races: MALLORY, reported: true });
 
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({ settlement: unavailable, ...answers }) }), ref)).toEqual(INDETERMINATE);
@@ -168,8 +180,7 @@ describe('recovery of a write whose settlement custody may hold', () => {
   });
 
   it('names the commit the chain verifies, with no races, for an altered record whose settlement cannot be read (#1074)', async () => {
-    const path = await repository();
-    const ref = await settledWithRecord(path);
+    const { path, seeded: ref } = await SETTLED.copy();
     rewrite(path, ref, { races: MALLORY, reported: true });
 
     const answer = await (await open(path, { clock, wrapCustody: custodyAnswering({ settlement: unavailable }) })).as('alice').reconcile(ref.split('/').at(-1) ?? '');
@@ -181,8 +192,7 @@ describe('recovery of a write whose settlement custody may hold', () => {
   });
 
   it('honest control: an unaltered record waits for a readable settlement, then is retained', async () => {
-    const path = await repository();
-    const ref = await settledWithRecord(path);
+    const { path, seeded: ref } = await SETTLED.copy();
     rewrite(path, ref, { reported: true });
 
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({ settlement: unavailable }) }), ref)).toEqual(INDETERMINATE);
@@ -194,8 +204,7 @@ describe('recovery of a write whose settlement custody may hold', () => {
 
 describe('recovery of a write custody reports not settled', () => {
   it('answers indeterminate when settle reports a conflict, and keeps the record', async () => {
-    const path = await repository();
-    const ref = await unsettled(path);
+    const { path, seeded: ref } = await UNSETTLED.copy();
     const conflict = (): CustodyRefused => new CustodyRefused('settlement-mismatch');
 
     expect(await asked(await open(path, { clock, wrapCustody: custodyAnswering({ settle: conflict }) }), ref)).toEqual(INDETERMINATE);
@@ -204,8 +213,7 @@ describe('recovery of a write custody reports not settled', () => {
   });
 
   it('answers a write whose settle reports a conflict as indeterminate with its verified commit, keeps its record and finalizes nothing; once custody accepts the settle, a later reconcile retains it (#1074 review F-27(1))', async () => {
-    const path = await repository();
-    await seeded(path);
+    const { path } = await SEEDED.copy();
     const conflict = (): CustodyRefused => new CustodyRefused('settlement-mismatch');
     const ledger = git(path, ['rev-parse', buildWriteOutcomesRef(GRAPH)]);
 
@@ -226,8 +234,7 @@ describe('recovery of a write custody reports not settled', () => {
   });
 
   it('answers every ask after a real settlement conflict with the same indeterminate receipt and its verified commit, and keeps the record (#1074 review F-45)', async () => {
-    const path = await repository();
-    await seeded(path);
+    const { path } = await SEEDED.copy();
     const ledger = git(path, ['rev-parse', buildWriteOutcomesRef(GRAPH)]);
 
     // Custody really holds another writer's core for this attempt, so the write's own settle conflicts.
@@ -247,8 +254,7 @@ describe('recovery of a write custody reports not settled', () => {
   });
 
   it('answers a final unretained outcome too large to retain, finalizes it within the 5 MiB record limit, and answers the same again', async () => {
-    const path = await repository();
-    const ref = await unsettled(path);
+    const { path, seeded: ref } = await UNSETTLED.copy();
     // Over custody's 4 MiB page, so custody can never hold it, and within the 5 MiB a finalized record may hold (review F-3).
     rewrite(path, ref, { occurrences: [[0, 'x'.repeat(4_600_000)]] });
     const attempt = ref.split('/').at(-1) ?? '';
@@ -270,8 +276,7 @@ describe('recovery of a write custody reports not settled', () => {
  */
 describe('a record under the refs/warp/ prefix that pre-release builds wrote', () => {
   it('answers null to its owner while the record stays, then answers once the ref is moved', async () => {
-    const path = await repository();
-    const ref = await unsettled(path);
+    const { path, seeded: ref } = await UNSETTLED.copy();
     const former = formerRef(ref);
     moved(path, ref, former);
 
@@ -284,8 +289,7 @@ describe('a record under the refs/warp/ prefix that pre-release builds wrote', (
   });
 
   it('is passed over by a sweep, which finishes it once the ref is moved', async () => {
-    const path = await repository();
-    const ref = await settledWithRecord(path);
+    const { path, seeded: ref } = await SETTLED.copy();
     const former = formerRef(ref);
     moved(path, ref, former);
 
@@ -298,8 +302,7 @@ describe('a record under the refs/warp/ prefix that pre-release builds wrote', (
   });
 
   it('gets no layout refusal for a layout-1 record until the ref is moved', async () => {
-    const path = await repository();
-    const ref = await unsettled(path);
+    const { path, seeded: ref } = await UNSETTLED.copy();
     const former = formerRef(ref);
     moved(path, ref, former);
     rewrite(path, former, { version: 1 });

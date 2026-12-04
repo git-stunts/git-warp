@@ -164,22 +164,35 @@ export async function thawLedger(path: string): Promise<void> {
 
 let writerSequence = 0;
 
+/** Git's default: fast-import keeps fewer objects than this loose, so a test can remove one. */
+const FAST_IMPORT_UNPACK_LIMIT = 100;
+const FIXTURE_COMMITTER = 'committer Writer fixture <writer@example.invalid> 0 +0000';
+
 /**
  * Writes `count` independent commits, each with an ancestor, under fixture refs
- * and returns their ids. Labels are unique: identical commits made within one
- * second would otherwise be one object.
+ * and returns their ids. Labels are unique, so no two commits are one object.
+ * One `git fast-import` writes them all (#1341): each ref gets a root commit
+ * with the empty tree, then its writer commit on top. The unpack limit is
+ * Git's default whatever the host configures, so up to 49 writers stay loose.
  */
 export function writerCommits(path: string, count: number): string[] {
-  const tree = emptyTree(path);
-  const commits: string[] = [];
+  emptyTree(path);
+  const commands: string[] = [];
+  const marks: string[] = [];
   for (let index = 0; index < count; index++) {
     writerSequence += 1;
-    const ancestor = git(path, ['commit-tree', tree, '-m', `ancestor ${writerSequence}`]);
-    const commit = git(path, ['commit-tree', tree, '-p', ancestor, '-m', `writer ${writerSequence}`]);
-    git(path, ['update-ref', `refs/warp/${FIXTURE_GRAPH}/writers/w${writerSequence}`, commit]);
-    commits.push(commit);
+    const ref = `refs/warp/${FIXTURE_GRAPH}/writers/w${writerSequence}`;
+    commands.push(
+      `commit ${ref}\nmark :${2 * index + 1}\n${FIXTURE_COMMITTER}\ndata <<END\nancestor ${writerSequence}\nEND\n\n`,
+      `commit ${ref}\nmark :${2 * index + 2}\n${FIXTURE_COMMITTER}\ndata <<END\nwriter ${writerSequence}\nEND\nfrom :${2 * index + 1}\n\n`,
+    );
+    marks.push(`get-mark :${2 * index + 2}\n`);
   }
-  return commits;
+  const script = `${commands.join('')}${marks.join('')}done\n`;
+  const output = execFileSync('git', ['-c', `fastimport.unpackLimit=${String(FAST_IMPORT_UNPACK_LIMIT)}`, 'fast-import', '--quiet', '--done'], {
+    cwd: path, encoding: 'utf8', input: script, maxBuffer: 64 * 1024 * 1024,
+  }).trim();
+  return output === '' ? [] : output.split('\n');
 }
 
 /** A cone basis tree with a real frontier naming `heads`, a layout blob and a label of its own. */
