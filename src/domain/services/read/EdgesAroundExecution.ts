@@ -27,10 +27,15 @@ type EdgesAroundRun = {
 
 /**
  * One page of an edges-around read (#1052). It reads at the session's basis, within what is
- * left of the session's record budget. A page that stops at its size with positions left
- * completes with `ContinuedCoverage`; a page that reaches the end completes with
- * `CompleteCoverage`; a page whose next record passes the budget ends budget-exhausted, with
- * no continuation. Every receipt carries the session's aggregate up to and including this page.
+ * left of the session's record budget. It reads one edge record for each reached adjacency
+ * member and each edge that member names, not one for each edge. A page that stops at its size
+ * with positions left completes with `ContinuedCoverage`; a page that reaches the end completes
+ * with `CompleteCoverage`; a page whose next record passes the budget ends budget-exhausted,
+ * with no continuation. After a page emits its full size, it reads ahead up to 3 records (the
+ * next block and address page, the next directory page, or the first `in` directory page) to
+ * tell continued from complete, so with a budget of exactly the full page's records, that page
+ * ends budget-exhausted, with no continuation. Every receipt carries the session's aggregate up
+ * to and including this page.
  */
 export default class EdgesAroundExecution implements OpticExecution {
   readonly #run: EdgesAroundRun;

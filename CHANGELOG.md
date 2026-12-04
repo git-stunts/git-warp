@@ -736,9 +736,15 @@ that the maintainer accepted for this release
   default of one page with zero records. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
   the `bytes` limit does not end it. A page reads the node record, then for each direction it
   walks the directory pages, blocks and address pages of the node's adjacency selection index,
-  each when it reaches it, and reads each address page at most once per page. It reads one edge
-  record for each edge that a reached member names, and one endpoint record for each live edge it
-  reaches at that edge's first add-dot, except a self-loop. An invalid page size
+  each when it reaches it, and reads each address page at most once per page. A member is one
+  add-dot. The page reads one edge record for each reached member and each edge that the member
+  names, so it can read the same edge record more than once: an edge that W writers added costs
+  up to W edge-record reads. The page also reads the record of a removed edge. It does not read the record of an incoming self-loop.
+  It reads one endpoint record for each live edge it reaches at that edge's first add-dot, except
+  a self-loop. A page that has emitted its full size reads ahead up to 3 more records (the next
+  block and its address page, the next directory page, or the first `in` directory page) to
+  tell a continued page from a complete one. So when the budget holds exactly the records of a
+  full page, that page ends budget-exhausted, with no continuation. An invalid page size
   throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
   the values `PageSize`, `CompleteCoverage` and `ContinuedCoverage`, and the types
   `PageContinuation` and `ReadAccounting`.
