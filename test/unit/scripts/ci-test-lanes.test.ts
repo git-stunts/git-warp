@@ -38,6 +38,23 @@ describe('CI Node test lanes', () => {
     expect(WORKFLOW).toContain('needs: [changes, test-integration, test-convergence, test-attachment-bats, test-docs-units]');
   });
 
+  // Oracle: git-stunts/git-warp#1341 and docs/operations/scale-verification.md. The full-scale
+  // witnesses run in their own lane, on a schedule and on demand, and in no pull request lane.
+  it('runs the full-scale witnesses in the scale-verification lane only', () => {
+    const scale = readFileSync(join(ROOT, '.github/workflows/scale.yml'), 'utf8');
+
+    expect(packageJson.scripts['test:scale']).toContain('vitest run test/scale');
+    expect(scale).toContain('run: npm run test:scale');
+    expect(scale).toMatch(/^ {2}schedule:\n {4}- cron: '[^']+'$/mu);
+    expect(scale).toContain('\n  workflow_dispatch:\n');
+    expect(scale).not.toContain('pull_request');
+    expect(WORKFLOW).not.toContain('test:scale');
+    for (const lane of ['test:integration:shard', 'test:integration:convergence', 'test:integration:attachment-bats', 'test:coverage:ci']) {
+      expect(packageJson.scripts[lane]).not.toContain('test/scale');
+    }
+    expect(readFileSync(join(ROOT, 'scripts/RunCoverageTests.ts'), 'utf8')).not.toContain('test/scale');
+  });
+
   it('runs the unit suite once, in coverage-threshold', () => {
     expect(WORKFLOW).toContain('run: npm run test:coverage:ci');
     expect(WORKFLOW).not.toContain('run: npm run test:node22:ci');
