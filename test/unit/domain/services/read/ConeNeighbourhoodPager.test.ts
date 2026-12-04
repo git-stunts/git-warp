@@ -339,4 +339,38 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
       expect(failed.receipt.cause).toBe('E_CONE_RECORD_CORRUPT');
     }
   });
+
+  it('fails closed on a resume whose cursor names a member on a directory page that is missing (r4799958528)', async () => {
+    const store = new WatchedStore();
+    const executor = over(edgesFrom([['alice', 'a'], ['bob', 'b']]), store);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+    // The continuation names bob's member on out directory page 0; the store then loses that page.
+    store.tamper = (key, snapshot) => (key.equals(directoryPage(0)) ? new ConeRecordSnapshot(snapshot.records().filter((record) => !record.key().equals(key))) : snapshot);
+
+    const second = await page(executor, question, continued(first.receipt));
+
+    expect(names(first.readings)).toEqual(['h>a']);
+    expect(second.readings).toEqual([]);
+    expect(second.receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(second.receipt.cause).toBe('E_CONE_RECORD_CORRUPT');
+  });
+
+  it('keeps an absent first directory page valid for a fresh direction, and the budget refusal of a resumed page unchanged', async () => {
+    const executor = over(edgesFrom([['alice', 'a'], ['bob', 'b']]), new WatchedStore(), new Access(9));
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    // The first page costs 8: the node, the directory page, alice's block and address page, the edge, its endpoint,
+    // and the read-ahead of bob's block and address page.
+    const first = await page(executor, question);
+
+    // The resumed page has 1 record left: it reads the node and is refused the directory page.
+    const second = await page(executor, question, continued(first.receipt));
+    // `h` has no incoming edge, so its `in` directory has no page 0, and a fresh walk ends there.
+    const fresh = await page(over(edgesFrom([['alice', 'a']])), new EdgesAroundQuestion('h'));
+
+    expect(second.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    expect(second.receipt).toMatchObject({ records: 1, aggregate: { pages: 2, records: 9 } });
+    expect(names(fresh.readings)).toEqual(['h>a']);
+    expect(fresh.receipt instanceof CompletedObservationReceipt ? fresh.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+  });
 });

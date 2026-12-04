@@ -69,7 +69,7 @@ export default class ConeAdjacencyMembers {
     for (let pageIndex = from.page; continues(previous); pageIndex += 1) {
       const page = await this.#directoryPage(pageIndex);
       if (!(page instanceof SelectionDirectoryPage)) {
-        return ended(page, previous);
+        return this.#ended(page, { previous, resume, pageIndex });
       }
       requireAscending(previous, page);
       const end = yield* this.#entries(page, resume);
@@ -77,6 +77,24 @@ export default class ConeAdjacencyMembers {
         return end;
       }
       previous = page;
+    }
+    return null;
+  }
+
+  /**
+   * The end of a walk at an absent directory page. An absent first page of a fresh walk is an
+   * empty index. A directory that ends on a full page has lost its next page (M-F-5), and a
+   * resumed walk whose cursor names a member has lost the page that lists it (r4799958528).
+   */
+  #ended(page: ReadBudgetExhausted | null, at: { readonly previous: SelectionDirectoryPage | null; readonly resume: Resume | null; readonly pageIndex: number }): ReadBudgetExhausted | null {
+    if (page !== null) {
+      return page;
+    }
+    if (at.previous !== null) {
+      throw corrupt('Selection directory ends on a full page, so its next page is lost', at.previous);
+    }
+    if (at.resume !== null) {
+      throw corrupt('Selection directory page of the resumed member is lost', { index: this.#index, pageIndex: at.pageIndex });
     }
     return null;
   }
@@ -165,14 +183,6 @@ function firstOwner(ordinal: GraphOrdinal, resume: Resume | null): number {
   return resume !== null && ordinal.equals(resume.member) ? resume.cursor.owner : 0;
 }
 
-/** The end of a walk at an absent directory page. A directory that ends on a full page has lost its next page (M-F-5). */
-function ended(page: ReadBudgetExhausted | null, previous: SelectionDirectoryPage | null): ReadBudgetExhausted | null {
-  if (page === null && previous !== null) {
-    throw corrupt('Selection directory ends on a full page, so its next page is lost', previous);
-  }
-  return page;
-}
-
 /** Each page's first entry sorts after the previous page's last entry. */
 function requireAscending(previous: SelectionDirectoryPage | null, page: SelectionDirectoryPage): void {
   if (previous === null) {
@@ -185,6 +195,6 @@ function requireAscending(previous: SelectionDirectoryPage | null, page: Selecti
   }
 }
 
-function corrupt(message: string, page: SelectionDirectoryPage): ConeRecordError {
+function corrupt(message: string, page: { readonly index: SelectionIndex; readonly pageIndex: number }): ConeRecordError {
   return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT', context: { index: page.index.toString(), pageIndex: page.pageIndex } });
 }
