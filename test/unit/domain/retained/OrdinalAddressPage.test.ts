@@ -63,6 +63,15 @@ describe('OrdinalAddressPage (#815)', () => {
     expect(() => page.addresses()).toThrow(expect.objectContaining({ code: 'E_RETAINED_ADDRESS_DUPLICATE' }));
   });
 
+  it('lists every owner of a shared legacy dot, sorted, and refuses an ordinal no add tagged (#1022)', () => {
+    const page = nodePage(0, [[1, owned('b', 'a')], [2, owned('c')], [3, ConeDotClaim.none().withRemover('c')]]);
+    expect(page.owners(nodeOrdinal(1))).toEqual(['a', 'b']);
+    expect(page.owners(nodeOrdinal(2))).toEqual(['c']);
+    expect(Object.isFrozen(page.owners(nodeOrdinal(1)))).toBe(true);
+    expect(() => page.owners(nodeOrdinal(3))).toThrow(expect.objectContaining({ code: 'E_RETAINED_ADDRESS_MISSING' }));
+    expect(() => page.owners(nodeOrdinal(1, 'w2'))).toThrow(expect.objectContaining({ code: 'E_RETAINED_ORDINAL_INVALID' }));
+  });
+
   it('refuses an ordinal the page does not hold, naming a kind mismatch apart from a misplaced ordinal', () => {
     const page = nodePage(0, [[1, owned('a')]]);
     expect(() => page.resolve(new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 1 })))

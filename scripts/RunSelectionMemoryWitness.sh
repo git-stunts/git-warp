@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# COPY-only fixed-memory witness for the liveness selection plane (#816 S1).
+# COPY-only fixed-memory witness for the selection plane (#816 S1 liveness, S2 edge indexes).
 # Folds a small and a four-times-larger generated history into a real Git record
 # trie, each in a container capped at 384 MiB with a 128 MiB old space, and
 # reports the peak staged records and the peak RSS of both runs. The image is

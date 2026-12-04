@@ -17,7 +17,7 @@ const blockOf = (counter: number, block: number, offsets: readonly number[]): Or
   new OrdinalBitmapBlock({ index: LIVENESS_INDEX, chunk: chunkOf(counter), block, offsets });
 const range = (from: number, count: number): number[] => Array.from({ length: count }, (_unused, index) => from + index);
 const stored = (fields: { readonly block: number; readonly members: Uint8Array }): Uint8Array =>
-  cbor.encode({ kind: 'selection-block', index: 'live', set: 'edge', writer: 'w1', segment: 0, chunk: 0, ...fields });
+  cbor.encode({ kind: 'selection-block', index: ['live'], set: 'edge', writer: 'w1', segment: 0, chunk: 0, ...fields });
 const wireOf = (record: OrdinalBitmapBlock | SelectionDirectoryPage): unknown => cbor.decode(codec.encode(record));
 
 describe('ConeRecordCborCodec selection blocks (#816, F1 decision)', () => {
@@ -59,7 +59,7 @@ describe('ConeRecordCborCodec selection blocks (#816, F1 decision)', () => {
     const counterZero = new Uint8Array(128);
     counterZero[0] = 1;
     expect(() => codec.decode(stored({ block: 0, members: counterZero }))).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
-    expect(() => codec.decode(cbor.encode({ kind: 'selection-block', index: 'live', set: 'edge', writer: 'w1', segment: 0, chunk: 0, block: 0, members: [1] })))
+    expect(() => codec.decode(cbor.encode({ kind: 'selection-block', index: ['live'], set: 'edge', writer: 'w1', segment: 0, chunk: 0, block: 0, members: [1] })))
       .toThrow('does not decode as a cone record');
     expect(() => codec.decode(stored({ block: 64, members: new Uint8Array(128) }))).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
   });
@@ -83,7 +83,7 @@ describe('ConeRecordCborCodec selection directory pages (#816, F1 decision)', ()
     const decoded = codec.decode(codec.encode(page));
     expect(decoded instanceof SelectionDirectoryPage && decoded.equals(page)).toBe(true);
     expect(wireOf(page)).toEqual({
-      kind: 'selection-directory', index: 'live', set: 'edge', page: 2, chunks: [
+      kind: 'selection-directory', index: ['live'], set: 'edge', page: 2, chunks: [
         ['w1', 0, 0, new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0])],
         ['w1', 0, 1, new Uint8Array([2, 1, 0, 0, 0, 0, 0, 0x80])],
         ['w1', 1, 0, new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0])],
@@ -92,10 +92,10 @@ describe('ConeRecordCborCodec selection directory pages (#816, F1 decision)', ()
   });
 
   it('refuses a stored mask that is not 8 bytes, entries out of order, and a page of another geometry to encode', () => {
-    const shortMask = cbor.encode({ kind: 'selection-directory', index: 'live', set: 'edge', page: 0, chunks: [['w1', 0, 0, new Uint8Array(7)]] });
+    const shortMask = cbor.encode({ kind: 'selection-directory', index: ['live'], set: 'edge', page: 0, chunks: [['w1', 0, 0, new Uint8Array(7)]] });
     expect(() => codec.decode(shortMask)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
     const mask = new Uint8Array(8);
-    const unordered = cbor.encode({ kind: 'selection-directory', index: 'live', set: 'edge', page: 0, chunks: [['w2', 0, 0, mask], ['w1', 0, 0, mask]] });
+    const unordered = cbor.encode({ kind: 'selection-directory', index: ['live'], set: 'edge', page: 0, chunks: [['w2', 0, 0, mask], ['w1', 0, 0, mask]] });
     expect(() => codec.decode(unordered)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
     const small = SelectionGeometry.of({ version: 2, chunkSpan: 256, blockSpan: 256 });
     const page = new SelectionDirectoryPage({ index: LIVENESS_INDEX, set: 'edge', pageIndex: 0, entries: [entryOf(300, 1n, small)] });

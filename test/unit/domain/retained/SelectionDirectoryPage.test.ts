@@ -31,6 +31,13 @@ describe('SelectionDirectoryPage (#816 D3, P1)', () => {
     expect(page(writers(255)).isFull()).toBe(false);
   });
 
+  it('lists no chunk only on a page after the first, the page that ends a directory whose first pages are full (M-F-5)', () => {
+    const last = page([], 1);
+    expect(last.entries).toEqual([]);
+    expect(last.isFull()).toBe(false);
+    expect(() => page([], 0)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID', context: { pageIndex: 0 } }));
+  });
+
   it.each([
     { name: 'no chunk', chunks: () => [] },
     { name: 'more than 256 chunks', chunks: () => writers(257) },

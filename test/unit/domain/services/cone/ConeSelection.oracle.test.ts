@@ -12,8 +12,10 @@ import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSession.ts';
 import ConeReader from '../../../../../src/domain/services/cone/ConeReader.ts';
+import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
 import ConeRecordKey, { type ConeDotSet } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
+import { decodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import ConeHistoryGenerator, { interleave, type ConeHistory, type ConeHistoryShape } from '../../../../helpers/ConeHistoryGenerator.ts';
@@ -35,8 +37,11 @@ const SHAPES: ReadonlyArray<{ readonly name: string; readonly runs: number; read
   { name: 'across a segment bound', runs: 20, shape: { writers: 3, patches: 40, nodes: 6, maxOps: 4, syncChance: 0.5, counterBase: 2 ** 32 - 6 } },
 ];
 
-type Plane = { readonly live: ReadonlySet<string>; readonly chunks: ReadonlySet<string>; readonly blocks: ReadonlySet<string>; readonly bytes: ReadonlyMap<string, string> };
-type Totals = { histories: number; live: number; dead: number; chunks: number; blocks: number; emptyBlocks: number };
+type Plane = {
+  readonly live: ReadonlySet<string>; readonly chunks: ReadonlySet<string>; readonly blocks: ReadonlySet<string>;
+  readonly bytes: ReadonlyMap<string, string>; readonly indexes: ReadonlyMap<string, readonly string[]>;
+};
+type Totals = { histories: number; live: number; dead: number; chunks: number; blocks: number; emptyBlocks: number; indexes: number };
 
 async function foldAll(store: InMemoryConeRecordStore, order: readonly PatchEntry[], chunk: number): Promise<ConeRoot> {
   let root = ConeRoot.empty();
@@ -50,18 +55,55 @@ async function foldAll(store: InMemoryConeRecordStore, order: readonly PatchEntr
   return root;
 }
 
-/** Reference: the live and owned dots of every element record, independent of the selection plane. */
-async function reference(history: ConeHistory, store: InMemoryConeRecordStore, root: ConeRoot): Promise<{ live: Set<string>; owned: Set<string> }> {
+type Reference = { live: Set<string>; owned: Set<string>; indexes: Map<string, string[]> };
+
+/**
+ * Reference: the live and owned dots of every element record, and the S2
+ * edge index members (#1288: the first add-dot of each writer that added
+ * the edge, under `out/<from>`, `in/<to>` and `label/<label>`), computed
+ * here from the add-dots, independent of the selection plane.
+ */
+async function reference(history: ConeHistory, store: InMemoryConeRecordStore, root: ConeRoot): Promise<Reference> {
   const reader = new ConeReader(store);
-  const records = [
-    ...await Promise.all(history.nodeIds.map(async (id) => ({ kind: 'node' as const, record: await reader.node(root, id) }))),
-    ...await Promise.all(history.edgeKeys.map(async (key) => ({ kind: 'edge' as const, record: await reader.edge(root, key) }))),
-  ];
+  const nodes = await Promise.all(history.nodeIds.map(async (id) => ({ kind: 'node' as const, record: await reader.node(root, id) })));
+  const edges = await Promise.all(history.edgeKeys.map(async (key) => ({ kind: 'edge' as const, key, record: await reader.edge(root, key) })));
+  const records = [...nodes, ...edges];
   const tag = (kind: ConeDotSet, dots: ReadonlySet<string>): string[] => [...dots].map((dot) => `${kind}/${dot}`);
+  const indexes = new Map<string, string[]>();
+  for (const { key, record } of edges) {
+    const { from, to, label } = decodeEdgeKey(key);
+    for (const index of [`out/${from}`, `in/${to}`, `label/${label}`]) {
+      indexes.set(index, [...(indexes.get(index) ?? []), ...tag('edge', firstPerWriter(record.addDots))]);
+    }
+  }
   return {
     live: new Set(records.flatMap(({ kind, record }) => tag(kind, record.liveDots()))),
     owned: new Set(records.flatMap(({ kind, record }) => tag(kind, record.addDots))),
+    indexes: new Map([...indexes].filter(([, members]) => members.length > 0).map(([index, members]) => [index, members.sort()])),
   };
+}
+
+/** The add-dot with the lowest counter of each writer. */
+function firstPerWriter(dots: ReadonlySet<string>): ReadonlySet<string> {
+  const first = new Map<string, Dot>();
+  for (const dot of [...dots].map((encoded) => Dot.decode(encoded))) {
+    if ((first.get(dot.writerId)?.counter ?? Number.POSITIVE_INFINITY) > dot.counter) {
+      first.set(dot.writerId, dot);
+    }
+  }
+  return new Set([...first.values()].map((dot) => Dot.encode(dot)));
+}
+
+/** The members of every stored edge index block, by index. */
+function edgeIndexMembers(selection: readonly ConeRecord[]): Map<string, string[]> {
+  const indexes = new Map<string, string[]>();
+  for (const record of selection) {
+    if (record instanceof OrdinalBitmapBlock && !record.index.equals(LIVENESS_INDEX)) {
+      const members = record.ordinals().map((ordinal) => `edge/${Dot.encode(ordinal.dot())}`);
+      indexes.set(record.index.toString(), [...(indexes.get(record.index.toString()) ?? []), ...members]);
+    }
+  }
+  return new Map([...indexes].map(([index, members]) => [index, members.sort()]));
 }
 
 /** The plane as a selection reads it: each directory page in order, then each block its mask marks live. */
@@ -84,10 +126,11 @@ async function readPlane(store: InMemoryConeRecordStore, root: ConeRoot, totals:
     }
   }
   const selection = store.allRecords(root).filter((record) => record.key().family === 'selection');
-  const blocks = new Set(selection.flatMap((record) => (record instanceof OrdinalBitmapBlock ? [`${record.chunk.toString()}/${String(record.block)}`] : [])));
-  totals.emptyBlocks += selection.filter((record) => record instanceof OrdinalBitmapBlock && record.cardinality === 0).length;
+  const liveness = selection.filter((record) => record instanceof OrdinalBitmapBlock && record.index.equals(LIVENESS_INDEX));
+  const blocks = new Set(liveness.flatMap((record) => (record instanceof OrdinalBitmapBlock ? [`${record.chunk.toString()}/${String(record.block)}`] : [])));
+  totals.emptyBlocks += liveness.filter((record) => record instanceof OrdinalBitmapBlock && record.cardinality === 0).length;
   const bytes = new Map(selection.map((record) => [record.key().toString(), Buffer.from(codec.encode(record)).toString('hex')]));
-  return { live, chunks, blocks, bytes };
+  return { live, chunks, blocks, bytes, indexes: edgeIndexMembers(selection) };
 }
 
 /** The members of every block of an entry's chunk, checking that the mask marks exactly the blocks with members. */
@@ -127,6 +170,8 @@ async function checkHistory(seed: number, shape: ConeHistoryShape, totals: Total
     expect([...plane.live].sort(), `live dots, seed ${seed}`).toEqual([...expected.live].sort());
     expect([...plane.chunks].sort(), `listed chunks, seed ${seed}`).toEqual([...new Set([...expected.owned].map(chunkOfDot))].sort());
     expect([...plane.blocks].sort(), `block records, seed ${seed}`).toEqual([...new Set([...expected.owned].map(blockOfDot))].sort());
+    expect(new Map([...plane.indexes].sort()), `edge index members, seed ${seed}`).toEqual(new Map([...expected.indexes].sort()));
+    totals.indexes += plane.indexes.size;
     totals.blocks += plane.blocks.size;
     totals.live += expected.live.size;
     totals.dead += expected.owned.size - expected.live.size;
@@ -141,11 +186,11 @@ async function checkHistory(seed: number, shape: ConeHistoryShape, totals: Total
 
 const seeds = [FIXED_SEED, ...(EXTRA_SEED === undefined ? [] : [Number.parseInt(EXTRA_SEED, 10)])];
 
-describe('liveness selection oracle (#816 S1): blocks equal liveDots(), and every fold order writes the same bytes', () => {
+describe('selection oracle (#816 S1, S2): blocks equal liveDots(), edge indexes equal the edges, and every fold order writes the same bytes', () => {
   for (const seed of seeds) {
     for (const { name, runs, shape } of SHAPES) {
       it(`matches the element records and is fold-order independent: ${name}, seed ${String(seed)}`, async () => {
-        const totals: Totals = { histories: 0, live: 0, dead: 0, chunks: 0, blocks: 0, emptyBlocks: 0 };
+        const totals: Totals = { histories: 0, live: 0, dead: 0, chunks: 0, blocks: 0, emptyBlocks: 0, indexes: 0 };
         await fc.assert(
           fc.asyncProperty(fc.integer({ min: 1, max: 0x7fffffff }), async (historySeed) => { await checkHistory(historySeed, shape, totals); }),
           { seed, numRuns: runs },
@@ -154,6 +199,7 @@ describe('liveness selection oracle (#816 S1): blocks equal liveDots(), and ever
         expect(totals.histories).toBe(runs);
         expect(totals.live).toBeGreaterThan(0);
         expect(totals.dead).toBeGreaterThan(0);
+        expect(totals.indexes).toBeGreaterThan(0);
       }, 300_000);
     }
   }

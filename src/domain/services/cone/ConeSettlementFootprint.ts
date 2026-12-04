@@ -48,7 +48,7 @@ export default class ConeSettlementFootprint {
       ...[...this.#edges].map((edgeKey) => ConeRecordKey.forEdge(edgeKey)),
     ];
     const [base, target] = [await reader.records(roots.base, keys), await reader.records(roots.target, keys)];
-    return [...this.#nodes].every((nodeId) => base.node(nodeId).sameElementState(target.node(nodeId)))
+    return [...this.#nodes].every((nodeId) => base.node(nodeId).equals(target.node(nodeId)))
       && [...this.#edges].every((edgeKey) => base.edge(edgeKey).equals(target.edge(edgeKey)));
   }
 }

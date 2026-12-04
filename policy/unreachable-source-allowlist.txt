@@ -130,8 +130,6 @@
 #1044	src/domain/migrations/GraphModelMigrationStateSnapshotReference.ts
 #1044	src/domain/migrations/GraphModelMigrationWriterChainDescriptor.ts
 #819	src/domain/retained/IdentifierDictionary.ts
-#819	src/domain/retained/OrdinalAddress.ts
-#819	src/domain/retained/OrdinalAddressPage.ts
 #819	src/domain/retained/OrdinalAddressResolver.ts
 #819	src/domain/retained/RetainedGraphManifestReader.ts
 #814	src/domain/services/BisectService.ts

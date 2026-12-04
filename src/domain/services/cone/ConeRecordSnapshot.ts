@@ -1,4 +1,3 @@
-import ConeAdjacencyPage from './ConeAdjacencyPage.ts';
 import ConeAdmissionRecord from './ConeAdmissionRecord.ts';
 import ConeAdmissionTally from './ConeAdmissionTally.ts';
 import ConeUnprovenAdmissionRecord from './ConeUnprovenAdmissionRecord.ts';
@@ -8,8 +7,9 @@ import ConeNodeRecord from './ConeNodeRecord.ts';
 import ConeReferenceRecord from './ConeReferenceRecord.ts';
 import type { ReferenceOwner } from '../../graph/reference/OwnershipFact.ts';
 import type { ConeRecord } from './ConeRecord.ts';
-import ConeRecordKey, { type ConeDirection, type ConeDotSet } from './ConeRecordKey.ts';
-import OrdinalBitmapBlock, { type SelectionIndexName } from '../../retained/OrdinalBitmapBlock.ts';
+import ConeRecordKey, { type ConeDotSet } from './ConeRecordKey.ts';
+import OrdinalBitmapBlock from '../../retained/OrdinalBitmapBlock.ts';
+import type SelectionIndex from '../../retained/SelectionIndex.ts';
 import type OrdinalChunk from '../../retained/OrdinalChunk.ts';
 
 type RecordClass<T extends ConeRecord> = abstract new (...args: never[]) => T;
@@ -63,11 +63,6 @@ export default class ConeRecordSnapshot {
     return this.#typed(key, ConeDotPage) ?? ConeDotPage.empty(set, writerId, pageIndex);
   }
 
-  adjacencyPage(nodeId: string, direction: ConeDirection, pageIndex: number): ConeAdjacencyPage {
-    const key = ConeRecordKey.forAdjacencyPage(nodeId, direction, pageIndex);
-    return this.#typed(key, ConeAdjacencyPage) ?? ConeAdjacencyPage.empty(nodeId, direction, pageIndex);
-  }
-
   /** How many admissions a writer chain has indexed; a chain with no tally has indexed none. */
   admissionTally(writerId: string): ConeAdmissionTally {
     return this.#typed(ConeRecordKey.forAdmissionTally(writerId), ConeAdmissionTally) ?? ConeAdmissionTally.empty(writerId);
@@ -80,7 +75,7 @@ export default class ConeRecordSnapshot {
   }
 
   /** The stored block `block` of `index` for `chunk`, or null when none is stored. */
-  selectionBlock(index: SelectionIndexName, chunk: OrdinalChunk, block: number): OrdinalBitmapBlock | null {
+  selectionBlock(index: SelectionIndex, chunk: OrdinalChunk, block: number): OrdinalBitmapBlock | null {
     return this.#typed(OrdinalBitmapBlock.empty(index, chunk, block).key(), OrdinalBitmapBlock);
   }
 

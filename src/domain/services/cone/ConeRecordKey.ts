@@ -1,9 +1,10 @@
 import RouteKey from '../../orset/route/RouteKey.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { FIELD_SEPARATOR } from '../KeyCodec.ts';
+import type SelectionIndex from '../../retained/SelectionIndex.ts';
 
 /** The record families of a cone record trie. */
-export type ConeRecordFamily = 'node' | 'edge' | 'dot' | 'adjacency' | 'admission' | 'selection' | 'reference';
+export type ConeRecordFamily = 'node' | 'edge' | 'dot' | 'admission' | 'selection' | 'reference';
 
 /** The OR-Set a dot belongs to: node membership or edge membership. */
 export type ConeDotSet = 'node' | 'edge';
@@ -11,18 +12,18 @@ export type ConeDotSet = 'node' | 'edge';
 /** The adjacency direction of an edge key relative to a node. */
 export type ConeDirection = 'out' | 'in';
 
-const FAMILIES: ReadonlySet<string> = new Set(['node', 'edge', 'dot', 'adjacency', 'admission', 'selection', 'reference']);
+const FAMILIES: ReadonlySet<string> = new Set(['node', 'edge', 'dot', 'admission', 'selection', 'reference']);
 
 /** Where one page of a selection directory lies: an index, an OR-Set and the page's position. */
 export type ConeSelectionDirectoryAddress = {
-  readonly index: string;
+  readonly index: SelectionIndex;
   readonly set: ConeDotSet;
   readonly pageIndex: number;
 };
 
 /** Where one selection block lies: an index, and one block of one chunk of a writer's dots of one kind and segment. */
 export type ConeSelectionBlockAddress = {
-  readonly index: string;
+  readonly index: SelectionIndex;
   readonly set: ConeDotSet;
   readonly writerId: string;
   readonly segment: number;
@@ -37,7 +38,8 @@ const ROUTE_PATTERN = /^[0-9a-f]{64}$/u;
  * A key is the family plus the full BLAKE3 route key (hex) of the record's
  * identity string, the same routing the retained property-root profile uses
  * (`MaterializationPropertyProfile`). Identities never contain NUL, so the
- * composite identities of dot and adjacency pages join their parts with it.
+ * composite identities of dot pages and selection records join their parts
+ * with it. A selection index's family fixes how many parts follow it.
  */
 export default class ConeRecordKey {
   readonly family: ConeRecordFamily;
@@ -70,11 +72,6 @@ export default class ConeRecordKey {
     return new ConeRecordKey('dot', routeOf([set, writerId, String(pageIndex)]));
   }
 
-  /** The key of one page of a node's adjacency references in one direction. */
-  static forAdjacencyPage(nodeId: string, direction: ConeDirection, pageIndex: number): ConeRecordKey {
-    return new ConeRecordKey('adjacency', routeOf([nodeId, direction, String(pageIndex)]));
-  }
-
   /** The key of a writer's entity admission tally: how many admissions its chain has indexed. */
   static forAdmissionTally(writerId: string): ConeRecordKey {
     return new ConeRecordKey('admission', routeOf(['tally', writerId]));
@@ -88,13 +85,13 @@ export default class ConeRecordKey {
   /** The key of one selection block (#816): the members of one index in one block of an ordinal chunk. */
   static forSelectionBlock(address: ConeSelectionBlockAddress): ConeRecordKey {
     const { index, set, writerId, segment, chunk, block } = address;
-    return new ConeRecordKey('selection', routeOf(['block', index, set, writerId, String(segment), String(chunk), String(block)]));
+    return new ConeRecordKey('selection', routeOf(['block', ...index.parts(), set, writerId, String(segment), String(chunk), String(block)]));
   }
 
   /** The key of one page of a selection directory (#816): the chunks of one index and OR-Set with an owned dot. */
   static forSelectionDirectoryPage(address: ConeSelectionDirectoryAddress): ConeRecordKey {
     const { index, set, pageIndex } = address;
-    return new ConeRecordKey('selection', routeOf(['directory', index, set, String(pageIndex)]));
+    return new ConeRecordKey('selection', routeOf(['directory', ...index.parts(), set, String(pageIndex)]));
   }
 
   /** The key of a node's graph-reference record (#819): its facts, its incident edges' facts and its live values. */
