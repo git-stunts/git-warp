@@ -2,7 +2,7 @@ import type WriteAdmission from './WriteAdmission.ts';
 import type WriteOccurrence from './WriteOccurrence.ts';
 import type WritePublication from './WritePublication.ts';
 
-/** Published, but its durable retention did not complete. This is not an unapplied write: do not submit it again. */
+/** Published, but its retention did not complete. This is not an unapplied write: do not submit it again. */
 export default class UnretainedWriteReceipt {
   readonly operation: 'write' = 'write';
   readonly graph: string;

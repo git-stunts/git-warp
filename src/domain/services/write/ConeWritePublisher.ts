@@ -164,7 +164,7 @@ export default class ConeWritePublisher {
   }
 
   /**
-   * Nothing is reserved until the record is durable, so an attempt that fails here has no trace
+   * Nothing is reserved until the record is saved, so an attempt that fails here has no trace
    * to recover. A journal the adapter typed as unavailable (#1109), or a record whose outcome the
    * journal could not keep (#1074 review F-3), gives a receipt with that cause; a defect, a broken
    * invariant or corruption rejects. Null once the record is saved.

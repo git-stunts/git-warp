@@ -2,7 +2,7 @@ import type AllocationFloor from '../domain/crdt/AllocationFloor.ts';
 import type StoredAllocationFloor from '../domain/crdt/StoredAllocationFloor.ts';
 
 /**
- * Durable per-writer allocation floors for one lane (#1021).
+ * Persisted per-writer allocation floors for one lane (#1021).
  *
  * Floors are clone-local bookkeeping. Each clone derives its own from the
  * writer chains it holds, so floors are never synced.

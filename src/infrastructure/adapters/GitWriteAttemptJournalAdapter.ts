@@ -35,9 +35,11 @@ export type WriteAttemptHistory = WriteOutcomeHistory & {
 /**
  * Keeps each pending attempt in a clone-local ref, so the prefix lists exactly what is
  * unfinished, and each finalized outcome in the outcome ledger until retention evicts it
- * (#1074 decision A). Updating the ref is the durable step: a record is saved once `save`
- * returns. A listing starts somewhere random, so records that never clear cannot starve the
- * rest of a bounded sweep.
+ * (#1074 decision A). Updating the ref is the commit point: a record is saved once `save`
+ * returns, and a later process reads it after this one is killed. Git writes the blob as a
+ * loose object and the ref as a loose ref; this adapter sets no `core.fsync`, and Git's default
+ * hardens packs only, so neither is hardened against power loss (#1077). A listing starts
+ * somewhere random, so records that never clear cannot starve the rest of a bounded sweep.
  */
 export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPort {
   readonly #graph: string;
@@ -120,7 +122,7 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
   }
 
   /**
-   * The ledger swap is the durable step; the pending ref goes only after it, and a failure to
+   * The ledger swap is the commit point; the pending ref goes only after it, and a failure to
    * remove it leaves a stale ref that reads answer past and the next sweep removes. A ledger
    * update that keeps losing to other processes throws `WriteAttemptJournalUnavailableError`.
    */
@@ -129,7 +131,7 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
     try {
       await this.remove(record.attemptId);
     } catch {
-      // The outcome is durable. A stale pending ref is answered past, and the next sweep removes it.
+      // The outcome is saved. A stale pending ref is answered past, and the next sweep removes it.
     }
     return finalized;
   }

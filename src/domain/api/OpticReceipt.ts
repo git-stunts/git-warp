@@ -57,8 +57,8 @@ function validateRecords(records: number): void {
 
 /**
  * How one read ended. Exactly one terminal result wins, and later cancellation
- * leaves it unchanged. Only `completed` claims the question was answered. Durable
- * retention and its Coordinate are not part of this yet (#1052).
+ * leaves it unchanged. Only `completed` claims the question was answered.
+ * Retention and its Coordinate are not part of this yet (#1052).
  */
 export default class OpticReceipt {
   readonly operation: 'observation' = 'observation';

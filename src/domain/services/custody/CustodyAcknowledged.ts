@@ -1,6 +1,6 @@
 import type { CustodyAcknowledgedStatus, CustodyPhase } from './CustodyVocabulary.ts';
 
-/** A durable custody transition the store acknowledged. */
+/** A saved custody transition the store acknowledged. */
 export default class CustodyAcknowledged {
   readonly status: CustodyAcknowledgedStatus;
   readonly phase: CustodyPhase;

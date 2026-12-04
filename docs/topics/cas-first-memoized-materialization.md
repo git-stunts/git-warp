@@ -48,7 +48,7 @@ There are now two deliberately different controller contracts:
 - `materialize()` remains the explicit compatibility and diagnostic operation
   that returns a complete state projection.
 
-The split prevents callers that need only a durable basis from paying the
+The split prevents callers that need only a persisted basis from paying the
 graph-sized cost required by the legacy result shape. On a retained-handle miss,
 handle resolution still performs the cold materialization path until every
 independently addressable root can be produced without a complete state.

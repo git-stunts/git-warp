@@ -36,7 +36,7 @@ The named v19.1.0 performance witness below is historical evidence.
 - [Observers](observers.md): expose a filtered read surface through an aperture.
 - [Entity admission inventory](entity-admission-inventory.md): stream every
   retained entity birth at one exact Lane basis and certify completeness.
-- [Strands](strands.md): keep speculative work durable and separate from live
+- [Strands](strands.md): keep speculative work persisted and separate from live
   truth.
 
 ## Substrate and boundaries

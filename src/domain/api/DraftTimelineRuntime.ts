@@ -437,7 +437,7 @@ async function resolvedJoinEvidence(
     if (fields.recoveryEvidence === undefined) {
       throw error;
     }
-    // At least one patch may be durable; retain a receipt without inventing support.
+    // At least one patch may be published; retain a receipt without inventing support.
     return fields.recoveryEvidence;
   }
 }
