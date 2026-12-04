@@ -1,4 +1,5 @@
 import { Dot } from '../../crdt/Dot.ts';
+import ConeRecordError from '../../errors/ConeRecordError.ts';
 import GraphOrdinal from '../../retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../retained/OrdinalBitmapBlock.ts';
 import type SelectionDirectoryPage from '../../retained/SelectionDirectoryPage.ts';
@@ -116,6 +117,11 @@ function absentFrom(dots: readonly Dot[], reference: readonly Dot[]): readonly D
  * dot, #1022) and that keep it as a representative after the patch. The
  * dot's page and those edges are read only here, so a fold that replaces no
  * representative reads nothing more.
+ *
+ * The edge held the dot as a representative, so its page claims the dot for
+ * the edge, and every other owner the claim names has an edge record. A
+ * store without them is corrupt (E_CONE_RECORD_CORRUPT): read as empty, it
+ * would drop a still-live edge from the index (BP-F-1).
  */
 async function otherHolders(
   dot: Dot,
@@ -125,11 +131,25 @@ async function otherHolders(
   const pageIndex = ConeDotPage.pageOf(dot.counter);
   const changed = folded.dots.find((page) => page.set === 'edge' && page.writerId === dot.writerId && page.pageIndex === pageIndex);
   const page = changed ?? (await folded.session.read([ConeRecordKey.forDotPage('edge', dot.writerId, pageIndex)])).dotPage('edge', dot.writerId, pageIndex);
-  const others = [...page.claim(dot.counter).owners].filter((owner) => owner !== edgeKey);
+  const encoded = Dot.encode(dot);
+  const { owners } = page.claim(dot.counter);
+  if (!owners.has(edgeKey)) {
+    throw corrupt('Selection fold replaces a representative that its dot page does not claim for the edge', { edgeKey, dot: encoded });
+  }
+  const others = [...owners].filter((owner) => owner !== edgeKey);
   const after = new Map(folded.edges.after.map((record) => [record.edgeKey, record]));
   const stored = await folded.session.read(others.filter((owner) => !after.has(owner)).map((owner) => ConeRecordKey.forEdge(owner)));
-  const encoded = Dot.encode(dot);
-  return others.filter((owner) => (after.get(owner) ?? stored.edge(owner)).representatives().some((held) => Dot.encode(held) === encoded));
+  return others.filter((owner) => {
+    const record = after.get(owner) ?? stored.storedEdge(owner);
+    if (record === null) {
+      throw corrupt('Selection fold replaces a representative whose other holder has no edge record', { edgeKey, dot: encoded, owner });
+    }
+    return record.representatives().some((held) => Dot.encode(held) === encoded);
+  });
+}
+
+function corrupt(message: string, context: Readonly<Record<string, string>>): ConeRecordError {
+  return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT', context });
 }
 
 /** The indexes an edge's representatives join: `out` of its `from` node, `in` of its `to` node, and its label. */

@@ -671,7 +671,10 @@ that the maintainer accepted for this release
   two edges ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) selects both. The label index has no production reader yet. A marked block
   that is absent or has no members, a member that no add tagged, a member none of whose edges has
   the index's node or label, an edge whose record is absent, or a directory that ends on a full
-  page (it lost its next page) refuses with `E_CONE_RECORD_CORRUPT`. A directory whose entry
+  page (it lost its next page) refuses with `E_CONE_RECORD_CORRUPT`. A fold that replaces a
+  representative also refuses with `E_CONE_RECORD_CORRUPT` when the dot's page does not claim the
+  dot for the edge or another edge that the dot tagged has no record, so it never drops a live
+  edge from the index. A directory whose entry
   count is a multiple of 256 now ends with an empty page. Edge labels are the only label
   concept; no property values are indexed in v21.0.0. On the F1 workload the whole write falls from
   6,520.5 to 6,237.0 bytes per write (−4.35%). The added plane cost (+1,153.1) is smaller than the
