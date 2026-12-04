@@ -541,14 +541,23 @@ that the maintainer accepted for this release
   no path reads a missing field as empty. Checkpoints that hold references use `full-v8`; a state with no
   reference keeps its `full-v7` bytes. Older readers refuse the operation explicitly. Owned
   admission stays closed (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`) until #821 retains the referenced
-  manifests, on every path a fact can enter state (ruling M6, Baker Street F-8): local
-  execution, sync ingress, imported history, session replay, the bounded liveness read,
-  checkpoint and boundary-record reconstruction, and the cone fold. `ReferenceAdmissionPolicy`
-  checks each whole patch before any of its ops is applied, so a patch with a live and an owned
-  attach admits neither; a checkpoint, a boundary record's initial state or cone records that
-  hold an owned fact are refused too. The refused patch or checkpoint stays where it was found,
-  and sync leaves its state and frontier unchanged. The reducer's op semantics do not read the
-  gate. The CBOR full-state codec also writes `full-v8` for a state with references.
+  manifests, on every path a fact can enter state (ruling M6, Baker Street F-8, F-14 to F-16):
+  local execution, sync ingress with or without cached state, imported history, session
+  replay, the bounded liveness read, checkpoint and boundary-record reconstruction, the cone
+  fold and the content read projection. `ReferenceAdmissionPolicy` checks each whole patch
+  before any of its ops is applied, so a patch with a live and an owned attach admits neither.
+  A saved state that holds an owned fact is refused where it becomes a starting state: a
+  checkpoint, a checkpoint head in the state cache, a retained replay basis, a state-cache
+  exact hit or predecessor, the base of a reducer session or an in-memory fold, a boundary
+  record's initial state, a temporal query's checkpoint start, and cone records. A refused sync
+  response is refused whole, even when only one of its patches is owned (one refused patch
+  blocks the admissible patches of the same response). The caller gets
+  `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, sync status events end in `failed` and never report
+  `applied` or `complete`, and the state and frontier do not change, so the refused history
+  stays eligible for a later sync. Refused patches are not persisted locally: a later sync
+  can admit them only while the peer still has them. A refused checkpoint or replay basis
+  stays where it was found. The reducer's op semantics do not read the gate. Cone reads
+  (`ConeReadExecutor`) do not hydrate reference records, so they cannot reveal an owned fact. The CBOR full-state codec also writes `full-v8` for a state with references.
   The cone fold keeps each node's and edge's references in a graph-reference record (cone
   layout 5, which no release wrote), so a cone write basis loads the ownership facts that
   its removal guard needs. The `./advanced` intent builders add `reference.attach`
