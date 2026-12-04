@@ -99,9 +99,13 @@ updates are retained under `.ratchet/docker-results/` and produce a nonzero exit
 other test fixtures and new or deleted test modules are never exported.
 
 Coverage commands export `coverage/` before container cleanup. Only
-`npm run test:coverage` may apply updated thresholds to `vitest.config.ts`, and
-only after a successful run with the host configuration unchanged. A conflict
-or failed run preserves the candidate under `.ratchet/docker-results/`.
+`npm run test:coverage` and `npm run coverage:ratchet-from-ci` may apply
+updated thresholds to `vitest.config.ts`, and only after a successful run with
+the host configuration unchanged. Touched-line evidence comes from the CI
+coverage artifact of the exact head (`npm run coverage:touched`); see
+`docs/operations/coverage.md`. For `npm run test:coverage`, a conflict
+or failed run preserves the candidate under `.ratchet/docker-results/`;
+`npm run coverage:ratchet-from-ci` refuses and changes nothing.
 `npm run ratchet:snapshot` exports its selected relative output root and uses
 copied source refs to retain the original branch, commit and merge base;
 WARP data refs and host Git configuration are excluded.

@@ -73,7 +73,8 @@ const encoder = new Encoder({
   mapsAsObjects: true,
 });
 
-const MAX_CBOR_DECODE_BYTES = 5 * 1024 * 1024;
+/** The default decode bound in bytes, which the write journal also uses as its per-record limit (#1074). */
+export const MAX_CBOR_DECODE_BYTES = 5 * 1024 * 1024;
 const CBOR_DECODE_STRUCTURE_LIMITS: CborStructureLimits = Object.freeze({
   maxContainerEntries: 1_000_000,
   maxDepth: DEFAULT_DECODE_MAX_DEPTH,

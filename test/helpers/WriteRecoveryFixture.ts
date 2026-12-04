@@ -44,5 +44,19 @@ function writerChainOf(history: InMemoryGraphAdapter): WritePublicationHistory {
       }
       return listed;
     },
+    isAncestor: async (ancestor, descendant) => {
+      const pending = [descendant];
+      const seen = new Set<string>();
+      for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+        if (next === ancestor) {
+          return true;
+        }
+        if (!seen.has(next)) {
+          seen.add(next);
+          pending.push(...(await history.getNodeInfo(next)).parents);
+        }
+      }
+      return false;
+    },
   };
 }

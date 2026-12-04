@@ -1,6 +1,7 @@
 import type { NodeInfo } from '../../../ports/CommitPort.ts';
 import type CommitMessageCodecPort from '../../../ports/CommitMessageCodecPort.ts';
 import MessageCodecError from '../../errors/MessageCodecError.ts';
+import WarpError from '../../errors/WarpError.ts';
 import { buildWriterRef } from '../../utils/RefLayout.ts';
 import type WriteAttemptRecord from './WriteAttemptRecord.ts';
 import type WriteReadBudget from './WriteReadBudget.ts';
@@ -10,7 +11,13 @@ export const PUBLICATION_PROBE_WINDOW = 4096;
 /** The most commits one probe lists: its window, and one more that shows the predecessor lies beyond it. */
 export const PUBLICATION_PROBE_READS = PUBLICATION_PROBE_WINDOW + 1;
 
-/** The history surface a probe reads. */
+/**
+ * What saved evidence shows once checked against the chain (#1074 review F-11): it holds, the chain
+ * contradicts it, or the chain could not be read, which is not evidence either way.
+ */
+export type WriteChainEvidence = 'established' | 'contradicted' | 'unavailable';
+
+/** The history surface a probe reads. A read the host fails rejects with a `WarpError`; anything else it rejects with is a defect. */
 export type WritePublicationHistory = {
   readRef(ref: string): Promise<string | null>;
   getNodeInfo(sha: string): Promise<NodeInfo>;
@@ -19,6 +26,8 @@ export type WritePublicationHistory = {
    * A null `stopAt` lists back to the root.
    */
   firstParentsSince(range: { readonly tip: string; readonly stopAt: string | null; readonly limit: number }): Promise<readonly string[]>;
+  /** Whether `ancestor` is `descendant` or one of its ancestors, in one read however deep. */
+  isAncestor(ancestor: string, descendant: string): Promise<boolean>;
 };
 
 /**
@@ -28,11 +37,10 @@ export type WritePublicationHistory = {
  */
 export type WritePublicationFinding =
   | { readonly kind: 'own'; readonly commit: string }
-  | { readonly kind: 'other' }
+  | { readonly kind: 'other'; readonly commit: string }
   | { readonly kind: 'none' }
   | { readonly kind: 'exhausted' };
 
-const OTHER: WritePublicationFinding = Object.freeze({ kind: 'other' });
 const NONE: WritePublicationFinding = Object.freeze({ kind: 'none' });
 const EXHAUSTED: WritePublicationFinding = Object.freeze({ kind: 'exhausted' });
 
@@ -72,6 +80,45 @@ export default class WritePublicationProbe {
     return this.#isOwn(await this.#history.getNodeInfo(commit), record);
   }
 
+  /**
+   * Whether `commit` is the attempt's own and on its writer's chain: published by this attempt,
+   * checked in a few reads however far the chain has moved since (#1074 review F-11).
+   */
+  async published(commit: string, record: WriteAttemptRecord): Promise<WriteChainEvidence> {
+    return await this.#checked(commit, record, (info) => this.#isOwn(info, record));
+  }
+
+  /**
+   * Whether `successor` is another patch that followed the attempt's predecessor on its writer's
+   * chain, so this attempt can never publish (#1074 review F-11).
+   */
+  async displaced(successor: string, record: WriteAttemptRecord): Promise<WriteChainEvidence> {
+    return await this.#checked(successor, record, (info) => firstParent(info) === record.premise.predecessor && !this.#isOwn(info, record));
+  }
+
+  /**
+   * A read the history failed with a typed host failure, a commit it does not hold included, is
+   * unavailable evidence. Any other failure is a defect and rejects (#1074 review F-39).
+   */
+  async #checked(commit: string, record: WriteAttemptRecord, holds: (info: NodeInfo) => boolean): Promise<WriteChainEvidence> {
+    try {
+      return await this.#read(commit, record, holds);
+    } catch (error) {
+      if (error instanceof WarpError) {
+        return 'unavailable';
+      }
+      throw error;
+    }
+  }
+
+  async #read(commit: string, record: WriteAttemptRecord, holds: (info: NodeInfo) => boolean): Promise<WriteChainEvidence> {
+    const tip = await this.#history.readRef(buildWriterRef(this.#graph, record.premise.writerId));
+    if (!holds(await this.#history.getNodeInfo(commit)) || tip === null) {
+      return 'contradicted';
+    }
+    return await this.#history.isAncestor(commit, tip) ? 'established' : 'contradicted';
+  }
+
   /** Finds the commit that followed the attempt's predecessor on its writer's chain. */
   async locate(record: WriteAttemptRecord): Promise<WritePublicationFinding> {
     const { writerId, predecessor } = record.premise;
@@ -95,7 +142,7 @@ export default class WritePublicationProbe {
     if (firstParent(info) !== record.premise.predecessor) {
       return NONE;
     }
-    return this.#isOwn(info, record) ? { kind: 'own', commit } : OTHER;
+    return this.#isOwn(info, record) ? { kind: 'own', commit } : { kind: 'other', commit };
   }
 
   #isOwn(info: NodeInfo, record: WriteAttemptRecord): boolean {

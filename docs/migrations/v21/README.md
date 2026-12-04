@@ -224,6 +224,37 @@ answer with `instanceof` before you read `subject`, `key` or `value`. A
 `WarpAccessPort` that reads `request.subject` must accept `null`: an edge
 question names its edge in `request.edge` and has no subject.
 
+### Write attempt recovery
+
+v20 has no write attempt journal, so a v20 caller has nothing to migrate.
+These notes are for code written against pre-release builds of `main`
+([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
+
+- `warp.as(writer).reconcile(attempt)` no longer answers only once. A final
+  answer comes back the same on every ask, also after you reopen `Warp`,
+  until retention evicts it: when the later final outcomes of the graph in the
+  same clone reach 4,096, or need more than 256 MiB together, whichever comes
+  first. Large records can evict an answer after about 51 later outcomes.
+  Code that treated `null` after a final answer as "already answered" must
+  keep the receipt it got instead.
+- `warp.as(writer).attempts()` is new. It lists the writer's unresolved
+  attempts, then its final outcomes in finalization order, or returns
+  `WarpAccessDenied`.
+- Attempt records now use layout 3, and final outcomes are kept under
+  `refs/warp-local/<graph>/write-outcomes`. This build reads layout 2 records
+  as unresolved attempts. An earlier pre-release build refuses a layout 3
+  record with `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`, so do not go back to such
+  a build while attempt records exist.
+- A write whose finalized record could be over 5 MiB is now refused before anything is saved or published: `execute` returns `UnpublishedWriteReceipt` with cause `write-outcome-too-large`. Split such a write into smaller writes. Earlier pre-release builds published such a write and then could not keep its final outcome.
+- `reconcile` now checks a kept final outcome against custody and the writer chain before it answers. It answers `IndeterminateWriteReceipt` while they cannot be read, and rejects with `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when they contradict the kept outcome. It also checks the recorded reason or cause. Treat a mismatch as an unknown outcome: do not submit the intent again until a read of the graph shows that its effect is absent.
+- `reconcile` and the sweep no longer settle custody with a commit that a saved record names until the writer chain shows that it is the attempt's own commit. A record that names another commit answers `IndeterminateWriteReceipt` and stays.
+- A settlement conflict is no longer a final outcome. When custody already holds a different core for an attempt, `execute`, `reconcile` and the sweep answer `IndeterminateWriteReceipt`, which names the commit that the writer chain verified, and keep the attempt record. Every later `reconcile`, sweep and reopened Warp gives that same answer while custody holds the other core. Known limit: such an attempt never gets a final answer, because this build cannot tell an honest conflict from an altered record. A record that does not match the core custody retained, and that names no commit the writer chain verifies, still rejects with `E_WRITE_CORE_MISMATCH`. Earlier pre-release builds answered a final `UnretainedWriteReceipt` with retention `settlement-conflict` and the races of the record. This build answers such a kept outcome as indeterminate, or rejects it with `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when custody contradicts it.
+- A revocation cause is kept whole. Earlier pre-release builds replaced a revocation cause over 1,024 bytes with `access-revoked`.
+- The outcome ledger `refs/warp-local/<graph>/write-outcomes` holds a new tree layout (`layout.1`). This build cannot read a ledger in the layout that earlier pre-release builds wrote: it names no layout, so `reconcile` rejects with `E_ADAPTER_VALIDATION`.
+
+[How long `reconcile` keeps an answer](https://github.com/git-stunts/git-warp/blob/f8f85be957a75f3e6767426b26bd7526a8e36a48/docs/operations/README.md#how-long-reconcile-keeps-an-answer)
+in the operations guide gives the retention rule and the byte budget.
+
 ### Inspection boundary
 
 In v21, `inspectReceipt` from `@git-stunts/git-warp/diagnostics` inspects
@@ -245,6 +276,14 @@ It returns the read's lane, writer, outcome and checkpoint identity
 - A `WriteReceipt` from `warp.as(writer).execute()` has no inspection. Its
   variant (`RetainedWriteReceipt` and its siblings) carries what the write
   established.
+- `IndeterminateWriteReceipt` has a new field, `publication`
+  ([#1074](https://github.com/git-stunts/git-warp/issues/1074)). It is a
+  `WritePublication` when the writer chain shows the attempt's own commit,
+  but custody's settlement cannot be read now: the write published, and its
+  retention is not known. Otherwise it is `null`. The receipt still has no
+  `outcome` and no races, and it is not a final answer: call
+  `warp.as(writer).reconcile(attempt)` again. Code that copies receipt fields,
+  or that tests receipts for deep equality, must include the new field.
 - To read a saved receipt file, use `git warp receipt show --input <path>`.
   It does not use `/diagnostics`, and this change does not affect it.
 
