@@ -55,7 +55,7 @@ describe('reconciling an attempt saved in a layout this build cannot read', () =
 
   it('refuses every writer when the record names no writer it can read, since none can be proved foreign', async () => {
     const { fixture, transitions } = recovery();
-    await fixture.history.updateRef(REF, await fixture.history.writeBlob(codec.encode({ version: 3 })));
+    await fixture.history.updateRef(REF, await fixture.history.writeBlob(codec.encode({ version: 4 })));
 
     await expect(fixture.recovery.reconcile('mallory', ATTEMPT)).rejects.toThrow(UnsupportedWriteAttemptLayoutError);
     await expect(fixture.recovery.reconcile('alice', ATTEMPT)).rejects.toThrow(UnsupportedWriteAttemptLayoutError);

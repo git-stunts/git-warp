@@ -36,9 +36,9 @@ import ObservationPublicationPermission from './ObservationPublicationPermission
 import type ObservationReceiptCore from './ObservationReceiptCore.ts';
 import ObservationReconciled from './ObservationReconciled.ts';
 import ObservationReconcileOnly from './ObservationReconcileOnly.ts';
-import ObservationRecord from './ObservationRecord.ts';
+import type ObservationRecord from './ObservationRecord.ts';
 import ObservationRefused from './ObservationRefused.ts';
-import ObservationSettlementPage from './ObservationSettlementPage.ts';
+import ObservationSettlementDraft, { MAX_PAGE_BYTES, type ObservationUnretainableReason } from './ObservationSettlementDraft.ts';
 import type { ObservationSupportRequest, ObservationSupportSources } from './ObservationSupportRequest.ts';
 import ObservationSupportRetained from './ObservationSupportRetained.ts';
 import ObservationUnretained from './ObservationUnretained.ts';
@@ -58,13 +58,6 @@ export type ObservationCustodyServiceOptions = {
   readonly crypto: CryptoPort;
   readonly attempts: ObservationAttemptSourcePort;
 };
-
-/**
- * Largest custody page this service writes. Storage accepts more, but a page
- * must also decode again: exceeding the decoder's bound would settle evidence
- * that could never resolve.
- */
-const MAX_PAGE_BYTES = 4 * 1024 * 1024;
 
 /**
  * Producer-facing state transitions of shared observation custody (#1067).
@@ -193,14 +186,30 @@ export default class ObservationCustodyService {
     if (!(prepared instanceof CustodyEvidence)) {
       return settlementFailure(attempt, outcome.publication, prepared);
     }
-    const coreBytes = this.#codec.encodeCore(outcome.core);
-    const record = new ObservationRecord({
-      preparation: attempt.identity.binding,
-      support: await digestOf(this.#crypto, prepared.page.record()),
-      core: await digestOf(this.#crypto, coreBytes),
-      publication: outcome.publication,
-    });
-    return await this.#settleRecord(attempt, record, coreBytes);
+    return await this.#settleRecord(attempt, await this.#draft(attempt, prepared, outcome));
+  }
+
+  /**
+   * Why custody could never retain `outcome` for this attempt, worked out as settling it would
+   * and without writing anything (#1074 review F-26): a reason, null when custody could retain it,
+   * or a typed outcome while the attempt's preparation evidence cannot be read.
+   */
+  async unretainable(
+    attemptId: ObservationAttemptId,
+    bindings: ObservationBindings,
+    outcome: { readonly core: ObservationReceiptCore; readonly publication: ObservationPublicationEvidence | null },
+  ): Promise<ObservationUnretainableReason | null | ObservationRefused | ObservationIndeterminate> {
+    const attempt = await this.#attemptOf(attemptId, bindings);
+    const prepared = await this.#custody.readEvidence(attempt.identity, 'preparation');
+    return prepared instanceof CustodyEvidence ? (await this.#draft(attempt, prepared, outcome)).unretainable : failureOf(prepared, 'preparation');
+  }
+
+  async #draft(
+    attempt: ObservationAttempt,
+    evidence: CustodyEvidence,
+    outcome: { readonly core: ObservationReceiptCore; readonly publication: ObservationPublicationEvidence | null },
+  ): Promise<ObservationSettlementDraft> {
+    return await ObservationSettlementDraft.of({ codec: this.#codec, crypto: this.#crypto }, { identity: attempt.identity, evidence }, outcome);
   }
 
   /** Stops and awaits owned work, then cancels if the attempt is still unarmed. */
@@ -230,10 +239,9 @@ export default class ObservationCustodyService {
   }
 
   /**
-   * The outcome of a settled attempt, rebuilt from retained evidence and its identity.
-   * This is how a producer that lost an acknowledgement, or its process, gets a token
-   * back. It completes storage first, so settlement evidence pinned just before a
-   * crash is found. Unverified evidence may be a transient read failure, so may be retried.
+   * The outcome of a settled attempt, rebuilt from retained evidence and its identity. This is how a producer
+   * that lost an acknowledgement, or its process, gets a token back. It completes storage first, so settlement
+   * evidence pinned just before a crash is found. Unverified evidence may be a transient read failure, so may be retried.
    */
   async recoverCoordinate(identity: ObservationCustodyIdentity): Promise<RetainedObservation | ObservationPublicationFailed | ObservationRefused | ObservationIndeterminate> {
     return await this.#recovery.recoverCoordinate(identity);
@@ -261,6 +269,17 @@ export default class ObservationCustodyService {
     }
     await this.#releaseConstruction(identity);
     return new ObservationReconciled('cancelled');
+  }
+
+  /** The custody identity of an attempt, derived as `resume` derives it; nothing is read or reserved. */
+  async identityOf(attemptId: ObservationAttemptId, bindings: ObservationBindings): Promise<ObservationCustodyIdentity> {
+    return (await this.#attemptOf(attemptId, bindings)).identity;
+  }
+
+  /** The ledger phase of an attempt, only read: unlike `resume`, it never reserves an attempt it does not hold. */
+  async phaseOf(identity: ObservationCustodyIdentity): Promise<CustodyPhase | ObservationRefused | ObservationIndeterminate> {
+    const inspected = await this.#custody.inspect(identity);
+    return inspected instanceof CustodyInspection ? inspected.phase : failureOf(inspected, 'reservation');
   }
 
   /** Whether resolved evidence holds exactly `core`, byte for byte as settling it would have kept it. */
@@ -432,12 +451,9 @@ export default class ObservationCustodyService {
 
   async #settleRecord(
     attempt: ObservationAttempt,
-    record: ObservationRecord,
-    coreBytes: Uint8Array,
+    draft: ObservationSettlementDraft,
   ): Promise<RetainedObservation | ObservationUnretained | ObservationKnownUnpublished | ObservationRefused | ObservationIndeterminate> {
-    const recordBytes = this.#codec.encodeRecord(record);
-    const page = this.#codec.encodeSettlementPage(new ObservationSettlementPage(recordBytes, coreBytes));
-    const unretainable = this.#unretainable(page, coreBytes);
+    const { record, recordBytes, coreBytes, page, unretainable } = draft;
     if (unretainable !== null) {
       return record.publication === null ? new ObservationRefused(unretainable) : new ObservationUnretained(attempt, unretainable);
     }
@@ -455,14 +471,6 @@ export default class ObservationCustodyService {
   ): Promise<RetainedObservation | ObservationUnretained | ObservationIndeterminate> {
     const issued = await this.#issue(await coordinateOf(this.#crypto, attempt.identity, bytes.recordBytes), bytes.coreBytes);
     return issued instanceof ObservationIndeterminate && record.publication !== null ? new ObservationUnretained(attempt, 'settlement-unverified') : issued;
-  }
-
-  /** Why a settlement page could never resolve, checked before it can be retained. */
-  #unretainable(page: Uint8Array, coreBytes: Uint8Array): 'evidence-too-large' | 'evidence-undecodable' | null {
-    if (page.length > MAX_PAGE_BYTES) {
-      return 'evidence-too-large';
-    }
-    return this.#codec.decodeCore(coreBytes) instanceof ObservationDecodeFailure ? 'evidence-undecodable' : null;
   }
 
   /** Issues a Coordinate only for evidence that resolves back to the exact core. */

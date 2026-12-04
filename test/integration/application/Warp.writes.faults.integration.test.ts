@@ -489,16 +489,9 @@ describe('a record that outlives its attempt', () => {
   it('leaves nothing unfinished when a sweep cannot settle a crash nobody holds a receipt for', async () => {
     const path = await repository();
     const crashed = await open(path, { wrapCustody: custodyWith({ settle: unavailable }) });
-    const original = GitWriteAttemptJournalAdapter.prototype.save;
-    let saves = 0;
-    vi.spyOn(GitWriteAttemptJournalAdapter.prototype, 'save').mockImplementation(async function failingSecond(this: GitWriteAttemptJournalAdapter, record) {
-      saves += 1;
-      if (saves === 2) {
-        throw new Error('crash before marking');
-      }
-      await original.call(this, record);
-    });
+    const marking = vi.spyOn(GitWriteAttemptJournalAdapter.prototype, 'markReported').mockRejectedValueOnce(new Error('crash before marking'));
     await crashed.as('alice').execute(intent.node.add({ subject: 'x' }));
+    expect(marking).toHaveBeenCalledOnce();
     await crashed.close();
     vi.restoreAllMocks();
 

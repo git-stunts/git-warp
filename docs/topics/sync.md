@@ -27,6 +27,7 @@ wildcard in either direction:
   as its own unfinished attempts. Do not copy `refs/warp-local/` refs into a clone that has
   its own ledger, for example with a `refs/*` fetch into an existing clone: the sweep
   of that clone would treat the attempts of another clone as its own.
+- The outcome ledger `refs/warp-local/<graph>/write-outcomes` is permanent clone-local evidence: it keeps the final outcome of each finalized write attempt of this clone, so that `reconcile` answers the same on every ask. A `refs/warp/*` lane wildcard does not copy it. A copy of every ref, such as a mirror clone or a full backup, carries it together with the custody ledger, as it should. Otherwise do not fetch it, copy it into another clone, or delete it. A copy from another clone replaces this clone's kept outcomes with outcomes that this clone's custody ledger does not hold, and `reconcile` then refuses them or answers indeterminate. Deleting it loses every kept outcome. Reading it is not free of effects: the first granted `attempts` or `reconcile` of a `Warp` runs a sweep that can finalize unfinished attempts, which adds outcomes and can evict the oldest one.
 - A clone that ran a pre-release build of `main` can hold in-flight refs at the old
   location under `refs/warp/<graph>/`, and a lane wildcard still copies those. See
   [Finish in-flight refs from pre-release builds](#finish-in-flight-refs-from-pre-release-builds).

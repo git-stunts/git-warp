@@ -22,7 +22,7 @@ const refOf = (attemptId: ObservationAttemptId): string => `refs/warp-local/g/wr
 const OLD_REF = refOf(OLD);
 const custodyCodec = new ObservationCustodyCborCodec(codec);
 /** The layout this build reads; a record in it that does not decode is garbage, not another layout. */
-const RECORD_LAYOUT = 2;
+const RECORD_LAYOUT = 3;
 
 type Stored = { readonly [field: string]: CodecValue };
 
@@ -72,6 +72,9 @@ function history(): WriteAttemptHistory & {
     readRef: (ref) => Promise.resolve(refs.get(ref) ?? null),
     deleteRef: (ref) => { refs.delete(ref); return Promise.resolve(); },
     readRefTargets: (prefix) => Promise.resolve(new Map([...refs].filter(([ref]) => ref.startsWith(prefix)))),
+    compareAndSwapRef: () => Promise.reject(new Error('this layout test never finalizes')),
+    writeTree: () => Promise.reject(new Error('this layout test never finalizes')),
+    readTreeObjectEntries: () => Promise.reject(new Error('this layout test never finalizes')),
   };
 }
 
@@ -87,15 +90,15 @@ const UNSUPPORTED: ReadonlyArray<readonly [string, number, string | null, (store
   ['version 1, saved before races were saved', 1, 'alice', ({ races: _gone, ...before }) => ({ ...before, version: 1 })],
   ['version 1, naming races', 1, 'alice', (stored) => ({ ...stored, version: 1 })],
   ['version 0', 0, 'alice', (stored) => ({ ...stored, version: 0 })],
-  ['version 3, from a newer build', 3, 'alice', (stored) => ({ ...stored, version: 3 })],
+  ['version 4, from a newer build', 4, 'alice', (stored) => ({ ...stored, version: 4 })],
   ['version 7, in a shape this build does not know', 7, 'alice', ({ preparation }) => ({ version: 7, preparation, extra: true })],
   ['version 1 with no preparation', 1, null, () => ({ version: 1 })],
-  ['version 3 whose preparation does not decode', 3, null, (stored) => ({ ...stored, version: 3, preparation: new Uint8Array([1, 2]) })],
-  ['version 3 that renames its preparation', 3, null, ({ preparation, ...rest }) => ({ ...rest, version: 3, prepared: preparation })],
+  ['version 4 whose preparation does not decode', 4, null, (stored) => ({ ...stored, version: 4, preparation: new Uint8Array([1, 2]) })],
+  ['version 4 that renames its preparation', 4, null, ({ preparation, ...rest }) => ({ ...rest, version: 4, prepared: preparation })],
   ['version 1 whose preparation is not a write', 1, null, (stored) => ({ ...stored, version: 1, preparation: custodyCodec.encodePreparation(new ObservationPreparation(OLD, bindings(null))) })],
 ];
 
-describe('a well-formed write attempt record in a layout other than 2', () => {
+describe('a well-formed write attempt record in a layout other than 2 or 3', () => {
   it.each(UNSUPPORTED)('is refused on read (%s) by one typed error that names its ref, layout and writer, if known', async (_name, version, writer, change) => {
     const store = history();
     const journal = journalOf(store);
@@ -122,7 +125,7 @@ describe('a well-formed write attempt record in a layout other than 2', () => {
     const corrupt = (await refusal(journal, OLD))?.message;
     expect(corrupt).toContain('corrupt');
     expect(corrupt).not.toContain('update-ref');
-    store.rewrite(OLD_REF, (stored) => ({ ...stored, version: 3 }));
+    store.rewrite(OLD_REF, (stored) => ({ ...stored, version: 4 }));
     const newer = (await refusal(journal, OLD))?.message;
     expect(newer).toContain('newer git-warp');
     expect(newer).not.toContain('update-ref');
@@ -238,5 +241,42 @@ describe('a listing of write attempts', () => {
       store.rewrite(refOf(attemptId), () => ({ version: RECORD_LAYOUT, garbage: true }));
     }
     expect((await journal.list(4)).records.map(({ attemptId }) => attemptId.value)).toEqual([ids[3]?.value]);
+  });
+});
+
+/** A version-2 record exactly as `main` saved it before #1074: no sequence, no outcome. */
+function asVersion2({ sequence: _sequence, outcome: _outcome, ...stored }: Stored): Stored {
+  return { ...stored, version: 2 };
+}
+
+describe('layout 3 reads the version-2 records that earlier builds saved (#1074 decision A)', () => {
+  it('reads a version-2 record as a pending attempt, and lists it', async () => {
+    const store = history();
+    const journal = journalOf(store);
+    await journal.save(record(OLD).asReported('c'.repeat(40)));
+    store.rewrite(OLD_REF, asVersion2);
+
+    expect(await journal.read(OLD)).toEqual(record(OLD).asReported('c'.repeat(40)));
+    expect((await journal.list(4)).records).toEqual([record(OLD).asReported('c'.repeat(40))]);
+    expect(await journal.attemptsOf('alice')).toEqual([OLD.value]);
+  });
+
+  it('gives a version-2 record no outcome, even one that carries outcome fields', async () => {
+    const store = history();
+    const journal = journalOf(store);
+    await journal.save(record(OLD));
+    store.rewrite(OLD_REF, (stored) => ({ ...asVersion2(stored), sequence: 1, outcome: ['unpublished', 'stale-predecessor'] }));
+
+    expect(await journal.read(OLD)).toEqual(record(OLD));
+    expect(await journal.readOutcome(OLD)).toBeNull();
+  });
+
+  it('refuses a layout-3 record whose sequence and outcome disagree as undecodable', async () => {
+    const store = history();
+    const journal = journalOf(store);
+    await journal.save(record(OLD));
+    store.rewrite(OLD_REF, (stored) => ({ ...stored, sequence: 1 }));
+
+    expect(await refusal(journal, OLD)).toBeInstanceOf(AdapterValidationError);
   });
 });

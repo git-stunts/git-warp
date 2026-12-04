@@ -108,7 +108,7 @@ function composeOverStorage(run: {
   const git = resolveConeWrites(storage);
   const hosts = writerHosts({ graph, storage, ports, logger });
   const content = new ContentStagingAuthority();
-  const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts }));
+  const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts, logger }));
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage }));
   return {
     openCustody: async () => (await opened()).custody,
@@ -143,14 +143,15 @@ async function openPath(fields: {
   readonly storage: GitStorage;
   readonly content: ContentStagingAuthority;
   readonly hosts: WriterHosts;
+  readonly logger: LoggerPort | undefined;
 }): Promise<OpenedPath> {
-  const { graph, git, ports, overrides, storage, content, hosts } = fields;
+  const { graph, git, ports, overrides, storage, content, hosts, logger } = fields;
   const cone = await openCone({ graph, git, ports, storage });
   const lowering = new ConeWriteLowering({ graph, cone: cone.basis, content, crypto: ports.crypto, writers: new WriterFrontierLimit(WARP_WRITER_LIMIT), openPatch: async (writer) => await (await hosts(writer)).createPatch() });
   const custody = await custodyOrRelease(cone, async () => await openCustodyService({ graph, git, ports, overrides }));
   const journal = new GitWriteAttemptJournalAdapter({ graph, history: git.history, codec: ports.codec, custodyCodec: new ObservationCustodyCborCodec(ports.codec) });
   const probe = new WritePublicationProbe({ graph, history: new GitWritePublicationHistoryAdapter(git.history), messages: ports.commitMessageCodec });
-  const settlement = new ConeWriteSettlement({ graph, custody, journal });
+  const settlement = new ConeWriteSettlement({ graph, custody, journal, ...(logger === undefined ? {} : { logger }) });
   const clock = overrides.clock ?? (() => Date.now());
   const recovery = new ConeWriteRecovery({ graph, custody, journal, probe, settlement, clock });
   const publisher = new ConeWritePublisher({ graph, custody, journal, probe, settlement, clock, attempts: overrides.attempts ?? new EntropyObservationAttemptSource() });
