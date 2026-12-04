@@ -69,7 +69,7 @@ cleanup() {
     wait "$exec_pid" 2>/dev/null || true
   fi
   if [[ -n "$deps_lock" ]]; then
-    rmdir "$deps_lock" 2>/dev/null || true
+    rm -rf "$deps_lock" 2>/dev/null || true
     deps_lock=''
   fi
   if [[ "$created" == 1 ]]; then
@@ -179,9 +179,24 @@ compute_deps_hash() {
 ensure_deps_image() {
   local image=$1 hash=$2
   docker image inspect "$image" >/dev/null 2>&1 && return 0
-  local lock_dir="${TMPDIR:-/tmp}/git-warp-deps-${hash}.lock"
-  while ! mkdir "$lock_dir" 2>/dev/null; do sleep 1; done
+  local lock_dir="${TMPDIR:-/tmp}/git-warp-deps-${hash}.lock" waited=0 owner_pid
+  while ! mkdir "$lock_dir" 2>/dev/null; do
+    if [[ -f "$lock_dir/pid" ]]; then
+      owner_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
+      if [[ -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
+        rm -rf "$lock_dir" 2>/dev/null || true
+        continue
+      fi
+    fi
+    ((waited += 1))
+    if [[ "$waited" -ge 600 ]]; then
+      echo "Timed out waiting for dependency image lock: $lock_dir" >&2
+      exit 1
+    fi
+    sleep 1
+  done
   deps_lock="$lock_dir"
+  printf '%s\n' "$$" > "$deps_lock/pid" 2>/dev/null || true
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     local deps_ctx="$scratch/deps-context" file
     mkdir -p "$deps_ctx"
@@ -191,7 +206,7 @@ ensure_deps_image() {
     if [[ -d "$context/patches" ]]; then mkdir -p "$deps_ctx/patches"; cp -R "$context/patches/." "$deps_ctx/patches/"; fi
     docker build --target deps --file "$deps_ctx/docker/Dockerfile.node22-slim" --tag "$image" "$deps_ctx" >/dev/null
   fi
-  rmdir "$deps_lock" 2>/dev/null || true
+  rm -rf "$deps_lock" 2>/dev/null || true
   deps_lock=''
 }
 
