@@ -34,7 +34,7 @@ export type ConeTrieHistory = {
   deleteRef(ref: string): Promise<void>;
 };
 
-const FAMILY_DIRECTORIES = Object.freeze({ node: 'n', edge: 'e', dot: 'd', adjacency: 'a', admission: 'i', selection: 's' });
+const FAMILY_DIRECTORIES = Object.freeze({ node: 'n', edge: 'e', dot: 'd', admission: 'i', selection: 's' });
 const ROOT_DIRECTORIES: ReadonlySet<string> = new Set(Object.values(FAMILY_DIRECTORIES));
 const FRONTIER_ENTRY = 'frontier';
 const LAYOUT_ENTRY = 'layout';
@@ -48,10 +48,12 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
  * inventory and are refused rather than read as empty; layout 3 records kept
  * no concurrent register writes or lifecycle effects, so their readings would
  * hide plurality; layout 4 bases have no selection blocks (#816), so a
- * selection over them would read every chunk as empty.
+ * selection over them would read every chunk as empty; layout 5 bases keep
+ * adjacency pages and node degrees instead of adjacency selection blocks
+ * (#816 S2), so a neighbourhood read over them would find no edges.
  */
-export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 5: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
-  + 'ordinal liveness selection blocks of 1024 ordinals in chunks of 65536\n';
+export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 6: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+  + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages\n';
 /** Captured bases a clone keeps reachable under its retained ref, most recent first to survive. */
 export const CONE_RETAINED_BASES = 64;
 const RETAINED_DIRECTORY = 'r';
@@ -65,8 +67,8 @@ type RetainedEntry = { readonly sequence: number; readonly revision: string };
 type BasisLocation = { readonly ref: string; readonly lane: string };
 
 /**
- * Stores cone records as a Git tree trie (layout 5). The records root holds
- * one directory per family (`n`, `e`, `d`, `a`, `i`, `s`); each is an adaptive 16-way
+ * Stores cone records as a Git tree trie (layout 6). The records root holds
+ * one directory per family (`n`, `e`, `d`, `i`, `s`); each is an adaptive 16-way
  * trie on the record key's BLAKE3 route (`GitConeRecordTrie`), with record
  * blobs named by their full route.
  *

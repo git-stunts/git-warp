@@ -7,6 +7,7 @@ import ConeFootprint from '../../../../../src/domain/services/cone/ConeFootprint
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionDirectoryPage, { SELECTION_DIRECTORY_PAGE_SIZE } from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
+import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
 import ConeRecordKey, { type ConeDotSet } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import type ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
@@ -92,6 +93,11 @@ async function overlaySelectionKeys(store: InMemoryConeRecordStore, roots: Roots
 
 type Roots = { readonly base: ConeRoot; readonly strand: ConeRoot };
 
+/** An adjacency or label block or directory page (#816 S2): an overlay edge add joins blocks of base nodes and labels. */
+function isEdgeIndexRecord(record: ConeRecord): boolean {
+  return (record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryPage) && !record.index.equals(LIVENESS_INDEX);
+}
+
 /** Every record of the overlay root that the overlay may not change is the base's own record. */
 async function assertSharedWithBase(store: InMemoryConeRecordStore, roots: Roots, footprints: readonly ConeFootprint[], label: string): Promise<void> {
   const overlayKeys = new Set([
@@ -101,7 +107,7 @@ async function assertSharedWithBase(store: InMemoryConeRecordStore, roots: Roots
   const baseRecords = new Map(store.allRecords(roots.base).map((record) => [record.key().toString(), record]));
   for (const record of store.allRecords(roots.strand)) {
     const key = record.key().toString();
-    if (!overlayKeys.has(key) && record.key().family !== 'adjacency' && record.key().family !== 'admission') {
+    if (!overlayKeys.has(key) && !isEdgeIndexRecord(record) && record.key().family !== 'admission') {
       expect(record, `record ${key} shared with the base, ${label}`).toBe(baseRecords.get(key));
     }
   }
