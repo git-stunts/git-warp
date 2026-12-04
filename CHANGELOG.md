@@ -651,14 +651,16 @@ that the maintainer accepted for this release
   version, history that holds an owned patch cannot be materialized, synced or written
   over through these calls, and no call returns a value of the refused patch. A retry or a
   rebuild of the cone basis gives the same result, and no supported repair exists before
-  #821. Two clone-local saved states are not yet checked: the checkpoint that is the basis
-  of the Observer read, and a cone basis that an earlier fold published. Over such a state,
-  the Observer read and the Optic read can answer from it, and writes and new folds can go
-  on over the cone basis, while materialization refuses it. Each state holds an owned fact
-  only when a runtime with owned admission open wrote it, and this version cannot open the
-  gate. git-warp sync does not transfer either state, but a wildcard copy of refs can (see
-  `docs/topics/sync.md`). #1310 adds these checks, and it must close before #821 opens owned
-  admission. A refused sync
+  #821. The two clone-local saved bases of the bounded reads are refused too
+  ([#1310](https://github.com/git-stunts/git-warp/issues/1310)). The checkpoint that is the
+  basis of the Observer read: the first bounded read of each checkpoint SHA loads the full
+  checkpoint state once, keeps the verdict for that runtime, and throws the error when the
+  state holds an owned fact; later reads of the same SHA load no full state. A cone basis
+  that an earlier fold published: the basis records whether it holds an owned fact (an
+  `owned-references` entry in its tree, written only by a fold with admission open), and a
+  cone advance refuses a marked basis before it reads any record, also when no writer is
+  behind. The Observer-bound Optic read over it then returns the `failed` receipt above, and
+  no write or new fold goes on over it. A refused sync
   response is refused whole, even when only one of its patches is owned (one refused patch
   blocks the admissible patches of the same response). The caller gets
   `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, sync status events end in `failed` and never report
