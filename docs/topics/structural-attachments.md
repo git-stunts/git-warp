@@ -1,6 +1,6 @@
 # Structural attachment ownership
 
-This is the normative ownership and mutation contract for [#903](https://github.com/git-stunts/git-warp/issues/903). Its executable reference model specifies finite ownership admission, preservation, transport, conflicts and atomic failure. It is not a recursive Runtime API or a proof that the shipped engine implements Paper II ticks. Reference encoding belongs to [#819](https://github.com/git-stunts/git-warp/issues/819), bounded traversal to [#820](https://github.com/git-stunts/git-warp/issues/820), and retention/doctor enforcement to [#821](https://github.com/git-stunts/git-warp/issues/821).
+This is the normative ownership and mutation contract for [#903](https://github.com/git-stunts/git-warp/issues/903). Its executable reference model specifies finite ownership admission, preservation, transport, conflicts and atomic failure. It is not a recursive Runtime API or a proof that the shipped engine implements Paper II ticks. [#819](https://github.com/git-stunts/git-warp/issues/819) built the typed graph-reference values and the `ReferenceAttach` ownership facts that [Graph references and ownership facts](#graph-references-and-ownership-facts-819) describes. Bounded traversal belongs to [#820](https://github.com/git-stunts/git-warp/issues/820), and retention/doctor enforcement to [#821](https://github.com/git-stunts/git-warp/issues/821).
 
 ## Author requirements and implementation status
 
@@ -93,7 +93,7 @@ The patch builder refuses, with code `E_REFERENCE_OWNERSHIP_REFUSED`, a write th
 - removal of an endpoint of an owner edge, including the cascade of a node removal;
 - every removal call of a bulk or cascading operation.
 
-The refusal happens before the write records the operation, so a refused transaction publishes nothing. Admission checks only what the writer observed: the materialized snapshot, or else the write basis. A bounded removal basis loads every fact of the history it replays. A cone write basis loads the graph-reference records of its target nodes and edges, so it holds every fact whose owner closure contains a target. The same basis also supplies owner visibility and closure dots to an attach when no materialized snapshot exists. A concurrent removal that did not observe the fact is admitted, and the join keeps the owner alive through the reassertion dots (S4).
+The refusal happens before the write records the operation, so a refused transaction publishes nothing. The order inside one write matters in both directions. An attach followed by a removal of its owner is refused by the in-write fact. A removal followed by an attach is refused with `E_GRAPH_REFERENCE_OWNER_UNOBSERVED`, because the write no longer observes an owner, an owner edge or an endpoint that it removed. This applies to owned and live attaches, and a later re-add in the same write does not lift it. Admission checks only what the writer observed: the materialized snapshot, or else the write basis. A bounded removal basis loads every fact of the history it replays. A cone write basis loads the graph-reference records of its target nodes and edges, so it holds every fact whose owner closure contains a target. The same basis also supplies owner visibility and closure dots to an attach when no materialized snapshot exists. A concurrent removal that did not observe the fact is admitted, and the join keeps the owner alive through the reassertion dots (S4).
 
 ### Validity layers (M5)
 
@@ -120,10 +120,12 @@ The package root does not export the graph-reference error classes ([#1285 rulin
 | `E_GRAPH_REFERENCE_RESOLUTION_MISMATCH` | `resolution-mismatch` | A resolver answered for a reference that it was not asked about (#820). |
 | `E_GRAPH_REFERENCE_SELF_OWNED` | `self-owned` | An owned reference would make a graph own itself. |
 | `E_GRAPH_REFERENCE_ADMISSION_CLOSED` | `admission-closed` | Owned admission is closed until #821 retains the referenced manifests. |
-| `E_GRAPH_REFERENCE_OWNER_UNOBSERVED` | `owner-unobserved` | An attach names an owner that the write does not observe. The public write surface reports it as an unpublished receipt. |
+| `E_GRAPH_REFERENCE_OWNER_UNOBSERVED` | `owner-unobserved` | An attach names an owner that the write does not observe, or an owner whose node, edge or endpoint the same write removed earlier. The public write surface reports it as an unpublished receipt. |
 | `E_REFERENCE_OWNERSHIP_REFUSED` | `owner-removal` | The change removes a node or edge that bears an observed ownership fact. |
 | `E_REFERENCE_OWNERSHIP_REFUSED` | `endpoint-removal` | The change removes an endpoint node of an edge that bears an observed ownership fact. |
 | `E_REFERENCE_OWNERSHIP_REFUSED` | `owned-slot-change` | The change clears or replaces a slot that holds an observed ownership fact. |
+
+The public `reference.attach` intent has one more refusal, outside this table. An intent whose reference description the reference constructors refuse is rejected with code `E_INTENT_REFERENCE`, a plain `WarpError` with no `kind`, like the other `E_INTENT_*` intent-validation codes. Dispatch on its `code`.
 
 While owned admission is closed, the public package cannot create an ownership fact, so it cannot see the three `E_REFERENCE_OWNERSHIP_REFUSED` kinds. The packed-consumer smoke (`test/fixtures/packed-graph-reference-errors.mjs`) shows that an installed caller tells `invalid` and `admission-closed` apart by `code` and `kind`, with no error class imported.
 

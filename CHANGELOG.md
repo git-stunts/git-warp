@@ -534,7 +534,11 @@ that the maintainer accepted for this release
   the fact. A live attach is last-writer-wins per slot. A slot with different owned targets
   reads as a `ReferenceSlotPlurality` obstruction. The patch builder refuses a removal that
   would invalidate an observed ownership fact, including endpoint, cascading and bulk removal
-  (code `E_REFERENCE_OWNERSHIP_REFUSED`). Checkpoints that hold references use `full-v8`; a state with no
+  (code `E_REFERENCE_OWNERSHIP_REFUSED`). It also refuses an attach to an owner, owner edge or
+  endpoint that the same write removed earlier (code `E_GRAPH_REFERENCE_OWNER_UNOBSERVED`).
+  A materialization that starts from a checkpoint, a retained replay basis or a cached state
+  keeps that state's references, and every rebuilt `WarpState` must name its references, so
+  no path reads a missing field as empty. Checkpoints that hold references use `full-v8`; a state with no
   reference keeps its `full-v7` bytes. Older readers refuse the operation explicitly. Owned
   admission stays closed (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`) until #821 retains the referenced
   manifests. The CBOR full-state codec also writes `full-v8` for a state with references.
