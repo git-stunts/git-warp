@@ -30,9 +30,7 @@ export default class SelectionDirectoryBranch {
   readonly children: number;
 
   constructor(fields: SelectionDirectoryBranchFields) {
-    if (!(fields.index instanceof SelectionIndex) || !DOT_SETS.has(fields.set) || !fields.index.holds(fields.set)
-      || typeof fields.path !== 'string' || fields.path.length >= SELECTION_DIRECTORY_MAX_DEPTH || !PATH_PATTERN.test(fields.path)
-      || !Number.isSafeInteger(fields.children) || fields.children < 1 || fields.children >= 2 ** SELECTION_DIRECTORY_FANOUT) {
+    if (!validAddress(fields) || !validPath(fields.path) || !validChildren(fields.children)) {
       throw new ConeRecordError('A selection directory branch needs a selection index, an OR-Set it holds, a hex path and a nonempty child mask', {
         context: { index: String(fields.index), set: String(fields.set), path: String(fields.path), children: String(fields.children) },
       });
@@ -56,7 +54,7 @@ export default class SelectionDirectoryBranch {
 
   /** This branch with `digits` listed as well. */
   withChildren(digits: Iterable<string>): SelectionDirectoryBranch {
-    let children = this.children;
+    let { children } = this;
     for (const digit of digits) {
       children |= 1 << HEX.indexOf(digit);
     }
@@ -79,4 +77,16 @@ export default class SelectionDirectoryBranch {
   equals(other: SelectionDirectoryBranch): boolean {
     return other.index.equals(this.index) && other.set === this.set && other.path === this.path && other.children === this.children;
   }
+}
+
+function validAddress(fields: SelectionDirectoryBranchFields): boolean {
+  return fields.index instanceof SelectionIndex && DOT_SETS.has(fields.set) && fields.index.holds(fields.set);
+}
+
+function validPath(path: string): boolean {
+  return typeof path === 'string' && path.length < SELECTION_DIRECTORY_MAX_DEPTH && PATH_PATTERN.test(path);
+}
+
+function validChildren(children: number): boolean {
+  return Number.isSafeInteger(children) && children >= 1 && children < 2 ** SELECTION_DIRECTORY_FANOUT;
 }

@@ -207,9 +207,7 @@ for (const distribution of names.length > 0 ? names : Object.keys(DISTRIBUTIONS)
   const chunks = spots.map((spot) => chunkAt(spot));
   const entries = chunks.slice(0, count).map((chunk) => new SelectionDirectoryEntry({ chunk, liveBlocks: 1n }));
   const fresh = chunks.slice(count).map((chunk) => new SelectionDirectoryEntry({ chunk, liveBlocks: 1n }));
-  const started = process.hrtime.bigint();
   const trie = trieCost(entries, fresh, capacity, random);
-  const trieMs = Number(process.hrtime.bigint() - started) / 1e6;
   const s3a = s3aCost(entries, fresh, random);
-  process.stdout.write(`${JSON.stringify({ distribution, entries: count, capacity, trie, s3a, buildMs: Math.round(trieMs) })}\n`);
+  process.stdout.write(`${JSON.stringify({ distribution, entries: count, capacity, trie, s3a })}\n`);
 }

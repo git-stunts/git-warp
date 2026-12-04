@@ -53,7 +53,7 @@ export default class ConeFoldSession {
     /** SPIKE #1344: the selection directory layout; the production layout when absent. */
     readonly directory?: SelectionDirectoryLayout;
   }) {
-    this.directory = options.directory ?? SelectionDirectoryLayout.standard();
+    this.directory = SelectionDirectoryLayout.orStandard(options.directory);
     this.selection = selectionGeometry(options.selection);
     this.admission = admissionPolicy(options.admission);
     this.#store = options.store;

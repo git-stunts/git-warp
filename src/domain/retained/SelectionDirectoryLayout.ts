@@ -28,6 +28,7 @@ export const SELECTION_DIRECTORY_BUCKET_CAPACITY = 32;
  * few operations, through the `/testing` surface.
  */
 export default class SelectionDirectoryLayout {
+  static readonly #STANDARD = new SelectionDirectoryLayout({ bucketCapacity: SELECTION_DIRECTORY_BUCKET_CAPACITY });
   readonly bucketCapacity: number;
 
   constructor(fields: { readonly bucketCapacity: number }) {
@@ -42,7 +43,12 @@ export default class SelectionDirectoryLayout {
 
   /** The production layout. */
   static standard(): SelectionDirectoryLayout {
-    return STANDARD;
+    return SelectionDirectoryLayout.#STANDARD;
+  }
+
+  /** `layout`, or the production layout when it is absent. */
+  static orStandard(layout: SelectionDirectoryLayout | undefined): SelectionDirectoryLayout {
+    return layout ?? SelectionDirectoryLayout.#STANDARD;
   }
 
   /** The route of a chunk in the directory trie: 64 hex digits. */
@@ -55,5 +61,3 @@ export default class SelectionDirectoryLayout {
     return other.bucketCapacity === this.bucketCapacity;
   }
 }
-
-const STANDARD = new SelectionDirectoryLayout({ bucketCapacity: SELECTION_DIRECTORY_BUCKET_CAPACITY });

@@ -56,7 +56,7 @@ export default class ConeIngest {
     /** SPIKE #1344: the selection directory layout; the production layout when absent. */
     readonly directory?: SelectionDirectoryLayout;
   }) {
-    this.#directory = options.directory ?? SelectionDirectoryLayout.standard();
+    this.#directory = SelectionDirectoryLayout.orStandard(options.directory);
     this.#store = options.store;
     this.#feed = options.feed;
     this.#scope = options.scope;

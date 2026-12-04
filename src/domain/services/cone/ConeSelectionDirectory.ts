@@ -78,24 +78,30 @@ export default class ConeSelectionDirectory {
     const entries: SelectionDirectoryEntry[] = [];
     let level = [''];
     while (level.length > 0) {
-      const levelKeys = level.map((path) => ConeRecordKey.forSelectionDirectoryNode(directory, path));
+      const levelKeys = level.map((path) => nodeKey(directory, path));
       keys.push(...levelKeys);
-      const stored = await source(levelKeys);
-      const next: string[] = [];
-      for (const [position, path] of level.entries()) {
-        const record = stored.get(levelKeys[position] ?? ConeRecordKey.forSelectionDirectoryNode(directory, path));
-        if (record instanceof SelectionDirectoryBranch) {
-          next.push(...record.childPaths());
-        } else if (record instanceof SelectionDirectoryBucket) {
-          entries.push(...record.entries);
-        } else if (path !== '') {
-          throw corrupt('Selection directory branch lists a node whose record is absent', { index: directory.index.toString(), set: directory.set, path });
-        }
-      }
-      level = next;
+      level = readLevel(directory, { stored: await source(levelKeys), paths: level, entries });
     }
     return { entries: entries.sort((left, right) => left.chunk.compare(right.chunk)), keys };
   }
+}
+
+/** Collects the entries of the buckets of one level and returns the paths of the next. */
+function readLevel(
+  directory: DirectoryAddress, level: { readonly stored: ConeRecordSnapshot; readonly paths: readonly string[]; readonly entries: SelectionDirectoryEntry[] },
+): string[] {
+  const next: string[] = [];
+  for (const path of level.paths) {
+    const record = level.stored.get(nodeKey(directory, path));
+    if (record instanceof SelectionDirectoryBranch) {
+      next.push(...record.childPaths());
+    } else if (record instanceof SelectionDirectoryBucket) {
+      level.entries.push(...record.entries);
+    } else if (path !== '') {
+      throw corrupt('Selection directory branch lists a node whose record is absent', { index: directory.index.toString(), set: directory.set, path });
+    }
+  }
+  return next;
 }
 
 /** The first record, in staging order, that the store's reader would refuse; null when every one reads back. */
@@ -130,31 +136,44 @@ function groups(changes: readonly ConeSelectionBlockChange[]): DirectoryGroup[] 
 
 /** The records of one directory that its moving changes rewrite, walking the trie one level per batch. */
 async function changedRecords(source: RecordSource, group: DirectoryGroup, layout: SelectionDirectoryLayout): Promise<ConeSelectionDirectoryRecord[]> {
-  const routes = new Map<string, string>();
-  const routed = group.changes.map((change) => ({ change, route: routeOf(routes, change.empty.chunk) }));
+  const build: Build = { address: group, layout, routes: new Map<string, string>() };
+  const routed = group.changes.map((change) => ({ change, route: routeOf(build.routes, change.empty.chunk) }));
   const out: ConeSelectionDirectoryRecord[] = [];
   let level: Visit[] = [{ path: '', changes: routed, listed: true }];
   while (level.length > 0) {
     const reading = level.filter((visit) => visit.listed);
     const stored = await source(reading.map((visit) => nodeKey(group, visit.path)));
-    const next: Visit[] = [];
-    for (const visit of level) {
-      const record = visit.listed ? stored.get(nodeKey(group, visit.path)) : null;
-      if (record instanceof SelectionDirectoryBranch) {
-        next.push(...descend(record, visit, out));
-        continue;
-      }
-      if (record !== null && !(record instanceof SelectionDirectoryBucket)) {
-        throw corrupt('Selection directory node holds a record of another kind', { set: group.set, path: visit.path });
-      }
-      if (record === null && visit.listed && visit.path !== '') {
-        throw corrupt('Selection directory branch lists a node whose record is absent', { set: group.set, path: visit.path });
-      }
-      out.push(...rebuiltBucket(group, layout, routes, { visit, stored: record }));
-    }
-    level = next;
+    level = level.flatMap((visit) => visitNode(build, { visit, stored }, out));
   }
   return out;
+}
+
+/** What the fold needs to build nodes of one directory: its address, the layout and the routes computed so far. */
+type Build = { readonly address: DirectoryAddress; readonly layout: SelectionDirectoryLayout; readonly routes: Map<string, string> };
+
+/** Applies one visit: descends a branch (returning the next visits), or rebuilds a bucket or a new node into `out`. */
+function visitNode(build: Build, node: { readonly visit: Visit; readonly stored: ConeRecordSnapshot }, out: ConeSelectionDirectoryRecord[]): Visit[] {
+  const { visit } = node;
+  const record = visit.listed ? node.stored.get(nodeKey(build.address, visit.path)) : null;
+  if (record instanceof SelectionDirectoryBranch) {
+    return descend(record, visit, out);
+  }
+  out.push(...rebuiltBucket(build, { visit, stored: requireBucket(record, build.address, visit) }));
+  return [];
+}
+
+/** The stored bucket of a visit, null for a new node; a listed node without a record, or of another kind, is corrupt. */
+function requireBucket(record: ReturnType<ConeRecordSnapshot['get']>, address: DirectoryAddress, visit: Visit): SelectionDirectoryBucket | null {
+  if (record instanceof SelectionDirectoryBucket) {
+    return record;
+  }
+  if (record !== null) {
+    throw corrupt('Selection directory node holds a record of another kind', { set: address.set, path: visit.path });
+  }
+  if (visit.listed && visit.path !== '') {
+    throw corrupt('Selection directory branch lists a node whose record is absent', { set: address.set, path: visit.path });
+  }
+  return null;
 }
 
 /** The visits under a branch, by digit; a branch that gains a digit is restaged. */
@@ -174,22 +193,20 @@ function descend(branch: SelectionDirectoryBranch, visit: Visit, out: ConeSelect
 }
 
 /** The records of a bucket (or a new node) after its changes: the bucket itself, or the subtree it splits into. */
-function rebuiltBucket(
-  group: DirectoryGroup, layout: SelectionDirectoryLayout, routes: Map<string, string>,
-  node: { readonly visit: Visit; readonly stored: SelectionDirectoryBucket | null },
-): ConeSelectionDirectoryRecord[] {
-  const entries = new Map(node.stored?.entries.map((entry) => [entry.chunk.toString(), entry]) ?? []);
-  for (const { change } of node.visit.changes) {
+function rebuiltBucket(build: Build, node: { readonly visit: Visit; readonly stored: SelectionDirectoryBucket | null }): ConeSelectionDirectoryRecord[] {
+  const built = buildSubtree(build, { path: node.visit.path, entries: appliedEntries(node.stored, node.visit.changes) });
+  const [head] = built;
+  return head instanceof SelectionDirectoryBucket && node.stored !== null && node.stored.equals(head) ? [] : built;
+}
+
+/** The stored entries with the changes applied, ascending. */
+function appliedEntries(stored: SelectionDirectoryBucket | null, changes: readonly RoutedChange[]): SelectionDirectoryEntry[] {
+  const entries = new Map((stored === null ? [] : stored.entries).map((entry) => [entry.chunk.toString(), entry]));
+  for (const { change } of changes) {
     const name = change.empty.chunk.toString();
     entries.set(name, markBlock(requireConsistent(entries.get(name) ?? null, change), change));
   }
-  const sorted = [...entries.values()].sort((left, right) => left.chunk.compare(right.chunk));
-  const built = buildSubtree(group, layout, routes, { path: node.visit.path, entries: sorted });
-  const [head, ...rest] = built;
-  if (head instanceof SelectionDirectoryBucket && node.stored?.equals(head) === true) {
-    return rest;
-  }
-  return built;
+  return [...entries.values()].sort((left, right) => left.chunk.compare(right.chunk));
 }
 
 /**
@@ -197,24 +214,22 @@ function rebuiltBucket(
  * capacity (or the path is a whole route), else a branch over the digits
  * they use and the subtree of each digit. It is a function of the entries.
  */
-function buildSubtree(
-  address: DirectoryAddress, layout: SelectionDirectoryLayout, routes: Map<string, string>,
-  node: { readonly path: string; readonly entries: readonly SelectionDirectoryEntry[] },
-): ConeSelectionDirectoryRecord[] {
+function buildSubtree(build: Build, node: { readonly path: string; readonly entries: readonly SelectionDirectoryEntry[] }): ConeSelectionDirectoryRecord[] {
   const { path, entries } = node;
-  if (entries.length <= layout.bucketCapacity || path.length >= SELECTION_DIRECTORY_MAX_DEPTH) {
+  const { address } = build;
+  if (entries.length <= build.layout.bucketCapacity || path.length >= SELECTION_DIRECTORY_MAX_DEPTH) {
     return [new SelectionDirectoryBucket({ index: address.index, set: address.set, path, entries })];
   }
   const byDigit = new Map<string, SelectionDirectoryEntry[]>();
   for (const entry of entries) {
-    const digit = routeOf(routes, entry.chunk).charAt(path.length);
+    const digit = routeOf(build.routes, entry.chunk).charAt(path.length);
     const children = byDigit.get(digit) ?? [];
     children.push(entry);
     byDigit.set(digit, children);
   }
   const digits = [...byDigit.keys()].sort();
   const branch = new SelectionDirectoryBranch({ index: address.index, set: address.set, path, children: SelectionDirectoryBranch.maskOf(digits) });
-  return [branch, ...digits.flatMap((digit) => buildSubtree(address, layout, routes, { path: `${path}${digit}`, entries: byDigit.get(digit) ?? [] }))];
+  return [branch, ...digits.flatMap((digit) => buildSubtree(build, { path: `${path}${digit}`, entries: byDigit.get(digit) ?? [] }))];
 }
 
 function routeOf(routes: Map<string, string>, chunk: SelectionDirectoryEntry['chunk']): string {

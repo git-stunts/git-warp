@@ -34,7 +34,6 @@ const store = new InMemoryConeRecordStore();
 const feed = new MemoryConeFeed(LANE);
 const ingest = new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) });
 const chunks = writerChunks(LONG_WRITER, ops, kind);
-const started = process.hrtime.bigint();
 let outcome = 'advanced';
 let folded = 0;
 for (let start = 0; start < chunks.length; start += PATCH_OPS) {
@@ -51,7 +50,6 @@ for (let start = 0; start < chunks.length; start += PATCH_OPS) {
   }
   folded = start + PATCH_OPS;
 }
-const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
 const root = (await store.readBasis(ConeBasisHead.forLane(LANE)))?.basis.root ?? ConeRoot.empty();
 const directory = store.allRecords(root).filter((record) => record.key().family === 'selection' && !(record instanceof OrdinalBitmapBlock));
 let largest = 0;
@@ -61,4 +59,4 @@ for (const record of directory) {
   largest = Math.max(largest, bytes);
   total += bytes;
 }
-process.stdout.write(`${JSON.stringify({ kind, ops, folded: Math.min(folded, ops), outcome, directoryRecords: directory.length, directoryBytes: total, largestDirectoryRecord: largest, elapsedMs: Math.round(elapsedMs) })}\n`);
+process.stdout.write(`${JSON.stringify({ kind, ops, folded: Math.min(folded, ops), outcome, directoryRecords: directory.length, directoryBytes: total, largestDirectoryRecord: largest })}\n`);

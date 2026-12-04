@@ -203,12 +203,13 @@ Disposable real-Git Runtime harnesses for consumer tests.
 
 ### Value exports
 
-Source: `testing.ts`. Count: 3.
+Source: `testing.ts`. Count: 4.
 
 ```text
 createRuntimeHarness @ testing.ts#L17
 createRuntimeHarnessWithHost @ testing.ts#L23
 overrideWarpComposition @ testing.ts#L29
+SelectionDirectoryLayout @ testing.ts#L33
 ```
 
 ### Type exports

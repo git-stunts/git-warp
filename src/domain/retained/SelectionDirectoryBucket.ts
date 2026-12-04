@@ -65,14 +65,22 @@ function requireEntries(fields: SelectionDirectoryBucketFields): readonly Select
   if (!(entries instanceof Array) || entries.length === 0) {
     throw new ConeRecordError('A selection directory bucket lists at least one entry', { context: { set, path } });
   }
-  entries.reduce<SelectionDirectoryEntry | null>((previous, entry) => {
-    if (!(entry instanceof SelectionDirectoryEntry) || entry.chunk.segment.kind !== set || (previous !== null && previous.chunk.compare(entry.chunk) >= 0)) {
-      throw new ConeRecordError('Selection directory bucket entries must be chunks of its OR-Set in strictly ascending order', { context: { set, path } });
-    }
-    if (!SelectionDirectoryLayout.routeOf(entry.chunk).startsWith(path)) {
-      throw new ConeRecordError('Selection directory bucket lists an entry of another path', { code: 'E_CONE_RECORD_CORRUPT', context: { set, path, chunk: entry.chunk.toString() } });
-    }
-    return entry;
-  }, null);
+  entries.reduce<SelectionDirectoryEntry | null>((previous, entry) => requireNextEntry(entry, previous, { set, path }), null);
   return [...entries];
+}
+
+function ascends(entry: SelectionDirectoryEntry, previous: SelectionDirectoryEntry | null, set: ConeDotSet): boolean {
+  return entry instanceof SelectionDirectoryEntry && entry.chunk.segment.kind === set && (previous === null || previous.chunk.compare(entry.chunk) < 0);
+}
+
+function requireNextEntry(
+  entry: SelectionDirectoryEntry, previous: SelectionDirectoryEntry | null, place: { readonly set: ConeDotSet; readonly path: string },
+): SelectionDirectoryEntry {
+  if (!ascends(entry, previous, place.set)) {
+    throw new ConeRecordError('Selection directory bucket entries must be chunks of its OR-Set in strictly ascending order', { context: { ...place } });
+  }
+  if (!SelectionDirectoryLayout.routeOf(entry.chunk).startsWith(place.path)) {
+    throw new ConeRecordError('Selection directory bucket lists an entry of another path', { code: 'E_CONE_RECORD_CORRUPT', context: { ...place, chunk: entry.chunk.toString() } });
+  }
+  return entry;
 }
