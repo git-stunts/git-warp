@@ -55,13 +55,11 @@ async function fixture() {
   return { plumbing, history, directory, store: new GitConeRecordStoreAdapter({ history, codec: new CborCodec(), random: new SequenceRandomPort() }) };
 }
 
-const node = (id: string, degree = 0): ConeNodeRecord => {
-  let record = ConeNodeRecord.empty(id);
-  for (let index = 0; index <= degree; index += 1) {
-    record = record.withRegisteredEdge('in');
-  }
-  return record;
-};
+/** A node record whose `degree + 1` add dots tell its versions apart. */
+const node = (id: string, degree = 0): ConeNodeRecord => new ConeNodeRecord({
+  ...ConeNodeRecord.empty(id).fields(),
+  addDots: new Set(Array.from({ length: degree + 1 }, (_unused, index) => `w1:${String(index + 1)}`)),
+});
 
 const nodes = (count: number, prefix = 'n'): ConeNodeRecord[] => Array.from({ length: count }, (_unused, index) => node(`${prefix}${index}`));
 
@@ -94,7 +92,7 @@ describe('GitConeRecordStoreAdapter', () => {
       ConeRecordKey.forNode('missing'), ConeRecordKey.forDotPage('node', 'w1', 0), ConeRecordKey.forNode('a'),
     ]);
     expect(snapshot.node('a').equals(node('a'))).toBe(true);
-    expect(snapshot.node('b').inDegree).toBe(3);
+    expect(snapshot.node('b').addDots.size).toBe(3);
     expect(snapshot.storedEdge(edge.edgeKey)?.isAlive()).toBe(true);
     expect(snapshot.records()).toHaveLength(3);
     const blobs = [...(await listing(plumbing, root)).keys()].filter((path) => /\/[0-9a-f]{64}$/u.test(path)).sort();
@@ -134,15 +132,15 @@ describe('GitConeRecordStoreAdapter', () => {
     }
     expect(stepwise.equals(once)).toBe(true);
     const replaced = await store.writeRecords(once, [node('n7', 3), node('n7', 4)]);
-    expect((await store.readRecords(replaced, [ConeRecordKey.forNode('n7')])).node('n7').inDegree).toBe(5);
+    expect((await store.readRecords(replaced, [ConeRecordKey.forNode('n7')])).node('n7').addDots.size).toBe(5);
   });
 
   it('rewrites only the directories on touched paths and shares every other subtree', async () => {
     const { plumbing, store } = await fixture();
     const before = await store.writeRecords(ConeRoot.empty(), nodes(CONE_TRIE_BUCKET_RECORDS * 20));
     const after = await store.writeRecords(before, [node('n3', 5)]);
-    expect((await store.readRecords(after, [ConeRecordKey.forNode('n3')])).node('n3').inDegree).toBe(6);
-    expect((await store.readRecords(after, [ConeRecordKey.forNode('n7')])).node('n7').inDegree).toBe(1);
+    expect((await store.readRecords(after, [ConeRecordKey.forNode('n3')])).node('n3').addDots.size).toBe(6);
+    expect((await store.readRecords(after, [ConeRecordKey.forNode('n7')])).node('n7').addDots.size).toBe(1);
     const [left, right] = [await listing(plumbing, before), await listing(plumbing, after)];
     const changed = [...right].filter(([path, oid]) => left.get(path) !== oid).map(([path]) => path);
     const touched = await pathOf(plumbing, after, ConeRecordKey.forNode('n3'));
@@ -240,6 +238,18 @@ describe('GitConeRecordStoreAdapter', () => {
     );
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutFour}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
+  });
+
+  it('refuses a layout-5 head, which keeps adjacency pages instead of adjacency blocks (#816 S2), before v21.0.0', async () => {
+    // No release wrote layout 5 (v20.0.0 has no cone store), so the M3 ruling allows the manual cone-ref deletion.
+    const { history, plumbing, store } = await fixture();
+    const published = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    const frontier = (await plumbing.execute({ args: ['rev-parse', `${published?.revision ?? ''}:frontier`] })).trim();
+    const layoutFive = await history.writeBlob('git-warp cone record trie\nlayout 5: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+      + 'ordinal liveness selection blocks of 1024 ordinals in chunks of 65536\n');
+    await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutFive}\tlayout`]));
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
+    expect(CONE_TRIE_LAYOUT).toContain('layout 6: ');
   });
 });
 

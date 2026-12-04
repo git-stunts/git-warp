@@ -172,6 +172,7 @@
     "ratchet:snapshot": "bash scripts/run-in-docker.sh --snapshot -- sh -c 'node scripts/ratchet-snapshot.ts \"$@\"' --",
     "ratchet:delta": "node scripts/ratchet-delta.ts",
     "test:attachment-memory": "bash scripts/RunAttachmentMemoryWitness.sh",
+    "test:selection-cost": "bash scripts/RunSelectionCostLedger.sh",
     "test:selection-memory": "bash scripts/RunSelectionMemoryWitness.sh"
   },
   "dependencies": {

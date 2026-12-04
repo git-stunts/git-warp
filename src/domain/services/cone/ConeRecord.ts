@@ -1,4 +1,3 @@
-import type ConeAdjacencyPage from './ConeAdjacencyPage.ts';
 import type ConeAdmissionRecord from './ConeAdmissionRecord.ts';
 import type ConeAdmissionTally from './ConeAdmissionTally.ts';
 import type ConeUnprovenAdmissionRecord from './ConeUnprovenAdmissionRecord.ts';
@@ -16,7 +15,6 @@ export type ConeRecord =
   | ConeNodeRecord
   | ConeEdgeRecord
   | ConeDotPage
-  | ConeAdjacencyPage
   | ConeAdmissionTally
   | ConeAdmissionRecord
   | ConeUnprovenAdmissionRecord

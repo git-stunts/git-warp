@@ -26,7 +26,7 @@ export type SelectionGeometryFields = {
  * A cone dot page (256 counters) lies inside exactly one block, because the
  * spans are powers of two of at least one page; a chunk has at most 64
  * blocks, so a 64-bit mask can mark them. Version 1 is the geometry the
- * layout-5 record trie stores; another geometry exists only to prove that
+ * layout-6 record trie stores; another geometry exists only to prove that
  * selection does not depend on the record sizes.
  */
 export default class SelectionGeometry {

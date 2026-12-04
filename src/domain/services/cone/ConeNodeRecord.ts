@@ -3,15 +3,9 @@ import type { PropValue } from '../../types/PropValue.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import type { EventId } from '../../utils/EventId.ts';
 import ConeConcurrency from './ConeConcurrency.ts';
-import ConeRecordKey, { type ConeDirection } from './ConeRecordKey.ts';
+import ConeRecordKey from './ConeRecordKey.ts';
 import { sameEvent, sameMembers, sameRegisters } from './ConeRecordEquality.ts';
-import {
-  requireCount,
-  requireDots,
-  requireEventOrNull,
-  requireIdentity,
-  requireRegisters,
-} from './ConeRecordValidation.ts';
+import { requireDots, requireEventOrNull, requireIdentity, requireRegisters } from './ConeRecordValidation.ts';
 
 /** Constructor fields of a node record. */
 export type ConeNodeRecordFields = {
@@ -24,10 +18,6 @@ export type ConeNodeRecordFields = {
   readonly clear: EventId | null;
   /** Property key (not encoded) to its LWW register. */
   readonly props: ReadonlyMap<string, LWWRegister<PropValue>>;
-  /** Number of edge keys registered with this node as `from`. */
-  readonly outDegree: number;
-  /** Number of edge keys registered with this node as `to`. */
-  readonly inDegree: number;
   /** The node's concurrent register writes and lifecycle effects; none when omitted. */
   readonly concurrency?: ConeConcurrency;
 };
@@ -36,9 +26,8 @@ export type ConeNodeRecordFields = {
  * Everything the join rules know about one node: its OR-Set membership
  * evidence, its birth and clear events (current reducers leave the legacy
  * pending-remove list empty, so records do not carry it), its property
- * registers, and how many edge
- * keys reference it in each direction. The edge keys themselves live in
- * bounded adjacency pages, so a hub's record stays small.
+ * registers and its concurrency. Its incident edges live in the adjacency
+ * selection blocks (#816 S2), so a hub's record stays small.
  *
  * Records hold no derived visibility; readers compute it from records.
  */
@@ -49,8 +38,6 @@ export default class ConeNodeRecord {
   readonly birth: EventId | null;
   readonly clear: EventId | null;
   readonly #props: ReadonlyMap<string, LWWRegister<PropValue>>;
-  readonly outDegree: number;
-  readonly inDegree: number;
   readonly concurrency: ConeConcurrency;
 
   /** A detached snapshot of every add dot. */
@@ -75,8 +62,6 @@ export default class ConeNodeRecord {
     this.birth = requireEventOrNull(fields.birth, 'birth');
     this.clear = requireEventOrNull(fields.clear, 'clear');
     this.#props = requireRegisters(fields.props);
-    this.outDegree = requireCount(fields.outDegree, 'outDegree');
-    this.inDegree = requireCount(fields.inDegree, 'inDegree');
     this.concurrency = requireConcurrency(fields.concurrency);
     Object.freeze(this);
   }
@@ -84,8 +69,7 @@ export default class ConeNodeRecord {
   /** The record of a node no operation has named yet. */
   static empty(nodeId: string): ConeNodeRecord {
     return new ConeNodeRecord({
-      nodeId, addDots: new Set(), tombstones: new Set(), birth: null, clear: null,
-      props: new Map(), outDegree: 0, inDegree: 0,
+      nodeId, addDots: new Set(), tombstones: new Set(), birth: null, clear: null, props: new Map(),
     });
   }
 
@@ -103,20 +87,6 @@ export default class ConeNodeRecord {
     return this.liveDots().size > 0;
   }
 
-  /** Number of edge keys registered in one direction. */
-  degree(direction: ConeDirection): number {
-    return direction === 'out' ? this.outDegree : this.inDegree;
-  }
-
-  /** This record with one more edge key registered in `direction`. */
-  withRegisteredEdge(direction: ConeDirection): ConeNodeRecord {
-    return new ConeNodeRecord({
-      ...this.fields(),
-      outDegree: this.outDegree + (direction === 'out' ? 1 : 0),
-      inDegree: this.inDegree + (direction === 'in' ? 1 : 0),
-    });
-  }
-
   /** This record with `concurrency` retained. */
   withConcurrency(concurrency: ConeConcurrency): ConeNodeRecord {
     return new ConeNodeRecord({ ...this.fields(), concurrency });
@@ -127,17 +97,13 @@ export default class ConeNodeRecord {
     return this.equals(ConeNodeRecord.empty(this.nodeId));
   }
 
-  equals(other: ConeNodeRecord): boolean {
-    return this.sameElementState(other) && this.sameAdjacency(other);
-  }
-
   /**
-   * True when both records hold the same join state for the node itself:
-   * membership, lifecycle and property registers. Edge registrations are
-   * not compared, because an edge another writer added to this node does not
-   * change what an operation on the node observes.
+   * True when both records hold the same join state for the node:
+   * membership, lifecycle, property registers and concurrency. Edges live in
+   * the adjacency selection blocks (#816 S2), so an edge another writer adds
+   * to this node does not change its record.
    */
-  sameElementState(other: ConeNodeRecord): boolean {
+  equals(other: ConeNodeRecord): boolean {
     return other.nodeId === this.nodeId && this.sameMembership(other) && this.sameLifecycle(other)
       && sameRegisters(other.#props, this.#props) && other.concurrency.equals(this.concurrency);
   }
@@ -146,17 +112,12 @@ export default class ConeNodeRecord {
   fields(): ConeNodeRecordFields {
     return {
       nodeId: this.nodeId, addDots: this.addDots, tombstones: this.tombstones, birth: this.birth,
-      clear: this.clear, props: this.props,
-      outDegree: this.outDegree, inDegree: this.inDegree, concurrency: this.concurrency,
+      clear: this.clear, props: this.props, concurrency: this.concurrency,
     };
   }
 
   private sameMembership(other: ConeNodeRecord): boolean {
     return sameMembers(other.#addDots, this.#addDots) && sameMembers(other.#tombstones, this.#tombstones);
-  }
-
-  private sameAdjacency(other: ConeNodeRecord): boolean {
-    return other.outDegree === this.outDegree && other.inDegree === this.inDegree;
   }
 
   private sameLifecycle(other: ConeNodeRecord): boolean {

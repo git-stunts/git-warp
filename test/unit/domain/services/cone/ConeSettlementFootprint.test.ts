@@ -53,12 +53,11 @@ describe('ConeSettlementFootprint', () => {
   });
 });
 
-describe('ConeNodeRecord.sameElementState', () => {
-  it('ignores edge registrations but not membership, lifecycle or properties', () => {
+describe('ConeNodeRecord.equals', () => {
+  it('compares membership and identity; edges are not part of a node record (#816 S2)', () => {
     const empty = ConeNodeRecord.empty('n');
-    expect(empty.sameElementState(empty.withRegisteredEdge('out'))).toBe(true);
-    expect(empty.equals(empty.withRegisteredEdge('out'))).toBe(false);
-    expect(empty.sameElementState(new ConeNodeRecord({ ...empty.fields(), addDots: new Set(['w:1']) }))).toBe(false);
-    expect(empty.sameElementState(ConeNodeRecord.empty('m'))).toBe(false);
+    expect(empty.equals(new ConeNodeRecord(empty.fields()))).toBe(true);
+    expect(empty.equals(new ConeNodeRecord({ ...empty.fields(), addDots: new Set(['w:1']) }))).toBe(false);
+    expect(empty.equals(ConeNodeRecord.empty('m'))).toBe(false);
   });
 });

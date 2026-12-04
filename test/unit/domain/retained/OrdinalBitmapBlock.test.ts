@@ -37,7 +37,7 @@ describe('ConeDotClaim liveness (#816 D5)', () => {
 describe('OrdinalBitmapBlock (#816, F1 decision)', () => {
   it('is the selection record of one index in one 1,024-ordinal block of a chunk', () => {
     const empty = OrdinalBitmapBlock.empty(LIVENESS_INDEX, chunkOf(70_000), 3);
-    const key = ConeRecordKey.forSelectionBlock({ index: 'live', set: 'node', writerId: 'w1', segment: 0, chunk: 1, block: 3 });
+    const key = ConeRecordKey.forSelectionBlock({ index: LIVENESS_INDEX, set: 'node', writerId: 'w1', segment: 0, chunk: 1, block: 3 });
     expect(empty.key().equals(key)).toBe(true);
     expect(empty.key().family).toBe('selection');
     // Oracle: a cone record route is the BLAKE3 route key of its identity parts joined with NUL.

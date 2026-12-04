@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { LWWRegister } from '../../../../../src/domain/crdt/LWW.ts';
-import ConeAdjacencyPage, { CONE_ADJACENCY_PAGE_SIZE } from '../../../../../src/domain/services/cone/ConeAdjacencyPage.ts';
+import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeDotClaim from '../../../../../src/domain/services/cone/ConeDotClaim.ts';
 import ConeDotMention from '../../../../../src/domain/services/cone/ConeDotMention.ts';
 import ConeDotPage, { CONE_DOT_PAGE_SPAN } from '../../../../../src/domain/services/cone/ConeDotPage.ts';
 import ConeEdgeRecord from '../../../../../src/domain/services/cone/ConeEdgeRecord.ts';
 import ConeNodeRecord from '../../../../../src/domain/services/cone/ConeNodeRecord.ts';
 import { sameEvent, sameMembers, sameRegisters } from '../../../../../src/domain/services/cone/ConeRecordEquality.ts';
-import ConeRecordKey, { type ConeDirection, type ConeDotSet, type ConeRecordFamily } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import ConeRecordKey, { type ConeDotSet, type ConeRecordFamily } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRecordSnapshot from '../../../../../src/domain/services/cone/ConeRecordSnapshot.ts';
 import {
   requireAdmittedEvent,
@@ -25,6 +25,8 @@ import LegacyEventId from '../../../../../src/domain/utils/LegacyEventId.ts';
 const SHA = 'a'.repeat(40);
 const event = (lamport: number, opIndex = 0): EventId => new EventId(lamport, 'w1', SHA, opIndex);
 const register = (lamport: number, value: PropValue): LWWRegister<PropValue> => new LWWRegister(event(lamport), value);
+const added = (nodeId: string): ConeNodeRecord => new ConeNodeRecord({ ...ConeNodeRecord.empty(nodeId).fields(), addDots: new Set(['w1:1']) });
+const selectionPage = (index: SelectionIndex): ConeRecordKey => ConeRecordKey.forSelectionDirectoryPage({ index, set: 'edge', pageIndex: 0 });
 /** A value whose runtime shape contradicts its static type, as a corrupt decode would produce. */
 function untyped<T>(json: string): T {
   const value: T = JSON.parse(json);
@@ -40,8 +42,8 @@ describe('ConeRecordKey', () => {
     const edgeKey = encodeEdgeKey('a', 'b', 'l');
     const keys = [
       ConeRecordKey.forNode('a'), ConeRecordKey.forEdge(edgeKey), ConeRecordKey.forDotPage('node', 'w1', 0),
-      ConeRecordKey.forDotPage('edge', 'w1', 0), ConeRecordKey.forAdjacencyPage('a', 'out', 0),
-      ConeRecordKey.forAdjacencyPage('a', 'in', 0), ConeRecordKey.forAdjacencyPage('a', 'out', 1),
+      ConeRecordKey.forDotPage('edge', 'w1', 0), selectionPage(SelectionIndex.adjacency('out', 'a')),
+      selectionPage(SelectionIndex.adjacency('in', 'a')), selectionPage(SelectionIndex.label('a')), selectionPage(SelectionIndex.liveness()),
     ];
     expect(new Set(keys.map((key) => key.toString())).size).toBe(keys.length);
     expect(keys[0]?.toString()).toBe(`node/${keys[0]?.route ?? ''}`);
@@ -61,7 +63,7 @@ describe('ConeRecordKey', () => {
 describe('ConeNodeRecord', () => {
   const populated = new ConeNodeRecord({
     nodeId: 'n', addDots: new Set(['w1:1', 'w1:2']), tombstones: new Set(['w1:1', 'w2:9']),
-    birth: event(2), clear: event(3), props: new Map([['title', register(4, 'x')]]), outDegree: 2, inDegree: 1,
+    birth: event(2), clear: event(3), props: new Map([['title', register(4, 'x')]]),
   });
 
   it('derives live dots and liveness from adds minus its own tombstones', () => {
@@ -71,20 +73,12 @@ describe('ConeNodeRecord', () => {
     expect(ConeNodeRecord.empty('n').isAlive()).toBe(false);
   });
 
-  it('counts registered edges per direction', () => {
-    expect(populated.degree('out')).toBe(2);
-    expect(populated.degree('in')).toBe(1);
-    const more = populated.withRegisteredEdge('out').withRegisteredEdge('in');
-    expect([more.outDegree, more.inDegree]).toEqual([3, 2]);
-    expect(populated.outDegree).toBe(2);
-  });
 
   it('compares every part of the record', () => {
     expect(populated.equals(new ConeNodeRecord(populated.fields()))).toBe(true);
     const variants = [
       { nodeId: 'm' }, { addDots: new Set(['w1:1']) }, { tombstones: new Set<string>() }, { birth: null },
       { clear: event(9) }, { props: new Map() }, { props: new Map([['title', register(5, 'x')]]) },
-      { outDegree: 0 }, { inDegree: 0 },
     ];
     for (const variant of variants) {
       expect(populated.equals(new ConeNodeRecord({ ...populated.fields(), ...variant }))).toBe(false);
@@ -97,7 +91,6 @@ describe('ConeNodeRecord', () => {
   it('validates its fields', () => {
     expect(() => ConeNodeRecord.empty('')).toThrow('nodeId must be a non-empty string');
     expect(() => new ConeNodeRecord({ ...populated.fields(), addDots: new Set(['not-a-dot']) })).toThrow();
-    expect(() => new ConeNodeRecord({ ...populated.fields(), outDegree: -1 })).toThrow('non-negative safe integer');
     expect(() => new ConeNodeRecord({ ...populated.fields(), birth: untyped<EventId>('{}') })).toThrow('EventId or null');
   });
 });
@@ -125,6 +118,14 @@ describe('ConeEdgeRecord', () => {
     expect(populated.equals(ConeEdgeRecord.empty(encodeEdgeKey('a', 'c', 'links')))).toBe(false);
     expect(ConeEdgeRecord.empty(edgeKey).isEmpty()).toBe(true);
     expect(populated.isEmpty()).toBe(false);
+  });
+
+  it('names the first add-dot of each writer as its representatives, removed ones included, in any set order (#1288)', () => {
+    const record = new ConeEdgeRecord({
+      edgeKey, addDots: new Set(['w2:9', 'w1:10', 'w2:4', 'w1:7', 'w1:12']), tombstones: new Set(['w1:7']), birth: event(1), remove: null, props: new Map(),
+    });
+    expect(record.representatives().map((dot) => `${dot.writerId}:${String(dot.counter)}`).sort()).toEqual(['w1:7', 'w2:4']);
+    expect(ConeEdgeRecord.empty(edgeKey).representatives()).toEqual([]);
   });
 
   it('rejects edge keys without three parts', () => {
@@ -179,37 +180,10 @@ describe('ConeDotPage', () => {
   });
 });
 
-describe('ConeAdjacencyPage', () => {
-  it('appends edge keys up to the page size', () => {
-    let page = ConeAdjacencyPage.empty('a', 'out', 0);
-    for (let index = 0; index < CONE_ADJACENCY_PAGE_SIZE; index += 1) {
-      page = page.withEdgeKey(encodeEdgeKey('a', `b${index}`, 'l'));
-    }
-    expect(page.edgeKeys).toHaveLength(CONE_ADJACENCY_PAGE_SIZE);
-    expect(() => page.withEdgeKey(encodeEdgeKey('a', 'z', 'l'))).toThrow('holds at most');
-    expect(ConeAdjacencyPage.pageOf(CONE_ADJACENCY_PAGE_SIZE)).toBe(1);
-    expect(page.key().equals(ConeRecordKey.forAdjacencyPage('a', 'out', 0))).toBe(true);
-  });
-
-  it('compares identity and order', () => {
-    const page = ConeAdjacencyPage.empty('a', 'out', 0).withEdgeKey('k1').withEdgeKey('k2');
-    expect(page.equals(ConeAdjacencyPage.empty('a', 'out', 0).withEdgeKey('k1').withEdgeKey('k2'))).toBe(true);
-    expect(page.equals(ConeAdjacencyPage.empty('a', 'out', 0).withEdgeKey('k2').withEdgeKey('k1'))).toBe(false);
-    expect(page.equals(ConeAdjacencyPage.empty('b', 'out', 0))).toBe(false);
-    expect(page.equals(ConeAdjacencyPage.empty('a', 'in', 0))).toBe(false);
-    expect(page.equals(ConeAdjacencyPage.empty('a', 'out', 1))).toBe(false);
-    expect(page.equals(ConeAdjacencyPage.empty('a', 'out', 0).withEdgeKey('k1'))).toBe(false);
-  });
-
-  it('rejects unknown directions and empty edge keys', () => {
-    expect(() => ConeAdjacencyPage.empty('a', untyped<ConeDirection>('"both"'), 0)).toThrow('Unknown cone adjacency direction');
-    expect(() => ConeAdjacencyPage.empty('a', 'out', 0).withEdgeKey('')).toThrow('edgeKey must be a non-empty string');
-  });
-});
 
 describe('ConeRecordSnapshot', () => {
   it('reads stored records and the empty record of absent identities', () => {
-    const node = ConeNodeRecord.empty('a').withRegisteredEdge('out');
+    const node = added('a');
     const edge = ConeEdgeRecord.empty(encodeEdgeKey('a', 'b', 'l'));
     const snapshot = new ConeRecordSnapshot([node, edge]);
     expect(snapshot.node('a').equals(node)).toBe(true);
@@ -218,16 +192,15 @@ describe('ConeRecordSnapshot', () => {
     expect(snapshot.storedEdge(encodeEdgeKey('a', 'c', 'l'))).toBeNull();
     expect(snapshot.edge(encodeEdgeKey('a', 'c', 'l')).isEmpty()).toBe(true);
     expect(snapshot.dotPage('node', 'w1', 0).claims.size).toBe(0);
-    expect(snapshot.adjacencyPage('a', 'out', 0).edgeKeys).toEqual([]);
     expect(snapshot.get(ConeRecordKey.forNode('z'))).toBeNull();
     expect(ConeRecordSnapshot.empty().records()).toEqual([]);
   });
 
   it('replaces records at the same key', () => {
     const before = new ConeRecordSnapshot([ConeNodeRecord.empty('a')]);
-    const after = before.with([ConeNodeRecord.empty('a').withRegisteredEdge('in')]);
-    expect(after.node('a').inDegree).toBe(1);
-    expect(before.node('a').inDegree).toBe(0);
+    const after = before.with([added('a')]);
+    expect(after.node('a').addDots.size).toBe(1);
+    expect(before.node('a').addDots.size).toBe(0);
     expect(after.records()).toHaveLength(1);
   });
 });
