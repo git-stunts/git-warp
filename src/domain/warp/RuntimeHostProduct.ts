@@ -21,6 +21,7 @@ import type { EffectPipeline } from '../services/EffectPipeline.ts';
 import type GCPolicy from '../services/GCPolicy.ts';
 import type BitmapNeighborProvider from '../services/index/BitmapNeighborProvider.ts';
 import type MaterializedViewService from '../services/MaterializedViewService.ts';
+import type ReferenceAdmissionPolicy from '../services/ReferenceAdmissionPolicy.ts';
 import type { VerifyResult } from '../services/MaterializedViewService.ts';
 import type LogicalTraversal from '../services/query/LogicalTraversal.ts';
 import type { LoadedCheckpoint } from '../services/state/checkpointLoad.ts';
@@ -151,6 +152,8 @@ export type RuntimeHostProduct = RuntimeGraphHostProduct & {
   _assetStorage: AssetStoragePort;
   _checkpointStore: CheckpointStorePort;
   _indexStore: IndexStorePort;
+  /** Owned-reference admission every read and fold of this runtime runs (#819, F-8). */
+  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   readonly _viewService: MaterializedViewService;
   readonly _syncController: SyncController;
   readonly _patchJournal: PatchJournalPort;

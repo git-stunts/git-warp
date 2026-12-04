@@ -6,6 +6,9 @@ import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
+import CheckpointTailAdmissionBinding from '../../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
+import { OPEN_ADMISSION } from '../../graph/reference/referenceAttachHarness.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type CodecPort from '../../../../../src/ports/CodecPort.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
@@ -70,6 +73,16 @@ describe('CoordinateCheckpointTailOpticSource', () => {
     expect(coordinate._codec).toBe(source._codec);
     expect(coordinate._checkpointStore).toBe(source._checkpointStore);
     expect(coordinate._indexStore).toBe(source._indexStore);
+  });
+
+  it('reads under the owned-reference admission bound to its source (#819, F-23)', () => {
+    const open = new TestCheckpointTailOpticSource();
+    CheckpointTailAdmissionBinding.bind(open, OPEN_ADMISSION);
+    const coordinate = (source: CheckpointTailOpticSource): CoordinateCheckpointTailOpticSource =>
+      new CoordinateCheckpointTailOpticSource({ source, checkpointSha: 'checkpoint-sha', frontier: new Map() });
+
+    expect(CheckpointTailAdmissionBinding.of(coordinate(open))).toBe(OPEN_ADMISSION);
+    expect(CheckpointTailAdmissionBinding.of(coordinate(new TestCheckpointTailOpticSource()))).toBe(ReferenceAdmissionPolicy.CURRENT);
   });
 
   it('loads writer patches from the captured coordinate tip', async () => {

@@ -4,6 +4,10 @@ import { coneObstructionFailure } from '../../../src/domain/api/ConeObstructionF
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import ConeContendedObstruction from '../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import type ConeObstruction from '../../../src/domain/services/cone/ConeObstruction.ts';
+import ConeOwnedReferenceObstruction from '../../../src/domain/services/cone/ConeOwnedReferenceObstruction.ts';
+import OwnedReferencePatchObstruction from '../../../src/domain/services/OwnedReferencePatchObstruction.ts';
+import OwnedReferenceStateObstruction from '../../../src/domain/services/OwnedReferenceStateObstruction.ts';
+import { fact, owned } from '../../helpers/graphReferenceFixtures.ts';
 import ConeRecoveryObstruction from '../../../src/domain/services/cone/ConeRecoveryObstruction.ts';
 import ConeSharedDotObstruction from '../../../src/domain/services/cone/ConeSharedDotObstruction.ts';
 import ConeWriterDivergedObstruction from '../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
@@ -12,6 +16,8 @@ import { EventId } from '../../../src/domain/utils/EventId.ts';
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
 
+const OWNED_PATCH = new OwnedReferencePatchObstruction({ patchSha: SHA_A, writer: 'mallory', lamport: 10, opIndex: 1, reference: owned('team/child') });
+const OWNED_STATE = new OwnedReferenceStateObstruction({ fact: fact(owned('team/child')), factCount: 1 });
 const SHARED_DOT = new ConeSharedDotObstruction({ set: 'node', dot: new Dot('alice', 1), elements: ['note:keep', 'note:drop'], patchSha: SHA_A });
 
 // Oracle: the receipt reasons and hint codes are the public receipt contract since #1039.
@@ -28,6 +34,18 @@ describe('coneObstructionFailure', () => {
 
     expect({ outcome: failure.outcome, reason: failure.reason, hints: failure.repairHints.map((entry) => entry.code) })
       .toEqual({ outcome, reason, hints: [hint] });
+  });
+
+  // Oracle: ruling RQ-1 of PR #1272; every owned-reference refusal surfaces E_GRAPH_REFERENCE_ADMISSION_CLOSED (#819, F-24).
+  it.each([
+    ['an owned attach in a patch', new ConeOwnedReferenceObstruction(OWNED_PATCH)],
+    ['an owned fact in cone records', new ConeOwnedReferenceObstruction(OWNED_STATE)],
+  ])('reports %s with the admission code as its cause, and no rebuild hint', (_label, obstruction) => {
+    const failure = coneObstructionFailure(obstruction);
+
+    expect({ outcome: failure.outcome, reason: failure.reason, hints: failure.repairHints.map((entry) => entry.code) })
+      .toEqual({ outcome: 'obstructed', reason: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', hints: ['await_owned_reference_admission'] });
+    expect(failure.repairHints[0]?.message).toContain('Retrying, or rebuilding the cone basis, gives the same result.');
   });
 
   // Oracle: the #1154 decision; v21 has no public route to a duplicate-dot repair.

@@ -8,6 +8,14 @@ import {
 } from '../types/EntityCapturePayload.ts';
 import { isPropValue, type PropValue } from '../types/PropValue.ts';
 import { requireNonEmptyString } from '../utils/scalarValidation.ts';
+import {
+  isReferenceIntentDescriptor,
+  normalizeReferenceDescriptor,
+  referenceIntentDescriptor,
+  type EdgeReferenceIntentFields,
+  type NodeReferenceIntentFields,
+  type ReferenceIntentDescriptor,
+} from './ReferenceIntentDescriptor.ts';
 
 export type IntentKind =
   | 'node.add'
@@ -19,7 +27,8 @@ export type IntentKind =
   | 'node.content.attach'
   | 'node.content.clear'
   | 'edge.content.attach'
-  | 'edge.content.clear';
+  | 'edge.content.clear'
+  | 'reference.attach';
 
 export type NodeIntentFields = {
   readonly subject: string;
@@ -79,6 +88,7 @@ export type PropertyIntentFields = {
 
 export type IntentDescriptor =
   | ContentIntentDescriptor
+  | ReferenceIntentDescriptor
   | (NodeIntentFields & { readonly kind: 'node.add' })
   | (NodeIntentFields & { readonly kind: 'node.remove' })
   | (EdgeIntentFields & { readonly kind: 'edge.add' })
@@ -146,6 +156,16 @@ export default class Intent {
     return new Intent({ ...requireIntentFields(fields), kind: 'edge.content.clear' });
   }
 
+  /** Attaches a graph reference to one slot of a node (#819). Owned references stay refused until owned admission opens (#821). */
+  static attachReference(fields: NodeReferenceIntentFields): Intent {
+    return new Intent(referenceIntentDescriptor(requireIntentFields(fields)));
+  }
+
+  /** Attaches a graph reference to one slot of an edge (#819). */
+  static attachEdgeReference(fields: EdgeReferenceIntentFields): Intent {
+    return new Intent(referenceIntentDescriptor(requireIntentFields(fields)));
+  }
+
   get kind(): IntentKind {
     return this.#descriptor.kind;
   }
@@ -184,6 +204,7 @@ function normalizeKnownDescriptor(descriptor: IntentDescriptor): IntentDescripto
 
 function normalizePayloadDescriptor(descriptor: IntentDescriptor): IntentDescriptor {
   if (isContentIntentDescriptor(descriptor)) { return contentDescriptor(descriptor); }
+  if (isReferenceIntentDescriptor(descriptor)) { return normalizeReferenceDescriptor(descriptor); }
   if (descriptor.kind === PROPERTY_SET) {
     return propertyDescriptor(descriptor);
   }

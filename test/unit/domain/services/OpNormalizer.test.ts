@@ -169,6 +169,16 @@ describe('OpNormalizer', () => {
     it('rejects unknown types at the strict decode boundary', () => {
       expect(() => hydrateKnownDecodedOp({ type: 'TotallyBogus' })).toThrow(PatchError);
     });
+
+    it('names the unknown op type in the refusal context, not ReferenceAttach (#819, Baker Street F-7)', () => {
+      let context: unknown = null;
+      try {
+        hydrateKnownDecodedOp({ type: 'FutureOp' });
+      } catch (error) {
+        context = error instanceof PatchError ? error.context : 'not a PatchError';
+      }
+      expect(context).toEqual({ opType: 'FutureOp' });
+    });
   });
 
   describe('lowerCanonicalOp', () => {

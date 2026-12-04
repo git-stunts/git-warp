@@ -2,13 +2,16 @@ import type ORSet from '../../crdt/ORSet.ts';
 import type { LWWRegister } from '../../crdt/LWW.ts';
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import type { PropValue } from '../../types/PropValue.ts';
+import type ReferenceState from '../../graph/reference/ReferenceState.ts';
 import { applyFast } from '../JoinReducer.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import { encodeEdgeKey } from '../KeyCodec.ts';
 import type WarpState from '../state/WarpState.ts';
 import ConeEdgeRecord from './ConeEdgeRecord.ts';
 import { hydrateConeState } from './ConeStateHydration.ts';
 import type ConeFootprint from './ConeFootprint.ts';
 import ConeNodeRecord from './ConeNodeRecord.ts';
+import ConeReferenceRecord from './ConeReferenceRecord.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import { requireAdmittedEvent } from './ConeRecordValidation.ts';
 
@@ -26,13 +29,15 @@ export default class ConeWorkspace {
   readonly #footprint: ConeFootprint;
   readonly #nodes: ReadonlyMap<string, ConeNodeRecord>;
   readonly #edges: ReadonlyMap<string, ConeEdgeRecord>;
+  readonly #references: readonly ConeReferenceRecord[];
   readonly #state: WarpState;
 
   private constructor(footprint: ConeFootprint, snapshot: ConeRecordSnapshot) {
     this.#footprint = footprint;
     this.#nodes = new Map([...footprint.nodes].map((nodeId) => [nodeId, snapshot.node(nodeId)]));
     this.#edges = new Map([...footprint.edges].map((edgeKey) => [edgeKey, snapshot.edge(edgeKey)]));
-    this.#state = hydrateConeState([...this.#nodes.values()], [...this.#edges.values()]);
+    this.#references = footprint.references.map((element) => snapshot.references(element));
+    this.#state = hydrateConeState([...this.#nodes.values()], [...this.#edges.values()], this.#references);
   }
 
   /** A workspace over the footprint's records as `snapshot` holds them. */
@@ -40,9 +45,14 @@ export default class ConeWorkspace {
     return new ConeWorkspace(footprint, snapshot);
   }
 
-  /** Applies the patch through the reducer. */
-  apply(entry: PatchEntry): void {
-    applyFast(this.#state, entry.patch, entry.sha);
+  /** Applies the patch through the reducer, after `admission` admits it as a whole (#819, F-8). */
+  apply(entry: PatchEntry, admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT): void {
+    applyFast(this.#state, entry.patch, entry.sha, admission);
+  }
+
+  /** The graph references the footprint's records hold, before any patch is applied. */
+  references(): ReferenceState {
+    return this.#state.references;
   }
 
   /** The footprint's node records as the reducer left them. */
@@ -56,6 +66,11 @@ export default class ConeWorkspace {
       clear: requireAdmittedEvent(this.#state.nodeClearEvent.get(previous.nodeId), 'node clear'),
       props: props.get(previous.nodeId) ?? new Map(),
     }));
+  }
+
+  /** The footprint's graph-reference records as the reducer left them (#819). */
+  referenceRecords(): readonly ConeReferenceRecord[] {
+    return this.#references.map((previous) => ConeReferenceRecord.of(previous.element, this.#state.references));
   }
 
   /** The footprint's edge records as the reducer left them. */

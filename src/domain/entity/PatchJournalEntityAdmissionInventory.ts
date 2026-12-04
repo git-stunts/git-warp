@@ -2,6 +2,7 @@ import EntityAdmissionInventoryPort from '../../ports/EntityAdmissionInventoryPo
 import type PatchJournalPort from '../../ports/PatchJournalPort.ts';
 import type PatchEntry from '../artifacts/PatchEntry.ts';
 import WarpError from '../errors/WarpError.ts';
+import ReferenceAdmissionPolicy from '../services/ReferenceAdmissionPolicy.ts';
 import WarpStream from '../stream/WarpStream.ts';
 import {
   completeCleanupSteps,
@@ -22,12 +23,20 @@ type WriterAdmissionSource = Readonly<{
   iterator: AsyncIterator<RetainedEntityAdmission>;
 }>;
 
-/** Retained-patch implementation of exact-basis entity admission inventory. */
+/**
+ * Retained-patch implementation of exact-basis entity admission inventory.
+ *
+ * Each retained patch passes owned-reference admission as a whole before
+ * its entity admissions are read (#819, F-25), so the inventory never lists
+ * an entity from a patch that canonical materialization refuses.
+ */
 export default class PatchJournalEntityAdmissionInventory
 extends EntityAdmissionInventoryPort {
   readonly #journal: PatchJournalPort;
+  readonly #admission: ReferenceAdmissionPolicy;
 
-  constructor(options: { readonly journal: PatchJournalPort }) {
+  /** `admission` is the runtime's owned-reference policy; the production policy when absent. */
+  constructor(options: { readonly journal: PatchJournalPort; readonly admission?: ReferenceAdmissionPolicy }) {
     super();
     if (options.journal === null || options.journal === undefined) {
       throw new WarpError(
@@ -35,7 +44,15 @@ extends EntityAdmissionInventoryPort {
         'E_ENTITY_ADMISSION_INVENTORY_JOURNAL',
       );
     }
+    const admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    if (!(admission instanceof ReferenceAdmissionPolicy)) {
+      throw new WarpError(
+        'Entity admission inventory requires a reference admission policy',
+        'E_ENTITY_ADMISSION_INVENTORY_ADMISSION',
+      );
+    }
     this.#journal = options.journal;
+    this.#admission = admission;
   }
 
   override scan(
@@ -131,19 +148,21 @@ extends EntityAdmissionInventoryPort {
       cleanup: cleanupOnce(async () => {
         await patches.return?.();
       }),
-      iterator: admissionsFromPatchHistory(patches)[Symbol.asyncIterator](),
+      iterator: admissionsFromPatchHistory(patches, this.#admission)[Symbol.asyncIterator](),
     });
   }
 }
 
 async function* admissionsFromPatchHistory(
   patches: AsyncIterator<PatchEntry>,
+  admission: ReferenceAdmissionPolicy,
 ): AsyncIterable<RetainedEntityAdmission> {
   while (true) {
     const next = await patches.next();
     if (next.done === true) {
       return;
     }
+    admission.requirePatch(next.value.patch, next.value.sha);
     yield* reverseAdmissions(next.value);
   }
 }

@@ -7,6 +7,7 @@ import GCExecuteResult from '../../../../../src/domain/services/GCExecuteResult.
 import WarpError from '../../../../../src/domain/errors/WarpError.ts';
 import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 
 /**
  * Builds a GCPolicy where every threshold is infinite EXCEPT the tombstone
@@ -434,6 +435,7 @@ describe('CheckpointController', () => {
         host['_checkpointStore'],
         'cp-sha',
         host['_graphName'],
+        ReferenceAdmissionPolicy.CURRENT,
       );
     });
 

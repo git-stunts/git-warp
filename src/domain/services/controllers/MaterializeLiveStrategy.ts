@@ -374,7 +374,7 @@ export default class MaterializeLiveStrategy {
     if (canUseSnapshot(exact, { receipts: opts.receipts })) {
       return await this.runtime.resumeExactMaterialization(exact, {
         wantDiff: opts.wantDiff,
-      }) ?? snapshotToMaterializeResult(exact);
+      }) ?? snapshotToMaterializeResult(exact, this.runtime.deps.admission);
     }
     return null;
   }

@@ -2,6 +2,9 @@ import z from 'zod';
 import LegacyEventId from '../../domain/utils/LegacyEventId.ts';
 import { readCheckpointEventId } from '../../domain/services/state/CheckpointEventIdBoundary.ts';
 import CborFullStateLifecycleDecoder from './CborFullStateLifecycleDecoder.ts';
+import GraphReferenceCborCodec from './GraphReferenceCborCodec.ts';
+import ReferenceState from '../../domain/graph/reference/ReferenceState.ts';
+import ReferenceStateWireBoundary from '../../domain/graph/reference/ReferenceStateWireBoundary.ts';
 import type { FullStateLifecycle } from '../../ports/FullStateLifecycleDecoderPort.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import { LWWRegister } from '../../domain/crdt/LWW.ts';
@@ -22,8 +25,10 @@ import {
 const FULL_STATE_VERSION = 'full-v7';
 /** Previous version, still read: it carries no node or remove events. */
 const LEGACY_FULL_STATE_VERSION = 'full-v5';
+/** full-v7 plus graph references (#819); written only when the state holds a reference. */
+const REFERENCE_FULL_STATE_VERSION = 'full-v8';
 
-type FullStateVersion = typeof FULL_STATE_VERSION | typeof LEGACY_FULL_STATE_VERSION;
+type FullStateVersion = typeof FULL_STATE_VERSION | typeof LEGACY_FULL_STATE_VERSION | typeof REFERENCE_FULL_STATE_VERSION;
 
 type EventWire = { lamport: number; writerId: string; patchSha: string; opIndex: number };
 
@@ -63,7 +68,7 @@ function decodeEnvelope(value: unknown): DecodedFullState {
 }
 
 export function encodeWarpFullState(state: WarpState, codec: CodecPort): Uint8Array {
-  return encodeFullStateVersion(state, codec, FULL_STATE_VERSION);
+  return encodeFullStateVersion(state, codec, state.references.isEmpty ? FULL_STATE_VERSION : REFERENCE_FULL_STATE_VERSION);
 }
 
 function encodeFullStateVersion(state: WarpState, codec: CodecPort, version: FullStateVersion): Uint8Array {
@@ -77,9 +82,13 @@ function encodeFullStateVersion(state: WarpState, codec: CodecPort, version: Ful
   if (version === LEGACY_FULL_STATE_VERSION) {
     return codec.encode({ version, ...legacyFields });
   }
+  const references = version === REFERENCE_FULL_STATE_VERSION
+    ? { references: ReferenceStateWireBoundary.wireOf(state.references, new GraphReferenceCborCodec(codec)) }
+    : {};
   return codec.encode({
     version,
     ...legacyFields,
+    ...references,
     nodeBirthEvent: serializeEventArray(state.nodeBirthEvent),
     nodeClearEvent: serializeEventArray(state.nodeClearEvent),
     nodePendingRemoveEvents: serializeEventListArray(state.nodePendingRemoveEvents),
@@ -96,10 +105,13 @@ export function decodeWarpFullState(buffer: Uint8Array | null | undefined, codec
     return createEmptyState();
   }
   assertSupportedFullStateVersion(obj.version);
-  const lifecycle = obj.version === FULL_STATE_VERSION
-    ? new CborFullStateLifecycleDecoder(codec).decode(buffer)
-    : null;
+  const lifecycle = hasLifecycleRecords(obj.version) ? new CborFullStateLifecycleDecoder(codec).decode(buffer) : null;
   return hydrateWarpState(obj, lifecycle);
+}
+
+/** full-v7 and full-v8 carry node lifecycle records and edge removes; full-v5 and an unversioned state do not. */
+function hasLifecycleRecords(version: string | undefined): boolean {
+  return version === FULL_STATE_VERSION || version === REFERENCE_FULL_STATE_VERSION;
 }
 
 /**
@@ -124,7 +136,7 @@ function canonicalLifecycle(
   buffer: Uint8Array, codec: CodecPort, version: FullStateVersion,
 ): FullStateLifecycle | null {
   let lifecycle: FullStateLifecycle | null = null;
-  if (version === FULL_STATE_VERSION) {
+  if (version !== LEGACY_FULL_STATE_VERSION) {
     try {
       lifecycle = new CborFullStateLifecycleDecoder(codec).decode(buffer);
     } catch (error) {
@@ -138,7 +150,7 @@ function canonicalLifecycle(
 }
 
 function isCanonicalVersion(version: unknown): version is FullStateVersion {
-  return version === FULL_STATE_VERSION || version === LEGACY_FULL_STATE_VERSION;
+  return version === FULL_STATE_VERSION || version === LEGACY_FULL_STATE_VERSION || version === REFERENCE_FULL_STATE_VERSION;
 }
 
 function decodeFullStatePayload(buffer: Uint8Array, codec: CodecPort): DecodedFullState | null {
@@ -151,7 +163,7 @@ function assertSupportedFullStateVersion(version: string | undefined): void {
     return;
   }
   throw new WarpError(
-    `Unsupported full state version: expected '${LEGACY_FULL_STATE_VERSION}' or '${FULL_STATE_VERSION}', got '${JSON.stringify(version)}'`,
+    `Unsupported full state version: expected '${LEGACY_FULL_STATE_VERSION}', '${FULL_STATE_VERSION}' or '${REFERENCE_FULL_STATE_VERSION}', got '${JSON.stringify(version)}'`,
     'E_UNSUPPORTED_VERSION',
   );
 }
@@ -159,17 +171,31 @@ function assertSupportedFullStateVersion(version: string | undefined): void {
 function hydrateWarpState(obj: DecodedFullState, lifecycle: FullStateLifecycle | null): WarpState {
   const legacyFields = hydrateLegacyFields(obj);
   if (lifecycle === null) {
-    return new WarpState(legacyFields);
+    // A state without lifecycle records predates graph references (#819).
+    return new WarpState({ ...legacyFields, references: ReferenceState.empty() });
   }
   return new WarpState({
     ...legacyFields,
     ...mergeNodeLifecycles({}, lifecycle),
     edgeRemoveEvent: lifecycle.edgeRemoveEvent,
+    references: lifecycleReferences(obj.version, lifecycle),
   });
 }
 
-/** The fields every full-state version carries. */
-function hydrateLegacyFields(obj: DecodedFullState): WarpStateFields {
+/** A full-v8 state must carry its references, and no other version may: neither is read as empty or dropped. */
+function lifecycleReferences(version: string | undefined, lifecycle: FullStateLifecycle): ReferenceState {
+  if (version !== REFERENCE_FULL_STATE_VERSION) {
+    if (lifecycle.references !== undefined) { throw invalidCanonicalFullState(); }
+    return ReferenceState.empty();
+  }
+  if (lifecycle.references === undefined) {
+    throw new WarpError(`A ${REFERENCE_FULL_STATE_VERSION} state requires its references field`, 'E_FULL_STATE_REFERENCES_MISSING');
+  }
+  return lifecycle.references;
+}
+
+/** The fields every full-state version carries; each caller decides the graph references. */
+function hydrateLegacyFields(obj: DecodedFullState): Omit<WarpStateFields, 'references'> {
   return {
     nodeAlive: decodeAliveSet(obj.nodeAlive),
     edgeAlive: decodeAliveSet(obj.edgeAlive),
@@ -263,7 +289,7 @@ function edgeBirthData(obj: DecodedFullState): unknown {
 
 function deserializeEdgeBirthValue(value: EdgeBirthWire | number, format: string | undefined): EventId | LegacyEventId {
   if (typeof value === 'number') {
-    if (format === FULL_STATE_VERSION) { throw invalidCanonicalFullState(); }
+    if (format === FULL_STATE_VERSION || format === REFERENCE_FULL_STATE_VERSION) { throw invalidCanonicalFullState(); }
     return new LegacyEventId(value);
   }
   return readCheckpointEventId(value, format);

@@ -21,6 +21,7 @@ import {
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
 import ORSet from '../../../../../src/domain/crdt/ORSet.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
+import ReferenceState from '../../../../../src/domain/graph/reference/ReferenceState.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import { encodeEdgeKey, encodePropKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import { LWWRegister } from '../../../../../src/domain/crdt/LWW.ts';
@@ -172,6 +173,7 @@ function makeState(opts: { nodes?: string[]; edges?: Array<{from: string; to: st
     prop: propMap,
     observedFrontier: VersionVector.empty(),
     edgeBirthEvent: new Map(),
+    references: ReferenceState.empty(),
   });
 }
 

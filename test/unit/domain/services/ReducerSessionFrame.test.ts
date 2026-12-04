@@ -10,6 +10,9 @@ import PatchError from '../../../../src/domain/errors/PatchError.ts';
 import { encodePropKey } from '../../../../src/domain/services/KeyCodec.ts';
 import cborCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import { InMemoryTrieStore } from '../../../helpers/trieHelpers.ts';
+import ReferenceState from '../../../../src/domain/graph/reference/ReferenceState.ts';
+import { live } from '../../../helpers/graphReferenceFixtures.ts';
+import { apply, node, seeded, SLOT_NAME, writer, written } from '../graph/reference/referenceAttachHarness.ts';
 
 const GEOMETRY = TrieGeometry.default16way();
 
@@ -117,6 +120,38 @@ describe('ReducerSessionFrame construction', () => {
 
     // @ts-expect-error deliberate runtime-boundary fixture
     expect(() => new ReducerSessionFrame(fields)).toThrow(/requires FloatingTombstones/u);
+  });
+
+  it('holds no graph references when none are given, and keeps the ones it is given (#819)', async () => {
+    const ReducerSessionFrame = await loadFrame();
+    const session = await openSession();
+    const references = ReferenceState.empty();
+
+    expect(new ReducerSessionFrame(wellFormedFields(session)).references.isEmpty).toBe(true);
+    expect(new ReducerSessionFrame({ ...wellFormedFields(session), references }).references).toBe(references);
+  });
+
+  it('rejects graph references that are not a ReferenceState (#819)', async () => {
+    const ReducerSessionFrame = await loadFrame();
+    const session = await openSession();
+    const fields = { ...wellFormedFields(session), references: { facts: () => [] } };
+
+    // @ts-expect-error deliberate runtime-boundary fixture
+    expect(() => new ReducerSessionFrame(fields)).toThrow(/requires a ReferenceState/u);
+  });
+
+  it('joins the graph references of two frames (#819)', async () => {
+    const { ReducerSessionFrame, joinFrames } = await import('../../../../src/domain/services/JoinReducerSession.ts');
+    const seed = seeded(['user:alice', 'user:bob']);
+    const left = apply(seed, written(writer('bob', seed).attachReference(node('user:alice'), SLOT_NAME, live('team/left'))));
+    const right = apply(seed, written(writer('carol', seed).attachReference(node('user:bob'), SLOT_NAME, live('team/right'))));
+
+    const joined = await joinFrames(
+      new ReducerSessionFrame({ ...wellFormedFields(await openSession()), references: left.references }),
+      new ReducerSessionFrame({ ...wellFormedFields(await openSession()), references: right.references }),
+    );
+
+    expect(joined.references.liveRegisters().map((register) => register.reference.graph.toString())).toEqual(['team/left', 'team/right']);
   });
 });
 

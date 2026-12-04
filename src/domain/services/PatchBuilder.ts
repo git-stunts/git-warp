@@ -15,10 +15,7 @@ import ConeWriteRaces from './cone/ConeWriteRaces.ts';
 import type ConeWriteTargets from './cone/ConeWriteTargets.ts';
 import InWriteAddDots from './InWriteAddDots.ts';
 import type ObservedWriteFrontier from '../types/ObservedWriteFrontier.ts';
-import NodeRemovalObservation from './NodeRemovalObservation.ts';
-import NodeRemove from '../types/ops/NodeRemove.ts';
 import EdgeAdd from '../types/ops/EdgeAdd.ts';
-import EdgeRemove from '../types/ops/EdgeRemove.ts';
 import type { PatchOp } from '../types/ops/unions.ts';
 import { encodeEdgeKey } from './KeyCodec.ts';
 import { lowerCanonicalOp } from './OpNormalizer.ts';
@@ -26,12 +23,16 @@ import PatchError from '../errors/PatchError.ts';
 import { canonicalStringify } from '../utils/canonicalStringify.ts';
 import {
   assertNoReservedBytes,
-  assertObservedDotsForRemove,
   resolveEffectId,
 } from './PatchBuilderValidation.ts';
 import type { ContentInput, ContentMetadataInput } from './PatchBuilderContent.ts';
 import { allocateEntityCapture, planEntityCapturePayload } from './PatchBuilderEntity.ts';
 import PatchBuilderPropertyRuntime from './PatchBuilderPropertyRuntime.ts';
+import PatchBuilderRemovalRuntime from './PatchBuilderRemovalRuntime.ts';
+import PatchBuilderReferenceRuntime from './PatchBuilderReferenceRuntime.ts';
+import OwnedReferenceActivation from '../graph/reference/OwnedReferenceActivation.ts';
+import type GraphReference from '../graph/reference/GraphReference.ts';
+import type { ReferenceOwner } from '../graph/reference/OwnershipFact.ts';
 import type { EntityCapturePayload } from '../types/EntityCapturePayload.ts';
 import EntityAdmissionBoundary from '../types/EntityAdmissionBoundary.ts';
 import EntityAdmissionOrigin from '../types/EntityAdmissionOrigin.ts';
@@ -71,6 +72,8 @@ type PatchBuilderOptions = {
   logger?: LoggerPort;
   assetStorage?: AssetStoragePort;
   removalGuard?: SharedDotRemovalGuard;
+  /** The owned-reference activation gate (#819); closed unless #821 opens it. */
+  referenceActivation?: OwnedReferenceActivation;
 };
 
 export class PatchBuilder {
@@ -80,7 +83,7 @@ export class PatchBuilder {
   private readonly _targetRefPath: string | null;
   private _lamport: number;
   private _removalBasis: BoundedNodeRemovalBasis | ConeWriteBasis | null = null;
-  private readonly _removalGuard: SharedDotRemovalGuard;
+  private readonly _removals: PatchBuilderRemovalRuntime;
   private _observedFrontier: ObservedWriteFrontier | undefined;
   private _vv: VersionVector;
   private readonly _dotMint: DotMint;
@@ -94,6 +97,7 @@ export class PatchBuilder {
   private readonly _commitMessageCodec: CommitMessageCodecPort | null;
   private readonly _logger: LoggerPort;
   private readonly _properties: PatchBuilderPropertyRuntime;
+  private readonly _references: PatchBuilderReferenceRuntime;
   private readonly _ops: PatchOp[] = [];
   private readonly _nodesAdded = new Set<string>();
   private readonly _nodesRemoved = new Set<string>();
@@ -114,7 +118,6 @@ export class PatchBuilder {
     this._writerId = options.writerId;
     this._targetRefPath = options.targetRefPath !== undefined && options.targetRefPath.length > 0 ? options.targetRefPath : null;
     this._lamport = options.lamport;
-    this._removalGuard = options.removalGuard ?? SharedDotRemovalGuard.NONE;
     this._dotMint = options.dotMint.requireWriter(options.writerId);
     this._vv = this._dotMint.observed(options.versionVector.clone());
     this._getCurrentState = options.getCurrentState;
@@ -131,6 +134,21 @@ export class PatchBuilder {
       getSnapshotState: () => this._getSnapshotState(), getWriteBasis: () => this._removalBasis,
       graphName: this._graphName, nodesAdded: this._nodesAdded, observedOperands: this._observedOperands,
       ops: this._ops, writes: this._writes,
+    });
+    this._references = new PatchBuilderReferenceRuntime({
+      graphName: this._graphName, activation: options.referenceActivation ?? OwnedReferenceActivation.CURRENT,
+      getSnapshotState: () => this._getSnapshotState(), getWriteBasis: () => this._removalBasis,
+      addedInWrite: (element) => this._nodesAdded.has(element) || this._edgesAdded.has(element),
+      removedInWrite: (element) => this._nodesRemoved.has(element) || this._edgesRemoved.has(element),
+      inWriteDots: (element) => [...this._nodeAddDots.of(element), ...this._edgeAddDots.of(element)],
+      mint: () => { const dot = this._dotMint.issue(); this._vv.include(dot); return dot; },
+    });
+    this._removals = new PatchBuilderRemovalRuntime({
+      getSnapshotState: () => this._getSnapshotState(), getWriteBasis: () => this._removalBasis,
+      deletePolicy: this._onDeleteWithData, logger: this._logger, removalGuard: options.removalGuard ?? SharedDotRemovalGuard.NONE,
+      nodeAddDots: this._nodeAddDots, edgeAddDots: this._edgeAddDots, nodesRemoved: this._nodesRemoved,
+      edgesRemoved: this._edgesRemoved, observedOperands: this._observedOperands, ops: this._ops,
+      guardOwnership: (ops) => this._references.guardRemoval(ops),
     });
     capturePatchBuilderCausalBasis(this, {
       graphName: options.graphName, writerId: options.writerId, participantId: options.admissionParticipantId ?? options.writerId,
@@ -299,14 +317,7 @@ export class PatchBuilder {
 
   removeNode(nodeId: string): PatchBuilder {
     this._assertNotCommitted();
-    const state = this._getSnapshotState();
-    const observation = this._removalBasis !== null
-      ? this._removalBasis.node(nodeId)
-      : state === null ? null : NodeRemovalObservation.fromState(state, nodeId);
-    if (observation === null) { throw new PatchError(`Cannot remove node '${nodeId}': graph must be materialized or a bounded removal basis prepared`, { code: 'E_PATCH_NO_STATE' }); }
-    for (const op of observation.withAddDots(this._inWriteDots(this._nodeAddDots, nodeId)).operations(this._onDeleteWithData, this._logger)) {
-      this._recordRemoval(op);
-    }
+    this._removals.removeNode(nodeId);
     return this;
   }
 
@@ -329,31 +340,8 @@ export class PatchBuilder {
 
   removeEdge(from: string, to: string, label: string): PatchBuilder {
     this._assertNotCommitted();
-    const edgeKey = encodeEdgeKey(from, to, label);
-    const observedDots = [...new Set([...this._edgeRemovalDots(from, to, label), ...this._inWriteDots(this._edgeAddDots, edgeKey)])];
-    assertObservedDotsForRemove(observedDots, 'edge', { edgeKey });
-    this._recordRemoval(new EdgeRemove({ from, to, label, observedDots }));
+    this._removals.removeEdge(from, to, label);
     return this;
-  }
-
-  /** Add dots this write issued itself, which only a cone write's remove observes. */
-  private _inWriteDots(dots: InWriteAddDots, element: string): readonly string[] { return this._removalBasis instanceof ConeWriteBasis ? dots.of(element) : []; }
-
-  /** The dots an edge remove observes: from the cone write basis, else from materialized state. */
-  private _edgeRemovalDots(from: string, to: string, label: string): Iterable<string> {
-    if (this._removalBasis instanceof ConeWriteBasis) { return this._removalBasis.edgeDots(from, to, label); }
-    const state = this._getSnapshotState();
-    if (!state) { throw new PatchError(`Cannot remove edge '${from}->${to}' (${label}): graph must be materialized before removing edges`, { code: 'E_PATCH_NO_STATE' }); }
-    return state.edgeAlive.getDots(encodeEdgeKey(from, to, label));
-  }
-
-  private _recordRemoval(op: NodeRemove | EdgeRemove): void {
-    this._removalGuard.check(op);
-    const operand = op instanceof NodeRemove ? op.node : encodeEdgeKey(op.from, op.to, op.label);
-    const removed = op instanceof NodeRemove ? this._nodesRemoved : this._edgesRemoved;
-    removed.add(operand);
-    this._ops.push(op);
-    this._observedOperands.add(operand);
   }
 
   emitEffect<T>(kind: string, payload?: T, options?: { effectId?: string }): string {
@@ -381,6 +369,16 @@ export class PatchBuilder {
   setEdgeProperty<T>(from: string, to: string, label: string, key: string, value: T): PatchBuilder {
     this._assertNotCommitted();
     this._properties.setEdgeProperty({ from, to, label, key, value });
+    return this;
+  }
+
+  /** Attaches a graph reference to `slot` of `owner` (#819). Refusals throw `GraphReferenceError` or `ReferenceOwnershipError`. */
+  attachReference(owner: ReferenceOwner, slot: string, reference: GraphReference): PatchBuilder {
+    this._assertNotCommitted();
+    this._ops.push(this._references.attach(owner, slot, reference));
+    const element = PatchBuilderReferenceRuntime.elementOf(owner);
+    this._observedOperands.add(element);
+    this._writes.add(element);
     return this;
   }
 

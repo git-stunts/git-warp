@@ -13,6 +13,7 @@ import type SyncTrustGate from '../sync/SyncTrustGate.ts';
 import type SyncCapability from '../../capabilities/SyncCapability.ts';
 import type SnapshotWarpState from '../snapshot/SnapshotWarpState.ts';
 import type SyncSecret from '../sync/SyncSecret.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type { MaterializedStateUpdateOptions } from '../../capabilities/MaterializedStateUpdate.ts';
 import type SyncReplayProtectionPort from '../../../ports/SyncReplayProtectionPort.ts';
 
@@ -38,6 +39,8 @@ export interface SyncHost {
   _patchJournal?: PatchJournalPort | null;
   _patchesSinceCheckpoint: number;
   _maxObservedLamport: number;
+  /** Owned-reference admission for received patches (#819, F-8, F-15); the production policy when absent. */
+  readonly _referenceAdmission?: ReferenceAdmissionPolicy;
   materialize: () => Promise<SnapshotWarpState>;
   _setMaterializedState: (
     state: WarpState,

@@ -1,4 +1,5 @@
 import QueryError from '../../errors/QueryError.ts';
+import CheckpointTailAdmissionBinding from './CheckpointTailAdmissionBinding.ts';
 import type CheckpointTailOpticSource from './CheckpointTailOpticSource.ts';
 import type { CheckpointTailPatchEntry } from './CheckpointTailOpticSource.ts';
 import type { ReadIdentityTailWitness } from './ReadIdentity.ts';
@@ -64,6 +65,7 @@ export default class CheckpointTailWitnessScan {
     const writerTail = await this._loadWriterTail(options.basis, options.writerId);
     this._accountTailBudget(options.scan, writerTail.length);
     await this._validateWriterTail(options.writerId, writerTail, options.basis);
+    this._admitWriterTail(writerTail);
     collectIncludedTailEntries({
       entries: writerTail,
       includeEntry: options.includeEntry,
@@ -77,6 +79,20 @@ export default class CheckpointTailWitnessScan {
   ): Promise<CheckpointTailPatchEntry[]> {
     const stopAtSha = basis.frontier.get(writerId) ?? null;
     return await this._source._loadWriterPatches(writerId, stopAtSha);
+  }
+
+  /**
+   * Runs owned-reference admission on every patch of the writer tail before
+   * the read selects any entry or reads any op (#819, F-23). Canonical
+   * materialization refuses the whole history when one patch carries an
+   * owned attach, so the bounded read refuses with the same typed error,
+   * also when the refused patch does not touch the read's subject.
+   */
+  private _admitWriterTail(writerTail: readonly CheckpointTailPatchEntry[]): void {
+    const admission = CheckpointTailAdmissionBinding.of(this._source);
+    for (const entry of writerTail) {
+      admission.requirePatch(entry.patch, entry.sha);
+    }
   }
 
   private _accountTailBudget(scan: TailWitnessScanDraft, patchCount: number): void {

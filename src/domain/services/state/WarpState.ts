@@ -23,6 +23,8 @@ import EdgeRecord from '../../graph/EdgeRecord.ts';
 import NodeId from '../../graph/NodeId.ts';
 import NodeRecord from '../../graph/NodeRecord.ts';
 import { sweepDeadProperties } from './deadPropertySweep.ts';
+import ReferenceState from '../../graph/reference/ReferenceState.ts';
+import GraphReferenceError from '../../errors/GraphReferenceError.ts';
 import { attachmentRecordForProperty, compareAttachmentRecords } from './stateAttachmentRecords.ts';
 import { decodeEdgeKey, tryDecodeEdgePropKey, decodePropKey, encodeEdgePropKey, encodePropKey, isEdgePropKey } from '../KeyCodec.ts';
 import type { PropValue } from '../../types/PropValue.ts';
@@ -45,12 +47,14 @@ export type EdgePropertyEntry = {
   readonly register: LWWRegister<PropValue>;
 };
 
-/** Constructor fields; absent lifecycle maps start empty. */
+/** Constructor fields; absent lifecycle maps start empty. Graph references are required, so no rebuild drops them silently. */
 export type WarpStateFields = StateLifecycleSource & {
   readonly nodeAlive: ORSet;
   readonly edgeAlive: ORSet;
   readonly prop: Map<string, LWWRegister<PropValue>>;
   readonly observedFrontier: VersionVector;
+  /** Graph references (#819); a source without references passes `ReferenceState.empty()`. */
+  readonly references: ReferenceState;
 };
 
 export type WarpStatePropertyRegisterSource = {
@@ -76,6 +80,8 @@ export default class WarpState {
   nodeClearEvent: Map<string, EventId>;
   nodePendingRemoveEvents: Map<string, readonly EventId[]>;
   edgeRemoveEvent: Map<string, EventId>;
+  /** Ownership facts and live reference values (#819); removal and reclamation never clear them. */
+  readonly references: ReferenceState;
 
   constructor(fields: WarpStateFields) {
     this.nodeAlive = fields.nodeAlive;
@@ -87,6 +93,10 @@ export default class WarpState {
     this.nodeClearEvent = fields.nodeClearEvent ?? new Map<string, EventId>();
     this.nodePendingRemoveEvents = fields.nodePendingRemoveEvents ?? new Map<string, readonly EventId[]>();
     this.edgeRemoveEvent = fields.edgeRemoveEvent ?? new Map<string, EventId>();
+    if (!(fields.references instanceof ReferenceState)) {
+      throw new GraphReferenceError('A WarpState needs its graph references', 'E_GRAPH_REFERENCE_INVALID');
+    }
+    this.references = fields.references;
   }
 
   /** Creates an empty state with fresh OR-Sets and version vector. */
@@ -96,6 +106,7 @@ export default class WarpState {
       edgeAlive: ORSet.empty(),
       prop: new Map(),
       observedFrontier: VersionVector.empty(),
+      references: ReferenceState.empty(),
     });
   }
 
@@ -340,6 +351,7 @@ export default class WarpState {
       prop: new Map(this.prop),
       observedFrontier: this.observedFrontier.clone(),
       ...copyStateLifecycle(this),
+      references: this.references.clone(),
     });
   }
 
@@ -359,6 +371,7 @@ export default class WarpState {
       prop: new Map(state.prop),
       observedFrontier: state.observedFrontier.clone(),
       ...copyStateLifecycle(state),
+      references: state.references.clone(),
     });
   }
 
@@ -377,6 +390,7 @@ export default class WarpState {
       prop: WarpState._mergeProps(this.prop, other.prop),
       observedFrontier: this.observedFrontier.merge(other.observedFrontier),
       ...joinStateLifecycles(this, other),
+      references: this.references.join(other.references),
     });
   }
 

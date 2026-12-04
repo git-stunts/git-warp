@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../../../advanced.ts';
+import LiveGraphReference from '../../../../../src/domain/graph/reference/LiveGraphReference.ts';
 import IntentSequence from '../../../../../src/domain/api/IntentSequence.ts';
 import UnpublishedWriteReceipt from '../../../../../src/domain/api/UnpublishedWriteReceipt.ts';
 import WarpWriteGrant from '../../../../../src/domain/api/WarpWriteGrant.ts';
@@ -169,6 +170,21 @@ describe('ConeWriteLowering', () => {
     const lowered = await lowering({ patch: builder({ journaled: false }) }).lower(removal);
 
     expect(causeOf(lowered)).toBe(operationalWriteFailure(new PatchError('no state', { code: 'E_PATCH_NO_STATE' }))?.reason.code);
+  });
+
+  it('reads a reference owner and the endpoints of an edge owner as write targets, and reports an unobserved owner (#819)', async () => {
+    const patch = builder();
+    const prepare = vi.spyOn(patch, 'prepareConeWriteBasis');
+    const reference = LiveGraphReference.of({ graph: 'team/live' });
+    const sequence = IntentSequence.from([
+      intent.node.attachReference({ subject: 'x', slot: 'child', reference }),
+      intent.edge.attachReference({ from: 'x', to: 'y', label: 'link', slot: 'child', reference }),
+      intent.edge.remove({ from: 'x', to: 'y', label: 'link' }),
+    ]);
+    const lowered = await lowering({ patch }).lower({ writer: 'alice', grant: GRANT, sequence });
+    const [targets] = prepare.mock.calls[0] ?? [];
+    expect([targets?.nodes, targets?.edges]).toEqual([['x', 'y'], [{ from: 'x', to: 'y', label: 'link' }]]);
+    expect(lowered).toBeInstanceOf(UnpublishedWriteReceipt);
   });
 
   it('keeps the cause of an expected refusal met while lowering the intents', async () => {

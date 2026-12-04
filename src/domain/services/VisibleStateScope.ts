@@ -1,6 +1,7 @@
 import QueryError from '../errors/QueryError.ts';
 import type ORSet from '../crdt/ORSet.ts';
 import WarpState from './state/WarpState.ts';
+import ReferenceState from '../graph/reference/ReferenceState.ts';
 import { normalizeRawOp } from './OpNormalizer.ts';
 import {
   decodeEdgeKey,
@@ -282,6 +283,8 @@ export function scopeMaterializedState(state: WarpState, scope: VisibleStateScop
     nodeClearEvent: collectScopedEvents(state.nodeClearEvent, scopedNodeIds),
     nodePendingRemoveEvents: collectScopedEvents(state.nodePendingRemoveEvents, scopedNodeIds),
     edgeRemoveEvent: collectScopedEvents(state.edgeRemoveEvent, scopedEdgeKeys),
+    // A scoped comparison reads the visible projection; its state hash does not cover graph references (#819, #820).
+    references: ReferenceState.empty(),
   });
 }
 

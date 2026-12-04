@@ -21,6 +21,9 @@ import { requireAdmittedEvent } from '../../domain/services/cone/ConeRecordValid
 import type CodecPort from '../../ports/CodecPort.ts';
 import { decodeConcurrency, encodeConcurrency } from './ConeConcurrencyCborWire.ts';
 import { decodeSelectionRecord, encodeSelectionRecord } from './ConeSelectionCborWire.ts';
+import { decodeReferenceRecord, encodeReferenceRecord } from './ConeReferenceCborWire.ts';
+import GraphReferenceCborCodec from './GraphReferenceCborCodec.ts';
+import ConeReferenceRecord from '../../domain/services/cone/ConeReferenceRecord.ts';
 import OrdinalBitmapBlock from '../../domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryPage from '../../domain/retained/SelectionDirectoryPage.ts';
 
@@ -69,18 +72,20 @@ type PropsEncoded = Array<[string, EventWire, PropValue]>;
  */
 export default class ConeRecordCborCodec {
   readonly #codec: CodecPort;
+  readonly #references: GraphReferenceCborCodec;
 
   constructor(codec: CodecPort) {
     this.#codec = codec;
+    this.#references = new GraphReferenceCborCodec(codec);
   }
 
   encode(record: ConeRecord): Uint8Array {
-    return this.#codec.encode(encodeRecord(record, this.#codec));
+    return this.#codec.encode(record instanceof ConeReferenceRecord ? encodeReferenceRecord(record, this.#references) : encodeRecord(record, this.#codec));
   }
 
   decode(bytes: Uint8Array): ConeRecord {
     const raw = this.#codec.decode<unknown>(bytes);
-    const record = decodeElement(raw, this.#codec) ?? decodeIndexRecord(raw);
+    const record = decodeReferenceRecord(raw, this.#references) ?? decodeElement(raw, this.#codec) ?? decodeIndexRecord(raw);
     if (record === null) {
       throw corrupt('does not decode as a cone record');
     }
@@ -88,7 +93,7 @@ export default class ConeRecordCborCodec {
   }
 }
 
-function encodeRecord(record: ConeRecord, codec: CodecPort): object {
+function encodeRecord(record: Exclude<ConeRecord, ConeReferenceRecord>, codec: CodecPort): object {
   if (record instanceof ConeNodeRecord) {
     return {
       kind: 'node', id: record.nodeId, adds: sorted(record.addDots), tombs: sorted(record.tombstones),

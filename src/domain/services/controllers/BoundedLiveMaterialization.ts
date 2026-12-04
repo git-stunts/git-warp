@@ -117,7 +117,7 @@ async function replayLiveness(
     coordinate.ceiling,
   )) {
     patchCount += 1;
-    await applyLivenessInSession(session, entry.patch);
+    await applyLivenessInSession(session, entry.patch, { sha: entry.sha });
   }
   return patchCount;
 }

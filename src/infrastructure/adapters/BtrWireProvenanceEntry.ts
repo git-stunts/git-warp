@@ -1,3 +1,5 @@
+import type { GraphReferenceWire } from '../../domain/graph/reference/GraphReferenceWireBoundary.ts';
+
 type BtrWireContext = {
   readonly [writerId: string]: number;
 };
@@ -56,6 +58,15 @@ type BtrWireOperation =
     readonly type: 'BlobValue';
     readonly node: string;
     readonly oid: string;
+  }
+  | {
+    readonly type: 'ReferenceAttach';
+    readonly graph: string;
+    readonly owner: readonly string[];
+    readonly slot: string;
+    readonly reference: GraphReferenceWire;
+    readonly observed: readonly string[];
+    readonly dots: readonly BtrWireDot[];
   };
 
 type BtrWireEntityAdmissionOrigin =
