@@ -5,6 +5,7 @@ const NEW_FILE_HEADER = '+++ ';
 const HEAD_SIDE_PREFIX = 'b/';
 const DELETED_FILE = '/dev/null';
 const NO_NEWLINE_MARKER = '\\';
+const PATH_END_MARK = '\t';
 /** A hunk header that omits a count means one line. */
 const OMITTED_COUNT = 1;
 
@@ -59,7 +60,9 @@ export default class TouchedLines {
     else if (line.startsWith('@@ ')) state.hunk = TouchedLines.open(state.path, line);
   }
 
-  private static headPath(text: string): string {
+  private static headPath(header: string): string {
+    // Git ends the header with a TAB when the path has a space, for GNU patch.
+    const text = header.endsWith(PATH_END_MARK) ? header.slice(0, -PATH_END_MARK.length) : header;
     if (text.startsWith('"')) throw new Error(`touched-lines: quoted path ${text}`);
     if (text === DELETED_FILE) return DELETED_FILE;
     if (!text.startsWith(HEAD_SIDE_PREFIX)) throw new Error(`touched-lines: unexpected file header ${text}`);

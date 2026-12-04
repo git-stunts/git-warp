@@ -58,6 +58,29 @@ describe('CI Node test lanes', () => {
     expect(upload).toContain('if-no-files-found: error');
     expect(upload).toMatch(/retention-days: \d+/u);
   });
+
+  // Oracle: git-stunts/git-warp#1297 review finding F-1. A pull_request run checks out
+  // refs/pull/N/merge by default, but the report is named for the PR head. The job must
+  // measure the head itself, and record the commit it measured inside the artifact.
+  it('measures the exact head in coverage-threshold and records the measured commit', () => {
+    const job = jobSection('coverage-threshold');
+    const upload = job.slice(job.indexOf('run: npm run test:coverage:ci'));
+
+    expect(job).toContain('ref: ${{ github.event.pull_request.head.sha || github.sha }}');
+    expect(job.indexOf('ref: ${{')).toBeLessThan(job.indexOf('run: npm run test:coverage:ci'));
+    expect(upload).toContain('run: mkdir -p coverage && git rev-parse HEAD > coverage/measured-commit.txt');
+    expect(upload).toContain('coverage/measured-commit.txt\n');
+    expect(upload.indexOf('measured-commit.txt')).toBeLessThan(upload.indexOf('uses: actions/upload-artifact@'));
+  });
+
+  // Oracle: git-stunts/git-warp#1297 review finding F-2. A rerun of coverage-threshold must
+  // be able to upload its report again under the same name; the commands download the
+  // artifact by its verified ID, so the latest upload is the one they check.
+  it('lets a rerun of coverage-threshold replace the report of the same head', () => {
+    const job = jobSection('coverage-threshold');
+
+    expect(job.slice(job.indexOf('uses: actions/upload-artifact@'))).toContain('overwrite: true');
+  });
 });
 
 /** The workflow text of job `name`, up to the next job. */

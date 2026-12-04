@@ -437,15 +437,18 @@ they do not repeat these rules.
   - Measure with the CI coverage report of the exact head. The
     `coverage-threshold` job runs the unit suite, plus the few integration
     files that `scripts/RunCoverageTests.ts` names, and uploads
-    `coverage/clover.xml` and `coverage/coverage-summary.json` as the artifact
-    `coverage-<head SHA>`. After CI finishes on the head, run
+    `coverage/clover.xml`, `coverage/coverage-summary.json` and
+    `coverage/measured-commit.txt` as the artifact `coverage-<head SHA>`. After
+    CI finishes on the head, run
     `npm run coverage:touched -- --head <full SHA> --pr <N>` on the host. It
     downloads that artifact, maps each touched line from `git diff -U0` against
     the merge base onto `clover.xml`, and prints the per-file table for the PR
     body. It refuses, and never falls back to another head's report, when the
-    artifact is missing or expired, names another SHA, or comes from a
-    `coverage-threshold` job that did not succeed. Then fix the job or rerun it
-    on the head. A local full `npm run test:coverage` is not required.
+    artifact is missing or expired, names another SHA, records another measured
+    commit, or comes from a `coverage-threshold` job that did not succeed. If
+    the job is still running, wait. If it failed, fix the failure (a threshold
+    failure included) and push, or rerun the job when the failure was flaky.
+    The refusals are listed in `docs/operations/coverage.md`. A local full `npm run test:coverage` is not required.
     Targeted per-file coverage runs in Docker stay allowed for quick checks,
     but they are not gate evidence for the default report. Coverage that only
     the full integration suite gives does not count. List each counted file
@@ -535,7 +538,10 @@ they do not repeat these rules.
     with the rule of `npm run test:coverage`: one reporting step below the
     measurement, never lower. It refuses unless the checkout is at that head,
     `vitest.config.ts` has no local changes, and the head's
-    `coverage-threshold` job succeeded.
+    `coverage-threshold` job succeeded. Raising the ratchet is optional. The
+    PR author runs it on the PR branch after `coverage-threshold` succeeds on
+    the head, and commits the change as a new commit. That commit is a new
+    head, so the touched-line table must come from the new head's artifact.
   - Targeted or ad hoc coverage runs must not rewrite `vitest.config.ts`.
 - Critical multi-writer regression suite: `test/unit/domain/WarpGraph.noCoordination.test.js`.
 - Package payload: the limits in `scripts/package-payload/PackagePayloadPolicy.ts`

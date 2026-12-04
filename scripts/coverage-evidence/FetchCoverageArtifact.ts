@@ -5,6 +5,7 @@ import CoverageArtifactDownload from './CoverageArtifactDownload.ts';
 import type CoverageArtifactHost from './CoverageArtifactHost.ts';
 import CoverageArtifactRefusal from './CoverageArtifactRefusal.ts';
 import type CoverageArtifactRequest from './CoverageArtifactRequest.ts';
+import verifyMeasuredCommit from './MeasuredCommit.ts';
 
 /** The `.github/workflows/ci.yml` job that measures coverage and uploads the artifact. */
 export const COVERAGE_JOB = 'coverage-threshold';
@@ -16,8 +17,9 @@ const SUCCESS = 'success';
  *
  * It refuses, and never falls back to another head's report, when the pull request head is
  * another commit, when no unexpired artifact has the head's name, when the artifact's run
- * measured another commit, or when the coverage job of that run did not succeed: a failed
- * or cancelled run can leave a partial report.
+ * measured another commit, when the coverage job of that run did not succeed (a failed or
+ * cancelled run can leave a partial report), or when the artifact does not record that the
+ * job measured exactly the head. The download uses the ID of the artifact that it verified.
  */
 export default function fetchCoverageArtifact(
   host: CoverageArtifactHost,
@@ -28,13 +30,10 @@ export default function fetchCoverageArtifact(
   if (base instanceof CoverageArtifactRefusal) return base;
   const artifact = selectArtifact(host.listArtifacts(request.artifactName), request);
   if (artifact instanceof CoverageArtifactRefusal) return artifact;
-  const conclusion = host.jobConclusion(artifact.runId, COVERAGE_JOB);
-  if (conclusion !== SUCCESS) {
-    return new CoverageArtifactRefusal(`${COVERAGE_JOB} in run ${artifact.runId} concluded ${conclusion ?? 'nothing yet'}; `
-      + 'its report is not usable evidence. Rerun the job on this head.');
-  }
+  const unusable = jobRefusal(host.jobConclusion(artifact.runId, COVERAGE_JOB), artifact.runId);
+  if (unusable !== null) return unusable;
   host.download(artifact, directory);
-  return new CoverageArtifactDownload({ artifact, directory, base });
+  return verifyMeasuredCommit(new CoverageArtifactDownload({ artifact, directory, base }));
 }
 
 function baseOf(host: CoverageArtifactHost, request: CoverageArtifactRequest): string | CoverageArtifactRefusal {
@@ -59,4 +58,14 @@ function selectArtifact(listed: readonly CoverageArtifact[], request: CoverageAr
     return new CoverageArtifactRefusal(`coverage artifact ${newest.name} belongs to run ${newest.runId} for ${newest.headSha}, not ${request.head}`);
   }
   return newest;
+}
+
+/** Null when the job succeeded; otherwise a refusal that says whether to wait, fix, or rerun. */
+function jobRefusal(conclusion: string | null, runId: number): CoverageArtifactRefusal | null {
+  if (conclusion === SUCCESS) return null;
+  if (conclusion === null) {
+    return new CoverageArtifactRefusal(`${COVERAGE_JOB} in run ${runId} has not concluded; wait for it to finish, then run the command again.`);
+  }
+  return new CoverageArtifactRefusal(`${COVERAGE_JOB} in run ${runId} concluded ${conclusion}; its report is not usable evidence. `
+    + 'Fix the failure (a coverage threshold failure included) and push a new head, or rerun the job if the failure was flaky.');
 }

@@ -1,32 +1,43 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import runCommand from './CommandRunner.ts';
+import type CommandRunner from './CommandRunner.ts';
 
 /** The Git reads that coverage evidence needs, in the repository of the current directory. */
 export default class GitCoverageRepository {
+  private readonly commands: CommandRunner;
+
+  constructor(commands: CommandRunner) {
+    this.commands = commands;
+    Object.freeze(this);
+  }
+
   /** The commit that HEAD names. */
   currentHead(): string {
-    return runCommand('git', ['rev-parse', '--verify', 'HEAD^{commit}']).trim();
+    return this.git(['rev-parse', '--verify', 'HEAD^{commit}']).trim();
   }
 
   /** True when the working tree or the index changes `path` against HEAD. */
   changesAgainstHead(path: string): boolean {
-    return runCommand('git', ['status', '--porcelain', '--', path]).trim().length > 0;
+    return this.git(['status', '--porcelain', '--', path]).trim().length > 0;
   }
 
   /** Every path that `head` tracks. */
   trackedPaths(head: string): ReadonlySet<string> {
-    const listed = runCommand('git', ['ls-tree', '-r', '-z', '--name-only', `${head}^{commit}`]);
+    const listed = this.git(['ls-tree', '-r', '-z', '--name-only', `${head}^{commit}`]);
     return new Set(listed.split('\0').filter((path) => path.length > 0));
   }
 
   mergeBase(base: string, head: string): string {
-    return runCommand('git', ['merge-base', `${base}^{commit}`, `${head}^{commit}`]).trim();
+    return this.git(['merge-base', `${base}^{commit}`, `${head}^{commit}`]).trim();
   }
 
   /** The zero-context diff that `TouchedLines.fromUnifiedDiff` reads, independent of local diff settings. */
   touchedLineDiff(from: string, to: string): string {
-    return runCommand('git', ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv',
+    return this.git(['-c', 'core.quotePath=false', 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv',
       '--find-renames', '--src-prefix=a/', '--dst-prefix=b/', from, to]);
+  }
+
+  private git(args: readonly string[]): string {
+    return this.commands.text('git', args);
   }
 }

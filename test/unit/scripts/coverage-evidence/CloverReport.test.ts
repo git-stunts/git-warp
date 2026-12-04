@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import CloverFile from '../../../../scripts/coverage-evidence/CloverFile.ts';
+import CloverLine from '../../../../scripts/coverage-evidence/CloverLine.ts';
 import CloverReport from '../../../../scripts/coverage-evidence/CloverReport.ts';
 
 // Oracle: the Istanbul clover reporter that Vitest's v8 provider uses. A `stmt` or `cond`
@@ -99,5 +101,25 @@ describe('CloverReport', () => {
     expect(() => CloverReport.fromXml(two, new Set(['src/a.ts']))).toThrow('clover-report: /two/src/a.ts is outside the report root /one/');
     expect(() => CloverReport.fromXml(wrap('<file path="/one/src/a.ts"/><file path="/one/src/a.ts"/>'), new Set(['src/a.ts'])))
       .toThrow('clover-report: duplicate file src/a.ts');
+  });
+});
+
+describe('clover report values', () => {
+  it.each([
+    ['a line number below 1', { number: 0, hits: 1, coveredBranches: 0, totalBranches: 0 }],
+    ['a fractional hit count', { number: 1, hits: 0.5, coveredBranches: 0, totalBranches: 0 }],
+    ['more covered than total branches', { number: 1, hits: 1, coveredBranches: 2, totalBranches: 1 }],
+  ])('refuses a line with %s', (_label, options) => {
+    expect(() => new CloverLine(options)).toThrow('clover-report: invalid line entry');
+  });
+
+  it('refuses a file without a path', () => {
+    expect(() => new CloverFile('', [])).toThrow('clover-report: file without a path');
+  });
+
+  it('refuses a report file without a path attribute', () => {
+    const report = wrap('<file name="a.ts" path="src/a.ts"/><file name="b.ts"/>');
+
+    expect(() => CloverReport.fromXml(report, new Set(['src/a.ts']))).toThrow('clover-report: file without a path');
   });
 });

@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import CoverageArtifact from '../../../../scripts/coverage-evidence/CoverageArtifact.ts';
 import CoverageArtifactDownload from '../../../../scripts/coverage-evidence/CoverageArtifactDownload.ts';
@@ -14,6 +17,18 @@ import PullRequestHead from '../../../../scripts/coverage-evidence/PullRequestHe
 
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
+const directories: string[] = [];
+
+afterEach(() => {
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+/** A scratch directory that receives the downloaded artifact files. */
+function scratch(): string {
+  const directory = mkdtempSync(join(tmpdir(), 'fetch-coverage-artifact-'));
+  directories.push(directory);
+  return directory;
+}
 
 function artifact(overrides: Partial<{ id: number; name: string; runId: number; headSha: string; expired: boolean }> = {}) {
   return new CoverageArtifact({ id: 7, name: `coverage-${HEAD}`, runId: 70, headSha: HEAD, expired: false, ...overrides });
@@ -22,6 +37,8 @@ function artifact(overrides: Partial<{ id: number; name: string; runId: number; 
 class FakeHost implements CoverageArtifactHost {
   readonly requests: string[] = [];
   readonly downloads: string[] = [];
+  /** The `measured-commit.txt` text that the downloaded artifact holds, or null for none. */
+  measuredCommit: string | null = `${HEAD}\n`;
   constructor(
     private readonly artifacts: readonly CoverageArtifact[],
     private readonly conclusions: ReadonlyMap<number, string | null> = new Map([[70, 'success'], [71, 'success']]),
@@ -40,6 +57,7 @@ class FakeHost implements CoverageArtifactHost {
   }
   download(selected: CoverageArtifact, directory: string): void {
     this.downloads.push(`${selected.id}->${directory}`);
+    if (this.measuredCommit !== null) writeFileSync(join(directory, 'measured-commit.txt'), this.measuredCommit);
   }
 }
 
@@ -51,19 +69,22 @@ function refusalOf(result: CoverageArtifactDownload | CoverageArtifactRefusal): 
 describe('fetchCoverageArtifact', () => {
   it('downloads the artifact of the exact head from a successful coverage job', () => {
     const host = new FakeHost([artifact()]);
-    const result = fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), 'scratch');
+    const directory = scratch();
+    const result = fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), directory);
 
     expect(result).toBeInstanceOf(CoverageArtifactDownload);
-    expect(result).toMatchObject({ directory: 'scratch', base: 'origin/main', artifact: { id: 7, headSha: HEAD } });
+    expect(result).toMatchObject({ directory, base: 'origin/main', artifact: { id: 7, headSha: HEAD } });
     expect(host.requests).toEqual([`coverage-${HEAD}`]);
-    expect(host.downloads).toEqual(['7->scratch']);
+    expect(host.downloads).toEqual([`7->${directory}`]);
   });
 
-  it('takes the newest artifact when a rerun uploaded the same head twice', () => {
-    const host = new FakeHost([artifact(), artifact({ id: 9, runId: 71 })]);
-    const result = fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), 'scratch');
+  it('downloads the newest artifact by the ID it verified when a rerun uploaded the same head twice', () => {
+    const host = new FakeHost([artifact(), artifact({ id: 9, runId: 71 })], new Map([[70, 'failure'], [71, 'success']]));
+    const directory = scratch();
+    const result = fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), directory);
 
-    expect(result).toMatchObject({ artifact: { id: 9 } });
+    expect(result).toMatchObject({ artifact: { id: 9, runId: 71 } });
+    expect(host.downloads).toEqual([`9->${directory}`]);
   });
 
   it.each([
@@ -73,29 +94,58 @@ describe('fetchCoverageArtifact', () => {
   ])('refuses %s without a fallback', (_label, artifacts, reason) => {
     const host = new FakeHost(artifacts);
 
-    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), 'scratch'))).toContain(reason);
+    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch()))).toContain(reason);
     expect(host.downloads).toEqual([]);
   });
 
   it('refuses an artifact whose run names another head SHA', () => {
     const host = new FakeHost([artifact({ headSha: OTHER })]);
 
-    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), 'scratch')))
+    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch())))
       .toBe(`coverage artifact coverage-${HEAD} belongs to run 70 for ${OTHER}, not ${HEAD}`);
     expect(host.downloads).toEqual([]);
   });
 
-  it.each([['failure'], ['cancelled'], [null]])('refuses a report from a coverage job that concluded %s', (conclusion) => {
+  // Oracle: review finding F-5. A failed job needs a fix or a rerun; a running job needs a wait.
+  it.each(['failure', 'cancelled'])('refuses a report from a coverage job that concluded %s and says to fix or rerun', (conclusion) => {
     const host = new FakeHost([artifact()], new Map([[70, conclusion]]));
 
-    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), 'scratch')))
-      .toContain(`coverage-threshold in run 70 concluded ${conclusion ?? 'nothing yet'}`);
+    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch())))
+      .toBe(`coverage-threshold in run 70 concluded ${conclusion}; its report is not usable evidence. `
+        + 'Fix the failure (a coverage threshold failure included) and push a new head, or rerun the job if the failure was flaky.');
     expect(host.downloads).toEqual([]);
+  });
+
+  it('refuses a report from a coverage job that has not concluded and says to wait', () => {
+    const host = new FakeHost([artifact()], new Map([[70, null]]));
+
+    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch())))
+      .toBe('coverage-threshold in run 70 has not concluded; wait for it to finish, then run the command again.');
+    expect(host.downloads).toEqual([]);
+  });
+
+  // Oracle: review finding F-1. The job records the commit that it checked out and measured;
+  // a report of any other tree (for example refs/pull/N/merge) is refused.
+  it('refuses an artifact that measured another commit than the requested head', () => {
+    const host = new FakeHost([artifact()]);
+    host.measuredCommit = `${OTHER}\n`;
+
+    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch())))
+      .toBe(`coverage artifact coverage-${HEAD} measured commit ${OTHER}, not ${HEAD}`);
+  });
+
+  it('refuses an artifact without a measured commit', () => {
+    const host = new FakeHost([artifact()]);
+    host.measuredCommit = null;
+
+    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch())))
+      .toBe(`coverage artifact coverage-${HEAD} has no measured-commit.txt, so it cannot show which commit CI measured. `
+        + 'Rerun coverage-threshold on this head.');
   });
 
   it('diffs against the pull request base when the head is the pull request head', () => {
     const host = new FakeHost([artifact()], undefined, new PullRequestHead({ headSha: HEAD, baseRef: 'release/v21' }));
-    const result = fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD, pullRequest: 12 }), 'scratch');
+    const result = fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD, pullRequest: 12 }), scratch());
 
     expect(result).toMatchObject({ base: 'origin/release/v21' });
   });
@@ -103,8 +153,8 @@ describe('fetchCoverageArtifact', () => {
   it('refuses a head that is not the current pull request head', () => {
     const host = new FakeHost([artifact()], undefined, new PullRequestHead({ headSha: OTHER, baseRef: 'main' }));
 
-    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD, pullRequest: 12 }), 'scratch')))
-      .toBe(`pull request #12 head is ${OTHER}, not ${HEAD}`);
+    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD, pullRequest: 12 }), scratch())))
+      .toBe(`pull request #${12} head is ${OTHER}, not ${HEAD}`);
     expect(host.requests).toEqual([]);
   });
 });
@@ -122,5 +172,13 @@ describe('coverage artifact values', () => {
     expect(() => artifact({ id: 0 })).toThrow('coverage-artifact: invalid artifact');
     expect(() => artifact({ name: '' })).toThrow('coverage-artifact: invalid artifact');
     expect(() => new PullRequestHead({ headSha: HEAD, baseRef: '' })).toThrow('coverage-artifact: invalid pull request head');
+  });
+
+  it('refuses a download without a directory or a base and a refusal without a reason', () => {
+    expect(() => new CoverageArtifactDownload({ artifact: artifact(), directory: '', base: 'origin/main' }))
+      .toThrow('coverage-artifact: invalid download');
+    expect(() => new CoverageArtifactDownload({ artifact: artifact(), directory: 'scratch', base: '' }))
+      .toThrow('coverage-artifact: invalid download');
+    expect(() => new CoverageArtifactRefusal('')).toThrow('coverage-artifact: refusal without a reason');
   });
 });
