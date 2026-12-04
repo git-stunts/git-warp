@@ -472,3 +472,14 @@ jobs:
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: 'Gate 9: Unit tests and V18 optic coverage threshold'
         run: npm run test:coverage:ci
+      # npm run coverage:touched and npm run coverage:ratchet-from-ci read this report (#1297).
+      - name: Retain the coverage report of this head
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            coverage/clover.xml
+            coverage/coverage-summary.json
+          if-no-files-found: error
+          retention-days: 14

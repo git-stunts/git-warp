@@ -43,4 +43,28 @@ describe('CI Node test lanes', () => {
     expect(WORKFLOW).not.toContain('run: npm run test:node22:ci');
     expect(WORKFLOW).not.toContain('run: npm run test:local');
   });
+
+  // Oracle: git-stunts/git-warp#1297. Touched-line evidence and the ratchet read the CI
+  // report of the exact head, so the job keeps it, also when the threshold fails.
+  it('uploads the coverage report of the exact head from coverage-threshold', () => {
+    const job = jobSection('coverage-threshold');
+    const upload = job.slice(job.indexOf('run: npm run test:coverage:ci'));
+
+    expect(upload).toMatch(/uses: actions\/upload-artifact@[0-9a-f]{40}\b/u);
+    expect(upload).toContain('if: ${{ always() }}');
+    expect(upload).toContain('name: coverage-${{ github.event.pull_request.head.sha || github.sha }}');
+    expect(upload).toContain('coverage/clover.xml');
+    expect(upload).toContain('coverage/coverage-summary.json');
+    expect(upload).toContain('if-no-files-found: error');
+    expect(upload).toMatch(/retention-days: \d+/u);
+  });
 });
+
+/** The workflow text of job `name`, up to the next job. */
+function jobSection(name: string): string {
+  const start = WORKFLOW.indexOf(`\n  ${name}:\n`);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const rest = WORKFLOW.slice(start + 1);
+  const next = /\n {2}[a-z][\w-]*:\n/u.exec(rest);
+  return next === null ? rest : rest.slice(0, next.index);
+}
