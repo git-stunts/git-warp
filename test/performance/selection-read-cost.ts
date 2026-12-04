@@ -24,7 +24,7 @@ type ReadCost = { readonly entries: number; readonly directoryRecords: number; r
 
 const codec = new ConeRecordCborCodec(new CborCodec());
 /** Directory record classes of every layout: `SelectionDirectoryPage` (S2), `SelectionDirectoryLeaf` and `SelectionDirectoryRoot` (layout 7). */
-const DIRECTORY_CLASS = /^SelectionDirectory(?:Page|Leaf|Root)$/u;
+const DIRECTORY_CLASS = /^SelectionDirectory(?:Page|Leaf|Root|Bucket|Branch)$/u;
 
 /** The in-memory store, observed: the directory records each read returns, and their encoded bytes. */
 class ReadCountingStore extends InMemoryConeRecordStore {
