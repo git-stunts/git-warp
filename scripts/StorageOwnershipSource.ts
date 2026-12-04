@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import ts from 'typescript';
 
@@ -14,8 +13,8 @@ export default class StorageOwnershipSource {
     Object.freeze(this);
   }
 
-  /** Parses `sourceText`, or the file at `path` when no text is given. */
-  static parse(repoRoot: string, path: string, sourceText = readFileSync(path, 'utf8')): StorageOwnershipSource {
+  /** Parses `sourceText`, the text of the file at `path`; the caller reads it. */
+  static parse(repoRoot: string, path: string, sourceText: string): StorageOwnershipSource {
     const syntax = ts.createSourceFile(path, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     return new StorageOwnershipSource(relative(repoRoot, path), syntax);
   }

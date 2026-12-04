@@ -158,8 +158,8 @@ The boundary has four independent witnesses:
 1. `tsconfig.publish.json` compiles supported package entrypoints and their
    transitive implementation. The publish build then prunes declarations outside
    the five public type roots using `PrunePrivateDeclarations.ts` (which refuses
-   a closure with compiler errors; it skips only TypeScript's default library
-   files, which witness 4 checks), then prunes
+   a closure with compiler errors; it skips only the files in TypeScript's own
+   library directory), then prunes
    unreachable emitted JavaScript using `@vercel/nft` through
    `PrunePrivateJavaScript.ts`. The packed
    inventory test rejects declarations outside that closure. `tsconfig.maintainer.json` extends that build

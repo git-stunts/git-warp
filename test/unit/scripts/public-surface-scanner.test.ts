@@ -178,6 +178,22 @@ describe('public capability surface', () => {
     expect(new PublicSurfaceScanner(item.root).scan()).toBeInstanceOf(SurfaceRefusal);
   });
 
+  // Oracle: a `no-default-lib` directive does not make a dependency file one of
+  // TypeScript's own library files, so its compiler errors still refuse the scan,
+  // even in a declaration that the public walk never reaches.
+  it('refuses a dependency declaration that has compiler errors behind a no-default-lib directive', () => {
+    const item = fixture();
+    item.write('node_modules/engine/package.json', '{"name":"engine","type":"module","types":"index.d.ts"}');
+    item.write('node_modules/engine/index.d.ts', [
+      '/// <reference no-default-lib="true"/>',
+      '/// <reference lib="esnext"/>',
+      'export declare class Handle { read(): string; }',
+      'declare const broken: Missing;',
+    ].join('\n'));
+    item.write('index.d.ts', "export declare function open(): import('engine').Handle;");
+    expect(new PublicSurfaceScanner(item.root).scan()).toBeInstanceOf(SurfaceRefusal);
+  });
+
   it('refuses runtime exports that disagree with the generated declaration surface', () => {
     const item = fixture();
     item.write('package.json', '{"type":"module","exports":{".":"./index.js"}}');

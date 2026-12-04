@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
@@ -162,14 +162,14 @@ export function forbiddenPlumbingReflection(
 }
 
 export function findStorageOwnershipViolations(repoRoot: string): string[] {
-  // Each file is read and parsed once; the domain roots lie inside the production roots.
+  // The scan reads and parses each file once; the domain roots lie inside the production roots.
   const parsed = new Map<string, StorageOwnershipSource>();
   const parse = (path: string): StorageOwnershipSource => {
     const known = parsed.get(path);
     if (known !== undefined) {
       return known;
     }
-    const file = StorageOwnershipSource.parse(repoRoot, path);
+    const file = StorageOwnershipSource.parse(repoRoot, path, readFileSync(path, 'utf8'));
     parsed.set(path, file);
     return file;
   };

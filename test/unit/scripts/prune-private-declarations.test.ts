@@ -49,3 +49,20 @@ it('refuses to delete declarations when a reached declaration has compiler error
   expect(() => prunePrivateDeclarations(root)).toThrow('refusing to prune');
   expect(existsSync(join(root, 'src/private.d.ts'))).toBe(true);
 });
+
+// Oracle: a `no-default-lib` directive does not make a package declaration one of
+// TypeScript's own library files, so its compiler errors still refuse the prune.
+// The DOM references stand in for the default library that the directive drops,
+// so the `@types` packages the program includes report no error of their own.
+it('refuses to delete declarations when a reached declaration has compiler errors behind a no-default-lib directive', () => {
+  const root = fixture();
+  writeFileSync(join(root, 'src/value.d.ts'), [
+    '/// <reference no-default-lib="true"/>',
+    '/// <reference lib="esnext"/>',
+    '/// <reference lib="dom"/>',
+    '/// <reference lib="dom.iterable"/>',
+    'export declare class Value { readonly id: Missing; }',
+  ].join('\n'));
+  expect(() => prunePrivateDeclarations(root)).toThrow('refusing to prune');
+  expect(existsSync(join(root, 'src/private.d.ts'))).toBe(true);
+});
