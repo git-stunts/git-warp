@@ -49,4 +49,15 @@ describe('WriteAttemptJournalCapture', () => {
 
     expect([git(path, ['rev-parse', ref]), git(path, ['rev-parse', ledger])]).toEqual([oid, before]);
   });
+
+  it('deletes an outcome ledger that a restore finds where nothing was captured', async () => {
+    const path = await repositories.repository('sha1');
+    const ledger = buildWriteOutcomesRef('g');
+    git(path, ['update-ref', ledger, git(path, ['hash-object', '-w', '--stdin'], 'ledger since')]);
+    const capture = new WriteAttemptJournalCapture(new ScriptedCustody(), path, 'g');
+
+    capture.restore();
+
+    expect([capture.ledger, git(path, ['for-each-ref', ledger])]).toEqual([null, '']);
+  });
 });

@@ -63,8 +63,8 @@ export default class MemoryWriteAttemptJournal extends WriteAttemptJournalPort {
     this.finalized.set(record.attemptId.value, finalized);
     this.records.delete(record.attemptId.value);
     while (this.finalized.size > WRITE_OUTCOME_RECORDS) {
-      const [lowest] = [...this.finalized.values()].sort((left, right) => left.sequence - right.sequence);
-      this.finalized.delete(lowest?.record.attemptId.value ?? '');
+      const lowest = Math.min(...[...this.finalized.values()].map(({ sequence }) => sequence));
+      this.finalized.forEach((entry, attempt) => entry.sequence === lowest && this.finalized.delete(attempt));
       this.#evicted += 1;
     }
     return Promise.resolve(finalized);
