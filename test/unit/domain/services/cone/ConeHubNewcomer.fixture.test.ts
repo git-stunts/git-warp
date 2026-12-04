@@ -46,8 +46,23 @@ function entry(writer: string, ops: PatchOp[]): PatchEntry {
 const intoHub = (writer: string, counter: number, from = `n-${writer}`): EdgeAdd =>
   new EdgeAdd({ from, to: 'hub', label: 'cites', dot: new Dot(writer, counter) });
 
+type Seed = { store: InMemoryConeRecordStore; root: ConeRoot };
+
+/** An isolated fork of a seed that is folded once per file: tests write only to their own fork. */
+async function forkOf(seed: Promise<Seed>): Promise<Seed> {
+  const { store, root } = await seed;
+  return { store: store.fork(), root };
+}
+
+let listedSeed: Promise<Seed> | null = null;
+
 /** A store holding the hub and LISTED writers that each added one edge into it. */
-async function listedHub(): Promise<{ store: InMemoryConeRecordStore; root: ConeRoot }> {
+async function listedHub(): Promise<Seed> {
+  listedSeed ??= foldListedHub();
+  return await forkOf(listedSeed);
+}
+
+async function foldListedHub(): Promise<Seed> {
   const store = new InMemoryConeRecordStore();
   const session = new ConeFoldSession({ store, root: ConeRoot.empty() });
   const fill = [entry(writerAt(1), [new NodeAdd('hub', new Dot(writerAt(1), 1))])];
@@ -122,6 +137,14 @@ async function foldAll(patches: readonly PatchEntry[], store = new InMemoryConeR
   return { store, root, records };
 }
 
+let populatedSeed: Promise<Seed> | null = null;
+
+/** The ascending populated indexes, folded in one session. */
+async function populatedHub(): Promise<Seed> {
+  populatedSeed ??= foldAll(populatedIndexes());
+  return await forkOf(populatedSeed);
+}
+
 const properties = (count: number): NodePropSet[] =>
   Array.from({ length: count }, (_unused, key) => new NodePropSet('hub', `key-${String(key)}`, key));
 
@@ -150,7 +173,7 @@ describe('hub-newcomer regression fixture (#816)', () => {
   });
 
   it('a listed writer\'s first edge into a populated hub or label rewrites that directory from its entry onward', async () => {
-    const { store, root } = await foldAll(populatedIndexes());
+    const { store, root } = await populatedHub();
     // Its first edge from the populated `src` into the populated `hub2` under the populated `cites`, in the block it already holds.
     const join = await directoryPagesOf(store, root, joinEdge(2));
     expect(join.pages).toEqual(JOIN_PAGES);
@@ -161,7 +184,7 @@ describe('hub-newcomer regression fixture (#816)', () => {
 
   it('charges the join once per writer, index and chunk: removal, re-add, flushes, reopen and rebuild do not charge it again', async () => {
     const NOTHING = new Map<string, number>();
-    const { store, root } = await foldAll(populatedIndexes());
+    const { store, root } = await populatedHub();
     const joined = await directoryPagesOf(store, root, joinEdge(2));
     // Remove the joined edge, then add it again with a new dot: its entries stay listed, so no directory moves.
     const removed = await directoryPagesOf(store, joined.root, entry(NEWCOMER, [
@@ -173,7 +196,7 @@ describe('hub-newcomer regression fixture (#816)', () => {
     // A writer's re-add of an edge it already added changes only liveness (#1288): its first add-dot already represents it.
     expect(readded.blocks).toEqual(new Map([['live edge', 1]]));
     // A session that writes through after every staged record stages each page of the join once.
-    const flushed = await foldAll(populatedIndexes());
+    const flushed = await populatedHub();
     expect((await directoryPagesOf(flushed.store, flushed.root, joinEdge(2), 1)).pages).toEqual(JOIN_PAGES);
     // Reopen: every record through the CBOR codec into a fresh store; then rebuild the same history in another fold order.
     const codec = new ConeRecordCborCodec(new CborCodec());
@@ -195,7 +218,7 @@ describe('hub-newcomer regression fixture (#816)', () => {
   });
 
   it('charges a writer\'s first add-dot of an edge once: another writer\'s re-add is that writer\'s first touch and writes the three blocks once', async () => {
-    const { store, root } = await foldAll(populatedIndexes());
+    const { store, root } = await populatedHub();
     // writerAt(1) already added src → hub2; the writer that sorts first has not.
     const firstTouch = await directoryPagesOf(store, root, joinEdge(2));
     expect(firstTouch.blocks).toEqual(new Map([['in/hub2 edge', 1], ['label/cites edge', 1], ['live edge', 1], ['out/src edge', 1]]));

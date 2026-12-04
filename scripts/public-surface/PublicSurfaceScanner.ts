@@ -8,6 +8,7 @@ import SurfaceRefusal from './SurfaceRefusal.ts';
 import CoordinateIdentityIndex from './CoordinateIdentityIndex.ts';
 import { declaredNames, originalSymbol, runtimeExport } from './CompilerPublicSymbols.ts';
 import forbiddenPublicNouns from './ForbiddenPublicNoun.ts';
+import packageDeclarationDiagnostics from '../package-payload/PackageDeclarationDiagnostics.ts';
 
 /** Package artifacts, not a hand-maintained root barrel list, select the scope. */
 export default class PublicSurfaceScanner {
@@ -23,7 +24,7 @@ export default class PublicSurfaceScanner {
     if (entries instanceof SurfaceRefusal) return entries;
     const declarations = [...new Set(entries.map((entry) => resolve(this.root, entry.declaration())))];
     const program = ts.createProgram(declarations, compilerOptions());
-    const errors = ts.getPreEmitDiagnostics(program);
+    const errors = packageDeclarationDiagnostics(program);
     if (errors.length > 0) return new SurfaceRefusal(`Public declarations have ${errors.length} compiler diagnostics`);
     return this.scanEntries(program, entries);
   }
@@ -95,6 +96,7 @@ function moduleExports(program: ts.Program, file: string): readonly ts.Symbol[] 
   return module === undefined ? new SurfaceRefusal('Executable export target is not a module') : checker.getExportsOfModule(module);
 }
 
+/** Package and dependency declarations are type-checked (`skipLibCheck: false`; see packageDeclarationDiagnostics). */
 function compilerOptions(): ts.CompilerOptions {
   return {
     module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,

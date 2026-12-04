@@ -1,11 +1,16 @@
 import { unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
+import packageDeclarationDiagnostics from './PackageDeclarationDiagnostics.ts';
 import PackagePayloadError from './PackagePayloadError.ts';
 import { listFiles } from './PackedArtifactFiles.ts';
 import PUBLIC_PACKAGE_ENTRYPOINTS from './PublicPackageEntrypoints.ts';
 
-/** Keeps exactly the declaration closure required by the supported public exports. */
+/**
+ * Keeps exactly the declaration closure required by the supported public exports.
+ * Every declaration in the closure is type-checked; TypeScript's own library
+ * files are not (see packageDeclarationDiagnostics).
+ */
 export default function prunePrivateDeclarations(directory: string): void {
   const roots = PUBLIC_PACKAGE_ENTRYPOINTS
     .map((name) => join(directory, `${name}.d.ts`));
@@ -17,7 +22,7 @@ export default function prunePrivateDeclarations(directory: string): void {
     target: ts.ScriptTarget.ESNext,
     strict: true,
   });
-  if (ts.getPreEmitDiagnostics(program).length > 0) {
+  if (packageDeclarationDiagnostics(program).length > 0) {
     throw new PackagePayloadError('public declaration closure has compiler errors; refusing to prune');
   }
   const required = new Set(program.getSourceFiles().map((file) => resolve(file.fileName)));

@@ -223,6 +223,16 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The public-surface scanner and the publish build's declaration prune no longer
+  type-check the files in TypeScript's own library directory. They still type-check
+  every package and dependency declaration, also one that carries a `no-default-lib`
+  directive, and refuse on any error there. The packed-artifact smoke still compiles
+  every public type surface with `skipLibCheck: false` against the ESNext library and
+  `@types/node`. The unit suite also installs the default runtime ports lazily,
+  shares one ESLint instance per lint test, parses each file once in the storage
+  ownership check, and reuses immutable seeds in two slow fixtures, to shorten the
+  `coverage-threshold` CI job
+  ([#1341](https://github.com/git-stunts/git-warp/issues/1341)).
 - The `/testing` entry point's `overrideWarpComposition` gains a `writers` option, a
   positive safe integer that replaces the writer limit (`WARP_WRITER_LIMIT`, 4,096) for
   the Warps that later open with one access port. A value that is not a positive safe
