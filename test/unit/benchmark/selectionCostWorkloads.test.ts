@@ -6,7 +6,9 @@ import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../src/domain/retained
 import SelectionGeometry from '../../../src/domain/retained/SelectionGeometry.ts';
 import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
 import SelectionDirectoryEntry from '../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryPage from '../../../src/domain/retained/SelectionDirectoryPage.ts';
+import SelectionDirectoryLeaf from '../../../src/domain/retained/SelectionDirectoryLeaf.ts';
+import SelectionDirectoryRoot from '../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import type OrdinalChunk from '../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import ConeNodeRecord from '../../../src/domain/services/cone/ConeNodeRecord.ts';
 import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
@@ -24,6 +26,7 @@ import SelectionWorkload from '../../performance/selection-cost/SelectionWorkloa
 import EdgeUpsertHistory, { EDGE_UPSERT_SHARES, edgeUpsertOperation } from '../../performance/selection-cost/EdgeUpsertHistory.ts';
 import EdgeRemove from '../../../src/domain/types/ops/EdgeRemove.ts';
 import { selectionWorkloads } from '../../performance/selection-cost/SelectionWorkloadCatalog.ts';
+import { chunkOf, leafChunks, referenceWrites } from '../../helpers/selectionLeafChunks.ts';
 
 const byName = (name: string, f1Count = 60): SelectionWorkload => {
   const workload = selectionWorkloads(f1Count).find((candidate) => candidate.name === name);
@@ -97,22 +100,34 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(successive).toEqual([5, 4, 3, 2, 1].reduce((ids, index) => [...ids, hubWriter(index)], [hubWriter(6)]));
   });
 
-  it('rewrites one page per directory page in each hub directory for a newcomer, and none for an existing writer in its blocks', async () => {
+  it('rewrites the directory records of the reference directories for a newcomer, and none for an existing writer in its blocks (#1292)', async () => {
+    const hubChunk = (index: number): OrdinalChunk => chunkOf(hubWriter(index), 1, 'edge');
+    const listed = Array.from({ length: 512 }, (_unused, position) => hubChunk(position + 1));
     const newcomer = await measureWorkload(new SelectionWorkload({ name: 'newcomer', role: 'worst-case', window: 1, patches: () => new HubHistory().newcomer(512) }), still);
-    // ceil(513 / 256) = 3 pages in each of live edge, in/hub and label/cites, and 1 for the newcomer's own out directory.
-    expect(newcomer.directoryPages).toEqual({ mean: 10, max: 10 });
+    // Oracle: each of live edge, in/hub and label/cites moves from the listed chunks to those and the newcomer's; its own out directory is new.
+    const joined = 3 * referenceWrites(listed, [hubChunk(0), ...listed]) + referenceWrites([], [hubChunk(0)]);
+    expect(newcomer.directoryPages).toEqual({ mean: joined, max: joined });
+    expect(joined).toBeLessThanOrEqual(9);
     const existing = await measureWorkload(new SelectionWorkload({
       name: 'existing', role: 'worst-case', window: EXISTING_WRITER_WRITES, patches: () => new HubHistory().existingWriters(512),
     }), still);
-    // Only the shared out/m directory changes: its first page, then the second writer's first entry.
-    expect(existing.directoryPages).toEqual({ mean: 2 / EXISTING_WRITER_WRITES, max: 1 });
+    // Only the shared out/m directory changes: it starts with the newcomer, then the last listed writer joins it.
+    const shared = [referenceWrites([], [hubChunk(0)]), referenceWrites([hubChunk(0)], [hubChunk(0), hubChunk(512)])];
+    expect(existing.directoryPages).toEqual({ mean: (shared[0] ?? 0) / EXISTING_WRITER_WRITES + (shared[1] ?? 0) / EXISTING_WRITER_WRITES, max: Math.max(...shared) });
     const successive = await measureWorkload(new SelectionWorkload({
       name: 'successive', role: 'worst-case', window: 300, patches: () => new HubHistory().successiveNewcomers(300),
     }), still);
-    // Newcomer N rewrites floor(N / 256) + 1 pages in each of the three hub directories (the
-    // directory end page counts), and 1 out page: 255 newcomers touch 1 page, 45 touch 2.
-    expect(successive.directoryPages.max).toBe(7);
-    expect(successive.directoryPages.mean).toBeCloseTo((300 + 3 * (255 + 45 * 2)) / 300, 9);
+    // Newcomer N joins the three hub directories in front of every listed chunk and starts its own out directory.
+    const writes: number[] = [];
+    let present: OrdinalChunk[] = [];
+    for (let index = 300; index >= 1; index -= 1) {
+      const next = [hubChunk(index), ...present];
+      writes.push(3 * referenceWrites(present, next) + referenceWrites([], [hubChunk(index)]));
+      present = next;
+    }
+    expect(successive.directoryPages.max).toBe(Math.max(...writes));
+    expect(successive.directoryPages.max).toBeLessThanOrEqual(12);
+    expect(successive.directoryPages.mean).toBeCloseTo(writes.reduce((sum, count) => sum + count, 0) / writes.length, 9);
   });
 
   it('reports the latency of a write less the time the store spent counting bytes', async () => {
@@ -244,8 +259,10 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(costCategory(OrdinalBitmapBlock.emptyOfOrdinal(LIVENESS_INDEX, ordinal, SelectionGeometry.chunks()))).toBe('selection:OrdinalBitmapBlock:live');
     expect(costCategory(OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.label('x'), ordinal, SelectionGeometry.chunks()))).toBe('selection:OrdinalBitmapBlock:label');
     const block = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('out', 'n'), ordinal, SelectionGeometry.chunks());
-    const page = new SelectionDirectoryPage({ index: block.index, set: 'edge', pageIndex: 0, entries: [new SelectionDirectoryEntry({ chunk: block.chunk, liveBlocks: 1n })] });
-    expect(costCategory(page)).toBe('selection:SelectionDirectoryPage:out');
+    const entries = [new SelectionDirectoryEntry({ chunk: block.chunk, liveBlocks: 1n })];
+    expect(costCategory(new SelectionDirectoryLeaf({ index: block.index, set: 'edge', end: null, rooted: true, entries }))).toBe('selection:SelectionDirectoryLeaf:out');
+    const [end] = leafChunks(1, 'boundary', 'edge');
+    expect(costCategory(new SelectionDirectoryRoot({ index: block.index, set: 'edge', ends: end === undefined ? [] : [end] }))).toBe('selection:SelectionDirectoryRoot:out');
     expect(costCategory(ConeNodeRecord.empty('n'))).toBe('node');
   });
 });

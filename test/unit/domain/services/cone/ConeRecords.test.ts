@@ -20,13 +20,15 @@ import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import { materializationPropertyShardKey } from '../../../../../src/domain/materialization/MaterializationPropertyProfile.ts';
 import type { PropValue } from '../../../../../src/domain/types/PropValue.ts';
 import { EventId } from '../../../../../src/domain/utils/EventId.ts';
+import { chunkOf } from '../../../../helpers/selectionLeafChunks.ts';
 import LegacyEventId from '../../../../../src/domain/utils/LegacyEventId.ts';
 
 const SHA = 'a'.repeat(40);
 const event = (lamport: number, opIndex = 0): EventId => new EventId(lamport, 'w1', SHA, opIndex);
 const register = (lamport: number, value: PropValue): LWWRegister<PropValue> => new LWWRegister(event(lamport), value);
 const added = (nodeId: string): ConeNodeRecord => new ConeNodeRecord({ ...ConeNodeRecord.empty(nodeId).fields(), addDots: new Set(['w1:1']) });
-const selectionPage = (index: SelectionIndex): ConeRecordKey => ConeRecordKey.forSelectionDirectoryPage({ index, set: 'edge', pageIndex: 0 });
+const selectionPage = (index: SelectionIndex): ConeRecordKey => ConeRecordKey.forSelectionDirectoryLeaf({ index, set: 'edge', end: null });
+const selectionRoot = (index: SelectionIndex): ConeRecordKey => ConeRecordKey.forSelectionDirectoryRoot({ index, set: 'edge' });
 /** A value whose runtime shape contradicts its static type, as a corrupt decode would produce. */
 function untyped<T>(json: string): T {
   const value: T = JSON.parse(json);
@@ -44,6 +46,8 @@ describe('ConeRecordKey', () => {
       ConeRecordKey.forNode('a'), ConeRecordKey.forEdge(edgeKey), ConeRecordKey.forDotPage('node', 'w1', 0),
       ConeRecordKey.forDotPage('edge', 'w1', 0), selectionPage(SelectionIndex.adjacency('out', 'a')),
       selectionPage(SelectionIndex.adjacency('in', 'a')), selectionPage(SelectionIndex.label('a')), selectionPage(SelectionIndex.liveness()),
+      selectionRoot(SelectionIndex.adjacency('out', 'a')), selectionRoot(SelectionIndex.liveness()),
+      ConeRecordKey.forSelectionDirectoryLeaf({ index: SelectionIndex.liveness(), set: 'edge', end: chunkOf('w1', 1, 'edge') }),
     ];
     expect(new Set(keys.map((key) => key.toString())).size).toBe(keys.length);
     expect(keys[0]?.toString()).toBe(`node/${keys[0]?.route ?? ''}`);

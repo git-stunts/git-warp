@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import CostDisplacement, { NET_STOP_RATIO } from '../../performance/selection-cost/CostDisplacement.ts';
 import SelectionCostLedger from '../../performance/selection-cost/SelectionCostLedger.ts';
 import WorkloadCost, { nearestRank, type WorkloadRole } from '../../performance/selection-cost/WorkloadCost.ts';
+import RootCost from '../../performance/selection-cost/RootCost.ts';
 import WriteSample from '../../performance/selection-cost/WriteSample.ts';
 
 const LIVE = 'selection:OrdinalBitmapBlock:live';
@@ -15,7 +16,7 @@ function cost(workload: string, plane: number, nonPlane: number, role: WorkloadR
   return new WorkloadCost({
     workload, role, writes: 2_000, total, plane, nonPlane, p95: total, p99: total, max: total,
     categories: { [LIVE]: plane, node: nonPlane },
-    directoryPages: { mean: 0, max: 0 }, latencyMs: { mean: 0, p99: 0, max: 0 }, operations: {},
+    directoryPages: { mean: 0, max: 0 }, latencyMs: { mean: 0, p99: 0, max: 0 }, operations: {}, roots: RootCost.zero().toJSON(),
   });
 }
 

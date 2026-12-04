@@ -20,12 +20,13 @@ import { compareStrings } from '../../domain/utils/StringComparison.ts';
 import { requireAdmittedEvent } from '../../domain/services/cone/ConeRecordValidation.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import { decodeConcurrency, encodeConcurrency } from './ConeConcurrencyCborWire.ts';
-import { decodeSelectionRecord, encodeSelectionRecord } from './ConeSelectionCborWire.ts';
+import { decodeSelectionRecord, encodeSelectionRecord, type SelectionRecord } from './ConeSelectionCborWire.ts';
 import { decodeReferenceRecord, encodeReferenceRecord } from './ConeReferenceCborWire.ts';
 import GraphReferenceCborCodec from './GraphReferenceCborCodec.ts';
 import ConeReferenceRecord from '../../domain/services/cone/ConeReferenceRecord.ts';
 import OrdinalBitmapBlock from '../../domain/retained/OrdinalBitmapBlock.ts';
-import SelectionDirectoryPage from '../../domain/retained/SelectionDirectoryPage.ts';
+import SelectionDirectoryLeaf from '../../domain/retained/SelectionDirectoryLeaf.ts';
+import SelectionDirectoryRoot from '../../domain/retained/SelectionDirectoryRoot.ts';
 
 const EVENT_WIRE = z.tuple([z.number(), z.string(), z.string(), z.number()]).nullable();
 const PROPS_WIRE = z.array(z.tuple([z.string(), EVENT_WIRE, z.unknown()]));
@@ -111,8 +112,8 @@ function encodeRecord(record: Exclude<ConeRecord, ConeReferenceRecord>, codec: C
   return isSelectionRecord(record) ? encodeSelectionRecord(record) : encodePage(record);
 }
 
-function isSelectionRecord(record: ConeRecord): record is OrdinalBitmapBlock | SelectionDirectoryPage {
-  return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryPage;
+function isSelectionRecord(record: ConeRecord): record is SelectionRecord {
+  return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryLeaf || record instanceof SelectionDirectoryRoot;
 }
 
 function encodePage(record: ConeDotPage | AdmissionIndexRecord): object {

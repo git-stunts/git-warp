@@ -3,10 +3,13 @@ import GraphOrdinal from '../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionDirectoryEntry from '../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryPage from '../../../../src/domain/retained/SelectionDirectoryPage.ts';
+import SelectionDirectoryLeaf from '../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
+import SelectionDirectoryRoot from '../../../../src/domain/retained/SelectionDirectoryRoot.ts';
 import SelectionGeometry from '../../../../src/domain/retained/SelectionGeometry.ts';
+import SelectionLeafBoundary from '../../../../src/domain/retained/SelectionLeafBoundary.ts';
 import ConeRecordCborCodec from '../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
+import { leafChunks } from '../../../helpers/selectionLeafChunks.ts';
 
 const V1 = SelectionGeometry.chunks();
 const cbor = new CborCodec();
@@ -18,7 +21,7 @@ const blockOf = (counter: number, block: number, offsets: readonly number[]): Or
 const range = (from: number, count: number): number[] => Array.from({ length: count }, (_unused, index) => from + index);
 const stored = (fields: { readonly block: number; readonly members: Uint8Array }): Uint8Array =>
   cbor.encode({ kind: 'selection-block', index: ['live'], set: 'edge', writer: 'w1', segment: 0, chunk: 0, ...fields });
-const wireOf = (record: OrdinalBitmapBlock | SelectionDirectoryPage): unknown => cbor.decode(codec.encode(record));
+const wireOf = (record: OrdinalBitmapBlock | SelectionDirectoryLeaf | SelectionDirectoryRoot): unknown => cbor.decode(codec.encode(record));
 
 describe('ConeRecordCborCodec selection blocks (#816, F1 decision)', () => {
   it.each([
@@ -71,34 +74,62 @@ describe('ConeRecordCborCodec selection blocks (#816, F1 decision)', () => {
   });
 });
 
-describe('ConeRecordCborCodec selection directory pages (#816, F1 decision)', () => {
-  const entryOf = (counter: number, liveBlocks: bigint, geometry = V1): SelectionDirectoryEntry =>
-    new SelectionDirectoryEntry({ chunk: chunkOf(counter, geometry), liveBlocks });
+describe('ConeRecordCborCodec selection directory leaves and roots (#1292)', () => {
+  const ENDS = leafChunks(2, 'boundary', 'edge');
+  const [first, second, third] = leafChunks(3, 'interior', 'edge');
+  const chunkWire = (chunk: OrdinalChunk | undefined): [string, number, number] => [chunk?.segment.writerId ?? '', chunk?.segment.index ?? 0, chunk?.index ?? 0];
+  const entryOf = (chunk: OrdinalChunk | undefined, liveBlocks: bigint): SelectionDirectoryEntry =>
+    new SelectionDirectoryEntry({ chunk: chunk ?? chunkOf(1), liveBlocks });
+  const leafWire = (fields: object): Uint8Array => cbor.encode({ kind: 'selection-directory-leaf', index: ['live'], set: 'edge', end: null, rooted: false, ...fields });
+  const MASK = new Uint8Array(8);
 
-  it('round-trips a directory page with its entries in order and each 64-bit mask as 8 bytes, least significant first', () => {
-    const page = new SelectionDirectoryPage({
-      index: LIVENESS_INDEX, set: 'edge', pageIndex: 2,
-      entries: [entryOf(1, 0n), entryOf(65_536, (1n << 63n) | 0x0102n), entryOf(2 ** 32, 1n)],
+  it('round-trips a tail with its entries in order, each 64-bit mask as 8 bytes, least significant first', () => {
+    const tail = new SelectionDirectoryLeaf({
+      index: LIVENESS_INDEX, set: 'edge', end: null, rooted: false,
+      entries: [entryOf(first, 0n), entryOf(second, (1n << 63n) | 0x0102n), entryOf(third, 1n)],
     });
-    const decoded = codec.decode(codec.encode(page));
-    expect(decoded instanceof SelectionDirectoryPage && decoded.equals(page)).toBe(true);
-    expect(wireOf(page)).toEqual({
-      kind: 'selection-directory', index: ['live'], set: 'edge', page: 2, chunks: [
-        ['w1', 0, 0, new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0])],
-        ['w1', 0, 1, new Uint8Array([2, 1, 0, 0, 0, 0, 0, 0x80])],
-        ['w1', 1, 0, new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0])],
+    const decoded = codec.decode(codec.encode(tail));
+    expect(decoded instanceof SelectionDirectoryLeaf && decoded.equals(tail)).toBe(true);
+    expect(wireOf(tail)).toEqual({
+      kind: 'selection-directory-leaf', index: ['live'], set: 'edge', end: null, rooted: false, chunks: [
+        [...chunkWire(first), new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0])],
+        [...chunkWire(second), new Uint8Array([2, 1, 0, 0, 0, 0, 0, 0x80])],
+        [...chunkWire(third), new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0])],
       ],
     });
   });
 
-  it('refuses a stored mask that is not 8 bytes, entries out of order, and a page of another geometry to encode', () => {
-    const shortMask = cbor.encode({ kind: 'selection-directory', index: ['live'], set: 'edge', page: 0, chunks: [['w1', 0, 0, new Uint8Array(7)]] });
-    expect(() => codec.decode(shortMask)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
-    const mask = new Uint8Array(8);
-    const unordered = cbor.encode({ kind: 'selection-directory', index: ['live'], set: 'edge', page: 0, chunks: [['w2', 0, 0, mask], ['w1', 0, 0, mask]] });
-    expect(() => codec.decode(unordered)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+  it('round-trips a leaf with its end chunk, and a root with its ends in order', () => {
+    const [end] = ENDS;
+    const leaf = new SelectionDirectoryLeaf({ index: LIVENESS_INDEX, set: 'edge', end: end ?? null, rooted: true, entries: [entryOf(end, 4n)] });
+    const decodedLeaf = codec.decode(codec.encode(leaf));
+    expect(decodedLeaf instanceof SelectionDirectoryLeaf && decodedLeaf.equals(leaf)).toBe(true);
+    expect(wireOf(leaf)).toMatchObject({ kind: 'selection-directory-leaf', end: chunkWire(end), rooted: true });
+    const root = new SelectionDirectoryRoot({ index: LIVENESS_INDEX, set: 'edge', ends: ENDS });
+    const decodedRoot = codec.decode(codec.encode(root));
+    expect(decodedRoot instanceof SelectionDirectoryRoot && decodedRoot.equals(root)).toBe(true);
+    expect(wireOf(root)).toEqual({ kind: 'selection-directory-root', index: ['live'], set: 'edge', ends: ENDS.map((chunk) => chunkWire(chunk)) });
+  });
+
+  it('refuses a stored mask that is not 8 bytes, entries out of order, ends that are not boundaries, and a malformed root flag', () => {
+    expect(() => codec.decode(leafWire({ chunks: [[...chunkWire(first), new Uint8Array(7)]] }))).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
+    expect(() => codec.decode(leafWire({ chunks: [[...chunkWire(second), MASK], [...chunkWire(first), MASK]] })))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    expect(() => codec.decode(leafWire({ end: chunkWire(first), rooted: true, chunks: [[...chunkWire(first), MASK]] })))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    expect(() => codec.decode(leafWire({ rooted: 'no', chunks: [] }))).toThrow('does not decode as a cone record');
+    expect(() => codec.decode(cbor.encode({ kind: 'selection-directory-root', index: ['live'], set: 'edge', ends: [chunkWire(first)] })))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+  });
+
+  it('refuses to encode a leaf or a root of a geometry the record layout does not store', () => {
     const small = SelectionGeometry.of({ version: 2, chunkSpan: 256, blockSpan: 256 });
-    const page = new SelectionDirectoryPage({ index: LIVENESS_INDEX, set: 'edge', pageIndex: 0, entries: [entryOf(300, 1n, small)] });
-    expect(() => codec.encode(page)).toThrow(expect.objectContaining({ code: 'E_RETAINED_GEOMETRY_UNSUPPORTED' }));
+    const chunks = Array.from({ length: 400 }, (_unused, writer) => OrdinalChunk.of(new GraphOrdinal({ kind: 'edge', writerId: `w${String(writer)}`, counter: 300 }), small));
+    const end = chunks.find((chunk) => SelectionLeafBoundary.ends(chunk)) ?? null;
+    expect(end).not.toBeNull();
+    const leaf = new SelectionDirectoryLeaf({ index: LIVENESS_INDEX, set: 'edge', end, rooted: true, entries: [entryOf(end ?? undefined, 1n)] });
+    expect(() => codec.encode(leaf)).toThrow(expect.objectContaining({ code: 'E_RETAINED_GEOMETRY_UNSUPPORTED' }));
+    const root = new SelectionDirectoryRoot({ index: LIVENESS_INDEX, set: 'edge', ends: end === null ? [] : [end] });
+    expect(() => codec.encode(root)).toThrow(expect.objectContaining({ code: 'E_RETAINED_GEOMETRY_UNSUPPORTED' }));
   });
 });

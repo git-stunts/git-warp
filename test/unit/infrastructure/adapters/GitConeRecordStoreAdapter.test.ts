@@ -249,7 +249,19 @@ describe('GitConeRecordStoreAdapter', () => {
       + 'ordinal liveness selection blocks of 1024 ordinals in chunks of 65536\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutFive}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
-    expect(CONE_TRIE_LAYOUT).toContain('layout 6: ');
+    expect(CONE_TRIE_LAYOUT).toContain('layout 7: ');
+  });
+
+  it('refuses a layout-6 head, which keeps rank-addressed directory pages instead of content-defined leaves (#1292), before v21.0.0', async () => {
+    // No release wrote layout 6 (v20.0.0 has no cone store), so the M3 ruling allows the manual cone-ref deletion.
+    const { history, plumbing, store } = await fixture();
+    const published = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    const frontier = (await plumbing.execute({ args: ['rev-parse', `${published?.revision ?? ''}:frontier`] })).trim();
+    const layoutSix = await history.writeBlob('git-warp cone record trie\nlayout 6: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+      + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages\n');
+    await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutSix}\tlayout`]));
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
+    expect(CONE_TRIE_LAYOUT).toContain('content-defined leaves');
   });
 });
 

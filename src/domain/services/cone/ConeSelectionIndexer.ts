@@ -2,7 +2,6 @@ import { Dot } from '../../crdt/Dot.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import GraphOrdinal from '../../retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../retained/OrdinalBitmapBlock.ts';
-import type SelectionDirectoryPage from '../../retained/SelectionDirectoryPage.ts';
 import SelectionIndex from '../../retained/SelectionIndex.ts';
 import { decodeEdgeKey } from '../KeyCodec.ts';
 import ConeDotPage from './ConeDotPage.ts';
@@ -10,12 +9,12 @@ import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import ConeRecordKey from './ConeRecordKey.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
-import ConeSelectionDirectory, { type ConeSelectionBlockChange } from './ConeSelectionDirectory.ts';
+import ConeSelectionDirectory, { type ConeSelectionBlockChange, type ConeSelectionDirectoryRecord } from './ConeSelectionDirectory.ts';
 
 type BlockPages = { readonly empty: OrdinalBitmapBlock; readonly pages: ConeDotPage[] };
 /** The representatives a fold adds to one block, and those a smaller add-dot of the same writer replaced. */
 type BlockMembers = { readonly empty: OrdinalBitmapBlock; readonly added: GraphOrdinal[]; readonly replaced: GraphOrdinal[] };
-type IndexedRecord = OrdinalBitmapBlock | SelectionDirectoryPage;
+type IndexedRecord = OrdinalBitmapBlock | ConeSelectionDirectoryRecord;
 
 /** The fold's edges: the records before the patch, and every edge record after it. */
 export type ConeFoldedEdges = { readonly before: ConeRecordSnapshot; readonly after: readonly ConeEdgeRecord[] };
@@ -46,7 +45,7 @@ export type ConeFoldedEdges = { readonly before: ConeRecordSnapshot; readonly af
  * representative reads and writes nothing.
  */
 export default class ConeSelectionIndexer {
-  /** The blocks and directory pages to stage for one fold's changed dot pages and edges. */
+  /** The blocks and directory records to stage for one fold's changed dot pages and edges. */
   static async index(
     session: ConeFoldSession,
     dots: readonly ConeDotPage[],
@@ -63,7 +62,7 @@ export default class ConeSelectionIndexer {
       ...membership.map((members) => membershipChange(stored, members)),
     ];
     const blocks = changes.flatMap(({ before, after }) => (after === null || (before !== null && after.equals(before)) ? [] : [after]));
-    return [...blocks, ...await ConeSelectionDirectory.pages(session, changes)];
+    return [...blocks, ...await ConeSelectionDirectory.records(session, changes)];
   }
 }
 

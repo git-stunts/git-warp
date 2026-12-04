@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import SelectionCostLedger from '../../performance/selection-cost/SelectionCostLedger.ts';
+import RootCost from '../../performance/selection-cost/RootCost.ts';
 import WorkloadCost from '../../performance/selection-cost/WorkloadCost.ts';
 
 // Runs the actual #816 benchmark entry points, as the run scripts do, on inputs
@@ -15,7 +16,7 @@ function cost(plane: number, nonPlane: number): WorkloadCost {
   return new WorkloadCost({
     workload: 'f1', role: 'representative', writes: 60, total, plane, nonPlane, p95: total, p99: total, max: total,
     categories: { 'selection:OrdinalBitmapBlock:live': plane, node: nonPlane },
-    directoryPages: { mean: 0, max: 0 }, latencyMs: { mean: 0, p99: 0, max: 0 }, operations: {},
+    directoryPages: { mean: 0, max: 0 }, latencyMs: { mean: 0, p99: 0, max: 0 }, operations: {}, roots: RootCost.zero().toJSON(),
   });
 }
 
