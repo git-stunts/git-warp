@@ -37,7 +37,6 @@ import CheckpointTailBasisVerifier from '../../../src/domain/services/optic/Chec
 import WorldlineOptic from '../../../src/domain/services/optic/WorldlineOptic.ts';
 import { PatchBuilder } from '../../../src/domain/services/PatchBuilder.ts';
 import ReferenceAdmissionPolicy from '../../../src/domain/services/ReferenceAdmissionPolicy.ts';
-import WarpState from '../../../src/domain/services/state/WarpState.ts';
 import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
@@ -103,10 +102,9 @@ async function checkpointOwnedFact(repository: Repository): Promise<string> {
 async function commitOwnedAttach(repository: Repository): Promise<RuntimeHost> {
   const producer = await gitRuntime(repository, 'mallory', OPEN_ADMISSION);
   await producer.materialize();
-  const state = producer._cachedState ?? WarpState.empty();
   const builder = new PatchBuilder({
     persistence: producer._persistence, graphName: LANE, writerId: 'mallory', lamport: 10,
-    versionVector: state.observedFrontier.clone(), dotMint: DotMint.after('mallory', 0), getCurrentState: () => state,
+    versionVector: producer._versionVector.clone(), dotMint: DotMint.after('mallory', 0), getCurrentState: () => producer._cachedState,
     expectedParentSha: null, patchJournal: producer._patchJournal, commitMessageCodec: producer._commitMessageCodec, referenceActivation: OPEN_GATE,
   });
   builder.attachReference(NodeRecord.fromLegacyNodeId(HUB), 'child', OwnedGraphReference.of({ graph: 'team/child', commitment: 'ab'.repeat(32) }));

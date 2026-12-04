@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import CheckpointTailBasisVerifier from '../../../../../src/domain/services/optic/CheckpointTailBasisVerifier.ts';
 import CheckpointTailReadFailure from '../../../../../src/domain/services/optic/CheckpointTailReadFailure.ts';
@@ -154,6 +154,16 @@ describe('CheckpointTailBasisVerifier', () => {
     const source = new TestCheckpointTailOpticSource({
       result: new Error('checkpoint publication is unavailable'),
     });
+
+    await expect(new CheckpointTailBasisVerifier({ source }).verify()).rejects.toMatchObject({
+      code: 'E_OPTIC_NO_BOUNDED_BASIS',
+      context: { graphName: GRAPH_NAME, reason: 'checkpoint-basis-unavailable' },
+    });
+  });
+
+  it('maps a checkpoint-store failure that is not an Error to unavailable bounded support', async () => {
+    const source = new TestCheckpointTailOpticSource({ result: validBasis() });
+    vi.spyOn(source._checkpointStore, 'loadBasis').mockImplementation(() => Promise.reject(Object.freeze({ reason: 'not an Error' })));
 
     await expect(new CheckpointTailBasisVerifier({ source }).verify()).rejects.toMatchObject({
       code: 'E_OPTIC_NO_BOUNDED_BASIS',
