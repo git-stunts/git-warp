@@ -10,7 +10,6 @@ import BoundedNodeRemovalBasis from './BoundedNodeRemovalBasis.ts';
 import captureObservedWriteBasis, { readWriterHeadContext } from './captureObservedWriteBasis.ts';
 import ConeWriteBasis from './cone/ConeWriteBasis.ts';
 import ConeReadDependency from './cone/ConeReadDependency.ts';
-import { graphFrontierCoordinateRef } from './admission/GraphCoordinateRef.ts';
 import type ConeBasis from './cone/ConeBasis.ts';
 import type ConeWritePremise from './cone/ConeWritePremise.ts';
 import ConeWriteRaces from './cone/ConeWriteRaces.ts';
@@ -267,31 +266,17 @@ export class PatchBuilder {
     capturePatchBuilderCausalBasis(this, { ...readPatchBuilderCausalBasis(this), evaluationCoordinateRef: basis.coordinateRef });
   }
 
-  /**
-   * Reads a write's targets from one cone basis, recording `observed` as what it saw (#1039, #1051), which
-   * for a blind write can be less. Its clock still passes every folded tip.
-   */
+  /** SPIKE #1335: reads a write's targets from one cone basis and records only the versions it read; its clock passes every folded tip. */
   async prepareConeWriteBasis(targets: ConeWriteTargets, premise: ConeWritePremise, observed: ConeBasis): Promise<void> {
     this._assertNotCommitted();
     if (this._ops.length > 0) {throw new PatchError('Write callback supplied operations before intent lowering', { code: 'E_WRITE_INTENT_PUBLICATION' });}
-    // SPIKE #1335: bind the versions of the values read, not every observed writer head.
     this._removalBasis = await ConeWriteBasis.capture({ reader: premise.reader, basis: premise.basis, targets, policy: this._onDeleteWithData });
-    const dependency = ConeReadDependency.of({
-      graph: this._graphName, writer: this._writerId, observed, basis: this._removalBasis, targets,
-    });
-    this._assertNotCommitted();
-    this._observedFrontier = dependency.observation;
-    this._vv = this._dotMint.observed(this._vv.merge(dependency.context));
+    const read = ConeReadDependency.of({ graph: this._graphName, writer: this._writerId, observed, basis: this._removalBasis, targets }); // SPIKE #1335
+    [this._observedFrontier, this._vv] = [read.observation, this._dotMint.observed(this._vv.merge(read.context))];
     this._lamport = Math.max(this._lamport, premise.basis.frontier.maxLamport() + 1);
-    capturePatchBuilderCausalBasis(this, {
-      ...readPatchBuilderCausalBasis(this), evaluationCoordinateRef: graphFrontierCoordinateRef(this._graphName, dependency.observation.frontier()),
-    });
+    capturePatchBuilderCausalBasis(this, { ...readPatchBuilderCausalBasis(this), evaluationCoordinateRef: read.coordinateRef });
   }
-
-  /** SPIKE #1335: the versions this write read, which its dependency evidence binds. */
-  readVersions(): ReadonlyMap<string, string> {
-    return this._observedFrontier?.frontier() ?? new Map<string, string>();
-  }
+  readVersions(): ReadonlyMap<string, string> { return this._observedFrontier?.frontier() ?? new Map<string, string>(); } // SPIKE #1335
 
   /** The concurrent values this lowered write leaves standing beside its own (#1039). */
   coneWriteRaces(): ConeWriteRaces {

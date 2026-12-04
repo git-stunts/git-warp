@@ -1,6 +1,7 @@
 import { decodeDot } from '../../crdt/Dot.ts';
 import VersionVector from '../../crdt/VersionVector.ts';
 import type { EventId } from '../../utils/EventId.ts';
+import { graphFrontierCoordinateRef } from '../admission/GraphCoordinateRef.ts';
 import ObservedWriteFrontier from '../../types/ObservedWriteFrontier.ts';
 import ObservedWriterHead from '../../types/ObservedWriterHead.ts';
 import type ConeBasis from './ConeBasis.ts';
@@ -35,10 +36,13 @@ class ReadVersions {
 export default class ConeReadDependency {
   readonly observation: ObservedWriteFrontier;
   readonly context: VersionVector;
+  /** The coordinate the write's causal basis records: the read versions' frontier. */
+  readonly coordinateRef: string;
 
   private constructor(observation: ObservedWriteFrontier, context: VersionVector) {
     this.observation = observation;
     this.context = context;
+    this.coordinateRef = graphFrontierCoordinateRef(observation.graphName, observation.frontier());
     Object.freeze(this);
   }
 
