@@ -604,7 +604,9 @@ witness:
 | Corrupt and missing evidence, on the writing store and a fresh one, and under lowered limits | `ObservationCustody.integration.test.ts`, `ObservationCustody.recovery.integration.test.ts`, `ObservationCustodyService.test.ts` |
 | Bounded memory and work, with an eager-collection detector and over-budget controls | `ObservationSupportAdapter.integration.test.ts`, `ObservationCustodyAdapters.test.ts` |
 | Frontier anchors: bounded commits for one changed head at 64, 4,096 and 70,000 writers; shared across attempts and clones; resume after a crash with anchors half built; missing anchor or head; racing builders | `ObservationFrontierAnchors.integration.test.ts`, `FrontierAnchors.test.ts`, `ObservationCustody.integration.test.ts` |
-| Every route past 4,096 writers writes again, with readings, dots, tombstones and receipts kept, and three clones converge (#1197) | `WriterFrontierOverflow.integration.test.ts`, `WriterFrontierConvergence.integration.test.ts` |
+| Every route past the writer limit writes again, with readings, dots, a tombstone and receipts kept, and three clones converge (#1197). These tests run at a writer limit of 2, set through the `/testing` composition override (#1329), not at 4,096. | `WriterFrontierOverflow.integration.test.ts`, `WriterFrontierConvergence.integration.test.ts` |
+| The production writer limit is 4,096, and every write is checked against it (#1075, #1329) | `WarpWriteComposition.test.ts` |
+| Custody retains and verifies a frontier of 4,097 heads under the production support limits, at the adapter, not through a `Warp` write (#1197) | `ObservationFrontierAnchors.integration.test.ts` |
 
 Completion is executable evidence for these guarantees. A design commit, a draft
 PR, dependency capability tests or a passing fake-port test alone is not completion

@@ -210,6 +210,13 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The `/testing` entry point's `overrideWarpComposition` gains a `writers` option, a
+  positive safe integer that replaces the writer limit (`WARP_WRITER_LIMIT`, 4,096) for
+  the Warps that later open with one access port. A value that is not a positive safe
+  integer is refused with `E_WARP_COMPOSITION_OVERRIDES`. Production composition does
+  not change. The writer-limit integration tests now run at a writer limit of 2 and no
+  longer seed 4,095 writer chains
+  ([#1329](https://github.com/git-stunts/git-warp/issues/1329)).
 - The documented guarantee of a `Warp` write is now recovery from the termination of its
   process, not power-loss durability (maintainer ruling on
   [#1077](https://github.com/git-stunts/git-warp/issues/1077), 2026-12-04). git-warp writes
