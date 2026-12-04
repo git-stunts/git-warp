@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source=scripts/DockerTimings.sh
+source "$ROOT/scripts/DockerTimings.sh"
 source_history=$1
 update_ratchet=$2
 entry_count=$3
@@ -88,10 +90,13 @@ cleanup() {
     docker rm "$container" >/dev/null 2>&1 || true
   fi
   if [[ "$created" == 1 ]]; then
+    timing_start
     docker stop --time 10 "$container" >/dev/null || {
       echo 'Failed to stop Docker test container' >&2
       if [[ "$status" == 0 ]]; then status=1; fi
     }
+    timing_end docker-stop
+    timing_start
     for entry in "${entries[@]}"; do
       [[ "$entry" == none ]] && continue
       [[ "$entry" == input:* ]] && continue
@@ -118,10 +123,13 @@ cleanup() {
         if [[ "$status" == 0 ]]; then status=1; fi
       fi
     fi
+    timing_end export
+    timing_start
     docker rm "$container" >/dev/null || {
       echo 'Failed to remove Docker test container' >&2
       if [[ "$status" == 0 ]]; then status=1; fi
     }
+    timing_end docker-rm
   fi
   if [[ "$orchestration_started" == 1 ]]; then
     "${compose[@]}" down --timeout 10 --rmi local || {
@@ -151,6 +159,7 @@ fi
 # and untracked local files never enter the image, whatever .dockerignore or a local exclude says.
 context="$scratch/context"
 mkdir "$context"
+timing_start
 git -C "$ROOT" ls-files -z --cached > "$scratch/tracked-paths"
 while IFS= read -r -d '' path; do
   parent=$path
@@ -164,24 +173,37 @@ while IFS= read -r -d '' path; do
   if [[ -e "$ROOT/$path" || -L "$ROOT/$path" ]]; then printf '%s\0' "$path"; fi
 done < "$scratch/tracked-paths" | tar -C "$ROOT" --null --no-recursion -T - -cf - | tar -C "$context" -xf -
 export GIT_WARP_DOCKER_CONTEXT="$context"
+timing_end stage-context
 
 if [[ "$local_image" == 1 ]]; then
+  timing_start
   deps_image=$(bash "$ROOT/scripts/DockerDepsImage.sh")
+  timing_end deps-image
   # The job container is the only place this checkout's source lives; cleanup removes it
   # and keeps the shared image for the next job.
+  timing_start
   launching=1
   docker run --detach --init --name "$container" "$deps_image" sleep infinity >/dev/null
   created=1
+  timing_end docker-run
+  timing_start
   docker cp "$context/." "$container:/app/"
+  timing_end docker-cp
+  # Preparation reports its own phases when timing is on.
+  prepare_env=()
+  if [[ "${GIT_WARP_DOCKER_TIMINGS:-}" == 1 ]]; then prepare_env=(--env GIT_WARP_DOCKER_TIMINGS=1); fi
+  timing_start
   # The build log (tsc reports compile errors on stdout) goes to stderr, so a failed
   # preparation shows its cause and the run's stdout stays the test command's own.
-  docker exec "$container" bash scripts/PrepareDockerWorkspace.sh >&2
+  docker exec ${prepare_env[@]+"${prepare_env[@]}"} "$container" bash scripts/PrepareDockerWorkspace.sh >&2
+  timing_end prepare
 else
   orchestration_started=1
   "${compose[@]}" run --build --detach --no-deps --name "$container" test sleep infinity >/dev/null
   created=1
 fi
 if [[ "$source_history" == 1 ]]; then
+  timing_start
   # Copy source refs only; graph-data refs and host Git configuration never enter the image.
   git -C "$ROOT" bundle create "$scratch/source.bundle" --branches --remotes --tags HEAD
   git clone --quiet --bare "$scratch/source.bundle" "$scratch/source.git"
@@ -202,6 +224,7 @@ if [[ "$source_history" == 1 ]]; then
     git -C "$ROOT" rev-parse HEAD > "$scratch/source.git/HEAD"
   fi
   docker cp "$scratch/source.git/." "$container:/app/.git/"
+  timing_end source-history
 fi
 for entry in "${entries[@]}"; do
   [[ "$entry" == input:* ]] || continue
@@ -211,7 +234,9 @@ for entry in "${entries[@]}"; do
   docker cp "$ROOT/$path" "$container:/app/$path"
 done
 exec_status=0
+timing_start
 docker exec --interactive "$container" bash scripts/run-in-docker.sh "$@" <&0 &
 exec_pid=$!
 wait "$exec_pid" || exec_status=$?
+timing_end test-command
 exit "$exec_status"

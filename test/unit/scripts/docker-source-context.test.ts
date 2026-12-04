@@ -111,7 +111,8 @@ describe('Docker source context', () => {
   it('prepares local job containers with the same script as the test image', () => {
     const runner = readFileSync(join(ROOT, 'scripts/RunDockerTestContainer.sh'), 'utf8');
 
-    expect(runner).toContain(`docker exec "$container" bash ${PREPARE_SCRIPT}`);
+    // Options (the opt-in timing switch) may come between `exec` and the container.
+    expect(runner).toMatch(/^\s*docker exec (?:\S+ )?"\$container" bash scripts\/PrepareDockerWorkspace\.sh\b/mu);
   });
 
   it('keeps project source out of the shared dependency stage', () => {

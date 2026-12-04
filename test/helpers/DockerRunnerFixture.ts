@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 const HOST_SCRIPTS: readonly string[] = Object.freeze([
   'scripts/RunDockerTestContainer.sh',
   'scripts/DockerDepsImage.sh',
+  'scripts/DockerTimings.sh',
 ]);
 
 /**

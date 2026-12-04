@@ -59,6 +59,11 @@ case "$1" in
     echo fixture-container
     ;;
   exec)
+    if [[ "$2" == --env ]]; then
+      [[ "$3" == GIT_WARP_DOCKER_TIMINGS=1 ]] || exit 95
+      echo "$3" > "$TRACE.prepare-env"
+      set -- "$1" "\${@:4}"
+    fi
     if [[ "$3" == bash && "$4" == scripts/PrepareDockerWorkspace.sh ]]; then
       # tsc prints compile errors on stdout.
       if [[ "\${FAIL_PREPARE:-0}" == 1 ]]; then echo "src/fixture.ts(1,7): error TS2322: fixture type error"; exit 2; fi
@@ -233,6 +238,26 @@ exit 73
     expect(result.stderr).toContain('src/fixture.ts(1,7): error TS2322: fixture type error');
     expect(result.stdout).not.toContain('error TS2322');
     expect(existsSync(join(input.copied, 'removed'))).toBe(true);
+  });
+
+  it('reports each phase on stderr only when GIT_WARP_DOCKER_TIMINGS=1', () => {
+    const quiet = fixture();
+    const silent = run(quiet, ['directory:coverage'], 0);
+    expect(silent.status, silent.stderr).toBe(0);
+    expect(silent.stderr).not.toContain('[docker-timing]');
+    expect(existsSync(join(quiet.directory, 'trace.prepare-env'))).toBe(false);
+
+    const input = fixture();
+    const result = run(input, ['directory:coverage'], 0,
+      { updateRatchet: false, sourceHistory: true, concurrentEdit: false, signal: false },
+      'local', { GIT_WARP_DOCKER_TIMINGS: '1' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).not.toContain('[docker-timing]');
+    const phases = [...result.stderr.matchAll(/^\[docker-timing\] ([a-z-]+) \d+\.\d{3}s$/gmu)].map((match) => match[1]);
+    expect(phases).toEqual(['stage-context', 'deps-image', 'docker-run', 'docker-cp', 'prepare',
+      'source-history', 'test-command', 'docker-stop', 'export', 'docker-rm']);
+    // Preparation runs in the container; it gets the switch so it can time its own phases.
+    expect(readFileSync(join(input.directory, 'trace.prepare-env'), 'utf8')).toBe('GIT_WARP_DOCKER_TIMINGS=1\n');
   });
 
   it.each([0, 7])('keeps the CI Compose route that builds and removes its own image (status %i)', (status) => {
