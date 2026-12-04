@@ -1,0 +1,196 @@
+import { describe, expect, it } from 'vitest';
+import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts';
+import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
+import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
+import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
+import type OpticEdgeReading from '../../../../../src/domain/api/OpticEdgeReading.ts';
+import type OpticReceipt from '../../../../../src/domain/api/OpticReceipt.ts';
+import type PageContinuation from '../../../../../src/domain/api/PageContinuation.ts';
+import PageSize from '../../../../../src/domain/api/PageSize.ts';
+import Purpose from '../../../../../src/domain/api/Purpose.ts';
+import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
+import RefusedObservationReceipt from '../../../../../src/domain/api/RefusedObservationReceipt.ts';
+import TraversalAperture from '../../../../../src/domain/api/TraversalAperture.ts';
+import TraversalDirection from '../../../../../src/domain/api/TraversalDirection.ts';
+import TraversalQuestion from '../../../../../src/domain/api/TraversalQuestion.ts';
+import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts';
+import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
+import type WarpReadRequest from '../../../../../src/domain/api/WarpReadRequest.ts';
+import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
+import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
+import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
+import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
+import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
+import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
+import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
+import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
+import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
+
+/**
+ * #1052, traversal ruling 4: the port sees the whole aperture on every page, and a grant that
+ * authorizes less than the requested aperture refuses the read before anything is read. Effective
+ * aperture = requested aperture ∩ authorized aperture.
+ */
+const OBSERVER = ObserverIdentity.of('person', 'reader');
+const PURPOSE = Purpose.of('tasks', 'display', 1);
+
+/** Gives each read in turn the next decision of `decisions`; the last one repeats. */
+class Access extends WarpAccessPort {
+  readonly asked: WarpReadRequest[] = [];
+  readonly #decisions: readonly (TraversalAperture | null | 'deny')[];
+
+  constructor(decisions: readonly (TraversalAperture | null | 'deny')[] = [null]) {
+    super();
+    this.#decisions = decisions;
+  }
+
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpAccessDenied> {
+    const decision = this.#decisions[Math.min(this.asked.length, this.#decisions.length - 1)] ?? null;
+    this.asked.push(request);
+    if (decision === 'deny') {
+      return Promise.resolve(new WarpAccessDenied('revoked'));
+    }
+    const budget = ReadBudget.of({ records: 1000, bytes: 4096, work: 1 });
+    return Promise.resolve(new WarpReadGrant({ authority: 'reader', budget, aperture: decision }));
+  }
+
+  override authorizeWrite(): Promise<WarpAccessDenied> {
+    return Promise.resolve(new WarpAccessDenied('read only'));
+  }
+}
+
+type Page = { readonly readings: OpticEdgeReading[]; readonly receipt: OpticReceipt };
+
+/** `a` links to `b` and `c`; `b` links to `d` with label `secret`. */
+function feed(): MemoryConeFeed {
+  const graph = new MemoryConeFeed('graph');
+  let counter = 0;
+  const ops: PatchOp[] = ['a', 'b', 'c', 'd'].map((node) => new NodeAdd(node, new Dot('alice', ++counter)));
+  ops.push(new EdgeAdd({ from: 'a', to: 'b', label: 'links', dot: new Dot('alice', ++counter) }));
+  ops.push(new EdgeAdd({ from: 'a', to: 'c', label: 'links', dot: new Dot('alice', ++counter) }));
+  ops.push(new EdgeAdd({ from: 'b', to: 'd', label: 'secret', dot: new Dot('alice', ++counter) }));
+  graph.append('alice', ops);
+  return graph;
+}
+
+/** The executor, and how many times it opened the cone. */
+function setup(access: Access): { readonly executor: ConeReadExecutor; readonly opened: () => number } {
+  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed: feed() });
+  let opened = 0;
+  const executor = new ConeReadExecutor({ graph: 'graph', access, cone: async () => { opened += 1; return await Promise.resolve(basis); } });
+  return { executor, opened: () => opened };
+}
+
+function aperture(bounds: { readonly maxDepth: number; readonly direction?: TraversalDirection; readonly labels?: readonly string[]; readonly origin?: string }): TraversalAperture {
+  return TraversalAperture.of({ origin: 'a', ...bounds });
+}
+
+function question(asked: TraversalAperture, size = 100): TraversalQuestion {
+  return new TraversalQuestion(asked, PageSize.of(size));
+}
+
+async function page(executor: ConeReadExecutor, asked: TraversalQuestion, continuation: PageContinuation | null = null): Promise<Page> {
+  const observation = await executor.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: asked, continuation });
+  const readings: OpticEdgeReading[] = [];
+  for await (const reading of observation) {
+    readings.push(edgeReadingOf(reading));
+  }
+  return { readings, receipt: await observation.receipt };
+}
+
+function continuationOf(receipt: OpticReceipt): PageContinuation {
+  if (!(receipt instanceof CompletedObservationReceipt) || !(receipt.coverage instanceof ContinuedCoverage)) {
+    throw new TypeError('expected a continued page');
+  }
+  return receipt.coverage.continuation;
+}
+
+const NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
+
+describe('ConeReadExecutor authorizes the whole traversal aperture', () => {
+  it('shows the port the origin, maxDepth, direction and labels on every page, including resumes', async () => {
+    const access = new Access();
+    const { executor } = setup(access);
+    const asked = aperture({ maxDepth: 2, direction: TraversalDirection.OUT, labels: ['secret', 'links'] });
+
+    const first = await page(executor, question(asked, 1));
+    await page(executor, question(asked, 1), continuationOf(first.receipt));
+
+    expect(access.asked).toHaveLength(2);
+    for (const request of access.asked) {
+      expect(request).toMatchObject({ question: 'node.traverse/v1', subject: 'a', key: null, edge: null });
+      expect(request.aperture?.equals(asked)).toBe(true);
+    }
+  });
+
+  it('evaluates the request when the grant names no aperture or a wider one', async () => {
+    const wider = aperture({ maxDepth: 5, direction: TraversalDirection.BOTH });
+
+    for (const decision of [null, wider]) {
+      const { readings, receipt } = await page(setup(new Access([decision])).executor, question(aperture({ maxDepth: 2 })));
+      expect(readings.map((reading) => reading.to)).toEqual(['b', 'c', 'd']);
+      expect(receipt instanceof CompletedObservationReceipt ? receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+    }
+  });
+
+  it.each([
+    { why: 'a smaller depth', authorized: aperture({ maxDepth: 1 }) },
+    { why: 'another direction', authorized: aperture({ maxDepth: 2, direction: TraversalDirection.IN }) },
+    { why: 'only some labels', authorized: aperture({ maxDepth: 2, labels: ['links'] }) },
+    { why: 'another origin', authorized: aperture({ maxDepth: 2, origin: 'b' }) },
+  ])('refuses before reading when the grant authorizes $why, rather than truncating the walk', async ({ authorized }) => {
+    const { executor, opened } = setup(new Access([authorized]));
+
+    const { readings, receipt } = await page(executor, question(aperture({ maxDepth: 2 })));
+
+    expect(readings).toEqual([]);
+    expect(receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(receipt).toMatchObject({ cause: NOT_AUTHORIZED, records: 0 });
+    expect(opened()).toBe(0);
+  });
+
+  it('refuses a resume whose new grant narrows the aperture, and keeps what the session spent', async () => {
+    const { executor } = setup(new Access([null, aperture({ maxDepth: 1 })]));
+    const asked = question(aperture({ maxDepth: 2 }), 1);
+
+    const first = await page(executor, asked);
+    const second = await page(executor, asked, continuationOf(first.receipt));
+
+    expect(second.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(second.receipt).toMatchObject({ cause: NOT_AUTHORIZED, records: 0, aggregate: first.receipt.aggregate });
+  });
+
+  it('refuses a resume after access is revoked', async () => {
+    const { executor } = setup(new Access([null, 'deny']));
+    const asked = question(aperture({ maxDepth: 2 }), 1);
+
+    const first = await page(executor, asked);
+    const second = await page(executor, asked, continuationOf(first.receipt));
+
+    expect(second.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(second.receipt.cause).toBe('access-denied: revoked');
+  });
+
+  it.each([
+    { why: 'a deeper horizon', changed: aperture({ maxDepth: 3 }) },
+    { why: 'another direction', changed: aperture({ maxDepth: 2, direction: TraversalDirection.BOTH }) },
+    { why: 'a label filter', changed: aperture({ maxDepth: 2, labels: ['links'] }) },
+  ])('refuses a continuation that asks $why than the first page', async ({ changed }) => {
+    const { executor } = setup(new Access());
+
+    const first = await page(executor, question(aperture({ maxDepth: 2 }), 1));
+    const resumed = await page(executor, question(changed, 1), continuationOf(first.receipt));
+
+    expect(resumed.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(resumed.receipt.cause).toBe('continuation-binding-mismatch');
+  });
+
+  it('keeps a structure the filter excludes out of readings, depths and records: a secret edge is never read', async () => {
+    const { executor } = setup(new Access());
+
+    const filtered = await page(executor, question(aperture({ maxDepth: 3, labels: ['links'] })));
+
+    expect(filtered.readings.map((reading) => `${reading.from}>${reading.to}:${reading.label}@${String(reading.depth)}`)).toEqual(['a>b:links@1', 'a>c:links@1']);
+  });
+});

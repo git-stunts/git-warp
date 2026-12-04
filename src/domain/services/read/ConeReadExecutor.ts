@@ -21,17 +21,25 @@ import ConeExactReader, { type ExactQuestion } from './ConeExactReader.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
 import readingByteSize from './ReadingByteSize.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
-import readQuestionTarget from './ReadQuestionTarget.ts';
+import readQuestionTarget, { type AnswerableQuestion } from './ReadQuestionTarget.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
-import ReadPageSession from './ReadPageSession.ts';
+import type { default as ReadPageSession, SessionPageRun } from './ReadPageSession.ts';
 import ReadPageSessions from './ReadPageSessions.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
-import EdgesAroundExecution from './EdgesAroundExecution.ts';
+import ConeNeighbourhoodPager from './ConeNeighbourhoodPager.ts';
+import ConeTraversalPager from './ConeTraversalPager.ts';
+import EdgesAroundRule from './EdgesAroundRule.ts';
+import EffectiveAperture from './EffectiveAperture.ts';
+import PagerSession from './PagerSession.ts';
+import TraversalCursor from './TraversalCursor.ts';
 import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type PageContinuation from '../../api/PageContinuation.ts';
+import PagedOpticQuestion from '../../api/PagedOpticQuestion.ts';
 import ReadAccounting from '../../api/ReadAccounting.ts';
+import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
 const BINDING_MISMATCH = 'continuation-binding-mismatch';
+const APERTURE_NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
 
 export type ConeReadRequest = {
   readonly observer: ObserverIdentity;
@@ -41,6 +49,23 @@ export type ConeReadRequest = {
   /** The continuation of a paged read this read resumes; omitted or null for a first read. */
   readonly continuation?: PageContinuation | null;
   readonly onSettled?: () => void;
+};
+
+/** One read before access decides it. */
+type AdmissionRead = {
+  readonly continuation: PageContinuation | null;
+  readonly question: AnswerableQuestion;
+  readonly request: WarpReadRequest;
+  readonly receipt: ObservationReceipts;
+};
+
+/** One read access granted, and the session it resumes, if any. */
+type GrantedRead = {
+  readonly request: WarpReadRequest;
+  readonly question: AnswerableQuestion;
+  readonly grant: WarpReadGrant;
+  readonly receipt: ObservationReceipts;
+  readonly resumed: ReadPageSession | null;
 };
 
 type ExactRun = {
@@ -81,11 +106,11 @@ export default class ConeReadExecutor {
   async read(asked: ConeReadRequest): Promise<OpticObservation> {
     const { onSettled, question } = asked;
     if (!answerable(question)) {
-      throw new OpticQuestionError('A cone read answers a node, node property, edge or edges-around question');
+      throw new OpticQuestionError('A cone read answers a node, node property, edge, edges-around or traversal question');
     }
     const request = this.#fixed(asked, question);
     const receipt = new ObservationReceipts(request);
-    const admitted = await this.#admitted(asked.continuation ?? null, request, receipt);
+    const admitted = await this.#admitted({ continuation: asked.continuation ?? null, question, request, receipt });
     if (admitted instanceof OpticReceipt) {
       return new OpticObservation(admitted, onSettled);
     }
@@ -94,18 +119,25 @@ export default class ConeReadExecutor {
 
   /**
    * The grant and the resumed session of a read, or its refusal. A refused resume carries
-   * what its session spent before it.
+   * what its session spent before it. Every traversal page, first or resumed, is refused here,
+   * before the basis is touched, unless its grant authorizes the whole requested aperture.
    */
-  async #admitted(continuation: PageContinuation | null, request: WarpReadRequest, receipt: ObservationReceipts): Promise<OpticReceipt | { readonly grant: WarpReadGrant; readonly resumed: ReadPageSession | null }> {
-    const resumed = this.#resumed(continuation, request);
+  async #admitted(read: AdmissionRead): Promise<OpticReceipt | { readonly grant: WarpReadGrant; readonly resumed: ReadPageSession | null }> {
+    const resumed = this.#resumed(read.continuation, read.request);
     if (resumed instanceof ReadPageRefusal) {
-      return receipt.refused(resumed.cause, resumed.spent);
+      return read.receipt.refused(resumed.cause, resumed.spent);
     }
-    const grant = await this.#access.authorizeRead(request);
+    const grant = await this.#authorized(read, resumed === null ? null : resumed.spent);
+    return grant instanceof OpticReceipt ? grant : { grant, resumed };
+  }
+
+  /** The grant of a read, or its refusal, which carries `spent`: what a resumed session spent before it. */
+  async #authorized(read: AdmissionRead, spent: ReadAccounting | null): Promise<WarpReadGrant | OpticReceipt> {
+    const grant = await this.#access.authorizeRead(read.request);
     if (!(grant instanceof WarpReadGrant)) {
-      return receipt.refused(deniedCause(grant), resumed?.spent ?? null);
+      return read.receipt.refused(deniedCause(grant), spent);
     }
-    return { grant, resumed };
+    return authorizesAperture(read.question, grant) ? grant : read.receipt.refused(APERTURE_NOT_AUTHORIZED, spent);
   }
 
   /** Ends every pagination session: a later resume is refused without reading. */
@@ -125,35 +157,37 @@ export default class ConeReadExecutor {
     return new ReadPageRefusal(BINDING_MISMATCH, session.spent);
   }
 
-  async #granted(run: {
-    readonly request: WarpReadRequest;
-    readonly question: ExactQuestion | EdgesAroundQuestion;
-    readonly grant: WarpReadGrant;
-    readonly receipt: ObservationReceipts;
-    readonly resumed: ReadPageSession | null;
-  }, onSettled?: () => void): Promise<OpticObservation> {
-    const { request, question, grant, receipt, resumed } = run;
-    if (resumed !== null && question instanceof EdgesAroundQuestion) {
-      return new OpticObservation(this.#page({ question, grant, session: resumed, receipt }), onSettled);
+  async #granted(run: GrantedRead, onSettled?: () => void): Promise<OpticObservation> {
+    const { question, receipt, resumed } = run;
+    if (resumed !== null && question instanceof PagedOpticQuestion) {
+      return new OpticObservation(resumed.execution(this.#pageRun({ ...run, question, first: resumed.request })), onSettled);
     }
     const opened = await this.#basis(receipt, onSettled);
-    if (opened instanceof OpticObservation) {
-      return opened;
-    }
-    if (question instanceof EdgesAroundQuestion) {
-      const session = new ReadPageSession({ request, ...opened, budget: grant.budget, spent: ReadAccounting.NONE, cursor: ConeNeighbourhoodCursor.START });
-      return new OpticObservation(this.#page({ question, grant, session, receipt }), onSettled);
-    }
-    return new OpticObservation(this.#execution({ request, question, grant, ...opened, receipt }), onSettled);
+    return opened instanceof OpticObservation ? opened : new OpticObservation(this.#firstPage(run, opened), onSettled);
   }
 
-  /** One page under `grant`, the grant access gave this read: the first one, or a resume's new one. */
-  #page(page: { readonly question: EdgesAroundQuestion; readonly grant: WarpReadGrant; readonly session: ReadPageSession; readonly receipt: ObservationReceipts }): OpticExecution {
-    const { question, grant, session, receipt } = page;
-    return new EdgesAroundExecution({
-      question, grant: grant.budget, session, sessions: this.#sessions, receipt,
-      reportDefect: (error: Error) => { this.#reportDefect(session.request, error); },
-    });
+  /** The first read of a question: the first page of a paged question, which starts its session, or an exact answer. */
+  #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): OpticExecution {
+    const { request, question, grant } = run;
+    const first = { request, budget: grant.budget, spent: ReadAccounting.NONE };
+    if (question instanceof EdgesAroundQuestion) {
+      const pager = new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
+      return new PagerSession({ ...first, cursor: ConeNeighbourhoodCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+    }
+    if (question instanceof TraversalQuestion) {
+      const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture });
+      return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+    }
+    return this.#execution({ ...run, question, ...opened });
+  }
+
+  /** What one page needs under `grant`, the grant access gave this read: the first one, or a resume's new one. */
+  #pageRun(page: { readonly question: PagedOpticQuestion; readonly grant: WarpReadGrant; readonly receipt: ObservationReceipts; readonly first: WarpReadRequest }): SessionPageRun {
+    const { question, grant, receipt, first } = page;
+    return {
+      pageSize: question.pageSize, grant: grant.budget, sessions: this.#sessions, receipt,
+      reportDefect: (error: Error) => { this.#reportDefect(first, error); },
+    };
   }
 
   /** Opens the cone and fixes the read's basis, or settles the read as failed. */
@@ -175,7 +209,7 @@ export default class ConeReadExecutor {
    * request, and the read answers it, so a caller that changes its question object afterwards
    * changes nothing.
    */
-  #fixed(asked: ConeReadRequest, question: ExactQuestion | EdgesAroundQuestion): WarpReadRequest {
+  #fixed(asked: ConeReadRequest, question: AnswerableQuestion): WarpReadRequest {
     const { observer, purpose, budget } = asked;
     const target = readQuestionTarget(question);
     return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: question.name, ...target, budget });
@@ -252,8 +286,16 @@ async function exactReading(run: ExactRun): Promise<OpticReading | OpticEdgeRead
   }
 }
 
-function answerable(question: OpticQuestion): question is ExactQuestion | EdgesAroundQuestion {
-  return ConeExactReader.answers(question) || question instanceof EdgesAroundQuestion;
+function answerable(question: OpticQuestion): question is AnswerableQuestion {
+  return ConeExactReader.answers(question) || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
+}
+
+/**
+ * Whether `grant` authorizes everything `question` asks. Only a traversal names an aperture:
+ * its grant must authorize the whole requested aperture (requested ∩ authorized = requested).
+ */
+function authorizesAperture(question: AnswerableQuestion, grant: WarpReadGrant): boolean {
+  return !(question instanceof TraversalQuestion) || new EffectiveAperture(question.aperture, grant.aperture).evaluable() !== null;
 }
 
 function deniedCause(decision: WarpAccessDenied | WarpReadGrant): string {

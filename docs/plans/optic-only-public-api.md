@@ -184,7 +184,7 @@ observer's default. Neither method can silently widen access.
 | Property | `node(id).prop(key)` | Exactly one present/absent result when the question is decidable |
 | Edge presence/property | `edge(id)` / `edge(id).prop(key)` | Same bounded semantics as node questions |
 | Neighborhood | `node(id).neighbors().page(size)` | Stream one bounded page; the receipt supplies coverage and any continuation |
-| Traversal | `node(id).traverse().page(size)` | Stream one bounded traversal page; no implicit exhaustive expansion |
+| Traversal | `node(id).traverse({ maxDepth, direction, labels }).page(size)` | Stream one bounded breadth-first page of edge readings with their depth; `maxDepth` is required, and the access boundary decides the whole aperture; no implicit exhaustive expansion |
 | Content | `node(id).content()` / `edge(id).content()` | Bounded metadata/readings and authorized byte streams; no whole-blob collector |
 | Entity inventory | `entities()` | Stream admitted occurrences at one fixed observation basis |
 | Generated structural observer | `witness(observer)` | Use the plan's declared cardinality, purpose, support requirements, and version |

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import ObserverIdentity from '../../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../../src/domain/api/ReadBudget.ts';
+import TraversalAperture from '../../../../src/domain/api/TraversalAperture.ts';
+import TraversalDirection from '../../../../src/domain/api/TraversalDirection.ts';
 import WarpReadRequest from '../../../../src/domain/api/WarpReadRequest.ts';
 import WarpReadRequestError from '../../../../src/domain/errors/WarpReadRequestError.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
@@ -112,5 +114,29 @@ describe('WarpReadRequest for an edge question (decision D1)', () => {
     expect(() => new WarpReadRequest({ ...asked, edge: { ...edge, label: '' } })).toThrow(WarpReadRequestError);
     expect(() => new WarpReadRequest({ ...asked, edge: { ...edge, from: '' } })).toThrow(WarpReadRequestError);
     expect(() => new WarpReadRequest({ ...asked, edge: { ...edge, to: '' } })).toThrow(WarpReadRequestError);
+  });
+});
+
+describe('WarpReadRequest for a traversal question (#1052, traversal ruling 4)', () => {
+  const observer = ObserverIdentity.of('audit', 'agent-1');
+  const purpose = Purpose.of('audit', 'incident-investigation', 1);
+  const aperture = TraversalAperture.of({ origin: 'task:1', maxDepth: 2, direction: TraversalDirection.BOTH, labels: ['blocks'] });
+  const asked = { graph: 'graph-1', observer, purpose, question: 'node.traverse/v1', subject: 'task:1', key: null, aperture, budget: null };
+
+  it('shows the port the whole aperture: origin, maxDepth, direction and labels', () => {
+    expect(new WarpReadRequest(asked)).toMatchObject({ subject: 'task:1', key: null, edge: null, aperture });
+  });
+
+  it('names no aperture for any other question', () => {
+    expect(new WarpReadRequest({ ...asked, question: 'node.presence/v1', aperture: null }).aperture).toBeNull();
+    expect(new WarpReadRequest({ graph: 'graph-1', observer, purpose, question: 'node.presence/v1', subject: 'task:1', key: null, budget: null }).aperture).toBeNull();
+  });
+
+  it('refuses an aperture that is not a TraversalAperture, starts elsewhere, or comes with a key or an edge', () => {
+    // @ts-expect-error An aperture is a TraversalAperture
+    expect(() => new WarpReadRequest({ ...asked, aperture: { origin: 'task:1', maxDepth: 2 } })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, subject: 'task:2' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, key: 'title' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, subject: null, edge: { from: 'task:1', to: 'task:2', label: 'blocks' } })).toThrow(WarpReadRequestError);
   });
 });

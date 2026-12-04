@@ -1,6 +1,6 @@
 import OpticQuestion from './OpticQuestion.ts';
+import PagedOpticQuestion from './PagedOpticQuestion.ts';
 import PageSize from './PageSize.ts';
-import PageSizeError from '../errors/PageSizeError.ts';
 
 const EDGES_AROUND_QUESTION = 'node.edges-around/v1';
 
@@ -9,18 +9,17 @@ const EDGES_AROUND_QUESTION = 'node.edges-around/v1';
  * edge, outgoing or incoming, is one `OpticEdgeReading`. A page holds at most `pageSize`
  * readings; a completed page that did not reach the end carries a continuation.
  */
-export default class EdgesAroundQuestion extends OpticQuestion {
+export default class EdgesAroundQuestion extends PagedOpticQuestion {
   readonly name = EDGES_AROUND_QUESTION;
   readonly subject: string;
-  readonly pageSize: PageSize;
 
   constructor(subject: string, pageSize: PageSize = PageSize.DEFAULT) {
-    super();
+    super(pageSize);
     this.subject = OpticQuestion.requireName(subject, 'An edges-around question needs a subject');
-    if (!(pageSize instanceof PageSize)) {
-      throw new PageSizeError('An edges-around question needs a PageSize');
-    }
-    this.pageSize = pageSize;
     Object.freeze(this);
+  }
+
+  withPageSize(pageSize: PageSize): EdgesAroundQuestion {
+    return new EdgesAroundQuestion(this.subject, pageSize);
   }
 }

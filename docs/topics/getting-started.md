@@ -148,7 +148,16 @@ the pages read so far. A refused resume counts no page. When this `Warp` issued 
 continuation, the receipt reports the `aggregate` of the receipt that issued it, a snapshot that
 a later page can exceed. A continuation from another `Warp` reports the default of one page with
 zero records. Edge readings carry no value, so an `edgesAround` page reports
-`bytes: 0`, and the `bytes` limit does not end it. Generated Observers read through
+`bytes: 0`, and the `bytes` limit does not end it.
+`Optic(view).forPurpose(purpose).node(id).traverse({ maxDepth: 2 }).page(PageSize.of(50)).read()`
+reads one page of a breadth-first traversal from a node. `maxDepth` is required.
+`direction` is `TraversalDirection.OUT` (the default), `IN` or `BOTH`, and `labels` limits
+the edge labels the traversal follows. Each edge the traversal reaches is one
+`OpticEdgeReading` whose `depth` is the depth of the node that found it, plus one. Each
+node is expanded once, and each edge is emitted once, also an edge back to a node already
+reached. Traversal pages follow the same continuation and budget rules as `edgesAround`.
+Reaching `maxDepth` completes the read. When the records run out first, the read ends with
+a `BudgetExhaustedObservationReceipt`. Generated Observers read through
 `Runtime.open()`, `runtime.lane()` and `lane.observe()` until the rest of
 [#1052](https://github.com/git-stunts/git-warp/issues/1052) lands. A Lane has no writes.
 
@@ -159,7 +168,13 @@ For `edgesAround`, the port sees only the question `node.edges-around/v1` and
 the centre node as `subject`. It does not see each edge or neighbour, so it
 cannot refuse one edge of the page. A `node.edges-around/v1` grant discloses
 the ID, label and liveness of each neighbour of the centre node. An
-`edge.presence/v1` grant discloses whether both endpoints are alive. Decide on
+`edge.presence/v1` grant discloses whether both endpoints are alive. For a
+traversal, the port sees the question `node.traverse/v1`, the origin as `subject`
+and the whole `aperture`: origin, `maxDepth`, direction and labels. It sees them
+on every page. A `node.traverse/v1` grant discloses every edge that aperture
+admits, with its depth. To authorize less, set the grant's `aperture` to the
+aperture you allow. If that aperture does not cover the whole request, the read
+is refused before it reads anything. It never answers a narrower question. Decide on
 `question` as well as on `subject`. A reading larger than the granted `bytes` limit ends the read
 with a `BudgetExhaustedObservationReceipt`. The size of a reading includes the
 values in its `RegisterPlurality`. The `work` limit is validated but not
