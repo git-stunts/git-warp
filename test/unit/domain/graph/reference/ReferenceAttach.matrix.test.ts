@@ -9,7 +9,7 @@ import type { ReferenceOwner } from '../../../../../src/domain/graph/reference/O
 import ReferenceAttach from '../../../../../src/domain/types/ops/ReferenceAttach.ts';
 import { applyWithReceipt } from '../../../../../src/domain/services/JoinReducer.ts';
 import { live, NEWER_PIN, owned } from '../../../../helpers/graphReferenceFixtures.ts';
-import { apply, node, seeded, SLOT_NAME, summary, writer, written, type Written } from './referenceAttachHarness.ts';
+import { apply, node, OPEN_GATE, seeded, SLOT_NAME, summary, writer, written, type Written } from './referenceAttachHarness.ts';
 
 const ALICE = node('user:alice');
 const EDGE = EdgeRecord.fromLegacyEdge({ from: 'user:alice', to: 'user:bob', label: 'follows' });
@@ -36,6 +36,15 @@ function refusalOf(action: () => unknown): string | null {
     action();
   } catch (error) {
     return error instanceof ReferenceOwnershipError ? error.refusal.reason : 'other';
+  }
+  return null;
+}
+
+function unobservedCodeOf(action: () => unknown): string | null {
+  try {
+    action();
+  } catch (error) {
+    return error instanceof GraphReferenceError ? error.code : 'other';
   }
   return null;
 }
@@ -121,6 +130,30 @@ describe('ReferenceAttach M7 convergence matrix (#1200 ruling)', () => {
     expect(state.references.facts().size).toBe(1);
   });
 
+  it.each([
+    ['owned (gate forced open)', () => owned('team/x'), OPEN_GATE],
+    ['live', () => live('team/x'), OwnedReferenceActivation.CURRENT],
+  ])('remove then attach in one local transaction is atomic (%s): the removed owner is unobserved and the attach records nothing', (_label, reference, gate) => {
+    const base = seeded(['user:alice']);
+    const builder = writer('bob', base, gate).removeNode('user:alice');
+    expect(unobservedCodeOf(() => builder.attachReference(ALICE, SLOT_NAME, reference()))).toBe('E_GRAPH_REFERENCE_OWNER_UNOBSERVED');
+    const patch = written(builder);
+    expect(patch.patch.ops.map((op) => op.type)).toEqual(['NodeRemove']);
+    const state = apply(base, patch);
+    expect(state.hasNodeRecord('user:alice')).toBe(false);
+    expect(state.references.isEmpty).toBe(true);
+  });
+
+  it.each([
+    ['owned (gate forced open)', () => owned('team/x'), OPEN_GATE],
+    ['live', () => live('team/x'), OwnedReferenceActivation.CURRENT],
+  ])('removing an endpoint then attaching to its edge in one local transaction is refused (%s)', (_label, reference, gate) => {
+    const base = seeded(['user:alice', 'user:bob'], [EDGE]);
+    const builder = writer('bob', base, gate).removeNode('user:bob');
+    expect(unobservedCodeOf(() => builder.attachReference(EDGE, SLOT_NAME, reference()))).toBe('E_GRAPH_REFERENCE_OWNER_UNOBSERVED');
+    expect(written(builder).patch.ops.some((op) => op instanceof ReferenceAttach)).toBe(false);
+  });
+
   it('duplicate patch replay is idempotent and adds no dots', () => {
     const base = seeded(['user:alice']);
     const attach = written(writer('bob', base).attachReference(ALICE, SLOT_NAME, owned('team/x')));
@@ -172,17 +205,29 @@ describe('ReferenceAttach M7 convergence matrix (#1200 ruling)', () => {
 });
 
 describe('ReferenceAttach incarnation and restoration', () => {
-  it('a reused identifier does not move an ownership fact to the new incarnation', () => {
+  it.each([
+    ['re-add applied before the attach', 'readd-first'],
+    ['re-add applied after the attach', 'attach-first'],
+  ])('a reused identifier does not move an ownership fact to the new incarnation (%s)', (_label, order) => {
     const base = seeded(['user:alice']);
     const attach = written(writer('bob', base).attachReference(ALICE, SLOT_NAME, owned('team/x')));
     const removed = apply(base, written(writer('carol', base).removeNode('user:alice')));
     const readd = written(writer('dave', removed).addNode('user:alice'));
-    const state = apply(removed, attach, readd);
+    const state = order === 'readd-first' ? apply(removed, readd, attach) : apply(removed, attach, readd);
     const [fact] = state.references.facts().facts();
-    const incarnation = state.references.incarnation(fact!.attachment);
     const readdDot = readd.patch.ops.find((op) => op.type === 'NodeAdd');
-    expect(incarnation).not.toContain(readdDot !== undefined && 'dot' in readdDot ? encodeDot(readdDot.dot) : 'missing');
-    expect(incarnation.length).toBeGreaterThan(0);
+    const op = attach.patch.ops.find((candidate) => candidate instanceof ReferenceAttach);
+    if (fact === undefined || readdDot === undefined || !('dot' in readdDot) || !(op instanceof ReferenceAttach)) {
+      throw new Error('fixture is missing the fact, the re-add dot or the attach');
+    }
+    // The fact binds the incarnation the attach observed plus its own reassertion dots, whatever is alive at apply time.
+    const incarnation = state.references.incarnation(fact.attachment);
+    expect(incarnation).not.toContain(encodeDot(readdDot.dot));
+    expect([...incarnation].sort()).toEqual([...op.observed, ...op.dots.map((dot) => encodeDot(dot))].sort());
+    // The reassertion and the re-add both keep the identifier alive, and the fact still guards it.
+    expect([...state.nodeAlive.getDots('user:alice')]).toEqual(expect.arrayContaining([encodeDot(readdDot.dot), ...op.dots.map((dot) => encodeDot(dot))]));
+    expect(summary(state, [ALICE])).toContain('slot owned team/x x1 shadow undefined');
+    expect(refusalOf(() => writer('erin', state).removeNode('user:alice'))).toBe(OWNERSHIP_CHANGE_REFUSALS.OWNER_REMOVAL);
   });
 
   it('reassertion does not restore an observed-removed incident edge, and an unobserved concurrent edge keeps its own add-wins dot', () => {

@@ -36,6 +36,8 @@ export type PatchBuilderReferenceContext = {
   readonly getWriteBasis: () => WriteBasis | null;
   /** True when this write added the node or edge with this membership key. */
   readonly addedInWrite: (element: string) => boolean;
+  /** True when this write removed the node or edge with this membership key. */
+  readonly removedInWrite: (element: string) => boolean;
   /** The encoded add dots this write issued for the element with this membership key. */
   readonly inWriteDots: (element: string) => readonly string[];
   /** Issues one fresh dot of this writer and includes it in the patch context. */
@@ -47,7 +49,7 @@ export type PatchBuilderReferenceContext = {
  *
  * It lowers `attachReference` into a {@link ReferenceAttach}, after the local
  * admission checks: a valid reference, the activation gate, an owner that the
- * write observes, no change to a slot that holds an ownership fact, and no
+ * write observes and has not removed earlier, no change to a slot that holds an ownership fact, and no
  * self-ownership. It also judges every removal of the write against the
  * ownership facts that the write observes, including the facts that the
  * write itself attaches. A refused call records nothing.
@@ -131,6 +133,7 @@ export default class PatchBuilderReferenceRuntime {
     const state = this.#context.getSnapshotState();
     const basis = this.#context.getWriteBasis();
     this.#requireObserved(owner, state, basis);
+    this.#requireNotRemovedInWrite(owner, elements);
     const observed = new Set<string>();
     for (const [index, element] of elements.entries()) {
       const isEdge = closure.edge !== null && index === elements.length - 1;
@@ -146,6 +149,15 @@ export default class PatchBuilderReferenceRuntime {
     const seen = isVisible(owner, state) || basisSees(owner, basis);
     if (!seen && !this.#context.addedInWrite(PatchBuilderReferenceRuntime.elementOf(owner))) {
       throw new GraphReferenceError('attachReference needs an owner that the write observes', 'E_GRAPH_REFERENCE_OWNER_UNOBSERVED', {
+        context: { owner: owner.id.toString() },
+      });
+    }
+  }
+
+  /** Refuses an owner whose closure (the node, or the edge and its endpoints) this write removed earlier: the write no longer observes it. */
+  #requireNotRemovedInWrite(owner: ReferenceOwner, elements: readonly string[]): void {
+    if (elements.some((element) => this.#context.removedInWrite(element))) {
+      throw new GraphReferenceError('attachReference needs an owner that the write has not removed', 'E_GRAPH_REFERENCE_OWNER_UNOBSERVED', {
         context: { owner: owner.id.toString() },
       });
     }

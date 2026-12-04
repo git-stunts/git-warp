@@ -139,6 +139,7 @@ export class PatchBuilder {
       graphName: this._graphName, activation: options.referenceActivation ?? OwnedReferenceActivation.CURRENT,
       getSnapshotState: () => this._getSnapshotState(), getWriteBasis: () => this._removalBasis,
       addedInWrite: (element) => this._nodesAdded.has(element) || this._edgesAdded.has(element),
+      removedInWrite: (element) => this._nodesRemoved.has(element) || this._edgesRemoved.has(element),
       inWriteDots: (element) => [...this._nodeAddDots.of(element), ...this._edgeAddDots.of(element)],
       mint: () => { const dot = this._dotMint.issue(); this._vv.include(dot); return dot; },
     });
