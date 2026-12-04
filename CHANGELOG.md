@@ -777,6 +777,46 @@ that the maintainer accepted for this release
   again from the writer chains. A revert does not undo layout 5: older code refuses a layout-5 head,
   so a revert needs the same deletion. No published release wrote layout 4. See
   [Selection blocks](docs/topics/retained-manifests.md#selection-blocks).
+- Add internal edge indexes by direction and label to the selection plane
+  ([#816](https://github.com/git-stunts/git-warp/issues/816), slice S2). No public API exposes
+  them yet. Three edge indexes replace the adjacency pages: `out/<node>`, `in/<node>` and
+  `label/<label>`, kept in the same blocks and directories as the liveness index. Each holds the
+  representatives of its edges: the least add-dot of each writer that added the edge, which in a
+  normal history is the writer's first add of it
+  ([#1288](https://github.com/git-stunts/git-warp/issues/1288)). A writer's later re-adds of an
+  edge it already added change only the liveness index. A smaller add-dot that arrives later (a
+  reused counter, or another writer's patch that carried the dot) replaces the larger one, so every
+  fold order gives each block the same members. Node records no longer carry degrees, so an edge
+  add no longer rewrites its two endpoint node records. A neighbourhood read resolves each member
+  of the marked blocks through the dot address pages to every edge its dot tagged, keeps the edges
+  incident to the node, and opens their records, which decide liveness; a legacy dot that tagged
+  two edges ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) selects both. The label index has no production reader yet. A marked block
+  that is absent or has no members, a member that no add tagged, a member none of whose edges has
+  the index's node or label, an edge whose record is absent, or a directory that ends on a full
+  page (it lost its next page) refuses with `E_CONE_RECORD_CORRUPT`. A fold that replaces a
+  representative also refuses with `E_CONE_RECORD_CORRUPT` when the dot's page does not claim the
+  dot for the edge or another edge that the dot tagged has no record, so it never drops a live
+  edge from the index. A directory whose entry
+  count is a multiple of 256 now ends with an empty page. Edge labels are the only label
+  concept; no property values are indexed in v21.0.0. On the F1 workload the whole write falls from
+  6,520.5 to 6,237.0 bytes per write (−4.35%). The added plane cost (+1,153.1) is smaller than the
+  non-plane cost it removes (−1,436.6). Every representative workload stays within the 10%
+  net-write stop: `history-8w` −25.45%, `margins` +5.01% and `edge-upsert` +8.25%. The hub diagnostics grow. At the writer limit, a newcomer
+  that sorts first writes 545,650 bytes against 186,752 (+192%), because it now rewrites three
+  directories instead of one. 4,096 successive newcomers write 2.91 times the bytes. A listed
+  writer whose first edge comes from a populated node, goes into a populated node or uses a
+  populated label also rewrites that index's directory from its entry onward, once for each
+  chunk of 65,536 of its counters that lands in that index. A writer's first add of an edge
+  that another writer added writes three more blocks, once per writer and edge. The topic page
+  gives a charging certificate for both costs. `npm run test:selection-cost -- <baseline-ref>` prints
+  this cost displacement ledger for each workload, with directory pages rewritten, directory
+  bytes, index block bytes and write latency as separate figures. A regression fixture holds the
+  directory pages that a newcomer, a listed writer in its own blocks, a listed writer's first
+  edge into a populated index, a new block and a new chunk rewrite. The record trie moves to
+  layout 6. A layout-5 cone head refuses with `E_CONE_LAYOUT_UNSUPPORTED` and needs the same
+  deletion of the lane's clone-local cone refs as layout 4. No published release wrote layout 5.
+  A revert does not undo layout 6: older code refuses a layout-6 head, so a revert needs the same
+  deletion.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
   `warp.as(writer).execute(intent)`: cone writes through durable observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns

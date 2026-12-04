@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { LWWRegister } from '../../../../src/domain/crdt/LWW.ts';
-import ConeAdjacencyPage from '../../../../src/domain/services/cone/ConeAdjacencyPage.ts';
+import GraphOrdinal from '../../../../src/domain/retained/GraphOrdinal.ts';
+import OrdinalBitmapBlock from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import SelectionGeometry from '../../../../src/domain/retained/SelectionGeometry.ts';
+import SelectionIndex from '../../../../src/domain/retained/SelectionIndex.ts';
 import ConeDotClaim from '../../../../src/domain/services/cone/ConeDotClaim.ts';
 import ConeDotPage from '../../../../src/domain/services/cone/ConeDotPage.ts';
 import ConeEdgeRecord from '../../../../src/domain/services/cone/ConeEdgeRecord.ts';
@@ -31,7 +34,6 @@ describe('ConeRecordCborCodec', () => {
   const node = new ConeNodeRecord({
     nodeId: 'n', addDots: new Set(['w2:1', 'w1:1']), tombstones: new Set(['w1:1']), birth: event(1), clear: null,
     props: new Map<string, LWWRegister<PropValue>>([['b', new LWWRegister<PropValue>(event(3), { nested: [1, 'x', null] })], ['a', new LWWRegister<PropValue>(event(2), true)]]),
-    outDegree: 3, inDegree: 0,
   });
   const edge = new ConeEdgeRecord({
     edgeKey: encodeEdgeKey('a', 'b', 'l'), addDots: new Set(['w1:2']), tombstones: new Set<string>(), birth: event(2), remove: event(4),
@@ -40,7 +42,8 @@ describe('ConeRecordCborCodec', () => {
   const dots = ConeDotPage.empty('edge', 'w1', 0)
     .withClaim(9, ConeDotClaim.none().withOwner('e2').withOwner('e1'))
     .withClaim(2, ConeDotClaim.none().withRemover('e1'));
-  const adjacency = ConeAdjacencyPage.empty('n', 'in', 2).withEdgeKey('k2').withEdgeKey('k1');
+  const adjacency = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('in', 'n'), new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 9 }), SelectionGeometry.chunks())
+    .withOrdinal(new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 9 }));
 
   it('round-trips every record family', () => {
     const decodedNode = codec.decode(codec.encode(node));
@@ -54,7 +57,8 @@ describe('ConeRecordCborCodec', () => {
     const decodedDots = codec.decode(codec.encode(dots));
     expect(decodedEdge instanceof ConeEdgeRecord && decodedEdge.equals(edge)).toBe(true);
     expect(decodedDots instanceof ConeDotPage && decodedDots.equals(dots)).toBe(true);
-    expect(codec.decode(codec.encode(adjacency))).toEqual(adjacency);
+    const decodedAdjacency = codec.decode(codec.encode(adjacency));
+    expect(decodedAdjacency instanceof OrdinalBitmapBlock && decodedAdjacency.equals(adjacency)).toBe(true);
   });
 
   it('encodes deterministically regardless of insertion order', () => {

@@ -1,23 +1,29 @@
 import z from 'zod';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import RetainedGraphError from '../../domain/errors/RetainedGraphError.ts';
-import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../domain/retained/OrdinalBitmapBlock.ts';
+import OrdinalBitmapBlock from '../../domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../domain/retained/OrdinalChunk.ts';
 import OrdinalSegment from '../../domain/retained/OrdinalSegment.ts';
 import SelectionDirectoryEntry from '../../domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryPage from '../../domain/retained/SelectionDirectoryPage.ts';
 import SelectionGeometry from '../../domain/retained/SelectionGeometry.ts';
+import SelectionIndex from '../../domain/retained/SelectionIndex.ts';
 
 const BITS_PER_BYTE = 8;
 /** Bytes of a directory entry's block mask: 64 bits, least significant byte first. */
 const MASK_BYTES = 8;
 
+const INDEX_WIRE = z.union([
+  z.tuple([z.literal('live')]),
+  z.tuple([z.enum(['out', 'in']), z.string()]),
+  z.tuple([z.literal('label'), z.string()]),
+]);
 const BLOCK_WIRE = z.object({
-  kind: z.literal('selection-block'), index: z.literal(LIVENESS_INDEX), set: z.enum(['node', 'edge']), writer: z.string(),
+  kind: z.literal('selection-block'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), writer: z.string(),
   segment: z.number(), chunk: z.number(), block: z.number(), members: z.instanceof(Uint8Array),
 });
 const DIRECTORY_WIRE = z.object({
-  kind: z.literal('selection-directory'), index: z.literal(LIVENESS_INDEX), set: z.enum(['node', 'edge']), page: z.number(),
+  kind: z.literal('selection-directory'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), page: z.number(),
   chunks: z.array(z.tuple([z.string(), z.number(), z.number(), z.instanceof(Uint8Array)])),
 });
 
@@ -32,7 +38,8 @@ type ChunkFields = { readonly kind: 'node' | 'edge'; readonly writerId: string; 
  * bit first, is block offset `i`. One set of members always gives the same
  * bytes, and every block record has the same size. A directory entry is
  * `[writer, segment, chunk, mask]`, the mask 8 bytes, least significant byte
- * first. Only geometry version 1 is stored.
+ * first. The index is a tuple: `['live']`, `['out', node]`, `['in', node]`
+ * or `['label', label]` (S2). Only geometry version 1 is stored.
  */
 export function encodeSelectionRecord(record: OrdinalBitmapBlock | SelectionDirectoryPage): object {
   return record instanceof OrdinalBitmapBlock ? encodeBlock(record) : encodeDirectoryPage(record);
@@ -52,7 +59,7 @@ function encodeBlock(block: OrdinalBitmapBlock): object {
     bits.setUint8(offset >> 3, bits.getUint8(offset >> 3) | (1 << (offset & 7)));
   }
   return {
-    kind: 'selection-block', index: block.index, set: chunk.segment.kind, writer: chunk.segment.writerId,
+    kind: 'selection-block', index: [...block.index.parts()], set: chunk.segment.kind, writer: chunk.segment.writerId,
     segment: chunk.segment.index, chunk: chunk.index, block: block.block, members,
   };
 }
@@ -64,7 +71,7 @@ function decodeBlock(raw: unknown): OrdinalBitmapBlock | null {
   }
   const wire = parsed.data;
   const chunk = chunkOf({ kind: wire.set, writerId: wire.writer, segment: wire.segment, index: wire.chunk });
-  return new OrdinalBitmapBlock({ index: wire.index, chunk, block: wire.block, offsets: offsetsOf(wire.members, chunk.geometry) });
+  return new OrdinalBitmapBlock({ index: indexOf(wire.index), chunk, block: wire.block, offsets: offsetsOf(wire.members, chunk.geometry) });
 }
 
 /** The set bits of a block bitset, refusing any length but exactly one block's bits. */
@@ -90,7 +97,7 @@ function encodeDirectoryPage(page: SelectionDirectoryPage): object {
     requireStoredGeometry(entry.chunk.geometry);
     return [entry.chunk.segment.writerId, entry.chunk.segment.index, entry.chunk.index, maskBytes(entry.liveBlocks)];
   });
-  return { kind: 'selection-directory', index: page.index, set: page.set, page: page.pageIndex, chunks };
+  return { kind: 'selection-directory', index: [...page.index.parts()], set: page.set, page: page.pageIndex, chunks };
 }
 
 function decodeDirectoryPage(raw: unknown): SelectionDirectoryPage | null {
@@ -101,7 +108,7 @@ function decodeDirectoryPage(raw: unknown): SelectionDirectoryPage | null {
   const wire = parsed.data;
   const entries = wire.chunks.map(([writerId, segment, index, mask]) =>
     new SelectionDirectoryEntry({ chunk: chunkOf({ kind: wire.set, writerId, segment, index }), liveBlocks: maskOf(mask) }));
-  return new SelectionDirectoryPage({ index: wire.index, set: wire.set, pageIndex: wire.page, entries });
+  return new SelectionDirectoryPage({ index: indexOf(wire.index), set: wire.set, pageIndex: wire.page, entries });
 }
 
 function maskBytes(mask: bigint): Uint8Array {
@@ -113,6 +120,14 @@ function maskOf(bytes: Uint8Array): bigint {
     throw new ConeRecordError('A selection directory mask must be 8 bytes', { code: 'E_CONE_RECORD_CORRUPT', context: { bytes: bytes.byteLength } });
   }
   return bytes.reduceRight((mask, byte) => (mask << BigInt(BITS_PER_BYTE)) | BigInt(byte), 0n);
+}
+
+/** The selection index a wire tuple names. */
+function indexOf(wire: z.infer<typeof INDEX_WIRE>): SelectionIndex {
+  if (wire[0] === 'live') {
+    return SelectionIndex.liveness();
+  }
+  return wire[0] === 'label' ? SelectionIndex.label(wire[1]) : SelectionIndex.adjacency(wire[0], wire[1]);
 }
 
 function chunkOf(fields: ChunkFields): OrdinalChunk {

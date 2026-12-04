@@ -556,6 +556,25 @@ writer refs and content objects before attempting storage recovery.
 Do not move an authoritative writer ref backward without an isolated rehearsal,
 an additive recovery ref, and an exact replay plan.
 
+### A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`
+
+A clone that ran unreleased v21 code can hold a cone head in a record-trie
+layout that this build does not read. A write to that lane then throws
+`E_CONE_LAYOUT_UNSUPPORTED` and stores nothing, and nothing rebuilds the head
+automatically. To recover, delete all three sets of the lane's clone-local
+cone refs: `refs/warp/<graph>/cone/head`, every ref under
+`refs/warp/<graph>/cone/strands/`, and `refs/warp/<graph>/cone/retained`.
+Deleting only `cone/head` is not enough; the strand and retained refs refuse
+too. git-warp then folds the lane again from the writer chains, which are not
+changed. Then submit the write again. A pin made under the older layout
+refuses with `E_RETAINED_MANIFEST_MISMATCH`; pin it again, ordinals do not
+change. A revert to older code needs the same deletion. No published release
+wrote such a layout. A layout-6 head that unreleased code wrote before the
+selection rules were final reads without this refusal, but a neighbourhood
+read can refuse it with `E_CONE_RECORD_CORRUPT`; the same deletion rebuilds
+it. See
+[Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
+
 ### A removed element is alive again after sync
 
 Use this procedure when all of these are true:
