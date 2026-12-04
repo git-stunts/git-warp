@@ -5,6 +5,7 @@ import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
 import type OpticReceipt from '../../api/OpticReceipt.ts';
 import type ReadAccounting from '../../api/ReadAccounting.ts';
+import type ReadBudget from '../../api/ReadBudget.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ConeNeighbourhoodPager, { type NeighbourhoodPageEnd } from './ConeNeighbourhoodPager.ts';
 import type ObservationReceipts from './ObservationReceipts.ts';
@@ -19,6 +20,8 @@ const EDGE_PAGE_BYTES = 0;
 
 type EdgesAroundRun = {
   readonly question: EdgesAroundQuestion;
+  /** The budget access granted this page; on a resume, the new grant, not the first. */
+  readonly grant: ReadBudget;
   readonly session: ReadPageSession;
   readonly sessions: ReadPageSessions;
   readonly receipt: ObservationReceipts;
@@ -26,8 +29,9 @@ type EdgesAroundRun = {
 };
 
 /**
- * One page of an edges-around read (#1052). It reads at the session's basis, within what is
- * left of the session's record budget. It reads one edge record for each reached adjacency
+ * One page of an edges-around read (#1052). It reads at the session's basis, within the smaller
+ * of this page's granted `records` and what is left of the session's first grant: a
+ * continuation preserves progress, not permission. It reads one edge record for each reached adjacency
  * member and each edge that member names, not one for each edge. A page that stops at its size
  * with positions left completes with `ContinuedCoverage`; a page that reaches the end completes
  * with `CompleteCoverage`; a page whose next record passes the budget ends budget-exhausted,
@@ -47,7 +51,7 @@ export default class EdgesAroundExecution implements OpticExecution {
 
   constructor(run: EdgesAroundRun) {
     this.#run = run;
-    this.#meter = new ReadMeter(run.session.remainingRecords());
+    this.#meter = new ReadMeter(run.session.pageRecordLimit(run.grant));
     this.reportDefect = run.reportDefect;
     Object.freeze(this);
   }

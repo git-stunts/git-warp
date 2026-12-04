@@ -814,7 +814,12 @@ that the maintainer accepted for this release
   The `WarpReadRequest` of an `edgesAround` read names only the centre node as `subject`; the
   port does not see each edge or neighbour, and a grant discloses the ID, label and liveness
   of every neighbour.
-  The pages share the first grant's `records` limit: a page whose next record would pass it
+  A continuation preserves progress, not permission. The first grant's `records` limit caps the
+  whole paged read, and every page's records count against it. A resumed page may read at most
+  the smaller of the new grant's `records` limit and what is left of the first grant: a narrower
+  new grant caps that page, and a wider one does not extend the read. With a first grant of 100
+  records and 60 spent, a new grant of 100 or 500 lets the page read 40, and a new grant of 20
+  lets it read 20. A denied resume is refused. A page whose next record would pass its limit
   ends with a `BudgetExhaustedObservationReceipt` and no continuation. Every receipt has
   `bytes`, the bytes charged against the grant, and an `aggregate` `ReadAccounting` (`pages`,
   `records`, `bytes`) up to and including its own page. A reading is charged before it is

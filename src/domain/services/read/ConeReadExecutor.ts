@@ -134,7 +134,7 @@ export default class ConeReadExecutor {
   }, onSettled?: () => void): Promise<OpticObservation> {
     const { request, question, grant, receipt, resumed } = run;
     if (resumed !== null && question instanceof EdgesAroundQuestion) {
-      return new OpticObservation(this.#page(question, resumed, receipt), onSettled);
+      return new OpticObservation(this.#page({ question, grant, session: resumed, receipt }), onSettled);
     }
     const opened = await this.#basis(receipt, onSettled);
     if (opened instanceof OpticObservation) {
@@ -142,14 +142,16 @@ export default class ConeReadExecutor {
     }
     if (question instanceof EdgesAroundQuestion) {
       const session = new ReadPageSession({ request, ...opened, budget: grant.budget, spent: ReadAccounting.NONE, cursor: ConeNeighbourhoodCursor.START });
-      return new OpticObservation(this.#page(question, session, receipt), onSettled);
+      return new OpticObservation(this.#page({ question, grant, session, receipt }), onSettled);
     }
     return new OpticObservation(this.#execution({ request, question, grant, ...opened, receipt }), onSettled);
   }
 
-  #page(question: EdgesAroundQuestion, session: ReadPageSession, receipt: ObservationReceipts): OpticExecution {
+  /** One page under `grant`, the grant access gave this read: the first one, or a resume's new one. */
+  #page(page: { readonly question: EdgesAroundQuestion; readonly grant: WarpReadGrant; readonly session: ReadPageSession; readonly receipt: ObservationReceipts }): OpticExecution {
+    const { question, grant, session, receipt } = page;
     return new EdgesAroundExecution({
-      question, session, sessions: this.#sessions, receipt,
+      question, grant: grant.budget, session, sessions: this.#sessions, receipt,
       reportDefect: (error: Error) => { this.#reportDefect(session.request, error); },
     });
   }

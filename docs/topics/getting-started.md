@@ -133,7 +133,10 @@ edge is present. It names the edge the way `intent.edge.add` does, and emits one
 reads one page of the edges around a node. Outgoing edges come first. In each direction, edges come in the order of
 their first add-dot, by writer ID and then by counter, for every fold order. When the completed receipt's
 `coverage` is a `ContinuedCoverage`, read the next page with
-`query.resume(coverage.continuation).read()`. The receipt's `aggregate` totals
+`query.resume(coverage.continuation).read()`. A continuation preserves progress,
+not permission: each resume asks the access port again, and a resumed page may
+read at most the smaller of the new grant's `records` limit and what is left of
+the first grant's. A wider new grant does not extend the read. The receipt's `aggregate` totals
 the pages read so far. A refused resume counts no page. When this `Warp` issued the refused
 continuation, the receipt reports the `aggregate` of the receipt that issued it, a snapshot that
 a later page can exceed. A continuation from another `Warp` reports the default of one page with

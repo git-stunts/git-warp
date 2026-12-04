@@ -225,6 +225,58 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     expect(second.receipt).toMatchObject({ records: 0, aggregate: { pages: 2, records: 8 } });
   });
 
+  it('caps a resumed page at a narrower new grant, below the session remainder (r4799958562)', async () => {
+    const access = new Access(1000);
+    const executor = setup(hub(4, 0), access);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+
+    // A page of one edge costs 6; the new grant allows 5, so the endpoint record of h>t1 passes it.
+    access.records = 5;
+    const second = await page(executor, question, continuationOf(first.receipt));
+
+    expect(names(first.readings)).toEqual(['h>t0']);
+    expect(second.readings).toEqual([]);
+    expect(second.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    expect(second.receipt).toMatchObject({ records: 5, aggregate: { pages: 2, records: 11 } });
+  });
+
+  it('does not let a wider new grant extend the session past its first grant (r4799958562)', async () => {
+    // The first page costs 8 of the 11 records first granted; the resume is granted 1000.
+    const access = new Access(11);
+    const executor = setup(hub(3, 0), access);
+    const question = new EdgesAroundQuestion('h', PageSize.of(2));
+    const first = await page(executor, question);
+
+    access.records = 1000;
+    const second = await page(executor, question, continuationOf(first.receipt));
+
+    expect(second.readings).toEqual([]);
+    expect(second.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    expect(second.receipt).toMatchObject({ records: 3, aggregate: { pages: 2, records: 11 } });
+  });
+
+  it('continues from the right position across repeated resumes under narrower, wider and unchanged grants (r4799958562)', async () => {
+    const access = new Access(30);
+    const executor = setup(hub(4, 0), access);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+
+    const first = await page(executor, question);
+    access.records = 6;
+    const second = await page(executor, question, continuationOf(first.receipt));
+    access.records = 500;
+    const third = await page(executor, question, continuationOf(second.receipt));
+    access.records = 30;
+    const fourth = await page(executor, question, continuationOf(third.receipt));
+
+    // Each page reads exactly the next edge: none is lost or read twice.
+    expect([first, second, third, fourth].map((each) => names(each.readings))).toEqual([['h>t0'], ['h>t1'], ['h>t2'], ['h>t3']]);
+    expect([first, second, third].map((each) => each.receipt.records)).toEqual([6, 6, 6]);
+    expect(fourth.receipt instanceof CompletedObservationReceipt ? fourth.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+    // The session total keeps every earlier cost; the fourth page's 7 records fit the 12 the first grant has left.
+    expect(fourth.receipt).toMatchObject({ records: 7, aggregate: { pages: 4, records: 25 } });
+  });
+
   it('refuses a consumed continuation, one this executor never issued, one another executor issued, and a resume for another subject', async () => {
     const access = new Access(1000, 3);
     const executor = setup(hub(4, 0), access);

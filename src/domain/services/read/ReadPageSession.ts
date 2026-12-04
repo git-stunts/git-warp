@@ -17,8 +17,9 @@ type ReadPageSessionFields = {
 /**
  * One paged read between two pages (#1052): the bindings every page shares (the first
  * page's request, its basis and its granted budget), what the pages so far spent, and where
- * the next page starts. All pages read at the first page's basis, and the budget is never
- * reset by a later page.
+ * the next page starts. All pages read at the first page's basis. The first grant's budget is
+ * the cap of the whole session: a later page's grant can narrow that page, but never resets
+ * or extends the session.
  */
 export default class ReadPageSession {
   readonly request: WarpReadRequest;
@@ -41,6 +42,15 @@ export default class ReadPageSession {
   /** The records the session may still read. */
   remainingRecords(): number {
     return this.budget.records - this.spent.records;
+  }
+
+  /**
+   * The records one page may read under `grant`, the grant access gave that page: the smaller
+   * of its `records` limit and what the session has left. A continuation preserves progress,
+   * not permission: a narrower grant caps the page, and a wider one does not extend the session.
+   */
+  pageRecordLimit(grant: ReadBudget): number {
+    return Math.min(grant.records, this.remainingRecords());
   }
 
   /** The session after one more page, which spent `spent` in total and stopped at `cursor`. */
