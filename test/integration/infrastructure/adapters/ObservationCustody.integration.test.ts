@@ -142,9 +142,12 @@ function missingOid(path: string, digit: string): string {
   return digit.repeat(git(path, ['rev-parse', '--show-object-format']) === 'sha256' ? 64 : 40);
 }
 
-/** The type of each object, or `missing`, from one `git cat-file` (#1341: not one process per object). */
+/**
+ * One line per object from one `git cat-file` (#1341: not one process per object): its type,
+ * or `<oid> missing` when the object is gone.
+ */
 function objectTypes(path: string, oids: readonly string[]): string[] {
-  return git(path, ['cat-file', '--batch-check=%(objecttype)'], `${oids.join('\n')}\n`).split('\n').map((line) => line.endsWith(' missing') ? 'missing' : line);
+  return git(path, ['cat-file', '--batch-check=%(objecttype)'], `${oids.join('\n')}\n`).split('\n');
 }
 
 describe.each(['sha1', 'sha256'])('shared observation custody on published git-cas (%s)', (format) => {
