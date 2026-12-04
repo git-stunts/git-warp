@@ -78,6 +78,14 @@ describe('OrdinalBitmapBlock membership (#816 S2)', () => {
     expect(two.sharedOrdinals(live).map((ordinal) => ordinal.counter)).toEqual([5]);
   });
 
+  it('removes a member, keeps the block for a non-member, and refuses an ordinal outside the block', () => {
+    const two = OrdinalBitmapBlock.emptyOfOrdinal(out, edge(5), V1).withOrdinal(edge(5)).withOrdinal(edge(2));
+    expect(two.withoutOrdinal(edge(5)).ordinals().map((ordinal) => ordinal.counter)).toEqual([2]);
+    expect(two.withoutOrdinal(edge(7))).toBe(two);
+    expect(two.withoutOrdinal(edge(5)).withoutOrdinal(edge(2)).cardinality).toBe(0);
+    expect(() => two.withoutOrdinal(edge(1_024 + 5))).toThrow('outside the selection block');
+  });
+
   it('refuses an ordinal outside the block, blocks over other ordinals, and an index that holds no ordinals of the kind', () => {
     const block = OrdinalBitmapBlock.emptyOfOrdinal(out, edge(5), V1);
     expect(() => block.withOrdinal(edge(5, 'w2'))).toThrow('outside the selection block');

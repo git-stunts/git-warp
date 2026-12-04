@@ -113,16 +113,21 @@ export default class OrdinalBitmapBlock {
 
   /** This block with `ordinal` a member; an ordinal that is already a member changes nothing. */
   withOrdinal(ordinal: GraphOrdinal): OrdinalBitmapBlock {
-    const offset = this.chunk.holds(ordinal) ? this.chunk.offsetOf(ordinal) - this.firstOffset() : -1;
-    if (offset < 0 || offset >= this.chunk.geometry.blockSpan) {
-      throw new ConeRecordError('Ordinal lies outside the selection block', {
-        context: { chunk: this.chunk.toString(), block: this.block, ordinal: ordinal.toString() },
-      });
-    }
+    const offset = this.#offsetOf(ordinal);
     if (this.#offsets.includes(offset)) {
       return this;
     }
     const offsets = [...this.#offsets, offset].sort((left, right) => left - right);
+    return new OrdinalBitmapBlock({ index: this.index, chunk: this.chunk, block: this.block, offsets });
+  }
+
+  /** This block without `ordinal` (#1288: a smaller add-dot of the same writer replaced it); a non-member changes nothing. */
+  withoutOrdinal(ordinal: GraphOrdinal): OrdinalBitmapBlock {
+    const offset = this.#offsetOf(ordinal);
+    if (!this.#offsets.includes(offset)) {
+      return this;
+    }
+    const offsets = Array.from(this.#offsets).filter((member) => member !== offset);
     return new OrdinalBitmapBlock({ index: this.index, chunk: this.chunk, block: this.block, offsets });
   }
 
@@ -148,6 +153,17 @@ export default class OrdinalBitmapBlock {
     return other.index.equals(this.index) && other.chunk.equals(this.chunk) && other.block === this.block
       && other.#offsets.length === this.#offsets.length
       && other.#offsets.every((offset, position) => offset === this.#offsets[position]);
+  }
+
+  /** The offset of `ordinal` in this block, or a refusal when the block does not hold it. */
+  #offsetOf(ordinal: GraphOrdinal): number {
+    const offset = this.chunk.holds(ordinal) ? this.chunk.offsetOf(ordinal) - this.firstOffset() : -1;
+    if (offset < 0 || offset >= this.chunk.geometry.blockSpan) {
+      throw new ConeRecordError('Ordinal lies outside the selection block', {
+        context: { chunk: this.chunk.toString(), block: this.block, ordinal: ordinal.toString() },
+      });
+    }
+    return offset;
   }
 }
 
