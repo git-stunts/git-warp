@@ -12,9 +12,9 @@ const CHILD_TIMEOUT_MS = 15_000;
 const CHILD_OUTPUT_BYTES = 64 * 1024;
 const CHILD_HEAP_MIB = 96;
 // The ESLint probe takes about 7 s in an idle container and took 35 s while a
-// full coverage run shared the host. This bound leaves room for that load and
-// still kills a hang.
-const ESLINT_PROBE_TIMEOUT_MS = 60_000;
+// full coverage run shared the host. Up to three heavy jobs can share it, so
+// this bound leaves room for more load than that and still kills a hang.
+const ESLINT_PROBE_TIMEOUT_MS = 120_000;
 // Vitest waits this much longer than the child bound, so the probe's own
 // timeout message is the one that a hang reports.
 const ESLINT_PROBE_REPORT_MARGIN_MS = 10_000;
