@@ -22,7 +22,7 @@ lock_wait=${GIT_WARP_DEPS_LOCK_WAIT:-1800}
 [[ "$lock_wait" =~ ^[0-9]+$ ]] || { echo "GIT_WARP_DEPS_LOCK_WAIT is not a whole number of seconds" >&2; exit 1; }
 lock_wait=$((10#$lock_wait))
 # A lock directory with no owner file is a lock whose creator died between mkdir and the
-# owner write. Once it is older than this many minutes, it is taken over like a dead owner's.
+# owner write. Once it is older than this many minutes, it is stale like a dead owner's.
 ownerless_minutes=1
 
 # The inputs of the `deps` stage. Keep in step with its COPY lines. patches/ comes from the

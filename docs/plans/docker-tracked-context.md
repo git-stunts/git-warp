@@ -101,9 +101,8 @@ for each local run:
    (for example while the run waits for the lock) cannot enter an image under
    that tag. If the image is absent, the script takes a host lock (a `mkdir`
    lock with an owner PID), checks for the image again, and builds
-   `--target deps` from that context. Other runs wait for the lock. A lock
-   whose owner process has ended is taken over. The script never deletes the
-   image.
+   `--target deps` from that context. Other runs wait for the lock. A stale
+   lock stops the run (see below). The script never deletes the image.
 3. `scripts/RunDockerTestContainer.sh` starts `git-warp-test-<pid>-run` from
    that image, copies the tracked-files context into `/app`, and runs
    `scripts/PrepareDockerWorkspace.sh` there. That script builds `dist/`,
