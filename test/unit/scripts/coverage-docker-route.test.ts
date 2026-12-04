@@ -45,10 +45,13 @@ it('passes', async () => {
 set -euo pipefail
 for arg in "$@"; do case "$arg" in --mount|--volume|-v) exit 91;; esac; done
 case "$1" in
+  image) exit 0;;
+  run) echo controlled-container;;
   compose) echo controlled-container;;
   exec)
+    if [[ "$*" == *"tar "* || "$*" == *"sh -euf -s"* ]]; then cat >/dev/null; exit; fi
     shift
-    [[ "$1" == --interactive ]] && shift
+    [[ "$1" == --interactive || "$1" == -i ]] && shift
     shift
     cd "$COPIED"
     unset npm_lifecycle_event

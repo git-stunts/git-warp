@@ -17,14 +17,10 @@ shift
 
 project="git-warp-test-$$"
 container="$project-run"
-compose=(docker compose --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
-# CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
-if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
-  compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
-fi
 scratch=$(mktemp -d)
 created=0
 orchestration_started=0
+deps_lock=''
 exec_pid=''
 validate_path() {
   local path=$1 tracked
@@ -71,6 +67,10 @@ cleanup() {
   if [[ -n "$exec_pid" ]]; then
     kill "$exec_pid" 2>/dev/null || true
     wait "$exec_pid" 2>/dev/null || true
+  fi
+  if [[ -n "$deps_lock" ]]; then
+    rmdir "$deps_lock" 2>/dev/null || true
+    deps_lock=''
   fi
   if [[ "$created" == 1 ]]; then
     docker stop --time 10 "$container" >/dev/null || {
@@ -150,9 +150,125 @@ while IFS= read -r -d '' path; do
 done < "$scratch/tracked-paths" | tar -C "$ROOT" --null --no-recursion -T - -cf - | tar -C "$context" -xf -
 export GIT_WARP_DOCKER_CONTEXT="$context"
 
-orchestration_started=1
-"${compose[@]}" run --build --detach --no-deps --name "$container" test sleep infinity >/dev/null
-created=1
+sha256_stream() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  else
+    shasum -a 256 | awk '{print $1}'
+  fi
+}
+
+compute_deps_hash() {
+  local files=() file
+  for file in \
+    docker/Dockerfile.node22-slim \
+    package.json \
+    package-lock.json \
+    scripts/TrailerCodecDeclarationInstaller.ts \
+    scripts/setup-hooks.ts \
+    test/fixtures/v20-reader/package.json \
+    test/fixtures/v20-reader/package-lock.json; do
+    if [[ -f "$context/$file" ]]; then
+      files+=("$file")
+    fi
+  done
+  if [[ -d "$context/patches" ]]; then
+    while IFS= read -r file; do
+      files+=("${file#$context/}")
+    done < <(find "$context/patches" -type f | LC_ALL=C sort)
+  fi
+  if [[ "${#files[@]}" -eq 0 ]]; then
+    printf 'empty\n' | sha256_stream
+    return
+  fi
+  {
+    for file in "${files[@]}"; do
+      printf '%s\0' "$file"
+      cat "$context/$file"
+    done
+  } | sha256_stream
+}
+
+ensure_deps_image() {
+  local image=$1 hash=$2
+  if docker image inspect "$image" >/dev/null 2>&1; then
+    return 0
+  fi
+  local lock_dir="${TMPDIR:-/tmp}/git-warp-deps-${hash}.lock"
+  while ! mkdir "$lock_dir" 2>/dev/null; do
+    sleep 1
+  done
+  deps_lock="$lock_dir"
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    local deps_ctx="$scratch/deps-context" file
+    mkdir -p "$deps_ctx"
+    for file in \
+      docker/Dockerfile.node22-slim \
+      package.json \
+      package-lock.json \
+      scripts/TrailerCodecDeclarationInstaller.ts \
+      scripts/setup-hooks.ts \
+      test/fixtures/v20-reader/package.json \
+      test/fixtures/v20-reader/package-lock.json; do
+      if [[ -f "$context/$file" ]]; then
+        mkdir -p "$deps_ctx/$(dirname "$file")"
+        cp "$context/$file" "$deps_ctx/$file"
+      fi
+    done
+    if [[ -d "$context/patches" ]]; then
+      mkdir -p "$deps_ctx/patches"
+      cp -R "$context/patches/." "$deps_ctx/patches/"
+    fi
+    docker build --target deps --file "$deps_ctx/docker/Dockerfile.node22-slim" --tag "$image" "$deps_ctx" >/dev/null
+  fi
+  rmdir "$deps_lock" 2>/dev/null || true
+  deps_lock=''
+}
+
+if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
+  compose=(docker compose --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
+  # CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
+  compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
+  if [[ "${GIT_WARP_DOCKER_GHA_CACHE_WRITE:-0}" == 1 ]]; then
+    compose+=(--file "$ROOT/docker/docker-compose.gha-cache-write.yml")
+  fi
+  orchestration_started=1
+  "${compose[@]}" run --build --detach --no-deps --name "$container" test sleep infinity >/dev/null
+  created=1
+else
+  deps_hash=$(compute_deps_hash)
+  deps_image="git-warp-deps:${deps_hash:0:16}"
+  ensure_deps_image "$deps_image" "${deps_hash:0:16}"
+  docker run --detach --init --name "$container" -e GIT_STUNTS_DOCKER=1 "$deps_image" sleep infinity >/dev/null
+  created=1
+  COPYFILE_DISABLE=1 tar -C "$context" --exclude=node_modules -cf - . 2>/dev/null \
+    | docker exec -i "$container" tar --no-same-owner --warning=no-unknown-keyword -C /app -xf -
+  docker exec -i "$container" sh -euf -s <<'EOF'
+    find /app -path /app/node_modules -prune -o -exec chmod a+rX {} +
+    npm run build --silent
+    git init -q
+    git config user.email "container@git-warp.local"
+    git config user.name "Git Warp Container"
+    git add -A
+    git commit --allow-empty -m "seed git-warp" >/dev/null
+    found=$(mktemp)
+    find /app -type f -name HEAD -exec sh -euf -c '
+      found=$1; shift
+      for head in "$@"; do
+        gitdir=${head%/HEAD}
+        if [ ! -d "$gitdir/objects" ] || [ ! -d "$gitdir/refs" ]; then continue; fi
+        names=$(git --git-dir="$gitdir" remote)
+        for name in $names; do printf "%s: %s\n" "$gitdir" "$name" >> "$found"; done
+      done' sh "$found" {} +
+    if [ -s "$found" ]; then
+      printf 'FATAL: hermetic image contains a git remote:\n' >&2
+      cat "$found" >&2
+      rm -f "$found"
+      exit 1
+    fi
+    rm -f "$found"
+EOF
+fi
 if [[ "$source_history" == 1 ]]; then
   # Copy source refs only; graph-data refs and host Git configuration never enter the image.
   git -C "$ROOT" bundle create "$scratch/source.bundle" --branches --remotes --tags HEAD
