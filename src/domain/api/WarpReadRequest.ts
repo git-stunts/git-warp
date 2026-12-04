@@ -81,8 +81,13 @@ function validateFields(fields: WarpReadRequestFields, edge: EdgeIntentFields | 
 }
 
 /**
- * What the access boundary is asked to authorize before anything is read. It names the
- * exact question, so a port can grant one subject, property or edge and refuse another.
+ * What the access boundary is asked to authorize before anything is read. For a node,
+ * property or edge question it names the exact target, so a port can grant one subject,
+ * property or edge and refuse another. An edges-around question (`node.edges-around/v1`)
+ * names only its centre node as `subject`; the port does not see each edge or neighbour,
+ * and a grant discloses the ID, label and liveness of every neighbour. An edge question
+ * (`edge.presence/v1`) discloses whether both endpoints are alive. A port decides on
+ * `question` as well as on the target.
  */
 export default class WarpReadRequest {
   readonly graph: string;

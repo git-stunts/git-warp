@@ -133,13 +133,21 @@ edge is present. It names the edge the way `intent.edge.add` does, and emits one
 reads one page of the edges around a node. When the completed receipt's
 `coverage` is a `ContinuedCoverage`, read the next page with
 `query.resume(coverage.continuation).read()`. The receipt's `aggregate` totals
-the pages read so far. Generated Observers read through
+the pages read so far. A refused resume of a continuation that this `Warp` issued reports the total
+of the pages read before it. Edge readings carry no value, so an `edgesAround` page reports
+`bytes: 0`, and the `bytes` limit does not end it. Generated Observers read through
 `Runtime.open()`, `runtime.lane()` and `lane.observe()` until the rest of
 [#1052](https://github.com/git-stunts/git-warp/issues/1052) lands. A Lane has no writes.
 
 The port's `authorizeRead` gets a `WarpReadRequest` that names the observer,
-purpose, question, `subject`, `key` and `edge`, so it can allow one node, property or edge and
-refuse another. A reading larger than the granted `bytes` limit ends the read
+purpose, question, `subject`, `key` and `edge`. For node, property and edge
+questions, the port can allow one node, property or edge and refuse another.
+For `edgesAround`, the port sees only the question `node.edges-around/v1` and
+the centre node as `subject`. It does not see each edge or neighbour, so it
+cannot refuse one edge of the page. A `node.edges-around/v1` grant discloses
+the ID, label and liveness of each neighbour of the centre node. An
+`edge.presence/v1` grant discloses whether both endpoints are alive. Decide on
+`question` as well as on `subject`. A reading larger than the granted `bytes` limit ends the read
 with a `BudgetExhaustedObservationReceipt`. The size of a reading includes the
 values in its `RegisterPlurality`. The `work` limit is validated but not
 enforced yet. Each terminal status has its own receipt class, such as

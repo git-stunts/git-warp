@@ -11,7 +11,10 @@ export type ReadQuestionTarget = {
   readonly edge: EdgeIntentFields | null;
 };
 
-/** The target an answerable question names. An edges-around question names its node. */
+/**
+ * The target an answerable question names. An edges-around question names only its centre
+ * node: the access boundary does not see the edges or neighbours a page will emit.
+ */
 export default function readQuestionTarget(question: NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion): ReadQuestionTarget {
   if (question instanceof NodePropertyQuestion) {
     return { subject: question.subject, key: question.key, edge: null };
