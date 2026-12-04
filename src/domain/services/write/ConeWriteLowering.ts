@@ -149,7 +149,8 @@ export default class ConeWriteLowering {
     return new LoweredConeWrite({
       writer: request.writer, builder, races: races.plurality.map(writeRaceOf),
       admission: races.isEmpty() ? 'derived' : 'plural',
-      bindings: await this.#bindings({ request, basis: premise.stored.revision, predecessor, observed }),
+      // SPIKE #1335: the dependency binds the versions of the values read, not the observed frontier.
+      bindings: await this.#bindings({ request, basis: premise.stored.revision, predecessor, read: builder.readDependency()?.frontier() ?? new Map<string, string>() }),
       occurrences: occurrencesOf(request.sequence, builder),
       fold: new PatchEntryFold(this.#cone, predecessor),
     });
@@ -198,14 +199,14 @@ export default class ConeWriteLowering {
     readonly request: LoweringRequest;
     readonly basis: string;
     readonly predecessor: string | null;
-    readonly observed: ConeBasis;
+    readonly read: ReadonlyMap<string, string>;
   }): Promise<ObservationBindings> {
     const { writer, sequence, grant } = fields.request;
     const [intents, authority, law, observed] = await Promise.all([
       digestOf(this.#crypto, descriptorBytes(sequence)),
       digestOf(this.#crypto, textEncode(grant.authority)),
       digestOf(this.#crypto, textEncode(WRITE_LAW)),
-      digestOf(this.#crypto, observedFrontierBytes(fields.observed, { writer, predecessor: fields.predecessor })),
+      digestOf(this.#crypto, readVersionBytes(fields.read, { writer, predecessor: fields.predecessor })),
     ]);
     return new ObservationBindings({
       basis: fields.basis, observer: `writer:${writer}`, question: WRITE_QUESTION, purpose: WRITE_PURPOSE,
@@ -249,9 +250,9 @@ export default class ConeWriteLowering {
   }
 }
 
-/** The frontier the patch records: what was observed, with the writer's own head pinned to its predecessor. */
-function observedFrontierBytes(observed: ConeBasis, own: { readonly writer: string; readonly predecessor: string | null }): Uint8Array {
-  const heads = new Map(observed.writerHeads());
+/** SPIKE #1335: the versions the write read, with the writer's own head pinned to its predecessor. */
+function readVersionBytes(read: ReadonlyMap<string, string>, own: { readonly writer: string; readonly predecessor: string | null }): Uint8Array {
+  const heads = new Map(read);
   if (own.predecessor === null) {
     heads.delete(own.writer);
   } else {

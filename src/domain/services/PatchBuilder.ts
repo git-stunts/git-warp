@@ -9,6 +9,8 @@ import PropSet from '../types/ops/PropSet.ts';
 import BoundedNodeRemovalBasis from './BoundedNodeRemovalBasis.ts';
 import captureObservedWriteBasis, { readWriterHeadContext } from './captureObservedWriteBasis.ts';
 import ConeWriteBasis from './cone/ConeWriteBasis.ts';
+import ConeReadDependency from './cone/ConeReadDependency.ts';
+import { graphFrontierCoordinateRef } from './admission/GraphCoordinateRef.ts';
 import type ConeBasis from './cone/ConeBasis.ts';
 import type ConeWritePremise from './cone/ConeWritePremise.ts';
 import ConeWriteRaces from './cone/ConeWriteRaces.ts';
@@ -272,8 +274,23 @@ export class PatchBuilder {
   async prepareConeWriteBasis(targets: ConeWriteTargets, premise: ConeWritePremise, observed: ConeBasis): Promise<void> {
     this._assertNotCommitted();
     if (this._ops.length > 0) {throw new PatchError('Write callback supplied operations before intent lowering', { code: 'E_WRITE_INTENT_PUBLICATION' });}
-    await this._captureObservation(observed.writerHeads(), Math.max(this._lamport, premise.basis.frontier.maxLamport() + 1));
+    // SPIKE #1335: bind the versions of the values read, not every observed writer head.
     this._removalBasis = await ConeWriteBasis.capture({ reader: premise.reader, basis: premise.basis, targets, policy: this._onDeleteWithData });
+    const dependency = ConeReadDependency.of({
+      graph: this._graphName, writer: this._writerId, predecessor: this._expectedParentSha, observed, basis: this._removalBasis, targets,
+    });
+    this._assertNotCommitted();
+    this._observedFrontier = dependency.observation;
+    this._vv = this._dotMint.observed(this._vv.merge(dependency.context));
+    this._lamport = Math.max(this._lamport, premise.basis.frontier.maxLamport() + 1);
+    capturePatchBuilderCausalBasis(this, {
+      ...readPatchBuilderCausalBasis(this), evaluationCoordinateRef: graphFrontierCoordinateRef(this._graphName, dependency.observation.frontier()),
+    });
+  }
+
+  /** SPIKE #1335: the versions this write read, which its dependency evidence binds. */
+  readDependency(): ObservedWriteFrontier | undefined {
+    return this._observedFrontier;
   }
 
   /** The concurrent values this lowered write leaves standing beside its own (#1039). */
