@@ -27,6 +27,7 @@ import CheckpointTailOpticSource, {
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../../../../src/domain/services/state/checkpointHelpers.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import WarpStream from '../../../../../src/domain/stream/WarpStream.ts';
 import type CodecValue from '../../../../../src/domain/types/codec/CodecValue.ts';
@@ -446,6 +447,7 @@ class ManifestShardSource extends CheckpointTailOpticSource {
   readonly _codec: CodecPort = defaultCodec;
   readonly _checkpointStore = new InMemoryCheckpointStore();
   readonly _indexStore: MockIndexStorage;
+  readonly _referenceAdmission = ReferenceAdmissionPolicy.CURRENT;
 
   constructor(indexStore: MockIndexStorage) {
     super();

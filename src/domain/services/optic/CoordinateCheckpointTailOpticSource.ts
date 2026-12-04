@@ -6,6 +6,7 @@ import type CodecPort from '../../../ports/CodecPort.ts';
 import type CheckpointStorePort from '../../../ports/CheckpointStorePort.ts';
 import type IndexStorePort from '../../../ports/IndexStorePort.ts';
 import WarpError from '../../errors/WarpError.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 export type CoordinateCheckpointTailOpticSourceOptions = {
   readonly source: CheckpointTailOpticSource;
@@ -18,6 +19,7 @@ export default class CoordinateCheckpointTailOpticSource extends CheckpointTailO
   readonly _codec: CodecPort;
   readonly _checkpointStore: CheckpointStorePort;
   readonly _indexStore: IndexStorePort;
+  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   private readonly _source: CheckpointTailOpticSource;
   private readonly _checkpointSha: string;
   private readonly _frontier: Map<string, string>;
@@ -30,6 +32,7 @@ export default class CoordinateCheckpointTailOpticSource extends CheckpointTailO
     this._codec = options.source._codec;
     this._checkpointStore = options.source._checkpointStore;
     this._indexStore = options.source._indexStore;
+    this._referenceAdmission = options.source._referenceAdmission;
     this._source = options.source;
     assertNonEmpty(options.checkpointSha, 'checkpointSha');
     this._checkpointSha = options.checkpointSha;
@@ -101,7 +104,8 @@ function hasSourceIdentity(source: CheckpointTailOpticSource): boolean {
 function hasSourcePorts(source: CheckpointTailOpticSource): boolean {
   return hasCodecPort(source._codec)
     && hasCheckpointStorePort(source._checkpointStore)
-    && hasIndexStorePort(source._indexStore);
+    && hasIndexStorePort(source._indexStore)
+    && source._referenceAdmission instanceof ReferenceAdmissionPolicy;
 }
 
 function hasSourceMethods(source: CheckpointTailOpticSource): boolean {

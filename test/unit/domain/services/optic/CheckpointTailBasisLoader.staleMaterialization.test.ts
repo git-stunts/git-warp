@@ -13,6 +13,7 @@ import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { E_CHECKPOINT_STALE_MATERIALIZATION } from '../../../../../src/domain/services/state/StaleCheckpointMaterialization.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type { CheckpointBasis } from '../../../../../src/ports/CheckpointStorePort.ts';
@@ -36,6 +37,7 @@ class StaleCheckpointSource extends CheckpointTailOpticSource {
   readonly graphName = GRAPH_NAME;
   readonly _codec: CodecPort = defaultCodec;
   readonly _indexStore = new MockIndexStorage();
+  readonly _referenceAdmission = ReferenceAdmissionPolicy.CURRENT;
   readonly _checkpointStore = new StaleCheckpointStore();
 
   discoverWriters(): Promise<string[]> {

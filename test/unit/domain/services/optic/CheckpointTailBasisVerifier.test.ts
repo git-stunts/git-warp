@@ -7,6 +7,7 @@ import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../../../../src/domain/services/state/checkpointHelpers.ts';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import BundleHandle from '../../../../../src/domain/storage/BundleHandle.ts';
@@ -50,6 +51,7 @@ class TestCheckpointTailOpticSource extends CheckpointTailOpticSource {
   readonly graphName = GRAPH_NAME;
   readonly _codec: CodecPort = defaultCodec;
   readonly _indexStore = new MockIndexStorage();
+  readonly _referenceAdmission = ReferenceAdmissionPolicy.CURRENT;
   readonly _checkpointStore: BasisCheckpointStore;
   private readonly _checkpointSha: string | null;
 
