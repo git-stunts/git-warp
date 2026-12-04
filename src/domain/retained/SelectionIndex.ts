@@ -13,8 +13,9 @@ const NO_SUBJECT = '';
  *
  * - `live`: the live dots of the node or edge OR-Set (S1).
  * - `out` and `in`: the representatives of every edge that has the subject
- *   node as `from` or `to` (S2, D8, #1288): the first add-dot of each writer
- *   that added the edge. Membership only grows; a read opens each named
+ *   node as `from` or `to` (S2, D8, #1288): the least add-dot of each writer
+ *   that added the edge. A smaller add-dot of a writer replaces its larger
+ *   one (exceptions 1 and 2 of the retained manifests topic); a read opens each named
  *   edge's record to keep the live edges.
  * - `label`: the representatives of every edge with the subject label (S2, M1).
  *

@@ -27,8 +27,9 @@ export type OrdinalBitmapBlockFields = {
  * fold keeps it current from the dot pages it changes, so a fold rewrites
  * only the blocks it touches. A liveness block exists once its block has a
  * dot with an owner, and its members are the live dots, which can be none
- * (E1). An adjacency or label block (S2) exists once it has a member, and
- * its members only grow.
+ * (E1). An adjacency or label block (S2) exists once it has a member; its
+ * members are the representatives of the edges its index selects, and it
+ * keeps its record, possibly empty, when a smaller add-dot replaces one.
  * Members are offsets from the block's first ordinal; the record holds plain
  * integers, and the store encodes them as a fixed-size bitset.
  */

@@ -617,19 +617,24 @@ that the maintainer accepted for this release
   again from the writer chains. A revert does not undo layout 5: older code refuses a layout-5 head,
   so a revert needs the same deletion. No published release wrote layout 4. See
   [Selection blocks](docs/topics/retained-manifests.md#selection-blocks).
-- Index cone edges by direction and label in the selection plane
-  ([#816](https://github.com/git-stunts/git-warp/issues/816), slice S2). Three edge indexes
-  replace the adjacency pages: `out/<node>`, `in/<node>` and `label/<label>`, kept in the same
-  blocks and directories as the liveness index. Each holds the representatives of its edges: the
-  first add-dot of each writer that added the edge
+- Add internal edge indexes by direction and label to the selection plane
+  ([#816](https://github.com/git-stunts/git-warp/issues/816), slice S2). No public API exposes
+  them yet. Three edge indexes replace the adjacency pages: `out/<node>`, `in/<node>` and
+  `label/<label>`, kept in the same blocks and directories as the liveness index. Each holds the
+  representatives of its edges: the least add-dot of each writer that added the edge, which in a
+  normal history is the writer's first add of it
   ([#1288](https://github.com/git-stunts/git-warp/issues/1288)). A writer's later re-adds of an
-  edge it already added change only the liveness index. Representatives only grow, so every fold
-  order writes the same bytes. Node records no longer carry degrees, so an edge add no longer
-  rewrites its two endpoint node records. A neighbourhood or label read resolves each member of
-  the marked blocks through the dot address pages and opens the record of each edge the index
-  names, which decides liveness. A marked block that is absent or has no members, an edge whose
-  record is absent, or an edge that is not incident to its node refuses with
-  `E_CONE_RECORD_CORRUPT`. Edge labels are the only label
+  edge it already added change only the liveness index. A smaller add-dot that arrives later (a
+  reused counter, or another writer's patch that carried the dot) replaces the larger one, so every
+  fold order gives each block the same members. Node records no longer carry degrees, so an edge
+  add no longer rewrites its two endpoint node records. A neighbourhood read resolves each member
+  of the marked blocks through the dot address pages to every edge its dot tagged, keeps the edges
+  incident to the node, and opens their records, which decide liveness; a legacy dot that tagged
+  two edges ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) selects both. The label index has no production reader yet. A marked block
+  that is absent or has no members, a member that no add tagged, a member none of whose edges has
+  the index's node or label, an edge whose record is absent, or a directory that ends on a full
+  page (it lost its next page) refuses with `E_CONE_RECORD_CORRUPT`. A directory whose entry
+  count is a multiple of 256 now ends with an empty page. Edge labels are the only label
   concept; no property values are indexed in v21.0.0. On the F1 workload the whole write falls from
   6,520.5 to 6,237.0 bytes per write (−4.35%). The added plane cost (+1,153.1) is smaller than the
   non-plane cost it removes (−1,436.6). Every representative workload stays within the 10%

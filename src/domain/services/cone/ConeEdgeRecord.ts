@@ -97,9 +97,10 @@ export default class ConeEdgeRecord {
 
   /**
    * The edge's representatives in the selection indexes (#816 S2, #1288):
-   * the first add-dot of each writer that added it. A writer's
-   * chain folds in order, so its first add-dot arrives before its later ones;
-   * the set only grows, and is a function of the folded patches.
+   * the least add-dot of each writer that added it, a function of the record.
+   * A writer's chain folds in order and its counters rise, so in a normal
+   * history this is its first add of the edge; a reused counter or another
+   * writer's patch can bring a smaller one later, which replaces it.
    */
   representatives(): readonly Dot[] {
     const first = new Map<string, Dot>();
