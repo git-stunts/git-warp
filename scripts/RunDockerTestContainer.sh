@@ -150,75 +150,45 @@ while IFS= read -r -d '' path; do
 done < "$scratch/tracked-paths" | tar -C "$ROOT" --null --no-recursion -T - -cf - | tar -C "$context" -xf -
 export GIT_WARP_DOCKER_CONTEXT="$context"
 
+DEPS_FILES=(
+  docker/Dockerfile.node22-slim
+  package.json
+  package-lock.json
+  scripts/TrailerCodecDeclarationInstaller.ts
+  scripts/setup-hooks.ts
+  test/fixtures/v20-reader/package.json
+  test/fixtures/v20-reader/package-lock.json
+)
+
 sha256_stream() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | awk '{print $1}'
-  else
-    shasum -a 256 | awk '{print $1}'
-  fi
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum | awk '{print $1}'; else shasum -a 256 | awk '{print $1}'; fi
 }
 
 compute_deps_hash() {
   local files=() file
-  for file in \
-    docker/Dockerfile.node22-slim \
-    package.json \
-    package-lock.json \
-    scripts/TrailerCodecDeclarationInstaller.ts \
-    scripts/setup-hooks.ts \
-    test/fixtures/v20-reader/package.json \
-    test/fixtures/v20-reader/package-lock.json; do
-    if [[ -f "$context/$file" ]]; then
-      files+=("$file")
-    fi
+  for file in "${DEPS_FILES[@]}"; do
+    [[ -f "$context/$file" ]] && files+=("$file")
   done
   if [[ -d "$context/patches" ]]; then
-    while IFS= read -r file; do
-      files+=("${file#$context/}")
-    done < <(find "$context/patches" -type f | LC_ALL=C sort)
+    while IFS= read -r file; do files+=("${file#$context/}"); done < <(find "$context/patches" -type f | LC_ALL=C sort)
   fi
-  if [[ "${#files[@]}" -eq 0 ]]; then
-    printf 'empty\n' | sha256_stream
-    return
-  fi
-  {
-    for file in "${files[@]}"; do
-      printf '%s\0' "$file"
-      cat "$context/$file"
-    done
-  } | sha256_stream
+  if [[ "${#files[@]}" -eq 0 ]]; then printf 'empty\n' | sha256_stream; return; fi
+  { for file in "${files[@]}"; do printf '%s\0' "$file"; cat "$context/$file"; done; } | sha256_stream
 }
 
 ensure_deps_image() {
   local image=$1 hash=$2
-  if docker image inspect "$image" >/dev/null 2>&1; then
-    return 0
-  fi
+  docker image inspect "$image" >/dev/null 2>&1 && return 0
   local lock_dir="${TMPDIR:-/tmp}/git-warp-deps-${hash}.lock"
-  while ! mkdir "$lock_dir" 2>/dev/null; do
-    sleep 1
-  done
+  while ! mkdir "$lock_dir" 2>/dev/null; do sleep 1; done
   deps_lock="$lock_dir"
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     local deps_ctx="$scratch/deps-context" file
     mkdir -p "$deps_ctx"
-    for file in \
-      docker/Dockerfile.node22-slim \
-      package.json \
-      package-lock.json \
-      scripts/TrailerCodecDeclarationInstaller.ts \
-      scripts/setup-hooks.ts \
-      test/fixtures/v20-reader/package.json \
-      test/fixtures/v20-reader/package-lock.json; do
-      if [[ -f "$context/$file" ]]; then
-        mkdir -p "$deps_ctx/$(dirname "$file")"
-        cp "$context/$file" "$deps_ctx/$file"
-      fi
+    for file in "${DEPS_FILES[@]}"; do
+      if [[ -f "$context/$file" ]]; then mkdir -p "$deps_ctx/$(dirname "$file")"; cp "$context/$file" "$deps_ctx/$file"; fi
     done
-    if [[ -d "$context/patches" ]]; then
-      mkdir -p "$deps_ctx/patches"
-      cp -R "$context/patches/." "$deps_ctx/patches/"
-    fi
+    if [[ -d "$context/patches" ]]; then mkdir -p "$deps_ctx/patches"; cp -R "$context/patches/." "$deps_ctx/patches/"; fi
     docker build --target deps --file "$deps_ctx/docker/Dockerfile.node22-slim" --tag "$image" "$deps_ctx" >/dev/null
   fi
   rmdir "$deps_lock" 2>/dev/null || true
