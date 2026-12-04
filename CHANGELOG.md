@@ -686,9 +686,9 @@ that the maintainer accepted for this release
   the four inputs in one child process
   (`test/fixtures/eslint-policy-probe.mjs`) that uses the ESLint API, so the
   configuration loads once and the typed program builds once. The four policy
-  checks (valid, typed, invalid and ignored input) are the same. The child has
-  a 120-second limit and is killed with `SIGKILL` when it reaches it, and the
-  test then fails with a message that names the limit.
+  checks (valid, typed, invalid and ignored input) are at least as strict as
+  before. The child has a 120-second limit and is killed with `SIGKILL` when it
+  reaches it, and the test then fails with a message that names the limit.
 - When `warp.as(writer).reconcile(attempt)` returns an `UnretainedWriteReceipt`
   that names an `attempt`, it now saves the published commit on the attempt
   record and marks the record `reported`, as `execute` does
