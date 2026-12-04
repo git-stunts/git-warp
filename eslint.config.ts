@@ -453,6 +453,9 @@ export default tseslint.config(
       "src/domain/services/OpStrategies.ts",
       "src/domain/services/OpValidator.ts",
       "src/domain/services/JoinReducerSession.ts",
+      // Split out of JoinReducerSession.ts (#1283) with the same code and density.
+      "src/domain/services/ReducerSessionDiff.ts",
+      "src/domain/services/ReducerSessionFrame.ts",
       "src/domain/services/controllers/MaterializeSessionBridge.ts",
       "src/domain/services/state/WarpState.ts",
       "src/domain/services/state/SessionVisibleGraph.ts",

@@ -608,6 +608,85 @@ that the maintainer accepted for this release
 
 ### Added
 
+- Graph references and the `ReferenceAttach` patch operation
+  ([#819](https://github.com/git-stunts/git-warp/issues/819), ruling on
+  [#1200](https://github.com/git-stunts/git-warp/issues/1200#issuecomment-7370863471)). An owned
+  reference pins a child graph manifest. A live reference names an external locator. An owned
+  attach records a grow-only ownership fact and reasserts the owner's structural closure with
+  fresh membership dots. Removal, clearing, property reclamation and compaction do not remove
+  the fact. A live attach is last-writer-wins per slot. A slot with different owned targets
+  reads as a `ReferenceSlotPlurality` obstruction. The patch builder refuses a removal that
+  would invalidate an observed ownership fact, including endpoint, cascading and bulk removal
+  (code `E_REFERENCE_OWNERSHIP_REFUSED`). It also refuses an attach to an owner, owner edge or
+  endpoint that the same write removed earlier (code `E_GRAPH_REFERENCE_OWNER_UNOBSERVED`).
+  A materialization that starts from a checkpoint, a retained replay basis or a cached state
+  keeps that state's references, and every rebuilt `WarpState` must name its references, so
+  no path reads a missing field as empty. Checkpoints that hold references use `full-v8`; a state with no
+  reference keeps its `full-v7` bytes. Older readers refuse the operation explicitly. Owned
+  admission stays closed (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`) until #821 retains the referenced
+  manifests, on these paths (ruling M6, Baker Street F-8, F-14 to F-16, F-23 to F-25):
+  local execution, sync ingress with or without cached state, imported history, session
+  replay, the bounded liveness read, checkpoint and boundary-record reconstruction, the cone
+  fold, the content read projection, the checkpoint-tail patches of the public Observer read
+  (`Runtime.open` then `lane.observe`) and the entity admission inventory.
+  `ReferenceAdmissionPolicy` checks each whole patch before any of its ops is applied, so a
+  patch with a live and an owned attach admits neither.
+  A saved state that holds an owned fact is refused where it becomes a starting state: a
+  checkpoint, a checkpoint head in the state cache, a retained replay basis, a state-cache
+  exact hit or predecessor, the base of a reducer session or an in-memory fold, a boundary
+  record's initial state, a temporal query's checkpoint start, and the cone records that a
+  fold reads. Every refusal carries code `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, but each
+  call reports it its own way. Materialization and sync throw the error (kind
+  `admission-closed`). `lane.observe` with a property or neighbourhood Observer (after
+  `Runtime.open`) throws the error. `lane.observe` with a content Observer resolves with no
+  readings and an `obstructed` receipt whose reason is the code. The entity admission
+  inventory resolves `obstructed` with the same reason: it can first list entities of newer
+  admissible patches, but it never lists an entity of the refused patch and never reports
+  `completed`. The Observer-bound Optic read (`Optic(warp.forObserver(observer))` and then
+  `read()`) returns a `failed` receipt with cause `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, the
+  repair hint code `await_owned_reference_admission` and no records. For
+  `warp.as(writer).execute()`, an intent that adds an owned attach rejects with the error;
+  a write on a lane whose history already holds an owned patch returns an
+  `UnpublishedWriteReceipt` with that cause and hint, not `cone_writer_diverged`. On this
+  version, history that holds an owned patch cannot be materialized, synced or written
+  over through these calls, and no call returns a value of the refused patch. A retry or a
+  rebuild of the cone basis gives the same result, and no supported repair exists before
+  #821. Two clone-local saved states are not yet checked: the checkpoint that is the basis
+  of the Observer read, and a cone basis that an earlier fold published. Over such a state,
+  the Observer read and the Optic read can answer from it, and writes and new folds can go
+  on over the cone basis, while materialization refuses it. Each state holds an owned fact
+  only when a runtime with owned admission open wrote it, and this version cannot open the
+  gate. git-warp sync does not transfer either state, but a wildcard copy of refs can (see
+  `docs/topics/sync.md`). #1310 adds these checks, and it must close before #821 opens owned
+  admission. A refused sync
+  response is refused whole, even when only one of its patches is owned (one refused patch
+  blocks the admissible patches of the same response). The caller gets
+  `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, sync status events end in `failed` and never report
+  `applied` or `complete`, and the state and frontier do not change, so the refused history
+  stays eligible for a later sync. Refused patches are not persisted locally: a later sync
+  can admit them only while the peer still has them. A refused checkpoint or replay basis
+  stays where it was found. The reducer's op semantics do not read the gate. Cone reads
+  (`ConeReadExecutor`) do not hydrate reference records. The CBOR full-state codec also writes `full-v8` for a state with references.
+  The cone fold keeps each node's and edge's references in a graph-reference record (cone
+  layout 6, which no release wrote), so a cone write basis loads the ownership facts that
+  its removal guard needs. The `./advanced` intent builders add `reference.attach`
+  (`intent.node.attachReference`, `intent.edge.attachReference`); a live attach publishes
+  through `warp.as(writer).execute()`, and an attach on an owner that the write does not
+  observe is an unpublished receipt. The package root exports `GraphReference`,
+  `OwnedGraphReference`, `LiveGraphReference` and `ReferenceSlotPlurality`;
+  `OwnedGraphReference.of` and `LiveGraphReference.of` build references from plain fields.
+  The graph-reference error classes stay internal
+  ([#1285 ruling](https://github.com/git-stunts/git-warp/issues/1285#issuecomment-7390007454)):
+  every graph-reference error carries a stable `code` and `kind`. A malformed or refused
+  reference has a code that starts with `E_GRAPH_REFERENCE_` and one of the kinds `invalid`,
+  `undecodable`, `non-canonical`, `resolution-mismatch`, `self-owned`, `admission-closed` or
+  `owner-unobserved`. A refused ownership change has code `E_REFERENCE_OWNERSHIP_REFUSED`
+  and kind `owner-removal`, `endpoint-removal` or `owned-slot-change`. Session replay applies
+  the operation ([#1283](https://github.com/git-stunts/git-warp/issues/1283)), so the default
+  Git runtime materializes, checkpoints, reopens and repairs
+  (`git warp repair --action materialization`) a graph that holds references, with the same
+  result as the in-memory reducer. See
+  `docs/topics/structural-attachments.md`.
 - `warp.as(writer).attempts()` lists the attempts that `reconcile` can answer for that
   writer in this repository ([#1074](https://github.com/git-stunts/git-warp/issues/1074)):
   first the unresolved attempts in attempt-id order, then the final outcomes in finalization

@@ -17,6 +17,7 @@ import ConeObstruction from './ConeObstruction.ts';
 import ConeWriterDivergedObstruction from './ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from './ConeWriterPosition.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** Publication attempts before an advance reports contention. */
 export const CONE_INGEST_ATTEMPTS = 4;
@@ -41,17 +42,21 @@ export default class ConeIngest {
   readonly #feed: ConePatchFeedPort;
   readonly #scope: ConeBasisScope;
   readonly #attempts: number;
+  readonly #admission: ReferenceAdmissionPolicy;
 
   constructor(options: {
     readonly store: ConeRecordStorePort;
     readonly feed: ConePatchFeedPort;
     readonly scope: ConeBasisScope;
     readonly attempts?: number;
+    /** Owned-reference admission each fold runs (#819, F-8); the production policy when absent. */
+    readonly admission?: ReferenceAdmissionPolicy;
   }) {
     this.#store = options.store;
     this.#feed = options.feed;
     this.#scope = options.scope;
     this.#attempts = options.attempts ?? CONE_INGEST_ATTEMPTS;
+    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
     if (!Number.isSafeInteger(this.#attempts) || this.#attempts < 1) {
       throw new ConeRecordError('Cone ingest needs at least one attempt');
     }
@@ -163,7 +168,7 @@ export default class ConeIngest {
 
   #session(basis: ConeBasis): ConeFoldSession {
     return new ConeFoldSession({ store: this.#store, root: basis.root, from: basis.frontier,
-      source: { feed: this.#feed, lane: this.#scope.head.lane } });
+      source: { feed: this.#feed, lane: this.#scope.head.lane }, admission: this.#admission });
   }
 
   async #publish(run: {

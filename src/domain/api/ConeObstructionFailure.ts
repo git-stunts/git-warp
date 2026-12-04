@@ -1,5 +1,6 @@
 import ConeContendedObstruction from '../services/cone/ConeContendedObstruction.ts';
 import type ConeObstruction from '../services/cone/ConeObstruction.ts';
+import ConeOwnedReferenceObstruction from '../services/cone/ConeOwnedReferenceObstruction.ts';
 import ConeRecoveryObstruction from '../services/cone/ConeRecoveryObstruction.ts';
 import ConeSharedDotObstruction from '../services/cone/ConeSharedDotObstruction.ts';
 import type { RepairHint } from './ReceiptSupport.ts';
@@ -47,8 +48,27 @@ const WRITER_DIVERGED: ConeObstructionFailure = Object.freeze({
   })]),
 });
 
+/**
+ * The lane's history or cone records hold an owned graph reference while
+ * owned-reference admission is closed (#819, F-24). The cause is the
+ * admission code itself, as on every other refusal of an owned reference.
+ * A rebuild of the cone basis folds the same history again, so the hint
+ * says that no retry or rebuild helps on this version.
+ */
+const OWNED_REFERENCE_HINTS: readonly RepairHint[] = Object.freeze([Object.freeze({
+  code: 'await_owned_reference_admission',
+  message: 'History on this lane holds an owned graph reference, and this version does not admit owned graph references (#821). Retrying, or rebuilding the cone basis, gives the same result.',
+})]);
+
+function ownedReferenceFailure(obstruction: ConeOwnedReferenceObstruction): ConeObstructionFailure {
+  return Object.freeze({ outcome: 'obstructed', reason: obstruction.code, repairHints: OWNED_REFERENCE_HINTS });
+}
+
 /** The receipt fields for one cone obstruction. */
 export function coneObstructionFailure(obstruction: ConeObstruction): ConeObstructionFailure {
+  if (obstruction instanceof ConeOwnedReferenceObstruction) {
+    return ownedReferenceFailure(obstruction);
+  }
   if (obstruction instanceof ConeSharedDotObstruction) {
     return SHARED_DOT;
   }

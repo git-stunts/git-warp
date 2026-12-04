@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import ORSet from '../../../../../src/domain/crdt/ORSet.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
+import ReferenceState from '../../../../../src/domain/graph/reference/ReferenceState.ts';
 import type { LWWRegister } from '../../../../../src/domain/crdt/LWW.ts';
 import type { QueryContentHost } from '../../../../../src/domain/services/controllers/ReadGraphHost.ts';
 import {
@@ -151,6 +152,7 @@ function buildState(spec: StateSpec): WarpState {
     edgeAlive,
     prop,
     observedFrontier: VersionVector.empty(),
+    references: ReferenceState.empty(),
   });
 }
 

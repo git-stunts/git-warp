@@ -50,6 +50,7 @@ import {
   prepareMaterializationIndexRoots,
 } from './MaterializationIndexRoots.ts';
 import { releaseWorkspaceAfterFailure } from './MaterializationWorkspaceCleanup.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 type CheckpointFrontier = Pick<LoadedCheckpoint, 'schema' | 'frontier'>;
 
@@ -83,6 +84,8 @@ type CheckpointHost = {
   _stateCache: WarpStateCachePort | null;
   _materializations?: MaterializationStorePort;
   _retainedMaterialization?: MaterializationHandle | null;
+  /** Owned-reference admission for a loaded checkpoint state (#819, F-14); the production policy when absent. */
+  _referenceAdmission?: ReferenceAdmissionPolicy;
   _readPatch(patchMeta: ReturnType<CommitMessageCodecPort['decodePatch']>): Promise<Patch>;
   discoverWriters(): Promise<string[]>;
 };
@@ -296,12 +299,15 @@ export default class CheckpointController {
     await h._checkpointStore.publishCoverage({ graphName: h._graphName, parents });
   }
 
+  /** The latest checkpoint as a starting state; its state is admitted like a patch (#819, F-8, F-14). */
   async _loadLatestCheckpoint(): Promise<LoadedCheckpoint | null> {
     const h = this._host;
+    const admission = h._referenceAdmission ?? ReferenceAdmissionPolicy.CURRENT;
     const stateCache = h._stateCache ?? null;
     if (stateCache !== null) {
       const snapshotHead = await stateCache.resolveCheckpointHead(h._graphName);
       if (snapshotHead !== null && snapshotHead.state !== undefined) {
+        admission.requireState(snapshotHead.state.references);
         return {
           state: snapshotHead.state,
           frontier: snapshotHead.coordinate.frontier,
@@ -320,7 +326,7 @@ export default class CheckpointController {
       return null;
     }
 
-    return await unlessStaleCheckpoint(loadCheckpoint(h._checkpointStore, checkpointSha, h._graphName));
+    return await unlessStaleCheckpoint(loadCheckpoint(h._checkpointStore, checkpointSha, h._graphName, admission));
   }
 
   async _loadPatchesSince(checkpoint: CheckpointFrontier): Promise<Array<{ patch: Patch; sha: string }>> {

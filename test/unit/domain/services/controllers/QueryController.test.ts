@@ -5,6 +5,7 @@ import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
 import SnapshotWarpState from '../../../../../src/domain/services/snapshot/SnapshotWarpState.ts';
 import ORSet from '../../../../../src/domain/crdt/ORSet.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
+import ReferenceState from '../../../../../src/domain/graph/reference/ReferenceState.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import { EventId } from '../../../../../src/domain/utils/EventId.ts';
 import LegacyEventId from '../../../../../src/domain/utils/LegacyEventId.ts';
@@ -89,6 +90,7 @@ function buildState(spec = {}) {
     prop,
     observedFrontier: VersionVector.empty(),
     edgeBirthEvent,
+    references: ReferenceState.empty(),
   });
 }
 

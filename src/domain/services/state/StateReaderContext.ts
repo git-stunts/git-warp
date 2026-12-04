@@ -17,6 +17,7 @@ import type { SnapshotPropValue } from '../snapshot/SnapshotPropValue.ts';
 import type VisibleEdgePropertyRecord from '../../graph/VisibleEdgePropertyRecord.ts';
 import type VisibleNodePropertyRecord from '../../graph/VisibleNodePropertyRecord.ts';
 import WarpState from './WarpState.ts';
+import ReferenceState from '../../graph/reference/ReferenceState.ts';
 import { copyNodeLifecycle } from './NodeLifecycle.ts';
 
 // ── Public types ────────────────────────────────────────────────────────────
@@ -112,6 +113,8 @@ function warpStateFromSnapshot(snapshot: SnapshotWarpState): WarpState {
     edgeBirthEvent: new Map(snapshot.edgeBirthEvent),
     ...copyNodeLifecycle(snapshot),
     edgeRemoveEvent: new Map(snapshot.edgeRemoveEvent),
+    // The public snapshot exposes no graph references; reading them belongs to #820.
+    references: ReferenceState.empty(),
   });
 }
 

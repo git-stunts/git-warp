@@ -28,6 +28,8 @@ import { ReducerSessionFrame, applyFastInSession, applyWithDiffInSession,
   applyWithReceiptInSession, applyLivenessInSession, joinFrames } from '../../../../src/domain/services/JoinReducerSession.ts';
 import codec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import { InMemoryTrieStore } from '../../../helpers/trieHelpers.ts';
+import { live } from '../../../helpers/graphReferenceFixtures.ts';
+import { node, seeded, SLOT_NAME, writer as referenceWriter } from '../graph/reference/referenceAttachHarness.ts';
 
 const SHA = 'aaaa';
 const EDGE = 'n\0m\0link';
@@ -171,4 +173,18 @@ it('refuses an unsupported runtime operation before session mutation', async () 
   }
   expect(value.propSize()).toBe(0);
   await value.session.close();
+});
+
+it('applies a graph-reference attach in every session replay mode, as the in-memory reducer does (#1283)', async () => {
+  const base = seeded(['user:alice']);
+  const ops = referenceWriter('carol', base).attachReference(node('user:alice'), SLOT_NAME, live('team/live')).build().ops;
+  const input = { writer: 'A', lamport: 1, ops, context: {} };
+  const memory = WarpState.empty();
+  for (const op of ops) { op.mutate(memory, new EventId(1, 'A', SHA, 0)); }
+  for (const apply of [applyFastInSession, applyWithDiffInSession, applyWithReceiptInSession]) {
+    const value = await frame();
+    await Reflect.apply(apply, undefined, [value, input, SHA]);
+    expect(value.references.liveRegisters()).toEqual(memory.references.liveRegisters());
+    await value.session.close();
+  }
 });

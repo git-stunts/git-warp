@@ -14,6 +14,7 @@ const crypto = new NodeCryptoAdapter();
 const PROPERTY_TEST_SEED = 42;
 import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
+import ReferenceState from '../../../../src/domain/graph/reference/ReferenceState.ts';
 import WarpState from '../../../../src/domain/services/state/WarpState.ts';
 import { Dot, encodeDot } from '../../../../src/domain/crdt/Dot.ts';
 import { serializeORSet } from '../../../../src/domain/services/state/ORSetWireBoundary.ts';
@@ -139,7 +140,7 @@ const stateArb = fc.record({
   edgeAlive: generateORSet(edgeKeyArb, dotArb),
   prop: propMapArb,
   observedFrontier: versionVectorArb,
-}).map((fields) => new WarpState(fields));
+}).map((fields) => new WarpState({ ...fields, references: ReferenceState.empty() }));
 
 // ============================================================================
 // State Equality Helper

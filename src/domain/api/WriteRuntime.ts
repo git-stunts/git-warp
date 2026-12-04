@@ -28,6 +28,8 @@ import type { PatchCommitResult } from '../types/PatchCommitResult.ts';
 import type AdmissionEvaluation from '../admission/AdmissionEvaluation.ts';
 import type EntityOccurrence from './EntityOccurrence.ts';
 import { createEntityOccurrence } from './EntityOccurrenceRuntime.ts';
+import { isReferenceIntentDescriptor } from './ReferenceIntentDescriptor.ts';
+import { referenceWriteTargets } from './ReferenceIntentRuntime.ts';
 import { EventId } from '../utils/EventId.ts';
 import {
   createDerivedWriteAdmission,
@@ -327,13 +329,14 @@ function writerCasFailure(error: WarpError): OperationalWriteFailure | null {
 function writeOwnerTargets(intent: Intent): readonly string[] {
   const { descriptor } = intent;
   if (descriptor.kind === 'node.remove') { return [descriptor.subject]; }
+  if (isReferenceIntentDescriptor(descriptor)) { return referenceWriteTargets(descriptor).nodes; }
   if (!isContentIntentDescriptor(descriptor)) { return []; }
   return 'subject' in descriptor ? [descriptor.subject] : [descriptor.from, descriptor.to];
 }
 
 function isMissingOwner(error: WarpError): boolean {
   return error.code === 'E_PATCH_ENTITY_NOT_FOUND' || error.code === 'E_PATCH_CONTENT_UNKNOWN_NODE'
-    || error.code === 'E_PATCH_EDGE_PROP_UNKNOWN_EDGE';
+    || error.code === 'E_PATCH_EDGE_PROP_UNKNOWN_EDGE' || error.code === 'E_GRAPH_REFERENCE_OWNER_UNOBSERVED';
 }
 
 const INVALID_PATCH_METADATA_CODES: ReadonlySet<string> = new Set([

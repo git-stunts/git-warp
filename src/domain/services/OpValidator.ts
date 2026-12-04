@@ -40,7 +40,7 @@ export default class OpValidator {
    */
   static readonly RAW_KNOWN_OPS: ReadonlySet<string> = new Set([
     'NodeAdd', 'NodeRemove', 'EdgeAdd', 'EdgeRemove',
-    'PropSet', 'BlobValue',
+    'PropSet', 'BlobValue', 'ReferenceAttach',
   ]);
 
   /**
@@ -49,7 +49,7 @@ export default class OpValidator {
    */
   static readonly CANONICAL_KNOWN_OPS: ReadonlySet<string> = new Set([
     'NodeAdd', 'NodeRemove', 'EdgeAdd', 'EdgeRemove',
-    'PropSet', 'NodePropSet', 'EdgePropSet', 'BlobValue',
+    'PropSet', 'NodePropSet', 'EdgePropSet', 'BlobValue', 'ReferenceAttach',
   ]);
 
   /**

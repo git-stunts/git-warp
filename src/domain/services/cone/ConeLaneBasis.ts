@@ -17,8 +17,10 @@ import LaneConeScope from './LaneConeScope.ts';
 import StrandBaseConeScope from './StrandBaseConeScope.ts';
 import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
-type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort };
+/** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
+type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort; readonly admission?: ReferenceAdmissionPolicy };
 
 /**
  * One Lane's internal cone basis for read and write integration (#1039):
@@ -44,7 +46,10 @@ export default class ConeLaneBasis {
     this.reader = new ConeReader(options.store);
     this.#store = options.store;
     this.#head = options.scope.head;
-    this.#ingest = new ConeIngest({ store: options.store, feed: options.feed, scope: options.scope });
+    this.#ingest = new ConeIngest({
+      store: options.store, feed: options.feed, scope: options.scope,
+      ...(options.admission === undefined ? {} : { admission: options.admission }),
+    });
     Object.freeze(this);
   }
 
@@ -59,8 +64,8 @@ export default class ConeLaneBasis {
     readonly strandId: string;
     readonly baseFrontier: ReadonlyMap<string, string>;
   }): ConeLaneBasis {
-    const { store, feed, lane, strandId } = options;
-    return new ConeLaneBasis({ store, feed, scope: new StrandBaseConeScope({ lane, strandId, frontier: options.baseFrontier }) });
+    const { lane, strandId } = options;
+    return new ConeLaneBasis({ ...portsOf(options), scope: new StrandBaseConeScope({ lane, strandId, frontier: options.baseFrontier }) });
   }
 
   /**
@@ -72,8 +77,8 @@ export default class ConeLaneBasis {
     readonly tips: ConeTipSource;
     readonly base: ConeLaneBasis;
   }): ConeLaneBasis {
-    const { store, feed, strandId, tips, base } = options;
-    return new ConeLaneBasis({ store, feed, scope: new StrandConeScope({ lane: base.lane, strandId, tips, base }) });
+    const { strandId, tips, base } = options;
+    return new ConeLaneBasis({ ...portsOf(options), scope: new StrandConeScope({ lane: base.lane, strandId, tips, base }) });
   }
 
   /** Advances to the writers' tips and answers the resulting basis. */
@@ -185,4 +190,9 @@ function publishedBasis(outcome: ConeIngestOutcome): StoredConeBasis | null {
     return outcome.stored;
   }
   return outcome instanceof ConeIngestCurrent ? outcome.stored : null;
+}
+
+/** Only the ports and admission of `options`, without the caller's scope fields. */
+function portsOf(options: ConePorts): ConePorts {
+  return { store: options.store, feed: options.feed, ...(options.admission === undefined ? {} : { admission: options.admission }) };
 }

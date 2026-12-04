@@ -71,7 +71,7 @@ class PackedArtifactSmokeError extends Error {
 const mod = await import('@git-stunts/git-warp');
 
 const rootValues = Object.keys(mod).sort();
-const expectedRootValues = ['Coordinate','GitStorage','IndeterminateWriteReceipt','LoggerPort','ObserverIdentity','Optic','OpticReceipt','Purpose','ReadBudget','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
+const expectedRootValues = ['Coordinate','GitStorage','GraphReference','IndeterminateWriteReceipt','LiveGraphReference','LoggerPort','ObserverIdentity','Optic','OpticReceipt','OwnedGraphReference','Purpose','ReadBudget','ReferenceSlotPlurality','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
 if (rootValues.join() !== expectedRootValues.join()) {
   throw new PackedArtifactSmokeError(`package root values must be exactly ${expectedRootValues.join(', ')}; received ${rootValues.join(', ')}`);
 }
@@ -253,7 +253,7 @@ warp() {
 }
 cp "$ROOT/test/fixtures/packed-warp-write.mjs" ./packed-warp-write.mjs
 node packed-warp-write.mjs "$REPO" events smoke node.add user:alice > /dev/null
-cp "$ROOT/test/fixtures/packed-testing-override.mjs" . && node packed-testing-override.mjs "$REPO" override-smoke
+cp "$ROOT/test/fixtures/packed-testing-override.mjs" "$ROOT/test/fixtures/packed-graph-reference-errors.mjs" . && node packed-testing-override.mjs "$REPO" override-smoke && node packed-graph-reference-errors.mjs "$REPO" reference-smoke >/dev/null
 node packed-warp-write.mjs "$REPO" events smoke \
   property.set user:alice role admin > write.json
 warp repair --action materialization > /dev/null

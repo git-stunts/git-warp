@@ -4,7 +4,7 @@ import { FIELD_SEPARATOR } from '../KeyCodec.ts';
 import type SelectionIndex from '../../retained/SelectionIndex.ts';
 
 /** The record families of a cone record trie. */
-export type ConeRecordFamily = 'node' | 'edge' | 'dot' | 'admission' | 'selection';
+export type ConeRecordFamily = 'node' | 'edge' | 'dot' | 'admission' | 'selection' | 'reference';
 
 /** The OR-Set a dot belongs to: node membership or edge membership. */
 export type ConeDotSet = 'node' | 'edge';
@@ -12,7 +12,7 @@ export type ConeDotSet = 'node' | 'edge';
 /** The adjacency direction of an edge key relative to a node. */
 export type ConeDirection = 'out' | 'in';
 
-const FAMILIES: ReadonlySet<string> = new Set(['node', 'edge', 'dot', 'admission', 'selection']);
+const FAMILIES: ReadonlySet<string> = new Set(['node', 'edge', 'dot', 'admission', 'selection', 'reference']);
 
 /** Where one page of a selection directory lies: an index, an OR-Set and the page's position. */
 export type ConeSelectionDirectoryAddress = {
@@ -92,6 +92,16 @@ export default class ConeRecordKey {
   static forSelectionDirectoryPage(address: ConeSelectionDirectoryAddress): ConeRecordKey {
     const { index, set, pageIndex } = address;
     return new ConeRecordKey('selection', routeOf(['directory', ...index.parts(), set, String(pageIndex)]));
+  }
+
+  /** The key of a node's graph-reference record (#819): its facts, its incident edges' facts and its live values. */
+  static forNodeReferences(nodeId: string): ConeRecordKey {
+    return new ConeRecordKey('reference', routeOf(['node', nodeId]));
+  }
+
+  /** The key of an edge's graph-reference record (#819), by its encoded edge key. */
+  static forEdgeReferences(edgeKey: string): ConeRecordKey {
+    return new ConeRecordKey('reference', routeOf(['edge', edgeKey]));
   }
 
   /** Stable text form, used as a map key. */

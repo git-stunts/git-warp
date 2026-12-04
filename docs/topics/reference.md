@@ -29,18 +29,22 @@ First-use product API: the `Warp` write and bounded `Optic` read surface with it
 
 ### Value exports
 
-Source: `index.ts`. Count: 19.
+Source: `index.ts`. Count: 23.
 
 ```text
 Coordinate @ index.ts#L37
 GitStorage @ index.ts#L31
+GraphReference @ index.ts#L55
 IndeterminateWriteReceipt @ index.ts#L41
+LiveGraphReference @ index.ts#L57
 LoggerPort @ index.ts#L42
 ObserverIdentity @ index.ts#L22
 Optic @ index.ts#L19
 OpticReceipt @ index.ts#L27
+OwnedGraphReference @ index.ts#L56
 Purpose @ index.ts#L23
 ReadBudget @ index.ts#L24
+ReferenceSlotPlurality @ index.ts#L58
 RetainedWriteReceipt @ index.ts#L38
 Runtime @ index.ts#L15
 UnpublishedWriteReceipt @ index.ts#L40
@@ -59,46 +63,46 @@ Source: `index.ts`. Count: 48.
 
 ```text
 AuthoredWarp @ index.ts#L17
-ContentAttachment @ index.ts#L83
-ContentMetadataInput @ index.ts#L56
-ContentOwnerDescriptor @ index.ts#L84
-EntityAdmission @ index.ts#L72
-EntityAdmissionInitialProperties @ index.ts#L73
-EntityAdmissionInventoryCertificate @ index.ts#L79
-EntityAdmissionOccurrenceReference @ index.ts#L74
-EntityAdmissionOrdering @ index.ts#L75
-EntityAdmissionOriginReading @ index.ts#L76
-EntityAdmissionRepresentationReference @ index.ts#L77
+ContentAttachment @ index.ts#L87
+ContentMetadataInput @ index.ts#L60
+ContentOwnerDescriptor @ index.ts#L88
+EntityAdmission @ index.ts#L76
+EntityAdmissionInitialProperties @ index.ts#L77
+EntityAdmissionInventoryCertificate @ index.ts#L83
+EntityAdmissionOccurrenceReference @ index.ts#L78
+EntityAdmissionOrdering @ index.ts#L79
+EntityAdmissionOriginReading @ index.ts#L80
+EntityAdmissionRepresentationReference @ index.ts#L81
 Evidence @ index.ts#L52
 EvidenceHandle @ index.ts#L52
 Intent @ index.ts#L53
-Lane @ index.ts#L55
+Lane @ index.ts#L59
 LogFields @ index.ts#L44
 LogFieldValue @ index.ts#L45
-Observation @ index.ts#L58
-ObservationReceipt @ index.ts#L59
-ObservationStatus @ index.ts#L60
+Observation @ index.ts#L62
+ObservationReceipt @ index.ts#L63
+ObservationStatus @ index.ts#L64
 ObservedWarp @ index.ts#L21
-Observer @ index.ts#L61
-ObserverCardinality @ index.ts#L62
+Observer @ index.ts#L65
+ObserverCardinality @ index.ts#L66
 OpticObservation @ index.ts#L29
 OpticQuery @ index.ts#L20
 OpticReading @ index.ts#L30
 OpticReceiptStatus @ index.ts#L28
-Reading @ index.ts#L63
-ReadingCoordinate @ index.ts#L65
-ReadingValue @ index.ts#L66
-Receipt @ index.ts#L80
-RepairHint @ index.ts#L81
+Reading @ index.ts#L67
+ReadingCoordinate @ index.ts#L69
+ReadingValue @ index.ts#L70
+Receipt @ index.ts#L84
+RepairHint @ index.ts#L85
 RuntimeOpenOptions @ index.ts#L51
-StagedContent @ index.ts#L57
-SupportReport @ index.ts#L67
-Tick @ index.ts#L70
+StagedContent @ index.ts#L61
+SupportReport @ index.ts#L71
+Tick @ index.ts#L74
 WarpOpenOptions @ index.ts#L43
 WarpReadRequest @ index.ts#L26
 WarpWriteBudget @ index.ts#L34
 WarpWriteRequest @ index.ts#L36
-WitnessReference @ index.ts#L68
+WitnessReference @ index.ts#L72
 WriteAdmission @ index.ts#L47
 WriteAdmissionKind @ index.ts#L47
 WriteIntentInput @ index.ts#L54

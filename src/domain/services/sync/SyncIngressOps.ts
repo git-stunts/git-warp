@@ -7,7 +7,7 @@
  * sync ingress would hold raw wire records, and its constructor checks
  * (such as the same-patch remove ownership check) could not see them.
  *
- * `applySyncResponse` calls this after `normalizePatch` has validated the
+ * `readSyncIngressPatch` (SyncIngressAdmission) calls this after `normalizePatch` has validated the
  * patch structure (so `ops` is an array) and after its op-type check, so a
  * patch keeps the refusal order it had before sync ingress hydrated ops:
  * structure, then op types (`SchemaUnsupportedError`), then op fields and
@@ -26,10 +26,11 @@ import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
 import PropSet from '../../types/ops/PropSet.ts';
+import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
 import type { PatchOp } from '../../types/ops/unions.ts';
 
 const RUNTIME_OP_CLASSES = Object.freeze([
-  NodeAdd, NodeRemove, EdgeAdd, EdgeRemove, PropSet, NodePropSet, EdgePropSet, BlobValue,
+  NodeAdd, NodeRemove, EdgeAdd, EdgeRemove, PropSet, NodePropSet, EdgePropSet, BlobValue, ReferenceAttach,
 ]);
 
 function isRuntimePatchOp(op: object): op is PatchOp {

@@ -12,8 +12,10 @@ import NodePropSet from '../types/ops/NodePropSet.ts';
 import NodeRemove from '../types/ops/NodeRemove.ts';
 import PropSet from '../types/ops/PropSet.ts';
 import type { PatchOp } from '../types/ops/unions.ts';
-import { isContentIntentDescriptor, type IntentDescriptor, type default as Intent } from './Intent.ts';
+import { isContentIntentDescriptor, type ContentIntentDescriptor, type IntentDescriptor, type default as Intent } from './Intent.ts';
 import type IntentSequence from './IntentSequence.ts';
+import { isReferenceIntentDescriptor, type ReferenceIntentDescriptor } from './ReferenceIntentDescriptor.ts';
+import { referenceIntentMatchesOperation } from './ReferenceIntentRuntime.ts';
 
 export type PublishedEntityCoordinate = Readonly<{
   readonly dot: Dot;
@@ -104,6 +106,20 @@ function inspectIntent(cursor: PublicationCursor, intent: Intent): void {
     }
     return;
   }
+  if (isReferenceIntentDescriptor(descriptor)) {
+    inspectReferenceIntent(cursor, intent, descriptor);
+    return;
+  }
+  inspectStructuralIntent(cursor, intent, descriptor);
+}
+
+function inspectReferenceIntent(cursor: PublicationCursor, intent: Intent, descriptor: ReferenceIntentDescriptor): void {
+  if (!referenceIntentMatchesOperation(descriptor, cursor.take(intent))) {
+    throw publicationError(intent, 'Published graph reference attach does not match its requested slot and reference');
+  }
+}
+
+function inspectStructuralIntent(cursor: PublicationCursor, intent: Intent, descriptor: Exclude<IntentDescriptor, ReferenceIntentDescriptor | ContentIntentDescriptor>): void {
   if (isNodeIntentDescriptor(descriptor)) {
     inspectNodeIntent(cursor, intent, descriptor);
     return;

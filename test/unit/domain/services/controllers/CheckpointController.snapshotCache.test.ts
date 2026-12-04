@@ -7,6 +7,8 @@ import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../../src/infrastructure/
 import GCPolicy from '../../../../../src/domain/services/GCPolicy.ts';
 import type Patch from '../../../../../src/domain/types/Patch.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
+import { owned } from '../../../../helpers/graphReferenceFixtures.ts';
+import { apply, node, OPEN_ADMISSION, seeded, SLOT_NAME, writer, written } from '../../graph/reference/referenceAttachHarness.ts';
 
 const { createCheckpointCommitMock } = vi.hoisted(() => ({
   createCheckpointCommitMock: vi.fn(),
@@ -254,5 +256,26 @@ describe('CheckpointController — unified snapshot cache', () => {
     expect(host._persistence.readRef).not.toHaveBeenCalled();
     expect(loaded?.stateHash).toBe('snapshot-head-hash');
     expect(loaded?.frontier).toEqual(new Map([['alice', 'sha-alice']]));
+  });
+
+  it('refuses a published checkpoint head whose state holds an owned graph reference while the gate is closed (#819, F-14)', async () => {
+    const seed = seeded(['user:alice']);
+    const ownedState = apply(seed, written(writer('bob', seed).attachReference(node('user:alice'), SLOT_NAME, owned('team/child'))));
+    const snapshotCache = {
+      getExact: vi.fn().mockResolvedValue(null),
+      getBestCompatiblePredecessor: vi.fn(),
+      put: vi.fn(),
+      pin: vi.fn(),
+      publishCheckpointHead: vi.fn().mockResolvedValue(undefined),
+      resolveCheckpointHead: vi.fn().mockResolvedValue({ ...snapshotRecord('snapshot-owned', 'pinned'), state: ownedState }),
+      pruneEvictable: vi.fn(),
+    };
+    const host = createHost(snapshotCache);
+
+    await expect(new CheckpointController(host)._loadLatestCheckpoint())
+      .rejects.toMatchObject({ code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', kind: 'admission-closed' });
+
+    const opened = await new CheckpointController({ ...host, _referenceAdmission: OPEN_ADMISSION })._loadLatestCheckpoint();
+    expect(opened?.state.references.facts().size).toBe(1);
   });
 });

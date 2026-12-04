@@ -730,7 +730,7 @@ describe('SyncController', () => {
       applySyncResponseMock.mockReturnValue({ state: materializedState, frontier: new Map(), applied: 1 });
 
       const peer = createDirectPeer(validSyncResponse({
-        patches: [{ writerId: 'bob', sha: 'sha-b1', patch: { ops: [] } }],
+        patches: [{ writerId: 'bob', sha: 'sha-b1', patch: { schema: 2, writer: 'bob', lamport: 1, context: {}, ops: [] } }],
       }));
       const host = createMockHost({
         _cachedState: null,

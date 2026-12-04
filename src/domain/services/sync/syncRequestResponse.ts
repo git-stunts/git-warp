@@ -10,14 +10,13 @@
  */
 
 import nullLogger from '../../utils/nullLogger.ts';
-import { assertOpsCompatible, EDGE_PROPERTY_PATCH_SCHEMA_VERSION } from '../codec/WarpMessageCodec.ts';
-import { applyFast, cloneState, isKnownRawOp } from '../JoinReducer.ts';
-import SchemaUnsupportedError from '../../errors/SchemaUnsupportedError.ts';
+import { applyFast, cloneState } from '../JoinReducer.ts';
 import SyncError from '../../errors/SyncError.ts';
 import { cloneFrontier, updateFrontier } from '../Frontier.ts';
 import { computeSyncDelta } from './syncDelta.ts';
-import { normalizePatch, loadPatchRange, type DecodedPatch } from './syncPatchLoader.ts';
-import hydrateSyncIngressPatch from './SyncIngressOps.ts';
+import { loadPatchRange, type DecodedPatch } from './syncPatchLoader.ts';
+import { readSyncIngressPatch } from './SyncIngressAdmission.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import {
   appendPatchForPage,
   estimateResponsePayloadBytes,
@@ -373,9 +372,18 @@ export async function processSyncRequest(
  *
  * @param response - Incoming sync response containing patches
  * @param state - Current CRDT state
+ * **Owned-reference admission** (#819, F-8): each patch is admitted as a
+ * whole before any op is applied, by the same policy as local execution.
+ * A refused patch throws `GraphReferenceError`
+ * `E_GRAPH_REFERENCE_ADMISSION_CLOSED`; the inputs are left unchanged, so
+ * the response is not reported as applied and the frontier does not pass
+ * the refused patch.
+ *
  * @param frontier - Current frontier mapping writer IDs to SHAs
+ * @param admission - Owned-reference admission policy; the production policy by default
  * @returns New state, frontier, and count of applied patches
  * @throws {SchemaUnsupportedError} If a patch contains unsupported op types
+ * @throws {GraphReferenceError} If owned-reference admission refuses a patch
  *
  * @example
  * const response = await fetch('/sync', { ... }).then(r => r.json());
@@ -388,6 +396,7 @@ export function applySyncResponse(
   response: SyncResponse,
   state: Parameters<typeof cloneState>[0],
   frontier: Map<string, string>,
+  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
 ): ApplySyncResponseResult {
   // Clone state and frontier to avoid mutating inputs
   const newState = cloneState(state);
@@ -411,25 +420,10 @@ export function applySyncResponse(
   for (const [writerId, writerPatches] of patchesByWriter) {
     // Patches should already be in chronological order from processSyncRequest
     for (const { sha, patch } of writerPatches) {
-      // Validate the patch structure and context; its ops stay as the peer sent them.
-      const wirePatch = normalizePatch(patch);
-      // Guard: reject patches with genuinely unknown op types (B106 / C2 fix). // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-      // Uses isKnownRawOp to accept only the 6 wire-format types. Canonical-only
-      // types (NodePropSet, EdgePropSet) must never appear on the wire before
-      // ADR 2 capability cutover — reject them here to fail closed.
-      for (const op of wirePatch.ops) {
-        if (!isKnownRawOp(op)) {
-          throw new SchemaUnsupportedError(
-            `Patch ${sha} contains unknown op type: ${op.type}`, // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-          );
-        }
-      }
-      // Hydrate only after the op-type guard, so a malformed op cannot hide that refusal.
-      const normalizedPatch = hydrateSyncIngressPatch(wirePatch);
-      // Guard: reject patches exceeding our maximum supported schema version.
-      assertOpsCompatible(normalizedPatch.ops, EDGE_PROPERTY_PATCH_SCHEMA_VERSION);
+      // Structure, op types, hydration and schema version, as every sync ingress reads a patch.
+      const normalizedPatch = readSyncIngressPatch({ sha, patch });
       // Apply patch to state (applyFast mutates in-place; return value is the same reference)
-      applyFast(newState, normalizedPatch, sha);
+      applyFast(newState, normalizedPatch, sha, admission);
       applied++;
     }
 

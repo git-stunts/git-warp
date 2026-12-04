@@ -6,6 +6,7 @@ import SyncSecret from '../../../../src/domain/services/sync/SyncSecret.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
 import ManualClock from '../../../helpers/ManualClock.ts';
 import ORSet from '../../../../src/domain/crdt/ORSet.ts';
+import ReferenceAdmissionPolicy from '../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 
 const { timeoutMock, retryMock, httpSyncServerMock } = vi.hoisted(() => {
   const timeoutMock = vi.fn(async (/** @type {number} */ _ms, /** @type {Function} */ fn) => {
@@ -322,6 +323,7 @@ describe('SyncController', () => {
         response,
         fakeState,
         expect.any(Map),
+        ReferenceAdmissionPolicy.CURRENT,
       );
     });
 
@@ -593,7 +595,7 @@ describe('SyncController', () => {
       const peerResponse = {
         type: 'sync-response',
         frontier: {},
-        patches: [{ writerId: 'bob', sha: 'sha-b1', patch: { ops: [] } }],
+        patches: [{ writerId: 'bob', sha: 'sha-b1', patch: { schema: 2, writer: 'bob', lamport: 1, context: {}, ops: [] } }],
       };
       const remotePeer = {
         processSyncRequest: vi.fn().mockResolvedValue(peerResponse),
