@@ -12,8 +12,12 @@ import RegisterPlurality from '../../../../../src/domain/api/RegisterPlurality.t
 import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts';
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
-import ConeConcurrency from '../../../../../src/domain/services/cone/ConeConcurrency.ts';
+import ConeConcurrency, { type ConeConcurrencySets } from '../../../../../src/domain/services/cone/ConeConcurrency.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
+import ConeNodeRecord from '../../../../../src/domain/services/cone/ConeNodeRecord.ts';
+import type ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import ConeRecordSnapshot from '../../../../../src/domain/services/cone/ConeRecordSnapshot.ts';
+import type ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
@@ -44,8 +48,38 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function executorOver(feed: MemoryConeFeed): ConeReadExecutor {
-  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed });
+/**
+ * Once `defer()` is called, serves each node record as a stored record would load:
+ * its concurrency is built from `{ hint, load }`, and `loads` counts each decode.
+ */
+class DeferredConcurrencyStore extends InMemoryConeRecordStore {
+  #deferring = false;
+  loads = 0;
+
+  defer(): void {
+    this.#deferring = true;
+  }
+
+  override async readRecords(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
+    const snapshot = await super.readRecords(root, keys);
+    if (!this.#deferring) {
+      return snapshot;
+    }
+    return new ConeRecordSnapshot(snapshot.records().map((record) => (record instanceof ConeNodeRecord ? this.#deferred(record) : record)));
+  }
+
+  #deferred(record: ConeNodeRecord): ConeNodeRecord {
+    const sets: ConeConcurrencySets = { registers: record.concurrency.registers, lifecycle: record.concurrency.lifecycle };
+    const load = (): ConeConcurrencySets => {
+      this.loads += 1;
+      return sets;
+    };
+    return record.withConcurrency(new ConeConcurrency({ hint: record.concurrency.hint(), load }));
+  }
+}
+
+function executorOver(feed: MemoryConeFeed, store: InMemoryConeRecordStore = new InMemoryConeRecordStore()): ConeReadExecutor {
+  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
   return new ConeReadExecutor({ graph: 'graph', access: new OpenAccess(), cone: async () => await Promise.resolve(basis) });
 }
 
@@ -120,5 +154,31 @@ describe('ConeReadExecutor reports plurality', () => {
     expect(missing).toMatchObject({ present: false, plurality: [] });
     expect(registers).not.toHaveBeenCalled();
     expect(lifecycle).not.toHaveBeenCalled();
+  });
+
+  it('never calls the stored loader of an unraced record, and calls it for a raced one', async () => {
+    const feed = new MemoryConeFeed('graph');
+    feed.append('alice', [new NodeAdd('todo', new Dot('alice', 1)), new NodePropSet('todo', 'title', 'only')]);
+    feed.append('alice', [new NodePropSet('todo', 'title', 'still only')]);
+    feed.append('alice', [new NodeAdd('raced', new Dot('alice', 4)), new NodePropSet('raced', 'title', 'from alice')]);
+    feed.append('bob', [new NodePropSet('raced', 'title', 'from bob')]);
+    const store = new DeferredConcurrencyStore();
+    const executor = executorOver(feed, store);
+    // The first read folds the writes into stored records; later reads load them from the store.
+    await readingOf(executor, new NodeQuestion('todo'));
+    store.defer();
+
+    const property = await readingOf(executor, new NodePropertyQuestion('todo', 'title'));
+    const presence = await readingOf(executor, new NodeQuestion('todo'));
+
+    expect(property).toMatchObject({ value: 'still only', plurality: [] });
+    expect(presence?.plurality).toEqual([]);
+    expect(store.loads).toBe(0);
+
+    // Control: the same store decodes the sets of a raced register, so the deferral is on the read path.
+    const raced = await readingOf(executor, new NodePropertyQuestion('raced', 'title'));
+
+    expect(raced?.plurality).toHaveLength(1);
+    expect(store.loads).toBeGreaterThan(0);
   });
 });
