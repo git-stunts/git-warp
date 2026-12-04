@@ -23,8 +23,10 @@ and one coverage-processing task at a time. This deliberately trades parallel
 throughput for predictable startup pressure; the normal unit runner retains its
 separate worker policy. Test, worker-start and teardown deadlines are unchanged.
 
-Only an argument-free `npm run test:coverage` can raise the committed line
-threshold. The npm command carries explicit update intent in the command
+Two commands can raise the committed line threshold: an argument-free
+`npm run test:coverage`, and `npm run coverage:ratchet-from-ci`, which applies
+the same rule to the CI summary of the exact head (see "Coverage evidence from
+CI" below). Every other coverage command only reports. The npm command carries explicit update intent in the command
 arguments across the Docker boundary; it does not depend on npm lifecycle
 environment being present in the receiving container. Vitest's own automatic
 configuration writes are always disabled.
@@ -62,3 +64,59 @@ successful run.
 A worker that still cannot start within Vitest's deadline remains a failed run.
 The concurrency cap reduces simultaneous instrumentation pressure; it does not
 guarantee success under arbitrary external resource exhaustion.
+
+## Coverage evidence from CI
+
+A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI
+already runs it for every change that is not docs-only. So touched-line
+evidence and ratchet raises read the CI report of the exact head instead of a
+local full run (#1297). The `coverage-threshold` job in
+`.github/workflows/ci.yml` checks out the exact head (on a pull request, the
+pull request head, not `refs/pull/N/merge`), records `git rev-parse HEAD` in
+`coverage/measured-commit.txt`, and uploads it with `coverage/clover.xml` and
+`coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. The
+artifact is kept for 14 days and is uploaded also when the threshold fails. A
+rerun of the job replaces the artifact of the same head.
+
+```bash
+npm run coverage:touched -- --head <full SHA> --pr <N>
+npm run coverage:ratchet-from-ci -- --head <full SHA>
+```
+
+_Listing 1. The two host commands that read the CI coverage artifact. They need
+`gh` with access to the repository, `unzip`, and the head commit fetched
+locally._
+
+`coverage:touched` downloads the artifact of exactly that head, maps
+`git diff -U0` from the merge base of the head and `origin/main` (with `--pr`,
+the pull request's base branch) onto `clover.xml`, and prints a Markdown table:
+touched executable lines, covered lines, uncovered line ranges and touched
+branches for each file in the report, then the touched files outside the
+report. With `--pr`, the head must be the pull request's current head.
+
+`coverage:ratchet-from-ci` raises the line threshold from the artifact's
+`coverage-summary.json` with the rule above. It refuses unless the checkout is
+at that head and `vitest.config.ts` has no local changes. Raising the ratchet
+is optional. The pull request author runs the command on the pull request
+branch when they want to keep a coverage gain, after `coverage-threshold`
+succeeded on the head, and commits the changed `vitest.config.ts` as a new
+commit. That commit is a new head: CI runs again, and the touched-line table
+in the pull request body must come from the artifact of the new head.
+
+Both commands select the newest unexpired artifact named for the head, check
+it, and then download that artifact by its ID. They refuse, and never fall
+back to another head's report, in the cases of Table 1.
+
+| Refusal | What to do |
+| --- | --- |
+| No unexpired artifact `coverage-<head>` | Push the head and wait for `coverage-threshold`, or rerun the job if the artifact expired. |
+| The artifact's workflow run measured another SHA | Use the head that the run measured, or push the head you mean. |
+| `coverage-threshold` has not concluded | Wait for the job to finish, then run the command again. |
+| `coverage-threshold` concluded failure or cancelled | Fix the failure and push a new head. A threshold-only failure counts: add the missing tests. Rerun the job only when the failure was flaky. |
+| `measured-commit.txt` is missing or names another commit | Rerun `coverage-threshold` on the head. An artifact from before this check has no `measured-commit.txt`. |
+
+_Table 1. Refusals of the CI coverage commands. A failed or cancelled job can
+leave a partial report, so only a successful job of the exact head is
+evidence._
+
+A refusal always names its reason, and the table above says what to do next.

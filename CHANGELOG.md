@@ -202,6 +202,22 @@ that the maintainer accepted for this release
   says that valid review findings inside a PR's declared scope are fixed in
   that PR. Issues no longer carry `area:*` labels; the subsystem goes in the
   issue body.
+- Touched-line coverage evidence comes from CI, not from a local full coverage
+  run ([#1297](https://github.com/git-stunts/git-warp/issues/1297)). The
+  `coverage-threshold` job checks out the exact head (not the pull request merge
+  ref), and uploads `clover.xml`, `coverage-summary.json` and
+  `measured-commit.txt` as the artifact `coverage-<head SHA>`, also when the
+  threshold fails; a rerun replaces it. The unit suite on a pull request now
+  tests the head itself; only the merge-queue run tests the head merged with
+  current `main`.
+  `npm run coverage:touched -- --head <SHA> [--pr <N>]` downloads the artifact of
+  exactly that head, by the ID it verified, and prints the per-file touched-line
+  table for the PR body; it refuses a missing or expired artifact, one that
+  names another SHA or records another measured commit, and one from a coverage
+  job that did not succeed, and it says whether to wait, fix, or rerun.
+  `npm run coverage:ratchet-from-ci` raises the line ratchet from that head's CI
+  summary with the local rule. Both commands need `gh` and `unzip`.
+  `AGENTS.md` no longer requires a local `npm run test:coverage` for the gate.
 - CI is faster. Outside docs-only PRs, the unit suite runs once per change,
   inside `coverage-threshold`, instead of three times (`test-node`, `coverage-threshold`
   and the Release Preflight job). The integration suite runs in parallel lanes:

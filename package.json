@@ -122,6 +122,8 @@
     "test:watch": "bash scripts/watch-in-docker.sh",
     "test:coverage": "bash scripts/run-in-docker.sh --coverage-ratchet -- node scripts/RunCoverageTests.ts ratchet",
     "test:coverage:ci": "bash scripts/run-in-docker.sh --export-directory coverage -- node scripts/RunCoverageTests.ts report",
+    "coverage:touched": "node scripts/coverage-evidence/TouchedLineCoverage.ts",
+    "coverage:ratchet-from-ci": "node scripts/coverage-evidence/RaiseRatchetFromCi.ts",
     "test:v19-acceptance": "bash scripts/run-in-docker.sh sh -c 'node scripts/RunV19AcceptanceGates.ts \"$@\"' --",
     "test:sdk-fixture": "bash scripts/run-in-docker.sh sh -c 'bash scripts/smoke-generated-sdk.sh \"$@\"' --",
     "benchmark": "bash scripts/run-in-docker.sh vitest bench --run test/benchmark",

@@ -434,11 +434,26 @@ they do not repeat these rules.
     import or a comment, or deletes a branch, guard, call, or export that
     remaining code depended on. A file that only loses unused code, or only
     changes imports or comments, does not count.
-  - Measure with `npm run test:coverage` (the unit suite, plus the few
-    integration files it names). Coverage that only the full integration suite
-    gives does not count. Map each touched line from `git diff -U0 origin/main`
-    onto `coverage/clover.xml`. List each counted file and its numbers in the PR
-    body. For each deleted branch, guard, call, or export that remaining code
+  - Measure with the CI coverage report of the exact head. The
+    `coverage-threshold` job runs the unit suite, plus the few integration
+    files that `scripts/RunCoverageTests.ts` names, and uploads
+    `coverage/clover.xml`, `coverage/coverage-summary.json` and
+    `coverage/measured-commit.txt` as the artifact `coverage-<head SHA>`. After
+    CI finishes on the head, run
+    `npm run coverage:touched -- --head <full SHA> --pr <N>` on the host. It
+    downloads that artifact, maps each touched line from `git diff -U0` against
+    the merge base onto `clover.xml`, and prints the per-file table for the PR
+    body. It refuses, and never falls back to another head's report, when the
+    artifact is missing or expired, names another SHA, records another measured
+    commit, or comes from a `coverage-threshold` job that did not succeed. If
+    the job is still running, wait. If it failed, fix the failure (a threshold
+    failure included) and push, or rerun the job when the failure was flaky.
+    The refusals are listed in `docs/operations/coverage.md`. A local full `npm run test:coverage` is not required.
+    Targeted per-file coverage runs in Docker stay allowed for quick checks,
+    but they are not gate evidence for the default report. Coverage that only
+    the full integration suite gives does not count. List each counted file
+    and its numbers in the PR body. The table maps added and changed lines
+    only. For each deleted branch, guard, call, or export that remaining code
     depended on, also map the surviving lines that it guarded or fed, even when
     the same file or PR adds other lines, and name the test that shows their
     behavior after the deletion. These lines count as touched; they do not go
@@ -507,11 +522,26 @@ they do not repeat these rules.
 
 - Useful commands:
   - `npm run test:local`
-  - `npm run test:coverage`
+  - `npm run coverage:touched -- --head <full SHA> --pr <N>`
   - `npm run lint`
   - `npm run typecheck`
+- Full coverage runs on CI, in the `coverage-threshold` job, for every change
+  that is not docs-only. Do not run a full `npm run test:coverage` locally to
+  get gate evidence; read the CI artifact of the exact head with
+  `npm run coverage:touched`. A targeted run of a few files in Docker is
+  allowed for a quick check.
 - Coverage ratchet policy:
-  - Only `npm run test:coverage` is allowed to update coverage thresholds.
+  - Only `npm run test:coverage` and `npm run coverage:ratchet-from-ci` are
+    allowed to update coverage thresholds.
+  - `npm run coverage:ratchet-from-ci -- --head <full SHA>` raises the line
+    threshold from the `coverage-summary.json` of that head's CI artifact,
+    with the rule of `npm run test:coverage`: one reporting step below the
+    measurement, never lower. It refuses unless the checkout is at that head,
+    `vitest.config.ts` has no local changes, and the head's
+    `coverage-threshold` job succeeded. Raising the ratchet is optional. The
+    PR author runs it on the PR branch after `coverage-threshold` succeeds on
+    the head, and commits the change as a new commit. That commit is a new
+    head, so the touched-line table must come from the new head's artifact.
   - Targeted or ad hoc coverage runs must not rewrite `vitest.config.ts`.
 - Critical multi-writer regression suite: `test/unit/domain/WarpGraph.noCoordination.test.js`.
 - Package payload: the limits in `scripts/package-payload/PackagePayloadPolicy.ts`
@@ -528,7 +558,8 @@ they do not repeat these rules.
   jobs and runs only the unit tests that name a changed document
   (`scripts/ci/CiTestPlan.ts`). Pushes to `main`, tags, and merge-queue runs
   always run every job. Outside docs-only PRs, the unit suite runs once per
-  change, inside `coverage-threshold`; a docs-only PR skips that job and runs
+  change, inside `coverage-threshold`, on the pull request head itself (only the
+  merge-queue run tests the head merged with `main`); a docs-only PR skips that job and runs
   its selected unit tests in `test-docs-units`. A document that a non-unit test
   source names, or an empty change, gets the full plan.
 
