@@ -130,19 +130,17 @@ context. An untracked patch is not used until it is staged.
 _Table 1. Shared dependency image settings._
 
 A lock is stale when its owner process has ended, or when it has had no owner
-file for more than one minute. To take over a stale lock, a run first creates
-the takeover guard `git-warp-deps-<hash>.lock.takeover` (also a `mkdir`
-lock). Holding the guard, it reads the owner again and removes the lock only if
-the lock is still stale; then it removes the guard. While the guard is held,
-nobody else can remove or replace the lock, so a live lock is never removed.
-If the guard is held, or the lock cannot be removed, the run keeps waiting
-until the bound, then fails with
-`Timed out after <n>s waiting for the dependency image lock <path>`. The
-message also names the guard if it exists. A run gives the guard back on every
-exit except `SIGKILL`. To recover by hand, confirm that no
-`DockerDepsImage.sh` process is running, then remove the lock directory and
-its `.takeover` directory. A reused PID can make a dead owner look alive; such
-a lock also ends in the bounded timeout (a known limit, deferred).
+file for more than one minute. No run removes another run's lock: a directory
+lock has no atomic compare-and-swap, so an automatic takeover can delete a lock
+that a live run created between the takeover's check and its removal. A run
+that finds a stale lock reads the owner a second time; if it is unchanged, the
+run stops at once with `The dependency image lock <path> is stale: ...` and the
+exact `rm -r` command. To recover, confirm that no `DockerDepsImage.sh` process
+is running, then run that command. A run that waits on a live lock fails after
+the bound with
+`Timed out after <n>s waiting for the dependency image lock <path>`. A reused
+PID can make a dead owner look alive; such a lock also ends in the bounded
+timeout (a known limit, deferred).
 
 With `GIT_WARP_DOCKER_TIMINGS=1` the runner times `stage-context`,
 `deps-image`, `docker-run`, `docker-cp`, `prepare`, `source-history`,

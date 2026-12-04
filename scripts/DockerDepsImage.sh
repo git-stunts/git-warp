@@ -11,9 +11,9 @@
 # image under this tag.
 #
 # Concurrent callers (agents in other worktrees) wait on one host lock instead of
-# building the same image at once. A lock whose owner process is gone is taken over
-# (see take_over). Every wait is bounded. This script never deletes the image; jobs
-# share it.
+# building the same image at once. A stale lock (its owner process is gone) stops the
+# run with the command that removes it; no job removes another job's lock. Every wait
+# is bounded. This script never deletes the image; jobs share it.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,12 +37,11 @@ rm -f "$patch_list"
 
 context=$(mktemp -d)
 lock=''
-guard=''
-holding_guard=0
 release() {
   local status=$?
   rm -rf "$context"
-  if [[ "$holding_guard" == 1 ]]; then rmdir "$guard" 2>/dev/null || true; fi
+  # Only this job's own lock is removed. No other job removes it, so it cannot have been
+  # replaced since this job wrote its owner.
   if [[ -n "$lock" && -f "$lock/owner" && "$(cat "$lock/owner" 2>/dev/null)" == "$$" ]]; then rm -rf "$lock"; fi
   exit "$status"
 }
@@ -67,7 +66,6 @@ if docker image inspect "$image" >/dev/null 2>&1; then
 fi
 
 lock="$lock_root/git-warp-deps-${hash:0:16}.lock"
-guard="$lock.takeover"
 
 # Succeeds when the lock is stale: its owner process has ended, or it has had no owner for
 # longer than ownerless_minutes.
@@ -82,43 +80,22 @@ lock_is_stale() {
   fi
 }
 
-# Removes a stale lock. Only the holder of the takeover guard (the mkdir lock $lock.takeover)
-# removes another job's lock, and it reads the owner and judges the lock stale again while it
-# holds the guard. From then until the removal, nobody else can remove or replace the lock:
-# other takers need the guard, an ended owner never releases it, and nobody can create the
-# lock while it exists. A lock that is live when the guard is taken is therefore never
-# removed, and a lock that one taker removed and another job then created is judged afresh.
-# A taker that dies while it holds the guard (SIGKILL; other exits give it back) leaves the
-# guard behind: later jobs then cannot take over, and wait until their bound.
-take_over() {
-  local owner
-  mkdir "$guard" 2>/dev/null || return 1
-  holding_guard=1
-  owner=$(cat "$lock/owner" 2>/dev/null || true)
-  if lock_is_stale "$owner" && rm -rf "$lock" 2>/dev/null; then
-    rmdir "$guard"
-    holding_guard=0
-    echo "Took over the dependency image lock of ${owner:+ended process }${owner:-a creator that never recorded its owner}" >&2
-    return 0
-  fi
-  rmdir "$guard"
-  holding_guard=0
-  return 1
-}
-
+# No job ever removes another job's lock. A directory lock has no atomic compare-and-swap, so
+# any automatic takeover can delete a lock that a live job created in the gap between its
+# check and its removal. A stale lock (its owner has ended, or it has had no owner for longer
+# than ownerless_minutes) therefore stops the run at once, and the operator removes it. The
+# owner can end between the read and the check, so a stale verdict is confirmed by a second
+# read of the same owner before the run stops.
 waited=0
 until mkdir "$lock" 2>/dev/null; do
   owner=$(cat "$lock/owner" 2>/dev/null || true)
-  # A takeover that fails (the guard is held, the lock is no longer stale, or it cannot be
-  # removed) falls through to the bounded wait below, so the loop never spins without counting.
-  if lock_is_stale "$owner" && take_over; then
-    continue
+  if lock_is_stale "$owner" && [[ "$(cat "$lock/owner" 2>/dev/null || true)" == "$owner" && -d "$lock" ]]; then
+    echo "The dependency image lock $lock is stale: ${owner:+its owner process $owner has ended}${owner:-it has had no owner for over $ownerless_minutes minute}." >&2
+    echo "If no DockerDepsImage.sh job is running, remove it with: rm -r '$lock'" >&2
+    exit 1
   fi
   if (( waited >= lock_wait )); then
     echo "Timed out after ${lock_wait}s waiting for the dependency image lock $lock" >&2
-    if [[ -d "$guard" ]]; then
-      echo "The takeover guard $guard exists. If no job is taking the lock over, remove both directories." >&2
-    fi
     exit 1
   fi
   if (( waited % 30 == 0 )); then echo "Waiting for another job to build $image" >&2; fi
