@@ -28,7 +28,9 @@ export function entryOfChunk(chunk: OrdinalChunk, liveBlocks = 1n): SelectionDir
  */
 export function endsLeaf(chunk: OrdinalChunk): boolean {
   const identity = ['selection-leaf-boundary', chunk.segment.kind, chunk.segment.writerId, String(chunk.segment.index), String(chunk.index)];
-  const first = RouteKey.fromElement(identity.join(FIELD_SEPARATOR)).bytes[0] ?? 0;
+  const { bytes } = RouteKey.fromElement(identity.join(FIELD_SEPARATOR));
+  // A route key always has 32 bytes, so its first byte exists.
+  const first = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint8(0);
   return first >> (8 - SELECTION_LEAF_BOUNDARY_BITS) === 0;
 }
 

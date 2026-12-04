@@ -194,6 +194,22 @@ describe('selection cost displacement ledger (#816)', () => {
     expect(() => new WriteSample({ bytes: new Map(), directoryPages: 0, latencyMs: 0, operation: '' })).toThrow(/empty/);
   });
 
+  it('counts directory roots in the directory bytes, and also apart from the leaves (#1292)', () => {
+    const leaf = 'selection:SelectionDirectoryLeaf:in';
+    const root = 'selection:SelectionDirectoryRoot:in';
+    const measured = WorkloadCost.fromWrites('hub', 'worst-case', [sample([[IN, 100], [leaf, 40]]), sample([[IN, 100], [leaf, 40], [root, 600]])]);
+    expect(measured.rootBytes).toBeCloseTo(300, 9);
+    expect(measured.directoryBytes).toBeCloseTo(340, 9);
+    expect(measured.blockBytes).toBeCloseTo(100, 9);
+  });
+
+  it('takes the mean of each root cost, and zero for no writes (#1292)', () => {
+    const one = new RootCost({ written: 1, encodeMs: 0.5, hashMs: 0.25, read: 2, readBytes: 100 });
+    const three = new RootCost({ written: 3, encodeMs: 1.5, hashMs: 0.75, read: 4, readBytes: 300 });
+    expect(RootCost.mean([one, three]).toJSON()).toEqual({ written: 2, encodeMs: 1, hashMs: 0.5, read: 3, readBytes: 200 });
+    expect(RootCost.mean([]).toJSON()).toEqual(RootCost.zero().toJSON());
+  });
+
   it('prints a stopping workload as stop', () => {
     const text = new SelectionCostLedger([cost('w', 100, 900)], [cost('w', 300, 900)]).markdown();
     expect(text).toContain('| w | representative | 1,000.0 | +200.0 | 0.0 | +200.0 | +20.00% | 1,200.0 | stop |');
