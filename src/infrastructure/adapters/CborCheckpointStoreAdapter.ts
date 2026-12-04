@@ -14,7 +14,7 @@ import CheckpointStorePort, {
   type CheckpointBasis,
   type CheckpointData,
   type CheckpointMetadata,
-  type CheckpointOwnedReferences,
+  type OwnedReferencesMark,
   type CheckpointRecord,
   type PublishedCheckpoint,
 } from '../../ports/CheckpointStorePort.ts';
@@ -73,8 +73,8 @@ type CheckpointLayout = {
 };
 
 const EMPTY_INDEX_SHARD_HANDLES = Object.freeze({});
-const OWNED_REFERENCES_HELD: CheckpointOwnedReferences = 'held';
-const OWNED_REFERENCES_NONE: CheckpointOwnedReferences = 'none';
+const OWNED_REFERENCES_HELD: OwnedReferencesMark = 'held';
+const OWNED_REFERENCES_NONE: OwnedReferencesMark = 'none';
 
 /**
  * The #1310 owned-references mark for a checkpoint commit. It follows the

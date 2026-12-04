@@ -46,7 +46,7 @@ export interface CheckpointData {
  * alone; `none` means the commit carries no mark. #814 removes the mark with
  * the legacy checkpoint-tail path.
  */
-export type CheckpointOwnedReferences = 'held' | 'none';
+export type OwnedReferencesMark = 'held' | 'none';
 
 /** Bounded checkpoint support needed to prepare an optic basis. */
 export interface CheckpointBasis {
@@ -57,7 +57,7 @@ export interface CheckpointBasis {
   indexShardHandles: Readonly<Record<string, AssetHandle>>;
   indexRoot: BundleHandle | null;
   propertyRoot: BundleHandle | null;
-  ownedReferences: CheckpointOwnedReferences;
+  ownedReferences: OwnedReferencesMark;
 }
 
 /** Metadata readable without opening checkpoint state or index payloads. */

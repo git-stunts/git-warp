@@ -17,7 +17,7 @@ import { CURRENT_CHECKPOINT_SCHEMA } from '../../../../../src/domain/services/st
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type CodecPort from '../../../../../src/ports/CodecPort.ts';
-import type { CheckpointBasis, CheckpointData, CheckpointOwnedReferences } from '../../../../../src/ports/CheckpointStorePort.ts';
+import type { CheckpointBasis, CheckpointData, OwnedReferencesMark } from '../../../../../src/ports/CheckpointStorePort.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
 import MockIndexStorage from '../../../../helpers/MockIndexStorage.ts';
 import { OPEN_ADMISSION } from '../../graph/reference/referenceAttachHarness.ts';
@@ -27,10 +27,10 @@ const ADMISSION_CLOSED = { code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED' };
 
 /** A store whose only checkpoint has a bounded basis; a full-state load fails the test. */
 class BasisOnlyCheckpointStore extends InMemoryCheckpointStore {
-  readonly #ownedReferences: CheckpointOwnedReferences;
+  readonly #ownedReferences: OwnedReferencesMark;
   fullLoads = 0;
 
-  constructor(ownedReferences: CheckpointOwnedReferences) {
+  constructor(ownedReferences: OwnedReferencesMark) {
     super();
     this.#ownedReferences = ownedReferences;
   }
@@ -55,7 +55,7 @@ class Source extends CheckpointTailOpticSource {
   readonly _checkpointStore: BasisOnlyCheckpointStore;
   readonly _indexStore = new MockIndexStorage();
 
-  constructor(ownedReferences: CheckpointOwnedReferences) {
+  constructor(ownedReferences: OwnedReferencesMark) {
     super();
     this._checkpointStore = new BasisOnlyCheckpointStore(ownedReferences);
   }
