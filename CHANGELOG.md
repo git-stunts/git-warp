@@ -844,6 +844,23 @@ that the maintainer accepted for this release
   deletion of the lane's clone-local cone refs as layout 4. No published release wrote layout 5.
   A revert does not undo layout 6: older code refuses a layout-6 head, so a revert needs the same
   deletion.
+- Store each selection directory in content-defined leaves under one root
+  ([#1292](https://github.com/git-stunts/git-warp/issues/1292), #816 slice S3a, #1281 ruling C2).
+  Dense pages of 256 entries by rank are gone. A chunk ends a leaf when the first 4 bits of its
+  BLAKE3 boundary route are zero, so a leaf holds 16 entries on average. The root lists the leaf
+  ends, and the tail records whether a root exists. A new entry rewrites its own leaf, and also
+  the new leaf and the root when it is itself a boundary. A mask change rewrites one leaf. No
+  other leaf moves, whatever the number of entries. The root grows with the directory, about 8 KB
+  at 4,096 writers, and about 1 new entry in 16 rewrites it. A lost root, tail or listed leaf, or
+  a leaf that lists an entry of another leaf, refuses with `E_CONE_RECORD_CORRUPT`. The hub
+  diagnostics fall by about 99%: a newcomer that sorts first at the writer limit writes 3,314
+  bytes against 545,650. The mean of 4,096 successive newcomers falls from 273,660.4 to 4,705.3
+  bytes per write. Every representative workload stays within 0.5% of its net write: F1 +0.45%,
+  `history-8w` +0.17%, `margins` +0.45% and `edge-upsert` +0.36%. The ledger reports the root
+  costs apart from the leaf costs. The record trie moves to layout 7. A layout-6 cone head
+  refuses with `E_CONE_LAYOUT_UNSUPPORTED` and needs the same deletion of the lane's clone-local
+  cone refs. No published release wrote layout 6. A revert does not undo layout 7, so a revert
+  needs the same deletion.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
   `warp.as(writer).execute(intent)`: cone writes through persisted observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns
