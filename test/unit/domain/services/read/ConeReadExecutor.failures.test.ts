@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import NodeQuestion from '../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../../../../../src/domain/api/OpticObservation.ts';
@@ -56,7 +57,7 @@ class ErrorLog extends LoggerPort {
 
 async function collected(observation: OpticObservation): Promise<OpticReading[]> {
   const readings: OpticReading[] = [];
-  for await (const reading of observation) { readings.push(reading); }
+  for await (const reading of observation) { readings.push(nodeReadingOf(reading)); }
   return readings;
 }
 

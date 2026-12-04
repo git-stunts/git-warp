@@ -1,10 +1,10 @@
 import OpticError from '../errors/OpticError.ts';
-import type OpticReading from './OpticReading.ts';
+import type { OpticAnswer } from './OpticAnswer.ts';
 import OpticReceipt from './OpticReceipt.ts';
 
 /** How a read runs: its readings in order, and the terminal result of any given status. */
 export type OpticExecution = {
-  readings(): AsyncGenerator<OpticReading, OpticReceipt, undefined>;
+  readings(): AsyncGenerator<OpticAnswer, OpticReceipt, undefined>;
   cancelled(): OpticReceipt;
   failed(cause: string): OpticReceipt;
   /** Hears a defect on a read nobody iterates, whose receipt alone would lose the error. */
@@ -16,7 +16,7 @@ export type OpticExecution = {
  * and receipt demand share it. Receipt demand alone drains without keeping values.
  * Breaking iteration cancels. One serialized transition wins, and every later ask gets its receipt.
  */
-export default class OpticObservation implements AsyncIterable<OpticReading, undefined, undefined> {
+export default class OpticObservation implements AsyncIterable<OpticAnswer, undefined, undefined> {
   /** Null when the terminal result was decided before anything was read. */
   readonly #execution: OpticExecution | null;
   readonly #onSettled: (() => void) | undefined;
@@ -26,7 +26,7 @@ export default class OpticObservation implements AsyncIterable<OpticReading, und
   #consumed = false;
   /** Receipt demand alone consumes this read, so nobody sees a defect unless it is reported. */
   #draining = false;
-  #readings: AsyncGenerator<OpticReading, OpticReceipt, undefined> | null = null;
+  #readings: AsyncGenerator<OpticAnswer, OpticReceipt, undefined> | null = null;
   #closing: Promise<void> | null = null;
 
   /**
@@ -64,7 +64,7 @@ export default class OpticObservation implements AsyncIterable<OpticReading, und
     return await this.#settled;
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<OpticReading, undefined, undefined> {
+  [Symbol.asyncIterator](): AsyncIterator<OpticAnswer, undefined, undefined> {
     if (this.#consumed) {
       throw new OpticError('An observation has one consumer, and this one already has it', {
         code: 'E_OBSERVATION_CONSUMED',
@@ -83,7 +83,7 @@ export default class OpticObservation implements AsyncIterable<OpticReading, und
     };
   }
 
-  async *#iterate(): AsyncGenerator<OpticReading, undefined, undefined> {
+  async *#iterate(): AsyncGenerator<OpticAnswer, undefined, undefined> {
     const execution = this.#unstarted();
     if (execution === null) {
       return undefined;
@@ -112,11 +112,11 @@ export default class OpticObservation implements AsyncIterable<OpticReading, und
     return this.#terminal === null ? this.#execution : null;
   }
 
-  #shouldYield(next: IteratorResult<OpticReading, OpticReceipt>): next is IteratorYieldResult<OpticReading> {
+  #shouldYield(next: IteratorResult<OpticAnswer, OpticReceipt>): next is IteratorYieldResult<OpticAnswer> {
     return next.done !== true && this.#terminal === null;
   }
 
-  #finishCompleted(next: IteratorResult<OpticReading, OpticReceipt>): void {
+  #finishCompleted(next: IteratorResult<OpticAnswer, OpticReceipt>): void {
     if (next.done === true) {
       const receipt = next.value;
       this.#decide(() => receipt);

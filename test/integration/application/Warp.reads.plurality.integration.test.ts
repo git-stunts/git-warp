@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nodeReadingOf } from '../../helpers/opticAnswers.ts';
 import { intent } from '../../../advanced.ts';
 import { ObserverIdentity, Optic, Purpose } from '../../../index.ts';
 import type { OpticObservation, OpticReading, Warp } from '../../../index.ts';
@@ -24,7 +25,7 @@ afterEach(async () => {
 async function readingOf(observation: OpticObservation): Promise<OpticReading | undefined> {
   const readings: OpticReading[] = [];
   for await (const reading of observation) {
-    readings.push(reading);
+    readings.push(nodeReadingOf(reading));
   }
   expect((await observation.receipt).status).toBe('completed');
   return readings[0];

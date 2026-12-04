@@ -125,16 +125,47 @@ subject of each `entity.add` by intent position.
 ## Observe bounded values
 
 `Optic(warp.forObserver(observer)).forPurpose(purpose).node(id).prop(key).read()`
-answers node presence and property questions. Generated Observers read through
+answers node presence and property questions.
+`Optic(view).forPurpose(purpose).edge(from, to, label).read()` answers whether one
+edge is present. It names the edge the way `intent.edge.add` does, and emits one
+`OpticEdgeReading`.
+`Optic(view).forPurpose(purpose).node(id).edgesAround().page(PageSize.of(50)).read()`
+reads one page of the edges around a node. Outgoing edges come first. In each direction, edges come in the order of
+their first add-dot, by writer ID and then by counter, for every fold order. When the completed receipt's
+`coverage` is a `ContinuedCoverage`, read the next page with
+`query.resume(coverage.continuation).read()`. A continuation preserves progress,
+not permission: each resume asks the access port again, and a resumed page may
+read at most the smaller of the new grant's `records` limit and what is left of
+the first grant's. A wider new grant does not extend the read. A grant cannot
+carry a `records` limit of 0, so a withdrawn grant is a denial, and the resume
+is refused. The class of a `ContinuedCoverage` says what stopped the page:
+`PageSizeContinuedCoverage` when the page emitted its full size, or
+`GrantLimitedContinuedCoverage` when the new grant's smaller limit stopped it.
+Narrow with `instanceof`. After a `GrantLimitedContinuedCoverage`, resume with a
+wider grant to read the rest of the edges, each once. When what the first grant has left stops a page,
+the page ends with a `BudgetExhaustedObservationReceipt` and no continuation. The receipt's `aggregate` totals
+the pages read so far. A refused resume counts no page. When this `Warp` issued the refused
+continuation, the receipt reports the `aggregate` of the receipt that issued it, a snapshot that
+a later page can exceed. A continuation from another `Warp` reports the default of one page with
+zero records. Edge readings carry no value, so an `edgesAround` page reports
+`bytes: 0`, and the `bytes` limit does not end it. Generated Observers read through
 `Runtime.open()`, `runtime.lane()` and `lane.observe()` until the rest of
 [#1052](https://github.com/git-stunts/git-warp/issues/1052) lands. A Lane has no writes.
 
 The port's `authorizeRead` gets a `WarpReadRequest` that names the observer,
-purpose, question, `subject` and `key`, so it can allow one node or property and
-refuse another. A reading larger than the granted `bytes` limit ends the read
-with status `budget-exhausted`. The size of a reading includes the values in its
-`RegisterPlurality`. The `work` limit is validated but not enforced
-yet.
+purpose, question, `subject`, `key` and `edge`. For node, property and edge
+questions, the port can allow one node, property or edge and refuse another.
+For `edgesAround`, the port sees only the question `node.edges-around/v1` and
+the centre node as `subject`. It does not see each edge or neighbour, so it
+cannot refuse one edge of the page. A `node.edges-around/v1` grant discloses
+the ID, label and liveness of each neighbour of the centre node. An
+`edge.presence/v1` grant discloses whether both endpoints are alive. Decide on
+`question` as well as on `subject`. A reading larger than the granted `bytes` limit ends the read
+with a `BudgetExhaustedObservationReceipt`. The size of a reading includes the
+values in its `RegisterPlurality`. The `work` limit is validated but not
+enforced yet. Each terminal status has its own receipt class, such as
+`CompletedObservationReceipt` or `RefusedObservationReceipt`. Narrow the receipt
+with `instanceof`.
 
 A granted read can write refs, although it changes no graph data. On a graph that
 has no refs under `refs/warp/<graph>/`, it writes the substrate marker

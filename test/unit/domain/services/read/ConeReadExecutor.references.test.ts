@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import type OpticReading from '../../../../../src/domain/api/OpticReading.ts';
@@ -20,6 +21,7 @@ import type ReferenceAdmissionPolicy from '../../../../../src/domain/services/Re
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { owned } from '../../../../helpers/graphReferenceFixtures.ts';
+import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 import { apply, node, OPEN_ADMISSION, SLOT_NAME, writer, written } from '../../graph/reference/referenceAttachHarness.ts';
@@ -60,7 +62,7 @@ async function readColor(executor: ConeReadExecutor) {
   const observation = await executor.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodePropertyQuestion(ITEM, 'color') });
   const readings: OpticReading[] = [];
   for await (const reading of observation) {
-    readings.push(reading);
+    readings.push(nodeReadingOf(reading));
   }
   return { readings, receipt: await observation.receipt };
 }
@@ -72,7 +74,7 @@ describe('ConeReadExecutor over owned graph references', () => {
     expect(readings).toEqual([]);
     expect(receipt.status).toBe('failed');
     expect(receipt.cause).toBe('E_GRAPH_REFERENCE_ADMISSION_CLOSED');
-    expect(receipt.repairHints.map((hint) => hint.code)).toEqual(['await_owned_reference_admission']);
+    expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.map((hint) => hint.code) : null).toEqual(['await_owned_reference_admission']);
   });
 
   it('keeps cone_writer_diverged and its rebuild hint for a real writer divergence', async () => {
@@ -83,7 +85,7 @@ describe('ConeReadExecutor over owned graph references', () => {
     const { receipt } = await readColor(executorOver(feed));
 
     expect(receipt.cause).toBe('cone_writer_diverged');
-    expect(receipt.repairHints.map((hint) => hint.code)).toEqual(['rebuild_cone_basis']);
+    expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.map((hint) => hint.code) : null).toEqual(['rebuild_cone_basis']);
   });
 
   it('folds and answers the same history when the cone policy is open', async () => {
