@@ -1,3 +1,4 @@
+import SavedOwnedReferenceMark from '../../src/domain/services/SavedOwnedReferenceMark.ts';
 import AssetHandle from '../../src/domain/storage/AssetHandle.ts';
 import BundleHandle from '../../src/domain/storage/BundleHandle.ts';
 import StorageRetentionWitness, {
@@ -125,7 +126,7 @@ export default class InMemoryCheckpointStore extends CheckpointStorePort {
       propertyRoot: null,
       // The in-memory store has no commit message; it derives the #1310 mark
       // from the same ownership facts that the Git adapter marks at creation.
-      ownedReferences: checkpoint.state.references.facts().size > 0 ? 'held' : 'none',
+      ownedReferences: checkpoint.state.references.facts().size > 0 ? SavedOwnedReferenceMark.HELD : SavedOwnedReferenceMark.NONE,
     });
   }
 

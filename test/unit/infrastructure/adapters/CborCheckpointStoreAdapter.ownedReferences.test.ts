@@ -13,6 +13,7 @@ import MaterializationRoot from '../../../../src/domain/materialization/Material
 import MaterializationRoots from '../../../../src/domain/materialization/MaterializationRoots.ts';
 import { MetaShard } from '../../../../src/domain/artifacts/MetaShard.ts';
 import { ProvenanceIndex } from '../../../../src/domain/services/provenance/ProvenanceIndex.ts';
+import SavedOwnedReferenceMark from '../../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import { computeStateHash } from '../../../../src/domain/services/state/StateSerializer.ts';
 import WarpState from '../../../../src/domain/services/state/WarpState.ts';
 import BundleHandle from '../../../../src/domain/storage/BundleHandle.ts';
@@ -90,7 +91,7 @@ describe('checkpoint owned-references mark (#1310)', () => {
 
     const basis = await reader.loadBasis(published.checkpointSha, 'test');
 
-    expect(basis.ownedReferences).toBe('held');
+    expect(basis.ownedReferences).toBe(SavedOwnedReferenceMark.HELD);
     expect(open).not.toHaveBeenCalled();
     expect(loadCheckpoint).not.toHaveBeenCalled();
   });
@@ -101,7 +102,7 @@ describe('checkpoint owned-references mark (#1310)', () => {
       const published = await fixture.checkpoints.publishCheckpoint(await record(fixture, state));
 
       expect(await fixture.history.showNode(published.checkpointSha)).not.toContain('eg-owned-references');
-      expect((await fixture.checkpoints.loadBasis(published.checkpointSha, 'test')).ownedReferences).toBe('none');
+      expect((await fixture.checkpoints.loadBasis(published.checkpointSha, 'test')).ownedReferences).toBe(SavedOwnedReferenceMark.NONE);
     }
   });
 });

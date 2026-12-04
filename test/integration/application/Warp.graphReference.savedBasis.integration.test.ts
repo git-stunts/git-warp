@@ -29,9 +29,11 @@ import NodeRecord from '../../../src/domain/graph/NodeRecord.ts';
 import OwnedGraphReference from '../../../src/domain/graph/reference/OwnedGraphReference.ts';
 import OwnedReferenceActivation from '../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
+import { openWarpWorldline, type default as WarpWorldline } from '../../../src/domain/WarpWorldline.ts';
 import ConeBasis from '../../../src/domain/services/cone/ConeBasis.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeOwnedReferenceObstruction from '../../../src/domain/services/cone/ConeOwnedReferenceObstruction.ts';
+import CheckpointTailBasisVerifier from '../../../src/domain/services/optic/CheckpointTailBasisVerifier.ts';
 import WorldlineOptic from '../../../src/domain/services/optic/WorldlineOptic.ts';
 import { PatchBuilder } from '../../../src/domain/services/PatchBuilder.ts';
 import ReferenceAdmissionPolicy from '../../../src/domain/services/ReferenceAdmissionPolicy.ts';
@@ -64,6 +66,16 @@ async function gitRuntime(repository: Repository, writerId: string, admission?: 
   return await RuntimeHost.open({
     persistence: repository.persistence, runtimeStorage: storage, graphName: LANE, writerId, codec: repository.codec, crypto: repository.crypto,
     checkpointPolicy: null, ...(admission === undefined ? {} : { referenceAdmission: admission }),
+  });
+}
+
+/** A worldline on the default Git storage with the default (closed) admission. */
+async function gitWorldline(repository: Repository, writerId: string): Promise<WarpWorldline> {
+  const storage = new GitCasRepositoryAdapter({ plumbing: repository.plumbing, history: repository.persistence, clock: getDefaultRuntimeHostNodePorts().clock });
+  cleanups.push(async () => await storage.close());
+  return await openWarpWorldline({
+    persistence: repository.persistence, runtimeStorage: storage, worldlineName: LANE, writerId, codec: repository.codec, crypto: repository.crypto,
+    checkpointPolicy: null,
   });
 }
 
@@ -179,6 +191,27 @@ it('reads an unmarked checkpoint on the bounded read without loading checkpoint 
   }
 
   expect(fullLoads).not.toHaveBeenCalled();
+});
+
+it('refuses a marked checkpoint in the basis verifier before it admits the basis (Baker Street F-3)', async () => {
+  const repository = await seededRepository('graph-reference-saved-checkpoint-verifier');
+  const checkpointSha = await checkpointOwnedFact(repository);
+
+  const closed = new CheckpointTailBasisVerifier({ source: await gitRuntime(repository, 'reader-closed') });
+  await expect(closed.verify()).rejects.toMatchObject(ADMISSION_CLOSED);
+  const opened = new CheckpointTailBasisVerifier({ source: await gitRuntime(repository, 'reader-open', OPEN_ADMISSION) });
+  expect((await opened.verify()).checkpointSha).toBe(checkpointSha);
+});
+
+it('refuses a marked checkpoint on the fork basis, and neither materializes nor writes a checkpoint (Baker Street F-3)', async () => {
+  const repository = await seededRepository('graph-reference-saved-checkpoint-fork');
+  const checkpointSha = await checkpointOwnedFact(repository);
+
+  const worldline = await gitWorldline(repository, 'fork-reader');
+  await expect(worldline.prepareForkOpticBasis()).rejects.toMatchObject(ADMISSION_CLOSED);
+  // The mark refusal itself, not a refused fallback materialize.
+  await expect(worldline.prepareForkOpticBasis()).rejects.toThrow(`Saved checkpoint ${checkpointSha} holds owned graph reference facts`);
+  expect(await (await gitRuntime(repository, 'head-reader'))._checkpointStore.resolveHead(LANE)).toBe(checkpointSha);
 });
 
 /**

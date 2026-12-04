@@ -1,9 +1,9 @@
 /**
  * #1310 maintainer ruling (issuecomment-7420032234): the checkpoint
  * owned-references mark check stays on the legacy checkpoint-tail basis
- * loader, which #814 deletes with the mark. No cone read path and no
- * cone-backed Optic read path may reach that loader, and no other domain
- * module reads the checkpoint mark.
+ * readers (the loader and the verifier), which #814 deletes with the mark. No
+ * cone read path and no cone-backed Optic read path may reach them, and no
+ * other domain module checks the checkpoint mark.
  *
  * The walk follows every relative static, type and literal dynamic import,
  * so it over-approximates what can run: a module that it does not reach
@@ -18,8 +18,11 @@ import { describe, expect, it } from 'vitest';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
 const LEGACY_LOADER = 'src/domain/services/optic/CheckpointTailBasisLoader.ts';
-/** The held value of `CheckpointBasis.ownedReferences`, as domain code compares it. */
-const HELD_MARK = /'held'/u;
+const LEGACY_VERIFIER = 'src/domain/services/optic/CheckpointTailBasisVerifier.ts';
+/** The legacy checkpoint-tail basis readers: each checks the mark before it admits a basis. */
+const LEGACY_READERS: readonly string[] = Object.freeze([LEGACY_LOADER, LEGACY_VERIFIER]);
+/** A call of the checkpoint mark check. */
+const MARK_CHECK = /\.requireAdmittedMark\(/u;
 
 /** Entry modules of the cone read, cone write and cone-backed Optic read paths. */
 const BOUNDED_ENTRIES: readonly string[] = Object.freeze([
@@ -71,16 +74,17 @@ function sources(directory: string): string[] {
 }
 
 describe('checkpoint owned-references mark check reachability (#1310 ruling)', () => {
-  it.each(BOUNDED_ENTRIES)('the legacy loader is not reachable from %s', (entry) => {
+  it.each(BOUNDED_ENTRIES)('no legacy checkpoint-tail basis reader is reachable from %s', (entry) => {
     const reached = reachedFrom(entry);
     expect(reached.has(entry)).toBe(true);
-    expect(reached.has(LEGACY_LOADER)).toBe(false);
+    expect(LEGACY_READERS.filter((reader) => reached.has(reader))).toEqual([]);
   });
 
-  it('only the legacy checkpoint-tail basis loader reads the checkpoint mark in domain code', () => {
+  it('only the legacy checkpoint-tail basis readers check the checkpoint mark in domain code', () => {
     const readers = sources(join(REPO_ROOT, 'src/domain'))
-      .filter((path) => HELD_MARK.test(readFileSync(path, 'utf8')))
-      .map(repoPath);
-    expect(readers).toEqual([LEGACY_LOADER]);
+      .filter((path) => MARK_CHECK.test(readFileSync(path, 'utf8')))
+      .map(repoPath)
+      .sort();
+    expect(readers).toEqual([...LEGACY_READERS].sort());
   });
 });

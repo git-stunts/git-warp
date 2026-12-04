@@ -5,6 +5,7 @@ import type AssetHandle from '../domain/storage/AssetHandle.ts';
 import type BundleHandle from '../domain/storage/BundleHandle.ts';
 import type StorageRetentionWitness from '../domain/storage/StorageRetentionWitness.ts';
 import type MaterializationHandle from '../domain/materialization/MaterializationHandle.ts';
+import type SavedOwnedReferenceMark from '../domain/services/SavedOwnedReferenceMark.ts';
 
 /** Immutable checkpoint state and optional bounded-read index payloads. */
 export interface CheckpointRecord {
@@ -40,14 +41,6 @@ export interface CheckpointData {
   propertyRoot: BundleHandle | null;
 }
 
-/**
- * Whether a checkpoint was marked at creation as holding owned graph
- * reference facts (#1310). `held` comes from the checkpoint commit message
- * alone; `none` means the commit carries no mark. #814 removes the mark with
- * the legacy checkpoint-tail path.
- */
-export type OwnedReferencesMark = 'held' | 'none';
-
 /** Bounded checkpoint support needed to prepare an optic basis. */
 export interface CheckpointBasis {
   checkpointSha: string;
@@ -57,7 +50,8 @@ export interface CheckpointBasis {
   indexShardHandles: Readonly<Record<string, AssetHandle>>;
   indexRoot: BundleHandle | null;
   propertyRoot: BundleHandle | null;
-  ownedReferences: OwnedReferencesMark;
+  /** The #1310 owned-references mark, read from the checkpoint commit message alone. */
+  ownedReferences: SavedOwnedReferenceMark;
 }
 
 /** Metadata readable without opening checkpoint state or index payloads. */

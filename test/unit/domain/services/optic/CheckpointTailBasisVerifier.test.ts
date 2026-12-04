@@ -10,6 +10,7 @@ import CheckpointTailOpticSource, {
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../../../../src/domain/services/state/checkpointHelpers.ts';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import BundleHandle from '../../../../../src/domain/storage/BundleHandle.ts';
+import SavedOwnedReferenceMark from '../../../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type {
   CheckpointBasis,
@@ -199,7 +200,7 @@ function validBasis(overrides: Partial<CheckpointBasis> = {}): CheckpointBasis {
     }),
     indexRoot: null,
     propertyRoot: null,
-    ownedReferences: 'none',
+    ownedReferences: SavedOwnedReferenceMark.NONE,
     ...overrides,
   };
 }

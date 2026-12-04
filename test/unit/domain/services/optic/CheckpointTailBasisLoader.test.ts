@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import SavedOwnedReferenceMark from '../../../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import CheckpointTailBasisLoader from '../../../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
 import type CheckpointTailOpticSource from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
@@ -15,6 +16,7 @@ describe('CheckpointTailBasisLoader', () => {
         indexShardHandles: Object.freeze({
           'meta_00.cbor': new AssetHandle('asset:meta'),
         }),
+        ownedReferences: SavedOwnedReferenceMark.NONE,
         propertyRoot: null,
         schema: 5,
         stateHash: 'state',

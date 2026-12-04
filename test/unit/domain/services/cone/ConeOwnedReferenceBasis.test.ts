@@ -13,6 +13,7 @@ import Purpose from '../../../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
 import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts';
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
+import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngestAdvanced from '../../../../../src/domain/services/cone/ConeIngestAdvanced.ts';
@@ -110,6 +111,14 @@ describe('cone basis owned-reference mark (#1310)', () => {
     expect(obstruction instanceof ConeOwnedReferenceObstruction ? obstruction.refusal : null).toBeInstanceOf(OwnedReferenceMarkObstruction);
     expect(obstruction?.describe()).toContain(`cone basis ${HEAD.ref()} holds owned graph reference facts`);
     expect(() => new OwnedReferenceMarkObstruction({ basis: '' })).toThrow(expect.objectContaining({ code: 'E_GRAPH_REFERENCE_INVALID' }));
+  });
+
+  it('refuses a look-alike refusal in the cone obstruction', () => {
+    const real = new OwnedReferenceMarkObstruction({ basis: 'cone basis x' });
+    const lookAlike = Object.freeze({ basis: real.basis, describe: () => real.describe(), toError: () => real.toError() });
+
+    expect(() => new ConeOwnedReferenceObstruction(lookAlike)).toThrow(ConeRecordError);
+    expect(() => new ConeOwnedReferenceObstruction(lookAlike)).toThrow('A cone owned-reference obstruction needs an owned-reference refusal');
   });
 
   it('refuses a marked basis before it folds a later admissible patch, and publishes nothing', async () => {

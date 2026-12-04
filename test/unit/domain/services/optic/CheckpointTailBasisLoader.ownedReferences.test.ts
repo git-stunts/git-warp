@@ -1,14 +1,19 @@
 /**
  * #1310 (ruling issuecomment-7420032234): the legacy checkpoint-tail basis
- * loader refuses a checkpoint whose basis carries the owned-references mark
+ * readers refuse a checkpoint whose basis carries the owned-references mark
  * while owned admission is closed, with `E_GRAPH_REFERENCE_ADMISSION_CLOSED`.
- * It reads only the mark on the bounded basis: it never loads the
- * checkpoint state. An open gate admits the marked basis.
+ * Both readers check the mark before they admit the basis: the loader, and the
+ * verifier that prepares an optic basis (Baker Street F-3 on PR #1340). The
+ * verifier passes the refusal through unchanged, so it never becomes
+ * `E_OPTIC_NO_BOUNDED_BASIS`. They read only the mark on the bounded basis:
+ * they never load the checkpoint state. An open gate admits the marked basis.
  */
 
 import { describe, expect, it } from 'vitest';
+import SavedOwnedReferenceMark from '../../../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import CheckpointTailAdmissionBinding from '../../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
 import CheckpointTailBasisLoader from '../../../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
+import CheckpointTailBasisVerifier from '../../../../../src/domain/services/optic/CheckpointTailBasisVerifier.ts';
 import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
@@ -17,7 +22,7 @@ import { CURRENT_CHECKPOINT_SCHEMA } from '../../../../../src/domain/services/st
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type CodecPort from '../../../../../src/ports/CodecPort.ts';
-import type { CheckpointBasis, CheckpointData, OwnedReferencesMark } from '../../../../../src/ports/CheckpointStorePort.ts';
+import type { CheckpointBasis, CheckpointData } from '../../../../../src/ports/CheckpointStorePort.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
 import MockIndexStorage from '../../../../helpers/MockIndexStorage.ts';
 import { OPEN_ADMISSION } from '../../graph/reference/referenceAttachHarness.ts';
@@ -27,10 +32,10 @@ const ADMISSION_CLOSED = { code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED' };
 
 /** A store whose only checkpoint has a bounded basis; a full-state load fails the test. */
 class BasisOnlyCheckpointStore extends InMemoryCheckpointStore {
-  readonly #ownedReferences: OwnedReferencesMark;
+  readonly #ownedReferences: SavedOwnedReferenceMark;
   fullLoads = 0;
 
-  constructor(ownedReferences: OwnedReferencesMark) {
+  constructor(ownedReferences: SavedOwnedReferenceMark) {
     super();
     this.#ownedReferences = ownedReferences;
   }
@@ -45,7 +50,7 @@ class BasisOnlyCheckpointStore extends InMemoryCheckpointStore {
 
   override async loadCheckpoint(): Promise<CheckpointData> {
     this.fullLoads += 1;
-    throw new Error('the bounded basis loader must not load checkpoint state');
+    throw new Error('the bounded basis readers must not load checkpoint state');
   }
 }
 
@@ -55,7 +60,7 @@ class Source extends CheckpointTailOpticSource {
   readonly _checkpointStore: BasisOnlyCheckpointStore;
   readonly _indexStore = new MockIndexStorage();
 
-  constructor(ownedReferences: OwnedReferencesMark) {
+  constructor(ownedReferences: SavedOwnedReferenceMark) {
     super();
     this._checkpointStore = new BasisOnlyCheckpointStore(ownedReferences);
   }
@@ -85,27 +90,43 @@ class Source extends CheckpointTailOpticSource {
   }
 }
 
-describe('CheckpointTailBasisLoader owned-references mark (#1310)', () => {
+/** The two legacy checkpoint-tail basis readers, each as one call that admits the basis. */
+const READERS: ReadonlyArray<readonly [string, (source: Source) => Promise<{ readonly checkpointSha: string }>]> = Object.freeze([
+  ['loader', async (source: Source) => await new CheckpointTailBasisLoader({ source }).load()],
+  ['verifier', async (source: Source) => await new CheckpointTailBasisVerifier({ source }).verify()],
+]);
+
+describe.each(READERS)('checkpoint-tail basis %s owned-references mark (#1310)', (_name, read) => {
   it('refuses a marked checkpoint while admission is closed, without loading its state', async () => {
-    const source = new Source('held');
-    await expect(new CheckpointTailBasisLoader({ source }).load()).rejects.toMatchObject(ADMISSION_CLOSED);
+    const source = new Source(SavedOwnedReferenceMark.HELD);
+    await expect(read(source)).rejects.toMatchObject(ADMISSION_CLOSED);
     expect(source._checkpointStore.fullLoads).toBe(0);
   });
 
   it('names the refused checkpoint', async () => {
-    await expect(new CheckpointTailBasisLoader({ source: new Source('held') }).load())
+    await expect(read(new Source(SavedOwnedReferenceMark.HELD)))
       .rejects.toThrow(`Saved checkpoint ${CHECKPOINT_SHA} holds owned graph reference facts`);
   });
 
   it('admits a marked checkpoint when the source is bound to an open gate', async () => {
-    const source = new Source('held');
+    const source = new Source(SavedOwnedReferenceMark.HELD);
     CheckpointTailAdmissionBinding.bind(source, OPEN_ADMISSION);
-    expect((await new CheckpointTailBasisLoader({ source }).load()).checkpointSha).toBe(CHECKPOINT_SHA);
+    expect((await read(source)).checkpointSha).toBe(CHECKPOINT_SHA);
   });
 
   it('admits an unmarked checkpoint while admission is closed, without loading its state', async () => {
-    const source = new Source('none');
-    expect((await new CheckpointTailBasisLoader({ source }).load()).checkpointSha).toBe(CHECKPOINT_SHA);
+    const source = new Source(SavedOwnedReferenceMark.NONE);
+    expect((await read(source)).checkpointSha).toBe(CHECKPOINT_SHA);
     expect(source._checkpointStore.fullLoads).toBe(0);
+  });
+});
+
+describe('checkpoint owned-references mark check', () => {
+  it('refuses a look-alike mark, so a basis cannot skip the check', () => {
+    const lookAlike = Object.freeze({ holdsOwnedFacts: false });
+    const source = new Source(SavedOwnedReferenceMark.NONE);
+
+    expect(() => CheckpointTailAdmissionBinding.requireAdmittedMark(source, CHECKPOINT_SHA, lookAlike))
+      .toThrow(expect.objectContaining({ code: 'E_COORDINATE_CHECKPOINT_TAIL_OPTIC_SOURCE' }));
   });
 });

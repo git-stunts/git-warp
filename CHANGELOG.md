@@ -655,20 +655,33 @@ that the maintainer accepted for this release
   ([#1310](https://github.com/git-stunts/git-warp/issues/1310)). The checkpoint that is the
   basis of the Observer read: checkpoint creation writes an `eg-owned-references: held`
   trailer in the checkpoint commit itself when the state holds an ownership fact. The mark
-  follows the state's grow-only ownership facts, not its visible property values. The
-  checkpoint-tail read takes the mark from the
-  bounded checkpoint basis (the commit message) and throws the error for a marked checkpoint;
-  it never loads or decodes the checkpoint state for this check. An unmarked checkpoint was
-  written before owned references existed or under the mark: a runtime with admission closed
-  cannot materialize owned history, so it cannot write a checkpoint over it. Builds before
-  this change ignore the trailer. Only the legacy checkpoint-tail path reads the mark; no cone
-  read reaches it, and [#814](https://github.com/git-stunts/git-warp/issues/814) removes the
-  mark with that path. A cone basis
-  that an earlier fold published: the basis records whether it holds an owned fact (an
-  `owned-references` entry in its tree, written only by a fold with admission open), and a
-  cone advance refuses a marked basis before it reads any record, also when no writer is
-  behind. The Observer-bound Optic read over it then returns the `failed` receipt above, and
-  no write or new fold goes on over it. A refused sync
+  follows the state's grow-only ownership facts, not its visible property values. Both
+  legacy checkpoint-tail basis readers take the mark from the bounded checkpoint basis (the
+  commit message) and throw the error for a marked checkpoint before they admit it: the
+  basis loader of the Observer read, and the basis verifier that prepares the optic basis of
+  a coordinate capture, a tick or a fork. They never load or decode the checkpoint state for
+  this check. The verifier passes the refusal through unchanged, so a fork does not
+  materialize or write a checkpoint over a refused basis. An unmarked checkpoint was written
+  before owned references existed or under the mark: a runtime with admission closed cannot
+  materialize owned history, so it cannot write a checkpoint over it. One exception: a
+  development build between [#1272](https://github.com/git-stunts/git-warp/pull/1272) and
+  this change could write an unmarked checkpoint that holds owned facts, but only when a
+  caller deep-imported `RuntimeHost` and injected an open admission policy; no public call
+  can. A marked checkpoint is refused only by builds that contain this change; no released
+  build reads graph-reference values, and running a development build from between #1272 and
+  this change over a newer repository is not supported. Only the legacy checkpoint-tail path
+  reads the mark; no cone read reaches it, and
+  [#814](https://github.com/git-stunts/git-warp/issues/814) removes the mark with that path.
+  A cone basis that an earlier fold published: the basis records whether it holds an owned
+  fact (an `owned-references` entry in its tree, written only by a fold with admission
+  open), and a cone advance refuses a marked basis before it reads any record, also when no
+  writer is behind. The Observer-bound Optic read over it then returns the `failed` receipt
+  above, and no write or new fold goes on over it. Cone bases are clone-local, and no release
+  wrote one. A development build from the same window could write an unmarked cone basis over
+  owned records only with the same internal injection; a rebuild of the basis folds the
+  history again under the closed gate, which refuses the owned patch. Builds before this
+  change read basis tree entries by name, so they ignore the `owned-references` entry and read
+  a marked basis; the same unsupported-downgrade limit applies. A refused sync
   response is refused whole, even when only one of its patches is owned (one refused patch
   blocks the admissible patches of the same response). The caller gets
   `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, sync status events end in `failed` and never report
