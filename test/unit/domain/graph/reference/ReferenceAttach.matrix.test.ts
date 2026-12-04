@@ -9,7 +9,7 @@ import type { ReferenceOwner } from '../../../../../src/domain/graph/reference/O
 import ReferenceAttach from '../../../../../src/domain/types/ops/ReferenceAttach.ts';
 import { applyWithReceipt } from '../../../../../src/domain/services/JoinReducer.ts';
 import { live, NEWER_PIN, owned } from '../../../../helpers/graphReferenceFixtures.ts';
-import { apply, node, OPEN_GATE, seeded, SLOT_NAME, summary, writer, written, type Written } from './referenceAttachHarness.ts';
+import { apply, node, OPEN_ADMISSION, OPEN_GATE, seeded, SLOT_NAME, summary, writer, written, type Written } from './referenceAttachHarness.ts';
 
 const ALICE = node('user:alice');
 const EDGE = EdgeRecord.fromLegacyEdge({ from: 'user:alice', to: 'user:bob', label: 'follows' });
@@ -245,7 +245,7 @@ describe('ReferenceAttach incarnation and restoration', () => {
 
 describe('ReferenceAttach tick receipts (amendment 6, M4)', () => {
   function results(state: ReturnType<typeof seeded>, attach: Written): string[] {
-    return applyWithReceipt(state, attach.patch, attach.sha).receipt.ops.map((op) => `${op.op} ${op.result}`);
+    return applyWithReceipt(state, attach.patch, attach.sha, OPEN_ADMISSION).receipt.ops.map((op) => `${op.op} ${op.result}`);
   }
 
   it('reports an owned attach as applied, and its replay as redundant', () => {

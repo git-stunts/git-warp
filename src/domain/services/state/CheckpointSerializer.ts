@@ -246,7 +246,7 @@ export function deserializeCheckpointStateEnvelope(
     edgeBirthEvent: deserializeCurrentEdgeBirthEvent(
       decodeEnvelopeBlob<CurrentEdgeBirthEventWire>(c, buffers.edgeBirthEvent, []),
     ),
-    // The v17 envelope has no references blob; it predates graph references (#819).
+    // The checkpoint state envelope has no references blob; it predates graph references (#819).
     references: ReferenceState.empty(),
   });
 }

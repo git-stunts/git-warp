@@ -3,7 +3,7 @@ import EdgeRecord from '../../../../../src/domain/graph/EdgeRecord.ts';
 import { applyWithDiff, OP_STRATEGIES } from '../../../../../src/domain/services/JoinReducer.ts';
 import { EventId } from '../../../../../src/domain/utils/EventId.ts';
 import { live, owned } from '../../../../helpers/graphReferenceFixtures.ts';
-import { apply, node, seeded, SLOT_NAME, writer, written } from './referenceAttachHarness.ts';
+import { apply, node, OPEN_ADMISSION, seeded, SLOT_NAME, writer, written } from './referenceAttachHarness.ts';
 
 const ALICE = node('user:alice');
 const FOLLOWS = { from: 'user:alice', to: 'user:bob', label: 'follows' };
@@ -14,7 +14,7 @@ describe('ReferenceAttach patch diffs (#819)', () => {
     const base = seeded(['user:alice']);
     const removal = written(writer('bob', base).removeNode('user:alice'));
     const attach = written(writer('carol', base).attachReference(ALICE, SLOT_NAME, owned('team/child')));
-    const { diff } = applyWithDiff(apply(base, removal), attach.patch, attach.sha);
+    const { diff } = applyWithDiff(apply(base, removal), attach.patch, attach.sha, OPEN_ADMISSION);
     expect(diff.nodesAdded).toEqual(['user:alice']);
     expect(diff.edgesAdded).toEqual([]);
   });
@@ -23,7 +23,7 @@ describe('ReferenceAttach patch diffs (#819)', () => {
     const base = seeded(['user:alice', 'user:bob'], [EDGE]);
     const removal = written(writer('bob', base).removeEdge('user:alice', 'user:bob', 'follows').removeNode('user:bob'));
     const attach = written(writer('carol', base).attachReference(EDGE, SLOT_NAME, owned('team/child')));
-    const { diff } = applyWithDiff(apply(base, removal), attach.patch, attach.sha);
+    const { diff } = applyWithDiff(apply(base, removal), attach.patch, attach.sha, OPEN_ADMISSION);
     expect(diff.nodesAdded).toEqual(['user:bob']);
     expect(diff.edgesAdded).toEqual([FOLLOWS]);
   });
@@ -33,7 +33,7 @@ describe('ReferenceAttach patch diffs (#819)', () => {
     const ownedAttach = written(writer('carol', base).attachReference(EDGE, SLOT_NAME, owned('team/child')));
     const liveAttach = written(writer('dave', base).attachReference(ALICE, 'mirror', live('team/live')));
     for (const attach of [ownedAttach, liveAttach]) {
-      const { diff } = applyWithDiff(apply(base), attach.patch, attach.sha);
+      const { diff } = applyWithDiff(apply(base), attach.patch, attach.sha, OPEN_ADMISSION);
       expect([diff.nodesAdded, diff.edgesAdded]).toEqual([[], []]);
     }
   });

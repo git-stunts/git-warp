@@ -9,6 +9,7 @@ import ReferenceSlotPlurality from '../../../../../src/domain/graph/reference/Re
 import type { ReferenceOwner } from '../../../../../src/domain/graph/reference/OwnershipFact.ts';
 import type { PatchBuilder } from '../../../../../src/domain/services/PatchBuilder.ts';
 import { reducePatches } from '../../../../../src/domain/services/JoinReducer.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
 import type Patch from '../../../../../src/domain/types/Patch.ts';
 import { createPatchBuilder } from '../../services/PatchBuilderTestHarness.ts';
@@ -16,6 +17,8 @@ import { createPatchBuilder } from '../../services/PatchBuilderTestHarness.ts';
 export const SLOT_NAME = 'child';
 export const SLOT = new AttachmentKey(SLOT_NAME);
 export const OPEN_GATE = OwnedReferenceActivation.forState({ open: true });
+/** The admission policy that #821 opens; tests inject it to admit owned attaches (#819, F-8). */
+export const OPEN_ADMISSION = ReferenceAdmissionPolicy.of(OPEN_GATE);
 
 /** One committed patch with a stable fake sha. */
 export type Written = { readonly patch: Patch; readonly sha: string };
@@ -41,9 +44,9 @@ export function written(builder: PatchBuilder): Written {
   return { patch: builder.build(), sha: shaCounter.toString(16).padStart(40, '0') };
 }
 
-/** `base` after applying `patches` in order. */
+/** `base` after applying `patches` in order, with owned admission open. */
 export function apply(base: WarpState, ...patches: Written[]): WarpState {
-  return reducePatches(patches, base);
+  return reducePatches(patches, base, { admission: OPEN_ADMISSION });
 }
 
 export function node(id: string): NodeRecord {

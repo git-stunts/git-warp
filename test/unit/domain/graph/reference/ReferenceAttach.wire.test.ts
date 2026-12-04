@@ -25,7 +25,7 @@ import { deserializeFullState, serializeFullState } from '../../../../../src/dom
 import CborFullStateLifecycleDecoder from '../../../../../src/infrastructure/adapters/CborFullStateLifecycleDecoder.ts';
 import GraphReferenceCborCodec from '../../../../../src/infrastructure/adapters/GraphReferenceCborCodec.ts';
 import decodeReferenceStateWire from '../../../../../src/infrastructure/adapters/ReferenceStateWireDecoder.ts';
-import { apply, node, OPEN_GATE, seeded, SLOT_NAME, writer, written } from './referenceAttachHarness.ts';
+import { apply, node, OPEN_ADMISSION, OPEN_GATE, seeded, SLOT_NAME, writer, written } from './referenceAttachHarness.ts';
 
 /** The known operation types of the v20.0.0 reader (`src/domain/services/OpValidator.ts` at tag v20.0.0). */
 const V20_RAW_KNOWN_OPS: ReadonlySet<string> = new Set(['NodeAdd', 'NodeRemove', 'EdgeAdd', 'EdgeRemove', 'PropSet', 'BlobValue']);
@@ -179,7 +179,8 @@ describe('ReferenceAttach on the wire (#819)', () => {
     const state = createEmptyState();
     let refusal: unknown = null;
     try {
-      applyPatchOp(state, op, new EventId(1, 'carol', 'a'.repeat(40), 0));
+      // A v20 reader has no owned-reference gate; the open policy isolates its op-knowledge refusal.
+      applyPatchOp(state, op, new EventId(1, 'carol', 'a'.repeat(40), 0), OPEN_ADMISSION);
     } catch (error) {
       refusal = error;
     }

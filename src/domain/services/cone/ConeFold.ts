@@ -5,6 +5,7 @@ import ConeConcurrencyFold from './ConeConcurrencyFold.ts';
 import ConeDotLedger from './ConeDotLedger.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import ConeFolded from './ConeFolded.ts';
+import ConeOwnedReferenceObstruction from './ConeOwnedReferenceObstruction.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import ConeFootprint from './ConeFootprint.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
@@ -15,11 +16,16 @@ import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
 import ConeSelectionIndexer from './ConeSelectionIndexer.ts';
 import ConeWorkspace from './ConeWorkspace.ts';
 
+/** What one fold returns: the folded patch, or the obstruction that stopped it. */
+type ConeFoldOutcome = ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstruction | ConeOwnedReferenceObstruction;
+
 /**
  * Folds one patch into a cone session.
  *
- * The fold reads only the records the patch's footprint names, settles its
- * dot claims, applies the patch through the reducer over a workspace of
+ * Owned-reference admission (#819, F-8) runs first: a patch with an owned
+ * attach, or records that already hold an owned fact, stop the fold with a
+ * `ConeOwnedReferenceObstruction` while the gate is closed. The fold then
+ * reads only the records the patch's footprint names, settles its dot claims, applies the patch through the reducer over a workspace of
  * those records, folds its register writes and lifecycle effects into the
  * concurrency those records retain, restores selected evicted values from
  * directly addressed patches, registers newly recorded edges with
@@ -32,15 +38,23 @@ import ConeWorkspace from './ConeWorkspace.ts';
  */
 export default class ConeFold {
   /** Folds `entry`, or returns the obstruction that stops it without staging anything. */
-  static async fold(session: ConeFoldSession, entry: PatchEntry): Promise<ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstruction> {
+  static async fold(session: ConeFoldSession, entry: PatchEntry): Promise<ConeFoldOutcome> {
+    const refusedPatch = session.admission.patchObstruction(entry.patch, entry.sha);
+    return refusedPatch === null ? await ConeFold.#foldAdmitted(session, entry) : new ConeOwnedReferenceObstruction(refusedPatch);
+  }
+
+  /** Folds a patch that owned-reference admission admits. */
+  static async #foldAdmitted(session: ConeFoldSession, entry: PatchEntry): Promise<ConeFoldOutcome> {
     const footprint = ConeFootprint.of(entry.patch);
     const snapshot = await session.read(footprint.recordKeys());
     const dots = ConeDotLedger.settle(snapshot, footprint, entry.sha);
     if (dots instanceof ConeSharedDotObstruction) {
       return dots;
     }
-    const workspace = ConeWorkspace.hydrate(snapshot, footprint);
-    workspace.apply(entry);
+    const workspace = admittedWorkspace(session, { snapshot, footprint, entry });
+    if (workspace instanceof ConeOwnedReferenceObstruction) {
+      return workspace;
+    }
     const concurrency = ConeConcurrencyFold.of(entry, session.implicitObservation(entry.patch.writer));
     const prepared = await ConePreparedRecords.of(workspace, concurrency, session);
     if (prepared instanceof ConeRecoveryObstruction) {
@@ -60,6 +74,24 @@ export default class ConeFold {
     await session.stage(changed);
     return new ConeFolded(entry.sha, changed.length);
   }
+}
+
+/**
+ * A workspace over the footprint's records with the patch applied, or the
+ * obstruction when those records already hold an owned fact that admission
+ * refuses (#819, F-8).
+ */
+function admittedWorkspace(
+  session: ConeFoldSession,
+  fold: { readonly snapshot: ConeRecordSnapshot; readonly footprint: ConeFootprint; readonly entry: PatchEntry },
+): ConeWorkspace | ConeOwnedReferenceObstruction {
+  const workspace = ConeWorkspace.hydrate(fold.snapshot, fold.footprint);
+  const refusedRecords = session.admission.stateObstruction(workspace.references());
+  if (refusedRecords !== null) {
+    return new ConeOwnedReferenceObstruction(refusedRecords);
+  }
+  workspace.apply(fold.entry, session.admission);
+  return workspace;
 }
 
 /** Edge keys whose record this patch creates; only those join adjacency. */

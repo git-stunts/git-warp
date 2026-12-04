@@ -30,6 +30,7 @@ import { recordClearedNode, recordSessionLifecycleOp, watchNodeClear } from "./R
 import { accumulateDiff, snapshotForDiff, type ReplayDiffSnapshot } from "./ReducerSessionDiff.ts";
 import type { ReducerPropValue, ReducerSessionFrame } from "./ReducerSessionFrame.ts";
 import ReferenceAttachSessionEffect from "./ReferenceAttachSessionEffect.ts";
+import ReferenceAdmissionPolicy from "./ReferenceAdmissionPolicy.ts";
 import {
   encodeEdgeKey,
   encodeEdgePropKey,
@@ -52,11 +53,19 @@ type SessionPatch = Readonly<{
 
 type SessionPatchSource = Iterable<SessionPatch> | AsyncIterable<SessionPatch>;
 
+/*
+ * Every session entry admits the whole patch through the owned-reference
+ * admission policy before it applies any op (#819, F-8); the production
+ * policy applies when none is injected.
+ */
+
 export async function applyFastInSession(
   frame: ReducerSessionFrame,
   patch: PatchLike, // nosemgrep: ts-no-like-types -- 0025C
   patchSha: string,
+  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
 ): Promise<void> {
+  admission.requirePatch(patch, patchSha);
   await applyPatchInSession(frame, patch, patchSha, "fast");
 }
 
@@ -64,7 +73,9 @@ export async function applyWithDiffInSession(
   frame: ReducerSessionFrame,
   patch: PatchLike, // nosemgrep: ts-no-like-types -- 0025C
   patchSha: string,
+  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
 ): Promise<PatchDiff> {
+  admission.requirePatch(patch, patchSha);
   const result = await applyPatchInSession(frame, patch, patchSha, "diff");
   return result.diff;
 }
@@ -73,7 +84,9 @@ export async function applyWithReceiptInSession(
   frame: ReducerSessionFrame,
   patch: PatchLike, // nosemgrep: ts-no-like-types -- 0025C
   patchSha: string,
+  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
 ): Promise<TickReceipt> {
+  admission.requirePatch(patch, patchSha);
   const result = await applyPatchInSession(frame, patch, patchSha, "receipt");
   return result.receipt;
 }
@@ -84,12 +97,16 @@ export async function applyWithReceiptInSession(
  * This is the bounded cold-read reducer: it deliberately does not allocate
  * property registers, edge-birth metadata, receipts, diffs, or a frontier
  * projection. An owned graph-reference attach adds membership dots, so its
- * reassertion is applied here too (#819).
+ * reassertion is applied here too (#819), once admission admits the patch.
+ * `sha` names the patch in an admission refusal; it is empty when the
+ * caller does not know it.
  */
 export async function applyLivenessInSession(
   session: StateSession,
   patch: PatchLike, // nosemgrep: ts-no-like-types -- 0025C
+  options: { readonly sha?: string; readonly admission?: ReferenceAdmissionPolicy } = {},
 ): Promise<void> {
+  (options.admission ?? ReferenceAdmissionPolicy.CURRENT).requirePatch(patch, options.sha ?? "");
   for (const rawOp of patch.ops) {
     const op = normalizeRawOp(rawOp);
     if (!(op instanceof Op)) {
@@ -113,31 +130,36 @@ export async function applyLivenessInSession(
   }
 }
 
+/** The owned-reference admission policy a session reduction runs before each patch (#819, F-8). */
+type SessionAdmission = { readonly admission?: ReferenceAdmissionPolicy };
+
 export function reducePatchesInSession(
   patches: SessionPatchSource,
   frame: ReducerSessionFrame,
+  options?: SessionAdmission,
 ): Promise<ReducerSessionFrame>;
 export function reducePatchesInSession(
   patches: SessionPatchSource,
   frame: ReducerSessionFrame,
-  options: { readonly receipts: true },
+  options: { readonly receipts: true } & SessionAdmission,
 ): Promise<{ frame: ReducerSessionFrame; receipts: TickReceipt[] }>;
 export function reducePatchesInSession(
   patches: SessionPatchSource,
   frame: ReducerSessionFrame,
-  options: { readonly trackDiff: true },
+  options: { readonly trackDiff: true } & SessionAdmission,
 ): Promise<{ frame: ReducerSessionFrame; diff: PatchDiff }>;
 export async function reducePatchesInSession(
   patches: SessionPatchSource,
   frame: ReducerSessionFrame,
-  options?: { readonly receipts?: boolean; readonly trackDiff?: boolean },
+  options?: { readonly receipts?: boolean; readonly trackDiff?: boolean } & SessionAdmission,
 ): Promise<
   ReducerSessionFrame | { frame: ReducerSessionFrame; receipts: TickReceipt[] } | { frame: ReducerSessionFrame; diff: PatchDiff }
 > {
+  const admission = options?.admission ?? ReferenceAdmissionPolicy.CURRENT;
   if (options?.receipts === true) {
     const receipts: TickReceipt[] = [];
     for await (const { patch, sha } of patches) {
-      receipts.push(await applyWithReceiptInSession(frame, patch, sha));
+      receipts.push(await applyWithReceiptInSession(frame, patch, sha, admission));
     }
     return { frame, receipts };
   }
@@ -145,13 +167,13 @@ export async function reducePatchesInSession(
   if (options?.trackDiff === true) {
     let merged = createEmptyDiff();
     for await (const { patch, sha } of patches) {
-      merged = mergeDiffs(merged, await applyWithDiffInSession(frame, patch, sha));
+      merged = mergeDiffs(merged, await applyWithDiffInSession(frame, patch, sha, admission));
     }
     return { frame, diff: merged };
   }
 
   for await (const { patch, sha } of patches) {
-    await applyFastInSession(frame, patch, sha);
+    await applyFastInSession(frame, patch, sha, admission);
   }
   return frame;
 }

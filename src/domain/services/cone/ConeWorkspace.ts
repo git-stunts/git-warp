@@ -2,7 +2,9 @@ import type ORSet from '../../crdt/ORSet.ts';
 import type { LWWRegister } from '../../crdt/LWW.ts';
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import type { PropValue } from '../../types/PropValue.ts';
+import type ReferenceState from '../../graph/reference/ReferenceState.ts';
 import { applyFast } from '../JoinReducer.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import { encodeEdgeKey } from '../KeyCodec.ts';
 import type WarpState from '../state/WarpState.ts';
 import ConeEdgeRecord from './ConeEdgeRecord.ts';
@@ -43,9 +45,14 @@ export default class ConeWorkspace {
     return new ConeWorkspace(footprint, snapshot);
   }
 
-  /** Applies the patch through the reducer. */
-  apply(entry: PatchEntry): void {
-    applyFast(this.#state, entry.patch, entry.sha);
+  /** Applies the patch through the reducer, after `admission` admits it as a whole (#819, F-8). */
+  apply(entry: PatchEntry, admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT): void {
+    applyFast(this.#state, entry.patch, entry.sha, admission);
+  }
+
+  /** The graph references the footprint's records hold, before any patch is applied. */
+  references(): ReferenceState {
+    return this.#state.references;
   }
 
   /** The footprint's node records as the reducer left them. */

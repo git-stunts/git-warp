@@ -18,7 +18,7 @@ import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/Cone
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 import { live, owned } from '../../../../helpers/graphReferenceFixtures.ts';
-import { apply, node, SLOT_NAME, writer, written } from '../../graph/reference/referenceAttachHarness.ts';
+import { apply, node, OPEN_ADMISSION, SLOT_NAME, writer, written } from '../../graph/reference/referenceAttachHarness.ts';
 
 const LANE = 'events';
 const ALICE = node('user:alice');
@@ -36,12 +36,12 @@ async function folded(): Promise<{ readonly cone: ConeLaneBasis; readonly basis:
   entries.push(feed.append('carol', [...writer('carol', base).attachReference(ALICE, SLOT_NAME, owned('team/child')).build().ops]));
   entries.push(feed.append('dave', [...writer('dave', base).attachReference(EDGE, SLOT_NAME, live('team/live')).build().ops]));
   entries.push(feed.append('erin', [...writer('erin', base).attachReference(EDGE, 'mirror', owned('team/other')).build().ops]));
-  const cone = ConeLaneBasis.ofLane({ store: new InMemoryConeRecordStore(), feed, lane: LANE });
+  const cone = ConeLaneBasis.ofLane({ store: new InMemoryConeRecordStore(), feed, lane: LANE, admission: OPEN_ADMISSION });
   const basis = await cone.advance();
   if (!(basis instanceof ConeBasis)) {
     throw new Error('expected a cone basis');
   }
-  return { cone, basis, full: reducePatches(entries.map((entry) => ({ patch: entry.patch, sha: entry.sha })), WarpState.empty()) };
+  return { cone, basis, full: reducePatches(entries.map((entry) => ({ patch: entry.patch, sha: entry.sha })), WarpState.empty(), { admission: OPEN_ADMISSION }) };
 }
 
 function factIds(owners: readonly ReferenceOwner[], state: WarpState): string[] {

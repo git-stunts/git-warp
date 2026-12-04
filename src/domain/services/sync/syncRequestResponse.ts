@@ -18,6 +18,7 @@ import { cloneFrontier, updateFrontier } from '../Frontier.ts';
 import { computeSyncDelta } from './syncDelta.ts';
 import { normalizePatch, loadPatchRange, type DecodedPatch } from './syncPatchLoader.ts';
 import hydrateSyncIngressPatch from './SyncIngressOps.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import {
   appendPatchForPage,
   estimateResponsePayloadBytes,
@@ -373,9 +374,18 @@ export async function processSyncRequest(
  *
  * @param response - Incoming sync response containing patches
  * @param state - Current CRDT state
+ * **Owned-reference admission** (#819, F-8): each patch is admitted as a
+ * whole before any op is applied, by the same policy as local execution.
+ * A refused patch throws `GraphReferenceError`
+ * `E_GRAPH_REFERENCE_ADMISSION_CLOSED`; the inputs are left unchanged, so
+ * the response is not reported as applied and the frontier does not pass
+ * the refused patch.
+ *
  * @param frontier - Current frontier mapping writer IDs to SHAs
+ * @param admission - Owned-reference admission policy; the production policy by default
  * @returns New state, frontier, and count of applied patches
  * @throws {SchemaUnsupportedError} If a patch contains unsupported op types
+ * @throws {GraphReferenceError} If owned-reference admission refuses a patch
  *
  * @example
  * const response = await fetch('/sync', { ... }).then(r => r.json());
@@ -388,6 +398,7 @@ export function applySyncResponse(
   response: SyncResponse,
   state: Parameters<typeof cloneState>[0],
   frontier: Map<string, string>,
+  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
 ): ApplySyncResponseResult {
   // Clone state and frontier to avoid mutating inputs
   const newState = cloneState(state);
@@ -429,7 +440,7 @@ export function applySyncResponse(
       // Guard: reject patches exceeding our maximum supported schema version.
       assertOpsCompatible(normalizedPatch.ops, EDGE_PROPERTY_PATCH_SCHEMA_VERSION);
       // Apply patch to state (applyFast mutates in-place; return value is the same reference)
-      applyFast(newState, normalizedPatch, sha);
+      applyFast(newState, normalizedPatch, sha, admission);
       applied++;
     }
 

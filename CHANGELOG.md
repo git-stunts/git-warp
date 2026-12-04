@@ -541,7 +541,14 @@ that the maintainer accepted for this release
   no path reads a missing field as empty. Checkpoints that hold references use `full-v8`; a state with no
   reference keeps its `full-v7` bytes. Older readers refuse the operation explicitly. Owned
   admission stays closed (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`) until #821 retains the referenced
-  manifests. The CBOR full-state codec also writes `full-v8` for a state with references.
+  manifests, on every path a fact can enter state (ruling M6, Baker Street F-8): local
+  execution, sync ingress, imported history, session replay, the bounded liveness read,
+  checkpoint and boundary-record reconstruction, and the cone fold. `ReferenceAdmissionPolicy`
+  checks each whole patch before any of its ops is applied, so a patch with a live and an owned
+  attach admits neither; a checkpoint, a boundary record's initial state or cone records that
+  hold an owned fact are refused too. The refused patch or checkpoint stays where it was found,
+  and sync leaves its state and frontier unchanged. The reducer's op semantics do not read the
+  gate. The CBOR full-state codec also writes `full-v8` for a state with references.
   The cone fold keeps each node's and edge's references in a graph-reference record (cone
   layout 5, which no release wrote), so a cone write basis loads the ownership facts that
   its removal guard needs. The `./advanced` intent builders add `reference.attach`

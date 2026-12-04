@@ -24,7 +24,7 @@ import cborCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryMaterializationStore from '../../../helpers/InMemoryMaterializationStore.ts';
 import { InMemoryTrieStore } from '../../../helpers/trieHelpers.ts';
 import { live, owned } from '../../../helpers/graphReferenceFixtures.ts';
-import { apply, node, SLOT_NAME, summary, writer, written, type Written } from '../graph/reference/referenceAttachHarness.ts';
+import { apply, node, OPEN_ADMISSION, SLOT_NAME, summary, writer, written, type Written } from '../graph/reference/referenceAttachHarness.ts';
 
 const GEOMETRY = TrieGeometry.default16way();
 const ALICE = node('user:alice');
@@ -73,7 +73,13 @@ async function inSession(order: readonly Written[], mode: { receipts: boolean; w
     coordinate: new MaterializationCoordinate({ frontier: new Map([['seed', 'f'.repeat(40)]]), ceiling: null }),
     patches: order.map((entry) => new PatchEntry(entry)),
     ...mode,
+    admission: OPEN_ADMISSION,
   });
+}
+
+/** The canonical fold, with owned admission open as #821 will open it. */
+function canonical(order: readonly Written[]): WarpState {
+  return reducePatches(order, undefined, { admission: OPEN_ADMISSION });
 }
 
 /** Membership, slot reads, facts with incarnations and live registers with their events. */
@@ -93,16 +99,16 @@ describe('session replay applies ReferenceAttach like the canonical fold (#1283)
     it(`gives the same state as reducePatches: ${history.name}`, async () => {
       for (const order of orders(history)) {
         const reduced = await inSession(order, { receipts: false, wantDiff: false });
-        expect(fold(reduced.state)).toEqual(fold(reducePatches(order)));
+        expect(fold(reduced.state)).toEqual(fold(canonical(order)));
       }
     });
 
     it(`gives the same receipts and diff as reducePatches: ${history.name}`, async () => {
       for (const order of orders(history)) {
-        const memoryReceipts = reducePatches(order, undefined, { receipts: true });
+        const memoryReceipts = reducePatches(order, undefined, { receipts: true, admission: OPEN_ADMISSION });
         const sessionReceipts = await inSession(order, { receipts: true, wantDiff: false });
         expect(outcomes(sessionReceipts.receipts ?? [])).toEqual(outcomes(memoryReceipts.receipts));
-        const memoryDiff = reducePatches(order, undefined, { trackDiff: true }).diff;
+        const memoryDiff = reducePatches(order, undefined, { trackDiff: true, admission: OPEN_ADMISSION }).diff;
         const sessionDiff = (await inSession(order, { receipts: false, wantDiff: true })).diff;
         expect({ nodesAdded: sessionDiff?.nodesAdded, edgesAdded: sessionDiff?.edgesAdded, nodesRemoved: sessionDiff?.nodesRemoved })
           .toEqual({ nodesAdded: memoryDiff.nodesAdded, edgesAdded: memoryDiff.edgesAdded, nodesRemoved: memoryDiff.nodesRemoved });
@@ -114,10 +120,10 @@ describe('session replay applies ReferenceAttach like the canonical fold (#1283)
     const [history] = histories();
     const order = [history!.seed, ...history!.concurrent];
     const session = await StateSession.open({ nodeAliveRootOid: null, edgeAliveRootOid: null, store: new InMemoryTrieStore(), codec: cborCodec, geometry: GEOMETRY });
-    for (const { patch } of order) {
-      await applyLivenessInSession(session, patch);
+    for (const { patch, sha } of order) {
+      await applyLivenessInSession(session, patch, { sha, admission: OPEN_ADMISSION });
     }
-    expect(await session.nodeContains('user:alice')).toBe(reducePatches(order).nodeAlive.contains('user:alice'));
+    expect(await session.nodeContains('user:alice')).toBe(canonical(order).nodeAlive.contains('user:alice'));
     expect(await session.nodeContains('user:alice')).toBe(true);
   });
 });
