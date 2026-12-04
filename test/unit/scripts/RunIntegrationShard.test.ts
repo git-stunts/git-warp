@@ -33,8 +33,7 @@ function fixture(): string {
 
 function run(root: string, ...args: string[]) {
   // Plain reporter output, so that the file lines can be read; FORCE_COLOR would win over NO_COLOR.
-  const env = { ...process.env, NO_COLOR: '1' };
-  delete env.FORCE_COLOR;
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== 'FORCE_COLOR')), NO_COLOR: '1' };
   const result = spawnSync(process.execPath, [runner, ...args], { cwd: root, encoding: 'utf8', timeout: 80000, env });
   const output = result.stdout + result.stderr;
   const files = [...output.matchAll(/✓ (test\/integration\/\S+)/gu)].map((match) => match[1] ?? '');
