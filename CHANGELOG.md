@@ -653,9 +653,13 @@ that the maintainer accepted for this release
   rebuild of the cone basis gives the same result, and no supported repair exists before
   #821. The two clone-local saved bases of the bounded reads are refused too
   ([#1310](https://github.com/git-stunts/git-warp/issues/1310)). The checkpoint that is the
-  basis of the Observer read: the first bounded read of each checkpoint SHA loads the full
-  checkpoint state once, keeps the verdict for that runtime, and throws the error when the
-  state holds an owned fact; later reads of the same SHA load no full state. A cone basis
+  basis of the Observer read: the first checkpoint-tail read of each checkpoint SHA loads the
+  whole checkpoint state, keeps the verdict for that runtime, and throws the error when the
+  state holds an owned fact; later reads of the same SHA do not load it again. This is a
+  whole-state, legacy-only check, and it is not bounded: its memory grows with the checkpoint
+  state, so checkpoint bases do not meet the bounded-memory contract until
+  [#814](https://github.com/git-stunts/git-warp/issues/814) removes the legacy checkpoint path
+  and this check with it. Only that legacy path runs it; no cone read reaches it. A cone basis
   that an earlier fold published: the basis records whether it holds an owned fact (an
   `owned-references` entry in its tree, written only by a fold with admission open), and a
   cone advance refuses a marked basis before it reads any record, also when no writer is

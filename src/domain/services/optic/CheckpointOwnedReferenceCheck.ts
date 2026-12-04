@@ -11,17 +11,27 @@ type CheckedCheckpoint = {
 };
 
 /**
- * Refuses the checkpoint basis of a bounded checkpoint-tail read when the
+ * Refuses the checkpoint basis of a legacy checkpoint-tail read when the
  * checkpoint state holds an owned graph reference fact while owned admission
  * is closed (#1310, F-28 of PR #1272).
  *
- * The bounded basis has no owned-fact mark, so the check loads the full
- * checkpoint state once for each checkpoint SHA of a source and keeps the
- * verdict (ruling on #1310, issuecomment-7414903894). Later reads of the
- * same SHA load no full state. Each source keeps only the verdict of its
- * latest checkpoint, so the cache stays bounded. An open gate admits every
- * fact, so it loads nothing. A failed load keeps no verdict, and the next
- * read loads again. This path is legacy; #814 deletes it.
+ * WHOLE-STATE, LEGACY-ONLY CHECK. The checkpoint basis has no owned-fact
+ * mark, so this check loads the whole checkpoint state into memory (ruling on
+ * #1310, issuecomment-7414903894). It is not bounded: its memory and work
+ * grow with the checkpoint state, and the per-SHA verdict cache only avoids
+ * repeating that load; a cache does not turn an unbounded computation into a
+ * bounded one. Until git-stunts/git-warp#814 removes this path, checkpoint
+ * bases do not meet the bounded-memory contract.
+ *
+ * Only `CheckpointTailBasisLoader`, the legacy checkpoint-tail path, calls
+ * it. No cone read and no cone-backed Optic read reaches it; the
+ * reachability test `CheckpointOwnedReferenceCheck.reachability.test.ts`
+ * holds that. Cone bases carry an owned-reference mark instead.
+ *
+ * The check loads the state once for each checkpoint SHA of a source and
+ * keeps the verdict; each source keeps only the verdict of its latest
+ * checkpoint. An open gate admits every fact, so it loads nothing. A failed
+ * load keeps no verdict, and the next read loads again.
  */
 export default class CheckpointOwnedReferenceCheck {
   static readonly #checked = new WeakMap<CheckpointTailOpticSource, CheckedCheckpoint>();

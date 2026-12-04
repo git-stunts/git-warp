@@ -89,6 +89,7 @@ export default class CheckpointTailBasisLoader {
     if (!isCurrentCheckpointSchema(basis.schema)) {
       throwNoBoundedBasis(this._source.graphName, 'checkpoint-without-index-tree');
     }
+    // Whole-state, legacy-only owned-reference check (#1310); #814 removes it with this path.
     await CheckpointOwnedReferenceCheck.require(this._source, checkpointSha);
     const shards = await loadBasisShards(this._source, basis);
     if (shardReferenceCount(shards) === 0) {

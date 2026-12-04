@@ -3,10 +3,11 @@
  * over saved checkpoint and cone bases refuse owned graph reference facts
  * while owned admission is closed.
  *
- * - Checkpoint bases: the first bounded read of a checkpoint SHA loads the
- *   full checkpoint state once, caches the result for its source, and
- *   refuses when the state holds an owned fact. Later reads of the same SHA
- *   load no full state.
+ * - Checkpoint bases: the first legacy checkpoint-tail read of a checkpoint
+ *   SHA loads the whole checkpoint state once, caches the verdict for its
+ *   source, and refuses when the state holds an owned fact. Later reads of
+ *   the same SHA load no state again. This is a whole-state check, not a
+ *   bounded one; #814 removes it with the legacy checkpoint path.
  * - Cone bases: a basis that an open fold published carries an owned mark in
  *   its Git tree, and a closed cone advance refuses it.
  *
@@ -45,7 +46,7 @@ const STATUS = 'ready';
 const OPEN_GATE = OwnedReferenceActivation.forState({ open: true });
 const OPEN_ADMISSION = ReferenceAdmissionPolicy.of(OPEN_GATE);
 const ADMISSION_CLOSED = { code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', kind: 'admission-closed' };
-const BOUNDED_READS = 3;
+const CHECKPOINT_READS = 3;
 type Repository = Awaited<ReturnType<typeof createTestRepo>>;
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -126,7 +127,7 @@ async function observeStatus(repository: Repository): Promise<ReadingValue> {
   }
 }
 
-it('refuses the bounded Observer read over a checkpoint that an open runtime wrote with an owned fact (F-28)', async () => {
+it('refuses the legacy checkpoint-tail Observer read over a checkpoint that an open runtime wrote with an owned fact (F-28)', async () => {
   const repository = await seededRepository('graph-reference-saved-checkpoint');
   await checkpointOwnedFact(repository);
 
@@ -139,7 +140,7 @@ it('refuses the bounded Observer read over a checkpoint that an open runtime wro
   expect((await opened.node(HUB).prop('status').read()).value).toBe(STATUS);
 });
 
-it('loads the full checkpoint state once per checkpoint SHA, so bounded reads stay bounded', async () => {
+it('loads the whole checkpoint state once per checkpoint SHA, not on every read (a legacy whole-state check, #814 removes it)', async () => {
   const repository = await seededRepository('graph-reference-saved-checkpoint-count');
   const writer = await gitRuntime(repository, 'alice');
   await writer.materialize();
@@ -149,12 +150,12 @@ it('loads the full checkpoint state once per checkpoint SHA, so bounded reads st
   const fullLoads = vi.spyOn(reader._checkpointStore, 'loadCheckpoint');
   const basisLoads = vi.spyOn(reader._checkpointStore, 'loadBasis');
   const optic = new WorldlineOptic({ source: reader });
-  for (let read = 0; read < BOUNDED_READS; read += 1) {
+  for (let read = 0; read < CHECKPOINT_READS; read += 1) {
     expect((await optic.node(HUB).prop('status').read()).value).toBe(STATUS);
   }
 
   expect(fullLoads).toHaveBeenCalledTimes(1);
-  expect(basisLoads).toHaveBeenCalledTimes(BOUNDED_READS);
+  expect(basisLoads).toHaveBeenCalledTimes(CHECKPOINT_READS);
 });
 
 it('refuses both saved bases of a store that holds an open checkpoint and an open cone basis (F-28, F-29)', async () => {

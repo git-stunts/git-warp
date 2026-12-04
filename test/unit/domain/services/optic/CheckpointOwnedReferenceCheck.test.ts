@@ -1,9 +1,10 @@
 /**
- * #1310 (F-28 of PR #1272, ruling issuecomment-7414903894): the bounded
- * checkpoint basis of a checkpoint-tail read is refused when the checkpoint
+ * #1310 (F-28 of PR #1272, ruling issuecomment-7414903894): the checkpoint
+ * basis of a legacy checkpoint-tail read is refused when the checkpoint
  * state holds an owned graph reference fact while admission is closed. The
- * check loads the full checkpoint state once per checkpoint SHA of a source;
- * an open gate loads nothing, and a failed load keeps no verdict.
+ * whole-state check loads the checkpoint state once per checkpoint SHA of a
+ * source; an open gate loads nothing, and a failed load keeps no verdict.
+ * #814 removes it with the legacy checkpoint path.
  */
 
 import { describe, expect, it } from 'vitest';
