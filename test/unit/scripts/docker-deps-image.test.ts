@@ -160,7 +160,7 @@ describe('shared Docker dependency image', () => {
     // A long wait bound: the stale verdict, not the bound, ends the run.
     const result = resolveImage(input, { GIT_WARP_DEPS_LOCK_WAIT: '600' });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`its owner process ${ENDED_PID} has ended`);
+    expect(result.stderr).toContain(`The dependency image lock ${lock} is stale: its owner process ${ENDED_PID} has ended.\n`);
     expect(result.stderr).toContain(`remove it with: rm -r '${lock}'`);
     expect(readFileSync(join(lock, 'owner'), 'utf8')).toBe(`${ENDED_PID}\n`);
     expect(builds(input)).toHaveLength(1);
@@ -191,7 +191,7 @@ describe('shared Docker dependency image', () => {
     utimesSync(lock, longAgo, longAgo);
     const result = resolveImage(old, { GIT_WARP_DEPS_LOCK_WAIT: '600' });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('it has had no owner for over 1 minute');
+    expect(result.stderr).toContain(`The dependency image lock ${lock} is stale: it has had no owner for over 1 minute.\n`);
     expect(result.stderr).toContain(`remove it with: rm -r '${lock}'`);
     expect(existsSync(lock)).toBe(true);
     expect(readdirSync(lock)).toEqual([]);

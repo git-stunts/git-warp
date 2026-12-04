@@ -90,7 +90,8 @@ waited=0
 until mkdir "$lock" 2>/dev/null; do
   owner=$(cat "$lock/owner" 2>/dev/null || true)
   if lock_is_stale "$owner" && [[ "$(cat "$lock/owner" 2>/dev/null || true)" == "$owner" && -d "$lock" ]]; then
-    echo "The dependency image lock $lock is stale: ${owner:+its owner process $owner has ended}${owner:-it has had no owner for over $ownerless_minutes minute}." >&2
+    if [[ -n "$owner" ]]; then reason="its owner process $owner has ended"; else reason="it has had no owner for over $ownerless_minutes minute"; fi
+    echo "The dependency image lock $lock is stale: $reason." >&2
     echo "If no DockerDepsImage.sh job is running, remove it with: rm -r '$lock'" >&2
     exit 1
   fi

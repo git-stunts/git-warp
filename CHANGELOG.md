@@ -229,7 +229,8 @@ that the maintainer accepted for this release
   and `GIT_WARP_DEPS_LOCK_WAIT` (seconds, default 1,800) set the lock place
   and the wait bound. The script copies the dependency inputs into its build
   context first, and hashes and builds from those same copies. No run
-  removes another run's lock: a stale lock (its owner has ended) stops the
+  removes another run's lock: a stale lock (its owner has ended, or it has had
+  no owner for over a minute) stops the
   run at once with the command that removes it. Every lock wait is bounded. The preparation's
   output, including compile errors, goes to stderr.
   `GIT_WARP_DOCKER_TIMINGS=1` prints the time of each phase of a run on
