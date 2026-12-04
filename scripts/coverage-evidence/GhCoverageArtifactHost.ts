@@ -43,7 +43,8 @@ export default class GhCoverageArtifactHost implements CoverageArtifactHost {
   }
 
   jobConclusion(runId: number, job: string): string | null {
-    const listed = this.gh(jobListSchema, ['api', `repos/{owner}/{repo}/actions/runs/${runId}/jobs?per_page=${PAGE_SIZE}`]);
+    // filter=latest: a rerun keeps the run ID and adds an attempt; only the latest attempt counts.
+    const listed = this.gh(jobListSchema, ['api', `repos/{owner}/{repo}/actions/runs/${runId}/jobs?filter=latest&per_page=${PAGE_SIZE}`]);
     return listed.jobs.find((entry) => entry.name === job)?.conclusion ?? null;
   }
 

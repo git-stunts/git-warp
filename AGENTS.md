@@ -558,7 +558,8 @@ they do not repeat these rules.
   jobs and runs only the unit tests that name a changed document
   (`scripts/ci/CiTestPlan.ts`). Pushes to `main`, tags, and merge-queue runs
   always run every job. Outside docs-only PRs, the unit suite runs once per
-  change, inside `coverage-threshold`; a docs-only PR skips that job and runs
+  change, inside `coverage-threshold`, on the pull request head itself (only the
+  merge-queue run tests the head merged with `main`); a docs-only PR skips that job and runs
   its selected unit tests in `test-docs-units`. A document that a non-unit test
   source names, or an empty change, gets the full plan.
 

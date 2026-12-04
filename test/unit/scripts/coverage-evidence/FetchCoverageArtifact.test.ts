@@ -78,7 +78,7 @@ describe('fetchCoverageArtifact', () => {
     expect(host.downloads).toEqual([`7->${directory}`]);
   });
 
-  it('downloads the newest artifact by the ID it verified when a rerun uploaded the same head twice', () => {
+  it('downloads the artifact of the successful run by the ID it verified when two workflow runs uploaded the same head', () => {
     const host = new FakeHost([artifact(), artifact({ id: 9, runId: 71 })], new Map([[70, 'failure'], [71, 'success']]));
     const directory = scratch();
     const result = fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), directory);

@@ -47,7 +47,7 @@ describe('GhCoverageArtifactHost', () => {
     ] }));
 
     expect(new GhCoverageArtifactHost(commands).jobConclusion(71, job)).toBe(conclusion);
-    expect(commands.calls).toEqual(['gh api repos/{owner}/{repo}/actions/runs/71/jobs?per_page=100']);
+    expect(commands.calls).toEqual(['gh api repos/{owner}/{repo}/actions/runs/71/jobs?filter=latest&per_page=100']);
   });
 
   it('reads the head and base branch of a pull request', () => {
