@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import NodeQuestion from '../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../../../../../src/domain/api/OpticObservation.ts';
 import type OpticReading from '../../../../../src/domain/api/OpticReading.ts';
@@ -8,6 +9,7 @@ import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts'
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import type WarpReadRequest from '../../../../../src/domain/api/WarpReadRequest.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import OpticQuestionError from '../../../../../src/domain/errors/OpticQuestionError.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
@@ -52,19 +54,20 @@ async function collected(observation: OpticObservation): Promise<OpticReading[]>
 }
 
 describe('ConeReadExecutor answers the question access decided', () => {
-  it('answers the decided question even when the caller changes its question object afterwards', async () => {
+  it('answers the decided question, which the caller cannot change afterwards', async () => {
     const executor = secretTodo(new PresenceOnlyAccess());
-    const question: { subject: string; key: string | null } = { subject: 'todo', key: null };
+    const question = new NodeQuestion('todo');
     const observation = await executor.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question });
-    question.key = 'ssn';
 
+    expect(() => Object.assign(question, { subject: 'other' })).toThrow(TypeError);
     expect(await collected(observation)).toEqual([expect.objectContaining(PRESENCE)]);
     expect(await observation.receipt).toMatchObject({ status: 'completed', question: 'node.presence/v1' });
   });
 
-  it('reads the caller question once, before access decides it', async () => {
+  it('refuses a look-alike question object before access decides anything', async () => {
     let keyReads = 0;
     const question = {
+      name: 'node.presence/v1',
       subject: 'todo',
       get key(): string | null {
         keyReads += 1;
@@ -72,16 +75,16 @@ describe('ConeReadExecutor answers the question access decided', () => {
       },
     };
     const access = new PresenceOnlyAccess();
-    const observation = await secretTodo(access).read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question });
 
-    expect(await collected(observation)).toEqual([expect.objectContaining(PRESENCE)]);
-    expect(keyReads).toBe(1);
-    expect(access.decided).toEqual([expect.objectContaining({ question: 'node.presence/v1', subject: 'todo', key: null })]);
+    await expect(secretTodo(access).read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question }))
+      .rejects.toThrow(OpticQuestionError);
+    expect(keyReads).toBe(0);
+    expect(access.decided).toEqual([]);
   });
 
   it('gives the port a frozen request, so the port cannot change the question either', async () => {
     const access = new PresenceOnlyAccess();
-    await secretTodo(access).read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: { subject: 'todo', key: null } });
+    await secretTodo(access).read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('todo') });
 
     expect(access.decided).toHaveLength(1);
     expect(Object.isFrozen(access.decided[0])).toBe(true);

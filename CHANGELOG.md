@@ -569,7 +569,8 @@ that the maintainer accepted for this release
   must override it to allow reads.
   A read reads the subject's record only, and does no repair, checkpoint, fork or
   whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
-  `budget-exhausted`. The `work` limit is validated but not enforced yet.
+  `budget-exhausted`. A reading's size counts its value and every value that its
+  `RegisterPlurality` carries (the winner and each sibling). The `work` limit is validated but not enforced yet.
   A granted read can write refs. On a graph that has no refs under `refs/warp/<graph>/`, it
   writes the substrate marker `refs/warp/<graph>/substrate-version`. When writer patches are
   not yet folded into the read cone, it folds them and moves `refs/warp/<graph>/cone/head`.
@@ -577,6 +578,27 @@ that the maintainer accepted for this release
   The package root adds the values `Optic`, `ObserverIdentity`, `Purpose`, `ReadBudget`,
   `WarpReadGrant` and `OpticReceipt`, and the types `ObservedWarp`, `OpticQuery`,
   `WarpReadRequest`, `OpticReceiptStatus`, `OpticObservation` and `OpticReading`.
+  Each question an `OpticQuery` builds is a validated, frozen runtime value: a
+  `NodeQuestion` or a `NodePropertyQuestion`, both subclasses of `OpticQuestion`. The read
+  uses `instanceof` to find the node and property that the question names, and gives
+  both to the access port. It then answers a presence reading when no property is named,
+  and a property reading otherwise. An invalid question (an empty subject or key, a
+  property asked before a node, or a read without a question) throws `OpticQuestionError`,
+  a subclass of `OpticError` with code `E_OPTIC_QUESTION`. A read that is given an object
+  that is not an `OpticQuestion` throws the same error before the access port decides
+  anything. No entry point exports the question classes or `OpticQuestionError`: an
+  `OpticQuery` builds the questions, and a consumer identifies the error by
+  `code === 'E_OPTIC_QUESTION'`, not by `instanceof`.
+  An `OpticReading` reports the concurrency behind its answer in `plurality`, a frozen list.
+  A property reading reports a `RegisterPlurality` when writes that did not observe each
+  other set the property; the reading's value stays the last-writer-wins value. When the
+  node's latest remove made that value stale (the node was removed and added again, and
+  nothing set the property after that), the reading reports no `RegisterPlurality`. A presence
+  or property reading reports a `LifecyclePlurality` when a remove of the node raced an add
+  or an edit. The list is empty when nothing raced, and the read then does not decode the
+  stored sibling sets. No entry point exports the plurality classes. A consumer tells the
+  entries apart by their `kind` field: `'register'` for a `RegisterPlurality` and
+  `'lifecycle'` for a `LifecyclePlurality`.
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
   setting gives its tests no network, so in that service no test can reach the host

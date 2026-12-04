@@ -9,5 +9,5 @@ export default function Optic(view: ObservedWarp): OpticQuery {
       code: 'E_OPTIC_VIEW',
     });
   }
-  return new OpticQuery({ view, purpose: null, budget: null, subject: null, key: null });
+  return new OpticQuery({ view, purpose: null, budget: null, question: null });
 }

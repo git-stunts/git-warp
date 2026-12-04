@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import ObservedWarp from '../../../src/application/ObservedWarp.ts';
 import { askObservedWarp, bindObservedWarp } from '../../../src/application/ObservedWarpRuntime.ts';
+import NodeQuestion from '../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../src/domain/api/ReadBudget.ts';
@@ -9,7 +10,7 @@ describe('ObservedWarpRuntime', () => {
   const observer = ObserverIdentity.of('audit', 'agent-1');
   const purpose = Purpose.of('audit', 'investigation', 1);
   const budget = ReadBudget.of({ records: 10, bytes: 1024, work: 10 });
-  const question = { subject: 'node-1', key: null };
+  const question = new NodeQuestion('node-1');
 
   it('asks the Warp bound to the view, as the view observer', async () => {
     const view = new ObservedWarp(observer);

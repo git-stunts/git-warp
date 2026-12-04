@@ -16,6 +16,7 @@ describe('domain/errors index barrel', () => {
       'OperationPolicyExhaustedError',
       'OperationPolicyTimeoutError',
       'OpticError',
+      'OpticQuestionError',
       'PatchError',
       'PurposeError',
       'QueryError',

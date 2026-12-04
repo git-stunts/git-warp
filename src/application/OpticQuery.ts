@@ -1,7 +1,11 @@
+import NodePropertyQuestion from '../domain/api/NodePropertyQuestion.ts';
+import NodeQuestion from '../domain/api/NodeQuestion.ts';
 import type OpticObservation from '../domain/api/OpticObservation.ts';
+import type OpticQuestion from '../domain/api/OpticQuestion.ts';
 import Purpose from '../domain/api/Purpose.ts';
 import ReadBudget from '../domain/api/ReadBudget.ts';
 import OpticError from '../domain/errors/OpticError.ts';
+import OpticQuestionError from '../domain/errors/OpticQuestionError.ts';
 import type ObservedWarp from './ObservedWarp.ts';
 import { askObservedWarp } from './ObservedWarpRuntime.ts';
 
@@ -9,8 +13,7 @@ type QueryFields = {
   readonly view: ObservedWarp;
   readonly purpose: Purpose | null;
   readonly budget: ReadBudget | null;
-  readonly subject: string | null;
-  readonly key: string | null;
+  readonly question: OpticQuestion | null;
 };
 
 /** An immutable question. Building one reads nothing: `read` starts its one execution. */
@@ -42,38 +45,27 @@ export default class OpticQuery {
   }
 
   node(subject: string): OpticQuery {
-    requireName(subject, 'A node question needs a subject');
-    return new OpticQuery({ ...this.#fields, subject, key: null });
+    return new OpticQuery({ ...this.#fields, question: new NodeQuestion(subject) });
   }
 
   prop(key: string): OpticQuery {
-    requireName(key, 'A property question needs a key');
-    if (this.#fields.subject === null) {
-      throw new OpticError('Ask about a node before one of its properties', {
-        code: 'E_OPTIC_QUESTION',
-      });
+    const { question } = this.#fields;
+    if (!(question instanceof NodeQuestion) && !(question instanceof NodePropertyQuestion)) {
+      throw new OpticQuestionError('Ask about a node before one of its properties');
     }
-    return new OpticQuery({ ...this.#fields, key });
+    return new OpticQuery({ ...this.#fields, question: new NodePropertyQuestion(question.subject, key) });
   }
 
   async read(): Promise<OpticObservation> {
-    const { view, purpose, budget, subject, key } = this.#fields;
+    const { view, purpose, budget, question } = this.#fields;
     if (purpose === null) {
       throw new OpticError('A read needs a purpose: call forPurpose', {
         code: 'E_OPTIC_PURPOSE',
       });
     }
-    if (subject === null) {
-      throw new OpticError('A read needs a question', {
-        code: 'E_OPTIC_QUESTION',
-      });
+    if (question === null) {
+      throw new OpticQuestionError('A read needs a question');
     }
-    return await askObservedWarp(view, { purpose, budget, question: { subject, key } });
-  }
-}
-
-function requireName(value: string, message: string): void {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new OpticError(message, { code: 'E_OPTIC_QUESTION' });
+    return await askObservedWarp(view, { purpose, budget, question });
   }
 }

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
+import NodeQuestion from '../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import type OpticReading from '../../../../../src/domain/api/OpticReading.ts';
 import Purpose from '../../../../../src/domain/api/Purpose.ts';
@@ -56,7 +58,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: null },
+      question: new NodeQuestion('item-1'),
     });
 
     const receipt = await observation.receipt;
@@ -85,7 +87,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: null },
+      question: new NodeQuestion('item-1'),
     });
 
     const receipt = await observation.receipt;
@@ -102,7 +104,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: null },
+      question: new NodeQuestion('item-1'),
     });
 
     const receipt = await observation.receipt;
@@ -119,7 +121,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: null },
+      question: new NodeQuestion('item-1'),
     });
     const liveReadings: OpticReading[] = [];
     for await (const r of liveObs) {
@@ -137,7 +139,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'missing-node', key: null },
+      question: new NodeQuestion('missing-node'),
     });
     const deadReadings: OpticReading[] = [];
     for await (const r of deadObs) {
@@ -159,7 +161,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: 'color' },
+      question: new NodePropertyQuestion('item-1', 'color'),
     });
     const readings: OpticReading[] = [];
     for await (const r of propObs) {
@@ -172,7 +174,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: 'nonexistent' },
+      question: new NodePropertyQuestion('item-1', 'nonexistent'),
     });
     const missingReadings: OpticReading[] = [];
     for await (const r of missingPropObs) {
@@ -185,7 +187,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'missing-node', key: 'color' },
+      question: new NodePropertyQuestion('missing-node', 'color'),
     });
     const deadReadings: OpticReading[] = [];
     for await (const r of deadPropObs) {
@@ -208,7 +210,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: 'title' },
+      question: new NodePropertyQuestion('item-1', 'title'),
     });
 
     const readings: OpticReading[] = [];
@@ -228,7 +230,7 @@ describe('ConeReadExecutor', () => {
       fixed.feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1)), new NodePropSet('item-1', 'title', 'abc')]);
       return fixed.executor;
     };
-    const question = { subject: 'item-1', key: 'title' };
+    const question = new NodePropertyQuestion('item-1', 'title');
 
     const exact = await fixture(5).read({ observer, purpose, budget: null, question });
     const exactReadings: OpticReading[] = [];
@@ -249,7 +251,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: null },
+      question: new NodeQuestion('item-1'),
     });
 
     const receipt = await observation.cancel();
@@ -264,7 +266,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: null },
+      question: new NodeQuestion('item-1'),
     });
 
     const cancelReceipt = await observation.cancel();
@@ -285,7 +287,7 @@ describe('ConeReadExecutor', () => {
         observer,
         purpose,
         budget: null,
-        question: { subject: 'item-1', key: protoKey },
+        question: new NodePropertyQuestion('item-1', protoKey),
       });
       const protoReadings: OpticReading[] = [];
       for await (const r of protoObs) {
@@ -299,7 +301,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: 'nullable' },
+      question: new NodePropertyQuestion('item-1', 'nullable'),
     });
     const nullReadings: OpticReading[] = [];
     for await (const r of nullPropObs) {
@@ -313,7 +315,7 @@ describe('ConeReadExecutor', () => {
     const { feed, executor } = createFixture(grant);
     feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1)), new NodePropSet('item-1', '__proto__', 'stored')]);
 
-    const observation = await executor.read({ observer, purpose, budget: null, question: { subject: 'item-1', key: '__proto__' } });
+    const observation = await executor.read({ observer, purpose, budget: null, question: new NodePropertyQuestion('item-1', '__proto__') });
     const readings: OpticReading[] = [];
     for await (const r of observation) {
       readings.push(r);
@@ -336,7 +338,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: 'blob' },
+      question: new NodePropertyQuestion('item-1', 'blob'),
     });
     const blobReceipt = await blobObs.receipt;
     expect(blobReceipt.status).toBe('budget-exhausted');
@@ -347,7 +349,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: 'nested' },
+      question: new NodePropertyQuestion('item-1', 'nested'),
     });
     expect((await nestedObs.receipt).status).toBe('completed');
 
@@ -358,7 +360,7 @@ describe('ConeReadExecutor', () => {
       observer,
       purpose,
       budget: null,
-      question: { subject: 'item-1', key: null },
+      question: new NodeQuestion('item-1'),
     });
     expect((await presenceObs.receipt).status).toBe('completed');
   });
