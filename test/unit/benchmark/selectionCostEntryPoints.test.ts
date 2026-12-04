@@ -44,6 +44,9 @@ afterEach(() => {
   process.exitCode = originalExitCode;
   vi.restoreAllMocks();
   vi.doUnmock('node:stream/consumers');
+  vi.doUnmock('../../performance/selection-cost/SelectionWorkloadCatalog.ts');
+  vi.doUnmock('../../performance/selection-cost/SelectionCostRunner.ts');
+  vi.doUnmock('../../../src/domain/services/cone/ConeFoldSession.ts');
 });
 
 describe('selection cost benchmark entry points (#816)', () => {
@@ -78,6 +81,43 @@ describe('selection cost benchmark entry points (#816)', () => {
       expect(line).toContain(field);
     }
     expect(result.exitCode).toBeUndefined();
+  });
+
+  it('measures every workload at 30,000 F1 patches when no argument names a size or a workload', async () => {
+    const sizes: number[] = [];
+    const measured: string[] = [];
+    // The defaults would run the full ledger; stand in for the catalog and the runner, and record what the entry point asked of them.
+    vi.doMock('../../performance/selection-cost/SelectionWorkloadCatalog.ts', () => ({
+      selectionWorkloads: (count: number) => {
+        sizes.push(count);
+        return [{ name: 'f1' }, { name: 'edge-upsert' }];
+      },
+    }));
+    vi.doMock('../../performance/selection-cost/SelectionCostRunner.ts', () => ({
+      measureWorkload: (workload: { readonly name: string }) => {
+        measured.push(workload.name);
+        return Promise.resolve(cost(1, 1));
+      },
+    }));
+    const result = await run('selection-write-cost.ts', []);
+    expect(sizes).toEqual([30_000]);
+    expect(measured).toEqual(['f1', 'edge-upsert']);
+    // The stand-in runner returns one f1 cost per workload; the output still parses as a run.
+    expect(JSON.parse(result.stdout)).toHaveLength(2);
+  });
+
+  it('sets exit code 1 when the witness exceeds its flush budget', async () => {
+    // A budget of 0 staged records makes any fold exceed it; the session itself still flushes at its own default.
+    vi.doMock('../../../src/domain/services/cone/ConeFoldSession.ts', async (importOriginal) => ({
+      ...await importOriginal<typeof import('../../../src/domain/services/cone/ConeFoldSession.ts')>(), CONE_SESSION_FLUSH_RECORDS: 0,
+    }));
+    const result = await run('selection-memory-witness.ts', ['250', '1']);
+    expect(result.stdout).toContain('"flushBudget":0');
+    expect(result.exitCode).toBe(1);
+  });
+
+  it('refuses a witness run without arguments', async () => {
+    await expect(run('selection-memory-witness.ts', [])).rejects.toThrow(/multiple of 250/);
   });
 
   it('refuses a witness size that is not a whole number of 250-dot patches', async () => {
