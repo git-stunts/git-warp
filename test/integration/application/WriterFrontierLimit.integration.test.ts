@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import type { Warp } from '../../../index.ts';
-import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
 import ConeBasis from '../../../src/domain/services/cone/ConeBasis.ts';
 import ConeFrontier from '../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
@@ -18,13 +17,15 @@ import * as fixture from '../../helpers/WarpWriteFixture.ts';
  * The writer limit as both of its readers see one frontier (#1075, #1197): the lowering guard,
  * which counts writer ids, and custody's support reader, which retains the distinct head
  * commits in the frontier blob of the basis tree through frontier anchors. Everything from `Warp.open` to Git is
- * the production path with the production limits. One thing is arranged: folding 4,096
- * real patch chains costs minutes, so the frontier of the basis each write fixes is
- * widened here with writers whose heads are real, distinct commits, and stored as a real
- * basis tree. Both readers then read that one stored frontier, as they do in production.
+ * the production path. Two things are arranged. The Warp opens with a writer limit of
+ * {@link LIMIT} through the `/testing` composition override (#1329); the production value,
+ * `WARP_WRITER_LIMIT`, is pinned by a unit test, and the refusal at {@link LIMIT} writers
+ * shows that the override reached the write path. And the frontier of the basis each write
+ * fixes is widened here with writers whose heads are real, distinct commits, and stored as
+ * a real basis tree. Both readers then read that one stored frontier, as they do in production.
  */
-const LIMIT = WARP_WRITER_LIMIT;
-const CASE_TIMEOUT_MS = 240_000;
+const LIMIT = 2;
+const CASE_TIMEOUT_MS = 30_000;
 /** A fixed composition clock: no write here may depend on host time. */
 const CLOCK = (): number => 1_000;
 
@@ -46,7 +47,7 @@ function storedWith(path: string, revision: string, frontier: ConeFrontier): str
   return execFileSync('git', ['mktree'], { cwd: path, encoding: 'utf8', input: `${[...kept, `100644 blob ${blob}\tfrontier`].join('\n')}\n` }).trim();
 }
 
-describe('the writer limit through lowering and custody, on 4,096 distinct writer heads (#1075)', () => {
+describe(`the writer limit through lowering and custody, on ${LIMIT} distinct writer heads (#1075, #1329)`, () => {
   let path: string;
   let warp: Warp;
   let seeds: readonly string[];
@@ -75,6 +76,7 @@ describe('the writer limit through lowering and custody, on 4,096 distinct write
         : premise;
     });
     warp = await fixture.openSwept(path, {
+      writers: LIMIT,
       clock: CLOCK,
       wrapCustody: (custody) => new MeteredObservationCustody(custody, (transition, side) => transitions.push(`${transition}:${side}`)),
     });
@@ -92,10 +94,9 @@ describe('the writer limit through lowering and custody, on 4,096 distinct write
 
   it('seeds one distinct head commit for every writer the limit allows, and one more', () => {
     expect(new Set(seeds).size).toBe(LIMIT + 1);
-    expect(LIMIT).toBe(4096);
   });
 
-  it('retains a write by a writer already in a frontier of 4,096 distinct heads', async () => {
+  it(`retains a write by a writer already in a frontier of ${LIMIT} distinct heads`, async () => {
     frontierSize = LIMIT;
 
     const receipt = fixture.retained(await warp.as('alice').execute(intent.node.add({ subject: 'at-the-limit' })));
@@ -105,7 +106,7 @@ describe('the writer limit through lowering and custody, on 4,096 distinct write
     expect(fixture.attemptRefs(path)).toEqual([]);
   }, CASE_TIMEOUT_MS);
 
-  it('refuses a new writer on a frontier of 4,096 in lowering, reserving and journaling nothing', async () => {
+  it(`refuses a new writer on a frontier of ${LIMIT} in lowering, reserving and journaling nothing`, async () => {
     frontierSize = LIMIT;
 
     const receipt = fixture.unpublished(await warp.as('newcomer-at-the-limit').execute(intent.node.add({ subject: 'refused' })));
@@ -117,7 +118,7 @@ describe('the writer limit through lowering and custody, on 4,096 distinct write
     expect(fixture.tip(path, 'newcomer-at-the-limit')).toBeNull();
   }, CASE_TIMEOUT_MS);
 
-  it('admits a new writer on a frontier of 4,095, and custody retains its write', async () => {
+  it(`admits a new writer on a frontier of ${LIMIT - 1}, and custody retains its write`, async () => {
     frontierSize = LIMIT - 1;
 
     const receipt = fixture.retained(await warp.as('newcomer-below-the-limit').execute(intent.node.add({ subject: 'admitted' })));
@@ -126,7 +127,7 @@ describe('the writer limit through lowering and custody, on 4,096 distinct write
     expect(fixture.tip(path, 'newcomer-below-the-limit')).not.toBeNull();
   }, CASE_TIMEOUT_MS);
 
-  it('refuses a new writer on a frontier of 4,097 in lowering, as at the limit, reserving nothing (#1197)', async () => {
+  it(`refuses a new writer on a frontier of ${LIMIT + 1} in lowering, as at the limit, reserving nothing (#1197)`, async () => {
     frontierSize = LIMIT + 1;
 
     const newcomer = fixture.unpublished(await warp.as('newcomer-past-the-limit').execute(intent.node.add({ subject: 'refused' })));
@@ -137,7 +138,7 @@ describe('the writer limit through lowering and custody, on 4,096 distinct write
     expect(fixture.attemptRefs(path)).toEqual([]);
   }, CASE_TIMEOUT_MS);
 
-  it('retains a write by a writer already in a frontier of 4,097 distinct heads (#1197)', async () => {
+  it(`retains a write by a writer already in a frontier of ${LIMIT + 1} distinct heads (#1197)`, async () => {
     frontierSize = LIMIT + 1;
 
     const receipt = fixture.retained(await warp.as('alice').execute(intent.node.add({ subject: 'past-the-limit' })));
