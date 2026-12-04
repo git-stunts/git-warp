@@ -4,14 +4,19 @@ import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
 import OpticObservation, { type OpticExecution } from '../../api/OpticObservation.ts';
 import OpticReading from '../../api/OpticReading.ts';
 import OpticReceipt, { type OpticReceiptStatus } from '../../api/OpticReceipt.ts';
-import type { OpticQuestion } from '../../api/OpticQuestion.ts';
+import type { Plurality } from '../../api/Plurality.ts';
+import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
+import NodeQuestion from '../../api/NodeQuestion.ts';
+import type OpticQuestion from '../../api/OpticQuestion.ts';
 import type { OpticValue } from '../../api/OpticValue.ts';
 import type ObserverIdentity from '../../api/ObserverIdentity.ts';
 import type Purpose from '../../api/Purpose.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
+import RegisterPlurality from '../../api/RegisterPlurality.ts';
 import WarpReadGrant from '../../api/WarpReadGrant.ts';
 import WarpReadRequest from '../../api/WarpReadRequest.ts';
 import WarpAccessDenied from '../../api/WarpAccessDenied.ts';
+import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import ImmutableBytes from '../snapshot/ImmutableBytes.ts';
 import { canonicalStringify } from '../../utils/canonicalStringify.ts';
 import { textEncode } from '../../utils/bytes.ts';
@@ -19,6 +24,7 @@ import nullLogger from '../../utils/nullLogger.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeObstruction from '../cone/ConeObstruction.ts';
+import ConePluralityReader from '../cone/ConePluralityReader.ts';
 import { hydrateConeState } from '../cone/ConeStateHydration.ts';
 import { createStateReader } from '../state/StateReader.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
@@ -31,8 +37,6 @@ export type ConeReadRequest = {
   readonly onSettled?: () => void;
 };
 
-const NODE_QUESTION = 'node.presence/v1';
-const PROPERTY_QUESTION = 'node.property/v1';
 const RECORDS_PER_EXACT_READ = 1;
 
 /**
@@ -88,8 +92,8 @@ export default class ConeReadExecutor {
    */
   #fixed(asked: ConeReadRequest): WarpReadRequest {
     const { observer, purpose, budget, question } = asked;
-    const { subject, key } = question;
-    return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: questionName(key), subject, key, budget });
+    const { subject, key } = questionTarget(question);
+    return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: question.name, subject, key, budget });
   }
 
   async #advance(cone: ConeLaneBasis, receipt: ReceiptMaker, onSettled?: () => void): Promise<ConeBasis | ConeObstruction | OpticObservation> {
@@ -155,10 +159,11 @@ export default class ConeReadExecutor {
     const state = createStateReader(hydrateConeState([record], []));
     const alive = state.hasNode(subject);
     if (key === null) {
-      return new OpticReading({ subject, key: null, present: alive, value: null });
+      return new OpticReading({ subject, key: null, present: alive, value: null, plurality: raced([ConePluralityReader.node(record)]) });
     }
     const props = alive ? state.getNodeProps(subject) : null;
-    return propertyReading(subject, key, props);
+    const plurality = raced([ConePluralityReader.register(record, key), ConePluralityReader.node(record)]);
+    return propertyReading({ subject, key, props, plurality });
   }
 
   #reportDefect(request: WarpReadRequest, error: Error): void {
@@ -183,29 +188,50 @@ type ReceiptDetail = {
 };
 type ReceiptMaker = (status: OpticReceiptStatus, detail: ReceiptDetail) => OpticReceipt;
 
-function questionName(key: string | null): string {
-  return key === null ? NODE_QUESTION : PROPERTY_QUESTION;
+/** The node and property a question names, for the access boundary to decide. */
+function questionTarget(question: OpticQuestion): { readonly subject: string; readonly key: string | null } {
+  if (question instanceof NodePropertyQuestion) {
+    return { subject: question.subject, key: question.key };
+  }
+  if (question instanceof NodeQuestion) {
+    return { subject: question.subject, key: null };
+  }
+  throw new OpticQuestionError('A cone read answers a node or node property question');
 }
 
-function propertyReading(
-  subject: string,
-  key: string,
-  props: Readonly<Record<string, OpticValue>> | null,
-): OpticReading {
+function propertyReading(answer: {
+  readonly subject: string;
+  readonly key: string;
+  readonly props: Readonly<Record<string, OpticValue>> | null;
+  readonly plurality: readonly Plurality[];
+}): OpticReading {
+  const { subject, key, props, plurality } = answer;
   const present = props !== null && Object.hasOwn(props, key);
   const value = present ? (props[key] ?? null) : null;
-  return new OpticReading({ subject, key, present, value });
+  return new OpticReading({ subject, key, present, value, plurality });
+}
+
+/** The pluralities that hold; the reader answers null for an element nothing raced. */
+function raced(candidates: ReadonlyArray<Plurality | null>): Plurality[] {
+  return candidates.filter((candidate) => candidate !== null);
 }
 
 function deniedCause(decision: WarpAccessDenied | WarpReadGrant): string {
   return `access-denied: ${decision instanceof WarpAccessDenied ? decision.cause : 'the access boundary gave no grant'}`;
 }
 
+/** The bytes a reading emits: its present value plus every value its register pluralities carry. */
 function encodedSize(reading: OpticReading): number {
-  if (reading.key === null || !reading.present) {
+  const value = reading.key === null || !reading.present ? 0 : valueByteLength(reading.value);
+  return reading.plurality.reduce((total, plurality) => total + pluralityByteLength(plurality), value);
+}
+
+/** A register plurality carries its winner's value and each sibling's; a lifecycle plurality carries none. */
+function pluralityByteLength(plurality: Plurality): number {
+  if (!(plurality instanceof RegisterPlurality)) {
     return 0;
   }
-  return valueByteLength(reading.value);
+  return plurality.siblings.reduce((total, sibling) => total + valueByteLength(sibling.value), valueByteLength(plurality.winner.value));
 }
 
 function isOpticValueArray(value: OpticValue | null): value is readonly OpticValue[] {

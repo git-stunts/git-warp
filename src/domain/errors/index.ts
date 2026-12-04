@@ -11,6 +11,7 @@ export { default as OperationAbortedError } from './OperationAbortedError.ts';
 export { default as OperationPolicyExhaustedError } from './OperationPolicyExhaustedError.ts';
 export { default as OperationPolicyTimeoutError } from './OperationPolicyTimeoutError.ts';
 export { default as OpticError } from './OpticError.ts';
+export { default as OpticQuestionError } from './OpticQuestionError.ts';
 export { default as PatchError } from './PatchError.ts';
 export { default as PurposeError } from './PurposeError.ts';
 export { default as QueryError } from './QueryError.ts';

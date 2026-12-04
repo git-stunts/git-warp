@@ -1,11 +1,13 @@
 import OpticError from '../errors/OpticError.ts';
 import type { OpticValue } from './OpticValue.ts';
+import { freezePlurality, type Plurality } from './PluralityRuntime.ts';
 
 type OpticReadingFields = {
   readonly subject: string;
   readonly key: string | null;
   readonly present: boolean;
   readonly value: OpticValue | null;
+  readonly plurality?: readonly Plurality[];
 };
 
 function validateSubject(subject: string): void {
@@ -44,6 +46,12 @@ export default class OpticReading {
   readonly key: string | null;
   readonly present: boolean;
   readonly value: OpticValue | null;
+  /**
+   * The concurrency behind this answer: `RegisterPlurality` when the property's value raced
+   * other writes (the value stays the LWW winner), `LifecyclePlurality` when the node's
+   * remove raced an edit. Empty when nothing raced.
+   */
+  readonly plurality: readonly Plurality[];
 
   constructor(fields: OpticReadingFields) {
     validateSubject(fields.subject);
@@ -53,6 +61,7 @@ export default class OpticReading {
     this.key = fields.key;
     this.present = fields.present;
     this.value = fields.value;
+    this.plurality = freezePlurality(fields.plurality ?? []);
     Object.freeze(this);
   }
 }
