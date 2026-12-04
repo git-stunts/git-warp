@@ -72,8 +72,10 @@ function setup(feed: MemoryConeFeed, access: Access = new Access()): ConeReadExe
   return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await Promise.resolve(basis) });
 }
 
-async function page(executor: ConeReadExecutor, question: EdgesAroundQuestion, continuation: PageContinuation | null = null, observer = OBSERVER): Promise<Page> {
-  const observation = await executor.read({ observer, purpose: PURPOSE, budget: null, question, continuation });
+type Reader = { readonly observer?: ObserverIdentity; readonly purpose?: Purpose };
+
+async function page(executor: ConeReadExecutor, question: EdgesAroundQuestion, continuation: PageContinuation | null = null, { observer = OBSERVER, purpose = PURPOSE }: Reader = {}): Promise<Page> {
+  const observation = await executor.read({ observer, purpose, budget: null, question, continuation });
   const readings: OpticEdgeReading[] = [];
   for await (const reading of observation) {
     readings.push(edgeReadingOf(reading));
@@ -219,7 +221,7 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     expect(second.receipt).toMatchObject({ records: 0, aggregate: { pages: 2, records: 6 } });
   });
 
-  it('refuses a consumed, a foreign and a rebound continuation, and a revoked resume', async () => {
+  it('refuses a consumed continuation, one this executor never issued, one another executor issued, and a resume for another subject', async () => {
     const access = new Access(1000, 3);
     const executor = setup(hub(4, 0), access);
     const question = new EdgesAroundQuestion('h', PageSize.of(1));
@@ -230,14 +232,55 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     const again = await page(executor, question, continuation);
     const foreign = await page(executor, question, new PageContinuation());
     const rebound = await page(executor, new EdgesAroundQuestion('t0'), continuationOf(second.receipt));
-    const other = await page(setup(hub(4, 0)), question, continuationOf((await page(executor, question)).receipt), ObserverIdentity.of('person', 'other'));
+    const otherExecutor = await page(setup(hub(4, 0)), question, continuationOf((await page(executor, question)).receipt));
 
     expect(names(second.readings)).toEqual(['h>t1']);
-    expect([again, foreign, rebound].map((refused) => refused.receipt.cause)).toEqual(['continuation-consumed', 'continuation-unknown', 'continuation-binding-mismatch']);
-    expect(other.receipt.cause).toBe('continuation-unknown');
-    for (const refused of [again, foreign, rebound, other]) {
+    expect([again, foreign, rebound].map((refused) => refused.receipt.cause)).toEqual(['continuation-consumed', 'continuation-unrecognized', 'continuation-binding-mismatch']);
+    expect(otherExecutor.receipt.cause).toBe('continuation-unrecognized');
+    for (const refused of [again, foreign, rebound, otherExecutor]) {
       expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
       expect(refused.readings).toEqual([]);
+    }
+  });
+
+  it('refuses a resume on the same executor as another observer, and as another purpose (F-3)', async () => {
+    const access = new Access();
+    const executor = setup(hub(4, 0), access);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+
+    const asOther = await page(executor, question, continuationOf((await page(executor, question)).receipt), { observer: ObserverIdentity.of('person', 'other') });
+    const forOther = await page(executor, question, continuationOf((await page(executor, question)).receipt), { purpose: Purpose.of('tasks', 'export', 1) });
+
+    for (const refused of [asOther, forOther]) {
+      expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
+      expect(refused.receipt.cause).toBe('continuation-binding-mismatch');
+      expect(refused.readings).toEqual([]);
+    }
+    // Each refusal is decided before access is asked, so only the two first pages reach the port.
+    expect(access.asked).toHaveLength(2);
+  });
+
+  it('reports the running aggregate on a refused resume, not a fresh one (F-6)', async () => {
+    const access = new Access(1000, 3);
+    const executor = setup(hub(4, 0), access);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const first = await page(executor, question);
+    const continuation = continuationOf(first.receipt);
+
+    const rebound = await page(executor, new EdgesAroundQuestion('t0'), continuationOf((await page(executor, question)).receipt));
+    const second = await page(executor, question, continuation);
+    const again = await page(executor, question, continuation);
+    const revoked = await page(executor, question, continuationOf(second.receipt));
+
+    expect(first.receipt).toMatchObject({ records: 4, aggregate: { pages: 1, records: 4, bytes: 0 } });
+    expect(second.receipt).toMatchObject({ aggregate: { pages: 2, records: 8 } });
+    for (const [refused, cause, aggregate] of [
+      [rebound, 'continuation-binding-mismatch', { pages: 1, records: 4, bytes: 0 }],
+      [again, 'continuation-consumed', { pages: 1, records: 4, bytes: 0 }],
+      [revoked, 'access-denied: revoked', { pages: 2, records: 8, bytes: 0 }],
+    ] as const) {
+      expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
+      expect(refused.receipt).toMatchObject({ cause, records: 0, bytes: 0, aggregate });
     }
   });
 
@@ -258,12 +301,22 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     const executor = setup(hub(2, 0));
     const question = new EdgesAroundQuestion('h', PageSize.of(1));
     const first = await page(executor, question);
+    const consumed = continuationOf((await page(executor, question)).receipt);
+    await page(executor, question, consumed);
 
     executor.close();
     const resumed = await page(executor, question, continuationOf(first.receipt));
+    const resumedConsumed = await page(executor, question, consumed);
+    const foreign = await page(executor, question, new PageContinuation());
 
-    expect(resumed.receipt).toBeInstanceOf(RefusedObservationReceipt);
-    expect(resumed.receipt.cause).toBe('continuation-session-closed');
+    for (const refused of [resumed, resumedConsumed, foreign]) {
+      expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
+      expect(refused.receipt).toMatchObject({ cause: 'continuation-session-closed', records: 0 });
+    }
+    expect(resumed.receipt.aggregate).toMatchObject({ pages: 1, records: 4, bytes: 0 });
+    expect(resumedConsumed.receipt.aggregate).toMatchObject({ pages: 1, records: 4, bytes: 0 });
+    // No session of this executor is known for a foreign continuation, so its total is the refusal alone.
+    expect(foreign.receipt.aggregate).toMatchObject({ pages: 1, records: 0, bytes: 0 });
   });
 });
 

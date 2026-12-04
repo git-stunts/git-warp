@@ -249,6 +249,36 @@ describe('ConeReadExecutor', () => {
     expect(await over.receipt).toMatchObject({ status: 'budget-exhausted', records: 1 });
   });
 
+  it('reports on the completed receipt the bytes the reading was charged (F-1)', async () => {
+    // Oracle: 'green' is charged the 7 bytes of its canonical JSON text "green".
+    const { feed, executor } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1)), new NodePropSet('item-1', 'color', 'green')]);
+
+    const property = await executor.read({ observer, purpose, budget: null, question: new NodePropertyQuestion('item-1', 'color') });
+    for await (const r of property) {
+      expect(nodeReadingOf(r).value).toBe('green');
+    }
+    const node = await executor.read({ observer, purpose, budget: null, question: new NodeQuestion('item-1') });
+
+    expect(await property.receipt).toMatchObject({ status: 'completed', records: 1, bytes: 7, aggregate: { pages: 1, records: 1, bytes: 7 } });
+    expect(await node.receipt).toMatchObject({ status: 'completed', records: 1, bytes: 0, aggregate: { pages: 1, records: 1, bytes: 0 } });
+  });
+
+  it('reports the charged bytes when iteration stops after the reading was emitted (F-1)', async () => {
+    const { feed, executor } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1)), new NodePropSet('item-1', 'color', 'green')]);
+
+    const observation = await executor.read({ observer, purpose, budget: null, question: new NodePropertyQuestion('item-1', 'color') });
+    for await (const r of observation) {
+      expect(nodeReadingOf(r).value).toBe('green');
+      break;
+    }
+
+    const receipt = await observation.receipt;
+    expect(receipt).toBeInstanceOf(CancelledObservationReceipt);
+    expect(receipt).toMatchObject({ records: 1, bytes: 7, aggregate: { pages: 1, records: 1, bytes: 7 } });
+  });
+
   it('reports cancelled when cancel() is called on an active observation', async () => {
     const { executor } = createFixture(grant);
 

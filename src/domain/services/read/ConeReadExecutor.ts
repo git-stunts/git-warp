@@ -22,6 +22,7 @@ import ObservationReceipts from './ObservationReceipts.ts';
 import readingByteSize from './ReadingByteSize.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
 import readQuestionTarget from './ReadQuestionTarget.ts';
+import ReadPageRefusal from './ReadPageRefusal.ts';
 import ReadPageSession from './ReadPageSession.ts';
 import ReadPageSessions from './ReadPageSessions.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
@@ -84,15 +85,27 @@ export default class ConeReadExecutor {
     }
     const request = this.#fixed(asked, question);
     const receipt = new ObservationReceipts(request);
-    const resumed = this.#resumed(asked.continuation ?? null, request);
-    if (typeof resumed === 'string') {
-      return new OpticObservation(receipt.refused(resumed), onSettled);
+    const admitted = await this.#admitted(asked.continuation ?? null, request, receipt);
+    if (admitted instanceof OpticReceipt) {
+      return new OpticObservation(admitted, onSettled);
+    }
+    return await this.#granted({ request, question, receipt, ...admitted }, onSettled);
+  }
+
+  /**
+   * The grant and the resumed session of a read, or its refusal. A refused resume carries
+   * what its session spent before it.
+   */
+  async #admitted(continuation: PageContinuation | null, request: WarpReadRequest, receipt: ObservationReceipts): Promise<OpticReceipt | { readonly grant: WarpReadGrant; readonly resumed: ReadPageSession | null }> {
+    const resumed = this.#resumed(continuation, request);
+    if (resumed instanceof ReadPageRefusal) {
+      return receipt.refused(resumed.cause, resumed.spent);
     }
     const grant = await this.#access.authorizeRead(request);
     if (!(grant instanceof WarpReadGrant)) {
-      return new OpticObservation(receipt.refused(deniedCause(grant)), onSettled);
+      return receipt.refused(deniedCause(grant), resumed?.spent ?? null);
     }
-    return await this.#granted({ request, question, grant, receipt, resumed }, onSettled);
+    return { grant, resumed };
   }
 
   /** Ends every pagination session: a later resume is refused without reading. */
@@ -100,16 +113,16 @@ export default class ConeReadExecutor {
     this.#sessions.close();
   }
 
-  /** The session a continuation resumes, null for a first read, or the cause of a refusal. */
-  #resumed(continuation: PageContinuation | null, request: WarpReadRequest): ReadPageSession | string | null {
+  /** The session a continuation resumes, null for a first read, or the refusal of the resume. */
+  #resumed(continuation: PageContinuation | null, request: WarpReadRequest): ReadPageSession | ReadPageRefusal | null {
     if (continuation === null) {
       return null;
     }
     const session = this.#sessions.take(continuation);
-    if (typeof session === 'string' || session.binds(request)) {
+    if (session instanceof ReadPageRefusal || session.binds(request)) {
       return session;
     }
-    return BINDING_MISMATCH;
+    return new ReadPageRefusal(BINDING_MISMATCH, session.spent);
   }
 
   async #granted(run: {
@@ -191,8 +204,9 @@ export default class ConeReadExecutor {
     const { receipt } = run;
     const cost = ConeExactReader.cost(run.question);
     let records = 0;
+    let bytes = 0;
     return {
-      cancelled: () => receipt.cancelled(records),
+      cancelled: () => receipt.cancelled(records, { bytes }),
       failed: (cause: string) => receipt.failed(cause, { records }),
       reportDefect: (error: Error) => { this.#reportDefect(run.request, error); },
       async *readings(): AsyncGenerator<OpticReading | OpticEdgeReading, OpticReceipt, undefined> {
@@ -202,11 +216,13 @@ export default class ConeReadExecutor {
         const reading = await exactReading(run);
         if (reading instanceof OpticReceipt) { return reading; }
         records += cost;
-        if (readingByteSize(reading) > run.grant.budget.bytes) {
+        const size = readingByteSize(reading);
+        if (size > run.grant.budget.bytes) {
           return receipt.exhausted(records);
         }
+        bytes = size;
         yield reading;
-        return receipt.completed(records);
+        return receipt.completed(records, { bytes });
       },
     };
   }

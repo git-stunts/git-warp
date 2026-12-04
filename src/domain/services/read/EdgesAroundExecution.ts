@@ -45,7 +45,7 @@ export default class EdgesAroundExecution implements OpticExecution {
   }
 
   cancelled(): OpticReceipt {
-    return this.#run.receipt.cancelled(this.#meter.spent, this.#aggregate());
+    return this.#run.receipt.cancelled(this.#meter.spent, { aggregate: this.#aggregate() });
   }
 
   failed(cause: string): OpticReceipt {

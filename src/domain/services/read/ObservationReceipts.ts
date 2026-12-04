@@ -14,6 +14,8 @@ const CANCELLED = 'cancelled';
 
 /** A paged read's total so far, when the read is a page; omitted for a single read. */
 type Aggregate = { readonly aggregate?: ReadAccounting };
+/** The bytes a read emitted, which are the bytes charged to its grant; zero when omitted. */
+type Emitted = Aggregate & { readonly bytes?: number };
 
 /** Makes the terminal receipts of one read (decision D3): each names the read's request. */
 export default class ObservationReceipts {
@@ -29,16 +31,17 @@ export default class ObservationReceipts {
     Object.freeze(this);
   }
 
-  completed(records: number, detail: Aggregate & { readonly coverage?: CompleteCoverage | ContinuedCoverage } = {}): CompletedObservationReceipt {
+  completed(records: number, detail: Emitted & { readonly coverage?: CompleteCoverage | ContinuedCoverage } = {}): CompletedObservationReceipt {
     return new CompletedObservationReceipt({ ...this.#read, records, ...detail });
   }
 
-  cancelled(records: number, aggregate?: ReadAccounting): CancelledObservationReceipt {
-    return new CancelledObservationReceipt({ ...this.#read, records, cause: CANCELLED, ...(aggregate === undefined ? {} : { aggregate }) });
+  cancelled(records: number, detail: Emitted = {}): CancelledObservationReceipt {
+    return new CancelledObservationReceipt({ ...this.#read, ...detail, records, cause: CANCELLED });
   }
 
-  refused(cause: string): RefusedObservationReceipt {
-    return new RefusedObservationReceipt({ ...this.#read, records: 0, cause });
+  /** A refusal reads nothing; a refused resume carries what its session spent before it. */
+  refused(cause: string, spent: ReadAccounting | null = null): RefusedObservationReceipt {
+    return new RefusedObservationReceipt({ ...this.#read, records: 0, cause, ...(spent === null ? {} : { aggregate: spent }) });
   }
 
   failed(cause: string, detail: Aggregate & { readonly records?: number; readonly repairHints?: readonly RepairHint[] } = {}): FailedObservationReceipt {

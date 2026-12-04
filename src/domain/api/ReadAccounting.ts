@@ -9,7 +9,8 @@ function isCount(value: number): boolean {
 /**
  * What a paged read has spent across its pages so far (#1052): the pages read, the records
  * read and the bytes emitted. Every receipt of a page carries the total up to and including
- * its own page, so the last receipt holds the aggregate of the whole read.
+ * its own page, so the last receipt holds the aggregate of the whole read. A refused resume
+ * reads no page; it carries the total of the pages before it when its session is known.
  */
 export default class ReadAccounting {
   static readonly NONE: ReadAccounting = new ReadAccounting({ pages: 0, records: 0, bytes: 0 });
