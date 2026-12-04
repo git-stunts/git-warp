@@ -88,6 +88,20 @@ describe('ReferenceAttach on the wire (#819)', () => {
     expect(() => hydratePatchAtDecodeBoundary(tampered)).toThrow(PatchError);
   });
 
+  it('keeps a remote live locator, and refuses a decoded reference of another kind, without a capability list, or without observed dots', () => {
+    const base = seeded(['user:alice']);
+    const { before, after } = roundTrip(() => writer('carol', base).attachReference(ALICE, SLOT_NAME, live('team/live', 'https://example.invalid/r.git')).build());
+    expect({ ...after }).toEqual({ ...before });
+    const patch = writer('carol', base).attachReference(ALICE, SLOT_NAME, live('team/live')).build();
+    const decoded: { readonly ops: readonly { readonly reference: object }[] } = Object(defaultCborCodec.decode(defaultCborCodec.encode(patch)));
+    const otherKind = { ...decoded, ops: decoded.ops.map((op) => ({ ...op, reference: { ...op.reference, kind: 'mirror' } })) };
+    expect(() => hydratePatchAtDecodeBoundary(otherKind)).toThrow(PatchError);
+    const noCapabilities = { ...decoded, ops: decoded.ops.map((op) => ({ ...op, reference: { ...op.reference, capabilities: null } })) };
+    expect(() => hydratePatchAtDecodeBoundary(noCapabilities)).toThrow("requires string array 'reference.capabilities'");
+    const noObserved = { ...decoded, ops: decoded.ops.map((op) => ({ ...op, observed: 'alice:1' })) };
+    expect(() => hydratePatchAtDecodeBoundary(noObserved)).toThrow(PatchError);
+  });
+
   it('commits an owned reference by its pinned commitment with zero child reads', async () => {
     const persistence = createPatchBuilderMockPersistence();
     const journal = createPatchJournal(persistence);
