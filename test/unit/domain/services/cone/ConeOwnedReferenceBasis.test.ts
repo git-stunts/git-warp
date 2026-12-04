@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../../../src/domain/api/Purpose.ts';
@@ -181,6 +182,6 @@ describe('cone basis owned-reference mark (#1310)', () => {
     expect(readings).toEqual([]);
     expect(receipt.status).toBe('failed');
     expect(receipt.cause).toBe(ADMISSION_CLOSED);
-    expect(receipt.repairHints.map((hint) => hint.code)).toEqual(['await_owned_reference_admission']);
+    expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.map((hint) => hint.code) : null).toEqual(['await_owned_reference_admission']);
   });
 });
