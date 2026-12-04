@@ -98,14 +98,17 @@ class CountingStore extends InMemoryConeRecordStore {
     const started = this.#clock();
     for (const record of records) {
       const category = costCategory(record);
+      // Classified before the timed spans, so `hashMs` holds one key computation of the root.
+      const root = isRoot(record);
       const encodeStarted = this.#clock();
       const bytes = codec.encode(record).byteLength;
       const hashStarted = this.#clock();
       const key = record.key().toString();
-      if (isRoot(record)) {
+      const hashed = this.#clock();
+      if (root) {
         this.roots.written += 1;
         this.roots.encodeMs += hashStarted - encodeStarted;
-        this.roots.hashMs += this.#clock() - hashStarted;
+        this.roots.hashMs += hashed - hashStarted;
       }
       this.batch.set(category, (this.batch.get(category) ?? 0) + bytes);
       this.directoryPages += isDirectoryRecord(record) ? 1 : 0;

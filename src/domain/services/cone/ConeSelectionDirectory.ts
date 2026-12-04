@@ -229,7 +229,7 @@ function applyChange(leaf: WorkingLeaf, change: WritingChange): OrdinalChunk[] {
 
 /** The root to write: the next one when it is new or differs from the stored one. */
 function changedRoot(root: SelectionDirectoryRoot | null, nextRoot: SelectionDirectoryRoot | null): SelectionDirectoryRoot[] {
-  if (nextRoot === null || root?.equals(nextRoot) === true) {
+  if (nextRoot === null || nextRoot === root || root?.equals(nextRoot) === true) {
     return [];
   }
   return [nextRoot];
@@ -267,7 +267,8 @@ function workingLeaf(end: OrdinalChunk | null, stored: SelectionDirectoryLeaf | 
 /** The root after the fold: the stored one with the new boundary chunks, a new one for the first boundary, or none. */
 function nextRootOf(directory: DirectoryAddress, root: SelectionDirectoryRoot | null, added: readonly OrdinalChunk[]): SelectionDirectoryRoot | null {
   if (root !== null) {
-    return root.withEnds(added);
+    // A mask-only change adds no end, so the stored root stands as it is.
+    return added.length === 0 ? root : root.withEnds(added);
   }
   return added.length === 0 ? null : new SelectionDirectoryRoot({ ...directory, ends: [...added].sort((left, right) => left.compare(right)) });
 }

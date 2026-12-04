@@ -868,14 +868,16 @@ that the maintainer accepted for this release
   the record of a removed edge. It does not read
   the record of an incoming self-loop. It reads one endpoint record for each live edge it
   reaches at that edge's first add-dot, except a self-loop. A page that has emitted its full
-  size walks on to the next member to tell a continued page from a complete one. This
-  read-ahead is 0 to 5 records: the next listed leaf of the direction, or the root and tail of
-  the `in` directory and its first listed leaf, then the next block and that member's address
-  page. It is 5 when the page's last edge is the last `out` member and the `in` directory has a
-  root: the walk reads the `in` root and tail, its first listed leaf, that leaf's first block and
-  that member's address page; it is 4 when the `in` directory has no root. The tail is the last
-  leaf, so the walk reads nothing after it. It is 0 when the member that gave the last reading
-  names another edge, or when the last reading is the last `in` member. So
+  size walks on to the next edge position to tell a continued page from a complete one. This
+  read-ahead has no fixed bound, and it charges every record it reads. It is 0 when the member
+  that gave the last reading names another edge, or when the last reading is the last `in`
+  member, because the tail is the last leaf. Otherwise the walk reads, only until it reaches a
+  member that names an edge: the `in` root and tail when the `out` walk ends (2 records, and
+  nothing more when the node has no `in` directory), each listed leaf it enters, each block, and
+  each member's address page unless the page already read it. So it is 0 to 2 within one leaf,
+  2 or 3 into the next listed leaf, and 2 to 5 into the `in` directory. A listed leaf whose
+  entries mark no live block, and a member that names no edge of the index, add the records the
+  walk reads for them. So
   when the budget holds exactly the records of a full page, that page ends budget-exhausted,
   with no continuation, if its read-ahead needs at least one record; if it needs none, the page
   completes. An invalid page size

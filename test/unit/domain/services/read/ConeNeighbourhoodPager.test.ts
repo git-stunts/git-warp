@@ -366,6 +366,40 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(enough.receipt.records).toBe(cost + readAhead);
   });
 
+  it('reads ahead only the in root and tail, 2 records, after a full page that ends the out directory of a node with no in directory (F-34, R3 F-20)', async () => {
+    const writers: Array<readonly [string, string]> = [['alice', 'a'], ['bob', 'b']];
+    const question = new EdgesAroundQuestion('h', PageSize.of(writers.length));
+    const cost = 1 + 2 + 4 * writers.length;
+
+    const short = await page(over(edgesFrom(writers), new WatchedStore(), new Access(cost + 1)), question);
+    const enough = await page(over(edgesFrom(writers), new WatchedStore(), new Access(cost + 2)), question);
+
+    expect(short.readings).toHaveLength(writers.length);
+    expect(short.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    // The root and tail are charged together, so one record short of them spends neither.
+    expect(short.receipt.records).toBe(cost);
+    expect(enough.receipt instanceof CompletedObservationReceipt ? enough.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+    expect(enough.receipt.records).toBe(cost + 2);
+  });
+
+  it('reads ahead one record less when the page already read the next member\'s address page (F-34, R3 F-20)', async () => {
+    // alice's out edge (dot 2) and her in edge (dot 3) lie in one dot page, so the in member's address page is already read.
+    const feed = edgesFrom([['alice', 'a']]);
+    feed.append('alice', [new NodeAdd('src', new Dot('alice', 3)), new EdgeAdd({ from: 'src', to: 'h', label: 'links', dot: new Dot('alice', 4) })]);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    // node + out root and tail + block, address page, edge, endpoint.
+    const cost = 1 + 2 + 4;
+
+    const short = await page(over(feed, new WatchedStore(), new Access(cost + 2)), question);
+    const enough = await page(over(feed, new WatchedStore(), new Access(cost + 3)), question);
+
+    // The read-ahead is the in root and tail and that member's block: 3, not 4.
+    expect(short.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    expect(short.receipt.records).toBe(cost + 2);
+    expect(continued(enough.receipt)).not.toBeNull();
+    expect(enough.receipt.records).toBe(cost + 3);
+  });
+
   it('completes a full page at a budget of exactly its records when nothing is left to read ahead (F-34)', async () => {
     const feed = new MemoryConeFeed('graph');
     feed.append('alice', [new NodeAdd('h', new Dot('alice', 1)), new NodeAdd('src', new Dot('alice', 2))]);

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type PatchEntry from '../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
@@ -141,6 +141,26 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(timed.latencyMs).toEqual({ mean: 2, p99: 2, max: 2 });
     const stillCost = await measureWorkload(new SelectionWorkload({ name: 'timed', role: 'representative', window: 3, patches: () => byName('f1', 3).patches() }), still);
     expect(stillCost.latencyMs).toEqual({ mean: 0, p99: 0, max: 0 });
+  });
+
+  it('times one key computation per root write, not the classification that follows it (CodeRabbit 4807013618)', async () => {
+    // The clock moves one step for each key a directory root computes, so `hashMs` counts root key computations.
+    let keys = 0;
+    const key = SelectionDirectoryRoot.prototype.key;
+    const spy = vi.spyOn(SelectionDirectoryRoot.prototype, 'key').mockImplementation(function counted(this: SelectionDirectoryRoot) {
+      keys += 1;
+      return key.call(this);
+    });
+    try {
+      // Successive newcomers open boundary chunks now and then, so some of the measured writes write a root.
+      const successive = await measureWorkload(new SelectionWorkload({
+        name: 'successive', role: 'worst-case', window: 300, patches: () => new HubHistory().successiveNewcomers(300),
+      }), () => keys);
+      expect(successive.roots.written).toBeGreaterThan(0);
+      expect(successive.roots.hashMs).toBeCloseTo(successive.roots.written, 9);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('generates the edge-upsert history: a load, then labelled saves with the fixed shares', () => {
