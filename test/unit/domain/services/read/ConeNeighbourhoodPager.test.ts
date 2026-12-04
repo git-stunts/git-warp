@@ -15,7 +15,10 @@ import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
 import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts';
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
+import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryPage, { SELECTION_DIRECTORY_PAGE_SIZE } from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
+import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
@@ -115,6 +118,11 @@ function directoryPage(pageIndex: number): ConeRecordKey {
   return ConeRecordKey.forSelectionDirectoryPage({ index: OUT_OF_H, set: 'edge', pageIndex });
 }
 
+/** The key of the `out` index block of `h` that holds the edge add-dot `dot`. */
+function blockOf(dot: Dot): string {
+  return OrdinalBitmapBlock.emptyOfOrdinal(OUT_OF_H, GraphOrdinal.fromDot('edge', dot), SelectionGeometry.chunks()).key().toString();
+}
+
 describe('ConeNeighbourhoodPager on the selection plane', () => {
   it('opens only the edge records a page reaches, not every edge of a hub', async () => {
     const store = new WatchedStore();
@@ -193,6 +201,63 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     // The resumed page starts at the second directory page, and reads no page after a page that is not full.
     expect(store.read.filter((key) => key === directoryPage(1).toString())).toHaveLength(2);
     expect(store.read).not.toContain(directoryPage(2).toString());
+  });
+
+  it('reads and charges no block before the resumed member on a resumed page (F-32)', async () => {
+    const feed = new MemoryConeFeed('graph');
+    // alice's two edges sit in two blocks of one chunk (counters 3 and 2000); bob's edge sits in another chunk.
+    feed.append('alice', [
+      new NodeAdd('h', new Dot('alice', 1)), new NodeAdd('a', new Dot('alice', 2)),
+      new EdgeAdd({ from: 'h', to: 'a', label: 'links', dot: new Dot('alice', 3) }),
+    ]);
+    feed.append('alice', [new NodeAdd('b', new Dot('alice', 1999)), new EdgeAdd({ from: 'h', to: 'b', label: 'links', dot: new Dot('alice', 2000) })]);
+    feed.append('bob', [new NodeAdd('c', new Dot('bob', 1)), new EdgeAdd({ from: 'h', to: 'c', label: 'links', dot: new Dot('bob', 2) })]);
+    const store = new WatchedStore();
+    const executor = over(feed, store);
+    await page(executor, new EdgesAroundQuestion('h', PageSize.of(1)));
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const placed: ReadonlyArray<readonly [Dot, string]> = [[new Dot('alice', 3), 'alice-0'], [new Dot('alice', 2000), 'alice-1'], [new Dot('bob', 2), 'bob-0']];
+    const named = new Map(placed.map(([dot, name]) => [blockOf(dot), name]));
+    const blocks: string[][] = [];
+    const charged: Array<readonly [number, number]> = [];
+    let continuation: PageContinuation | null = null;
+    for (let index = 0; index < 3; index += 1) {
+      store.read.length = 0;
+      const each = await page(executor, question, continuation);
+      blocks.push(store.read.flatMap((key) => named.get(key) ?? []));
+      charged.push([each.receipt.records, store.read.length]);
+      continuation = continued(each.receipt);
+    }
+
+    // Each page reads its own member's block and, to see whether more edges follow, the next one; never an earlier one.
+    expect(blocks).toEqual([['alice-0', 'alice-1'], ['alice-1', 'bob-0'], ['bob-0']]);
+    // Every page charges exactly the records it reads, and a resume costs no more than the first page:
+    // node, directory page, block, address page, edge, endpoint, then the next block and address page,
+    // or on the last page the empty first `in` directory page.
+    expect(charged).toEqual([[8, 8], [8, 8], [7, 7]]);
+  });
+
+  it('emits each of two edges that share one legacy add-dot once across pages (#1022, F-33)', async () => {
+    const feed = new MemoryConeFeed('graph');
+    const shared = new Dot('alice', 4);
+    feed.append('alice', [new NodeAdd('h', new Dot('alice', 1)), new NodeAdd('a', new Dot('alice', 2)), new NodeAdd('b', new Dot('alice', 3))]);
+    feed.append('alice', [new EdgeAdd({ from: 'h', to: 'a', label: 'links', dot: shared }), new EdgeAdd({ from: 'h', to: 'b', label: 'links', dot: shared })]);
+
+    const pages = await allPages(over(feed), new EdgesAroundQuestion('h', PageSize.of(1)));
+
+    expect(pages.flatMap((each) => names(each.readings))).toEqual(['h>a', 'h>b']);
+    expect(pages.at(-1)?.receipt).toBeInstanceOf(CompletedObservationReceipt);
+  });
+
+  it.each([6, 7])('ends a full page budget-exhausted, with no continuation, when its read-ahead passes a budget of %i (F-34)', async (records) => {
+    const access = new Access(records);
+
+    const { readings, receipt } = await page(over(edgesFrom([['alice', 'a'], ['bob', 'b']]), new WatchedStore(), access), new EdgesAroundQuestion('h', PageSize.of(1)));
+
+    // The page emits its one edge in 6 records; it needs 2 more (bob's block and address page) to know that more follow.
+    expect(names(readings)).toEqual(['h>a']);
+    expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    expect(receipt.records).toBe(records);
   });
 
   it.each([
