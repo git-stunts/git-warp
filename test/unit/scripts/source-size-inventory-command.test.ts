@@ -16,7 +16,6 @@ const TOOLING_FILE_LOC_CEILING = 300;
 const SOURCE_OVER_BUDGET_PATHS = Object.freeze([
   'src/domain/RuntimeHost.ts',
   'src/domain/orset/trie/TrieCursor.ts',
-  'src/domain/services/JoinReducerSession.ts',
   'src/domain/services/controllers/CheckpointController.ts',
   'src/domain/services/optic/CheckpointBasisManifest.ts',
 ]);

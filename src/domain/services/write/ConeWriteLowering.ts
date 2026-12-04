@@ -4,6 +4,8 @@ import { isContentIntentDescriptor, type default as Intent } from '../../api/Int
 import type IntentSequence from '../../api/IntentSequence.ts';
 import { applyIntentSequenceToPatch } from '../../api/IntentSequenceRuntime.ts';
 import { inspectPublishedIntentSequence } from '../../api/PublishedIntentSequence.ts';
+import { isReferenceIntentDescriptor } from '../../api/ReferenceIntentDescriptor.ts';
+import { referenceWriteTargets } from '../../api/ReferenceIntentRuntime.ts';
 import UnpublishedWriteReceipt from '../../api/UnpublishedWriteReceipt.ts';
 import type WarpWriteGrant from '../../api/WarpWriteGrant.ts';
 import WriteOccurrence from '../../api/WriteOccurrence.ts';
@@ -274,9 +276,10 @@ function occurrencesOf(sequence: IntentSequence, builder: PatchBuilder): readonl
 /** The entities a write must observe before lowering, read from cone records. */
 function coneWriteTargets(sequence: IntentSequence): ConeWriteTargets {
   const targets = sequence.intents.map(coneWriteTarget);
+  const references = sequence.intents.flatMap(({ descriptor }) => (isReferenceIntentDescriptor(descriptor) ? [referenceWriteTargets(descriptor)] : []));
   return new ConeWriteTargets({
-    nodes: targets.flatMap((target) => (typeof target === 'string' ? [target] : [])),
-    edges: targets.flatMap((target) => (target === null || typeof target === 'string' ? [] : [target])),
+    nodes: [...targets.flatMap((target) => (typeof target === 'string' ? [target] : [])), ...references.flatMap(({ nodes }) => nodes)],
+    edges: [...targets.flatMap((target) => (target === null || typeof target === 'string' ? [] : [target])), ...references.flatMap(({ edges }) => edges)],
     registerNodes: sequence.intents.flatMap((intent) => registerTarget(intent) ?? []),
   });
 }

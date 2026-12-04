@@ -27,6 +27,7 @@
 import type { Dot } from '../crdt/Dot.ts';
 import type { EventId } from '../utils/EventId.ts';
 import { advanceLifecycleEvent } from './state/ElementLifecycle.ts';
+import ReferenceAttachStrategy from './ReferenceAttachStrategy.ts';
 import { recordNodeAdd, recordNodeRemove } from './state/NodeLifecycle.ts';
 import {
   encodeEdgeKey,
@@ -357,6 +358,7 @@ export const OP_STRATEGIES: ReadonlyMap<string, OpStrategy> = sealRegistry(new M
   ['EdgePropSet', new EdgePropSetStrategy()],
   ['PropSet', new PropSetStrategy()],
   ['BlobValue', new BlobValueStrategy()],
+  ['ReferenceAttach', new ReferenceAttachStrategy()],
 ]));
 
 validateOpStrategyRegistry(OP_STRATEGIES);

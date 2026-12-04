@@ -603,6 +603,7 @@ describe('JoinReducer', () => {
         prop: new Map(state.allPropEntries()),
         observedFrontier: state.observedFrontier,
         edgeBirthEvent: state.edgeBirthEvent,
+        references: state.references,
       };
 
       const cloned = cloneState((plainState));

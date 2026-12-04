@@ -9,6 +9,8 @@ import type { PatchOp } from '../types/ops/unions.ts';
 import type EntityAdmissionBoundary from '../types/EntityAdmissionBoundary.ts';
 import type EntityAdmissionOrigin from '../types/EntityAdmissionOrigin.ts';
 import { findRetainedEntityIntentOrigin } from './RetainedEntityIntentRuntime.ts';
+import { isReferenceIntentDescriptor } from './ReferenceIntentDescriptor.ts';
+import { applyReferenceIntentToPatch, referenceIntentFromOperation } from './ReferenceIntentRuntime.ts';
 import { intentFromEntityAdmissionBoundary } from '../entity/EntityAdmissionBoundaryIntent.ts';
 
 type IntentLowerer = (descriptor: IntentDescriptor, patch: PatchBuilder) => void;
@@ -26,6 +28,10 @@ export function applyIntentToPatch(intent: Intent, patch: PatchBuilder, authorit
   const { descriptor } = intent;
   if (isContentIntentDescriptor(descriptor)) {
     applyContentIntentToPatch(intent, patch, authority);
+    return;
+  }
+  if (isReferenceIntentDescriptor(descriptor)) {
+    applyReferenceIntentToPatch(descriptor, patch);
     return;
   }
   const retainedOrigin = findRetainedEntityIntentOrigin(intent);
@@ -207,6 +213,10 @@ export function intentFromOperation(operation: PatchOp): Intent {
   const property = propertyIntent(operation);
   if (property !== null) {
     return property;
+  }
+  const reference = referenceIntentFromOperation(operation);
+  if (reference !== null) {
+    return reference;
   }
   throw hydrationError(
     `persisted Runtime intent patch uses unsupported operation ${operation.type}`

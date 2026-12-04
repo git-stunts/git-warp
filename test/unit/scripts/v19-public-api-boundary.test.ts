@@ -13,16 +13,20 @@ const ROOT_VALUE_EXPORTS = [
   'Coordinate',
   'FailedObservationReceipt',
   'GitStorage',
+  'GraphReference',
   'IndeterminateWriteReceipt',
+  'LiveGraphReference',
   'LoggerPort',
   'ObserverIdentity',
   'Optic',
   'OpticEdgeReading',
   'OpticReading',
   'OpticReceipt',
+  'OwnedGraphReference',
   'PageSize',
   'Purpose',
   'ReadBudget',
+  'ReferenceSlotPlurality',
   'RefusedObservationReceipt',
   'RetainedWriteReceipt',
   'Runtime',
@@ -228,7 +232,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 describe('v19 public API boundary', () => {
-  it('exports only the Runtime and Warp application values from the package root', () => {
+  it('exports exactly the listed application values from the package root', () => {
     const surface = moduleSurface();
     expect(surface.starExports).toEqual([]);
     expect(surface.valueExports).toEqual(sorted(ROOT_VALUE_EXPORTS));

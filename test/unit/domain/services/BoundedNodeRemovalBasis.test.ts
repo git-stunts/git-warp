@@ -3,7 +3,7 @@ import BoundedNodeRemovalBasis, { MAX_REMOVAL_BASIS_OPERATIONS, MAX_REMOVAL_BASI
 import { PatchBuilder } from '../../../../src/domain/services/PatchBuilder.ts';
 import NodeRemovalObservation from '../../../../src/domain/services/NodeRemovalObservation.ts';
 import { readPatchBuilderCausalBasis } from '../../../../src/domain/services/admission/PatchBuilderCausalBasis.ts';
-import { Dot } from '../../../../src/domain/crdt/Dot.ts';
+import { Dot, encodeDot } from '../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import DotMint from '../../../../src/domain/crdt/DotMint.ts';
 import NodeAdd from '../../../../src/domain/types/ops/NodeAdd.ts';
@@ -19,6 +19,12 @@ import WarpStream from '../../../../src/domain/stream/WarpStream.ts';
 import nullLogger from '../../../../src/domain/utils/nullLogger.ts';
 import WarpState from '../../../../src/domain/services/state/WarpState.ts';
 import { createPatchBuilderMockPersistence, RecordingPatchJournal } from './PatchBuilderTestHarness.ts';
+import NodeRecord from '../../../../src/domain/graph/NodeRecord.ts';
+import ReferenceOwnershipError from '../../../../src/domain/errors/ReferenceOwnershipError.ts';
+import ReferenceAttach from '../../../../src/domain/types/ops/ReferenceAttach.ts';
+import { live, owned } from '../../../helpers/graphReferenceFixtures.ts';
+import EdgeRecord from '../../../../src/domain/graph/EdgeRecord.ts';
+import { OPEN_GATE, seeded, SLOT_NAME, writer } from '../graph/reference/referenceAttachHarness.ts';
 
 const SHA = 'a'.repeat(40);
 function entry(ops: readonly PatchOp[], lamport = 3): PatchEntry {
@@ -53,6 +59,10 @@ it('observes all live additions, respects removals, and captures incident edges 
   expect(basis.containsEdge('n', 'm', 'live')).toBe(true);
   expect(basis.containsEdge('m', 'n', 'dead')).toBe(false);
   expect(basis.containsEdge('x', 'y', 'other')).toBe(false);
+  expect(basis.nodeDots('n')).toEqual(['alice:3']);
+  expect(basis.nodeDots('outside')).toEqual([]);
+  expect(basis.edgeDots('n', 'm', 'live')).toEqual(['alice:4']);
+  expect(basis.edgeDots('m', 'n', 'dead')).toEqual([]);
   const observation = basis.node('n');
   expect(observation.operations('cascade', nullLogger)).toMatchObject([
     { type: 'EdgeRemove', observedDots: ['alice:4'] }, { type: 'NodeRemove', observedDots: ['alice:3'] },
@@ -194,4 +204,47 @@ it('keeps cached membership and durable observation at the selected frontier', a
   expect(readPatchBuilderCausalBasis(patch).evaluationCoordinateRef).not.toContain('later-tip');
   expect(patch.build().ops).toMatchObject([{ type: 'NodeRemove', observedDots: ['alice:1'] }]);
   expect(fields.refs.listRefs).not.toHaveBeenCalled();
+});
+
+it('gives an attach its owner visibility and closure dots when there is no snapshot (#819)', async () => {
+  const fields = fixture([entry([
+    new NodeAdd('n', new Dot('alice', 1)), new NodeAdd('m', new Dot('alice', 2)),
+    new EdgeAdd({ from: 'n', to: 'm', label: 'link', dot: new Dot('alice', 3) }),
+  ])]);
+  const patch = builder(fields, { referenceActivation: OPEN_GATE });
+  await patch.prepareWriteBasis(['n', 'm']);
+  const edge = EdgeRecord.fromLegacyEdge({ from: 'n', to: 'm', label: 'link' });
+  patch.attachReference(NodeRecord.fromLegacyNodeId('n'), SLOT_NAME, live('team/live'));
+  patch.attachReference(edge, 'owned', owned('team/child'));
+  const [onNode, onEdge] = patch.build().ops;
+  expect(onNode instanceof ReferenceAttach ? onNode.observed : null).toEqual(['alice:1']);
+  expect(onEdge instanceof ReferenceAttach ? onEdge.observed : null).toEqual(['alice:1', 'alice:2', 'alice:3']);
+  expect(() => patch.attachReference(EdgeRecord.fromLegacyEdge({ from: 'n', to: 'm', label: 'other' }), SLOT_NAME, live('team/live')))
+    .toThrow(expect.objectContaining({ code: 'E_GRAPH_REFERENCE_OWNER_UNOBSERVED' }));
+  patch.addEdge('n', 'm', 'fresh');
+  patch.attachReference(EdgeRecord.fromLegacyEdge({ from: 'n', to: 'm', label: 'fresh' }), 'fresh', owned('team/fresh'));
+  const { ops } = patch.build();
+  const onFresh = ops.at(-1);
+  const addFresh = ops.find((op) => op instanceof EdgeAdd);
+  const freshDot = addFresh instanceof EdgeAdd ? encodeDot(addFresh.dot) : 'no edge add';
+  expect(onFresh instanceof ReferenceAttach ? onFresh.observed : null).toEqual(['alice:1', 'alice:2', freshDot].sort());
+});
+
+it('refuses an attach with neither a snapshot nor a write basis (#819)', () => {
+  const patch = builder(fixture([]), { referenceActivation: OPEN_GATE });
+  expect(() => patch.attachReference(NodeRecord.fromLegacyNodeId('n'), SLOT_NAME, live('team/live')))
+    .toThrow(expect.objectContaining({ code: 'E_GRAPH_REFERENCE_OWNER_UNOBSERVED' }));
+});
+
+it('loads the ownership facts of its history and refuses a removal that would invalidate one, with no snapshot (#819)', async () => {
+  const owner = NodeRecord.fromLegacyNodeId('n');
+  const [attach] = writer('carol', seeded(['n'])).attachReference(owner, SLOT_NAME, owned('team/child')).build().ops;
+  if (!(attach instanceof ReferenceAttach)) { throw new Error('expected a ReferenceAttach'); }
+  const fields = fixture([entry([new NodeAdd('n', new Dot('alice', 1)), attach])]);
+  const basis = await BoundedNodeRemovalBasis.capture(fields);
+  expect(basis.ownershipFacts().facts()).toEqual([attach.fact]);
+  const patch = builder(fields, { onDeleteWithData: 'cascade' });
+  await patch.prepareWriteBasis(['n']);
+  expect(() => patch.removeNode('n')).toThrow(ReferenceOwnershipError);
+  expect(patch.ops).toEqual([]);
 });

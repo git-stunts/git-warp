@@ -18,6 +18,9 @@ export default abstract class CheckpointTailOpticSource {
   abstract readonly _codec: CodecPort;
   abstract readonly _checkpointStore: CheckpointStorePort;
   abstract readonly _indexStore: IndexStorePort;
+  // The owned-reference admission of the tail (#819, F-23) is bound through
+  // CheckpointTailAdmissionBinding, not declared here, so it stays off the
+  // public Optic and Coordinate declarations.
 
   abstract discoverWriters(): Promise<string[]>;
 

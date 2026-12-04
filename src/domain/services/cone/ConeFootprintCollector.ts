@@ -7,6 +7,11 @@ import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
 import PropSet from '../../types/ops/PropSet.ts';
+import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
+import NodeRecord from '../../graph/NodeRecord.ts';
+import OwnedReferenceAttachment from '../../graph/reference/OwnedReferenceAttachment.ts';
+import type { ReferenceOwner } from '../../graph/reference/OwnershipFact.ts';
+import ConeReferenceRecord from './ConeReferenceRecord.ts';
 import type { PatchOp } from '../../types/ops/unions.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { decodeLegacyEdgePropNode, encodeEdgeKey, isLegacyEdgePropNode } from '../KeyCodec.ts';
@@ -19,6 +24,8 @@ export type ConeFootprintParts = {
   readonly mentions: readonly ConeDotMention[];
   readonly nodeTombstones: ReadonlyMap<string, ReadonlySet<string>>;
   readonly edgeTombstones: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The nodes and edges whose graph-reference records the patch changes (#819), by record key. */
+  readonly references: ReadonlyMap<string, ReferenceOwner>;
 };
 
 /**
@@ -37,11 +44,14 @@ export default class ConeFootprintCollector {
   readonly #mentions: ConeDotMention[] = [];
   readonly #nodeTombstones = new Map<string, Set<string>>();
   readonly #edgeTombstones = new Map<string, Set<string>>();
+  readonly #references = new Map<string, ReferenceOwner>();
 
   /** Records the elements one canonical operation names. */
   collect(op: PatchOp): void {
     if (op instanceof PropSet) {
       this.#collectLegacyPropSet(op);
+    } else if (op instanceof ReferenceAttach) {
+      this.#collectReferenceAttach(op);
     } else if (!this.#collectNodeOp(op) && !this.#collectEdgeOp(op)) {
       throw new ConeRecordError('Cone footprint requires runtime patch operations', {
         code: 'E_CONE_UNKNOWN_OP',
@@ -54,6 +64,7 @@ export default class ConeFootprintCollector {
       nodes: new Set(this.#nodes), edges: new Set(this.#edges), mentions: Object.freeze([...this.#mentions]),
       nodeTombstones: new Map([...this.#nodeTombstones].map(([id, dots]) => [id, new Set(dots)])),
       edgeTombstones: new Map([...this.#edgeTombstones].map(([id, dots]) => [id, new Set(dots)])),
+      references: new Map(this.#references),
     };
   }
 
@@ -62,6 +73,33 @@ export default class ConeFootprintCollector {
       this.#edge(decodeLegacyEdgePropNode(op.node));
     } else {
       this.#nodes.add(op.node);
+    }
+  }
+
+  /** Names the attach's owner; an owned attach also mentions each reassertion dot as the owner of its closure element (#819). */
+  #collectReferenceAttach(op: ReferenceAttach): void {
+    const { owner } = op.parts;
+    const { payload } = op;
+    if (owner instanceof NodeRecord) {
+      this.#nodes.add(owner.id.toString());
+    } else {
+      this.#edge({ from: owner.from.toString(), to: owner.to.toString(), label: owner.typeId.toString() });
+    }
+    this.#reference(owner);
+    if (payload instanceof OwnedReferenceAttachment) {
+      this.#collectReassertion(payload);
+    }
+  }
+
+  /** Names each closure node and its reference record, and mentions each reassertion dot as its element's owner. */
+  #collectReassertion(payload: OwnedReferenceAttachment): void {
+    for (const [node, dot] of payload.nodes) {
+      this.#nodes.add(node);
+      this.#reference(NodeRecord.fromLegacyNodeId(node));
+      this.#mention({ set: 'node', encodedDot: Dot.encode(dot), element: node, role: 'owner' });
+    }
+    if (payload.edge !== null) {
+      this.#mention({ set: 'edge', encodedDot: Dot.encode(payload.edge.dot), element: payload.edge.key, role: 'owner' });
     }
   }
 
@@ -122,6 +160,11 @@ export default class ConeFootprintCollector {
       this.#mention({ set: removal.set, encodedDot, element: removal.element, role: 'remover' });
     }
     removal.into.set(removal.element, named);
+  }
+
+  /** Names the graph-reference record of `element`. */
+  #reference(element: ReferenceOwner): void {
+    this.#references.set(ConeReferenceRecord.keyOf(element).toString(), element);
   }
 
   #mention(fields: ConstructorParameters<typeof ConeDotMention>[0]): void {

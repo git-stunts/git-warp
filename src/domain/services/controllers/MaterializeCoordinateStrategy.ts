@@ -117,7 +117,7 @@ export default class MaterializeCoordinateStrategy {
     if (canUseSnapshot(exact, { receipts: opts.receipts })) {
       return await this.runtime.resumeExactMaterialization(exact, {
         wantDiff: false,
-      }) ?? snapshotToMaterializeResult(exact);
+      }) ?? snapshotToMaterializeResult(exact, this.runtime.deps.admission);
     }
     return null;
   }

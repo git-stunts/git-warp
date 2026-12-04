@@ -52,6 +52,7 @@ import type { EffectPipeline } from '../services/EffectPipeline.ts';
 import type { ExternalizationPolicy } from '../types/ExternalizationPolicy.ts';
 import GCPolicy, { type GCPolicyConfig } from '../services/GCPolicy.ts';
 import type { MaterializeSessionOpener } from '../services/controllers/MaterializeSessionBridge.ts';
+import ReferenceAdmissionPolicy from '../services/ReferenceAdmissionPolicy.ts';
 import CheckpointPolicy, { type CheckpointPolicyConfig } from './CheckpointPolicy.ts';
 
 type DeletePolicy = 'reject' | 'cascade' | 'warn';
@@ -94,6 +95,7 @@ export type RuntimeHostConstructionOptions = {
   auditService?: AuditReceiptService;
   effectPipeline?: EffectPipeline;
   openStateSession?: MaterializeSessionOpener;
+  referenceAdmission?: ReferenceAdmissionPolicy;
   scheduler?: SchedulerPort;
 };
 
@@ -120,6 +122,8 @@ export type RuntimeHostOpenOptions = {
   effectSinks?: readonly EffectSinkPort[];
   externalizationPolicy?: ExternalizationPolicy;
   openStateSession?: MaterializeSessionOpener;
+  /** Owned-reference admission for every saved state and patch this runtime admits (#819); production omits it, #821 and its tests inject an open policy. */
+  referenceAdmission?: ReferenceAdmissionPolicy;
   scheduler?: SchedulerPort;
 };
 
@@ -146,6 +150,7 @@ export class WarpOpenOptions {
   readonly effectSinks?: readonly EffectSinkPort[];
   readonly externalizationPolicy?: ExternalizationPolicy;
   readonly openStateSession?: MaterializeSessionOpener;
+  readonly referenceAdmission?: ReferenceAdmissionPolicy;
   readonly scheduler?: SchedulerPort;
 
   constructor(options: RuntimeHostOpenOptions) {
@@ -192,6 +197,7 @@ export class WarpOpenOptions {
     if (options.effectSinks !== undefined) { this.effectSinks = Object.freeze([...options.effectSinks]); }
     if (options.externalizationPolicy !== undefined) { this.externalizationPolicy = options.externalizationPolicy; }
     if (options.openStateSession !== undefined) { this.openStateSession = options.openStateSession; }
+    if (options.referenceAdmission !== undefined) { this.referenceAdmission = requireReferenceAdmission(options.referenceAdmission); }
     if (options.scheduler !== undefined) { this.scheduler = options.scheduler; }
 
     Object.freeze(this);
@@ -230,6 +236,14 @@ export type RuntimeHostOpenInput = RuntimeHostOpenOptions | WarpOpenOptions;
  * Pass `checkpointPolicy: null` to disable auto-checkpointing entirely.
  */
 export const DEFAULT_CHECKPOINT_POLICY: CheckpointPolicy = CheckpointPolicy.DEFAULT;
+
+/** Only a real policy can change owned-reference admission; a look-alike object cannot open the gate. */
+function requireReferenceAdmission(value: ReferenceAdmissionPolicy): ReferenceAdmissionPolicy {
+  if (!(value instanceof ReferenceAdmissionPolicy)) {
+    throw new WarpError('referenceAdmission must be a ReferenceAdmissionPolicy', 'E_INVALID_ARG');
+  }
+  return value;
+}
 
 function normalizeBooleanOption(value: boolean, label: string, code: string): boolean {
   if (typeof value !== 'boolean') {
@@ -313,6 +327,7 @@ export async function resolveRuntimeHostConstructionOptions(
     effectSinks,
     externalizationPolicy,
     openStateSession,
+    referenceAdmission,
     scheduler,
   } = options;
 
@@ -443,6 +458,7 @@ export async function resolveRuntimeHostConstructionOptions(
         ? { effectPipeline: resolvedEffectPipeline }
         : {}),
       ...(resolvedOpenStateSession === undefined ? {} : { openStateSession: resolvedOpenStateSession }),
+      ...(referenceAdmission === undefined ? {} : { referenceAdmission }),
       ...(scheduler === undefined ? {} : { scheduler }),
     },
   };

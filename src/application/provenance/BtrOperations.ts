@@ -18,6 +18,9 @@ import {
   computeStateHash,
 } from '../../domain/services/state/StateSerializer.ts';
 import CborFullStateLifecycleDecoder from '../../infrastructure/adapters/CborFullStateLifecycleDecoder.ts';
+import GraphReferenceCborCodec from '../../infrastructure/adapters/GraphReferenceCborCodec.ts';
+import type GraphReferenceCodecPort from '../../ports/GraphReferenceCodecPort.ts';
+import type ReferenceAdmissionPolicy from '../../domain/services/ReferenceAdmissionPolicy.ts';
 
 const HMAC_ALGORITHM = 'sha256';
 
@@ -28,6 +31,7 @@ type BtrCryptoDependencies = {
 
 type StateCodecOptions = {
   readonly codec?: CodecPort;
+  readonly referenceCodec?: GraphReferenceCodecPort;
 };
 
 type CreateBTROptions = {
@@ -36,6 +40,8 @@ type CreateBTROptions = {
   readonly crypto: CryptoPort;
   readonly btrCodec: BoundaryTransitionRecordCodecPort;
   readonly stateCodec?: CodecPort;
+  /** Owned-reference admission for the replay (#819, F-8); the production policy when absent. */
+  readonly admission?: ReferenceAdmissionPolicy;
 };
 
 type VerifyBTROptions = {
@@ -48,6 +54,8 @@ type VerifyBTROptions = {
 type ReplayBTROptions = {
   readonly crypto?: CryptoPort;
   readonly stateCodec?: CodecPort;
+  /** Owned-reference admission for U_0 and each patch (#819, F-8); the production policy when absent. */
+  readonly admission?: ReferenceAdmissionPolicy;
 };
 
 type ReplayBTRResult = {
@@ -58,7 +66,7 @@ type ReplayBTRResult = {
 type BTRVerificationResult = VerificationResult;
 
 function stateCodecOptions(stateCodec: CodecPort | undefined): StateCodecOptions {
-  return stateCodec === undefined ? {} : { codec: stateCodec };
+  return stateCodec === undefined ? {} : { codec: stateCodec, referenceCodec: new GraphReferenceCborCodec(stateCodec) };
 }
 
 /** The state codec plus the adapter that decodes full-v7 lifecycle records with it. */
@@ -106,7 +114,7 @@ async function createBTR(
 
   const h_in = await computeStateHash(initialState, { crypto: opts.crypto, ...stateCodecOptions(opts.stateCodec) });
   const U_0 = serializeFullState(initialState, stateCodecOptions(opts.stateCodec));
-  const finalState = payload.replay(initialState);
+  const finalState = payload.replay(initialState, opts.admission);
   const h_out = await computeStateHash(finalState, { crypto: opts.crypto, ...stateCodecOptions(opts.stateCodec) });
 
   const envelope = new BtrSigningEnvelope({
@@ -192,7 +200,7 @@ async function replayBTR(
 ): Promise<ReplayBTRResult> {
   const initialState = deserializeFullState(btr.U_0, fullStateReadOptions(deps.stateCodec));
   const payload = ProvenancePayload.fromEntries(btr.P);
-  const finalState = payload.replay(initialState);
+  const finalState = payload.replay(initialState, deps.admission);
 
   if (!deps.crypto) {
     throw new CryptoError('CryptoPort required for state hash', { code: 'E_MISSING_CRYPTO' });

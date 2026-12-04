@@ -6,6 +6,7 @@ import DotMint from '../../../../src/domain/crdt/DotMint.ts';
 import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import { encodeEdgeKey } from '../../../../src/domain/services/JoinReducer.ts';
+import ReferenceState from '../../../../src/domain/graph/reference/ReferenceState.ts';
 
 /**
  * Creates a mock V5 state for testing.
@@ -17,6 +18,7 @@ function createMockState() {
     edgeAlive: ORSet.empty(),
     prop: new Map(),
     observedFrontier: VersionVector.empty(),
+    references: ReferenceState.empty(),
   };
 }
 

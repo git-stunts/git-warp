@@ -2,7 +2,8 @@ import { EventId } from '../../utils/EventId.ts';
 import LegacyEventId from '../../utils/LegacyEventId.ts';
 import CrdtError from '../../errors/CrdtError.ts';
 
-const CURRENT_CHECKPOINT_FORMAT = 'full-v7';
+/** Full-state formats whose event ids must be complete: full-v7, and full-v8 with graph references (#819). */
+const CURRENT_CHECKPOINT_FORMATS: ReadonlySet<string | undefined> = new Set(['full-v7', 'full-v8']);
 
 /** Checkpoint transport; its declared fields still require runtime admission. */
 export type CheckpointEventIdWire = {
@@ -53,7 +54,7 @@ function isTextEventField(value: string | undefined): boolean {
 }
 
 function readAbsentIdentity(format: string | undefined): LegacyEventId {
-  if (format === CURRENT_CHECKPOINT_FORMAT) { throw new CrdtError('Current checkpoint event identity is missing'); }
+  if (CURRENT_CHECKPOINT_FORMATS.has(format)) { throw new CrdtError('Current checkpoint event identity is missing'); }
   return new LegacyEventId(0);
 }
 
@@ -67,7 +68,7 @@ function isLegacyField(value: string | number | undefined, sentinel: string | nu
 }
 
 function readLegacyIdentity(wire: CheckpointEventIdWire, format: string | undefined): LegacyEventId {
-  if (format === CURRENT_CHECKPOINT_FORMAT && !hasCompleteIdentity(wire)) {
+  if (CURRENT_CHECKPOINT_FORMATS.has(format) && !hasCompleteIdentity(wire)) {
     throw new CrdtError('Current checkpoint cannot omit legacy identity fields');
   }
   return new LegacyEventId(wire.lamport ?? 0);

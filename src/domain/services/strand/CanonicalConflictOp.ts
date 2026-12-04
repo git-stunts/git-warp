@@ -10,6 +10,7 @@
 
 import { normalizeRawOp } from '../OpNormalizer.ts';
 import BlobValue from '../../types/ops/BlobValue.ts';
+import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
 import EdgeAdd from '../../types/ops/EdgeAdd.ts';
 import EdgePropSet from '../../types/ops/EdgePropSet.ts';
 import EdgeRemove from '../../types/ops/EdgeRemove.ts';
@@ -28,7 +29,8 @@ type CanonicalConflictOpClass =
   | typeof EdgeRemove
   | typeof NodePropSet
   | typeof EdgePropSet
-  | typeof BlobValue;
+  | typeof BlobValue
+  | typeof ReferenceAttach;
 
 const CANONICAL_CONFLICT_OP_CLASSES: readonly CanonicalConflictOpClass[] = Object.freeze([
   NodeAdd,
@@ -38,6 +40,7 @@ const CANONICAL_CONFLICT_OP_CLASSES: readonly CanonicalConflictOpClass[] = Objec
   NodePropSet,
   EdgePropSet,
   BlobValue,
+  ReferenceAttach,
 ]);
 
 function isCanonicalConflictOp(value: object): value is CanonicalOpBlob {

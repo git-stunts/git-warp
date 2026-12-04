@@ -17,6 +17,11 @@ import type { PatchOp } from '../../../../src/domain/types/ops/unions.ts';
 import WarpStream from '../../../../src/domain/stream/WarpStream.ts';
 import { encodeLegacyEdgePropNode } from '../../../../src/domain/services/KeyCodec.ts';
 import { createPatchBuilderMockPersistence, RecordingPatchJournal } from './PatchBuilderTestHarness.ts';
+import ReferenceAttach from '../../../../src/domain/types/ops/ReferenceAttach.ts';
+import WarpState from '../../../../src/domain/services/state/WarpState.ts';
+import { reducePatches } from '../../../../src/domain/services/JoinReducer.ts';
+import { owned } from '../../../helpers/graphReferenceFixtures.ts';
+import { apply, node, OPEN_ADMISSION, writer, written } from '../graph/reference/referenceAttachHarness.ts';
 
 const EDGE = { from: 'n', to: 'm', label: 'e' };
 const OWNER = new ContentOwner({ kind: 'node', subject: 'n' });
@@ -107,4 +112,21 @@ it('rejects excessive writers, operations, patches, membership, and retained tex
     .rejects.toMatchObject({ code: 'E_CONTENT_READ_LIMIT' });
   await expect(read([entry([new NodeRemove('n', Array.from({ length: MAX_CONTENT_READ_MEMBERS + 1 }, () => 'alice:1'))])]))
     .rejects.toMatchObject({ code: 'E_CONTENT_READ_LIMIT' });
+});
+
+it('refuses a whole patch with an owned graph reference while the gate is closed, as the canonical fold does (#819, F-16)', async () => {
+  const added = entry([new NodeAdd('n', new Dot('alice', 1))], 'a001', 1);
+  const base = apply(WarpState.empty(), { patch: added.patch, sha: added.sha });
+  const attach = written(writer('alice', base).attachReference(node('n'), 'child', owned('team/child'))).patch.ops
+    .find((op) => op instanceof ReferenceAttach);
+  if (!(attach instanceof ReferenceAttach)) { throw new Error('the builder made no ReferenceAttach'); }
+  const mixed = entry([new NodePropSet('n', '_content', 'refused-handle'), attach]);
+  const admissionClosed = { code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', kind: 'admission-closed' };
+
+  expect(() => reducePatches([added, mixed], WarpState.empty())).toThrow(expect.objectContaining(admissionClosed));
+  await expect(read([mixed, added])).rejects.toMatchObject(admissionClosed);
+
+  const { journal, basis } = fixture([mixed, added]);
+  const opened = await new ContentReadProjection(OWNER, OPEN_ADMISSION).read(journal, basis);
+  expect(opened?.payload.handle.toString()).toBe('refused-handle');
 });

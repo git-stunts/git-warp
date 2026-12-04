@@ -25,10 +25,10 @@ describe('JoinReducer op sets (ADR 2 tripwire)', () => {
   // -----------------------------------------------------------------------
 
   describe('RAW_KNOWN_OPS', () => {
-    it('contains exactly 6 raw wire-format types', () => {
-      expect(RAW_KNOWN_OPS.size).toBe(6);
+    it('contains exactly 7 raw wire-format types', () => {
+      expect(RAW_KNOWN_OPS.size).toBe(7);
       expect([...RAW_KNOWN_OPS].sort()).toEqual([
-        'BlobValue', 'EdgeAdd', 'EdgeRemove', 'NodeAdd', 'NodeRemove', 'PropSet',
+        'BlobValue', 'EdgeAdd', 'EdgeRemove', 'NodeAdd', 'NodeRemove', 'PropSet', 'ReferenceAttach',
       ]);
     });
 
@@ -43,11 +43,11 @@ describe('JoinReducer op sets (ADR 2 tripwire)', () => {
   // -----------------------------------------------------------------------
 
   describe('CANONICAL_KNOWN_OPS', () => {
-    it('contains all 8 types (raw + canonical)', () => {
-      expect(CANONICAL_KNOWN_OPS.size).toBe(8);
+    it('contains all 9 types (raw + canonical)', () => {
+      expect(CANONICAL_KNOWN_OPS.size).toBe(9);
       expect([...CANONICAL_KNOWN_OPS].sort()).toEqual([
         'BlobValue', 'EdgeAdd', 'EdgePropSet', 'EdgeRemove',
-        'NodeAdd', 'NodePropSet', 'NodeRemove', 'PropSet',
+        'NodeAdd', 'NodePropSet', 'NodeRemove', 'PropSet', 'ReferenceAttach',
       ]);
     });
 
