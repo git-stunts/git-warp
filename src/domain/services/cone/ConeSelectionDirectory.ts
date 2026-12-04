@@ -35,7 +35,7 @@ type RecordSource = (keys: readonly ConeRecordKey[]) => Promise<ConeRecordSnapsh
 export type ConeSelectionDirectoryRead = { readonly entries: readonly SelectionDirectoryEntry[]; readonly keys: readonly ConeRecordKey[] };
 
 /** The root and the tail of a directory, checked against each other: a directory without a root, or one with both. */
-type DirectoryHead =
+export type ConeSelectionDirectoryHead =
   | { readonly root: null; readonly tail: SelectionDirectoryLeaf | null; readonly keys: readonly ConeRecordKey[] }
   | { readonly root: SelectionDirectoryRoot; readonly tail: SelectionDirectoryLeaf; readonly keys: readonly ConeRecordKey[] };
 
@@ -95,6 +95,31 @@ export default class ConeSelectionDirectory {
     const entries = [...leaves, tail].flatMap((leaf) => [...requireInRange(leaf, root).entries]);
     return { entries, keys: [...keys, ...leafKeys] };
   }
+
+  /**
+   * The root and the tail of one directory, read together (two records)
+   * and checked as `read` checks them, for a reader that opens the leaves
+   * one at a time (#1052): a root without a tail that names it, a tail
+   * that names an absent root, and a tail with an entry of another leaf
+   * are refused.
+   */
+  static async head(source: RecordSource, directory: DirectoryAddress): Promise<ConeSelectionDirectoryHead> {
+    const head = await readHead(source, directory);
+    if (head.root === null) {
+      return head;
+    }
+    return { root: head.root, tail: requireInRange(head.tail, head.root), keys: head.keys };
+  }
+
+  /**
+   * The leaf that `root` lists at `end`, read alone (one record). It is
+   * refused when its record is absent or when it lists an entry of
+   * another leaf.
+   */
+  static async listedLeaf(source: RecordSource, root: SelectionDirectoryRoot, end: OrdinalChunk): Promise<SelectionDirectoryLeaf> {
+    const stored = await source([ConeRecordKey.forSelectionDirectoryLeaf({ index: root.index, set: root.set, end })]);
+    return requireInRange(requireListedLeaf(stored, root, end), root);
+  }
 }
 
 /** The first record, in staging order, that the store's reader would refuse; null when every one reads back. */
@@ -132,7 +157,7 @@ function groups(changes: readonly ConeSelectionBlockChange[]): DirectoryGroup[] 
  * tail, or a tail that names a root that is absent, or the reverse, has
  * lost a record.
  */
-async function readHead(source: RecordSource, directory: DirectoryAddress): Promise<DirectoryHead> {
+async function readHead(source: RecordSource, directory: DirectoryAddress): Promise<ConeSelectionDirectoryHead> {
   const rootKey = ConeRecordKey.forSelectionDirectoryRoot(directory);
   const tailKey = ConeRecordKey.forSelectionDirectoryLeaf({ ...directory, end: null });
   const stored = await source([rootKey, tailKey]);
@@ -215,7 +240,7 @@ function changedRoot(root: SelectionDirectoryRoot | null, nextRoot: SelectionDir
  * head, the others read through the root in one batch.
  */
 async function workingLeaves(
-  source: RecordSource, group: DirectoryGroup, head: DirectoryHead,
+  source: RecordSource, group: DirectoryGroup, head: ConeSelectionDirectoryHead,
 ): Promise<Array<{ readonly leaf: WorkingLeaf; readonly changes: readonly WritingChange[] }>> {
   if (head.root === null) {
     return [{ leaf: workingLeaf(null, head.tail), changes: group.changes }];

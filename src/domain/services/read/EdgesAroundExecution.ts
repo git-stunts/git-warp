@@ -40,11 +40,11 @@ type EdgesAroundRun = {
  * `GrantLimitedContinuedCoverage` at the position after the last one it finished, so a resume under a wider
  * grant loses and repeats no edge. A page whose next record passes what the session has left
  * ends budget-exhausted, with no continuation. After a page emits its full size, it walks on to the next member to tell
- * continued from complete. That read-ahead is 0 to 4 records. It is 4 when the last edge ends a
- * full `out` directory page: the walk reads the empty last `out` page that such a directory
- * keeps, the first `in` directory page, its first block and that member's address page. It is 0
- * when the last edge's member names another edge, or when the last edge ends a non-full `in`
- * directory page. So with a budget of exactly the full page's records, the page ends
+ * continued from complete. That read-ahead is 0 to 5 records. It is 5 when the last edge is the
+ * last `out` member and the `in` directory has a root: the walk reads the `in` root and tail, its
+ * first listed leaf, that leaf's first block and that member's address page (4 without a root).
+ * It is 0 when the last edge's member names another edge, or when the last edge is the last `in`
+ * member, because the tail is the last leaf. So with a budget of exactly the full page's records, the page ends
  * budget-exhausted, with no continuation, when its read-ahead needs a record, and completes when
  * it needs none. Every receipt carries the session's aggregate up to and including this page.
  */

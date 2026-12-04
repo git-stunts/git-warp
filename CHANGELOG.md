@@ -847,8 +847,9 @@ that the maintainer accepted for this release
   snapshot that a later page can exceed; a continuation from another `Warp` reports the
   default of one page with zero records. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
   the `bytes` limit does not end it. A page reads the node record, then for each direction it
-  walks the directory pages, blocks and address pages of the node's adjacency selection index,
-  each when it reaches it, and reads each address page at most once per page. A member is one
+  reads the root and the tail of the node's adjacency selection directory (two records), then
+  walks the leaves the root lists, the blocks and the address pages, each when it reaches it, and
+  reads each address page at most once per page. A member is one
   add-dot. The page reads one edge record for each reached member and each edge that the member
   names, so it can read the same edge record more than once: each reached member that names an
   edge reads that edge's record. An edge that W writers added has one member for each writer,
@@ -858,12 +859,13 @@ that the maintainer accepted for this release
   the record of an incoming self-loop. It reads one endpoint record for each live edge it
   reaches at that edge's first add-dot, except a self-loop. A page that has emitted its full
   size walks on to the next member to tell a continued page from a complete one. This
-  read-ahead is 0 to 4 records: the next directory page of the direction, the first `in`
-  directory page, the next block, and that member's address page. It is 4 when the page's last
-  edge ends a full `out` directory page: a directory whose entry count is a multiple of 256
-  ends with an empty page, and the walk reads that page, then the first `in` directory page,
-  its first block and that member's address page. It is 0 when the member that gave the last
-  reading names another edge, or when the last reading ends a non-full `in` directory page. So
+  read-ahead is 0 to 5 records: the next listed leaf of the direction, or the root and tail of
+  the `in` directory and its first listed leaf, then the next block and that member's address
+  page. It is 5 when the page's last edge is the last `out` member and the `in` directory has a
+  root: the walk reads the `in` root and tail, its first listed leaf, that leaf's first block and
+  that member's address page; it is 4 when the `in` directory has no root. The tail is the last
+  leaf, so the walk reads nothing after it. It is 0 when the member that gave the last reading
+  names another edge, or when the last reading is the last `in` member. So
   when the budget holds exactly the records of a full page, that page ends budget-exhausted,
   with no continuation, if its read-ahead needs at least one record; if it needs none, the page
   completes. An invalid page size
