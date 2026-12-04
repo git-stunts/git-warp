@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import ObservationAttemptId from '../../../src/domain/services/custody/ObservationAttemptId.ts';
 import ObservationPreparation from '../../../src/domain/services/custody/ObservationPreparation.ts';
 import UnpublishedWriteOutcome from '../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
+import WriteAttemptListing from '../../../src/domain/services/write/WriteAttemptListing.ts';
 import WriteAttemptRecord from '../../../src/domain/services/write/WriteAttemptRecord.ts';
 import { WRITE_OUTCOME_RECORDS } from '../../../src/domain/services/write/WriteOutcomeRetention.ts';
 import InMemoryGraphAdapter from '../../helpers/InMemoryGraphAdapter.ts';
 import MemoryWriteAttemptJournal from '../../helpers/MemoryWriteAttemptJournal.ts';
 import { writeBindings } from '../../helpers/ObservationCustodyFixture.ts';
 import ScriptedWriterChain, { OTHER_COMMIT, OWN_COMMIT, PREDECESSOR } from '../../helpers/ScriptedWriterChain.ts';
+import StubbedWriteAttemptJournal from '../../helpers/StubbedWriteAttemptJournal.ts';
 
 /** The write-outcome test doubles behave as the journal and the chain they stand for (#1074). */
 function recordOf(index: number): WriteAttemptRecord {
@@ -86,5 +88,44 @@ describe('ScriptedWriterChain ancestry', () => {
 
     expect(await chain.firstParentsSince({ tip: OWN_COMMIT, stopAt: PREDECESSOR })).toEqual([OWN_COMMIT]);
     expect(await chain.firstParentsSince({ tip: PREDECESSOR, stopAt: PREDECESSOR })).toEqual([]);
+  });
+});
+
+describe('StubbedWriteAttemptJournal', () => {
+  it('keeps the memory journal behavior for every operation a case does not answer', async () => {
+    const journal = new StubbedWriteAttemptJournal({});
+    await journal.save(recordOf(1));
+    await journal.save(recordOf(2));
+
+    expect(await journal.markReported(recordOf(1).attemptId, null)).toBe(true);
+    expect(await journal.read(recordOf(1).attemptId)).toEqual(recordOf(1).asReported(null));
+    expect((await journal.list(10)).records).toHaveLength(2);
+    await journal.remove(recordOf(2).attemptId);
+    const finalized = await journal.finalize(recordOf(1), new UnpublishedWriteOutcome('stale-predecessor'));
+    expect(await journal.readOutcome(recordOf(1).attemptId)).toBe(finalized);
+    expect(await journal.usage()).toMatchObject({ pending: 0, finalized: 1 });
+  });
+
+  it('answers each operation a case names from that case, and leaves the memory journal untouched', async () => {
+    const refused = new Error('stubbed');
+    const listing = new WriteAttemptListing({ records: [recordOf(9)], unsupportedRefs: [] });
+    const journal = new StubbedWriteAttemptJournal({
+      save: () => Promise.reject(refused),
+      markReported: () => Promise.resolve(false),
+      read: () => Promise.resolve(recordOf(9)),
+      readOutcome: () => Promise.resolve(null),
+      finalize: () => Promise.reject(refused),
+      remove: () => Promise.reject(refused),
+      list: () => Promise.resolve(listing),
+    });
+
+    expect(await refusalOf(journal.save(recordOf(1)))).toBe(refused);
+    expect(await journal.markReported(recordOf(1).attemptId, null)).toBe(false);
+    expect(await journal.read(recordOf(1).attemptId)).toEqual(recordOf(9));
+    expect(await journal.readOutcome(recordOf(1).attemptId)).toBeNull();
+    expect(await refusalOf(journal.finalize(recordOf(1), new UnpublishedWriteOutcome('stale-predecessor')))).toBe(refused);
+    expect(await refusalOf(journal.remove(recordOf(1).attemptId))).toBe(refused);
+    expect(await journal.list(10)).toBe(listing);
+    expect(await journal.usage()).toMatchObject({ pending: 0, finalized: 0 });
   });
 });
