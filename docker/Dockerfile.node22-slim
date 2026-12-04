@@ -1,4 +1,4 @@
-FROM node:22-slim
+FROM node:22-slim AS deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bats \
     ca-certificates \
@@ -44,14 +44,20 @@ WORKDIR /app
 ENV PUPPETEER_SKIP_DOWNLOAD=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium \
     GIT_WARP_MERMAID_DISABLE_SANDBOX=1
-# Copy the current checkout.
+# Copy only dependency manifests and install hooks so unrelated script edits keep the npm ci cache warm.
 COPY package*.json ./
-COPY scripts ./scripts
 COPY patches ./patches
+COPY scripts/TrailerCodecDeclarationInstaller.ts scripts/setup-hooks.ts ./scripts/
 RUN npm ci
 # The released v20 package, run as an old reader by the #1079 compatibility witness.
 COPY test/fixtures/v20-reader/package*.json ./test/fixtures/v20-reader/
 RUN npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund
+RUN rm -rf /app/scripts /app/patches /app/package*.json /app/test/fixtures/v20-reader/package*.json
+RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /app/dist/bin/git-warp.js "$@"' > /usr/local/bin/git-warp \
+  && chmod +x /usr/local/bin/git-warp
+ENV GIT_STUNTS_DOCKER=1
+
+FROM deps AS test
 COPY . .
 # COPY keeps host file modes, so a restrictive host umask (such as 027) would make
 # source unreadable to the unprivileged users some tests run as. Normalize them.
@@ -89,8 +95,6 @@ RUN set -eu; \
   fi; \
   rm -f "$found"; \
   echo "[hermetic] verified: no git remotes present in image"
-RUN printf '%s\n' '#!/usr/bin/env bash' 'exec node /app/dist/bin/git-warp.js "$@"' > /usr/local/bin/git-warp \
-  && chmod +x /usr/local/bin/git-warp
 ENV GIT_STUNTS_DOCKER=1
 # Default to tests, but can be overridden for benchmark
 CMD ["npm", "test"]

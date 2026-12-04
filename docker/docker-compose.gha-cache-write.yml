@@ -1,0 +1,7 @@
+# CI-only cache write override for docker/docker-compose.yml.
+# Added when GIT_WARP_DOCKER_GHA_CACHE_WRITE=1 (main branch cache refresh job only).
+services:
+  test:
+    build:
+      cache_to:
+        - type=gha,scope=git-warp-test-node22-slim,mode=max

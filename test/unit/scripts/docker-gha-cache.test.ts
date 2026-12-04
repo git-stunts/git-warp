@@ -6,27 +6,35 @@ import { describe, expect, it } from 'vitest';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const OVERRIDE = 'docker/docker-compose.gha-cache.yml';
+const WRITE_OVERRIDE = 'docker/docker-compose.gha-cache-write.yml';
 
 function repositoryText(path: string): string {
   return readFileSync(join(ROOT, path), 'utf8');
 }
 
 describe('Docker test image layer cache', () => {
-  it('stores only cache settings for the test service, never a build context', () => {
+  it('stores only read-only cache_from settings for the test service, never a build context', () => {
     const override = repositoryText(OVERRIDE);
+    const writeOverride = repositoryText(WRITE_OVERRIDE);
 
     expect(override).toContain('cache_from:');
     expect(override).toContain('- type=gha,scope=git-warp-test-node22-slim');
-    expect(override).toContain('- type=gha,scope=git-warp-test-node22-slim,mode=max');
+    expect(override).not.toContain('cache_to:');
     expect(override).not.toMatch(/^\s+context:/mu);
     expect(override).not.toMatch(/^\s+dockerfile:/mu);
+
+    expect(writeOverride).toContain('cache_to:');
+    expect(writeOverride).toContain('- type=gha,scope=git-warp-test-node22-slim,mode=max');
+    expect(writeOverride).not.toMatch(/^\s+context:/mu);
+    expect(writeOverride).not.toMatch(/^\s+dockerfile:/mu);
   });
 
-  it('adds the override only when CI asks for the Actions cache', () => {
+  it('adds the cache overrides only when CI asks for the Actions cache', () => {
     const runner = repositoryText('scripts/RunDockerTestContainer.sh');
 
     expect(runner).toContain('if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then');
     expect(runner).toContain(`compose+=(--file "$ROOT/${OVERRIDE}")`);
+    expect(runner).toContain(`compose+=(--file "$ROOT/${WRITE_OVERRIDE}")`);
   });
 
   it('sets up Buildx and the cache runtime in every CI job that asks for the cache', () => {

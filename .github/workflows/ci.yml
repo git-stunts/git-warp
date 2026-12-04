@@ -211,6 +211,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_GHA_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
