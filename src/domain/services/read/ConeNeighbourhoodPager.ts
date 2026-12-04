@@ -1,14 +1,19 @@
 import CompleteCoverage from '../../api/CompleteCoverage.ts';
 import OpticEdgeReading from '../../api/OpticEdgeReading.ts';
+import type OrdinalAddressPage from '../../retained/OrdinalAddressPage.ts';
+import SelectionIndex from '../../retained/SelectionIndex.ts';
+import { compareStrings } from '../../utils/StringComparison.ts';
 import { decodeEdgeKey } from '../KeyCodec.ts';
-import ConeAdjacencyPage, { CONE_ADJACENCY_PAGE_SIZE } from '../cone/ConeAdjacencyPage.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
+import type ConeEdgeRecord from '../cone/ConeEdgeRecord.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import type ConeNodeRecord from '../cone/ConeNodeRecord.ts';
 import ConePluralityReader from '../cone/ConePluralityReader.ts';
 import ConeRecordKey, { type ConeDirection } from '../cone/ConeRecordKey.ts';
+import ConeSelectionMembership from '../cone/ConeSelectionMembership.ts';
 import { hydrateConeState } from '../cone/ConeStateHydration.ts';
 import { edgeVisible } from '../state/StateSerializer.ts';
+import ConeAdjacencyMembers, { type ConeAdjacencyMember } from './ConeAdjacencyMembers.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
 import type ReadMeter from './ReadMeter.ts';
@@ -20,19 +25,27 @@ type Walk = {
   readonly node: ConeNodeRecord;
   readonly size: number;
   readonly meter: ReadMeter;
+  /** The address pages this page opened, shared by both directions. */
+  readonly addresses: Map<string, OrdinalAddressPage>;
   emitted: number;
 };
 
-const NODE_RECORD = 1;
-const ADJACENCY_PAGE_RECORD = 1;
+/** One edge a member names, in the direction being walked. */
+type Candidate = { readonly direction: ConeDirection; readonly member: ConeAdjacencyMember; readonly edgeKey: string };
+
+type ReadingGenerator = AsyncGenerator<OpticEdgeReading, NeighbourhoodPageEnd | null, undefined>;
+
+const ONE_RECORD = 1;
 const DIRECTIONS: readonly ConeDirection[] = ['out', 'in'];
 
 /**
- * Pages through the edges around one node under one fixed basis (#1052). It walks the node's
- * adjacency in registration order, outgoing first, and reads each edge record and the other
- * endpoint's record only when it reaches that position, so a page costs what it reads and
- * never loads the whole neighbourhood. Each present edge is one `OpticEdgeReading`. A
- * self-loop is read once, as an outgoing edge.
+ * Pages through the edges around one node under one fixed basis (#1052, on the #816 S2
+ * selection plane). It walks the node's `out` adjacency index and then its `in` index, member
+ * by member in ordinal order (by writer, then counter), and opens each directory page, block,
+ * address page, edge record and other endpoint's record only when it reaches it, so a page
+ * costs what it reads and never loads the whole neighbourhood. An edge added by several
+ * writers has one member per writer; it is emitted once, at its first member. Each present
+ * edge is one `OpticEdgeReading`. A self-loop is read once, as an outgoing edge.
  */
 export default class ConeNeighbourhoodPager {
   readonly #cone: ConeLaneBasis;
@@ -48,7 +61,7 @@ export default class ConeNeighbourhoodPager {
 
   /** Emits at most `size` readings from `from`, charging each record it reads to `meter`. */
   async *page(from: ConeNeighbourhoodCursor, size: number, meter: ReadMeter): AsyncGenerator<OpticEdgeReading, NeighbourhoodPageEnd, undefined> {
-    if (!meter.charge(NODE_RECORD)) {
+    if (!meter.charge(ONE_RECORD)) {
       return ReadBudgetExhausted.INSTANCE;
     }
     const node = await this.#cone.reader.node(this.#basis.root, this.#subject);
@@ -56,12 +69,12 @@ export default class ConeNeighbourhoodPager {
       // No edge of a node that is not alive is present.
       return CompleteCoverage.INSTANCE;
     }
-    return yield* this.#directions({ node, size, meter, emitted: 0 }, from);
+    return yield* this.#directions({ node, size, meter, addresses: new Map(), emitted: 0 }, from);
   }
 
   async *#directions(walk: Walk, from: ConeNeighbourhoodCursor): AsyncGenerator<OpticEdgeReading, NeighbourhoodPageEnd, undefined> {
     for (const direction of directionsFrom(from)) {
-      const end = yield* this.#direction(walk, direction, from.direction === direction ? from.position : 0);
+      const end = yield* this.#direction(walk, from.direction === direction ? from : ConeNeighbourhoodCursor.startOf(direction));
       if (end !== null) {
         return end;
       }
@@ -69,30 +82,27 @@ export default class ConeNeighbourhoodPager {
     return CompleteCoverage.INSTANCE;
   }
 
-  async *#direction(walk: Walk, direction: ConeDirection, start: number): AsyncGenerator<OpticEdgeReading, NeighbourhoodPageEnd | null, undefined> {
-    const degree = walk.node.degree(direction);
-    for (let index = ConeAdjacencyPage.pageOf(start); index * CONE_ADJACENCY_PAGE_SIZE < degree; index += 1) {
-      if (!walk.meter.charge(ADJACENCY_PAGE_RECORD)) {
-        return ReadBudgetExhausted.INSTANCE;
-      }
-      const page = await this.#cone.reader.adjacencyPage(this.#basis.root, this.#subject, { direction, index });
-      const end = yield* this.#keys(walk, page, start);
+  async *#direction(walk: Walk, from: ConeNeighbourhoodCursor): ReadingGenerator {
+    const index = SelectionIndex.adjacency(from.direction, this.#subject);
+    const members = new ConeAdjacencyMembers({ cone: this.#cone, basis: this.#basis, index, meter: walk.meter, addresses: walk.addresses }).from(from);
+    let next = await members.next();
+    while (next.done !== true) {
+      const end = yield* this.#owners(walk, from.direction, next.value);
       if (end !== null) {
         return end;
       }
+      next = await members.next();
     }
-    return null;
+    return next.value;
   }
 
-  async *#keys(walk: Walk, page: ConeAdjacencyPage, start: number): AsyncGenerator<OpticEdgeReading, NeighbourhoodPageEnd | null, undefined> {
-    const skipped = Math.max(0, start - page.pageIndex * CONE_ADJACENCY_PAGE_SIZE);
-    const first = page.pageIndex * CONE_ADJACENCY_PAGE_SIZE + skipped;
-    for (const [offset, edgeKey] of page.edgeKeys.slice(skipped).entries()) {
-      const position = first + offset;
+  async *#owners(walk: Walk, direction: ConeDirection, member: ConeAdjacencyMember): ReadingGenerator {
+    for (const [offset, edgeKey] of member.owners.slice(member.first).entries()) {
+      const owner = member.first + offset;
       if (walk.emitted === walk.size) {
-        return new ConeNeighbourhoodCursor(page.direction, position);
+        return new ConeNeighbourhoodCursor({ direction, page: member.page, member: member.ordinal, owner });
       }
-      const reading = await this.#edge(walk, page.direction, edgeKey);
+      const reading = await this.#edge(walk, { direction, member, edgeKey });
       if (reading instanceof ReadBudgetExhausted) {
         return reading;
       }
@@ -104,31 +114,60 @@ export default class ConeNeighbourhoodPager {
     return null;
   }
 
-  /** The reading of one registered edge, null when it is not present or was already read. */
-  async #edge(walk: Walk, direction: ConeDirection, edgeKey: string): Promise<OpticEdgeReading | ReadBudgetExhausted | null> {
-    const { from, to } = decodeEdgeKey(edgeKey);
-    if (direction === 'in' && from === to) {
+  /** The reading of one named edge, null when it is not present or is emitted at another member. */
+  async #edge(walk: Walk, candidate: Candidate): Promise<OpticEdgeReading | ReadBudgetExhausted | null> {
+    if (incomingSelfLoop(candidate)) {
       return null;
     }
-    const other = direction === 'out' ? to : from;
-    return await this.#visibleEdge(walk, edgeKey, other === this.#subject ? [] : [other]);
-  }
-
-  async #visibleEdge(walk: Walk, edgeKey: string, others: readonly string[]): Promise<OpticEdgeReading | ReadBudgetExhausted | null> {
-    if (!walk.meter.charge(1 + others.length)) {
+    if (!walk.meter.charge(ONE_RECORD)) {
       return ReadBudgetExhausted.INSTANCE;
     }
-    const snapshot = await this.#cone.reader.records(this.#basis.root, [ConeRecordKey.forEdge(edgeKey), ...others.map((id) => ConeRecordKey.forNode(id))]);
-    const edge = snapshot.edge(edgeKey);
+    const index = SelectionIndex.adjacency(candidate.direction, this.#subject);
+    const records = await this.#cone.reader.records(this.#basis.root, [ConeRecordKey.forEdge(candidate.edgeKey)]);
+    const edge = ConeSelectionMembership.requireEdge(records, candidate.edgeKey, index);
+    if (!firstMember(edge, candidate.member) || !edge.isAlive()) {
+      return null;
+    }
+    return await this.#visibleEdge(walk, edge, this.#others(candidate));
+  }
+
+  /** The other endpoint, whose record decides the edge's liveness; none for a self-loop. */
+  #others(candidate: Candidate): readonly string[] {
+    const { from, to } = decodeEdgeKey(candidate.edgeKey);
+    const other = candidate.direction === 'out' ? to : from;
+    return other === this.#subject ? [] : [other];
+  }
+
+  async #visibleEdge(walk: Walk, edge: ConeEdgeRecord, others: readonly string[]): Promise<OpticEdgeReading | ReadBudgetExhausted | null> {
+    if (!walk.meter.charge(others.length)) {
+      return ReadBudgetExhausted.INSTANCE;
+    }
+    const snapshot = await this.#cone.reader.records(this.#basis.root, others.map((id) => ConeRecordKey.forNode(id)));
     const state = hydrateConeState([walk.node, ...others.map((id) => snapshot.node(id))], [edge]);
-    if (!edgeVisible(state, edgeKey)) {
+    if (!edgeVisible(state, edge.edgeKey)) {
       return null;
     }
     const lifecycle = ConePluralityReader.edge(edge);
-    return new OpticEdgeReading({ ...decodeEdgeKey(edgeKey), present: true, plurality: lifecycle === null ? [] : [lifecycle] });
+    return new OpticEdgeReading({ ...decodeEdgeKey(edge.edgeKey), present: true, plurality: lifecycle === null ? [] : [lifecycle] });
   }
+}
+
+/** A self-loop is in both indexes of its node; it is read once, as an outgoing edge. */
+function incomingSelfLoop(candidate: Candidate): boolean {
+  const { from, to } = decodeEdgeKey(candidate.edgeKey);
+  return candidate.direction === 'in' && from === to;
 }
 
 function directionsFrom(cursor: ConeNeighbourhoodCursor): readonly ConeDirection[] {
   return DIRECTIONS.slice(DIRECTIONS.indexOf(cursor.direction));
+}
+
+/**
+ * True when `member` is the edge's first member in walk order: its least representative by
+ * writer, then counter. Each representative is a member of both endpoints' indexes, so this
+ * emits a multi-writer edge exactly once.
+ */
+function firstMember(edge: ConeEdgeRecord, member: ConeAdjacencyMember): boolean {
+  const [first] = [...edge.representatives()].sort((left, right) => compareStrings(left.writerId, right.writerId) || left.counter - right.counter);
+  return first !== undefined && first.writerId === member.ordinal.writerId && first.counter === member.ordinal.counter;
 }

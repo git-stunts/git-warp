@@ -708,9 +708,11 @@ that the maintainer accepted for this release
   narrow with `instanceof`, and adds the type `OpticAnswer`.
   `node(subject).edgesAround()` asks for the edges around one node, in pages
   (`node.edges-around/v1`). Each present edge is one `OpticEdgeReading`, outgoing first and then
-  incoming; a self-loop is read once. Edges come in the order the read cone registered them
-  when it folded writer patches. Within one patch, edges are ordered by edge key, not by the
-  order the patch wrote them.
+  incoming; a self-loop is read once. In each direction, edges come in the order of their first
+  add-dot: by writer ID, then by counter. An edge that several writers added comes once, at the
+  least add-dot of the first such writer, even when that add was later removed. Within one
+  patch, edges come in the order the patch added them. The order is the same for every fold
+  order, because the adjacency selection index of a node is a function of the edge records.
   `.page(PageSize.of(n))` sets how many readings a page emits; without it a page holds
   `PageSize.DEFAULT` (64). A `CompletedObservationReceipt` now has `coverage`: a
   `CompleteCoverage` when the read reached the end, or a `ContinuedCoverage` whose
@@ -732,8 +734,11 @@ that the maintainer accepted for this release
   its continuation, the receipt reports the aggregate of the receipt that issued it, a
   snapshot that a later page can exceed; a continuation from another `Warp` reports the
   default of one page with zero records. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
-  the `bytes` limit does not end it. A page reads the node record, the adjacency pages it
-  walks, and one edge record and one endpoint record for each edge it reaches. An invalid page size
+  the `bytes` limit does not end it. A page reads the node record, then for each direction it
+  walks the directory pages, blocks and address pages of the node's adjacency selection index,
+  each when it reaches it, and reads each address page at most once per page. It reads one edge
+  record for each edge that a reached member names, and one endpoint record for each live edge it
+  reaches at that edge's first add-dot, except a self-loop. An invalid page size
   throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
   the values `PageSize`, `CompleteCoverage` and `ContinuedCoverage`, and the types
   `PageContinuation` and `ReadAccounting`.

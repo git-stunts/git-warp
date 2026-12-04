@@ -130,7 +130,8 @@ answers node presence and property questions.
 edge is present. It names the edge the way `intent.edge.add` does, and emits one
 `OpticEdgeReading`.
 `Optic(view).forPurpose(purpose).node(id).edgesAround().page(PageSize.of(50)).read()`
-reads one page of the edges around a node. When the completed receipt's
+reads one page of the edges around a node. Outgoing edges come first. In each direction, edges come in the order of
+their first add-dot, by writer ID and then by counter, for every fold order. When the completed receipt's
 `coverage` is a `ContinuedCoverage`, read the next page with
 `query.resume(coverage.continuation).read()`. The receipt's `aggregate` totals
 the pages read so far. A refused resume counts no page. When this `Warp` issued the refused
