@@ -557,15 +557,29 @@ that the maintainer accepted for this release
   no path reads a missing field as empty. Checkpoints that hold references use `full-v8`; a state with no
   reference keeps its `full-v7` bytes. Older readers refuse the operation explicitly. Owned
   admission stays closed (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`) until #821 retains the referenced
-  manifests, on every path a fact can enter state (ruling M6, Baker Street F-8, F-14 to F-16):
+  manifests, on these paths (ruling M6, Baker Street F-8, F-14 to F-16, F-23 to F-25):
   local execution, sync ingress with or without cached state, imported history, session
   replay, the bounded liveness read, checkpoint and boundary-record reconstruction, the cone
-  fold and the content read projection. `ReferenceAdmissionPolicy` checks each whole patch
-  before any of its ops is applied, so a patch with a live and an owned attach admits neither.
+  fold, the content read projection, the checkpoint-tail patches of the public Observer read
+  (`Runtime.open` then `lane.observe`) and the entity admission inventory.
+  `ReferenceAdmissionPolicy` checks each whole patch before any of its ops is applied, so a
+  patch with a live and an owned attach admits neither.
   A saved state that holds an owned fact is refused where it becomes a starting state: a
   checkpoint, a checkpoint head in the state cache, a retained replay basis, a state-cache
   exact hit or predecessor, the base of a reducer session or an in-memory fold, a boundary
-  record's initial state, a temporal query's checkpoint start, and cone records. A refused sync
+  record's initial state, a temporal query's checkpoint start, and the cone records that a
+  fold reads. Materialization, sync, the content read and the Observer read throw
+  `E_GRAPH_REFERENCE_ADMISSION_CLOSED`. A public write and a cone read return a receipt with
+  cause `E_GRAPH_REFERENCE_ADMISSION_CLOSED` and the repair hint code
+  `await_owned_reference_admission`, not `cone_writer_diverged`. The entity admission
+  inventory ends with an obstructed receipt whose reason is the same code, and it lists no
+  entity of the refused patch. A graph whose history or saved state holds an owned fact
+  cannot be materialized, written or read through these paths on this version; a retry or a
+  rebuild of the cone basis gives the same result, and no supported repair exists before
+  #821. Two clone-local saved states are not yet checked when a read uses them: the
+  checkpoint that is the basis of the Observer read, and a cone basis that an earlier fold
+  published. Each holds an owned fact only when a runtime with owned admission open wrote
+  it, and this version cannot open the gate. A refused sync
   response is refused whole, even when only one of its patches is owned (one refused patch
   blocks the admissible patches of the same response). The caller gets
   `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, sync status events end in `failed` and never report
@@ -573,7 +587,7 @@ that the maintainer accepted for this release
   stays eligible for a later sync. Refused patches are not persisted locally: a later sync
   can admit them only while the peer still has them. A refused checkpoint or replay basis
   stays where it was found. The reducer's op semantics do not read the gate. Cone reads
-  (`ConeReadExecutor`) do not hydrate reference records, so they cannot reveal an owned fact. The CBOR full-state codec also writes `full-v8` for a state with references.
+  (`ConeReadExecutor`) do not hydrate reference records. The CBOR full-state codec also writes `full-v8` for a state with references.
   The cone fold keeps each node's and edge's references in a graph-reference record (cone
   layout 5, which no release wrote), so a cone write basis loads the ownership facts that
   its removal guard needs. The `./advanced` intent builders add `reference.attach`
