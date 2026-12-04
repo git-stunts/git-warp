@@ -568,18 +568,30 @@ that the maintainer accepted for this release
   checkpoint, a checkpoint head in the state cache, a retained replay basis, a state-cache
   exact hit or predecessor, the base of a reducer session or an in-memory fold, a boundary
   record's initial state, a temporal query's checkpoint start, and the cone records that a
-  fold reads. Materialization, sync, the content read and the Observer read throw
-  `E_GRAPH_REFERENCE_ADMISSION_CLOSED`. A public write and a cone read return a receipt with
-  cause `E_GRAPH_REFERENCE_ADMISSION_CLOSED` and the repair hint code
-  `await_owned_reference_admission`, not `cone_writer_diverged`. The entity admission
-  inventory ends with an obstructed receipt whose reason is the same code, and it lists no
-  entity of the refused patch. A graph whose history or saved state holds an owned fact
-  cannot be materialized, written or read through these paths on this version; a retry or a
+  fold reads. Every refusal carries code `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, but each
+  call reports it its own way. Materialization and sync throw the error (kind
+  `admission-closed`). `lane.observe` with a property or neighbourhood Observer (after
+  `Runtime.open`) throws the error. `lane.observe` with a content Observer resolves with no
+  readings and an `obstructed` receipt whose reason is the code. The entity admission
+  inventory resolves `obstructed` with the same reason: it can first list entities of newer
+  admissible patches, but it never lists an entity of the refused patch and never reports
+  `completed`. The Observer-bound Optic read (`Optic(warp.forObserver(observer))` and then
+  `read()`) returns a `failed` receipt with cause `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, the
+  repair hint code `await_owned_reference_admission` and no records. For
+  `warp.as(writer).execute()`, an intent that adds an owned attach rejects with the error;
+  a write on a lane whose history already holds an owned patch returns an
+  `UnpublishedWriteReceipt` with that cause and hint, not `cone_writer_diverged`. On this
+  version, history that holds an owned patch cannot be materialized, synced or written
+  over through these calls, and no call returns a value of the refused patch. A retry or a
   rebuild of the cone basis gives the same result, and no supported repair exists before
-  #821. Two clone-local saved states are not yet checked when a read uses them: the
-  checkpoint that is the basis of the Observer read, and a cone basis that an earlier fold
-  published. Each holds an owned fact only when a runtime with owned admission open wrote
-  it, and this version cannot open the gate. A refused sync
+  #821. Two clone-local saved states are not yet checked: the checkpoint that is the basis
+  of the Observer read, and a cone basis that an earlier fold published. Over such a state,
+  the Observer read and the Optic read can answer from it, and writes and new folds can go
+  on over the cone basis, while materialization refuses it. Each state holds an owned fact
+  only when a runtime with owned admission open wrote it, and this version cannot open the
+  gate. git-warp sync does not transfer either state, but a wildcard copy of refs can (see
+  `docs/topics/sync.md`). #1310 adds these checks, and it must close before #821 opens owned
+  admission. A refused sync
   response is refused whole, even when only one of its patches is owned (one refused patch
   blocks the admissible patches of the same response). The caller gets
   `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, sync status events end in `failed` and never report
