@@ -10,16 +10,16 @@ import { textDecode, textEncode } from '../../src/domain/utils/bytes.ts';
 import ObservationCustodyCborCodec from '../../src/infrastructure/adapters/ObservationCustodyCborCodec.ts';
 import type ObservationCustodyPort from '../../src/ports/ObservationCustodyPort.ts';
 import FaultingObservationCustody from './FaultingObservationCustody.ts';
+import { narrowed } from './ObservationCustodyFixture.ts';
 
 /**
- * Real custody, where another writer settles the first attempt to settle before it does: the
- * same attempt, with a core that names `rival` as its writer. The attempt's own settle then
+ * Real custody, where another writer settles each attempt just before the attempt settles itself:
+ * the same attempt, with a core that names `rival` as its writer. The attempt's own settle then
  * reaches custody, and custody refuses it as a real conflict, since it already holds that core.
  */
 export default class RivalSettlementCustody extends FaultingObservationCustody {
   readonly #rival: string;
   readonly #codec = new ObservationCustodyCborCodec(getDefaultRuntimeHostNodePorts().codec);
-  #settled = false;
 
   constructor(custody: ObservationCustodyPort, rival: string) {
     super(custody);
@@ -27,17 +27,14 @@ export default class RivalSettlementCustody extends FaultingObservationCustody {
   }
 
   override async settle(identity: ObservationCustodyIdentity, page: ObservationCustodyPage): Promise<CustodyTransition> {
-    if (!this.#settled) {
-      this.#settled = true;
-      await super.settle(identity, await this.#rivalPage(page));
-    }
+    await super.settle(identity, await this.#rivalPage(page));
     return await super.settle(identity, page);
   }
 
   async #rivalPage(page: ObservationCustodyPage): Promise<ObservationCustodyPage> {
-    const settlement = this.#decoded(this.#codec.decodeSettlementPage(page.record()), ObservationSettlementPage);
-    const core = this.#decoded(this.#codec.decodeCore(settlement.core()), ObservationReceiptCore);
-    const record = this.#decoded(this.#codec.decodeRecord(settlement.record()), ObservationRecord);
+    const settlement = narrowed(this.#codec.decodeSettlementPage(page.record()), ObservationSettlementPage);
+    const core = narrowed(this.#codec.decodeCore(settlement.core()), ObservationReceiptCore);
+    const record = narrowed(this.#codec.decodeRecord(settlement.record()), ObservationRecord);
     const outcome = textDecode(core.outcome()).replace(/"writer":"[^"]*"/u, `"writer":"${this.#rival}"`);
     const rivalCore = this.#codec.encodeCore(new ObservationReceiptCore({ family: core.family, variant: core.variant, outcome: textEncode(outcome) }));
     const rivalRecord = new ObservationRecord({
@@ -46,12 +43,5 @@ export default class RivalSettlementCustody extends FaultingObservationCustody {
     });
     const bytes = this.#codec.encodeSettlementPage(new ObservationSettlementPage(this.#codec.encodeRecord(rivalRecord), rivalCore));
     return new ObservationCustodyPage(bytes, page.roots);
-  }
-
-  #decoded<T extends object>(value: object, type: new (...args: never[]) => T): T {
-    if (!(value instanceof type)) {
-      throw new Error(`Expected a settlement page holding ${type.name}`);
-    }
-    return value;
   }
 }
