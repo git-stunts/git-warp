@@ -22,7 +22,8 @@ import ConeWriteSettlement from '../../../../../src/domain/services/write/ConeWr
 import FinalWriteOutcomeVerifier from '../../../../../src/domain/services/write/FinalWriteOutcomeVerifier.ts';
 import RetainedWriteOutcome from '../../../../../src/domain/services/write/RetainedWriteOutcome.ts';
 import UnpublishedWriteOutcome from '../../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
-import UnretainedWriteOutcome from '../../../../../src/domain/services/write/UnretainedWriteOutcome.ts';
+import type { ObservationUnretainableReason } from '../../../../../src/domain/services/custody/ObservationSettlementDraft.ts';
+import UnretainedWriteOutcome, { type FinalUnretainedReason } from '../../../../../src/domain/services/write/UnretainedWriteOutcome.ts';
 import WriteOutcomeEvidence from '../../../../../src/domain/services/write/WriteOutcomeEvidence.ts';
 import WritePublicationProbe from '../../../../../src/domain/services/write/WritePublicationProbe.ts';
 import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
@@ -50,6 +51,7 @@ class ScriptedEvidence extends ObservationCustodyService {
   recovered: Recovered = new ObservationRefused('not-settled');
   resolved: Resolved = new ObservationUnavailable('evidence-unreadable');
   holds = false;
+  unretainableAs: ObservationUnretainableReason | null | ObservationRefused | ObservationIndeterminate = 'evidence-too-large';
 
   constructor() {
     super({
@@ -77,6 +79,10 @@ class ScriptedEvidence extends ObservationCustodyService {
   override holdsCore(_resolved: ResolvedObservation, _core: ObservationReceiptCore): boolean {
     return this.holds;
   }
+
+  override unretainable(): Promise<ObservationUnretainableReason | null | ObservationRefused | ObservationIndeterminate> {
+    return Promise.resolve(this.unretainableAs);
+  }
 }
 
 function retainedObservation(): RetainedObservation {
@@ -99,7 +105,7 @@ async function refusalOf(answer: Promise<unknown>): Promise<unknown> {
   return await answer.then(() => null, (error: unknown) => error);
 }
 
-const unretained = (retention: 'evidence-too-large' | 'settlement-conflict'): UnretainedWriteOutcome => new UnretainedWriteOutcome({ commit: OWN_COMMIT, retention });
+const unretained = (retention: FinalUnretainedReason): UnretainedWriteOutcome => new UnretainedWriteOutcome({ commit: OWN_COMMIT, retention });
 
 describe('the verifier on custody that holds a settlement (#1074 review F-11)', () => {
   it('refuses an unretained outcome for evidence too large when custody retained a core', async () => {
@@ -182,5 +188,73 @@ describe('a retained outcome names the commit custody retained (#1074 review F-1
     expect(await refusalOf(recovery.reconcile('alice', ATTEMPT))).toMatchObject({ claim: 'commit' });
     custody.resolved = resolvedAt(OWN_COMMIT);
     expect(await recovery.reconcile('alice', ATTEMPT)).toBeInstanceOf(RetainedWriteReceipt);
+  });
+});
+
+describe('the verifier on custody that holds no settlement (#1074 review F-26)', () => {
+  it.each([['evidence-too-large'], ['evidence-undecodable']] as const)('establishes %s only when settling this record\'s core gives that reason now', async (retention) => {
+    const custody = new ScriptedEvidence();
+    custody.unretainableAs = retention;
+
+    expect(await verifierOver(custody).unretained(chainedAttemptRecord(), unretained(retention))).toBe(WriteOutcomeEvidence.ESTABLISHED);
+  });
+
+  it.each([
+    ['evidence-too-large', 'evidence-undecodable'],
+    ['evidence-undecodable', 'evidence-too-large'],
+    ['evidence-too-large', null],
+    ['evidence-undecodable', null],
+  ] as const)('refuses %s when settling this record\'s core gives %s', async (retention, given) => {
+    const custody = new ScriptedEvidence();
+    custody.unretainableAs = given;
+
+    expect(await refusalOf(verifierOver(custody).unretained(chainedAttemptRecord(), unretained(retention)))).toMatchObject({ claim: 'cause' });
+  });
+
+  it('leaves the reason open, naming the verified commit, while the preparation evidence cannot be read', async () => {
+    const custody = new ScriptedEvidence();
+    custody.unretainableAs = new ObservationIndeterminate('preparation', new Error('preparation evidence read failed'));
+
+    expect(await verifierOver(custody).unretained(chainedAttemptRecord(), unretained('evidence-too-large'))).toEqual(WriteOutcomeEvidence.unavailable(OWN_COMMIT));
+  });
+
+  it('refuses a settlement conflict where custody holds no settlement', async () => {
+    expect(await refusalOf(verifierOver(new ScriptedEvidence()).unretained(chainedAttemptRecord(), unretained('settlement-conflict')))).toMatchObject({ claim: 'cause' });
+  });
+});
+
+describe('the verifier on an unpublished cause custody\'s state must allow (#1074 review F-26)', () => {
+  const cancelled = 'cancelled';
+  const unreserved = new ObservationRefused('not-reserved');
+
+  it.each([
+    [cancelled, 'attempt-cancelled'],
+    [cancelled, 'authority-changed'],
+    [cancelled, 'access-denied: grant expired'],
+    [cancelled, 'retention-refused-frontier-limit'],
+    [unreserved, 'retention-capacity-exhausted'],
+    [unreserved, 'retention-refused-policy-mismatch'],
+  ] as const)('establishes, on custody %o, the cause %s of its family', async (phase, cause) => {
+    const custody = new ScriptedEvidence();
+    custody.phase = phase;
+
+    expect(await verifierOver(custody).unpublished(chainedAttemptRecord(), new UnpublishedWriteOutcome(cause))).toBe(WriteOutcomeEvidence.ESTABLISHED);
+  });
+
+  it.each([
+    [cancelled, 'retention-capacity-exhausted'],
+    [cancelled, 'write-outcome-too-large'],
+    [cancelled, 'attempt-journal-unavailable'],
+    [cancelled, 'forged-cause'],
+    [cancelled, 'retention-refused-'],
+    [unreserved, 'attempt-cancelled'],
+    [unreserved, 'access-denied: grant expired'],
+    [unreserved, 'write-outcome-too-large'],
+    [unreserved, 'stale-predecessor'],
+  ] as const)('refuses, on custody %o, the cause %s outside its family', async (phase, cause) => {
+    const custody = new ScriptedEvidence();
+    custody.phase = phase;
+
+    expect(await refusalOf(verifierOver(custody).unpublished(chainedAttemptRecord(), new UnpublishedWriteOutcome(cause)))).toMatchObject({ claim: 'cause' });
   });
 });

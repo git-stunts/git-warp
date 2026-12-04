@@ -68,7 +68,21 @@ that the maintainer accepted for this release
   `write-outcome-too-large`, so a published write always keeps its final outcome. Before it
   answers a kept outcome, `reconcile` checks it against custody and the writer chain (review
   F-11): it answers indeterminate while they cannot be read, and rejects with
-  `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when they contradict the outcome. Pre-release builds that read only
+  `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when they contradict the outcome. The check covers the
+  recorded reason and cause (review F-26): `evidence-too-large` and `evidence-undecodable` must
+  be the reason that settling the record's core gives now, worked out without writing, and an
+  unpublished cause must belong to the family that custody's cancelled or never-reserved state
+  allows. A sweep keeps the pending record of an attempt whose kept outcome is not established.
+  `reconcile` and the sweep settle custody with a commit that a saved record names only after
+  the writer chain shows it is the attempt's own commit (review F-25); a record that names another
+  commit answers indeterminate and stays. A final unretained outcome whose finalization failed
+  keeps its commit on its record, so a later sweep or `reconcile` still finalizes it after the
+  writer chain moves past a probe's reach (review F-27), and the attempt stays visible through
+  `attempts()` and `reconcile` without a logger (review F-28). A defect met while checking the
+  writer chain now rejects instead of reading as unavailable evidence (review F-39). Unpublished
+  causes are kept whole: a revocation cause is no longer replaced by `access-revoked` when it is
+  long (review F-34). Because retention also bounds bytes, an answer can be evicted after about
+  51 later outcomes of 5 MiB each, before 4,096 (review F-32). Pre-release builds that read only
   layout 2 refuse a layout 3 record. See the
   [v21 migration guide](docs/migrations/v21/README.md#write-attempt-recovery) and
   [How long `reconcile` keeps an answer](docs/operations/README.md#how-long-reconcile-keeps-an-answer).

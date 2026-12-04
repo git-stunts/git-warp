@@ -33,7 +33,10 @@ import UnretainedWriteReceipt from '../../../../../src/domain/api/UnretainedWrit
 import type WriteRace from '../../../../../src/domain/api/WriteRace.ts';
 import { writeRaceOf } from '../../../../../src/domain/services/write/writeRaceOf.ts';
 import { buildWriteAttemptRef } from '../../../../../src/domain/utils/WriteAttemptRefLayout.ts';
-import type WriteAttemptJournalPort from '../../../../../src/ports/WriteAttemptJournalPort.ts';
+import { buildWriterRef } from '../../../../../src/domain/utils/RefLayout.ts';
+import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
+import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
+import { createGitCasPatchStorage } from '../../../../../src/ports/CommitMessageCodecPort.ts';
 import type CommitMessageCodecPort from '../../../../../src/ports/CommitMessageCodecPort.ts';
 import type CodecPort from '../../../../../src/ports/CodecPort.ts';
 import type ObservationCustodyCodecPort from '../../../../../src/ports/ObservationCustodyCodecPort.ts';
@@ -54,6 +57,7 @@ import { ScriptedCustody, ScriptedSupport, inspectionAt } from '../../../../help
 import WriteRecoveryFixture from '../../../../helpers/WriteRecoveryFixture.ts';
 import WriteRecoveryCustody from '../../../../helpers/WriteRecoveryCustody.ts';
 import InMemoryGraphAdapter from '../../../../helpers/InMemoryGraphAdapter.ts';
+import StubbedWriteAttemptJournal, { type WriteAttemptJournalStubs } from '../../../../helpers/StubbedWriteAttemptJournal.ts';
 import type CodecValue from '../../../../../src/domain/types/codec/CodecValue.ts';
 
 const ATTEMPT = new ObservationAttemptId('a'.repeat(32));
@@ -67,6 +71,17 @@ function bindings(writePremise: ObservationWritePremise | null): ObservationBind
     budget: new ObservationBudget({ records: 1, bytes: 1, work: 1 }), evidence: [],
     dependencies: ObservationDependencyClaim.NONE, writePremise,
   });
+}
+
+/** Alice's patch for the attempt right after `PARENT`, at the tip of her chain in the fixture's history. */
+async function ownPatchIn(fixture: WriteRecoveryFixture): Promise<string> {
+  const message = DEFAULT_COMMIT_MESSAGE_CODEC.encodePatch({
+    kind: 'patch', graph: 'g', writer: 'alice', lamport: 1, schema: 2, patchHandle: new AssetHandle('asset:own-patch'),
+    storage: createGitCasPatchStorage({ encrypted: false }), publicationAttempt: ATTEMPT.value,
+  });
+  const own = await fixture.history.commitNode({ message, parents: [PARENT] });
+  await fixture.history.updateRef(buildWriterRef('g', 'alice'), own);
+  return own;
 }
 
 function recordOf(predecessor: string | null = PARENT): WriteAttemptRecord {
@@ -158,14 +173,18 @@ describe('WritePublicationProbe', () => {
 describe('ConeWriteSettlement', () => {
   const attempt = {} as ObservationAttempt;
 
-  function settlement(settled: () => Promise<object>): { readonly settling: ConeWriteSettlement; readonly finalize: ReturnType<typeof vi.fn> } {
-    const finalize = vi.fn(() => Promise.reject(new Error('journal went away')));
+  function settlement(
+    settled: () => Promise<object>,
+    options: { readonly logger?: LoggerPort; readonly failure?: Error } = {},
+  ): { readonly settling: ConeWriteSettlement; readonly finalize: ReturnType<typeof vi.fn> } {
+    const finalize = vi.fn(() => Promise.reject(options.failure ?? new Error('journal went away')));
     return {
       finalize,
       settling: new ConeWriteSettlement({
         graph: 'g',
+        ...(options.logger === undefined ? {} : { logger: options.logger }),
         custody: { settle: settled } as unknown as ObservationCustodyService,
-        journal: { finalize } as unknown as WriteAttemptJournalPort,
+        journal: new StubbedWriteAttemptJournal({ finalize }),
       }),
     };
   }
@@ -192,12 +211,7 @@ describe('ConeWriteSettlement', () => {
     ['a defect, as an error', new TypeError('broken'), 'error'],
   ] as const)('does not hide a finalization that fails after publication: the logger hears %s (#1074 review F-3)', async (_case, failure, level) => {
     const logger = new RecordingLogger();
-    const finalize = vi.fn(() => Promise.reject(failure));
-    const settling = new ConeWriteSettlement({
-      graph: 'g', logger,
-      custody: { settle: () => Promise.resolve(new ObservationUnretained(attempt, 'settlement-conflict')) } as unknown as ObservationCustodyService,
-      journal: { finalize } as unknown as WriteAttemptJournalPort,
-    });
+    const { settling } = settlement(() => Promise.resolve(new ObservationUnretained(attempt, 'settlement-conflict')), { logger, failure });
 
     const receipt = await settling.settle({ attempt, record: recordOf(), commit: OID });
 
@@ -246,13 +260,18 @@ describe('GitWriteAttemptJournalAdapter', () => {
 });
 
 describe('ConeWriteRecovery', () => {
-  function recovery(fields: { readonly custody?: object; readonly journal: object }): ConeWriteRecovery {
+  function recovery(fields: {
+    readonly custody?: object;
+    readonly journal: WriteAttemptJournalStubs;
+    readonly probe?: WritePublicationProbe;
+    readonly clock?: number;
+  }): ConeWriteRecovery {
+    const custody = fields.custody as ObservationCustodyService;
+    const journal = new StubbedWriteAttemptJournal(fields.journal);
     return new ConeWriteRecovery({
-      graph: 'g', clock: () => 1,
-      custody: fields.custody as ObservationCustodyService,
-      journal: { readOutcome: () => Promise.resolve(null), ...fields.journal } as unknown as WriteAttemptJournalPort,
-      probe: probe({}),
-      settlement: { finalize: () => Promise.resolve() } as unknown as ConeWriteSettlement,
+      graph: 'g', clock: () => fields.clock ?? 1, custody, journal,
+      probe: fields.probe ?? probe({}),
+      settlement: new ConeWriteSettlement({ graph: 'g', custody, journal }),
     });
   }
 
@@ -277,12 +296,11 @@ describe('ConeWriteRecovery', () => {
     const attempt = { identity: {} } as ObservationAttempt;
     const remove = vi.fn();
     const abandon = vi.fn();
-    const run = async (record: WriteAttemptRecord, kind: 'own' | 'none'): Promise<object | null> => await new ConeWriteRecovery({
-      graph: 'g', clock: () => 1e12,
+    const run = async (record: WriteAttemptRecord, kind: 'own' | 'none'): Promise<object | null> => await recovery({
+      clock: 1e12,
       custody: { resume: () => Promise.resolve(new ObservationAdmitted(attempt, 'reserved')), abandon } as unknown as ObservationCustodyService,
-      journal: { read: () => Promise.resolve(record), readOutcome: () => Promise.resolve(null), remove } as unknown as WriteAttemptJournalPort,
+      journal: { read: () => Promise.resolve(record), remove },
       probe: { locate: () => Promise.resolve({ kind, commit: OID }) } as unknown as WritePublicationProbe,
-      settlement: { finalize: () => Promise.resolve() } as unknown as ConeWriteSettlement,
     }).reconcile('alice', ATTEMPT.value);
 
     expect(await run(recordOf().asReported(OID), 'none')).toBeInstanceOf(IndeterminateWriteReceipt);
@@ -323,13 +341,15 @@ describe('ConeWriteRecovery', () => {
     expect(port.pages).toEqual([]);
   });
 
-  it('settles from the commit a receipt reported, whatever the chain says now', async () => {
+  it('settles from the commit a receipt reported once the chain shows it is the attempt\'s own (#1074 review F-25)', async () => {
     const port = new ScriptedCustody();
     const custodyCodec = new ObservationCustodyCborCodec(codec);
     const custody = new ObservationCustodyService({
       custody: new WriteRecoveryCustody(port, {}), support: new ScriptedSupport(), codec: custodyCodec, crypto: new NodeCryptoAdapter(), attempts: { next: () => ATTEMPT },
     });
-    const saved = recordOf().asReported(OID);
+    const fixture = new WriteRecoveryFixture(custody);
+    const own = await ownPatchIn(fixture);
+    const saved = recordOf(PARENT).asReported(own);
     const attempt = narrowed(await custody.resume(ATTEMPT, saved.bindings), ObservationAdmitted).attempt;
     narrowed(await custody.prepare(attempt, sources()), ObservationPrepared);
     expect(port.pages).toHaveLength(1);
@@ -338,17 +358,16 @@ describe('ConeWriteRecovery', () => {
     port.inspected = inspectionAt('armed');
     port.evidence.settlement = new CustodyRefused('not-settled');
     port.settled = new CustodyRefused('contention');
-    const fixture = new WriteRecoveryFixture(custody);
     await fixture.journal.save(saved);
 
     const receipt = narrowed(await fixture.recovery.reconcile('alice', ATTEMPT.value), UnretainedWriteReceipt);
 
-    expect(receipt.publication.toString()).toBe(OID);
+    expect(receipt.publication.toString()).toBe(own);
     expect(port.pages).toHaveLength(2);
     const page = narrowed(port.pages[1] ?? null, ObservationCustodyPage);
     const settlement = narrowed(custodyCodec.decodeSettlementPage(page.record()), ObservationSettlementPage);
     const retainedRecord = narrowed(custodyCodec.decodeRecord(settlement.record()), ObservationRecord);
-    expect(retainedRecord.publication?.commit).toBe(OID);
+    expect(retainedRecord.publication?.commit).toBe(own);
     expect(await fixture.journal.read(ATTEMPT)).toEqual(saved);
   });
 

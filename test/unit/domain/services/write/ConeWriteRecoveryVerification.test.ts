@@ -5,6 +5,11 @@ import UnretainedWriteReceipt from '../../../../../src/domain/api/UnretainedWrit
 import type { WriteReceipt } from '../../../../../src/domain/api/WriteReceipt.ts';
 import WriteOutcomeEvidenceMismatchError from '../../../../../src/domain/errors/WriteOutcomeEvidenceMismatchError.ts';
 import CustodyAcknowledged from '../../../../../src/domain/services/custody/CustodyAcknowledged.ts';
+import WriteOccurrence from '../../../../../src/domain/api/WriteOccurrence.ts';
+import CustodyEvidence from '../../../../../src/domain/services/custody/CustodyEvidence.ts';
+import ObservationCustodyPage from '../../../../../src/domain/services/custody/ObservationCustodyPage.ts';
+import ObservationCustodyRoots from '../../../../../src/domain/services/custody/ObservationCustodyRoots.ts';
+import WriteAttemptRecord from '../../../../../src/domain/services/write/WriteAttemptRecord.ts';
 import CustodyIndeterminate from '../../../../../src/domain/services/custody/CustodyIndeterminate.ts';
 import CustodyRefused from '../../../../../src/domain/services/custody/CustodyRefused.ts';
 import type { CustodyPhase } from '../../../../../src/domain/services/custody/CustodyVocabulary.ts';
@@ -45,9 +50,9 @@ function unavailable(): CustodyIndeterminate {
 }
 
 /** Asks for the attempt, whose outcome the ledger holds as `outcome`. */
-async function answerOf(outcome: FinalWriteOutcome, chain: WritePublicationHistory, ledger: ScriptedCustody): Promise<WriteReceipt | null> {
+async function answerOf(outcome: FinalWriteOutcome, chain: WritePublicationHistory, ledger: ScriptedCustody, record = chainedAttemptRecord()): Promise<WriteReceipt | null> {
   const journal = new MemoryWriteAttemptJournal();
-  await journal.finalize(chainedAttemptRecord(), outcome);
+  await journal.finalize(record, outcome);
   const custody = new ObservationCustodyService({
     custody: ledger, support: new ScriptedSupport(), codec: new ObservationCustodyCborCodec(codec), crypto: new NodeCryptoAdapter(),
     attempts: { next: () => new ObservationAttemptId('9'.repeat(32)) },
@@ -75,14 +80,39 @@ function said(receipt: WriteReceipt | null): readonly [string, string | null] {
   return receipt instanceof UnretainedWriteReceipt ? ['unretained', receipt.publication.toString()] : [String(receipt), null];
 }
 
+/** Alice's attempt whose core is over custody's 4 MiB page, so custody can never retain it. */
+function largeRecord(): WriteAttemptRecord {
+  const { preparation, admission, races, savedAt } = chainedAttemptRecord();
+  return new WriteAttemptRecord({ preparation, admission, races, savedAt, occurrences: [new WriteOccurrence(0, 'x'.repeat(4_300_000))] });
+}
+
+/** An armed attempt with no settlement, whose preparation evidence custody can read. */
+function preparedLedger(): ScriptedCustody {
+  const ledger = ledgerAt('armed');
+  ledger.evidence.preparation = new CustodyEvidence('armed', new ObservationCustodyPage(Uint8Array.of(1, 2, 3), new ObservationCustodyRoots([], [])));
+  return ledger;
+}
+
 const tooLarge = (commit = OWN_COMMIT): UnretainedWriteOutcome => new UnretainedWriteOutcome({ commit, retention: 'evidence-too-large' });
 
 describe('an unretained outcome is answered only once custody and the chain establish it (#1074 review F-11)', () => {
-  it('answers it when the commit is its own on the chain and custody holds no settlement, the same each time', async () => {
-    const first = await answerOf(tooLarge(), new ScriptedWriterChain(OWN_COMMIT), ledgerAt('armed'));
+  it('answers it when the commit is its own on the chain, custody holds no settlement and its core is too large to keep, the same each time', async () => {
+    const first = await answerOf(tooLarge(), new ScriptedWriterChain(OWN_COMMIT), preparedLedger(), largeRecord());
 
     expect(said(first)).toEqual(['unretained', OWN_COMMIT]);
-    expect(said(await answerOf(tooLarge(), new ScriptedWriterChain(OWN_COMMIT), ledgerAt('armed')))).toEqual(said(first));
+    expect(said(await answerOf(tooLarge(), new ScriptedWriterChain(OWN_COMMIT), preparedLedger(), largeRecord()))).toEqual(said(first));
+  });
+
+  it.each([
+    ['a reason custody would not give for its core', new UnretainedWriteOutcome({ commit: OWN_COMMIT, retention: 'evidence-undecodable' }), largeRecord],
+    ['too large for a core custody can keep', tooLarge(), chainedAttemptRecord],
+    ['undecodable for a core custody can keep', new UnretainedWriteOutcome({ commit: OWN_COMMIT, retention: 'evidence-undecodable' }), chainedAttemptRecord],
+  ])('rejects a cause that is %s (review F-26)', async (_label, outcome, recordOf) => {
+    expect(await refusalOf(answerOf(outcome, new ScriptedWriterChain(OWN_COMMIT), preparedLedger(), recordOf()))).toMatchObject({ claim: 'cause' });
+  });
+
+  it('is indeterminate, naming the verified commit, while custody cannot read the preparation it would work the reason out from', async () => {
+    expect(said(await answerOf(tooLarge(), new ScriptedWriterChain(OWN_COMMIT), ledgerAt('armed'), largeRecord()))).toEqual(['indeterminate:retention-unavailable', OWN_COMMIT]);
   });
 
   it('rejects a commit that is another attempt\'s', async () => {
@@ -140,6 +170,19 @@ describe('an unpublished outcome is answered only once custody or the chain esta
     const outcome = new UnpublishedWriteOutcome('stale-predecessor', OWN_COMMIT);
 
     expect(await refusalOf(answerOf(outcome, new ScriptedWriterChain(OWN_COMMIT), ledgerAt('armed')))).toMatchObject({ claim: 'cause' });
+  });
+
+  it.each([
+    ['cancelled', 'retention-capacity-exhausted', null],
+    ['cancelled', 'write-outcome-too-large', null],
+    ['cancelled', 'retention-refused-frontier-limit', 'unpublished:retention-refused-frontier-limit'],
+    ['cancelled', 'forged-cause', null],
+    ['never reserved', 'attempt-cancelled', null],
+  ] as const)('on custody that shows the attempt %s, rejects a cause outside the family that state allows, and answers one inside it (review F-26)', async (state, cause, answered) => {
+    const ledger = state === 'cancelled' ? ledgerAt('cancelled') : ledgerAt(new CustodyRefused('not-reserved'));
+    const answer = answerOf(new UnpublishedWriteOutcome(cause), new ScriptedWriterChain(PREDECESSOR), ledger);
+
+    expect(answered === null ? await refusalOf(answer) : said(await answer)).toEqual(answered === null ? expect.objectContaining({ claim: 'cause' }) : [answered, null]);
   });
 
   it('rejects a stale predecessor for an attempt that custody shows was cancelled', async () => {

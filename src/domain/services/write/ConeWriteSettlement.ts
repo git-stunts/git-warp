@@ -88,9 +88,11 @@ export default class ConeWriteSettlement {
 
   /**
    * Keeps the authoritative final outcome until retention evicts it. A failure does not change the
-   * receipt, which is already true, and is not hidden (#1074 review F-3): the logger hears it, the
-   * record stays pending, so `attempts` lists it and journal usage counts it, and the next sweep or
-   * ask finds the attempt finished and finalizes it.
+   * receipt, which is already true, and is not hidden (#1074 review F-3, F-28): the record stays
+   * pending, so `attempts` lists it, journal usage counts it and `reconcile` answers it, and the
+   * logger hears it when there is one. The next sweep or ask finds the attempt finished and
+   * finalizes it. An unretained outcome's record also keeps its commit, marked reported, so a later
+   * sweep or ask checks that commit in a few reads however far the writer's chain has moved (F-27).
    */
   async finalize(record: WriteAttemptRecord, outcome: FinalWriteOutcome): Promise<void> {
     try {
@@ -102,6 +104,17 @@ export default class ConeWriteSettlement {
       } else {
         this.#logger.error('A write attempt stays pending: keeping its final outcome failed with a defect', { ...fields, error: String(error) });
       }
+      if (outcome instanceof UnretainedWriteOutcome) {
+        await this.#keepCommit(record, outcome.commit);
+      }
+    }
+  }
+
+  async #keepCommit(record: WriteAttemptRecord, commit: string): Promise<void> {
+    try {
+      await this.#journal.markReported(record.attemptId, commit);
+    } catch {
+      // The record stays pending without its commit; a sweep within the chain's reach still finds it.
     }
   }
 

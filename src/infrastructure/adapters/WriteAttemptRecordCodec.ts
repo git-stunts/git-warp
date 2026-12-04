@@ -6,7 +6,7 @@ import ObservationCoordinate from '../../domain/services/custody/ObservationCoor
 import ObservationDecodeFailure from '../../domain/services/custody/ObservationDecodeFailure.ts';
 import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../domain/services/write/FinalizedWriteAttempt.ts';
 import RetainedWriteOutcome from '../../domain/services/write/RetainedWriteOutcome.ts';
-import UnpublishedWriteOutcome, { WRITE_OUTCOME_CAUSE_BYTES } from '../../domain/services/write/UnpublishedWriteOutcome.ts';
+import UnpublishedWriteOutcome from '../../domain/services/write/UnpublishedWriteOutcome.ts';
 import ObservationAttemptId from '../../domain/services/custody/ObservationAttemptId.ts';
 import ObservationDigest from '../../domain/services/custody/ObservationDigest.ts';
 import UnretainedWriteOutcome from '../../domain/services/write/UnretainedWriteOutcome.ts';
@@ -24,6 +24,8 @@ export const RECORD_VERSION = 3;
 const PENDING_ONLY_VERSION = 2;
 /** The longest commit id an outcome may name: a SHA-256 object id. */
 const LONGEST_COMMIT = 'f'.repeat(64);
+/** The cause of the only unpublished outcome that can follow a publication: another patch took its place. */
+const STALE_PREDECESSOR = 'stale-predecessor';
 const READABLE_VERSIONS: ReadonlySet<number> = new Set([PENDING_ONLY_VERSION, RECORD_VERSION]);
 
 const otherLayoutSchema = z.object({
@@ -177,14 +179,19 @@ export default class WriteAttemptRecordCodec {
   }
 }
 
-/** The longest outcome of each kind: a SHA-256 commit, a full Coordinate, the longest final reason and the longest cause. */
+/**
+ * The longest outcome of each kind that can follow a publication: a SHA-256 commit, a full Coordinate,
+ * the longest final reason, and a stale predecessor with its successor. An attempt that never
+ * published keeps its cause whole (#1074 review F-34); such an outcome past the limit is refused
+ * at finalization, and the attempt stays pending until custody's own cause finalizes it.
+ */
 function longestOutcomes(): readonly FinalWriteOutcome[] {
   const digest = new ObservationDigest('f'.repeat(64));
   const coordinate = new ObservationCoordinate({ attemptId: new ObservationAttemptId('f'.repeat(32)), binding: digest, record: digest });
   return [
     new RetainedWriteOutcome({ commit: LONGEST_COMMIT, coordinate }),
     ...(['evidence-too-large', 'evidence-undecodable', 'settlement-conflict'] as const).map((retention) => new UnretainedWriteOutcome({ commit: LONGEST_COMMIT, retention })),
-    new UnpublishedWriteOutcome('x'.repeat(WRITE_OUTCOME_CAUSE_BYTES), LONGEST_COMMIT),
+    new UnpublishedWriteOutcome(STALE_PREDECESSOR, LONGEST_COMMIT),
   ];
 }
 

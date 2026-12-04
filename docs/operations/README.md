@@ -1,4 +1,4 @@
-# Operations
+| Retention evicted the final outcome, because the later final outcomes of this graph in this clone reached 4,096, or needed more than the 256 MiB byte budget. Or# Operations
 
 Use this page when maintaining or diagnosing a Runtime repository. For
 application code, start with [Getting started](../topics/getting-started.md).
@@ -432,14 +432,22 @@ two sets:
   as long as it holds more than 4,096 final outcomes, or more than the byte
   budget.
 
-Retention counts events, not time. An answer becomes unavailable only after
-4,096 later attempts of the same graph are finalized in the same clone. No
-clock, TTL, read or custody state changes this. Another clone has its own
+Retention counts events, not time. An answer becomes unavailable when the
+later final outcomes of the same graph in the same clone reach 4,096 records,
+or when their record blobs need more than 256 MiB together, whichever comes
+first. Records reach 5 MiB each, so an answer can become unavailable after
+about 51 later outcomes of that size; at the 100 KiB of a 400-intent write it
+is about 2,600. The count of later attempts alone does not tell you how long
+an answer stays. No clock, TTL, read or custody state changes this. Another clone has its own
 journal and its own window, so the window is not the same in all clones.
 
 One finalized record can hold at most 5 MiB (5,242,880 bytes) of encoded data, the most that the journal decodes. The record blobs of all kept outcomes can hold at most 256 MiB together; retention evicts the oldest outcomes to stay within it. The 256 MiB covers record blobs only: the ledger's trees add about 100 bytes for each kept outcome, and replaced trees and evicted blobs stay on disk as garbage until Git collects them. A write records each intent's occurrence, so a batch of 400 intents with long subjects makes a record of about 100 KiB.
 
-`execute` works out the largest size that the write's finalized record can have before it saves anything or publishes. If that size is over 5 MiB, `execute` returns an `UnpublishedWriteReceipt` with cause `write-outcome-too-large`, and nothing is saved or published. Split the write into smaller writes. So a write that publishes can always keep its final outcome: no finalization is refused for its size, and no attempt is left unresolved because of it.
+`execute` works out the largest size that the write's finalized record can have if the write publishes, before it saves anything or publishes. If that size is over 5 MiB, `execute` returns an `UnpublishedWriteReceipt` with cause `write-outcome-too-large`, and nothing is saved or published. Split the write into smaller writes. So a write that publishes can always keep its final outcome: no finalization is refused for its size, and no attempt is left unresolved because of it.
+
+An unpublished outcome keeps its cause whole, however long. A revocation cause from your access port (`access-denied: <cause>`) is not shortened or replaced. It counts toward its record's size. In the rare case that a write which never published has a cause that makes its record over 5 MiB, the journal refuses to keep that outcome. The attempt then stays unresolved until a sweep finalizes it with custody's own cause, `attempt-cancelled`. The receipt that `execute` returned keeps the long cause.
+
+If keeping a final outcome fails after a write published, for example because the ledger update kept losing to other processes, the receipt is still correct. The attempt stays unresolved: `attempts()` lists it, and `reconcile` answers it and then keeps the outcome. You do not need a logger to see this. An unretained outcome's record also keeps its commit, so a later sweep or `reconcile` checks it in a few reads, however far the writer chain has moved.
 
 Records saved by earlier builds (layout 2) are read as unresolved attempts.
 They get no outcome until `reconcile` or a sweep works one out from the
@@ -459,7 +467,7 @@ A retained final outcome needs custody to show its Coordinate again. While
 custody cannot, `reconcile` answers indeterminate and keeps the outcome, so a
 later ask can give the retained receipt.
 
-The outcome ledger is clone-local and nothing signs it, so `reconcile` does not trust a kept outcome on its word. Before it gives a final receipt, it checks the outcome against custody and the writer chain, and only reads them. A retained outcome must name the attempt's own Coordinate and the commit that custody retained. An unretained outcome needs the attempt's own commit on the writer chain, and custody must show why it holds no retained core. An unpublished outcome needs custody to show that the attempt was cancelled or never reserved, or that its publication failed, or the writer chain to show the other patch that took its place. Not finding a commit is never evidence that a write did not publish. While custody or the chain cannot be read, `reconcile` answers `IndeterminateWriteReceipt` and keeps the outcome; ask again later. When they contradict the kept outcome, `reconcile` rejects with code `E_WRITE_OUTCOME_EVIDENCE_MISMATCH`: the ledger entry is altered or corrupt. Keep the entry, and report it.
+The outcome ledger is clone-local and nothing signs it, so `reconcile` does not trust a kept outcome on its word. Before it gives a final receipt, it checks the outcome against custody and the writer chain, and only reads them. A retained outcome must name the attempt's own Coordinate and the commit that custody retained. An unretained outcome needs the attempt's own commit on the writer chain. For `evidence-too-large` or `evidence-undecodable`, custody must hold no settlement, and settling the record's core must give that same reason now; `reconcile` works this out without writing. For `settlement-conflict`, custody must hold a settlement whose core the record does not rebuild. An unpublished outcome needs custody to show that its publication failed, or the writer chain to show the other patch that took its place, or custody to show that the attempt was cancelled or never reserved. For those last two, custody does not record why, so the cause is checked by family: a cancelled attempt allows `attempt-cancelled`, `authority-changed`, a cause that starts with `access-denied: ` or with `retention-refused-`; an attempt that custody never reserved allows `retention-capacity-exhausted` or a cause that starts with `retention-refused-`. Inside a family, custody cannot tell one revocation or refusal cause from another. Not finding a commit is never evidence that a write did not publish. While custody or the chain cannot be read, `reconcile` answers `IndeterminateWriteReceipt` and keeps the outcome; ask again later. When they contradict the kept outcome, `reconcile` rejects with code `E_WRITE_OUTCOME_EVIDENCE_MISMATCH`: the ledger entry is altered or corrupt. The write may or may not have published. Treat its outcome as unknown, as for an evicted outcome: do not submit the intent again until a read of the graph shows that its effect is absent. Keep the entry, and report it. A sweep keeps the pending record of an attempt whose kept outcome the evidence does not establish.
 
 ### When `reconcile` returns `null`
 
@@ -476,19 +484,24 @@ The probes that found these paths are in
 | --- | --- | --- |
 | This repository holds no record of the attempt for this writer. Its record names another writer, also when the record is in a layout that this build does not read ([#1072](https://github.com/git-stunts/git-warp/issues/1072)). Or no record of the attempt was ever saved for this graph in this repository. | Not from a record in this repository. A receipt from another clone can name a write that published there. A write of another writer can have published. | Nothing for this writer in this repository. Make sure that you pass the `attempt` of a receipt that this writer's `execute` returned for this graph in this repository. If the receipt came from another clone, ask in that clone. |
 | The access port gives the writer no grant when it calls `reconcile`. | Yes. The denied call does not remove the record. | Call `reconcile` again after access is restored. Meanwhile a sweep can finish the attempt; it keeps the final outcome, which `reconcile` then gives. If `reconcile` returns `null` again, do the action of the row for an evicted outcome. |
-| Retention evicted the final outcome, because 4,096 later attempts of this graph were finalized in this clone. Or someone deleted the attempt ref or the `write-outcomes` ref by hand, for example with `git update-ref -d`. | Yes or no. Nothing tells the caller which. The final receipt is lost. | Treat the outcome as unknown. Do not submit the intent again until a read of the graph shows that its effect is absent. |
+| Retention evicted the final outcome, because the later final outcomes of this graph in this clone reached 4,096, or needed more than the 256 MiB byte budget. Or someone deleted the attempt ref or the `write-outcomes` ref by hand, for example with `git update-ref -d`. | Yes or no. Nothing tells the caller which. The final receipt is lost. | Treat the outcome as unknown. Do not submit the intent again until a read of the graph shows that its effect is absent. |
 | The record is under `refs/warp/<graph>/write-attempts/`. Only pre-release builds of `main` saved records there, and this build does not read that location. | Yes or no. The record stays and keeps the answer. | Do the procedure in [Finish in-flight refs from pre-release builds](../topics/sync.md#finish-in-flight-refs-from-pre-release-builds). Then call `reconcile` again. A sweep can finish a moved record that has no `reported` mark, also inside that same call; it keeps the final outcome, which `reconcile` then gives. If `reconcile` returns `null`, do the action of the row for an evicted outcome. |
 
 The `reported` mark tells a sweep that a caller holds a receipt that says to
 ask again. It no longer decides whether the answer is kept: a sweep that
 finishes an attempt keeps its final outcome, and `reconcile` gives that
-outcome.
+outcome. A commit that a record names is never trusted on the record's word:
+`reconcile` and the sweep settle custody with it only after the writer chain
+shows that it is the attempt's own commit. A record that names another commit
+answers `IndeterminateWriteReceipt` and stays.
 
 - Before `execute` returns an `IndeterminateWriteReceipt`, or an
   `UnretainedWriteReceipt` that names an `attempt`, it saves the attempt record
   again with a `reported` mark. `reconcile` does the same before it returns an
   `UnretainedWriteReceipt` that names an `attempt`, and that save also keeps
-  the attempt's commit. A sweep does not finish a record that has the mark.
+  the attempt's commit. A sweep does not finish a marked record that names no
+  commit. It does finish a marked record that names its commit: it checks the
+  commit on the writer chain first, and keeps the final outcome that it reaches.
 - The mark is saved only while the record is still unresolved. The save
   replaces the record only if the record has not changed since it was read.
   If a concurrent sweep finalized the attempt meanwhile, the save does nothing,

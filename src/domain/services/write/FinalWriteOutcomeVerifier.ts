@@ -1,17 +1,20 @@
 import WriteOutcomeEvidenceMismatchError, { type WriteOutcomeClaim } from '../../errors/WriteOutcomeEvidenceMismatchError.ts';
+import WarpError from '../../errors/WarpError.ts';
 import type { CustodyPhase } from '../custody/CustodyVocabulary.ts';
 import type ObservationCustodyIdentity from '../custody/ObservationCustodyIdentity.ts';
 import type ObservationCustodyService from '../custody/ObservationCustodyService.ts';
-import type ObservationIndeterminate from '../custody/ObservationIndeterminate.ts';
+import ObservationIndeterminate from '../custody/ObservationIndeterminate.ts';
+import ObservationPublicationEvidence from '../custody/ObservationPublicationEvidence.ts';
 import ObservationPublicationFailed from '../custody/ObservationPublicationFailed.ts';
 import ObservationRefused from '../custody/ObservationRefused.ts';
 import ResolvedObservation from '../custody/ResolvedObservation.ts';
 import RetainedObservation from '../custody/RetainedObservation.ts';
 import type UnpublishedWriteOutcome from './UnpublishedWriteOutcome.ts';
+import UnpublishedWriteCause, { type FreedCustodyPhase } from './UnpublishedWriteCause.ts';
 import type UnretainedWriteOutcome from './UnretainedWriteOutcome.ts';
 import type WriteAttemptRecord from './WriteAttemptRecord.ts';
 import WriteOutcomeEvidence from './WriteOutcomeEvidence.ts';
-import type { WriteChainEvidence, default as WritePublicationProbe } from './WritePublicationProbe.ts';
+import type { WriteChainEvidence, WritePublicationFinding, default as WritePublicationProbe } from './WritePublicationProbe.ts';
 import { publishedWriteCore } from './writeReceiptCore.ts';
 
 const STALE_PREDECESSOR = 'stale-predecessor';
@@ -40,8 +43,9 @@ export default class FinalWriteOutcomeVerifier {
 
   /**
    * The commit must be this attempt's own and on its writer's chain, and custody must show why it
-   * holds no retained core: no settlement for evidence it could not keep, or another core for a
-   * settlement conflict. A settlement that holds this core contradicts the outcome.
+   * holds no retained core: no settlement, with the same reason settling this record's core gives
+   * now (#1074 review F-26), or another core for a settlement conflict. A settlement that holds this
+   * core contradicts the outcome.
    */
   async unretained(record: WriteAttemptRecord, outcome: UnretainedWriteOutcome): Promise<WriteOutcomeEvidence> {
     const published = await this.#probe.published(outcome.commit, record);
@@ -55,11 +59,22 @@ export default class FinalWriteOutcomeVerifier {
     if (recovered instanceof RetainedObservation) {
       return await this.#conflicting(record, outcome, recovered);
     }
-    const conflict = outcome.retention === 'settlement-conflict';
     if (isUnsettled(recovered)) {
-      return conflict ? this.#mismatch(record, 'cause') : WriteOutcomeEvidence.ESTABLISHED;
+      return outcome.retention === 'settlement-conflict' ? this.#mismatch(record, 'cause') : await this.#unretainableAs(record, outcome);
     }
     return recovered instanceof ObservationPublicationFailed ? this.#mismatch(record, 'outcome') : WriteOutcomeEvidence.unavailable(outcome.commit);
+  }
+
+  /** Custody holds no settlement, which only its reason explains: the one settling this record's core gives, worked out without writing. */
+  async #unretainableAs(record: WriteAttemptRecord, outcome: UnretainedWriteOutcome): Promise<WriteOutcomeEvidence> {
+    const reason = await this.#custody.unretainable(record.attemptId, record.bindings, {
+      core: publishedWriteCore(this.#graph, record, outcome.commit),
+      publication: new ObservationPublicationEvidence(record.premise.writerId, outcome.commit),
+    });
+    if (reason instanceof ObservationRefused || reason instanceof ObservationIndeterminate) {
+      return WriteOutcomeEvidence.unavailable(outcome.commit);
+    }
+    return reason === outcome.retention ? WriteOutcomeEvidence.ESTABLISHED : this.#mismatch(record, 'cause');
   }
 
   /**
@@ -69,8 +84,9 @@ export default class FinalWriteOutcomeVerifier {
   async unpublished(record: WriteAttemptRecord, outcome: UnpublishedWriteOutcome): Promise<WriteOutcomeEvidence> {
     const identity = await this.#identityOf(record);
     const phase = await this.#custody.phaseOf(identity);
-    if (isFreed(phase)) {
-      return this.#freed(record, outcome);
+    const freed = freedPhase(phase);
+    if (freed !== null) {
+      return this.#freed(record, outcome, freed);
     }
     if (phase === 'settled') {
       return await this.#settledUnpublished(record, identity, outcome);
@@ -78,9 +94,12 @@ export default class FinalWriteOutcomeVerifier {
     return phase === 'armed' && isStale(outcome) ? await this.#displaced(record, outcome.successor) : await this.#unestablished(record);
   }
 
-  /** It can never arm, so it never published, for any cause but a failed publication. */
-  #freed(record: WriteAttemptRecord, outcome: UnpublishedWriteOutcome): WriteOutcomeEvidence {
-    return isStale(outcome) ? this.#mismatch(record, 'cause') : WriteOutcomeEvidence.ESTABLISHED;
+  /**
+   * It can never arm, so it never published, for a cause of the family that custody's state allows
+   * (#1074 review F-26). A failed publication, or any cause outside that family, contradicts it.
+   */
+  #freed(record: WriteAttemptRecord, outcome: UnpublishedWriteOutcome, phase: FreedCustodyPhase): WriteOutcomeEvidence {
+    return new UnpublishedWriteCause(outcome.cause).supportedBy(phase) ? WriteOutcomeEvidence.ESTABLISHED : this.#mismatch(record, 'cause');
   }
 
   async #settledUnpublished(record: WriteAttemptRecord, identity: ObservationCustodyIdentity, outcome: UnpublishedWriteOutcome): Promise<WriteOutcomeEvidence> {
@@ -113,13 +132,25 @@ export default class FinalWriteOutcomeVerifier {
     return this.#custody.holdsCore(resolved, publishedWriteCore(this.#graph, record, commit)) ? this.#mismatch(record, 'outcome') : WriteOutcomeEvidence.ESTABLISHED;
   }
 
-  /** No evidence settles it: an own commit on the chain contradicts it, and anything else, an unread chain included, leaves it open. */
+  /**
+   * No evidence settles it: an own commit on the chain contradicts it, and anything else leaves it
+   * open. So does a chain whose read failed with a typed host failure; a defect rejects (review F-39).
+   */
   async #unestablished(record: WriteAttemptRecord): Promise<WriteOutcomeEvidence> {
-    const found = await this.#probe.locate(record).catch(() => null);
-    if (found === null) {
-      return WriteOutcomeEvidence.unavailable(null);
+    const found = await this.#located(record);
+    return found?.kind === 'own' ? this.#mismatch(record, 'outcome') : WriteOutcomeEvidence.unavailable(null);
+  }
+
+  /** What the chain shows, or null when the host failed the read with a typed failure; a defect rejects. */
+  async #located(record: WriteAttemptRecord): Promise<WritePublicationFinding | null> {
+    try {
+      return await this.#probe.locate(record);
+    } catch (error) {
+      if (error instanceof WarpError) {
+        return null;
+      }
+      throw error;
     }
-    return found.kind === 'own' ? this.#mismatch(record, 'outcome') : WriteOutcomeEvidence.unavailable(null);
   }
 
   /** Evidence the chain contradicts rejects; evidence it could not read leaves the outcome open. */
@@ -147,6 +178,9 @@ function isUnsettled(recovered: RecoveredCoordinate): boolean {
 }
 
 /** Cancelled, or never reserved: custody records are never removed, so either is established absence of an arm. */
-function isFreed(phase: CustodyPhaseRead): boolean {
-  return phase === 'cancelled' || (phase instanceof ObservationRefused && phase.reason === 'not-reserved');
+function freedPhase(phase: CustodyPhaseRead): FreedCustodyPhase | null {
+  if (phase === 'cancelled') {
+    return phase;
+  }
+  return phase instanceof ObservationRefused && phase.reason === 'not-reserved' ? 'not-reserved' : null;
 }

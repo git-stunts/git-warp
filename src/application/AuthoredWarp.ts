@@ -55,16 +55,20 @@ export default class AuthoredWarp {
    * consumes the answer (#1074). While the attempt is unresolved the answer is indeterminate or
    * unretained, and naming the attempt; ask again. Once it is final, the same final receipt comes
    * back on every ask, from this or a reopened `Warp`, whether `execute`, an earlier `reconcile` or a
-   * sweep finalized it. This clone keeps a final answer until 4,096 later attempts of this graph are
-   * finalized here; then retention can evict it, and the ask answers null. The requirement
+   * sweep finalized it. Retention can evict a final answer, and the ask then answers null, once the
+   * later final outcomes of this graph in this clone reach 4,096, or once their records need more
+   * than 256 MiB together, whichever comes first. Records reach 5 MiB each, so the byte budget can
+   * evict an answer after about 51 later outcomes; the count alone does not tell a caller how long
+   * an answer stays. The requirement
    * `publication-walk-exhausted` is the exception: the attempt's predecessor lies more than 4,096 commits
    * behind its writer's tip, this call runs the same bounded probe and returns the same indeterminate
    * answer unless custody already holds the outcome, and nothing resolves such an attempt yet. An
    * unretained answer that names the attempt saves its commit on the record, marked `reported` as
-   * `execute` marks it, so a later sweep skips the attempt until the caller asks again; the mark is
-   * saved only while the record is still pending. The save is best-effort: if it fails, the receipt
-   * is the same and the record stays unmarked, and it cannot stop a sweep that read the record before
-   * the mark was saved. Such a sweep keeps the final outcome it reaches, so a later ask still gives it.
+   * `execute` marks it, so a later ask or sweep checks that commit on the writer's chain in a few
+   * reads, never trusting the record alone (#1074 review F-25); the mark is saved only while the
+   * record is still pending. The save is best-effort: if it fails, the receipt is the same and the
+   * record stays unmarked. A sweep may finish the attempt before the caller asks again; it keeps the
+   * final outcome it reaches, so a later ask still gives it.
    *
    * Null never means that the write did not publish or that it failed. It means that this call read
    * no record and no retained outcome of the attempt for this writer. Each path to null, and what the
@@ -79,8 +83,9 @@ export default class AuthoredWarp {
    *   the receipt.
    * - The access port gives this writer no grant now. The write can have published. The denied call
    *   changes nothing. Ask again after access is restored.
-   * - Retention evicted the final outcome after 4,096 later attempts of this graph were finalized in
-   *   this clone, or someone deleted the attempt or outcome refs by hand. The write published or not,
+   * - Retention evicted the final outcome: the later final outcomes of this graph in this clone
+   *   reached 4,096, or needed more than the 256 MiB byte budget, or someone deleted the attempt or
+   *   outcome refs by hand. The write published or not,
    *   and nothing tells the caller which. Treat the outcome as unknown: do not submit the intent again
    *   until a read of the graph shows that its effect is absent. A read shows whether the effect is
    *   present, not which write made it. An absent effect also does not prove that the write did not
@@ -97,7 +102,11 @@ export default class AuthoredWarp {
    * record answers null, unless the record no longer names a readable writer, which refuses every
    * writer. It rejects with code `E_WRITE_CORE_MISMATCH`, keeping the record, when the record does
    * not rebuild the receipt core custody retained: the record is altered or corrupt. Report it; the
-   * sweep does not yet. Races come from the record alone only when custody holds no settlement;
+   * sweep does not yet. It rejects with code `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when custody or the
+   * writer's chain contradicts a kept final outcome: the outcome ledger entry is altered or corrupt.
+   * The write may or may not have published, so treat its outcome as unknown, as for an evicted
+   * outcome: do not submit the intent again until a read of the graph shows that its effect is
+   * absent. Keep the entry, and report it. Races come from the record alone only when custody holds no settlement;
    * while custody's copy cannot be compared, the answer is indeterminate, with no races, also for a
    * retained final outcome. Its `publication` names the attempt's commit only when the writer's chain
    * shows that commit now. Like `execute`, a granted call rejects while this Warp's write path (cone

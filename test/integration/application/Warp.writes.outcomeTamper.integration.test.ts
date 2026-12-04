@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { intent } from '../../../advanced.ts';
+import { IndeterminateWriteReceipt, RetainedWriteReceipt, UnretainedWriteReceipt, type WriteReceipt } from '../../../index.ts';
+import CustodyIndeterminate from '../../../src/domain/services/custody/CustodyIndeterminate.ts';
+import type CodecValue from '../../../src/domain/types/codec/CodecValue.ts';
+import type ObservationCustodyPort from '../../../src/ports/ObservationCustodyPort.ts';
 import WriteOutcomeEvidenceMismatchError from '../../../src/domain/errors/WriteOutcomeEvidenceMismatchError.ts';
 import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../../src/domain/services/write/FinalizedWriteAttempt.ts';
 import RetainedWriteOutcome from '../../../src/domain/services/write/RetainedWriteOutcome.ts';
@@ -11,7 +15,8 @@ import ObservationCustodyCborCodec from '../../../src/infrastructure/adapters/Ob
 import WriteAttemptRecordCodec from '../../../src/infrastructure/adapters/WriteAttemptRecordCodec.ts';
 import WriteOutcomeLedgerEntry from '../../../src/infrastructure/adapters/WriteOutcomeLedgerEntry.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
-import { GRAPH, disposeWarpFixtures, git, open, repository, retained, tip } from '../../helpers/WarpWriteFixture.ts';
+import { GRAPH, attemptRefs, disposeWarpFixtures, git, open, repository, retained, tip } from '../../helpers/WarpWriteFixture.ts';
+import WriteRecoveryCustody from '../../helpers/WriteRecoveryCustody.ts';
 
 /**
  * #1074 review F-11, over real Git and git-cas custody: an outcome ledger entry altered after a
@@ -94,5 +99,68 @@ describe('an altered outcome ledger entry is refused (#1074 review F-11)', () =>
     expect(refused).toBeInstanceOf(WriteOutcomeEvidenceMismatchError);
     expect(refused).toMatchObject({ attempt, claim });
     expect(await refusalOf(warp.as('alice').reconcile(attempt))).toMatchObject({ attempt, claim });
+  });
+});
+
+const unavailable = (): CustodyIndeterminate => new CustodyIndeterminate(new Error('store went away'));
+const settleUnacknowledged = (custody: ObservationCustodyPort): ObservationCustodyPort => new WriteRecoveryCustody(custody, { settle: unavailable });
+
+/** Rewrites fields of the pending record that `ref` names, as an alteration on disk would. */
+function rewritePending(path: string, ref: string, fields: { readonly [field: string]: CodecValue }): void {
+  const stored = codec.decode(execFileSync('git', ['cat-file', 'blob', git(path, ['rev-parse', ref])], { cwd: path }));
+  if (stored === null || typeof stored !== 'object') {
+    throw new Error('The journal did not encode a record');
+  }
+  const written = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: path, input: codec.encode({ ...stored, ...fields }) });
+  git(path, ['update-ref', ref, written.toString().trim()]);
+}
+
+/** The receipt's class and the commit it names, or the class of its refusal. */
+async function answerOf(path: string, attempt: string): Promise<string> {
+  const named = (receipt: WriteReceipt | null): string => {
+    if (receipt instanceof RetainedWriteReceipt || receipt instanceof UnretainedWriteReceipt || receipt instanceof IndeterminateWriteReceipt) {
+      return `${receipt.constructor.name}:${receipt.publication?.toString() ?? 'none'}`;
+    }
+    return receipt === null ? 'null' : receipt.constructor.name;
+  };
+  return await (await open(path, { clock })).as('alice').reconcile(attempt).then(named, (error: unknown) => `rejected:${error instanceof Error ? error.constructor.name : 'unknown'}`);
+}
+
+/** A second write whose settle custody never acknowledged: its receipt names the attempt, and its record is marked reported with the real commit. */
+async function reportedWrite(path: string): Promise<{ readonly attempt: string; readonly earlier: string; readonly real: string; readonly ref: string }> {
+  retained(await (await open(path, { clock })).as('alice').execute(intent.node.add({ subject: 'first' })));
+  const earlier = tip(path, 'alice') ?? '';
+  const receipt = await (await open(path, { clock, wrapCustody: settleUnacknowledged })).as('alice').execute(intent.node.add({ subject: 'second' }));
+  if (!(receipt instanceof UnretainedWriteReceipt) || receipt.attempt === null) {
+    throw new Error(`expected a repeatable unretained receipt, got ${receipt.constructor.name}`);
+  }
+  const [ref = ''] = attemptRefs(path);
+  return { attempt: receipt.attempt, earlier, real: receipt.publication.toString(), ref };
+}
+
+describe('a pending record whose commit was altered is never settled with it (#1074 review F-25)', () => {
+  it('control: an unaltered reported record reconciles to the real commit', async () => {
+    const path = await repository();
+    const { attempt, real } = await reportedWrite(path);
+
+    expect(await answerOf(path, attempt)).toBe(`RetainedWriteReceipt:${real}`);
+  });
+
+  it.each([
+    // The chain contradicts the earlier commit, so the answer names the commit the chain shows instead.
+    ['an earlier commit of the same writer', (earlier: string): string => earlier, (real: string): string => real],
+    // A commit Git cannot read verifies nothing, so the answer names none.
+    ['a commit the repository does not hold', (): string => 'f'.repeat(40), (): string => 'none'],
+  ])('answers indeterminate, never settling, on every ask and after reopening, for a record naming %s', async (_label, altered, named) => {
+    const path = await repository();
+    const { attempt, earlier, real, ref } = await reportedWrite(path);
+    rewritePending(path, ref, { commit: altered(earlier) });
+
+    expect(await answerOf(path, attempt)).toBe(`IndeterminateWriteReceipt:${named(real)}`);
+    expect(await answerOf(path, attempt)).toBe(`IndeterminateWriteReceipt:${named(real)}`);
+    expect(attemptRefs(path)).toEqual([ref]);
+    // Custody was not settled with the altered commit: once the record names the real one again, it settles and retains that.
+    rewritePending(path, ref, { commit: real });
+    expect(await answerOf(path, attempt)).toBe(`RetainedWriteReceipt:${real}`);
   });
 });

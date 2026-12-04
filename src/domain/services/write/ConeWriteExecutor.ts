@@ -7,6 +7,7 @@ import WarpWriteGrant from '../../api/WarpWriteGrant.ts';
 import WarpWriteRequest from '../../api/WarpWriteRequest.ts';
 import { WRITE_PURPOSE } from './ConeWriteLowering.ts';
 import type ConeWritePath from './ConeWritePath.ts';
+import { ACCESS_DENIED_PREFIX, AUTHORITY_CHANGED } from './UnpublishedWriteCause.ts';
 
 const UNRECOGNIZED_DECISION = 'the access boundary gave no grant';
 
@@ -78,7 +79,7 @@ export default class ConeWriteExecutor {
     if (!(current instanceof WarpWriteGrant)) {
       return accessDeniedCause(current);
     }
-    return sameGrant(current, grant) ? null : 'authority-changed';
+    return sameGrant(current, grant) ? null : AUTHORITY_CHANGED;
   }
 }
 
@@ -89,5 +90,5 @@ function sameGrant(left: WarpWriteGrant, right: WarpWriteGrant): boolean {
 
 /** Only a real grant authorizes. Anything else a port returns is a denial, whatever it claims. */
 function accessDeniedCause(decision: WarpAccessDenied | WarpWriteGrant): string {
-  return `access-denied: ${decision instanceof WarpAccessDenied ? decision.cause : UNRECOGNIZED_DECISION}`;
+  return `${ACCESS_DENIED_PREFIX}${decision instanceof WarpAccessDenied ? decision.cause : UNRECOGNIZED_DECISION}`;
 }

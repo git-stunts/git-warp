@@ -1,6 +1,7 @@
 import type { NodeInfo } from '../../../ports/CommitPort.ts';
 import type CommitMessageCodecPort from '../../../ports/CommitMessageCodecPort.ts';
 import MessageCodecError from '../../errors/MessageCodecError.ts';
+import WarpError from '../../errors/WarpError.ts';
 import { buildWriterRef } from '../../utils/RefLayout.ts';
 import type WriteAttemptRecord from './WriteAttemptRecord.ts';
 import type WriteReadBudget from './WriteReadBudget.ts';
@@ -16,7 +17,7 @@ export const PUBLICATION_PROBE_READS = PUBLICATION_PROBE_WINDOW + 1;
  */
 export type WriteChainEvidence = 'established' | 'contradicted' | 'unavailable';
 
-/** The history surface a probe reads. */
+/** The history surface a probe reads. A read the host fails rejects with a `WarpError`; anything else it rejects with is a defect. */
 export type WritePublicationHistory = {
   readRef(ref: string): Promise<string | null>;
   getNodeInfo(sha: string): Promise<NodeInfo>;
@@ -95,16 +96,27 @@ export default class WritePublicationProbe {
     return await this.#checked(successor, record, (info) => firstParent(info) === record.premise.predecessor && !this.#isOwn(info, record));
   }
 
+  /**
+   * A read the history failed with a typed host failure, a commit it does not hold included, is
+   * unavailable evidence. Any other failure is a defect and rejects (#1074 review F-39).
+   */
   async #checked(commit: string, record: WriteAttemptRecord, holds: (info: NodeInfo) => boolean): Promise<WriteChainEvidence> {
     try {
-      const tip = await this.#history.readRef(buildWriterRef(this.#graph, record.premise.writerId));
-      if (!holds(await this.#history.getNodeInfo(commit)) || tip === null) {
-        return 'contradicted';
+      return await this.#read(commit, record, holds);
+    } catch (error) {
+      if (error instanceof WarpError) {
+        return 'unavailable';
       }
-      return await this.#history.isAncestor(commit, tip) ? 'established' : 'contradicted';
-    } catch {
-      return 'unavailable';
+      throw error;
     }
+  }
+
+  async #read(commit: string, record: WriteAttemptRecord, holds: (info: NodeInfo) => boolean): Promise<WriteChainEvidence> {
+    const tip = await this.#history.readRef(buildWriterRef(this.#graph, record.premise.writerId));
+    if (!holds(await this.#history.getNodeInfo(commit)) || tip === null) {
+      return 'contradicted';
+    }
+    return await this.#history.isAncestor(commit, tip) ? 'established' : 'contradicted';
   }
 
   /** Finds the commit that followed the attempt's predecessor on its writer's chain. */

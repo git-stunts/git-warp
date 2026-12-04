@@ -1,3 +1,4 @@
+import PersistenceError from '../../src/domain/errors/PersistenceError.ts';
 import ObservationAttemptId from '../../src/domain/services/custody/ObservationAttemptId.ts';
 import ObservationBindings from '../../src/domain/services/custody/ObservationBindings.ts';
 import ObservationBudget from '../../src/domain/services/custody/ObservationBudget.ts';
@@ -52,7 +53,7 @@ export default class ScriptedWriterChain implements WritePublicationHistory {
   getNodeInfo(sha: string): Promise<NodeInfo> {
     const attempt = this.#attempts.get(sha);
     if (attempt === undefined) {
-      return Promise.reject(new Error(`no commit ${sha}`));
+      return Promise.reject(new PersistenceError(`Missing Git object: ${sha}`, PersistenceError.E_MISSING_OBJECT));
     }
     const message = DEFAULT_COMMIT_MESSAGE_CODEC.encodePatch({
       kind: 'patch', graph: 'g', writer: 'alice', lamport: 1, schema: 2, patchHandle: new AssetHandle(`asset:${attempt}`),
@@ -73,6 +74,6 @@ export default class ScriptedWriterChain implements WritePublicationHistory {
 /** A chain whose reads fail for a while, as a held lock or a failed git process leaves it. */
 export class UnreadableWriterChain extends ScriptedWriterChain {
   override readRef(): Promise<string | null> {
-    return Promise.reject(new Error('the writer ref could not be read'));
+    return Promise.reject(new PersistenceError('the writer ref could not be read', PersistenceError.E_REF_IO));
   }
 }

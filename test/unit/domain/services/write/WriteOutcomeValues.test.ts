@@ -11,7 +11,7 @@ import ObservationQuestion from '../../../../../src/domain/services/custody/Obse
 import ObservationWritePremise from '../../../../../src/domain/services/custody/ObservationWritePremise.ts';
 import FinalizedWriteAttempt from '../../../../../src/domain/services/write/FinalizedWriteAttempt.ts';
 import RetainedWriteOutcome from '../../../../../src/domain/services/write/RetainedWriteOutcome.ts';
-import UnpublishedWriteOutcome, { WRITE_OUTCOME_CAUSE_BYTES } from '../../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
+import UnpublishedWriteOutcome from '../../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
 import UnretainedWriteOutcome from '../../../../../src/domain/services/write/UnretainedWriteOutcome.ts';
 import WriteAttemptRecord from '../../../../../src/domain/services/write/WriteAttemptRecord.ts';
 import WriteJournalUsage from '../../../../../src/domain/services/write/WriteJournalUsage.ts';
@@ -76,11 +76,10 @@ describe('final write outcomes (#1074 decision A)', () => {
     expect(refusal(() => new UnpublishedWriteOutcome('stale-predecessor', 'c'.repeat(12)))).toMatchObject({ code: 'E_WRITE_OUTCOME' });
   });
 
-  it('holds a cause of up to 1,024 UTF-8 bytes, so a finalized record has a known largest size (#1074 review F-3)', () => {
-    expect(new UnpublishedWriteOutcome('x'.repeat(WRITE_OUTCOME_CAUSE_BYTES)).cause).toHaveLength(1024);
-    expect(refusal(() => new UnpublishedWriteOutcome('x'.repeat(WRITE_OUTCOME_CAUSE_BYTES + 1)))).toMatchObject({ code: 'E_WRITE_OUTCOME' });
-    expect(UnpublishedWriteOutcome.holds('\u00e9'.repeat(513))).toBe(false);
-    expect(UnpublishedWriteOutcome.holds('\u00e9'.repeat(512))).toBe(true);
+  it('holds a cause whole, however long, and refuses an empty one (#1074 review F-34)', () => {
+    expect(new UnpublishedWriteOutcome('x'.repeat(64 * 1024)).cause).toHaveLength(64 * 1024);
+    expect(new UnpublishedWriteOutcome('\u00e9'.repeat(4096)).cause).toBe('\u00e9'.repeat(4096));
+    expect(refusal(() => new UnpublishedWriteOutcome(''))).toMatchObject({ code: 'E_WRITE_OUTCOME' });
   });
 
   it.each(['settlement-refused', 'settlement-unacknowledged', 'settlement-unverified'] as const)(

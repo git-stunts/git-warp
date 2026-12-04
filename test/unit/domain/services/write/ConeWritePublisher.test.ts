@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, type MockInstance } from 'vitest';
 import { GitRepositoryLockedError } from '@git-stunts/plumbing/errors';
 import IndeterminateWriteReceipt from '../../../../../src/domain/api/IndeterminateWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../../../../src/domain/api/UnpublishedWriteReceipt.ts';
@@ -35,6 +35,7 @@ import type WritePublicationProbe from '../../../../../src/domain/services/write
 import type { PatchBuilder } from '../../../../../src/domain/services/PatchBuilder.ts';
 import type WriteAttemptJournalPort from '../../../../../src/ports/WriteAttemptJournalPort.ts';
 import UnpublishedWriteOutcome from '../../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
+import StubbedWriteAttemptJournal from '../../../../helpers/StubbedWriteAttemptJournal.ts';
 
 const OID = 'c'.repeat(40);
 const BINDINGS = new ObservationBindings({
@@ -55,14 +56,18 @@ type Stubs = {
   readonly custody?: Partial<Record<keyof ObservationCustodyService, () => Promise<object>>>;
   readonly commit?: () => Promise<object>;
   readonly probe?: Partial<Record<'proves' | 'locate', () => Promise<boolean | object>>>;
-  readonly save?: () => Promise<void>;
-  readonly markReported?: () => Promise<boolean>;
-  readonly finalize?: () => Promise<void>;
+  readonly save?: WriteAttemptJournalPort['save'];
+  readonly markReported?: WriteAttemptJournalPort['markReported'];
+  readonly finalize?: WriteAttemptJournalPort['finalize'];
 };
 
-function publisherOf(stubs: Stubs): { readonly publisher: ConeWritePublisher; readonly lowered: LoweredConeWrite; readonly finalize: ReturnType<typeof vi.fn> } {
-  const finalize = vi.fn(stubs.finalize ?? (() => Promise.resolve()));
-  const journal = { save: stubs.save ?? (() => Promise.resolve()), markReported: stubs.markReported ?? (() => Promise.resolve(true)), finalize } as unknown as WriteAttemptJournalPort;
+function publisherOf(stubs: Stubs): { readonly publisher: ConeWritePublisher; readonly lowered: LoweredConeWrite; readonly finalize: MockInstance<WriteAttemptJournalPort['finalize']> } {
+  const journal = new StubbedWriteAttemptJournal({
+    save: stubs.save ?? (() => Promise.resolve()),
+    markReported: stubs.markReported ?? (() => Promise.resolve(true)),
+    ...(stubs.finalize === undefined ? {} : { finalize: stubs.finalize }),
+  });
+  const finalize = vi.spyOn(journal, 'finalize');
   const attempt = { identity: {} } as ObservationAttempt;
   const custody = {
     resume: () => Promise.resolve(new ObservationAdmitted(attempt, 'reserved')),
@@ -354,12 +359,13 @@ describe('ConeWritePublisher refuses a write whose outcome the journal could not
     expect(commit).not.toHaveBeenCalled();
   });
 
-  it('keeps a revocation cause longer than an outcome holds as access-revoked, in its receipt and its outcome alike', async () => {
+  it('keeps a long revocation cause whole, in its receipt and its outcome alike (#1074 review F-34)', async () => {
     const { publisher, lowered, finalize } = publisherOf({});
+    const cause = `access-denied: ${'x'.repeat(64 * 1024)}`;
 
-    const receipt = await publisher.publish(lowered, () => Promise.resolve(`access-denied: ${'x'.repeat(2048)}`));
+    const receipt = await publisher.publish(lowered, () => Promise.resolve(cause));
 
-    expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : null).toBe('access-revoked');
-    expect(finalize).toHaveBeenCalledWith(expect.anything(), new UnpublishedWriteOutcome('access-revoked'));
+    expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : null).toBe(cause);
+    expect(finalize).toHaveBeenCalledWith(expect.anything(), new UnpublishedWriteOutcome(cause));
   });
 });

@@ -12,7 +12,7 @@ import ObservationQuestion from '../../../../src/domain/services/custody/Observa
 import ObservationWritePremise from '../../../../src/domain/services/custody/ObservationWritePremise.ts';
 import type { FinalWriteOutcome } from '../../../../src/domain/services/write/FinalizedWriteAttempt.ts';
 import RetainedWriteOutcome from '../../../../src/domain/services/write/RetainedWriteOutcome.ts';
-import UnpublishedWriteOutcome, { WRITE_OUTCOME_CAUSE_BYTES } from '../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
+import UnpublishedWriteOutcome from '../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
 import UnretainedWriteOutcome from '../../../../src/domain/services/write/UnretainedWriteOutcome.ts';
 import WriteAttemptRecord from '../../../../src/domain/services/write/WriteAttemptRecord.ts';
 import WriteOutcomeRetention from '../../../../src/domain/services/write/WriteOutcomeRetention.ts';
@@ -60,7 +60,7 @@ function refusalOf(promise: Promise<unknown>): Promise<unknown> {
 
 const COORDINATE = ObservationCoordinate.parse(`warp-observation:1:${'f'.repeat(32)}:${'a'.repeat(64)}:${'b'.repeat(64)}`);
 
-/** The longest outcome of each kind a write can end with. */
+/** The longest outcome of each kind a write that publishes can end with. */
 function outcomes(): readonly FinalWriteOutcome[] {
   if (COORDINATE === null) {
     throw new Error('expected a Coordinate');
@@ -68,7 +68,7 @@ function outcomes(): readonly FinalWriteOutcome[] {
   return [
     new RetainedWriteOutcome({ commit: 'e'.repeat(64), coordinate: COORDINATE }),
     new UnretainedWriteOutcome({ commit: 'e'.repeat(64), retention: 'evidence-undecodable' }),
-    new UnpublishedWriteOutcome('x'.repeat(WRITE_OUTCOME_CAUSE_BYTES)),
+    new UnpublishedWriteOutcome('stale-predecessor', 'e'.repeat(64)),
   ];
 }
 
@@ -97,7 +97,7 @@ describe('the journal admits a write only when its finalized record fits (#1074 
     expect(await under.history.readRef(buildWriteAttemptRef('g', record.attemptId.value))).toBeNull();
   });
 
-  it('bounds every outcome it can finalize: none encodes past the bound, so finalization at the limit is never refused', async () => {
+  it('bounds every outcome a published write can end with: none encodes past the bound, so finalization at the limit is never refused', async () => {
     for (const [index, outcome] of outcomes().entries()) {
       const record = recordOf(index + 1, 1000);
       const { journal } = fixture(retentionOf(records.finalizedBound(record)));
@@ -109,6 +109,30 @@ describe('the journal admits a write only when its finalized record fits (#1074 
       expect((await journal.usage()).finalizedBytes).toBeLessThanOrEqual(records.finalizedBound(record));
       expect(await journal.read(record.attemptId)).toBeNull();
     }
+  });
+
+  it('keeps a long cause of an attempt that never published whole, and reads it back (#1074 review F-34)', async () => {
+    const { journal } = fixture();
+    const record = recordOf(1, 1000);
+    const cause = `access-denied: ${'x'.repeat(64 * 1024)}`;
+    await journal.save(record);
+
+    await journal.finalize(record, new UnpublishedWriteOutcome(cause));
+
+    const kept = await journal.readOutcome(record.attemptId);
+    expect(kept?.outcome).toEqual(new UnpublishedWriteOutcome(cause));
+  });
+
+  it('refuses, at finalization and with nothing kept, a cause of an attempt that never published past the record limit, so it stays pending (#1074 review F-34)', async () => {
+    const record = recordOf(1, 1000);
+    const { journal } = fixture(retentionOf(records.finalizedBound(record)));
+    await journal.save(record);
+
+    const refused = await refusalOf(journal.finalize(record, new UnpublishedWriteOutcome(`access-denied: ${'x'.repeat(4096)}`)));
+
+    expect(refused).toBeInstanceOf(WriteOutcomeTooLargeError);
+    expect(await journal.readOutcome(record.attemptId)).toBeNull();
+    expect(await journal.read(record.attemptId)).toEqual(record);
   });
 
   it('refuses a record over the default 5 MiB limit before it saves anything', async () => {

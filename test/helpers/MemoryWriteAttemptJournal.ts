@@ -1,3 +1,4 @@
+import WriteAttemptJournalUnavailableError from '../../src/domain/errors/WriteAttemptJournalUnavailableError.ts';
 import type ObservationAttemptId from '../../src/domain/services/custody/ObservationAttemptId.ts';
 import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../src/domain/services/write/FinalizedWriteAttempt.ts';
 import WriteAttemptListing from '../../src/domain/services/write/WriteAttemptListing.ts';
@@ -9,12 +10,14 @@ import WriteAttemptJournalPort from '../../src/ports/WriteAttemptJournalPort.ts'
 /**
  * Records kept the way the Git journal keeps them: one pending record per attempt, replaced by a
  * save, and finalized outcomes by sequence, the lowest evicted past the record bound. `failSaves`
- * makes every save and mark reject, as a locked record ref would.
+ * makes every save and mark reject, as a locked record ref would; `failFinalizes` makes that many next
+ * finalizations reject as unavailable, as a ledger update that keeps losing its swap would.
  */
 export default class MemoryWriteAttemptJournal extends WriteAttemptJournalPort {
   readonly records = new Map<string, WriteAttemptRecord>();
   readonly finalized = new Map<string, FinalizedWriteAttempt>();
   failSaves = false;
+  failFinalizes = 0;
   #last = 0;
   #evicted = 0;
 
@@ -54,6 +57,10 @@ export default class MemoryWriteAttemptJournal extends WriteAttemptJournalPort {
   }
 
   override finalize(record: WriteAttemptRecord, outcome: FinalWriteOutcome): Promise<FinalizedWriteAttempt> {
+    if (this.failFinalizes > 0) {
+      this.failFinalizes -= 1;
+      return Promise.reject(new WriteAttemptJournalUnavailableError('finalize a record', new Error('the ledger swap kept losing')));
+    }
     const known = this.finalized.get(record.attemptId.value);
     if (known !== undefined) {
       return Promise.resolve(known);

@@ -19,6 +19,7 @@ import ObservationRefused from '../custody/ObservationRefused.ts';
 import ObservationUnretained from '../custody/ObservationUnretained.ts';
 import type { default as ConeWriteSettlement, PublishedAttempt } from './ConeWriteSettlement.ts';
 import type LoweredConeWrite from './LoweredConeWrite.ts';
+import { ATTEMPT_CANCELLED, CAPACITY_EXHAUSTED, RETENTION_REFUSED_PREFIX } from './UnpublishedWriteCause.ts';
 import UnpublishedWriteOutcome from './UnpublishedWriteOutcome.ts';
 import WriteAttemptRecord from './WriteAttemptRecord.ts';
 import type WritePublicationProbe from './WritePublicationProbe.ts';
@@ -29,11 +30,9 @@ const CONTENDED_STEP_ATTEMPTS = 4;
 const STALE_PREDECESSOR = 'stale-predecessor';
 const PUBLICATION_UNRESOLVED = 'publication-unresolved';
 const NO_DEPENDENCIES = async function* noDependencies(): AsyncGenerator<never> { /* A write claims none. */ };
-const CANCELLED = 'attempt-cancelled';
+const CANCELLED = ATTEMPT_CANCELLED;
 const JOURNAL_UNAVAILABLE = 'attempt-journal-unavailable';
 const OUTCOME_TOO_LARGE = 'write-outcome-too-large';
-/** Kept for a revocation whose access cause is longer than an outcome may keep, so its receipt and its outcome agree. */
-const REVOKED = 'access-revoked';
 
 /** How the one publication went: landed, definitely did not, or cannot be told. */
 type PublicationFate =
@@ -145,10 +144,10 @@ export default class ConeWritePublisher {
     }
   }
 
+  /** The revocation's cause is kept whole in the receipt and the outcome alike (#1074 review F-34). */
   async #revoked(record: WriteAttemptRecord, attempt: ObservationAttempt, revoked: string): Promise<UnpublishedWriteReceipt> {
-    const cause = UnpublishedWriteOutcome.holds(revoked) ? revoked : REVOKED;
-    await this.#stop(record, attempt, cause);
-    return this.#unpublished(record, cause);
+    await this.#stop(record, attempt, revoked);
+    return this.#unpublished(record, revoked);
   }
 
   /** Finalizes an attempt only once it holds no slot. One still charged stays pending, so a sweep can end it. */
@@ -316,7 +315,7 @@ function isContention(result: object): boolean {
 
 function refusalCause(step: object): string {
   if (step instanceof ObservationRefused) {
-    return step.reason === 'capacity-full' ? 'retention-capacity-exhausted' : `retention-refused-${step.reason}`;
+    return step.reason === 'capacity-full' ? CAPACITY_EXHAUSTED : `${RETENTION_REFUSED_PREFIX}${step.reason}`;
   }
-  return step instanceof ObservationKnownUnpublished ? 'attempt-cancelled' : 'retention-unavailable';
+  return step instanceof ObservationKnownUnpublished ? ATTEMPT_CANCELLED : 'retention-unavailable';
 }

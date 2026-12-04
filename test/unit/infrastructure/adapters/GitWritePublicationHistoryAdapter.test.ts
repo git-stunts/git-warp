@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import AdapterValidationError from '../../../../src/domain/errors/AdapterValidationError.ts';
+import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
+import WriterChainUnavailableError from '../../../../src/domain/errors/WriterChainUnavailableError.ts';
 import GitWritePublicationHistoryAdapter, { type WriterChainHistory } from '../../../../src/infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import type { LogNodesOptions, NodeInfo } from '../../../../src/ports/CommitPort.ts';
 
@@ -45,5 +47,34 @@ describe('GitWritePublicationHistoryAdapter', () => {
     await expect(adapter.getNodeInfo(TIP)).resolves.toMatchObject({ sha: TIP });
     await expect(adapter.isAncestor(PREDECESSOR, TIP)).resolves.toBe(true);
     await expect(adapter.isAncestor(TIP, PREDECESSOR)).resolves.toBe(false);
+  });
+
+  it('passes a failure the host already typed through as it is (#1074 review F-39)', async () => {
+    const missing = new PersistenceError('Missing Git object', PersistenceError.E_MISSING_OBJECT);
+    const adapter = new GitWritePublicationHistoryAdapter({
+      readRef: () => Promise.reject(missing), getNodeInfo: () => Promise.reject(missing),
+      logNodes: () => Promise.reject(missing), isAncestor: () => Promise.reject(missing),
+    });
+
+    await expect(adapter.readRef('refs/x')).rejects.toBe(missing);
+    await expect(adapter.getNodeInfo(TIP)).rejects.toBe(missing);
+    await expect(adapter.isAncestor(PREDECESSOR, TIP)).rejects.toBe(missing);
+    await expect(adapter.firstParentsSince({ tip: TIP, stopAt: null, limit: 1 })).rejects.toBe(missing);
+  });
+
+  it.each([
+    ['an untyped host error', new Error('git exited 128'), 'git exited 128'],
+    ['a thrown non-error', 'gone', 'gone'],
+  ])('types %s as an unavailable writer chain, keeping it as the cause (#1074 review F-39)', async (_label, thrown, message) => {
+    const adapter = new GitWritePublicationHistoryAdapter({
+      readRef: () => Promise.reject(thrown), getNodeInfo: () => Promise.reject(thrown),
+      logNodes: () => Promise.reject(thrown), isAncestor: () => Promise.reject(thrown),
+    });
+
+    for (const read of [() => adapter.readRef('refs/x'), () => adapter.getNodeInfo(TIP), () => adapter.isAncestor(PREDECESSOR, TIP), () => adapter.firstParentsSince({ tip: TIP, stopAt: null, limit: 1 })]) {
+      const refused = await read().then(() => null, (error: unknown) => error);
+      expect(refused).toBeInstanceOf(WriterChainUnavailableError);
+      expect(refused).toMatchObject({ code: 'E_WRITER_CHAIN_UNAVAILABLE', cause: { message } });
+    }
   });
 });
