@@ -11,9 +11,10 @@ import WriteReceiptSummary from '../helpers/WriteReceiptSummary.ts';
 /**
  * One real writer process for the #1077 witnesses. Arguments: the repository path, the writer,
  * the kill point (`armed`, `published`, `settled`, or `none`), whether to wait on a barrier, and
- * the subjects to add, one write each. It arms the whole-state traps, opens a `Warp`, sweeps,
- * prints `ready`, waits for a line on stdin when told to, then writes. Each line it prints is one
- * JSON event. At its kill point it prints `killed` with the attempt and sends itself SIGKILL.
+ * the subjects to add, one write each. It arms the whole-state traps, opens a `Warp`, prints
+ * `ready`, waits for a line on stdin when told to, sweeps through its first granted operation, then
+ * writes. With no subjects it only sweeps. Each line it prints is one JSON event. At its kill point
+ * it prints `killed` with the attempt and sends itself SIGKILL; a sweep never reaches the hook.
  */
 const [path = '', writer = '', killText = 'none', barrier = 'no', ...subjects] = process.argv.slice(2);
 const UNUSED_ATTEMPT = '0'.repeat(32);
@@ -50,12 +51,12 @@ const wrapCustody = (custody: ObservationCustodyPort): ObservationCustodyPort =>
   return killer;
 };
 const warp = await open(path, { wrapCustody });
-if (await warp.as('sweeper').reconcile(UNUSED_ATTEMPT) !== null) {
-  throw new Error('An unused attempt had an answer');
-}
 emit({ event: 'ready' });
 if (barrier === 'barrier') {
   await nextLine();
+}
+if (await warp.as('sweeper').reconcile(UNUSED_ATTEMPT) !== null) {
+  throw new Error('An unused attempt had an answer');
 }
 for (const killer of killers) {
   killer.enable();
