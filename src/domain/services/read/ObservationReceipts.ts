@@ -14,8 +14,8 @@ const CANCELLED = 'cancelled';
 
 /** A paged read's total so far, when the read is a page; omitted for a single read. */
 type Aggregate = { readonly aggregate?: ReadAccounting };
-/** The bytes a read emitted, which are the bytes charged to its grant; zero when omitted. */
-type Emitted = Aggregate & { readonly bytes?: number };
+/** The bytes charged to a read's grant; zero when omitted. */
+type Charged = Aggregate & { readonly bytes?: number };
 
 /** Makes the terminal receipts of one read (decision D3): each names the read's request. */
 export default class ObservationReceipts {
@@ -31,11 +31,11 @@ export default class ObservationReceipts {
     Object.freeze(this);
   }
 
-  completed(records: number, detail: Emitted & { readonly coverage?: CompleteCoverage | ContinuedCoverage } = {}): CompletedObservationReceipt {
+  completed(records: number, detail: Charged & { readonly coverage?: CompleteCoverage | ContinuedCoverage } = {}): CompletedObservationReceipt {
     return new CompletedObservationReceipt({ ...this.#read, records, ...detail });
   }
 
-  cancelled(records: number, detail: Emitted = {}): CancelledObservationReceipt {
+  cancelled(records: number, detail: Charged = {}): CancelledObservationReceipt {
     return new CancelledObservationReceipt({ ...this.#read, ...detail, records, cause: CANCELLED });
   }
 

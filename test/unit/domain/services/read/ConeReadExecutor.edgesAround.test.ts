@@ -260,7 +260,7 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     expect(access.asked).toHaveLength(2);
   });
 
-  it('reports the running aggregate on a refused resume, not a fresh one (F-6)', async () => {
+  it('reports on a refused resume the aggregate of the receipt that issued its continuation (F-6, F-15)', async () => {
     const access = new Access(1000, 3);
     const executor = setup(hub(4, 0), access);
     const question = new EdgesAroundQuestion('h', PageSize.of(1));

@@ -199,7 +199,11 @@ export default class ConeReadExecutor {
     }
   }
 
-  /** One exact answer: its records are charged before it reads, and its bytes before it is emitted. */
+  /**
+   * One exact answer: its records are charged before it reads, and its bytes before it is
+   * delivered. Its receipts report the charged bytes, so a cancel that arrives while the
+   * consumer's `next()` is pending reports bytes that were charged but not delivered.
+   */
   #execution(run: ExactRun): OpticExecution {
     const { receipt } = run;
     const cost = ConeExactReader.cost(run.question);
@@ -220,6 +224,7 @@ export default class ConeReadExecutor {
         if (size > run.grant.budget.bytes) {
           return receipt.exhausted(records);
         }
+        // Charged, not yet delivered: the consumer receives the reading at its next `next()`.
         bytes = size;
         yield reading;
         return receipt.completed(records, { bytes });

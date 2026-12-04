@@ -10,9 +10,9 @@ export type OpticReceiptFields = {
   readonly purpose: string;
   readonly question: string;
   readonly records: number;
-  /** Bytes emitted; zero when omitted. */
+  /** Bytes charged against the grant; zero when omitted. */
   readonly bytes?: number;
-  /** The paged read's total so far; one page of this receipt's counts when omitted. */
+  /** The aggregate this receipt reports; one page of this receipt's counts when omitted. */
   readonly aggregate?: ReadAccounting;
 };
 
@@ -65,9 +65,16 @@ export default abstract class OpticReceipt {
   readonly cause: string | null;
   /** Records read before it ended. */
   readonly records: number;
-  /** Bytes it emitted. */
+  /**
+   * Bytes charged against the grant. A reading is charged before it is delivered, so a read
+   * cancelled while the consumer's `next()` is pending can report bytes it never delivered.
+   */
   readonly bytes: number;
-  /** What the whole read spent, across its pages up to and including this one. */
+  /**
+   * What the read spent across its pages, up to and including this one. A refused resume
+   * counts no page: it reports the aggregate of the receipt that issued its continuation, or
+   * one page with zero counts when the continuation's session is not known.
+   */
   readonly aggregate: ReadAccounting;
 
   /** Each subclass freezes itself after its own fields are set. */

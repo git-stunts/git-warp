@@ -214,7 +214,7 @@ An Optic read settles to one receipt class per terminal status
 | `receipt.status === 'failed'` | `receipt instanceof FailedObservationReceipt` |
 | `receipt.status === 'budget-exhausted'` | `receipt instanceof BudgetExhaustedObservationReceipt` |
 | `receipt.repairHints` on any receipt | `repairHints` on a `FailedObservationReceipt` only |
-| `new OpticReceipt({ status, ... })` | Not supported: only a read makes its receipt |
+| `new OpticReceipt({ status, ... })` | Construct a subclass, such as `new CompletedObservationReceipt({ ... })`. `OpticReceipt` is abstract in TypeScript; plain JavaScript can still call it, but the result has no `status` and is not frozen. A read makes its own receipt. |
 
 `status` stays on each receipt as a display name.
 

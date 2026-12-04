@@ -58,8 +58,11 @@ that the maintainer accepted for this release
   [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)).
   An `OpticObservation` settles to a `CompletedObservationReceipt`,
   `CancelledObservationReceipt`, `RefusedObservationReceipt`, `FailedObservationReceipt` or
-  `BudgetExhaustedObservationReceipt`. Each extends `OpticReceipt`, which is now abstract:
-  `new OpticReceipt(...)` no longer compiles or runs. Branch on the class with `instanceof`.
+  `BudgetExhaustedObservationReceipt`. Each extends `OpticReceipt`, which is now abstract in
+  TypeScript: `new OpticReceipt(...)` no longer compiles. Plain JavaScript can still call it,
+  and gets an unfrozen object with no `status`, so do not construct `OpticReceipt`. The five
+  subclasses are public and can be constructed directly, for example in tests; a read makes
+  its own receipt. Branch on the class with `instanceof`.
   The `status` field stays as a display name that the class fixes. `repairHints` moved to
   `FailedObservationReceipt`, the only receipt that has them. The package root adds the five
   classes as values.
@@ -653,8 +656,9 @@ that the maintainer accepted for this release
   subject or property and refuse another. It returns a `WarpReadGrant` or a
   `WarpAccessDenied`. The default `authorizeRead` refuses every read, so an existing port
   must override it to allow reads.
-  A read reads the subject's record only, and does no repair, checkpoint, fork or
-  whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
+  A node or property read reads the subject's node record only. An edge read reads the edge
+  record and its endpoint records, and an `edgesAround` page reads the records described in
+  the `edgesAround` entry. No read does repair, checkpoint, fork or whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
   `budget-exhausted`. A reading's size counts its value and every value that its
   `RegisterPlurality` carries (the winner and each sibling). The `work` limit is validated but not enforced yet.
   A granted read can write refs. On a graph that has no refs under `refs/warp/<graph>/`, it
@@ -662,8 +666,9 @@ that the maintainer accepted for this release
   not yet folded into the read cone, it folds them and moves `refs/warp/<graph>/cone/head`.
   The write path writes the same refs. A refused read writes nothing.
   The package root adds the values `Optic`, `ObserverIdentity`, `Purpose`, `ReadBudget`,
-  `WarpReadGrant` and `OpticReceipt`, and the types `ObservedWarp`, `OpticQuery`,
-  `WarpReadRequest`, `OpticReceiptStatus`, `OpticObservation` and `OpticReading`.
+  `WarpReadGrant`, `OpticReceipt` and `OpticReading`, and the types `ObservedWarp`,
+  `OpticQuery`, `WarpReadRequest`, `OpticReceiptStatus` and `OpticObservation`. `OpticReading`
+  is a value export so that a consumer can narrow with `instanceof`.
   Each question an `OpticQuery` builds is a validated, frozen runtime value: a
   `NodeQuestion` or a `NodePropertyQuestion`, both subclasses of `OpticQuestion`. The read
   uses `instanceof` to find the node and property that the question names, and gives
@@ -721,9 +726,12 @@ that the maintainer accepted for this release
   The pages share the first grant's `records` limit: a page whose next record would pass it
   ends with a `BudgetExhaustedObservationReceipt` and no continuation. Every receipt has
   `bytes`, the bytes charged against the grant, and an `aggregate` `ReadAccounting` (`pages`,
-  `records`, `bytes`) up to and including its own page. A refused resume reads nothing;
-  when the `Warp` issued its continuation, the receipt reports the aggregate of the pages read
-  before it. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
+  `records`, `bytes`) up to and including its own page. A reading is charged before it is
+  delivered, so a read cancelled while the consumer's `next()` is pending can report bytes it
+  never delivered. A refused resume reads nothing and counts no page: when the `Warp` issued
+  its continuation, the receipt reports the aggregate of the receipt that issued it, a
+  snapshot that a later page can exceed; a continuation from another `Warp` reports the
+  default of one page with zero records. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
   the `bytes` limit does not end it. A page reads the node record, the adjacency pages it
   walks, and one edge record and one endpoint record for each edge it reaches. An invalid page size
   throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
