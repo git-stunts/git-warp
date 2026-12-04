@@ -1022,6 +1022,16 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- The retained-write cost witness
+  (`test/integration/application/RetentionCost.integration.test.ts`) no longer
+  fails at random ([#1332](https://github.com/git-stunts/git-warp/issues/1332)).
+  It checked one ceiling of 64 loose objects per write, but a write costs a
+  fixed base plus 4 objects for each level of its attempt in the git-cas
+  reservation trie, and random attempt ids reach level 4 (67 objects) in about
+  7% of runs. The ceiling was an observed maximum, not a bound. The witness now
+  injects fixed attempt ids that reach levels 1 to 8. It checks that every
+  write costs the same base plus 4 objects for each level, and that the base
+  is at most 51. The runtime does not change.
 - The Mermaid shutdown test (`test/unit/scripts/mermaid-shutdown.test.ts`)
   no longer fails when other heavy Docker work runs on the host
   ([#1295](https://github.com/git-stunts/git-warp/issues/1295)). Before, one

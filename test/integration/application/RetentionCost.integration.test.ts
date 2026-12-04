@@ -10,28 +10,54 @@ import ObservationCustodyFixture, {
   basisTree, narrowed, readBindings, readCore, sources, writerCommits,
 } from '../../helpers/ObservationCustodyFixture.ts';
 import RepositoryObjectCensus from '../../helpers/RepositoryObjectCensus.ts';
+import ReservationRouteDepth from '../../helpers/ReservationRouteDepth.ts';
 import { disposeWarpFixtures, git, open, repository, retained, tip } from '../../helpers/WarpWriteFixture.ts';
 
 /**
  * #1080 cost witness: the loose objects and refs one retained operation adds
- * to the user's repository, on git-cas 7.2.0. Measured in Docker after #1197,
- * which retains a write's writer heads through frontier anchors: 50 to 67
- * objects per write over 400 writes (mean 56.9; two more than before #1197,
- * the leaf and branch anchors of the writer's moved head), and 26 to 35 per
- * custody read over 200 reads, which reuse their anchors. Before #1197 the
- * probe measured 48 to 57 per write. The count rises slowly with history: each
- * sixteenfold growth in records adds one trie level to each ledger generation,
- * that is up to 4 objects per write and 3 per read.
- * git-cas 7.1.0 wrote about 301 per write and 214 per read.
+ * to the user's repository. git-cas 7.1.0 wrote about 301 per write and 214 per
+ * read.
  *
- * At this witness's scale of 24 operations, the highest counts seen were 56
- * per write before #1197 and 54 in one run after it, and 32 per read; they vary
- * between runs because random attempt ids change the trie depth. The read
- * ceiling holds up to about 200 reads. The write ceiling holds at this scale,
- * but over 400 writes after #1197 one write reached 67. Both fail far below the
- * 7.1.0 counts.
+ * A write's count is not bounded by a small constant (#1332). The write moves
+ * its attempt through four reservation-index updates (reserve, prepare, arm,
+ * settle), and each update rewrites one tree per level on the attempt's path in
+ * the git-cas index trie. The attempt's level is one more than the longest
+ * prefix its key's SHA-256 route shares with an earlier key's route, so a write
+ * costs a key-independent base plus 4 objects per level. Routes have 64 digits,
+ * so the only universal bound is the base plus 4 times 64, about the 7.1.0
+ * count; that depth needs a 252-bit route collision. For random attempt ids
+ * among n earlier keys, a level above k has probability at most n / 16^k, so
+ * an observed maximum is a sample, never a bound: one random write at this
+ * scale reached level 4, 67 objects, above the old observed ceiling of 64.
+ *
+ * So this witness fixes the attempt ids. They are chosen to share long route
+ * prefixes and reach levels 1 to 8, deeper than random ids reach in practice
+ * (level 8 among 400 keys has probability about 1 in 670,000 for one write).
+ * It checks that every write costs the same base plus 4 objects per level, and
+ * that the base stays under its ceiling. A return to full-depth records (7.1.0)
+ * or any other per-level cost fails the first check; any new object in every
+ * write fails the second.
  */
-const WRITE_OBJECT_CEILING = 64;
+/** Reservation-index updates per retained write, each rewriting one tree per trie level. */
+const LEDGER_OBJECTS_PER_LEVEL = 4;
+/** Objects a write at this scale adds besides its ledger path. Measured in Docker at 51 (#1332). */
+const WRITE_BASE_CEILING = 51;
+/**
+ * Attempt ids of the 24 writes, the warm-up first, found by a seeded search
+ * (`retention-cost-1332:<write>:<trial>`) for the trie level after each id.
+ */
+const ATTEMPT_IDS: readonly string[] = [
+  '6f2c40e6346110d4de22fd7fc69a8bf9', 'e6c3652d3376b1592a325a717b43db35', 'f0c8d11094e76e5dd515342e58a20060',
+  '2e9db796e248d3614442f34919076b2d', 'daaa74c8bc6b83c4ef45f49b15ccfa9d', 'f7b2672005a239c03f628a5096c0dbfe',
+  '7a02efa6ecbdff7920a4f7eb88de28d9', '2625e2717e119f3f4c0aa5e31e80e9b5', '79c35275df71f5c8fe16b7e0d8468703',
+  '8cb8ddf1111dbca9275ddd479bc74b14', 'b2dd81a4e7bb8d28232ef3a625e09160', '2a70a94308e1cd74bfeaf0391d8d5eb5',
+  'b8f44daade8391c4e062f3d0708a6eea', '8114b53579f117666c6b5d5745a62dca', '34f110b5691ce6b9797493156266da21',
+  'a62e59c36a2fa61f6759690a6598bcc2', 'ae1778495edc205cf499041555a4127b', 'f2d6c88712853b971eab0029458c446a',
+  'b8b9edbd21c082729cb1e73b643d0ee3', 'bb7acb31ce49008251971c27db9f9c3a', 'b56a9cecee4375fbf3ba8d5320c40c83',
+  '8d605e04ef66b460b649930eea4c3535', '008fd79cde8e4a5ba799acbf5912720b', 'f417e56427e47e946468f049007d399b',
+];
+/** The trie level of each measured write's attempt, after the warm-up. */
+const WRITE_LEVELS: readonly number[] = [1, 2, 1, 2, 3, 1, 2, 3, 4, 2, 3, 4, 5, 3, 4, 5, 6, 4, 5, 6, 7, 8, 8];
 const READ_OBJECT_CEILING = 40;
 /** Each retained operation keeps exactly one permanent custody pin. */
 const REFS_PER_OPERATION = 1;
@@ -87,16 +113,32 @@ async function costs(census: RepositoryObjectCensus, count: number, operation: (
 }
 
 describe('retained operation cost (#1080)', () => {
-  it('keeps each retained write under its loose-object ceiling, with one permanent ref', async () => {
+  it('costs each retained write one base plus 4 objects per trie level of its attempt, with one permanent ref', async () => {
     const path = await repository();
     const census = new RepositoryObjectCensus(path);
-    const writer = (await open(path, FIXED_CLOCK)).as('alice');
+    const unused = [...ATTEMPT_IDS];
+    const minted: string[] = [];
+    const attempts = (): string => {
+      const id = unused.shift();
+      if (id === undefined) {
+        throw new Error('The witness wrote more attempts than it has ids');
+      }
+      minted.push(id);
+      return id;
+    };
+    const writer = (await open(path, { ...FIXED_CLOCK, attempts })).as('alice');
 
     const measured = await costs(census, OPERATIONS, async (index) => {
       retained(await writer.execute(intent.node.add({ subject: `node:${index}` })));
+      expect(minted).toHaveLength(index);
     });
 
-    expect(Math.max(...measured.map((cost) => cost.objects))).toBeLessThanOrEqual(WRITE_OBJECT_CEILING);
+    const trie = new ReservationRouteDepth();
+    const levels = minted.map((id) => trie.insert(id)).slice(WARM_UP);
+    expect(levels).toEqual(WRITE_LEVELS);
+    const bases = measured.map((cost, index) => cost.objects - LEDGER_OBJECTS_PER_LEVEL * (levels[index] ?? 0));
+    expect(bases).toEqual(bases.map(() => bases[0]));
+    expect(bases[0]).toBeLessThanOrEqual(WRITE_BASE_CEILING);
     expect(measured.map((cost) => cost.refs)).toEqual(measured.map(() => REFS_PER_OPERATION));
   }, CASE_TIMEOUT_MS);
 
