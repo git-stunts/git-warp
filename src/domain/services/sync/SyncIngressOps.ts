@@ -7,7 +7,7 @@
  * sync ingress would hold raw wire records, and its constructor checks
  * (such as the same-patch remove ownership check) could not see them.
  *
- * `applySyncResponse` calls this after `normalizePatch` has validated the
+ * `readSyncIngressPatch` (SyncIngressAdmission) calls this after `normalizePatch` has validated the
  * patch structure (so `ops` is an array) and after its op-type check, so a
  * patch keeps the refusal order it had before sync ingress hydrated ops:
  * structure, then op types (`SchemaUnsupportedError`), then op fields and

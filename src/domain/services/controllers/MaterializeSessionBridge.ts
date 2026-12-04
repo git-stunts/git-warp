@@ -72,7 +72,7 @@ export async function reduceSessionBackedState(args: {
   readonly roots?: MaterializeSessionOpen;
   readonly receipts: boolean;
   readonly wantDiff: boolean;
-  /** Owned-reference admission run on each patch before any op (#819, F-8); the production policy when absent. */
+  /** Owned-reference admission run on the base state and on each patch before any op (#819, F-8, F-14); the production policy when absent. */
   readonly admission?: ReferenceAdmissionPolicy;
 }): Promise<{
   readonly state: WarpStateClass;
@@ -83,6 +83,11 @@ export async function reduceSessionBackedState(args: {
   readonly receipts?: TickReceipt[];
   readonly diff?: PatchDiff;
 }> {
+  const admission = args.admission ?? ReferenceAdmissionPolicy.CURRENT;
+  // A saved base (checkpoint, replay basis, cached snapshot) is admitted before any workspace opens (#819, F-14).
+  if (args.baseState !== undefined) {
+    admission.requireState(args.baseState.references);
+  }
   const workspace = await args.materializations.openWorkspace(args.coordinate);
   try {
     let reducedPatchCount = 0;
@@ -104,7 +109,6 @@ export async function reduceSessionBackedState(args: {
       readonly receipts?: TickReceipt[];
       readonly diff?: PatchDiff;
     };
-    const admission = args.admission ?? ReferenceAdmissionPolicy.CURRENT;
     if (args.receipts) {
       const result = await reducePatchesInSession(patches, frame, {
         receipts: true,

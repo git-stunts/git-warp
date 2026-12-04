@@ -7,9 +7,14 @@
  *
  * Oracle: the base state itself. It holds the fact, and a builder over it
  * refuses the owner removal (#1200 amendments 4 and 5, M7 durability row).
+ *
+ * An owned fact in a base is admitted only under the open policy that #821
+ * injects; those cases inject it. With the gate closed (the production
+ * default) the session refuses such a base with the typed state obstruction
+ * (Baker Street F-14, ruling F-8 of PR #1272).
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import ReferenceOwnershipError from '../../../../../src/domain/errors/ReferenceOwnershipError.ts';
 import { OWNERSHIP_CHANGE_REFUSALS } from '../../../../../src/domain/graph/reference/OwnershipChangeRefusal.ts';
@@ -27,7 +32,8 @@ import cborCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryMaterializationStore from '../../../../helpers/InMemoryMaterializationStore.ts';
 import { InMemoryTrieStore } from '../../../../helpers/trieHelpers.ts';
 import { live, owned } from '../../../../helpers/graphReferenceFixtures.ts';
-import { apply, node, seeded, SLOT_NAME, summary, writer, written, type Written } from '../../graph/reference/referenceAttachHarness.ts';
+import type ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
+import { apply, node, OPEN_ADMISSION, seeded, SLOT_NAME, summary, writer, written, type Written } from '../../graph/reference/referenceAttachHarness.ts';
 
 const GEOMETRY = TrieGeometry.default16way();
 const ALICE = node('user:alice');
@@ -37,19 +43,24 @@ type SessionRun = {
   readonly base: WarpState;
   readonly roots?: MaterializeSessionOpen;
   readonly patches?: readonly Written[];
+  readonly admission?: ReferenceAdmissionPolicy;
+  readonly materializations?: InMemoryMaterializationStore;
 };
+
+const ADMISSION_CLOSED = { code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', kind: 'admission-closed' };
 
 async function reduceInSession(run: SessionRun) {
   return await reduceSessionBackedState({
     openStateSession: async (roots: MaterializeSessionOpen, options: { readonly workspace: MaterializationWorkspacePort }) =>
       await StateSession.open({ ...roots, store: run.store, codec: cborCodec, geometry: GEOMETRY, workspace: options.workspace }),
-    materializations: new InMemoryMaterializationStore(),
+    materializations: run.materializations ?? new InMemoryMaterializationStore(),
     coordinate: new MaterializationCoordinate({ frontier: new Map([['seed', 'f'.repeat(40)]]), ceiling: null }),
     patches: (run.patches ?? []).map((entry) => new PatchEntry(entry)),
     baseState: run.base,
     ...(run.roots === undefined ? {} : { roots: run.roots }),
     receipts: false,
     wantDiff: false,
+    ...(run.admission === undefined ? {} : { admission: run.admission }),
   });
 }
 
@@ -68,11 +79,20 @@ function removalRefusal(state: WarpState): string | null {
 }
 
 describe('a reducer session that starts from a state with graph references (#819)', () => {
-  it('keeps an owned fact of the base, and a builder over the result still refuses the owner removal', async () => {
+  it('refuses a base that holds an owned fact while the gate is closed, and opens no workspace for it (F-14)', async () => {
+    const materializations = new InMemoryMaterializationStore();
+    const openWorkspace = vi.spyOn(materializations, 'openWorkspace');
+
+    await expect(reduceInSession({ store: new InMemoryTrieStore(), base: ownedBase(), materializations }))
+      .rejects.toMatchObject(ADMISSION_CLOSED);
+    expect(openWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('keeps an owned fact of the base under the open policy, and a builder over the result still refuses the owner removal', async () => {
     const base = ownedBase();
     expect(removalRefusal(base)).toBe(OWNERSHIP_CHANGE_REFUSALS.OWNER_REMOVAL);
 
-    const reduced = await reduceInSession({ store: new InMemoryTrieStore(), base });
+    const reduced = await reduceInSession({ store: new InMemoryTrieStore(), base, admission: OPEN_ADMISSION });
 
     expect(summary(reduced.state, [ALICE])).toEqual(summary(base, [ALICE]));
     expect(reduced.state.references.facts().size).toBe(1);
@@ -89,23 +109,23 @@ describe('a reducer session that starts from a state with graph references (#819
     expect(summary(reduced.state, [ALICE])).toContain('slot live team/live');
   });
 
-  it('keeps the owned fact when the session reduces later patches over the base', async () => {
+  it('keeps the owned fact under the open policy when the session reduces later patches over the base', async () => {
     const base = ownedBase();
     const later = written(writer('carol', base).addNode('user:carol'));
 
-    const reduced = await reduceInSession({ store: new InMemoryTrieStore(), base, patches: [later] });
+    const reduced = await reduceInSession({ store: new InMemoryTrieStore(), base, patches: [later], admission: OPEN_ADMISSION });
 
     expect(summary(reduced.state, [ALICE])).toEqual(summary(apply(base, later), [ALICE]));
     expect(removalRefusal(reduced.state)).toBe(OWNERSHIP_CHANGE_REFUSALS.OWNER_REMOVAL);
   });
 
-  it('keeps the owned fact through a resume from the retained roots of a seeded session', async () => {
+  it('keeps the owned fact under the open policy through a resume from the retained roots of a seeded session', async () => {
     const store = new InMemoryTrieStore();
-    const seededRun = await reduceInSession({ store, base: ownedBase() });
+    const seededRun = await reduceInSession({ store, base: ownedBase(), admission: OPEN_ADMISSION });
     const roots = materializationSessionOpen(seededRun.roots);
     if (roots === null) { throw new Error('the session left no reopenable roots'); }
 
-    const resumed = await reduceInSession({ store, base: seededRun.state, roots });
+    const resumed = await reduceInSession({ store, base: seededRun.state, roots, admission: OPEN_ADMISSION });
 
     expect(resumed.state.references.facts().size).toBe(1);
     expect(removalRefusal(resumed.state)).toBe(OWNERSHIP_CHANGE_REFUSALS.OWNER_REMOVAL);
@@ -113,7 +133,7 @@ describe('a reducer session that starts from a state with graph references (#819
 
   it('gives the result its own references: a later change to the result does not reach the base', async () => {
     const base = ownedBase();
-    const reduced = await reduceInSession({ store: new InMemoryTrieStore(), base });
+    const reduced = await reduceInSession({ store: new InMemoryTrieStore(), base, admission: OPEN_ADMISSION });
 
     reduced.state.references.writeLive(apply(base, written(writer('dave', base).attachReference(node('user:bob'), SLOT_NAME, live('team/other'))))
       .references.liveRegisters()[0]!);

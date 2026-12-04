@@ -9,6 +9,7 @@ import type WarpStateCachePort from '../../../ports/WarpStateCachePort.ts';
 import type DetachedGraphFactory from '../../capabilities/DetachedGraphFactory.ts';
 import type PatchCollector from '../../capabilities/PatchCollector.ts';
 import type { MaterializeSessionOpener } from './MaterializeSessionBridge.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 export type MaterializePersistence = {
   readRef(ref: string): Promise<string | null>;
@@ -29,4 +30,6 @@ export type MaterializeDeps = {
   patches: PatchCollector;
   graphCloner: DetachedGraphFactory;
   graphName: string;
+  /** Owned-reference admission for every saved base and patch this runtime reduces (#819, F-14); the production policy when absent. */
+  admission?: ReferenceAdmissionPolicy;
 };

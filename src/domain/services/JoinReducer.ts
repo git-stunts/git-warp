@@ -322,7 +322,8 @@ type ReductionAdmission = { readonly admission?: ReferenceAdmissionPolicy };
  *   - `trackDiff`   → returns `{ state, diff }` for incremental index updates
  *
  * `admission` is the owned-reference admission policy; each patch is admitted
- * as a whole before any of its ops is applied.
+ * as a whole before any of its ops is applied, and `initialState` is admitted
+ * as a saved state before the first patch.
  */
 export function reducePatches(
   patches: ReadonlyArray<{ readonly patch: PatchLike; readonly sha: string }>, // nosemgrep: ts-no-like-types -- 0025C
@@ -354,8 +355,12 @@ export function reducePatches(
   initialState?: WarpState,
   options?: { readonly receipts?: boolean; readonly trackDiff?: boolean } & ReductionAdmission,
 ): WarpState | { state: WarpState; receipts: TickReceipt[] } | { state: WarpState; diff: PatchDiff } {
-  const state = initialState ? cloneState(initialState) : createEmptyState();
   const admission = options?.admission ?? ReferenceAdmissionPolicy.CURRENT;
+  // A saved base (checkpoint, replay basis, cached snapshot) is admitted like a patch (#819, F-14).
+  if (initialState !== undefined) {
+    admission.requireState(initialState.references);
+  }
+  const state = initialState ? cloneState(initialState) : createEmptyState();
 
   if (options !== undefined && options.receipts === true) {
     const receipts: TickReceipt[] = [];

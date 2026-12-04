@@ -5,6 +5,8 @@ import SyncError from '../../errors/SyncError.ts';
 import OperationAbortedError from '../../errors/OperationAbortedError.ts';
 import QueryError from '../../errors/QueryError.ts';
 import { validateSyncResponse } from '../sync/SyncPayloadSchema.ts';
+import { requireAdmittedSyncPatches } from '../sync/SyncIngressAdmission.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import {
   createSyncRequest as createSyncRequestImpl,
   processSyncRequest as processSyncRequestImpl,
@@ -292,10 +294,16 @@ export default class SyncController {
   ): Promise<SyncMetadataResult> {
     const { patches } = response;
     await this._evaluateWriters(patches, trustGate);
+    // Nothing is reduced or stored here, but a refused response is never reported applied (#819, F-15).
+    requireAdmittedSyncPatches(patches, this._admission());
     return {
       applied: patches.length,
       skippedWriters: response.skippedWriters ?? [],
     };
+  }
+
+  private _admission(): ReferenceAdmissionPolicy {
+    return this._host._referenceAdmission ?? ReferenceAdmissionPolicy.CURRENT;
   }
 
   private async _applySyncResponseWithGate(
@@ -309,7 +317,7 @@ export default class SyncController {
     const writersApplied = await this._evaluateWriters(patches, trustGate);
     const currentFrontier = this._host._lastFrontier ?? createFrontier();
     const result = applySyncResponseImpl(
-      response, this._host._cachedState, currentFrontier,
+      response, this._host._cachedState, currentFrontier, this._admission(),
     );
     await this._host._setMaterializedState(result.state, {
       coordinate: { frontier: result.frontier, ceiling: null },

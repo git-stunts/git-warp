@@ -58,6 +58,7 @@ import {
   resolveMaterializationRetention,
 } from './MaterializationRetention.ts';
 import type { MaterializeDeps } from './MaterializeDeps.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 export type { MaterializeDeps, MaterializePersistence } from './MaterializeDeps.ts';
 
@@ -92,34 +93,21 @@ export type MaterializeReduceOutput = {
   diff?: PatchDiff;
 };
 
-function reduceWithReceipts(patches: PatchWithSha[], base?: WarpState): MaterializeReduceOutput {
-  const r = reduceJoinedPatches(
-    toReducerInput(patches),
-    base,
-    { receipts: true },
-  );
-  return { state: r.state, receipts: r.receipts };
-}
-function reduceWithDiff(patches: PatchWithSha[], base?: WarpState): MaterializeReduceOutput {
-  const r = reduceJoinedPatches(
-    toReducerInput(patches),
-    base,
-    { trackDiff: true },
-  );
-  return { state: r.state, diff: r.diff };
-}
-function reducePlain(patches: PatchWithSha[], base?: WarpState): MaterializeReduceOutput {
-  return { state: reduceJoinedPatches(toReducerInput(patches), base) };
-}
-
 function reduceMaterializePatches(
   patches: PatchWithSha[],
   base: WarpState | undefined,
-  opts: { receipts: boolean; wantDiff: boolean },
+  opts: { receipts: boolean; wantDiff: boolean; admission: ReferenceAdmissionPolicy },
 ): MaterializeReduceOutput {
-  if (opts.receipts) { return reduceWithReceipts(patches, base); }
-  if (opts.wantDiff) { return reduceWithDiff(patches, base); }
-  return reducePlain(patches, base);
+  const { admission } = opts;
+  if (opts.receipts) {
+    const r = reduceJoinedPatches(toReducerInput(patches), base, { receipts: true, admission });
+    return { state: r.state, receipts: r.receipts };
+  }
+  if (opts.wantDiff) {
+    const r = reduceJoinedPatches(toReducerInput(patches), base, { trackDiff: true, admission });
+    return { state: r.state, diff: r.diff };
+  }
+  return { state: reduceJoinedPatches(toReducerInput(patches), base, { admission }) };
 }
 
 function buildProvenance(patches: PatchWithSha[], base?: ProvenanceIndex): ProvenanceIndex {
@@ -140,9 +128,11 @@ export default class MaterializeController {
   private readonly _coordinateStrategy: MaterializeCoordinateStrategy;
   private readonly _ceilingStrategy: MaterializeCeilingStrategy;
   private readonly _checkpointStrategy: MaterializeCheckpointStrategy;
+  private readonly _admission: ReferenceAdmissionPolicy;
 
   constructor(deps: MaterializeDeps) {
     this._deps = deps;
+    this._admission = deps.admission ?? ReferenceAdmissionPolicy.CURRENT;
     const runtime = this._createStrategyRuntime();
     this._liveStrategy = new MaterializeLiveStrategy(runtime);
     this._coordinateStrategy = new MaterializeCoordinateStrategy(runtime);
@@ -327,6 +317,7 @@ export default class MaterializeController {
           : { replayBasisRoot: retained.roots.replayBasis }),
         receipts: false,
         wantDiff: options.wantDiff,
+        admission: this._admission,
       });
       result = await this._buildResult({
         reduced,
@@ -355,7 +346,7 @@ export default class MaterializeController {
   ): Promise<MaterializeReduceOutput> {
     const {openStateSession} = this._deps;
     if (openStateSession === undefined) {
-      return reduceMaterializePatches(patches, base, opts);
+      return reduceMaterializePatches(patches, base, { ...opts, admission: this._admission });
     }
     const sessionArgs = {
       openStateSession,
@@ -368,6 +359,7 @@ export default class MaterializeController {
       patches: patches.map((entry) => new PatchEntry(entry)),
       receipts: opts.receipts,
       wantDiff: opts.wantDiff,
+      admission: this._admission,
       ...(base === undefined ? {} : { baseState: base }),
     };
     return await reduceSessionBackedState(sessionArgs);
@@ -386,6 +378,7 @@ export default class MaterializeController {
         source: stream,
         base,
         options: opts,
+        admission: this._admission,
         ...(provenanceBase === undefined ? {} : { provenanceBase }),
       });
     }
@@ -410,6 +403,7 @@ export default class MaterializeController {
       patches: recordingStream(),
       receipts: opts.receipts,
       wantDiff: opts.wantDiff,
+      admission: this._admission,
       ...(base === undefined ? {} : { baseState: base }),
       ...(retainedRoots === null ? {} : { roots: retainedRoots }),
       ...(retainedRoots === null || resumeFrom === undefined

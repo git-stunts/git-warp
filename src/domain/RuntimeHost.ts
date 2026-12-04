@@ -79,6 +79,7 @@ import type MaterializationStorePort from '../ports/MaterializationStorePort.ts'
 import type MaterializationHandle from './materialization/MaterializationHandle.ts';
 import type RuntimeStorageProviderPort from '../ports/RuntimeStorageProviderPort.ts';
 import type SyncReplayProtectionPort from '../ports/SyncReplayProtectionPort.ts';
+import ReferenceAdmissionPolicy from './services/ReferenceAdmissionPolicy.ts';
 import type { EffectPipeline } from './services/EffectPipeline.ts';
 import type WarpState from './services/state/WarpState.ts';
 import type SnapshotWarpState from './services/snapshot/SnapshotWarpState.ts';
@@ -278,6 +279,8 @@ export default class RuntimeHost {
   _materializations: MaterializationStorePort;
   _retainedMaterialization: MaterializationHandle | null;
   _syncReplayProtection: SyncReplayProtectionPort | null;
+  /** Owned-reference admission for every saved state and patch this runtime admits (#819, F-8, F-14, F-15). */
+  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   _closePromise: Promise<void> | null;
 
   /**
@@ -324,6 +327,7 @@ export default class RuntimeHost {
       effectPipeline,
       openStateSession,
       scheduler,
+      referenceAdmission = ReferenceAdmissionPolicy.CURRENT,
     } = options;
 
     this._persistence = persistence;
@@ -369,6 +373,7 @@ export default class RuntimeHost {
     this._trustConfig = normalizeTrustConfig(trust);
     this._stateHashService = stateHashService;
     this._syncReplayProtection = syncReplayProtection ?? null;
+    this._referenceAdmission = referenceAdmission;
 
     this._createSyncTrustGate = (override) => {
       const config = normalizeTrustConfig(override ?? this._trustConfig);
@@ -429,6 +434,7 @@ export default class RuntimeHost {
       patches: new RuntimePatchCollector(this),
       graphCloner,
       graphName: this._graphName,
+      admission: this._referenceAdmission,
     });
     this._viewService = viewService;
     this._logicalIndex = null;

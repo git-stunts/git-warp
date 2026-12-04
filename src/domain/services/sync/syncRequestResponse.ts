@@ -10,14 +10,12 @@
  */
 
 import nullLogger from '../../utils/nullLogger.ts';
-import { assertOpsCompatible, EDGE_PROPERTY_PATCH_SCHEMA_VERSION } from '../codec/WarpMessageCodec.ts';
-import { applyFast, cloneState, isKnownRawOp } from '../JoinReducer.ts';
-import SchemaUnsupportedError from '../../errors/SchemaUnsupportedError.ts';
+import { applyFast, cloneState } from '../JoinReducer.ts';
 import SyncError from '../../errors/SyncError.ts';
 import { cloneFrontier, updateFrontier } from '../Frontier.ts';
 import { computeSyncDelta } from './syncDelta.ts';
-import { normalizePatch, loadPatchRange, type DecodedPatch } from './syncPatchLoader.ts';
-import hydrateSyncIngressPatch from './SyncIngressOps.ts';
+import { loadPatchRange, type DecodedPatch } from './syncPatchLoader.ts';
+import { readSyncIngressPatch } from './SyncIngressAdmission.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import {
   appendPatchForPage,
@@ -422,23 +420,8 @@ export function applySyncResponse(
   for (const [writerId, writerPatches] of patchesByWriter) {
     // Patches should already be in chronological order from processSyncRequest
     for (const { sha, patch } of writerPatches) {
-      // Validate the patch structure and context; its ops stay as the peer sent them.
-      const wirePatch = normalizePatch(patch);
-      // Guard: reject patches with genuinely unknown op types (B106 / C2 fix). // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-      // Uses isKnownRawOp to accept only the 6 wire-format types. Canonical-only
-      // types (NodePropSet, EdgePropSet) must never appear on the wire before
-      // ADR 2 capability cutover — reject them here to fail closed.
-      for (const op of wirePatch.ops) {
-        if (!isKnownRawOp(op)) {
-          throw new SchemaUnsupportedError(
-            `Patch ${sha} contains unknown op type: ${op.type}`, // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-          );
-        }
-      }
-      // Hydrate only after the op-type guard, so a malformed op cannot hide that refusal.
-      const normalizedPatch = hydrateSyncIngressPatch(wirePatch);
-      // Guard: reject patches exceeding our maximum supported schema version.
-      assertOpsCompatible(normalizedPatch.ops, EDGE_PROPERTY_PATCH_SCHEMA_VERSION);
+      // Structure, op types, hydration and schema version, as every sync ingress reads a patch.
+      const normalizedPatch = readSyncIngressPatch({ sha, patch });
       // Apply patch to state (applyFast mutates in-place; return value is the same reference)
       applyFast(newState, normalizedPatch, sha, admission);
       applied++;
