@@ -277,7 +277,7 @@ export class PatchBuilder {
     // SPIKE #1335: bind the versions of the values read, not every observed writer head.
     this._removalBasis = await ConeWriteBasis.capture({ reader: premise.reader, basis: premise.basis, targets, policy: this._onDeleteWithData });
     const dependency = ConeReadDependency.of({
-      graph: this._graphName, writer: this._writerId, predecessor: this._expectedParentSha, observed, basis: this._removalBasis, targets,
+      graph: this._graphName, writer: this._writerId, observed, basis: this._removalBasis, targets,
     });
     this._assertNotCommitted();
     this._observedFrontier = dependency.observation;
@@ -289,8 +289,8 @@ export class PatchBuilder {
   }
 
   /** SPIKE #1335: the versions this write read, which its dependency evidence binds. */
-  readDependency(): ObservedWriteFrontier | undefined {
-    return this._observedFrontier;
+  readVersions(): ReadonlyMap<string, string> {
+    return this._observedFrontier?.frontier() ?? new Map<string, string>();
   }
 
   /** The concurrent values this lowered write leaves standing beside its own (#1039). */

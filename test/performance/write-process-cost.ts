@@ -42,7 +42,7 @@ function countingSpawn(command: string, args: readonly string[], options: SpawnO
   const out = child.stdout;
   if (out !== null) {
     const push = out.push.bind(out);
-    out.push = (chunk: Buffer | null, encoding?: BufferEncoding): boolean => {
+    out.push = (chunk: Buffer | null, encoding?: Parameters<typeof out.push>[1]): boolean => {
       record.stdout += chunk === null ? 0 : chunk.length;
       return push(chunk, encoding);
     };

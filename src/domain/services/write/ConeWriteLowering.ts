@@ -150,7 +150,7 @@ export default class ConeWriteLowering {
       writer: request.writer, builder, races: races.plurality.map(writeRaceOf),
       admission: races.isEmpty() ? 'derived' : 'plural',
       // SPIKE #1335: the dependency binds the versions of the values read, not the observed frontier.
-      bindings: await this.#bindings({ request, basis: premise.stored.revision, predecessor, read: builder.readDependency()?.frontier() ?? new Map<string, string>() }),
+      bindings: await this.#bindings({ request, basis: premise.stored.revision, predecessor, read: builder.readVersions() }),
       occurrences: occurrencesOf(request.sequence, builder),
       fold: new PatchEntryFold(this.#cone, predecessor),
     });
