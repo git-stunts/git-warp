@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import type LogFields from '../../../../../src/domain/types/log/LogFields.ts';
+import LoggerPort from '../../../../../src/ports/LoggerPort.ts';
 import { GitStorage } from '../../../../../index.ts';
 import { bindWarpStorage, resolveConeWrites } from '../../../../../src/application/WarpStorageRegistry.ts';
 import MessageCodecError from '../../../../../src/domain/errors/MessageCodecError.ts';
@@ -182,6 +184,24 @@ describe('ConeWriteSettlement', () => {
 
     expect(receipt instanceof UnretainedWriteReceipt ? receipt.retention : '').toBe('settlement-conflict');
     expect(finalize).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['a typed failure, as a warning with its code', new WarpError('ledger contended', 'E_WRITE_OUTCOME_LEDGER_CONTENDED'), 'warn'],
+    ['a defect, as an error', new TypeError('broken'), 'error'],
+  ] as const)('does not hide a finalization that fails after publication: the logger hears %s (#1074 review F-3)', async (_case, failure, level) => {
+    const logger = new RecordingLogger();
+    const finalize = vi.fn(() => Promise.reject(failure));
+    const settling = new ConeWriteSettlement({
+      graph: 'g', logger,
+      custody: { settle: () => Promise.resolve(new ObservationUnretained(attempt, 'settlement-conflict')) } as unknown as ObservationCustodyService,
+      journal: { finalize } as unknown as WriteAttemptJournalPort,
+    });
+
+    const receipt = await settling.settle({ attempt, record: recordOf(), commit: OID });
+
+    expect(receipt instanceof UnretainedWriteReceipt ? receipt.retention : '').toBe('settlement-conflict');
+    expect(logger.heard).toEqual([[level, expect.objectContaining({ graph: 'g', attempt: recordOf().attemptId.value })]]);
   });
 
   it('calls any other settlement answer unacknowledged', async () => {
@@ -400,3 +420,14 @@ describe('a saved record that is not a write', () => {
     await expect(journal.read(ATTEMPT)).rejects.toThrow('could not be decoded');
   });
 });
+
+/** A logger that keeps what it hears, by level. */
+class RecordingLogger extends LoggerPort {
+  readonly heard: Array<readonly [string, LogFields | undefined]> = [];
+
+  override debug(_message: string, context?: LogFields): void { this.heard.push(['debug', context]); }
+  override info(_message: string, context?: LogFields): void { this.heard.push(['info', context]); }
+  override warn(_message: string, context?: LogFields): void { this.heard.push(['warn', context]); }
+  override error(_message: string, context?: LogFields): void { this.heard.push(['error', context]); }
+  override child(): LoggerPort { return this; }
+}

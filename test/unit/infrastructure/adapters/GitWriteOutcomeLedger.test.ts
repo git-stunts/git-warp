@@ -15,9 +15,9 @@ import FinalizedWriteAttempt from '../../../../src/domain/services/write/Finaliz
 import UnpublishedWriteOutcome from '../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
 import WriteAttemptRecord from '../../../../src/domain/services/write/WriteAttemptRecord.ts';
 import WriteJournalUsage from '../../../../src/domain/services/write/WriteJournalUsage.ts';
-import WriteOutcomeRetention, { WRITE_OUTCOME_RETENTION } from '../../../../src/domain/services/write/WriteOutcomeRetention.ts';
+import WriteOutcomeRetention from '../../../../src/domain/services/write/WriteOutcomeRetention.ts';
 import { buildWriteAttemptRef, buildWriteOutcomesRef } from '../../../../src/domain/utils/WriteAttemptRefLayout.ts';
-import GitWriteAttemptJournalAdapter, { type WriteAttemptHistory } from '../../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
+import GitWriteAttemptJournalAdapter, { WRITE_OUTCOME_RETENTION, type WriteAttemptHistory } from '../../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import ObservationCustodyCborCodec from '../../../../src/infrastructure/adapters/ObservationCustodyCborCodec.ts';
 import WriteAttemptRecordCodec from '../../../../src/infrastructure/adapters/WriteAttemptRecordCodec.ts';
 import codec from '../../../../src/infrastructure/codecs/CborCodec.ts';
@@ -118,7 +118,7 @@ describe('the write outcome ledger retains finalized outcomes by finalization or
   });
 
   it('never counts or evicts pending attempts', async () => {
-    const { journal } = fixture(new WriteOutcomeRetention({ records: 4, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes }));
+    const { journal } = fixture(new WriteOutcomeRetention({ records: 4, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes, bytes: WRITE_OUTCOME_RETENTION.bytes }));
     const pending = [recordOf(100), recordOf(101), recordOf(102)];
     for (const record of pending) {
       await journal.save(record);
@@ -151,7 +151,7 @@ describe('the write outcome ledger retains finalized outcomes by finalization or
     const usage = await journal.usage();
     const sizes = await Promise.all([1, 2].map(async (index) => (await history.readBlob(await blobOf(history, index))).length));
     expect(usage.finalizedBytes).toBe(sizes.reduce((sum, size) => sum + size, 0));
-    expect(WRITE_OUTCOME_RETENTION.bytes).toBe(4096 * 64 * 1024);
+    expect(WRITE_OUTCOME_RETENTION.bytes).toBe(256 * 1024 * 1024);
   });
 });
 
@@ -216,7 +216,7 @@ describe('finalization and eviction are one atomic ledger update (#1074 decision
   });
 
   it('leaves the old ledger when an interruption falls between the new outcome and its eviction', async () => {
-    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 2, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes }));
+    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 2, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes, bytes: WRITE_OUTCOME_RETENTION.bytes }));
     await saveAndFinalize(journal, recordOf(1));
     await saveAndFinalize(journal, recordOf(2));
     const before = await history.readRef(LEDGER);
@@ -269,9 +269,10 @@ describe('finalization and eviction are one atomic ledger update (#1074 decision
 });
 
 describe('the write outcome ledger refuses a record over the per-record limit (#1074 decision A)', () => {
-  it('throws a typed error, keeps the record pending and leaves the ledger unchanged', async () => {
-    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 4, recordBytes: 64 }));
-    await journal.save(recordOf(1));
+  it('throws a typed error at finalization too, keeping the record pending and the ledger unchanged, should a record saved under a larger limit reach it', async () => {
+    const { history } = fixture();
+    await journalOver(history).save(recordOf(1));
+    const journal = journalOver(history, new WriteOutcomeRetention({ records: 4, recordBytes: 64, bytes: 256 }));
 
     const refused = await journal.finalize(recordOf(1), OUTCOME).then(() => null, (error: unknown) => error);
 
@@ -433,7 +434,7 @@ describe('the write outcome ledger refuses a ledger it cannot read (#1074 decisi
   });
 
   it('evicts by the sizes its entry names state, so a name that overstates one empties the ledger and stops there', async () => {
-    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 4, recordBytes: 1024 }));
+    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 4, recordBytes: 4096, bytes: 4 * 4096 }));
     await saveAndFinalize(journal, recordOf(1));
     await rewriteBuckets(history, (names) => names.map((name) => ({ ...name, name: renamed(name.name, 2, (1024 * 1024).toString(16)) })));
 
@@ -448,7 +449,7 @@ describe('the write outcome ledger refuses a ledger it cannot read (#1074 decisi
 
 describe('eviction removes a bucket it empties (#1074 decision A)', () => {
   it('keeps no bucket once every sequence in it is evicted', async () => {
-    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 1, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes }));
+    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 1, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes, bytes: WRITE_OUTCOME_RETENTION.bytes }));
     for (let index = 1; index <= 65; index += 1) {
       await saveAndFinalize(journal, recordOf(index));
     }

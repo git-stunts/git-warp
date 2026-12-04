@@ -5,6 +5,7 @@ import IndeterminateWriteReceipt from '../../api/IndeterminateWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../api/UnpublishedWriteReceipt.ts';
 import UnretainedWriteReceipt from '../../api/UnretainedWriteReceipt.ts';
 import WriteAttemptJournalUnavailableError from '../../errors/WriteAttemptJournalUnavailableError.ts';
+import WriteOutcomeTooLargeError from '../../errors/WriteOutcomeTooLargeError.ts';
 import type { PatchCommitResult } from '../../types/PatchCommitResult.ts';
 import ObservationAdmitted from '../custody/ObservationAdmitted.ts';
 import type ObservationAttempt from '../custody/ObservationAttempt.ts';
@@ -29,6 +30,10 @@ const STALE_PREDECESSOR = 'stale-predecessor';
 const PUBLICATION_UNRESOLVED = 'publication-unresolved';
 const NO_DEPENDENCIES = async function* noDependencies(): AsyncGenerator<never> { /* A write claims none. */ };
 const CANCELLED = 'attempt-cancelled';
+const JOURNAL_UNAVAILABLE = 'attempt-journal-unavailable';
+const OUTCOME_TOO_LARGE = 'write-outcome-too-large';
+/** Kept for a revocation whose access cause is longer than an outcome may keep, so its receipt and its outcome agree. */
+const REVOKED = 'access-revoked';
 
 /** How the one publication went: landed, definitely did not, or cannot be told. */
 type PublicationFate =
@@ -88,8 +93,9 @@ export default class ConeWritePublisher {
   }
 
   async #permission(record: WriteAttemptRecord, revocation: () => Promise<string | null>): Promise<ObservationPublicationPermission | UnpublishedWriteReceipt> {
-    if (!await this.#saved(record)) {
-      return this.#unpublished(record, 'attempt-journal-unavailable');
+    const unsaved = await this.#unsaved(record);
+    if (unsaved !== null) {
+      return this.#unpublished(record, unsaved);
     }
     const admitted = await contended(async () => await this.#custody.resume(record.attemptId, record.bindings));
     if (!(admitted instanceof ObservationAdmitted)) {
@@ -139,7 +145,8 @@ export default class ConeWritePublisher {
     }
   }
 
-  async #revoked(record: WriteAttemptRecord, attempt: ObservationAttempt, cause: string): Promise<UnpublishedWriteReceipt> {
+  async #revoked(record: WriteAttemptRecord, attempt: ObservationAttempt, revoked: string): Promise<UnpublishedWriteReceipt> {
+    const cause = UnpublishedWriteOutcome.holds(revoked) ? revoked : REVOKED;
     await this.#stop(record, attempt, cause);
     return this.#unpublished(record, cause);
   }
@@ -154,25 +161,25 @@ export default class ConeWritePublisher {
 
   /** Keeps the known-unpublished outcome as evidence until retention evicts it (#1074 decision A). */
   async #finished(record: WriteAttemptRecord, cause: string): Promise<void> {
-    try {
-      await this.#journal.finalize(record, new UnpublishedWriteOutcome(cause));
-    } catch {
-      // The record stays pending, and the next sweep finds this attempt finished and finalizes it.
-    }
+    await this.#settlement.finalize(record, new UnpublishedWriteOutcome(cause));
   }
 
   /**
    * Nothing is reserved until the record is durable, so an attempt that fails here has no trace
-   * to recover. Only a journal the adapter typed as unavailable gives a receipt (#1109); a defect,
-   * a broken invariant or corruption rejects.
+   * to recover. A journal the adapter typed as unavailable (#1109), or a record whose outcome the
+   * journal could not keep (#1074 review F-3), gives a receipt with that cause; a defect, a broken
+   * invariant or corruption rejects. Null once the record is saved.
    */
-  async #saved(record: WriteAttemptRecord): Promise<boolean> {
+  async #unsaved(record: WriteAttemptRecord): Promise<string | null> {
     try {
       await this.#journal.save(record);
-      return true;
+      return null;
     } catch (error) {
       if (error instanceof WriteAttemptJournalUnavailableError) {
-        return false;
+        return JOURNAL_UNAVAILABLE;
+      }
+      if (error instanceof WriteOutcomeTooLargeError) {
+        return OUTCOME_TOO_LARGE;
       }
       throw error;
     }

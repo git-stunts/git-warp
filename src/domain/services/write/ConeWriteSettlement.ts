@@ -1,4 +1,7 @@
 import type WriteAttemptJournalPort from '../../../ports/WriteAttemptJournalPort.ts';
+import type LoggerPort from '../../../ports/LoggerPort.ts';
+import WarpError from '../../errors/WarpError.ts';
+import nullLogger from '../../utils/nullLogger.ts';
 import Coordinate from '../../api/Coordinate.ts';
 import RetainedWriteReceipt from '../../api/RetainedWriteReceipt.ts';
 import UnretainedWriteReceipt from '../../api/UnretainedWriteReceipt.ts';
@@ -34,15 +37,18 @@ export default class ConeWriteSettlement {
   readonly #graph: string;
   readonly #custody: ObservationCustodyService;
   readonly #journal: WriteAttemptJournalPort;
+  readonly #logger: LoggerPort;
 
   constructor(fields: {
     readonly graph: string;
     readonly custody: ObservationCustodyService;
     readonly journal: WriteAttemptJournalPort;
+    readonly logger?: LoggerPort;
   }) {
     this.#graph = fields.graph;
     this.#custody = fields.custody;
     this.#journal = fields.journal;
+    this.#logger = fields.logger ?? nullLogger;
     Object.freeze(this);
   }
 
@@ -81,14 +87,21 @@ export default class ConeWriteSettlement {
   }
 
   /**
-   * Keeps the authoritative final outcome until retention evicts it. If finalizing fails, the record
-   * stays pending: it only costs a later sweep a look at it, and that sweep finalizes it.
+   * Keeps the authoritative final outcome until retention evicts it. A failure does not change the
+   * receipt, which is already true, and is not hidden (#1074 review F-3): the logger hears it, the
+   * record stays pending, so `attempts` lists it and journal usage counts it, and the next sweep or
+   * ask finds the attempt finished and finalizes it.
    */
   async finalize(record: WriteAttemptRecord, outcome: FinalWriteOutcome): Promise<void> {
     try {
       await this.#journal.finalize(record, outcome);
-    } catch {
-      // The next sweep or ask finds this attempt finished and finalizes it.
+    } catch (error) {
+      const fields = { graph: this.#graph, attempt: record.attemptId.value };
+      if (error instanceof WarpError) {
+        this.#logger.warn('A write attempt stays pending: its final outcome could not be kept yet', { ...fields, code: error.code });
+      } else {
+        this.#logger.error('A write attempt stays pending: keeping its final outcome failed with a defect', { ...fields, error: String(error) });
+      }
     }
   }
 

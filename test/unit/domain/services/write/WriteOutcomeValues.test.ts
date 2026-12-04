@@ -11,7 +11,7 @@ import ObservationQuestion from '../../../../../src/domain/services/custody/Obse
 import ObservationWritePremise from '../../../../../src/domain/services/custody/ObservationWritePremise.ts';
 import FinalizedWriteAttempt from '../../../../../src/domain/services/write/FinalizedWriteAttempt.ts';
 import RetainedWriteOutcome from '../../../../../src/domain/services/write/RetainedWriteOutcome.ts';
-import UnpublishedWriteOutcome from '../../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
+import UnpublishedWriteOutcome, { WRITE_OUTCOME_CAUSE_BYTES } from '../../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
 import UnretainedWriteOutcome from '../../../../../src/domain/services/write/UnretainedWriteOutcome.ts';
 import WriteAttemptRecord from '../../../../../src/domain/services/write/WriteAttemptRecord.ts';
 import WriteJournalUsage from '../../../../../src/domain/services/write/WriteJournalUsage.ts';
@@ -70,6 +70,13 @@ describe('final write outcomes (#1074 decision A)', () => {
     expect(refusal(() => new UnpublishedWriteOutcome(''))).toMatchObject({ code: 'E_WRITE_OUTCOME' });
   });
 
+  it('holds a cause of up to 1,024 UTF-8 bytes, so a finalized record has a known largest size (#1074 review F-3)', () => {
+    expect(new UnpublishedWriteOutcome('x'.repeat(WRITE_OUTCOME_CAUSE_BYTES)).cause).toHaveLength(1024);
+    expect(refusal(() => new UnpublishedWriteOutcome('x'.repeat(WRITE_OUTCOME_CAUSE_BYTES + 1)))).toMatchObject({ code: 'E_WRITE_OUTCOME' });
+    expect(UnpublishedWriteOutcome.holds('\u00e9'.repeat(513))).toBe(false);
+    expect(UnpublishedWriteOutcome.holds('\u00e9'.repeat(512))).toBe(true);
+  });
+
   it.each(['settlement-refused', 'settlement-unacknowledged', 'settlement-unverified'] as const)(
     'refuses unretained reason %s, which a repeated settle can still change',
     (retention) => {
@@ -106,16 +113,18 @@ describe('write journal usage and retention bounds (#1074 decision A)', () => {
   });
 
   it.each([
-    ['records', { records: 0, recordBytes: 1 }],
-    ['records', { records: 2.5, recordBytes: 1 }],
-    ['recordBytes', { records: 1, recordBytes: 0 }],
-    ['recordBytes', { records: 1, recordBytes: Number.POSITIVE_INFINITY }],
+    ['records', { records: 0, recordBytes: 1, bytes: 1 }],
+    ['records', { records: 2.5, recordBytes: 1, bytes: 1 }],
+    ['recordBytes', { records: 1, recordBytes: 0, bytes: 1 }],
+    ['recordBytes', { records: 1, recordBytes: Number.POSITIVE_INFINITY, bytes: 1 }],
+    ['bytes', { records: 1, recordBytes: 1, bytes: 0 }],
+    ['bytes, below one record at the per-record limit,', { records: 4, recordBytes: 10, bytes: 9 }],
   ])('refuses a retention whose %s bound is not a positive safe integer', (_field, bounds) => {
     expect(refusal(() => new WriteOutcomeRetention(bounds))).toMatchObject({ code: 'E_WRITE_OUTCOME_RETENTION' });
   });
 
   it('is exceeded by more records or more bytes than it keeps, and admits a record up to its per-record limit', () => {
-    const retention = new WriteOutcomeRetention({ records: 2, recordBytes: 10 });
+    const retention = new WriteOutcomeRetention({ records: 2, recordBytes: 10, bytes: 20 });
 
     expect(retention.bytes).toBe(20);
     expect(retention.exceededBy({ records: 2, bytes: 20 })).toBe(false);

@@ -9,8 +9,8 @@ import ObservationQuestion from '../../../../src/domain/services/custody/Observa
 import ObservationWritePremise from '../../../../src/domain/services/custody/ObservationWritePremise.ts';
 import UnpublishedWriteOutcome from '../../../../src/domain/services/write/UnpublishedWriteOutcome.ts';
 import WriteAttemptRecord from '../../../../src/domain/services/write/WriteAttemptRecord.ts';
-import WriteOutcomeRetention, { WRITE_OUTCOME_RETENTION } from '../../../../src/domain/services/write/WriteOutcomeRetention.ts';
-import GitWriteAttemptJournalAdapter from '../../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
+import WriteOutcomeRetention from '../../../../src/domain/services/write/WriteOutcomeRetention.ts';
+import GitWriteAttemptJournalAdapter, { WRITE_OUTCOME_RETENTION } from '../../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import ObservationCustodyCborCodec from '../../../../src/infrastructure/adapters/ObservationCustodyCborCodec.ts';
 import codec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryGraphAdapter from '../../../helpers/InMemoryGraphAdapter.ts';
@@ -80,7 +80,7 @@ describe('the objects one finalization writes (#1074 review F-2)', () => {
   });
 
   it('writes one more tree when its eviction empties part of another bucket', async () => {
-    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 64, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes }));
+    const { history, journal } = fixture(new WriteOutcomeRetention({ records: 64, recordBytes: WRITE_OUTCOME_RETENTION.recordBytes, bytes: WRITE_OUTCOME_RETENTION.bytes }));
     for (let index = 1; index <= 64; index += 1) {
       await finalizeAdding(history, journal, recordOf(index));
     }

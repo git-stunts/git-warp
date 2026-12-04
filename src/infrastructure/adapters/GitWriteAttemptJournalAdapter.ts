@@ -4,18 +4,26 @@ import OperationPolicyExhaustedError from '../../domain/errors/OperationPolicyEx
 import UnsupportedWriteAttemptLayoutError from '../../domain/errors/UnsupportedWriteAttemptLayoutError.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import WriteAttemptJournalUnavailableError from '../../domain/errors/WriteAttemptJournalUnavailableError.ts';
+import WriteOutcomeTooLargeError from '../../domain/errors/WriteOutcomeTooLargeError.ts';
 import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../domain/services/write/FinalizedWriteAttempt.ts';
 import WriteAttemptListing from '../../domain/services/write/WriteAttemptListing.ts';
 import WriteAttemptRecord from '../../domain/services/write/WriteAttemptRecord.ts';
 import WriteJournalUsage from '../../domain/services/write/WriteJournalUsage.ts';
-import { WRITE_OUTCOME_RETENTION, type default as WriteOutcomeRetention } from '../../domain/services/write/WriteOutcomeRetention.ts';
+import WriteOutcomeRetention, { WRITE_OUTCOME_BYTES, WRITE_OUTCOME_RECORDS } from '../../domain/services/write/WriteOutcomeRetention.ts';
 import { buildWriteAttemptRef, buildWriteAttemptsPrefix, buildWriteOutcomesRef } from '../../domain/utils/WriteAttemptRefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type ObservationCustodyCodecPort from '../../ports/ObservationCustodyCodecPort.ts';
 import WriteAttemptJournalPort from '../../ports/WriteAttemptJournalPort.ts';
+import { MAX_CBOR_DECODE_BYTES } from '../codecs/CborCodec.ts';
 import GitWriteOutcomeLedger, { type WriteOutcomeHistory } from './GitWriteOutcomeLedger.ts';
 import { isTransientGitFailure } from './GitTransientFailure.ts';
 import WriteAttemptRecordCodec, { OtherLayoutRecord, RECORD_VERSION, type DecodedWriteAttempt } from './WriteAttemptRecordCodec.ts';
+
+/**
+ * The journal's retention (#1074 decision A): 4,096 finalized outcomes and 256 MiB, each record at
+ * most the 5 MiB the journal's codec decodes, so every record it keeps can be read back.
+ */
+export const WRITE_OUTCOME_RETENTION = new WriteOutcomeRetention({ records: WRITE_OUTCOME_RECORDS, bytes: WRITE_OUTCOME_BYTES, recordBytes: MAX_CBOR_DECODE_BYTES });
 
 /** The Git surface the journal uses: a blob per pending record, held by one ref each, and the outcome ledger's trees. */
 export type WriteAttemptHistory = WriteOutcomeHistory & {
@@ -36,6 +44,7 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
   readonly #history: WriteAttemptHistory;
   readonly #records: WriteAttemptRecordCodec;
   readonly #ledger: GitWriteOutcomeLedger;
+  readonly #retention: WriteOutcomeRetention;
 
   constructor(fields: {
     readonly graph: string;
@@ -48,9 +57,10 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
     this.#graph = fields.graph;
     this.#history = fields.history;
     this.#records = new WriteAttemptRecordCodec({ codec: fields.codec, custodyCodec: fields.custodyCodec });
+    this.#retention = fields.retention ?? WRITE_OUTCOME_RETENTION;
     this.#ledger = new GitWriteOutcomeLedger({
       ref: buildWriteOutcomesRef(fields.graph), history: fields.history,
-      records: this.#records, retention: fields.retention ?? WRITE_OUTCOME_RETENTION,
+      records: this.#records, retention: this.#retention,
     });
   }
 
@@ -58,9 +68,15 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
    * A host failure a retry can clear throws `WriteAttemptJournalUnavailableError` with that
    * failure as its cause (#1109): one on the shared list (`isTransientGitFailure`), or the
    * history adapter's retry wrapper around one. Any other failure, a defect in encoding or a
-   * retry wrapper around a defect or corruption included, passes through as it is.
+   * retry wrapper around a defect or corruption included, passes through as it is. A record whose
+   * finalized form could exceed retention's per-record limit throws `WriteOutcomeTooLargeError`
+   * before anything is written (#1074 review F-3).
    */
   override async save(record: WriteAttemptRecord): Promise<void> {
+    const bound = this.#records.finalizedBound(record);
+    if (!this.#retention.admits(bound)) {
+      throw new WriteOutcomeTooLargeError({ attempt: record.attemptId.value, bytes: bound, limit: this.#retention.recordBytes });
+    }
     const bytes = this.#records.encodePending(record);
     const oid = await journalCall('write a record', async () => await this.#history.writeBlob(bytes));
     await journalCall('update a record ref', async () => { await this.#history.updateRef(this.#refOf(record.attemptId), oid); });

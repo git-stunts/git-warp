@@ -6,7 +6,9 @@ import ObservationCoordinate from '../../domain/services/custody/ObservationCoor
 import ObservationDecodeFailure from '../../domain/services/custody/ObservationDecodeFailure.ts';
 import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../domain/services/write/FinalizedWriteAttempt.ts';
 import RetainedWriteOutcome from '../../domain/services/write/RetainedWriteOutcome.ts';
-import UnpublishedWriteOutcome from '../../domain/services/write/UnpublishedWriteOutcome.ts';
+import UnpublishedWriteOutcome, { WRITE_OUTCOME_CAUSE_BYTES } from '../../domain/services/write/UnpublishedWriteOutcome.ts';
+import ObservationAttemptId from '../../domain/services/custody/ObservationAttemptId.ts';
+import ObservationDigest from '../../domain/services/custody/ObservationDigest.ts';
 import UnretainedWriteOutcome from '../../domain/services/write/UnretainedWriteOutcome.ts';
 import WriteAttemptRecord from '../../domain/services/write/WriteAttemptRecord.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
@@ -20,6 +22,8 @@ import type ObservationCustodyCodecPort from '../../ports/ObservationCustodyCode
  */
 export const RECORD_VERSION = 3;
 const PENDING_ONLY_VERSION = 2;
+/** The longest commit id an outcome may name: a SHA-256 object id. */
+const LONGEST_COMMIT = 'f'.repeat(64);
 const READABLE_VERSIONS: ReadonlySet<number> = new Set([PENDING_ONLY_VERSION, RECORD_VERSION]);
 
 const otherLayoutSchema = z.object({
@@ -99,6 +103,16 @@ export default class WriteAttemptRecordCodec {
     return this.#encode(finalized.record, { sequence: finalized.sequence, outcome: storedOutcomeOf(finalized.outcome) });
   }
 
+  /**
+   * The most bytes `record` can encode to once finalized, whatever outcome, commit and sequence it
+   * ends with (#1074 review F-3): every field that finalization fills takes its longest form, and
+   * nothing else in the record changes.
+   */
+  finalizedBound(record: WriteAttemptRecord): number {
+    const longest = record.asReported(LONGEST_COMMIT);
+    return Math.max(...longestOutcomes().map((outcome) => this.encodeFinalized(new FinalizedWriteAttempt({ record: longest, sequence: Number.MAX_SAFE_INTEGER, outcome })).length));
+  }
+
   /** A blob that does not decode, or that the domain refuses to hold, is not a record, however it came to be there. */
   decode(bytes: Uint8Array): DecodedWriteAttempt {
     const stored = this.#stored(bytes);
@@ -161,6 +175,17 @@ export default class WriteAttemptRecordCodec {
       return refusedRecord(error);
     }
   }
+}
+
+/** The longest outcome of each kind: a SHA-256 commit, a full Coordinate, the longest final reason and the longest cause. */
+function longestOutcomes(): readonly FinalWriteOutcome[] {
+  const digest = new ObservationDigest('f'.repeat(64));
+  const coordinate = new ObservationCoordinate({ attemptId: new ObservationAttemptId('f'.repeat(32)), binding: digest, record: digest });
+  return [
+    new RetainedWriteOutcome({ commit: LONGEST_COMMIT, coordinate }),
+    ...(['evidence-too-large', 'evidence-undecodable', 'settlement-conflict'] as const).map((retention) => new UnretainedWriteOutcome({ commit: LONGEST_COMMIT, retention })),
+    new UnpublishedWriteOutcome('x'.repeat(WRITE_OUTCOME_CAUSE_BYTES)),
+  ];
 }
 
 /** A version-2 record, or a layout-3 one with no outcome, is pending: no outcome is made up for it. */

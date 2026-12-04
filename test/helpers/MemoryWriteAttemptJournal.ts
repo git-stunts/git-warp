@@ -3,7 +3,7 @@ import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../src/domain/
 import WriteAttemptListing from '../../src/domain/services/write/WriteAttemptListing.ts';
 import type WriteAttemptRecord from '../../src/domain/services/write/WriteAttemptRecord.ts';
 import WriteJournalUsage from '../../src/domain/services/write/WriteJournalUsage.ts';
-import { WRITE_OUTCOME_RETENTION } from '../../src/domain/services/write/WriteOutcomeRetention.ts';
+import { WRITE_OUTCOME_RECORDS } from '../../src/domain/services/write/WriteOutcomeRetention.ts';
 import WriteAttemptJournalPort from '../../src/ports/WriteAttemptJournalPort.ts';
 
 /**
@@ -62,7 +62,7 @@ export default class MemoryWriteAttemptJournal extends WriteAttemptJournalPort {
     const finalized = new FinalizedWriteAttempt({ record, sequence: this.#last, outcome });
     this.finalized.set(record.attemptId.value, finalized);
     this.records.delete(record.attemptId.value);
-    while (this.finalized.size > WRITE_OUTCOME_RETENTION.records) {
+    while (this.finalized.size > WRITE_OUTCOME_RECORDS) {
       const [lowest] = [...this.finalized.values()].sort((left, right) => left.sequence - right.sequence);
       this.finalized.delete(lowest?.record.attemptId.value ?? '');
       this.#evicted += 1;

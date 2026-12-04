@@ -3,28 +3,33 @@ import WarpError from '../../errors/WarpError.ts';
 /**
  * How much finalized evidence one graph-local journal keeps (#1074 decision A). Retention ages
  * through events, not time: the journal keeps the `records` most recently finalized outcomes,
- * ordered by finalization sequence, and never more than `bytes`. Pending attempts count against
- * neither bound. Both are internal policy constants, not protocol invariants.
+ * ordered by finalization sequence, and never more than `bytes` of them. Pending attempts count
+ * against neither bound. All three are internal policy constants, not protocol invariants.
  */
 export default class WriteOutcomeRetention {
   readonly records: number;
-  /** The most bytes one encoded finalized record may hold; a larger one is refused, never truncated. */
+  /** The most bytes one encoded finalized record may hold; a write whose record could exceed it is refused before it publishes. */
   readonly recordBytes: number;
+  /** The most bytes all retained finalized records may hold together. */
+  readonly bytes: number;
 
-  constructor(fields: { readonly records: number; readonly recordBytes: number }) {
-    for (const value of [fields.records, fields.recordBytes]) {
+  /**
+   * One record at the per-record limit always fits the byte budget, so retention can make room for
+   * any admitted record by evicting older finalized ones, however many attempts finalize at once.
+   */
+  constructor(fields: { readonly records: number; readonly recordBytes: number; readonly bytes: number }) {
+    for (const value of [fields.records, fields.recordBytes, fields.bytes]) {
       if (!Number.isSafeInteger(value) || value < 1) {
         throw new WarpError('A write outcome retention bound is a positive safe integer', 'E_WRITE_OUTCOME_RETENTION');
       }
     }
+    if (fields.bytes < fields.recordBytes) {
+      throw new WarpError('A write outcome byte budget holds at least one record at the per-record limit', 'E_WRITE_OUTCOME_RETENTION');
+    }
     this.records = fields.records;
     this.recordBytes = fields.recordBytes;
+    this.bytes = fields.bytes;
     Object.freeze(this);
-  }
-
-  /** The byte budget: every retained record at the largest size one may have. */
-  get bytes(): number {
-    return this.records * this.recordBytes;
   }
 
   /** True while the oldest finalization must go: more records, or more bytes, than this policy keeps. */
@@ -37,10 +42,7 @@ export default class WriteOutcomeRetention {
   }
 }
 
-/**
- * Every graph-local journal keeps its 4,096 most recently finalized outcomes (#1074 decision A),
- * each at most `WRITE_OUTCOME_RECORD_BYTES` (64 KiB), so at most 256 MiB. The largest record the
- * write suites save is about 1 KiB; 64 KiB leaves room for large intent sequences and races.
- */
-export const WRITE_OUTCOME_RECORD_BYTES = 64 * 1024;
-export const WRITE_OUTCOME_RETENTION = new WriteOutcomeRetention({ records: 4096, recordBytes: WRITE_OUTCOME_RECORD_BYTES });
+/** Every graph-local journal keeps its 4,096 most recently finalized outcomes (#1074 decision A). */
+export const WRITE_OUTCOME_RECORDS = 4096;
+/** ... and at most 256 MiB of them. Larger records leave room for fewer, and the oldest go first. */
+export const WRITE_OUTCOME_BYTES = 256 * 1024 * 1024;

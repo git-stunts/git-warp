@@ -13,8 +13,10 @@ import type WriteJournalUsage from '../domain/services/write/WriteJournalUsage.t
  */
 export default abstract class WriteAttemptJournalPort {
   /**
-   * Saves a pending record durably before returning. A host failure a retry can clear throws
-   * `WriteAttemptJournalUnavailableError` (#1109); any other failure passes through and rejects the write.
+   * Saves a pending record durably before returning. A record whose finalized form could exceed the
+   * per-record retention limit throws `WriteOutcomeTooLargeError` and saves nothing (#1074 review F-3).
+   * A host failure a retry can clear throws `WriteAttemptJournalUnavailableError` (#1109); any other
+   * failure passes through and rejects the write.
    */
   abstract save(_record: WriteAttemptRecord): Promise<void>;
 
@@ -39,8 +41,9 @@ export default abstract class WriteAttemptJournalPort {
    * Finalizes an attempt in one atomic update: the next finalization sequence, the outcome, and the
    * eviction of the lowest sequences while retention is exceeded. Only then is the pending record
    * removed, so an interruption leaves the old journal or the new one. An attempt already finalized
-   * keeps its first outcome and sequence. A record over the retention limit for one record throws
-   * `WriteOutcomeTooLargeError` and stays pending.
+   * keeps its first outcome and sequence. `save` admitted the record's largest finalized size, so
+   * the per-record limit cannot refuse it here; if it ever does, it throws `WriteOutcomeTooLargeError`
+   * and the attempt stays pending.
    */
   abstract finalize(_record: WriteAttemptRecord, _outcome: FinalWriteOutcome): Promise<FinalizedWriteAttempt>;
 

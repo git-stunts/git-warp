@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { IndeterminateWriteReceipt, RetainedWriteReceipt, UnretainedWriteReceipt, WarpAccessDenied, type Warp, type WriteReceipt } from '../../../index.ts';
 import CustodyIndeterminate from '../../../src/domain/services/custody/CustodyIndeterminate.ts';
-import { WRITE_OUTCOME_RECORD_BYTES } from '../../../src/domain/services/write/WriteOutcomeRetention.ts';
+import { WRITE_OUTCOME_RETENTION } from '../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import { buildWriteOutcomesRef } from '../../../src/domain/utils/WriteAttemptRefLayout.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
 import type CodecValue from '../../../src/domain/types/codec/CodecValue.ts';
@@ -96,15 +96,15 @@ describe('a writer recovers an attempt after a crash after publication (#1074)',
     expect(attemptRefs(path)).toEqual([]);
   });
 
-  it('keeps a finalized record small: far under the 64 KiB a retained outcome may hold', async () => {
+  it('keeps a finalized record small: far under the 5 MiB a retained outcome may hold', async () => {
     const path = await repository();
     await crashedAfterPublication(path);
     await openSwept(path, { clock });
 
-    const sizes = git(path, ['ls-tree', '-r', '-l', LEDGER]).split('\n').filter((line) => line.endsWith(`\tmeta`) === false)
+    const sizes = git(path, ['ls-tree', '-r', '-l', LEDGER]).split('\n').filter((line) => line.endsWith(`\tlayout.1`) === false)
       .map((line) => Number(line.split(/\s+/u)[3]));
     expect(sizes.length).toBeGreaterThan(0);
-    expect(Math.max(...sizes)).toBeLessThan(WRITE_OUTCOME_RECORD_BYTES / 32);
+    expect(Math.max(...sizes)).toBeLessThan(WRITE_OUTCOME_RETENTION.recordBytes / 1024);
   });
 });
 

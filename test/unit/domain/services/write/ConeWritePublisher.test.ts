@@ -5,6 +5,7 @@ import UnpublishedWriteReceipt from '../../../../../src/domain/api/UnpublishedWr
 import ObservationSupportUnavailableError from '../../../../../src/domain/errors/ObservationSupportUnavailableError.ts';
 import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
 import WriteAttemptJournalUnavailableError from '../../../../../src/domain/errors/WriteAttemptJournalUnavailableError.ts';
+import WriteOutcomeTooLargeError from '../../../../../src/domain/errors/WriteOutcomeTooLargeError.ts';
 import WriterError from '../../../../../src/domain/errors/WriterError.ts';
 import ObservationAdmitted from '../../../../../src/domain/services/custody/ObservationAdmitted.ts';
 import ObservationAttempt from '../../../../../src/domain/services/custody/ObservationAttempt.ts';
@@ -27,7 +28,7 @@ import ObservationRefused from '../../../../../src/domain/services/custody/Obser
 import ObservationUnretained from '../../../../../src/domain/services/custody/ObservationUnretained.ts';
 import ObservationWritePremise from '../../../../../src/domain/services/custody/ObservationWritePremise.ts';
 import ConeWritePublisher from '../../../../../src/domain/services/write/ConeWritePublisher.ts';
-import type ConeWriteSettlement from '../../../../../src/domain/services/write/ConeWriteSettlement.ts';
+import ConeWriteSettlement from '../../../../../src/domain/services/write/ConeWriteSettlement.ts';
 import LoweredConeWrite from '../../../../../src/domain/services/write/LoweredConeWrite.ts';
 import type PatchEntryFold from '../../../../../src/domain/services/write/PatchEntryFold.ts';
 import type WritePublicationProbe from '../../../../../src/domain/services/write/WritePublicationProbe.ts';
@@ -43,6 +44,13 @@ const BINDINGS = new ObservationBindings({
   writePremise: new ObservationWritePremise({ intents: new ObservationDigest('b'.repeat(64)), writerId: 'alice', predecessor: OID }),
 });
 
+/** A real settlement that finalizes through the stubbed journal, but whose `settle` these cases never reach. */
+class UnsettlingSettlement extends ConeWriteSettlement {
+  override settle(): Promise<never> {
+    return Promise.reject(new Error('not reached'));
+  }
+}
+
 type Stubs = {
   readonly custody?: Partial<Record<keyof ObservationCustodyService, () => Promise<object>>>;
   readonly commit?: () => Promise<object>;
@@ -54,6 +62,7 @@ type Stubs = {
 
 function publisherOf(stubs: Stubs): { readonly publisher: ConeWritePublisher; readonly lowered: LoweredConeWrite; readonly finalize: ReturnType<typeof vi.fn> } {
   const finalize = vi.fn(stubs.finalize ?? (() => Promise.resolve()));
+  const journal = { save: stubs.save ?? (() => Promise.resolve()), markReported: stubs.markReported ?? (() => Promise.resolve(true)), finalize } as unknown as WriteAttemptJournalPort;
   const attempt = { identity: {} } as ObservationAttempt;
   const custody = {
     resume: () => Promise.resolve(new ObservationAdmitted(attempt, 'reserved')),
@@ -71,10 +80,10 @@ function publisherOf(stubs: Stubs): { readonly publisher: ConeWritePublisher; re
     }),
     publisher: new ConeWritePublisher({
       graph: 'g', custody, clock: () => 1,
-      journal: { save: stubs.save ?? (() => Promise.resolve()), markReported: stubs.markReported ?? (() => Promise.resolve(true)), finalize } as unknown as WriteAttemptJournalPort,
+      journal,
       attempts: { next: () => new ObservationAttemptId('a'.repeat(32)) },
       probe: { proves: () => Promise.resolve(true), locate: () => Promise.resolve({ kind: 'none' }), ...stubs.probe } as unknown as WritePublicationProbe,
-      settlement: { settle: () => Promise.reject(new Error('not reached')) } as unknown as ConeWriteSettlement,
+      settlement: new UnsettlingSettlement({ graph: 'g', custody, journal }),
     }),
   };
 }
@@ -327,5 +336,30 @@ describe('ConeWritePublisher after permission', () => {
     const { publisher, lowered } = publisherOf({ commit: () => Promise.reject(new Error('disk')), markReported: () => Promise.reject(new Error('full')) });
 
     expect(await publisher.publish(lowered, NOT_REVOKED)).toBeInstanceOf(IndeterminateWriteReceipt);
+  });
+});
+
+describe('ConeWritePublisher refuses a write whose outcome the journal could not keep (#1074 review F-3)', () => {
+  it('gives an unpublished receipt with its repair hint, having reserved and published nothing', async () => {
+    const resume = vi.fn(() => Promise.reject(new Error('not reached')));
+    const commit = vi.fn(() => Promise.reject(new Error('not reached')));
+    const tooLarge = new WriteOutcomeTooLargeError({ attempt: 'a'.repeat(32), bytes: 6 * 1024 * 1024, limit: 5 * 1024 * 1024 });
+    const { publisher, lowered } = publisherOf({ save: () => Promise.reject(tooLarge), custody: { resume }, commit });
+
+    const receipt = await publisher.publish(lowered, NOT_REVOKED);
+
+    expect(receipt instanceof UnpublishedWriteReceipt ? [receipt.cause, receipt.repairHints.map(({ code }) => code)] : null)
+      .toEqual(['write-outcome-too-large', ['write_outcome_too_large']]);
+    expect(resume).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('keeps a revocation cause longer than an outcome holds as access-revoked, in its receipt and its outcome alike', async () => {
+    const { publisher, lowered, finalize } = publisherOf({});
+
+    const receipt = await publisher.publish(lowered, () => Promise.resolve(`access-denied: ${'x'.repeat(2048)}`));
+
+    expect(receipt instanceof UnpublishedWriteReceipt ? receipt.cause : null).toBe('access-revoked');
+    expect(finalize).toHaveBeenCalledWith(expect.anything(), new UnpublishedWriteOutcome('access-revoked'));
   });
 });
