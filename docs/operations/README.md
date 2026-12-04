@@ -656,7 +656,7 @@ cone store, so only a clone that ran unreleased v21 code holds one. See
 
 One selection directory of the lane has reached the capacity of one stored
 record: a root of about 73,800 leaf ends with 64-character writer IDs, or a
-leaf of about 65,500 entries
+leaf of about 65,500 entries with 64-character writer IDs
 ([#1292](https://github.com/git-stunts/git-warp/issues/1292)). The fold
 returns `E_CONE_DIRECTORY_CAPACITY` and publishes nothing. The lane cone stays
 at its last basis, and the patch that would pass the limit stays in its writer

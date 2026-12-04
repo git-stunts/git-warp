@@ -14,12 +14,13 @@ import ConeIngestObstructed from '../../../../../src/domain/services/cone/ConeIn
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRecordOverBound from '../../../../../src/domain/services/cone/ConeRecordOverBound.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
+import MessageCodecError from '../../../../../src/domain/errors/MessageCodecError.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeSelectionDirectory from '../../../../../src/domain/services/cone/ConeSelectionDirectory.ts';
 import LaneConeScope from '../../../../../src/domain/services/cone/LaneConeScope.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
-import { CborCodec, requireBoundedCbor } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
+import { CborCodec, DEFAULT_DECODE_BOUND, MAX_CBOR_DECODE_BYTES, requireBoundedCbor } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 import { chunkOf, counterOfChunk, endsLeaf, entryOfChunk, writerChunks } from '../../../../helpers/selectionLeafChunks.ts';
@@ -28,11 +29,11 @@ const LANE = 'events';
 const HEAD = ConeBasisHead.forLane(LANE);
 /** The longest writer id a ref accepts (`MAX_WRITER_ID_LENGTH`), so each root end has the most bytes. */
 const LONG_WRITER = `w${'x'.repeat(63)}`;
-/** The shortest writer id, so each leaf entry has the fewest bytes and the item count binds first. */
-const SHORT_WRITER = 'a';
-/** The decode bound of every cone record: `MAX_CBOR_DECODE_BYTES` and the item ceiling of `CborCodec`. */
-const DECODE_BYTES = 5 * 1024 * 1024;
-const DECODE_ITEMS = 1_000_000;
+/** A short writer id, so each leaf entry has few bytes and the item count binds first. `MemoryConeFeed` names patches by the second character. */
+const SHORT_WRITER = 'ab';
+/** The decode bound of every cone record, as `CborCodec` exports it: the byte ceiling and the item ceiling. */
+const DECODE_BYTES = MAX_CBOR_DECODE_BYTES;
+const DECODE_ITEMS = DEFAULT_DECODE_BOUND.structureLimits.maxItems;
 /** Above 65,535 ends or entries, a CBOR array header has a fixed width, so each added end adds the same bytes and items. */
 const WIDE_ARRAY = 65_536;
 const codec = new ConeRecordCborCodec(new CborCodec());
@@ -56,6 +57,32 @@ function rootCapacity(): number {
 }
 const ROOT_CAPACITY = rootCapacity();
 
+/** The interior chunks of the short writer, enough for a tail past the item bound and the chunk after them. */
+const SHORT_CHUNKS = writerChunks(SHORT_WRITER, 170_000, 'interior');
+const SHORT_ENTRIES = SHORT_CHUNKS.map((chunk) => entryOfChunk(chunk));
+
+/**
+ * The most entries a tail of the short writer can hold and still decode,
+ * computed from the item count, which is linear in the entries above
+ * 65,535 because every entry encodes to the same items.
+ */
+function tailCapacity(): number {
+  const itemsOf = (count: number): number => itemCount(codec.encode(tailOf(SHORT_ENTRIES.slice(0, count), false)));
+  const first = itemsOf(WIDE_ARRAY);
+  const perEntry = itemsOf(WIDE_ARRAY + 1) - first;
+  return WIDE_ARRAY + Math.floor((DECODE_ITEMS - first) / perEntry);
+}
+const TAIL_CAPACITY = tailCapacity();
+
+/** The interior chunk at `position` of the short writer. */
+function shortChunk(position: number): OrdinalChunk {
+  const chunk = SHORT_CHUNKS[position];
+  if (chunk === undefined) {
+    throw new RangeError(`the fixture has no interior chunk at ${String(position)}`);
+  }
+  return chunk;
+}
+
 /** The first interior chunk of the long writer after `after`, in the same segment. */
 function interiorAfter(after: OrdinalChunk): OrdinalChunk {
   for (let index = after.index + 1; ; index += 1) {
@@ -75,7 +102,7 @@ function longEnd(position: number): OrdinalChunk {
   return end;
 }
 
-/** A node add of the long writer whose gapped dot counter opens `chunk`. */
+/** A node add of the chunk's writer whose gapped dot counter opens `chunk`. */
 function opensChunk(chunk: OrdinalChunk, node: string): NodeAdd {
   const counter = counterOfChunk(chunk.segment.index, chunk.index);
   return new NodeAdd(node, new Dot(chunk.segment.writerId, counter));
@@ -83,9 +110,14 @@ function opensChunk(chunk: OrdinalChunk, node: string): NodeAdd {
 
 /** A lane whose published basis holds a liveness directory with the root `ends` and an empty tail, and no folded writer. */
 async function laneAt(ends: readonly OrdinalChunk[]): Promise<{ store: InMemoryConeRecordStore; feed: MemoryConeFeed; ingest: ConeIngest }> {
+  return await laneWith([rootOf(ends), tailOf([], true)]);
+}
+
+/** A lane whose published basis holds the directory `records`, and no folded writer. */
+async function laneWith(records: Array<SelectionDirectoryLeaf | SelectionDirectoryRoot>): Promise<{ store: InMemoryConeRecordStore; feed: MemoryConeFeed; ingest: ConeIngest }> {
   const store = new InMemoryConeRecordStore();
   // A fold reads only the root, the tail and the leaves its changes land in; these changes land in the tail.
-  const root = await store.writeRecords(ConeRoot.empty(), [rootOf(ends), tailOf([], true)]);
+  const root = await store.writeRecords(ConeRoot.empty(), records);
   await store.publishBasis(HEAD, new ConeBasis(root, ConeFrontier.empty()), null);
   const feed = new MemoryConeFeed(LANE);
   return { store, feed, ingest: new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) }) };
@@ -161,25 +193,66 @@ describe('selection directory capacity (#1292 F-1, ruling A)', () => {
   });
 
   it('refuses a tail at the decode item bound that gapped interior chunks fill', () => {
-    const chunks = writerChunks(SHORT_WRITER, 170_000, 'interior');
-    const entries = chunks.map((chunk) => entryOfChunk(chunk));
-    const itemsOf = (count: number): number => itemCount(codec.encode(tailOf(entries.slice(0, count), false)));
-    const first = itemsOf(WIDE_ARRAY);
-    const perEntry = itemsOf(WIDE_ARRAY + 1) - first;
-    const capacity = WIDE_ARRAY + Math.floor((DECODE_ITEMS - first) / perEntry);
-    expect(capacity).toBe(166_664);
-    expect(codec.overBound(tailOf(entries.slice(0, capacity), false))).toBeNull();
-    const over = codec.overBound(tailOf(entries.slice(0, capacity + 1), false));
+    expect(TAIL_CAPACITY).toBe(166_664);
+    expect(codec.overBound(tailOf(SHORT_ENTRIES.slice(0, TAIL_CAPACITY), false))).toBeNull();
+    const over = codec.overBound(tailOf(SHORT_ENTRIES.slice(0, TAIL_CAPACITY + 1), false));
     expect(over?.reason).toContain('item count');
     expect(over?.encodedBytes).toBeLessThan(DECODE_BYTES);
   });
+
+  it('refuses the fold that grows the tail leaf past the bound, publishes nothing and keeps the history (atomic)', async () => {
+    // A tail without a root, full to the item bound: the next interior chunk of the writer lands in it and no boundary cuts it.
+    const full = tailOf(SHORT_ENTRIES.slice(0, TAIL_CAPACITY), false);
+    const { store, feed, ingest } = await laneWith([full]);
+    const before = await store.readBasis(HEAD);
+    const writesBefore = store.recordWrites;
+    feed.append(SHORT_WRITER, [opensChunk(shortChunk(TAIL_CAPACITY), 't')]);
+    const outcome = await ingest.advance();
+    const obstruction = outcome instanceof ConeIngestObstructed ? outcome.obstruction : null;
+    expect(obstruction).toBeInstanceOf(ConeDirectoryCapacityObstruction);
+    expect(obstruction?.code).toBe('E_CONE_DIRECTORY_CAPACITY');
+    const overBound = obstruction instanceof ConeDirectoryCapacityObstruction ? obstruction.overBound : null;
+    expect(overBound?.key.equals(full.key())).toBe(true);
+    expect(overBound?.reason).toContain('item count');
+    expect(obstruction instanceof ConeDirectoryCapacityObstruction ? obstruction.patchSha : null).toBe(feed.chains.get(SHORT_WRITER)?.[0]?.sha);
+    expect(await store.readBasis(HEAD)).toBe(before);
+    expect(store.recordWrites).toBe(writesBefore);
+    expect(store.retained(LANE)).toEqual([]);
+    expect(feed.chains.get(SHORT_WRITER)?.length).toBe(1);
+  });
+
+  it('the production decoder reads a record at the bound and refuses one past it, as the write check does', () => {
+    const atRoot = rootOf(LONG_ENDS.slice(0, ROOT_CAPACITY));
+    const atTail = tailOf(SHORT_ENTRIES.slice(0, TAIL_CAPACITY), false);
+    const readRoot = codec.decode(codec.encode(atRoot));
+    const readTail = codec.decode(codec.encode(atTail));
+    expect(readRoot instanceof SelectionDirectoryRoot && readRoot.equals(atRoot)).toBe(true);
+    expect(readTail instanceof SelectionDirectoryLeaf && readTail.equals(atTail)).toBe(true);
+    for (const over of [rootOf(LONG_ENDS.slice(0, ROOT_CAPACITY + 1)), tailOf(SHORT_ENTRIES.slice(0, TAIL_CAPACITY + 1), false)]) {
+      expect(codec.overBound(over)).not.toBeNull();
+      expect(decodeRefusal(codec.encode(over))).toBe('E_CBOR_DECODE_BOUNDS');
+    }
+  });
 });
+
+/** The code of the error the production decoder throws for `bytes`, or null when it reads them. */
+function decodeRefusal(bytes: Uint8Array): string | null {
+  try {
+    codec.decode(bytes);
+    return null;
+  } catch (error) {
+    if (error instanceof MessageCodecError) {
+      return error.code;
+    }
+    throw error;
+  }
+}
 
 /** The data items of `bytes` as the decoder counts them: the smallest item ceiling under which the decode bound admits them. */
 function itemCount(bytes: Uint8Array): number {
   const admits = (maxItems: number): boolean => {
     try {
-      requireBoundedCbor(bytes, undefined, { maxBytes: DECODE_BYTES, structureLimits: { maxContainerEntries: DECODE_ITEMS, maxDepth: 32, maxItems } });
+      requireBoundedCbor(bytes, undefined, { ...DEFAULT_DECODE_BOUND, structureLimits: { ...DEFAULT_DECODE_BOUND.structureLimits, maxItems } });
       return true;
     } catch {
       return false;

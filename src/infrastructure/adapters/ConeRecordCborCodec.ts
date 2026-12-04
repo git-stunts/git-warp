@@ -21,7 +21,7 @@ import { requireAdmittedEvent } from '../../domain/services/cone/ConeRecordValid
 import type CodecPort from '../../ports/CodecPort.ts';
 import MessageCodecError from '../../domain/errors/MessageCodecError.ts';
 import ConeRecordOverBound from '../../domain/services/cone/ConeRecordOverBound.ts';
-import { requireBoundedCbor } from '../codecs/CborCodec.ts';
+import { DEFAULT_DECODE_BOUND, requireBoundedCbor } from '../codecs/CborCodec.ts';
 import { decodeConcurrency, encodeConcurrency } from './ConeConcurrencyCborWire.ts';
 import { decodeSelectionRecord, encodeSelectionRecord, type SelectionRecord } from './ConeSelectionCborWire.ts';
 import { decodeReferenceRecord, encodeReferenceRecord } from './ConeReferenceCborWire.ts';
@@ -92,26 +92,25 @@ export default class ConeRecordCborCodec {
 
   /**
    * Why `decode` would refuse the encoding of `record`, or null when it
-   * reads back (#1292 F-1). The check is the default decode bound of
-   * `CborCodec`, the one every stored cone record is read under.
+   * reads back (#1292 F-1). The check and `decode` use one bound,
+   * `DEFAULT_DECODE_BOUND`, whichever codec is injected. Any throw of the
+   * check other than its own refusal is a defect, and is rethrown as it is.
    */
   overBound(record: ConeRecord): ConeRecordOverBound | null {
     const bytes = this.encode(record);
-    // Every refusal of the check goes through this factory; a defect that bypasses it leaves no reason, which the constructor refuses.
-    const refusals: string[] = [];
     try {
-      requireBoundedCbor(bytes, (reason) => {
-        refusals.push(reason);
-        return new MessageCodecError(reason, { code: OVER_BOUND, context: { reason } });
-      });
-    } catch {
-      return new ConeRecordOverBound({ key: record.key(), encodedBytes: bytes.byteLength, reason: refusals.join('; ') });
+      requireBoundedCbor(bytes, (reason) => new MessageCodecError(reason, { code: OVER_BOUND, context: { reason } }), DEFAULT_DECODE_BOUND);
+    } catch (error) {
+      if (error instanceof MessageCodecError && error.code === OVER_BOUND) {
+        return new ConeRecordOverBound({ key: record.key(), encodedBytes: bytes.byteLength, reason: error.message });
+      }
+      throw error;
     }
     return null;
   }
 
   decode(bytes: Uint8Array): ConeRecord {
-    const raw = this.#codec.decode<unknown>(bytes);
+    const raw = this.#codec.decodeWithin<unknown>(bytes, DEFAULT_DECODE_BOUND);
     const record = decodeReferenceRecord(raw, this.#references) ?? decodeElement(raw, this.#codec) ?? decodeIndexRecord(raw);
     if (record === null) {
       throw corrupt('does not decode as a cone record');

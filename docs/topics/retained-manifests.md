@@ -132,10 +132,10 @@ _Table 4. Selection geometry v1. Every block record has the same size, and the d
 | --- | --- | --- |
 | Root, 64-character writer ids | 73,842 ends, about 1.18 million entries at 16 per leaf | 5 MiB |
 | Root, shorter writer ids | Proportionally more ends, up to about 250,000 ends (4 data items each) | 1,000,000 items for ids of about 14 characters or fewer |
-| Leaf, 1-character writer id | 166,664 entries (6 data items each) | 1,000,000 items |
+| Leaf, 2-character writer id | 166,664 entries (6 data items each) | 1,000,000 items |
 | Leaf, 64-character writer ids | about 65,500 entries | 5 MiB |
 
-_Table 5a. Capacity of one directory record (`ConeDirectoryCapacity.test.ts` checks the first and third rows at the exact bound and one past it)._
+_Table 5a. Capacity of one directory record (`ConeDirectoryCapacity.test.ts` checks the first and third rows at the exact bound and one past it, with the write check and the decoder, and folds a root and a tail leaf past them)._
 
 Directory capacity is not graph cardinality. A directory entry is one chunk of 65,536 counters of one writer in one index, not one element. With counters that rise one by one, as the local dot mint issues them, 1.18 million entries in one index need about 77 billion dots in it, for example 4,096 writers with 288 full chunks each. Ordinary supported workloads do not reach that. A writer chain that carries dot counters with gaps can: the fold and the op checks require only a positive safe integer counter, so one op can open a new chunk. A peer that picks its chunks can fill a root with about 74,000 ops, each a boundary, or one tail with about 65,500 ops, none a boundary. Without picking, about 1.18 million ops fill a root. Sync admits such a chain, and from that patch on the lane cone refuses. #1344 records this evidence.
 
