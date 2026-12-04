@@ -137,7 +137,8 @@ describe('Docker source context', () => {
         ? ['package.json', 'package-lock.json'].map((name) => source.replace('package*.json', name))
         : [source];
       for (const path of paths) {
-        expect(path === 'patches' ? hashed.includes('"$ROOT/patches"') : hashed.includes(path), path).toBe(true);
+        // patches/ is listed from the index; the other inputs are named one by one.
+        expect(path === 'patches' ? hashed.includes('ls-files -z --cached -- patches') : hashed.includes(path), path).toBe(true);
       }
     }
     expect(hashed).toContain('docker/Dockerfile.node22-slim');

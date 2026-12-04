@@ -52,7 +52,12 @@ case "$1" in
     echo fixture-container
     ;;
   image) [[ "$2" == inspect && "$3" == git-warp-deps:* ]];;
-  run) [[ "$*" == *" git-warp-deps:"* ]]; echo fixture-container;;
+  run)
+    [[ "$*" == *" git-warp-deps:"* ]]
+    # Docker created the container but could not start it.
+    if [[ "\${FAIL_RUN:-0}" == 1 ]]; then echo 'cannot start container' >&2; exit 125; fi
+    echo fixture-container
+    ;;
   exec)
     if [[ "$3" == bash && "$4" == scripts/PrepareDockerWorkspace.sh ]]; then exit 0; fi
     if [[ "$3" == mkdir ]]; then mkdir -p "$COPIED/\${5#/app/}"; exit; fi
@@ -96,7 +101,7 @@ esac
 
 function run(input: ReturnType<typeof fixture>, entries: string[], status = 0,
   options = { updateRatchet: false, sourceHistory: false, concurrentEdit: false, signal: false },
-  route: 'local' | 'ci' = 'local') {
+  route: 'local' | 'ci' = 'local', extraEnv: Record<string, string> = {}) {
   return spawnSync(shell, [join(input.root, 'scripts/RunDockerTestContainer.sh'),
     options.sourceHistory ? '1' : '0', options.updateRatchet ? '1' : '0',
     String(entries.length + 1), 'none', ...entries, '--', 'fixture-command'], {
@@ -105,7 +110,7 @@ function run(input: ReturnType<typeof fixture>, entries: string[], status = 0,
       ROOT: input.root, COPIED: input.copied, TRACE: join(input.directory, 'trace'),
       EXEC_STATUS: String(status), CHANGE_HOST_CONFIG: options.concurrentEdit ? '1' : '0',
       SIGNAL: options.signal ? '1' : '0', GIT_WARP_DEPS_LOCK_DIR: input.directory,
-      GIT_WARP_DOCKER_GHA_CACHE: route === 'ci' ? '1' : '0' },
+      GIT_WARP_DOCKER_GHA_CACHE: route === 'ci' ? '1' : '0', ...extraEnv },
   });
 }
 
@@ -199,6 +204,19 @@ exit 73
     // prepare it, run, export, then remove only the container.
     expect(readFileSync(join(input.directory, 'trace'), 'utf8').trim().split('\n'))
       .toEqual(['image', 'run', 'cp', 'exec', 'exec', 'stop', 'cp', 'rm']);
+    expect(existsSync(join(input.copied, 'removed'))).toBe(true);
+  });
+
+  it('removes a job container that docker run created but could not start', () => {
+    const input = fixture();
+    const result = run(input, [], 0,
+      { updateRatchet: false, sourceHistory: false, concurrentEdit: false, signal: false },
+      'local', { FAIL_RUN: '1' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('cannot start container');
+    // No copy, prepare or export: only the removal of whatever docker run left behind.
+    expect(readFileSync(join(input.directory, 'trace'), 'utf8').trim().split('\n'))
+      .toEqual(['image', 'run', 'stop', 'rm']);
     expect(existsSync(join(input.copied, 'removed'))).toBe(true);
   });
 

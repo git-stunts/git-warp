@@ -13,14 +13,21 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 lock_root=${GIT_WARP_DEPS_LOCK_DIR:-/tmp}
 lock_wait=${GIT_WARP_DEPS_LOCK_WAIT:-1800}
-[[ "$lock_wait" =~ ^[0-9]+$ ]]
+[[ "$lock_wait" =~ ^[0-9]+$ ]] || { echo "GIT_WARP_DEPS_LOCK_WAIT is not a whole number of seconds" >&2; exit 1; }
+lock_wait=$((10#$lock_wait))
+# A lock directory with no owner file is a lock whose creator died between mkdir and the
+# owner write. Once it is older than this many minutes, it is taken over like a dead owner's.
+ownerless_minutes=1
 
-# The inputs of the `deps` stage. Keep in step with its COPY lines.
+# The inputs of the `deps` stage. Keep in step with its COPY lines. patches/ comes from the
+# index, like the test context, so untracked or ignored files never enter the shared image.
 inputs=(docker/Dockerfile.node22-slim package.json package-lock.json
   scripts/TrailerCodecDeclarationInstaller.ts scripts/setup-hooks.ts
   test/fixtures/v20-reader/package.json test/fixtures/v20-reader/package-lock.json)
-while IFS= read -r -d '' path; do inputs+=("${path#"$ROOT"/}"); done \
-  < <(find "$ROOT/patches" -type f -print0 | LC_ALL=C sort -z)
+patch_list=$(mktemp)
+git -C "$ROOT" ls-files -z --cached -- patches > "$patch_list" || { rm -f "$patch_list"; exit 1; }
+while IFS= read -r -d '' path; do inputs+=("$path"); done < "$patch_list"
+rm -f "$patch_list"
 
 manifest=$(for path in "${inputs[@]}"; do
   [[ -f "$ROOT/$path" && ! -L "$ROOT/$path" ]] || { echo "Missing dependency input: $path" >&2; exit 1; }
@@ -46,21 +53,41 @@ trap release EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Succeeds when the lock is stale: its owner process has ended, or it has had no owner for
+# longer than ownerless_minutes.
+lock_is_stale() {
+  local owner=$1
+  if [[ "$owner" =~ ^[0-9]+$ ]]; then
+    # kill -0 also fails for a live process that this user may not signal; ps sees it.
+    if kill -0 "$owner" 2>/dev/null || ps -p "$owner" >/dev/null 2>&1; then return 1; fi
+    return 0
+  else
+    [[ -z "$owner" && -n "$(find "$lock" -maxdepth 0 -mmin +"$ownerless_minutes" 2>/dev/null)" ]]
+  fi
+}
+
+# Moves a stale lock aside and removes it. Rename, then confirm that the renamed lock is
+# still the stale one, so a lock that another waiter took over in between is put back.
+# Two waiters can still both take over one stale lock and build once each; both builds
+# produce the same tag from the same inputs, so the cost is time, not correctness.
+take_over() {
+  local owner=$1 stale="$lock.stale.$$"
+  mv "$lock" "$stale" 2>/dev/null || return 1
+  if [[ "$(cat "$stale/owner" 2>/dev/null || true)" == "$owner" ]]; then
+    echo "Took over the dependency image lock of ${owner:+ended process }${owner:-a creator that never recorded its owner}" >&2
+    rm -rf "$stale"
+    return 0
+  fi
+  mv "$stale" "$lock" 2>/dev/null || rm -rf "$stale"
+  return 1
+}
+
 waited=0
 until mkdir "$lock" 2>/dev/null; do
   owner=$(cat "$lock/owner" 2>/dev/null || true)
-  if [[ "$owner" =~ ^[0-9]+$ ]] && ! kill -0 "$owner" 2>/dev/null; then
-    # Rename, then confirm the renamed lock is the stale one: a plain rm could remove
-    # a lock that another waiter took over between the owner read and the removal.
-    stale="$lock.stale.$$"
-    if mv "$lock" "$stale" 2>/dev/null; then
-      if [[ "$(cat "$stale/owner" 2>/dev/null || true)" == "$owner" ]]; then
-        echo "Took over the dependency image lock of ended process $owner" >&2
-        rm -rf "$stale"
-      else
-        mv "$stale" "$lock" 2>/dev/null || rm -rf "$stale"
-      fi
-    fi
+  # A takeover that fails (the lock cannot be renamed, or changed hands) falls through to
+  # the bounded wait below, so the loop never spins without counting.
+  if lock_is_stale "$owner" && take_over "$owner"; then
     continue
   fi
   if (( waited >= lock_wait )); then

@@ -18,9 +18,10 @@ shift
 project="git-warp-test-$$"
 container="$project-run"
 compose=(docker compose --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
-# CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
-# CI builds the whole test image through Compose. Local runs reuse the shared dependency
-# image (scripts/DockerDepsImage.sh) and copy this checkout into a per-job container.
+# The CI workflow sets this after configuring Buildx and the Actions cache runtime (see the
+# override file); that route builds the whole test image through Compose. Every other run,
+# including the release workflows, reuses the shared dependency image
+# (scripts/DockerDepsImage.sh) and copies this checkout into a per-job container.
 if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
   compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
   local_image=0
@@ -29,6 +30,7 @@ else
 fi
 scratch=$(mktemp -d)
 created=0
+launching=0
 orchestration_started=0
 exec_pid=''
 validate_path() {
@@ -76,6 +78,12 @@ cleanup() {
   if [[ -n "$exec_pid" ]]; then
     kill "$exec_pid" 2>/dev/null || true
     wait "$exec_pid" 2>/dev/null || true
+  fi
+  if [[ "$created" != 1 && "$launching" == 1 ]]; then
+    # docker run can create the container and then fail to start it, or be interrupted after
+    # creating it. Remove it if it exists; a missing container is not an error here.
+    docker stop --time 10 "$container" >/dev/null 2>&1 || true
+    docker rm "$container" >/dev/null 2>&1 || true
   fi
   if [[ "$created" == 1 ]]; then
     docker stop --time 10 "$container" >/dev/null || {
@@ -159,6 +167,7 @@ if [[ "$local_image" == 1 ]]; then
   deps_image=$(bash "$ROOT/scripts/DockerDepsImage.sh")
   # The job container is the only place this checkout's source lives; cleanup removes it
   # and keeps the shared image for the next job.
+  launching=1
   docker run --detach --init --name "$container" "$deps_image" sleep infinity >/dev/null
   created=1
   docker cp "$context/." "$container:/app/"

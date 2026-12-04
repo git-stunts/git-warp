@@ -109,9 +109,31 @@ for each local run:
    cleanup trap stops and removes the container, so no project source
    survives the run.
 
-The GitHub Actions cache route (`GIT_WARP_DOCKER_GHA_CACHE=1`) and the memory
-witnesses still build the full `test` stage through Compose or
-`docker build`.
+The CI workflow's Actions cache route (`GIT_WARP_DOCKER_GHA_CACHE=1`) and the
+memory witnesses still build the full `test` stage through Compose or
+`docker build`. The release workflows do not set that variable, so they take
+the shared-image route. On a fresh runner that builds `deps` once.
+
+`patches/` enters the hash and the image from the index, like the test
+context. An untracked patch is not used until it is staged.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `GIT_WARP_DEPS_LOCK_DIR` | `/tmp` | Directory of the build lock `git-warp-deps-<hash>.lock` |
+| `GIT_WARP_DEPS_LOCK_WAIT` | `1800` | Seconds a run waits for another run's build before it fails |
+
+_Table 1. Shared dependency image settings._
+
+A lock is stale when its owner process has ended, or when it has had no owner
+file for more than one minute. A run takes over a stale lock. If the lock
+cannot be moved aside, the run keeps waiting until the bound, then fails with
+`Timed out after <n>s waiting for the dependency image lock <path>`. To recover
+by hand, confirm that no `DockerDepsImage.sh` process is running, then remove
+that lock directory.
+
+Each change to a `deps` input adds an image of about 3 GB. The runner never
+deletes one. List them with `docker image ls git-warp-deps` and remove old
+tags with `docker image rm git-warp-deps:<tag>`.
 
 ## Alternatives considered
 

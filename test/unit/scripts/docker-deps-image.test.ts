@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -20,6 +20,9 @@ function fixture() {
   const images = join(directory, 'images');
   for (const path of [root, commands, images]) mkdirSync(path, { recursive: true });
   seedDockerRunner(root);
+  // patches/ is read from the index, like the test context.
+  execFileSync('git', ['init', '-q', root]);
+  execFileSync('git', ['-C', root, 'add', 'patches/README.md']);
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'src/source.ts'), 'export const source = 1;\n');
   // The controlled docker keeps one file per built image, and logs each build's
@@ -63,6 +66,16 @@ function resolveImage(input: Fixture, extra: Record<string, string> = {}) {
     { encoding: 'utf8', timeout: 15000, env: environment(input, extra) });
 }
 
+/** Builds once to learn the tag, forgets the image, then holds its lock with the given owner text (null: no owner file). */
+function heldLock(input: Fixture, owner: string | null): { lock: string; tag: string } {
+  const tag = resolveImage(input).stdout.trim();
+  rmSync(join(input.images, tag));
+  const lock = join(input.directory, `git-warp-deps-${tag.split(':')[1] ?? ''}.lock`);
+  mkdirSync(lock);
+  if (owner !== null) writeFileSync(join(lock, 'owner'), owner);
+  return { lock, tag };
+}
+
 function builds(input: Fixture): string[] {
   if (!existsSync(input.trace)) return [];
   return readFileSync(input.trace, 'utf8').trim().split('\n').filter((line) => line.startsWith('build '));
@@ -96,6 +109,13 @@ describe('shared Docker dependency image', () => {
     writeFileSync(join(input.root, 'src/source.ts'), 'export const source = 2;\n');
     writeFileSync(join(input.root, 'scripts/OtherTool.ts'), 'export {};\n');
     expect(resolveImage(input).stdout.trim()).toBe(tag);
+    // An untracked patch stays out of the hash (and so out of the image) until it is staged.
+    writeFileSync(join(input.root, 'patches/local.patch'), 'untracked\n');
+    expect(resolveImage(input).stdout.trim()).toBe(tag);
+    execFileSync('git', ['-C', input.root, 'add', 'patches/local.patch']);
+    const staged = resolveImage(input).stdout.trim();
+    expect(staged).not.toBe(tag);
+    expect(readFileSync(join(input.images, `${staged}.context`), 'utf8')).toContain('./patches/local.patch');
 
     for (const path of ['package-lock.json', 'patches/README.md', 'docker/Dockerfile.node22-slim',
       'test/fixtures/v20-reader/package.json', 'scripts/setup-hooks.ts']) {
@@ -150,17 +170,59 @@ describe('shared Docker dependency image', () => {
 
   it('stops waiting for a live lock after its bound and builds nothing', () => {
     const input = fixture();
-    const tag = resolveImage(input).stdout.trim();
-    rmSync(join(input.images, tag));
-    const lock = join(input.directory, `git-warp-deps-${tag.split(':')[1] ?? ''}.lock`);
-    mkdirSync(lock);
-    writeFileSync(join(lock, 'owner'), `${process.pid}\n`);
+    const { lock } = heldLock(input, `${process.pid}\n`);
 
-    const result = resolveImage(input, { GIT_WARP_DEPS_LOCK_WAIT: '1' });
+    const result = resolveImage(input, { GIT_WARP_DEPS_LOCK_WAIT: '0' });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Timed out after 1s waiting for the dependency image lock');
+    expect(result.stderr).toContain('Timed out after 0s waiting for the dependency image lock');
     expect(builds(input)).toHaveLength(1);
     expect(existsSync(lock)).toBe(true);
+  });
+
+  it('takes over a lock that never recorded an owner once it is old, and waits on a fresh one', () => {
+    const fresh = fixture();
+    const { lock: freshLock } = heldLock(fresh, null);
+    const waiting = resolveImage(fresh, { GIT_WARP_DEPS_LOCK_WAIT: '0' });
+    expect(waiting.status).toBe(1);
+    expect(waiting.stderr).toContain('Timed out after 0s');
+    expect(existsSync(freshLock)).toBe(true);
+
+    const old = fixture();
+    const { lock, tag } = heldLock(old, null);
+    const longAgo = new Date(0);
+    utimesSync(lock, longAgo, longAgo);
+    const result = resolveImage(old, { GIT_WARP_DEPS_LOCK_WAIT: '0' });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain('Took over the dependency image lock of a creator that never recorded its owner');
+    expect(existsSync(join(old.images, tag))).toBe(true);
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  it('keeps the wait bounded when a stale lock cannot be moved aside', () => {
+    const input = fixture();
+    const { lock } = heldLock(input, `${ENDED_PID}\n`);
+    const refusingMove = join(input.commands, 'mv');
+    writeFileSync(refusingMove, `#!${shell}\nexit 1\n`);
+    chmodSync(refusingMove, 0o755);
+
+    const result = resolveImage(input, { GIT_WARP_DEPS_LOCK_WAIT: '0' });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Timed out after 0s waiting for the dependency image lock');
+    expect(existsSync(lock)).toBe(true);
+  });
+
+  it('refuses a lock wait that is not a whole number of seconds and reads leading zeros as decimal', () => {
+    const input = fixture();
+    const refused = resolveImage(input, { GIT_WARP_DEPS_LOCK_WAIT: 'soon' });
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('GIT_WARP_DEPS_LOCK_WAIT is not a whole number of seconds');
+    expect(builds(input)).toHaveLength(0);
+
+    // Bash arithmetic would read 08 as a bad octal number and stop the script.
+    const decimal = resolveImage(input, { GIT_WARP_DEPS_LOCK_WAIT: '08' });
+    expect(decimal.status, decimal.stderr).toBe(0);
+    expect(builds(input)).toHaveLength(1);
   });
 
   it('never deletes an image', () => {
