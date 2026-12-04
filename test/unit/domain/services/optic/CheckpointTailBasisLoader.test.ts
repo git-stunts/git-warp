@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import CheckpointTailBasisLoader from '../../../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
 import type CheckpointTailOpticSource from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
-import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
 
 describe('CheckpointTailBasisLoader', () => {
   it('reuses an immutable captured basis but reloads a live basis', async () => {
@@ -21,10 +20,9 @@ describe('CheckpointTailBasisLoader', () => {
         stateHash: 'state',
       }),
     );
-    const loadCheckpoint = vi.fn(async () => Object.freeze({ state: WarpState.empty() }));
     const readCheckpointSha = vi.fn(async () => checkpointSha);
     const source = {
-      _checkpointStore: { loadBasis, loadCheckpoint },
+      _checkpointStore: { loadBasis },
       _indexStore: {
         readShardReferences: vi.fn(),
       },
@@ -48,7 +46,5 @@ describe('CheckpointTailBasisLoader', () => {
 
     expect(readCheckpointSha).toHaveBeenCalledTimes(3);
     expect(loadBasis).toHaveBeenCalledTimes(3);
-    // The owned-reference check loads the full checkpoint state once per checkpoint SHA (#1310).
-    expect(loadCheckpoint).toHaveBeenCalledTimes(1);
   });
 });

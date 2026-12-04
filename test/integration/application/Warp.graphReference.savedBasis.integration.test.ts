@@ -1,13 +1,14 @@
 /**
- * #1310 (F-28 and F-29 of PR #1272, ruling issuecomment-7414903894): reads
- * over saved checkpoint and cone bases refuse owned graph reference facts
- * while owned admission is closed.
+ * #1310 (F-28 and F-29 of PR #1272, rulings issuecomment-7414903894 and
+ * issuecomment-7420032234): reads over saved checkpoint and cone bases
+ * refuse owned graph reference facts while owned admission is closed.
  *
- * - Checkpoint bases: the first legacy checkpoint-tail read of a checkpoint
- *   SHA loads the whole checkpoint state once, caches the verdict for its
- *   source, and refuses when the state holds an owned fact. Later reads of
- *   the same SHA load no state again. This is a whole-state check, not a
- *   bounded one; #814 removes it with the legacy checkpoint path.
+ * - Checkpoint bases: checkpoint creation writes the `eg-owned-references`
+ *   trailer in the checkpoint commit when the state holds an owned fact. The
+ *   legacy checkpoint-tail read refuses a marked checkpoint from its bounded
+ *   basis and never loads checkpoint state. A closed runtime cannot write an
+ *   unmarked checkpoint over owned history. #814 removes the mark with the
+ *   legacy checkpoint path.
  * - Cone bases: a basis that an open fold published carries an owned mark in
  *   its Git tree, and a closed cone advance refuses it.
  *
@@ -78,8 +79,16 @@ async function seededRepository(label: string): Promise<Repository> {
   return repository;
 }
 
-/** Commits, from an open-gate runtime, one owned attach on HUB, materializes, and checkpoints the state that holds it. */
-async function checkpointOwnedFact(repository: Repository): Promise<void> {
+/** Commits, from an open-gate runtime, one owned attach on HUB, and checkpoints the state that holds it; the checkpoint SHA. */
+async function checkpointOwnedFact(repository: Repository): Promise<string> {
+  const producer = await commitOwnedAttach(repository);
+  await producer.materialize();
+  expect(producer._cachedState?.references.facts().facts()).toHaveLength(1);
+  return await producer.createCheckpoint();
+}
+
+/** Commits, from an open-gate runtime, one owned attach on HUB; the producer. */
+async function commitOwnedAttach(repository: Repository): Promise<RuntimeHost> {
   const producer = await gitRuntime(repository, 'mallory', OPEN_ADMISSION);
   await producer.materialize();
   const state = producer._cachedState ?? WarpState.empty();
@@ -90,9 +99,7 @@ async function checkpointOwnedFact(repository: Repository): Promise<void> {
   });
   builder.attachReference(NodeRecord.fromLegacyNodeId(HUB), 'child', OwnedGraphReference.of({ graph: 'team/child', commitment: 'ab'.repeat(32) }));
   await builder.commit();
-  await producer.materialize();
-  expect(producer._cachedState?.references.facts().facts()).toHaveLength(1);
-  await producer.createCheckpoint();
+  return producer;
 }
 
 /** Opens the lane's cone basis on the Git store, as the write path composes it, and runs `use` on it. */
@@ -140,22 +147,56 @@ it('refuses the legacy checkpoint-tail Observer read over a checkpoint that an o
   expect((await opened.node(HUB).prop('status').read()).value).toBe(STATUS);
 });
 
-it('loads the whole checkpoint state once per checkpoint SHA, not on every read (a legacy whole-state check, #814 removes it)', async () => {
-  const repository = await seededRepository('graph-reference-saved-checkpoint-count');
-  const writer = await gitRuntime(repository, 'alice');
-  await writer.materialize();
-  await writer.createCheckpoint();
+it('marks the checkpoint at creation, and refuses it on the bounded read without loading checkpoint state', async () => {
+  const repository = await seededRepository('graph-reference-saved-checkpoint-mark');
+  const checkpointSha = await checkpointOwnedFact(repository);
+  expect(await repository.persistence.showNode(checkpointSha)).toContain('eg-owned-references: held');
 
   const reader = await gitRuntime(repository, 'reader');
   const fullLoads = vi.spyOn(reader._checkpointStore, 'loadCheckpoint');
   const basisLoads = vi.spyOn(reader._checkpointStore, 'loadBasis');
   const optic = new WorldlineOptic({ source: reader });
   for (let read = 0; read < CHECKPOINT_READS; read += 1) {
+    await expect(optic.node(HUB).prop('status').read()).rejects.toMatchObject(ADMISSION_CLOSED);
+  }
+
+  expect(fullLoads).not.toHaveBeenCalled();
+  expect(basisLoads).toHaveBeenCalledTimes(CHECKPOINT_READS);
+});
+
+it('reads an unmarked checkpoint on the bounded read without loading checkpoint state', async () => {
+  const repository = await seededRepository('graph-reference-saved-checkpoint-unmarked');
+  const writer = await gitRuntime(repository, 'alice');
+  await writer.materialize();
+  const checkpointSha = await writer.createCheckpoint();
+  expect(await repository.persistence.showNode(checkpointSha)).not.toContain('eg-owned-references');
+
+  const reader = await gitRuntime(repository, 'reader');
+  const fullLoads = vi.spyOn(reader._checkpointStore, 'loadCheckpoint');
+  const optic = new WorldlineOptic({ source: reader });
+  for (let read = 0; read < CHECKPOINT_READS; read += 1) {
     expect((await optic.node(HUB).prop('status').read()).value).toBe(STATUS);
   }
 
-  expect(fullLoads).toHaveBeenCalledTimes(1);
-  expect(basisLoads).toHaveBeenCalledTimes(CHECKPOINT_READS);
+  expect(fullLoads).not.toHaveBeenCalled();
+});
+
+/**
+ * Why an unmarked checkpoint holds no owned fact. Before #1272 no patch
+ * could carry an owned attach. From #1272 on, a runtime with the default
+ * (closed) admission refuses owned history when it materializes, and it
+ * checkpoints only its materialized state, so it cannot write a checkpoint
+ * that holds an owned fact. Only a runtime whose admission is opened by
+ * internal injection can, and from this repair on it marks the checkpoint.
+ */
+it('cannot write a checkpoint over owned history while admission is closed, so it writes no unmarked owned checkpoint', async () => {
+  const repository = await seededRepository('graph-reference-saved-checkpoint-closed-writer');
+  await commitOwnedAttach(repository);
+
+  const closed = await gitRuntime(repository, 'closed-writer');
+  await expect(closed.materialize()).rejects.toMatchObject(ADMISSION_CLOSED);
+  await expect(closed.createCheckpoint()).rejects.toMatchObject({ code: 'E_NO_STATE' });
+  expect(await closed._checkpointStore.resolveHead(LANE)).toBeNull();
 });
 
 it('refuses both saved bases of a store that holds an open checkpoint and an open cone basis (F-28, F-29)', async () => {

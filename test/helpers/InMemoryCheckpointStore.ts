@@ -123,6 +123,9 @@ export default class InMemoryCheckpointStore extends CheckpointStorePort {
       indexShardHandles: checkpoint.indexShardHandles,
       indexRoot: null,
       propertyRoot: null,
+      // The in-memory store has no commit message; it derives the #1310 mark
+      // from the same ownership facts that the Git adapter marks at creation.
+      ownedReferences: checkpoint.state.references.facts().size > 0 ? 'held' : 'none',
     });
   }
 

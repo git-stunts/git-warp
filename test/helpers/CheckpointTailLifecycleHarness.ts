@@ -41,7 +41,7 @@ import type { PropValue } from '../../src/domain/types/PropValue.ts';
 import { EventId } from '../../src/domain/utils/EventId.ts';
 import defaultCodec from '../../src/infrastructure/codecs/CborCodec.ts';
 import ArtifactStagingPort from '../../src/ports/ArtifactStagingPort.ts';
-import type { CheckpointBasis, CheckpointData } from '../../src/ports/CheckpointStorePort.ts';
+import type { CheckpointBasis } from '../../src/ports/CheckpointStorePort.ts';
 import type CodecPort from '../../src/ports/CodecPort.ts';
 import InMemoryCheckpointStore from './InMemoryCheckpointStore.ts';
 import MockIndexStorage from './MockIndexStorage.ts';
@@ -306,24 +306,16 @@ class UnusedStaging extends ArtifactStagingPort {
   }
 }
 
-/** One checkpoint: its bounded basis and, as a real store keeps it, its full state (#1310 loads it once per SHA). */
 class HarnessCheckpointStore extends InMemoryCheckpointStore {
   readonly #basis: CheckpointBasis;
-  readonly #state: WarpState;
 
-  constructor(basis: CheckpointBasis, state: WarpState) {
+  constructor(basis: CheckpointBasis) {
     super();
     this.#basis = basis;
-    this.#state = state;
   }
 
   override async loadBasis(): Promise<CheckpointBasis> {
     return this.#basis;
-  }
-
-  override async loadCheckpoint(): Promise<CheckpointData> {
-    const { frontier, stateHash, schema, indexShardHandles, indexRoot, propertyRoot } = this.#basis;
-    return { state: this.#state, frontier, stateHash, schema, appliedVV: null, indexShardHandles, indexRoot, propertyRoot };
   }
 }
 
@@ -350,7 +342,8 @@ class HarnessSource extends CheckpointTailOpticSource {
       indexShardHandles: Object.freeze({}),
       indexRoot: options.roots.indexRoot,
       propertyRoot: options.roots.propertyRoot,
-    }, replay(stepsOf(options.scenario.checkpoint)));
+      ownedReferences: 'none',
+    });
   }
 
   discoverWriters(): Promise<string[]> {

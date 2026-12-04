@@ -14,7 +14,7 @@ import CheckpointBasisManifest, {
   CheckpointBasisShardRootMap,
   CheckpointBasisSupportPosture,
 } from './CheckpointBasisManifest.ts';
-import CheckpointOwnedReferenceCheck from './CheckpointOwnedReferenceCheck.ts';
+import CheckpointTailAdmissionBinding from './CheckpointTailAdmissionBinding.ts';
 import type CheckpointTailOpticSource from './CheckpointTailOpticSource.ts';
 
 export type CheckpointTailShardIdentityMap = {
@@ -89,8 +89,7 @@ export default class CheckpointTailBasisLoader {
     if (!isCurrentCheckpointSchema(basis.schema)) {
       throwNoBoundedBasis(this._source.graphName, 'checkpoint-without-index-tree');
     }
-    // Whole-state, legacy-only owned-reference check (#1310); #814 removes it with this path.
-    await CheckpointOwnedReferenceCheck.require(this._source, checkpointSha);
+    this._requireAdmittedMark(checkpointSha, basis);
     const shards = await loadBasisShards(this._source, basis);
     if (shardReferenceCount(shards) === 0) {
       throwNoBoundedBasis(this._source.graphName, 'checkpoint-missing-index-shards');
@@ -111,6 +110,22 @@ export default class CheckpointTailBasisLoader {
         throwNoBoundedBasis(this._source.graphName, 'checkpoint-without-index-tree');
       }
       throw error;
+    }
+  }
+
+  /**
+   * #1310: refuses a checkpoint marked at creation as holding owned graph
+   * reference facts while owned admission is closed. It reads only the mark
+   * on the bounded basis, never the checkpoint state. #814 removes the mark
+   * with this legacy path.
+   */
+  private _requireAdmittedMark(checkpointSha: string, basis: CheckpointBasis): void {
+    if (basis.ownedReferences !== 'held') {
+      return;
+    }
+    const refusal = CheckpointTailAdmissionBinding.of(this._source).markObstruction(`checkpoint ${checkpointSha}`);
+    if (refusal !== null) {
+      throw refusal.toError();
     }
   }
 

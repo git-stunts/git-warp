@@ -14,6 +14,7 @@ import CheckpointStorePort, {
   type CheckpointBasis,
   type CheckpointData,
   type CheckpointMetadata,
+  type CheckpointOwnedReferences,
   type CheckpointRecord,
   type PublishedCheckpoint,
 } from '../../ports/CheckpointStorePort.ts';
@@ -72,6 +73,17 @@ type CheckpointLayout = {
 };
 
 const EMPTY_INDEX_SHARD_HANDLES = Object.freeze({});
+const OWNED_REFERENCES_HELD: CheckpointOwnedReferences = 'held';
+const OWNED_REFERENCES_NONE: CheckpointOwnedReferences = 'none';
+
+/**
+ * The #1310 owned-references mark for a checkpoint commit. It follows the
+ * grow-only ownership facts of the state, not its visible property values.
+ */
+function ownedReferencesMark(record: CheckpointRecord): { ownedReferences?: 'held' } {
+  return record.state.references.facts().size > 0 ? { ownedReferences: 'held' } : {};
+}
+
 // git-cas PublicationService bounds each publication to 64 direct parents.
 const MAX_CHECKPOINT_PARENTS = 64;
 
@@ -122,6 +134,9 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
       schema: CURRENT_CHECKPOINT_SCHEMA,
       checkpointVersion: CHECKPOINT_STORAGE_FORMAT,
       bundleHandle,
+      // #1310: the mark goes in the checkpoint commit itself, so the bounded
+      // basis reads it without a state decode. #814 removes it.
+      ...ownedReferencesMark(record),
     });
     const publication = await this.#cas.publications.commit({
       root,
@@ -210,6 +225,7 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
       indexShardHandles: EMPTY_INDEX_SHARD_HANDLES,
       indexRoot: layout.indexRoot,
       propertyRoot: layout.propertyRoot,
+      ownedReferences: layout.metadata.ownedReferences === undefined ? OWNED_REFERENCES_NONE : OWNED_REFERENCES_HELD,
     });
   }
 

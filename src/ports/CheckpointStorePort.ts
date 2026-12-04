@@ -40,6 +40,14 @@ export interface CheckpointData {
   propertyRoot: BundleHandle | null;
 }
 
+/**
+ * Whether a checkpoint was marked at creation as holding owned graph
+ * reference facts (#1310). `held` comes from the checkpoint commit message
+ * alone; `none` means the commit carries no mark. #814 removes the mark with
+ * the legacy checkpoint-tail path.
+ */
+export type CheckpointOwnedReferences = 'held' | 'none';
+
 /** Bounded checkpoint support needed to prepare an optic basis. */
 export interface CheckpointBasis {
   checkpointSha: string;
@@ -49,6 +57,7 @@ export interface CheckpointBasis {
   indexShardHandles: Readonly<Record<string, AssetHandle>>;
   indexRoot: BundleHandle | null;
   propertyRoot: BundleHandle | null;
+  ownedReferences: CheckpointOwnedReferences;
 }
 
 /** Metadata readable without opening checkpoint state or index payloads. */

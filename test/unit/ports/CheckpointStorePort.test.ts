@@ -65,6 +65,7 @@ describe('CheckpointStorePort', () => {
         indexShardHandles: {},
         indexRoot: null,
         propertyRoot: null,
+        ownedReferences: 'none',
         };
       }
       async publishCoverage() { return 'coverage-sha'; }

@@ -1,8 +1,9 @@
 /**
- * #1310 maintainer ruling: the checkpoint owned-reference check loads the
- * whole checkpoint state, which no cache makes bounded. It stays confined to
- * the legacy checkpoint-tail basis loader, which #814 deletes. No cone read
- * path and no cone-backed Optic read path may reach it.
+ * #1310 maintainer ruling (issuecomment-7420032234): the checkpoint
+ * owned-references mark check stays on the legacy checkpoint-tail basis
+ * loader, which #814 deletes with the mark. No cone read path and no
+ * cone-backed Optic read path may reach that loader, and no other domain
+ * module reads the checkpoint mark.
  *
  * The walk follows every relative static, type and literal dynamic import,
  * so it over-approximates what can run: a module that it does not reach
@@ -16,8 +17,9 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../../../', import.meta.url));
-const CHECK = 'src/domain/services/optic/CheckpointOwnedReferenceCheck.ts';
 const LEGACY_LOADER = 'src/domain/services/optic/CheckpointTailBasisLoader.ts';
+/** The held value of `CheckpointBasis.ownedReferences`, as domain code compares it. */
+const HELD_MARK = /'held'/u;
 
 /** Entry modules of the cone read, cone write and cone-backed Optic read paths. */
 const BOUNDED_ENTRIES: readonly string[] = Object.freeze([
@@ -68,17 +70,17 @@ function sources(directory: string): string[] {
   });
 }
 
-describe('CheckpointOwnedReferenceCheck reachability (#1310 ruling)', () => {
-  it.each(BOUNDED_ENTRIES)('is not reachable from %s', (entry) => {
+describe('checkpoint owned-references mark check reachability (#1310 ruling)', () => {
+  it.each(BOUNDED_ENTRIES)('the legacy loader is not reachable from %s', (entry) => {
     const reached = reachedFrom(entry);
     expect(reached.has(entry)).toBe(true);
-    expect(reached.has(CHECK)).toBe(false);
+    expect(reached.has(LEGACY_LOADER)).toBe(false);
   });
 
-  it('is imported only by the legacy checkpoint-tail basis loader', () => {
-    const importers = sources(join(REPO_ROOT, 'src'))
-      .filter((path) => importsOf(path).some((target) => repoPath(target) === CHECK))
+  it('only the legacy checkpoint-tail basis loader reads the checkpoint mark in domain code', () => {
+    const readers = sources(join(REPO_ROOT, 'src/domain'))
+      .filter((path) => HELD_MARK.test(readFileSync(path, 'utf8')))
       .map(repoPath);
-    expect(importers).toEqual([LEGACY_LOADER]);
+    expect(readers).toEqual([LEGACY_LOADER]);
   });
 });

@@ -5,7 +5,8 @@ import GraphReferenceError from '../errors/GraphReferenceError.ts';
  * while owned-reference admission is closed (#1310, #1200 ruling M6). The
  * refusal reads only the mark, not the facts, so it names the basis and no
  * fact. The basis is not used; it is left where it was found. The cone
- * reports it as a `ConeOwnedReferenceObstruction`, whose code is
+ * reports it as a `ConeOwnedReferenceObstruction`, and the legacy
+ * checkpoint-tail loader throws `toError()`; both carry the code
  * `E_GRAPH_REFERENCE_ADMISSION_CLOSED`.
  */
 export default class OwnedReferenceMarkObstruction {
@@ -23,5 +24,12 @@ export default class OwnedReferenceMarkObstruction {
   describe(): string {
     return `Saved ${this.basis} holds owned graph reference facts; `
       + 'owned graph reference admission is closed until referenced manifests are retained (#821)';
+  }
+
+  /** The typed error a throwing API reports for this obstruction. */
+  toError(): GraphReferenceError {
+    return new GraphReferenceError(this.describe(), 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', {
+      context: { basis: this.basis },
+    });
   }
 }

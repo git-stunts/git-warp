@@ -203,6 +203,8 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
       indexShardHandles: EMPTY_INDEX_SHARD_HANDLES,
       indexRoot: layout.indexRoot,
       propertyRoot: layout.propertyRoot,
+      // v20.0.0 predates the #1310 owned-references mark and cannot read it.
+      ownedReferences: 'none',
     });
   }
 

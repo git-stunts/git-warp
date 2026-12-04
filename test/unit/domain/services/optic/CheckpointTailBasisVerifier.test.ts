@@ -199,6 +199,7 @@ function validBasis(overrides: Partial<CheckpointBasis> = {}): CheckpointBasis {
     }),
     indexRoot: null,
     propertyRoot: null,
+    ownedReferences: 'none',
     ...overrides,
   };
 }
