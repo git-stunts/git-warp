@@ -1,6 +1,6 @@
 import type ObserverIdentity from '../domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../domain/api/OpticObservation.ts';
-import type { OpticQuestion } from '../domain/api/OpticQuestion.ts';
+import type OpticQuestion from '../domain/api/OpticQuestion.ts';
 import type Purpose from '../domain/api/Purpose.ts';
 import type ReadBudget from '../domain/api/ReadBudget.ts';
 import OpticError from '../domain/errors/OpticError.ts';

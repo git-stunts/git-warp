@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import ObservedWarp from '../../../src/application/ObservedWarp.ts';
 import { bindObservedWarp } from '../../../src/application/ObservedWarpRuntime.ts';
 import OpticQuery from '../../../src/application/OpticQuery.ts';
+import NodePropertyQuestion from '../../../src/domain/api/NodePropertyQuestion.ts';
 import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../src/domain/api/ReadBudget.ts';
 import OpticError from '../../../src/domain/errors/OpticError.ts';
+import OpticQuestionError from '../../../src/domain/errors/OpticQuestionError.ts';
 
 describe('OpticQuery', () => {
   const observer = ObserverIdentity.of('audit', 'agent-1');
@@ -20,7 +22,7 @@ describe('OpticQuery', () => {
 
   it('builds an immutable query with purpose and budget', () => {
     const view = createView();
-    const q1 = new OpticQuery({ view, purpose: null, budget: null, subject: null, key: null });
+    const q1 = new OpticQuery({ view, purpose: null, budget: null, question: null });
     const q2 = q1.forPurpose(purpose);
     const q3 = q2.withBudget(budget);
     const q4 = q3.node('item-1');
@@ -34,7 +36,7 @@ describe('OpticQuery', () => {
 
   it('refuses empty subject for node() with OpticError (E_OPTIC_QUESTION)', () => {
     const view = createView();
-    const query = new OpticQuery({ view, purpose: null, budget: null, subject: null, key: null });
+    const query = new OpticQuery({ view, purpose: null, budget: null, question: null });
     expect(() => query.node('')).toThrow(OpticError);
     // @ts-expect-error Invalid subject
     expect(() => query.node(null)).toThrow(OpticError);
@@ -42,7 +44,7 @@ describe('OpticQuery', () => {
 
   it('refuses invalid purpose in forPurpose() and invalid budget in withBudget() immediately', () => {
     const view = createView();
-    const query = new OpticQuery({ view, purpose: null, budget: null, subject: null, key: null });
+    const query = new OpticQuery({ view, purpose: null, budget: null, question: null });
     const fakePurpose: Purpose = { namespace: 'a', name: 'b', version: 1 };
     const fakeBudget: ReadBudget = { records: 1, bytes: 1, work: 1 };
     expect(() => query.forPurpose(fakePurpose)).toThrow(OpticError);
@@ -51,14 +53,14 @@ describe('OpticQuery', () => {
 
   it('refuses prop() before node() with OpticError (E_OPTIC_QUESTION)', () => {
     const view = createView();
-    const query = new OpticQuery({ view, purpose: null, budget: null, subject: null, key: null });
+    const query = new OpticQuery({ view, purpose: null, budget: null, question: null });
     expect(() => query.prop('title')).toThrow(OpticError);
     expect(() => query.prop('title')).toThrow(expect.objectContaining({ code: 'E_OPTIC_QUESTION' }));
   });
 
   it('refuses empty property key for prop() with OpticError (E_OPTIC_QUESTION)', () => {
     const view = createView();
-    const query = new OpticQuery({ view, purpose: null, budget: null, subject: null, key: null }).node('item-1');
+    const query = new OpticQuery({ view, purpose: null, budget: null, question: null }).node('item-1');
     expect(() => query.prop('')).toThrow(OpticError);
     // @ts-expect-error Invalid key
     expect(() => query.prop(null)).toThrow(OpticError);
@@ -66,14 +68,14 @@ describe('OpticQuery', () => {
 
   it('refuses read() without purpose with OpticError (E_OPTIC_PURPOSE)', async () => {
     const view = createView();
-    const query = new OpticQuery({ view, purpose: null, budget: null, subject: null, key: null }).node('item-1');
+    const query = new OpticQuery({ view, purpose: null, budget: null, question: null }).node('item-1');
     await expect(() => query.read()).rejects.toThrow(OpticError);
     await expect(() => query.read()).rejects.toMatchObject({ code: 'E_OPTIC_PURPOSE' });
   });
 
   it('refuses read() without node question with OpticError (E_OPTIC_QUESTION)', async () => {
     const view = createView();
-    const query = new OpticQuery({ view, purpose, budget: null, subject: null, key: null });
+    const query = new OpticQuery({ view, purpose, budget: null, question: null });
     await expect(() => query.read()).rejects.toThrow(OpticError);
     await expect(() => query.read()).rejects.toMatchObject({ code: 'E_OPTIC_QUESTION' });
   });
@@ -81,7 +83,7 @@ describe('OpticQuery', () => {
   it('asks the Warp bound to the view with the constructed request on read()', async () => {
     const runMock = vi.fn().mockResolvedValue('mock-observation');
     const view = createView(runMock);
-    const query = new OpticQuery({ view, purpose: null, budget: null, subject: null, key: null })
+    const query = new OpticQuery({ view, purpose: null, budget: null, question: null })
       .forPurpose(purpose)
       .withBudget(budget)
       .node('item-1')
@@ -93,7 +95,22 @@ describe('OpticQuery', () => {
       observer,
       purpose,
       budget,
-      question: { subject: 'item-1', key: 'title' },
+      question: new NodePropertyQuestion('item-1', 'title'),
     });
+    expect(runMock.mock.calls[0]?.[0].question).toBeInstanceOf(NodePropertyQuestion);
+  });
+
+  it('throws the dedicated OpticQuestionError for every invalid question', async () => {
+    const query = new OpticQuery({ view: createView(), purpose, budget: null, question: null });
+    expect(() => query.node('')).toThrow(OpticQuestionError);
+    expect(() => query.prop('title')).toThrow(OpticQuestionError);
+    expect(() => query.node('item-1').prop('')).toThrow(OpticQuestionError);
+    await expect(query.read()).rejects.toThrow(OpticQuestionError);
+  });
+
+  it('asks a property of the same node when prop() follows prop()', async () => {
+    const runMock = vi.fn().mockResolvedValue('mock-observation');
+    await new OpticQuery({ view: createView(runMock), purpose, budget: null, question: null }).node('item-1').prop('a').prop('b').read();
+    expect(runMock.mock.calls[0]?.[0].question).toStrictEqual(new NodePropertyQuestion('item-1', 'b'));
   });
 });

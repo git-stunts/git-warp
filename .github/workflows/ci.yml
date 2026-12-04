@@ -463,8 +463,11 @@ jobs:
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
+      # Measure the pull request head itself, not refs/pull/N/merge: the artifact is named
+      # for the head, and coverage:touched maps the head's diff onto it (#1297).
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -472,3 +475,21 @@ jobs:
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: 'Gate 9: Unit tests and V18 optic coverage threshold'
         run: npm run test:coverage:ci
+      # The commands refuse an artifact whose measured commit is not the requested head.
+      - name: Record the measured commit
+        if: ${{ always() }}
+        run: mkdir -p coverage && git rev-parse HEAD > coverage/measured-commit.txt
+      # npm run coverage:touched and npm run coverage:ratchet-from-ci read this report (#1297).
+      # A rerun of this job replaces the report; the commands download it by its verified ID.
+      - name: Retain the coverage report of this head
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            coverage/clover.xml
+            coverage/coverage-summary.json
+            coverage/measured-commit.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
