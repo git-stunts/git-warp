@@ -58,7 +58,7 @@ async function answers(path: string, writer: string): Promise<readonly ReturnTyp
     if (listed instanceof WarpAccessDenied) {
       throw new Error(listed.cause);
     }
-    const answered = [];
+    const answered: ReturnType<WriteReceiptSummary['plain']>[] = [];
     for (const attempt of listed) {
       answered.push(WriteReceiptSummary.of(await warp.as(writer).reconcile(attempt)).plain());
     }
