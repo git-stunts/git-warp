@@ -1,6 +1,7 @@
 import type LiveGraphReference from '../../graph/reference/LiveGraphReference.ts';
 import LiveSlotRegister from '../../graph/reference/LiveSlotRegister.ts';
 import OwnedReferenceAttachment from '../../graph/reference/OwnedReferenceAttachment.ts';
+import type ReferenceState from '../../graph/reference/ReferenceState.ts';
 import type { MutablePatchDiff } from '../../types/PatchDiff.ts';
 import OpApplied from '../../types/ops/OpApplied.ts';
 import type OpOutcomeResult from '../../types/ops/OpOutcomeResult.ts';
@@ -26,28 +27,45 @@ import type WarpState from './WarpState.ts';
 export default class ReferenceAttachEffect {
   static mutate(op: ReferenceAttach, state: WarpState, eventId: EventId): void {
     const { payload } = op;
-    if (!(payload instanceof OwnedReferenceAttachment)) {
-      state.references.writeLive(liveRegister(op, payload, eventId));
+    if (payload instanceof OwnedReferenceAttachment) {
+      for (const [node, dot] of payload.nodes) {
+        state.nodeAlive.add(node, dot);
+      }
+      if (payload.edge !== null) {
+        state.edgeAlive.add(payload.edge.key, payload.edge.dot);
+      }
+    }
+    ReferenceAttachEffect.applyReferences(op, state.references, eventId);
+  }
+
+  /**
+   * The reference part of the effect, shared by the in-memory reducer and
+   * session replay: admit the ownership fact, or write the live value.
+   * The caller adds the reassertion dots to its own membership store first.
+   */
+  static applyReferences(op: ReferenceAttach, references: ReferenceState, eventId: EventId): void {
+    const { payload } = op;
+    if (payload instanceof OwnedReferenceAttachment) {
+      references.admitOwned(payload.fact, [...op.observed, ...payload.encodedDots()]);
       return;
     }
-    for (const [node, dot] of payload.nodes) {
-      state.nodeAlive.add(node, dot);
-    }
-    if (payload.edge !== null) {
-      state.edgeAlive.add(payload.edge.key, payload.edge.dot);
-    }
-    state.references.admitOwned(payload.fact, [...op.observed, ...payload.encodedDots()]);
+    references.writeLive(liveRegister(op, payload, eventId));
   }
 
   static outcome(op: ReferenceAttach, state: WarpState, eventId: EventId): OpOutcomeResult {
+    return ReferenceAttachEffect.outcomeIn(op, state.references, eventId);
+  }
+
+  /** The receipt outcome against `references`; it reads only and is shared with session replay. */
+  static outcomeIn(op: ReferenceAttach, references: ReferenceState, eventId: EventId): OpOutcomeResult {
     const { payload } = op;
     if (payload instanceof OwnedReferenceAttachment) {
       const target = payload.fact.attachment.toString();
-      return state.references.hasFact(payload.fact.attachment) ? new OpRedundant(target) : new OpApplied(target);
+      return references.hasFact(payload.fact.attachment) ? new OpRedundant(target) : new OpApplied(target);
     }
     const register = liveRegister(op, payload, eventId);
     const target = `${op.owner.join(' ')} ${op.slot}`;
-    const winner = state.references.liveWinner(register);
+    const winner = references.liveWinner(register);
     return winner === register ? new OpApplied(target) : new OpSuperseded(target, winner.eventId);
   }
 

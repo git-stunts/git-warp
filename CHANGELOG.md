@@ -556,8 +556,11 @@ that the maintainer accepted for this release
   reference has a code that starts with `E_GRAPH_REFERENCE_` and one of the kinds `invalid`,
   `undecodable`, `non-canonical`, `resolution-mismatch`, `self-owned`, `admission-closed` or
   `owner-unobserved`. A refused ownership change has code `E_REFERENCE_OWNERSHIP_REFUSED`
-  and kind `owner-removal`, `endpoint-removal` or `owned-slot-change`. Session replay and the
-  checkpoint fact stream still refuse the operation explicitly. See
+  and kind `owner-removal`, `endpoint-removal` or `owned-slot-change`. Session replay applies
+  the operation ([#1283](https://github.com/git-stunts/git-warp/issues/1283)), so the default
+  Git runtime materializes, checkpoints, reopens and repairs
+  (`git warp repair --action materialization`) a graph that holds references, with the same
+  result as the in-memory reducer. See
   `docs/topics/structural-attachments.md`.
 - The `/testing` harness has a stated v21 contract
   ([#1250](https://github.com/git-stunts/git-warp/issues/1250), decided on

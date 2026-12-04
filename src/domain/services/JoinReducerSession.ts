@@ -2,9 +2,7 @@ import { Dot } from "../crdt/Dot.ts";
 import { LWWRegister } from "../crdt/LWW.ts";
 import VersionVector from "../crdt/VersionVector.ts";
 import PatchError from "../errors/PatchError.ts";
-import ReferenceState from "../graph/reference/ReferenceState.ts";
-import FloatingTombstones from "../orset/session/FloatingTombstones.ts";
-import StateSession from "../orset/session/StateSession.ts";
+import type StateSession from "../orset/session/StateSession.ts";
 import { createTickReceipt, type OpOutcome, type TickReceipt } from "../types/TickReceipt.ts";
 import BlobValue from "../types/ops/BlobValue.ts";
 import EdgeAdd from "../types/ops/EdgeAdd.ts";
@@ -19,20 +17,19 @@ import OpApplied from "../types/ops/OpApplied.ts";
 import OpRedundant from "../types/ops/OpRedundant.ts";
 import OpSuperseded from "../types/ops/OpSuperseded.ts";
 import type PropSet from "../types/ops/PropSet.ts";
+import ReferenceAttach from "../types/ops/ReferenceAttach.ts";
 import {
   PatchDiff,
   createEmptyDiff,
   createPatchDiffAccumulator,
   mergeDiffs,
-  type MutablePatchDiff,
 } from "../types/PatchDiff.ts";
 import { compareEventIds, EventId } from "../utils/EventId.ts";
-import type LegacyEventId from "../utils/LegacyEventId.ts";
-import { isEdgePropKey } from "./KeyCodec.ts";
 import { advanceLifecycleEvent } from "./state/ElementLifecycle.ts";
-import { isStaleNodeRegisterIn, type NodeLifecycleSource } from "./state/NodeLifecycle.ts";
-import { joinStateLifecycles, type StateLifecycleSource } from "./state/StateLifecycle.ts";
-import { optionalLifecycleMap, recordClearedNode, recordSessionLifecycleOp, watchNodeClear } from "./ReducerSessionLifecycle.ts";
+import { recordClearedNode, recordSessionLifecycleOp, watchNodeClear } from "./ReducerSessionLifecycle.ts";
+import { accumulateDiff, snapshotForDiff, type ReplayDiffSnapshot } from "./ReducerSessionDiff.ts";
+import type { ReducerPropValue, ReducerSessionFrame } from "./ReducerSessionFrame.ts";
+import ReferenceAttachSessionEffect from "./ReferenceAttachSessionEffect.ts";
 import {
   encodeEdgeKey,
   encodeEdgePropKey,
@@ -41,24 +38,10 @@ import {
   type PatchLike, // nosemgrep: ts-no-like-types -- 0025C
 } from "./JoinReducer.ts";
 
-type ReducerPropValue =
-  | string
-  | number
-  | boolean
-  | null
-  | Uint8Array
-  | ReducerPropValue[]
-  | { [key: string]: ReducerPropValue };
+export { ReducerSessionFrame } from "./ReducerSessionFrame.ts";
+export { joinFrames } from "./ReducerSessionJoin.ts";
 
 type ReducerPropInput = PropSet["value"];
-
-type ReplayDiffSnapshot =
-  | { readonly kind: "node-add"; readonly target: string; readonly aliveBefore: boolean }
-  | { readonly kind: "node-remove"; readonly target: string; readonly aliveBefore: boolean }
-  | { readonly kind: "edge-add"; readonly target: string; readonly edge: { readonly from: string; readonly to: string; readonly label: string }; readonly aliveBefore: boolean }
-  | { readonly kind: "edge-remove"; readonly target: string; readonly edge: { readonly from: string; readonly to: string; readonly label: string }; readonly aliveBefore: boolean }
-  | { readonly kind: "prop"; readonly nodeId: string; readonly key: string; readonly storageKey: string; readonly prevValue?: ReducerPropValue }
-  | { readonly kind: "none" };
 
 type ReplayMode = "fast" | "diff" | "receipt";
 
@@ -68,74 +51,6 @@ type SessionPatch = Readonly<{
 }>;
 
 type SessionPatchSource = Iterable<SessionPatch> | AsyncIterable<SessionPatch>;
-
-export class ReducerSessionFrame {
-  readonly session: StateSession;
-  readonly prop: Map<string, LWWRegister<ReducerPropValue>>;
-  readonly observedFrontier: VersionVector;
-  readonly edgeBirthEvent: Map<string, EventId | LegacyEventId>;
-  readonly nodeBirthEvent: Map<string, EventId>;
-  readonly nodeClearEvent: Map<string, EventId>;
-  readonly nodePendingRemoveEvents: Map<string, readonly EventId[]>;
-  readonly edgeRemoveEvent: Map<string, EventId>;
-  /** Tombstones of the base state that no entry holds; the trie cannot store them (#1153). */
-  readonly floatingTombstones: FloatingTombstones;
-  /** Graph references of the base state (#819); the trie holds only membership. A frame opened without a base holds none. */
-  readonly references: ReferenceState;
-
-  constructor(fields: StateLifecycleSource & {
-    readonly session: StateSession;
-    readonly prop: Map<string, LWWRegister<ReducerPropValue>>;
-    readonly observedFrontier: VersionVector;
-    readonly edgeBirthEvent: Map<string, EventId | LegacyEventId>;
-    readonly floatingTombstones?: FloatingTombstones;
-    readonly references?: ReferenceState;
-  }) {
-    if (!(fields.session instanceof StateSession)) {
-      throw new PatchError("ReducerSessionFrame requires a StateSession");
-    }
-    const floatingTombstones = fields.floatingTombstones ?? FloatingTombstones.none();
-    if (!(floatingTombstones instanceof FloatingTombstones)) {
-      throw new PatchError("ReducerSessionFrame requires FloatingTombstones");
-    }
-    if (!(fields.prop instanceof Map)) {
-      throw new PatchError("ReducerSessionFrame requires a prop Map");
-    }
-    if (!(fields.observedFrontier instanceof VersionVector)) {
-      throw new PatchError("ReducerSessionFrame requires a VersionVector");
-    }
-    if (!(fields.edgeBirthEvent instanceof Map)) {
-      throw new PatchError("ReducerSessionFrame requires an edgeBirthEvent Map");
-    }
-    const references = fields.references ?? ReferenceState.empty();
-    if (!(references instanceof ReferenceState)) {
-      throw new PatchError("ReducerSessionFrame requires a ReferenceState");
-    }
-    this.session = fields.session;
-    this.prop = fields.prop;
-    this.observedFrontier = fields.observedFrontier;
-    this.edgeBirthEvent = fields.edgeBirthEvent;
-    this.nodeBirthEvent = optionalLifecycleMap(fields.nodeBirthEvent, "nodeBirthEvent");
-    this.nodeClearEvent = optionalLifecycleMap(fields.nodeClearEvent, "nodeClearEvent");
-    this.nodePendingRemoveEvents = optionalLifecycleMap(fields.nodePendingRemoveEvents, "nodePendingRemoveEvents");
-    this.edgeRemoveEvent = optionalLifecycleMap(fields.edgeRemoveEvent, "edgeRemoveEvent");
-    this.floatingTombstones = floatingTombstones;
-    this.references = references;
-    Object.freeze(this);
-  }
-
-  propSize(): number {
-    return this.prop.size;
-  }
-
-  hasProp(encodedKey: string): boolean {
-    return this.prop.has(encodedKey);
-  }
-
-  getEncodedProp(encodedKey: string): LWWRegister<ReducerPropValue> | undefined {
-    return this.prop.get(encodedKey);
-  }
-}
 
 export async function applyFastInSession(
   frame: ReducerSessionFrame,
@@ -168,7 +83,8 @@ export async function applyWithReceiptInSession(
  *
  * This is the bounded cold-read reducer: it deliberately does not allocate
  * property registers, edge-birth metadata, receipts, diffs, or a frontier
- * projection.
+ * projection. An owned graph-reference attach adds membership dots, so its
+ * reassertion is applied here too (#819).
  */
 export async function applyLivenessInSession(
   session: StateSession,
@@ -191,6 +107,8 @@ export async function applyLivenessInSession(
         encodeEdgeKey(op.from, op.to, op.label),
         new Set(op.observedDots),
       );
+    } else if (op instanceof ReferenceAttach) {
+      await ReferenceAttachSessionEffect.applyLiveness(session, op);
     }
   }
 }
@@ -236,24 +154,6 @@ export async function reducePatchesInSession(
     await applyFastInSession(frame, patch, sha);
   }
   return frame;
-}
-
-export async function joinFrames(
-  left: ReducerSessionFrame,
-  right: ReducerSessionFrame,
-): Promise<ReducerSessionFrame> {
-  await mergeLiveNodesInto(left.session, right.session);
-  await mergeLiveEdgesInto(left.session, right.session);
-  const floatingTombstones = left.floatingTombstones.join(right.floatingTombstones);
-  await floatingTombstones.tombstoneHeldDots(left.session);
-  return new ReducerSessionFrame({
-    session: left.session,
-    prop: mergePropMaps(left.prop, right.prop),
-    observedFrontier: left.observedFrontier.merge(right.observedFrontier),
-    ...joinStateLifecycles(left, right),
-    floatingTombstones,
-    references: left.references.join(right.references),
-  });
 }
 
 async function applyPatchInSession(
@@ -350,57 +250,10 @@ async function computeOutcome(
   if (op instanceof BlobValue) {
     return new OpApplied(op.oid);
   }
+  if (op instanceof ReferenceAttach) {
+    return ReferenceAttachSessionEffect.outcome(frame, op, eventId);
+  }
   throw new PatchError(`Unsupported canonical op for session replay: ${op.type}`);
-}
-
-async function snapshotForDiff(
-  frame: ReducerSessionFrame,
-  op: Op,
-): Promise<ReplayDiffSnapshot> {
-  if (op instanceof NodeAdd) {
-    return {
-      kind: "node-add",
-      target: op.node,
-      aliveBefore: await frame.session.nodeContains(op.node),
-    };
-  }
-  if (op instanceof NodeRemove) {
-    return {
-      kind: "node-remove",
-      target: op.node,
-      aliveBefore: await frame.session.nodeContains(op.node),
-    };
-  }
-  if (op instanceof EdgeAdd) {
-    const target = encodeEdgeKey(op.from, op.to, op.label);
-    return {
-      kind: "edge-add",
-      target,
-      edge: { from: op.from, to: op.to, label: op.label },
-      aliveBefore: await frame.session.edgeContains(target),
-    };
-  }
-  if (op instanceof EdgeRemove) {
-    const target = encodeEdgeKey(op.from, op.to, op.label);
-    return {
-      kind: "edge-remove",
-      target,
-      edge: { from: op.from, to: op.to, label: op.label },
-      aliveBefore: await frame.session.edgeContains(target),
-    };
-  }
-  if (op instanceof NodePropSet) {
-    return propertySnapshot(frame.prop, op.node, op.key, encodePropKey(op.node, op.key), frame);
-  }
-  if (op instanceof EdgePropSet) {
-    return propertySnapshot(
-      frame.prop,
-      encodeEdgeKey(op.from, op.to, op.label),
-      op.key,
-      encodeEdgePropKey(op.from, op.to, op.label, op.key),
-    );
-  }
-  return { kind: "none" };
 }
 
 async function mutateInSession(
@@ -443,52 +296,11 @@ async function mutateInSession(
   if (op instanceof BlobValue) {
     return;
   }
+  if (op instanceof ReferenceAttach) {
+    await ReferenceAttachSessionEffect.mutate(frame, op, eventId);
+    return;
+  }
   throw new PatchError(`Unsupported canonical op for session replay: ${op.type}`);
-}
-
-async function accumulateDiff(
-  diff: MutablePatchDiff,
-  frame: ReducerSessionFrame,
-  before: ReplayDiffSnapshot,
-): Promise<void> {
-  if (before.kind === "node-add") {
-    if (!before.aliveBefore && await frame.session.nodeContains(before.target)) {
-      diff.nodesAdded.push(before.target);
-    }
-    return;
-  }
-  if (before.kind === "node-remove") {
-    if (before.aliveBefore && !(await frame.session.nodeContains(before.target))) {
-      diff.nodesRemoved.push(before.target);
-    }
-    return;
-  }
-  if (before.kind === "edge-add") {
-    if (!before.aliveBefore && await frame.session.edgeContains(before.target)) {
-      diff.edgesAdded.push(before.edge);
-    }
-    return;
-  }
-  if (before.kind === "edge-remove") {
-    if (before.aliveBefore && !(await frame.session.edgeContains(before.target))) {
-      diff.edgesRemoved.push(before.edge);
-    }
-    return;
-  }
-  if (before.kind === "prop") {
-    const nextValue = propertySnapshot(
-      frame.prop, before.nodeId, before.key, before.storageKey,
-      isEdgePropKey(before.storageKey) ? undefined : frame,
-    ).prevValue;
-    if (nextValue !== before.prevValue) {
-      diff.propsChanged.push({
-        nodeId: before.nodeId,
-        key: before.key,
-        value: nextValue,
-        prevValue: before.prevValue,
-      });
-    }
-  }
 }
 
 function foldPatchIntoFrame(frame: ReducerSessionFrame, patch: PatchLike): void { // nosemgrep: ts-no-like-types -- 0025C
@@ -504,32 +316,6 @@ function foldPatchIntoFrame(frame: ReducerSessionFrame, patch: PatchLike): void 
   if (patch.lamport > current) {
     frame.observedFrontier.set(patch.writer, patch.lamport);
   }
-}
-
-/** Snapshots a register before a write; a node register `lifecycle` hides counts as absent. */
-function propertySnapshot(
-  prop: ReadonlyMap<string, LWWRegister<ReducerPropValue>>,
-  nodeId: string,
-  key: string,
-  storageKey: string,
-  lifecycle?: NodeLifecycleSource,
-): Extract<ReplayDiffSnapshot, { readonly kind: "prop" }> {
-  const reg = prop.get(storageKey);
-  if (reg === undefined || (lifecycle !== undefined && isStaleNodeRegisterIn(lifecycle, nodeId, reg.eventId))) {
-    return {
-      kind: "prop",
-      nodeId,
-      key,
-      storageKey,
-    };
-  }
-  return {
-    kind: "prop",
-    nodeId,
-    key,
-    storageKey,
-    prevValue: reg.value,
-  };
 }
 
 function setProperty(
@@ -560,52 +346,6 @@ function propertyOutcome(
     return new OpSuperseded(storageKey, current.eventId);
   }
   return new OpRedundant(storageKey);
-}
-
-function mergePropMaps(
-  left: ReadonlyMap<string, LWWRegister<ReducerPropValue>>,
-  right: ReadonlyMap<string, LWWRegister<ReducerPropValue>>,
-): Map<string, LWWRegister<ReducerPropValue>> {
-  const merged = new Map(left);
-  for (const [key, rightValue] of right) {
-    const winner = LWWRegister.max(merged.get(key), rightValue);
-    merged.set(key, winner);
-  }
-  return merged;
-}
-
-async function mergeLiveNodesInto(
-  target: StateSession,
-  source: StateSession,
-): Promise<void> {
-  for await (const nodeState of source.scanNodeElementStates()) {
-    for (const encodedDot of nodeState.dots) {
-      await target.addNode(nodeState.element, Dot.decode(encodedDot));
-    }
-    for (const encodedDot of nodeState.tombstonedDots) {
-      await target.addNode(nodeState.element, Dot.decode(encodedDot));
-    }
-    if (nodeState.tombstonedDots.size > 0) {
-      await target.removeNode(nodeState.element, nodeState.tombstonedDots);
-    }
-  }
-}
-
-async function mergeLiveEdgesInto(
-  target: StateSession,
-  source: StateSession,
-): Promise<void> {
-  for await (const edgeState of source.scanEdgeElementStates()) {
-    for (const encodedDot of edgeState.dots) {
-      await target.addEdge(edgeState.element, Dot.decode(encodedDot));
-    }
-    for (const encodedDot of edgeState.tombstonedDots) {
-      await target.addEdge(edgeState.element, Dot.decode(encodedDot));
-    }
-    if (edgeState.tombstonedDots.size > 0) {
-      await target.removeEdge(edgeState.element, edgeState.tombstonedDots);
-    }
-  }
 }
 
 function hasEffectiveRemoval(

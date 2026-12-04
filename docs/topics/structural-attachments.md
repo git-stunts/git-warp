@@ -143,7 +143,8 @@ A `ReferenceAttach` tick receipt is a final historical fact. An owned attach rep
 | Checkpoints and the replay basis | `full-v8` holds the relation as canonical reference bytes. The checkpoint serializer and the CBOR full-state codec both write it, and both refuse a `full-v8` envelope without its references field. |
 | Cone records | The cone fold keeps each node's and each edge's references in a graph-reference record (family directory `g`). A node's record holds its own facts and the facts of each incident edge. The family joined cone layout 5 without a layout bump, because no release wrote a cone trie. |
 | Public writes | The `./advanced` intent builders add `reference.attach` (`intent.node.attachReference`, `intent.edge.attachReference`). A live attach publishes through `warp.as(writer).execute()`. An owned attach rejects with code `E_GRAPH_REFERENCE_ADMISSION_CLOSED` (kind `admission-closed`) while owned admission is closed. An attach on an owner that the write does not observe is an unpublished receipt (`write-target-does-not-exist`). |
-| Session replay and checkpoint fact streams | Refuse the operation (fail closed). No fact is dropped. |
+| Session replay | Applies the operation ([#1283](https://github.com/git-stunts/git-warp/issues/1283)). The default Git runtime materializes, checkpoints, reopens and repairs a graph that holds references, with the same ownership facts, live values, receipts and diff as the in-memory reducer. A session that starts from a checkpoint or a retained replay basis keeps that state's references. |
+| Checkpoint patch fact stream | Refuses the operation with `E_CHECKPOINT_PATCH_FACT_STREAM` (reason `unsupported-operation`), as it refuses every operation it does not model. No production path calls it. |
 | Retention and doctor | Owned by #821 |
 
 ## Executable contract witnesses
