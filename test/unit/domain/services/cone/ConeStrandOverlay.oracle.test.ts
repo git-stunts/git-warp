@@ -5,10 +5,11 @@ import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead
 import ConeDotPage from '../../../../../src/domain/services/cone/ConeDotPage.ts';
 import ConeFootprint from '../../../../../src/domain/services/cone/ConeFootprint.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import OrdinalChunk from '../../../../../src/domain/retained/OrdinalChunk.ts';
-import SelectionDirectoryRoot from '../../../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryRoute from '../../../../../src/domain/retained/SelectionDirectoryRoute.ts';
 import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
-import ConeRecordKey, { type ConeDotSet } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import type { ConeDotSet } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import type ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
@@ -22,7 +23,7 @@ import ConeHistoryGenerator, { type ConeHistoryShape } from '../../../../helpers
 import { assertConeEquivalent } from '../../../../helpers/coneEquivalence.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
-import { isPlaneRecord } from '../../../../helpers/coneSelectionFolds.ts';
+import { directoryRoots } from '../../../../helpers/selectionDirectoryFixtures.ts';
 import { chunkOf } from '../../../../helpers/selectionLeafChunks.ts';
 
 /** Fixed fast-check seed: every run checks the same histories; a failure prints its history seed. */
@@ -63,21 +64,18 @@ async function listedChunks(store: InMemoryConeRecordStore, root: ConeRoot, set:
   return read.entries.map((entry) => entry.chunk.toString());
 }
 
-/** The root of a liveness directory under `root`, null when it has none. */
-async function directoryRoot(store: InMemoryConeRecordStore, root: ConeRoot, set: ConeDotSet): Promise<SelectionDirectoryRoot | null> {
-  const key = ConeRecordKey.forSelectionDirectoryRoot({ index: LIVENESS_INDEX, set });
-  const stored = (await store.readRecords(root, [key])).get(key);
-  return stored instanceof SelectionDirectoryRoot ? stored : null;
+type DirectoryRecord = SelectionDirectoryBranch | SelectionDirectoryBucket;
+
+function isDirectoryRecord(record: ConeRecord): record is DirectoryRecord {
+  return record instanceof SelectionDirectoryBranch || record instanceof SelectionDirectoryBucket;
 }
 
-/**
- * The selection records an overlay may change (#816, #1292): the block of
- * each of its dot pages; the directory leaf of each chunk those blocks lie
- * in, under the base root and under the overlay root, since a chunk it adds
- * may split the base leaf; the directory root; and the tail, whose root flag
- * flips with a first root. Every chunk it adds must be the chunk of one of
- * its dot pages.
- */
+function livenessRecords(store: InMemoryConeRecordStore, root: ConeRoot, set: ConeDotSet): DirectoryRecord[] {
+  const [address] = directoryRoots({ index: LIVENESS_INDEX, set });
+  return store.allRecords(root).filter(isDirectoryRecord).filter(({ address: node }) => node.directory === address.directory);
+}
+
+/** An overlay can only add its own chunks or touch paths to its own selection blocks. */
 async function overlaySelectionKeys(store: InMemoryConeRecordStore, roots: Roots, footprints: readonly ConeFootprint[]): Promise<string[]> {
   const blocks = footprints.flatMap((footprint) => footprint.dotPages()
     .map((page) => OrdinalBitmapBlock.emptyOfDotPage(LIVENESS_INDEX, ConeDotPage.empty(page.set, page.writerId, page.pageIndex), SelectionGeometry.chunks())));
@@ -87,12 +85,10 @@ async function overlaySelectionKeys(store: InMemoryConeRecordStore, roots: Roots
     const before = new Set(await listedChunks(store, roots.base, set));
     const after = await listedChunks(store, roots.strand, set);
     expect(after.filter((chunk) => !before.has(chunk)).every((chunk) => own.has(chunk)), `added ${set} chunks are the overlay's`).toBe(true);
-    const directory = { index: LIVENESS_INDEX, set };
-    const [baseRoot, strandRoot] = [await directoryRoot(store, roots.base, set), await directoryRoot(store, roots.strand, set)];
-    const ownChunks = blocks.filter((block) => block.chunk.segment.kind === set).map((block) => block.chunk);
-    const ends = ownChunks.flatMap((chunk) => [baseRoot?.leafOf(chunk) ?? null, strandRoot?.leafOf(chunk) ?? null]);
-    keys.push(ConeRecordKey.forSelectionDirectoryRoot(directory).toString(), ConeRecordKey.forSelectionDirectoryLeaf({ ...directory, end: null }).toString(),
-      ...ends.map((end) => ConeRecordKey.forSelectionDirectoryLeaf({ ...directory, end }).toString()));
+    const chunks = blocks.filter((block) => block.chunk.segment.kind === set).map((block) => block.chunk);
+    const nodes = livenessRecords(store, roots.strand, set).filter(({ address }) =>
+      chunks.some((chunk) => SelectionDirectoryRoute.of(chunk, address.order).startsWith(address.path)));
+    keys.push(...nodes.map((node) => node.key().toString()));
   }
   return keys;
 }
@@ -101,7 +97,11 @@ type Roots = { readonly base: ConeRoot; readonly strand: ConeRoot };
 
 /** An adjacency or label block or directory page (#816 S2): an overlay edge add joins blocks of base nodes and labels. */
 function isEdgeIndexRecord(record: ConeRecord): boolean {
-  return isPlaneRecord(record) && !record.index.equals(LIVENESS_INDEX);
+  if (record instanceof OrdinalBitmapBlock) {
+    return !record.index.equals(LIVENESS_INDEX);
+  }
+  return isDirectoryRecord(record) && record.address.directory
+    !== directoryRoots({ index: LIVENESS_INDEX, set: record.address.set })[0].directory;
 }
 
 /** Every record of the overlay root that the overlay may not change is the base's own record. */
@@ -113,7 +113,9 @@ async function assertSharedWithBase(store: InMemoryConeRecordStore, roots: Roots
   const baseRecords = new Map(store.allRecords(roots.base).map((record) => [record.key().toString(), record]));
   for (const record of store.allRecords(roots.strand)) {
     const key = record.key().toString();
-    if (!overlayKeys.has(key) && !isEdgeIndexRecord(record) && record.key().family !== 'admission') {
+    // Splitting can introduce nodes at fresh prefixes. Existing nodes off the changed routes stay shared.
+    const freshDirectoryPrefix = isDirectoryRecord(record) && !baseRecords.has(key);
+    if (!overlayKeys.has(key) && !freshDirectoryPrefix && !isEdgeIndexRecord(record) && record.key().family !== 'admission') {
       expect(record, `record ${key} shared with the base, ${label}`).toBe(baseRecords.get(key));
     }
   }
@@ -162,7 +164,7 @@ describe('strand overlay equivalence oracle (#1039)', () => {
     expect(histories).toBe(60);
   }, 300_000);
 
-  it('shares every directory leaf the overlay does not land in, and the root, with the base (#816, #1292)', async () => {
+  it('shares existing directory nodes off the overlay routes with the base (#1347)', async () => {
     const feed = new MemoryConeFeed(LANE);
     const baseWriters = Array.from({ length: 300 }, (_unused, index) => `w${String(index).padStart(3, '0')}`);
     for (const writer of baseWriters) {
@@ -175,15 +177,16 @@ describe('strand overlay equivalence oracle (#1039)', () => {
     const strand = ConeLaneBasis.ofStrand({ store, feed, strandId: STRAND_ID, tips: new FixedTips(tipsOf(feed.chains)), base });
     const strandBasis = requireBasis(await strand.advance());
     const baseBasis = requireBasis(await base.advance());
-    // Oracle: 300 base chunks make a root and about 19 leaves; the overlay's chunk sorts last, into the tail.
     expect(await listedChunks(store, strandBasis.root, 'node')).toHaveLength(baseWriters.length + 1);
     await assertSharedWithBase(store, { base: baseBasis.root, strand: strandBasis.root }, [ConeFootprint.of(overlay.patch)], 'many writers');
-    const strandRoot = await directoryRoot(store, strandBasis.root, 'node');
-    expect(strandRoot?.leafOf(chunkOf('w999'))).toBeNull();
-    const shared = [ConeRecordKey.forSelectionDirectoryRoot({ index: LIVENESS_INDEX, set: 'node' }), ...(strandRoot?.leafKeys().slice(0, -1) ?? [])];
+    const baseNodes = new Map(livenessRecords(store, baseBasis.root, 'node').map((node) => [node.key().toString(), node]));
+    const newcomer = chunkOf('w999');
+    const shared = livenessRecords(store, strandBasis.root, 'node').filter(({ address }) =>
+      !SelectionDirectoryRoute.of(newcomer, address.order).startsWith(address.path)
+      && baseNodes.has(address.key().toString()));
     expect(shared.length).toBeGreaterThan(2);
-    for (const key of shared) {
-      expect((await store.readRecords(strandBasis.root, [key])).get(key), key.toString()).toBe((await store.readRecords(baseBasis.root, [key])).get(key));
+    for (const node of shared) {
+      expect(node).toBe(baseNodes.get(node.key().toString()));
     }
   });
 });
