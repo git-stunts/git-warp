@@ -635,22 +635,49 @@ an additive recovery ref, and an exact replay plan.
 
 A clone that ran unreleased v21 code can hold a cone head in a record-trie
 layout that this build does not read. A write to that lane then throws
-`E_CONE_LAYOUT_UNSUPPORTED` and stores nothing, and nothing rebuilds the head
-automatically. To recover, delete all three sets of the lane's clone-local
-cone refs: `refs/warp/<graph>/cone/head`, every ref under
-`refs/warp/<graph>/cone/strands/`, and `refs/warp/<graph>/cone/retained`.
-Deleting only `cone/head` is not enough; the strand and retained refs refuse
-too. git-warp then folds the lane again from the writer chains, which are not
-changed. Then submit the write again. A pin made under the older layout
-refuses with `E_RETAINED_MANIFEST_MISMATCH`; pin it again, ordinals do not
-change. A revert to older code needs the same deletion. No published release
-wrote such a layout. Layout 7
-([#1292](https://github.com/git-stunts/git-warp/issues/1292)) stores each
-selection directory in content-defined leaves under a root, so a layout-6 head,
-which stores dense directory pages, refuses this way and needs this deletion.
-Reads of that lane refuse with the same code, not only writes. v20.0.0 has no
-cone store, so only a clone that ran unreleased v21 code holds one. See
-[Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
+`E_CONE_LAYOUT_UNSUPPORTED` and stores nothing. Reads through that head also
+refuse. Layout 8 replaces the unreleased layout 7 without a compatibility reader.
+
+This procedure covers a layout-7 **lane head**. Use it on an independent offline
+copy of the repository. Keep the original repository and its refs available.
+The lane's retained and strand cone bases must either already use the current
+layout or be absent. If a retained or strand basis still refuses, preserve it
+and diagnose that basis separately. The commands below only touch the live lane
+head and its recovery ref in the copy.
+
+Set `REHEARSAL` to the copy's repository path and `LANE` to the lane name. Move
+the old head to a recovery ref in one Git transaction. The transaction checks
+that the live head still points to the tree you inspected.
+
+<!-- cone-layout-8-archive-head -->
+```bash
+set -euo pipefail
+
+head_ref="refs/warp/${LANE}/cone/head"
+archive_ref="refs/warp-recovery/${LANE}/cone-head"
+old_head=$(git -C "$REHEARSAL" rev-parse --verify "$head_ref")
+git -C "$REHEARSAL" cat-file blob "${old_head}:layout" | grep -q '^layout 7: '
+
+{
+  printf '%s\n' start
+  printf 'create %s %s\n' "$archive_ref" "$old_head"
+  printf 'delete %s %s\n' "$head_ref" "$old_head"
+  printf '%s\n' prepare commit
+} | git -C "$REHEARSAL" update-ref --stdin
+```
+
+Open the copy with the layout-8 build and run an existing live bounded read on
+the lane. The ordinary lane advance rebuilds the cone from the writer chains and
+publishes the new derived head after the fold completes. Check the result and
+confirm that writer refs, custody evidence, and the current retained bases still
+resolve. If interrupted after the transaction, keep the archive ref and repeat
+the live read. The writer chains are still available for the next fold. Keep the
+original repository and the archive until the recovered copy is verified.
+
+A manifest pin made in layout 7 stays bound to that layout. Resolving it against
+the layout-8 manifest gives `E_RETAINED_MANIFEST_MISMATCH`. After checking the
+replayed history, make a new pin to the same ordinal under the layout-8
+manifest. See [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
 
 ### A cone write or read reports `cone_directory_capacity`
 

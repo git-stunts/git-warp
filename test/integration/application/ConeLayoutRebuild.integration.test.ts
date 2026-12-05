@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { GitStorage } from '../../../index.ts';
@@ -85,9 +87,15 @@ function evidenceRefs(path: string): string[] {
     .filter((entry) => !entry.startsWith(`${HEAD.ref()} `));
 }
 
-/** The currently documented removal starts a fresh fold but leaves no recovery ref. */
-function clearDerivedHead(path: string): void {
-  git(path, ['update-ref', '-d', HEAD.ref()]);
+/** Execute the published transaction on this disposable copy. */
+async function archiveDerivedHead(path: string): Promise<void> {
+  const operations = await readFile(new URL('../../../docs/operations/README.md', import.meta.url), 'utf8');
+  const block = /<!-- cone-layout-8-archive-head -->\n```bash\n([\s\S]+?)\n```/.exec(operations)?.[1];
+  if (block === undefined) {
+    throw new Error('the operator instructions must provide the exact archive transaction');
+  }
+  const command = `REHEARSAL=$1\nLANE=$2\n${block}`;
+  execFileSync('bash', ['-c', command, 'cone-layout-8-archive-head', path, GRAPH], { cwd: path });
 }
 
 async function resolveReceiptCore(path: string, coordinate: ObservationCoordinate): Promise<Uint8Array> {
@@ -140,8 +148,8 @@ it('rebuilds an unsupported lane head from real writer history while keeping evi
   await expect(withCone(first, advance)).rejects.toMatchObject({
     code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { layout: LAYOUT_7, ref: HEAD.ref() },
   });
-  clearDerivedHead(first);
-  clearDerivedHead(second);
+  await archiveDerivedHead(first);
+  await archiveDerivedHead(second);
 
   const publish = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'publishBasis').mockRejectedValueOnce(INTERRUPTED);
   try {
