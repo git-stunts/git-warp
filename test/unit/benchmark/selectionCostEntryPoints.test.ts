@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import SelectionCostLedger from '../../performance/selection-cost/SelectionCostLedger.ts';
+import RootCost from '../../performance/selection-cost/RootCost.ts';
 import WorkloadCost from '../../performance/selection-cost/WorkloadCost.ts';
 
 // Runs the actual #816 benchmark entry points, as the run scripts do, on inputs
@@ -15,7 +16,7 @@ function cost(plane: number, nonPlane: number): WorkloadCost {
   return new WorkloadCost({
     workload: 'f1', role: 'representative', writes: 60, total, plane, nonPlane, p95: total, p99: total, max: total,
     categories: { 'selection:OrdinalBitmapBlock:live': plane, node: nonPlane },
-    directoryPages: { mean: 0, max: 0 }, latencyMs: { mean: 0, p99: 0, max: 0 }, operations: {},
+    directoryPages: { mean: 0, max: 0 }, latencyMs: { mean: 0, p99: 0, max: 0 }, operations: {}, roots: RootCost.zero().toJSON(),
   });
 }
 
@@ -47,6 +48,7 @@ afterEach(() => {
   vi.doUnmock('../../performance/selection-cost/SelectionWorkloadCatalog.ts');
   vi.doUnmock('../../performance/selection-cost/SelectionCostRunner.ts');
   vi.doUnmock('../../../src/domain/services/cone/ConeFoldSession.ts');
+  vi.doUnmock('../../../src/domain/services/cone/ConeFold.ts');
 });
 
 describe('selection cost benchmark entry points (#816)', () => {
@@ -122,5 +124,22 @@ describe('selection cost benchmark entry points (#816)', () => {
 
   it('refuses a witness size that is not a whole number of 250-dot patches', async () => {
     await expect(run('selection-memory-witness.ts', ['200', '1'])).rejects.toThrow(/multiple of 250/);
+  });
+
+  it('prints the directory records and bytes that one full read of the hub directory opens, per requested size', async () => {
+    const result = await run('selection-read-cost.ts', ['1', '17']);
+    const [small, large] = JSON.parse(result.stdout);
+    expect(small).toEqual({ entries: 1, directoryRecords: 1, directoryBytes: expect.any(Number) });
+    expect(large.entries).toBe(17);
+    // More entries in the directory never open fewer records or fewer bytes.
+    expect(large.directoryRecords).toBeGreaterThanOrEqual(small.directoryRecords);
+    expect(large.directoryBytes).toBeGreaterThan(small.directoryBytes);
+    expect(result.exitCode).toBeUndefined();
+  });
+
+  it('refuses a read-cost history whose fold is obstructed', async () => {
+    // A fold result that is not ConeFolded stands in for an obstruction.
+    vi.doMock('../../../src/domain/services/cone/ConeFold.ts', () => ({ default: { fold: () => Promise.resolve(null) } }));
+    await expect(run('selection-read-cost.ts', ['1'])).rejects.toThrow(/was obstructed/);
   });
 });

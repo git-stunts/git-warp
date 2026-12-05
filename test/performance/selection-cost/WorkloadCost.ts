@@ -1,11 +1,14 @@
 import { z } from 'zod';
 import itemAt from './ListItem.ts';
+import RootCost, { ROOT_COST_WIRE } from './RootCost.ts';
 import type WriteSample from './WriteSample.ts';
 
 /** Categories whose names start with this prefix are selection-plane records. */
 export const PLANE_PREFIX = 'selection';
-/** Plane categories that hold this marker are directory pages: the reorganization overhead, apart from index blocks. */
-const DIRECTORY_MARKER = ':SelectionDirectoryPage:';
+/** Plane categories that hold one of these markers are directory records (pages before #1292; leaves and roots after): the reorganization overhead, apart from index blocks. */
+const DIRECTORY_MARKERS = [':SelectionDirectoryPage:', ':SelectionDirectoryLeaf:', ':SelectionDirectoryRoot:'];
+/** Plane categories that hold this marker are directory roots (#1292), accounted apart from leaves. */
+const ROOT_MARKER = ':SelectionDirectoryRoot:';
 
 /** A representative workload gates the net stop rule; a worst-case witness is a diagnostic. */
 export type WorkloadRole = 'representative' | 'worst-case';
@@ -26,6 +29,7 @@ export const WORKLOAD_COST_WIRE = z.object({
   directoryPages: z.object({ mean: BYTES, max: z.number().int().nonnegative() }).strict(),
   latencyMs: z.object({ mean: BYTES, p99: BYTES, max: BYTES }).strict(),
   operations: z.record(z.string().min(1), z.object({ writes: z.number().int().positive(), mean: BYTES }).strict()),
+  roots: ROOT_COST_WIRE,
 }).strict();
 
 type WorkloadCostFields = z.infer<typeof WORKLOAD_COST_WIRE>;
@@ -70,6 +74,8 @@ export default class WorkloadCost {
   readonly latencyMs: Readonly<{ mean: number; p99: number; max: number }>;
   /** Mean bytes per write of each labelled operation, by label. */
   readonly operations: ReadonlyMap<string, Readonly<{ writes: number; mean: number }>>;
+  /** Mean directory-root costs per write (#1292); zero for a layout without roots. */
+  readonly roots: RootCost;
 
   constructor(fields: WorkloadCostFields) {
     const valid = WORKLOAD_COST_WIRE.parse(fields);
@@ -100,6 +106,7 @@ export default class WorkloadCost {
     this.latencyMs = Object.freeze({ ...valid.latencyMs });
     this.operations = new Map(Object.entries(valid.operations).sort(([left], [right]) => left.localeCompare(right))
       .map(([name, operation]) => [name, Object.freeze({ ...operation })]));
+    this.roots = new RootCost(valid.roots);
     Object.freeze(this);
   }
 
@@ -135,13 +142,18 @@ export default class WorkloadCost {
       p95: nearestRank(sorted, 0.95), p99: nearestRank(sorted, 0.99), max: nearestRank(sorted, 1), categories,
       directoryPages: { mean: pages.reduce((sum, count) => sum + count, 0) / writes.length, max: Math.max(...pages) },
       latencyMs: { mean: latency.reduce((sum, value) => sum + value, 0) / writes.length, p99: nearestRank(latency, 0.99), max: nearestRank(latency, 1) },
-      operations,
+      operations, roots: RootCost.mean(writes.map((write) => write.roots)).toJSON(),
     });
   }
 
-  /** Mean bytes per write of selection directory pages: the directory-reorganization overhead. */
+  /** Mean bytes per write of selection directory records, roots included: the directory-reorganization overhead. */
   get directoryBytes(): number {
-    return [...this.categories].filter(([name]) => name.includes(DIRECTORY_MARKER)).reduce((sum, [, bytes]) => sum + bytes, 0);
+    return [...this.categories].filter(([name]) => DIRECTORY_MARKERS.some((marker) => name.includes(marker))).reduce((sum, [, bytes]) => sum + bytes, 0);
+  }
+
+  /** Mean bytes per write of selection directory roots (#1292), apart from leaves. */
+  get rootBytes(): number {
+    return [...this.categories].filter(([name]) => name.includes(ROOT_MARKER)).reduce((sum, [, bytes]) => sum + bytes, 0);
   }
 
   /** Mean bytes per write of selection index blocks: the per-index cost. */
@@ -161,6 +173,7 @@ export default class WorkloadCost {
       nonPlane: this.nonPlane, p95: this.p95, p99: this.p99, max: this.max, categories: Object.fromEntries(this.categories),
       directoryPages: { ...this.directoryPages }, latencyMs: { ...this.latencyMs },
       operations: Object.fromEntries([...this.operations].map(([name, operation]) => [name, { ...operation }])),
+      roots: this.roots.toJSON(),
     };
   }
 }
