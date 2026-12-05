@@ -7,9 +7,13 @@ export default class SelectionDirectoryLayout {
   static readonly CURRENT = new SelectionDirectoryLayout(CAPACITY);
   readonly bucketCapacity: number;
 
+  static supports(capacity: number): boolean {
+    return Number.isInteger(capacity) && capacity >= 1 && capacity <= CAPACITY;
+  }
+
   /** Tests can lower the persisted capacity without changing the ordinal geometry. */
   constructor(bucketCapacity: number) {
-    if (!Number.isInteger(bucketCapacity) || bucketCapacity < 1 || bucketCapacity > CAPACITY) {
+    if (!SelectionDirectoryLayout.supports(bucketCapacity)) {
       throw new ConeRecordError('Selection directory bucket capacity lies outside the supported range', {
         code: 'E_CONE_RECORD_CORRUPT', context: { bucketCapacity, maximum: CAPACITY },
       });

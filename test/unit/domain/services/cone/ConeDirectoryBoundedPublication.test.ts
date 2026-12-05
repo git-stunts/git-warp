@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import { SelectionDirectoryLayout } from '../../../../../testing.ts';
+import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../../../src/domain/services/cone/ConeIngest.ts';

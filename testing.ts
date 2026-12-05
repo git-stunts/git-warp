@@ -28,5 +28,3 @@ export type {
 } from './src/testing/RuntimeHarness.ts';
 export { overrideWarpComposition } from './src/testing/WarpCompositionOverride.ts';
 export type { WarpCompositionOverrideOptions } from './src/application/WarpCompositionOverrides.ts';
-
-export { default as SelectionDirectoryLayout } from './src/domain/retained/SelectionDirectoryLayout.ts';

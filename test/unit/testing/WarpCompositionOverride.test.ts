@@ -60,6 +60,15 @@ describe('the /testing composition override (#1249)', () => {
     expect(WarpCompositionOverrides.for(new DenyAll()).clock).toBeUndefined();
   });
 
+  it('composes the directory layout from a scalar fixture capacity', () => {
+    const access = new DenyAll();
+
+    overrideWarpComposition(access, { selectionDirectoryBucketCapacity: 2 });
+
+    expect(WarpCompositionOverrides.for(access).selectionDirectory.bucketCapacity).toBe(2);
+    expect(WarpCompositionOverrides.for(new DenyAll()).selectionDirectory.bucketCapacity).toBe(32);
+  });
+
   it('mints each attempt id from the text the test returns, so a package consumer needs no internal class', () => {
     const access = new DenyAll();
     const ids = ['c'.repeat(32), 'd'.repeat(32)];
@@ -107,6 +116,10 @@ describe('the /testing composition override (#1249)', () => {
     ['a fractional writer limit', { writers: 1.5 }],
     ['an unsafe writer limit', { writers: Number.MAX_SAFE_INTEGER + 1 }],
     ['a writer limit that is not a number', { writers: '2' } as never],
+    ['a zero directory capacity', { selectionDirectoryBucketCapacity: 0 }],
+    ['a fractional directory capacity', { selectionDirectoryBucketCapacity: 1.5 }],
+    ['a directory capacity above the production limit', { selectionDirectoryBucketCapacity: 33 }],
+    ['a directory capacity that is not a number', { selectionDirectoryBucketCapacity: '2' } as never],
   ])('refuses %s', (_name, options) => {
     const access = new DenyAll();
 
