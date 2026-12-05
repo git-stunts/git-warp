@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
-import { createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
+import { createWarpGraphMockPersistence as createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
 import { DEFAULT_CHECKPOINT_POLICY } from '../../../src/domain/warp/RuntimeHostBoot.ts';
 
 describe('WarpCore checkpointPolicy (AP/CKPT/1)', () => {
