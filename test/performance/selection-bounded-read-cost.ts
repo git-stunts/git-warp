@@ -1,7 +1,8 @@
-// Measures single-record edge reads and the production neighbourhood pager on a fixed cone basis.
+// Measures edge reads, directory enumeration, and neighbourhood paging on a fixed cone basis.
 // Run through scripts/run-in-docker.sh with the requested directory cardinalities as arguments.
 import process from 'node:process';
 import CompleteCoverage from '../../src/domain/api/CompleteCoverage.ts';
+import SelectionIndex from '../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../src/domain/services/cone/ConeBasis.ts';
 import ConeFold from '../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../src/domain/services/cone/ConeFolded.ts';
@@ -11,6 +12,7 @@ import ConeLaneBasis from '../../src/domain/services/cone/ConeLaneBasis.ts';
 import type ConeRecordKey from '../../src/domain/services/cone/ConeRecordKey.ts';
 import type ConeRecordSnapshot from '../../src/domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../src/domain/services/cone/ConeRoot.ts';
+import ConeSelectionDirectory from '../../src/domain/services/cone/ConeSelectionDirectory.ts';
 import ConeWriterPosition from '../../src/domain/services/cone/ConeWriterPosition.ts';
 import { encodeEdgeKey } from '../../src/domain/services/KeyCodec.ts';
 import ConeNeighbourhoodCursor from '../../src/domain/services/read/ConeNeighbourhoodCursor.ts';
@@ -39,6 +41,8 @@ type ReadCost = {
   pageSize: number;
   presentEdge: Cost;
   absentEdge: Cost;
+  inboundDirectoryEnumeration: Cost;
+  storedDirectory: { records: number; bytes: number };
   pages: readonly PageCost[];
 };
 
@@ -144,8 +148,24 @@ async function measure(entries: number): Promise<ReadCost> {
   if (!present.isAlive() || absent.isAlive()) {
     throw new Error('Point reads returned unexpected fixture records');
   }
+  const directory = await ConeSelectionDirectory.read((keys) => store.readRecords(basis.root, keys), {
+    index: SelectionIndex.adjacency('in', HUB),
+    set: 'edge',
+  });
+  if (directory.entries.length !== entries) {
+    throw new Error(`Expected ${String(entries)} occupied inbound chunks, got ${String(directory.entries.length)}`);
+  }
+  const inboundDirectoryEnumeration = store.takeCost();
+  const stored = store.allRecords(basis.root).filter((record) => DIRECTORY_RECORD.test(record.constructor.name));
+  const storedDirectory = {
+    records: stored.length,
+    bytes: stored.reduce((total, record) => total + codec.encode(record).byteLength, 0),
+  };
   const pager = new ConeNeighbourhoodPager({ cone, basis, subject: HUB });
-  return { entries, pageSize: PAGE_SIZE, presentEdge, absentEdge, pages: await pagesOf(pager, store, entries) };
+  return {
+    entries, pageSize: PAGE_SIZE, presentEdge, absentEdge, inboundDirectoryEnumeration, storedDirectory,
+    pages: await pagesOf(pager, store, entries),
+  };
 }
 
 const sizes = process.argv.slice(2).map(Number);
