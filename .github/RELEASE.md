@@ -455,6 +455,14 @@ data stops the release. The workflow checks that the exact workspace version
 resolves before it advances. Root npm publication waits for
 all the workspace versions. JSR publication covers the root package.
 
+Before publication, the packed consumer checks install the root tarball along
+with real tarballs for any required same-tag public workspace dependencies.
+They verify that the packed manifests retain the required dependencies and
+that the clean consumer resolves those exact versions from the local archives.
+The installed root API and generated SDK checks then run against that consumer. A root package without workspace dependencies uses
+the standard root tarball install. The post-publication closure verifies the
+registry artifacts in its own clean consumer.
+
 If a workspace publish or registry check fails, correct the registry
 configuration or wait for registry visibility and rerun the same tag. The
 workflow skips exact versions already visible on npm and verifies each

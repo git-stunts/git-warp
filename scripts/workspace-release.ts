@@ -41,10 +41,6 @@ function publicWorkspaces(root: string, version: string): readonly string[] {
   if (failures.length > 0) {
     throw new Error(failures.join('\n'));
   }
-  const source = loadReleaseProfile(root).version_sources.find((entry) => entry.path === WORKSPACE_MANIFESTS);
-  if (source === undefined) {
-    throw new Error(`release profile must lock versions for ${WORKSPACE_MANIFESTS}`);
-  }
 
   const packages = new Map<string, readonly string[]>();
   const workspaceNames = new Set<string>();
@@ -56,7 +52,7 @@ function publicWorkspaces(root: string, version: string): readonly string[] {
     publicManifests.push({ path: rootPath, manifest: rootManifest });
   }
 
-  for (const path of expandVersionSourcePaths(root, source)) {
+  for (const path of workspaceManifestPaths(root)) {
     const manifest = readMapDocument(join(root, path), path);
     const name = requireStringField(manifest, 'name', `${path}.name`);
     if (!NPM_NAME.test(name) || workspaceNames.has(name)) {
@@ -77,6 +73,14 @@ function publicWorkspaces(root: string, version: string): readonly string[] {
   return inDependencyOrder(packages);
 }
 
+function workspaceManifestPaths(root: string): readonly string[] {
+  const source = loadReleaseProfile(root).version_sources.find((entry) => entry.path === WORKSPACE_MANIFESTS);
+  if (source === undefined) {
+    throw new Error(`release profile must lock versions for ${WORKSPACE_MANIFESTS}`);
+  }
+  return expandVersionSourcePaths(root, source);
+}
+
 function readDependencies(manifest: YAMLMap, path: string, field: string) {
   const dependencies = manifest.get(field, true);
   if (dependencies === undefined) {
@@ -90,7 +94,7 @@ function readDependencies(manifest: YAMLMap, path: string, field: string) {
       throw new Error(`${path}.${field} must have package-name keys`);
     }
     const spec = isScalar(value) && typeof value.value === 'string' ? value.value : '';
-    return { declaredName: key.value, packageName: npmAliasTarget(spec) ?? key.value };
+    return { declaredName: key.value, packageName: npmAliasTarget(spec) ?? key.value, spec };
   });
 }
 
@@ -103,23 +107,71 @@ function npmAliasTarget(spec: string): string | undefined {
   return versionSeparator < 0 ? target : target.slice(0, versionSeparator);
 }
 
-function checkRequiredWorkspaceDependencies(manifest: YAMLMap, path: string, privateNames: ReadonlySet<string>): void {
+export function requiredDependencies(manifest: YAMLMap, path: string) {
   const optionalNames = new Set(readDependencies(manifest, path, OPTIONAL_DEPENDENCIES).map(({ declaredName }) => declaredName));
-  const required = readDependencies(manifest, path, REQUIRED_DEPENDENCIES);
-  for (const { declaredName, packageName } of required) {
-    if (!optionalNames.has(declaredName) && privateNames.has(packageName)) {
+  const runtime = readDependencies(manifest, path, REQUIRED_DEPENDENCIES)
+    .filter(({ declaredName }) => !optionalNames.has(declaredName));
+  const peerMetadata = manifest.get('peerDependenciesMeta', true);
+  const peers = readDependencies(manifest, path, PEER_DEPENDENCIES).filter(({ declaredName }) => {
+    const metadata = isMap(peerMetadata) ? peerMetadata.get(declaredName, true) : undefined;
+    const optional = isMap(metadata) ? metadata.get('optional', true) : undefined;
+    return !(isScalar(optional) && optional.value === true);
+  });
+  return { runtime, peers };
+}
+
+function checkRequiredWorkspaceDependencies(manifest: YAMLMap, path: string, privateNames: ReadonlySet<string>): void {
+  const { runtime, peers } = requiredDependencies(manifest, path);
+  for (const { packageName } of runtime) {
+    if (privateNames.has(packageName)) {
       throw new Error(`${path} requires private workspace ${packageName}`);
     }
   }
-
-  const peerMetadata = manifest.get('peerDependenciesMeta', true);
-  for (const { declaredName, packageName } of readDependencies(manifest, path, PEER_DEPENDENCIES)) {
-    const metadata = isMap(peerMetadata) ? peerMetadata.get(declaredName, true) : undefined;
-    const optional = isMap(metadata) ? metadata.get('optional', true) : undefined;
-    if (privateNames.has(packageName) && !(isScalar(optional) && optional.value === true)) {
+  for (const { packageName } of peers) {
+    if (privateNames.has(packageName)) {
       throw new Error(`${path} requires private workspace ${packageName} as a peer`);
     }
   }
+}
+
+export function packedConsumerWorkspacePlan(root: string) {
+  const rootPath = 'package.json';
+  const manifest = readMapDocument(join(root, rootPath), rootPath);
+  const rootName = requireStringField(manifest, 'name', 'package.json.name');
+  const version = requireStringField(manifest, 'version', 'package.json.version');
+  const workspaces = new Map(workspaceManifestPaths(root).map((path) => {
+    const workspace = readMapDocument(join(root, path), path);
+    return [requireStringField(workspace, 'name', `${path}.name`), { path, workspace }];
+  }));
+  const seen = new Set<string>();
+  const names: string[] = [];
+  const edges: { owner: string; declaredName: string; packageName: string; spec: string }[] = [];
+
+  function addRequiredWorkspaces(owner: string, source: YAMLMap, ownerPath: string): void {
+    const { runtime, peers } = requiredDependencies(source, ownerPath);
+    for (const { declaredName, packageName, spec } of [...runtime, ...peers]) {
+      const found = workspaces.get(packageName);
+      if (!found) {
+        continue;
+      }
+      const { path, workspace } = found;
+      if (optionalBooleanField(workspace, 'private', `${path}.private`) === true) {
+        throw new Error(`${ownerPath} requires private workspace ${packageName}`);
+      }
+      if (requireStringField(workspace, 'version', `${path}.version`) !== version
+        || (spec !== version && spec !== `npm:${packageName}@${version}`)) {
+        throw new Error(`${ownerPath} must require workspace ${packageName} at the exact release version ${version}`);
+      }
+      edges.push({ owner, declaredName, packageName, spec });
+      if (!seen.has(packageName)) {
+        seen.add(packageName);
+        addRequiredWorkspaces(packageName, workspace, path);
+        names.push(packageName);
+      }
+    }
+  }
+  addRequiredWorkspaces(rootName, manifest, rootPath);
+  return { rootName, version, names, edges };
 }
 
 function inDependencyOrder(packages: Map<string, readonly string[]>): readonly string[] {
