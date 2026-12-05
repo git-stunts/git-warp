@@ -64,7 +64,9 @@ export default class ConeSelectionTree {
     for (const [digit, changes] of groups) {
       const prior = digit === oldDigit ? relocated : null;
       const changed = await this.#update(fork.child(digit), prior, changes);
-      records.push(...changed);
+      for (const record of changed) {
+        records.push(record);
+      }
       occupied |= 1 << digit;
     }
     // A rewrite at the relocated address supersedes its initial value in the staged set.
@@ -80,7 +82,9 @@ export default class ConeSelectionTree {
     let { occupied } = before;
     for (const { digit, address, changes } of children) {
       const prior = before.has(digit) ? childAt(snapshot, address) : null;
-      records.push(...await this.#update(address, prior, changes));
+      for (const record of await this.#update(address, prior, changes)) {
+        records.push(record);
+      }
       occupied |= 1 << digit;
     }
     if (occupied !== before.occupied) {

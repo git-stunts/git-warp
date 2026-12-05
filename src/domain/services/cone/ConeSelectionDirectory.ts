@@ -23,7 +23,7 @@ export type ConeSelectionBlockChange = {
 
 type WritingChange = ConeSelectionBlockChange & { readonly after: OrdinalBitmapBlock };
 type DirectoryGroup = ConeSelectionDirectoryAddress & { readonly changes: WritingChange[] };
-type DirectoryRead = { readonly entries: readonly SelectionDirectoryEntry[]; readonly keys: readonly ConeRecordKey[] };
+type DirectoryRead = { readonly entries: SelectionDirectoryEntry[]; readonly keys: ConeRecordKey[] };
 
 /** Maintains the hash directory of block masks and the ordered view of its occupied chunks. */
 export default class ConeSelectionDirectory {
@@ -54,10 +54,12 @@ export default class ConeSelectionDirectory {
     if ((root === null) !== (orderedRoot === null)) {
       throw corrupt('Selection directory is missing one of its roots', { directory: hash.directory });
     }
-    const keys = [hash.key(), ordinal.key()];
-    const entries = root === null ? [] : await collect(source, root, keys);
-    entries.sort((left, right) => left.chunk.compare(right.chunk));
-    return { entries, keys };
+    const loaded: DirectoryRead = { entries: [], keys: [hash.key(), ordinal.key()] };
+    if (root !== null) {
+      await collect(source, root, loaded);
+      loaded.entries.sort((left, right) => left.chunk.compare(right.chunk));
+    }
+    return loaded;
   }
 }
 
@@ -77,7 +79,7 @@ async function update(source: SelectionRecordSource, group: DirectoryGroup, layo
     },
   })));
   if (registered.length > 0) {
-    records.push(...await tree.update(ordinal, registered.map((entry) => ({
+    const ordered = await tree.update(ordinal, registered.map((entry) => ({
       chunk: entry.chunk,
       apply: (current: SelectionDirectoryEntry | null) => {
         if (current !== null) {
@@ -85,26 +87,24 @@ async function update(source: SelectionRecordSource, group: DirectoryGroup, layo
         }
         return entry;
       },
-    }))));
+    })));
+    return records.concat(ordered);
   }
   return records;
 }
 
-async function collect(
-  source: SelectionRecordSource, node: ConeSelectionDirectoryRecord, keys: ConeRecordKey[],
-): Promise<SelectionDirectoryEntry[]> {
+async function collect(source: SelectionRecordSource, node: ConeSelectionDirectoryRecord, read: DirectoryRead): Promise<void> {
   if (!(node instanceof SelectionDirectoryBranch)) {
-    return [...node.entries];
+    read.entries.push(...node.entries);
+    return;
   }
   const children = node.children();
   const childKeys = children.map((child) => child.key());
   const stored = await source(childKeys);
-  keys.push(...childKeys);
-  const entries: SelectionDirectoryEntry[] = [];
+  read.keys.push(...childKeys);
   for (const child of children) {
-    entries.push(...await collect(source, requireNode(stored, child), keys));
+    await collect(source, requireNode(stored, child), read);
   }
-  return entries;
 }
 
 const hasMembers = (block: OrdinalBitmapBlock): boolean => block.cardinality > 0;
