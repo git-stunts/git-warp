@@ -223,6 +223,10 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The npm release workflow packs and publishes public workspace packages from
+  the root release tag and verifies each workspace version before publishing the
+  root package ([#519](https://github.com/git-stunts/git-warp/issues/519)).
+
 - The documentation topology gate checks that the [public page catalog](docs/topics/catalog.yaml)
   covers the live corpus, that listed pages and source files exist, that required metadata is
   non-empty, and that page types and freshness policy values are recognized. The planned

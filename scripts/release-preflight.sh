@@ -179,6 +179,11 @@ if npm run check:package-payload; then
 else
   fail "npm package payload failed"
 fi
+if node scripts/workspace-release.ts preflight "${TAG#v}"; then
+  pass "npm workspace package payloads"
+else
+  fail "npm workspace package payload check failed"
+fi
 if bash scripts/smoke-packed-artifact.sh --prepared-artifacts; then
   pass "packed artifact smoke"
 else
