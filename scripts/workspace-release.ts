@@ -24,7 +24,6 @@ const PREFERRED_PACKAGE_ORDER = Object.freeze([
 const REQUIRED_DEPENDENCIES = 'dependencies';
 const OPTIONAL_DEPENDENCIES = 'optionalDependencies';
 const PEER_DEPENDENCIES = 'peerDependencies';
-const DEPENDENCY_FIELDS = Object.freeze([REQUIRED_DEPENDENCIES, OPTIONAL_DEPENDENCIES, PEER_DEPENDENCIES]);
 const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
 const NPM_REGISTRY = '--registry=https://registry.npmjs.org';
 const COMMAND_TIMEOUT_MS = 120_000;
@@ -64,8 +63,9 @@ function publicWorkspaces(root: string, version: string): readonly string[] {
       continue;
     }
     publicManifests.push({ path, manifest });
-    const dependencies = DEPENDENCY_FIELDS.flatMap((field) => readDependencies(manifest, path, field));
-    packages.set(name, dependencies.map(({ packageName }) => packageName));
+    const { runtime, optional } = effectiveRuntimeDependencies(manifest, path);
+    const peers = readDependencies(manifest, path, PEER_DEPENDENCIES);
+    packages.set(name, [...runtime, ...optional, ...peers].map(({ packageName }) => packageName));
   }
   for (const { path, manifest } of publicManifests) {
     checkRequiredWorkspaceDependencies(manifest, path, privateNames);
@@ -107,10 +107,16 @@ function npmAliasTarget(spec: string): string | undefined {
   return versionSeparator < 0 ? target : target.slice(0, versionSeparator);
 }
 
-export function requiredDependencies(manifest: YAMLMap, path: string) {
-  const optionalNames = new Set(readDependencies(manifest, path, OPTIONAL_DEPENDENCIES).map(({ declaredName }) => declaredName));
+function effectiveRuntimeDependencies(manifest: YAMLMap, path: string) {
+  const optional = readDependencies(manifest, path, OPTIONAL_DEPENDENCIES);
+  const optionalNames = new Set(optional.map(({ declaredName }) => declaredName));
   const runtime = readDependencies(manifest, path, REQUIRED_DEPENDENCIES)
     .filter(({ declaredName }) => !optionalNames.has(declaredName));
+  return { runtime, optional };
+}
+
+export function requiredDependencies(manifest: YAMLMap, path: string) {
+  const { runtime } = effectiveRuntimeDependencies(manifest, path);
   const peerMetadata = manifest.get('peerDependenciesMeta', true);
   const peers = readDependencies(manifest, path, PEER_DEPENDENCIES).filter(({ declaredName }) => {
     const metadata = isMap(peerMetadata) ? peerMetadata.get(declaredName, true) : undefined;
@@ -161,6 +167,9 @@ export function packedConsumerWorkspacePlan(root: string) {
       if (requireStringField(workspace, 'version', `${path}.version`) !== version
         || (spec !== version && spec !== `npm:${packageName}@${version}`)) {
         throw new Error(`${ownerPath} must require workspace ${packageName} at the exact release version ${version}`);
+      }
+      if (!NPM_NAME.test(declaredName)) {
+        throw new Error(`${ownerPath} declares an invalid workspace install name: ${declaredName}`);
       }
       edges.push({ owner, declaredName, packageName, spec });
       if (!seen.has(packageName)) {

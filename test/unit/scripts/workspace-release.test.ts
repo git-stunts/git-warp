@@ -20,6 +20,7 @@ type Manifest = {
   readonly version?: string;
   readonly private?: boolean;
   readonly dependencies?: Readonly<Record<string, string>>;
+  readonly optionalDependencies?: Readonly<Record<string, string>>;
 };
 type CommandResult = {
   readonly status: number;
@@ -275,6 +276,31 @@ describe('workspace npm release', () => {
     expect(preflight).toHaveBeenCalledTimes(2);
     const published = release.mock.calls.filter(([, args]) => args[0] === 'publish');
     expect(published.map(([, args]) => args[args.indexOf('--workspace') + 1])).toEqual([ORSET, KERNEL]);
+  });
+
+  it.each([
+    { target: '@git-stunts/unrelated-fixture', order: [ORSET, KERNEL, ADAPTERS] },
+    { target: ADAPTERS, order: [ADAPTERS, ORSET, KERNEL] },
+  ])('orders effective optional override targeting $target', async ({ target, order }) => {
+    const root = await fixture(
+      {
+        name: ORSET,
+        version: VERSION,
+        dependencies: { [KERNEL]: VERSION },
+        optionalDependencies: { [KERNEL]: 'npm:' + target + '@' + VERSION },
+      },
+      { name: KERNEL, version: VERSION, dependencies: { [ORSET]: VERSION } },
+      { name: ADAPTERS, version: VERSION },
+    );
+    const preflight = vi.fn((_program: string, _args: readonly string[]) => success());
+    const release = fakeRegistry();
+
+    preflightWorkspacePackages(root, VERSION, preflight);
+    publishWorkspacePackages(root, VERSION, release);
+
+    expect(preflight.mock.calls.map(([, args]) => args[2])).toEqual(order);
+    const published = release.mock.calls.filter(([, args]) => args[0] === 'publish');
+    expect(published.map(([, args]) => args[args.indexOf('--workspace') + 1])).toEqual(order);
   });
 
   it('orders other public packages by declared dependencies and detects cycles before npm', async () => {

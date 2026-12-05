@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,8 +43,8 @@ function writePackage(directory: string, fields: Manifest, js: string): void {
 }
 
 function packedFixture({
-  workspaceConsumer = true, includeOrsetAtRoot = false,
-}: { readonly workspaceConsumer?: boolean; readonly includeOrsetAtRoot?: boolean } = {}) {
+  workspaceConsumer = true, includeOrsetAtRoot = false, kernelAlias,
+}: { readonly workspaceConsumer?: boolean; readonly includeOrsetAtRoot?: boolean; readonly kernelAlias?: string } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), 'git-warp-packed-workspaces-'));
   scratchRoots.push(scratch);
   const repository = join(scratch, 'repo');
@@ -52,13 +52,15 @@ function packedFixture({
   const consumer = join(scratch, 'external-consumer');
   mkdirSync(artifacts);
   mkdirSync(consumer);
+  const installName = kernelAlias ?? KERNEL;
+  const spec = kernelAlias ? `npm:${KERNEL}@${VERSION}` : VERSION;
   writePackage(repository, {
     name: APP,
     workspaces: ['packages/*'],
     ...(workspaceConsumer ? {
-      dependencies: includeOrsetAtRoot ? { [KERNEL]: VERSION, [ORSET]: VERSION } : { [KERNEL]: VERSION },
+      dependencies: includeOrsetAtRoot ? { [installName]: spec, [ORSET]: VERSION } : { [installName]: spec },
     } : {}),
-  }, workspaceConsumer ? `module.exports = require('${KERNEL}');` : 'module.exports = "root-only";');
+  }, workspaceConsumer ? `module.exports = require('${installName}');` : 'module.exports = "root-only";');
   writePackage(join(repository, 'packages/orset'), {
     name: ORSET, scripts: { prepack: 'node build.cjs' },
   }, 'module.exports = "workspace-orset";');
@@ -137,6 +139,31 @@ describe('prepublication packed npm consumer', () => {
     });
     expect(imported.status, imported.stderr).toBe(0);
     expect(imported.stdout.trim()).toBe('workspace-orset');
+  });
+
+  it('installs a first-public exact workspace alias from its local tarball', () => {
+    const fixture = packedFixture({ kernelAlias: 'workspace.engine' });
+    const result = install(fixture);
+    expect(result.status, result.stderr).toBe(0);
+    const imported = spawnSync(process.execPath, ['-p', `require('${APP}')`], {
+      cwd: fixture.consumer, encoding: 'utf8',
+    });
+    expect(imported.status, imported.stderr).toBe(0);
+    expect(imported.stdout.trim()).toBe('workspace-orset');
+    expect(existsSync(join(fixture.consumer, 'node_modules', KERNEL))).toBe(false);
+  });
+
+  it('refuses an install alias required for two different workspace packages', () => {
+    const conflictedAlias = 'workspace.engine';
+    const fixture = packedFixture({ kernelAlias: conflictedAlias });
+    writePackage(join(fixture.repository, 'packages/kernel'), {
+      name: KERNEL, dependencies: { [conflictedAlias]: `npm:${ORSET}@${VERSION}` },
+    }, `module.exports = require('${conflictedAlias}');`);
+
+    const result = install(fixture);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`workspace install name ${conflictedAlias} refers to both ${KERNEL} and ${ORSET}`);
   });
 
   it('refuses when a workspace lifecycle strips a required dependency from its tarball', () => {

@@ -461,6 +461,7 @@ Before publication, the packed consumer checks install the root tarball along
 with real tarballs for any required same-tag public workspace dependencies.
 They verify that the packed manifests retain the required dependencies and
 that the clean consumer resolves those exact versions from the local archives.
+An exact npm alias uses the same archive under its declared install name.
 The installed root API and generated SDK checks then run against that consumer. A root package without workspace dependencies uses
 the standard root tarball install. The post-publication closure verifies the
 registry artifacts in its own clean consumer.
