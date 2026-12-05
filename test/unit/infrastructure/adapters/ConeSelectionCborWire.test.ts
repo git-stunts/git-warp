@@ -2,14 +2,15 @@ import { describe, expect, it } from 'vitest';
 import GraphOrdinal from '../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../../../src/domain/retained/OrdinalChunk.ts';
+import SelectionDirectoryAddress from '../../../../src/domain/retained/SelectionDirectoryAddress.ts';
+import SelectionDirectoryBranch from '../../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryEntry from '../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryLeaf from '../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
-import SelectionDirectoryRoot from '../../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryLayout from '../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../src/domain/retained/SelectionGeometry.ts';
-import SelectionLeafBoundary from '../../../../src/domain/retained/SelectionLeafBoundary.ts';
 import ConeRecordCborCodec from '../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
-import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import { leafChunks } from '../../../helpers/selectionLeafChunks.ts';
+import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 
 const V1 = SelectionGeometry.chunks();
 const cbor = new CborCodec();
@@ -21,7 +22,7 @@ const blockOf = (counter: number, block: number, offsets: readonly number[]): Or
 const range = (from: number, count: number): number[] => Array.from({ length: count }, (_unused, index) => from + index);
 const stored = (fields: { readonly block: number; readonly members: Uint8Array }): Uint8Array =>
   cbor.encode({ kind: 'selection-block', index: ['live'], set: 'edge', writer: 'w1', segment: 0, chunk: 0, ...fields });
-const wireOf = (record: OrdinalBitmapBlock | SelectionDirectoryLeaf | SelectionDirectoryRoot): unknown => cbor.decode(codec.encode(record));
+const wireOf = (record: OrdinalBitmapBlock | SelectionDirectoryBucket | SelectionDirectoryBranch): unknown => cbor.decode(codec.encode(record));
 
 describe('ConeRecordCborCodec selection blocks (#816, F1 decision)', () => {
   it.each([
@@ -74,62 +75,66 @@ describe('ConeRecordCborCodec selection blocks (#816, F1 decision)', () => {
   });
 });
 
-describe('ConeRecordCborCodec selection directory leaves and roots (#1292)', () => {
-  const ENDS = leafChunks(2, 'boundary', 'edge');
-  const [first, second, third] = leafChunks(3, 'interior', 'edge');
-  const chunkWire = (chunk: OrdinalChunk | undefined): [string, number, number] => [chunk?.segment.writerId ?? '', chunk?.segment.index ?? 0, chunk?.index ?? 0];
-  const entryOf = (chunk: OrdinalChunk | undefined, liveBlocks: bigint): SelectionDirectoryEntry =>
-    new SelectionDirectoryEntry({ chunk: chunk ?? chunkOf(1), liveBlocks });
-  const leafWire = (fields: object): Uint8Array => cbor.encode({ kind: 'selection-directory-leaf', index: ['live'], set: 'edge', end: null, rooted: false, ...fields });
+describe('ConeRecordCborCodec bounded selection directories (#1347)', () => {
+  const HEAD = SelectionDirectoryAddress.root({ index: LIVENESS_INDEX, set: 'edge' }, new SelectionDirectoryLayout(2), 'hash');
+  const FIRST = chunkOf(1);
+  const SECOND = chunkOf(V1.chunkSpan + 1);
   const MASK = new Uint8Array(8);
+  const tuple = (chunk: OrdinalChunk): [string, number, number, Uint8Array] =>
+    [chunk.segment.writerId, chunk.segment.index, chunk.index, MASK];
 
-  it('round-trips a tail with its entries in order, each 64-bit mask as 8 bytes, least significant first', () => {
-    const tail = new SelectionDirectoryLeaf({
-      index: LIVENESS_INDEX, set: 'edge', end: null, rooted: false,
-      entries: [entryOf(first, 0n), entryOf(second, (1n << 63n) | 0x0102n), entryOf(third, 1n)],
-    });
-    const decoded = codec.decode(codec.encode(tail));
-    expect(decoded instanceof SelectionDirectoryLeaf && decoded.equals(tail)).toBe(true);
-    expect(wireOf(tail)).toEqual({
-      kind: 'selection-directory-leaf', index: ['live'], set: 'edge', end: null, rooted: false, chunks: [
-        [...chunkWire(first), new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0])],
-        [...chunkWire(second), new Uint8Array([2, 1, 0, 0, 0, 0, 0, 0x80])],
-        [...chunkWire(third), new Uint8Array([1, 0, 0, 0, 0, 0, 0, 0])],
+  const address = (prefix: [number, Uint8Array] = [0, new Uint8Array()]): [string, 'edge', 'hash', number, [number, Uint8Array]] =>
+    [HEAD.directory, 'edge', 'hash', HEAD.capacity, prefix];
+  const storedBucket = (chunks: readonly [string, number, number, Uint8Array][], prefix?: [number, Uint8Array]): Uint8Array =>
+    cbor.encode({ kind: 'selection-directory-bucket', address: address(prefix), chunks });
+  const storedBranch = (occupied: number, fork: [number, Uint8Array]): Uint8Array =>
+    cbor.encode({ kind: 'selection-directory-branch', address: address(), fork, occupied });
+  const bad = { code: 'E_CONE_RECORD_CORRUPT' };
+
+  it('round-trips a full bucket with canonical masks and the same address', () => {
+    const bucket = new SelectionDirectoryBucket(HEAD, [
+      new SelectionDirectoryEntry({ chunk: FIRST, liveBlocks: 0n }),
+      new SelectionDirectoryEntry({ chunk: SECOND, liveBlocks: (1n << 63n) | 0x0102n }),
+    ]);
+    const decoded = codec.decode(codec.encode(bucket));
+    expect(decoded instanceof SelectionDirectoryBucket && decoded.equals(bucket)).toBe(true);
+    expect(decoded.key().equals(HEAD.key())).toBe(true);
+    expect(wireOf(bucket)).toEqual({
+      kind: 'selection-directory-bucket', address: address(), chunks: [
+        tuple(FIRST), ['w1', 0, 1, Uint8Array.from([2, 1, 0, 0, 0, 0, 0, 0x80])],
       ],
     });
   });
 
-  it('round-trips a leaf with its end chunk, and a root with its ends in order', () => {
-    const [end] = ENDS;
-    const leaf = new SelectionDirectoryLeaf({ index: LIVENESS_INDEX, set: 'edge', end: end ?? null, rooted: true, entries: [entryOf(end, 4n)] });
-    const decodedLeaf = codec.decode(codec.encode(leaf));
-    expect(decodedLeaf instanceof SelectionDirectoryLeaf && decodedLeaf.equals(leaf)).toBe(true);
-    expect(wireOf(leaf)).toMatchObject({ kind: 'selection-directory-leaf', end: chunkWire(end), rooted: true });
-    const root = new SelectionDirectoryRoot({ index: LIVENESS_INDEX, set: 'edge', ends: ENDS });
-    const decodedRoot = codec.decode(codec.encode(root));
-    expect(decodedRoot instanceof SelectionDirectoryRoot && decodedRoot.equals(root)).toBe(true);
-    expect(wireOf(root)).toEqual({ kind: 'selection-directory-root', index: ['live'], set: 'edge', ends: ENDS.map((chunk) => chunkWire(chunk)) });
+  it('round-trips a compressed fork and only the child slots that are present', () => {
+    const branch = new SelectionDirectoryBranch(HEAD, '201', 0b1010);
+    const decoded = codec.decode(codec.encode(branch));
+    expect(decoded).toBeInstanceOf(SelectionDirectoryBranch);
+    expect(decoded instanceof SelectionDirectoryBranch && decoded.children().map((child) => child.path)).toEqual(['2011', '2013']);
+    expect(wireOf(branch)).toEqual({ kind: 'selection-directory-branch', address: address(), fork: [3, Uint8Array.of(0x84)], occupied: 0b1010 });
   });
 
-  it('refuses a stored mask that is not 8 bytes, entries out of order, ends that are not boundaries, and a malformed root flag', () => {
-    expect(() => codec.decode(leafWire({ chunks: [[...chunkWire(first), new Uint8Array(7)]] }))).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
-    expect(() => codec.decode(leafWire({ chunks: [[...chunkWire(second), MASK], [...chunkWire(first), MASK]] })))
-      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
-    expect(() => codec.decode(leafWire({ end: chunkWire(first), rooted: true, chunks: [[...chunkWire(first), MASK]] })))
-      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
-    expect(() => codec.decode(leafWire({ rooted: 'no', chunks: [] }))).toThrow('does not decode as a cone record');
-    expect(() => codec.decode(cbor.encode({ kind: 'selection-directory-root', index: ['live'], set: 'edge', ends: [chunkWire(first)] })))
-      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+  it('rejects excess buckets, out-of-order identities, out-of-route entries and malformed masks', () => {
+    const first = tuple(FIRST);
+    const second = tuple(SECOND);
+    const third = tuple(chunkOf(2 * V1.chunkSpan + 1));
+    expect(() => codec.decode(storedBucket([first, second, third]))).toThrow(expect.objectContaining(bad));
+    expect(() => codec.decode(storedBucket([second, first]))).toThrow(expect.objectContaining(bad));
+    // A bucket ending in fixed-width all-zero digits cannot name the writer with chunk index 1.
+    expect(() => codec.decode(storedBucket([second], [600, new Uint8Array(150)]))).toThrow(expect.objectContaining(bad));
+    expect(() => codec.decode(storedBucket([['w1', 0, 0, new Uint8Array(7)]]))).toThrow(expect.objectContaining(bad));
   });
 
-  it('refuses to encode a leaf or a root of a geometry the record layout does not store', () => {
-    const small = SelectionGeometry.of({ version: 2, chunkSpan: 256, blockSpan: 256 });
-    const chunks = Array.from({ length: 400 }, (_unused, writer) => OrdinalChunk.of(new GraphOrdinal({ kind: 'edge', writerId: `w${String(writer)}`, counter: 300 }), small));
-    const end = chunks.find((chunk) => SelectionLeafBoundary.ends(chunk)) ?? null;
-    expect(end).not.toBeNull();
-    const leaf = new SelectionDirectoryLeaf({ index: LIVENESS_INDEX, set: 'edge', end, rooted: true, entries: [entryOf(end ?? undefined, 1n)] });
-    expect(() => codec.encode(leaf)).toThrow(expect.objectContaining({ code: 'E_RETAINED_GEOMETRY_UNSUPPORTED' }));
-    const root = new SelectionDirectoryRoot({ index: LIVENESS_INDEX, set: 'edge', ends: end === null ? [] : [end] });
-    expect(() => codec.encode(root)).toThrow(expect.objectContaining({ code: 'E_RETAINED_GEOMETRY_UNSUPPORTED' }));
+  it('rejects branch fan-out, truncated prefixes and noncanonical padding', () => {
+    expect(() => codec.decode(storedBranch(0b10001, [0, new Uint8Array()]))).toThrow(expect.objectContaining(bad));
+    expect(() => codec.decode(storedBranch(0b0011, [3, new Uint8Array()]))).toThrow(expect.objectContaining(bad));
+    expect(() => codec.decode(storedBranch(0b0011, [1, Uint8Array.of(0x01)]))).toThrow(expect.objectContaining(bad));
+  });
+
+  it('refuses valid records of the unreleased layout-7 directory rather than reading them as layout 8', () => {
+    const oldTail = cbor.encode({
+      kind: 'selection-directory-leaf', index: ['live'], set: 'edge', end: null, rooted: false, chunks: leafChunks(1, 'interior', 'edge').map(tuple),
+    });
+    expect(() => codec.decode(oldTail)).toThrow(expect.objectContaining(bad));
   });
 });
