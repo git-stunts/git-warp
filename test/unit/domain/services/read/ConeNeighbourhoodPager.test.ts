@@ -30,7 +30,11 @@ import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRecordSnapshot from '../../../../../src/domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
+import ConeNeighbourhoodCursor from '../../../../../src/domain/services/read/ConeNeighbourhoodCursor.ts';
+import ConeNeighbourhoodPager from '../../../../../src/domain/services/read/ConeNeighbourhoodPager.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
+import ReadBudgetStop from '../../../../../src/domain/services/read/ReadBudgetStop.ts';
+import ReadMeter from '../../../../../src/domain/services/read/ReadMeter.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import EdgeRemove from '../../../../../src/domain/types/ops/EdgeRemove.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
@@ -260,6 +264,46 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
       const last = pages.at(-1)?.receipt;
       expect(last instanceof CompletedObservationReceipt ? last.coverage : null).toBe(CompleteCoverage.INSTANCE);
     }
+  });
+
+  it('resumes a record-budget stop across ordered buckets at the next edge (R3 F-18)', async () => {
+    const writers = writerIds(48);
+    const store = new WatchedStore();
+    const cone = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: edgesFrom(writers), directory: store.directory });
+    await cone.advance();
+    const published = await store.readBasis(ConeBasisHead.forLane('graph'));
+    const [first, second, later] = await orderedBuckets(store);
+    if (published === null || first === undefined || second === undefined || later === undefined) {
+      throw new Error('the fixture must have a published basis with at least three ordered buckets');
+    }
+    const pager = new ConeNeighbourhoodPager({ cone, basis: published.basis, subject: 'h' });
+    const collect = async (from: ConeNeighbourhoodCursor, size: number, meter: ReadMeter) => {
+      const iterator = pager.page(from, size, meter);
+      const edges: OpticEdgeReading[] = [];
+      let next = await iterator.next();
+      while (!next.done) {
+        edges.push(next.value);
+        next = await iterator.next();
+      }
+      return { edges, end: next.value };
+    };
+    const start = ConeNeighbourhoodCursor.START;
+    const boundary = first.entries.length + second.entries.length;
+    const meter = new ReadMeter(100_000);
+    const sized = await collect(start, boundary, meter);
+    expect(sized.end).toBeInstanceOf(ConeNeighbourhoodCursor);
+
+    const stopped = await collect(start, writers.length, new ReadMeter(meter.spent));
+    expect(names(stopped.edges)).toEqual(writers.slice(0, boundary).map(([, target]) => `h>${target}`));
+    if (!(stopped.end instanceof ReadBudgetStop)) { throw new Error('expected the record budget to stop the page'); }
+    expect(stopped.end.resume.path).toBe(second.address.path);
+    store.read.length = 0;
+    const resumed = await collect(stopped.end.resume, writers.length, new ReadMeter(100_000));
+
+    expect(names(resumed.edges)).toEqual(writers.slice(boundary).map(([, target]) => `h>${target}`));
+    expect(resumed.end).toBe(CompleteCoverage.INSTANCE);
+    expect(store.read).not.toContain(first.key().toString());
+    expect(store.read).toContain(later.key().toString());
   });
 
   it('reads and charges no block before the resumed member on a resumed page (F-32)', async () => {
