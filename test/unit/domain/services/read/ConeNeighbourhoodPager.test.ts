@@ -25,7 +25,7 @@ import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeome
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
-import type ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRecordSnapshot from '../../../../../src/domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
