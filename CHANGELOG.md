@@ -223,6 +223,8 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The documentation topology gate validates the [public page catalog](docs/topics/catalog.yaml),
+  including page paths, audiences, source anchors, and freshness policies ([#669](https://github.com/git-stunts/git-warp/issues/669)).
 - The public-surface scanner and the publish build's declaration prune no longer
   type-check the files in TypeScript's own library directory. They still type-check
   every package and dependency declaration, also one that carries a `no-default-lib`

@@ -29,7 +29,7 @@ pages:
     title: "v19 Public API Migration Guide"
     type: how-to
     audience: operators
-    source: scripts/upgrade-v16-to-v17.ts
+    source: scripts/v18-to-v19/migrate.ts
     freshness: release-gated
 
   - path: docs/migrations/v21/README.md
@@ -64,7 +64,7 @@ pages:
     title: "Locked dependency audit"
     type: operator-guide
     audience: maintainers
-    source: .github/workflows/ci.yml
+    source: test/unit/scripts/dependency-hygiene.test.ts
     freshness: source-cited
 
   - path: docs/operations/mermaid-validation.md
@@ -85,7 +85,7 @@ pages:
     title: "Public capability guard"
     type: operator-guide
     audience: maintainers
-    source: bin/cli/capabilities/v19-capabilities.json
+    source: scripts/public-surface/PublicSurfaceScanner.ts
     freshness: source-cited
 
   - path: docs/operations/session-event-conformance.md
@@ -114,7 +114,7 @@ pages:
     title: "WARP State-Cache Materialization"
     type: explanation
     audience: contributors
-    source: bin/cli/commands/doctor/checksMaterializationCache.ts
+    source: src/ports/WarpStateCachePort.ts
     freshness: source-cited
 
   - path: docs/topics/cli.md
@@ -268,7 +268,7 @@ pages:
     title: "v19.1.0 release witness: bounded tries and compound admission"
     type: release-history
     audience: contributors
-    source: CHANGELOG.md#1910
+    source: CHANGELOG.md
     freshness: release-gated
     notes: Historical release evidence retained for the topic router.
 
