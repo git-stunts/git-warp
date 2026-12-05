@@ -180,6 +180,7 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(continued(result.receipt)).not.toBeNull();
     expect(reads.length).toBeGreaterThan(0);
     expect(reads).toEqual([...new Set(reads)]);
+    expect(result.receipt.records).toBe(store.read.length);
   });
 
   it('orders edges by the add-dot of their first member, by writer and then counter, whatever the fold order', async () => {

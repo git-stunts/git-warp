@@ -44,7 +44,7 @@ const DIRECTIONS: readonly ConeDirection[] = ['out', 'in'];
 /**
  * Pages through the edges around one node under one fixed basis (#1052, on the #816 S2
  * selection plane). It walks the node's `out` adjacency index and then its `in` index, member
- * by member in ordinal order (by writer, then counter), and opens each directory leaf, block,
+ * by member in ordinal order (by writer, then counter), and opens each directory node, block,
  * address page, edge record and other endpoint's record only when it reaches it, so a page
  * costs what it reads and never loads the whole neighbourhood. An edge added by several
  * writers has one member per writer; it is emitted once, at its first member. Each present

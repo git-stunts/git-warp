@@ -40,16 +40,14 @@ type EdgesAroundRun = {
  * `GrantLimitedContinuedCoverage` at the position after the last one it finished, so a resume under a wider
  * grant loses and repeats no edge. A page whose next record passes what the session has left
  * ends budget-exhausted, with no continuation. After a page emits its full size, it walks on to the next edge position
- * to tell continued from complete. That read-ahead has no fixed bound, and it charges every record it reads. It is 0
- * when the last edge's member names another edge, or when the last edge is the last `in` member, because the tail is
- * the last leaf. Otherwise the walk reads, in order and only until it reaches a member that names an edge: the `in`
- * root and tail when the `out` walk ends (2 records, and nothing more when the node has no `in` directory); each listed
- * leaf it enters (1); each block (1); and each member's address page (1, or 0 when this page already read it). So it is
- * 0 to 2 within one leaf, 2 or 3 into the next listed leaf, and 2 to 5 into the `in` directory: 2 with no `in`
- * directory, then 3 or 4 without a root and 4 or 5 with one. A listed leaf whose entries mark no live block, and a
- * member that names no edge of the index, add the records the walk reads for them. So with a budget of exactly the full page's records, the page ends
- * budget-exhausted, with no continuation, when its read-ahead needs a record, and completes when
- * it needs none. Every receipt carries the session's aggregate up to and including this page.
+ * to tell continued from complete. Read-ahead spends zero records if another edge position is already available.
+ * Otherwise the pager charges two reads together when entering a direction, one for its hash root and one for its
+ * ordinal root, including when both are absent. It charges one for each ordered child opened, each hash child opened
+ * on a cache miss, each bitmap block opened, and each address page it has yet to read on that page. A direction keeps
+ * up to 64 hash children for that page. Entries whose masks are empty and members with no edge of the index can make
+ * the walk visit further positions. The available record grant bounds that read-ahead. A page that spends its full
+ * session budget ends budget-exhausted if it needs another record, and can complete if it needs none. Every receipt
+ * carries the session's aggregate up to and including this page.
  */
 export default class EdgesAroundExecution implements OpticExecution {
   readonly #run: EdgesAroundRun;
