@@ -189,14 +189,14 @@ pages:
     title: "Observers"
     type: how-to
     audience: application-developers
-    source: src/domain/api/OpticObservation.ts
+    source: src/domain/WarpWorldline.ts
     freshness: source-cited
 
   - path: docs/topics/optic-reads.md
     title: "Optic reads"
     type: reference
     audience: application-developers
-    source: src/domain/api/OpticQuestion.ts
+    source: src/domain/WarpWorldlineCoordinate.ts
     freshness: source-cited
 
   - path: docs/topics/property-reclamation.md
@@ -210,7 +210,7 @@ pages:
     title: "Querying"
     type: how-to
     audience: application-developers
-    source: src/domain/api/OpticQuestion.ts
+    source: src/domain/api/Lane.ts
     freshness: source-cited
 
   - path: docs/topics/reference.md
@@ -238,7 +238,7 @@ pages:
     title: "Structural attachment ownership"
     type: explanation
     audience: integrators
-    source: src/domain/services/cone/ConeReferenceRecord.ts
+    source: test/unit/specs/StructuralAttachments.test.ts
     freshness: source-cited
 
   - path: docs/topics/supported-outcome-settlement.md
