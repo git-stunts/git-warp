@@ -375,6 +375,19 @@ varies with random attempt ids.
 | Kept after `git gc --prune=now` | 29.4 objects, 5.45 KiB packed | about 14 objects |
 
 - The outcome ledger ([#1074](https://github.com/git-stunts/git-warp/issues/1074)) adds exactly 3 objects to each finalized write: the record blob, its bucket tree and the root tree. A write that evicts an outcome from another bucket adds 4. Each finalization replaces the previous root and bucket trees, so they become garbage, and an evicted record blob becomes garbage too. This was measured in Docker with the #1080 cost witness (23 writes, 4 runs on 2026-12-03): the largest write went from 60 objects on `main` to 63, under the witness ceiling of 64. The 400-write figures above were not measured again.
+- A write's object count has no small upper bound
+  ([#1332](https://github.com/git-stunts/git-warp/issues/1332)). Each write
+  updates its attempt's record in the reservation index four times (reserve,
+  prepare, arm and settle), and each update writes one tree for each level on
+  the record's path in the index trie. A record's level is one more than the
+  longest prefix that its key's SHA-256 route shares with another key's route.
+  So a write costs a base that does not depend on the attempt id, plus 4
+  objects for each level. With n records, the probability that a new record
+  is deeper than level k is at most n / 16^k. Measured in Docker with seeded
+  attempt ids: in 10,000 runs of 23 writes, 6.8% of runs had a write at level
+  4 or deeper; in one index of 10,000 records, the deepest record was at level
+  7. Only the 64-digit route length limits the level, and level 64 costs about
+  as much as git-cas 7.1.0 did.
 - After 400 writes, the repository held 22,026 loose objects (88,104 KiB) and
   no packs. `git gc --prune=now` packed them into 2,181 KiB. A scheduled
   `git gc --cruft` reaches the same result once the garbage is older than
