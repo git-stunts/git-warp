@@ -77,11 +77,11 @@ export default class ConeSelectionTree {
   async #updateChildren(before: SelectionDirectoryBranch, groups: ReadonlyMap<number, RoutedUpdate[]>): Promise<ConeSelectionDirectoryRecord[]> {
     const children = [...groups].map(([digit, changes]) => ({ digit, changes, address: before.fork.child(digit) }));
     const keys = children.filter(({ digit }) => before.has(digit)).map(({ address }) => address.key());
-    const snapshot = keys.length === 0 ? null : await this.#source(keys);
+    const snapshot = await this.#source(keys);
     const records: ConeSelectionDirectoryRecord[] = [];
     let { occupied } = before;
     for (const { digit, address, changes } of children) {
-      const prior = before.has(digit) ? childAt(snapshot, address) : null;
+      const prior = before.has(digit) ? requireNode(snapshot, address) : null;
       for (const record of await this.#update(address, prior, changes)) {
         records.push(record);
       }
@@ -185,11 +185,4 @@ function commonPrefix(left: string, right: string, start: number): string {
 
 function corrupt(message: string, address: SelectionDirectoryAddress): ConeRecordError {
   return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT', context: { key: address.key().toString() } });
-}
-
-function childAt(snapshot: ConeRecordSnapshot | null, address: SelectionDirectoryAddress): ConeSelectionDirectoryRecord {
-  if (snapshot === null) {
-    throw corrupt('Selection directory branch names a child with no snapshot', address);
-  }
-  return requireNode(snapshot, address);
 }
