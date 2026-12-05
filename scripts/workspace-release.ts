@@ -23,7 +23,8 @@ const PREFERRED_PACKAGE_ORDER = Object.freeze([
 ]);
 const REQUIRED_DEPENDENCIES = 'dependencies';
 const OPTIONAL_DEPENDENCIES = 'optionalDependencies';
-const DEPENDENCY_FIELDS = Object.freeze([REQUIRED_DEPENDENCIES, OPTIONAL_DEPENDENCIES, 'peerDependencies']);
+const PEER_DEPENDENCIES = 'peerDependencies';
+const DEPENDENCY_FIELDS = Object.freeze([REQUIRED_DEPENDENCIES, OPTIONAL_DEPENDENCIES, PEER_DEPENDENCIES]);
 const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
 const NPM_REGISTRY = '--registry=https://registry.npmjs.org';
 const COMMAND_TIMEOUT_MS = 120_000;
@@ -108,6 +109,15 @@ function checkRequiredWorkspaceDependencies(manifest: YAMLMap, path: string, pri
   for (const { declaredName, packageName } of required) {
     if (!optionalNames.has(declaredName) && privateNames.has(packageName)) {
       throw new Error(`${path} requires private workspace ${packageName}`);
+    }
+  }
+
+  const peerMetadata = manifest.get('peerDependenciesMeta', true);
+  for (const { declaredName, packageName } of readDependencies(manifest, path, PEER_DEPENDENCIES)) {
+    const metadata = isMap(peerMetadata) ? peerMetadata.get(declaredName, true) : undefined;
+    const optional = isMap(metadata) ? metadata.get('optional', true) : undefined;
+    if (privateNames.has(packageName) && !(isScalar(optional) && optional.value === true)) {
+      throw new Error(`${path} requires private workspace ${packageName} as a peer`);
     }
   }
 }

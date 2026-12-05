@@ -193,6 +193,54 @@ describe('workspace npm release', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { source: 'package.json', name: 'workspace-release-fixture', peerName: ORSET, peerSpec: VERSION, metadata: {} },
+    {
+      source: 'packages/warp-kernel/package.json',
+      name: KERNEL,
+      peerName: 'orset',
+      peerSpec: 'npm:' + ORSET + '@' + VERSION,
+      metadata: { orset: { optional: false } },
+    },
+  ])('refuses a mandatory private workspace peer from $source using $peerName', async ({
+    source, name, peerName, peerSpec, metadata,
+  }) => {
+    const root = await fixture({ name: ORSET, version: VERSION, private: true }, { name: KERNEL, version: VERSION });
+    await writeFile(join(root, source), JSON.stringify({
+      name, version: VERSION, workspaces: ['packages/*'], peerDependencies: { [peerName]: peerSpec },
+      peerDependenciesMeta: metadata,
+    }));
+    const run = vi.fn(() => success());
+
+    for (const prepare of [preflightWorkspacePackages, publishWorkspacePackages]) {
+      expect(() => prepare(root, VERSION, run)).toThrow(
+        source + ' requires private workspace ' + ORSET + ' as a peer'
+      );
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { peerName: ORSET, peerSpec: VERSION },
+    { peerName: 'orset', peerSpec: 'npm:' + ORSET + '@' + VERSION },
+  ])('allows an optional private workspace peer declared as $peerName', async ({ peerName, peerSpec }) => {
+    const root = await fixture({ name: ORSET, version: VERSION, private: true }, { name: KERNEL, version: VERSION });
+    await writeFile(join(root, 'packages/warp-kernel/package.json'), JSON.stringify({
+      name: KERNEL, version: VERSION, peerDependencies: { [peerName]: peerSpec },
+      peerDependenciesMeta: { [peerName]: { optional: true } },
+    }));
+    const pack = vi.fn(() => success());
+    const registry = fakeRegistry();
+
+    preflightWorkspacePackages(root, VERSION, pack);
+    publishWorkspacePackages(root, VERSION, registry);
+
+    expect(pack).toHaveBeenCalledExactlyOnceWith('node', [
+      'scripts/package-payload/CheckPackagePayload.ts', '--workspace', KERNEL,
+    ], root);
+    expect(registry.mock.calls.every(([, args]) => !args.join(' ').includes(ORSET))).toBe(true);
+  });
+
   it('excludes optional overrides and dev-only references from the private dependency guard', async () => {
     const root = await fixture({ name: ORSET, version: VERSION, private: true }, { name: KERNEL, version: VERSION });
     await writeFile(join(root, 'packages/warp-kernel/package.json'), JSON.stringify({
