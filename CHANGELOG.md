@@ -1058,6 +1058,9 @@ that the maintainer accepted for this release
   the recorded allocation provenance in v21.0.0. See
   `docs/migrations/v21/README.md`
   ([#1015](https://github.com/git-stunts/git-warp/issues/1015)).
+- Git Warp can run `git repack --geometric=2 -d` through its pinned Git plumbing.
+  A Docker integration test verifies that the command reduces the pack count
+  and keeps every object readable ([#1100](https://github.com/git-stunts/git-warp/issues/1100)).
 
 ### Fixed
 
