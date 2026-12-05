@@ -66,6 +66,14 @@ describe('docs catalog check', () => {
     expect(result.status).toBe(1);
   });
 
+  it('requires a root public page even when it is missing from both the tree and catalog', () => {
+    const path = 'ARCHITECTURE.md';
+    const pages = livePages.filter((page) => page !== path);
+    const result = runFixture({ pages, source: stringify({ pages: pages.map(entry) }) });
+    expect(result.stderr).toContain(`missing catalog entry for ${path}`);
+    expect(result.status).toBe(1);
+  });
+
   it('reports an uncataloged page in a nested topic directory', () => {
     const path = 'docs/topics/api/new.md';
     const result = runFixture({ pages: [...livePages, path] });

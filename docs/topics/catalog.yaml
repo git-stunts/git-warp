@@ -2,6 +2,11 @@
 # Archive, design, audit, and release-evidence documents are outside
 # the public learning corpus unless explicitly listed here.
 # source identifies the repository-relative file that anchors the page.
+# The topology gate checks that listed pages and source files exist, the
+# catalog covers the live corpus, required metadata is non-empty, and type
+# and freshness values are recognized.
+# The catalog declares freshness policies and source anchors. The planned
+# freshness gate (#419) uses this inventory to check paths and selected counts.
 # An optional notes field can record a replacement or retirement.
 pages:
   - path: README.md
@@ -64,7 +69,7 @@ pages:
     title: "Locked dependency audit"
     type: operator-guide
     audience: maintainers
-    source: test/unit/scripts/dependency-hygiene.test.ts
+    source: package-lock.json
     freshness: source-cited
 
   - path: docs/operations/mermaid-validation.md
@@ -100,7 +105,7 @@ pages:
     title: "Topics"
     type: reference
     audience: application-developers
-    source: docs/topics/catalog.yaml
+    source: .continuum/release.yml
     freshness: link-checked
 
   - path: docs/topics/api/README.md
@@ -163,7 +168,7 @@ pages:
     title: "Git performance"
     type: explanation
     audience: contributors
-    source: docs/topics/v19-1-performance-architecture-witness.md
+    source: benchmarks/v19/policy.json
     freshness: source-cited
 
   - path: docs/topics/git-substrate.md
@@ -268,7 +273,7 @@ pages:
     title: "v19.1.0 release witness: bounded tries and compound admission"
     type: release-history
     audience: contributors
-    source: CHANGELOG.md
+    source: benchmarks/v19/README.md
     freshness: release-gated
     notes: Historical release evidence retained for the topic router.
 
