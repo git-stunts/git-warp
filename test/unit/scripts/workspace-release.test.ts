@@ -1,8 +1,13 @@
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { collectVersionLockstepFailures } from '../../../scripts/release-profile.ts';
+import { preflightWorkspacePackages, publishWorkspacePackages } from '../../../scripts/workspace-release.ts';
 
 const VERSION = '20.0.0';
 const ORSET = '@git-stunts/warp-orset';
@@ -14,6 +19,7 @@ type Manifest = {
   readonly name: string;
   readonly version?: string;
   readonly private?: boolean;
+  readonly dependencies?: Readonly<Record<string, string>>;
 };
 type CommandResult = {
   readonly status: number;
@@ -33,7 +39,11 @@ async function fixture(...manifests: readonly Manifest[]): Promise<string> {
   const profile = await readFile(new URL('.continuum/release.yml', ROOT), 'utf8');
   await mkdir(join(root, '.continuum'));
   await writeFile(join(root, '.continuum/release.yml'), profile);
-  await writeFile(join(root, 'package.json'), JSON.stringify({ version: VERSION }));
+  await writeFile(join(root, 'package.json'), JSON.stringify({
+    name: 'workspace-release-fixture',
+    version: VERSION,
+    workspaces: ['packages/*'],
+  }));
   await writeFile(join(root, 'package-lock.json'), JSON.stringify({ packages: { '': { version: VERSION } } }));
   await writeFile(join(root, 'jsr.json'), JSON.stringify({ version: VERSION }));
   for (const manifest of manifests) {
@@ -51,7 +61,10 @@ function success(stdout = ''): CommandResult {
 
 function fakeRegistry(resolvePublished = true) {
   const published = new Set<string>();
-  return vi.fn((_program: string, args: readonly string[]): CommandResult => {
+  return vi.fn((program: string, args: readonly string[]): CommandResult => {
+    if (program === 'bash') {
+      return success('next');
+    }
     if (args[0] === 'view') {
       const packageName = args[1]?.replace('@' + VERSION, '') ?? '';
       if (resolvePublished && published.has(packageName)) {
@@ -67,13 +80,9 @@ function fakeRegistry(resolvePublished = true) {
 }
 
 describe('workspace npm release', () => {
-  // Import via URL so this test can record the failure before the CLI exists.
-  const loadRelease = async () => await import(new URL('scripts/workspace-release.ts', ROOT).href);
-
   it('dry-runs and checks the package payload only for public workspaces', async () => {
     const root = await fixture({ name: ORSET, version: VERSION, private: true }, { name: KERNEL, version: VERSION });
     const run = vi.fn(() => success());
-    const { preflightWorkspacePackages } = await loadRelease();
 
     preflightWorkspacePackages(root, VERSION, run);
 
@@ -82,19 +91,31 @@ describe('workspace npm release', () => {
     ], root);
   });
 
+  it('dry-runs a real workspace pack and applies its payload ceilings', async () => {
+    const root = await fixture({ name: ORSET, version: VERSION });
+    const checker = fileURLToPath(new URL('scripts/package-payload/CheckPackagePayload.ts', ROOT));
+    const args = [checker, '--workspace', ORSET];
+    const accepted = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+    expect(accepted.status, accepted.stderr).toBe(0);
+    expect(accepted.stdout).toContain('package-payload: PASS');
+
+    await writeFile(join(root, 'packages', 'warp-orset', 'large.txt'), 'x'.repeat(4_500_001));
+    const refused = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toMatch(/unpacked size .* exceeds 4500000/u);
+  });
+
   it('does not invoke npm or pack for all-private workspaces', async () => {
     const root = await fixture({ name: ORSET, version: VERSION, private: true });
     const run = vi.fn(() => success());
-    const { preflightWorkspacePackages, publishWorkspacePackages } = await loadRelease();
 
     preflightWorkspacePackages(root, VERSION, run);
-    publishWorkspacePackages(root, VERSION, 'latest', run);
+    publishWorkspacePackages(root, VERSION, run);
 
     expect(run).not.toHaveBeenCalled();
   });
 
   it('lets matching public and private sources pass the same tag guard', async () => {
-    const { collectVersionLockstepFailures } = await import('../../../scripts/release-profile.ts');
     const root = await fixture({ name: ORSET, version: VERSION, private: false }, { name: KERNEL, version: VERSION, private: true });
     expect(collectVersionLockstepFailures(VERSION, root)).toEqual([]);
   });
@@ -105,9 +126,8 @@ describe('workspace npm release', () => {
       { name: KERNEL, ...fields, private: false },
     );
     const run = vi.fn(() => success());
-    const { publishWorkspacePackages } = await loadRelease();
 
-    expect(() => publishWorkspacePackages(root, VERSION, 'latest', run))
+    expect(() => publishWorkspacePackages(root, VERSION, run))
       .toThrow(/packages\/warp-kernel\/package\.json.*version/u);
     expect(run).not.toHaveBeenCalled();
   });
@@ -119,32 +139,60 @@ describe('workspace npm release', () => {
       { name: ORSET, version: VERSION },
     );
     const run = fakeRegistry();
-    const { publishWorkspacePackages } = await loadRelease();
 
-    publishWorkspacePackages(root, VERSION, 'next', run);
+    publishWorkspacePackages(root, VERSION, run);
 
-    expect(run.mock.calls.map(([, args]) => [
+    expect(run.mock.calls.filter(([program]) => program === 'npm').map(([, args]) => [
       args[0], args[0] === 'publish' ? args[args.indexOf('--workspace') + 1] : args[1],
     ])).toEqual([ORSET, KERNEL, ADAPTERS].flatMap((name) => [
       ['view', name + '@' + VERSION], ['publish', name], ['view', name + '@' + VERSION],
     ]));
-    expect(run.mock.calls[1]?.[1]).toContain('next');
+    expect(run.mock.calls[1]?.[1]).toEqual(['scripts/compute-npm-dist-tag.sh', VERSION, ORSET]);
+    expect(run.mock.calls[2]?.[1]).toContain('next');
+  });
+
+  it('orders other public packages by declared dependencies and detects cycles before npm', async () => {
+    const extra = '@git-stunts/warp-extra';
+    const kernelNeedsExtra = { name: KERNEL, version: VERSION, dependencies: { [extra]: VERSION } };
+    const valid = await fixture(kernelNeedsExtra, { name: extra, version: VERSION });
+    const run = fakeRegistry();
+    publishWorkspacePackages(valid, VERSION, run);
+    const published = run.mock.calls.filter(([, args]) => args[0] === 'publish');
+    expect(published.map(([, args]) => args[args.indexOf('--workspace') + 1])).toEqual([extra, KERNEL]);
+
+    const cyclic = await fixture(
+      kernelNeedsExtra, { name: extra, version: VERSION, dependencies: { [KERNEL]: VERSION } },
+    );
+    const noCalls = vi.fn(() => success());
+    expect(() => publishWorkspacePackages(cyclic, VERSION, noCalls)).toThrow(/workspace dependency cycle/u);
+    expect(noCalls).not.toHaveBeenCalled();
   });
 
   it('refuses the publish job when a workspace version fails to resolve after publishing', async () => {
     const root = await fixture({ name: ORSET, version: VERSION }, { name: KERNEL, version: VERSION });
     const run = fakeRegistry(false);
-    const { publishWorkspacePackages } = await loadRelease();
 
-    expect(() => publishWorkspacePackages(root, VERSION, 'latest', run))
+    expect(() => publishWorkspacePackages(root, VERSION, run))
       .toThrow(/warp-orset.*20\.0\.0.*registry/u);
     expect(run.mock.calls.every(([, args]) => !args.join(' ').includes(KERNEL))).toBe(true);
+  });
+
+  it('skips an exact published version on rerun and refuses an unreadable registry', async () => {
+    const root = await fixture({ name: ORSET, version: VERSION });
+    const visible = vi.fn(() => success(JSON.stringify(VERSION)));
+    publishWorkspacePackages(root, VERSION, visible);
+    expect(visible).toHaveBeenCalledExactlyOnceWith('npm', [
+      'view', ORSET + '@' + VERSION, 'version', '--json', '--prefer-online', '--registry=https://registry.npmjs.org',
+    ], root);
+
+    const unavailable = vi.fn(() => ({ status: 1, stdout: '{"error":{"code":"E503"}}', stderr: 'fixture offline' }));
+    expect(() => publishWorkspacePackages(root, VERSION, unavailable)).toThrow(/fixture offline/u);
+    expect(unavailable).toHaveBeenCalledTimes(1);
   });
 
   it('propagates a failed payload check', async () => {
     const root = await fixture({ name: ORSET, version: VERSION, private: false });
     const run = vi.fn(() => ({ status: 1, stdout: '', stderr: 'fixture payload exceeds limit' }));
-    const { preflightWorkspacePackages } = await loadRelease();
 
     expect(() => preflightWorkspacePackages(root, VERSION, run)).toThrow(/fixture payload exceeds limit/u);
   });

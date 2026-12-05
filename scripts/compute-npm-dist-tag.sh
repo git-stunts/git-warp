@@ -6,7 +6,7 @@
 # registry currently serves may. Without this, a maintenance release of an
 # older major moves every new install backwards, silently and irreversibly.
 #
-# Usage: compute-npm-dist-tag.sh <tag-version>
+# Usage: compute-npm-dist-tag.sh <tag-version> [package-name]
 # Prints the dist-tag on stdout. Exits non-zero, printing nothing, when the
 # decision cannot be made safely.
 #
@@ -14,11 +14,11 @@
 # NPM_DIST_TAG_PROBE_STATUS instead of reaching the network.
 set -eu
 
-PACKAGE_NAME="@git-stunts/git-warp"
+PACKAGE_NAME="${2:-@git-stunts/git-warp}"
 TAG_VERSION="${1:-}"
 
 if [ -z "$TAG_VERSION" ]; then
-  echo "usage: compute-npm-dist-tag.sh <tag-version>" >&2
+  echo "usage: compute-npm-dist-tag.sh <tag-version> [package-name]" >&2
   exit 2
 fi
 

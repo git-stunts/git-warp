@@ -433,12 +433,34 @@ npm view @jsr/git-stunts__git-warp@X.Y.Z version --registry=https://npm.jsr.io
 Do not move the tag if either registry fails. Fix the registry-specific problem
 and rerun the release workflow or the failed job.
 
+## Workspace publication
+
+The same release tag supplies the version for the root and every workspace
+package. The release guard checks both public and private workspace manifests.
+Preflight dry-runs npm pack for each public workspace and checks its compressed
+size, unpacked size, and entry count. A manifest with `"private": true` stays
+out of the npm publication and pack steps.
+
+The workflow publishes public workspaces in dependency order: `warp-orset`,
+`warp-kernel`, then `warp-adapters`. Before enabling a workspace for npm, set up
+its [trusted publisher](https://docs.npmjs.com/trusted-publishers) for the
+`release.yml` workflow in the `npm` environment. The workflow applies the npm
+dist-tag policy to each package's registry state and checks that the exact
+workspace version resolves before it advances. Root npm publication waits for
+all the workspace versions. JSR publication covers the root package.
+
+If a workspace publish or registry check fails, correct the registry
+configuration or wait for registry visibility and rerun the same tag. The
+workflow skips exact versions already visible on npm and verifies each
+remaining workspace before the root publishes. If the tag packages the wrong
+artifact, fix forward in a new tag.
+
 ## Release Gates
 
 `scripts/release-guard.sh` is the executable release law. It enforces:
 
 - SemVer tag format with leading `v`;
-- metadata lockstep across npm, JSR, lockfile, and private workspaces;
+- metadata lockstep across npm, JSR, lockfile, and all workspace packages;
 - clean worktree;
 - exact `origin/main` match for final/tag stages;
 - dated changelog entry;

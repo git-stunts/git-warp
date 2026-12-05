@@ -223,6 +223,10 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The npm release workflow packs and publishes public workspace packages from
+  the root release tag and verifies each workspace version before publishing the
+  root package ([#519](https://github.com/git-stunts/git-warp/issues/519)).
+
 - The public-surface scanner and the publish build's declaration prune no longer
   type-check the files in TypeScript's own library directory. They still type-check
   every package and dependency declaration, also one that carries a `no-default-lib`
