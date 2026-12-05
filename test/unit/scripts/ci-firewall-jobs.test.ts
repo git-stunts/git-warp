@@ -1,0 +1,84 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+// Oracle: git-stunts/git-warp#1327. The IRONCLAD firewall gates moved from ten jobs into
+// two (static and Docker) plus the path-hygiene job. Every gate still runs, still fails
+// the required `type-firewall` aggregate, and runs even after an earlier gate failed.
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+const FIREWALL_JOBS = ['type-firewall-static', 'type-firewall-path-hygiene', 'type-firewall-docker'];
+const STATIC_GATES = [
+  'npm run typecheck:policy', 'npm run typecheck:consumer', 'npm run lint', 'npm run lint:ratchet',
+  'npm run lint:sludge', 'npm run lint:semgrep', 'npm run lint:contamination', 'npm run lint:quarantine-graduate',
+  'scripts/public-surface/check-history.ts', 'scripts/source-reachability/check-source-history.ts',
+  'npm run typecheck:surface', 'npm run lint:md', 'npm run lint:md:code', 'npm run lint:docs-topology',
+  'npm run audit:locked',
+];
+const ADVISORY = ['npm run typecheck:src', 'npm run typecheck:test'];
+const DOCKER_GATES = [
+  'npm run check:vocabulary-ir', 'npm run check:capabilities', 'npm run check:sdk-fixture',
+  'npm run test:sdk-fixture', 'npm run test:v19-acceptance', 'bash scripts/smoke-packed-artifact.sh',
+];
+
+/** The workflow text of job `name`, up to the next job. */
+function jobSection(name: string): string {
+  const start = WORKFLOW.indexOf(`\n  ${name}:\n`);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const rest = WORKFLOW.slice(start + 1);
+  const next = /\n {2}[a-z][\w-]*:\n/u.exec(rest);
+  return next === null ? rest : rest.slice(0, next.index);
+}
+
+/** The steps of `job`, each from its `- name:` or `- uses:` line. */
+function steps(job: string): string[] {
+  return job.split(/\n {6}- /u).slice(1);
+}
+
+function stepRunning(job: string, command: string): string {
+  const step = steps(job).find((text) => text.split('\n').some((line) => line.trim() === `run: ${command}`
+    || line.trim() === command || line.trim().startsWith(`${command} `) || line.trim().endsWith(` ${command}`)));
+  expect(step, command).toBeDefined();
+  return step ?? '';
+}
+
+describe('CI firewall jobs', () => {
+  it('runs every static gate as a failing step that runs after an earlier failure', () => {
+    const job = jobSection('type-firewall-static');
+
+    for (const command of STATIC_GATES) {
+      const step = stepRunning(job, command);
+      expect(step, command).not.toContain('continue-on-error');
+      expect(step, command).toContain('if: ${{ !cancelled() && steps.');
+    }
+    for (const command of ADVISORY) expect(stepRunning(job, command), command).toContain('continue-on-error: true');
+    expect(job).toContain('fetch-depth: 0');
+  });
+
+  it('runs every Docker gate in the Docker firewall job', () => {
+    const job = jobSection('type-firewall-docker');
+
+    for (const command of DOCKER_GATES) {
+      const step = stepRunning(job, command);
+      expect(step, command).not.toContain('continue-on-error');
+      expect(step, command).toContain('if: ${{ !cancelled()');
+    }
+    expect(stepRunning(job, 'bash scripts/smoke-packed-artifact.sh'))
+      .toContain("GIT_WARP_DOCKER_GHA_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}");
+  });
+
+  it('makes type-firewall require every firewall job', () => {
+    const aggregate = jobSection('type-firewall');
+
+    expect(aggregate).toContain('if: ${{ always() }}');
+    for (const name of FIREWALL_JOBS) {
+      expect(aggregate).toContain(`      - ${name}\n`);
+      expect(aggregate).toContain(`test "\${{ needs['${name}'].result }}" = "success"`);
+    }
+    expect(WORKFLOW.match(/\n {2}type-firewall-[\w-]+:\n/gu)?.map((line) => line.trim().slice(0, -1)).sort())
+      .toEqual([...FIREWALL_JOBS].sort());
+  });
+});

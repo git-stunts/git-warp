@@ -65,25 +65,57 @@ A worker that still cannot start within Vitest's deadline remains a failed run.
 The concurrency cap reduces simultaneous instrumentation pressure; it does not
 guarantee success under arbitrary external resource exhaustion.
 
+## Sharded coverage runs
+
+CI runs the coverage suite as shards (#1327). One instrumented worker takes
+about 24 minutes for the whole suite on a CI runner, and the #939 bound keeps
+one worker per run. Four shards run in parallel, each with that one worker:
+
+```bash
+npm run test:coverage:shard -- 2/4
+npm run test:coverage:merge -- 4
+```
+
+_Listing 1. One shard of a four-shard run, and the merge of all four._
+
+A shard selects the same files as a full run, partitions them with
+`scripts/test-shards/TestShardPlan.ts` and runs its part. The plan sorts the
+files by path and deals them out in turn, so every file is in exactly one
+shard. The shard refuses unless every file of its part reached a terminal
+result. It writes a Vitest blob report, with its results and coverage map, to
+`coverage-shards/blob-<k>-<N>.json`. A shard applies no threshold.
+
+The merge refuses unless `coverage-shards/` holds exactly the reports of shards
+1 to N. It merges the reports with Vitest's `mergeReports`, and then refuses
+unless the merged results hold every file that a full run selects, each with a
+terminal result. It then writes the same reports as
+`npm run test:coverage:ci` to `coverage/` and applies the configured
+threshold. A merge only reports; it never raises the ratchet.
+
 ## Coverage evidence from CI
 
 A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI
 already runs it for every change that is not docs-only. So touched-line
 evidence and ratchet raises read the CI report of the exact head instead of a
-local full run (#1297). The `coverage-threshold` job in
-`.github/workflows/ci.yml` checks out the exact head (on a pull request, the
-pull request head, not `refs/pull/N/merge`), records `git rev-parse HEAD` in
+local full run (#1297). In `.github/workflows/ci.yml`, the four
+`coverage-shard` jobs and the `coverage-threshold` job check out the exact head
+(on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard
+uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept
+for one day. `coverage-threshold` fails unless every shard succeeded, merges
+the four reports, records `git rev-parse HEAD` in
 `coverage/measured-commit.txt`, and uploads it with `coverage/clover.xml` and
 `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. The
 artifact is kept for 14 days and is uploaded also when the threshold fails. A
-rerun of the job replaces the artifact of the same head.
+rerun of `coverage-threshold` merges the shard reports again and replaces the
+artifact of the same head. When a shard failed, rerun the failed jobs; GitHub
+then also reruns `coverage-threshold`.
 
 ```bash
 npm run coverage:touched -- --head <full SHA> --pr <N>
 npm run coverage:ratchet-from-ci -- --head <full SHA>
 ```
 
-_Listing 1. The two host commands that read the CI coverage artifact. They need
+_Listing 2. The two host commands that read the CI coverage artifact. They need
 `gh` with access to the repository, `unzip`, and the head commit fetched
 locally._
 
