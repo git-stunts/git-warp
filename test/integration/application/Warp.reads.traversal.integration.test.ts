@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import {
   CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget,
   RefusedObservationReceipt, TraversalAperture, TraversalDirection, WarpReadGrant,
 } from '../../../index.ts';
 import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, PageContinuation, Warp, WarpReadRequest } from '../../../index.ts';
-import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
+import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
 import { edgeReadingOf } from '../../helpers/opticAnswers.ts';
 import { expectPaginationTransparent } from '../../helpers/paginationTransparency.ts';
 import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
@@ -16,7 +16,6 @@ const DISPLAY = Purpose.of('tasks', 'display', 1);
 const ROOMY = ReadBudget.of({ records: 10_000, bytes: 4096, work: 1 });
 
 afterEach(async () => {
-  vi.restoreAllMocks();
   await disposeWarpFixtures();
 });
 
@@ -78,17 +77,21 @@ describe('Optic traversal pages through Warp', () => {
   it('walks breadth-first across writers in pages, ends on the cycle, and never materializes whole state', async () => {
     const warp = await open(await repository());
     await backlog(warp);
-    const materialize = vi.spyOn(RuntimeHost.prototype, 'materialize');
-    const query = traverse(warp, { maxDepth: 5 }).page(PageSize.of(2));
+    const traps = WholeStateTraps.arm();
+    try {
+      const query = traverse(warp, { maxDepth: 5 }).page(PageSize.of(2));
 
-    const first = await drained(await query.read());
-    const second = await drained(await query.resume(continuationOf(first.receipt)).read());
-    const third = await drained(await query.resume(continuationOf(second.receipt)).read());
+      const first = await drained(await query.read());
+      const second = await drained(await query.resume(continuationOf(first.receipt)).read());
+      const third = await drained(await query.resume(continuationOf(second.receipt)).read());
 
-    expect(steps([first, second, third].flatMap((page) => page.readings))).toEqual(['epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2', 'task:a>epic@3']);
-    expect(third.receipt instanceof CompletedObservationReceipt ? third.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
-    expect(third.receipt.aggregate).toMatchObject({ pages: 3, bytes: 0 });
-    expect(materialize).not.toHaveBeenCalled();
+      expect(steps([first, second, third].flatMap((page) => page.readings))).toEqual(['epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2', 'task:a>epic@3']);
+      expect(third.receipt instanceof CompletedObservationReceipt ? third.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+      expect(third.receipt.aggregate).toMatchObject({ pages: 3, bytes: 0 });
+      expect(traps.hits).toEqual([]);
+    } finally {
+      traps.disarm();
+    }
   });
 
   it('obeys the pagination transparency law through the public surface', async () => {

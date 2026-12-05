@@ -51,6 +51,13 @@ describe('EdgeLabelFilter', () => {
     expect(() => EdgeLabelFilter.of(['a', ''])).toThrow(TraversalApertureError);
   });
 
+  it('rejects a label list with a missing entry', () => {
+    const labels = new Array<string>(2);
+    labels[0] = 'links';
+
+    expect(() => EdgeLabelFilter.of(labels)).toThrow(TraversalApertureError);
+  });
+
   it('intersects to the labels both admit', () => {
     const ab = EdgeLabelFilter.of(['a', 'b']);
 
