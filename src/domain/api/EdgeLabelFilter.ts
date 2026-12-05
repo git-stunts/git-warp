@@ -20,7 +20,8 @@ export default class EdgeLabelFilter {
 
   /** A filter that admits exactly `labels`: a non-empty list of non-empty labels. */
   static of(labels: readonly string[]): EdgeLabelFilter {
-    if (!Array.isArray(labels) || labels.length === 0) {
+    const labelCount = Array.isArray(labels) ? labels.length : 0;
+    if (labelCount === 0) {
       throw new TraversalApertureError('A label filter needs a non-empty list of labels; omit it to follow every label');
     }
     const entries = [...labels];
