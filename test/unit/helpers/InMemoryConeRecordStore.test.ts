@@ -1,18 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RetainedGraphError from '../../../src/domain/errors/RetainedGraphError.ts';
 import { LIVENESS_INDEX } from '../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import SelectionDirectoryRoot from '../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryBucket from '../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import { directoryRoots } from '../../helpers/selectionDirectoryFixtures.ts';
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeRoot from '../../../src/domain/services/cone/ConeRoot.ts';
 import ConeRecordCborCodec from '../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import InMemoryConeRecordStore from '../../helpers/InMemoryConeRecordStore.ts';
-import { leafChunks } from '../../helpers/selectionLeafChunks.ts';
+import { chunkOf, entryOfChunk } from '../../helpers/selectionLeafChunks.ts';
 
 // The in-memory store applies the Git store's decode-bound check (#1292). It
 // skips only records whose geometry the CBOR layout cannot encode; any other
 // encoding failure is a test defect and must surface.
 
-const record = new SelectionDirectoryRoot({ index: LIVENESS_INDEX, set: 'node', ends: leafChunks(1, 'boundary') });
+const [address] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
+const record = new SelectionDirectoryBucket(address, [entryOfChunk(chunkOf('writer'))]);
 
 afterEach(() => {
   vi.restoreAllMocks();
