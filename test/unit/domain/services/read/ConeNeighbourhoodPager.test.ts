@@ -567,6 +567,25 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     }
   });
 
+  it('refuses an ordered root that omits a chunk still present in the hash directory', async () => {
+    const store = new WatchedStore();
+    const executor = over(edgesFrom([['alice', 'a'], ['bob', 'b']]), store);
+    const question = new EdgesAroundQuestion('h');
+    expect(names((await page(executor, question)).readings)).toEqual(['h>a', 'h>b']);
+    store.tamper = (key, snapshot) => {
+      if (!key.equals(OUT_ORDERED.key())) { return snapshot; }
+      const bucket = snapshot.get(key);
+      if (!(bucket instanceof SelectionDirectoryBucket) || bucket.entries.length !== 2) {
+        throw new Error('fixture must have two chunks in one ordered bucket');
+      }
+      return snapshot.with([new SelectionDirectoryBucket(bucket.address, bucket.entries.slice(0, 1))]);
+    };
+
+    const { receipt } = await page(executor, question);
+    expect(receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(receipt.cause).toBe('E_CONE_RECORD_CORRUPT');
+  });
+
   it.each(['bucket', 'branch'])('fails before reading an ordered chunk whose hash %s omits its mask', async (shape) => {
     const store = new WatchedStore();
     const executor = over(edgesFrom([['alice', 'a'], ['bob', 'b']]), store);
