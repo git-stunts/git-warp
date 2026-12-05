@@ -3,20 +3,20 @@ import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import RetainedGraphError from '../../../../../src/domain/errors/RetainedGraphError.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import SelectionDirectoryAddress from '../../../../../src/domain/retained/SelectionDirectoryAddress.ts';
+import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryLeaf from '../../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
-import SelectionDirectoryRoot from '../../../../../src/domain/retained/SelectionDirectoryRoot.ts';
-import SelectionLeafBoundary from '../../../../../src/domain/retained/SelectionLeafBoundary.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeReader from '../../../../../src/domain/services/cone/ConeReader.ts';
-import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import type ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeSelectionReader from '../../../../../src/domain/services/cone/ConeSelectionReader.ts';
 import EdgeRemove from '../../../../../src/domain/types/ops/EdgeRemove.ts';
 import { edgeAdd, foldSelection, nodeAdd, selectionEntry } from '../../../../helpers/coneSelectionFolds.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
-import { leafChunks } from '../../../../helpers/selectionLeafChunks.ts';
 
 /*
  * A selection read refuses corrupt index contents with E_CONE_RECORD_CORRUPT
@@ -28,20 +28,18 @@ import { leafChunks } from '../../../../helpers/selectionLeafChunks.ts';
 const V1 = SelectionGeometry.chunks();
 const out = (nodeId: string): SelectionIndex => SelectionIndex.adjacency('out', nodeId);
 
-/** Writes a block of `index` holding `dot` and the directory records that mark it, over `root`: a tail, or a root, a leaf and an empty tail. */
+/** Installs a block and the two directory roots that advertise its entry. */
 async function forge(store: InMemoryConeRecordStore, root: ConeRoot, index: SelectionIndex, dot: Dot): Promise<ConeRoot> {
   const ordinal = GraphOrdinal.fromDot('edge', dot);
   const block = OrdinalBitmapBlock.emptyOfOrdinal(index, ordinal, V1).withOrdinal(ordinal);
   const { chunk } = block;
-  const entries = [new SelectionDirectoryEntry({ chunk, liveBlocks: 1n })];
-  const directory = SelectionLeafBoundary.ends(chunk)
-    ? [
-      new SelectionDirectoryRoot({ index, set: 'edge', ends: [chunk] }),
-      new SelectionDirectoryLeaf({ index, set: 'edge', end: chunk, rooted: true, entries }),
-      new SelectionDirectoryLeaf({ index, set: 'edge', end: null, rooted: true, entries: [] }),
-    ]
-    : [new SelectionDirectoryLeaf({ index, set: 'edge', end: null, rooted: false, entries })];
-  return await store.writeRecords(root, [block, ...directory]);
+  const hash = SelectionDirectoryAddress.root({ index, set: 'edge' }, SelectionDirectoryLayout.CURRENT, 'hash');
+  const ordered = SelectionDirectoryAddress.root({ index, set: 'edge' }, SelectionDirectoryLayout.CURRENT, 'ordinal');
+  return await store.writeRecords(root, [
+    block,
+    new SelectionDirectoryBucket(hash, [new SelectionDirectoryEntry({ chunk, liveBlocks: 1n })]),
+    new SelectionDirectoryBucket(ordered, [new SelectionDirectoryEntry({ chunk, liveBlocks: 0n })]),
+  ]);
 }
 
 describe('fail-closed selection reads (#816 S2)', () => {
@@ -78,13 +76,11 @@ describe('fail-closed selection reads (#816 S2)', () => {
     expect(refusal?.cause).toMatchObject({ code: 'E_RETAINED_ADDRESS_MISSING' });
   });
 
-  describe('a directory that lost a record (#1292)', () => {
-    const [low, high] = leafChunks(2, 'boundary', 'edge');
-    const interior = leafChunks(3, 'interior', 'edge');
-    const writers = [low, high, ...interior].map((chunk) => chunk?.segment.writerId ?? '');
-    const directory: { readonly index: SelectionIndex; readonly set: 'edge' } = { index: out('a'), set: 'edge' };
+  describe('a directory that lost a record (#1347)', () => {
+    const writers = Array.from({ length: 34 }, (_unused, index) => `w${String(index).padStart(2, '0')}`);
+    const hash = SelectionDirectoryAddress.root({ index: out('a'), set: 'edge' }, SelectionDirectoryLayout.CURRENT, 'hash');
+    const ordered = SelectionDirectoryAddress.root({ index: out('a'), set: 'edge' }, SelectionDirectoryLayout.CURRENT, 'ordinal');
 
-    /** `out/a` holding one edge of each writer: two leaves that end on a boundary, and a tail. */
     async function boundedDirectory(store: InMemoryConeRecordStore): Promise<ConeRoot> {
       return await foldSelection(store, [
         selectionEntry('s', [nodeAdd('a', 's', 1)]),
@@ -94,7 +90,6 @@ describe('fail-closed selection reads (#816 S2)', () => {
       ]);
     }
 
-    /** The records under `root` without the record at `lost`, in a fresh store. */
     async function without(store: InMemoryConeRecordStore, root: ConeRoot, lost: ConeRecordKey): Promise<{ damaged: InMemoryConeRecordStore; root: ConeRoot }> {
       const kept = store.allRecords(root).filter((record) => !record.key().equals(lost));
       expect(kept).toHaveLength(store.allRecords(root).length - 1);
@@ -102,35 +97,38 @@ describe('fail-closed selection reads (#816 S2)', () => {
       return { damaged, root: await damaged.writeRecords(ConeRoot.empty(), kept) };
     }
 
-    it.each([
-      { name: 'its root', lost: () => ConeRecordKey.forSelectionDirectoryRoot(directory), message: 'Selection directory tail names a root that is absent' },
-      { name: 'its tail', lost: () => ConeRecordKey.forSelectionDirectoryLeaf({ ...directory, end: null }), message: 'Selection directory root has no tail that names it' },
-      {
-        name: 'a leaf its root lists', lost: () => ConeRecordKey.forSelectionDirectoryLeaf({ ...directory, end: high ?? null }),
-        message: 'Selection directory root lists a leaf whose record is absent',
-      },
-    ])('refuses to read or fold a directory that lost $name', async ({ lost, message }) => {
+    it.each(['hash', 'ordered'])('refuses to read or fold after losing the %s root', async (view) => {
+      const store = new InMemoryConeRecordStore();
+      const root = await boundedDirectory(store);
+      const { damaged, root: damagedRoot } = await without(store, root, (view === 'hash' ? hash : ordered).key());
+      await expect(new ConeSelectionReader(damaged).liveEdges(damagedRoot, out('a')))
+        .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory is missing one of its roots' });
+      const late = selectionEntry('w00', [edgeAdd('a', 'n-late', 'k', new Dot('w00', 1_025))]);
+      await expect(foldSelection(damaged, [late], damagedRoot))
+        .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory is missing one of its roots' });
+    });
+
+    it('refuses to read or fold through a branch that lost the touched child', async () => {
       const store = new InMemoryConeRecordStore();
       const root = await boundedDirectory(store);
       expect((await new ConeSelectionReader(store).liveEdges(root, out('a'))).edgeKeys).toHaveLength(writers.length);
-      const { damaged, root: damagedRoot } = await without(store, root, lost());
-      await expect(new ConeSelectionReader(damaged).liveEdges(damagedRoot, out('a'))).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message });
-      // A fold whose change lands in the leaf that `high` ends meets the same refusal.
-      const writer = high?.segment.writerId ?? '';
+      const stored = await store.readRecords(root, [hash.key()]);
+      const branch = stored.get(hash.key());
+      if (!(branch instanceof SelectionDirectoryBranch)) {
+        throw new Error('the fixture must span more than one bucket');
+      }
+      const children = branch.children().map((child) => child.key());
+      const childRecords = await store.readRecords(root, children);
+      const bucket = childRecords.records().find((record) => record instanceof SelectionDirectoryBucket);
+      const writer = bucket instanceof SelectionDirectoryBucket ? bucket.entries[0]?.chunk.segment.writerId : undefined;
+      if (bucket === undefined || writer === undefined) {
+        throw new Error('the fixture must have a direct child bucket to remove');
+      }
+      const { damaged, root: damagedRoot } = await without(store, root, bucket.key());
+      const refusal = { code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory branch names a child whose record is absent' };
+      await expect(new ConeSelectionReader(damaged).liveEdges(damagedRoot, out('a'))).rejects.toMatchObject(refusal);
       const late = selectionEntry(writer, [edgeAdd('a', 'n-late', 'k', new Dot(writer, 1_025))]);
-      await expect(foldSelection(damaged, [late], damagedRoot)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message });
-    }, 60_000);
-
-    it('refuses a tail that lists an entry of a leaf before it', async () => {
-      const store = new InMemoryConeRecordStore();
-      const root = await boundedDirectory(store);
-      const stolen = interior.filter((chunk) => high !== undefined && chunk.compare(high) < 0);
-      expect(stolen.length).toBeGreaterThan(0);
-      const entries = stolen.map((chunk) => new SelectionDirectoryEntry({ chunk, liveBlocks: 1n }));
-      const forged = await store.writeRecords(root, [new SelectionDirectoryLeaf({ ...directory, end: null, rooted: true, entries })]);
-      await expect(new ConeSelectionReader(store).liveEdges(forged, out('a'))).rejects.toMatchObject({
-        code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory leaf lists an entry of another leaf',
-      });
+      await expect(foldSelection(damaged, [late], damagedRoot)).rejects.toMatchObject(refusal);
     });
   });
 });
