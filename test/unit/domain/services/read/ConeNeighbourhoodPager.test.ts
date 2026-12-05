@@ -20,6 +20,7 @@ import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
 import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryRoute from '../../../../../src/domain/retained/SelectionDirectoryRoute.ts';
 import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
@@ -564,6 +565,31 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
       expect(failed.receipt).toBeInstanceOf(FailedObservationReceipt);
       expect(failed.receipt.cause).toBe('E_CONE_RECORD_CORRUPT');
     }
+  });
+
+  it.each(['bucket', 'branch'])('fails before reading an ordered chunk whose hash %s omits its mask', async (shape) => {
+    const store = new WatchedStore();
+    const executor = over(edgesFrom([['alice', 'a'], ['bob', 'b']]), store);
+    const question = new EdgesAroundQuestion('h');
+    await page(executor, question);
+    store.read.length = 0;
+    store.tamper = (key, snapshot) => {
+      if (!key.equals(OUT_HASH.key())) { return snapshot; }
+      const bucket = snapshot.get(key);
+      if (!(bucket instanceof SelectionDirectoryBucket)) { throw new Error('fixture must have one hash bucket'); }
+      const [first, second] = bucket.entries;
+      if (first === undefined || second === undefined) { throw new Error('fixture must have two chunks'); }
+      const digit = Number(SelectionDirectoryRoute.of(first.chunk, 'hash')[0]);
+      const damaged = shape === 'bucket' ? new SelectionDirectoryBucket(bucket.address, [second])
+        : new SelectionDirectoryBranch(bucket.address, '', 0b1111 ^ (1 << digit));
+      return snapshot.with([damaged]);
+    };
+
+    const failed = await page(executor, question);
+    expect(failed.readings).toEqual([]);
+    expect(failed.receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(failed.receipt.cause).toBe('E_CONE_RECORD_CORRUPT');
+    expect(store.read).toEqual([ConeRecordKey.forNode('h').toString(), OUT_HASH.key().toString(), OUT_ORDERED.key().toString()]);
   });
 
   it('fails closed on a resume whose ordered root is missing (r4799958528)', async () => {

@@ -14,6 +14,12 @@ const b = entryOfChunk(chunkOf('bob'));
 const bad = { code: 'E_CONE_RECORD_CORRUPT' };
 
 describe('SelectionDirectoryBucket', () => {
+  it.each([0, 1.5, 33])('refuses unsupported directory capacity %s', (capacity) => {
+    expect(() => new SelectionDirectoryLayout(capacity)).toThrow(expect.objectContaining({
+      code: 'E_CONE_RECORD_CORRUPT', context: { bucketCapacity: capacity, maximum: 32 },
+    }));
+  });
+
   it('keeps an immutable bounded ordered set under the address', () => {
     const entries = [a, b];
     const bucket = new SelectionDirectoryBucket(hash, entries);

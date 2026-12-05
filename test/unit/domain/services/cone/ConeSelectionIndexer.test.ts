@@ -1,21 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../../../../src/domain/retained/OrdinalChunk.ts';
+import SelectionDirectoryAddress from '../../../../../src/domain/retained/SelectionDirectoryAddress.ts';
 import SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
 import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionDirectoryRoute from '../../../../../src/domain/retained/SelectionDirectoryRoute.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSession.ts';
+import ConeNodeRecord from '../../../../../src/domain/services/cone/ConeNodeRecord.ts';
 import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import ConeRecordSnapshot from '../../../../../src/domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeSelectionDirectory from '../../../../../src/domain/services/cone/ConeSelectionDirectory.ts';
+import ConeSelectionTree, { readNode } from '../../../../../src/domain/services/cone/ConeSelectionTree.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
@@ -210,6 +215,47 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
     const root = await store.writeRecords(ConeRoot.empty(), [orphan]);
     await expect(foldAll(store, [entry('w1', [new NodeRemove('a', ['w1:5'])])], { root }))
       .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', context: { chunk: 'node/w1/0/0', block: 0 } });
+  });
+
+  it('refuses to register a chunk already present only in the ordered view', async () => {
+    const store = new InMemoryConeRecordStore();
+    const [hash, ordered] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
+    const root = await store.writeRecords(ConeRoot.empty(), [
+      new SelectionDirectoryBucket(hash, [entryOf(chunkOf(1, 'old'), 1n)]),
+      new SelectionDirectoryBucket(ordered, [entryOf(chunkOf(1, 'old'), 0n), entryOf(chunkOf(1, 'w1'), 0n)]),
+    ]);
+    await expect(foldAll(store, [entry('w1', [add('a', 'w1', 1)])], { root })).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Ordered selection directory already lists a newly registered chunk',
+    });
+  });
+
+  it('refuses when a record source returns a node record for a directory address', () => {
+    const [address] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
+    class MismatchedSnapshot extends ConeRecordSnapshot {
+      override get(key: ConeRecordKey): ConeRecord | null {
+        return key.equals(address.key()) ? ConeNodeRecord.empty('wrong') : super.get(key);
+      }
+    }
+    expect(() => readNode(new MismatchedSnapshot([]), address)).toThrow(expect.objectContaining({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory key names a different kind of record',
+    }));
+  });
+
+  it('refuses an overflowing set with a colliding full route if the route encoder fails', async () => {
+    const layout = new SelectionDirectoryLayout(1);
+    const fork = SelectionDirectoryAddress.root({ index: LIVENESS_INDEX, set: 'node' }, layout, 'hash');
+    const tree = new ConeSelectionTree(() => Promise.resolve(ConeRecordSnapshot.empty()));
+    const route = vi.spyOn(SelectionDirectoryRoute, 'of').mockReturnValue('0');
+    try {
+      await expect(tree.update(fork, null, ['alice', 'bob'].map((writer) => {
+        const chunk = chunkOf(1, writer);
+        return { chunk, apply: () => entryOf(chunk, 1n) };
+      }))).rejects.toMatchObject({
+        code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory identities exhaust a complete route',
+      });
+    } finally {
+      route.mockRestore();
+    }
   });
 
   it('refuses to fold through a directory branch that advertises an absent child', async () => {
