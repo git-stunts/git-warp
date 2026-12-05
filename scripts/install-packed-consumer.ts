@@ -58,6 +58,33 @@ function verifyArtifact(consumer: string, packages: YAMLMap, version: string, ar
   return manifest;
 }
 
+type WorkspacePlan = ReturnType<typeof packedConsumerWorkspacePlan>;
+type WorkspaceEdge = WorkspacePlan['edges'][number];
+
+function matchesEdge(actual: WorkspaceEdge, expected: WorkspaceEdge): boolean {
+  return actual.owner === expected.owner && actual.declaredName === expected.declaredName
+    && actual.packageName === expected.packageName && actual.spec === expected.spec;
+}
+
+function verifyPackedWorkspaceEdges(installed: ReadonlyMap<string, YAMLMap>, plan: WorkspacePlan): void {
+  const observed = [...installed].flatMap(([owner, manifest]) => {
+    const { runtime, peers } = requiredDependencies(manifest, `packed ${owner}/package.json`);
+    return [...runtime, ...peers]
+      .filter((edge) => plan.workspaceNames.has(edge.packageName))
+      .map((edge) => ({ owner, ...edge }));
+  });
+  for (const expected of plan.edges) {
+    if (!observed.some((actual) => matchesEdge(actual, expected))) {
+      throw new Error(`packed ${expected.owner} is missing its exact workspace dependency ${expected.packageName}@${plan.version}`);
+    }
+  }
+  for (const actual of observed) {
+    if (!plan.edges.some((expected) => matchesEdge(actual, expected))) {
+      throw new Error(`packed ${actual.owner} declares an unplanned workspace dependency ${actual.packageName}@${actual.spec}`);
+    }
+  }
+}
+
 function main(): void {
   const [root, rootTarball, ...tooling] = process.argv.slice(2);
   if (!root || !rootTarball) {
@@ -70,6 +97,9 @@ function main(): void {
   npm(consumer, ['install', '--no-audit', '--no-fund', rootArtifact.path, ...workspaces.map(({ path }) => path), ...tooling]);
 
   if (workspaces.length === 0) {
+    const manifestPath = `node_modules/${plan.rootName}/package.json`;
+    const manifest = readMapDocument(join(consumer, manifestPath), manifestPath);
+    verifyPackedWorkspaceEdges(new Map([[plan.rootName, manifest]]), plan);
     return;
   }
   const lock = readMapDocument(join(consumer, 'package-lock.json'), 'packed consumer lockfile');
@@ -79,18 +109,7 @@ function main(): void {
   }
   const installed = new Map([rootArtifact, ...workspaces].map((artifact) =>
     [artifact.name, verifyArtifact(consumer, packages, plan.version, artifact)]));
-  for (const { owner, declaredName, packageName, spec } of plan.edges) {
-    const manifest = installed.get(owner);
-    if (!manifest) {
-      throw new Error(`packed consumer did not install ${owner}`);
-    }
-    const { runtime, peers } = requiredDependencies(manifest, `packed ${owner}/package.json`);
-    const exact = [...runtime, ...peers].some((entry) =>
-      entry.declaredName === declaredName && entry.packageName === packageName && entry.spec === spec);
-    if (!exact) {
-      throw new Error(`packed ${owner} is missing its exact workspace dependency ${packageName}@${plan.version}`);
-    }
-  }
+  verifyPackedWorkspaceEdges(installed, plan);
   console.log(`packed consumer verified ${workspaces.length} workspace tarball(s) at ${plan.version}`);
 }
 

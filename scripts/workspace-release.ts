@@ -171,7 +171,7 @@ export function packedConsumerWorkspacePlan(root: string) {
     }
   }
   addRequiredWorkspaces(rootName, manifest, rootPath);
-  return { rootName, version, names, edges };
+  return { rootName, version, names, edges, workspaceNames: new Set(workspaces.keys()) };
 }
 
 function inDependencyOrder(packages: Map<string, readonly string[]>): readonly string[] {

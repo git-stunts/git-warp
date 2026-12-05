@@ -42,7 +42,9 @@ function writePackage(directory: string, fields: Manifest, js: string): void {
   }
 }
 
-function packedFixture(workspaceConsumer = true) {
+function packedFixture({
+  workspaceConsumer = true, includeOrsetAtRoot = false,
+}: { readonly workspaceConsumer?: boolean; readonly includeOrsetAtRoot?: boolean } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), 'git-warp-packed-workspaces-'));
   scratchRoots.push(scratch);
   const repository = join(scratch, 'repo');
@@ -53,7 +55,9 @@ function packedFixture(workspaceConsumer = true) {
   writePackage(repository, {
     name: APP,
     workspaces: ['packages/*'],
-    ...(workspaceConsumer ? { dependencies: { [KERNEL]: VERSION } } : {}),
+    ...(workspaceConsumer ? {
+      dependencies: includeOrsetAtRoot ? { [KERNEL]: VERSION, [ORSET]: VERSION } : { [KERNEL]: VERSION },
+    } : {}),
   }, workspaceConsumer ? `module.exports = require('${KERNEL}');` : 'module.exports = "root-only";');
   writePackage(join(repository, 'packages/orset'), {
     name: ORSET, scripts: { prepack: 'node build.cjs' },
@@ -157,6 +161,24 @@ describe('prepublication packed npm consumer', () => {
     expect(result.stderr).toContain(`packed ${KERNEL} is missing its exact workspace dependency ${ORSET}@${VERSION}`);
   });
 
+  it('refuses when a workspace lifecycle adds an undeclared required workspace edge', () => {
+    const fixture = packedFixture({ includeOrsetAtRoot: true });
+    const kernel = join(fixture.repository, 'packages/kernel');
+    writePackage(kernel, { name: KERNEL, scripts: { prepack: 'node build.cjs' } }, '');
+    writeFileSync(join(kernel, 'build.cjs'), [
+      "const fs = require('node:fs');",
+      "const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'));",
+      `manifest.dependencies = ${JSON.stringify({ [ORSET]: VERSION })};`,
+      "fs.writeFileSync('package.json', JSON.stringify(manifest));",
+      `fs.writeFileSync('index.cjs', ${JSON.stringify(`module.exports = require('${ORSET}');`)});`,
+    ].join('\n'));
+
+    const result = install(fixture);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`packed ${KERNEL} declares an unplanned workspace dependency ${ORSET}@${VERSION}`);
+  });
+
   it('refuses before install if a required workspace yields no tarball', () => {
     const result = install(packedFixture(), true);
     expect(result.status).toBe(1);
@@ -164,7 +186,7 @@ describe('prepublication packed npm consumer', () => {
   });
 
   it('leaves the root-only consumer install unseeded even if public workspaces exist', () => {
-    const result = install(packedFixture(false), true);
+    const result = install(packedFixture({ workspaceConsumer: false }), true);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).not.toContain('workspace tarball');
   });

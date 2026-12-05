@@ -261,6 +261,22 @@ describe('workspace npm release', () => {
     ], root);
   });
 
+  it('keeps a compatible public dependency range outside the root packed-consumer closure', async () => {
+    const root = await fixture(
+      { name: ORSET, version: VERSION },
+      { name: KERNEL, version: VERSION, dependencies: { [ORSET]: '^' + VERSION } },
+    );
+    const preflight = vi.fn(() => success());
+    const release = fakeRegistry();
+
+    preflightWorkspacePackages(root, VERSION, preflight);
+    publishWorkspacePackages(root, VERSION, release);
+
+    expect(preflight).toHaveBeenCalledTimes(2);
+    const published = release.mock.calls.filter(([, args]) => args[0] === 'publish');
+    expect(published.map(([, args]) => args[args.indexOf('--workspace') + 1])).toEqual([ORSET, KERNEL]);
+  });
+
   it('orders other public packages by declared dependencies and detects cycles before npm', async () => {
     const extra = '@git-stunts/warp-extra';
     const kernelNeedsExtra = { name: KERNEL, version: VERSION, dependencies: { [extra]: VERSION } };

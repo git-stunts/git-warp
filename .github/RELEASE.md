@@ -438,7 +438,9 @@ and rerun the release workflow or the failed job.
 The same release tag supplies the version for the root and every workspace
 package. The release guard checks both public and private workspace manifests.
 Preflight dry-runs npm pack for each public workspace and checks its compressed
-size, unpacked size, and entry count. A manifest with `"private": true` stays
+size, unpacked size, and entry count for the prepared files. The dry-run skips
+npm lifecycle scripts, so it does not measure files a workspace might generate
+later during publication. A manifest with `"private": true` stays
 out of the npm publication and pack steps. The root and public workspaces
 cannot require a private workspace through `dependencies` or mandatory
 `peerDependencies`, including through an npm alias. Optional overrides,
