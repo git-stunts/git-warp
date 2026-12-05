@@ -1,7 +1,9 @@
 // Measures edge reads, directory enumeration, and neighbourhood paging on a fixed cone basis.
-// Run through scripts/run-in-docker.sh with the requested directory cardinalities as arguments.
+// Run through scripts/run-in-docker.sh with directory cardinalities and optional --counter-distributions.
 import process from 'node:process';
 import CompleteCoverage from '../../src/domain/api/CompleteCoverage.ts';
+import { Dot } from '../../src/domain/crdt/Dot.ts';
+import SelectionGeometry from '../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../src/domain/services/cone/ConeBasis.ts';
 import ConeFold from '../../src/domain/services/cone/ConeFold.ts';
@@ -33,16 +35,28 @@ const HUB = 'hub';
 const LABEL = 'cites';
 const codec = new ConeRecordCborCodec(new CborCodec());
 const DIRECTORY_RECORD = /^SelectionDirectory(?:Page|Leaf|Root|Bucket|Branch)$/u;
+const { chunkSpan, ordinals } = SelectionGeometry.chunks();
+
+type CounterDistribution = { name: string; counter: (writerIndex: number) => number };
+const SEQUENTIAL: CounterDistribution = { name: 'sequential', counter: () => 2 };
+const COUNTER_DISTRIBUTIONS: readonly CounterDistribution[] = [
+  { name: 'dense', counter: (index) => 2 + index % 32 },
+  { name: 'sparse', counter: (index) => (1 + index % 32) * chunkSpan * 16 + 2 },
+  { name: 'boundary-crossing', counter: (index) => ordinals.segmentCapacity - 1 + 2 * (index % 2) },
+  { name: 'clustered', counter: (index) => 64 * chunkSpan + 2 + index % 8 },
+  { name: 'near-integer-limit', counter: (index) => Number.MAX_SAFE_INTEGER - index },
+];
 
 type Cost = { requestedKeys: number; records: number; bytes: number; directoryRecords: number; directoryBytes: number };
 type PageCost = Cost & { edges: number };
 type ReadCost = {
   entries: number;
+  distribution: string;
   pageSize: number;
   presentEdge: Cost;
   absentEdge: Cost;
   inboundDirectoryEnumeration: Cost;
-  storedDirectory: { records: number; bytes: number };
+  storedDirectory: { records: number; bytes: number; largestRecordBytes: number };
   pages: readonly PageCost[];
 };
 
@@ -84,7 +98,7 @@ const pinnedFeed: ConePatchFeedPort = {
 };
 
 /** Each writer adds one live neighbor and an edge to the hub in its own chunk. */
-async function foldHub(store: CountingStore, entries: number): Promise<ConeBasis> {
+async function foldHub(store: CountingStore, entries: number, distribution: CounterDistribution): Promise<ConeBasis> {
   const mint = new PatchMint();
   const hubOwner = hubWriter(entries);
   const patches = [mint.patch(hubOwner, [new NodeAdd(HUB, mint.dot(hubOwner))])];
@@ -93,7 +107,7 @@ async function foldHub(store: CountingStore, entries: number): Promise<ConeBasis
     const node = `node-${String(index)}`;
     patches.push(mint.patch(writer, [
       new NodeAdd(node, mint.dot(writer)),
-      new EdgeAdd({ from: node, to: HUB, label: LABEL, dot: mint.dot(writer) }),
+      new EdgeAdd({ from: node, to: HUB, label: LABEL, dot: new Dot(writer, distribution.counter(index)) }),
     ]));
   }
   const session = new ConeFoldSession({ store, root: ConeRoot.empty() });
@@ -136,9 +150,9 @@ async function pagesOf(pager: ConeNeighbourhoodPager, store: CountingStore, entr
   throw new Error(`Paging stopped after ${String(seen)} of ${String(entries)} edges`);
 }
 
-async function measure(entries: number): Promise<ReadCost> {
+async function measure(entries: number, distribution: CounterDistribution): Promise<ReadCost> {
   const store = new CountingStore();
-  const basis = await foldHub(store, entries);
+  const basis = await foldHub(store, entries, distribution);
   const cone = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: pinnedFeed });
   store.takeCost();
   const present = await cone.reader.edge(basis.root, encodeEdgeKey('node-0', HUB, LABEL));
@@ -152,28 +166,35 @@ async function measure(entries: number): Promise<ReadCost> {
     index: SelectionIndex.adjacency('in', HUB),
     set: 'edge',
   });
-  if (directory.entries.length !== entries) {
-    throw new Error(`Expected ${String(entries)} occupied inbound chunks, got ${String(directory.entries.length)}`);
+  if (directory.entries.length !== entries || directory.entries.some((entry) => entry.liveBlocks === 0n)) {
+    throw new Error(`Expected ${String(entries)} live inbound chunks, got ${String(directory.entries.length)} entries`);
   }
   const inboundDirectoryEnumeration = store.takeCost();
-  const stored = store.allRecords(basis.root).filter((record) => DIRECTORY_RECORD.test(record.constructor.name));
+  const storedBytes = store.allRecords(basis.root)
+    .filter((record) => DIRECTORY_RECORD.test(record.constructor.name))
+    .map((record) => codec.encode(record).byteLength);
   const storedDirectory = {
-    records: stored.length,
-    bytes: stored.reduce((total, record) => total + codec.encode(record).byteLength, 0),
+    records: storedBytes.length,
+    bytes: storedBytes.reduce((total, bytes) => total + bytes, 0),
+    largestRecordBytes: storedBytes.reduce((largest, bytes) => Math.max(largest, bytes), 0),
   };
   const pager = new ConeNeighbourhoodPager({ cone, basis, subject: HUB });
   return {
-    entries, pageSize: PAGE_SIZE, presentEdge, absentEdge, inboundDirectoryEnumeration, storedDirectory,
+    entries, distribution: distribution.name, pageSize: PAGE_SIZE, presentEdge, absentEdge, inboundDirectoryEnumeration, storedDirectory,
     pages: await pagesOf(pager, store, entries),
   };
 }
 
-const sizes = process.argv.slice(2).map(Number);
+const [option, ...rest] = process.argv.slice(2);
+const distributions = option === '--counter-distributions' ? COUNTER_DISTRIBUTIONS : [SEQUENTIAL];
+const sizes = (option === '--counter-distributions' ? rest : [option, ...rest]).map(Number);
 if (sizes.length === 0 || sizes.some((size) => !Number.isSafeInteger(size) || size < 1)) {
   throw new RangeError('Supply one or more positive directory cardinalities');
 }
 const results: ReadCost[] = [];
 for (const size of sizes) {
-  results.push(await measure(size));
+  for (const distribution of distributions) {
+    results.push(await measure(size, distribution));
+  }
 }
 process.stdout.write(`${JSON.stringify(results)}\n`);
