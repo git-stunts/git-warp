@@ -165,6 +165,23 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(first.receipt.records).toBe(1 + 2 + 1 + 1 + 2 * 2);
   });
 
+  it('reuses hash-directory children reached by several chunks in one bounded page', async () => {
+    const store = new WatchedStore();
+    const writers = writerIds(48);
+    const executor = over(edgesFrom(writers), store);
+    await page(executor, new EdgesAroundQuestion('h', PageSize.of(1)));
+    store.read.length = 0;
+
+    const result = await page(executor, new EdgesAroundQuestion('h', PageSize.of(16)));
+    const hashChildren = new Set([0, 1, 2, 3].map((digit) => OUT_HASH.child(digit).key().toString()));
+    const reads = store.read.filter((key) => hashChildren.has(key));
+
+    expect(names(result.readings)).toEqual(writers.slice(0, 16).map(([, node]) => `h>${node}`));
+    expect(continued(result.receipt)).not.toBeNull();
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads).toEqual([...new Set(reads)]);
+  });
+
   it('orders edges by the add-dot of their first member, by writer and then counter, whatever the fold order', async () => {
     const alice = [new NodeAdd('z', new Dot('alice', 1)), new EdgeAdd({ from: 'h', to: 'z', label: 'links', dot: new Dot('alice', 2) })];
     const bob = [new NodeAdd('a', new Dot('bob', 1)), new EdgeAdd({ from: 'h', to: 'a', label: 'links', dot: new Dot('bob', 2) })];
