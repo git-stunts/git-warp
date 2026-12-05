@@ -223,6 +223,12 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- Lane cones use layout 8 with bounded selection-directory branches and buckets
+  ([#1347](https://github.com/git-stunts/git-warp/issues/1347)). Sparse writer
+  counters no longer fill a single directory root. The runtime refuses layout 7.
+  Maintainers with a layout-7 development store can rehearse a rebuild from
+  writer history using the [operator procedure](docs/operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported).
+
 - The npm release workflow packs and publishes public workspace packages from
   the root release tag and verifies each workspace version before publishing the
   root package ([#519](https://github.com/git-stunts/git-warp/issues/519)).

@@ -681,22 +681,18 @@ manifest. See [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and
 
 ### A cone write or read reports `cone_directory_capacity`
 
-One selection directory of the lane has reached the capacity of one stored
-record: a root of about 73,800 leaf ends with 64-character writer IDs, or a
-leaf of about 65,500 entries with 64-character writer IDs
-([#1292](https://github.com/git-stunts/git-warp/issues/1292)). The fold
-returns `E_CONE_DIRECTORY_CAPACITY` and publishes nothing. The lane cone stays
-at its last basis, and the patch that would pass the limit stays in its writer
-chain. The obstruction names that patch.
+The fold found a selection-directory record that would exceed a codec limit.
+It returns `E_CONE_DIRECTORY_CAPACITY` and publishes nothing. The lane cone
+stays at its last basis. The writer chain keeps the patch named in the
+obstruction.
 
-Do not delete the cone refs to repair it. A rebuild folds the same history to
-the same record and refuses again. No supported repair exists in this version.
-Ordinary workloads do not reach the limit, because a directory entry is a chunk
-of 65,536 counters of one writer. A writer chain whose dot counters have large
-gaps can reach it; the named patch identifies that writer. A directory of more
-than one level
-([#1344](https://github.com/git-stunts/git-warp/issues/1344)) removes the
-limit. See
+Layout 8 splits the directory into bounded buckets and branches. Gaps in
+writer counters and growth in the total number of entries do not bring a
+supported history to the single-record ceiling from layout 7. If this guard
+fires on layout 8, keep the writer history and the last published lane head.
+Report the lane, basis, and patch named by the obstruction so the fold can be
+diagnosed. Repeating the same fold against the same input can produce the
+same refusal. See
 [Directory capacity](../topics/retained-manifests.md#selection-blocks).
 
 ### A removed element is alive again after sync
