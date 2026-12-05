@@ -21,7 +21,9 @@ const PREFERRED_PACKAGE_ORDER = Object.freeze([
   '@git-stunts/warp-kernel',
   '@git-stunts/warp-adapters',
 ]);
-const DEPENDENCY_FIELDS = Object.freeze(['dependencies', 'optionalDependencies', 'peerDependencies']);
+const REQUIRED_DEPENDENCIES = 'dependencies';
+const OPTIONAL_DEPENDENCIES = 'optionalDependencies';
+const DEPENDENCY_FIELDS = Object.freeze([REQUIRED_DEPENDENCIES, OPTIONAL_DEPENDENCIES, 'peerDependencies']);
 const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
 const NPM_REGISTRY = '--registry=https://registry.npmjs.org';
 const COMMAND_TIMEOUT_MS = 120_000;
@@ -44,36 +46,70 @@ function publicWorkspaces(root: string, version: string): readonly string[] {
   }
 
   const packages = new Map<string, readonly string[]>();
+  const workspaceNames = new Set<string>();
+  const privateNames = new Set<string>();
+  const rootPath = 'package.json';
+  const rootManifest = readMapDocument(join(root, rootPath), rootPath);
+  const publicManifests: { readonly path: string; readonly manifest: YAMLMap }[] = [];
+  if (optionalBooleanField(rootManifest, 'private', `${rootPath}.private`) !== true) {
+    publicManifests.push({ path: rootPath, manifest: rootManifest });
+  }
+
   for (const path of expandVersionSourcePaths(root, source)) {
     const manifest = readMapDocument(join(root, path), path);
-    if (optionalBooleanField(manifest, 'private', `${path}.private`) === true) {
-      continue;
-    }
     const name = requireStringField(manifest, 'name', `${path}.name`);
-    if (!NPM_NAME.test(name) || packages.has(name)) {
+    if (!NPM_NAME.test(name) || workspaceNames.has(name)) {
       throw new Error(`${path} has an invalid or duplicate release package name: ${name}`);
     }
-    packages.set(name, dependencyNames(manifest, path));
+    workspaceNames.add(name);
+    if (optionalBooleanField(manifest, 'private', `${path}.private`) === true) {
+      privateNames.add(name);
+      continue;
+    }
+    publicManifests.push({ path, manifest });
+    const dependencies = DEPENDENCY_FIELDS.flatMap((field) => readDependencies(manifest, path, field));
+    packages.set(name, dependencies.map(({ packageName }) => packageName));
+  }
+  for (const { path, manifest } of publicManifests) {
+    checkRequiredWorkspaceDependencies(manifest, path, privateNames);
   }
   return inDependencyOrder(packages);
 }
 
-function dependencyNames(manifest: YAMLMap, path: string): readonly string[] {
-  return DEPENDENCY_FIELDS.flatMap((field) => {
-    const dependencies = manifest.get(field, true);
-    if (dependencies === undefined) {
-      return [];
+function readDependencies(manifest: YAMLMap, path: string, field: string) {
+  const dependencies = manifest.get(field, true);
+  if (dependencies === undefined) {
+    return [];
+  }
+  if (!isMap(dependencies)) {
+    throw new Error(`${path}.${field} must be a package-name map`);
+  }
+  return dependencies.items.map(({ key, value }) => {
+    if (!isScalar(key) || typeof key.value !== 'string') {
+      throw new Error(`${path}.${field} must have package-name keys`);
     }
-    if (!isMap(dependencies)) {
-      throw new Error(`${path}.${field} must be a package-name map`);
-    }
-    return dependencies.items.map(({ key }) => {
-      if (!isScalar(key) || typeof key.value !== 'string') {
-        throw new Error(`${path}.${field} must have package-name keys`);
-      }
-      return key.value;
-    });
+    const spec = isScalar(value) && typeof value.value === 'string' ? value.value : '';
+    return { declaredName: key.value, packageName: npmAliasTarget(spec) ?? key.value };
   });
+}
+
+function npmAliasTarget(spec: string): string | undefined {
+  if (!spec.startsWith('npm:')) {
+    return undefined;
+  }
+  const target = spec.slice('npm:'.length);
+  const versionSeparator = target.indexOf('@', 1);
+  return versionSeparator < 0 ? target : target.slice(0, versionSeparator);
+}
+
+function checkRequiredWorkspaceDependencies(manifest: YAMLMap, path: string, privateNames: ReadonlySet<string>): void {
+  const optionalNames = new Set(readDependencies(manifest, path, OPTIONAL_DEPENDENCIES).map(({ declaredName }) => declaredName));
+  const required = readDependencies(manifest, path, REQUIRED_DEPENDENCIES);
+  for (const { declaredName, packageName } of required) {
+    if (!optionalNames.has(declaredName) && privateNames.has(packageName)) {
+      throw new Error(`${path} requires private workspace ${packageName}`);
+    }
+  }
 }
 
 function inDependencyOrder(packages: Map<string, readonly string[]>): readonly string[] {

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +41,7 @@ async function fixture(...manifests: readonly Manifest[]): Promise<string> {
   await writeFile(join(root, '.continuum/release.yml'), profile);
   await writeFile(join(root, 'package.json'), JSON.stringify({
     name: 'workspace-release-fixture',
+    type: 'module',
     version: VERSION,
     workspaces: ['packages/*'],
   }));
@@ -120,6 +121,26 @@ describe('workspace npm release', () => {
     expect(collectVersionLockstepFailures(VERSION, root)).toEqual([]);
   });
 
+  it('refuses a mismatched public workspace through the same CLI entry point as the tag guard', async () => {
+    const root = await fixture({ name: ORSET, version: '20.0.1', private: false });
+    const scriptsDir = join(root, 'scripts');
+    const sharedCli = join(scriptsDir, 'release-profile.ts');
+    await mkdir(scriptsDir);
+    await copyFile(new URL('scripts/release-profile.ts', ROOT), sharedCli);
+    const deps = relative(root, fileURLToPath(new URL('node_modules', ROOT)));
+    await symlink(deps, join(root, 'node_modules'), 'dir');
+
+    const guard = await readFile(new URL('scripts/release-guard.sh', ROOT), 'utf8');
+    expect(guard).toContain('node scripts/release-profile.ts check-version-lockstep "$TAG_VERSION"');
+    const result = spawnSync(process.execPath, [sharedCli, 'check-version-lockstep', VERSION], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe('packages/warp-orset/package.json version 20.0.1 != 20.0.0');
+  });
+
   it.each([{ version: '20.0.1' }, {}])('refuses a bad workspace version before any publication (%j)', async (fields) => {
     const root = await fixture(
       { name: ORSET, version: VERSION },
@@ -149,6 +170,47 @@ describe('workspace npm release', () => {
     ]));
     expect(run.mock.calls[1]?.[1]).toEqual(['scripts/compute-npm-dist-tag.sh', VERSION, ORSET]);
     expect(run.mock.calls[2]?.[1]).toContain('next');
+  });
+
+  it.each([
+    { source: 'package.json', name: 'workspace-release-fixture', dependencies: { [ORSET]: VERSION } },
+    { source: 'packages/warp-kernel/package.json', name: KERNEL, dependencies: { [ORSET]: VERSION } },
+    { source: 'packages/warp-kernel/package.json', name: KERNEL, dependencies: { orset: 'npm:' + ORSET + '@' + VERSION } },
+  ])('refuses a required private workspace dependency from $source using $dependencies', async ({
+    source, name, dependencies,
+  }) => {
+    const root = await fixture({ name: ORSET, version: VERSION, private: true }, { name: KERNEL, version: VERSION });
+    await writeFile(join(root, source), JSON.stringify({
+      name, version: VERSION, workspaces: ['packages/*'], dependencies,
+    }));
+    const run = vi.fn(() => success());
+
+    for (const prepare of [preflightWorkspacePackages, publishWorkspacePackages]) {
+      expect(() => prepare(root, VERSION, run)).toThrow(
+        source + ' requires private workspace ' + ORSET
+      );
+    }
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('excludes optional overrides and dev-only references from the private dependency guard', async () => {
+    const root = await fixture({ name: ORSET, version: VERSION, private: true }, { name: KERNEL, version: VERSION });
+    await writeFile(join(root, 'packages/warp-kernel/package.json'), JSON.stringify({
+      name: KERNEL,
+      version: VERSION,
+      dependencies: { [ORSET]: VERSION },
+      optionalDependencies: { [ORSET]: VERSION },
+    }));
+    await writeFile(join(root, 'package.json'), JSON.stringify({
+      name: 'workspace-release-fixture', version: VERSION, workspaces: ['packages/*'], devDependencies: { [ORSET]: VERSION },
+    }));
+    const run = vi.fn(() => success());
+
+    preflightWorkspacePackages(root, VERSION, run);
+
+    expect(run).toHaveBeenCalledExactlyOnceWith('node', [
+      'scripts/package-payload/CheckPackagePayload.ts', '--workspace', KERNEL,
+    ], root);
   });
 
   it('orders other public packages by declared dependencies and detects cycles before npm', async () => {
