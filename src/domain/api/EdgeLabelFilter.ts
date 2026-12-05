@@ -23,10 +23,11 @@ export default class EdgeLabelFilter {
     if (!Array.isArray(labels) || labels.length === 0) {
       throw new TraversalApertureError('A label filter needs a non-empty list of labels; omit it to follow every label');
     }
-    if (!labels.every((label) => typeof label === 'string' && label.length > 0)) {
+    const entries = [...labels];
+    if (!entries.every((label) => typeof label === 'string' && label.length > 0)) {
       throw new TraversalApertureError('A label filter needs non-empty labels');
     }
-    return new EdgeLabelFilter(labels);
+    return new EdgeLabelFilter(entries);
   }
 
   admits(label: string): boolean {
