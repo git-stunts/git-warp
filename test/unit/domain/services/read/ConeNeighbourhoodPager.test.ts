@@ -24,6 +24,8 @@ import SelectionDirectoryLayout from '../../../../../src/domain/retained/Selecti
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeDotClaim from '../../../../../src/domain/services/cone/ConeDotClaim.ts';
+import ConeDotPage from '../../../../../src/domain/services/cone/ConeDotPage.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRecordSnapshot from '../../../../../src/domain/services/cone/ConeRecordSnapshot.ts';
@@ -406,6 +408,53 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(names(readings)).toEqual(['src>h']);
     expect(receipt instanceof CompletedObservationReceipt ? receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
     expect(receipt.records).toBe(cost);
+  });
+
+  it.each([8, 9])('skips an empty mask during read-ahead within a budget of %i (R3 F-21)', async (records) => {
+    const store = new WatchedStore();
+    const feed = edgesFrom([['alice', 'a'], ['bob', 'b'], ['carol', 'c']]);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    await page(over(feed, store), question);
+    store.read.length = 0;
+    store.tamper = (key, snapshot) => {
+      if (!key.equals(OUT_HASH.key())) { return snapshot; }
+      const bucket = snapshot.get(key);
+      if (!(bucket instanceof SelectionDirectoryBucket)) { throw new Error('fixture must have one hash bucket'); }
+      const entries = bucket.entries.map((entry) => entry.chunk.segment.writerId === 'bob' ? entry.withoutLiveBlock(0) : entry);
+      return snapshot.with([new SelectionDirectoryBucket(bucket.address, entries)]);
+    };
+
+    const { readings, receipt } = await page(over(feed, store, new Access(records)), question);
+
+    expect(names(readings)).toEqual(['h>a']);
+    expect(store.read).not.toContain(blockOf(new Dot('bob', 2)));
+    expect(store.read).toContain(blockOf(new Dot('carol', 2)));
+    expect(receipt.records).toBe(records);
+    expect(receipt.records).toBe(store.read.length);
+    if (records === 8) {
+      expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    } else {
+      expect(continued(receipt)).not.toBeNull();
+    }
+  });
+
+  it('fails during read-ahead when a member has no incident owner (R3 F-21)', async () => {
+    const store = new WatchedStore();
+    const feed = edgesFrom([['alice', 'a'], ['bob', 'b'], ['carol', 'c']]);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    await page(over(feed, store), question);
+    store.read.length = 0;
+    const unrelated = ConeDotClaim.none().withOwner(encodeEdgeKey('a', 'b', 'links'));
+    const bob = ConeDotPage.empty('edge', 'bob', 0).withClaim(2, unrelated);
+    store.tamper = (key, snapshot) => key.equals(bob.key()) ? snapshot.with([bob]) : snapshot;
+
+    const { readings, receipt } = await page(over(feed, store, new Access(9)), question);
+
+    expect(names(readings)).toEqual(['h>a']);
+    expect(receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(receipt.records).toBe(9);
+    expect(receipt.records).toBe(store.read.length);
+    expect(store.read).not.toContain(blockOf(new Dot('carol', 2)));
   });
 
   it.each([7, 8])('ends a full page budget-exhausted, with no continuation, when its 2-record read-ahead passes a budget of %i (F-34)', async (records) => {

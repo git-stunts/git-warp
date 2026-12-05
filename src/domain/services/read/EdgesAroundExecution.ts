@@ -44,8 +44,9 @@ type EdgesAroundRun = {
  * Otherwise the pager charges two reads together when entering a direction, one for its hash root and one for its
  * ordinal root, including when both are absent. It charges one for each ordered child opened, each hash child opened
  * on a cache miss, each bitmap block opened, and each address page it has yet to read on that page. A direction keeps
- * up to 64 hash children for that page. Entries whose masks are empty and members with no edge of the index can make
- * the walk visit further positions. The available record grant bounds that read-ahead. A page that spends its full
+ * up to 64 hash children for that page. An empty mask can advance the walk to another directory entry without
+ * opening a block for the empty chunk. A member whose address page supplies no incident edge is corrupt, so the
+ * pager fails at that member. The available record grant bounds read-ahead. A page that spends its full
  * session budget ends budget-exhausted if it needs another record, and can complete if it needs none. Every receipt
  * carries the session's aggregate up to and including this page.
  */
