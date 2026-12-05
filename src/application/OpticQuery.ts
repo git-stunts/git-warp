@@ -1,7 +1,10 @@
 import EdgeQuestion from '../domain/api/EdgeQuestion.ts';
 import EdgesAroundQuestion from '../domain/api/EdgesAroundQuestion.ts';
 import PageContinuation from '../domain/api/PageContinuation.ts';
+import PagedOpticQuestion from '../domain/api/PagedOpticQuestion.ts';
 import PageSize from '../domain/api/PageSize.ts';
+import TraversalAperture, { type TraversalBounds } from '../domain/api/TraversalAperture.ts';
+import TraversalQuestion from '../domain/api/TraversalQuestion.ts';
 import PageSizeError from '../domain/errors/PageSizeError.ts';
 import NodePropertyQuestion from '../domain/api/NodePropertyQuestion.ts';
 import NodeQuestion from '../domain/api/NodeQuestion.ts';
@@ -78,16 +81,29 @@ export default class OpticQuery {
     return new OpticQuery({ ...this.#fields, question: new EdgesAroundQuestion(question.subject) });
   }
 
+  /**
+   * Asks for a breadth-first traversal from the node asked about, one page per read (#1052).
+   * `maxDepth` is required; `direction` defaults to outgoing edges and `labels` to every label.
+   * The access boundary decides the whole aperture, and a continuation must ask the same one.
+   */
+  traverse(bounds: TraversalBounds): OpticQuery {
+    const { question } = this.#fields;
+    if (!(question instanceof NodeQuestion)) {
+      throw new OpticQuestionError('Ask about a node before a traversal from it');
+    }
+    return new OpticQuery({ ...this.#fields, question: new TraversalQuestion(TraversalAperture.of({ ...bounds, origin: question.subject })) });
+  }
+
   /** Sets how many readings one page emits. Only a pageable question has pages. */
   page(size: PageSize): OpticQuery {
     const { question } = this.#fields;
-    if (!(question instanceof EdgesAroundQuestion)) {
-      throw new OpticQuestionError('Only a pageable question, such as edgesAround, has pages');
+    if (!(question instanceof PagedOpticQuestion)) {
+      throw new OpticQuestionError('Only a pageable question, such as edgesAround or traverse, has pages');
     }
     if (!(size instanceof PageSize)) {
       throw new PageSizeError('page requires a PageSize instance');
     }
-    return new OpticQuery({ ...this.#fields, question: new EdgesAroundQuestion(question.subject, size) });
+    return new OpticQuery({ ...this.#fields, question: question.withPageSize(size) });
   }
 
   /**

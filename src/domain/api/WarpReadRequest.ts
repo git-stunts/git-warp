@@ -3,6 +3,7 @@ import type { EdgeIntentFields } from './Intent.ts';
 import ObserverIdentity from './ObserverIdentity.ts';
 import Purpose from './Purpose.ts';
 import ReadBudget from './ReadBudget.ts';
+import TraversalAperture from './TraversalAperture.ts';
 
 type WarpReadRequestFields = {
   readonly graph: string;
@@ -13,6 +14,8 @@ type WarpReadRequestFields = {
   readonly key: string | null;
   /** The edge an edge question names; omitted or null for a node question. */
   readonly edge?: EdgeIntentFields | null;
+  /** The aperture a traversal question asks; omitted or null for any other question. */
+  readonly aperture?: TraversalAperture | null;
   readonly budget: ReadBudget | null;
 };
 
@@ -80,14 +83,29 @@ function validateFields(fields: WarpReadRequestFields, edge: EdgeIntentFields | 
   validateScope(fields.observer, fields.purpose, fields.budget);
 }
 
+/** A traversal request names its origin as its subject, and no property. */
+function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRequestFields): void {
+  if (aperture === null) {
+    return;
+  }
+  if (!(aperture instanceof TraversalAperture)) {
+    throw new WarpReadRequestError('A read request aperture must be a TraversalAperture or null');
+  }
+  if (fields.subject !== aperture.origin || fields.key !== null) {
+    throw new WarpReadRequestError('A traversal read request names its origin as its subject, and no key');
+  }
+}
+
 /**
  * What the access boundary is asked to authorize before anything is read. For a node,
  * property or edge question it names the exact target, so a port can grant one subject,
  * property or edge and refuse another. An edges-around question (`node.edges-around/v1`)
  * names only its centre node as `subject`; the port does not see each edge or neighbour,
  * and a grant discloses the ID, label and liveness of every neighbour. An edge question
- * (`edge.presence/v1`) discloses whether both endpoints are alive. A port decides on
- * `question` as well as on the target.
+ * (`edge.presence/v1`) discloses whether both endpoints are alive. A traversal question
+ * (`node.traverse/v1`) names its origin as `subject` and its whole `aperture`: the origin,
+ * `maxDepth`, direction and labels. A grant of it discloses every edge that aperture admits,
+ * with its depth, and nothing outside it. A port decides on `question` as well as on the target.
  */
 export default class WarpReadRequest {
   readonly graph: string;
@@ -101,12 +119,16 @@ export default class WarpReadRequest {
   readonly key: string | null;
   /** The edge the question asks about, named as a write names it, or null for a node question. */
   readonly edge: Readonly<EdgeIntentFields> | null;
+  /** What a traversal question may reach, or null for any other question. */
+  readonly aperture: TraversalAperture | null;
   /** The budget the caller asked for, or null to take the observer's default. */
   readonly budget: ReadBudget | null;
 
   constructor(fields: WarpReadRequestFields) {
     const edge = fields.edge ?? null;
+    const aperture = fields.aperture ?? null;
     validateFields(fields, edge);
+    validateAperture(aperture, fields);
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;
@@ -114,6 +136,7 @@ export default class WarpReadRequest {
     this.subject = fields.subject;
     this.key = fields.key;
     this.edge = edge === null ? null : Object.freeze({ from: edge.from, to: edge.to, label: edge.label });
+    this.aperture = aperture;
     this.budget = fields.budget;
     Object.freeze(this);
   }

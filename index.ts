@@ -42,6 +42,10 @@ export { default as PageSizeContinuedCoverage } from './src/domain/api/PageSizeC
 export { default as GrantLimitedContinuedCoverage } from './src/domain/api/GrantLimitedContinuedCoverage.ts';
 export type { default as PageContinuation } from './src/domain/api/PageContinuation.ts';
 export type { default as ReadAccounting } from './src/domain/api/ReadAccounting.ts';
+export { default as TraversalAperture } from './src/domain/api/TraversalAperture.ts';
+export type { TraversalBounds } from './src/domain/api/TraversalAperture.ts';
+export { default as TraversalDirection } from './src/domain/api/TraversalDirection.ts';
+export { default as EdgeLabelFilter } from './src/domain/api/EdgeLabelFilter.ts';
 export { default as GitStorage } from './src/application/GitStorage.ts';
 export { default as WarpAccessPort } from './src/ports/WarpAccessPort.ts';
 export { default as WarpWriteGrant } from './src/domain/api/WarpWriteGrant.ts';
