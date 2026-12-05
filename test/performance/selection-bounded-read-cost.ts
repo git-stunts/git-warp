@@ -3,6 +3,8 @@
 import process from 'node:process';
 import CompleteCoverage from '../../src/domain/api/CompleteCoverage.ts';
 import { Dot } from '../../src/domain/crdt/Dot.ts';
+import GraphOrdinal from '../../src/domain/retained/GraphOrdinal.ts';
+import OrdinalBitmapBlock from '../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionGeometry from '../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../src/domain/services/cone/ConeBasis.ts';
@@ -49,12 +51,16 @@ const COUNTER_DISTRIBUTIONS: readonly CounterDistribution[] = [
 
 type Cost = { requestedKeys: number; records: number; bytes: number; directoryRecords: number; directoryBytes: number };
 type PageCost = Cost & { edges: number };
+type DirectoryPlanCost = { reads: Cost; plannedRecords: number; plannedBytes: number };
 type ReadCost = {
   entries: number;
   distribution: string;
   pageSize: number;
   presentEdge: Cost;
   absentEdge: Cost;
+  existingDirectoryEntryPlan: DirectoryPlanCost;
+  absentDirectoryEntryPlan: DirectoryPlanCost;
+  firstNeighbourhoodPage: Cost;
   inboundDirectoryEnumeration: Cost;
   storedDirectory: { records: number; bytes: number; largestRecordBytes: number };
   pages: readonly PageCost[];
@@ -150,6 +156,34 @@ async function pagesOf(pager: ConeNeighbourhoodPager, store: CountingStore, entr
   throw new Error(`Paging stopped after ${String(seen)} of ${String(entries)} edges`);
 }
 
+/** Plan one block change at the fixed root. Block discovery is outside the directory cost. */
+async function planDirectoryChange(
+  store: CountingStore, root: ConeRoot, ordinal: GraphOrdinal, change: 'empty-existing-block' | 'add-new-block',
+): Promise<DirectoryPlanCost> {
+  const index = SelectionIndex.adjacency('in', HUB);
+  const empty = OrdinalBitmapBlock.emptyOfOrdinal(index, ordinal, SelectionGeometry.chunks());
+  const stored = (await store.readRecords(root, [empty.key()])).get(empty.key());
+  if (change === 'empty-existing-block' ? !(stored instanceof OrdinalBitmapBlock && stored.has(ordinal)) : stored !== null) {
+    throw new Error(`Unexpected starting block for ${change}`);
+  }
+  store.takeCost();
+  const writes = store.recordWrites;
+  const session = new ConeFoldSession({ store, root });
+  const records = await ConeSelectionDirectory.records(session, [{
+    empty,
+    before: stored instanceof OrdinalBitmapBlock ? stored : null,
+    after: change === 'empty-existing-block' ? empty : empty.withOrdinal(ordinal),
+  }]);
+  if (!Array.isArray(records) || records.length === 0 || store.recordWrites !== writes) {
+    throw new Error(`Expected an unpublished directory change for ${change}`);
+  }
+  return {
+    reads: store.takeCost(),
+    plannedRecords: records.length,
+    plannedBytes: records.reduce((total, record) => total + codec.encode(record).byteLength, 0),
+  };
+}
+
 async function measure(entries: number, distribution: CounterDistribution): Promise<ReadCost> {
   const store = new CountingStore();
   const basis = await foldHub(store, entries, distribution);
@@ -162,6 +196,10 @@ async function measure(entries: number, distribution: CounterDistribution): Prom
   if (!present.isAlive() || absent.isAlive()) {
     throw new Error('Point reads returned unexpected fixture records');
   }
+  const existingOrdinal = new GraphOrdinal({ kind: 'edge', writerId: hubWriter(0), counter: distribution.counter(0) });
+  const absentOrdinal = new GraphOrdinal({ kind: 'edge', writerId: hubWriter(entries), counter: distribution.counter(entries) });
+  const existingDirectoryEntryPlan = await planDirectoryChange(store, basis.root, existingOrdinal, 'empty-existing-block');
+  const absentDirectoryEntryPlan = await planDirectoryChange(store, basis.root, absentOrdinal, 'add-new-block');
   const directory = await ConeSelectionDirectory.read((keys) => store.readRecords(basis.root, keys), {
     index: SelectionIndex.adjacency('in', HUB),
     set: 'edge',
@@ -179,8 +217,16 @@ async function measure(entries: number, distribution: CounterDistribution): Prom
     largestRecordBytes: storedBytes.reduce((largest, bytes) => Math.max(largest, bytes), 0),
   };
   const pager = new ConeNeighbourhoodPager({ cone, basis, subject: HUB });
+  const one = pager.page(ConeNeighbourhoodCursor.START, 1, new ReadMeter(PAGE_RECORD_LIMIT));
+  const first = await one.next();
+  if (first.done || !first.value.present || first.value.from !== 'node-0' || !(await one.next()).done) {
+    throw new Error('Expected one live edge in the first single-edge page');
+  }
+  const firstNeighbourhoodPage = store.takeCost();
   return {
-    entries, distribution: distribution.name, pageSize: PAGE_SIZE, presentEdge, absentEdge, inboundDirectoryEnumeration, storedDirectory,
+    entries, distribution: distribution.name, pageSize: PAGE_SIZE, presentEdge, absentEdge,
+    existingDirectoryEntryPlan, absentDirectoryEntryPlan, firstNeighbourhoodPage,
+    inboundDirectoryEnumeration, storedDirectory,
     pages: await pagesOf(pager, store, entries),
   };
 }
