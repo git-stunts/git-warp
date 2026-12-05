@@ -18,15 +18,24 @@ import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import type OrdinalChunk from '../../../../../src/domain/retained/OrdinalChunk.ts';
-import SelectionDirectoryLeaf from '../../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
+import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryRoute from '../../../../../src/domain/retained/SelectionDirectoryRoute.ts';
+import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
+import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeDotClaim from '../../../../../src/domain/services/cone/ConeDotClaim.ts';
+import ConeDotPage from '../../../../../src/domain/services/cone/ConeDotPage.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRecordSnapshot from '../../../../../src/domain/services/cone/ConeRecordSnapshot.ts';
-import type ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
+import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
+import ConeNeighbourhoodCursor from '../../../../../src/domain/services/read/ConeNeighbourhoodCursor.ts';
+import ConeNeighbourhoodPager from '../../../../../src/domain/services/read/ConeNeighbourhoodPager.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
+import ReadBudgetStop from '../../../../../src/domain/services/read/ReadBudgetStop.ts';
+import ReadMeter from '../../../../../src/domain/services/read/ReadMeter.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import EdgeRemove from '../../../../../src/domain/types/ops/EdgeRemove.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
@@ -35,16 +44,13 @@ import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
-import { chunkOf, endsLeaf, entryOfChunk, leafChunks } from '../../../../helpers/selectionLeafChunks.ts';
+import { directoryRoots } from '../../../../helpers/selectionDirectoryFixtures.ts';
 
 /** #1052 on the #816 S2 selection plane, over the #1292 directory: the edges-around pager walks adjacency indexes lazily. */
 const OBSERVER = ObserverIdentity.of('person', 'reader');
 const PURPOSE = Purpose.of('tasks', 'display', 1);
 const OUT_OF_H = SelectionIndex.adjacency('out', 'h');
-/** Writers whose edge chunk does not end a leaf, so each lands in the tail and the record counts below are exact. */
-const TAIL_WRITERS = ['alice', 'bob', 'source'];
-/** A generated writer whose edge chunk ends a leaf, so its directory has a root and one listed leaf. */
-const BOUNDARY_WRITER = leafChunks(1, 'boundary', 'edge')[0]?.segment.writerId ?? '';
+const [OUT_HASH, OUT_ORDERED] = directoryRoots({ index: OUT_OF_H, set: 'edge' });
 
 class Access extends WarpAccessPort {
   readonly #records: number;
@@ -66,7 +72,13 @@ class Access extends WarpAccessPort {
 /** Records every key it is asked for, and can replace one record with another value on read. */
 class WatchedStore extends InMemoryConeRecordStore {
   readonly read: string[] = [];
+  readonly directory: SelectionDirectoryLayout;
   tamper: ((key: ConeRecordKey, snapshot: ConeRecordSnapshot) => ConeRecordSnapshot) | null = null;
+
+  constructor(directory = SelectionDirectoryLayout.CURRENT) {
+    super();
+    this.directory = directory;
+  }
 
   override async readRecords(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
     this.read.push(...keys.map((key) => key.toString()));
@@ -79,7 +91,7 @@ class WatchedStore extends InMemoryConeRecordStore {
 type Page = { readonly readings: OpticEdgeReading[]; readonly receipt: OpticReceipt };
 
 function over(feed: MemoryConeFeed, store = new WatchedStore(), access = new Access()): ConeReadExecutor {
-  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
+  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed, directory: store.directory });
   return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await Promise.resolve(basis) });
 }
 
@@ -121,10 +133,12 @@ function writerIds(count: number): Array<readonly [string, string]> {
   return Array.from({ length: count }, (_unused, position) => [`w${String(position).padStart(4, '0')}`, `n${String(position)}`] as const);
 }
 
-/** The chunk of the `out` index of `h` that holds `writer`'s edge add-dot. */
-const edgeChunk = (writer: string): OrdinalChunk => chunkOf(writer, 2, 'edge');
-const outRoot = (): ConeRecordKey => ConeRecordKey.forSelectionDirectoryRoot({ index: OUT_OF_H, set: 'edge' });
-const outLeaf = (end: OrdinalChunk | null): ConeRecordKey => ConeRecordKey.forSelectionDirectoryLeaf({ index: OUT_OF_H, set: 'edge', end });
+async function orderedBuckets(store: WatchedStore): Promise<SelectionDirectoryBucket[]> {
+  const basis = (await store.readBasis(ConeBasisHead.forLane('graph')))?.basis.root ?? ConeRoot.empty();
+  return store.allRecords(basis).filter((record) => record instanceof SelectionDirectoryBucket)
+    .filter(({ address }) => address.order === 'ordinal' && address.directory === OUT_ORDERED.directory)
+    .sort((left, right) => left.address.path.localeCompare(right.address.path));
+}
 
 /** A tamper that loses the record of `lost`. */
 function losing(lost: ConeRecordKey): (key: ConeRecordKey, snapshot: ConeRecordSnapshot) => ConeRecordSnapshot {
@@ -136,32 +150,7 @@ function blockOf(dot: Dot): string {
   return OrdinalBitmapBlock.emptyOfOrdinal(OUT_OF_H, GraphOrdinal.fromDot('edge', dot), SelectionGeometry.chunks()).key().toString();
 }
 
-/** A directory of the generated writers with at least two listed leaves: the writers, and the positions of the boundary writers. */
-function multiLeaf(): { readonly writers: Array<readonly [string, string]>; readonly ends: number[] } {
-  const writers = writerIds(48);
-  const ends = writers.flatMap(([writer], position) => (endsLeaf(edgeChunk(writer)) ? [position] : []));
-  return { writers, ends };
-}
-
-/** The writer at `position` of `writers`. */
-function writerAt(writers: ReadonlyArray<readonly [string, string]>, position: number | undefined): string {
-  const writer = position === undefined ? undefined : writers[position]?.[0];
-  if (writer === undefined) {
-    throw new RangeError(`the fixture has no writer at ${String(position)}`);
-  }
-  return writer;
-}
-
 describe('ConeNeighbourhoodPager on the selection plane', () => {
-  it('uses fixtures whose layout the record counts assume', () => {
-    expect(TAIL_WRITERS.map((writer) => endsLeaf(edgeChunk(writer)))).toEqual([false, false, false]);
-    expect(endsLeaf(edgeChunk(BOUNDARY_WRITER))).toBe(true);
-    const { ends } = multiLeaf();
-    // At least two listed leaves, and a first writer that does not end the first leaf.
-    expect(ends.length).toBeGreaterThanOrEqual(2);
-    expect(ends[0]).toBeGreaterThan(0);
-  });
-
   it('opens only the edge records a page reaches, not every edge of a hub', async () => {
     const store = new WatchedStore();
     const feed = new MemoryConeFeed('graph');
@@ -179,8 +168,26 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(names(first.readings)).toEqual(['h>t0', 'h>t1']);
     expect(continued(first.receipt)).not.toBeNull();
     expect(store.read.filter((key) => key.startsWith('edge/'))).toHaveLength(2);
-    // The node, the root and tail, the block, the address page, and an edge and its endpoint per edge.
+    // The node, both roots, the block, the address page, and an edge and its endpoint per edge.
     expect(first.receipt.records).toBe(1 + 2 + 1 + 1 + 2 * 2);
+  });
+
+  it('reuses hash-directory children reached by several chunks in one bounded page', async () => {
+    const store = new WatchedStore();
+    const writers = writerIds(48);
+    const executor = over(edgesFrom(writers), store);
+    await page(executor, new EdgesAroundQuestion('h', PageSize.of(1)));
+    store.read.length = 0;
+
+    const result = await page(executor, new EdgesAroundQuestion('h', PageSize.of(16)));
+    const hashChildren = new Set([0, 1, 2, 3].map((digit) => OUT_HASH.child(digit).key().toString()));
+    const reads = store.read.filter((key) => hashChildren.has(key));
+
+    expect(names(result.readings)).toEqual(writers.slice(0, 16).map(([, node]) => `h>${node}`));
+    expect(continued(result.receipt)).not.toBeNull();
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads).toEqual([...new Set(reads)]);
+    expect(result.receipt.records).toBe(store.read.length);
   });
 
   it('orders edges by the add-dot of their first member, by writer and then counter, whatever the fold order', async () => {
@@ -224,41 +231,33 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(paged).toEqual(['h>a', 'h>b']);
   });
 
-  it('walks and resumes a directory of more than one leaf, and opens each leaf only when the walk reaches it', async () => {
-    const { writers, ends } = multiLeaf();
-    const firstEnd = ends[0] ?? 0;
-    const leaf = (position: number): string => outLeaf(edgeChunk(writerAt(writers, ends[position]))).toString();
-    // The leaf after the second listed leaf: the third listed leaf, or the tail when there are only two.
-    const third = ends.length > 2 ? leaf(2) : outLeaf(null).toString();
+  it('walks and resumes across ordered buckets without opening the earlier bucket again', async () => {
+    const writers = writerIds(48);
     const store = new WatchedStore();
     const executor = over(edgesFrom(writers), store);
-    // A first read folds the patches; the fold reads directory records too, so the count starts after it.
     await page(executor, new EdgesAroundQuestion('h', PageSize.of(1)));
+    const [first, next, later] = await orderedBuckets(store);
+    if (first === undefined || next === undefined || later === undefined) {
+      throw new Error('the fixture must have at least three ordered buckets');
+    }
+    const question = new EdgesAroundQuestion('h', PageSize.of(first.entries.length));
     store.read.length = 0;
-    // A page of exactly the first leaf's members.
-    const question = new EdgesAroundQuestion('h', PageSize.of(firstEnd + 1));
-
-    const first = await page(executor, question);
+    const initial = await page(executor, question);
     const firstReads = [...store.read];
     store.read.length = 0;
-    const second = await page(executor, question, continued(first.receipt));
-    const secondReads = [...store.read];
+    const resumed = await page(executor, question, continued(initial.receipt));
 
-    expect(names(first.readings)).toEqual(writers.slice(0, firstEnd + 1).map(([, target]) => `h>${target}`));
-    // The first page reads the root, the tail and the first leaf, and reads ahead into the second leaf to see that more
-    // edges follow; it never opens a leaf after that.
-    expect(firstReads.filter((key) => key === outRoot().toString())).toHaveLength(1);
-    expect(firstReads.filter((key) => key === leaf(0))).toHaveLength(1);
-    expect(firstReads.filter((key) => key === leaf(1))).toHaveLength(1);
-    expect(firstReads).not.toContain(third);
-    // The resumed page starts at the cursor's leaf, the second, and never opens the first leaf again.
-    expect(secondReads).not.toContain(leaf(0));
-    expect(secondReads).toContain(leaf(1));
-    expect(names(second.readings)[0]).toBe(`h>${writers[firstEnd + 1]?.[1] ?? ''}`);
+    expect(names(initial.readings)).toEqual(writers.slice(0, first.entries.length).map(([, target]) => `h>${target}`));
+    expect(firstReads).toContain(first.key().toString());
+    expect(firstReads).toContain(next.key().toString());
+    expect(firstReads).not.toContain(later.key().toString());
+    expect(store.read).not.toContain(first.key().toString());
+    expect(store.read).toContain(next.key().toString());
+    expect(names(resumed.readings)[0]).toBe(`h>${writers[first.entries.length]?.[1] ?? ''}`);
   });
 
-  it('reads every edge of a directory of more than one leaf once, in order, across pages', async () => {
-    const { writers } = multiLeaf();
+  it('reads every edge of a directory of more than one bucket once, in order, across pages', async () => {
+    const writers = writerIds(48);
 
     for (const size of [1, 3, 7, writers.length]) {
       const pages = await allPages(over(edgesFrom(writers)), new EdgesAroundQuestion('h', PageSize.of(size)));
@@ -266,6 +265,46 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
       const last = pages.at(-1)?.receipt;
       expect(last instanceof CompletedObservationReceipt ? last.coverage : null).toBe(CompleteCoverage.INSTANCE);
     }
+  });
+
+  it('resumes a record-budget stop across ordered buckets at the next edge (R3 F-18)', async () => {
+    const writers = writerIds(48);
+    const store = new WatchedStore();
+    const cone = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: edgesFrom(writers), directory: store.directory });
+    await cone.advance();
+    const published = await store.readBasis(ConeBasisHead.forLane('graph'));
+    const [first, second, later] = await orderedBuckets(store);
+    if (published === null || first === undefined || second === undefined || later === undefined) {
+      throw new Error('the fixture must have a published basis with at least three ordered buckets');
+    }
+    const pager = new ConeNeighbourhoodPager({ cone, basis: published.basis, subject: 'h' });
+    const collect = async (from: ConeNeighbourhoodCursor, size: number, meter: ReadMeter) => {
+      const iterator = pager.page(from, size, meter);
+      const edges: OpticEdgeReading[] = [];
+      let next = await iterator.next();
+      while (!next.done) {
+        edges.push(next.value);
+        next = await iterator.next();
+      }
+      return { edges, end: next.value };
+    };
+    const start = ConeNeighbourhoodCursor.START;
+    const boundary = first.entries.length + second.entries.length;
+    const meter = new ReadMeter(100_000);
+    const sized = await collect(start, boundary, meter);
+    expect(sized.end).toBeInstanceOf(ConeNeighbourhoodCursor);
+
+    const stopped = await collect(start, writers.length, new ReadMeter(meter.spent));
+    expect(names(stopped.edges)).toEqual(writers.slice(0, boundary).map(([, target]) => `h>${target}`));
+    if (!(stopped.end instanceof ReadBudgetStop)) { throw new Error('expected the record budget to stop the page'); }
+    expect(stopped.end.resume.path).toBe(second.address.path);
+    store.read.length = 0;
+    const resumed = await collect(stopped.end.resume, writers.length, new ReadMeter(100_000));
+
+    expect(names(resumed.edges)).toEqual(writers.slice(boundary).map(([, target]) => `h>${target}`));
+    expect(resumed.end).toBe(CompleteCoverage.INSTANCE);
+    expect(store.read).not.toContain(first.key().toString());
+    expect(store.read).toContain(later.key().toString());
   });
 
   it('reads and charges no block before the resumed member on a resumed page (F-32)', async () => {
@@ -298,7 +337,7 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(blocks).toEqual([['alice-0', 'alice-1'], ['alice-1', 'bob-0'], ['bob-0']]);
     // Every page charges exactly the records it reads, and a resume costs no more than the first page:
     // node, root and tail, block, address page, edge, endpoint, then the next block and address page,
-    // or on the last page the root and tail of the empty `in` directory.
+    // or on the last page both roots of the empty `in` directory.
     expect(charged).toEqual([[9, 9], [9, 9], [9, 9]]);
   });
 
@@ -345,28 +384,29 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
   });
 
   it.each([
-    { inWriter: 'source', readAhead: 4, what: 'the in root and tail, its first block and that member\'s address page' },
-    { inWriter: BOUNDARY_WRITER, readAhead: 5, what: 'the in root and tail, its first listed leaf, that leaf\'s first block and that member\'s address page' },
-  ])('reads ahead $readAhead records after a full page that ends the out directory: $what (F-34)', async ({ inWriter, readAhead }) => {
-    const writers: Array<readonly [string, string]> = [['alice', 'a'], ['bob', 'b']];
-    const feed = edgesFrom(writers);
-    feed.append(inWriter, [new NodeAdd('src', new Dot(inWriter, 1)), new EdgeAdd({ from: 'src', to: 'h', label: 'links', dot: new Dot(inWriter, 2) })]);
-    const question = new EdgesAroundQuestion('h', PageSize.of(writers.length));
-    // node + out root and tail + 2 × (block, address page, edge, endpoint) = 11 records for the full page.
-    const cost = 1 + 2 + 4 * writers.length;
+    { capacity: 32, readAhead: 4 },
+    { capacity: 1, readAhead: 6 },
+  ])('charges the root and child records for $readAhead read-ahead records (F-34)', async ({ capacity, readAhead }) => {
+    const layout = new SelectionDirectoryLayout(capacity);
+    const feed = edgesFrom([['alice', 'a']]);
+    for (const [writer, source] of [['source-a', 'one'], ['source-b', 'two']] as const) {
+      feed.append(writer, [new NodeAdd(source, new Dot(writer, 1)), new EdgeAdd({ from: source, to: 'h', label: 'links', dot: new Dot(writer, 2) })]);
+    }
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    // Node, two out roots, block, address page, edge and endpoint.
+    const cost = 7;
+    const short = await page(over(feed, new WatchedStore(layout), new Access(cost + readAhead - 1)), question);
+    const enough = await page(over(feed, new WatchedStore(layout), new Access(cost + readAhead)), question);
 
-    const short = await page(over(feed, new WatchedStore(), new Access(cost + readAhead - 1)), question);
-    const enough = await page(over(feed, new WatchedStore(), new Access(cost + readAhead)), question);
-
-    expect(short.readings).toHaveLength(writers.length);
+    expect(names(short.readings)).toEqual(['h>a']);
     expect(short.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
     expect(short.receipt.records).toBe(cost + readAhead - 1);
-    expect(enough.readings).toHaveLength(writers.length);
+    expect(names(enough.readings)).toEqual(['h>a']);
     expect(continued(enough.receipt)).not.toBeNull();
     expect(enough.receipt.records).toBe(cost + readAhead);
   });
 
-  it('reads ahead only the in root and tail, 2 records, after a full page that ends the out directory of a node with no in directory (F-34, R3 F-20)', async () => {
+  it('reads ahead only the in roots, 2 records, after a full page that ends the out directory of a node with no in directory (F-34, R3 F-20)', async () => {
     const writers: Array<readonly [string, string]> = [['alice', 'a'], ['bob', 'b']];
     const question = new EdgesAroundQuestion('h', PageSize.of(writers.length));
     const cost = 1 + 2 + 4 * writers.length;
@@ -387,13 +427,13 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     const feed = edgesFrom([['alice', 'a']]);
     feed.append('alice', [new NodeAdd('src', new Dot('alice', 3)), new EdgeAdd({ from: 'src', to: 'h', label: 'links', dot: new Dot('alice', 4) })]);
     const question = new EdgesAroundQuestion('h', PageSize.of(1));
-    // node + out root and tail + block, address page, edge, endpoint.
+    // node + out roots + block, address page, edge, endpoint.
     const cost = 1 + 2 + 4;
 
     const short = await page(over(feed, new WatchedStore(), new Access(cost + 2)), question);
     const enough = await page(over(feed, new WatchedStore(), new Access(cost + 3)), question);
 
-    // The read-ahead is the in root and tail and that member's block: 3, not 4.
+    // The read-ahead is the in roots and that member's block: 3, not 4.
     expect(short.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
     expect(short.receipt.records).toBe(cost + 2);
     expect(continued(enough.receipt)).not.toBeNull();
@@ -404,7 +444,7 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     const feed = new MemoryConeFeed('graph');
     feed.append('alice', [new NodeAdd('h', new Dot('alice', 1)), new NodeAdd('src', new Dot('alice', 2))]);
     feed.append('alice', [new EdgeAdd({ from: 'src', to: 'h', label: 'links', dot: new Dot('alice', 3) })]);
-    // node, absent out root and tail, in root and tail, block, address page, edge, endpoint.
+    // node, absent out roots, in roots, block, address page, edge, endpoint.
     const cost = 9;
 
     const { readings, receipt } = await page(over(feed, new WatchedStore(), new Access(cost)), new EdgesAroundQuestion('h', PageSize.of(1)));
@@ -413,6 +453,53 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(names(readings)).toEqual(['src>h']);
     expect(receipt instanceof CompletedObservationReceipt ? receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
     expect(receipt.records).toBe(cost);
+  });
+
+  it.each([8, 9])('skips an empty mask during read-ahead within a budget of %i (R3 F-21)', async (records) => {
+    const store = new WatchedStore();
+    const feed = edgesFrom([['alice', 'a'], ['bob', 'b'], ['carol', 'c']]);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    await page(over(feed, store), question);
+    store.read.length = 0;
+    store.tamper = (key, snapshot) => {
+      if (!key.equals(OUT_HASH.key())) { return snapshot; }
+      const bucket = snapshot.get(key);
+      if (!(bucket instanceof SelectionDirectoryBucket)) { throw new Error('fixture must have one hash bucket'); }
+      const entries = bucket.entries.map((entry) => entry.chunk.segment.writerId === 'bob' ? entry.withoutLiveBlock(0) : entry);
+      return snapshot.with([new SelectionDirectoryBucket(bucket.address, entries)]);
+    };
+
+    const { readings, receipt } = await page(over(feed, store, new Access(records)), question);
+
+    expect(names(readings)).toEqual(['h>a']);
+    expect(store.read).not.toContain(blockOf(new Dot('bob', 2)));
+    expect(store.read).toContain(blockOf(new Dot('carol', 2)));
+    expect(receipt.records).toBe(records);
+    expect(receipt.records).toBe(store.read.length);
+    if (records === 8) {
+      expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
+    } else {
+      expect(continued(receipt)).not.toBeNull();
+    }
+  });
+
+  it('fails during read-ahead when a member has no incident owner (R3 F-21)', async () => {
+    const store = new WatchedStore();
+    const feed = edgesFrom([['alice', 'a'], ['bob', 'b'], ['carol', 'c']]);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    await page(over(feed, store), question);
+    store.read.length = 0;
+    const unrelated = ConeDotClaim.none().withOwner(encodeEdgeKey('a', 'b', 'links'));
+    const bob = ConeDotPage.empty('edge', 'bob', 0).withClaim(2, unrelated);
+    store.tamper = (key, snapshot) => key.equals(bob.key()) ? snapshot.with([bob]) : snapshot;
+
+    const { readings, receipt } = await page(over(feed, store, new Access(9)), question);
+
+    expect(names(readings)).toEqual(['h>a']);
+    expect(receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(receipt.records).toBe(9);
+    expect(receipt.records).toBe(store.read.length);
+    expect(store.read).not.toContain(blockOf(new Dot('carol', 2)));
   });
 
   it.each([7, 8])('ends a full page budget-exhausted, with no continuation, when its 2-record read-ahead passes a budget of %i (F-34)', async (records) => {
@@ -427,8 +514,8 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
   });
 
   it.each([
-    { records: 1, spent: 1, what: 'the root and tail' },
-    { records: 2, spent: 1, what: 'the root and tail, which it charges together' },
+    { records: 1, spent: 1, what: 'both roots' },
+    { records: 2, spent: 1, what: 'both roots, which it charges together' },
     { records: 3, spent: 3, what: 'the block' },
     { records: 4, spent: 4, what: 'the address page' },
     { records: 6, spent: 6, what: 'the other endpoint' },
@@ -440,54 +527,78 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(receipt.records).toBe(spent);
   });
 
-  it.each([
-    { records: 3, spent: 3, what: 'the listed leaf' },
-    { records: 4, spent: 4, what: 'the block of the listed leaf\'s member' },
-  ])('charges a listed leaf as one record: ends budget-exhausted before $what', async ({ records, spent }) => {
-    const store = new WatchedStore();
-    const { readings, receipt } = await page(over(edgesFrom([[BOUNDARY_WRITER, 'a']]), store, new Access(records)), new EdgesAroundQuestion('h'));
+  it.each([3, 4])('charges a listed bucket before reading it under a budget of %i', async (records) => {
+    const layout = new SelectionDirectoryLayout(1);
+    const feed = edgesFrom([['alice', 'a'], ['bob', 'b']]);
+    const store = new WatchedStore(layout);
+    const cone = ConeLaneBasis.ofLane({ lane: 'graph', store, feed, directory: layout });
+    await cone.advance();
+    const [first] = await orderedBuckets(store);
+    if (first === undefined) { throw new Error('fixture must contain an ordered bucket'); }
+    store.read.length = 0;
+    const { readings, receipt } = await page(over(feed, store, new Access(records)), new EdgesAroundQuestion('h'));
 
     expect(readings).toEqual([]);
     expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
-    expect(receipt.records).toBe(spent);
-    expect(store.read.includes(outLeaf(edgeChunk(BOUNDARY_WRITER)).toString())).toBe(records > 3);
+    expect(receipt.records).toBe(records);
+    expect(store.read.includes(first.key().toString())).toBe(records > 3);
   });
 
-  it('fails closed on a lost listed leaf, a lost tail, a lost root, and a leaf that lists an entry of another leaf', async () => {
-    const { writers, ends } = multiLeaf();
+  it('fails closed on a lost root, lost child, or a root that advertises absent children', async () => {
+    const writers = writerIds(48);
     const feed = edgesFrom(writers);
-    const firstEnd = edgeChunk(writerAt(writers, ends[0]));
-    const secondEnd = edgeChunk(writerAt(writers, ends[1]));
-    const misplaced = new SelectionDirectoryLeaf({
-      index: OUT_OF_H, set: 'edge', end: secondEnd, rooted: true,
-      // The first writer's entry belongs to the first leaf; the second leaf lists it before its own end.
-      entries: [entryOfChunk(edgeChunk(writerAt(writers, 0))), entryOfChunk(secondEnd)],
-    });
+    const store = new WatchedStore();
+    const executor = over(feed, store);
+    await page(executor, new EdgesAroundQuestion('h', PageSize.of(1)));
+    const [first] = await orderedBuckets(store);
+    if (first === undefined) { throw new Error('fixture must contain an ordered bucket'); }
+    const forged = new SelectionDirectoryBranch(OUT_ORDERED, '', 0b0011);
     const tampers = [
-      losing(outLeaf(firstEnd)),
-      losing(outLeaf(null)),
-      losing(outRoot()),
-      (key: ConeRecordKey, snapshot: ConeRecordSnapshot): ConeRecordSnapshot => (key.equals(outLeaf(secondEnd)) ? snapshot.with([misplaced]) : snapshot),
+      losing(first.key()), losing(OUT_ORDERED.key()), losing(OUT_HASH.key()),
+      (key: ConeRecordKey, snapshot: ConeRecordSnapshot): ConeRecordSnapshot => (key.equals(OUT_ORDERED.key()) ? snapshot.with([forged]) : snapshot),
     ];
 
     for (const tamper of tampers) {
-      const store = new WatchedStore();
-      const executor = over(feed, store);
-      await page(executor, new EdgesAroundQuestion('h', PageSize.of(1)));
       store.tamper = tamper;
       const failed = await page(executor, new EdgesAroundQuestion('h', PageSize.of(writers.length)));
+      expect(failed.readings).toEqual([]);
       expect(failed.receipt).toBeInstanceOf(FailedObservationReceipt);
       expect(failed.receipt.cause).toBe('E_CONE_RECORD_CORRUPT');
     }
   });
 
-  it('fails closed on a resume whose cursor names a member in a leaf that is missing (r4799958528)', async () => {
+  it.each(['bucket', 'branch'])('fails before reading an ordered chunk whose hash %s omits its mask', async (shape) => {
+    const store = new WatchedStore();
+    const executor = over(edgesFrom([['alice', 'a'], ['bob', 'b']]), store);
+    const question = new EdgesAroundQuestion('h');
+    await page(executor, question);
+    store.read.length = 0;
+    store.tamper = (key, snapshot) => {
+      if (!key.equals(OUT_HASH.key())) { return snapshot; }
+      const bucket = snapshot.get(key);
+      if (!(bucket instanceof SelectionDirectoryBucket)) { throw new Error('fixture must have one hash bucket'); }
+      const [first, second] = bucket.entries;
+      if (first === undefined || second === undefined) { throw new Error('fixture must have two chunks'); }
+      const digit = Number(SelectionDirectoryRoute.of(first.chunk, 'hash')[0]);
+      const damaged = shape === 'bucket' ? new SelectionDirectoryBucket(bucket.address, [second])
+        : new SelectionDirectoryBranch(bucket.address, '', 0b1111 ^ (1 << digit));
+      return snapshot.with([damaged]);
+    };
+
+    const failed = await page(executor, question);
+    expect(failed.readings).toEqual([]);
+    expect(failed.receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(failed.receipt.cause).toBe('E_CONE_RECORD_CORRUPT');
+    expect(store.read).toEqual([ConeRecordKey.forNode('h').toString(), OUT_HASH.key().toString(), OUT_ORDERED.key().toString()]);
+  });
+
+  it('fails closed on a resume whose ordered root is missing (r4799958528)', async () => {
     const store = new WatchedStore();
     const executor = over(edgesFrom([['alice', 'a'], ['bob', 'b']]), store);
     const question = new EdgesAroundQuestion('h', PageSize.of(1));
     const first = await page(executor, question);
-    // The continuation names bob's member in the out tail; the store then loses the tail, and the directory has no root.
-    store.tamper = losing(outLeaf(null));
+    // The continuation names bob's member in the out directory.
+    store.tamper = losing(OUT_ORDERED.key());
 
     const second = await page(executor, question, continued(first.receipt));
 
@@ -500,11 +611,11 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
   it('keeps an absent directory valid for a fresh direction, and the budget refusal of a resumed page unchanged', async () => {
     const executor = over(edgesFrom([['alice', 'a'], ['bob', 'b']]), new WatchedStore(), new Access(10));
     const question = new EdgesAroundQuestion('h', PageSize.of(1));
-    // The first page costs 9: the node, the root and tail, alice's block and address page, the edge, its endpoint,
+    // The first page costs 9: the node, both roots, alice's block and address page, the edge, its endpoint,
     // and the read-ahead of bob's block and address page.
     const first = await page(executor, question);
 
-    // The resumed page has 1 record left: it reads the node and is refused the root and tail.
+    // The resumed page has 1 record left: it reads the node and is refused both roots.
     const second = await page(executor, question, continued(first.receipt));
     // `h` has no incoming edge, so its `in` directory has no root and no tail, and a fresh walk ends there.
     const fresh = await page(over(edgesFrom([['alice', 'a']])), new EdgesAroundQuestion('h'));

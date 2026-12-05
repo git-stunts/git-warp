@@ -3,7 +3,8 @@ import type WarpAccessPort from '../ports/WarpAccessPort.ts';
 
 /**
  * Replaces capabilities for the Warps that later open with `access`: the clock, the
- * attempt-id source, the retention slot limit, the writer limit (#1329), and a wrapper
+ * attempt-id source, the retention slot limit, the writer limit (#1329), the fixture
+ * selection directory bucket capacity (#1347), and a wrapper
  * around custody (#1249).
  * It refuses an access value that is not a `WarpAccessPort` (`E_WARP_COMPOSITION_ACCESS`)
  * and options it cannot use (`E_WARP_COMPOSITION_OVERRIDES`). A later call for the same

@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import MessageCodecError from '../../../../src/domain/errors/MessageCodecError.ts';
 import { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import SelectionDirectoryRoot from '../../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryAddress from '../../../../src/domain/retained/SelectionDirectoryAddress.ts';
+import SelectionDirectoryBucket from '../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryLayout from '../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import ConeRecordOverBound from '../../../../src/domain/services/cone/ConeRecordOverBound.ts';
 import ConeRecordCborCodec from '../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec, DEFAULT_DECODE_BOUND, type requireBoundedCbor } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import type { CodecDecodeBound } from '../../../../src/ports/CodecPort.ts';
-import { leafChunks } from '../../../helpers/selectionLeafChunks.ts';
+import { chunkOf, entryOfChunk } from '../../../helpers/selectionDirectoryFixtures.ts';
 
 /** The throw that the decode-bound check makes in place of its own result, while a test sets one. */
 const fault = vi.hoisted((): { error: Error | null } => ({ error: null }));
@@ -38,7 +40,8 @@ class BoundOnlyCodec extends CborCodec {
   }
 }
 
-const root = new SelectionDirectoryRoot({ index: LIVENESS_INDEX, set: 'node', ends: leafChunks(1, 'boundary') });
+const address = SelectionDirectoryAddress.root({ index: LIVENESS_INDEX, set: 'node' }, SelectionDirectoryLayout.CURRENT, 'hash');
+const root = new SelectionDirectoryBucket(address, [entryOfChunk(chunkOf('w1'))]);
 
 /** What `act` throws; it fails the test when `act` returns. */
 function thrownBy(act: () => unknown): unknown {
@@ -81,7 +84,7 @@ describe('ConeRecordCborCodec decode bound (#1292 F-13, F-15)', () => {
     const injected = new BoundOnlyCodec();
     const codec = new ConeRecordCborCodec(injected);
     const decoded = codec.decode(codec.encode(root));
-    expect(decoded instanceof SelectionDirectoryRoot && decoded.equals(root)).toBe(true);
+    expect(decoded instanceof SelectionDirectoryBucket && decoded.equals(root)).toBe(true);
     expect(injected.bounds).toEqual([DEFAULT_DECODE_BOUND]);
     expect(injected.bounds[0]).toBe(DEFAULT_DECODE_BOUND);
   });

@@ -6,9 +6,9 @@ import type WriteSample from './WriteSample.ts';
 /** Categories whose names start with this prefix are selection-plane records. */
 export const PLANE_PREFIX = 'selection';
 /** Plane categories that hold one of these markers are directory records (pages before #1292; leaves and roots after): the reorganization overhead, apart from index blocks. */
-const DIRECTORY_MARKERS = [':SelectionDirectoryPage:', ':SelectionDirectoryLeaf:', ':SelectionDirectoryRoot:'];
+const DIRECTORY_MARKERS = [':SelectionDirectoryPage:', ':SelectionDirectoryLeaf:', ':SelectionDirectoryRoot:', ':SelectionDirectoryBucket:', ':SelectionDirectoryBranch:'];
 /** Plane categories that hold this marker are directory roots (#1292), accounted apart from leaves. */
-const ROOT_MARKER = ':SelectionDirectoryRoot:';
+const ROOT_MARKERS = [':SelectionDirectoryRoot:', ':SelectionDirectoryBucket:root:', ':SelectionDirectoryBranch:root:'];
 
 /** A representative workload gates the net stop rule; a worst-case witness is a diagnostic. */
 export type WorkloadRole = 'representative' | 'worst-case';
@@ -153,7 +153,7 @@ export default class WorkloadCost {
 
   /** Mean bytes per write of selection directory roots (#1292), apart from leaves. */
   get rootBytes(): number {
-    return [...this.categories].filter(([name]) => name.includes(ROOT_MARKER)).reduce((sum, [, bytes]) => sum + bytes, 0);
+    return [...this.categories].filter(([name]) => ROOT_MARKERS.some((marker) => name.includes(marker))).reduce((sum, [, bytes]) => sum + bytes, 0);
   }
 
   /** Mean bytes per write of selection index blocks: the per-index cost. */

@@ -27,6 +27,7 @@ import type LoggerPort from '../ports/LoggerPort.ts';
 import type WarpAccessPort from '../ports/WarpAccessPort.ts';
 import GitStorage from './GitStorage.ts';
 import GuardedLogger from './GuardedLogger.ts';
+import type SelectionDirectoryLayout from '../domain/retained/SelectionDirectoryLayout.ts';
 import WarpCompositionOverrides from './WarpCompositionOverrides.ts';
 import { gitStorageLocation } from './GitStorageLocation.ts';
 import { getDefaultRuntimeHostNodePorts, type RuntimeHostNodePorts } from './RuntimeHostNodeDefaults.ts';
@@ -111,7 +112,7 @@ function composeOverStorage(run: {
   const hosts = writerHosts({ graph, storage, ports, logger });
   const content = new ContentStagingAuthority();
   const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts, logger }));
-  const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage }));
+  const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage, directory: overrides.selectionDirectory }));
   return {
     openCustody: async () => (await opened()).custody,
     executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
@@ -148,7 +149,7 @@ async function openPath(fields: {
   readonly logger: LoggerPort | undefined;
 }): Promise<OpenedPath> {
   const { graph, git, ports, overrides, storage, content, hosts, logger } = fields;
-  const cone = await openCone({ graph, git, ports, storage });
+  const cone = await openCone({ graph, git, ports, storage, directory: overrides.selectionDirectory });
   const lowering = new ConeWriteLowering({ graph, cone: cone.basis, content, crypto: ports.crypto, writers: new WriterFrontierLimit(overrides.writers ?? WARP_WRITER_LIMIT), openPatch: async (writer) => await (await hosts(writer)).createPatch() });
   const custody = await custodyOrRelease(cone, async () => await openCustodyService({ graph, git, ports, overrides }));
   const journal = new GitWriteAttemptJournalAdapter({ graph, history: git.history, codec: ports.codec, custodyCodec: new ObservationCustodyCborCodec(ports.codec) });
@@ -188,17 +189,18 @@ function writerHosts(fields: {
 
 async function openCone(fields: {
   readonly graph: string;
+  readonly directory: SelectionDirectoryLayout;
   readonly git: WarpConeWriteStorage;
   readonly ports: RuntimeHostNodePorts;
   readonly storage: GitStorage;
 }): Promise<OpenedCone> {
-  const { graph, git, ports, storage } = fields;
+  const { graph, git, ports, storage, directory } = fields;
   const services = await resolveWarpStorage(storage).runtimeStorage.createRuntimeStorageServices({
     timelineName: graph, codec: ports.codec, crypto: ports.crypto, commitMessageCodec: ports.commitMessageCodec,
   });
   const basis = ConeLaneBasis.ofLane({
-    lane: graph,
-    store: new GitConeRecordStoreAdapter({ history: git.history, codec: ports.codec, random: ports.random }),
+    lane: graph, directory,
+    store: new GitConeRecordStoreAdapter({ history: git.history, codec: ports.codec, random: ports.random, directory }),
     feed: new GitConePatchFeedAdapter({ history: git.history, journal: services.patchJournal, commitMessageCodec: ports.commitMessageCodec }),
   });
   return { basis, release: async () => await services.materializations.close() };

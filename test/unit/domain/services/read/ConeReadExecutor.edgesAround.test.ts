@@ -38,7 +38,6 @@ import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
-import { chunkOf, endsLeaf } from '../../../../helpers/selectionLeafChunks.ts';
 
 /** #1052, decision D1: `edgesAround` returns one edge reading per present edge, in pages. */
 const OBSERVER = ObserverIdentity.of('person', 'reader');
@@ -115,10 +114,6 @@ function names(readings: readonly OpticEdgeReading[]): string[] {
 }
 
 describe('ConeReadExecutor answers edgesAround in pages', () => {
-  it('keeps alice\'s edge chunk in the tail of each adjacency directory, as the record counts below assume (#1292)', () => {
-    expect(endsLeaf(chunkOf('alice', 1, 'edge'))).toBe(false);
-  });
-
   it('reads every present edge, outgoing first, in one complete page when it fits', async () => {
     const { readings, receipt } = await page(setup(hub(2, 1)), new EdgesAroundQuestion('h', PageSize.of(10)));
 
@@ -558,8 +553,8 @@ describe('ConeReadExecutor edgesAround failures and cancellation', () => {
   });
 
   it('refuses a cursor at a negative position and a completed receipt without real coverage', () => {
-    expect(() => new ConeNeighbourhoodCursor({ direction: 'out', leaf: -1, member: null, owner: 0 })).toThrow(ConeRecordError);
-    expect(() => new ConeNeighbourhoodCursor({ direction: 'in', leaf: 0, member: null, owner: 1.5 })).toThrow(ConeRecordError);
+    expect(() => new ConeNeighbourhoodCursor({ direction: 'out', path: 'bad', member: null, owner: 0 })).toThrow(ConeRecordError);
+    expect(() => new ConeNeighbourhoodCursor({ direction: 'in', path: '', member: null, owner: 1.5 })).toThrow(ConeRecordError);
     // A string is structurally an empty CompleteCoverage; the runtime check still refuses it.
     expect(() => new CompletedObservationReceipt({ graph: 'g', observer: 'o', purpose: 'p', question: 'q', records: 0, coverage: 'complete' })).toThrow(OpticError);
   });

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import SelectionDirectoryLeaf from '../../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
-import SelectionDirectoryRoot from '../../../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import type OrdinalChunk from '../../../../../src/domain/retained/OrdinalChunk.ts';
+import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSession.ts';
@@ -18,20 +19,9 @@ import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
-import { chunkOf, endsLeaf, writerAt } from '../../../../helpers/selectionLeafChunks.ts';
+import { chunkOf, directoryRoots, referenceDirectoryWrites, writerAt } from '../../../../helpers/selectionDirectoryFixtures.ts';
 
-/*
- * Regression fixture for the hub-newcomer worst case (#816 ruling of
- * 2026-12-03), with the content-defined directory leaves of #1292 (#1281
- * C2). Under S2's rank pages a newcomer that sorts first rewrote every page
- * of each directory it joined; now it rewrites the one leaf it lands in, and
- * the root only when its own chunk is a boundary, whatever the number of
- * entries. Later stages must keep it green. Its 0/1/8 property-key loop
- * passes trivially here and does not discriminate the S3 bound (3D + Kb,
- * not KD + Kb); S3 must replace it with a case whose per-key directories the
- * listed writers already fill (#816 hub ruling).
- */
-
+/* Hub newcomer write accounting with both occupied-entry views (#816, #1347). */
 /** Listed writers in the small hub: the S2 figure of two full rank pages. */
 const LISTED = 512;
 /** Listed writers in the large hub: a newcomer makes the 4,097th entry, which only sync can bring (WARP_WRITER_LIMIT). */
@@ -43,19 +33,11 @@ const CHUNK = 65_536;
 const BLOCK = 1_024;
 
 const listed = (index: number): string => writerAt(LISTED_OFFSET + index);
-/** The first candidate that sorts before every listed writer and whose first two edge chunks are, or are not, boundaries. */
-function newcomer(boundary: 'boundary' | 'interior'): string {
-  for (let index = 0; index < LISTED_OFFSET; index += 1) {
-    const writer = writerAt(index);
-    const ends = [1, CHUNK + 1].map((counter) => endsLeaf(chunkOf(writer, counter, 'edge')));
-    if (ends.every((end) => end === (boundary === 'boundary'))) {
-      return writer;
-    }
-  }
-  throw new RangeError(`no ${boundary} newcomer candidate`);
-}
-/** The newcomer of most cases: its first two edge chunks are no boundaries, so each join rewrites exactly one leaf. */
-const NEWCOMER = newcomer('interior');
+const NEWCOMER = writerAt(0);
+
+const edgeChunk = (writer: string, counter = 1): OrdinalChunk => chunkOf(writer, counter, 'edge');
+const incoming = (count = LISTED): OrdinalChunk[] => Array.from({ length: count }, (_unused, position) => edgeChunk(listed(position + 1)));
+const grows = (before: readonly OrdinalChunk[], newcomer: OrdinalChunk): number => referenceDirectoryWrites(before, [...before, newcomer]);
 
 let shas = 0;
 function entry(writer: string, ops: PatchOp[]): PatchEntry {
@@ -97,13 +79,9 @@ async function foldListedHub(count: number): Promise<Seed> {
   return { store, root: await session.commit() };
 }
 
-type DirectoryWrites = { root: ConeRoot; records: Map<string, number>; roots: Map<string, number>; blocks: Map<string, number> };
+type DirectoryWrites = { root: ConeRoot; records: Map<string, number>; blocks: Map<string, number> };
 
-/**
- * Folds one patch as one write; returns the directory records (leaves and
- * roots), the roots alone and the selection blocks it wrote, counted by
- * index family and OR-Set.
- */
+/** Folds one patch and counts the directory records and blocks written in each index. */
 async function directoryRecordsOf(store: InMemoryConeRecordStore, root: ConeRoot, patch: PatchEntry, flushRecords?: number): Promise<DirectoryWrites> {
   const staged: ConeRecord[] = [];
   const write = store.writeRecords.bind(store);
@@ -115,23 +93,32 @@ async function directoryRecordsOf(store: InMemoryConeRecordStore, root: ConeRoot
   expect(await ConeFold.fold(session, patch)).toBeInstanceOf(ConeFolded);
   const next = await session.commit();
   store.writeRecords = write;
-  const counts = { records: new Map<string, number>(), roots: new Map<string, number>(), blocks: new Map<string, number>() };
-  const count = (map: Map<string, number>, name: string): void => {
-    map.set(name, (map.get(name) ?? 0) + 1);
-  };
-  for (const record of staged) {
-    if (record instanceof SelectionDirectoryLeaf || record instanceof SelectionDirectoryRoot) {
-      count(counts.records, `${record.index.toString()} ${record.set}`);
-    }
-    if (record instanceof SelectionDirectoryRoot) {
-      count(counts.roots, `${record.index.toString()} ${record.set}`);
-    }
-    if (record instanceof OrdinalBitmapBlock) {
-      count(counts.blocks, `${record.index.toString()} ${record.chunk.segment.kind}`);
-    }
+  return { root: next, ...countSelectionWrites(staged) };
+}
+
+function countSelectionWrites(staged: readonly ConeRecord[]): Pick<DirectoryWrites, 'records' | 'blocks'> {
+  const indexNames = new Map<string, string>();
+  const blocks = new Map<string, number>();
+  for (const block of staged.filter((record) => record instanceof OrdinalBitmapBlock)) {
+    const set = block.chunk.segment.kind;
+    const name = `${block.index.toString()} ${set}`;
+    const [address] = directoryRoots({ index: block.index, set });
+    indexNames.set(address.directory, name);
+    count(blocks, name);
   }
-  const sorted = (map: Map<string, number>): Map<string, number> => new Map([...map].sort(([left], [right]) => left.localeCompare(right)));
-  return { root: next, records: sorted(counts.records), roots: sorted(counts.roots), blocks: sorted(counts.blocks) };
+  const records = new Map<string, number>();
+  for (const record of staged.filter((item) => item instanceof SelectionDirectoryBranch || item instanceof SelectionDirectoryBucket)) {
+    const name = indexNames.get(record.address.directory);
+    if (name === undefined) {
+      throw new Error('directory write needs a matching selection block write');
+    }
+    count(records, name);
+  }
+  return { records, blocks };
+}
+
+function count(map: Map<string, number>, name: string): void {
+  map.set(name, (map.get(name) ?? 0) + 1);
 }
 
 /** The newcomer already listed (live, its own out) through an edge into hub1 under `other`; then LISTED writers each add `src → hub2` under `cites`. */
@@ -147,8 +134,8 @@ function populatedIndexes(order: 'ascending' | 'descending' = 'ascending'): Patc
 
 /** The newcomer adds `src → hub2` under `cites` with dot `counter`. */
 const joinEdge = (counter: number): PatchEntry => entry(NEWCOMER, [new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites', dot: new Dot(NEWCOMER, counter) })]);
-/** One leaf in each populated directory the join enters. */
-const JOIN = new Map([['in/hub2 edge', 1], ['label/cites edge', 1], ['out/src edge', 1]]);
+const JOIN_COUNT = grows(incoming(), edgeChunk(NEWCOMER));
+const JOIN = new Map([['in/hub2 edge', JOIN_COUNT], ['label/cites edge', JOIN_COUNT], ['out/src edge', JOIN_COUNT]]);
 const NOTHING = new Map<string, number>();
 
 /** Folds `patches` into `store` in one session, and keeps the latest record of each key for a reopen. */
@@ -179,32 +166,27 @@ async function populatedHub(): Promise<Seed> {
 const properties = (count: number): NodePropSet[] =>
   Array.from({ length: count }, (_unused, key) => new NodePropSet('hub', `key-${String(key)}`, key));
 
-describe('hub-newcomer regression fixture (#816, #1292)', () => {
-  it('a newcomer that sorts first rewrites one leaf per listed directory, with 0, 1 or 8 property keys on the hub (S2 indexes none)', async () => {
-    const expected = new Map([['in/hub edge', 1], ['label/cites edge', 1], ['live edge', 1], [`out/n-${NEWCOMER} edge`, 1]]);
+function hubWrites(writer: string, writes: number): Map<string, number> {
+  return new Map([['in/hub edge', writes], ['label/cites edge', writes], ['live edge', writes], [`out/n-${writer} edge`, 2]]);
+}
+
+describe('hub-newcomer regression fixture (#816, #1347)', () => {
+  it('a newcomer that sorts first updates only its affected directories, with 0, 1 or 8 property keys on the hub (S2 indexes none)', async () => {
+    const count = grows(incoming(), edgeChunk(NEWCOMER));
+    const expected = hubWrites(NEWCOMER, count);
     for (const keys of [0, 1, PROPERTY_KEYS]) {
       const { store, root } = await listedHub();
-      const { records, roots } = await directoryRecordsOf(store, root, entry(NEWCOMER, [intoHub(NEWCOMER, 1), ...properties(keys)]));
+      const { records } = await directoryRecordsOf(store, root, entry(NEWCOMER, [intoHub(NEWCOMER, 1), ...properties(keys)]));
       expect(records, `${String(keys)} property keys`).toEqual(expected);
-      expect(roots).toEqual(NOTHING);
     }
   });
 
-  it('a join writes the same leaves and roots at 512 entries and at 4,097 entries, for a newcomer whose chunk is or is not a boundary', async () => {
-    const small = await listedHub(LISTED);
-    const large = await listedHub(LISTED_LARGE);
-    for (const writer of [newcomer('interior'), newcomer('boundary')]) {
-      const join = entry(writer, [intoHub(writer, 1)]);
-      const [atSmall, atLarge] = [await directoryRecordsOf(small.store, small.root, join), await directoryRecordsOf(large.store, large.root, join)];
-      expect(atLarge.records, writer).toEqual(atSmall.records);
-      expect(atLarge.roots, writer).toEqual(atSmall.roots);
-      // Oracle: a join into a listed directory writes its leaf; a boundary chunk that sorts first ends a new leaf of
-      // its own, which leaves the next leaf as it was, and adds itself to the root. Its own out directory is new.
-      const boundary = endsLeaf(chunkOf(writer, 1, 'edge'));
-      const own = boundary ? 3 : 1;
-      expect(atLarge.records).toEqual(new Map([
-        ['in/hub edge', boundary ? 2 : 1], ['label/cites edge', boundary ? 2 : 1], ['live edge', boundary ? 2 : 1], [`out/n-${writer} edge`, own],
-      ]));
+  it('matches bounded directory reconstruction when a newcomer joins either sized hub', async () => {
+    for (const count of [LISTED, LISTED_LARGE]) {
+      const { store, root } = await listedHub(count);
+      const join = entry(NEWCOMER, [intoHub(NEWCOMER, 1)]);
+      const result = await directoryRecordsOf(store, root, join);
+      expect(result.records).toEqual(hubWrites(NEWCOMER, grows(incoming(count), edgeChunk(NEWCOMER))));
     }
   }, 300_000);
 
@@ -221,14 +203,14 @@ describe('hub-newcomer regression fixture (#816, #1292)', () => {
     }
   });
 
-  it('a listed writer\'s first edge into a populated hub or label rewrites one leaf of each directory it enters', async () => {
+  it('a listed writer\'s first edge into a populated hub or label writes the reconstructed delta of each directory it enters', async () => {
     const { store, root } = await populatedHub();
     // Its first edge from the populated `src` into the populated `hub2` under the populated `cites`, in the block it already holds.
     const join = await directoryRecordsOf(store, root, joinEdge(2));
     expect(join.records).toEqual(JOIN);
-    // Control: the same writer's edge into hub2 from a fresh node under a fresh label rewrites one leaf of in/hub2 and starts two directories.
+    // Control: the same writer's edge into hub2 from a fresh node under a fresh label joins in/hub2 and starts two directories.
     const control = await directoryRecordsOf(store, root, entry(NEWCOMER, [new EdgeAdd({ from: 'n-fresh', to: 'hub2', label: 'fresh', dot: new Dot(NEWCOMER, 2) })]));
-    expect(control.records).toEqual(new Map([['in/hub2 edge', 1], ['label/fresh edge', 1], ['out/n-fresh edge', 1]]));
+    expect(control.records).toEqual(new Map([['in/hub2 edge', JOIN_COUNT], ['label/fresh edge', 2], ['out/n-fresh edge', 2]]));
   });
 
   it('charges the join once per writer, index and chunk: removal, re-add, flushes, reopen and rebuild do not charge it again', async () => {
@@ -243,7 +225,7 @@ describe('hub-newcomer regression fixture (#816, #1292)', () => {
     expect(readded.records).toEqual(NOTHING);
     // A writer's re-add of an edge it already added changes only liveness (#1288): its first add-dot already represents it.
     expect(readded.blocks).toEqual(new Map([['live edge', 1]]));
-    // A session that writes through after every staged record stages each leaf of the join once.
+    // A session that writes through after every staged record stages each changed node of the join once.
     const flushed = await populatedHub();
     expect((await directoryRecordsOf(flushed.store, flushed.root, joinEdge(2), 1)).records).toEqual(JOIN);
     // Reopen: every record through the CBOR codec into a fresh store; then rebuild the same history in another fold order.
@@ -256,12 +238,14 @@ describe('hub-newcomer regression fixture (#816, #1292)', () => {
     expect((await directoryRecordsOf(rebuilt.store, rebuilt.root, joinEdge(3))).records).toEqual(NOTHING);
     // A re-add of the same edge in a new chunk lands only in the liveness index: the adjacency and label entries stay with the first add-dot.
     const sameEdge = await directoryRecordsOf(store, readded.root, joinEdge(CHUNK + 1));
-    expect(sameEdge.records).toEqual(new Map([['live edge', 1]]));
+    const prior = [...incoming(), edgeChunk(NEWCOMER)];
+    const joining = grows(prior, edgeChunk(NEWCOMER, CHUNK + 1));
+    expect(sameEdge.records).toEqual(new Map([['live edge', joining]]));
     // The unit is the chunk: the writer's first add-dot of another edge in that chunk is a new entry in each index it lands in.
     const otherEdge = await directoryRecordsOf(store, sameEdge.root, entry(NEWCOMER, [
       new EdgeAdd({ from: 'src', to: 'hub2', label: 'cites-too', dot: new Dot(NEWCOMER, CHUNK + 2) }),
     ]));
-    expect(otherEdge.records).toEqual(new Map([['in/hub2 edge', 1], ['label/cites-too edge', 1], ['out/src edge', 1]]));
+    expect(otherEdge.records).toEqual(new Map([['in/hub2 edge', joining], ['label/cites-too edge', 2], ['out/src edge', joining]]));
     expect((await directoryRecordsOf(store, otherEdge.root, joinEdge(CHUNK + 3))).records).toEqual(NOTHING);
   });
 
@@ -278,13 +262,15 @@ describe('hub-newcomer regression fixture (#816, #1292)', () => {
     expect(listedAgain.blocks).toEqual(new Map([['live edge', 1]]));
   });
 
-  it('a listed writer entering a new block or a new chunk changes one leaf per directory', async () => {
+  it('a listed writer changes only masks for a new block and registers a new chunk', async () => {
     const hub = await listedHub();
     const { root } = await directoryRecordsOf(hub.store, hub.root, entry(NEWCOMER, [intoHub(NEWCOMER, 1)]));
     const block = await directoryRecordsOf(hub.store, root, entry(NEWCOMER, [intoHub(NEWCOMER, BLOCK + 1, 'n-block')]));
-    expect(block.records).toEqual(new Map([['in/hub edge', 1], ['label/cites edge', 1], ['live edge', 1], ['out/n-block edge', 1]]));
+    expect(block.records).toEqual(new Map([['in/hub edge', 1], ['label/cites edge', 1], ['live edge', 1], ['out/n-block edge', 2]]));
     const chunk = await directoryRecordsOf(hub.store, block.root, entry(NEWCOMER, [intoHub(NEWCOMER, CHUNK + 1, 'n-chunk')]));
-    expect(chunk.records).toEqual(new Map([['in/hub edge', 1], ['label/cites edge', 1], ['live edge', 1], ['out/n-chunk edge', 1]]));
+    const prior = [...incoming(), edgeChunk(NEWCOMER)];
+    const joining = grows(prior, edgeChunk(NEWCOMER, CHUNK + 1));
+    expect(chunk.records).toEqual(new Map([['in/hub edge', joining], ['label/cites edge', joining], ['live edge', joining], ['out/n-chunk edge', 2]]));
     // Its re-add of the first edge in a new block changes only liveness.
     const readd = await directoryRecordsOf(hub.store, chunk.root, entry(NEWCOMER, [intoHub(NEWCOMER, CHUNK + BLOCK + 1)]));
     expect(readd.records).toEqual(new Map([['live edge', 1]]));

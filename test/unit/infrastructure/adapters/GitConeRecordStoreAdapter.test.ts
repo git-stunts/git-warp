@@ -18,13 +18,13 @@ import { encodeEdgeKey } from '../../../../src/domain/services/KeyCodec.ts';
 import GitConeRecordStoreAdapter, { CONE_RETAINED_BASES, CONE_TRIE_LAYOUT } from '../../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import { CONE_TRIE_BUCKET_RECORDS } from '../../../../src/infrastructure/adapters/GitConeRecordTrie.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
-import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
+import { CborCodec, MAX_CBOR_DECODE_BYTES } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
 import StoredConeBasis from '../../../../src/domain/services/cone/StoredConeBasis.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
-import SelectionDirectoryLeaf from '../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
+import SelectionDirectoryBucket from '../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import { chunkOf, directoryRoots, entryOfChunk } from '../../../helpers/selectionDirectoryFixtures.ts';
 import { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import { entryOfChunk, writerChunks } from '../../../helpers/selectionLeafChunks.ts';
 
 const LANE = 'events';
 
@@ -48,14 +48,14 @@ afterEach(async () => {
   }
 });
 
-async function fixture() {
+async function fixture(codec = new CborCodec()) {
   const directory = await mkdtemp(join(tmpdir(), 'cone-store-'));
   directories.push(directory);
   const plumbing = await Plumbing.createDefault({ cwd: directory });
   await plumbing.execute({ args: ['init', '--quiet'] });
   const history = new GitTimelineHistoryAdapter({ plumbing });
   histories.push(history);
-  return { plumbing, history, directory, store: new GitConeRecordStoreAdapter({ history, codec: new CborCodec(), random: new SequenceRandomPort() }) };
+  return { plumbing, history, directory, store: new GitConeRecordStoreAdapter({ history, codec, random: new SequenceRandomPort() }) };
 }
 
 /** A node record whose `degree + 1` add dots tell its versions apart. */
@@ -252,7 +252,7 @@ describe('GitConeRecordStoreAdapter', () => {
       + 'ordinal liveness selection blocks of 1024 ordinals in chunks of 65536\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutFive}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
-    expect(CONE_TRIE_LAYOUT).toContain('layout 7: ');
+    expect(CONE_TRIE_LAYOUT).toContain('layout 8: ');
   });
 
   it('refuses a layout-6 head, which keeps rank-addressed directory pages instead of content-defined leaves (#1292), before v21.0.0', async () => {
@@ -264,7 +264,21 @@ describe('GitConeRecordStoreAdapter', () => {
       + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutSix}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
-    expect(CONE_TRIE_LAYOUT).toContain('content-defined leaves');
+    expect(CONE_TRIE_LAYOUT).toContain('radix-4 selection directories');
+  });
+
+  it('refuses an unreleased layout-7 head before it reads its records (#1347)', async () => {
+    const { history, plumbing, store } = await fixture();
+    const published = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    const frontier = (await plumbing.execute({ args: ['rev-parse', `${published?.revision ?? ''}:frontier`] })).trim();
+    const marker = 'git-warp cone record trie\nlayout 7: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+      + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
+      + 'selection directories in content-defined leaves of 16 entries on average under a root\n';
+    const layout = await history.writeBlob(marker);
+    await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layout}\tlayout`]));
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({
+      code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { layout: marker },
+    });
   });
 });
 
@@ -523,23 +537,22 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
   });
 });
 
-describe('GitConeRecordStoreAdapter decode bound on write (#1292 F-1)', () => {
-  const longWriter = `w${'x'.repeat(63)}`;
-  const tail = (count: number): SelectionDirectoryLeaf => new SelectionDirectoryLeaf({
-    index: LIVENESS_INDEX, set: 'node', end: null, rooted: false,
-    entries: writerChunks(longWriter, count, 'interior').map((chunk) => entryOfChunk(chunk)),
-  });
+describe('GitConeRecordStoreAdapter decode bound on write (#1347)', () => {
+  const [address] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
+  const bucket = new SelectionDirectoryBucket(address, [entryOfChunk(chunkOf('writer'))]);
 
-  it('reports a directory record that its own reader would refuse, and passes one it reads back', async () => {
+  it('admits a valid bounded directory record, and reports a generated blob past the reader bound', async () => {
     const { store } = await fixture();
-    const small = tail(1);
-    expect(store.recordOverBound(small)).toBeNull();
-    const root = await store.writeRecords(ConeRoot.empty(), [small]);
-    expect((await store.readRecords(root, [small.key()])).records()).toHaveLength(1);
-    // 70,000 entries of a 64-character writer id encode past the 5 MiB decode bound.
-    const over = store.recordOverBound(tail(70_000));
-    expect(over?.key.equals(small.key())).toBe(true);
+    expect(store.recordOverBound(bucket)).toBeNull();
+    const root = await store.writeRecords(ConeRoot.empty(), [bucket]);
+    expect((await store.readRecords(root, [bucket.key()])).records()).toHaveLength(1);
+
+    const codec = new CborCodec();
+    const { store: guarded } = await fixture(codec);
+    vi.spyOn(codec, 'encode').mockReturnValueOnce(new Uint8Array(MAX_CBOR_DECODE_BYTES + 1));
+    const over = guarded.recordOverBound(bucket);
+    expect(over?.key.equals(bucket.key())).toBe(true);
     expect(over?.reason).toContain('encoded byte length');
-    expect(over?.encodedBytes).toBeGreaterThan(5 * 1024 * 1024);
+    expect(over?.encodedBytes).toBe(MAX_CBOR_DECODE_BYTES + 1);
   });
 });

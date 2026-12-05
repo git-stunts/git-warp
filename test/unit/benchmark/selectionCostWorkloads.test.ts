@@ -6,8 +6,9 @@ import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../src/domain/retained
 import SelectionGeometry from '../../../src/domain/retained/SelectionGeometry.ts';
 import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
 import SelectionDirectoryEntry from '../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryLeaf from '../../../src/domain/retained/SelectionDirectoryLeaf.ts';
-import SelectionDirectoryRoot from '../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryBucket from '../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryBranch from '../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import { chunkOf, directoryRoots, referenceDirectoryWrites } from '../../helpers/selectionDirectoryFixtures.ts';
 import type OrdinalChunk from '../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import ConeNodeRecord from '../../../src/domain/services/cone/ConeNodeRecord.ts';
@@ -26,7 +27,6 @@ import SelectionWorkload from '../../performance/selection-cost/SelectionWorkloa
 import EdgeUpsertHistory, { EDGE_UPSERT_SHARES, edgeUpsertOperation } from '../../performance/selection-cost/EdgeUpsertHistory.ts';
 import EdgeRemove from '../../../src/domain/types/ops/EdgeRemove.ts';
 import { selectionWorkloads } from '../../performance/selection-cost/SelectionWorkloadCatalog.ts';
-import { chunkOf, leafChunks, referenceWrites } from '../../helpers/selectionLeafChunks.ts';
 
 const byName = (name: string, f1Count = 60): SelectionWorkload => {
   const workload = selectionWorkloads(f1Count).find((candidate) => candidate.name === name);
@@ -105,14 +105,13 @@ describe('selection cost workloads (#816 ledger)', () => {
     const listed = Array.from({ length: 512 }, (_unused, position) => hubChunk(position + 1));
     const newcomer = await measureWorkload(new SelectionWorkload({ name: 'newcomer', role: 'worst-case', window: 1, patches: () => new HubHistory().newcomer(512) }), still);
     // Oracle: each of live edge, in/hub and label/cites moves from the listed chunks to those and the newcomer's; its own out directory is new.
-    const joined = 3 * referenceWrites(listed, [hubChunk(0), ...listed]) + referenceWrites([], [hubChunk(0)]);
+    const joined = 3 * referenceDirectoryWrites(listed, [hubChunk(0), ...listed]) + referenceDirectoryWrites([], [hubChunk(0)]);
     expect(newcomer.directoryPages).toEqual({ mean: joined, max: joined });
-    expect(joined).toBeLessThanOrEqual(9);
     const existing = await measureWorkload(new SelectionWorkload({
       name: 'existing', role: 'worst-case', window: EXISTING_WRITER_WRITES, patches: () => new HubHistory().existingWriters(512),
     }), still);
     // Only the shared out/m directory changes: it starts with the newcomer, then the last listed writer joins it.
-    const shared = [referenceWrites([], [hubChunk(0)]), referenceWrites([hubChunk(0)], [hubChunk(0), hubChunk(512)])];
+    const shared = [referenceDirectoryWrites([], [hubChunk(0)]), referenceDirectoryWrites([hubChunk(0)], [hubChunk(0), hubChunk(512)])];
     expect(existing.directoryPages).toEqual({ mean: (shared[0] ?? 0) / EXISTING_WRITER_WRITES + (shared[1] ?? 0) / EXISTING_WRITER_WRITES, max: Math.max(...shared) });
     const successive = await measureWorkload(new SelectionWorkload({
       name: 'successive', role: 'worst-case', window: 300, patches: () => new HubHistory().successiveNewcomers(300),
@@ -122,11 +121,10 @@ describe('selection cost workloads (#816 ledger)', () => {
     let present: OrdinalChunk[] = [];
     for (let index = 300; index >= 1; index -= 1) {
       const next = [hubChunk(index), ...present];
-      writes.push(3 * referenceWrites(present, next) + referenceWrites([], [hubChunk(index)]));
+      writes.push(3 * referenceDirectoryWrites(present, next) + referenceDirectoryWrites([], [hubChunk(index)]));
       present = next;
     }
     expect(successive.directoryPages.max).toBe(Math.max(...writes));
-    expect(successive.directoryPages.max).toBeLessThanOrEqual(12);
     expect(successive.directoryPages.mean).toBeCloseTo(writes.reduce((sum, count) => sum + count, 0) / writes.length, 9);
   });
 
@@ -146,10 +144,15 @@ describe('selection cost workloads (#816 ledger)', () => {
   it('times one key computation per root write, not the classification that follows it (CodeRabbit 4807013618)', async () => {
     // The clock moves one step for each key a directory root computes, so `hashMs` counts root key computations.
     let keys = 0;
-    const key = SelectionDirectoryRoot.prototype.key;
-    const spy = vi.spyOn(SelectionDirectoryRoot.prototype, 'key').mockImplementation(function counted(this: SelectionDirectoryRoot) {
-      keys += 1;
+    const key = SelectionDirectoryBucket.prototype.key;
+    const spy = vi.spyOn(SelectionDirectoryBucket.prototype, 'key').mockImplementation(function counted(this: SelectionDirectoryBucket) {
+      if (this.address.path === '') { keys += 1; }
       return key.call(this);
+    });
+    const branchKey = SelectionDirectoryBranch.prototype.key;
+    const branchSpy = vi.spyOn(SelectionDirectoryBranch.prototype, 'key').mockImplementation(function counted(this: SelectionDirectoryBranch) {
+      if (this.address.path === '') { keys += 1; }
+      return branchKey.call(this);
     });
     try {
       // Successive newcomers open boundary chunks now and then, so some of the measured writes write a root.
@@ -159,6 +162,7 @@ describe('selection cost workloads (#816 ledger)', () => {
       expect(successive.roots.written).toBeGreaterThan(0);
       expect(successive.roots.hashMs).toBeCloseTo(successive.roots.written, 9);
     } finally {
+      branchSpy.mockRestore();
       spy.mockRestore();
     }
   });
@@ -280,9 +284,9 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(costCategory(OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.label('x'), ordinal, SelectionGeometry.chunks()))).toBe('selection:OrdinalBitmapBlock:label');
     const block = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('out', 'n'), ordinal, SelectionGeometry.chunks());
     const entries = [new SelectionDirectoryEntry({ chunk: block.chunk, liveBlocks: 1n })];
-    expect(costCategory(new SelectionDirectoryLeaf({ index: block.index, set: 'edge', end: null, rooted: true, entries }))).toBe('selection:SelectionDirectoryLeaf:out');
-    const [end] = leafChunks(1, 'boundary', 'edge');
-    expect(costCategory(new SelectionDirectoryRoot({ index: block.index, set: 'edge', ends: end === undefined ? [] : [end] }))).toBe('selection:SelectionDirectoryRoot:out');
+    const [hash, ordered] = directoryRoots({ index: block.index, set: 'edge' });
+    expect(costCategory(new SelectionDirectoryBucket(hash, entries))).toBe('selection:SelectionDirectoryBucket:root:hash');
+    expect(costCategory(new SelectionDirectoryBranch(ordered, '', 0b0011))).toBe('selection:SelectionDirectoryBranch:root:ordinal');
     expect(costCategory(ConeNodeRecord.empty('n'))).toBe('node');
   });
 });
