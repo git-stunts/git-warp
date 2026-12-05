@@ -23,9 +23,8 @@ import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts
 import StoredConeBasis from '../../../../src/domain/services/cone/StoredConeBasis.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
 import SelectionDirectoryBucket from '../../../../src/domain/retained/SelectionDirectoryBucket.ts';
-import { directoryRoots } from '../../../helpers/selectionDirectoryFixtures.ts';
+import { chunkOf, directoryRoots, entryOfChunk } from '../../../helpers/selectionDirectoryFixtures.ts';
 import { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import { chunkOf, entryOfChunk } from '../../../helpers/selectionLeafChunks.ts';
 
 const LANE = 'events';
 

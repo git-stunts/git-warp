@@ -19,8 +19,7 @@ import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
-import { chunkOf, writerAt } from '../../../../helpers/selectionLeafChunks.ts';
-import { directoryRoots, referenceDirectoryWrites } from '../../../../helpers/selectionDirectoryFixtures.ts';
+import { chunkOf, directoryRoots, referenceDirectoryWrites, writerAt } from '../../../../helpers/selectionDirectoryFixtures.ts';
 
 /* Hub newcomer write accounting with both occupied-entry views (#816, #1347). */
 /** Listed writers in the small hub: the S2 figure of two full rank pages. */

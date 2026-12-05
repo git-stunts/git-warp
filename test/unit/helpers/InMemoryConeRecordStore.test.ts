@@ -2,12 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import RetainedGraphError from '../../../src/domain/errors/RetainedGraphError.ts';
 import { LIVENESS_INDEX } from '../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryBucket from '../../../src/domain/retained/SelectionDirectoryBucket.ts';
-import { directoryRoots } from '../../helpers/selectionDirectoryFixtures.ts';
+import { chunkOf, directoryRoots, entryOfChunk } from '../../helpers/selectionDirectoryFixtures.ts';
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeRoot from '../../../src/domain/services/cone/ConeRoot.ts';
 import ConeRecordCborCodec from '../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import InMemoryConeRecordStore from '../../helpers/InMemoryConeRecordStore.ts';
-import { chunkOf, entryOfChunk } from '../../helpers/selectionLeafChunks.ts';
 
 // The in-memory store applies the Git store's decode-bound check (#1292). It
 // skips only records whose geometry the CBOR layout cannot encode; any other

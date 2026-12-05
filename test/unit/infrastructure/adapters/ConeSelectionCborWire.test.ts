@@ -9,7 +9,6 @@ import SelectionDirectoryEntry from '../../../../src/domain/retained/SelectionDi
 import SelectionDirectoryLayout from '../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../src/domain/retained/SelectionGeometry.ts';
 import ConeRecordCborCodec from '../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
-import { leafChunks } from '../../../helpers/selectionLeafChunks.ts';
 import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 
 const V1 = SelectionGeometry.chunks();
@@ -133,7 +132,7 @@ describe('ConeRecordCborCodec bounded selection directories (#1347)', () => {
 
   it('refuses valid records of the unreleased layout-7 directory rather than reading them as layout 8', () => {
     const oldTail = cbor.encode({
-      kind: 'selection-directory-leaf', index: ['live'], set: 'edge', end: null, rooted: false, chunks: leafChunks(1, 'interior', 'edge').map(tuple),
+      kind: 'selection-directory-leaf', index: ['live'], set: 'node', end: null, rooted: false, chunks: [['w1', 0, 0, MASK]],
     });
     expect(() => codec.decode(oldTail)).toThrow(expect.objectContaining(bad));
   });

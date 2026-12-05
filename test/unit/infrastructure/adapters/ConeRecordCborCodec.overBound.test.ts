@@ -8,7 +8,7 @@ import ConeRecordOverBound from '../../../../src/domain/services/cone/ConeRecord
 import ConeRecordCborCodec from '../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec, DEFAULT_DECODE_BOUND, type requireBoundedCbor } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import type { CodecDecodeBound } from '../../../../src/ports/CodecPort.ts';
-import { chunkOf, entryOfChunk } from '../../../helpers/selectionLeafChunks.ts';
+import { chunkOf, entryOfChunk } from '../../../helpers/selectionDirectoryFixtures.ts';
 
 /** The throw that the decode-bound check makes in place of its own result, while a test sets one. */
 const fault = vi.hoisted((): { error: Error | null } => ({ error: null }));

@@ -4,7 +4,7 @@ import SelectionDirectoryAddress from '../../../../src/domain/retained/Selection
 import SelectionDirectoryBucket from '../../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryLayout from '../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionDirectoryRoute from '../../../../src/domain/retained/SelectionDirectoryRoute.ts';
-import { chunkOf, entryOfChunk } from '../../../helpers/selectionLeafChunks.ts';
+import { chunkOf, entryOfChunk } from '../../../helpers/selectionDirectoryFixtures.ts';
 
 const layout = new SelectionDirectoryLayout(2);
 const hash = SelectionDirectoryAddress.root({ index: LIVENESS_INDEX, set: 'node' }, layout, 'hash');

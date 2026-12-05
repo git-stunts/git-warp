@@ -1,4 +1,6 @@
-import type OrdinalChunk from '../../src/domain/retained/OrdinalChunk.ts';
+import GraphOrdinal from '../../src/domain/retained/GraphOrdinal.ts';
+import SelectionGeometry from '../../src/domain/retained/SelectionGeometry.ts';
+import OrdinalChunk from '../../src/domain/retained/OrdinalChunk.ts';
 import SelectionDirectoryRoute from '../../src/domain/retained/SelectionDirectoryRoute.ts';
 import SelectionDirectoryAddress from '../../src/domain/retained/SelectionDirectoryAddress.ts';
 import SelectionDirectoryBucket from '../../src/domain/retained/SelectionDirectoryBucket.ts';
@@ -68,3 +70,16 @@ function firstDifference(left: string, right: string): number {
   }
   throw new RangeError('fixture identities must be distinct');
 }
+
+/** A fixture chunk at a writer's counter. */
+export function chunkOf(writerId: string, counter = 1, kind: 'node' | 'edge' = 'node'): OrdinalChunk {
+  return OrdinalChunk.of(new GraphOrdinal({ kind, writerId, counter }), SelectionGeometry.chunks());
+}
+
+/** A fixture entry with block zero live unless given another mask. */
+export function entryOfChunk(chunk: OrdinalChunk, liveBlocks = 1n): SelectionDirectoryEntry {
+  return new SelectionDirectoryEntry({ chunk, liveBlocks });
+}
+
+/** A fixture writer key ordered by its numeric position. */
+export const writerAt = (index: number): string => `w_${index.toString(32).padStart(26, '0')}`;

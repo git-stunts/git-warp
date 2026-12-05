@@ -8,7 +8,7 @@ import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
 import SelectionDirectoryEntry from '../../../src/domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryBucket from '../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryBranch from '../../../src/domain/retained/SelectionDirectoryBranch.ts';
-import { directoryRoots, referenceDirectoryWrites } from '../../helpers/selectionDirectoryFixtures.ts';
+import { chunkOf, directoryRoots, referenceDirectoryWrites } from '../../helpers/selectionDirectoryFixtures.ts';
 import type OrdinalChunk from '../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import ConeNodeRecord from '../../../src/domain/services/cone/ConeNodeRecord.ts';
@@ -27,7 +27,6 @@ import SelectionWorkload from '../../performance/selection-cost/SelectionWorkloa
 import EdgeUpsertHistory, { EDGE_UPSERT_SHARES, edgeUpsertOperation } from '../../performance/selection-cost/EdgeUpsertHistory.ts';
 import EdgeRemove from '../../../src/domain/types/ops/EdgeRemove.ts';
 import { selectionWorkloads } from '../../performance/selection-cost/SelectionWorkloadCatalog.ts';
-import { chunkOf } from '../../helpers/selectionLeafChunks.ts';
 
 const byName = (name: string, f1Count = 60): SelectionWorkload => {
   const workload = selectionWorkloads(f1Count).find((candidate) => candidate.name === name);

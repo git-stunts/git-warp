@@ -23,8 +23,7 @@ import ConeHistoryGenerator, { type ConeHistoryShape } from '../../../../helpers
 import { assertConeEquivalent } from '../../../../helpers/coneEquivalence.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
-import { directoryRoots } from '../../../../helpers/selectionDirectoryFixtures.ts';
-import { chunkOf } from '../../../../helpers/selectionLeafChunks.ts';
+import { chunkOf, directoryRoots } from '../../../../helpers/selectionDirectoryFixtures.ts';
 
 /** Fixed fast-check seed: every run checks the same histories; a failure prints its history seed. */
 const ORACLE_SEED = 1040;
