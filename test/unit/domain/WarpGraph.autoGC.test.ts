@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
 import { createStateBuilder } from '../../helpers/stateBuilder.ts';
-import { createMockPersistence, createMockLogger } from '../../helpers/warpGraphTestUtils.ts';
+import { createWarpGraphMockPersistence as createMockPersistence, createMockLogger } from '../../helpers/warpGraphTestUtils.ts';
 
 /**
  * GK/GC/1 — Wire GC into post-materialize (opt-in, warn-by-default).

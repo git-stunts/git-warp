@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type CodecValue from '../../../src/domain/types/codec/CodecValue.ts';
 import { createMockCodec, createMockPersistence } from '../../helpers/mockPorts.ts';
+import { createWarpGraphMockPersistence } from '../../helpers/WarpGraphMockPersistence.ts';
 
 type CodecRecord = { readonly [key: string]: CodecValue };
 
@@ -61,9 +62,11 @@ describe('mockPorts createMockPersistence', () => {
     await expect(persistence.compareAndSwapRef(ref, nextOid, null)).rejects.toThrow('CAS mismatch');
     await expect(persistence.readRef(ref)).resolves.toBe(currentOid);
   });
+});
 
+describe('object-store persistence fixture', () => {
   it('types readTreeOids as a tree object id to object-map contract', async () => {
-    const persistence = createMockPersistence();
+    const persistence = createWarpGraphMockPersistence();
     const readTreeOids: (treeOid: string) => Promise<Record<string, string>> =
       persistence.readTreeOids;
 

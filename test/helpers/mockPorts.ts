@@ -9,77 +9,52 @@ import { vi, type Mock } from 'vitest';
 import WarpStream from '../../src/domain/stream/WarpStream.ts';
 import type CodecValue from '../../src/domain/types/codec/CodecValue.ts';
 import CodecPort from '../../src/ports/CodecPort.ts';
+import type { CommitLogChunk } from '../../src/ports/CommitPort.ts';
+import type WarpKernelPort from '../../src/ports/WarpKernelPort.ts';
 
 // ---------------------------------------------------------------------------
-// Mock Persistence (GraphPersistencePort surface)
+// Mock Persistence (WarpKernelPort surface)
 // ---------------------------------------------------------------------------
 
-export interface MockPersistence {
-  readRef: Mock;
-  updateRef: Mock;
-  deleteRef: Mock;
-  listRefs: Mock;
-  compareAndSwapRef: Mock;
-  readBlob: Mock;
-  writeBlob: Mock;
-  readTree: Mock;
-  readTreeOids: Mock<(treeOid: string) => Promise<Record<string, string>>>;
-  writeTree: Mock;
-  commitNode: Mock;
-  commitNodeWithTree: Mock;
-  showNode: Mock;
-  getNodeInfo: Mock;
-  getCommitTree: Mock;
-  logNodes: Mock;
-  logNodesStream: Mock;
-  countNodes: Mock;
-  nodeExists: Mock;
-  isAncestor: Mock;
-  ping: Mock;
-  configGet: Mock;
-  configSet: Mock;
-  emptyTree: string;
-}
+export type MockPersistence = {
+  [Method in keyof WarpKernelPort]-?: Mock<Required<WarpKernelPort>[Method]>;
+};
 
 const MOCK_OID = 'a'.repeat(40);
 
 export function createMockPersistence(overrides: Partial<MockPersistence> = {}): MockPersistence {
   const refs = new Map<string, string>();
   return {
-    readRef: vi.fn(async (ref: string) => refs.get(ref) ?? null),
-    updateRef: vi.fn(async (ref: string, oid: string) => {
+    readRef: vi.fn<WarpKernelPort['readRef']>(async (ref) => refs.get(ref) ?? null),
+    updateRef: vi.fn<WarpKernelPort['updateRef']>(async (ref, oid) => {
       refs.set(ref, oid);
     }),
-    deleteRef: vi.fn(async (ref: string) => {
+    deleteRef: vi.fn<WarpKernelPort['deleteRef']>(async (ref) => {
       refs.delete(ref);
     }),
-    listRefs: vi.fn().mockResolvedValue([]),
-    compareAndSwapRef: vi.fn(async (ref: string, newOid: string, expectedOid: string | null) => {
+    listRefs: vi.fn<WarpKernelPort['listRefs']>().mockResolvedValue([]),
+    compareAndSwapRef: vi.fn<WarpKernelPort['compareAndSwapRef']>(async (ref, newOid, expectedOid) => {
       const actualOid = refs.get(ref) ?? null;
       if (actualOid !== expectedOid) {
         throw new Error(`CAS mismatch for ${ref}`);
       }
       refs.set(ref, newOid);
     }),
-    readBlob: vi.fn().mockResolvedValue(new Uint8Array(0)),
-    writeBlob: vi.fn().mockResolvedValue(MOCK_OID),
-    readTree: vi.fn().mockResolvedValue({}),
-    readTreeOids: vi.fn(async (_treeOid: string): Promise<Record<string, string>> => ({})),
-    writeTree: vi.fn().mockResolvedValue(MOCK_OID),
-    commitNode: vi.fn().mockResolvedValue(MOCK_OID),
-    commitNodeWithTree: vi.fn().mockResolvedValue(MOCK_OID),
-    showNode: vi.fn().mockResolvedValue(''),
-    getNodeInfo: vi.fn().mockResolvedValue({ sha: MOCK_OID, message: '', author: '', date: '', parents: [] }),
-    getCommitTree: vi.fn().mockResolvedValue(MOCK_OID),
-    logNodes: vi.fn().mockResolvedValue(''),
-    logNodesStream: vi.fn().mockResolvedValue(WarpStream.from<Uint8Array | string>({ [Symbol.asyncIterator]: async function* () { /* empty */ } })),
-    countNodes: vi.fn().mockResolvedValue(0),
-    nodeExists: vi.fn().mockResolvedValue(true),
-    isAncestor: vi.fn().mockResolvedValue(false),
-    ping: vi.fn().mockResolvedValue({ ok: true, latencyMs: 0 }),
-    configGet: vi.fn().mockResolvedValue(null),
-    configSet: vi.fn().mockResolvedValue(undefined),
-    emptyTree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+    commitNode: vi.fn<WarpKernelPort['commitNode']>().mockResolvedValue(MOCK_OID),
+    showNode: vi.fn<WarpKernelPort['showNode']>().mockResolvedValue(''),
+    getNodeInfo: vi.fn<WarpKernelPort['getNodeInfo']>().mockResolvedValue({
+      sha: MOCK_OID,
+      message: '',
+      author: '',
+      date: '',
+      parents: [],
+    }),
+    logNodes: vi.fn<WarpKernelPort['logNodes']>().mockResolvedValue(''),
+    logNodesStream: vi.fn<WarpKernelPort['logNodesStream']>()
+      .mockResolvedValue(WarpStream.from<CommitLogChunk>([])),
+    countNodes: vi.fn<WarpKernelPort['countNodes']>().mockResolvedValue(0),
+    nodeExists: vi.fn<WarpKernelPort['nodeExists']>().mockResolvedValue(true),
+    ping: vi.fn<WarpKernelPort['ping']>().mockResolvedValue({ ok: true, latencyMs: 0 }),
     ...overrides,
   };
 }

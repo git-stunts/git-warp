@@ -3,7 +3,7 @@ import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../he
 import { encodePropKey } from '../../../src/domain/services/KeyCodec.ts';
 import { encode } from '../../../src/infrastructure/codecs/CborCodec.ts';
 import { encodePatchMessage } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
-import { createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
+import { createWarpGraphMockPersistence as createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
 import WarpError from '../../../src/domain/errors/WarpError.ts';
 
 /**
