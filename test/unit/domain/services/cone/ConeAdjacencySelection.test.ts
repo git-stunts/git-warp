@@ -4,7 +4,8 @@ import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryRoot from '../../../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeDotClaim from '../../../../../src/domain/services/cone/ConeDotClaim.ts';
@@ -28,7 +29,7 @@ import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/Cone
 import { CborCodec } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import { planeDifferences, selectionPlane, type SelectionPlane } from '../../../../helpers/coneSelectionFolds.ts';
-import { referenceDirectory } from '../../../../helpers/selectionLeafChunks.ts';
+import { directoryRoots, oneBucketDirectory } from '../../../../helpers/selectionDirectoryFixtures.ts';
 
 const V1 = SelectionGeometry.chunks();
 let shas = 0;
@@ -64,9 +65,9 @@ async function foldEach(store: InMemoryConeRecordStore, entries: readonly PatchE
 
 const keysOf = (records: readonly ConeRecord[]): string[] => records.map((record) => record.key().toString()).sort();
 const blockKey = (index: SelectionIndex, dot: Dot): string => OrdinalBitmapBlock.emptyOfOrdinal(index, edgeOrdinal(dot), V1).key().toString();
-/** The directory records of `index` when it lists only the chunk of `dot`, its block 0 marked: a tail, or a root, a leaf and an empty tail. */
+/** The directory records of `index` when it lists only the chunk of `dot`, its block 0 marked: one bucket in each view. */
 const directoryOf = (index: SelectionIndex, dot: Dot, liveBlocks = 1n): ConeRecord[] =>
-  referenceDirectory(index, 'edge', [new SelectionDirectoryEntry({ chunk: OrdinalBitmapBlock.emptyOfOrdinal(index, edgeOrdinal(dot), V1).chunk, liveBlocks })]);
+  oneBucketDirectory({ index, set: 'edge' }, [new SelectionDirectoryEntry({ chunk: OrdinalBitmapBlock.emptyOfOrdinal(index, edgeOrdinal(dot), V1).chunk, liveBlocks })]);
 const directoryKeys = (index: SelectionIndex, dot: Dot): string[] => keysOf(directoryOf(index, dot));
 const out = (nodeId: string): SelectionIndex => SelectionIndex.adjacency('out', nodeId);
 const into = (nodeId: string): SelectionIndex => SelectionIndex.adjacency('in', nodeId);
@@ -180,14 +181,14 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     expect(new Set(label.edgeKeys)).toEqual(new Set([
       ...writers.map((_writer, position) => encodeEdgeKey(`n${String(position)}`, 'hub', 'tag')), encodeEdgeKey('hub', 'n0', 'tag'),
     ]));
-    // The read opens the root, then every leaf it lists and the tail.
-    const tagRoot = ConeRecordKey.forSelectionDirectoryRoot({ index: SelectionIndex.label('tag'), set: 'edge' });
-    const stored = (await store.readRecords(root, [tagRoot])).get(tagRoot);
-    expect(stored).toBeInstanceOf(SelectionDirectoryRoot);
-    const leafKeys = stored instanceof SelectionDirectoryRoot ? stored.leafKeys().map((key) => key.toString()) : [];
-    expect(leafKeys.length).toBeGreaterThan(2);
+    const [hash, ordered] = directoryRoots({ index: SelectionIndex.label('tag'), set: 'edge' });
+    const dirs = store.allRecords(root).filter((record) =>
+      (record instanceof SelectionDirectoryBranch || record instanceof SelectionDirectoryBucket)
+      && record.address.directory === hash.directory && record.address.order === 'hash');
+    expect(dirs.length).toBeGreaterThan(2);
     const opened = new Set(label.recordKeys.map((key) => key.toString()));
-    expect([tagRoot.toString(), ...leafKeys].filter((key) => !opened.has(key))).toEqual([]);
+    expect(opened.has(ordered.key().toString())).toBe(true);
+    expect(dirs.map((record) => record.key().toString()).filter((key) => !opened.has(key))).toEqual([]);
     const incoming = await new ConeReader(store).neighbourhoodRecords(root, 'hub');
     expect(incoming.edges).toHaveLength(writers.length + 1);
   });
