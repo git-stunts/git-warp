@@ -43,6 +43,8 @@ type MemberGenerator = AsyncGenerator<ConeAdjacencyMember, ReadBudgetExhausted |
 const ONE_RECORD = 1;
 /** Both directory roots must be charged before either is read. */
 const HEAD_RECORDS = 2;
+/** Keep at most this many hash nodes for one direction of one page. */
+const HASH_NODE_CACHE_LIMIT = 64;
 
 /** Visits ordered directory buckets and fetches their block masks from the hash tree as needed. */
 export default class ConeAdjacencyMembers {
@@ -52,6 +54,7 @@ export default class ConeAdjacencyMembers {
   readonly #meter: ReadMeter;
   readonly #addresses: Map<string, OrdinalAddressPage>;
   readonly #geometry = OrdinalGeometry.dotPages();
+  readonly #hashNodes = new Map<string, ConeSelectionDirectoryRecord>();
 
   constructor(scope: {
     readonly cone: ConeLaneBasis;
@@ -142,7 +145,7 @@ export default class ConeAdjacencyMembers {
     const route = SelectionDirectoryRoute.of(entry.chunk, 'hash');
     let node = root;
     while (node instanceof SelectionDirectoryBranch) {
-      const child = await this.#readChild(maskChild(node, route));
+      const child = await this.#readHashChild(maskChild(node, route));
       if (child instanceof ReadBudgetExhausted) {
         return child;
       }
@@ -153,6 +156,18 @@ export default class ConeAdjacencyMembers {
       throw corrupt('Selection directory is missing the mask for an ordered chunk', { chunk: entry.chunk.toString() });
     }
     return found;
+  }
+
+  async #readHashChild(address: SelectionDirectoryAddress): Promise<ConeSelectionDirectoryRecord | ReadBudgetExhausted> {
+    const cached = this.#hashNodes.get(address.path);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const child = await this.#readChild(address);
+    if (!(child instanceof ReadBudgetExhausted) && this.#hashNodes.size < HASH_NODE_CACHE_LIMIT) {
+      this.#hashNodes.set(address.path, child);
+    }
+    return child;
   }
 
   async #readChild(address: SelectionDirectoryAddress): Promise<ConeSelectionDirectoryRecord | ReadBudgetExhausted> {
