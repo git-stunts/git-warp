@@ -201,10 +201,10 @@ describe('ConeReadExecutor traverses breadth-first from an origin', () => {
     const shallow = await page(executor, traversal({ maxDepth: 1 }));
     const deep = await page(executor, traversal({ maxDepth: 2 }));
 
-    // The origin's entry; `a`, its directory page, block and address page; the edge and `b`.
-    expect(shallow.receipt.records).toBe(1 + 4 + 2);
-    // As above, plus `b`'s entry, and `b` with its empty directory page.
-    expect(deep.receipt.records).toBe(1 + 4 + 2 + 1 + 2);
+    // The origin's entry; `a`, its directory root and tail, block and address page; the edge and `b`.
+    expect(shallow.receipt.records).toBe(1 + 5 + 2);
+    // As above, plus `b`'s entry, `b` itself, and both reads of its empty directory.
+    expect(deep.receipt.records).toBe(1 + 5 + 2 + 1 + 3);
   });
 });
 
@@ -233,12 +233,12 @@ describe('ConeReadExecutor pages a traversal', () => {
   });
 
   it('ends budget-exhausted before an edge whose reached node the session cannot afford to keep', async () => {
-    // 7 records read `a>b`; keeping `b` for depth 2 needs an 8th, so the edge is not emitted.
-    const { readings, receipt } = await page(setup(graph(['a>b']), new Access([7])), traversal({ maxDepth: 2 }));
+    // Eight records read `a>b`. Keeping `b` for depth 2 costs a ninth, so the edge is not emitted.
+    const { readings, receipt } = await page(setup(graph(['a>b']), new Access([8])), traversal({ maxDepth: 2 }));
 
     expect(readings).toEqual([]);
     expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
-    expect(receipt).toMatchObject({ records: 7, aggregate: { pages: 1, records: 7 } });
+    expect(receipt).toMatchObject({ records: 8, aggregate: { pages: 1, records: 8 } });
   });
 
   it('continues a page that a narrower new grant stops, and a wider grant reads the rest once (r4799958562)', async () => {
