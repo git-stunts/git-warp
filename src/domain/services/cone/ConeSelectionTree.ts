@@ -77,7 +77,7 @@ export default class ConeSelectionTree {
     const keys = children.filter(({ digit }) => before.has(digit)).map(({ address }) => address.key());
     const snapshot = keys.length === 0 ? null : await this.#source(keys);
     const records: ConeSelectionDirectoryRecord[] = [];
-    let occupied = before.occupied;
+    let { occupied } = before;
     for (const { digit, address, changes } of children) {
       const prior = before.has(digit) ? childAt(snapshot, address) : null;
       records.push(...await this.#update(address, prior, changes));
@@ -95,11 +95,17 @@ function changedBucket(
 ): ConeSelectionDirectoryRecord[] {
   const sorted = applyUpdates(before?.entries ?? [], updates);
   if (sorted.length <= address.capacity) {
-    const bucket = new SelectionDirectoryBucket(address, sorted);
-    return before?.equals(bucket) === true ? [] : [bucket];
+    return revisedBucket(address, before, sorted);
   }
   const routed = sorted.map((entry) => ({ entry, route: SelectionDirectoryRoute.of(entry.chunk, address.order) }));
   return build(address, routed);
+}
+
+function revisedBucket(
+  address: SelectionDirectoryAddress, before: SelectionDirectoryBucket | null, entries: readonly SelectionDirectoryEntry[],
+): ConeSelectionDirectoryRecord[] {
+  const bucket = new SelectionDirectoryBucket(address, entries);
+  return before?.equals(bucket) === true ? [] : [bucket];
 }
 
 function applyUpdates(stored: readonly SelectionDirectoryEntry[], updates: readonly RoutedUpdate[]): SelectionDirectoryEntry[] {

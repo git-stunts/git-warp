@@ -46,7 +46,7 @@ export default class ConeIngest {
   readonly #admission: ReferenceAdmissionPolicy;
   readonly #directory: SelectionDirectoryLayout;
 
-  constructor({ directory = SelectionDirectoryLayout.CURRENT, ...options }: {
+  constructor(options: {
     readonly directory?: SelectionDirectoryLayout;
     readonly store: ConeRecordStorePort;
     readonly feed: ConePatchFeedPort;
@@ -60,7 +60,7 @@ export default class ConeIngest {
     this.#scope = options.scope;
     this.#attempts = options.attempts ?? CONE_INGEST_ATTEMPTS;
     this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
-    this.#directory = directory;
+    this.#directory = resolveDirectoryLayout(options.directory);
     if (!Number.isSafeInteger(this.#attempts) || this.#attempts < 1) {
       throw new ConeRecordError('Cone ingest needs at least one attempt');
     }
@@ -198,4 +198,8 @@ function writersBehind(frontier: ConeFrontier, tips: ReadonlyMap<string, string>
   return [...tips]
     .filter(([writerId, tipSha]) => foldedSha(frontier, writerId) !== tipSha)
     .sort(([left], [right]) => compareStrings(left, right));
+}
+
+function resolveDirectoryLayout(layout: SelectionDirectoryLayout | undefined): SelectionDirectoryLayout {
+  return layout ?? SelectionDirectoryLayout.CURRENT;
 }
