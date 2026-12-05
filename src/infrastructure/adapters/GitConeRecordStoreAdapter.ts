@@ -117,7 +117,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     super();
     const capacity = (options.directory ?? SelectionDirectoryLayout.CURRENT).bucketCapacity;
     this.#layout = capacity === SelectionDirectoryLayout.CURRENT.bucketCapacity
-      ? CONE_TRIE_LAYOUT : CONE_TRIE_LAYOUT + `fixture capacity ${String(capacity)}\n`;
+      ? CONE_TRIE_LAYOUT : `${CONE_TRIE_LAYOUT}fixture capacity ${String(capacity)}\n`;
     this.#history = new GitConeStoreHost(options.history);
     this.#records = new ConeRecordCborCodec(options.codec);
     this.#frontiers = new ConeFrontierCborCodec(options.codec);

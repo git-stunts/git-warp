@@ -41,18 +41,7 @@ export default class ConeSelectionTree {
     if (before instanceof SelectionDirectoryBranch) {
       return await this.#updateBranch(before, updates);
     }
-    const entries = new Map(before?.entries.map((entry) => [entry.chunk.toString(), entry]) ?? []);
-    for (const { chunk, apply } of updates) {
-      const id = chunk.toString();
-      entries.set(id, apply(entries.get(id) ?? null));
-    }
-    const sorted = [...entries.values()].sort((left, right) => left.chunk.compare(right.chunk));
-    if (sorted.length <= address.capacity) {
-      const bucket = new SelectionDirectoryBucket(address, sorted);
-      return before?.equals(bucket) === true ? [] : [bucket];
-    }
-    const routed = sorted.map((entry) => ({ entry, route: SelectionDirectoryRoute.of(entry.chunk, address.order) }));
-    return build(address, routed);
+    return changedBucket(address, before, updates);
   }
 
   async #updateBranch(before: SelectionDirectoryBranch, changes: readonly RoutedUpdate[]): Promise<ConeSelectionDirectoryRecord[]> {
@@ -62,30 +51,25 @@ export default class ConeSelectionTree {
     if (prefix === before.fork.path) {
       return await this.#updateChildren(before, groupByDigit(changes, prefix.length));
     }
-    const oldDigit = digitAt(before.fork.path, prefix.length);
-    return await this.#replaceFork(before, fork, oldDigit, groupByDigit(changes, prefix.length));
+    return await this.#replaceFork(before, fork, groupByDigit(changes, prefix.length));
   }
 
   async #replaceFork(
-    before: SelectionDirectoryBranch, fork: SelectionDirectoryAddress, oldDigit: number, groups: ReadonlyMap<number, RoutedUpdate[]>,
+    before: SelectionDirectoryBranch, fork: SelectionDirectoryAddress, groups: ReadonlyMap<number, RoutedUpdate[]>,
   ): Promise<ConeSelectionDirectoryRecord[]> {
+    const oldDigit = digitAt(before.fork.path, fork.path.length);
     const relocated = new SelectionDirectoryBranch(fork.child(oldDigit), before.fork.path, before.occupied);
-    const records: ConeSelectionDirectoryRecord[] = [];
+    const records: ConeSelectionDirectoryRecord[] = [relocated];
     let occupied = 1 << oldDigit;
     for (const [digit, changes] of groups) {
       const prior = digit === oldDigit ? relocated : null;
       const changed = await this.#update(fork.child(digit), prior, changes);
-      // The relocated branch has a fresh address if the recursive update did not write it.
-      if (prior !== null && !changed.some((record) => record.key().equals(prior.key()))) {
-        records.push(prior);
-      }
       records.push(...changed);
       occupied |= 1 << digit;
     }
-    if (!groups.has(oldDigit)) {
-      records.push(relocated);
-    }
-    return [new SelectionDirectoryBranch(before.address, fork.path, occupied), ...records];
+    // A rewrite at the relocated address supersedes its initial value in the staged set.
+    const updated = new Map(records.map((record) => [record.key().toString(), record]));
+    return [new SelectionDirectoryBranch(before.address, fork.path, occupied), ...updated.values()];
   }
 
   async #updateChildren(before: SelectionDirectoryBranch, groups: ReadonlyMap<number, RoutedUpdate[]>): Promise<ConeSelectionDirectoryRecord[]> {
@@ -94,16 +78,37 @@ export default class ConeSelectionTree {
     const snapshot = keys.length === 0 ? null : await this.#source(keys);
     const records: ConeSelectionDirectoryRecord[] = [];
     let occupied = before.occupied;
-    for (const child of children) {
-      const prior = snapshot !== null && before.has(child.digit) ? requireNode(snapshot, child.address) : null;
-      records.push(...await this.#update(child.address, prior, child.changes));
-      occupied |= 1 << child.digit;
+    for (const { digit, address, changes } of children) {
+      const prior = before.has(digit) ? childAt(snapshot, address) : null;
+      records.push(...await this.#update(address, prior, changes));
+      occupied |= 1 << digit;
     }
     if (occupied !== before.occupied) {
       records.push(new SelectionDirectoryBranch(before.address, before.fork.path, occupied));
     }
     return records;
   }
+}
+
+function changedBucket(
+  address: SelectionDirectoryAddress, before: SelectionDirectoryBucket | null, updates: readonly RoutedUpdate[],
+): ConeSelectionDirectoryRecord[] {
+  const sorted = applyUpdates(before?.entries ?? [], updates);
+  if (sorted.length <= address.capacity) {
+    const bucket = new SelectionDirectoryBucket(address, sorted);
+    return before?.equals(bucket) === true ? [] : [bucket];
+  }
+  const routed = sorted.map((entry) => ({ entry, route: SelectionDirectoryRoute.of(entry.chunk, address.order) }));
+  return build(address, routed);
+}
+
+function applyUpdates(stored: readonly SelectionDirectoryEntry[], updates: readonly RoutedUpdate[]): SelectionDirectoryEntry[] {
+  const entries = new Map(stored.map((entry) => [entry.chunk.toString(), entry]));
+  for (const { chunk, apply } of updates) {
+    const id = chunk.toString();
+    entries.set(id, apply(entries.get(id) ?? null));
+  }
+  return [...entries.values()].sort((left, right) => left.chunk.compare(right.chunk));
 }
 
 export function readNode(snapshot: ConeRecordSnapshot, address: SelectionDirectoryAddress): ConeSelectionDirectoryRecord | null {
@@ -170,4 +175,11 @@ function commonPrefix(left: string, right: string, start: number): string {
 
 function corrupt(message: string, address: SelectionDirectoryAddress): ConeRecordError {
   return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT', context: { key: address.key().toString() } });
+}
+
+function childAt(snapshot: ConeRecordSnapshot | null, address: SelectionDirectoryAddress): ConeSelectionDirectoryRecord {
+  if (snapshot === null) {
+    throw corrupt('Selection directory branch names a child with no snapshot', address);
+  }
+  return requireNode(snapshot, address);
 }

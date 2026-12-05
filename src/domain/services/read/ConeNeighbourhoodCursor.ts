@@ -34,7 +34,7 @@ export default class ConeNeighbourhoodCursor {
 
   constructor(fields: ConeNeighbourhoodCursorFields) {
     const { path, member, owner } = fields;
-    if ((!/^[0-3]*$/u.test(path) || path.length > SelectionDirectoryRoute.maxDepth('ordinal')) || !isPosition(owner) || (member !== null && !(member instanceof GraphOrdinal))) {
+    if (!validPath(path) || !isPosition(owner) || (member !== null && !(member instanceof GraphOrdinal))) {
       throw new ConeRecordError('A neighbourhood cursor needs a directory path and owner position, and a member ordinal or null');
     }
     this.direction = fields.direction;
@@ -48,4 +48,8 @@ export default class ConeNeighbourhoodCursor {
   static startOf(direction: ConeDirection): ConeNeighbourhoodCursor {
     return new ConeNeighbourhoodCursor({ direction, path: '', member: null, owner: 0 });
   }
+}
+
+function validPath(path: string): boolean {
+  return /^[0-3]*$/u.test(path) && path.length <= SelectionDirectoryRoute.maxDepth('ordinal');
 }

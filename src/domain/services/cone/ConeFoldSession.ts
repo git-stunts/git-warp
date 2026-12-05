@@ -53,7 +53,7 @@ export default class ConeFoldSession {
     readonly admission?: ReferenceAdmissionPolicy;
   }) {
     this.selection = selectionGeometry(options.selection);
-    this.directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
+    this.directory = directoryLayout(options.directory);
     this.admission = admissionPolicy(options.admission);
     this.#store = options.store;
     this.#root = options.root;
@@ -142,4 +142,8 @@ function admissionPolicy(admission: ReferenceAdmissionPolicy | undefined): Refer
 /** The selection geometry a session folds with: the stored version 1 unless a test asks for another. */
 function selectionGeometry(geometry: SelectionGeometry | undefined): SelectionGeometry {
   return geometry ?? SelectionGeometry.chunks();
+}
+
+function directoryLayout(layout: SelectionDirectoryLayout | undefined): SelectionDirectoryLayout {
+  return layout ?? SelectionDirectoryLayout.CURRENT;
 }

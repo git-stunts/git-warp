@@ -46,12 +46,12 @@ export default class ConeIngest {
   readonly #admission: ReferenceAdmissionPolicy;
   readonly #directory: SelectionDirectoryLayout;
 
-  constructor(options: {
+  constructor({ directory = SelectionDirectoryLayout.CURRENT, ...options }: {
+    readonly directory?: SelectionDirectoryLayout;
     readonly store: ConeRecordStorePort;
     readonly feed: ConePatchFeedPort;
     readonly scope: ConeBasisScope;
     readonly attempts?: number;
-    readonly directory?: SelectionDirectoryLayout;
     /** Owned-reference admission each fold runs (#819, F-8); the production policy when absent. */
     readonly admission?: ReferenceAdmissionPolicy;
   }) {
@@ -60,7 +60,7 @@ export default class ConeIngest {
     this.#scope = options.scope;
     this.#attempts = options.attempts ?? CONE_INGEST_ATTEMPTS;
     this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
-    this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
+    this.#directory = directory;
     if (!Number.isSafeInteger(this.#attempts) || this.#attempts < 1) {
       throw new ConeRecordError('Cone ingest needs at least one attempt');
     }

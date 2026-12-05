@@ -7,6 +7,8 @@ import SelectionDirectoryRoute, { type SelectionDirectoryOrder } from './Selecti
 
 const DIGEST = /^[0-9a-f]{64}$/u;
 const PREFIX = /^[0-3]*$/u;
+const SETS: ReadonlySet<string> = new Set(['node', 'edge']);
+const ORDERS: ReadonlySet<string> = new Set(['hash', 'ordinal']);
 
 type AddressFields = {
   readonly directory: string;
@@ -25,8 +27,7 @@ export default class SelectionDirectoryAddress {
   readonly path: string;
 
   constructor(fields: AddressFields) {
-    if ((fields.set !== 'node' && fields.set !== 'edge') || (fields.order !== 'hash' && fields.order !== 'ordinal')
-      || !DIGEST.test(fields.directory) || !PREFIX.test(fields.path) || fields.path.length > SelectionDirectoryRoute.maxDepth(fields.order)) {
+    if (!validIdentity(fields) || !validPrefix(fields.path, fields.order)) {
       throw new ConeRecordError('Selection directory node has an invalid address', { code: 'E_CONE_RECORD_CORRUPT' });
     }
     this.directory = fields.directory;
@@ -69,4 +70,12 @@ function codeUnits(subject: string): string {
     hex[i] = subject.charCodeAt(i).toString(16).padStart(4, '0');
   }
   return hex.join('');
+}
+
+function validIdentity({ set, order, directory }: AddressFields): boolean {
+  return SETS.has(set) && ORDERS.has(order) && DIGEST.test(directory);
+}
+
+function validPrefix(path: string, order: SelectionDirectoryOrder): boolean {
+  return PREFIX.test(path) && path.length <= SelectionDirectoryRoute.maxDepth(order);
 }

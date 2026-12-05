@@ -11,7 +11,7 @@ export default class SelectionDirectoryBranch {
   constructor(address: SelectionDirectoryAddress, prefix: string, occupied: number) {
     if (!(address instanceof SelectionDirectoryAddress) || !prefix.startsWith(address.path)
       || prefix.length >= SelectionDirectoryRoute.maxDepth(address.order)
-      || !Number.isInteger(occupied) || occupied < 1 || occupied >= 2 ** DIRECTORY_RADIX || (occupied & (occupied - 1)) === 0) {
+      || !validForkMask(occupied)) {
       throw new ConeRecordError('Selection directory branch is outside the permitted depth or fan-out', { code: 'E_CONE_RECORD_CORRUPT' });
     }
     this.address = address;
@@ -32,4 +32,8 @@ export default class SelectionDirectoryBranch {
     return Array.from({ length: DIRECTORY_RADIX }, (_digit, digit) => digit)
       .filter((digit) => this.has(digit)).map((digit) => this.fork.child(digit));
   }
+}
+
+function validForkMask(occupied: number): boolean {
+  return Number.isInteger(occupied) && occupied >= 1 && occupied < 2 ** DIRECTORY_RADIX && (occupied & (occupied - 1)) !== 0;
 }
