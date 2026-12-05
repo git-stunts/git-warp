@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type CodecValue from '../../../src/domain/types/codec/CodecValue.ts';
 import { createMockCodec, createMockPersistence } from '../../helpers/mockPorts.ts';
@@ -26,6 +26,30 @@ function bytesFromDecodedPayload(value: CodecValue): Uint8Array {
 }
 
 describe('mockPorts createMockPersistence', () => {
+  it('creates and deletes a ref without leaking it to another fixture', async () => {
+    const persistence = createMockPersistence();
+    const separateFixture = createMockPersistence();
+    const ref = 'refs/warp/test/writers/alice';
+    const oid = 'a'.repeat(40);
+
+    await expect(persistence.readRef(ref)).resolves.toBeNull();
+    await persistence.compareAndSwapRef(ref, oid, null);
+    await expect(persistence.readRef(ref)).resolves.toBe(oid);
+    await expect(separateFixture.readRef(ref)).resolves.toBeNull();
+
+    await persistence.deleteRef(ref);
+    await expect(persistence.readRef(ref)).resolves.toBeNull();
+  });
+
+  it('uses the supplied ref override and keeps mock call tracking', async () => {
+    const ref = 'refs/warp/test/writers/alice';
+    const readRef = vi.fn(async (_ref: string) => 'a'.repeat(40));
+    const persistence = createMockPersistence({ readRef });
+
+    await expect(persistence.readRef(ref)).resolves.toBe('a'.repeat(40));
+    expect(readRef).toHaveBeenCalledWith(ref);
+  });
+
   it('rejects compareAndSwapRef when expected oid does not match current ref', async () => {
     const persistence = createMockPersistence();
     const ref = 'refs/warp/test/writers/alice';
