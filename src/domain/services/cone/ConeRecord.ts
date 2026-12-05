@@ -6,7 +6,8 @@ import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
 import type ConeReferenceRecord from './ConeReferenceRecord.ts';
 import type OrdinalBitmapBlock from '../../retained/OrdinalBitmapBlock.ts';
-import type SelectionDirectoryPage from '../../retained/SelectionDirectoryPage.ts';
+import type SelectionDirectoryLeaf from '../../retained/SelectionDirectoryLeaf.ts';
+import type SelectionDirectoryRoot from '../../retained/SelectionDirectoryRoot.ts';
 
 /**
  * One record of a cone record trie. Each member is a runtime-backed class
@@ -21,4 +22,5 @@ export type ConeRecord =
   | ConeAdmissionRecord
   | ConeUnprovenAdmissionRecord
   | OrdinalBitmapBlock
-  | SelectionDirectoryPage;
+  | SelectionDirectoryLeaf
+  | SelectionDirectoryRoot;

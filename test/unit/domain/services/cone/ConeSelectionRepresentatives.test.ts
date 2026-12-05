@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import SelectionDirectoryPage from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
@@ -13,6 +12,7 @@ import { decodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import ConeHistoryGenerator, { interleave, type ConeHistoryShape } from '../../../../helpers/ConeHistoryGenerator.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import { createRng } from '../../../../helpers/seededRng.ts';
+import { planeDifferences, selectionPlane, type SelectionPlane } from '../../../../helpers/coneSelectionFolds.ts';
 
 /*
  * The adjacency and label indexes hold each edge's representatives: the
@@ -32,8 +32,6 @@ const ORDER_SEEDS = 10;
 const ORDERS = 4;
 const HISTORY_SEEDS = 3;
 
-type Plane = Map<string, OrdinalBitmapBlock | SelectionDirectoryPage>;
-
 /** Folds each patch in its own session and calls `onRoot` with each root and the prefix length. */
 async function foldEach(
   store: InMemoryConeRecordStore, order: readonly PatchEntry[], onRoot: (root: ConeRoot, prefix: number) => Promise<void> = async () => {},
@@ -46,20 +44,6 @@ async function foldEach(
     await onRoot(root, position + 1);
   }
   return root;
-}
-
-function planeOf(store: InMemoryConeRecordStore, root: ConeRoot): Plane {
-  return new Map(store.allRecords(root).flatMap((record) =>
-    (record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryPage ? [[record.key().toString(), record] as const] : [])));
-}
-
-function samePlane(left: Plane, right: Plane): boolean {
-  return left.size === right.size && [...left].every(([key, record]) => {
-    const other = right.get(key);
-    return record instanceof OrdinalBitmapBlock
-      ? other instanceof OrdinalBitmapBlock && other.equals(record)
-      : other instanceof SelectionDirectoryPage && other.equals(record);
-  });
 }
 
 function holds(index: SelectionIndex, edgeKey: string): boolean {
@@ -77,13 +61,13 @@ describe('per-writer edge representatives in the adjacency and label indexes (#8
       for (let seed = 1; seed <= ORDER_SEEDS; seed += 1) {
         const history = new ConeHistoryGenerator(seed * 7919 + shapeIndex, shape).generate();
         const rng = createRng(seed ^ 0x1288);
-        const planes: Plane[] = [];
+        const planes: SelectionPlane[] = [];
         for (let run = 0; run < ORDERS; run += 1) {
           const store = new InMemoryConeRecordStore();
-          planes.push(planeOf(store, await foldEach(store, interleave(rng, history.chains))));
+          planes.push(selectionPlane(store, await foldEach(store, interleave(rng, history.chains))));
         }
         for (const plane of planes.slice(1)) {
-          expect(samePlane(plane, planes[0] ?? new Map()), `history seed ${String(history.seed)}`).toBe(true);
+          expect(planeDifferences(plane, planes[0] ?? new Map()), `history seed ${String(history.seed)}`).toEqual([]);
           compared += 1;
         }
       }

@@ -13,13 +13,12 @@ import Plumbing from '@git-stunts/plumbing';
 import PatchEntry from '../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../src/domain/crdt/Dot.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../src/domain/retained/OrdinalBitmapBlock.ts';
-import SelectionDirectoryPage from '../../src/domain/retained/SelectionDirectoryPage.ts';
+import ConeSelectionDirectory from '../../src/domain/services/cone/ConeSelectionDirectory.ts';
 import SelectionIndex from '../../src/domain/retained/SelectionIndex.ts';
 import ConeFold from '../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession, { CONE_SESSION_FLUSH_RECORDS } from '../../src/domain/services/cone/ConeFoldSession.ts';
 import type { ConeRecord } from '../../src/domain/services/cone/ConeRecord.ts';
-import ConeRecordKey from '../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRoot from '../../src/domain/services/cone/ConeRoot.ts';
 import EdgeAdd from '../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../src/domain/types/ops/NodeAdd.ts';
@@ -82,23 +81,18 @@ function patchOf(writer: string, index: number): PatchEntry {
 /** The members the plane lists for `index` over `set`: the members of every block its directory marks. */
 async function membersInPlane(store: GitConeRecordStoreAdapter, root: ConeRoot, index: SelectionIndex, set: 'node' | 'edge'): Promise<PlaneCount> {
   const counts = { members: 0, chunks: 0, blocks: 0 };
-  for (let pageIndex = 0; ; pageIndex += 1) {
-    const key = ConeRecordKey.forSelectionDirectoryPage({ index, set, pageIndex });
-    const page = (await store.readRecords(root, [key])).get(key);
-    if (!(page instanceof SelectionDirectoryPage)) {
-      return counts;
-    }
-    for (const entry of page.entries) {
-      counts.chunks += 1;
-      for (const block of entry.blocks()) {
-        // A marked block that is absent adds no member, so the member check below fails.
-        const blocks = (await store.readRecords(root, [OrdinalBitmapBlock.empty(index, entry.chunk, block).key()])).records()
-          .filter((record): record is OrdinalBitmapBlock => record instanceof OrdinalBitmapBlock);
-        counts.members += blocks.reduce((sum, stored) => sum + stored.cardinality, 0);
-        counts.blocks += 1;
-      }
+  const directory = await ConeSelectionDirectory.read(async (keys) => await store.readRecords(root, keys), { index, set });
+  for (const entry of directory.entries) {
+    counts.chunks += 1;
+    for (const block of entry.blocks()) {
+      // A marked block that is absent adds no member, so the member check below fails.
+      const blocks = (await store.readRecords(root, [OrdinalBitmapBlock.empty(index, entry.chunk, block).key()])).records()
+        .filter((record): record is OrdinalBitmapBlock => record instanceof OrdinalBitmapBlock);
+      counts.members += blocks.reduce((sum, stored) => sum + stored.cardinality, 0);
+      counts.blocks += 1;
     }
   }
+  return counts;
 }
 
 async function main(): Promise<void> {

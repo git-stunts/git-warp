@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
 import { encodePatchMessage } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import { encode as cborEncode } from '../../../src/infrastructure/codecs/CborCodec.ts';
-import { createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
+import { createWarpGraphMockPersistence as createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
 
 /**
  * GK/FRONTIER/1 — hasFrontierChanged()

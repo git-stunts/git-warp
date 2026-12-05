@@ -10,6 +10,15 @@ it('reads only a JSON string as the registry version', () => {
   expect(decoder.version('npm error code E404')).toBeUndefined();
 });
 
+it('accepts only a structured dist-tag map', () => {
+  expect(decoder.distTags('{"dist-tags":{"next":"20.0.0-rc.1"}}')).toEqual({ next: '20.0.0-rc.1' });
+  expect(decoder.distTags('{"dist-tags":{}}')).toEqual({});
+  expect(decoder.distTags('{}')).toBeUndefined();
+  expect(decoder.distTags('')).toBeUndefined();
+  expect(decoder.distTags('["20.0.0-rc.1"]')).toBeUndefined();
+  expect(decoder.distTags('{"dist-tags":{"next":20}}')).toBeUndefined();
+});
+
 it.each([
   ['{"error":{"code":"E404"}}', true],
   ['{"error":{"code":"E500","summary":"E404 occurred upstream"}}', false],

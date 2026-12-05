@@ -27,13 +27,13 @@ type PageRun<Position> = SessionPageRun & { readonly session: PagerSession<Posit
  * `GrantLimitedContinuedCoverage` at the position after the last one it finished, so a resume
  * under a wider grant loses and repeats no edge. A page whose next record passes what the
  * session has left ends budget-exhausted, with no continuation. After a page emits its full
- * size, an edges-around page walks on to the next member to tell continued from complete. That
- * read-ahead is 0 to 4 records. It is 4 when the last edge ends a full `out` directory page: the
- * walk reads the empty last `out` page that such a directory keeps, the first `in` directory
- * page, its first block and that member's address page. It is 0 when the last edge's member
- * names another edge, or when the last edge ends a non-full `in` directory page. So with a
- * budget of exactly the full page's records, the page ends budget-exhausted, with no
- * continuation, when its read-ahead needs a record, and completes when it needs none. A
+ * size, an edges-around page walks on to the next edge position to tell continued from complete.
+ * That read-ahead has no fixed bound and charges every record it reads. It stops when it finds
+ * the next edge position or runs out of records. It may read the next direction's root and tail,
+ * each listed leaf it enters, each block, and each member's address page if this page did not
+ * already read it. Empty leaves and members without an edge still cost the records read while
+ * skipping them. With exactly the full page's record budget, the page ends budget-exhausted
+ * when it needs a read-ahead record and completes when it needs none. A
  * traversal page reads ahead the same way to the end of the node it is expanding, and continues
  * at the next node without reading it. Every receipt carries the session's aggregate up to and
  * including this page.

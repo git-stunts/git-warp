@@ -53,6 +53,16 @@ export default class PackagePayloadPolicy {
   readonly maxUnpackedBytes = 4_500_000;
   readonly maxEntryCount = 1_750;
 
+  /** Workspaces have their own file lists and share the release payload ceilings. */
+  assessWorkspace(inventory: PackagePayloadInventory): PackagePayloadAssessment {
+    const violations: string[] = [];
+    if (!inventory.entries.some((entry) => entry.path === 'package.json')) {
+      violations.push('required path is missing: package.json');
+    }
+    appendLimitViolations(violations, inventory, this);
+    return new PackagePayloadAssessment(violations);
+  }
+
   /** Reports every missing asset, forbidden path, and exceeded size limit. */
   assess(inventory: PackagePayloadInventory): PackagePayloadAssessment {
     const violations = inventory.entries

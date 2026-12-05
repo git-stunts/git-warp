@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createMockPersistence } from '../../helpers/WarpGraphMockPersistence.ts';
+import { createWarpGraphMockPersistence as createMockPersistence } from '../../helpers/WarpGraphMockPersistence.ts';
 
 describe('WarpGraphMockPersistence', () => {
   it('rejects compareAndSwapRef when expected oid does not match current ref', async () => {

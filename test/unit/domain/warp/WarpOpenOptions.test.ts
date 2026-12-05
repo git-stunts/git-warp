@@ -9,7 +9,7 @@ import CheckpointPolicy from '../../../../src/domain/warp/CheckpointPolicy.ts';
 import { openRuntimeHostProduct } from '../../../../src/domain/warp/RuntimeHostProduct.ts';
 import defaultCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
-import { createMockPersistence } from '../../../helpers/warpGraphTestUtils.ts';
+import { createWarpGraphMockPersistence as createMockPersistence } from '../../../helpers/warpGraphTestUtils.ts';
 import { createMemoryRuntimeStorage } from '../../../helpers/MemoryRuntimeHost.ts';
 import ManualClock from '../../../helpers/ManualClock.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';

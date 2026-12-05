@@ -4,7 +4,7 @@ import {
   addNodeToState,
   createEmptyState,
   createInMemoryRepo,
-  createMockPersistence,
+  createWarpGraphMockPersistence as createMockPersistence,
   createOidGenerator,
   createPatch,
 } from '../../helpers/warpGraphTestUtils.ts';

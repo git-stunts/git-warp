@@ -4,7 +4,7 @@ import type ConeRecordKey from './ConeRecordKey.ts';
 /**
  * The live edges one selection read found (#816 S2): their records, each
  * once, in the order the blocks list their first representative, and every
- * record key the read opened (directory pages, blocks, address pages and the
+ * record key the read opened (directory records, blocks, address pages and the
  * record of each edge the index named, live or not).
  */
 export default class ConeSelectedEdges {

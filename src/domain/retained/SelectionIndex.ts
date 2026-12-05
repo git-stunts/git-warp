@@ -9,7 +9,7 @@ const NO_SUBJECT = '';
 
 /**
  * One selection index of the record trie (#816): which ordinals its blocks
- * and directory pages hold.
+ * and directory records hold.
  *
  * - `live`: the live dots of the node or edge OR-Set (S1).
  * - `out` and `in`: the representatives of every edge that has the subject

@@ -6,7 +6,7 @@ import {
   E_STALE_STATE_MSG,
   READINGS_AND_OPTICS_DOC_PATH,
 } from '../../../src/domain/services/controllers/QueryStateMessages.ts';
-import { createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
+import { createWarpGraphMockPersistence as createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
 
 /**
  * HS/ERR/2 — Error codes and recovery hints for state-related errors.

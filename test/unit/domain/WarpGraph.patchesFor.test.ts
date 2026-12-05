@@ -8,7 +8,7 @@ import { encodeEdgeKey } from '../../../src/domain/services/JoinReducer.ts';
 import {
   createOidGenerator,
   createHashGenerator,
-  createMockPersistence,
+  createWarpGraphMockPersistence as createMockPersistence,
   createMockPatchWithIO,
   Dot,
 } from '../../helpers/warpGraphTestUtils.ts';

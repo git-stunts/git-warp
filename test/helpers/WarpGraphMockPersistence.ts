@@ -187,7 +187,7 @@ class PopulatedPersistencePatchJournal extends PatchJournalPort {
   }
 }
 
-export function createMockPersistence(): WarpGraphMockPersistence {
+export function createWarpGraphMockPersistence(): WarpGraphMockPersistence {
   return new WarpGraphMockPersistence();
 }
 
