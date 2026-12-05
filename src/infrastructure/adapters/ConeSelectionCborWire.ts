@@ -4,6 +4,10 @@ import RetainedGraphError from '../../domain/errors/RetainedGraphError.ts';
 import OrdinalBitmapBlock from '../../domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../domain/retained/OrdinalChunk.ts';
 import OrdinalSegment from '../../domain/retained/OrdinalSegment.ts';
+import SelectionDirectoryAddress from '../../domain/retained/SelectionDirectoryAddress.ts';
+import SelectionDirectoryBranch from '../../domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryRoute from '../../domain/retained/SelectionDirectoryRoute.ts';
 import SelectionDirectoryEntry from '../../domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryLeaf from '../../domain/retained/SelectionDirectoryLeaf.ts';
 import SelectionDirectoryRoot from '../../domain/retained/SelectionDirectoryRoot.ts';
@@ -24,6 +28,15 @@ const BLOCK_WIRE = z.object({
   segment: z.number(), chunk: z.number(), block: z.number(), members: z.instanceof(Uint8Array),
 });
 const CHUNK_WIRE = z.tuple([z.string(), z.number(), z.number()]);
+const PREFIX_WIRE = z.tuple([z.number().int().nonnegative(), z.instanceof(Uint8Array)]);
+const ADDRESS_WIRE = z.tuple([z.string(), z.enum(['node', 'edge']), z.enum(['hash', 'ordinal']), z.number(), PREFIX_WIRE]);
+const BUCKET_WIRE = z.object({
+  kind: z.literal('selection-directory-bucket'), address: ADDRESS_WIRE,
+  chunks: z.array(z.tuple([z.string(), z.number(), z.number(), z.instanceof(Uint8Array)])),
+});
+const BRANCH_WIRE = z.object({
+  kind: z.literal('selection-directory-branch'), address: ADDRESS_WIRE, fork: PREFIX_WIRE, occupied: z.number(),
+});
 const LEAF_WIRE = z.object({
   kind: z.literal('selection-directory-leaf'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), end: CHUNK_WIRE.nullable(), rooted: z.boolean(),
   chunks: z.array(z.tuple([z.string(), z.number(), z.number(), z.instanceof(Uint8Array)])),
@@ -35,7 +48,8 @@ const ROOT_WIRE = z.object({
 type ChunkFields = { readonly kind: 'node' | 'edge'; readonly writerId: string; readonly segment: number; readonly index: number };
 
 /** A selection record of the cone record trie. */
-export type SelectionRecord = OrdinalBitmapBlock | SelectionDirectoryLeaf | SelectionDirectoryRoot;
+export type SelectionRecord = OrdinalBitmapBlock | SelectionDirectoryBranch | SelectionDirectoryBucket
+  | SelectionDirectoryLeaf | SelectionDirectoryRoot;
 
 /**
  * The CBOR wire form of a selection record (#816, F1 decision; #1292): a
@@ -55,12 +69,68 @@ export function encodeSelectionRecord(record: SelectionRecord): object {
   if (record instanceof OrdinalBitmapBlock) {
     return encodeBlock(record);
   }
+  if (record instanceof SelectionDirectoryBucket) {
+    const chunks = record.entries.map((entry) => [...encodeChunk(entry.chunk), maskBytes(entry.liveBlocks)]);
+    return { kind: 'selection-directory-bucket', address: encodeAddress(record.address), chunks };
+  }
+  if (record instanceof SelectionDirectoryBranch) {
+    const suffix = record.fork.path.slice(record.address.path.length);
+    return { kind: 'selection-directory-branch', address: encodeAddress(record.address), fork: encodePrefix(suffix), occupied: record.occupied };
+  }
   return record instanceof SelectionDirectoryLeaf ? encodeLeaf(record) : encodeRoot(record);
 }
 
 /** The selection record a decoded CBOR value names, null when it is none of them. */
 export function decodeSelectionRecord(raw: unknown): SelectionRecord | null {
-  return decodeBlock(raw) ?? decodeLeaf(raw) ?? decodeRoot(raw);
+  return decodeBlock(raw) ?? decodeDirectoryNode(raw) ?? decodeLeaf(raw) ?? decodeRoot(raw);
+}
+
+function decodeDirectoryNode(raw: unknown): SelectionDirectoryBucket | SelectionDirectoryBranch | null {
+  const bucket = BUCKET_WIRE.safeParse(raw);
+  if (bucket.success) {
+    const address = decodeAddress(bucket.data.address);
+    const entries = bucket.data.chunks.map(([writerId, segment, index, mask]) =>
+      new SelectionDirectoryEntry({ chunk: chunkOf({ kind: address.set, writerId, segment, index }), liveBlocks: maskOf(mask) }));
+    return new SelectionDirectoryBucket(address, entries);
+  }
+  const branch = BRANCH_WIRE.safeParse(raw);
+  if (!branch.success) {
+    return null;
+  }
+  const address = decodeAddress(branch.data.address);
+  const suffix = decodePrefix(branch.data.fork, SelectionDirectoryRoute.maxDepth(address.order) - address.path.length);
+  return new SelectionDirectoryBranch(address, address.path + suffix, branch.data.occupied);
+}
+
+function encodeAddress(address: SelectionDirectoryAddress): z.infer<typeof ADDRESS_WIRE> {
+  return [address.directory, address.set, address.order, address.capacity, encodePrefix(address.path)];
+}
+
+function decodeAddress(wire: z.infer<typeof ADDRESS_WIRE>): SelectionDirectoryAddress {
+  const [directory, set, order, capacity, prefix] = wire;
+  return new SelectionDirectoryAddress({ directory, set, order, capacity, path: decodePrefix(prefix, SelectionDirectoryRoute.maxDepth(order)) });
+}
+
+const DIGITS_PER_BYTE = 4;
+
+/** Four radix-4 digits per byte, with zero-valued padding in the final byte. */
+function encodePrefix(path: string): z.infer<typeof PREFIX_WIRE> {
+  const bytes = new Uint8Array(Math.ceil(path.length / DIGITS_PER_BYTE));
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Number.parseInt(path.slice(i * DIGITS_PER_BYTE, (i + 1) * DIGITS_PER_BYTE).padEnd(DIGITS_PER_BYTE, '0'), 4);
+  }
+  return [path.length, bytes];
+}
+
+function decodePrefix([length, bytes]: z.infer<typeof PREFIX_WIRE>, depth: number): string {
+  if (length > depth || bytes.length !== Math.ceil(length / DIGITS_PER_BYTE)) {
+    throw new ConeRecordError('Selection directory prefix has an invalid packed length', { code: 'E_CONE_RECORD_CORRUPT' });
+  }
+  const digits = Array.from(bytes, (byte) => byte.toString(4).padStart(DIGITS_PER_BYTE, '0')).join('');
+  if (/[^0]/u.test(digits.slice(length))) {
+    throw new ConeRecordError('Selection directory prefix has nonzero padding', { code: 'E_CONE_RECORD_CORRUPT' });
+  }
+  return digits.slice(0, length);
 }
 
 function encodeBlock(block: OrdinalBitmapBlock): object {

@@ -1,4 +1,5 @@
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
+import type SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import SelectionIndex from '../../retained/SelectionIndex.ts';
 import type { VisibleStateReader } from '../../types/VisibleStateReader.ts';
 import { createStateReader } from '../state/StateReader.ts';
@@ -31,9 +32,9 @@ export default class ConeReader {
   readonly #store: ConeRecordStorePort;
   readonly #selection: ConeSelectionReader;
 
-  constructor(store: ConeRecordStorePort) {
+  constructor(store: ConeRecordStorePort, directory?: SelectionDirectoryLayout) {
     this.#store = store;
-    this.#selection = new ConeSelectionReader(store);
+    this.#selection = new ConeSelectionReader(store, directory);
   }
 
   /** The records stored at `keys` under `root`, read in one batch. */

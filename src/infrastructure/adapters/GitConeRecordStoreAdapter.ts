@@ -1,3 +1,4 @@
+import SelectionDirectoryLayout from '../../domain/retained/SelectionDirectoryLayout.ts';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../domain/errors/ConeStoreUnavailableError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
@@ -60,9 +61,9 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
  * (#816 P1) instead of content-defined leaves under a root (#1292), so a read
  * over them would find no directory and read every index as empty.
  */
-export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 7: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 8: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
   + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
-  + 'selection directories in content-defined leaves of 16 entries on average under a root\n';
+  + 'radix-4 selection directories with buckets of at most 32 entries and ordered chunk traversal\n';
 /** Captured bases a clone keeps reachable under its retained ref, most recent first to survive. */
 export const CONE_RETAINED_BASES = 64;
 const RETAINED_DIRECTORY = 'r';
@@ -76,7 +77,7 @@ type RetainedEntry = { readonly sequence: number; readonly revision: string };
 type BasisLocation = { readonly ref: string; readonly lane: string };
 
 /**
- * Stores cone records as a Git tree trie (layout 7). The records root holds
+ * Stores cone records as a Git tree trie (layout 8). The records root holds
  * one directory per family (`n`, `e`, `d`, `i`, `s`, `g`); each is an adaptive 16-way
  * trie on the record key's BLAKE3 route (`GitConeRecordTrie`), with record
  * blobs named by their full route.
@@ -108,11 +109,15 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   readonly #frontiers: ConeFrontierCborCodec;
   readonly #trie: GitConeRecordTrie;
   readonly #writer: GitFastImportTreeWriter;
+  readonly #layout: string;
   /** Layout blobs already read and found to be this adapter's layout. */
   readonly #knownLayouts = new Set<string>();
 
-  constructor(options: { readonly history: ConeTrieHistory; readonly codec: CodecPort; readonly random: RandomPort }) {
+  constructor(options: { readonly history: ConeTrieHistory; readonly codec: CodecPort; readonly random: RandomPort; readonly directory?: SelectionDirectoryLayout }) {
     super();
+    const capacity = (options.directory ?? SelectionDirectoryLayout.CURRENT).bucketCapacity;
+    this.#layout = capacity === SelectionDirectoryLayout.CURRENT.bucketCapacity
+      ? CONE_TRIE_LAYOUT : CONE_TRIE_LAYOUT + `fixture capacity ${String(capacity)}\n`;
     this.#history = new GitConeStoreHost(options.history);
     this.#records = new ConeRecordCborCodec(options.codec);
     this.#frontiers = new ConeFrontierCborCodec(options.codec);
@@ -121,7 +126,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   }
 
   override recordLayout(): string {
-    return CONE_TRIE_LAYOUT;
+    return this.#layout;
   }
 
   override async readRecords(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
@@ -324,7 +329,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
       return;
     }
     const marker = textDecode(await this.#history.readBlob(layout.oid));
-    if (marker !== CONE_TRIE_LAYOUT) {
+    if (marker !== this.#layout) {
       throw layoutUnsupported(head, marker);
     }
     this.#knownLayouts.add(layout.oid);
@@ -333,7 +338,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   async #writeBasisTree(basis: ConeBasis): Promise<string> {
     const script = new GitFastImportTreeScript();
     script.write(FRONTIER_ENTRY, this.#frontiers.encode(basis.frontier));
-    script.write(LAYOUT_ENTRY, textEncode(CONE_TRIE_LAYOUT));
+    script.write(LAYOUT_ENTRY, textEncode(this.#layout));
     if (!basis.root.isEmpty()) {
       script.graft(RECORDS_ENTRY, basis.root.revision());
     }

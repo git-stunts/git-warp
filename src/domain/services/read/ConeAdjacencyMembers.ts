@@ -4,14 +4,19 @@ import type GraphOrdinal from '../../retained/GraphOrdinal.ts';
 import OrdinalAddressPage from '../../retained/OrdinalAddressPage.ts';
 import OrdinalBitmapBlock from '../../retained/OrdinalBitmapBlock.ts';
 import OrdinalGeometry from '../../retained/OrdinalGeometry.ts';
-import type SelectionDirectoryLeaf from '../../retained/SelectionDirectoryLeaf.ts';
-import type SelectionDirectoryRoot from '../../retained/SelectionDirectoryRoot.ts';
+import OrdinalChunk from '../../retained/OrdinalChunk.ts';
+import SelectionDirectoryAddress from '../../retained/SelectionDirectoryAddress.ts';
+import SelectionDirectoryBranch from '../../retained/SelectionDirectoryBranch.ts';
+import type SelectionDirectoryEntry from '../../retained/SelectionDirectoryEntry.ts';
+import SelectionDirectoryRoute from '../../retained/SelectionDirectoryRoute.ts';
+import SelectionGeometry from '../../retained/SelectionGeometry.ts';
 import type SelectionIndex from '../../retained/SelectionIndex.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import type ConeRecordKey from '../cone/ConeRecordKey.ts';
+import type { ConeSelectionDirectoryAddress } from '../cone/ConeRecordKey.ts';
 import type ConeRecordSnapshot from '../cone/ConeRecordSnapshot.ts';
-import ConeSelectionDirectory from '../cone/ConeSelectionDirectory.ts';
+import { readNode, requireNode, type ConeSelectionDirectoryRecord } from '../cone/ConeSelectionTree.ts';
 import ConeSelectionMembership from '../cone/ConeSelectionMembership.ts';
 import type ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
@@ -19,8 +24,8 @@ import type ReadMeter from './ReadMeter.ts';
 
 /** One member of an adjacency index: where it is listed, and the edges it names that the index selects. */
 export type ConeAdjacencyMember = {
-  /** The position of the directory leaf that lists the member: the leaves the root lists, then the tail. */
-  readonly leaf: number;
+  /** The route prefix of the bucket that lists the member. */
+  readonly path: string;
   readonly ordinal: GraphOrdinal;
   readonly owners: readonly string[];
   /** The first owner to read: the cursor's owner at the resumed member, otherwise 0. */
@@ -30,24 +35,15 @@ export type ConeAdjacencyMember = {
 /** The members to step over when a walk resumes: everything before the cursor's member. */
 type Resume = { readonly cursor: ConeNeighbourhoodCursor; readonly member: GraphOrdinal };
 
-/** A directory that has a tail: its root, if it has one, and the tail read with it. */
-type Directory = { readonly root: SelectionDirectoryRoot | null; readonly tail: SelectionDirectoryLeaf };
+type Directory = { readonly ordered: ConeSelectionDirectoryRecord; readonly hash: ConeSelectionDirectoryRecord };
 
 type MemberGenerator = AsyncGenerator<ConeAdjacencyMember, ReadBudgetExhausted | null, undefined>;
 
 const ONE_RECORD = 1;
-/** The root and the tail, which a walk reads together before any leaf. */
+/** Both directory roots must be charged before either is read. */
 const HEAD_RECORDS = 2;
 
-/**
- * Walks the members of one adjacency selection index lazily (#1052 on the #816 S2 plane,
- * over the #1292 directory). It reads the directory's root and tail, then each leaf the root
- * lists, then each block a leaf's entries mark, then the address page of each member, only when
- * the walk reaches them, and charges each record to the meter before it reads it. The tail is
- * the last leaf, so a walk reads no record after it. Members come in ordinal order: by writer,
- * then by counter. The address pages a walk opened are kept in `addresses`, which the caller may
- * share between walks of one page.
- */
+/** Visits ordered directory buckets and fetches their block masks from the hash tree as needed. */
 export default class ConeAdjacencyMembers {
   readonly #cone: ConeLaneBasis;
   readonly #basis: ConeBasis;
@@ -71,77 +67,50 @@ export default class ConeAdjacencyMembers {
     Object.freeze(this);
   }
 
-  /** The members from `from` on, or the budget's refusal of the next record. */
   async *from(from: ConeNeighbourhoodCursor): MemberGenerator {
     const resume = resumeOf(from);
     const directory = await this.#directory(resume);
     if (directory === null || directory instanceof ReadBudgetExhausted) {
       return directory;
     }
-    const leaves = leafCount(directory);
-    for (let position = this.#firstLeaf(from, leaves); position < leaves; position += 1) {
-      const end = yield* this.#leafMembers(directory, position, resume);
-      if (end !== null) {
-        return end;
-      }
-    }
-    return null;
+    const start = resume === null ? '' : SelectionDirectoryRoute.of(OrdinalChunk.of(resume.member, SelectionGeometry.chunks()), 'ordinal');
+    return yield* this.#walk(directory.ordered, directory.hash, resume, start);
   }
 
-  /** The cursor's leaf; a cursor past the directory's leaves names a leaf this basis does not have. */
-  #firstLeaf(from: ConeNeighbourhoodCursor, leaves: number): number {
-    if (from.leaf >= leaves) {
-      throw corrupt('Neighbourhood cursor names a leaf past the selection directory', { index: this.#index.toString(), leaf: from.leaf });
-    }
-    return from.leaf;
-  }
-
-  /** The members of the leaf at `position`, or the budget's refusal of its record. */
-  async *#leafMembers(directory: Directory, position: number, resume: Resume | null): MemberGenerator {
-    const leaf = await this.#leaf(directory, position);
-    if (leaf instanceof ReadBudgetExhausted) {
-      return leaf;
-    }
-    return yield* this.#entries(position, leaf, resume);
-  }
-
-  /**
-   * The root and the tail, or null for an index without either. An index without either is
-   * empty to a fresh walk; a resumed walk whose cursor names a member has lost the leaf that
-   * lists it (r4799958528).
-   */
   async #directory(resume: Resume | null): Promise<Directory | ReadBudgetExhausted | null> {
     if (!this.#meter.charge(HEAD_RECORDS)) {
       return ReadBudgetExhausted.INSTANCE;
     }
-    const { root, tail } = await ConeSelectionDirectory.head(async (keys) => await this.#records(keys), { index: this.#index, set: 'edge' });
-    if (tail !== null) {
-      return { root, tail };
+    const address: ConeSelectionDirectoryAddress = { index: this.#index, set: 'edge' };
+    const hash = SelectionDirectoryAddress.root(address, this.#cone.directory, 'hash');
+    const ordered = SelectionDirectoryAddress.root(address, this.#cone.directory, 'ordinal');
+    const head = await this.#records([hash.key(), ordered.key()]);
+    const hashRoot = readNode(head, hash);
+    const orderedRoot = readNode(head, ordered);
+    if (hashRoot !== null && orderedRoot !== null) {
+      return { hash: hashRoot, ordered: orderedRoot };
     }
-    if (resume !== null) {
-      throw corrupt('Selection directory leaf of the resumed member is lost', { index: this.#index.toString(), member: resume.member.toString() });
+    if (hashRoot !== null || orderedRoot !== null || resume !== null) {
+      throw corrupt('Selection directory is missing a required root', { index: this.#index.toString() });
     }
     return null;
   }
 
-  /** The leaf at `position`: one record for a leaf the root lists; the tail was read with the root. */
-  async #leaf(directory: Directory, position: number): Promise<SelectionDirectoryLeaf | ReadBudgetExhausted> {
-    const end = directory.root?.ends[position];
-    if (directory.root === null || end === undefined) {
-      return directory.tail;
+  async *#walk(
+    node: ConeSelectionDirectoryRecord, hash: ConeSelectionDirectoryRecord, resume: Resume | null, start: string,
+  ): MemberGenerator {
+    if (!(node instanceof SelectionDirectoryBranch)) {
+      return yield* this.#entries(node.address.path, node.entries, hash, resume, start);
     }
-    if (!this.#meter.charge(ONE_RECORD)) {
-      return ReadBudgetExhausted.INSTANCE;
-    }
-    return await ConeSelectionDirectory.listedLeaf(async (keys) => await this.#records(keys), directory.root, end);
-  }
-
-  async *#entries(position: number, leaf: SelectionDirectoryLeaf, resume: Resume | null): MemberGenerator {
-    const blocks = leaf.entries
-      .flatMap((entry) => entry.blocks().map((block) => OrdinalBitmapBlock.empty(this.#index, entry.chunk, block)))
-      .filter((block) => !before(block, resume));
-    for (const block of blocks) {
-      const end = yield* this.#block(position, block, resume);
+    for (const child of node.children()) {
+      if (child.path < start && !start.startsWith(child.path)) {
+        continue;
+      }
+      if (!this.#meter.charge(ONE_RECORD)) {
+        return ReadBudgetExhausted.INSTANCE;
+      }
+      const next = requireNode(await this.#records([child.key()]), child);
+      const end = yield* this.#walk(next, hash, resume, start);
       if (end !== null) {
         return end;
       }
@@ -149,7 +118,58 @@ export default class ConeAdjacencyMembers {
     return null;
   }
 
-  async *#block(position: number, empty: OrdinalBitmapBlock, resume: Resume | null): MemberGenerator {
+  async *#entries(
+    path: string, ordered: readonly SelectionDirectoryEntry[], hash: ConeSelectionDirectoryRecord, resume: Resume | null, start: string,
+  ): MemberGenerator {
+    for (const entry of ordered) {
+      const route = SelectionDirectoryRoute.of(entry.chunk, 'ordinal');
+      if (route < start) {
+        continue;
+      }
+      if (resume !== null && route === start && resume.cursor.path !== path) {
+        throw corrupt('Neighbourhood cursor names a different directory bucket', { index: this.#index.toString(), path });
+      }
+      const current = await this.#mask(hash, entry);
+      if (current instanceof ReadBudgetExhausted) {
+        return current;
+      }
+      for (const index of current.blocks()) {
+        const block = OrdinalBitmapBlock.empty(this.#index, current.chunk, index);
+        if (!before(block, resume)) {
+          const end = yield* this.#block(path, block, resume);
+          if (end !== null) {
+            return end;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  async #mask(
+    root: ConeSelectionDirectoryRecord, entry: SelectionDirectoryEntry,
+  ): Promise<SelectionDirectoryEntry | ReadBudgetExhausted> {
+    const route = SelectionDirectoryRoute.of(entry.chunk, 'hash');
+    let node = root;
+    while (node instanceof SelectionDirectoryBranch) {
+      const digit = route[node.fork.path.length];
+      if (!route.startsWith(node.fork.path) || digit === undefined || !node.has(Number(digit))) {
+        throw corrupt('Selection directory is missing the mask for an ordered chunk', { chunk: entry.chunk.toString() });
+      }
+      if (!this.#meter.charge(ONE_RECORD)) {
+        return ReadBudgetExhausted.INSTANCE;
+      }
+      const child = node.fork.child(Number(digit));
+      node = requireNode(await this.#records([child.key()]), child);
+    }
+    const found = node.entries.find((candidate) => candidate.chunk.equals(entry.chunk));
+    if (found === undefined) {
+      throw corrupt('Selection directory is missing the mask for an ordered chunk', { chunk: entry.chunk.toString() });
+    }
+    return found;
+  }
+
+  async *#block(path: string, empty: OrdinalBitmapBlock, resume: Resume | null): MemberGenerator {
     if (!this.#meter.charge(ONE_RECORD)) {
       return ReadBudgetExhausted.INSTANCE;
     }
@@ -160,7 +180,7 @@ export default class ConeAdjacencyMembers {
         return page;
       }
       const owners = ConeSelectionMembership.incidentOwners(page, ordinal, this.#index);
-      yield { leaf: position, ordinal, owners, first: firstOwner(ordinal, resume) };
+      yield { path, ordinal, owners, first: firstOwner(ordinal, resume) };
     }
     return null;
   }
@@ -183,11 +203,6 @@ export default class ConeAdjacencyMembers {
   async #records(keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
     return await this.#cone.reader.records(this.#basis.root, keys);
   }
-}
-
-/** The leaves of a directory in walk order: the leaves its root lists, then its tail. */
-function leafCount(directory: Directory): number {
-  return directory.root === null ? 1 : directory.root.ends.length + 1;
 }
 
 function resumeOf(cursor: ConeNeighbourhoodCursor): Resume | null {

@@ -1,3 +1,4 @@
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
@@ -43,12 +44,14 @@ export default class ConeIngest {
   readonly #scope: ConeBasisScope;
   readonly #attempts: number;
   readonly #admission: ReferenceAdmissionPolicy;
+  readonly #directory: SelectionDirectoryLayout;
 
   constructor(options: {
     readonly store: ConeRecordStorePort;
     readonly feed: ConePatchFeedPort;
     readonly scope: ConeBasisScope;
     readonly attempts?: number;
+    readonly directory?: SelectionDirectoryLayout;
     /** Owned-reference admission each fold runs (#819, F-8); the production policy when absent. */
     readonly admission?: ReferenceAdmissionPolicy;
   }) {
@@ -57,6 +60,7 @@ export default class ConeIngest {
     this.#scope = options.scope;
     this.#attempts = options.attempts ?? CONE_INGEST_ATTEMPTS;
     this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     if (!Number.isSafeInteger(this.#attempts) || this.#attempts < 1) {
       throw new ConeRecordError('Cone ingest needs at least one attempt');
     }
@@ -168,7 +172,7 @@ export default class ConeIngest {
 
   #session(basis: ConeBasis): ConeFoldSession {
     return new ConeFoldSession({ store: this.#store, root: basis.root, from: basis.frontier,
-      source: { feed: this.#feed, lane: this.#scope.head.lane }, admission: this.#admission });
+      source: { feed: this.#feed, lane: this.#scope.head.lane }, admission: this.#admission, directory: this.#directory });
   }
 
   async #publish(run: {

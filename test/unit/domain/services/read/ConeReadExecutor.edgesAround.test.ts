@@ -558,8 +558,8 @@ describe('ConeReadExecutor edgesAround failures and cancellation', () => {
   });
 
   it('refuses a cursor at a negative position and a completed receipt without real coverage', () => {
-    expect(() => new ConeNeighbourhoodCursor({ direction: 'out', leaf: -1, member: null, owner: 0 })).toThrow(ConeRecordError);
-    expect(() => new ConeNeighbourhoodCursor({ direction: 'in', leaf: 0, member: null, owner: 1.5 })).toThrow(ConeRecordError);
+    expect(() => new ConeNeighbourhoodCursor({ direction: 'out', path: 'bad', member: null, owner: 0 })).toThrow(ConeRecordError);
+    expect(() => new ConeNeighbourhoodCursor({ direction: 'in', path: '', member: null, owner: 1.5 })).toThrow(ConeRecordError);
     // A string is structurally an empty CompleteCoverage; the runtime check still refuses it.
     expect(() => new CompletedObservationReceipt({ graph: 'g', observer: 'o', purpose: 'p', question: 'q', records: 0, coverage: 'complete' })).toThrow(OpticError);
   });

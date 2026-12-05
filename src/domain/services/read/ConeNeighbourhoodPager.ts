@@ -106,14 +106,14 @@ export default class ConeNeighbourhoodPager {
     for (const [offset, edgeKey] of member.owners.slice(member.first).entries()) {
       const owner = member.first + offset;
       if (walk.emitted === walk.size) {
-        return new ConeNeighbourhoodCursor({ direction, leaf: member.leaf, member: member.ordinal, owner });
+        return new ConeNeighbourhoodCursor({ direction, path: member.path, member: member.ordinal, owner });
       }
       const reading = await this.#edge(walk, { direction, member, edgeKey });
       if (reading instanceof ReadBudgetExhausted) {
         return new ReadBudgetStop(walk.resume);
       }
       // This position is finished: a later page resumes at the next one.
-      walk.resume = new ConeNeighbourhoodCursor({ direction, leaf: member.leaf, member: member.ordinal, owner: owner + 1 });
+      walk.resume = new ConeNeighbourhoodCursor({ direction, path: member.path, member: member.ordinal, owner: owner + 1 });
       if (reading !== null) {
         walk.emitted += 1;
         yield reading;

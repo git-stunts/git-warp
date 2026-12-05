@@ -1,3 +1,4 @@
+import SelectionDirectoryLayout from '../domain/retained/SelectionDirectoryLayout.ts';
 import WarpError from '../domain/errors/WarpError.ts';
 import type ObservationAttemptSourcePort from '../ports/ObservationAttemptSourcePort.ts';
 import type ObservationCustodyPort from '../ports/ObservationCustodyPort.ts';
@@ -13,11 +14,13 @@ export type WarpCompositionOverrideOptions = {
   readonly limit?: number;
   /** The most writers a graph admits, in place of the production writer limit (#1329). */
   readonly writers?: number;
+  /** Selection directory bucket capacity for a disposable runtime fixture (#1347). */
+  readonly selectionDirectory?: SelectionDirectoryLayout;
 };
 
 type OverrideFunction = NonNullable<WarpCompositionOverrideOptions['attempts' | 'clock' | 'wrapCustody']>;
 
-const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['attempts', 'clock', 'wrapCustody', 'limit', 'writers']);
+const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['attempts', 'clock', 'wrapCustody', 'limit', 'writers', 'selectionDirectory']);
 const OVERRIDES_CODE = 'E_WARP_COMPOSITION_OVERRIDES';
 
 /**
@@ -34,15 +37,20 @@ export default class WarpCompositionOverrides {
   readonly wrapCustody: ((custody: ObservationCustodyPort) => ObservationCustodyPort) | undefined;
   readonly limit: number | undefined;
   readonly writers: number | undefined;
+  readonly selectionDirectory: SelectionDirectoryLayout;
 
   constructor(options: WarpCompositionOverrideOptions) {
     requirePlainOptions(options);
-    const { attempts, clock, wrapCustody, limit, writers } = options;
+    const { attempts, clock, wrapCustody, limit, writers, selectionDirectory } = options;
     requireFunction(attempts, 'attempts');
     requireFunction(clock, 'clock');
     requireFunction(wrapCustody, 'wrapCustody');
     requireCount(limit, 'limit');
     requireCount(writers, 'writers');
+    if (selectionDirectory !== undefined && !(selectionDirectory instanceof SelectionDirectoryLayout)) {
+      throw new WarpError('The selection directory override needs a SelectionDirectoryLayout', OVERRIDES_CODE);
+    }
+    this.selectionDirectory = selectionDirectory ?? SelectionDirectoryLayout.CURRENT;
     this.attempts = attempts === undefined ? undefined : new MintedAttemptSource(attempts);
     this.clock = clock;
     this.wrapCustody = wrapCustody;
@@ -67,7 +75,7 @@ export default class WarpCompositionOverrides {
 
 function requirePlainOptions(options: WarpCompositionOverrideOptions): void {
   if (!isPlainObject(options) || !Object.keys(options).every((key) => KNOWN_OPTIONS.has(key))) {
-    throw new WarpError('Composition overrides must be a plain object naming only attempts, clock, wrapCustody, limit and writers', OVERRIDES_CODE);
+    throw new WarpError('Composition overrides must be a plain object naming only attempts, clock, wrapCustody, limit, writers and selectionDirectory', OVERRIDES_CODE);
   }
 }
 

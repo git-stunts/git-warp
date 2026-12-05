@@ -2,6 +2,7 @@ import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import OrdinalAddressPage from '../../retained/OrdinalAddressPage.ts';
 import OrdinalBitmapBlock from '../../retained/OrdinalBitmapBlock.ts';
 import OrdinalGeometry from '../../retained/OrdinalGeometry.ts';
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type SelectionIndex from '../../retained/SelectionIndex.ts';
 import ConeRecordKey from './ConeRecordKey.ts';
 import ConeSelectedEdges from './ConeSelectedEdges.ts';
@@ -13,7 +14,7 @@ import ConeSelectionMembership from './ConeSelectionMembership.ts';
  * Reads the live edges of one adjacency or label index under a root (#816
  * S2, D8, #1288).
  *
- * It opens the index's directory (#1292: its root, tail and leaves), then
+ * It opens the index's directory (#1347), then
  * each block its masks mark. Each
  * member is an edge's representative (the least add-dot of a writer that
  * added it), which may be dead while the edge lives through a later add, so
@@ -29,15 +30,17 @@ import ConeSelectionMembership from './ConeSelectionMembership.ts';
  */
 export default class ConeSelectionReader {
   readonly #store: ConeRecordStorePort;
+  readonly #directory: SelectionDirectoryLayout;
   readonly #addresses = OrdinalGeometry.dotPages();
 
-  constructor(store: ConeRecordStorePort) {
+  constructor(store: ConeRecordStorePort, directory = SelectionDirectoryLayout.CURRENT) {
     this.#store = store;
+    this.#directory = directory;
   }
 
   /** The live edges `index` holds under `root`. */
   async liveEdges(root: ConeRoot, index: SelectionIndex): Promise<ConeSelectedEdges> {
-    const directory = await ConeSelectionDirectory.read((keys) => this.#store.readRecords(root, keys), { index, set: 'edge' });
+    const directory = await ConeSelectionDirectory.read((keys) => this.#store.readRecords(root, keys), { index, set: 'edge' }, this.#directory);
     const members = directory.entries
       .flatMap((entry) => entry.blocks().map((block) => OrdinalBitmapBlock.empty(index, entry.chunk, block)));
     const blockKeys = members.map((block) => block.key());

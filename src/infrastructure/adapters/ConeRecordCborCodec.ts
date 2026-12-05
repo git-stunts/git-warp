@@ -28,6 +28,8 @@ import { decodeReferenceRecord, encodeReferenceRecord } from './ConeReferenceCbo
 import GraphReferenceCborCodec from './GraphReferenceCborCodec.ts';
 import ConeReferenceRecord from '../../domain/services/cone/ConeReferenceRecord.ts';
 import OrdinalBitmapBlock from '../../domain/retained/OrdinalBitmapBlock.ts';
+import SelectionDirectoryBranch from '../../domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../domain/retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryLeaf from '../../domain/retained/SelectionDirectoryLeaf.ts';
 import SelectionDirectoryRoot from '../../domain/retained/SelectionDirectoryRoot.ts';
 
@@ -138,7 +140,8 @@ function encodeRecord(record: Exclude<ConeRecord, ConeReferenceRecord>, codec: C
 }
 
 function isSelectionRecord(record: ConeRecord): record is SelectionRecord {
-  return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryLeaf || record instanceof SelectionDirectoryRoot;
+  return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryBranch || record instanceof SelectionDirectoryBucket
+    || record instanceof SelectionDirectoryLeaf || record instanceof SelectionDirectoryRoot;
 }
 
 function encodePage(record: ConeDotPage | AdmissionIndexRecord): object {

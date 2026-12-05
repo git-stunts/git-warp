@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import { SelectionDirectoryLayout } from '../../../../../testing.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../../../src/domain/services/cone/ConeIngest.ts';
@@ -21,6 +22,7 @@ const LANE = 'events';
 const WRITER = 'w'.repeat(64);
 const CHUNKS = 48;
 const DIRECTORY_BYTE_LIMIT = 384;
+const directoryLayout = new SelectionDirectoryLayout(2);
 const codec = new ConeRecordCborCodec(new CborCodec());
 
 function isDirectoryRecord(record: ConeRecord): boolean {
@@ -48,7 +50,7 @@ describe('bounded selection directory publication (#1347)', () => {
   it('publishes the next patch and retains every chunk under a per-record byte limit', async () => {
     const store = new DirectoryByteBudgetStore();
     const feed = new MemoryConeFeed(LANE);
-    const ingest = new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) });
+    const ingest = new ConeIngest({ store, feed, scope: new LaneConeScope(LANE), directory: directoryLayout });
     const { chunkSpan } = SelectionGeometry.chunks();
     // Each legacy directory tuple includes the full 64-byte writer. At this
     // limit its root can name at most six ends and each of its seven leaves
@@ -69,7 +71,7 @@ describe('bounded selection directory publication (#1347)', () => {
     const root = stored?.basis.root ?? ConeRoot.empty();
     const directory = await ConeSelectionDirectory.read(
       async (keys) => await store.readRecords(root, keys),
-      { index: LIVENESS_INDEX, set: 'node' },
+      { index: LIVENESS_INDEX, set: 'node' }, directoryLayout,
     );
     expect(directory.entries.map((entry) => entry.chunk.index)).toEqual(adds.map((_add, index) => index));
     expect(directory.entries.every((entry) => entry.liveBlocks === 1n)).toBe(true);
