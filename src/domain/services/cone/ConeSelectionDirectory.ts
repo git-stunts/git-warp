@@ -48,27 +48,35 @@ export default class ConeSelectionDirectory {
   ): Promise<DirectoryRead> {
     const hash = SelectionDirectoryAddress.root(directory, layout, 'hash');
     const ordinal = SelectionDirectoryAddress.root(directory, layout, 'ordinal');
-    const head = await source([hash.key(), ordinal.key()]);
-    const root = readNode(head, hash);
-    const orderedRoot = readNode(head, ordinal);
-    if ((root === null) !== (orderedRoot === null)) {
-      throw corrupt('Selection directory is missing one of its roots', { directory: hash.directory });
-    }
+    const { hashRoot } = await readRoots(source, hash, ordinal);
     const loaded: DirectoryRead = { entries: [], keys: [hash.key(), ordinal.key()] };
-    if (root !== null) {
-      await collect(source, root, loaded);
+    if (hashRoot !== null) {
+      await collect(source, hashRoot, loaded);
       loaded.entries.sort((left, right) => left.chunk.compare(right.chunk));
     }
     return loaded;
   }
 }
 
+async function readRoots(
+  source: SelectionRecordSource, hash: SelectionDirectoryAddress, ordinal: SelectionDirectoryAddress,
+): Promise<{ readonly hashRoot: ConeSelectionDirectoryRecord | null; readonly ordinalRoot: ConeSelectionDirectoryRecord | null }> {
+  const head = await source([hash.key(), ordinal.key()]);
+  const hashRoot = readNode(head, hash);
+  const ordinalRoot = readNode(head, ordinal);
+  if ((hashRoot === null) !== (ordinalRoot === null)) {
+    throw corrupt('Selection directory is missing one of its roots', { directory: hash.directory });
+  }
+  return { hashRoot, ordinalRoot };
+}
+
 async function update(source: SelectionRecordSource, group: DirectoryGroup, layout: SelectionDirectoryLayout): Promise<ConeSelectionDirectoryRecord[]> {
   const tree = new ConeSelectionTree(source);
   const hash = SelectionDirectoryAddress.root(group, layout, 'hash');
   const ordinal = SelectionDirectoryAddress.root(group, layout, 'ordinal');
+  const { hashRoot, ordinalRoot } = await readRoots(source, hash, ordinal);
   const registered: SelectionDirectoryEntry[] = [];
-  const records = await tree.update(hash, group.changes.map((change) => ({
+  const records = await tree.update(hash, hashRoot, group.changes.map((change) => ({
     chunk: change.empty.chunk,
     apply: (entry: SelectionDirectoryEntry | null) => {
       const current = requireConsistent(entry, change);
@@ -79,7 +87,7 @@ async function update(source: SelectionRecordSource, group: DirectoryGroup, layo
     },
   })));
   if (registered.length > 0) {
-    const ordered = await tree.update(ordinal, registered.map((entry) => ({
+    const ordered = await tree.update(ordinal, ordinalRoot, registered.map((entry) => ({
       chunk: entry.chunk,
       apply: (current: SelectionDirectoryEntry | null) => {
         if (current !== null) {

@@ -27,14 +27,11 @@ export default class ConeSelectionTree {
     Object.freeze(this);
   }
 
-  async update(address: SelectionDirectoryAddress, updates: readonly SelectionUpdate[]): Promise<ConeSelectionDirectoryRecord[]> {
-    const before = await this.read(address);
+  async update(
+    address: SelectionDirectoryAddress, before: ConeSelectionDirectoryRecord | null, updates: readonly SelectionUpdate[],
+  ): Promise<ConeSelectionDirectoryRecord[]> {
     const routed = updates.map((update) => ({ ...update, route: SelectionDirectoryRoute.of(update.chunk, address.order) }));
     return await this.#update(address, before, routed);
-  }
-
-  async read(address: SelectionDirectoryAddress): Promise<ConeSelectionDirectoryRecord | null> {
-    return readNode(await this.#source([address.key()]), address);
   }
 
   async #update(address: SelectionDirectoryAddress, before: ConeSelectionDirectoryRecord | null, updates: readonly RoutedUpdate[]): Promise<ConeSelectionDirectoryRecord[]> {
