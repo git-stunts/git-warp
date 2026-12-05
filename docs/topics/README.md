@@ -3,6 +3,10 @@
 Use these pages when you know what `git-warp` is and want the right page for a
 specific task.
 
+When you add, move, or remove a public page, update the
+[documentation catalog](catalog.yaml) in the same pull request. The docs
+topology check validates the catalog against the live pages.
+
 ## Current release: v20.0.0
 
 `v20.0.0` preserves the Runtime/Lane application grammar while

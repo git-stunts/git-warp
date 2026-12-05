@@ -4,7 +4,7 @@ import { encodeEdgeKey, encodePropKey } from '../../../src/domain/services/JoinR
 import { lwwValue } from '../../../src/domain/crdt/LWW.ts';
 import {
   createOidGenerator,
-  createMockPersistence,
+  createWarpGraphMockPersistence as createMockPersistence,
   createMockPatchWithIO,
   Dot,
 } from '../../helpers/warpGraphTestUtils.ts';
