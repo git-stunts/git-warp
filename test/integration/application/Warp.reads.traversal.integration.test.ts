@@ -129,12 +129,15 @@ describe('Optic traversal pages through Warp', () => {
     expect(steps(fresh.readings)).toContain('story:1>task:new@2');
 
     expect(access.reads).toHaveLength(3);
-    const [firstRequest, resumedRequest] = access.reads;
+    const [firstRequest, resumedRequest, freshRequest] = access.reads;
     expect.soft(firstRequest).toHaveProperty('basis', expect.anything());
     expect.soft(resumedRequest).toHaveProperty('basis', expect.anything());
+    expect.soft(freshRequest).toHaveProperty('basis', expect.anything());
     if (firstRequest !== undefined && 'basis' in firstRequest
-        && resumedRequest !== undefined && 'basis' in resumedRequest) {
-      expect.soft(resumedRequest.basis).toBe(firstRequest.basis);
+        && resumedRequest !== undefined && 'basis' in resumedRequest
+        && freshRequest !== undefined && 'basis' in freshRequest) {
+      expect.soft(resumedRequest.basis).toEqual(firstRequest.basis);
+      expect.soft(freshRequest.basis).not.toEqual(firstRequest.basis);
     }
     expect(steps([...first.readings, ...second.readings])).toEqual([
       'epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2',
