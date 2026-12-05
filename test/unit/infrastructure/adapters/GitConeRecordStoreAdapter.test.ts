@@ -252,7 +252,7 @@ describe('GitConeRecordStoreAdapter', () => {
       + 'ordinal liveness selection blocks of 1024 ordinals in chunks of 65536\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutFive}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
-    expect(CONE_TRIE_LAYOUT).toContain('layout 7: ');
+    expect(CONE_TRIE_LAYOUT).toContain('layout 8: ');
   });
 
   it('refuses a layout-6 head, which keeps rank-addressed directory pages instead of content-defined leaves (#1292), before v21.0.0', async () => {
@@ -264,7 +264,21 @@ describe('GitConeRecordStoreAdapter', () => {
       + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutSix}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
-    expect(CONE_TRIE_LAYOUT).toContain('content-defined leaves');
+    expect(CONE_TRIE_LAYOUT).toContain('radix-4 selection directories');
+  });
+
+  it('refuses an unreleased layout-7 head before it reads its records (#1347)', async () => {
+    const { history, plumbing, store } = await fixture();
+    const published = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    const frontier = (await plumbing.execute({ args: ['rev-parse', `${published?.revision ?? ''}:frontier`] })).trim();
+    const marker = 'git-warp cone record trie\nlayout 7: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+      + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
+      + 'selection directories in content-defined leaves of 16 entries on average under a root\n';
+    const layout = await history.writeBlob(marker);
+    await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layout}\tlayout`]));
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({
+      code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { layout: marker },
+    });
   });
 });
 
