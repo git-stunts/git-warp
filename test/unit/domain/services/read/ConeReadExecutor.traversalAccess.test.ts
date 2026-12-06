@@ -133,7 +133,7 @@ describe('ConeReadExecutor authorizes the whole traversal aperture', () => {
     for (const request of access.asked) {
       expect(request).toMatchObject({ question: 'node.traverse/v1', subject: 'a', key: null, edge: null });
       expect(request.aperture?.equals(asked)).toBe(true);
-      expect(request.basis).toMatch(/^[0-9a-f]{64}$/u);
+      expect(request.revision).toMatch(/^[0-9a-f]{64}$/u);
     }
   });
 
