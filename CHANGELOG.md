@@ -226,7 +226,8 @@ that the maintainer accepted for this release
 - The full-scale test witnesses now run in a scale-verification lane
   (`npm run test:scale`, `.github/workflows/scale.yml`, every day and on demand), not
   in pull request CI: the frontier anchor witness at 70,000 writer heads and the
-  lifecycle shard witness at the production item limit (117,646 records, 18 MB).
+  lifecycle shard encoder's production item limit (117,646 records). That encoding
+  exceeds the writer's separate 16 MiB byte limit.
   Pull request CI checks the same invariants at 64 and 4,096 heads, and at an injected
   item limit that fits one record. See `docs/operations/scale-verification.md`
   ([#1341](https://github.com/git-stunts/git-warp/issues/1341)).

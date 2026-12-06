@@ -31,8 +31,8 @@ const fixtureHeads = new FixtureHeads();
 const CASE_TIMEOUT_MS = 240_000;
 /**
  * Writer counts for the boundedness witness: one carrier's worth and the newcomer limit.
- * Invariant: the commits one changed head adds do not grow with the writer count. 64 and
- * 4,096 heads show it below and at the newcomer limit; the case close to `frontierBytes`
+ * Changing the last head adds three commits in both fixtures. The 64- and 4,096-head
+ * cases are below and at the newcomer limit; the case close to `frontierBytes`
  * (70,000 heads), where scale itself is the claim, runs in the scale-verification lane
  * (#1341, test/scale/ObservationFrontierAnchors.scale.test.ts).
  */
