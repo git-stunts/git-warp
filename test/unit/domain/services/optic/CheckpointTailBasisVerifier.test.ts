@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import CheckpointTailBasisVerifier from '../../../../../src/domain/services/optic/CheckpointTailBasisVerifier.ts';
 import CheckpointTailReadFailure from '../../../../../src/domain/services/optic/CheckpointTailReadFailure.ts';
@@ -10,6 +10,7 @@ import CheckpointTailOpticSource, {
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../../../../src/domain/services/state/checkpointHelpers.ts';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import BundleHandle from '../../../../../src/domain/storage/BundleHandle.ts';
+import SavedOwnedReferenceMark from '../../../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type {
   CheckpointBasis,
@@ -160,6 +161,16 @@ describe('CheckpointTailBasisVerifier', () => {
     });
   });
 
+  it('maps a checkpoint-store failure that is not an Error to unavailable bounded support', async () => {
+    const source = new TestCheckpointTailOpticSource({ result: validBasis() });
+    vi.spyOn(source._checkpointStore, 'loadBasis').mockImplementation(() => Promise.reject(Object.freeze({ reason: 'not an Error' })));
+
+    await expect(new CheckpointTailBasisVerifier({ source }).verify()).rejects.toMatchObject({
+      code: 'E_OPTIC_NO_BOUNDED_BASIS',
+      context: { graphName: GRAPH_NAME, reason: 'checkpoint-basis-unavailable' },
+    });
+  });
+
   it.each([
     { opticKind: 'node', failure: new CheckpointTailReadFailure({ graphName: GRAPH_NAME, opticKind: 'node', nodeId: 'node:1' }) },
     { opticKind: 'node-property', failure: new CheckpointTailReadFailure({ graphName: GRAPH_NAME, opticKind: 'node-property', nodeId: 'node:1', propertyKey: 'title' }) },
@@ -199,6 +210,7 @@ function validBasis(overrides: Partial<CheckpointBasis> = {}): CheckpointBasis {
     }),
     indexRoot: null,
     propertyRoot: null,
+    ownedReferences: SavedOwnedReferenceMark.NONE,
     ...overrides,
   };
 }

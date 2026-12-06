@@ -229,6 +229,27 @@ that the maintainer accepted for this release
   Maintainers with a layout-7 development store can rehearse a rebuild from
   writer history using the [operator procedure](docs/operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported).
 
+- The full-scale test witnesses now run in a scale-verification lane
+  (`npm run test:scale`, `.github/workflows/scale.yml`, every day and on demand), not
+  in pull request CI: the frontier anchor witness at 70,000 writer heads and the
+  lifecycle shard encoder's production item limit (117,646 records). That encoding
+  exceeds the writer's separate 16 MiB byte limit.
+  Pull request CI checks the same invariants at 64 and 4,096 heads, and at an injected
+  item limit that fits one record. See `docs/operations/scale-verification.md`
+  ([#1341](https://github.com/git-stunts/git-warp/issues/1341)).
+
+- The `/testing` entry point's `overrideWarpComposition` gains a `sweepPage` option, a
+  positive safe integer that replaces the page of pending write attempts one sweep reads
+  (`SWEEP_LIMIT`, 64) for the Warps that later open with one access port. A value that
+  is not a positive safe integer is refused with `E_WARP_COMPOSITION_OVERRIDES`.
+  Production composition does not change. The integration suites run more of their
+  invariants at the smallest scale that can falsify them: the sweep page at an injected
+  page of 2 (the production page keeps its 65-attempt witness), retained checkpoints at
+  one 2,000-node case, checkpoint fan-in at 64, 65 and 129 SHA-1 heads and 65 SHA-256
+  heads, the crash witness as a 17-step sequence that holds every ordered pair of kill
+  points, and the write-recovery and outcome-tamper fixtures as immutable seeds that each
+  test copies. The custody fixture writes its writer commits with one `git fast-import`
+  ([#1341](https://github.com/git-stunts/git-warp/issues/1341)).
 - The npm release workflow packs and publishes public workspace packages from
   the root release tag and verifies each workspace version before publishing the
   root package ([#519](https://github.com/git-stunts/git-warp/issues/519)).
@@ -337,6 +358,20 @@ that the maintainer accepted for this release
   cached in the GitHub Actions cache. CI and the link check also run on
   `merge_group` for a merge queue, and `AGENTS.md` lets a review approval carry
   to a head that only merges `main` without conflicts.
+- CI uses fewer jobs and less wall time
+  ([#1327](https://github.com/git-stunts/git-warp/issues/1327)). A full run
+  started 22 jobs, more than the organization's 20 concurrent hosted jobs.
+  The unit coverage suite runs as 4 shards (`coverage-shard`), each with the
+  single instrumented worker of #939; `coverage-threshold` merges their Vitest
+  blob reports, refuses an incomplete shard set or file set, applies the
+  threshold, and uploads the same `coverage-<head SHA>` artifact
+  (`npm run test:coverage:shard -- <k>/<N>`, `npm run test:coverage:merge -- <N>`).
+  The integration lane runs as 2 shards planned from measured file durations
+  (`scripts/test-shards/`), so `WriterFrontierOverflow` no longer delays the
+  files that shared its shard. Nine short `type-firewall-*` jobs and the
+  advisory test typecheck became `type-firewall-static` and
+  `type-firewall-docker`; every gate still runs after an earlier gate failed.
+  The required check names do not change.
 - Bound crash recovery's publication probe and the writer frontier
   ([#1075](https://github.com/git-stunts/git-warp/issues/1075)). The probe
   reads a writer chain in one `git log` (three Git processes a probe, however
@@ -689,14 +724,36 @@ that the maintainer accepted for this release
   version, history that holds an owned patch cannot be materialized, synced or written
   over through these calls, and no call returns a value of the refused patch. A retry or a
   rebuild of the cone basis gives the same result, and no supported repair exists before
-  #821. Two clone-local saved states are not yet checked: the checkpoint that is the basis
-  of the Observer read, and a cone basis that an earlier fold published. Over such a state,
-  the Observer read and the Optic read can answer from it, and writes and new folds can go
-  on over the cone basis, while materialization refuses it. Each state holds an owned fact
-  only when a runtime with owned admission open wrote it, and this version cannot open the
-  gate. git-warp sync does not transfer either state, but a wildcard copy of refs can (see
-  `docs/topics/sync.md`). #1310 adds these checks, and it must close before #821 opens owned
-  admission. A refused sync
+  #821. The two clone-local saved bases of the bounded reads are refused too
+  ([#1310](https://github.com/git-stunts/git-warp/issues/1310)). The checkpoint that is the
+  basis of the Observer read: checkpoint creation writes an `eg-owned-references: held`
+  trailer in the checkpoint commit itself when the state holds an ownership fact. The mark
+  follows the state's grow-only ownership facts, not its visible property values. Both
+  legacy checkpoint-tail basis readers take the mark from the bounded checkpoint basis (the
+  commit message) and throw the error for a marked checkpoint before they admit it: the
+  basis loader of the Observer read, and the basis verifier that prepares the optic basis of
+  a coordinate capture, a tick or a fork. They never load or decode the checkpoint state for
+  this check. The verifier passes the refusal through unchanged, so a fork does not
+  materialize or write a checkpoint over a refused basis. An unmarked checkpoint was written
+  before owned references existed or under the mark: a runtime with admission closed cannot
+  materialize owned history, so it cannot write a checkpoint over it. One exception: a
+  development build between [#1272](https://github.com/git-stunts/git-warp/pull/1272) and
+  this change could write an unmarked checkpoint that holds owned facts, but only when a
+  caller deep-imported `RuntimeHost` and injected an open admission policy; no public call
+  can. A marked checkpoint is refused only by builds that contain this change; no released
+  build reads graph-reference values, and running a development build from between #1272 and
+  this change over a newer repository is not supported. Only the legacy checkpoint-tail path
+  reads the mark; no cone read reaches it, and
+  [#814](https://github.com/git-stunts/git-warp/issues/814) removes the mark with that path.
+  A cone basis that an earlier fold published: the basis records whether it holds an owned
+  fact (an `owned-references` entry in its tree, written only by a fold with admission
+  open), and a cone advance refuses a marked basis before it reads any record, also when no
+  writer is behind. The Observer-bound Optic read over it then returns the `failed` receipt
+  above, and no write or new fold goes on over it. Cone bases are clone-local, and no release
+  wrote one. A development build from the same window could write an unmarked cone basis over
+  owned records only with the same internal injection; a rebuild of the basis folds the
+  history again under the closed gate, which refuses the owned patch. Pre-mark builds that
+  support layout 7 ignore the optional `owned-references` entry. This downgrade is unsupported. A refused sync
   response is refused whole, even when only one of its patches is owned (one refused patch
   blocks the admissible patches of the same response). The caller gets
   `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, sync status events end in `failed` and never report
@@ -706,7 +763,7 @@ that the maintainer accepted for this release
   stays where it was found. The reducer's op semantics do not read the gate. Cone reads
   (`ConeReadExecutor`) do not hydrate reference records. The CBOR full-state codec also writes `full-v8` for a state with references.
   The cone fold keeps each node's and edge's references in a graph-reference record (cone
-  layout 6, which no release wrote), so a cone write basis loads the ownership facts that
+  layout 7, which no release wrote), so a cone write basis loads the ownership facts that
   its removal guard needs. The `./advanced` intent builders add `reference.attach`
   (`intent.node.attachReference`, `intent.edge.attachReference`); a live attach publishes
   through `warp.as(writer).execute()`, and an attach on an owner that the write does not

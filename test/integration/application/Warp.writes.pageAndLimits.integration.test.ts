@@ -17,9 +17,9 @@ import WriteReceiptSummary from '../../helpers/WriteReceiptSummary.ts';
 
 /**
  * #1077 page and limit witnesses, each with the whole-state traps armed: the sweep's page of
- * pending attempts at its 64th and 65th record, the outcome ledger's bucket of 64 finalized
- * sequences at its 64th and 65th, and the `execute` byte ceilings, where an oversized intent is
- * refused before anything is written.
+ * pending attempts at an injected page of 2 and at its 64th and 65th record, the outcome
+ * ledger's bucket of 64 finalized sequences at its 64th and 65th, and the `execute` byte
+ * ceilings, where an oversized intent is refused before anything is written.
  */
 let traps: WholeStateTraps | null = null;
 
@@ -37,6 +37,8 @@ function armTraps(): WholeStateTraps {
 const PAGE_TIMEOUT_MS = 300_000;
 /** The page the issue names, written out so a changed constant fails these witnesses, not moves them. */
 const PAGE = 64;
+/** The sweep page a test composes in place of `SWEEP_LIMIT` (#1341). */
+const INJECTED_PAGE = 2;
 
 /** Grants every write with a budget of `bytes` descriptor bytes, so a test can sit on the ceiling. */
 class ByteBudgetAccess extends WarpAccessPort {
@@ -109,21 +111,31 @@ describe('the sweep page of pending attempts and the outcome ledger bucket', () 
     expect(SEQUENCE_BUCKET).toBe(PAGE);
   });
 
-  it('finishes 64 settled attempts in one sweep, into one ledger bucket', { timeout: PAGE_TIMEOUT_MS }, async () => {
+  /*
+   * Invariant: one sweep finishes at most its page of pending attempts, and the next sweep finishes
+   * the rest. A page of 2 over 3 attempts falsifies it as well as 64 over 65 (#1341): a sweep that
+   * ignores its page leaves no attempt after the first sweep, and one that stops early leaves more.
+   */
+  it('finishes an injected page of 2 of 3 settled attempts in one sweep, and the third in the next', async () => {
     const path = await repository();
-    const commits = await settledUnfinalized(path, PAGE);
+    const commits = await settledUnfinalized(path, INJECTED_PAGE + 1);
     const armed = armTraps();
-    expect(attemptRefs(path)).toHaveLength(PAGE);
 
-    await openSwept(path);
+    await openSwept(path, { sweepPage: INJECTED_PAGE });
+    expect(attemptRefs(path)).toHaveLength(1);
 
+    await openSwept(path, { sweepPage: INJECTED_PAGE });
     expect(attemptRefs(path)).toEqual([]);
-    expect(ledgerBuckets(path)).toHaveLength(1);
     const answered = await reconciledAll(await open(path));
     expect(answered.map(({ kind, commit }) => `${kind}:${String(commit)}`).sort()).toEqual(commits.map((commit) => `retained:${commit}`).sort());
     expect(armed.hits).toEqual([]);
   });
 
+  /*
+   * The production page and the ledger bucket at the one edge that needs their real size: the first
+   * sweep finishes 64 attempts into one full bucket (what the dropped 64-attempt case showed), and
+   * the second finishes the 65th into a second bucket.
+   */
   it('leaves the 65th settled attempt to the next sweep, which rotates the ledger into a second bucket', { timeout: PAGE_TIMEOUT_MS }, async () => {
     const path = await repository();
     const commits = await settledUnfinalized(path, PAGE + 1);

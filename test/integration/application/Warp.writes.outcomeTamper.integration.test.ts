@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { IndeterminateWriteReceipt, RetainedWriteReceipt, UnretainedWriteReceipt, type WriteReceipt } from '../../../index.ts';
 import CustodyIndeterminate from '../../../src/domain/services/custody/CustodyIndeterminate.ts';
@@ -17,8 +17,10 @@ import ObservationCustodyCborCodec from '../../../src/infrastructure/adapters/Ob
 import WriteAttemptRecordCodec from '../../../src/infrastructure/adapters/WriteAttemptRecordCodec.ts';
 import WriteOutcomeLedgerEntry from '../../../src/infrastructure/adapters/WriteOutcomeLedgerEntry.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
-import { GRAPH, attemptRefs, disposeWarpFixtures, git, open, repository, retained, tip } from '../../helpers/WarpWriteFixture.ts';
+import { GRAPH, attemptRefs, disposeWarpFixtures, git, open, retained, tip } from '../../helpers/WarpWriteFixture.ts';
+import WarpWriteSeed from '../../helpers/WarpWriteSeed.ts';
 import WriteRecoveryCustody from '../../helpers/WriteRecoveryCustody.ts';
+import type { WarpCompositionOverrideOptions } from '../../../testing.ts';
 
 /**
  * #1074 review F-11, over real Git and git-cas custody: an outcome ledger entry altered after a
@@ -74,17 +76,39 @@ async function refusalOf(answer: Promise<unknown>): Promise<unknown> {
 
 /** A retained write after a first one, so the writer's chain holds another real commit. */
 async function retainedWrite(path: string): Promise<{ readonly attempt: string; readonly earlier: string }> {
-  retained(await (await open(path, { clock })).as('alice').execute(intent.node.add({ subject: 'first' })));
+  retained(await executedOnce(path, { clock }, 'first'));
   const earlier = tip(path, 'alice') ?? '';
   git(path, ['update-ref', '-d', LEDGER]);
-  const receipt = retained(await (await open(path, { clock })).as('alice').execute(intent.node.add({ subject: 'second' })));
+  const receipt = retained(await executedOnce(path, { clock }, 'second'));
   return { attempt: receipt.coordinate.toString().split(':')[2] ?? '', earlier };
 }
 
+/** Alice adds `subject` through a Warp that is closed again before this returns, so a seed copies a closed repository. */
+async function executedOnce(path: string, overrides: WarpCompositionOverrideOptions, subject: string): Promise<WriteReceipt> {
+  const warp = await open(path, overrides);
+  try {
+    return await warp.as('alice').execute(intent.node.add({ subject }));
+  } finally {
+    await warp.close();
+  }
+}
+
+/*
+ * Immutable seeds, each built once and copied for each test (#1341). Invariant: each test starts
+ * from the same repository state its own build would make, and no test sees another's changes.
+ * The copy holds the same refs, ledger and custody objects, so the attempt ids and commits a seed
+ * returns name the same records in every copy.
+ */
+const RETAINED = new WarpWriteSeed(retainedWrite);
+const REPORTED = new WarpWriteSeed(reportedWrite);
+
+afterAll(async () => {
+  await Promise.all([RETAINED.dispose(), REPORTED.dispose()]);
+});
+
 describe('an altered outcome ledger entry is refused (#1074 review F-11)', () => {
   it('answers the untouched entry as retained', async () => {
-    const path = await repository();
-    const { attempt } = await retainedWrite(path);
+    const { path, seeded: { attempt } } = await RETAINED.copy();
 
     expect(retained(await (await open(path, { clock })).as('alice').reconcile(attempt)).coordinate.toString()).toContain(attempt);
   });
@@ -95,8 +119,7 @@ describe('an altered outcome ledger entry is refused (#1074 review F-11)', () =>
     ['cause: retained to a settlement conflict', 'outcome', (finalized: FinalizedWriteAttempt): FinalWriteOutcome => new UnretainedWriteOutcome({ commit: retainedOf(finalized).commit, retention: 'settlement-conflict' })],
     ['variant: retained to unpublished', 'outcome', (): FinalWriteOutcome => new UnpublishedWriteOutcome('stale-predecessor')],
   ])('refuses an entry whose %s was altered', async (_label, claim, alter) => {
-    const path = await repository();
-    const { attempt, earlier } = await retainedWrite(path);
+    const { path, seeded: { attempt, earlier } } = await RETAINED.copy();
     tamper(path, (finalized) => alter(finalized, earlier));
 
     const warp = await open(path, { clock });
@@ -120,8 +143,7 @@ function chosenConflict(path: string): void {
 
 describe('a ledger entry altered to a settlement conflict with races it chose (#1074 review F-27(1))', () => {
   it('is never answered as a final receipt with those races: it stays indeterminate, naming the chain-verified commit, after reopening', async () => {
-    const path = await repository();
-    const { attempt } = await retainedWrite(path);
+    const { path, seeded: { attempt } } = await RETAINED.copy();
     const commit = tip(path, 'alice');
     chosenConflict(path);
 
@@ -161,9 +183,9 @@ async function answerOf(path: string, attempt: string): Promise<string> {
 
 /** A second write whose settle custody never acknowledged: its receipt names the attempt, and its record is marked reported with the real commit. */
 async function reportedWrite(path: string): Promise<{ readonly attempt: string; readonly earlier: string; readonly real: string; readonly ref: string }> {
-  retained(await (await open(path, { clock })).as('alice').execute(intent.node.add({ subject: 'first' })));
+  retained(await executedOnce(path, { clock }, 'first'));
   const earlier = tip(path, 'alice') ?? '';
-  const receipt = await (await open(path, { clock, wrapCustody: settleUnacknowledged })).as('alice').execute(intent.node.add({ subject: 'second' }));
+  const receipt = await executedOnce(path, { clock, wrapCustody: settleUnacknowledged }, 'second');
   if (!(receipt instanceof UnretainedWriteReceipt) || receipt.attempt === null) {
     throw new Error(`expected a repeatable unretained receipt, got ${receipt.constructor.name}`);
   }
@@ -173,8 +195,7 @@ async function reportedWrite(path: string): Promise<{ readonly attempt: string; 
 
 describe('a pending record whose commit was altered is never settled with it (#1074 review F-25)', () => {
   it('control: an unaltered reported record reconciles to the real commit', async () => {
-    const path = await repository();
-    const { attempt, real } = await reportedWrite(path);
+    const { path, seeded: { attempt, real } } = await REPORTED.copy();
 
     expect(await answerOf(path, attempt)).toBe(`RetainedWriteReceipt:${real}`);
   });
@@ -185,8 +206,7 @@ describe('a pending record whose commit was altered is never settled with it (#1
     // A commit Git cannot read verifies nothing, so the answer names none.
     ['a commit the repository does not hold', (): string => 'f'.repeat(40), (): string => 'none'],
   ])('answers indeterminate, never settling, on every ask and after reopening, for a record naming %s', async (_label, altered, named) => {
-    const path = await repository();
-    const { attempt, earlier, real, ref } = await reportedWrite(path);
+    const { path, seeded: { attempt, earlier, real, ref } } = await REPORTED.copy();
     rewritePending(path, ref, { commit: altered(earlier) });
 
     expect(await answerOf(path, attempt)).toBe(`IndeterminateWriteReceipt:${named(real)}`);
