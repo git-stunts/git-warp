@@ -916,24 +916,21 @@ that the maintainer accepted for this release
   `BudgetExhaustedObservationReceipt`, never with a complete one. The table of nodes to expand
   (which holds the visited set and the pending frontier) lives in the session across pages. Each
   entry costs one record of the session's budget, so the record budget bounds the table. A
-  traversal reads an edge's label and ends from the edge key, so an edge the label filter
-  excludes costs no record, and with `BOTH` an edge already emitted from its other end is not
-  read again.
-  The access port sees the whole aperture: the `WarpReadRequest` of a traversal names the origin
-  as `subject` and a `TraversalAperture` as the new `aperture` field (origin, `maxDepth`,
-  `direction`, `labels`), on every page. A grant of it discloses every edge that aperture
-  admits, with its depth, and nothing outside it. `WarpReadGrant` has a new optional
-  `aperture`: the aperture the port authorizes. Without one, the grant authorizes the aperture
-  the request named. The read evaluates the effective aperture, the requested aperture
-  intersected with the authorized one, only when that intersection is the whole request. When
-  the grant authorizes less (a smaller depth, fewer directions, other labels or another origin),
-  the read is refused before it reads anything, with the cause
-  `access-denied: the grant authorizes less than the requested traversal aperture`. A
+  traversal uses the edge key to skip an excluded edge's own record. Shared adjacency
+  records can still be read and charged. With `BOTH`, the walk skips the edge record if
+  it has already emitted the edge from its other end.
+  On every page, the access port receives the origin as `subject` and the whole
+  `TraversalAperture` as `aperture` (origin, `maxDepth`, `direction`, `labels`).
+  A traversal requires a `WarpTraversalReadGrant` with a valid policy aperture. A
+  `WarpReadGrant` permits only non-traversal reads. The traversal is refused before
+  expansion if the policy aperture fails to cover the request. Label-restricted traversal
+  grants are refused because shared adjacency charges can disclose excluded structure.
+  Caller label filters remain available under grants that authorize every label. A
   continuation that asks another origin, depth, direction or label filter is refused with
   `continuation-binding-mismatch`. An invalid aperture throws `TraversalApertureError`
   (`E_TRAVERSAL_APERTURE`, a subclass of `OpticQuestionError`). The package root adds the
-  values `TraversalAperture`, `TraversalDirection` and `EdgeLabelFilter` and the type
-  `TraversalBounds`. A reusable test witness checks the pagination transparency law, which says
+  values `TraversalAperture`, `TraversalDirection`, `EdgeLabelFilter` and
+  `WarpTraversalReadGrant`, and the type `TraversalBounds`. A reusable test witness checks the pagination transparency law, which says
   that the readings of every page joined in order are the same at page sizes 1, 10 and 100. The
   tests apply it to traversal and edgesAround.
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It

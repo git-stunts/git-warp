@@ -5,7 +5,8 @@ import { compareStrings } from '../utils/StringComparison.ts';
  * The edge labels a traversal follows (#1052, traversal ruling 2): every label (`ALL`), or a
  * set of labels. Equivalent lists have one canonical form, sorted and without repeats, so they
  * give one question identity. A traversal reads the label from the edge's key, so an edge the
- * filter excludes costs no record.
+ * filter excludes needs no edge record. Traversal still charges the shared adjacency
+ * records used to find the key.
  */
 export default class EdgeLabelFilter {
   static readonly ALL: EdgeLabelFilter = new EdgeLabelFilter(null);

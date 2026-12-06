@@ -160,3 +160,9 @@ describe('TraversalQuestion', () => {
     expect(() => new TraversalQuestion(aperture, 5)).toThrow(PageSizeError);
   });
 });
+
+describe('the JavaScript TraversalDirection constructor', () => {
+  it('refuses a direction outside the three public values', () => {
+    expect(() => Reflect.construct(TraversalDirection, ['sideways', ['sideways']])).toThrow(TraversalApertureError);
+  });
+});

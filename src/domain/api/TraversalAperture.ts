@@ -11,6 +11,8 @@ export type TraversalBounds = {
   readonly labels?: readonly string[];
 };
 
+const CREATE_APERTURE = Symbol('create traversal aperture');
+
 type ApertureFields = {
   readonly origin: string;
   readonly maxDepth: number;
@@ -33,7 +35,7 @@ function requireDepth(maxDepth: number): number {
 }
 
 function requireDirection(direction: TraversalDirection): TraversalDirection {
-  if (!(direction instanceof TraversalDirection)) {
+  if (direction !== TraversalDirection.OUT && direction !== TraversalDirection.IN && direction !== TraversalDirection.BOTH) {
     throw new TraversalApertureError('A traversal direction must be TraversalDirection.OUT, IN or BOTH');
   }
   return direction;
@@ -48,22 +50,33 @@ function requireDirection(direction: TraversalDirection): TraversalDirection {
  * aperture, the one it authorizes.
  */
 export default class TraversalAperture {
-  readonly origin: string;
+  readonly #origin: string;
   readonly maxDepth: number;
   readonly direction: TraversalDirection;
   readonly labels: EdgeLabelFilter;
 
-  private constructor(fields: ApertureFields) {
-    this.origin = fields.origin;
+  private constructor(create: typeof CREATE_APERTURE, fields: ApertureFields) {
+    if (create !== CREATE_APERTURE) {
+      throw new TraversalApertureError('Use TraversalAperture.of to create a traversal aperture');
+    }
+    this.#origin = fields.origin;
     this.maxDepth = fields.maxDepth;
     this.direction = fields.direction;
     this.labels = fields.labels;
     Object.freeze(this);
   }
 
+  static is(aperture: TraversalAperture | undefined): aperture is TraversalAperture {
+    return aperture instanceof TraversalAperture && #origin in aperture;
+  }
+
+  get origin(): string {
+    return this.#origin;
+  }
+
   /** The aperture from `origin` within `bounds`, in canonical form. */
   static of(bounds: TraversalBounds & { readonly origin: string }): TraversalAperture {
-    return new TraversalAperture({
+    return new TraversalAperture(CREATE_APERTURE, {
       origin: requireOrigin(bounds.origin),
       maxDepth: requireDepth(bounds.maxDepth),
       direction: requireDirection(bounds.direction ?? TraversalDirection.OUT),
@@ -92,7 +105,7 @@ export default class TraversalAperture {
     if (this.origin !== other.origin || direction === null) {
       return null;
     }
-    return new TraversalAperture({
+    return new TraversalAperture(CREATE_APERTURE, {
       origin: this.origin,
       maxDepth: Math.min(this.maxDepth, other.maxDepth),
       direction,

@@ -48,8 +48,7 @@ const ONE_RECORD = 1;
  * edgesAround, `out` and then `in`), member by member in ordinal order (by writer, then
  * counter), and opens each directory leaf, block, address page, edge record and other
  * endpoint's record only when it reaches it, so a page costs what it reads and never loads the
- * whole neighbourhood. The rule decides from an edge's key, before any record, whether the walk
- * reads it. An edge added by several writers has one member per writer; it is emitted once, at
+ * whole neighbourhood. The rule decides from an edge's key whether the walk reads the edge record. An edge added by several writers has one member per writer; it is emitted once, at
  * its first member. Each present edge is one `OpticEdgeReading`.
  */
 export default class ConeNeighbourhoodPager extends ReadPager<ConeNeighbourhoodCursor> {

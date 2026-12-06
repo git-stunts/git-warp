@@ -10,9 +10,12 @@ import type ObserverIdentity from '../../api/ObserverIdentity.ts';
 import type Purpose from '../../api/Purpose.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
 import WarpReadGrant from '../../api/WarpReadGrant.ts';
+import WarpTraversalReadGrant from '../../api/WarpTraversalReadGrant.ts';
 import WarpReadRequest from '../../api/WarpReadRequest.ts';
 import WarpAccessDenied from '../../api/WarpAccessDenied.ts';
 import OpticQuestionError from '../../errors/OpticQuestionError.ts';
+import TraversalApertureError from '../../errors/TraversalApertureError.ts';
+import WarpReadGrantError from '../../errors/WarpReadGrantError.ts';
 import nullLogger from '../../utils/nullLogger.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
@@ -39,6 +42,8 @@ import ReadAccounting from '../../api/ReadAccounting.ts';
 import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
 const BINDING_MISMATCH = 'continuation-binding-mismatch';
+const TRAVERSAL_GRANT_REQUIRED = 'access-denied: traversal requires an explicit valid aperture grant';
+const LABEL_RESTRICTED_GRANT = 'access-denied: traversal grants restricted by edge label are unavailable';
 const APERTURE_NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
 
 export type ConeReadRequest = {
@@ -50,6 +55,8 @@ export type ConeReadRequest = {
   readonly continuation?: PageContinuation | null;
   readonly onSettled?: () => void;
 };
+
+type ReadGrant = WarpReadGrant | WarpTraversalReadGrant;
 
 /** One read before access decides it. */
 type AdmissionRead = {
@@ -63,7 +70,7 @@ type AdmissionRead = {
 type GrantedRead = {
   readonly request: WarpReadRequest;
   readonly question: AnswerableQuestion;
-  readonly grant: WarpReadGrant;
+  readonly grant: ReadGrant;
   readonly receipt: ObservationReceipts;
   readonly resumed: ReadPageSession | null;
 };
@@ -71,7 +78,7 @@ type GrantedRead = {
 type ExactRun = {
   readonly request: WarpReadRequest;
   readonly question: ExactQuestion;
-  readonly grant: WarpReadGrant;
+  readonly grant: ReadGrant;
   readonly cone: ConeLaneBasis;
   readonly basis: ConeBasis;
   readonly receipt: ObservationReceipts;
@@ -122,7 +129,7 @@ export default class ConeReadExecutor {
    * what its session spent before it. Every traversal page, first or resumed, is refused here,
    * before the basis is touched, unless its grant authorizes the whole requested aperture.
    */
-  async #admitted(read: AdmissionRead): Promise<OpticReceipt | { readonly grant: WarpReadGrant; readonly resumed: ReadPageSession | null }> {
+  async #admitted(read: AdmissionRead): Promise<OpticReceipt | { readonly grant: ReadGrant; readonly resumed: ReadPageSession | null }> {
     const resumed = this.#resumed(read.continuation, read.request);
     if (resumed instanceof ReadPageRefusal) {
       return read.receipt.refused(resumed.cause, resumed.spent);
@@ -132,12 +139,16 @@ export default class ConeReadExecutor {
   }
 
   /** The grant of a read, or its refusal, which carries `spent`: what a resumed session spent before it. */
-  async #authorized(read: AdmissionRead, spent: ReadAccounting | null): Promise<WarpReadGrant | OpticReceipt> {
-    const grant = await this.#access.authorizeRead(read.request);
-    if (!(grant instanceof WarpReadGrant)) {
-      return read.receipt.refused(deniedCause(grant), spent);
+  async #authorized(read: AdmissionRead, spent: ReadAccounting | null): Promise<ReadGrant | OpticReceipt> {
+    try {
+      const decision = await this.#access.authorizeRead(read.request);
+      return authorizedGrant(read, decision, spent);
+    } catch (error) {
+      if (read.question instanceof TraversalQuestion && (error instanceof WarpReadGrantError || error instanceof TraversalApertureError)) {
+        return read.receipt.refused(TRAVERSAL_GRANT_REQUIRED, spent);
+      }
+      throw error;
     }
-    return authorizesAperture(read.question, grant) ? grant : read.receipt.refused(APERTURE_NOT_AUTHORIZED, spent);
   }
 
   /** Ends every pagination session: a later resume is refused without reading. */
@@ -182,7 +193,7 @@ export default class ConeReadExecutor {
   }
 
   /** What one page needs under `grant`, the grant access gave this read: the first one, or a resume's new one. */
-  #pageRun(page: { readonly question: PagedOpticQuestion; readonly grant: WarpReadGrant; readonly receipt: ObservationReceipts; readonly first: WarpReadRequest }): SessionPageRun {
+  #pageRun(page: { readonly question: PagedOpticQuestion; readonly grant: ReadGrant; readonly receipt: ObservationReceipts; readonly first: WarpReadRequest }): SessionPageRun {
     const { question, grant, receipt, first } = page;
     return {
       pageSize: question.pageSize, grant: grant.budget, sessions: this.#sessions, receipt,
@@ -290,14 +301,24 @@ function answerable(question: OpticQuestion): question is AnswerableQuestion {
   return ConeExactReader.answers(question) || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
 }
 
-/**
- * Whether `grant` authorizes everything `question` asks. Only a traversal names an aperture:
- * its grant must authorize the whole requested aperture (requested ∩ authorized = requested).
- */
-function authorizesAperture(question: AnswerableQuestion, grant: WarpReadGrant): boolean {
-  return !(question instanceof TraversalQuestion) || new EffectiveAperture(question.aperture, grant.aperture).evaluable() !== null;
+function authorizedGrant(read: AdmissionRead, decision: ReadGrant | WarpAccessDenied, spent: ReadAccounting | null): ReadGrant | OpticReceipt {
+  if (decision instanceof WarpAccessDenied) {
+    return read.receipt.refused(`access-denied: ${decision.cause}`, spent);
+  }
+  if (read.question instanceof TraversalQuestion) {
+    const refusal = traversalRefusal(read.question, decision);
+    return refusal === null ? decision : read.receipt.refused(refusal, spent);
+  }
+  return decision instanceof WarpReadGrant ? decision : read.receipt.refused('access-denied: the access boundary gave no grant', spent);
 }
 
-function deniedCause(decision: WarpAccessDenied | WarpReadGrant): string {
-  return `access-denied: ${decision instanceof WarpAccessDenied ? decision.cause : 'the access boundary gave no grant'}`;
+function traversalRefusal(question: TraversalQuestion, grant: ReadGrant): string | null {
+  if (!WarpTraversalReadGrant.is(grant)) {
+    return TRAVERSAL_GRANT_REQUIRED;
+  }
+  if (grant.aperture.labels.labels !== null) {
+    // Selection records are shared across labels. Refuse before their costs can disclose excluded adjacency.
+    return LABEL_RESTRICTED_GRANT;
+  }
+  return new EffectiveAperture(question.aperture, grant.aperture).evaluable() === null ? APERTURE_NOT_AUTHORIZED : null;
 }
