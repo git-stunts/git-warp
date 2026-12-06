@@ -7,9 +7,9 @@ export type SeededCopy<T> = { readonly path: string; readonly seeded: T };
 /**
  * A repository built once per test file and never changed afterwards (#1341). Each test gets
  * its own copy, so a test that alters its repository cannot reach another test. The build
- * must close every Warp it opens before it returns, so the copy is of a closed repository,
- * and what it returns must name only repository content (refs, commits, attempt ids), which
- * a copy keeps.
+ * can open Warps through the fixture's `open`, which closes them before copying the
+ * repository. What the build returns must name only repository content (refs, commits,
+ * attempt ids), which a copy keeps.
  */
 export default class WarpWriteSeed<T> {
   readonly #build: (path: string) => Promise<T>;
@@ -21,8 +21,13 @@ export default class WarpWriteSeed<T> {
 
   /** A fresh copy of the seed; the first call builds the seed. */
   async copy(): Promise<SeededCopy<T>> {
-    this.#built ??= this.#seeded();
-    const { path, seeded } = await this.#built;
+    const building = this.#built ??= seedRepository(this.#build);
+    const { path, seeded } = await building.catch((error) => {
+      if (this.#built === building) {
+        this.#built = null;
+      }
+      throw error;
+    });
     return { path: await copiedRepository(path), seeded };
   }
 
@@ -33,10 +38,5 @@ export default class WarpWriteSeed<T> {
     if (built !== null) {
       await rm((await built).path, { recursive: true, force: true });
     }
-  }
-
-  async #seeded(): Promise<{ readonly path: string; readonly seeded: T }> {
-    const path = await seedRepository();
-    return { path, seeded: await this.#build(path) };
   }
 }
