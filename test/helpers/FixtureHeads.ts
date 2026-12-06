@@ -18,6 +18,15 @@ export default class FixtureHeads {
 
   /** `count` distinct root commits, one fast-import for all, and no ref left behind. */
   write(path: string, count: number): string[] {
+    return this.#import(path, count).split('\n');
+  }
+
+  /** One root commit. Fast-import prints one mark for the one commit. */
+  writeOne(path: string): string {
+    return this.#import(path, 1);
+  }
+
+  #import(path: string, count: number): string {
     const first = this.#next;
     this.#next += count;
     const commands = Array.from({ length: count }, (_unused, index) => [
@@ -27,6 +36,6 @@ export default class FixtureHeads {
     const marks = Array.from({ length: count }, (_unused, index) => `get-mark :${index + 1}`);
     const script = `${[...commands, 'reset refs/warp-local/fixture-heads', '', ...marks, 'done'].join('\n')}\n`;
     return execFileSync('git', ['fast-import', '--quiet', '--done'], { cwd: path, encoding: 'utf8', input: script, maxBuffer: OUTPUT_BUFFER_BYTES })
-      .trim().split('\n');
+      .trim();
   }
 }

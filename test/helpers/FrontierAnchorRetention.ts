@@ -41,7 +41,7 @@ export async function commitsAddedByOneChangedHead(opened: OpenedCustody, path: 
   const before = heads.write(path, writers);
   await retained(opened, basisTree(path, 'before', before));
   const after = [...before];
-  after[writers - 1] = heads.write(path, 1)[0] ?? '';
+  after[writers - 1] = heads.writeOne(path);
   const changed = basisTree(path, 'after', after);
   const identity = await attempt(opened, changed);
   const counted = commitCount(path);

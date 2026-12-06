@@ -91,7 +91,7 @@ describe('frontier anchors over random writer counts near 4,096 (#1197, section 
     const before = fixtureHeads.write(path, writers);
     await retained(opened, basisTree(path, 'fuzz-before', before));
     const after = [...before];
-    after[rng.nextInt(0, writers)] = fixtureHeads.write(path, 1)[0] ?? '';
+    after[rng.nextInt(0, writers)] = fixtureHeads.writeOne(path);
     const changed = basisTree(path, 'fuzz-after', after);
     const identity = await attempt(opened, changed);
     const counted = commitCount(path);
