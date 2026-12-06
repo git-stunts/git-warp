@@ -638,12 +638,13 @@ layout that this build does not read. A write to that lane then throws
 `E_CONE_LAYOUT_UNSUPPORTED` and stores nothing. Reads through that head also
 refuse. Layout 8 replaces the unreleased layout 7 without a compatibility reader.
 
-This procedure rebuilds the layout-7 **lane head**. Use it on an independent
-offline copy of the repository. Keep the original repository and its refs
-available. The procedure archives the live lane head and pins verbatim
-copies of the retained and strand basis refs. It can rebuild the lane head
-while those bases still point to layout 7. Reads of those old bases still
-give `E_CONE_LAYOUT_UNSUPPORTED`.
+Preserve the ref named in the error. A refusal during retained enumeration can
+name the whole retained ring. This archive-first procedure rebuilds the
+layout-7 **lane head**. Use it on an independent offline copy of the repository.
+Keep the original repository and its refs available. The procedure archives the
+live lane head and pins verbatim copies of the retained and strand basis refs.
+It can rebuild the lane head while those bases still point to layout 7. Reads
+of those old bases still give `E_CONE_LAYOUT_UNSUPPORTED`.
 
 Set `REHEARSAL` to the copy's repository path and `LANE` to the lane name. Move
 the old head to a recovery ref and pin the retained and strand basis trees
@@ -678,12 +679,13 @@ evidence=$(git -C "$REHEARSAL" for-each-ref \
 
 Open the copy with the layout-8 build and run an existing live bounded read on
 the lane. The ordinary lane advance rebuilds the cone from the writer chains and
-publishes the new derived head after the fold completes. Check the result and
-confirm that writer refs and custody evidence still resolve. Compare the
-retained and strand refs to their recovery copies. If interrupted after the
-transaction, keep the recovery refs and repeat the live read. The writer
-chains are still available for the next fold. Keep the original repository
-and the recovery refs until the recovered copy is verified.
+publishes the new derived head after the fold completes. If the lane has no
+writer tips, the read can serve the empty basis without publishing a head.
+Check the result and confirm that writer refs and custody evidence still
+resolve. Compare the retained and strand refs to their recovery copies. If
+interrupted after the transaction, keep the recovery refs and repeat the live
+read. The writer chains are still available for the next fold. Keep the original
+repository and the recovery refs until the recovered copy is verified.
 
 A manifest pin made in layout 7 stays bound to that layout. Resolving it against
 the layout-8 manifest gives `E_RETAINED_MANIFEST_MISMATCH`. After checking the

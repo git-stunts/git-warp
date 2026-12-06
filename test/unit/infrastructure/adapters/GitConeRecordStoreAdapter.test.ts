@@ -28,6 +28,7 @@ import { chunkOf, directoryRoots, entryOfChunk } from '../../../helpers/selectio
 import { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 
 const LANE = 'events';
+const ARCHIVE_FIRST_GUIDANCE = /^(?!.*\bdelete\b).*archive-first cone layout recovery procedure/u;
 
 /** The envelope plumbing's own classifier throws when a Git command meets a held lock file. */
 function locked(): GitRepositoryLockedError {
@@ -289,7 +290,8 @@ describe('GitConeRecordStoreAdapter', () => {
     const layout = await history.writeBlob(marker);
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layout}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({
-      code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { layout: marker },
+      code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { lane: LANE, ref: HEAD, layout: marker },
+      message: expect.stringMatching(ARCHIVE_FIRST_GUIDANCE),
     });
   });
 });
@@ -346,6 +348,21 @@ describe('GitConeRecordStoreAdapter strand heads, retained bases and dropped hea
     const retained = await store.readRetainedBases(LANE);
     expect(retained.map((stored) => stored.revision)).toEqual([first.revision, second.revision]);
     expect(retained[1]?.basis.equals(second.basis)).toBe(true);
+  });
+
+  it('directs an unsupported retained basis to archive-first layout recovery', async () => {
+    const { history, store } = await fixture();
+    const otherLayout = new GitConeRecordStoreAdapter({
+      history, codec: new CborCodec(), random: new SequenceRandomPort(), directory: new SelectionDirectoryLayout(2),
+    });
+    const basis = await otherLayout.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    if (basis === null) { throw new Error('publication lost'); }
+    await otherLayout.retainBasis(LANE, basis);
+
+    await expect(store.readRetainedBases(LANE)).rejects.toMatchObject({
+      code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { lane: LANE, ref: RETAINED, layout: otherLayout.recordLayout() },
+      message: expect.stringMatching(ARCHIVE_FIRST_GUIDANCE),
+    });
   });
 
   it('bounds the retained bases to the most recent captures', async () => {
