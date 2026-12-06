@@ -49,6 +49,7 @@ describe('CI Node test lanes', () => {
     expect(scale).toContain('\n  workflow_dispatch:\n');
     expect(scale).not.toContain('pull_request');
     expect(WORKFLOW).not.toContain('test:scale');
+    expect(WORKFLOW).not.toContain('test/scale');
     for (const lane of ['test:integration:shard', 'test:integration:convergence', 'test:integration:attachment-bats', 'test:coverage:ci']) {
       expect(packageJson.scripts[lane]).not.toContain('test/scale');
     }
