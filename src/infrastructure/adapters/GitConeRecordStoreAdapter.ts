@@ -405,8 +405,8 @@ async function trieTreeEntries(history: ConeTrieHistory, treeOid: string): Promi
 
 function layoutUnsupported(head: BasisLocation, marker: string | null): ConeRecordError {
   return new ConeRecordError(
-    `Cone basis head ${head.ref} uses a record trie layout this version does not read; `
-    + 'delete it to rebuild it from the writer chains',
+    `A cone basis opened through ${head.ref} uses a record trie layout this version does not read. `
+    + 'Preserve the existing refs. See the archive-first cone layout recovery procedure in the Operations guide.',
     { code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { lane: head.lane, ref: head.ref, layout: marker ?? '(unmarked)' } },
   );
 }
