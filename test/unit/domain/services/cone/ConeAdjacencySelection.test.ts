@@ -4,7 +4,7 @@ import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryPage, { SELECTION_DIRECTORY_PAGE_SIZE } from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
+import SelectionDirectoryRoot from '../../../../../src/domain/retained/SelectionDirectoryRoot.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeDotClaim from '../../../../../src/domain/services/cone/ConeDotClaim.ts';
@@ -27,6 +27,8 @@ import Patch from '../../../../../src/domain/types/Patch.ts';
 import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
+import { planeDifferences, selectionPlane, type SelectionPlane } from '../../../../helpers/coneSelectionFolds.ts';
+import { referenceDirectory } from '../../../../helpers/selectionLeafChunks.ts';
 
 const V1 = SelectionGeometry.chunks();
 let shas = 0;
@@ -62,8 +64,10 @@ async function foldEach(store: InMemoryConeRecordStore, entries: readonly PatchE
 
 const keysOf = (records: readonly ConeRecord[]): string[] => records.map((record) => record.key().toString()).sort();
 const blockKey = (index: SelectionIndex, dot: Dot): string => OrdinalBitmapBlock.emptyOfOrdinal(index, edgeOrdinal(dot), V1).key().toString();
-const directoryKey = (index: SelectionIndex, pageIndex = 0): string =>
-  ConeRecordKey.forSelectionDirectoryPage({ index, set: 'edge', pageIndex }).toString();
+/** The directory records of `index` when it lists only the chunk of `dot`, its block 0 marked: a tail, or a root, a leaf and an empty tail. */
+const directoryOf = (index: SelectionIndex, dot: Dot, liveBlocks = 1n): ConeRecord[] =>
+  referenceDirectory(index, 'edge', [new SelectionDirectoryEntry({ chunk: OrdinalBitmapBlock.emptyOfOrdinal(index, edgeOrdinal(dot), V1).chunk, liveBlocks })]);
+const directoryKeys = (index: SelectionIndex, dot: Dot): string[] => keysOf(directoryOf(index, dot));
 const out = (nodeId: string): SelectionIndex => SelectionIndex.adjacency('out', nodeId);
 const into = (nodeId: string): SelectionIndex => SelectionIndex.adjacency('in', nodeId);
 
@@ -77,10 +81,10 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     ]);
     const selection = (staged[1] ?? []).filter((record) => record.key().family === 'selection');
     expect(keysOf(selection)).toEqual([
-      blockKey(LIVENESS_INDEX, dot), directoryKey(LIVENESS_INDEX),
-      blockKey(out('a'), dot), directoryKey(out('a')),
-      blockKey(into('b'), dot), directoryKey(into('b')),
-      blockKey(SelectionIndex.label('knows'), dot), directoryKey(SelectionIndex.label('knows')),
+      blockKey(LIVENESS_INDEX, dot), ...directoryKeys(LIVENESS_INDEX, dot),
+      blockKey(out('a'), dot), ...directoryKeys(out('a'), dot),
+      blockKey(into('b'), dot), ...directoryKeys(into('b'), dot),
+      blockKey(SelectionIndex.label('knows'), dot), ...directoryKeys(SelectionIndex.label('knows'), dot),
     ].sort());
     expect((staged[1] ?? []).map((record) => record.key().family).sort()).toEqual(['dot', 'edge', ...selection.map(() => 'selection')]);
   });
@@ -161,9 +165,9 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     }
   });
 
-  it('selects the live edges of a label across writers, chunks and directory pages', async () => {
+  it('selects the live edges of a label across writers, chunks and directory leaves', async () => {
     const store = new InMemoryConeRecordStore();
-    const writers = Array.from({ length: SELECTION_DIRECTORY_PAGE_SIZE + 2 }, (_unused, position) => `w${String(position).padStart(4, '0')}`);
+    const writers = Array.from({ length: 258 }, (_unused, position) => `w${String(position).padStart(4, '0')}`);
     const far = new Dot('w0000', 2 ** 16 + 5);
     const entries = [
       entry('w0000', [node('hub', 'w0000', 1)]),
@@ -176,33 +180,35 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     expect(new Set(label.edgeKeys)).toEqual(new Set([
       ...writers.map((_writer, position) => encodeEdgeKey(`n${String(position)}`, 'hub', 'tag')), encodeEdgeKey('hub', 'n0', 'tag'),
     ]));
-    const pages = label.recordKeys.filter((key) => key.family === 'selection')
-      .map((key) => key.toString()).filter((key) => key === directoryKey(SelectionIndex.label('tag'), 1));
-    expect(pages).toHaveLength(1);
+    // The read opens the root, then every leaf it lists and the tail.
+    const tagRoot = ConeRecordKey.forSelectionDirectoryRoot({ index: SelectionIndex.label('tag'), set: 'edge' });
+    const stored = (await store.readRecords(root, [tagRoot])).get(tagRoot);
+    expect(stored).toBeInstanceOf(SelectionDirectoryRoot);
+    const leafKeys = stored instanceof SelectionDirectoryRoot ? stored.leafKeys().map((key) => key.toString()) : [];
+    expect(leafKeys.length).toBeGreaterThan(2);
+    const opened = new Set(label.recordKeys.map((key) => key.toString()));
+    expect([tagRoot.toString(), ...leafKeys].filter((key) => !opened.has(key))).toEqual([]);
     const incoming = await new ConeReader(store).neighbourhoodRecords(root, 'hub');
     expect(incoming.edges).toHaveLength(writers.length + 1);
-    const stored = (await store.readRecords(root, [ConeRecordKey.forSelectionDirectoryPage({ index: into('hub'), set: 'edge', pageIndex: 1 })]))
-      .get(ConeRecordKey.forSelectionDirectoryPage({ index: into('hub'), set: 'edge', pageIndex: 1 }));
-    expect(stored).toBeInstanceOf(SelectionDirectoryPage);
   });
 
-  it('round-trips adjacency and label blocks and directory pages through the record codec', () => {
+  it('round-trips adjacency and label blocks and directory records through the record codec', () => {
     const codec = new ConeRecordCborCodec(new CborCodec());
     const dot = new Dot('w1', 7);
     for (const index of [out('a'), into('a'), SelectionIndex.label('knows')]) {
       const block = OrdinalBitmapBlock.emptyOfOrdinal(index, edgeOrdinal(dot), V1).withOrdinal(edgeOrdinal(dot));
-      const page = new SelectionDirectoryPage({ index, set: 'edge', pageIndex: 0, entries: [new SelectionDirectoryEntry({ chunk: block.chunk, liveBlocks: 1n })] });
-      const [decodedBlock, decodedPage] = [codec.decode(codec.encode(block)), codec.decode(codec.encode(page))];
+      const decodedBlock = codec.decode(codec.encode(block));
       expect(decodedBlock instanceof OrdinalBitmapBlock && decodedBlock.equals(block)).toBe(true);
-      expect(decodedPage instanceof SelectionDirectoryPage && decodedPage.equals(page)).toBe(true);
+      for (const record of directoryOf(index, dot)) {
+        expect(codec.encode(codec.decode(codec.encode(record)))).toEqual(codec.encode(record));
+      }
     }
   });
 
   it('fails closed when a directory marks a block that is absent or has no members', async () => {
     const store = new InMemoryConeRecordStore();
     const empty = OrdinalBitmapBlock.emptyOfOrdinal(out('a'), edgeOrdinal(new Dot('w1', 3)), V1);
-    const page = new SelectionDirectoryPage({ index: out('a'), set: 'edge', pageIndex: 0, entries: [new SelectionDirectoryEntry({ chunk: empty.chunk, liveBlocks: 1n })] });
-    const absent = await store.writeRecords(ConeRoot.empty(), [page]);
+    const absent = await store.writeRecords(ConeRoot.empty(), directoryOf(out('a'), new Dot('w1', 3)));
     await expect(new ConeSelectionReader(store).liveEdges(absent, out('a'))).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
     const hollow = await store.writeRecords(absent, [empty]);
     await expect(new ConeReader(store).neighbourhoodRecords(hollow, 'a')).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
@@ -213,9 +219,8 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     const store = new InMemoryConeRecordStore();
     const dot = new Dot('w1', 3);
     const block = OrdinalBitmapBlock.emptyOfOrdinal(out('a'), edgeOrdinal(dot), V1).withOrdinal(edgeOrdinal(dot));
-    const page = new SelectionDirectoryPage({ index: out('a'), set: 'edge', pageIndex: 0, entries: [new SelectionDirectoryEntry({ chunk: block.chunk, liveBlocks: 1n })] });
     const dots = ConeDotPage.empty('edge', 'w1', 0).withClaim(3, ConeDotClaim.none().withOwner(encodeEdgeKey('a', 'b', 'x')));
-    const corrupt = await store.writeRecords(ConeRoot.empty(), [block, page, dots]);
+    const corrupt = await store.writeRecords(ConeRoot.empty(), [block, ...directoryOf(out('a'), dot), dots]);
     await expect(new ConeSelectionReader(store).liveEdges(corrupt, out('a'))).rejects.toMatchObject({
       code: 'E_CONE_RECORD_CORRUPT', message: 'Selection index names an edge whose record is absent',
     });
@@ -226,8 +231,7 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     const dot = new Dot('w1', 3);
     const { root } = await foldEach(store, [entry('w1', [node('a', 'w1', 1), node('b', 'w1', 2), edge('b', 'a', 'x', dot)])]);
     const forged = OrdinalBitmapBlock.emptyOfOrdinal(out('a'), edgeOrdinal(dot), V1).withOrdinal(edgeOrdinal(dot));
-    const page = new SelectionDirectoryPage({ index: out('a'), set: 'edge', pageIndex: 0, entries: [new SelectionDirectoryEntry({ chunk: forged.chunk, liveBlocks: 1n })] });
-    const corrupt = await store.writeRecords(root, [forged, page]);
+    const corrupt = await store.writeRecords(root, [forged, ...directoryOf(out('a'), dot)]);
     await expect(new ConeReader(store).neighbourhoodRecords(corrupt, 'a')).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
   });
 
@@ -238,20 +242,14 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
       entry('w3', [new EdgeRemove({ from: 'a', to: 'b', label: 'x', observedDots: [Dot.encode(new Dot('w1', 3))] })]),
     ];
     const orders = [[0, 1, 2], [2, 1, 0], [1, 2, 0]];
-    const planes: Array<Map<string, OrdinalBitmapBlock | SelectionDirectoryPage>> = [];
+    const planes: SelectionPlane[] = [];
     for (const order of orders) {
       const store = new InMemoryConeRecordStore();
       const { root } = await foldEach(store, order.map((position) => patches[position]).filter((patch) => patch !== undefined));
-      planes.push(new Map(store.allRecords(root).flatMap((record) =>
-        (record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryPage ? [[record.key().toString(), record]] : []))));
+      planes.push(selectionPlane(store, root));
     }
     for (const plane of planes.slice(1)) {
-      expect([...plane.keys()].sort()).toEqual([...(planes[0]?.keys() ?? [])].sort());
-      for (const [key, record] of plane) {
-        const first = planes[0]?.get(key);
-        expect(first !== undefined && (first instanceof OrdinalBitmapBlock ? record instanceof OrdinalBitmapBlock && first.equals(record)
-          : record instanceof SelectionDirectoryPage && first.equals(record)), key).toBe(true);
-      }
+      expect(planeDifferences(plane, planes[0] ?? new Map())).toEqual([]);
     }
   });
 });

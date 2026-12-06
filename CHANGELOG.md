@@ -223,6 +223,15 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The npm release workflow packs and publishes public workspace packages from
+  the root release tag and verifies each workspace version before publishing the
+  root package ([#519](https://github.com/git-stunts/git-warp/issues/519)).
+
+- The documentation topology gate checks that the [public page catalog](docs/topics/catalog.yaml)
+  covers the live corpus, that listed pages and source files exist, that required metadata is
+  non-empty, and that page types and freshness policy values are recognized. The planned
+  freshness gate uses this inventory to check paths and selected count claims
+  ([#669](https://github.com/git-stunts/git-warp/issues/669), [#419](https://github.com/git-stunts/git-warp/issues/419)).
 - The public-surface scanner and the publish build's declaration prune no longer
   type-check the files in TypeScript's own library directory. They still type-check
   every package and dependency declaration, also one that carries a `no-default-lib`
@@ -880,8 +889,9 @@ that the maintainer accepted for this release
   snapshot that a later page can exceed; a continuation from another `Warp` reports the
   default of one page with zero records. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
   the `bytes` limit does not end it. A page reads the node record, then for each direction it
-  walks the directory pages, blocks and address pages of the node's adjacency selection index,
-  each when it reaches it, and reads each address page at most once per page. A member is one
+  reads the root and the tail of the node's adjacency selection directory (two records), then
+  walks the leaves the root lists, the blocks and the address pages, each when it reaches it, and
+  reads each address page at most once per page. A member is one
   add-dot. The page reads one edge record for each reached member and each edge that the member
   names, so it can read the same edge record more than once: each reached member that names an
   edge reads that edge's record. An edge that W writers added has one member for each writer,
@@ -890,13 +900,16 @@ that the maintainer accepted for this release
   the record of a removed edge. It does not read
   the record of an incoming self-loop. It reads one endpoint record for each live edge it
   reaches at that edge's first add-dot, except a self-loop. A page that has emitted its full
-  size walks on to the next member to tell a continued page from a complete one. This
-  read-ahead is 0 to 4 records: the next directory page of the direction, the first `in`
-  directory page, the next block, and that member's address page. It is 4 when the page's last
-  edge ends a full `out` directory page: a directory whose entry count is a multiple of 256
-  ends with an empty page, and the walk reads that page, then the first `in` directory page,
-  its first block and that member's address page. It is 0 when the member that gave the last
-  reading names another edge, or when the last reading ends a non-full `in` directory page. So
+  size walks on to the next edge position to tell a continued page from a complete one. This
+  read-ahead has no fixed bound, and it charges every record it reads. It is 0 when the member
+  that gave the last reading names another edge, or when the last reading is the last `in`
+  member, because the tail is the last leaf. Otherwise the walk reads, only until it reaches a
+  member that names an edge: the `in` root and tail when the `out` walk ends (2 records, and
+  nothing more when the node has no `in` directory), each listed leaf it enters, each block, and
+  each member's address page unless the page already read it. So it is 0 to 2 within one leaf,
+  2 or 3 into the next listed leaf, and 2 to 5 into the `in` directory. A listed leaf whose
+  entries mark no live block, and a member that names no edge of the index, add the records the
+  walk reads for them. So
   when the budget holds exactly the records of a full page, that page ends budget-exhausted,
   with no continuation, if its read-ahead needs at least one record; if it needs none, the page
   completes. An invalid page size
@@ -984,6 +997,32 @@ that the maintainer accepted for this release
   deletion of the lane's clone-local cone refs as layout 4. No published release wrote layout 5.
   A revert does not undo layout 6: older code refuses a layout-6 head, so a revert needs the same
   deletion.
+- Store each selection directory in content-defined leaves under one root
+  ([#1292](https://github.com/git-stunts/git-warp/issues/1292), #816 slice S3a, #1281 ruling C2).
+  Dense pages of 256 entries by rank are gone. A chunk ends a leaf when the first 4 bits of its
+  BLAKE3 boundary route are zero, so a leaf holds 16 entries on average. The root lists the leaf
+  ends, and the tail records whether a root exists. A new entry rewrites its own leaf, and also
+  the new leaf and the root when it is itself a boundary. A mask change rewrites one leaf. No
+  other leaf moves, whatever the number of entries. The root grows with the directory (about 8 KB
+  with 4,096 generated writer ids), and about 1 new entry in 16 rewrites it. In a directory with a
+  root, a lost root, tail or listed leaf, or a leaf that lists an entry of another leaf, refuses
+  with `E_CONE_RECORD_CORRUPT`; a directory without a root that lost its tail reads as empty. One
+  directory record must decode under the cone record bound (5 MiB, 1,000,000 items): a root holds
+  at most 73,842 ends with 64-character writer ids, about 1.18 million entries. A fold that would
+  publish a larger root or leaf returns `E_CONE_DIRECTORY_CAPACITY` (receipt reason
+  `cone_directory_capacity`) and publishes nothing; the patch stays in its writer chain, and a
+  retry or a rebuild of the cone basis meets the same limit. Ordinary workloads do not reach it, but
+  a writer chain with gapped dot counters can, through sync; #1344 tracks a directory of more than
+  one level. A full read of one directory opens more, smaller records: at 4,097 entries, 244
+  records and 215,071 bytes against 17 pages and 181,405 bytes. The hub
+  diagnostics fall by about 99%: a newcomer that sorts first at the writer limit writes 3,314
+  bytes against 545,650. The mean of 4,096 successive newcomers falls from 273,660.4 to 4,705.3
+  bytes per write. Every representative workload stays within 0.5% of its net write: F1 +0.45%,
+  `history-8w` +0.17%, `margins` +0.45% and `edge-upsert` +0.36%. The ledger reports the root
+  costs apart from the leaf costs. The record trie moves to layout 7. Every read and write of a
+  lane whose cone head is in layout 6 refuses with `E_CONE_LAYOUT_UNSUPPORTED`, and the head needs
+  the same deletion of the lane's clone-local cone refs. No published release wrote layout 6. A
+  revert does not undo layout 7, so a revert needs the same deletion.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
   `warp.as(writer).execute(intent)`: cone writes through persisted observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns
@@ -1042,6 +1081,9 @@ that the maintainer accepted for this release
   the recorded allocation provenance in v21.0.0. See
   `docs/migrations/v21/README.md`
   ([#1015](https://github.com/git-stunts/git-warp/issues/1015)).
+- Git Warp can run `git repack --geometric=2 -d` through its pinned Git plumbing.
+  A Docker integration test verifies that the command reduces the pack count
+  and keeps every object readable ([#1100](https://github.com/git-stunts/git-warp/issues/1100)).
 
 ### Fixed
 

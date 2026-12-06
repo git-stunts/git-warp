@@ -19,13 +19,17 @@ import { EventId } from '../../domain/utils/EventId.ts';
 import { compareStrings } from '../../domain/utils/StringComparison.ts';
 import { requireAdmittedEvent } from '../../domain/services/cone/ConeRecordValidation.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
+import MessageCodecError from '../../domain/errors/MessageCodecError.ts';
+import ConeRecordOverBound from '../../domain/services/cone/ConeRecordOverBound.ts';
+import { DEFAULT_DECODE_BOUND, requireBoundedCbor } from '../codecs/CborCodec.ts';
 import { decodeConcurrency, encodeConcurrency } from './ConeConcurrencyCborWire.ts';
-import { decodeSelectionRecord, encodeSelectionRecord } from './ConeSelectionCborWire.ts';
+import { decodeSelectionRecord, encodeSelectionRecord, type SelectionRecord } from './ConeSelectionCborWire.ts';
 import { decodeReferenceRecord, encodeReferenceRecord } from './ConeReferenceCborWire.ts';
 import GraphReferenceCborCodec from './GraphReferenceCborCodec.ts';
 import ConeReferenceRecord from '../../domain/services/cone/ConeReferenceRecord.ts';
 import OrdinalBitmapBlock from '../../domain/retained/OrdinalBitmapBlock.ts';
-import SelectionDirectoryPage from '../../domain/retained/SelectionDirectoryPage.ts';
+import SelectionDirectoryLeaf from '../../domain/retained/SelectionDirectoryLeaf.ts';
+import SelectionDirectoryRoot from '../../domain/retained/SelectionDirectoryRoot.ts';
 
 const EVENT_WIRE = z.tuple([z.number(), z.string(), z.string(), z.number()]).nullable();
 const PROPS_WIRE = z.array(z.tuple([z.string(), EVENT_WIRE, z.unknown()]));
@@ -59,6 +63,9 @@ const UNPROVEN_WIRE = z.object({
   code: z.string(), message: z.string(),
 });
 
+/** The code of a refusal by the write-side decode-bound check. */
+const OVER_BOUND = 'E_CONE_RECORD_OVER_BOUND';
+
 type EventWire = z.infer<typeof EVENT_WIRE>;
 type OriginWire = z.infer<typeof ORIGIN_WIRE>;
 type AdmissionIndexRecord = ConeAdmissionTally | ConeAdmissionRecord | ConeUnprovenAdmissionRecord;
@@ -83,8 +90,27 @@ export default class ConeRecordCborCodec {
     return this.#codec.encode(record instanceof ConeReferenceRecord ? encodeReferenceRecord(record, this.#references) : encodeRecord(record, this.#codec));
   }
 
+  /**
+   * Why `decode` would refuse the encoding of `record`, or null when it
+   * reads back (#1292 F-1). The check and `decode` use one bound,
+   * `DEFAULT_DECODE_BOUND`, whichever codec is injected. Any throw of the
+   * check other than its own refusal is a defect, and is rethrown as it is.
+   */
+  overBound(record: ConeRecord): ConeRecordOverBound | null {
+    const bytes = this.encode(record);
+    try {
+      requireBoundedCbor(bytes, (reason) => new MessageCodecError(reason, { code: OVER_BOUND, context: { reason } }), DEFAULT_DECODE_BOUND);
+    } catch (error) {
+      if (error instanceof MessageCodecError && error.code === OVER_BOUND) {
+        return new ConeRecordOverBound({ key: record.key(), encodedBytes: bytes.byteLength, reason: error.message });
+      }
+      throw error;
+    }
+    return null;
+  }
+
   decode(bytes: Uint8Array): ConeRecord {
-    const raw = this.#codec.decode<unknown>(bytes);
+    const raw = this.#codec.decodeWithin<unknown>(bytes, DEFAULT_DECODE_BOUND);
     const record = decodeReferenceRecord(raw, this.#references) ?? decodeElement(raw, this.#codec) ?? decodeIndexRecord(raw);
     if (record === null) {
       throw corrupt('does not decode as a cone record');
@@ -111,8 +137,8 @@ function encodeRecord(record: Exclude<ConeRecord, ConeReferenceRecord>, codec: C
   return isSelectionRecord(record) ? encodeSelectionRecord(record) : encodePage(record);
 }
 
-function isSelectionRecord(record: ConeRecord): record is OrdinalBitmapBlock | SelectionDirectoryPage {
-  return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryPage;
+function isSelectionRecord(record: ConeRecord): record is SelectionRecord {
+  return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryLeaf || record instanceof SelectionDirectoryRoot;
 }
 
 function encodePage(record: ConeDotPage | AdmissionIndexRecord): object {

@@ -5,7 +5,7 @@ import type { ProvenanceReadHost } from '../../../src/domain/services/controller
 import { createEmptyState } from '../../../src/domain/services/JoinReducer.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
-import { createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
+import { createWarpGraphMockPersistence as createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
 
 const READINGS_DOC = 'docs/READINGS_AND_OPTICS.md';
 

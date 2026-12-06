@@ -22,6 +22,9 @@ import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
 import StoredConeBasis from '../../../../src/domain/services/cone/StoredConeBasis.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
+import SelectionDirectoryLeaf from '../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
+import { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import { entryOfChunk, writerChunks } from '../../../helpers/selectionLeafChunks.ts';
 
 const LANE = 'events';
 
@@ -249,7 +252,19 @@ describe('GitConeRecordStoreAdapter', () => {
       + 'ordinal liveness selection blocks of 1024 ordinals in chunks of 65536\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutFive}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
-    expect(CONE_TRIE_LAYOUT).toContain('layout 6: ');
+    expect(CONE_TRIE_LAYOUT).toContain('layout 7: ');
+  });
+
+  it('refuses a layout-6 head, which keeps rank-addressed directory pages instead of content-defined leaves (#1292), before v21.0.0', async () => {
+    // No release wrote layout 6 (v20.0.0 has no cone store), so the M3 ruling allows the manual cone-ref deletion.
+    const { history, plumbing, store } = await fixture();
+    const published = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    const frontier = (await plumbing.execute({ args: ['rev-parse', `${published?.revision ?? ''}:frontier`] })).trim();
+    const layoutSix = await history.writeBlob('git-warp cone record trie\nlayout 6: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+      + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages\n');
+    await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutSix}\tlayout`]));
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
+    expect(CONE_TRIE_LAYOUT).toContain('content-defined leaves');
   });
 });
 
@@ -413,7 +428,8 @@ describe('GitConeRecordStoreAdapter host failures (#1079)', () => {
     const forged = ConeRoot.at(await history.writeTree([`040000 tree ${family}\tn`]));
     await expect(store.readRecords(forged, [ConeRecordKey.forNode('b')])).rejects.toMatchObject({ name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT' });
     const defect = new TypeError('a decoder defect');
-    vi.spyOn(CborCodec.prototype, 'decode').mockImplementationOnce(() => { throw defect; });
+    // Cone records decode under the bound the write check uses (#1292 F-15), through `decodeWithin`.
+    vi.spyOn(CborCodec.prototype, 'decodeWithin').mockImplementationOnce(() => { throw defect; });
     await expect(store.readRecords(forged, [ConeRecordKey.forNode('b')])).rejects.toBe(defect);
   });
 
@@ -504,5 +520,26 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
     });
 
     await expect(store.publishBasis(HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER), null)).rejects.toThrow('disk full');
+  });
+});
+
+describe('GitConeRecordStoreAdapter decode bound on write (#1292 F-1)', () => {
+  const longWriter = `w${'x'.repeat(63)}`;
+  const tail = (count: number): SelectionDirectoryLeaf => new SelectionDirectoryLeaf({
+    index: LIVENESS_INDEX, set: 'node', end: null, rooted: false,
+    entries: writerChunks(longWriter, count, 'interior').map((chunk) => entryOfChunk(chunk)),
+  });
+
+  it('reports a directory record that its own reader would refuse, and passes one it reads back', async () => {
+    const { store } = await fixture();
+    const small = tail(1);
+    expect(store.recordOverBound(small)).toBeNull();
+    const root = await store.writeRecords(ConeRoot.empty(), [small]);
+    expect((await store.readRecords(root, [small.key()])).records()).toHaveLength(1);
+    // 70,000 entries of a 64-character writer id encode past the 5 MiB decode bound.
+    const over = store.recordOverBound(tail(70_000));
+    expect(over?.key.equals(small.key())).toBe(true);
+    expect(over?.reason).toContain('encoded byte length');
+    expect(over?.encodedBytes).toBeGreaterThan(5 * 1024 * 1024);
   });
 });

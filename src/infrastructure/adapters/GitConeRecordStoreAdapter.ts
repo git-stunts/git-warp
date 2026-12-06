@@ -7,6 +7,7 @@ import type ConeBasisHead from '../../domain/services/cone/ConeBasisHead.ts';
 import ConeOwnedReferenceMark from '../../domain/services/cone/ConeOwnedReferenceMark.ts';
 import type { ConeRecord } from '../../domain/services/cone/ConeRecord.ts';
 import type ConeRecordKey from '../../domain/services/cone/ConeRecordKey.ts';
+import type ConeRecordOverBound from '../../domain/services/cone/ConeRecordOverBound.ts';
 import ConeRecordSnapshot from '../../domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../domain/services/cone/StoredConeBasis.ts';
@@ -63,12 +64,15 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
  * layout number: no release has written a cone trie, and no basis written
  * before the family existed can hold a reference, because no fold wrote a
  * `ReferenceAttach` until then. An absent `g` directory reads as no reference.
- * The `owned-references` mark of a basis tree (#1310) belongs to layout 6 on
- * the same grounds: an absent mark reads as no owned fact, and a closed fold
- * never wrote an owned fact, because it refuses an owned attach.
+ * Layout 6 bases store each selection directory as dense pages of 256 entries
+ * (#816 P1) instead of content-defined leaves under a root (#1292), so a read
+ * over them would find no directory and read every index as empty.
+ * A layout 7 basis can hold the optional `owned-references` mark (#1310).
+ * An absent mark reads as no owned fact. A closed fold refuses owned attaches.
  */
-export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 6: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
-  + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages\n';
+export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 7: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+  + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
+  + 'selection directories in content-defined leaves of 16 entries on average under a root\n';
 /** Captured bases a clone keeps reachable under its retained ref, most recent first to survive. */
 export const CONE_RETAINED_BASES = 64;
 const RETAINED_DIRECTORY = 'r';
@@ -82,7 +86,7 @@ type RetainedEntry = { readonly sequence: number; readonly revision: string };
 type BasisLocation = { readonly ref: string; readonly lane: string };
 
 /**
- * Stores cone records as a Git tree trie (layout 6). The records root holds
+ * Stores cone records as a Git tree trie (layout 7). The records root holds
  * one directory per family (`n`, `e`, `d`, `i`, `s`, `g`); each is an adaptive 16-way
  * trie on the record key's BLAKE3 route (`GitConeRecordTrie`), with record
  * blobs named by their full route.
@@ -143,6 +147,10 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
       }
     }
     return new ConeRecordSnapshot(records);
+  }
+
+  override recordOverBound(record: ConeRecord): ConeRecordOverBound | null {
+    return this.#records.overBound(record);
   }
 
   override async writeRecords(root: ConeRoot, records: readonly ConeRecord[]): Promise<ConeRoot> {

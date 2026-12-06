@@ -6,6 +6,7 @@ import MintId from '../../crdt/MintId.ts';
 import type ConeFrontier from './ConeFrontier.ts';
 import type { ConeRecord } from './ConeRecord.ts';
 import type ConeRecordKey from './ConeRecordKey.ts';
+import type ConeRecordOverBound from './ConeRecordOverBound.ts';
 import ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import type ConeRoot from './ConeRoot.ts';
 import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
@@ -88,6 +89,11 @@ export default class ConeFoldSession {
       const record = this.#known.get(key.toString()) ?? null;
       return record === null ? [] : [record];
     }));
+  }
+
+  /** Why the store's reader would refuse `record`, or null when it reads back (#1292 F-1). */
+  overBound(record: ConeRecord): ConeRecordOverBound | null {
+    return this.#store.recordOverBound(record);
   }
 
   /**

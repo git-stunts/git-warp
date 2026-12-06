@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import type { Warp } from '../../../index.ts';
+import { WARP_SUPPORT_LIMITS, WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
+import { MAX_WRITER_ID_LENGTH } from '../../../src/domain/utils/RefLayout.ts';
 import ConeBasis from '../../../src/domain/services/cone/ConeBasis.ts';
 import ConeFrontier from '../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
@@ -53,6 +55,7 @@ describe(`the writer limit through lowering and custody, on ${LIMIT} distinct wr
   let seeds: readonly string[];
   /** Writers the frontier of the next write's basis is widened to, counting the ones really folded; 0 widens nothing. */
   let frontierSize = 0;
+  let oversizedFrontier: ConeFrontier | undefined;
   const transitions: string[] = [];
 
   /** The published basis, widened to `frontierSize` writers and stored as a tree custody can read. */
@@ -61,7 +64,7 @@ describe(`the writer limit through lowering and custody, on ${LIMIT} distinct wr
     for (let index = 0; positions.size < frontierSize; index += 1) {
       positions.set(`seed-${index}`, new ConeWriterPosition(seeds[index] ?? '', 1));
     }
-    const frontier = new ConeFrontier(positions);
+    const frontier = oversizedFrontier ?? new ConeFrontier(positions);
     return new StoredConeBasis(new ConeBasis(real.basis.root, frontier), storedWith(path, real.revision, frontier));
   }
 
@@ -85,6 +88,8 @@ describe(`the writer limit through lowering and custody, on ${LIMIT} distinct wr
 
   beforeEach(() => {
     transitions.length = 0;
+    frontierSize = 0;
+    oversizedFrontier = undefined;
   });
 
   afterAll(async () => {
@@ -136,6 +141,39 @@ describe(`the writer limit through lowering and custody, on ${LIMIT} distinct wr
     expect(newcomer.repairHints.map((hint) => hint.code)).toEqual(['reuse_writer_id']);
     expect(transitions).toEqual([]);
     expect(fixture.attemptRefs(path)).toEqual([]);
+  }, CASE_TIMEOUT_MS);
+
+  it('refuses a new writer before custody when the stored frontier exceeds the production byte limit (#1267)', async () => {
+    const defaultWarp = await fixture.openSwept(path, {
+      clock: CLOCK,
+      wrapCustody: (custody) => new MeteredObservationCustody(custody, (transition, side) => transitions.push(`${transition}:${side}`)),
+    });
+    transitions.length = 0;
+    const seedHead = seeds[0];
+    if (seedHead === undefined) { throw new Error('A real seed commit is required'); }
+
+    // Membership and encoded bytes distinguish these entries. Use one real head because
+    // the admission refusal must occur before custody inspects or retains any head.
+    const writerCount = 40_500;
+    const position = new ConeWriterPosition(seedHead, 1);
+    const positions = new Map<string, ConeWriterPosition>();
+    for (let index = 0; index < writerCount; index += 1) {
+      const writerId = `s${String(index).padStart(MAX_WRITER_ID_LENGTH - 1, '0')}`;
+      positions.set(writerId, position);
+    }
+    const frontier = new ConeFrontier(positions);
+    expect(frontier.entries()).toHaveLength(writerCount);
+    expect(writerCount).toBeGreaterThan(WARP_WRITER_LIMIT);
+    expect(new ConeFrontierCborCodec(codec).encode(frontier).byteLength).toBeGreaterThan(WARP_SUPPORT_LIMITS.frontierBytes);
+    oversizedFrontier = frontier;
+
+    const writer = 'newcomer-past-byte-limit';
+    const receipt = fixture.unpublished(await defaultWarp.as(writer).execute(intent.node.add({ subject: 'refused' })));
+
+    expect(receipt.cause).toBe('writer-limit-reached');
+    expect(transitions).toEqual([]);
+    expect(fixture.attemptRefs(path)).toEqual([]);
+    expect(fixture.tip(path, writer)).toBeNull();
   }, CASE_TIMEOUT_MS);
 
   it(`retains a write by a writer already in a frontier of ${LIMIT + 1} distinct heads (#1197)`, async () => {

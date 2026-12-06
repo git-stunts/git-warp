@@ -3,7 +3,7 @@ import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../he
 import { encode } from '../../../src/infrastructure/codecs/CborCodec.ts';
 import { encodePatchMessage } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import { createEmptyState } from '../../../src/domain/services/JoinReducer.ts';
-import { createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
+import { createWarpGraphMockPersistence as createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
 
 /**
  * Creates a minimal schema:2 patch object.

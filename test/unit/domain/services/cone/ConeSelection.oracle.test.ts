@@ -6,15 +6,15 @@ import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../../../../src/domain/retained/OrdinalChunk.ts';
 import type SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryPage from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSession.ts';
 import ConeReader from '../../../../../src/domain/services/cone/ConeReader.ts';
 import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
-import ConeRecordKey, { type ConeDotSet } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import type { ConeDotSet } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
+import ConeSelectionDirectory from '../../../../../src/domain/services/cone/ConeSelectionDirectory.ts';
 import { decodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
@@ -106,22 +106,16 @@ function edgeIndexMembers(selection: readonly ConeRecord[]): Map<string, string[
   return new Map([...indexes].map(([index, members]) => [index, members.sort()]));
 }
 
-/** The plane as a selection reads it: each directory page in order, then each block its mask marks live. */
+/** The plane as a selection reads it: each directory entry in order, then each block its mask marks live. */
 async function readPlane(store: InMemoryConeRecordStore, root: ConeRoot, totals: Totals): Promise<Plane> {
   const live = new Set<string>();
   const chunks = new Set<string>();
   for (const kind of KINDS) {
-    for (let pageIndex = 0; ; pageIndex += 1) {
-      const key = ConeRecordKey.forSelectionDirectoryPage({ index: LIVENESS_INDEX, set: kind, pageIndex });
-      const page = (await store.readRecords(root, [key])).get(key);
-      if (!(page instanceof SelectionDirectoryPage)) {
-        break;
-      }
-      for (const entry of page.entries) {
-        chunks.add(entry.chunk.toString());
-        for (const ordinal of await liveOrdinals(store, root, entry)) {
-          live.add(`${kind}/${Dot.encode(ordinal.dot())}`);
-        }
+    const directory = await ConeSelectionDirectory.read(async (keys) => await store.readRecords(root, keys), { index: LIVENESS_INDEX, set: kind });
+    for (const entry of directory.entries) {
+      chunks.add(entry.chunk.toString());
+      for (const ordinal of await liveOrdinals(store, root, entry)) {
+        live.add(`${kind}/${Dot.encode(ordinal.dot())}`);
       }
     }
   }
