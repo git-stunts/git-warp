@@ -586,6 +586,31 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     expect(receipt.cause).toBe('E_CONE_RECORD_CORRUPT');
   });
 
+  it('refuses an incomplete ordered child reached after resuming a page', async () => {
+    const writers = writerIds(12);
+    const store = new WatchedStore(new SelectionDirectoryLayout(2));
+    const executor = over(edgesFrom(writers), store);
+    const question = new EdgesAroundQuestion('h', PageSize.of(1));
+    const initial = await page(executor, question);
+    expect(names(initial.readings)).toEqual(['h>n0']);
+    const firstResume = continued(initial.receipt);
+    expect(firstResume).not.toBeNull();
+    const [, ...later] = await orderedBuckets(store);
+    const bucket = later.find((candidate) => candidate.entries.length === 2);
+    if (bucket === undefined) { throw new Error('fixture must have a later bucket with two chunks'); }
+    const missingLastChunk = new SelectionDirectoryBucket(bucket.address, bucket.entries.slice(0, 1));
+    store.tamper = (key, snapshot) => key.equals(bucket.key()) ? snapshot.with([missingLastChunk]) : snapshot;
+
+    let resumed = await page(executor, question, firstResume);
+    for (let index = 0; index < writers.length; index += 1) {
+      const next = continued(resumed.receipt);
+      if (next === null) { break; }
+      resumed = await page(executor, question, next);
+    }
+    expect(resumed.receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(resumed.receipt.cause).toBe('E_CONE_RECORD_CORRUPT');
+  });
+
   it.each(['bucket', 'branch'])('fails before reading an ordered chunk whose hash %s omits its mask', async (shape) => {
     const store = new WatchedStore();
     const executor = over(edgesFrom([['alice', 'a'], ['bob', 'b']]), store);
