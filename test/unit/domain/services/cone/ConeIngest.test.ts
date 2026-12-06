@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import ConeCapturedBasisObstruction from '../../../../../src/domain/services/cone/ConeCapturedBasisObstruction.ts';
 import ConeContendedObstruction from '../../../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeIngest from '../../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeIngestAdvanced from '../../../../../src/domain/services/cone/ConeIngestAdvanced.ts';
@@ -20,6 +22,8 @@ import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import LaneConeScope from '../../../../../src/domain/services/cone/LaneConeScope.ts';
+import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
+import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
 
 const LANE = 'events';
 const HEAD_OF_LANE = ConeBasisHead.forLane(LANE);
@@ -111,6 +115,39 @@ describe('ConeIngest.advance', () => {
   it('needs at least one attempt', () => {
     const { store, feed } = fixture();
     expect(() => new ConeIngest({ store, feed, scope: new LaneConeScope(LANE), attempts: 0 })).toThrow('at least one attempt');
+  });
+});
+
+describe('ConeIngest.advanceCaptured', () => {
+  it('keeps the published basis when a captured writer range is unavailable', async () => {
+    const { store, feed, ingest } = fixture();
+    feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    await ingest.advance();
+    const published = await store.readBasis(HEAD_OF_LANE);
+    feed.append('w1', [new NodePropSet('a', 'k', 'captured')]);
+    const capture = await captureMemoryConeBasis(LANE, store, feed);
+    feed.diverged.add('w1');
+
+    expect(await ingest.advanceCaptured(capture)).toBeInstanceOf(ConeWriterDivergedObstruction);
+    expect(await store.readBasis(HEAD_OF_LANE)).toBe(published);
+  });
+
+  it('refuses a fold that fails to reach every captured tip', async () => {
+    const { store, feed, ingest } = fixture();
+    feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    await ingest.advance();
+    const published = await store.readBasis(HEAD_OF_LANE);
+    const absentTip = 'f'.repeat(40);
+    const capture = await CapturedConeBasis.of(new NodeCryptoAdapter(), LANE, {
+      seedRevision: published?.revision ?? null,
+      tips: new Map([['w1', absentTip]]),
+    });
+
+    const outcome = await ingest.advanceCaptured(capture);
+    expect(outcome).toMatchObject({ code: 'E_CONE_CAPTURED_BASIS' });
+    expect(outcome instanceof ConeCapturedBasisObstruction ? outcome.describe() : null)
+      .toBe('The authorized basis could not be reconstructed');
+    expect(await store.readBasis(HEAD_OF_LANE)).toBe(published);
   });
 });
 
