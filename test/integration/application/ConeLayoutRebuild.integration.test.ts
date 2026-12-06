@@ -10,16 +10,20 @@ import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalAddressResolver from '../../../src/domain/retained/OrdinalAddressResolver.ts';
 import OrdinalGeometry from '../../../src/domain/retained/OrdinalGeometry.ts';
 import RetainedGraphManifest from '../../../src/domain/retained/RetainedGraphManifest.ts';
+import SelectionDirectoryBranch from '../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
 import ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
 import { buildConeRetainedRef } from '../../../src/domain/utils/ConeRefLayout.ts';
+import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import GitConeRecordStoreAdapter, { CONE_TRIE_LAYOUT } from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import { composed, disposeWarpFixtures, git, GRAPH, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
-import { copyOf, disposeWriterChainSeeds } from '../../helpers/WriterChainSeed.ts';
+import { directoryRoots } from '../../helpers/selectionDirectoryFixtures.ts';
+import { appendChains, copyOf, disposeWriterChainSeeds, poolOf } from '../../helpers/WriterChainSeed.ts';
 
 const HEAD = ConeBasisHead.forLane(GRAPH);
 const ARCHIVE = `refs/warp-recovery/${GRAPH}/cone-head`;
@@ -183,4 +187,43 @@ it('rebuilds an unsupported lane head from real writer history while keeping evi
   expect(roots).toEqual([seed.basis.root.revision(), seed.basis.root.revision()]);
   expect(target(source, HEAD.ref())).toBe(legacyHead);
   expect(evidenceRefs(source)).toEqual(priorEvidence);
+}, 60_000);
+
+it('publishes the same Git records tree after opposite join orders cross a directory bucket boundary (#1347)', async () => {
+  const seed = await repository();
+  const warp = await open(seed);
+  retained(await warp.as('alice').execute(intent.node.add({ subject: 'seed' })));
+  await warp.close();
+
+  const source = await copyOf(seed);
+  const writers = poolOf(32);
+  await appendChains(source, writers);
+  const [hash, ordinal] = directoryRoots({ index: SelectionIndex.liveness(), set: 'node' });
+  const first = writers.slice(0, 16);
+  const second = writers.slice(16);
+  const roots: string[] = [];
+
+  for (const order of [[first, second], [second, first]]) {
+    const replica = await copyOf(seed);
+    for (const group of order) {
+      const refs = group.map((writer) => buildWriterRef(GRAPH, writer));
+      git(replica, ['fetch', '--quiet', '--no-tags', source, ...refs.map((ref) => `${ref}:${ref}`)]);
+      await withCone(replica, advance);
+    }
+    await withCone(replica, async (lane, store) => {
+      const basis = await advance(lane);
+      const snapshot = await store.readRecords(basis.root, [hash.key(), ordinal.key()]);
+      for (const address of [hash, ordinal]) {
+        const record = snapshot.get(address.key());
+        expect(record).toBeInstanceOf(SelectionDirectoryBranch);
+        if (!(record instanceof SelectionDirectoryBranch)) {
+          throw new Error('the replica did not cross the directory bucket capacity');
+        }
+        expect(record.chunkCount).toBe(33);
+      }
+    });
+    roots.push(git(replica, ['rev-parse', `${HEAD.ref()}:records`]));
+  }
+
+  expect(new Set(roots).size).toBe(1);
 }, 60_000);
