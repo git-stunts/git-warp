@@ -14,10 +14,10 @@ npm run test:scale
 ```
 
 The command runs every test under `test/scale/` in the COPY-based Docker
-image, with one worker. It needs no flag and no setting. No other test
-command runs these files: the unit runner selects `test/unit/`, the coverage
-runner selects its own list, and the integration lanes select
-`test/integration/`. `test/unit/scripts/ci-test-lanes.test.ts` checks this.
+image, with one worker. It needs no flag or setting. Pull request CI
+selects unit and integration tests and the coverage inventory without
+selecting `test/scale/`. The lane check covers the CI wiring. An unfiltered
+Vitest watch also discovers scale tests.
 
 The `Scale verification` workflow (`.github/workflows/scale.yml`) runs the
 lane every day at 05:17 UTC on the default branch. Once the workflow is
@@ -37,7 +37,7 @@ available on GitHub. Pull request CI does not run the scale lane.
 | Witness | Invariant | Pull request CI checks |
 | --- | --- | --- |
 | `test/scale/ObservationFrontierAnchors.scale.test.ts` | When the last of 70,000 writer heads changes, retaining the frontier adds 3 commits: one leaf anchor, one branch anchor and the carrier (#1197, D2). | The same invariant at 64 and 4,096 heads. |
-| `test/scale/IndexShardNodeLifecycleCeiling.scale.test.ts` | One lifecycle shard of 117,646 removed-node records (18,411,322 bytes) fits the production limit of 2,000,000 items, and 117,647 records are refused. | The same edge at an injected item limit that fits one record. |
+| `test/scale/IndexShardNodeLifecycleCeiling.scale.test.ts` | The encoder accepts a lifecycle shard of 117,646 removed-node records within its 2,000,000-item limit and refuses one with 117,647 records. The accepted encoding is 18,411,322 bytes and exceeds the writer’s separate 16 MiB limit. | The same edge at an injected item limit that fits one record. |
 
 ## Add a witness
 
