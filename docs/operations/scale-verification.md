@@ -20,15 +20,17 @@ runner selects its own list, and the integration lanes select
 `test/integration/`. `test/unit/scripts/ci-test-lanes.test.ts` checks this.
 
 The `Scale verification` workflow (`.github/workflows/scale.yml`) runs the
-lane every day at 05:17 UTC and on demand. To run it on demand, open the
-workflow on GitHub and select **Run workflow**, or run:
+lane every day at 05:17 UTC on the default branch. Once the workflow is
+available on the default branch, select **Run workflow** on GitHub and
+choose the branch to test. With the CLI, replace `BRANCH` with that branch:
 
 ```bash
-gh workflow run scale.yml --ref main
+gh workflow run scale.yml --ref BRANCH
 ```
 
-Run the lane before you merge a change to an invariant that a scale witness
-covers. A pull request does not run it.
+Before merging a change to a covered invariant, run the lane on the
+candidate branch. Use the local Docker command until the workflow is
+available on GitHub. Pull request CI does not run the scale lane.
 
 ## Witnesses in the lane
 
