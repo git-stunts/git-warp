@@ -3,7 +3,6 @@ import { intent } from '../../../advanced.ts';
 import { WarpAccessDenied, type Warp } from '../../../index.ts';
 import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import { KILL_POINTS, type KillPoint } from '../../helpers/KillingObservationCustody.ts';
-import { createRng } from '../../helpers/seededRng.ts';
 import { GRAPH, attemptRefs, disposeWarpFixtures, git, open, repository, tip } from '../../helpers/WarpWriteFixture.ts';
 import { runWriteChild, type WriteChildExit } from '../../helpers/WarpWriteChild.ts';
 import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
@@ -20,10 +19,22 @@ afterEach(async () => {
 });
 
 const WRITER = 'alice';
-/** Seed of the randomized kill-point run. The test prints it, so a failing run can be repeated. */
-const STRESS_SEED = 1077;
-const STRESS_ITERATIONS = 50;
-const STRESS_TIMEOUT_MS = 900_000;
+/**
+ * The kill points of the sequence run, one per child write; `null` lets the write finish.
+ * Invariant: whatever the earlier writes left behind, each write's kill point is reconciled as it
+ * would be alone, and every armed attempt turns stale once a later write lands. The shortest
+ * sequence that covers all 16 adjacent ordered pairs is a de Bruijn sequence of order 2 over
+ * {armed, published, settled, none}, with 17 steps (#1341). It holds two armed attempts before
+ * a landing and checks both during reconciliation. The seeded run of 50 random points that
+ * it replaces held the same 16 pairs, with
+ * repeats. The sequence ends on `armed`, so the run also checks an attempt that no later write
+ * overtakes, which the seeded run (ending on `none`) did not.
+ */
+const SEQUENCE: readonly (KillPoint | null)[] = [
+  'armed', 'armed', 'published', 'armed', 'settled', 'armed', null, 'published', 'published',
+  'settled', 'published', null, 'settled', 'settled', null, null, 'armed',
+];
+const SEQUENCE_TIMEOUT_MS = 600_000;
 const CRASH_TIMEOUT_MS = 120_000;
 
 /** Runs `use` on a freshly opened Warp, with the whole-state traps armed, and closes it. */
@@ -116,48 +127,67 @@ describe('a write process killed by SIGKILL after its attempt arms', () => {
 /** What the parent expects of one stress write, from its kill point. */
 type StressStep = { readonly index: number; readonly point: KillPoint | null };
 
-describe('randomized kill points across child-process writes', () => {
-  it(`reconciles every attempt of ${String(STRESS_ITERATIONS)} child writes killed at seeded random points`, { timeout: STRESS_TIMEOUT_MS }, async () => {
-    const rng = createRng(STRESS_SEED);
-    const choices: readonly (KillPoint | null)[] = [...KILL_POINTS, null];
-    const steps: StressStep[] = Array.from({ length: STRESS_ITERATIONS }, (_, index) => ({ index, point: rng.pick([...choices]) }));
-    console.log(`#1077 kill-point stress: seed=${String(STRESS_SEED)} points=${steps.map(({ point }) => point ?? 'none').join(',')}`);
-    const path = await repository();
-    const landed: string[] = [];
-    let armed: string[] = [];
+/** Each ordered pair of consecutive kill points in `points`, named once. */
+function consecutivePairs(points: readonly (KillPoint | null)[]): ReadonlySet<string> {
+  return new Set(points.slice(1).map((point, index) => `${points[index] ?? 'none'}>${point ?? 'none'}`));
+}
 
-    for (const { index, point } of steps) {
-      const exit = await runWriteChild({ path, writer: WRITER, kill: point, subjects: [`stress:${String(index)}`] });
-      if (point === null) {
-        expect(exit.code, exit.describe()).toBe(0);
-        const [receipt] = exit.receipts();
-        expect(receipt?.kind, exit.describe()).toBe('retained');
-        expect(receipt?.commit).toBe(tip(path, WRITER));
-        expect(exit.events.at(-1)?.hits).toEqual([]);
-        landed.push(receipt?.commit ?? '');
-      } else if (point === 'armed') {
-        const attempt = killedAttempt(exit, point);
-        expect(await reconciled(path, attempt)).toEqual(unresolved(attempt));
-        armed.push(attempt);
-        continue;
-      } else {
-        const attempt = killedAttempt(exit, point);
-        const recovered = await reconciled(path, attempt);
-        expect(recovered).toEqual(retainedAt(tip(path, WRITER)));
-        landed.push(recovered.commit ?? '');
-      }
-      // A write landed, so every attempt armed before it can no longer land.
-      for (const attempt of armed) {
-        expect(await reconciled(path, attempt)).toEqual(STALE);
-      }
-      armed = [];
-    }
+async function verifySequence(points: readonly (KillPoint | null)[]): Promise<void> {
+  const steps: StressStep[] = points.map((point, index) => ({ index, point }));
+  const path = await repository();
+  const landed: string[] = [];
+  let armed: string[] = [];
 
-    expect([...chainOf(path)].reverse()).toEqual(landed);
-    expect(new Set(landed).size).toBe(landed.length);
-    expect(attemptRefs(path)).toHaveLength(armed.length);
-    for (const attempt of armed) {
+  for (const { index, point } of steps) {
+    const exit = await runWriteChild({ path, writer: WRITER, kill: point, subjects: [`stress:${String(index)}`] });
+    if (point === null) {
+      expect(exit.code, exit.describe()).toBe(0);
+      const [receipt] = exit.receipts();
+      expect(receipt?.kind, exit.describe()).toBe('retained');
+      expect(receipt?.commit).toBe(tip(path, WRITER));
+      expect(exit.events.at(-1)?.hits).toEqual([]);
+      landed.push(receipt?.commit ?? '');
+    } else if (point === 'armed') {
+      const attempt = killedAttempt(exit, point);
       expect(await reconciled(path, attempt)).toEqual(unresolved(attempt));
+      armed.push(attempt);
+      continue;
+    } else {
+      const attempt = killedAttempt(exit, point);
+      const recovered = await reconciled(path, attempt);
+      expect(recovered).toEqual(retainedAt(tip(path, WRITER)));
+      landed.push(recovered.commit ?? '');
     }
+    // A write landed, so every attempt armed before it can no longer land.
+    for (const attempt of armed) {
+      expect(await reconciled(path, attempt)).toEqual(STALE);
+    }
+    armed = [];
+  }
+
+  expect([...chainOf(path)].reverse()).toEqual(landed);
+  expect(new Set(landed).size).toBe(landed.length);
+  expect(attemptRefs(path)).toHaveLength(armed.length);
+  for (const attempt of armed) {
+    expect(await reconciled(path, attempt)).toEqual(unresolved(attempt));
+  }
+}
+
+describe('kill points in every order across child-process writes', () => {
+  it('takes each ordered pair of kill points once', () => {
+    const choices = [...KILL_POINTS, null];
+    const expected = choices.flatMap((first) => choices.map((second) => `${first ?? 'none'}>${second ?? 'none'}`));
+
+    expect([...consecutivePairs(SEQUENCE)].sort()).toEqual(expected.sort());
+    expect(SEQUENCE).toHaveLength(expected.length + 1);
+    expect(SEQUENCE.at(-1)).toBe('armed');
+  });
+
+  it(`reconciles every attempt of ${String(SEQUENCE.length)} child writes killed in that order`, { timeout: SEQUENCE_TIMEOUT_MS }, async () => {
+    await verifySequence(SEQUENCE);
+  });
+
+  it('makes all three armed attempts stale after the next publication', { timeout: CRASH_TIMEOUT_MS }, async () => {
+    await verifySequence(['armed', 'armed', 'armed', 'published']);
   });
 });

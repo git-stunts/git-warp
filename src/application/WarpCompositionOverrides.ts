@@ -13,11 +13,13 @@ export type WarpCompositionOverrideOptions = {
   readonly limit?: number;
   /** The most writers a graph admits, in place of the production writer limit (#1329). */
   readonly writers?: number;
+  /** The most pending attempt records one sweep reads, in place of the production sweep page, `SWEEP_LIMIT` (#1341). */
+  readonly sweepPage?: number;
 };
 
 type OverrideFunction = NonNullable<WarpCompositionOverrideOptions['attempts' | 'clock' | 'wrapCustody']>;
 
-const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['attempts', 'clock', 'wrapCustody', 'limit', 'writers']);
+const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['attempts', 'clock', 'wrapCustody', 'limit', 'writers', 'sweepPage']);
 const OVERRIDES_CODE = 'E_WARP_COMPOSITION_OVERRIDES';
 
 /**
@@ -34,20 +36,23 @@ export default class WarpCompositionOverrides {
   readonly wrapCustody: ((custody: ObservationCustodyPort) => ObservationCustodyPort) | undefined;
   readonly limit: number | undefined;
   readonly writers: number | undefined;
+  readonly sweepPage: number | undefined;
 
   constructor(options: WarpCompositionOverrideOptions) {
     requirePlainOptions(options);
-    const { attempts, clock, wrapCustody, limit, writers } = options;
+    const { attempts, clock, wrapCustody, limit, writers, sweepPage } = options;
     requireFunction(attempts, 'attempts');
     requireFunction(clock, 'clock');
     requireFunction(wrapCustody, 'wrapCustody');
     requireCount(limit, 'limit');
     requireCount(writers, 'writers');
+    requireCount(sweepPage, 'sweepPage');
     this.attempts = attempts === undefined ? undefined : new MintedAttemptSource(attempts);
     this.clock = clock;
     this.wrapCustody = wrapCustody;
     this.limit = limit;
     this.writers = writers;
+    this.sweepPage = sweepPage;
     Object.freeze(this);
   }
 
@@ -67,7 +72,7 @@ export default class WarpCompositionOverrides {
 
 function requirePlainOptions(options: WarpCompositionOverrideOptions): void {
   if (!isPlainObject(options) || !Object.keys(options).every((key) => KNOWN_OPTIONS.has(key))) {
-    throw new WarpError('Composition overrides must be a plain object naming only attempts, clock, wrapCustody, limit and writers', OVERRIDES_CODE);
+    throw new WarpError('Composition overrides must be a plain object naming only attempts, clock, wrapCustody, limit, writers and sweepPage', OVERRIDES_CODE);
   }
 }
 

@@ -169,7 +169,7 @@ async function openPath(fields: {
   const probe = new WritePublicationProbe({ graph, history: new GitWritePublicationHistoryAdapter(git.history), messages: ports.commitMessageCodec });
   const settlement = new ConeWriteSettlement({ graph, custody, journal, ...(logger === undefined ? {} : { logger }) });
   const clock = overrides.clock ?? (() => Date.now());
-  const recovery = new ConeWriteRecovery({ graph, custody, journal, probe, settlement, clock });
+  const recovery = new ConeWriteRecovery({ graph, custody, journal, probe, settlement, clock, sweepLimit: overrides.sweepPage });
   const publisher = new ConeWritePublisher({ graph, custody, journal, probe, settlement, clock, attempts: overrides.attempts ?? new EntropyObservationAttemptSource() });
   await recovery.sweep();
   return { custody, path: new ConeWritePath({ lowering, publisher, recovery }) };

@@ -40,7 +40,11 @@ export const TRAILER_KEYS = Object.freeze({
   storageSchema: 'eg-storage-schema',
   encrypted: 'eg-encrypted',
   publicationAttempt: 'eg-publication-attempt',
+  ownedReferences: 'eg-owned-references',
 });
+
+/** The only value of the #1310 owned-references checkpoint trailer. */
+const OWNED_REFERENCES_HELD = 'held';
 
 const graphNameSchema = z.string().superRefine((value, ctx) => {
   try {
@@ -114,6 +118,7 @@ const checkpointCommitMessageSchema = z.object({
   schema: positiveIntegerSchema,
   checkpointVersion: z.literal(CHECKPOINT_STORAGE_FORMAT),
   bundleHandle: z.string().min(1),
+  ownedReferences: z.literal(OWNED_REFERENCES_HELD).optional(),
 });
 
 const anchorCommitMessageSchema = z.object({
@@ -152,6 +157,15 @@ function messageCodecError(message: string): MessageCodecError {
 function publicationAttemptOf(trailers: Record<string, string>): { publicationAttempt?: string } {
   const value = trailers[TRAILER_KEYS.publicationAttempt];
   return value === undefined ? {} : { publicationAttempt: value };
+}
+
+/**
+ * The #1310 owned-references mark of a checkpoint commit. An absent trailer
+ * leaves the property out; the schema refuses any value other than `held`.
+ */
+function ownedReferencesOf(trailers: Record<string, string>): { ownedReferences?: string } {
+  const value = trailers[TRAILER_KEYS.ownedReferences];
+  return value === undefined ? {} : { ownedReferences: value };
 }
 
 function requireTrailer(trailers: Record<string, string>, key: string): string {
@@ -272,6 +286,9 @@ export class TrailerCommitMessageCodecAdapter extends CommitMessageCodecPort {
       [TRAILER_KEYS.checkpointVersion]: parsed.data.checkpointVersion,
       [TRAILER_KEYS.checkpointHandle]: parsed.data.bundleHandle,
     };
+    if (parsed.data.ownedReferences !== undefined) {
+      trailers[TRAILER_KEYS.ownedReferences] = parsed.data.ownedReferences;
+    }
     return this._codec.encode({ title: 'warp:checkpoint', trailers });
   }
 
@@ -287,13 +304,16 @@ export class TrailerCommitMessageCodecAdapter extends CommitMessageCodecPort {
       schema: parsePositiveIntegerTrailer(trailers, TRAILER_KEYS.schema),
       checkpointVersion: trailers[TRAILER_KEYS.checkpointVersion] ?? null,
       bundleHandle: trailers[TRAILER_KEYS.checkpointHandle] ?? null,
+      ...ownedReferencesOf(trailers),
     });
     if (!parsed.success) {
       throw messageCodecError(parsed.error.issues[0]?.message ?? 'invalid checkpoint commit message');
     }
+    const { ownedReferences, ...fields } = parsed.data;
     return {
-      ...parsed.data,
+      ...fields,
       bundleHandle: new BundleHandle(parsed.data.bundleHandle),
+      ...(ownedReferences === undefined ? {} : { ownedReferences }),
     };
   }
 

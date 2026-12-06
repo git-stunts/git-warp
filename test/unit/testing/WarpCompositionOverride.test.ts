@@ -40,15 +40,15 @@ describe('the /testing composition override (#1249)', () => {
 
     expect(overrides).toBeInstanceOf(WarpCompositionOverrides);
     expect(Object.isFrozen(overrides)).toBe(true);
-    expect([overrides.attempts, overrides.clock, overrides.wrapCustody, overrides.limit, overrides.writers])
-      .toEqual([undefined, undefined, undefined, undefined, undefined]);
+    expect([overrides.attempts, overrides.clock, overrides.wrapCustody, overrides.limit, overrides.writers, overrides.sweepPage])
+      .toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
   });
 
   it('records validated overrides for the access port it is given', () => {
     const access = new DenyAll();
     const clock = (): number => 7;
 
-    overrideWarpComposition(access, { attempts: () => 'a'.repeat(32), clock, wrapCustody: keepCustody, limit: 3, writers: 2 });
+    overrideWarpComposition(access, { attempts: () => 'a'.repeat(32), clock, wrapCustody: keepCustody, limit: 3, writers: 2, sweepPage: 5 });
     const overrides = WarpCompositionOverrides.for(access);
 
     expect(overrides.attempts).toBeInstanceOf(MintedAttemptSource);
@@ -56,6 +56,7 @@ describe('the /testing composition override (#1249)', () => {
     expect(overrides.wrapCustody).toBe(keepCustody);
     expect(overrides.limit).toBe(3);
     expect(overrides.writers).toBe(2);
+    expect(overrides.sweepPage).toBe(5);
     expect(Object.isFrozen(overrides)).toBe(true);
     expect(WarpCompositionOverrides.for(new DenyAll()).clock).toBeUndefined();
   });
@@ -107,11 +108,16 @@ describe('the /testing composition override (#1249)', () => {
     ['a fractional writer limit', { writers: 1.5 }],
     ['an unsafe writer limit', { writers: Number.MAX_SAFE_INTEGER + 1 }],
     ['a writer limit that is not a number', { writers: '2' } as never],
+    ['a zero sweep page', { sweepPage: 0 }],
+    ['a fractional sweep page', { sweepPage: 2.5 }],
+    // @ts-expect-error Intentionally pass an invalid JavaScript option.
+    ['a sweep page that is not a number', { sweepPage: '2' }],
   ])('refuses %s', (_name, options) => {
     const access = new DenyAll();
 
     expect(() => overrideWarpComposition(access, options)).toThrow(expect.objectContaining({ code: 'E_WARP_COMPOSITION_OVERRIDES' }));
     expect(WarpCompositionOverrides.for(access).limit).toBeUndefined();
     expect(WarpCompositionOverrides.for(access).writers).toBeUndefined();
+    expect(WarpCompositionOverrides.for(access).sweepPage).toBeUndefined();
   });
 });

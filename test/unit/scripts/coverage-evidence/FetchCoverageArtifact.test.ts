@@ -98,6 +98,16 @@ describe('fetchCoverageArtifact', () => {
     expect(host.downloads).toEqual([]);
   });
 
+  it('tells operators to recover an expired report by rerunning all CI jobs for that head', () => {
+    const host = new FakeHost([artifact({ expired: true })]);
+
+    const reason = refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch()));
+
+    expect(reason).toContain('rerun all CI jobs for this head');
+    expect(reason).toContain('shard artifacts expired');
+    expect(host.downloads).toEqual([]);
+  });
+
   it('refuses an artifact whose run names another head SHA', () => {
     const host = new FakeHost([artifact({ headSha: OTHER })]);
 
@@ -110,9 +120,10 @@ describe('fetchCoverageArtifact', () => {
   it.each(['failure', 'cancelled'])('refuses a report from a coverage job that concluded %s and says to fix or rerun', (conclusion) => {
     const host = new FakeHost([artifact()], new Map([[70, conclusion]]));
 
-    expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch())))
-      .toBe(`coverage-threshold in run 70 concluded ${conclusion}; its report is not usable evidence. `
-        + 'Fix the failure (a coverage threshold failure included) and push a new head, or rerun the job if the failure was flaky.');
+    const reason = refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch()));
+    expect(reason).toContain(`coverage-threshold in run 70 concluded ${conclusion}; its report is not usable evidence.`);
+    expect(reason).toContain('rerun failed jobs while their shard inputs are available');
+    expect(reason).toContain('rerun all CI jobs if shard artifacts expired');
     expect(host.downloads).toEqual([]);
   });
 
@@ -140,7 +151,7 @@ describe('fetchCoverageArtifact', () => {
 
     expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD }), scratch())))
       .toBe(`coverage artifact coverage-${HEAD} has no measured-commit.txt, so it cannot show which commit CI measured. `
-        + 'Rerun coverage-threshold on this head.');
+        + 'Rerun all CI jobs for this head to regenerate the report.');
   });
 
   it('diffs against the pull request base when the head is the pull request head', () => {

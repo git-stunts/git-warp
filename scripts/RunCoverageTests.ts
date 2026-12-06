@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 import './RequireDockerTests.ts';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { createVitest, parseCLI, type Vitest } from 'vitest/node';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { createVitest, parseCLI, type CliOptions, type TestSpecification, type Vitest } from 'vitest/node';
 import { coverageRunCompleted } from './coverage-ratchet.ts';
 import { applyLineRatchet } from './coverage-runner/ApplyLineRatchet.ts';
+import CoverageShardBlobs, { COVERAGE_SHARD_DIRECTORY } from './coverage-runner/CoverageShardBlobs.ts';
+import PlannedShard from './test-shards/PlannedShard.ts';
+import ShardSelection from './test-shards/ShardSelection.ts';
 
 const COVERAGE_INCLUDE = [
   'test/unit/**/*.{test,spec}.?(c|m)[jt]s?(x)',
@@ -13,30 +16,36 @@ const COVERAGE_INCLUDE = [
 ];
 const INSTRUMENTED_WORKERS = 1;
 const COVERAGE_PROCESSING_CONCURRENCY = 1;
+const FULL_REPORTERS = ['text', 'html', 'clover', 'json-summary'];
+/** A shard measures part of the suite; only the merged report applies the threshold. */
+const SHARD_REPORTERS = ['json-summary'];
+const NO_THRESHOLD = 0;
+const MODES = 'expected ratchet or report mode, shard <index>/<count>, or merge <count>';
+
+/** The terminal state of one coverage run. */
+type RunOutcome = Awaited<ReturnType<Vitest['start']>>;
 
 async function runCoverageTests(): Promise<void> {
   const [intent, ...args] = process.argv.slice(2);
-  if (intent !== 'ratchet' && intent !== 'report') throw new Error('coverage-tests: expected ratchet or report mode');
+  if (intent === 'shard') {
+    await runShard(ShardSelection.parse(args[0]), args.slice(1));
+    return;
+  }
+  if (intent === 'merge') {
+    await runMerge(CoverageShardBlobs.parseCount(args[0]), args.slice(1));
+    return;
+  }
+  if (intent !== 'ratchet' && intent !== 'report') throw new Error(`coverage-tests: ${MODES}`);
   const ratchetRequested = intent === 'ratchet' && args.length === 0;
   const configurationPath = resolve('vitest.config.ts');
   const baseline = readFileSync(configurationPath, 'utf8');
   const { filter, options } = parseCLI(['vitest', 'run', ...args]);
-  const vitest = await createVitest('test', {
-    ...options, run: true, watch: false, allowOnly: false, passWithNoTests: false,
-    include: COVERAGE_INCLUDE, maxWorkers: INSTRUMENTED_WORKERS, fileParallelism: false,
-    coverage: {
-      ...options.coverage, enabled: true, processingConcurrency: COVERAGE_PROCESSING_CONCURRENCY,
-      reporter: ['text', 'html', 'clover', 'json-summary'],
-      thresholds: { ...options.coverage?.thresholds, autoUpdate: false },
-    },
-  });
-  console.log(`coverage-tests: instrumented workers=${INSTRUMENTED_WORKERS}; processing concurrency=${COVERAGE_PROCESSING_CONCURRENCY}`);
+  const vitest = await createVitest('test', coverageOptions(options, FULL_REPORTERS));
+  logWorkers();
   try {
     const selected = await vitest.getRelevantTestSpecifications(filter);
     const result = await vitest.start(filter);
-    const teardownFailed = await closeVitest(vitest);
-    if (teardownFailed || !coverageRunCompleted(selected, result.testModules) || result.unhandledErrors.length > 0
-      || vitest.state.getUnhandledErrors().length > 0 || Number(process.exitCode ?? 0) !== 0) {
+    if (!await runSucceeded(vitest, selected, result)) {
       console.error('coverage-tests: incomplete or failed run; coverage ratchet unchanged');
       process.exitCode = 1;
       return;
@@ -47,6 +56,83 @@ async function runCoverageTests(): Promise<void> {
   } finally {
     await vitest.close();
   }
+}
+
+/**
+ * Runs shard `selection` of the coverage suite with the single instrumented worker and
+ * writes its results and coverage map as a Vitest blob report for `runMerge`.
+ */
+async function runShard(selection: ShardSelection, args: readonly string[]): Promise<void> {
+  const { filter, options } = parseCLI(['vitest', 'run', ...args]);
+  const blob = join(COVERAGE_SHARD_DIRECTORY, CoverageShardBlobs.fileFor(selection));
+  const base = coverageOptions(options, SHARD_REPORTERS);
+  const vitest = await createVitest('test', {
+    ...base,
+    reporters: ['default', ['blob', { outputFile: blob }]],
+    coverage: { ...base.coverage, thresholds: { ...base.coverage?.thresholds, lines: NO_THRESHOLD } },
+  });
+  logWorkers();
+  try {
+    const shard = PlannedShard.select(await vitest.getRelevantTestSpecifications(filter), {
+      root: vitest.config.root, selection, workersPerShard: INSTRUMENTED_WORKERS, weights: new Map(), defaultWeight: 1,
+    });
+    const result = await vitest.start([...shard.moduleIds]);
+    if (!await runSucceeded(vitest, shard.specifications, result)) {
+      console.error(`coverage-tests: shard ${selection.toString()} incomplete or failed`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`coverage-tests: shard ${selection.toString()} complete (${shard.specifications.length} of `
+      + `${shard.laneSize} files); zero errors; blob ${blob}`);
+  } finally {
+    await vitest.close();
+  }
+}
+
+/**
+ * Merges the blob reports of all `count` shards into one report, refuses an incomplete
+ * shard set or an incomplete file set, and applies the configured threshold. Report only.
+ */
+async function runMerge(count: number, args: readonly string[]): Promise<void> {
+  CoverageShardBlobs.verify(readdirSync(COVERAGE_SHARD_DIRECTORY), count);
+  const { filter, options } = parseCLI(['vitest', 'run', ...args]);
+  const vitest = await createVitest('test', coverageOptions(options, FULL_REPORTERS));
+  try {
+    const selected = await vitest.getRelevantTestSpecifications(filter);
+    const result = await vitest.mergeReports(COVERAGE_SHARD_DIRECTORY);
+    if (!await runSucceeded(vitest, selected, result)) {
+      console.error('coverage-tests: incomplete or failed merge; coverage ratchet unchanged');
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`coverage-tests: merged ${count} shards; complete (${selected.length} files); zero errors`);
+    console.log('coverage-tests: reporting only; coverage ratchet unchanged');
+  } finally {
+    await vitest.close();
+  }
+}
+
+function coverageOptions(options: CliOptions, reporter: readonly string[]): CliOptions {
+  return {
+    ...options, run: true, watch: false, allowOnly: false, passWithNoTests: false,
+    include: COVERAGE_INCLUDE, maxWorkers: INSTRUMENTED_WORKERS, fileParallelism: false,
+    coverage: {
+      ...options.coverage, enabled: true, processingConcurrency: COVERAGE_PROCESSING_CONCURRENCY,
+      reporter: [...reporter],
+      thresholds: { ...options.coverage?.thresholds, autoUpdate: false },
+    },
+  };
+}
+
+function logWorkers(): void {
+  console.log(`coverage-tests: instrumented workers=${INSTRUMENTED_WORKERS}; processing concurrency=${COVERAGE_PROCESSING_CONCURRENCY}`);
+}
+
+/** Every selected file reached a terminal result, nothing errored, teardown succeeded and no exit code was set. */
+async function runSucceeded(vitest: Vitest, selected: readonly TestSpecification[], result: RunOutcome): Promise<boolean> {
+  const teardownFailed = await closeVitest(vitest);
+  return !teardownFailed && coverageRunCompleted(selected, result.testModules) && result.unhandledErrors.length === 0
+    && vitest.state.getUnhandledErrors().length === 0 && Number(process.exitCode ?? 0) === 0;
 }
 
 /** Vitest reports teardown errors through its logger rather than rejecting close(). */

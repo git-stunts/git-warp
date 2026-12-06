@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -58,11 +58,11 @@ export class TestAccess extends WarpAccessPort {
 }
 
 const directories: string[] = [];
-const opened: Warp[] = [];
+const opened = new Map<string, Warp[]>();
 
 /** Closes every Warp and removes every repository this fixture made. */
 export async function disposeWarpFixtures(): Promise<void> {
-  await Promise.all(opened.splice(0).map(async (warp) => await warp.close()));
+  await Promise.all([...opened.keys()].map(closeRepositoryWarps));
   await Promise.all(directories.splice(0).map(async (path) => await rm(path, { recursive: true, force: true })));
 }
 
@@ -71,11 +71,47 @@ export function git(path: string, args: readonly string[]): string {
 }
 
 export async function repository(): Promise<string> {
+  const { path } = await seedRepository(() => Promise.resolve());
+  directories.push(path);
+  return path;
+}
+
+/** Builds a closed seed repository that the caller owns after a successful build. */
+export async function seedRepository<T>(build: (path: string) => Promise<T>): Promise<{ readonly path: string; readonly seeded: T }> {
+  const path = await mkdtemp(join(tmpdir(), 'warp-writes-'));
+  try {
+    git(path, ['init', '--quiet']);
+    git(path, ['config', 'user.name', 'Warp test']);
+    git(path, ['config', 'user.email', 'warp@example.invalid']);
+    const seeded = await build(path);
+    await closeRepositoryWarps(path);
+    return { path, seeded };
+  } catch (cause) {
+    const failures = [cause];
+    await closeRepositoryWarps(path).catch((error) => { failures.push(error); });
+    await rm(path, { recursive: true, force: true }).catch((error) => { failures.push(error); });
+    if (failures.length > 1) {
+      throw new AggregateError(failures, 'Failed to clean up a seed repository', { cause });
+    }
+    throw cause;
+  }
+}
+
+async function closeRepositoryWarps(path: string): Promise<void> {
+  const warps = opened.get(path) ?? [];
+  opened.delete(path);
+  for (const result of await Promise.allSettled(warps.map((warp) => warp.close()))) {
+    if (result.status === 'rejected') {
+      throw result.reason;
+    }
+  }
+}
+
+/** A copy of the closed repository at `seed`, removed with the rest, so a test changes only its own copy (#1341). */
+export async function copiedRepository(seed: string): Promise<string> {
   const path = await mkdtemp(join(tmpdir(), 'warp-writes-'));
   directories.push(path);
-  git(path, ['init', '--quiet']);
-  git(path, ['config', 'user.name', 'Warp test']);
-  git(path, ['config', 'user.email', 'warp@example.invalid']);
+  await cp(seed, path, { recursive: true });
   return path;
 }
 
@@ -95,7 +131,9 @@ export async function open(
 ): Promise<Warp> {
   overrideWithFixedClock(access, overrides);
   const warp = await Warp.open(WarpAddress.of(GitStorage.at(path), GRAPH), access, options);
-  opened.push(warp);
+  const warps = opened.get(path) ?? [];
+  warps.push(warp);
+  opened.set(path, warps);
   return warp;
 }
 

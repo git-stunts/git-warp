@@ -8,7 +8,8 @@ import packageJson from '../../../package.json' with { type: 'json' };
 // the pre-push hook and CI; both reach it through `npm run lint`.
 const CI_WORKFLOW = readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)), 'utf8');
 const PRE_PUSH_HOOK = readFileSync(fileURLToPath(new URL('../../../scripts/hooks/pre-push', import.meta.url)), 'utf8');
-const LINT_JOB_START = '\n  type-firewall-lint:\n';
+// The ESLint gate runs in the consolidated static firewall job (#1327).
+const LINT_JOB_START = '\n  type-firewall-static:\n';
 const NEXT_JOB = /\n {2}[a-z][\w-]*:\n/g;
 
 function ciLintJob(): string {
@@ -29,7 +30,13 @@ describe('determinism gate wiring', () => {
   });
 
   it('the CI lint job runs npm run lint', () => {
-    expect(ciLintJob()).toMatch(/\n\s+run: npm run lint\n/);
+    const job = ciLintJob();
+    const step = job.slice(job.lastIndexOf('- name:', job.indexOf('\n        run: npm run lint\n')));
+
+    expect(job).toMatch(/\n\s+run: npm run lint\n/);
+    // The gate step must fail the job: it is not advisory.
+    expect(step.slice(0, step.indexOf('run: npm run lint\n'))).not.toContain('continue-on-error');
+    expect(CI_WORKFLOW).toContain("test \"${{ needs['type-firewall-static'].result }}\" = \"success\"");
   });
 
   it('the pre-push hook runs npm run lint', () => {
