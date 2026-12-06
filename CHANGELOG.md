@@ -1000,10 +1000,10 @@ that the maintainer accepted for this release
   bytes against 545,650. The mean of 4,096 successive newcomers falls from 273,660.4 to 4,705.3
   bytes per write. Every representative workload stays within 0.5% of its net write: F1 +0.45%,
   `history-8w` +0.17%, `margins` +0.45% and `edge-upsert` +0.36%. The ledger reports the root
-  costs apart from the leaf costs. The record trie moves to layout 7. Every read and write of a
-  lane whose cone head is in layout 6 refuses with `E_CONE_LAYOUT_UNSUPPORTED`, and the head needs
-  the same deletion of the lane's clone-local cone refs. No published release wrote layout 6. A
-  revert does not undo layout 7, so a revert needs the same deletion.
+  costs apart from the leaf costs. This slice moved the record trie from layout 6 to layout 7.
+  The current layout is 8. Layout-6 and layout-7 lane heads refuse with
+  `E_CONE_LAYOUT_UNSUPPORTED`. Follow the [archive-first rebuild procedure](docs/operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported)
+  for an unsupported lane head. The procedure preserves authoritative and retained evidence.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
   `warp.as(writer).execute(intent)`: cone writes through persisted observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns
