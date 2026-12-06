@@ -110,7 +110,8 @@ describe('the /testing composition override (#1249)', () => {
     ['a writer limit that is not a number', { writers: '2' } as never],
     ['a zero sweep page', { sweepPage: 0 }],
     ['a fractional sweep page', { sweepPage: 2.5 }],
-    ['a sweep page that is not a number', { sweepPage: '2' } as never],
+    // @ts-expect-error Intentionally pass an invalid JavaScript option.
+    ['a sweep page that is not a number', { sweepPage: '2' }],
   ])('refuses %s', (_name, options) => {
     const access = new DenyAll();
 

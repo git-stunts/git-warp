@@ -85,6 +85,7 @@ describe('API: retained checkpoints beyond one metadata request', () => {
       await reopened.materialize();
       const nodes = await reopened.getNodes();
       const expected = Array.from({ length: next - removedThrough }, (_unused, offset) => nodeId(removedThrough + offset));
+      expect(nodes).toHaveLength(expected.length);
       expect(new Set(nodes)).toEqual(new Set(expected));
       for (const index of sampleIndexes(removedThrough, next - 1)) {
         expect(await reopened.getNodeProps(nodeId(index))).toEqual({ value: `value-${index}` });
