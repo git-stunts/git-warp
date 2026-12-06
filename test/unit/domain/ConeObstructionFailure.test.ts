@@ -63,11 +63,11 @@ describe('coneObstructionFailure', () => {
     expect(failure.repairHints[0]?.message).toContain('Retrying, or rebuilding the cone basis, gives the same result.');
   });
 
-  it('says that a full directory refuses until a directory of more than one level exists, and that a rebuild does not help', () => {
+  it('describes the record bound and preserves the lane and writer history for diagnosis', () => {
     const [hint] = coneObstructionFailure(DIRECTORY_FULL).repairHints;
 
-    expect(hint?.message).toContain('Retrying, or rebuilding the cone basis, gives the same result.');
-    expect(hint?.message).toContain('#1344');
+    expect(hint?.message).toContain('would exceed its encoded size limit');
+    expect(hint?.message).toContain('The writer history and the last published cone basis are kept.');
     expect(DIRECTORY_FULL.describe()).toContain('5242951 encoded bytes');
   });
 
