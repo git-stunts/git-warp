@@ -425,7 +425,7 @@
           "directives": {
             "noun": {
               "name": "Receipt",
-              "summary": "Records the durable outcome of an operation."
+              "summary": "Records the persisted outcome of an operation."
             }
           }
         }

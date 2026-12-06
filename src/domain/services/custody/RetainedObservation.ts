@@ -1,6 +1,6 @@
 import type ObservationCoordinate from './ObservationCoordinate.ts';
 
-/** Settled and verified: the original core and its required roots are durable. */
+/** Settled and verified: the original core and its required roots are saved in the store. */
 export default class RetainedObservation {
   readonly coordinate: ObservationCoordinate;
   readonly #core: Uint8Array;

@@ -85,7 +85,7 @@ Edict calculates its cryptographic nutrition labels (`bundleHash`, `coreHash`) d
 
 For a locally authored compatibility descriptor, source and destination admission bases both name the exact pre-append intent-journal frontier. The descriptor bundle and core hashes bind the proposal and law/profile inputs; the resulting receipt binds the append to its post-publication frontier. The retained descriptor artifact remains outside canonical graph history.
 
-Use `warp.as(writer).execute(intent)` when the requested transformation must become durable causal history. That write path lowers the intent into a committed patch and keeps storage ownership behind the configured storage implementation.
+Use `warp.as(writer).execute(intent)` when the requested transformation must become published causal history. That write path lowers the intent into a committed patch and keeps storage ownership behind the configured storage implementation.
 
 ## See also
 

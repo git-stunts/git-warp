@@ -3,7 +3,11 @@ import type WriteAdmission from './WriteAdmission.ts';
 import type WriteOccurrence from './WriteOccurrence.ts';
 import type WritePublication from './WritePublication.ts';
 
-/** Published and durably retained: `coordinate` binds the observation that justified the write. */
+/**
+ * Published and retained: custody holds the evidence in the repository, and `coordinate` binds the
+ * observation that justified the write. Retention survives the end of the process; it is not
+ * hardened against power loss (`docs/operations/README.md`, "Failure model").
+ */
 export default class RetainedWriteReceipt {
   readonly operation: 'write' = 'write';
   readonly graph: string;

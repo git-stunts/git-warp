@@ -57,8 +57,8 @@ fi
 
 cd "$FIXTURE_DIR"
 npm init -y >/dev/null
-npm install --no-audit --no-fund "$TARBALL_PATH" \
-  "typescript@$TYPESCRIPT_VERSION" "@types/node@$TYPES_NODE_VERSION" >/dev/null
+node "$ROOT/scripts/install-packed-consumer.ts" "$ROOT" "$TARBALL_PATH" \
+  "typescript@$TYPESCRIPT_VERSION" "@types/node@$TYPES_NODE_VERSION"
 
 node --input-type=module <<'NODE'
 class PackedArtifactSmokeError extends Error {
@@ -71,7 +71,7 @@ class PackedArtifactSmokeError extends Error {
 const mod = await import('@git-stunts/git-warp');
 
 const rootValues = Object.keys(mod).sort();
-const expectedRootValues = ['Coordinate','GitStorage','IndeterminateWriteReceipt','LoggerPort','ObserverIdentity','Optic','OpticReceipt','Purpose','ReadBudget','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
+const expectedRootValues = ['BudgetExhaustedObservationReceipt','CancelledObservationReceipt','CompleteCoverage','CompletedObservationReceipt','ContinuedCoverage','Coordinate','FailedObservationReceipt','GitStorage','GrantLimitedContinuedCoverage','GraphReference','IndeterminateWriteReceipt','LiveGraphReference','LoggerPort','ObserverIdentity','Optic','OpticEdgeReading','OpticReading','OpticReceipt','OwnedGraphReference','PageSize','PageSizeContinuedCoverage','Purpose','ReadBudget','ReferenceSlotPlurality','RefusedObservationReceipt','RetainedWriteReceipt','Runtime','UnpublishedWriteReceipt','UnretainedWriteReceipt','Warp','WarpAccessDenied','WarpAccessPort','WarpAddress','WarpReadGrant','WarpWriteGrant'];
 if (rootValues.join() !== expectedRootValues.join()) {
   throw new PackedArtifactSmokeError(`package root values must be exactly ${expectedRootValues.join(', ')}; received ${rootValues.join(', ')}`);
 }
@@ -253,7 +253,7 @@ warp() {
 }
 cp "$ROOT/test/fixtures/packed-warp-write.mjs" ./packed-warp-write.mjs
 node packed-warp-write.mjs "$REPO" events smoke node.add user:alice > /dev/null
-cp "$ROOT/test/fixtures/packed-testing-override.mjs" . && node packed-testing-override.mjs "$REPO" override-smoke
+cp "$ROOT/test/fixtures/packed-testing-override.mjs" "$ROOT/test/fixtures/packed-graph-reference-errors.mjs" . && node packed-testing-override.mjs "$REPO" override-smoke && node packed-graph-reference-errors.mjs "$REPO" reference-smoke >/dev/null
 node packed-warp-write.mjs "$REPO" events smoke \
   property.set user:alice role admin > write.json
 warp repair --action materialization > /dev/null

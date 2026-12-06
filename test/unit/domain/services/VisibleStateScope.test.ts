@@ -4,6 +4,7 @@ import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import { encodeDot } from '../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
+import ReferenceState from '../../../../src/domain/graph/reference/ReferenceState.ts';
 import { lwwSet } from '../../../../src/domain/crdt/LWW.ts';
 import { EventId } from '../../../../src/domain/utils/EventId.ts';
 import { encodeEdgeKey, encodeEdgePropKey, encodePropKey } from '../../../../src/domain/services/KeyCodec.ts';
@@ -39,6 +40,7 @@ function buildScopedFixtureState() {
     edgeBirthEvent: new Map([
       [edgeKey, new EventId(3, 'alice', 'abc1236', 0)],
     ]),
+    references: ReferenceState.empty(),
   });
 }
 

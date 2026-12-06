@@ -167,6 +167,7 @@ export function translateV18CheckpointState(
     prop,
     observedFrontier: state.observedFrontier,
     edgeBirthEvent: state.edgeBirthEvent,
+    references: state.references,
   });
 }
 

@@ -26,6 +26,28 @@ describe('Warp write composition (#1075)', () => {
     expect(refusal).toHaveBeenCalledWith('alice', expect.anything());
     expect(refusal.mock.contexts.map((limit) => limit instanceof WriterFrontierLimit && limit.writers))
       .toEqual([WARP_WRITER_LIMIT]);
+    expect(WARP_WRITER_LIMIT).toBe(4096);
+  });
+
+  it('checks writes against the writer limit a test override sets (#1329)', async () => {
+    const refusal = vi.spyOn(WriterFrontierLimit.prototype, 'refusal');
+    const warp = await fixture.open(await fixture.repository(), { clock: CLOCK, writers: 2 });
+
+    fixture.retained(await warp.as('alice').execute(intent.node.add({ subject: 'n' })));
+
+    expect(refusal.mock.contexts.map((limit) => limit instanceof WriterFrontierLimit && limit.writers)).toEqual([2]);
+  });
+
+  it('refuses the second new writer at an overridden writer limit of 1, and lets the first keep writing (#1329)', async () => {
+    const path = await fixture.repository();
+    const warp = await fixture.open(path, { clock: CLOCK, writers: 1 });
+    fixture.retained(await warp.as('alice').execute(intent.node.add({ subject: 'first' })));
+
+    const refused = fixture.unpublished(await warp.as('bob').execute(intent.node.add({ subject: 'refused' })));
+
+    expect(refused.cause).toBe('writer-limit-reached');
+    expect(fixture.tip(path, 'bob')).toBeNull();
+    expect(fixture.retained(await warp.as('alice').execute(intent.node.add({ subject: 'again' }))).writer).toBe('alice');
   });
 
   it('proves a publication through the Git publication history adapter', async () => {

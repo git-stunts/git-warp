@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nodeReadingOf } from '../../../helpers/opticAnswers.ts';
 import OpticObservation from '../../../../src/domain/api/OpticObservation.ts';
 import OpticReading from '../../../../src/domain/api/OpticReading.ts';
-import OpticReceipt from '../../../../src/domain/api/OpticReceipt.ts';
+import CancelledObservationReceipt from '../../../../src/domain/api/CancelledObservationReceipt.ts';
+import CompletedObservationReceipt from '../../../../src/domain/api/CompletedObservationReceipt.ts';
+import FailedObservationReceipt from '../../../../src/domain/api/FailedObservationReceipt.ts';
+import type OpticReceipt from '../../../../src/domain/api/OpticReceipt.ts';
 import CallLatch from '../../../helpers/CallLatch.ts';
 
 function receipt(status: 'completed' | 'cancelled' | 'failed'): OpticReceipt {
-  return new OpticReceipt({
-    status, graph: 'graph', observer: 'person:reader', purpose: 'todos:display/v1',
-    question: 'node.presence/v1', cause: status === 'completed' ? null : status, records: 0,
-  });
+  const read = { graph: 'graph', observer: 'person:reader', purpose: 'todos:display/v1', question: 'node.presence/v1', records: 0 };
+  if (status === 'completed') {
+    return new CompletedObservationReceipt(read);
+  }
+  return status === 'cancelled' ? new CancelledObservationReceipt({ ...read, cause: status }) : new FailedObservationReceipt({ ...read, cause: status });
 }
 
 afterEach(() => { vi.useRealTimers(); });
@@ -63,7 +68,7 @@ describe('OpticObservation cancellation owns outstanding reads', () => {
       failed: () => receipt('failed'),
     }, () => { events.push('settled'); });
     for await (const reading of observation) {
-      expect(reading.subject).toBe('a');
+      expect(nodeReadingOf(reading).subject).toBe('a');
       break;
     }
     expect(events).toEqual(['generator-closed', 'settled']);

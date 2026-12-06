@@ -41,6 +41,11 @@ describe('ConeWriteTargets', () => {
 });
 
 describe('ConeWriteBasis', () => {
+  it('covers no ownership fact when no target holds a graph reference (#819)', async () => {
+    const basis = await capture('warn', new ConeWriteTargets({ nodes: ['a'], edges: [] }));
+    expect(basis.ownershipFacts().size).toBe(0);
+  });
+
   it('observes a warned node removal from the node record alone', async () => {
     const basis = await capture('warn', new ConeWriteTargets({ nodes: ['a', 'missing'], edges: [] }));
     expect(basis.containsNode('a')).toBe(true);

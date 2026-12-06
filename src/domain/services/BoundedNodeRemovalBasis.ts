@@ -10,10 +10,13 @@ import EdgeAdd from '../types/ops/EdgeAdd.ts';
 import EdgeRemove from '../types/ops/EdgeRemove.ts';
 import PropSet from '../types/ops/PropSet.ts';
 import NodePropSet from '../types/ops/NodePropSet.ts';
+import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
+import OwnershipFactSet from '../graph/reference/OwnershipFactSet.ts';
 import type { PatchOp } from '../types/ops/unions.ts';
 import { buildWritersPrefix, parseWriterIdFromRef } from '../utils/RefLayout.ts';
 import { graphFrontierCoordinateRef } from './admission/GraphCoordinateRef.ts';
 import { decodeEdgeKey, encodeEdgeKey } from './KeyCodec.ts';
+import { compareStrings } from '../utils/StringComparison.ts';
 import NodeRemovalObservation from './NodeRemovalObservation.ts';
 import type ObservedWriteFrontier from '../types/ObservedWriteFrontier.ts';
 
@@ -28,6 +31,7 @@ export default class BoundedNodeRemovalBasis {
   readonly #nodes = ORSet.empty();
   readonly #edges = ORSet.empty();
   readonly #properties = new Map<string, Set<string>>();
+  #facts = OwnershipFactSet.unbound();
   readonly #targets: ReadonlySet<string>;
   #context = VersionVector.empty();
   #lamport = 0;
@@ -64,6 +68,9 @@ export default class BoundedNodeRemovalBasis {
   get lamport(): number { return this.#lamport; }
   context(): VersionVector { return this.#context.clone(); }
 
+  /** Every ownership fact in the replayed history, which the removal guard checks (#819). */
+  ownershipFacts(): OwnershipFactSet { return this.#facts; }
+
   containsNode(nodeId: string): boolean {
     return this.#targets.has(nodeId) && this.#nodes.contains(nodeId);
   }
@@ -71,6 +78,16 @@ export default class BoundedNodeRemovalBasis {
   containsEdge(from: string, to: string, label: string): boolean {
     return (this.#targets.has(from) || this.#targets.has(to))
       && this.#edges.contains(encodeEdgeKey(from, to, label));
+  }
+
+  /** The live add dots of a target node in code-unit order; none for a node outside the targets or not alive. */
+  nodeDots(nodeId: string): readonly string[] {
+    return this.containsNode(nodeId) ? Object.freeze([...this.#nodes.getDots(nodeId)].sort(compareStrings)) : Object.freeze([]);
+  }
+
+  /** The live add dots of an edge incident to a target node, in code-unit order. */
+  edgeDots(from: string, to: string, label: string): readonly string[] {
+    return Object.freeze([...this.#edges.getDots(encodeEdgeKey(from, to, label))].sort(compareStrings));
   }
 
   node(nodeId: string): NodeRemovalObservation {
@@ -109,6 +126,11 @@ export default class BoundedNodeRemovalBasis {
     }
     this.#observeMembership(op);
     this.#observePropertyName(op);
+    this.#observeOwnership(op);
+  }
+
+  #observeOwnership(op: PatchOp): void {
+    if (op instanceof ReferenceAttach && op.fact !== null) { this.#facts = this.#facts.with(op.fact); }
   }
 
   #observeMembership(op: PatchOp): void {

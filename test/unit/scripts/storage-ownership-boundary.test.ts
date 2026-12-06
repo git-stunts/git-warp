@@ -8,13 +8,14 @@ import {
   forbiddenRemovedReferences,
   forbiddenStorageModulePlacement,
 } from '../../../scripts/check-storage-ownership.ts';
+import StorageOwnershipSource from '../../../scripts/StorageOwnershipSource.ts';
 
 const REPO_ROOT = new URL('../../../', import.meta.url).pathname;
 
 describe('storage ownership boundary', () => {
   it('rejects removed symbols in arbitrary identifier positions', () => {
     const path = `${REPO_ROOT}storage-ownership-fixture.ts`;
-    const violations = forbiddenRemovedReferences(
+    const violations = forbiddenRemovedReferences(StorageOwnershipSource.parse(
       REPO_ROOT,
       path,
       `
@@ -23,7 +24,7 @@ describe('storage ownership boundary', () => {
       const active = SeekCachePort;
       export { active as CachedValue };
     `
-    ).sort();
+    )).sort();
 
     expect(violations).toEqual([
       'storage-ownership-fixture.ts uses CachedValue',
@@ -34,7 +35,7 @@ describe('storage ownership boundary', () => {
 
   it('rejects raw storage imports and capabilities in a mutation fixture', () => {
     const path = `${REPO_ROOT}domain-storage-boundary-fixture.ts`;
-    const violations = forbiddenDomainStorageReferences(
+    const violations = forbiddenDomainStorageReferences(StorageOwnershipSource.parse(
       REPO_ROOT,
       path,
       `
@@ -45,7 +46,7 @@ describe('storage ownership boundary', () => {
         readTree(oid: string): Promise<object>;
       }
     `
-    ).sort();
+    )).sort();
 
     expect(violations).toEqual([
       'domain-storage-boundary-fixture.ts exposes raw storage capability readTree',
@@ -57,14 +58,14 @@ describe('storage ownership boundary', () => {
 
   it('rejects storage dependencies outside the adapter composition root', () => {
     const path = `${REPO_ROOT}src/application/storage-leak-fixture.ts`;
-    const violations = forbiddenStorageModulePlacement(
+    const violations = forbiddenStorageModulePlacement(StorageOwnershipSource.parse(
       REPO_ROOT,
       path,
       `
       import { PageHandle } from '@git-stunts/git-cas';
       const load = () => import('@git-stunts/plumbing');
     `
-    ).sort();
+    )).sort();
 
     expect(violations).toEqual([
       'src/application/storage-leak-fixture.ts imports @git-stunts/git-cas outside the storage adapter composition root',
@@ -74,7 +75,7 @@ describe('storage ownership boundary', () => {
 
   it('rejects WARP-owned RootSet, cache-index, LRU, and page-cache implementations', () => {
     const path = `${REPO_ROOT}src/infrastructure/cache-fixture.ts`;
-    const violations = forbiddenCasManagementImplementations(
+    const violations = forbiddenCasManagementImplementations(StorageOwnershipSource.parse(
       REPO_ROOT,
       path,
       `
@@ -83,7 +84,7 @@ describe('storage ownership boundary', () => {
       class PageCache {}
       const cacheIndex = new Map();
     `
-    ).sort();
+    )).sort();
 
     expect(violations).toEqual([
       'src/infrastructure/cache-fixture.ts implements forbidden CAS/cache management CacheIndex',
@@ -95,7 +96,7 @@ describe('storage ownership boundary', () => {
 
   it('rejects raw Git object writers in an AST mutation fixture', () => {
     const path = `${REPO_ROOT}raw-git-writer-fixture.ts`;
-    const violations = forbiddenRawGitObjectWrites(
+    const violations = forbiddenRawGitObjectWrites(StorageOwnershipSource.parse(
       REPO_ROOT,
       path,
       `
@@ -103,7 +104,7 @@ describe('storage ownership boundary', () => {
       plumbing.execute({ args: [\`mktree\`] });
       plumbing.execute({ command: 'git write-tree --missing-ok' });
     `
-    ).sort();
+    )).sort();
 
     expect(violations).toEqual([
       'raw-git-writer-fixture.ts invokes raw Git object writer hash-object',
@@ -114,13 +115,13 @@ describe('storage ownership boundary', () => {
 
   it('rejects reflection over Git plumbing in a mutation fixture', () => {
     const path = `${REPO_ROOT}plumbing-reflection-fixture.ts`;
-    const violations = forbiddenPlumbingReflection(
+    const violations = forbiddenPlumbingReflection(StorageOwnershipSource.parse(
       REPO_ROOT,
       path,
       `
       const execute = Reflect.get(gitPlumbing, operation);
     `
-    );
+    ));
 
     expect(violations).toEqual(['plumbing-reflection-fixture.ts reflects over Git plumbing']);
   });

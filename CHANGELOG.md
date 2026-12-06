@@ -53,6 +53,19 @@ that the maintainer accepted for this release
 
 ### Breaking
 
+- Each terminal status of an Optic read is its own frozen receipt class
+  ([#1052](https://github.com/git-stunts/git-warp/issues/1052), decision D3 on
+  [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)).
+  An `OpticObservation` settles to a `CompletedObservationReceipt`,
+  `CancelledObservationReceipt`, `RefusedObservationReceipt`, `FailedObservationReceipt` or
+  `BudgetExhaustedObservationReceipt`. Each extends `OpticReceipt`, which is now abstract in
+  TypeScript: `new OpticReceipt(...)` no longer compiles. Plain JavaScript can still call it,
+  and gets an unfrozen object with no `status`, so do not construct `OpticReceipt`. The five
+  subclasses are public and can be constructed directly, for example in tests; a read makes
+  its own receipt. Branch on the class with `instanceof`.
+  The `status` field stays as a display name that the class fixes. `repairHints` moved to
+  `FailedObservationReceipt`, the only receipt that has them. The package root adds the five
+  classes as values.
 - `warp.as(writer).reconcile(attempt)` keeps final answers instead of answering
   once ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer rulings
   of 2026-12-02 and 2026-12-03, decision A). A final receipt now comes back the same on every
@@ -210,6 +223,42 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The npm release workflow packs and publishes public workspace packages from
+  the root release tag and verifies each workspace version before publishing the
+  root package ([#519](https://github.com/git-stunts/git-warp/issues/519)).
+
+- The documentation topology gate checks that the [public page catalog](docs/topics/catalog.yaml)
+  covers the live corpus, that listed pages and source files exist, that required metadata is
+  non-empty, and that page types and freshness policy values are recognized. The planned
+  freshness gate uses this inventory to check paths and selected count claims
+  ([#669](https://github.com/git-stunts/git-warp/issues/669), [#419](https://github.com/git-stunts/git-warp/issues/419)).
+- The public-surface scanner and the publish build's declaration prune no longer
+  type-check the files in TypeScript's own library directory. They still type-check
+  every package and dependency declaration, also one that carries a `no-default-lib`
+  directive, and refuse on any error there. The packed-artifact smoke still compiles
+  every public type surface with `skipLibCheck: false` against the ESNext library and
+  `@types/node`. The unit suite also installs the default runtime ports lazily,
+  shares one ESLint instance per lint test, parses each file once in the storage
+  ownership check, and reuses immutable seeds in two slow fixtures, to shorten the
+  `coverage-threshold` CI job
+  ([#1341](https://github.com/git-stunts/git-warp/issues/1341)).
+- The `/testing` entry point's `overrideWarpComposition` gains a `writers` option, a
+  positive safe integer that replaces the writer limit (`WARP_WRITER_LIMIT`, 4,096) for
+  the Warps that later open with one access port. A value that is not a positive safe
+  integer is refused with `E_WARP_COMPOSITION_OVERRIDES`. Production composition does
+  not change. The writer-limit integration tests now run at a writer limit of 2 and no
+  longer seed 4,095 writer chains
+  ([#1329](https://github.com/git-stunts/git-warp/issues/1329)).
+- The documented guarantee of a `Warp` write is now recovery from the termination of its
+  process, not power-loss durability (maintainer ruling on
+  [#1077](https://github.com/git-stunts/git-warp/issues/1077), 2026-12-04). git-warp writes
+  loose objects and loose refs, sets no `core.fsync`, and Git's default hardens packs only.
+  `RetainedWriteReceipt`, the write-attempt journal port and the custody comments no longer
+  say "durably". The behavior and the configuration do not change. See
+  [Failure model](docs/operations/README.md#failure-model-process-termination-not-power-loss).
+  Real multi-process witnesses now cover SIGKILL recovery at three kill points, concurrent
+  writers and sweeps, the 64-record sweep page and the `execute` byte ceilings. Power-loss
+  durability is investigated in [#1319](https://github.com/git-stunts/git-warp/issues/1319).
 - The issue templates in `.github/ISSUE_TEMPLATE/` are now copies of the
   canonical Taskalisk templates: Feature, Bug, Decision, Investigation,
   Research and Spike are replaced, and Task is new. Each body starts with the
@@ -578,7 +627,7 @@ that the maintainer accepted for this release
   different handles for identical content
   ([#1067](https://github.com/git-stunts/git-warp/issues/1067)).
 - Add the private shared observation identity and custody that the final write and
-  observation receipts will consume, on that version's durable record-slot reservations
+  observation receipts will consume, on that version's persisted record-slot reservations
   ([#1067](https://github.com/git-stunts/git-warp/issues/1067)). It is not exported or
   wired into `Warp` yet, so no public API changes.
 - Upgrade `zod` from 3 to 4 (`^4.6.7`) to clear GHSA-mrhx-c7xc-m3w5, an
@@ -605,6 +654,85 @@ that the maintainer accepted for this release
 
 ### Added
 
+- Graph references and the `ReferenceAttach` patch operation
+  ([#819](https://github.com/git-stunts/git-warp/issues/819), ruling on
+  [#1200](https://github.com/git-stunts/git-warp/issues/1200#issuecomment-7370863471)). An owned
+  reference pins a child graph manifest. A live reference names an external locator. An owned
+  attach records a grow-only ownership fact and reasserts the owner's structural closure with
+  fresh membership dots. Removal, clearing, property reclamation and compaction do not remove
+  the fact. A live attach is last-writer-wins per slot. A slot with different owned targets
+  reads as a `ReferenceSlotPlurality` obstruction. The patch builder refuses a removal that
+  would invalidate an observed ownership fact, including endpoint, cascading and bulk removal
+  (code `E_REFERENCE_OWNERSHIP_REFUSED`). It also refuses an attach to an owner, owner edge or
+  endpoint that the same write removed earlier (code `E_GRAPH_REFERENCE_OWNER_UNOBSERVED`).
+  A materialization that starts from a checkpoint, a retained replay basis or a cached state
+  keeps that state's references, and every rebuilt `WarpState` must name its references, so
+  no path reads a missing field as empty. Checkpoints that hold references use `full-v8`; a state with no
+  reference keeps its `full-v7` bytes. Older readers refuse the operation explicitly. Owned
+  admission stays closed (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`) until #821 retains the referenced
+  manifests, on these paths (ruling M6, Baker Street F-8, F-14 to F-16, F-23 to F-25):
+  local execution, sync ingress with or without cached state, imported history, session
+  replay, the bounded liveness read, checkpoint and boundary-record reconstruction, the cone
+  fold, the content read projection, the checkpoint-tail patches of the public Observer read
+  (`Runtime.open` then `lane.observe`) and the entity admission inventory.
+  `ReferenceAdmissionPolicy` checks each whole patch before any of its ops is applied, so a
+  patch with a live and an owned attach admits neither.
+  A saved state that holds an owned fact is refused where it becomes a starting state: a
+  checkpoint, a checkpoint head in the state cache, a retained replay basis, a state-cache
+  exact hit or predecessor, the base of a reducer session or an in-memory fold, a boundary
+  record's initial state, a temporal query's checkpoint start, and the cone records that a
+  fold reads. Every refusal carries code `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, but each
+  call reports it its own way. Materialization and sync throw the error (kind
+  `admission-closed`). `lane.observe` with a property or neighbourhood Observer (after
+  `Runtime.open`) throws the error. `lane.observe` with a content Observer resolves with no
+  readings and an `obstructed` receipt whose reason is the code. The entity admission
+  inventory resolves `obstructed` with the same reason: it can first list entities of newer
+  admissible patches, but it never lists an entity of the refused patch and never reports
+  `completed`. The Observer-bound Optic read (`Optic(warp.forObserver(observer))` and then
+  `read()`) returns a `failed` receipt with cause `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, the
+  repair hint code `await_owned_reference_admission` and no records. For
+  `warp.as(writer).execute()`, an intent that adds an owned attach rejects with the error;
+  a write on a lane whose history already holds an owned patch returns an
+  `UnpublishedWriteReceipt` with that cause and hint, not `cone_writer_diverged`. On this
+  version, history that holds an owned patch cannot be materialized, synced or written
+  over through these calls, and no call returns a value of the refused patch. A retry or a
+  rebuild of the cone basis gives the same result, and no supported repair exists before
+  #821. Two clone-local saved states are not yet checked: the checkpoint that is the basis
+  of the Observer read, and a cone basis that an earlier fold published. Over such a state,
+  the Observer read and the Optic read can answer from it, and writes and new folds can go
+  on over the cone basis, while materialization refuses it. Each state holds an owned fact
+  only when a runtime with owned admission open wrote it, and this version cannot open the
+  gate. git-warp sync does not transfer either state, but a wildcard copy of refs can (see
+  `docs/topics/sync.md`). #1310 adds these checks, and it must close before #821 opens owned
+  admission. A refused sync
+  response is refused whole, even when only one of its patches is owned (one refused patch
+  blocks the admissible patches of the same response). The caller gets
+  `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, sync status events end in `failed` and never report
+  `applied` or `complete`, and the state and frontier do not change, so the refused history
+  stays eligible for a later sync. Refused patches are not persisted locally: a later sync
+  can admit them only while the peer still has them. A refused checkpoint or replay basis
+  stays where it was found. The reducer's op semantics do not read the gate. Cone reads
+  (`ConeReadExecutor`) do not hydrate reference records. The CBOR full-state codec also writes `full-v8` for a state with references.
+  The cone fold keeps each node's and edge's references in a graph-reference record (cone
+  layout 6, which no release wrote), so a cone write basis loads the ownership facts that
+  its removal guard needs. The `./advanced` intent builders add `reference.attach`
+  (`intent.node.attachReference`, `intent.edge.attachReference`); a live attach publishes
+  through `warp.as(writer).execute()`, and an attach on an owner that the write does not
+  observe is an unpublished receipt. The package root exports `GraphReference`,
+  `OwnedGraphReference`, `LiveGraphReference` and `ReferenceSlotPlurality`;
+  `OwnedGraphReference.of` and `LiveGraphReference.of` build references from plain fields.
+  The graph-reference error classes stay internal
+  ([#1285 ruling](https://github.com/git-stunts/git-warp/issues/1285#issuecomment-7390007454)):
+  every graph-reference error carries a stable `code` and `kind`. A malformed or refused
+  reference has a code that starts with `E_GRAPH_REFERENCE_` and one of the kinds `invalid`,
+  `undecodable`, `non-canonical`, `resolution-mismatch`, `self-owned`, `admission-closed` or
+  `owner-unobserved`. A refused ownership change has code `E_REFERENCE_OWNERSHIP_REFUSED`
+  and kind `owner-removal`, `endpoint-removal` or `owned-slot-change`. Session replay applies
+  the operation ([#1283](https://github.com/git-stunts/git-warp/issues/1283)), so the default
+  Git runtime materializes, checkpoints, reopens and repairs
+  (`git warp repair --action materialization`) a graph that holds references, with the same
+  result as the in-memory reducer. See
+  `docs/topics/structural-attachments.md`.
 - `warp.as(writer).attempts()` lists the attempts that `reconcile` can answer for that
   writer in this repository ([#1074](https://github.com/git-stunts/git-warp/issues/1074)):
   first the unresolved attempts in attempt-id order, then the final outcomes in finalization
@@ -657,8 +785,9 @@ that the maintainer accepted for this release
   subject or property and refuse another. It returns a `WarpReadGrant` or a
   `WarpAccessDenied`. The default `authorizeRead` refuses every read, so an existing port
   must override it to allow reads.
-  A read reads the subject's record only, and does no repair, checkpoint, fork or
-  whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
+  A node or property read reads the subject's node record only. An edge read reads the edge
+  record and its endpoint records, and an `edgesAround` page reads the records described in
+  the `edgesAround` entry. No read does repair, checkpoint, fork or whole-state fallback. A reading larger than the granted `bytes` limit ends the read with
   `budget-exhausted`. A reading's size counts its value and every value that its
   `RegisterPlurality` carries (the winner and each sibling). The `work` limit is validated but not enforced yet.
   A granted read can write refs. On a graph that has no refs under `refs/warp/<graph>/`, it
@@ -666,8 +795,9 @@ that the maintainer accepted for this release
   not yet folded into the read cone, it folds them and moves `refs/warp/<graph>/cone/head`.
   The write path writes the same refs. A refused read writes nothing.
   The package root adds the values `Optic`, `ObserverIdentity`, `Purpose`, `ReadBudget`,
-  `WarpReadGrant` and `OpticReceipt`, and the types `ObservedWarp`, `OpticQuery`,
-  `WarpReadRequest`, `OpticReceiptStatus`, `OpticObservation` and `OpticReading`.
+  `WarpReadGrant`, `OpticReceipt` and `OpticReading`, and the types `ObservedWarp`,
+  `OpticQuery`, `WarpReadRequest`, `OpticReceiptStatus` and `OpticObservation`. `OpticReading`
+  is a value export so that a consumer can narrow with `instanceof`.
   Each question an `OpticQuery` builds is a validated, frozen runtime value: a
   `NodeQuestion` or a `NodePropertyQuestion`, both subclasses of `OpticQuestion`. The read
   uses `instanceof` to find the node and property that the question names, and gives
@@ -689,6 +819,95 @@ that the maintainer accepted for this release
   stored sibling sets. No entry point exports the plurality classes. A consumer tells the
   entries apart by their `kind` field: `'register'` for a `RegisterPlurality` and
   `'lifecycle'` for a `LifecyclePlurality`.
+  `OpticQuery.edge(from, to, label)` asks whether one edge is present. It names the edge
+  the way a write does (decision D1 on
+  [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)), and
+  its question is an `EdgeQuestion` (`edge.presence/v1`). The read emits one
+  `OpticEdgeReading` with `from`, `to`, `label`, `present` and `plurality`. An edge is present
+  when it is alive and both endpoints are alive. A `LifecyclePlurality` reports a remove of
+  the edge that raced an add. The read reads the edge record and its endpoint records (two
+  records for a self-loop) and charges them to the `records` limit; a smaller limit ends the
+  read with a `BudgetExhaustedObservationReceipt` before it reads anything. The
+  `WarpReadRequest` of an edge question has `subject` and `key` null and names the edge in
+  `edge`, so a port can decide on the edge. `subject` is now `string | null`. An observation
+  now yields an `OpticAnswer`, which is an `OpticReading` or an `OpticEdgeReading`; narrow it
+  with `instanceof`. `prop(key)` after `edge(...)` throws `OpticQuestionError`: v21 asks no
+  property of an edge ([#1277](https://github.com/git-stunts/git-warp/issues/1277)). The
+  package root exports `OpticReading` and `OpticEdgeReading` as values, so a consumer can
+  narrow with `instanceof`, and adds the type `OpticAnswer`.
+  `node(subject).edgesAround()` asks for the edges around one node, in pages
+  (`node.edges-around/v1`). Each present edge is one `OpticEdgeReading`, outgoing first and then
+  incoming; a self-loop is read once. In each direction, edges come in the order of their first
+  add-dot: by writer ID, then by counter. An edge that several writers added comes once, at the
+  least add-dot of the first such writer, even when that add was later removed. Within one
+  patch, edges come in the order the patch added them, because each add has its own counter.
+  Edges that share one legacy add-dot ([#1022](https://github.com/git-stunts/git-warp/issues/1022))
+  come in edge-key order instead. The order is the same for every fold
+  order, because the adjacency selection index of a node is a function of the edge records.
+  `.page(PageSize.of(n))` sets how many readings a page emits; without it a page holds
+  `PageSize.DEFAULT` (64). A `CompletedObservationReceipt` now has `coverage`: a
+  `CompleteCoverage` when the read reached the end, or a `ContinuedCoverage` whose
+  `continuation` reads the next page through `query.resume(continuation).read()`. Every page
+  reads at the first page's basis, so later writes do not move a paged read. A continuation
+  admits one read: a second resume is refused with `continuation-consumed`, a resume that
+  asks another question, observer or purpose with `continuation-binding-mismatch`, a
+  continuation from another `Warp` with `continuation-unrecognized`, and any resume after
+  `warp.close()` with `continuation-session-closed`. Each resume asks the access port again.
+  The `WarpReadRequest` of an `edgesAround` read names only the centre node as `subject`; the
+  port does not see each edge or neighbour, and a grant discloses the ID, label and liveness
+  of every neighbour.
+  A continuation preserves progress, not permission. The first grant's `records` limit caps the
+  whole paged read, and every page's records count against it. A resumed page may read at most
+  the smaller of the new grant's `records` limit and what is left of the first grant: a narrower
+  new grant caps that page, and a wider one does not extend the read. With a first grant of 100
+  records and 60 spent, a new grant of 100 or 500 lets the page read 40, and a new grant of 20
+  lets it read 20. A grant cannot carry a `records` limit of 0, so a withdrawn grant is a denial,
+  and a denied resume is refused. `ContinuedCoverage` is abstract, and its class says what
+  stopped the page: a `PageSizeContinuedCoverage` (with `pageSize`) when the page emitted its
+  full size, or a `GrantLimitedContinuedCoverage` (with `recordLimit`) when the new grant's
+  limit, below what the first grant has left, stopped it. Narrow with `instanceof`; check
+  `instanceof ContinuedCoverage` to know only that more pages exist. A grant-limited page
+  completes with a continuation at the position after the last one it finished, so a resume under a wider grant
+  reads the remaining edges once each, still within what the first grant has left. A page whose
+  next record would pass what the first grant has left ends with a
+  `BudgetExhaustedObservationReceipt` and no continuation, because the read's allowance is
+  spent. Every receipt has
+  `bytes`, the bytes charged against the grant, and an `aggregate` `ReadAccounting` (`pages`,
+  `records`, `bytes`) up to and including its own page. A reading is charged before it is
+  delivered, so a read cancelled while the consumer's `next()` is pending can report bytes it
+  never delivered. A refused resume reads nothing and counts no page: when the `Warp` issued
+  its continuation, the receipt reports the aggregate of the receipt that issued it, a
+  snapshot that a later page can exceed; a continuation from another `Warp` reports the
+  default of one page with zero records. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
+  the `bytes` limit does not end it. A page reads the node record, then for each direction it
+  reads the root and the tail of the node's adjacency selection directory (two records), then
+  walks the leaves the root lists, the blocks and the address pages, each when it reaches it, and
+  reads each address page at most once per page. A member is one
+  add-dot. The page reads one edge record for each reached member and each edge that the member
+  names, so it can read the same edge record more than once: each reached member that names an
+  edge reads that edge's record. An edge that W writers added has one member for each writer,
+  so it costs up to W edge-record reads, unless a legacy shared add-dot (#1022) names it again
+  at another member of the same writer: each such member adds one read. The page also reads
+  the record of a removed edge. It does not read
+  the record of an incoming self-loop. It reads one endpoint record for each live edge it
+  reaches at that edge's first add-dot, except a self-loop. A page that has emitted its full
+  size walks on to the next edge position to tell a continued page from a complete one. This
+  read-ahead has no fixed bound, and it charges every record it reads. It is 0 when the member
+  that gave the last reading names another edge, or when the last reading is the last `in`
+  member, because the tail is the last leaf. Otherwise the walk reads, only until it reaches a
+  member that names an edge: the `in` root and tail when the `out` walk ends (2 records, and
+  nothing more when the node has no `in` directory), each listed leaf it enters, each block, and
+  each member's address page unless the page already read it. So it is 0 to 2 within one leaf,
+  2 or 3 into the next listed leaf, and 2 to 5 into the `in` directory. A listed leaf whose
+  entries mark no live block, and a member that names no edge of the index, add the records the
+  walk reads for them. So
+  when the budget holds exactly the records of a full page, that page ends budget-exhausted,
+  with no continuation, if its read-ahead needs at least one record; if it needs none, the page
+  completes. An invalid page size
+  throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
+  the values `PageSize`, `CompleteCoverage`, `ContinuedCoverage`, `PageSizeContinuedCoverage`
+  and `GrantLimitedContinuedCoverage`, and the types
+  `PageContinuation` and `ReadAccounting`.
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
   setting gives its tests no network, so in that service no test can reach the host
@@ -769,8 +988,34 @@ that the maintainer accepted for this release
   deletion of the lane's clone-local cone refs as layout 4. No published release wrote layout 5.
   A revert does not undo layout 6: older code refuses a layout-6 head, so a revert needs the same
   deletion.
+- Store each selection directory in content-defined leaves under one root
+  ([#1292](https://github.com/git-stunts/git-warp/issues/1292), #816 slice S3a, #1281 ruling C2).
+  Dense pages of 256 entries by rank are gone. A chunk ends a leaf when the first 4 bits of its
+  BLAKE3 boundary route are zero, so a leaf holds 16 entries on average. The root lists the leaf
+  ends, and the tail records whether a root exists. A new entry rewrites its own leaf, and also
+  the new leaf and the root when it is itself a boundary. A mask change rewrites one leaf. No
+  other leaf moves, whatever the number of entries. The root grows with the directory (about 8 KB
+  with 4,096 generated writer ids), and about 1 new entry in 16 rewrites it. In a directory with a
+  root, a lost root, tail or listed leaf, or a leaf that lists an entry of another leaf, refuses
+  with `E_CONE_RECORD_CORRUPT`; a directory without a root that lost its tail reads as empty. One
+  directory record must decode under the cone record bound (5 MiB, 1,000,000 items): a root holds
+  at most 73,842 ends with 64-character writer ids, about 1.18 million entries. A fold that would
+  publish a larger root or leaf returns `E_CONE_DIRECTORY_CAPACITY` (receipt reason
+  `cone_directory_capacity`) and publishes nothing; the patch stays in its writer chain, and a
+  retry or a rebuild of the cone basis meets the same limit. Ordinary workloads do not reach it, but
+  a writer chain with gapped dot counters can, through sync; #1344 tracks a directory of more than
+  one level. A full read of one directory opens more, smaller records: at 4,097 entries, 244
+  records and 215,071 bytes against 17 pages and 181,405 bytes. The hub
+  diagnostics fall by about 99%: a newcomer that sorts first at the writer limit writes 3,314
+  bytes against 545,650. The mean of 4,096 successive newcomers falls from 273,660.4 to 4,705.3
+  bytes per write. Every representative workload stays within 0.5% of its net write: F1 +0.45%,
+  `history-8w` +0.17%, `margins` +0.45% and `edge-upsert` +0.36%. The ledger reports the root
+  costs apart from the leaf costs. The record trie moves to layout 7. Every read and write of a
+  lane whose cone head is in layout 6 refuses with `E_CONE_LAYOUT_UNSUPPORTED`, and the head needs
+  the same deletion of the lane's clone-local cone refs. No published release wrote layout 6. A
+  revert does not undo layout 7, so a revert needs the same deletion.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
-  `warp.as(writer).execute(intent)`: cone writes through durable observation custody,
+  `warp.as(writer).execute(intent)`: cone writes through persisted observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns
   `RetainedWriteReceipt`, `UnretainedWriteReceipt`, `UnpublishedWriteReceipt` or
   `IndeterminateWriteReceipt`; only the retained one has a `Coordinate`.
@@ -801,7 +1046,7 @@ that the maintainer accepted for this release
   Intermediate import/export alias names retain Coordinate identity across
   re-export chains, including type-only exports.
 - Define the v21 observer-bound Optic implementation contract, including write
-  premises, cancellation, page continuation, memo identity, durable Coordinate
+  premises, cancellation, page continuation, memo identity, retained Coordinate
   retention, and independently mergeable delivery responsibilities. This is a
   design record; the target API and its acceptance witnesses remain unimplemented
   ([#1049](https://github.com/git-stunts/git-warp/issues/1049)).
@@ -827,6 +1072,9 @@ that the maintainer accepted for this release
   the recorded allocation provenance in v21.0.0. See
   `docs/migrations/v21/README.md`
   ([#1015](https://github.com/git-stunts/git-warp/issues/1015)).
+- Git Warp can run `git repack --geometric=2 -d` through its pinned Git plumbing.
+  A Docker integration test verifies that the command reduces the pack count
+  and keeps every object readable ([#1100](https://github.com/git-stunts/git-warp/issues/1100)).
 
 ### Fixed
 

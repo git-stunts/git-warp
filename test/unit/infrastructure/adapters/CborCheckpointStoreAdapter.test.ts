@@ -4,6 +4,7 @@ import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import type { LWWRegister } from '../../../../src/domain/crdt/LWW.ts';
 import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
+import ReferenceState from '../../../../src/domain/graph/reference/ReferenceState.ts';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
 import MaterializationHandle from '../../../../src/domain/materialization/MaterializationHandle.ts';
 import MaterializationRoot from '../../../../src/domain/materialization/MaterializationRoot.ts';
@@ -62,7 +63,7 @@ function createState(): WarpState {
   });
   const observedFrontier = VersionVector.empty();
   observedFrontier.set('w1', 3);
-  return new WarpState({ nodeAlive, edgeAlive, prop, observedFrontier });
+  return new WarpState({ nodeAlive, edgeAlive, prop, observedFrontier, references: ReferenceState.empty() });
 }
 
 function createFixture() {

@@ -42,7 +42,7 @@ cp \
 cd "$CONSUMER_DIR"
 npm init -y >/dev/null
 npm pkg set type=module >/dev/null
-npm install --no-audit --no-fund "$TARBALL_PATH" >/dev/null
+node "$ROOT/scripts/install-packed-consumer.ts" "$ROOT" "$TARBALL_PATH"
 git init --quiet runtime-repo
 
 "$ROOT/node_modules/.bin/tsc" \

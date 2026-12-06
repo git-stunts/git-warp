@@ -6,10 +6,12 @@ import MintId from '../../crdt/MintId.ts';
 import type ConeFrontier from './ConeFrontier.ts';
 import type { ConeRecord } from './ConeRecord.ts';
 import type ConeRecordKey from './ConeRecordKey.ts';
+import type ConeRecordOverBound from './ConeRecordOverBound.ts';
 import ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import type ConeRoot from './ConeRoot.ts';
 import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
 import SelectionGeometry from '../../retained/SelectionGeometry.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** Staged records a session holds before writing them through to the trie. */
 export const CONE_SESSION_FLUSH_RECORDS = 4096;
@@ -25,6 +27,7 @@ export const CONE_SESSION_FLUSH_RECORDS = 4096;
  */
 export default class ConeFoldSession {
   readonly selection: SelectionGeometry;
+  readonly admission: ReferenceAdmissionPolicy;
   readonly #store: ConeRecordStorePort;
   readonly #flushRecords: number;
   readonly #known = new Map<string, ConeRecord | null>();
@@ -43,8 +46,11 @@ export default class ConeFoldSession {
     readonly source?: { readonly feed: ConePatchFeedPort; readonly lane: string };
     /** How selection chunks and blocks cut ordinal segments (#816); the record trie stores only version 1. */
     readonly selection?: SelectionGeometry;
+    /** Owned-reference admission each fold runs before it reads records (#819, F-8); the production policy when absent. */
+    readonly admission?: ReferenceAdmissionPolicy;
   }) {
     this.selection = selectionGeometry(options.selection);
+    this.admission = admissionPolicy(options.admission);
     this.#store = options.store;
     this.#root = options.root;
     this.#source = options.source === undefined ? null : Object.freeze({ ...options.source });
@@ -85,6 +91,11 @@ export default class ConeFoldSession {
     }));
   }
 
+  /** Why the store's reader would refuse `record`, or null when it reads back (#1292 F-1). */
+  overBound(record: ConeRecord): ConeRecordOverBound | null {
+    return this.#store.recordOverBound(record);
+  }
+
   /**
    * Stages changed records; later reads in this session see them. The
    * session writes its staged records through as soon as it holds
@@ -117,6 +128,11 @@ export default class ConeFoldSession {
     this.#staged.clear();
     this.#known.clear();
   }
+}
+
+/** The owned-reference admission a session folds with: the production policy unless one is injected. */
+function admissionPolicy(admission: ReferenceAdmissionPolicy | undefined): ReferenceAdmissionPolicy {
+  return admission ?? ReferenceAdmissionPolicy.CURRENT;
 }
 
 /** The selection geometry a session folds with: the stored version 1 unless a test asks for another. */

@@ -1,0 +1,113 @@
+import GraphReferenceError from '../errors/GraphReferenceError.ts';
+import OwnedReferenceActivation from '../graph/reference/OwnedReferenceActivation.ts';
+import OwnedReferenceAdmissionClosed from '../graph/reference/OwnedReferenceAdmissionClosed.ts';
+import ReferenceState from '../graph/reference/ReferenceState.ts';
+import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
+import type { EventId } from '../utils/EventId.ts';
+import OwnedReferencePatchObstruction from './OwnedReferencePatchObstruction.ts';
+import OwnedReferenceStateObstruction from './OwnedReferenceStateObstruction.ts';
+
+/** The parts of a patch that admission reads. */
+export type AdmissionPatch = {
+  readonly writer: string;
+  readonly lamport: number;
+  readonly ops: ReadonlyArray<object | undefined>;
+};
+
+/** Where one op sits in its patch. */
+type OpPosition = { readonly patchSha: string; readonly writer: string; readonly lamport: number; readonly opIndex: number };
+
+/**
+ * Owned-reference admission for every way a fact enters state (#1200 ruling
+ * M6, #819 F-8): local execution, sync ingress, imported history, session
+ * replay, checkpoint reconstruction and the cone fold.
+ *
+ * The codec recognises an owned `ReferenceAttach`; this policy decides
+ * whether its obligations can be honoured; the reducer interprets only
+ * admitted history and never reads the gate. Each reduction entry runs the
+ * check on a whole patch before it applies any op, so a refused patch is
+ * never partly applied. Refusals are values; a throwing API reports
+ * `toError()`, a `GraphReferenceError` with code
+ * `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, the same code the patch builder uses.
+ */
+export default class ReferenceAdmissionPolicy {
+  readonly #activation: OwnedReferenceActivation;
+
+  /** The production policy: the activation gate of `OWNED_REFERENCE_ADMISSION_OPEN`. */
+  static readonly CURRENT: ReferenceAdmissionPolicy = new ReferenceAdmissionPolicy(OwnedReferenceActivation.CURRENT);
+
+  private constructor(activation: OwnedReferenceActivation) {
+    this.#activation = activation;
+    Object.freeze(this);
+  }
+
+  /** A policy over `activation`; #821 and its tests inject an open gate. */
+  static of(activation: OwnedReferenceActivation): ReferenceAdmissionPolicy {
+    if (!(activation instanceof OwnedReferenceActivation)) {
+      throw new GraphReferenceError('A reference admission policy needs an owned-reference activation gate', 'E_GRAPH_REFERENCE_INVALID');
+    }
+    return new ReferenceAdmissionPolicy(activation);
+  }
+
+  get isOpen(): boolean {
+    return this.#activation.isOpen;
+  }
+
+  /** The obstruction for the first owned attach of `patch` while the gate is closed; null when the patch is admitted. */
+  patchObstruction(patch: AdmissionPatch, patchSha: string): OwnedReferencePatchObstruction | null {
+    for (const [opIndex, op] of patch.ops.entries()) {
+      const obstruction = this.#opObstruction(op, { patchSha, writer: patch.writer, lamport: patch.lamport, opIndex });
+      if (obstruction !== null) {
+        return obstruction;
+      }
+    }
+    return null;
+  }
+
+  #opObstruction(op: object | undefined, at: OpPosition): OwnedReferencePatchObstruction | null {
+    if (!(op instanceof ReferenceAttach)) {
+      return null;
+    }
+    const admitted = this.#activation.admit(op.parts.reference);
+    return admitted instanceof OwnedReferenceAdmissionClosed
+      ? new OwnedReferencePatchObstruction({ ...at, reference: admitted.reference })
+      : null;
+  }
+
+  /** The obstruction for stored references that hold an owned fact while the gate is closed; null when admitted. */
+  stateObstruction(references: ReferenceState): OwnedReferenceStateObstruction | null {
+    if (!(references instanceof ReferenceState)) {
+      throw new GraphReferenceError('Reference admission reads a ReferenceState', 'E_GRAPH_REFERENCE_INVALID');
+    }
+    const facts = references.facts().facts();
+    const [first] = facts;
+    if (first === undefined || !(this.#activation.admit(first.reference) instanceof OwnedReferenceAdmissionClosed)) {
+      return null;
+    }
+    return new OwnedReferenceStateObstruction({ fact: first, factCount: facts.length });
+  }
+
+  /** Throws the typed admission error when `patch` is refused; reducer entries call this before any op. */
+  requirePatch(patch: AdmissionPatch, patchSha: string): void {
+    const obstruction = this.patchObstruction(patch, patchSha);
+    if (obstruction !== null) {
+      throw obstruction.toError();
+    }
+  }
+
+  /** Throws the typed admission error when the single op at `event` is refused. */
+  requireOp(op: object | undefined, event: EventId): void {
+    const obstruction = this.#opObstruction(op, { patchSha: event.patchSha, writer: event.writerId, lamport: event.lamport, opIndex: event.opIndex });
+    if (obstruction !== null) {
+      throw obstruction.toError();
+    }
+  }
+
+  /** Throws the typed admission error when stored `references` are refused. */
+  requireState(references: ReferenceState): void {
+    const obstruction = this.stateObstruction(references);
+    if (obstruction !== null) {
+      throw obstruction.toError();
+    }
+  }
+}

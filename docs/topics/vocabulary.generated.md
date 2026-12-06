@@ -12,4 +12,4 @@ Write intents. Observe lanes. Keep receipts.
 | Observer | Defines one bounded read over a Lane. |
 | Observation | Executes an Observer once and streams Readings. |
 | Reading | Carries a canonical value with bounded support. |
-| Receipt | Records the durable outcome of an operation. |
+| Receipt | Records the persisted outcome of an operation. |

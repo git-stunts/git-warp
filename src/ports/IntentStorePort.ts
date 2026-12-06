@@ -21,7 +21,7 @@ export type PublishedIntent = Readonly<{
   retention: StorageRetentionWitness;
 }>;
 
-/** Durable journal for unmaterialized intent descriptors. */
+/** Persisted journal for unmaterialized intent descriptors. */
 export default abstract class IntentStorePort {
   abstract currentBasisRef(
     _graphName: string,

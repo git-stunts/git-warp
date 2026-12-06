@@ -2,6 +2,8 @@ import type Patch from '../../types/Patch.ts';
 import ConeDotPage from './ConeDotPage.ts';
 import type ConeDotMention from './ConeDotMention.ts';
 import ConeFootprintCollector from './ConeFootprintCollector.ts';
+import ConeReferenceRecord from './ConeReferenceRecord.ts';
+import type { ReferenceOwner } from '../../graph/reference/OwnershipFact.ts';
 import ConeRecordKey, { type ConeDotSet } from './ConeRecordKey.ts';
 
 /** One writer's dot page an operation of the patch claims a dot on. */
@@ -27,6 +29,7 @@ export default class ConeFootprint {
   readonly mentions: readonly ConeDotMention[];
   readonly #nodeTombstones: ReadonlyMap<string, ReadonlySet<string>>;
   readonly #edgeTombstones: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly #references: ReadonlyMap<string, ReferenceOwner>;
 
   /** A detached copy of the retained nodes. */
   get nodes(): ReadonlySet<string> {
@@ -45,6 +48,7 @@ export default class ConeFootprint {
     this.mentions = Object.freeze([...parts.mentions]);
     this.#nodeTombstones = parts.nodeTombstones;
     this.#edgeTombstones = parts.edgeTombstones;
+    this.#references = parts.references;
     Object.freeze(this);
   }
 
@@ -55,6 +59,11 @@ export default class ConeFootprint {
       collector.collect(op);
     }
     return new ConeFootprint(collector);
+  }
+
+  /** The nodes and edges whose graph-reference records this patch changes (#819). */
+  get references(): readonly ReferenceOwner[] {
+    return Object.freeze([...this.#references.values()]);
   }
 
   /** Dots this patch's removes of `nodeId` name. */
@@ -85,6 +94,7 @@ export default class ConeFootprint {
       ...[...this.#nodes].map((nodeId) => ConeRecordKey.forNode(nodeId)),
       ...[...this.#edges].map((edgeKey) => ConeRecordKey.forEdge(edgeKey)),
       ...this.dotPages().map((page) => ConeRecordKey.forDotPage(page.set, page.writerId, page.pageIndex)),
+      ...this.references.map((element) => ConeReferenceRecord.keyOf(element)),
     ]);
   }
 }

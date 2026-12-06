@@ -1,5 +1,7 @@
 import ConeContendedObstruction from '../services/cone/ConeContendedObstruction.ts';
+import ConeDirectoryCapacityObstruction from '../services/cone/ConeDirectoryCapacityObstruction.ts';
 import type ConeObstruction from '../services/cone/ConeObstruction.ts';
+import ConeOwnedReferenceObstruction from '../services/cone/ConeOwnedReferenceObstruction.ts';
 import ConeRecoveryObstruction from '../services/cone/ConeRecoveryObstruction.ts';
 import ConeSharedDotObstruction from '../services/cone/ConeSharedDotObstruction.ts';
 import type { RepairHint } from './ReceiptSupport.ts';
@@ -47,11 +49,53 @@ const WRITER_DIVERGED: ConeObstructionFailure = Object.freeze({
   })]),
 });
 
+/**
+ * The lane's history or cone records hold an owned graph reference while
+ * owned-reference admission is closed (#819, F-24). The cause is the
+ * admission code itself, as on every other refusal of an owned reference.
+ * A rebuild of the cone basis folds the same history again, so the hint
+ * says that no retry or rebuild helps on this version.
+ */
+const OWNED_REFERENCE_HINTS: readonly RepairHint[] = Object.freeze([Object.freeze({
+  code: 'await_owned_reference_admission',
+  message: 'History on this lane holds an owned graph reference, and this version does not admit owned graph references (#821). Retrying, or rebuilding the cone basis, gives the same result.',
+})]);
+
+function ownedReferenceFailure(obstruction: ConeOwnedReferenceObstruction): ConeObstructionFailure {
+  return Object.freeze({ outcome: 'obstructed', reason: obstruction.code, repairHints: OWNED_REFERENCE_HINTS });
+}
+
+/**
+ * A selection directory record would break the decode bound (#1292 F-1,
+ * ruling A). The fold folds the same history to the same record, so no
+ * retry or rebuild helps; a directory of more than one level (#1344) would.
+ */
+const DIRECTORY_CAPACITY: ConeObstructionFailure = Object.freeze({
+  outcome: 'obstructed',
+  reason: 'cone_directory_capacity',
+  repairHints: Object.freeze([Object.freeze({
+    code: 'await_multilevel_directory',
+    message: 'A selection directory of this lane is at the capacity of one record, so this lane cone cannot advance. '
+      + 'The history is kept. Retrying, or rebuilding the cone basis, gives the same result. A directory of more than one level (#1344) removes the limit.',
+  })]),
+});
+
 /** The receipt fields for one cone obstruction. */
 export function coneObstructionFailure(obstruction: ConeObstruction): ConeObstructionFailure {
+  if (obstruction instanceof ConeOwnedReferenceObstruction) {
+    return ownedReferenceFailure(obstruction);
+  }
   if (obstruction instanceof ConeSharedDotObstruction) {
     return SHARED_DOT;
   }
+  if (obstruction instanceof ConeDirectoryCapacityObstruction) {
+    return DIRECTORY_CAPACITY;
+  }
+  return historyFailure(obstruction);
+}
+
+/** The receipt fields of an obstruction of the lane's history or of the race to publish. */
+function historyFailure(obstruction: ConeObstruction): ConeObstructionFailure {
   if (obstruction instanceof ConeRecoveryObstruction) {
     return RECOVERY;
   }

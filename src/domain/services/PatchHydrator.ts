@@ -6,6 +6,11 @@ import type { PatchOp } from '../types/ops/unions.ts';
 import type EntityAdmissionBoundary from '../types/EntityAdmissionBoundary.ts';
 import type { OpLike } from './OpLike.ts'; // nosemgrep: ts-no-like-types -- 0025C
 import { hydrateKnownDecodedOp } from './OpNormalizer.ts';
+import AttachmentKey from '../graph/AttachmentKey.ts';
+import GraphIdentity from '../graph/reference/GraphIdentity.ts';
+import GraphReferenceWireBoundary, { LIVE_REFERENCE_KIND, OWNED_REFERENCE_KIND, type GraphReferenceWire } from '../graph/reference/GraphReferenceWireBoundary.ts';
+import type { ReferenceOwner } from '../graph/reference/OwnershipFact.ts';
+import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 
 type DecodedRecord = { readonly [key: string]: unknown };
 type ContextValue = VersionVector | Record<string, number>;
@@ -19,6 +24,7 @@ const OP_NORMALIZERS = Object.freeze({
   NodePropSet: normalizeDecodedNodePropSet,
   NodeRemove: normalizeDecodedNodeRemove,
   PropSet: normalizeDecodedPropSet,
+  ReferenceAttach: normalizeDecodedReferenceAttach,
 });
 
 type DecodedOpType = keyof typeof OP_NORMALIZERS;
@@ -305,6 +311,45 @@ function normalizeDecodedBlobValue(record: DecodedRecord): OpLike { // nosemgrep
     ...(node !== undefined ? { node } : {}),
     ...(oid !== undefined ? { oid } : {}),
   };
+}
+
+/** A decoded graph reference attach (#819); the domain constructors validate every part. */
+function normalizeDecodedReferenceAttach(record: DecodedRecord): ReferenceAttach {
+  return new ReferenceAttach({
+    graph: new GraphIdentity(readRequiredString(record['graph'], 'graph')),
+    owner: readReferenceOwner(readRequiredStringArray(record['owner'], 'owner')),
+    slot: new AttachmentKey(readRequiredString(record['slot'], 'slot')),
+    reference: GraphReferenceWireBoundary.referenceOf(readReferenceWire(expectRecord(record['reference'], 'ReferenceAttach.reference'))),
+    observed: readRequiredStringArray(record['observed'], 'observed'),
+    dots: expectArray(record['dots'], 'dots').map((dot) => normalizeDot(dot, 'ReferenceAttach')),
+  });
+}
+
+/** `[node]` names a node owner; `[from, to, label]` names an edge owner. */
+function readReferenceOwner(owner: readonly string[]): ReferenceOwner {
+  return GraphReferenceWireBoundary.ownerOf(owner)
+    ?? failPatch('ReferenceAttach owner must be [node] or [from, to, label]', { length: owner.length });
+}
+
+function readReferenceWire(record: DecodedRecord): GraphReferenceWire {
+  const handle = expectRecord(record['handle'], 'ReferenceAttach.reference.handle');
+  const common = {
+    graph: readRequiredString(record['graph'], 'reference.graph'),
+    handle: { kind: readRequiredString(handle['kind'], 'reference.handle.kind'), schema: readRequiredInteger(handle['schema'], 'reference.handle.schema') },
+    capabilities: readRequiredStringArray(record['capabilities'], 'reference.capabilities'),
+  };
+  const { kind, repository } = record;
+  if (kind === OWNED_REFERENCE_KIND) {
+    return { ...common, kind, pin: readRequiredString(record['pin'], 'reference.pin') };
+  }
+  if (kind === LIVE_REFERENCE_KIND) {
+    return { ...common, kind, repository: repository === null ? null : readRequiredString(repository, 'reference.repository') };
+  }
+  return failPatch('ReferenceAttach reference kind must be owned or live', { kind: typeof kind });
+}
+
+function readRequiredStringArray(value: DecodedRecord[string], field: string): string[] {
+  return readStringArray(value, field) ?? failPatch(`Decoded patch requires string array '${field}'`, { field });
 }
 
 function readDecodedOpType(record: DecodedRecord): DecodedOpType {

@@ -6,6 +6,12 @@ import ConeRecordSnapshot from '../../src/domain/services/cone/ConeRecordSnapsho
 import ConeRoot from '../../src/domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../src/domain/services/cone/StoredConeBasis.ts';
 import ConeRecordStorePort from '../../src/ports/ConeRecordStorePort.ts';
+import type ConeRecordOverBound from '../../src/domain/services/cone/ConeRecordOverBound.ts';
+import ConeRecordCborCodec from '../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
+import { CborCodec } from '../../src/infrastructure/codecs/CborCodec.ts';
+import RetainedGraphError from '../../src/domain/errors/RetainedGraphError.ts';
+
+const RECORD_CODEC = new ConeRecordCborCodec(new CborCodec());
 
 /** The record layout marker of the in-memory store. */
 export const IN_MEMORY_CONE_LAYOUT = 'in-memory cone record trie\n';
@@ -36,6 +42,22 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
       const record = records.get(key.toString());
       return record === undefined ? [] : [record];
     }));
+  }
+
+  /**
+   * The Git store's check: the CBOR encoding of the record against the
+   * decode bound it is read under. This store also holds selection records
+   * of geometries that the CBOR layout cannot encode; those have no bound.
+   */
+  override recordOverBound(record: ConeRecord): ConeRecordOverBound | null {
+    try {
+      return RECORD_CODEC.overBound(record);
+    } catch (error) {
+      if (error instanceof RetainedGraphError && error.code === 'E_RETAINED_GEOMETRY_UNSUPPORTED') {
+        return null;
+      }
+      throw error;
+    }
   }
 
   override async writeRecords(root: ConeRoot, records: readonly ConeRecord[]): Promise<ConeRoot> {
@@ -88,6 +110,23 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
   /** Every record under `root`, for whole-trie assertions in tests. */
   allRecords(root: ConeRoot): readonly ConeRecord[] {
     return [...this.#records(root).values()];
+  }
+
+  /**
+   * An isolated copy for reuse of a seed store: it reads every root and head
+   * of this store, and later writes, publications and counters of either store
+   * stay out of the other. Root record maps are never changed after a write,
+   * so the copy shares them.
+   */
+  fork(): InMemoryConeRecordStore {
+    const copy = new InMemoryConeRecordStore();
+    for (const [revision, records] of this.#roots) copy.#roots.set(revision, records);
+    for (const [ref, stored] of this.#heads) copy.#heads.set(ref, stored);
+    for (const [lane, stored] of this.#retained) copy.#retained.set(lane, [...stored]);
+    copy.#revisions = this.#revisions;
+    copy.recordReads = this.recordReads;
+    copy.recordWrites = this.recordWrites;
+    return copy;
   }
 
   /** Publishes a basis directly, as another clone process would. */

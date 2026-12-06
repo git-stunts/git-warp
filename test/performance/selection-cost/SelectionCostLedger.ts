@@ -88,6 +88,12 @@ export default class SelectionCostLedger {
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
       ...this.entries.map((entry) => reorganization(entry)),
       '',
+      'Directory roots apart from leaves (#1292), baseline → candidate where both sides have them (per write)',
+      '',
+      '| Workload | Leaf bytes | Root bytes | Root records written | Root serialization ms | Root key hashing ms | Root records read | Root bytes read |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+      ...this.entries.map((entry) => rootCosts(entry)),
+      '',
       ...perOperation(this.entries),
       'Components, bytes per write, baseline → candidate (diagnostics only)',
       '',
@@ -127,6 +133,26 @@ function reorganization(entry: CostDisplacement): string {
     pair(entry, (cost) => cost.latencyMs.mean, fixed(3)),
     pair(entry, (cost) => cost.latencyMs.p99, fixed(3)),
     pair(entry, (cost) => cost.latencyMs.max, fixed(3)),
+  ].reduce((row, cell) => `${row} ${cell} |`, '|');
+}
+
+/**
+ * The directory-root costs apart from leaf costs (#1292): the bytes of
+ * leaves and of roots, and the root records published, serialized, hashed
+ * and read. A layout before #1292 stores pages and has no roots, so its leaf
+ * bytes are its page bytes and its root figures are zero.
+ */
+function rootCosts(entry: CostDisplacement): string {
+  const { roots } = entry.candidate;
+  return [
+    entry.workload,
+    pair(entry, (cost) => cost.directoryBytes - cost.rootBytes, bytes),
+    pair(entry, (cost) => cost.rootBytes, bytes),
+    fixed(3)(roots.written),
+    fixed(4)(roots.encodeMs),
+    fixed(4)(roots.hashMs),
+    fixed(3)(roots.read),
+    bytes(roots.readBytes),
   ].reduce((row, cell) => `${row} ${cell} |`, '|');
 }
 

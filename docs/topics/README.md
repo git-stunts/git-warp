@@ -3,6 +3,10 @@
 Use these pages when you know what `git-warp` is and want the right page for a
 specific task.
 
+When you add, move, or remove a public page, update the
+[documentation catalog](catalog.yaml) in the same pull request. The docs
+topology check validates the catalog against the live pages.
+
 ## Current release: v20.0.0
 
 `v20.0.0` preserves the Runtime/Lane application grammar while
@@ -36,7 +40,7 @@ The named v19.1.0 performance witness below is historical evidence.
 - [Observers](observers.md): expose a filtered read surface through an aperture.
 - [Entity admission inventory](entity-admission-inventory.md): stream every
   retained entity birth at one exact Lane basis and certify completeness.
-- [Strands](strands.md): keep speculative work durable and separate from live
+- [Strands](strands.md): keep speculative work persisted and separate from live
   truth.
 
 ## Substrate and boundaries

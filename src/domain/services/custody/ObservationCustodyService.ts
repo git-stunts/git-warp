@@ -362,7 +362,7 @@ export default class ObservationCustodyService {
   }
 
   /**
-   * A durable cancel means no effect can occur. A mismatch means custody already holds
+   * A saved cancel means no effect can occur. A mismatch means custody already holds
    * another build of this attempt. Either way nothing else would release this construction.
    */
   async #preparationFailure(

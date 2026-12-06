@@ -43,7 +43,6 @@ export const SOURCE_SIZE_RELAXATIONS = Object.freeze([
   'scripts/v18.0.0/migrations/graph-model/V17GoldenGraphFixtureManifest.ts',
   'src/domain/RuntimeHost.ts',
   'src/domain/orset/trie/TrieCursor.ts',
-  'src/domain/services/JoinReducerSession.ts',
   'src/domain/services/controllers/CheckpointController.ts',
   'src/domain/services/optic/CheckpointBasisManifest.ts',
   'test/unit/domain/WarpGraph.coverageGaps.test.ts',

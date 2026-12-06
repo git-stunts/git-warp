@@ -37,7 +37,7 @@ The `v20.0.0` API supported Runtime/Lane staging; v21 stages text through `Autho
 | External or live graph reference | Names separately governed state; a live reference requires a captured resolution coordinate | Does not own descendants, grant mutation authority, or establish recursive retention; reference networks may contain cycles |
 | Finite structural attachment | An owned graph occurrence admitted with complete finite, acyclic containment and distinct lineage | Protected descendants require one injective preserved image; implicit delete/detach/whole-subtree replacement/copy is refused by the intended contract |
 
-The [structural ownership contract](structural-attachments.md) defines the last two distinctions from pinned Paper I/II sources and test-only reference witnesses. The source attachment API handles opaque bytes; storing graph identifiers in properties or assets does not implement that ownership contract. Reference encoding [#819](https://github.com/git-stunts/git-warp/issues/819), bounded traversal [#820](https://github.com/git-stunts/git-warp/issues/820), and retention/doctor enforcement [#821](https://github.com/git-stunts/git-warp/issues/821) remain separate implementation work. Byte lifecycle tests and convergent CRDT patches do not establish Paper II DPOI or tick guarantees.
+The [structural ownership contract](structural-attachments.md) defines the last two distinctions from pinned Paper I/II sources and test-only reference witnesses. The source attachment API handles opaque bytes; storing graph identifiers in properties or assets does not implement that ownership contract. Typed graph references and their ownership facts ([#819](https://github.com/git-stunts/git-warp/issues/819)) are built: the contract page describes the `reference.attach` intent and its refusals. Bounded traversal [#820](https://github.com/git-stunts/git-warp/issues/820) and retention/doctor enforcement [#821](https://github.com/git-stunts/git-warp/issues/821) remain separate implementation work. Byte lifecycle tests and convergent CRDT patches do not establish Paper II DPOI or tick guarantees.
 
 ## Staging contract
 
@@ -49,7 +49,7 @@ streamed staging ([#1054](https://github.com/git-stunts/git-warp/issues/1054)).
 
 A staging failure publishes no graph patch. The returned value records staging
 provenance; copied metadata cannot substitute for that value. It does not
-establish durable retention or constitute a node/edge attachment by itself.
+establish retention or constitute a node/edge attachment by itself.
 
 ## Staging is not a graph causal event
 
@@ -69,7 +69,7 @@ asset across owners, and stage several text assets concurrently before attaching
 them in one atomic write. Staging completion order is not an ordering of graph
 events. The atomic boundary covers the graph edits, not the preceding storage
 operations: failed staging or an obstructed write can leave unreferenced storage
-objects. Staging alone provides no durable retention guarantee, and a failed
+objects. Staging alone provides no retention guarantee, and a failed
 write does not promise immediate deletion of staged bytes. `Promise.all` rejects
 when one staging operation fails but does not cancel the other staging operations.
 
@@ -130,7 +130,7 @@ Concurrent writers may propose different assets for the same owner. Causal mater
 
 A missing write owner is an obstruction and preserves the other array members' prior values. A missing observation association emits `null` only when the bounded history establishes that absence. Unavailable/truncated history or an exceeded observation budget obstructs the observation. Missing payload storage can instead fail when an already captured attachment is opened; metadata alone does not prove current byte availability. Invalid or copied staging metadata and foreign Warp provenance are failures, not admitted writes.
 
-Durable attachment publication retains its asset with owner metadata; staging alone does not. Clearing, replacing, or removing an owner does not rewrite historical facts or promise immediate physical collection. Retained history is not permission to prune arbitrary repositories or a promise that an attachment stays available after its Runtime or required storage/history is gone. No recursive ownership retention follows from a byte asset.
+Attachment publication retains its asset with owner metadata; staging alone does not. Clearing, replacing, or removing an owner does not rewrite historical facts or promise immediate physical collection. Retained history is not permission to prune arbitrary repositories or a promise that an attachment stays available after its Runtime or required storage/history is gone. No recursive ownership retention follows from a byte asset.
 
 ## Run the installed-package example
 

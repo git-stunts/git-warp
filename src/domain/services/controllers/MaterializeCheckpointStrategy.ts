@@ -29,6 +29,7 @@ export default class MaterializeCheckpointStrategy {
       checkpointSha,
       targetFrontier: frontier,
       patchLoader,
+      ...(this.runtime.deps.admission === undefined ? {} : { admission: this.runtime.deps.admission }),
     });
     return await this.runtime.wrapState(state, null, null, 'degraded');
   }

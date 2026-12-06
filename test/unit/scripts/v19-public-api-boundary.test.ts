@@ -5,15 +5,31 @@ import { describe, expect, it } from 'vitest';
 const REPO_ROOT = new URL('../../../', import.meta.url);
 
 const ROOT_VALUE_EXPORTS = [
+  'BudgetExhaustedObservationReceipt',
+  'CancelledObservationReceipt',
+  'CompleteCoverage',
+  'CompletedObservationReceipt',
+  'ContinuedCoverage',
   'Coordinate',
+  'FailedObservationReceipt',
   'GitStorage',
+  'GrantLimitedContinuedCoverage',
+  'GraphReference',
   'IndeterminateWriteReceipt',
+  'LiveGraphReference',
   'LoggerPort',
   'ObserverIdentity',
   'Optic',
+  'OpticEdgeReading',
+  'OpticReading',
   'OpticReceipt',
+  'OwnedGraphReference',
+  'PageSize',
+  'PageSizeContinuedCoverage',
   'Purpose',
   'ReadBudget',
+  'ReferenceSlotPlurality',
+  'RefusedObservationReceipt',
   'RetainedWriteReceipt',
   'Runtime',
   'UnpublishedWriteReceipt',
@@ -58,10 +74,12 @@ const ROOT_TYPE_EXPORTS = [
   'ContentOwnerDescriptor',
   'SupportReport',
   'ObservedWarp',
+  'OpticAnswer',
   'OpticObservation',
   'OpticQuery',
-  'OpticReading',
   'OpticReceiptStatus',
+  'PageContinuation',
+  'ReadAccounting',
   'WarpReadRequest',
   'WarpOpenOptions',
   'WarpWriteBudget',
@@ -216,7 +234,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 describe('v19 public API boundary', () => {
-  it('exports only the Runtime and Warp application values from the package root', () => {
+  it('exports exactly the listed application values from the package root', () => {
     const surface = moduleSurface();
     expect(surface.starExports).toEqual([]);
     expect(surface.valueExports).toEqual(sorted(ROOT_VALUE_EXPORTS));

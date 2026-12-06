@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { nodeReadingOf } from '../../../helpers/opticAnswers.ts';
 import OpticObservation, { type OpticExecution } from '../../../../src/domain/api/OpticObservation.ts';
 import OpticReading from '../../../../src/domain/api/OpticReading.ts';
-import OpticReceipt from '../../../../src/domain/api/OpticReceipt.ts';
+import CancelledObservationReceipt from '../../../../src/domain/api/CancelledObservationReceipt.ts';
+import CompletedObservationReceipt from '../../../../src/domain/api/CompletedObservationReceipt.ts';
+import FailedObservationReceipt from '../../../../src/domain/api/FailedObservationReceipt.ts';
+import type OpticReceipt from '../../../../src/domain/api/OpticReceipt.ts';
 import OpticError from '../../../../src/domain/errors/OpticError.ts';
 
 describe('OpticObservation', () => {
-  function makeReceipt(status: 'completed' | 'cancelled' | 'failed' = 'completed', cause: string | null = status === 'completed' ? null : status): OpticReceipt {
-    return new OpticReceipt({
-      status,
-      graph: 'graph-1',
-      observer: 'audit:agent-1',
-      purpose: 'audit:investigation/v1',
-      question: 'node.property/v1',
-      cause,
-      records: 1,
-    });
+  function makeReceipt(status: 'completed' | 'cancelled' | 'failed' = 'completed', cause: string = status): OpticReceipt {
+    const read = { graph: 'graph-1', observer: 'audit:agent-1', purpose: 'audit:investigation/v1', question: 'node.property/v1', records: 1 };
+    if (status === 'completed') {
+      return new CompletedObservationReceipt(read);
+    }
+    return status === 'cancelled' ? new CancelledObservationReceipt({ ...read, cause }) : new FailedObservationReceipt({ ...read, cause });
   }
 
   function makeExecution(readingsList: OpticReading[]): OpticExecution {
@@ -49,7 +49,7 @@ describe('OpticObservation', () => {
     const obs = new OpticObservation(makeExecution([reading]));
     const collected: OpticReading[] = [];
     for await (const r of obs) {
-      collected.push(r);
+      collected.push(nodeReadingOf(r));
     }
     expect(collected).toEqual([reading]);
     const receipt = await obs.receipt;

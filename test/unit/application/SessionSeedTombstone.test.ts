@@ -133,8 +133,24 @@ async function writeOrigin(origin: string, removed: Removed): Promise<void> {
   await withHost(origin, 'abe', async (h) => { await h.materialize(); await (await h.createPatch()).removeEdge('n1', 'n2', 'rel').commit(); });
 }
 
-/** Runs the scenario; `peerWriters` are the origin writer refs the sync peer holds. */
+/**
+ * Observations of each scenario, keyed by its inputs. A scenario is
+ * deterministic and its observations are plain data that no test changes, so the tests
+ * that read different observations of one scenario share one run of it.
+ */
+const scenarios = new Map<string, Promise<Seen>>();
+
+/** Runs the scenario once per input; `peerWriters` are the origin writer refs the sync peer holds. */
 async function run(peerWriters: readonly string[], removed: Removed = 'node'): Promise<Seen> {
+  const key = `${removed}:${peerWriters.join(',')}`;
+  const known = scenarios.get(key);
+  if (known !== undefined) { return await known; }
+  const seen = runScenario(peerWriters, removed).then((observed) => Object.freeze(observed));
+  scenarios.set(key, seen);
+  return await seen;
+}
+
+async function runScenario(peerWriters: readonly string[], removed: Removed): Promise<Seen> {
   return await inGitRepo('session-seed-origin', async (origin) => await inGitRepo('session-seed-peer', async (peer) =>
     await inGitRepo('session-seed-replica', async (replica) => {
       await writeOrigin(origin, removed);

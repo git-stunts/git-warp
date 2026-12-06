@@ -2,6 +2,7 @@ import type ConeBasis from '../domain/services/cone/ConeBasis.ts';
 import type ConeBasisHead from '../domain/services/cone/ConeBasisHead.ts';
 import type { ConeRecord } from '../domain/services/cone/ConeRecord.ts';
 import type ConeRecordKey from '../domain/services/cone/ConeRecordKey.ts';
+import type ConeRecordOverBound from '../domain/services/cone/ConeRecordOverBound.ts';
 import type ConeRecordSnapshot from '../domain/services/cone/ConeRecordSnapshot.ts';
 import type ConeRoot from '../domain/services/cone/ConeRoot.ts';
 import type StoredConeBasis from '../domain/services/cone/StoredConeBasis.ts';
@@ -25,6 +26,13 @@ export default abstract class ConeRecordStorePort {
 
   /** Reads the records stored at `keys` under `root`; absent keys are simply missing. */
   abstract readRecords(_root: ConeRoot, _keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot>;
+
+  /**
+   * Why the store's reader would refuse the encoding of `record`, or null
+   * when it reads back (#1292 F-1). A fold checks a record with this before
+   * it publishes it, so no published record breaks the decode bound.
+   */
+  abstract recordOverBound(_record: ConeRecord): ConeRecordOverBound | null;
 
   /** Writes `records` over `root`, replacing records at the same keys, and returns the new root. */
   abstract writeRecords(_root: ConeRoot, _records: readonly ConeRecord[]): Promise<ConeRoot>;
