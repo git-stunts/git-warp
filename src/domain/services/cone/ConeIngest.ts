@@ -83,7 +83,7 @@ export default class ConeIngest {
   /** Folds exactly the authorized tips and leaves any competing live publication in place. */
   async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
     const stored = capture.seedRevision === null ? null : await this.#store.readBasisAt(this.#scope.head, capture.seedRevision);
-    const basis = stored?.basis ?? ConeBasis.empty();
+    const basis = stored === null ? ConeBasis.empty() : stored.basis;
     const obstruction = this.#markObstruction(basis);
     if (obstruction !== null) {
       return obstruction;
