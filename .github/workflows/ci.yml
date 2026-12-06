@@ -47,79 +47,13 @@ jobs:
           node scripts/ci/PlanCiTests.ts --event "$EVENT" --base "$BASE" --head "$HEAD" | tee -a "$GITHUB_OUTPUT"
 
   # ── IRONCLAD M9 static firewall ──────────────────────────────────────────
-  # The `type-firewall` job below is the required aggregate status check. Its
-  # child jobs run the static gates in parallel so PRs wait for the slowest
-  # static lane instead of the sum of every static lane.
-  type-firewall-types:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - name: 'Gate 1: TypeScript compiler (advisory — JSDoc JS produces false positives across module boundaries)'
-        continue-on-error: true
-        run: npm run typecheck:src
-      - name: 'Gate 2: IRONCLAD policy checker (any/wildcard/ts-ignore ban)'
-        run: npm run typecheck:policy
-      - name: 'Gate 3: Consumer type surface test'
-        run: npm run typecheck:consumer
-
-  type-firewall-lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - name: 'Gate 4: ESLint (typed rules + no-explicit-any)'
-        run: npm run lint
-      - name: 'Gate 4b: Lint ratchet (zero-error invariant)'
-        run: npm run lint:ratchet
-      - name: 'Gate 4c: Anti-sludge shell checks (junk-drawer filenames)'
-        run: npm run lint:sludge
-
-  type-firewall-path-hygiene:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
-      - name: 'Gate 4p: Exact committed-tree machine-path hygiene'
-        run: node scripts/check-machine-local-paths.ts --tree "$GITHUB_SHA"
-
-  type-firewall-semgrep:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - name: 'Gate 4d: Install semgrep'
-        run: python -m pip install --upgrade pip semgrep
-      - name: 'Gate 4e: Semgrep anti-sludge with rule-scoped quarantines'
-        run: npm run lint:semgrep
-
-  type-firewall-quarantine:
+  # The `type-firewall` job below is the required aggregate status check. The
+  # short static gates share one job (type-firewall-static) and the Docker gates
+  # share another (type-firewall-docker), so each checkout, npm ci and Docker
+  # setup runs once instead of once per gate (#1327). Every gate step runs even
+  # when an earlier gate failed, so one run reports every failing gate.
+  # `type-firewall-path-hygiene` is a required check of its own.
+  type-firewall-static:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -137,27 +71,82 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-      - run: npm ci
+      - name: Install dependencies
+        id: install
+        run: npm ci
+      - name: 'Gate 1: TypeScript compiler (advisory — JSDoc JS produces false positives across module boundaries)'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        run: npm run typecheck:src
+      - name: 'Gate 2: IRONCLAD policy checker (any/wildcard/ts-ignore ban)'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck:policy
+      - name: 'Gate 3: Consumer type surface test'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck:consumer
+      - name: 'Gate 4: ESLint (typed rules + no-explicit-any)'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint
+      - name: 'Gate 4b: Lint ratchet (zero-error invariant)'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint:ratchet
+      - name: 'Gate 4c: Anti-sludge shell checks (junk-drawer filenames)'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint:sludge
+      - name: 'Gate 4d: Install semgrep'
+        id: semgrep
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python -m pip install --upgrade pip semgrep
+      - name: 'Gate 4e: Semgrep anti-sludge with rule-scoped quarantines'
+        if: ${{ !cancelled() && steps.semgrep.outcome == 'success' }}
+        run: npm run lint:semgrep
       - name: 'Gate 4f: Contamination map matches checked-in manifests (no stale quarantines)'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           npm run lint:contamination
           git diff --exit-code -- policy/quarantines/
       - name: 'Gate 4g: Fetch base branch for quarantine-graduate-check'
+        id: base
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         # Unshallowed fetch of the base branch. This must not be
         # error-suppressed: if the base cannot be fetched, the gate has no
         # diff basis, and a gate with no diff basis must fail rather than
         # wave the change through.
         run: git fetch --no-tags origin main
       - name: 'Gate 4h: Quarantine graduate-check (touched quarantined files must graduate or narrow)'
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         env:
           GIT_WARP_QUARANTINE_BASE: origin/main
         run: npm run lint:quarantine-graduate
       - name: 'Gate 4i: Public capability allowances only shrink from the merge base'
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: node --experimental-strip-types scripts/public-surface/check-history.ts
       - name: 'Gate 4j: Dead-source allowances only shrink from the accepted basis'
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: node --experimental-strip-types scripts/source-reachability/check-source-history.ts
+      - name: 'Gate 5: Declaration surface validator (manifest vs index.d.ts vs index.js)'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck:surface
+      - name: 'Gate 6: Markdown lint (fenced code blocks require language)'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          GIT_WARP_MERMAID_DISABLE_SANDBOX: "1"
+        run: npm run lint:md
+      - name: 'Gate 7: Markdown JS/TS code-sample syntax check'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint:md:code
+      - name: 'Gate 8: Public documentation topology'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint:docs-topology
+      - name: 'Gate 8s: Full locked dependency audit'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run audit:locked
+      - name: 'Advisory: JS test checkJs surface'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        continue-on-error: true
+        run: npm run typecheck:test
 
-  type-firewall-surface:
+  type-firewall-path-hygiene:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -167,12 +156,10 @@ jobs:
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
           node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - name: 'Gate 5: Declaration surface validator (manifest vs index.d.ts vs index.js)'
-        run: npm run typecheck:surface
+      - name: 'Gate 4p: Exact committed-tree machine-path hygiene'
+        run: node scripts/check-machine-local-paths.ts --tree "$GITHUB_SHA"
 
-  type-firewall-generated-sdk:
+  type-firewall-docker:
     runs-on: ubuntu-latest
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
@@ -189,38 +176,36 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-      - run: npm ci
+      - name: Install dependencies
+        id: install
+        run: npm ci
       - name: 'Gate 5a: Install pinned Wesley generator'
+        id: wesley
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: >-
           cargo install
           wesley-cli
           --version 0.3.0-alpha.1
           --locked
       - name: 'Gate 5b: Wesley vocabulary IR drift'
+        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
         run: npm run check:vocabulary-ir
       - name: 'Gate 5c: v19 capability artifact drift'
+        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
         run: npm run check:capabilities
       - name: 'Gate 5d: Generated SDK source and reference drift'
+        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
         run: npm run check:sdk-fixture
       - name: 'Gate 5e: Packed generated SDK with disposable real Git'
+        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
         run: npm run test:sdk-fixture
       - name: 'Gate 5f: All twelve v19 acceptance gates'
+        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
         run: npm run test:v19-acceptance
-
-  type-firewall-packed-consumer:
-    runs-on: ubuntu-latest
-    env:
-      GIT_WARP_DOCKER_GHA_CACHE: '1'
-      GIT_WARP_DOCKER_GHA_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Expose the Actions cache to Docker builds
-        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Installed-package public API and attachment consumer gate
+        if: ${{ !cancelled() }}
+        env:
+          GIT_WARP_DOCKER_GHA_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
         run: |
           bash scripts/run-in-docker.sh bash -c '
             set -euo pipefail
@@ -235,101 +220,31 @@ jobs:
             bash scripts/smoke-packed-artifact.sh
           '
 
-  type-firewall-docs:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - name: 'Gate 6: Markdown lint (fenced code blocks require language)'
-        env:
-          GIT_WARP_MERMAID_DISABLE_SANDBOX: "1"
-        run: npm run lint:md
-      - name: 'Gate 7: Markdown JS/TS code-sample syntax check'
-        run: npm run lint:md:code
-      - name: 'Gate 8: Public documentation topology'
-        run: npm run lint:docs-topology
-
-  type-firewall-audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - name: 'Gate 8s: Full locked dependency audit'
-        run: npm run audit:locked
-
   type-firewall:
     runs-on: ubuntu-latest
     needs:
-      - type-firewall-types
-      - type-firewall-lint
+      - type-firewall-static
       - type-firewall-path-hygiene
-      - type-firewall-semgrep
-      - type-firewall-quarantine
-      - type-firewall-surface
-      - type-firewall-generated-sdk
-      - type-firewall-docs
-      - type-firewall-packed-consumer
-      - type-firewall-audit
+      - type-firewall-docker
     if: ${{ always() }}
     steps:
       - name: 'IRONCLAD M9 aggregate gate'
         run: |
-          echo "types:      ${{ needs['type-firewall-types'].result }}"
-          echo "lint:       ${{ needs['type-firewall-lint'].result }}"
-          echo "paths:      ${{ needs['type-firewall-path-hygiene'].result }}"
-          echo "semgrep:    ${{ needs['type-firewall-semgrep'].result }}"
-          echo "quarantine: ${{ needs['type-firewall-quarantine'].result }}"
-          echo "surface:    ${{ needs['type-firewall-surface'].result }}"
-          echo "sdk:        ${{ needs['type-firewall-generated-sdk'].result }}"
-          echo "packed:     ${{ needs['type-firewall-packed-consumer'].result }}"
-          echo "docs:       ${{ needs['type-firewall-docs'].result }}"
-          echo "audit:      ${{ needs['type-firewall-audit'].result }}"
+          echo "static: ${{ needs['type-firewall-static'].result }}"
+          echo "paths:  ${{ needs['type-firewall-path-hygiene'].result }}"
+          echo "docker: ${{ needs['type-firewall-docker'].result }}"
 
-          test "${{ needs['type-firewall-types'].result }}" = "success"
-          test "${{ needs['type-firewall-lint'].result }}" = "success"
+          test "${{ needs['type-firewall-static'].result }}" = "success"
           test "${{ needs['type-firewall-path-hygiene'].result }}" = "success"
-          test "${{ needs['type-firewall-semgrep'].result }}" = "success"
-          test "${{ needs['type-firewall-quarantine'].result }}" = "success"
-          test "${{ needs['type-firewall-surface'].result }}" = "success"
-          test "${{ needs['type-firewall-generated-sdk'].result }}" = "success"
-          test "${{ needs['type-firewall-packed-consumer'].result }}" = "success"
-          test "${{ needs['type-firewall-docs'].result }}" = "success"
-          test "${{ needs['type-firewall-audit'].result }}" = "success"
-
-  typecheck-test-advisory:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-      - name: Use Node.js
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
-        with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - name: 'Advisory: JS test checkJs surface'
-        run: npm run typecheck:test
+          test "${{ needs['type-firewall-docker'].result }}" = "success"
 
   # ── Node test lanes ───────────────────────────────────────────────────────
-  # The unit suite runs once, inside coverage-threshold. The integration suite
-  # runs in parallel lanes; the writer-frontier convergence file, the slowest
-  # single file, gets its own lane. `test-node (22)` is the required aggregate.
+  # The unit suite runs once, inside the coverage shards. The integration suite
+  # runs in parallel lanes; the writer-frontier convergence file gets its own
+  # lane. The integration shards are planned from measured file durations
+  # (scripts/test-shards/IntegrationTestWeights.ts), so the slowest file,
+  # WriterFrontierOverflow, runs beside lighter files only. `test-node (22)` is
+  # the required aggregate.
   test-integration:
     needs: changes
     if: ${{ needs.changes.outputs.mode != 'docs' }}
@@ -337,7 +252,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
@@ -348,8 +263,8 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Integration tests, shard ${{ matrix.shard }} of 3
-        run: npm run test:integration:shard -- --shard=${{ matrix.shard }}/3
+      - name: Integration tests, shard ${{ matrix.shard }} of 2
+        run: npm run test:integration:shard -- ${{ matrix.shard }}/2
 
   test-convergence:
     needs: changes
@@ -456,11 +371,18 @@ jobs:
       - name: Run Deno integration tests
         run: docker compose -f docker/docker-compose.test.yml run --rm test-deno
 
-  # The one unit-suite run: every unit test, with coverage and its threshold.
-  coverage-threshold:
+  # The one unit-suite run: every unit test, with coverage, in 4 shards of one
+  # instrumented worker each (the #939 bound). Each shard writes a Vitest blob
+  # report; coverage-threshold merges the 4 reports, refuses an incomplete shard
+  # or file set, and applies the threshold to the merged report (#1327).
+  coverage-shard:
     needs: changes
     if: ${{ needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
@@ -474,8 +396,51 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: 'Gate 9: Unit tests and V18 optic coverage threshold'
-        run: npm run test:coverage:ci
+      - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 4'
+        run: npm run test:coverage:shard -- ${{ matrix.shard }}/4
+      - name: Hand the shard report to coverage-threshold
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}
+          path: coverage-shards/blob-${{ matrix.shard }}-4.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  coverage-threshold:
+    needs: [changes, coverage-shard]
+    # Runs after a failed shard too, so the required check fails instead of being skipped.
+    if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}
+    runs-on: ubuntu-latest
+    env:
+      GIT_WARP_DOCKER_GHA_CACHE: '1'
+    steps:
+      - name: Require every coverage shard to pass
+        env:
+          PLAN: ${{ needs.changes.result }}
+          SHARDS: ${{ needs.coverage-shard.result }}
+        run: |
+          echo "plan: $PLAN; coverage shards: $SHARDS"
+          test "$PLAN" = success
+          test "$SHARDS" = success
+      # Measure the pull request head itself, not refs/pull/N/merge: the artifact is named
+      # for the head, and coverage:touched maps the head's diff onto it (#1297).
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose the Actions cache to Docker builds
+        uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Collect the shard reports of this head
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-*
+          path: coverage-shards
+          merge-multiple: true
+      - name: 'Gate 9: Merge the coverage shards and apply the V18 optic coverage threshold'
+        run: npm run test:coverage:merge -- 4
       # The commands refuse an artifact whose measured commit is not the requested head.
       - name: Record the measured commit
         if: ${{ always() }}

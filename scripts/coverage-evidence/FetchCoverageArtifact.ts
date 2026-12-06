@@ -52,7 +52,8 @@ function selectArtifact(listed: readonly CoverageArtifact[], request: CoverageAr
     .sort((left, right) => right.id - left.id);
   if (newest === undefined) {
     return new CoverageArtifactRefusal(`no coverage artifact ${request.artifactName}: CI has not uploaded a report for `
-      + 'this head, or it expired. Push the head and wait for coverage-threshold, or rerun it.');
+      + 'this head, or it expired. Push the head and wait for coverage-threshold, or rerun all CI jobs for this head '
+      + 'if the shard artifacts expired.');
   }
   if (newest.headSha !== request.head) {
     return new CoverageArtifactRefusal(`coverage artifact ${newest.name} belongs to run ${newest.runId} for ${newest.headSha}, not ${request.head}`);
@@ -67,5 +68,6 @@ function jobRefusal(conclusion: string | null, runId: number): CoverageArtifactR
     return new CoverageArtifactRefusal(`${COVERAGE_JOB} in run ${runId} has not concluded; wait for it to finish, then run the command again.`);
   }
   return new CoverageArtifactRefusal(`${COVERAGE_JOB} in run ${runId} concluded ${conclusion}; its report is not usable evidence. `
-    + 'Fix the failure (a coverage threshold failure included) and push a new head, or rerun the job if the failure was flaky.');
+    + 'Fix the failure (a coverage threshold failure included) and push a new head. If the failure was flaky, '
+    + 'rerun failed jobs while their shard inputs are available, or rerun all CI jobs if shard artifacts expired.');
 }

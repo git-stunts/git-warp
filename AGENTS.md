@@ -548,20 +548,20 @@ they do not repeat these rules.
   (unpacked bytes, packed bytes, and entry count) are a budget that every PR
   shares. Before you open a PR, run
   `bash scripts/run-in-docker.sh npm run check:package-payload` and state the
-  deltas in the PR body. PR CI fails over the limit (`type-firewall-packed-consumer`,
-  the BATS cases in the `test-attachment-bats` lane of `test-node (22)`, and
-  `preflight` on release PRs). Do not raise the limit. A PR that does not fit
+  deltas in the PR body. PR CI fails over the limit (the packed-consumer
+  step of `type-firewall-docker`, the BATS cases in the
+  `test-attachment-bats` lane of `test-node (22)`, and `preflight` on release PRs). Do not raise the limit. A PR that does not fit
   waits for headroom or frees bytes itself.
 - CI test plan: a pull request whose every changed path is a document
   (Markdown outside `test/`, anything under `docs/` or `.github/ISSUE_TEMPLATE/`,
   `LICENSE`, `NOTICE`) skips the integration, BATS, Bun, Deno, and coverage
   jobs and runs only the unit tests that name a changed document
   (`scripts/ci/CiTestPlan.ts`). Pushes to `main`, tags, and merge-queue runs
-  always run every job. Outside docs-only PRs, the unit suite runs once per
-  change, inside `coverage-threshold`, on the pull request head itself (only the
-  merge-queue run tests the head merged with `main`); a docs-only PR skips that job and runs
-  its selected unit tests in `test-docs-units`. A document that a non-unit test
-  source names, or an empty change, gets the full plan.
+  always run every job. The four `coverage-shard` jobs run the unit suite
+  once per change, and `coverage-threshold` merges their reports. PR jobs
+  measure the pull request head. Merge-queue jobs measure the queue head.
+  A docs-only PR runs its selected units in `test-docs-units`. A document
+  that a non-unit test source names, or an empty change, gets the full plan.
 
 ## Release Hygiene
 

@@ -65,25 +65,60 @@ A worker that still cannot start within Vitest's deadline remains a failed run.
 The concurrency cap reduces simultaneous instrumentation pressure; it does not
 guarantee success under arbitrary external resource exhaustion.
 
+## Sharded coverage runs
+
+CI runs the coverage suite as shards (#1327). One instrumented worker takes
+about 24 minutes for the whole suite on a CI runner, and the #939 bound keeps
+one worker per run. Four shards run in parallel, each with that one worker:
+
+```bash
+npm run test:coverage:shard -- 2/4
+npm run test:coverage:merge -- 4
+```
+
+_Listing 1. One shard of a four-shard run, and the merge of all four._
+
+A shard selects the same files as a full run, partitions them with
+`scripts/test-shards/TestShardPlan.ts` and runs its part. The plan sorts the
+files by path and deals them out in turn, so every file is in exactly one
+shard. The shard refuses unless every file of its part reached a terminal
+result. It writes a Vitest blob report, with its results and coverage map, to
+`coverage-shards/blob-<k>-<N>.json`. A shard applies no threshold.
+
+The merge refuses unless `coverage-shards/` holds exactly the reports of shards
+1 to N. It merges the reports with Vitest's `mergeReports`, and then refuses
+unless the merged results hold every file that a full run selects, each with a
+terminal result. It then writes the same reports as
+`npm run test:coverage:ci` to `coverage/` and applies the configured
+threshold. A merge only reports; it never raises the ratchet.
+
 ## Coverage evidence from CI
 
 A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI
 already runs it for every change that is not docs-only. So touched-line
 evidence and ratchet raises read the CI report of the exact head instead of a
-local full run (#1297). The `coverage-threshold` job in
-`.github/workflows/ci.yml` checks out the exact head (on a pull request, the
-pull request head, not `refs/pull/N/merge`), records `git rev-parse HEAD` in
+local full run (#1297). In `.github/workflows/ci.yml`, the four
+`coverage-shard` jobs and the `coverage-threshold` job check out the exact head
+(on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard
+uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept
+for one day. `coverage-threshold` fails unless every shard succeeded, merges
+the four reports, records `git rev-parse HEAD` in
 `coverage/measured-commit.txt`, and uploads it with `coverage/clover.xml` and
 `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. The
 artifact is kept for 14 days and is uploaded also when the threshold fails. A
-rerun of the job replaces the artifact of the same head.
+rerun of `coverage-threshold` can replace the report for the same head while
+all four shard artifacts are available. If a shard failed, use **Re-run failed
+jobs** while the already successful shards still have their artifacts. GitHub
+also reruns the dependent merge job. If a required shard artifact expired, use
+**Re-run all jobs** on the original CI run. This regenerates all four shard
+artifacts and the merged report for the original head SHA.
 
 ```bash
 npm run coverage:touched -- --head <full SHA> --pr <N>
 npm run coverage:ratchet-from-ci -- --head <full SHA>
 ```
 
-_Listing 1. The two host commands that read the CI coverage artifact. They need
+_Listing 2. The two host commands that read the CI coverage artifact. They need
 `gh` with access to the repository, `unzip`, and the head commit fetched
 locally._
 
@@ -109,11 +144,11 @@ back to another head's report, in the cases of Table 1.
 
 | Refusal | What to do |
 | --- | --- |
-| No unexpired artifact `coverage-<head>` | Push the head and wait for `coverage-threshold`, or rerun the job if the artifact expired. |
+| No unexpired artifact `coverage-<head>` | Push the head and wait for `coverage-threshold`. To regenerate an expired report for the same SHA, choose **Re-run all jobs** on the original run. |
 | The artifact's workflow run measured another SHA | Use the head that the run measured, or push the head you mean. |
 | `coverage-threshold` has not concluded | Wait for the job to finish, then run the command again. |
-| `coverage-threshold` concluded failure or cancelled | Fix the failure and push a new head. A threshold-only failure counts: add the missing tests. Rerun the job only when the failure was flaky. |
-| `measured-commit.txt` is missing or names another commit | Rerun `coverage-threshold` on the head. An artifact from before this check has no `measured-commit.txt`. |
+| `coverage-threshold` concluded failure or cancelled | Fix the failure and push a new head. For a flaky failure, rerun the failed jobs while the successful shard artifacts are available. Rerun all jobs if a shard artifact expired. |
+| `measured-commit.txt` is missing or names another commit | Rerun all CI jobs for the same head to regenerate the report and its measured-commit record. |
 
 _Table 1. Refusals of the CI coverage commands. A failed or cancelled job can
 leave a partial report, so only a successful job of the exact head is
