@@ -39,6 +39,7 @@ import Patch from '../../src/domain/types/Patch.ts';
 import type { PatchOp } from '../../src/domain/types/ops/unions.ts';
 import type { PropValue } from '../../src/domain/types/PropValue.ts';
 import { EventId } from '../../src/domain/utils/EventId.ts';
+import SavedOwnedReferenceMark from '../../src/domain/services/SavedOwnedReferenceMark.ts';
 import defaultCodec from '../../src/infrastructure/codecs/CborCodec.ts';
 import ArtifactStagingPort from '../../src/ports/ArtifactStagingPort.ts';
 import type { CheckpointBasis } from '../../src/ports/CheckpointStorePort.ts';
@@ -342,6 +343,7 @@ class HarnessSource extends CheckpointTailOpticSource {
       indexShardHandles: Object.freeze({}),
       indexRoot: options.roots.indexRoot,
       propertyRoot: options.roots.propertyRoot,
+      ownedReferences: SavedOwnedReferenceMark.NONE,
     });
   }
 
