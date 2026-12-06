@@ -711,9 +711,8 @@ that the maintainer accepted for this release
   above, and no write or new fold goes on over it. Cone bases are clone-local, and no release
   wrote one. A development build from the same window could write an unmarked cone basis over
   owned records only with the same internal injection; a rebuild of the basis folds the
-  history again under the closed gate, which refuses the owned patch. Builds before this
-  change read basis tree entries by name, so they ignore the `owned-references` entry and read
-  a marked basis; the same unsupported-downgrade limit applies. A refused sync
+  history again under the closed gate, which refuses the owned patch. Pre-mark builds that
+  support layout 7 ignore the optional `owned-references` entry. This downgrade is unsupported. A refused sync
   response is refused whole, even when only one of its patches is owned (one refused patch
   blocks the admissible patches of the same response). The caller gets
   `E_GRAPH_REFERENCE_ADMISSION_CLOSED`, sync status events end in `failed` and never report
@@ -723,7 +722,7 @@ that the maintainer accepted for this release
   stays where it was found. The reducer's op semantics do not read the gate. Cone reads
   (`ConeReadExecutor`) do not hydrate reference records. The CBOR full-state codec also writes `full-v8` for a state with references.
   The cone fold keeps each node's and edge's references in a graph-reference record (cone
-  layout 6, which no release wrote), so a cone write basis loads the ownership facts that
+  layout 7, which no release wrote), so a cone write basis loads the ownership facts that
   its removal guard needs. The `./advanced` intent builders add `reference.attach`
   (`intent.node.attachReference`, `intent.edge.attachReference`); a live attach publishes
   through `warp.as(writer).execute()`, and an attach on an owner that the write does not

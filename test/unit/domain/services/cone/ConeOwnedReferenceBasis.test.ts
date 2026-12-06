@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
+import type OpticAnswer from '../../../../../src/domain/api/OpticAnswer.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../../../src/domain/api/Purpose.ts';
@@ -19,6 +20,7 @@ import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngestAdvanced from '../../../../../src/domain/services/cone/ConeIngestAdvanced.ts';
 import ConeIngestCurrent from '../../../../../src/domain/services/cone/ConeIngestCurrent.ts';
+import type ConeIngestOutcome from '../../../../../src/domain/services/cone/ConeIngestOutcome.ts';
 import ConeIngestObstructed from '../../../../../src/domain/services/cone/ConeIngestObstructed.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeOwnedReferenceMark from '../../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
@@ -75,7 +77,7 @@ async function openFolded(): Promise<{ readonly store: InMemoryConeRecordStore; 
   return { store, feed, basis };
 }
 
-function expectAdmissionClosed(outcome: unknown): void {
+function expectAdmissionClosed(outcome: ConeIngestOutcome): void {
   expect(outcome).toBeInstanceOf(ConeIngestObstructed);
   const obstruction = outcome instanceof ConeIngestObstructed ? outcome.obstruction : null;
   expect(obstruction).toBeInstanceOf(ConeOwnedReferenceObstruction);
@@ -173,7 +175,7 @@ describe('cone basis owned-reference mark (#1310)', () => {
       observer: ObserverIdentity.of('audit', 'agent-1'), purpose: Purpose.of('audit', 'investigation', 1), budget: null,
       question: new NodePropertyQuestion(ITEM, 'color'),
     });
-    const readings: unknown[] = [];
+    const readings: OpticAnswer[] = [];
     for await (const reading of observation) {
       readings.push(reading);
     }

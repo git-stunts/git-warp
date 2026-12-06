@@ -1,5 +1,5 @@
-// Frozen checkpoint reader from main/v20.0.0 ceb58e656ec5bc85f0ae5991bf2a55599693bbb3.
-// Only import locations differ; provenance is recorded beside the native evidence.
+// Checkpoint store copied from v20.0.0 ceb58e656ec5bc85f0ae5991bf2a55599693bbb3.
+// The fixture uses current imports and supplies a default mark for the current port.
 import {
   BundleHandle as GitCasBundleHandle,
   type AssetCapability,
@@ -204,7 +204,7 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
       indexShardHandles: EMPTY_INDEX_SHARD_HANDLES,
       indexRoot: layout.indexRoot,
       propertyRoot: layout.propertyRoot,
-      // v20.0.0 predates the #1310 owned-references mark and cannot read it.
+      // The current port requires this field. The v20 store had no admission mark.
       ownedReferences: SavedOwnedReferenceMark.NONE,
     });
   }

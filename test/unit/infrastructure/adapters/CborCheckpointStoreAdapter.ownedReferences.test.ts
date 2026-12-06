@@ -97,7 +97,7 @@ describe('checkpoint owned-references mark (#1310)', () => {
     expect(loadCheckpoint).not.toHaveBeenCalled();
   });
 
-  it('is read without its mark by the frozen v20.0.0 reader, which ignores the trailer (the unsupported-downgrade limit)', async () => {
+  it('loads a marked checkpoint through the adapted v20 store with a default mark', async () => {
     const fixture = createFixture();
     const published = await fixture.checkpoints.publishCheckpoint(await record(fixture, attachedState('owned')));
     const v20Reader = new V20CheckpointStoreAdapter({
