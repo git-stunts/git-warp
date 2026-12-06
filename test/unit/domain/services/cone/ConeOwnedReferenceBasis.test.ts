@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
-import type OpticAnswer from '../../../../../src/domain/api/OpticAnswer.ts';
+import type { OpticAnswer } from '../../../../../src/domain/api/OpticAnswer.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../../../src/domain/api/Purpose.ts';
