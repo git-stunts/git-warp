@@ -341,7 +341,7 @@ that the maintainer accepted for this release
   (`npm run test:coverage:shard -- <k>/<N>`, `npm run test:coverage:merge -- <N>`).
   The integration lane runs as 2 shards planned from measured file durations
   (`scripts/test-shards/`), so `WriterFrontierOverflow` no longer delays the
-  files that shared its shard. The ten short `type-firewall-*` jobs and the
+  files that shared its shard. Nine short `type-firewall-*` jobs and the
   advisory test typecheck became `type-firewall-static` and
   `type-firewall-docker`; every gate still runs after an earlier gate failed.
   The required check names do not change.
