@@ -142,12 +142,8 @@ describe('Optic traversal pages through Warp', () => {
     expect.soft(firstRequest).toHaveProperty('revision', expect.anything());
     expect.soft(resumedRequest).toHaveProperty('revision', expect.anything());
     expect.soft(freshRequest).toHaveProperty('revision', expect.anything());
-    if (firstRequest !== undefined && 'basis' in firstRequest
-        && resumedRequest !== undefined && 'basis' in resumedRequest
-        && freshRequest !== undefined && 'basis' in freshRequest) {
-      expect.soft(resumedRequest.revision).toEqual(firstRequest.revision);
-      expect.soft(freshRequest.revision).not.toEqual(firstRequest.revision);
-    }
+    expect.soft(resumedRequest?.revision).toEqual(firstRequest?.revision);
+    expect.soft(freshRequest?.revision).not.toEqual(firstRequest?.revision);
     expect(steps([...first.readings, ...second.readings])).toEqual([
       'epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2',
     ]);
