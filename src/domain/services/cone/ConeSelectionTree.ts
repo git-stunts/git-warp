@@ -162,8 +162,10 @@ function build(address: SelectionDirectoryAddress, entries: readonly EntryOnRout
   if (entries.length <= address.capacity) {
     return [new SelectionDirectoryBucket(address, entries.map(({ entry }) => entry))];
   }
-  const first = entries[0]?.route ?? address.path;
-  const prefix = entries.reduce((shared, { route }) => commonPrefix(shared, route, address.path.length), first);
+  const prefix = entries.reduce(
+    (shared, { route }, index) => index === 0 ? route : commonPrefix(shared, route, address.path.length),
+    address.path,
+  );
   const fork = address.at(prefix);
   const groups = groupByDigit(entries, prefix.length);
   const counts = Array.from({ length: DIRECTORY_RADIX }, (_unused, digit) => groups.get(digit)?.length ?? 0);
