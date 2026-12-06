@@ -124,6 +124,31 @@ describe('ConeRecordCborCodec bounded selection directories (#1347)', () => {
     expect(() => codec.decode(storedBucket([['w1', 0, 0, new Uint8Array(7)]]))).toThrow(expect.objectContaining(bad));
   });
 
+  it('rejects an excess bucket before decoding its entries', () => {
+    const invalidMask = new Uint8Array(7);
+    expect(() => codec.decode(storedBucket([
+      ['w1', 0, 0, invalidMask], tuple(SECOND), tuple(chunkOf(2 * V1.chunkSpan + 1)),
+    ]))).toThrow(expect.objectContaining({
+      code: 'E_CONE_RECORD_CORRUPT',
+      message: expect.stringContaining('bucket capacity'),
+    }));
+  });
+
+  it('rejects a non-array chunk list or an invalid entry tuple', () => {
+    for (const chunks of [0, [['w1', 0, 0]]]) {
+      const malformed = cbor.encode({ kind: 'selection-directory-bucket', address: address(), chunks });
+      expect(() => codec.decode(malformed)).toThrow(expect.objectContaining(bad));
+    }
+  });
+
+  it('accepts the last reachable segment and rejects the next even with a zero mask', () => {
+    const finalChunk = chunkOf(Number.MAX_SAFE_INTEGER);
+    expect(codec.decode(storedBucket([tuple(finalChunk)]))).toBeInstanceOf(SelectionDirectoryBucket);
+    expect(() => codec.decode(storedBucket([
+      ['w1', finalChunk.segment.index + 1, 0, MASK],
+    ]))).toThrow(expect.objectContaining(bad));
+  });
+
   it('rejects branch fan-out, truncated prefixes and noncanonical padding', () => {
     expect(() => codec.decode(storedBranch([1, 0, 0, 0, 1], [0, new Uint8Array()]))).toThrow(expect.objectContaining(bad));
     expect(() => codec.decode(storedBranch([1, 1, 0, 0], [3, new Uint8Array()]))).toThrow(expect.objectContaining(bad));

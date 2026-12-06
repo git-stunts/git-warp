@@ -28,9 +28,9 @@ const BLOCK_WIRE = z.object({
 const PREFIX_WIRE = z.tuple([z.number().int().nonnegative(), z.instanceof(Uint8Array)]);
 const ADDRESS_WIRE = z.tuple([z.string(), z.enum(['node', 'edge']), z.enum(['hash', 'ordinal']), z.number(), PREFIX_WIRE]);
 const BUCKET_WIRE = z.object({
-  kind: z.literal('selection-directory-bucket'), address: ADDRESS_WIRE,
-  chunks: z.array(z.tuple([z.string(), z.number(), z.number(), z.instanceof(Uint8Array)])),
+  kind: z.literal('selection-directory-bucket'), address: ADDRESS_WIRE, chunks: z.unknown(),
 });
+const CHUNKS_WIRE = z.array(z.tuple([z.string(), z.number(), z.number(), z.instanceof(Uint8Array)]));
 const BRANCH_WIRE = z.object({
   kind: z.literal('selection-directory-branch'), address: ADDRESS_WIRE, fork: PREFIX_WIRE, counts: z.array(z.number().int().nonnegative()).length(4),
 });
@@ -69,10 +69,7 @@ export function decodeSelectionRecord(raw: unknown): SelectionRecord | null {
 function decodeDirectoryNode(raw: unknown): SelectionDirectoryBucket | SelectionDirectoryBranch | null {
   const bucket = BUCKET_WIRE.safeParse(raw);
   if (bucket.success) {
-    const address = decodeAddress(bucket.data.address);
-    const entries = bucket.data.chunks.map(([writerId, segment, index, mask]) =>
-      new SelectionDirectoryEntry({ chunk: chunkOf({ kind: address.set, writerId, segment, index }), liveBlocks: maskOf(mask) }));
-    return new SelectionDirectoryBucket(address, entries);
+    return decodeBucket(bucket.data);
   }
   const branch = BRANCH_WIRE.safeParse(raw);
   if (!branch.success) {
@@ -81,6 +78,22 @@ function decodeDirectoryNode(raw: unknown): SelectionDirectoryBucket | Selection
   const address = decodeAddress(branch.data.address);
   const suffix = decodePrefix(branch.data.fork, SelectionDirectoryRoute.maxDepth(address.order) - address.path.length);
   return new SelectionDirectoryBranch(address, address.path + suffix, branch.data.counts);
+}
+
+function decodeBucket({ address: wireAddress, chunks }: z.infer<typeof BUCKET_WIRE>): SelectionDirectoryBucket {
+  const address = decodeAddress(wireAddress);
+  if (!Array.isArray(chunks) || chunks.length > address.capacity) {
+    throw new ConeRecordError('Selection directory entries must fit the bucket capacity', {
+      code: 'E_CONE_RECORD_CORRUPT', context: { capacity: address.capacity },
+    });
+  }
+  const parsed = CHUNKS_WIRE.safeParse(chunks);
+  if (!parsed.success) {
+    throw new ConeRecordError('Selection directory bucket has an invalid entry tuple', { code: 'E_CONE_RECORD_CORRUPT' });
+  }
+  const entries = parsed.data.map(([writerId, segment, index, mask]) =>
+    new SelectionDirectoryEntry({ chunk: chunkOf({ kind: address.set, writerId, segment, index }), liveBlocks: maskOf(mask) }));
+  return new SelectionDirectoryBucket(address, entries);
 }
 
 function encodeAddress(address: SelectionDirectoryAddress): z.infer<typeof ADDRESS_WIRE> {
