@@ -5,6 +5,7 @@ import {
   RefusedObservationReceipt, TraversalAperture, TraversalDirection, WarpReadGrant,
 } from '../../../index.ts';
 import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, PageContinuation, Warp, WarpReadRequest } from '../../../index.ts';
+import CallLatch from '../../helpers/CallLatch.ts';
 import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
 import { edgeReadingOf } from '../../helpers/opticAnswers.ts';
 import { expectPaginationTransparent } from '../../helpers/paginationTransparency.ts';
@@ -33,6 +34,14 @@ class ApertureAccess extends TestAccess {
     this.reads.push(request);
     const aperture = request.aperture === null ? null : TraversalAperture.of({ origin: request.aperture.origin, maxDepth: this.#maxDepth, direction: TraversalDirection.BOTH });
     return Promise.resolve(new WarpReadGrant({ authority: 'reader', budget: request.budget ?? ROOMY, aperture }));
+  }
+}
+
+class HeldApertureAccess extends ApertureAccess {
+  readonly authorization = new CallLatch('after');
+
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant> {
+    return this.authorization.through(() => super.authorizeRead(request));
   }
 }
 
@@ -92,6 +101,48 @@ describe('Optic traversal pages through Warp', () => {
     } finally {
       traps.disarm();
     }
+  });
+
+  it('authorizes each traversal page at the basis captured before a concurrent write', async () => {
+    const repo = await repository();
+    const access = new HeldApertureAccess(2);
+    const writer = await open(repo);
+    const reader = await open(repo, {}, access);
+    await backlog(writer);
+
+    const query = traverse(reader, { maxDepth: 2, labels: ['has'] });
+    const paged = query.page(PageSize.of(3));
+    const reading = paged.read();
+    try {
+      await access.authorization.arrived();
+      retained(await writer.as('bob').execute([
+        intent.node.add({ subject: 'task:new' }),
+        intent.edge.add({ from: 'story:1', to: 'task:new', label: 'has' }),
+      ]));
+    } finally {
+      access.authorization.release();
+    }
+
+    const first = await drained(await reading);
+    const second = await drained(await paged.resume(continuationOf(first.receipt)).read());
+    const fresh = await drained(await query.read());
+    expect(steps(fresh.readings)).toContain('story:1>task:new@2');
+
+    expect(access.reads).toHaveLength(3);
+    const [firstRequest, resumedRequest, freshRequest] = access.reads;
+    expect.soft(firstRequest).toHaveProperty('basis', expect.anything());
+    expect.soft(resumedRequest).toHaveProperty('basis', expect.anything());
+    expect.soft(freshRequest).toHaveProperty('basis', expect.anything());
+    if (firstRequest !== undefined && 'basis' in firstRequest
+        && resumedRequest !== undefined && 'basis' in resumedRequest
+        && freshRequest !== undefined && 'basis' in freshRequest) {
+      expect.soft(resumedRequest.basis).toEqual(firstRequest.basis);
+      expect.soft(freshRequest.basis).not.toEqual(firstRequest.basis);
+    }
+    expect(steps([...first.readings, ...second.readings])).toEqual([
+      'epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2',
+    ]);
+    expect(second.receipt instanceof CompletedObservationReceipt ? second.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
   });
 
   it('obeys the pagination transparency law through the public surface', async () => {
