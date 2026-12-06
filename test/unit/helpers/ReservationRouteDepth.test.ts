@@ -9,7 +9,7 @@ const ROUTES = {
   d: ['f7b2672005a239c03f628a5096c0dbfe', '0b620f623dff8f8195573667f81283e3bc5026d3188a1dcbc176d9a35b4b70db'],
   e: ['8d605e04ef66b460b649930eea4c3535', 'f0698616ca0d38d8aad074391b71e3c90da71b5e6bde8ac2ed7df9f848d61c56'],
   f: ['f417e56427e47e946468f049007d399b', '0be5ad0125de6b11144f4cacb676dadaf18cbc08c094c70554702c24733e087b'],
-} as const;
+} satisfies Record<string, readonly [key: string, route: string]>;
 
 describe('ReservationRouteDepth', () => {
   it('routes a key by the SHA-256 of the git-cas route domain and the key', () => {

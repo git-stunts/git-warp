@@ -383,11 +383,13 @@ varies with random attempt ids.
   longest prefix that its key's SHA-256 route shares with another key's route.
   So a write costs a base that does not depend on the attempt id, plus 4
   objects for each level. With n records, the probability that a new record
-  is deeper than level k is at most n / 16^k. Measured in Docker with seeded
-  attempt ids: in 10,000 runs of 23 writes, 6.8% of runs had a write at level
-  4 or deeper; in one index of 10,000 records, the deepest record was at level
-  7. Only the 64-digit route length limits the level, and level 64 costs about
-  as much as git-cas 7.1.0 did.
+  is deeper than level k is at most n / 16^k. The Docker witness measured
+  loose objects from 400 retained writes. A separate simulation used seeded
+  attempt IDs to compute trie depths from their hashes. In 6.8% of 10,000
+  simulated runs of 23 measured writes, at least one write reached level 4.
+  The deepest entry in a separate simulated index of 10,000 records reached
+  level 7. The 64-digit route caps the depth, and a write at level 64 costs
+  about as much as it did with git-cas 7.1.0.
 - After 400 writes, the repository held 22,026 loose objects (88,104 KiB) and
   no packs. `git gc --prune=now` packed them into 2,181 KiB. A scheduled
   `git gc --cruft` reaches the same result once the garbage is older than
