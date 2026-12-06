@@ -13,7 +13,8 @@ import ConeSelectionMembership from './ConeSelectionMembership.ts';
  * Reads the live edges of one adjacency or label index under a root (#816
  * S2, D8, #1288).
  *
- * It opens the index's directory pages, then each block its masks mark. Each
+ * It opens the index's directory (#1292: its root, tail and leaves), then
+ * each block its masks mark. Each
  * member is an edge's representative (the least add-dot of a writer that
  * added it), which may be dead while the edge lives through a later add, so
  * it resolves each member through its address page (#815) to the edges that
@@ -37,7 +38,7 @@ export default class ConeSelectionReader {
   /** The live edges `index` holds under `root`. */
   async liveEdges(root: ConeRoot, index: SelectionIndex): Promise<ConeSelectedEdges> {
     const directory = await ConeSelectionDirectory.read((keys) => this.#store.readRecords(root, keys), { index, set: 'edge' });
-    const members = directory.pages.flatMap((page) => [...page.entries])
+    const members = directory.entries
       .flatMap((entry) => entry.blocks().map((block) => OrdinalBitmapBlock.empty(index, entry.chunk, block)));
     const blockKeys = members.map((block) => block.key());
     const blocks = await this.#store.readRecords(root, blockKeys);

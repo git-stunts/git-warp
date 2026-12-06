@@ -16,7 +16,7 @@ export default class ConeNeighbourhood {
   readonly neighbours: readonly ConeNodeRecord[];
   /**
    * The records the selection reads opened to find the live edges (#816 S2):
-   * directory pages, blocks, address pages, and the record of every edge the
+   * directory records, blocks, address pages, and the record of every edge the
    * indexes named, which holds each live edge's record (#1288).
    */
   readonly selectionKeys: readonly ConeRecordKey[];

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
-import { createGitRepo, createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
+import { createGitRepo, createWarpGraphMockPersistence as createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
 
 type RuntimeGraph = Awaited<ReturnType<typeof openRuntimeHostProduct>>;
 

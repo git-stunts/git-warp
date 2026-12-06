@@ -5,7 +5,8 @@ import OrdinalBitmapBlock from '../../domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../domain/retained/OrdinalChunk.ts';
 import OrdinalSegment from '../../domain/retained/OrdinalSegment.ts';
 import SelectionDirectoryEntry from '../../domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryPage from '../../domain/retained/SelectionDirectoryPage.ts';
+import SelectionDirectoryLeaf from '../../domain/retained/SelectionDirectoryLeaf.ts';
+import SelectionDirectoryRoot from '../../domain/retained/SelectionDirectoryRoot.ts';
 import SelectionGeometry from '../../domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../domain/retained/SelectionIndex.ts';
 
@@ -22,32 +23,44 @@ const BLOCK_WIRE = z.object({
   kind: z.literal('selection-block'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), writer: z.string(),
   segment: z.number(), chunk: z.number(), block: z.number(), members: z.instanceof(Uint8Array),
 });
-const DIRECTORY_WIRE = z.object({
-  kind: z.literal('selection-directory'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), page: z.number(),
+const CHUNK_WIRE = z.tuple([z.string(), z.number(), z.number()]);
+const LEAF_WIRE = z.object({
+  kind: z.literal('selection-directory-leaf'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), end: CHUNK_WIRE.nullable(), rooted: z.boolean(),
   chunks: z.array(z.tuple([z.string(), z.number(), z.number(), z.instanceof(Uint8Array)])),
+});
+const ROOT_WIRE = z.object({
+  kind: z.literal('selection-directory-root'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), ends: z.array(CHUNK_WIRE),
 });
 
 type ChunkFields = { readonly kind: 'node' | 'edge'; readonly writerId: string; readonly segment: number; readonly index: number };
 
+/** A selection record of the cone record trie. */
+export type SelectionRecord = OrdinalBitmapBlock | SelectionDirectoryLeaf | SelectionDirectoryRoot;
+
 /**
- * The CBOR wire form of a selection record (#816, F1 decision): a block or a
- * directory page.
+ * The CBOR wire form of a selection record (#816, F1 decision; #1292): a
+ * block, a directory leaf or a directory root.
  *
  * A block's members are one canonical bitset of exactly `blockSpan / 8`
  * bytes, 128 in version 1: bit `i` of byte `floor(i / 8)`, least significant
  * bit first, is block offset `i`. One set of members always gives the same
- * bytes, and every block record has the same size. A directory entry is
- * `[writer, segment, chunk, mask]`, the mask 8 bytes, least significant byte
- * first. The index is a tuple: `['live']`, `['out', node]`, `['in', node]`
- * or `['label', label]` (S2). Only geometry version 1 is stored.
+ * bytes, and every block record has the same size. A chunk is
+ * `[writer, segment, chunk]`; a directory entry is `[writer, segment, chunk,
+ * mask]`, the mask 8 bytes, least significant byte first. A leaf stores its
+ * end chunk (null for the tail), its root flag and its entries; a root
+ * stores its leaf ends. The index is a tuple: `['live']`, `['out', node]`,
+ * `['in', node]` or `['label', label]` (S2). Only geometry version 1 is stored.
  */
-export function encodeSelectionRecord(record: OrdinalBitmapBlock | SelectionDirectoryPage): object {
-  return record instanceof OrdinalBitmapBlock ? encodeBlock(record) : encodeDirectoryPage(record);
+export function encodeSelectionRecord(record: SelectionRecord): object {
+  if (record instanceof OrdinalBitmapBlock) {
+    return encodeBlock(record);
+  }
+  return record instanceof SelectionDirectoryLeaf ? encodeLeaf(record) : encodeRoot(record);
 }
 
-/** The selection record a decoded CBOR value names, null when it is neither a block nor a directory page. */
-export function decodeSelectionRecord(raw: unknown): OrdinalBitmapBlock | SelectionDirectoryPage | null {
-  return decodeBlock(raw) ?? decodeDirectoryPage(raw);
+/** The selection record a decoded CBOR value names, null when it is none of them. */
+export function decodeSelectionRecord(raw: unknown): SelectionRecord | null {
+  return decodeBlock(raw) ?? decodeLeaf(raw) ?? decodeRoot(raw);
 }
 
 function encodeBlock(block: OrdinalBitmapBlock): object {
@@ -92,23 +105,41 @@ function offsetsOf(members: Uint8Array, geometry: SelectionGeometry): number[] {
   return offsets;
 }
 
-function encodeDirectoryPage(page: SelectionDirectoryPage): object {
-  const chunks = page.entries.map((entry) => {
-    requireStoredGeometry(entry.chunk.geometry);
-    return [entry.chunk.segment.writerId, entry.chunk.segment.index, entry.chunk.index, maskBytes(entry.liveBlocks)];
-  });
-  return { kind: 'selection-directory', index: [...page.index.parts()], set: page.set, page: page.pageIndex, chunks };
+function encodeChunk(chunk: OrdinalChunk): [string, number, number] {
+  requireStoredGeometry(chunk.geometry);
+  return [chunk.segment.writerId, chunk.segment.index, chunk.index];
 }
 
-function decodeDirectoryPage(raw: unknown): SelectionDirectoryPage | null {
-  const parsed = DIRECTORY_WIRE.safeParse(raw);
+function encodeLeaf(leaf: SelectionDirectoryLeaf): object {
+  const chunks = leaf.entries.map((entry) => [...encodeChunk(entry.chunk), maskBytes(entry.liveBlocks)]);
+  const end = leaf.end === null ? null : encodeChunk(leaf.end);
+  return { kind: 'selection-directory-leaf', index: [...leaf.index.parts()], set: leaf.set, end, rooted: leaf.rooted, chunks };
+}
+
+function decodeLeaf(raw: unknown): SelectionDirectoryLeaf | null {
+  const parsed = LEAF_WIRE.safeParse(raw);
   if (!parsed.success) {
     return null;
   }
   const wire = parsed.data;
   const entries = wire.chunks.map(([writerId, segment, index, mask]) =>
     new SelectionDirectoryEntry({ chunk: chunkOf({ kind: wire.set, writerId, segment, index }), liveBlocks: maskOf(mask) }));
-  return new SelectionDirectoryPage({ index: indexOf(wire.index), set: wire.set, pageIndex: wire.page, entries });
+  const end = wire.end === null ? null : chunkOf({ kind: wire.set, writerId: wire.end[0], segment: wire.end[1], index: wire.end[2] });
+  return new SelectionDirectoryLeaf({ index: indexOf(wire.index), set: wire.set, end, rooted: wire.rooted, entries });
+}
+
+function encodeRoot(root: SelectionDirectoryRoot): object {
+  return { kind: 'selection-directory-root', index: [...root.index.parts()], set: root.set, ends: root.ends.map((end) => encodeChunk(end)) };
+}
+
+function decodeRoot(raw: unknown): SelectionDirectoryRoot | null {
+  const parsed = ROOT_WIRE.safeParse(raw);
+  if (!parsed.success) {
+    return null;
+  }
+  const wire = parsed.data;
+  const ends = wire.ends.map(([writerId, segment, index]) => chunkOf({ kind: wire.set, writerId, segment, index }));
+  return new SelectionDirectoryRoot({ index: indexOf(wire.index), set: wire.set, ends });
 }
 
 function maskBytes(mask: bigint): Uint8Array {

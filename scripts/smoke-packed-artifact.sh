@@ -57,8 +57,8 @@ fi
 
 cd "$FIXTURE_DIR"
 npm init -y >/dev/null
-npm install --no-audit --no-fund "$TARBALL_PATH" \
-  "typescript@$TYPESCRIPT_VERSION" "@types/node@$TYPES_NODE_VERSION" >/dev/null
+node "$ROOT/scripts/install-packed-consumer.ts" "$ROOT" "$TARBALL_PATH" \
+  "typescript@$TYPESCRIPT_VERSION" "@types/node@$TYPES_NODE_VERSION"
 
 node --input-type=module <<'NODE'
 class PackedArtifactSmokeError extends Error {

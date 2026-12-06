@@ -80,8 +80,8 @@ const CBOR_DECODE_STRUCTURE_LIMITS: CborStructureLimits = Object.freeze({
   maxDepth: DEFAULT_DECODE_MAX_DEPTH,
   maxItems: 1_000_000,
 });
-/** The default decode bound of every repository blob that has no bound of its own. */
-const DEFAULT_DECODE_BOUND: CodecDecodeBound = Object.freeze({
+/** The default decode bound of every repository blob that has no bound of its own, cone records included (#1292). */
+export const DEFAULT_DECODE_BOUND: CodecDecodeBound = Object.freeze({
   maxBytes: MAX_CBOR_DECODE_BYTES,
   structureLimits: CBOR_DECODE_STRUCTURE_LIMITS,
 });

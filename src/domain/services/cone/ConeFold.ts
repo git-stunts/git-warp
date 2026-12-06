@@ -1,7 +1,9 @@
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import ConeAdmissionIndexer from './ConeAdmissionIndexer.ts';
 import ConeConcurrencyFold from './ConeConcurrencyFold.ts';
+import ConeDirectoryCapacityObstruction from './ConeDirectoryCapacityObstruction.ts';
 import ConeDotLedger from './ConeDotLedger.ts';
+import type ConeDotPage from './ConeDotPage.ts';
 import ConeFolded from './ConeFolded.ts';
 import ConeOwnedReferenceObstruction from './ConeOwnedReferenceObstruction.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
@@ -9,6 +11,7 @@ import ConeFootprint from './ConeFootprint.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
+import ConeRecordOverBound from './ConeRecordOverBound.ts';
 import ConeSharedDotObstruction from './ConeSharedDotObstruction.ts';
 import ConePreparedRecords from './ConePreparedRecords.ts';
 import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
@@ -16,7 +19,7 @@ import ConeSelectionIndexer from './ConeSelectionIndexer.ts';
 import ConeWorkspace from './ConeWorkspace.ts';
 
 /** What one fold returns: the folded patch, or the obstruction that stopped it. */
-type ConeFoldOutcome = ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstruction | ConeOwnedReferenceObstruction;
+type ConeFoldOutcome = ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstruction | ConeOwnedReferenceObstruction | ConeDirectoryCapacityObstruction;
 
 /**
  * Folds one patch into a cone session.
@@ -31,7 +34,9 @@ type ConeFoldOutcome = ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstr
  * owners (#819), indexes its entity admissions, keeps the liveness selection
  * blocks of its changed dot pages and the adjacency and edge-label blocks of
  * its edges' representatives current (#816), and stages exactly the records
- * that changed. Work follows the patch footprint and its retained
+ * that changed. A selection directory record that the store's reader would
+ * refuse stops the fold with a `ConeDirectoryCapacityObstruction` before
+ * anything is staged (#1292 F-1). Work follows the patch footprint and its retained
  * evidence, with at most sixteen source reads per affected register, never
  * a graph-wide history walk.
  */
@@ -59,14 +64,31 @@ export default class ConeFold {
     if (prepared instanceof ConeRecoveryObstruction) {
       return prepared;
     }
-    const { nodes, edges } = prepared;
+    return await ConeFold.#stageChanged(session, entry, { snapshot, workspace, dots, prepared });
+  }
+
+  /**
+   * Stages the records the patch changed, or returns the obstruction when a
+   * selection directory record would break the decode bound (#1292 F-1).
+   */
+  static async #stageChanged(session: ConeFoldSession, entry: PatchEntry, fold: {
+    readonly snapshot: ConeRecordSnapshot;
+    readonly workspace: ConeWorkspace;
+    readonly dots: readonly ConeDotPage[];
+    readonly prepared: ConePreparedRecords;
+  }): Promise<ConeFolded | ConeDirectoryCapacityObstruction> {
+    const { snapshot, workspace, dots, prepared: { nodes, edges } } = fold;
+    const selection = await ConeSelectionIndexer.index(session, dots, { before: snapshot, after: edges });
+    if (selection instanceof ConeRecordOverBound) {
+      return new ConeDirectoryCapacityObstruction({ patchSha: entry.sha, overBound: selection });
+    }
     const changed = [
       ...changedNodes(snapshot, nodes),
       ...changedEdges(snapshot, edges),
       ...workspace.referenceRecords().filter((record) => !record.equals(snapshot.references(record.element))),
       ...dots,
       ...await ConeAdmissionIndexer.index(session, entry),
-      ...await ConeSelectionIndexer.index(session, dots, { before: snapshot, after: edges }),
+      ...selection,
     ];
     await session.stage(changed);
     return new ConeFolded(entry.sha, changed.length);
