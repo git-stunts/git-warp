@@ -141,7 +141,7 @@ export default class ConeReadExecutor {
   async #admitTraversal(read: AdmissionRead): Promise<AdmissionRead | OpticReceipt> {
     const { receipt, resumed } = read;
     if (resumed !== null) {
-      const identity = resumed.request.basis;
+      const identity = resumed.request.revision;
       return identity === null ? receipt.failed(CAPTURE_UNAVAILABLE) : boundAdmission(read, identity);
     }
     const capture = await this.#captureBasis(receipt);
@@ -329,7 +329,7 @@ function answerable(question: OpticQuestion): question is AnswerableQuestion {
 }
 
 function boundAdmission(read: AdmissionRead, identity: string): AdmissionRead {
-  const request = read.request.atBasis(identity);
+  const request = new WarpReadRequest({ ...read.request, revision: identity });
   return { ...read, request, receipt: new ObservationReceipts(request) };
 }
 

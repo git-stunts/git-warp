@@ -16,7 +16,7 @@ type WarpReadRequestFields = {
   readonly edge?: EdgeIntentFields | null;
   /** The aperture a traversal question asks; omitted or null for any other question. */
   readonly aperture?: TraversalAperture | null;
-  readonly basis?: string | null;
+  readonly revision?: string | null;
   readonly budget: ReadBudget | null;
 };
 
@@ -84,12 +84,11 @@ function validateFields(fields: WarpReadRequestFields, edge: EdgeIntentFields | 
   validateScope(fields.observer, fields.purpose, fields.budget);
 }
 
-/** A traversal request names its origin as its subject, and no property. */
-const BASIS_IDENTITY = /^[0-9a-f]{64}$/u;
+const READ_REVISION = /^[0-9a-f]{64}$/u;
 
-function validateBasis(basis: string | null, aperture: TraversalAperture | null): void {
-  if (basis !== null && (aperture === null || typeof basis !== 'string' || !BASIS_IDENTITY.test(basis))) {
-    throw new WarpReadRequestError('A captured traversal basis needs an aperture and a SHA-256 identity');
+function validateRevision(revision: string | null, aperture: TraversalAperture | null): void {
+  if (revision !== null && (aperture === null || typeof revision !== 'string' || !READ_REVISION.test(revision))) {
+    throw new WarpReadRequestError('A traversal revision needs an aperture and a SHA-256 identity');
   }
 }
 
@@ -113,8 +112,8 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
  * and a grant discloses the ID, label and liveness of every neighbour. An edge question
  * (`edge.presence/v1`) discloses whether both endpoints are alive. A traversal question
  * (`node.traverse/v1`) names its origin as `subject` and its whole `aperture`: the origin,
- * `maxDepth`, direction and labels. Its `basis` identifies the exact writer tips captured from ref
- * metadata. Resumed pages present the same basis for authorization. A port decides on
+ * `maxDepth`, direction and labels. Its `revision` identifies the exact writer tips captured from ref
+ * metadata. Resumed pages present the same revision for authorization. A port decides on
  * `question` as well as on the target.
  */
 export default class WarpReadRequest {
@@ -132,7 +131,7 @@ export default class WarpReadRequest {
   /** What a traversal question may reach, or null for any other question. */
   readonly aperture: TraversalAperture | null;
   /** Opaque identity of the exact writer frontier authorized for a traversal page. */
-  readonly basis: string | null;
+  readonly revision: string | null;
   /** The budget the caller asked for, or null to take the observer's default. */
   readonly budget: ReadBudget | null;
 
@@ -141,8 +140,8 @@ export default class WarpReadRequest {
     const aperture = fields.aperture ?? null;
     validateFields(fields, edge);
     validateAperture(aperture, fields);
-    const basis = fields.basis ?? null;
-    validateBasis(basis, aperture);
+    const revision = fields.revision ?? null;
+    validateRevision(revision, aperture);
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;
@@ -151,13 +150,8 @@ export default class WarpReadRequest {
     this.key = fields.key;
     this.edge = edge === null ? null : Object.freeze({ from: edge.from, to: edge.to, label: edge.label });
     this.aperture = aperture;
-    this.basis = basis;
+    this.revision = revision;
     this.budget = fields.budget;
     Object.freeze(this);
-  }
-
-  /** The same policy request, bound to the traversal basis selected before authorization. */
-  atBasis(basis: string): WarpReadRequest {
-    return new WarpReadRequest({ ...this, basis });
   }
 }

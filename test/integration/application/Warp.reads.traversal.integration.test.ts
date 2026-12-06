@@ -139,14 +139,14 @@ describe('Optic traversal pages through Warp', () => {
 
     expect(access.reads).toHaveLength(3);
     const [firstRequest, resumedRequest, freshRequest] = access.reads;
-    expect.soft(firstRequest).toHaveProperty('basis', expect.anything());
-    expect.soft(resumedRequest).toHaveProperty('basis', expect.anything());
-    expect.soft(freshRequest).toHaveProperty('basis', expect.anything());
+    expect.soft(firstRequest).toHaveProperty('revision', expect.anything());
+    expect.soft(resumedRequest).toHaveProperty('revision', expect.anything());
+    expect.soft(freshRequest).toHaveProperty('revision', expect.anything());
     if (firstRequest !== undefined && 'basis' in firstRequest
         && resumedRequest !== undefined && 'basis' in resumedRequest
         && freshRequest !== undefined && 'basis' in freshRequest) {
-      expect.soft(resumedRequest.basis).toEqual(firstRequest.basis);
-      expect.soft(freshRequest.basis).not.toEqual(firstRequest.basis);
+      expect.soft(resumedRequest.revision).toEqual(firstRequest.revision);
+      expect.soft(freshRequest.revision).not.toEqual(firstRequest.revision);
     }
     expect(steps([...first.readings, ...second.readings])).toEqual([
       'epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2',
@@ -204,7 +204,7 @@ describe('Optic traversal pages through Warp', () => {
     const result = await drained(await traverse(warp, { maxDepth: 2 }).read());
 
     expect(access.reads).toHaveLength(1);
-    expect(access.reads[0]?.basis).toMatch(/^[0-9a-f]{64}$/u);
+    expect(access.reads[0]?.revision).toMatch(/^[0-9a-f]{64}$/u);
     expect(result.receipt).toBeInstanceOf(RefusedObservationReceipt);
     expect(result.readings).toEqual([]);
     for (const boundary of [opens, patches, basis, records]) {

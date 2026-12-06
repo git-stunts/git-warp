@@ -128,12 +128,11 @@ describe('WarpReadRequest for a traversal question (#1052, traversal ruling 4)',
   });
 
   it('binds a request to an opaque identity while preserving the authorized question', () => {
-    const request = new WarpReadRequest(asked);
-    const basis = 'a'.repeat(64);
-    expect(request.atBasis(basis)).toMatchObject({ ...asked, basis });
-    expect(request.basis).toBeNull();
-    expect(() => request.atBasis('invalid')).toThrow(WarpReadRequestError);
-    expect(() => new WarpReadRequest({ ...asked, aperture: null }).atBasis(basis)).toThrow(WarpReadRequestError);
+    const revision = 'a'.repeat(64);
+    expect(new WarpReadRequest({ ...asked, revision })).toMatchObject({ ...asked, revision });
+    expect(new WarpReadRequest(asked).revision).toBeNull();
+    expect(() => new WarpReadRequest({ ...asked, revision: 'invalid' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, aperture: null, revision })).toThrow(WarpReadRequestError);
   });
 
   it('names no aperture for any other question', () => {
