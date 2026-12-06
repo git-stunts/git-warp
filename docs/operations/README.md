@@ -385,8 +385,9 @@ varies with random attempt ids.
   objects for each level. With n records, the probability that a new record
   is deeper than level k is at most n / 16^k. The Docker witness measured
   loose objects from 400 retained writes. A separate simulation used seeded
-  attempt IDs to compute trie depths from their hashes. In 6.8% of 10,000
-  simulated runs of 23 measured writes, at least one write reached level 4.
+  attempt IDs to compute trie depths from their hashes. Each simulated run
+  modeled 23 writes after warm-up. In 6.8% of the 10,000 runs, at least one
+  write reached level 4 or deeper.
   The deepest entry in a separate simulated index of 10,000 records reached
   level 7. The 64-digit route caps the depth, and a write at level 64 costs
   about as much as it did with git-cas 7.1.0.
