@@ -1,7 +1,7 @@
 /**
  * Scale-verification lane (#1341, `npm run test:scale`): the node lifecycle shard ceiling at
  * the production item limit, where scale is the invariant. The unit suite checks the same edge
- * at an injected limit of 3 records (IndexShardEncodeTransform.nodeLifecycleSize.test.ts).
+ * at an injected limit of one record (IndexShardEncodeTransform.nodeLifecycleSize.test.ts).
  *
  * Oracle: a cleared record is 17 CBOR items and the envelope 5, so
  * floor((2,000,000 - 5) / 17) = 117,646 records fit the 2,000,000-item limit. This

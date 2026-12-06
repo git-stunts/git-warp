@@ -4,7 +4,7 @@
  * suite checks the same invariant at 64 and 4,096 heads
  * (test/integration/infrastructure/adapters/ObservationFrontierAnchors.integration.test.ts).
  *
- * Invariant: when one of 70,000 writer heads changes, retaining the new frontier adds the same
+ * Invariant: when the last of 70,000 writer heads changes, retaining the new frontier adds the same
  * 3 commits as at 64 heads: one leaf anchor, one branch anchor and the attempt's carrier.
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -25,7 +25,7 @@ afterEach(async () => {
 }, CLEANUP_TIMEOUT_MS);
 
 describe('frontier anchors bound what one changed head costs at scale (#1197, D2)', () => {
-  it(`adds the same 3 commits when one of ${String(SCALE_WRITERS)} writer heads changes`, async () => {
+  it(`adds the same 3 commits when the last of ${String(SCALE_WRITERS)} writer heads changes`, async () => {
     const path = await fixture.repository('sha1');
     const opened = await fixture.open(path, { limit: 8, limits: WARP_SUPPORT_LIMITS });
 

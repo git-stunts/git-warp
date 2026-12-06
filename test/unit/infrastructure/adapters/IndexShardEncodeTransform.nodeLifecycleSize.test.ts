@@ -131,11 +131,11 @@ describe('node lifecycle shard size at 10,000 nodes', () => {
 describe('node lifecycle shard ceiling', () => {
   /*
    * Invariant: a lifecycle shard is admitted up to the item limit and refused one record past
-   * it, before it is written. The limit enters as a parameter, so 3 records fall on the edge as
-   * well as 117,646 do (#1341). The production limit at full scale, the 18,411,322-byte shard,
+   * it, before it is written. The limit enters as a parameter, so one record can fill the limit just
+   * as 117,646 records do (#1341). The production limit at full scale, the 18,411,322-byte shard,
    * runs in the scale-verification lane (test/scale/IndexShardNodeLifecycleCeiling.scale.test.ts).
    */
-  const RECORDS = 3;
+  const RECORDS = 1;
   const MAX_ITEMS = LIFECYCLE_ENVELOPE_ITEMS + RECORDS * REMOVED_RECORD_ITEMS;
 
   it('admits one shard of removed-node records that fills the item limit', async () => {

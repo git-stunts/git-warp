@@ -36,8 +36,8 @@ available on GitHub. Pull request CI does not run the scale lane.
 
 | Witness | Invariant | Pull request CI checks |
 | --- | --- | --- |
-| `test/scale/ObservationFrontierAnchors.scale.test.ts` | When one of 70,000 writer heads changes, retaining the frontier adds 3 commits: one leaf anchor, one branch anchor and the carrier (#1197, D2). | The same invariant at 64 and 4,096 heads. |
-| `test/scale/IndexShardNodeLifecycleCeiling.scale.test.ts` | One lifecycle shard of 117,646 removed-node records (18,411,322 bytes) fits the production limit of 2,000,000 items, and 117,647 records are refused. | The same edge at an injected item limit of 3 records. |
+| `test/scale/ObservationFrontierAnchors.scale.test.ts` | When the last of 70,000 writer heads changes, retaining the frontier adds 3 commits: one leaf anchor, one branch anchor and the carrier (#1197, D2). | The same invariant at 64 and 4,096 heads. |
+| `test/scale/IndexShardNodeLifecycleCeiling.scale.test.ts` | One lifecycle shard of 117,646 removed-node records (18,411,322 bytes) fits the production limit of 2,000,000 items, and 117,647 records are refused. | The same edge at an injected item limit that fits one record. |
 
 ## Add a witness
 
