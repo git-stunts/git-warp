@@ -522,11 +522,20 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     { records: 4, spent: 4, what: 'the address page' },
     { records: 6, spent: 6, what: 'the other endpoint' },
   ])('ends budget-exhausted before $what when no record is left for it', async ({ records, spent }) => {
-    const { readings, receipt } = await page(over(edgesFrom([['alice', 'a']]), new WatchedStore(), new Access(records)), new EdgesAroundQuestion('h'));
+    const feed = edgesFrom([['alice', 'a']]);
+    const store = new WatchedStore();
+    const cone = ConeLaneBasis.ofLane({ lane: 'graph', store, feed, directory: store.directory });
+    await cone.advance();
+    store.read.length = 0;
+
+    const question = new EdgesAroundQuestion('h');
+    const { readings, receipt } = await page(over(feed, store, new Access(records)), question);
+    const rootKeys = [OUT_HASH.key().toString(), OUT_ORDERED.key().toString()];
 
     expect(readings).toEqual([]);
     expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
     expect(receipt.records).toBe(spent);
+    expect(store.read.filter((key) => rootKeys.includes(key))).toEqual(records < 3 ? [] : rootKeys);
   });
 
   it.each([3, 4])('charges a listed bucket before reading it under a budget of %i', async (records) => {
