@@ -920,7 +920,11 @@ that the maintainer accepted for this release
   records can still be read and charged. With `BOTH`, the walk skips the edge record if
   it has already emitted the edge from its other end.
   On every page, the access port receives the origin as `subject` and the whole
-  `TraversalAperture` as `aperture` (origin, `maxDepth`, `direction`, `labels`).
+  `TraversalAperture` as `aperture` (origin, `maxDepth`, `direction`, `labels`). The
+  request's opaque `basis` identifies the writer tips captured from refs before
+  authorization. Each resume presents the first page's identity. The authorized
+  traversal reads exactly those tips, while competing publications can move the
+  live cone head forward.
   A traversal requires a `WarpTraversalReadGrant` with a valid policy aperture. A
   `WarpReadGrant` permits only non-traversal reads. The traversal is refused before
   expansion if the policy aperture fails to cover the request. Label-restricted traversal

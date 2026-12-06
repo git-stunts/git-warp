@@ -127,6 +127,15 @@ describe('WarpReadRequest for a traversal question (#1052, traversal ruling 4)',
     expect(new WarpReadRequest(asked)).toMatchObject({ subject: 'task:1', key: null, edge: null, aperture });
   });
 
+  it('binds a request to an opaque identity while preserving the authorized question', () => {
+    const request = new WarpReadRequest(asked);
+    const basis = 'a'.repeat(64);
+    expect(request.atBasis(basis)).toMatchObject({ ...asked, basis });
+    expect(request.basis).toBeNull();
+    expect(() => request.atBasis('invalid')).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, aperture: null }).atBasis(basis)).toThrow(WarpReadRequestError);
+  });
+
   it('names no aperture for any other question', () => {
     expect(new WarpReadRequest({ ...asked, question: 'node.presence/v1', aperture: null }).aperture).toBeNull();
     expect(new WarpReadRequest({ graph: 'graph-1', observer, purpose, question: 'node.presence/v1', subject: 'task:1', key: null, budget: null }).aperture).toBeNull();

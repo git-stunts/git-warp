@@ -22,6 +22,7 @@ import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import { expectPaginationTransparent, type PagedQuestion } from '../../../../helpers/paginationTransparency.ts';
+import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 
@@ -76,8 +77,10 @@ function tangle(size: number): MemoryConeFeed {
 }
 
 function executor(): ConeReadExecutor {
-  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed: tangle(40) });
-  return new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => await Promise.resolve(basis) });
+  const store = new InMemoryConeRecordStore();
+  const feed = tangle(40);
+  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
+  return new ConeReadExecutor({ graph: 'graph', access: new Access(), captureTraversal: async () => await captureMemoryConeBasis('graph', store, feed), cone: async () => await Promise.resolve(basis) });
 }
 
 /** The paged question `make(pageSize)` asks of one executor, so every page size reads one basis. */

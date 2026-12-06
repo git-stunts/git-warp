@@ -25,6 +25,7 @@ import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
+import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 
@@ -85,9 +86,11 @@ function feed(hidden = 0): MemoryConeFeed {
 
 /** The executor, and how many times it opened the cone. */
 function setup(access: WarpAccessPort, hidden = 0): { readonly executor: ConeReadExecutor; readonly opened: () => number } {
-  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed: feed(hidden) });
+  const store = new InMemoryConeRecordStore();
+  const patches = feed(hidden);
+  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: patches });
   let opened = 0;
-  const executor = new ConeReadExecutor({ graph: 'graph', access, cone: async () => { opened += 1; return await Promise.resolve(basis); } });
+  const executor = new ConeReadExecutor({ graph: 'graph', access, captureTraversal: async () => await captureMemoryConeBasis('graph', store, patches), cone: async () => { opened += 1; return await Promise.resolve(basis); } });
   return { executor, opened: () => opened };
 }
 
@@ -130,6 +133,7 @@ describe('ConeReadExecutor authorizes the whole traversal aperture', () => {
     for (const request of access.asked) {
       expect(request).toMatchObject({ question: 'node.traverse/v1', subject: 'a', key: null, edge: null });
       expect(request.aperture?.equals(asked)).toBe(true);
+      expect(request.basis).toMatch(/^[0-9a-f]{64}$/u);
     }
   });
 

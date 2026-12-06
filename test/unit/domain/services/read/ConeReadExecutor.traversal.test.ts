@@ -28,6 +28,7 @@ import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
 import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
+import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 
@@ -87,8 +88,9 @@ function graph(edges: readonly string[], extra: readonly PatchOp[] = []): Memory
 }
 
 function setup(feed: MemoryConeFeed, access: Access = new Access()): ConeReadExecutor {
-  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed });
-  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await Promise.resolve(basis) });
+  const store = new InMemoryConeRecordStore();
+  const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
+  return new ConeReadExecutor({ graph: 'graph', access, captureTraversal: async () => await captureMemoryConeBasis('graph', store, feed), cone: async () => await Promise.resolve(basis) });
 }
 
 function traversal(bounds: { readonly maxDepth: number; readonly direction?: TraversalDirection; readonly labels?: readonly string[] }, size = 100, origin = 'a'): TraversalQuestion {

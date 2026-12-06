@@ -176,7 +176,10 @@ the ID, label and liveness of each neighbour of the centre node. An
 `edge.presence/v1` grant discloses whether both endpoints are alive. For a
 traversal, the port sees the question `node.traverse/v1`, the origin as `subject`
 and the whole `aperture`: origin, `maxDepth`, direction and labels. It sees them
-on every page. Return a `WarpTraversalReadGrant` with the aperture your policy
+on every page, together with `basis`, an opaque identity of the captured writer
+tips. A resume presents the same identity. Warp captures it from refs before
+asking the port. It opens the cone and reads records or patch payloads only
+after a grant. Return a `WarpTraversalReadGrant` with the aperture your policy
 authorizes. The sample policy permits outgoing traversal from `user:alice` up
 to depth 2. A traversal is refused before expansion when the port returns a
 point grant, the policy does not cover the request, or the grant restricts edge

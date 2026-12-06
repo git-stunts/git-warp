@@ -1,15 +1,20 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import {
   CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget,
   RefusedObservationReceipt, TraversalAperture, TraversalDirection, WarpReadGrant, WarpTraversalReadGrant,
 } from '../../../index.ts';
 import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, PageContinuation, Warp, WarpReadRequest } from '../../../index.ts';
+import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
+import { buildSubstrateVersionRef, buildWritersPrefix } from '../../../src/domain/utils/RefLayout.ts';
+import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
+import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
+import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import CallLatch from '../../helpers/CallLatch.ts';
 import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
 import { edgeReadingOf } from '../../helpers/opticAnswers.ts';
 import { expectPaginationTransparent } from '../../helpers/paginationTransparency.ts';
-import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, git, GRAPH, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 /** #1052, traversal rulings (https://github.com/git-stunts/git-warp/issues/1052#issuecomment-7423771833) through the public Warp. */
 const READER = ObserverIdentity.of('person', 'reader');
@@ -17,6 +22,7 @@ const DISPLAY = Purpose.of('tasks', 'display', 1);
 const ROOMY = ReadBudget.of({ records: 10_000, bytes: 4096, work: 1 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await disposeWarpFixtures();
 });
 
@@ -43,7 +49,7 @@ class ApertureAccess extends TestAccess {
 class HeldApertureAccess extends ApertureAccess {
   readonly authorization = new CallLatch('after');
 
-  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant> {
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpTraversalReadGrant> {
     return this.authorization.through(() => super.authorizeRead(request));
   }
 }
@@ -146,6 +152,65 @@ describe('Optic traversal pages through Warp', () => {
       'epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2',
     ]);
     expect(second.receipt instanceof CompletedObservationReceipt ? second.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+  });
+
+  it('reads held writer tips after a different traversal publishes a newer basis in the same clone', async () => {
+    const source = await repository();
+    const replica = await repository();
+    const writer = await open(source);
+    await backlog(writer);
+    const marker = buildSubstrateVersionRef(GRAPH);
+    const writers = buildWritersPrefix(GRAPH);
+    git(replica, ['fetch', '--quiet', source, `${marker}:${marker}`, `${writers}*:${writers}*`]);
+
+    const access = new HeldApertureAccess(2);
+    const reader = await open(replica, {}, access);
+    const racingReader = await open(replica, {}, new ApertureAccess(2));
+    const held = traverse(reader, { maxDepth: 2 }).page(PageSize.of(3));
+    const reading = held.read();
+    const head = buildConeHeadRef(GRAPH);
+    let newerRevision: string;
+    try {
+      await access.authorization.arrived();
+      expect(git(replica, ['for-each-ref', '--format=%(objectname)', head])).toBe('');
+      retained(await writer.as('bob').execute([
+        intent.node.add({ subject: 'task:new' }),
+        intent.edge.add({ from: 'story:1', to: 'task:new', label: 'has' }),
+      ]));
+      git(replica, ['fetch', '--quiet', source, `${writers}*:${writers}*`]);
+      expect(steps((await drained(await traverse(racingReader, { maxDepth: 2 }).read())).readings)).toContain('story:1>task:new@2');
+      newerRevision = git(replica, ['rev-parse', head]);
+    } finally {
+      access.authorization.release();
+    }
+
+    const first = await drained(await reading);
+    const second = await drained(await held.resume(continuationOf(first.receipt)).read());
+    expect(steps([...first.readings, ...second.readings])).toEqual([
+      'epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2',
+    ]);
+    expect(git(replica, ['rev-parse', head])).toBe(newerRevision);
+  });
+
+  it('authorizes from metadata alone and stops a refused traversal before opening the cone', async () => {
+    const repo = await repository();
+    const access = new ApertureAccess(1);
+    const warp = await open(repo, {}, access);
+    const opens = vi.spyOn(GitCasRepositoryAdapter.prototype, 'createRuntimeStorageServices');
+    const patches = vi.spyOn(GitConePatchFeedAdapter.prototype, 'patchesAfter');
+    const basis = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readBasisAt');
+    const records = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readRecords');
+
+    const result = await drained(await traverse(warp, { maxDepth: 2 }).read());
+
+    expect(access.reads).toHaveLength(1);
+    expect(access.reads[0]?.basis).toMatch(/^[0-9a-f]{64}$/u);
+    expect(result.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(result.readings).toEqual([]);
+    for (const boundary of [opens, patches, basis, records]) {
+      expect(boundary).not.toHaveBeenCalled();
+    }
+    expect(git(repo, ['for-each-ref', '--format=%(refname)', `refs/warp/${GRAPH}/`])).toBe('');
   });
 
   it('obeys the pagination transparency law through the public surface', async () => {
