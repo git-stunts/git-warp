@@ -27,6 +27,7 @@ import { appendChains, copyOf, disposeWriterChainSeeds, poolOf } from '../../hel
 
 const HEAD = ConeBasisHead.forLane(GRAPH);
 const ARCHIVE = `refs/warp-recovery/${GRAPH}/cone-head`;
+const RETAINED_ARCHIVE = `refs/warp-recovery/${GRAPH}/cone-retained`;
 const LAYOUT_7 = 'git-warp cone record trie\nlayout 7: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
   + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
   + 'selection directories in content-defined leaves of 16 entries on average under a root\n';
@@ -165,6 +166,7 @@ it('rebuilds an unsupported lane head from real writer history while keeping evi
   expect(target(first, HEAD.ref())).toBe('');
   expect(evidenceRefs(first)).toEqual(priorEvidence);
   expect(target(first, ARCHIVE), 'the interrupted copy must still pin the original derived head as evidence').toBe(legacyHead);
+  expect(target(first, RETAINED_ARCHIVE)).toBe(retainedTarget);
 
   const roots: string[] = [];
   for (const path of [first, second]) {
@@ -181,6 +183,7 @@ it('rebuilds an unsupported lane head from real writer history while keeping evi
     }));
     expect(git(path, ['cat-file', 'blob', `${HEAD.ref()}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
     expect(target(path, ARCHIVE)).toBe(legacyHead);
+    expect(target(path, RETAINED_ARCHIVE)).toBe(retainedTarget);
     expect(evidenceRefs(path)).toEqual(priorEvidence);
     expect(await resolveReceiptCore(path, coordinate)).toEqual(priorCore);
   }

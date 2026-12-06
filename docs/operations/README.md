@@ -638,29 +638,39 @@ layout that this build does not read. A write to that lane then throws
 `E_CONE_LAYOUT_UNSUPPORTED` and stores nothing. Reads through that head also
 refuse. Layout 8 replaces the unreleased layout 7 without a compatibility reader.
 
-This procedure covers a layout-7 **lane head**. Use it on an independent offline
-copy of the repository. Keep the original repository and its refs available.
-The lane's retained and strand cone bases must either already use the current
-layout or be absent. If a retained or strand basis still refuses, preserve it
-and diagnose that basis separately. The commands below only touch the live lane
-head and its recovery ref in the copy.
+This procedure rebuilds the layout-7 **lane head**. Use it on an independent
+offline copy of the repository. Keep the original repository and its refs
+available. The procedure archives the live lane head and pins verbatim
+copies of the retained and strand basis refs. It can rebuild the lane head
+while those bases still point to layout 7. Reads of those old bases still
+give `E_CONE_LAYOUT_UNSUPPORTED`.
 
 Set `REHEARSAL` to the copy's repository path and `LANE` to the lane name. Move
-the old head to a recovery ref in one Git transaction. The transaction checks
-that the live head still points to the tree you inspected.
+the old head to a recovery ref and pin the retained and strand basis trees
+in one Git transaction. The transaction verifies the original ref values
+before it writes the recovery refs.
 
 <!-- cone-layout-8-archive-head -->
 ```bash
 set -euo pipefail
 
-head_ref="refs/warp/${LANE}/cone/head"
-archive_ref="refs/warp-recovery/${LANE}/cone-head"
+cone_prefix="refs/warp/${LANE}/cone"
+recovery_prefix="refs/warp-recovery/${LANE}"
+head_ref="${cone_prefix}/head"
+archive_ref="${recovery_prefix}/cone-head"
 old_head=$(git -C "$REHEARSAL" rev-parse --verify "$head_ref")
 git -C "$REHEARSAL" cat-file blob "${old_head}:layout" | grep -q '^layout 7: '
+evidence=$(git -C "$REHEARSAL" for-each-ref \
+  --format='%(refname) %(objectname)' "${cone_prefix}/retained" "${cone_prefix}/strands/")
 
 {
   printf '%s\n' start
   printf 'create %s %s\n' "$archive_ref" "$old_head"
+  while read -r ref oid; do
+    [[ -n "$ref" ]] || continue
+    printf 'verify %s %s\n' "$ref" "$oid"
+    printf 'create %s %s\n' "${recovery_prefix}/cone-${ref#"${cone_prefix}/"}" "$oid"
+  done <<< "$evidence"
   printf 'delete %s %s\n' "$head_ref" "$old_head"
   printf '%s\n' prepare commit
 } | git -C "$REHEARSAL" update-ref --stdin
@@ -669,10 +679,11 @@ git -C "$REHEARSAL" cat-file blob "${old_head}:layout" | grep -q '^layout 7: '
 Open the copy with the layout-8 build and run an existing live bounded read on
 the lane. The ordinary lane advance rebuilds the cone from the writer chains and
 publishes the new derived head after the fold completes. Check the result and
-confirm that writer refs, custody evidence, and the current retained bases still
-resolve. If interrupted after the transaction, keep the archive ref and repeat
-the live read. The writer chains are still available for the next fold. Keep the
-original repository and the archive until the recovered copy is verified.
+confirm that writer refs and custody evidence still resolve. Compare the
+retained and strand refs to their recovery copies. If interrupted after the
+transaction, keep the recovery refs and repeat the live read. The writer
+chains are still available for the next fold. Keep the original repository
+and the recovery refs until the recovered copy is verified.
 
 A manifest pin made in layout 7 stays bound to that layout. Resolving it against
 the layout-8 manifest gives `E_RETAINED_MANIFEST_MISMATCH`. After checking the
