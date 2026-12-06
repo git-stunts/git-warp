@@ -8,6 +8,7 @@ import {
 import { computeAppliedVV } from '../../domain/services/state/CheckpointSerializer.ts';
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../domain/services/state/checkpointHelpers.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
+import SavedOwnedReferenceMark from '../../domain/services/SavedOwnedReferenceMark.ts';
 import type BundleHandle from '../../domain/storage/BundleHandle.ts';
 import { buildCheckpointRef, buildCoverageRef } from '../../domain/utils/RefLayout.ts';
 import CheckpointStorePort, {
@@ -20,6 +21,7 @@ import CheckpointStorePort, {
 import type CodecPort from '../../ports/CodecPort.ts';
 import {
   CHECKPOINT_STORAGE_FORMAT,
+  type CheckpointCommitMessage,
   type default as CommitMessageCodecPort,
 } from '../../ports/CommitMessageCodecPort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
@@ -72,6 +74,20 @@ type CheckpointLayout = {
 };
 
 const EMPTY_INDEX_SHARD_HANDLES = Object.freeze({});
+
+/**
+ * The #1310 owned-references trailer for a checkpoint commit. It follows the
+ * grow-only ownership facts of the state, not its visible property values.
+ */
+function ownedReferencesTrailer(record: CheckpointRecord): { ownedReferences?: 'held' } {
+  return record.state.references.facts().size > 0 ? { ownedReferences: 'held' } : {};
+}
+
+/** Maps the #1310 trailer of a decoded checkpoint message to its runtime mark. */
+function savedOwnedReferenceMark(metadata: CheckpointCommitMessage): SavedOwnedReferenceMark {
+  return metadata.ownedReferences === undefined ? SavedOwnedReferenceMark.NONE : SavedOwnedReferenceMark.HELD;
+}
+
 // git-cas PublicationService bounds each publication to 64 direct parents.
 const MAX_CHECKPOINT_PARENTS = 64;
 
@@ -122,6 +138,9 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
       schema: CURRENT_CHECKPOINT_SCHEMA,
       checkpointVersion: CHECKPOINT_STORAGE_FORMAT,
       bundleHandle,
+      // #1310: the mark goes in the checkpoint commit itself, so the bounded
+      // basis reads it without a state decode. #814 removes it.
+      ...ownedReferencesTrailer(record),
     });
     const publication = await this.#cas.publications.commit({
       root,
@@ -210,6 +229,7 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
       indexShardHandles: EMPTY_INDEX_SHARD_HANDLES,
       indexRoot: layout.indexRoot,
       propertyRoot: layout.propertyRoot,
+      ownedReferences: savedOwnedReferenceMark(layout.metadata),
     });
   }
 

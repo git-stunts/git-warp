@@ -51,6 +51,8 @@ export interface CheckpointCommitMessage {
   schema: number;
   checkpointVersion: string | null;
   bundleHandle: BundleHandle;
+  /** Present only when the checkpoint state holds owned graph reference facts (#1310). */
+  ownedReferences?: 'held';
 }
 
 export interface AnchorCommitMessage {

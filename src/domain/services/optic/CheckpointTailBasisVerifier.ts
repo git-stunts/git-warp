@@ -2,6 +2,7 @@ import type { OpticReadFailureCauseValue } from './OpticReadFailureCause.ts';
 import QueryError from '../../errors/QueryError.ts';
 import { isCurrentCheckpointSchema } from '../state/checkpointHelpers.ts';
 import { isStaleCheckpointMaterialization } from '../state/StaleCheckpointMaterialization.ts';
+import CheckpointTailAdmissionBinding from './CheckpointTailAdmissionBinding.ts';
 import type CheckpointTailOpticSource from './CheckpointTailOpticSource.ts';
 import type { CheckpointBasis } from '../../../ports/CheckpointStorePort.ts';
 
@@ -39,12 +40,24 @@ async function verifyCheckpointBasis(
   source: CheckpointTailOpticSource,
   checkpointSha: string,
 ): Promise<void> {
+  const basis = await loadAvailableBasis(source, checkpointSha);
+  // #1310: the mark refusal stays outside the try below, so it is never
+  // reported as an unavailable basis, which the fork path answers by
+  // materializing and writing a checkpoint. #814 removes it with this path.
+  CheckpointTailAdmissionBinding.requireAdmittedMark(source, checkpointSha, basis.ownedReferences);
+}
+
+async function loadAvailableBasis(
+  source: CheckpointTailOpticSource,
+  checkpointSha: string,
+): Promise<CheckpointBasis> {
   try {
     const basis = await source._checkpointStore.loadBasis(checkpointSha, source.graphName);
     requireCurrentSchema(source.graphName, basis.schema);
     requireIndexShards(source.graphName, basis);
+    return basis;
   } catch (error) {
-    throwUnavailableBasis(source.graphName, error instanceof Error ? error : null);
+    return throwUnavailableBasis(source.graphName, error instanceof Error ? error : null);
   }
 }
 
