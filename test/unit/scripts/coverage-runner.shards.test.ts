@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -40,6 +40,36 @@ function run(root: string, ...args: string[]) {
   return { status: result.status, output: result.stdout + result.stderr };
 }
 
+function mergeThroughShell(root: string, inputs: 'local' | 'copy' = 'local') {
+  const scripts = join(root, 'scripts');
+  mkdirSync(scripts);
+  copyFileSync(resolve('scripts/run-coverage-merge.sh'), join(scripts, 'run-coverage-merge.sh'));
+  if (inputs === 'local') {
+    for (const name of ['run-in-docker.sh', 'RequireDockerTests.ts', 'RunCoverageTests.ts']) {
+      symlinkSync(resolve('scripts', name), join(scripts, name));
+    }
+  } else {
+    // Copy only declared inputs and keep Vitest's checkout path stable across shard and merge.
+    symlinkSync(runner, join(scripts, 'RunCoverageTests.ts'));
+    writeFileSync(join(scripts, 'run-in-docker.sh'), `set -euo pipefail
+mkdir coverage-imports
+while [[ "$1" == --import-file ]]; do
+  cp "$2" "coverage-imports/$(basename "$2")"
+  shift 2
+done
+[[ "$1" == --export-directory && "$2" == coverage && "$3" == -- ]]
+shift 3
+mv coverage-shards coverage-original
+mv coverage-imports coverage-shards
+exec "$@"
+`);
+  }
+  const result = spawnSync('bash', ['scripts/run-coverage-merge.sh', '2'], {
+    cwd: root, encoding: 'utf8', timeout: RUN_TIMEOUT,
+  });
+  return { status: result.status, output: result.stdout + result.stderr };
+}
+
 function shardAll(root: string): void {
   for (const shard of ['1/2', '2/2']) {
     const result = run(root, 'shard', shard);
@@ -66,7 +96,7 @@ describe('sharded coverage runs', () => {
 
     const first = run(root, 'shard', '1/2');
     const second = run(root, 'shard', '2/2');
-    const merged = run(root, 'merge', '2');
+    const merged = mergeThroughShell(root);
 
     expect(first.output).toContain('instrumented workers=1; processing concurrency=1');
     expect(first.output).toContain('shard 1/2 complete (2 of 3 files); zero errors; blob coverage-shards/blob-1-2.json');
@@ -85,10 +115,35 @@ describe('sharded coverage runs', () => {
     shardAll(root);
     rmSync(join(root, 'coverage-shards/blob-2-2.json'));
 
-    const merged = run(root, 'merge', '2');
+    const direct = run(root, 'merge', '2');
+    const merged = mergeThroughShell(root);
 
+    expect(direct.status).toBe(1);
+    expect(direct.output).toContain('coverage-shards: incomplete shard set of 2; missing [blob-2-2.json], unexpected []');
     expect(merged.status).toBe(1);
-    expect(merged.output).toContain('coverage-shards: incomplete shard set of 2; missing [blob-2-2.json], unexpected []');
+    expect(merged.output).toContain('incomplete shard set of 2; missing coverage-shards/blob-2-2.json');
+  }, CASE_TIMEOUT);
+
+  it('refuses an unexpected hidden entry even when all expected shards can merge', () => {
+    const root = fixture();
+    shardAll(root);
+    mkdirSync(join(root, 'coverage-shards/.previous'));
+
+    const merged = mergeThroughShell(root, 'copy');
+
+    expect(merged.status, merged.output).toBe(1);
+    expect(merged.output).toContain('unexpected coverage-shards/.previous');
+  }, CASE_TIMEOUT);
+
+  it('identifies stale blobs from a different shard count before reporting missing shards', () => {
+    const root = fixture();
+    mkdirSync(join(root, 'coverage-shards'));
+    writeFileSync(join(root, 'coverage-shards/blob-1-4.json'), '{}');
+
+    const merged = mergeThroughShell(root);
+
+    expect(merged.status, merged.output).toBe(1);
+    expect(merged.output).toContain('unexpected coverage-shards/blob-1-4.json');
   }, CASE_TIMEOUT);
 
   it('applies the threshold to the merged report, not to the shards', () => {

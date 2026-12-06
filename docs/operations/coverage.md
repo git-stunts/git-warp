@@ -106,9 +106,12 @@ the four reports, records `git rev-parse HEAD` in
 `coverage/measured-commit.txt`, and uploads it with `coverage/clover.xml` and
 `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. The
 artifact is kept for 14 days and is uploaded also when the threshold fails. A
-rerun of `coverage-threshold` merges the shard reports again and replaces the
-artifact of the same head. When a shard failed, rerun the failed jobs; GitHub
-then also reruns `coverage-threshold`.
+rerun of `coverage-threshold` can replace the report for the same head while
+all four shard artifacts are available. If a shard failed, use **Re-run failed
+jobs** while the already successful shards still have their artifacts. GitHub
+also reruns the dependent merge job. If a required shard artifact expired, use
+**Re-run all jobs** on the original CI run. This regenerates all four shard
+artifacts and the merged report for the original head SHA.
 
 ```bash
 npm run coverage:touched -- --head <full SHA> --pr <N>
@@ -141,11 +144,11 @@ back to another head's report, in the cases of Table 1.
 
 | Refusal | What to do |
 | --- | --- |
-| No unexpired artifact `coverage-<head>` | Push the head and wait for `coverage-threshold`, or rerun the job if the artifact expired. |
+| No unexpired artifact `coverage-<head>` | Push the head and wait for `coverage-threshold`. To regenerate an expired report for the same SHA, choose **Re-run all jobs** on the original run. |
 | The artifact's workflow run measured another SHA | Use the head that the run measured, or push the head you mean. |
 | `coverage-threshold` has not concluded | Wait for the job to finish, then run the command again. |
-| `coverage-threshold` concluded failure or cancelled | Fix the failure and push a new head. A threshold-only failure counts: add the missing tests. Rerun the job only when the failure was flaky. |
-| `measured-commit.txt` is missing or names another commit | Rerun `coverage-threshold` on the head. An artifact from before this check has no `measured-commit.txt`. |
+| `coverage-threshold` concluded failure or cancelled | Fix the failure and push a new head. For a flaky failure, rerun the failed jobs while the successful shard artifacts are available. Rerun all jobs if a shard artifact expired. |
+| `measured-commit.txt` is missing or names another commit | Rerun all CI jobs for the same head to regenerate the report and its measured-commit record. |
 
 _Table 1. Refusals of the CI coverage commands. A failed or cancelled job can
 leave a partial report, so only a successful job of the exact head is
