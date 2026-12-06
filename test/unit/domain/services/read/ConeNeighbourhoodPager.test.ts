@@ -552,7 +552,7 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     await page(executor, new EdgesAroundQuestion('h', PageSize.of(1)));
     const [first] = await orderedBuckets(store);
     if (first === undefined) { throw new Error('fixture must contain an ordered bucket'); }
-    const forged = new SelectionDirectoryBranch(OUT_ORDERED, '', 0b0011);
+    const forged = new SelectionDirectoryBranch(OUT_ORDERED, '', [24, 24, 0, 0]);
     const tampers = [
       losing(first.key()), losing(OUT_ORDERED.key()), losing(OUT_HASH.key()),
       (key: ConeRecordKey, snapshot: ConeRecordSnapshot): ConeRecordSnapshot => (key.equals(OUT_ORDERED.key()) ? snapshot.with([forged]) : snapshot),
@@ -625,7 +625,7 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
       if (first === undefined || second === undefined) { throw new Error('fixture must have two chunks'); }
       const digit = Number(SelectionDirectoryRoute.of(first.chunk, 'hash')[0]);
       const damaged = shape === 'bucket' ? new SelectionDirectoryBucket(bucket.address, [second])
-        : new SelectionDirectoryBranch(bucket.address, '', 0b1111 ^ (1 << digit));
+        : new SelectionDirectoryBranch(bucket.address, '', Array.from({ length: 4 }, (_unused, slot) => slot === digit || slot === (digit + 1) % 4 ? 0 : 1));
       return snapshot.with([damaged]);
     };
 

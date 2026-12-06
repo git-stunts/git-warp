@@ -286,7 +286,7 @@ describe('selection cost workloads (#816 ledger)', () => {
     const entries = [new SelectionDirectoryEntry({ chunk: block.chunk, liveBlocks: 1n })];
     const [hash, ordered] = directoryRoots({ index: block.index, set: 'edge' });
     expect(costCategory(new SelectionDirectoryBucket(hash, entries))).toBe('selection:SelectionDirectoryBucket:root:hash');
-    expect(costCategory(new SelectionDirectoryBranch(ordered, '', 0b0011))).toBe('selection:SelectionDirectoryBranch:root:ordinal');
+    expect(costCategory(new SelectionDirectoryBranch(ordered, '', [1, 1, 0, 0]))).toBe('selection:SelectionDirectoryBranch:root:ordinal');
     expect(costCategory(ConeNodeRecord.empty('n'))).toBe('node');
   });
 });

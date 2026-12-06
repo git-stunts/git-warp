@@ -20,6 +20,10 @@ export default class SelectionDirectoryBucket {
     Object.freeze(this);
   }
 
+  get chunkCount(): number {
+    return this.entries.length;
+  }
+
   key(): ReturnType<SelectionDirectoryAddress['key']> {
     return this.address.key();
   }

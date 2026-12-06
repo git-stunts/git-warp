@@ -12,27 +12,29 @@ const bad = { code: 'E_CONE_RECORD_CORRUPT' };
 
 describe('SelectionDirectoryBranch', () => {
   it('names exactly its occupied slots after a compressed fork', () => {
-    const node = new SelectionDirectoryBranch(hash, '201', 0b1010);
+    const node = new SelectionDirectoryBranch(hash, '201', [0, 2, 0, 3]);
     expect(node.key().equals(hash.key())).toBe(true);
     expect(node.children().map((child) => child.path)).toEqual(['2011', '2013']);
     expect(node.children().map((child) => child.key().toString())).toEqual(
       ['2011', '2013'].map((path) => hash.at(path).key().toString()),
     );
+    expect(node.chunkCount).toBe(5);
+    expect(Object.isFrozen(node.counts)).toBe(true);
     expect(Object.isFrozen(node)).toBe(true);
   });
 
-  it('rejects a zero, unary, fractional or out-of-range child mask', () => {
-    for (const mask of [0, 1, 2.5, -2, 16]) {
-      expect(() => new SelectionDirectoryBranch(hash, '', mask)).toThrow(expect.objectContaining(bad));
+  it('rejects a empty, unary, fractional or out-of-range child counts', () => {
+    for (const counts of [[0, 0, 0, 0], [1, 0, 0, 0], [2.5, 1, 0, 0], [-2, 2, 1, 0], [1, 1, 1, 1, 1], [Number.MAX_SAFE_INTEGER, 1, 0, 0]]) {
+      expect(() => new SelectionDirectoryBranch(hash, '', counts)).toThrow(expect.objectContaining(bad));
     }
   });
 
   it('rejects a fork above its address, a digit outside the radix and a fork at exhausted depth', () => {
-    expect(() => new SelectionDirectoryBranch(hash.child(1), '201', 3)).toThrow(expect.objectContaining(bad));
-    expect(() => new SelectionDirectoryBranch(hash, '4', 3)).toThrow(expect.objectContaining(bad));
+    expect(() => new SelectionDirectoryBranch(hash.child(1), '201', [1, 1, 0, 0])).toThrow(expect.objectContaining(bad));
+    expect(() => new SelectionDirectoryBranch(hash, '4', [1, 1, 0, 0])).toThrow(expect.objectContaining(bad));
     const terminal = SelectionDirectoryRoute.maxDepth('ordinal');
     const fork = '0'.repeat(terminal);
-    expect(() => new SelectionDirectoryBranch(ordered, fork, 3)).toThrow(expect.objectContaining(bad));
+    expect(() => new SelectionDirectoryBranch(ordered, fork, [1, 1, 0, 0])).toThrow(expect.objectContaining(bad));
   });
 
   it('binds address keys to subject, view, branch prefix and layout', () => {

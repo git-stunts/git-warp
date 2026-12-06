@@ -16,7 +16,7 @@ import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import type ConeRecordKey from '../cone/ConeRecordKey.ts';
 import type { ConeSelectionDirectoryAddress } from '../cone/ConeRecordKey.ts';
 import type ConeRecordSnapshot from '../cone/ConeRecordSnapshot.ts';
-import { readNode, requireNode, type ConeSelectionDirectoryRecord } from '../cone/ConeSelectionTree.ts';
+import { readNode, requireMatchingRootCounts, requireNode, type ConeSelectionDirectoryRecord } from '../cone/ConeSelectionTree.ts';
 import ConeSelectionMembership from '../cone/ConeSelectionMembership.ts';
 import type ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
@@ -100,7 +100,7 @@ export default class ConeAdjacencyMembers {
     }
     const children = node.children().filter((child) => advances(child.path, walk.start));
     for (const child of children) {
-      const next = await this.#readChild(child);
+      const next = await this.#readChild(child, node.countFor(child));
       if (next instanceof ReadBudgetExhausted) {
         return next;
       }
@@ -145,7 +145,8 @@ export default class ConeAdjacencyMembers {
     const route = SelectionDirectoryRoute.of(entry.chunk, 'hash');
     let node = root;
     while (node instanceof SelectionDirectoryBranch) {
-      const child = await this.#readHashChild(maskChild(node, route));
+      const address = maskChild(node, route);
+      const child = await this.#readHashChild(address, node.countFor(address));
       if (child instanceof ReadBudgetExhausted) {
         return child;
       }
@@ -158,23 +159,23 @@ export default class ConeAdjacencyMembers {
     return found;
   }
 
-  async #readHashChild(address: SelectionDirectoryAddress): Promise<ConeSelectionDirectoryRecord | ReadBudgetExhausted> {
+  async #readHashChild(address: SelectionDirectoryAddress, count: number): Promise<ConeSelectionDirectoryRecord | ReadBudgetExhausted> {
     const cached = this.#hashNodes.get(address.path);
     if (cached !== undefined) {
       return cached;
     }
-    const child = await this.#readChild(address);
+    const child = await this.#readChild(address, count);
     if (!(child instanceof ReadBudgetExhausted) && this.#hashNodes.size < HASH_NODE_CACHE_LIMIT) {
       this.#hashNodes.set(address.path, child);
     }
     return child;
   }
 
-  async #readChild(address: SelectionDirectoryAddress): Promise<ConeSelectionDirectoryRecord | ReadBudgetExhausted> {
+  async #readChild(address: SelectionDirectoryAddress, count: number): Promise<ConeSelectionDirectoryRecord | ReadBudgetExhausted> {
     if (!this.#meter.charge(ONE_RECORD)) {
       return ReadBudgetExhausted.INSTANCE;
     }
-    return requireNode(await this.#records([address.key()]), address);
+    return requireNode(await this.#records([address.key()]), address, count);
   }
 
   async *#block(path: string, empty: OrdinalBitmapBlock, resume: Resume | null): MemberGenerator {
@@ -218,6 +219,7 @@ function requireDirectory(
   index: SelectionIndex,
 ): Directory | null {
   if (hash !== null && ordered !== null) {
+    requireMatchingRootCounts(hash, ordered);
     return { hash, ordered };
   }
   if (resume === null && hash === ordered) {

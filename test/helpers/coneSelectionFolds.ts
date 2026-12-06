@@ -63,7 +63,7 @@ export function planeDifferences(left: SelectionPlane, right: SelectionPlane): s
       return !(theirs instanceof SelectionDirectoryBucket && theirs.equals(mine));
     }
     return !(mine instanceof SelectionDirectoryBranch && theirs instanceof SelectionDirectoryBranch
-      && theirs.occupied === mine.occupied && theirs.fork.path === mine.fork.path);
+      && theirs.counts.every((count, digit) => count === mine.countAt(digit)) && theirs.fork.path === mine.fork.path);
   });
 }
 

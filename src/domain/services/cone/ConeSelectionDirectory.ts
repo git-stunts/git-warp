@@ -9,7 +9,7 @@ import type ConeRecordKey from './ConeRecordKey.ts';
 import type { ConeSelectionDirectoryAddress } from './ConeRecordKey.ts';
 import type ConeRecordOverBound from './ConeRecordOverBound.ts';
 import ConeSelectionTree, {
-  readNode, requireNode, type ConeSelectionDirectoryRecord, type SelectionRecordSource,
+  readNode, requireMatchingRootCounts, requireNode, type ConeSelectionDirectoryRecord, type SelectionRecordSource,
 } from './ConeSelectionTree.ts';
 
 export type { ConeSelectionDirectoryRecord } from './ConeSelectionTree.ts';
@@ -67,6 +67,9 @@ async function readRoots(
   if ((hashRoot === null) !== (ordinalRoot === null)) {
     throw corrupt('Selection directory is missing one of its roots', { directory: hash.directory });
   }
+  if (hashRoot !== null && ordinalRoot !== null) {
+    requireMatchingRootCounts(hashRoot, ordinalRoot);
+  }
   return { hashRoot, ordinalRoot };
 }
 
@@ -111,7 +114,7 @@ async function collect(source: SelectionRecordSource, node: ConeSelectionDirecto
   const stored = await source(childKeys);
   read.keys.push(...childKeys);
   for (const child of children) {
-    await collect(source, requireNode(stored, child), read);
+    await collect(source, requireNode(stored, child, node.countFor(child)), read);
   }
 }
 

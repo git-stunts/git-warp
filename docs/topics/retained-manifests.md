@@ -124,7 +124,7 @@ _Table 4. Selection geometry v1. Every block record has the same size, and the d
 
 **What a fold writes.** A patch writes the selection blocks whose members change. When a block gains its first member or loses its last, the fold updates the corresponding mask in the hash tree. A chunk's first block adds its entry to both trees. A new entry that overfills its bucket splits at the first differing route digit. The fold stages the affected routes and the records created by that split.
 
-**Directory capacity.** Layout 8 uses radix 4 and at most 32 entries per bucket. A branch compresses a common prefix and records its occupied child slots. The hash route starts with 128 radix-4 digits of BLAKE3-256 and ends with the canonical chunk identity. Two chunks with the same full hash can still separate by that suffix. A complete route without another digit is a corrupt-state refusal. The ordinal route uses the identity alone to preserve writer, segment, and chunk order. Both routes have finite maximum depth. The encoder and decoder apply the shared 5 MiB and 1,000,000-item record limits as well as node-specific bounds.
+**Directory capacity.** Layout 8 uses radix 4 and at most 32 entries per bucket. A branch compresses a common prefix and records the chunk count of each child slot. Zero denotes an empty slot. The hash route starts with 128 radix-4 digits of BLAKE3-256 and ends with the canonical chunk identity. Two chunks with the same full hash can still separate by that suffix. A complete route without another digit is a corrupt-state refusal. The ordinal route uses the identity alone to preserve writer, segment, and chunk order. Both routes have finite maximum depth. The encoder and decoder apply the shared 5 MiB and 1,000,000-item record limits as well as node-specific bounds.
 
 A writer's first add of an edge writes its `live` block and one block of each of the three edge indexes, `out/<from>`, `in/<to>`, and `label/<label>`. A changed mask updates its hash route. A new chunk entry also updates its ordinal route. A writer's later re-add of the same edge writes only its `live` block. An edge add leaves its endpoint node records alone.
 
@@ -139,7 +139,7 @@ In the pinned layout-8 ledger, the diagnostic `hub-newcomer-legal` write used 10
 | Block bitset | Exactly 128 bytes, 1,024 members at most |
 | Block index | 0 to 63 |
 | Directory bucket | 1 to 32 distinct chunks, in strictly ascending order and within the node's route prefix and OR-Set. Ordinal buckets carry a zero mask. |
-| Directory branch | A compressed radix-4 prefix with two to four occupied child slots. Each occupied slot names a child record. |
+| Directory branch | A compressed radix-4 prefix with two to four occupied child slots. Each occupied slot names a child record and states its chunk count. |
 | Directory mask | Exactly 8 bytes, least significant byte first |
 
 _Table 5. Page limits of the selection records. The codec rejects any stored record outside them._
@@ -235,7 +235,7 @@ The fold checks a block against its directory entry only when it next writes tha
 - a block with live members whose mask bit is clear;
 - a block with live members whose chunk the directory does not list.
 
-Layout 8 requires the hash and ordinal roots to be present together. A read refuses a missing child of a branch it visits. When both roots are absent, a fresh read sees an empty directory. A stale tree that omits an entire child need not reveal that omission to a reader that follows its child slots. Bounded paging looks up each visited ordinal chunk in the hash tree and refuses if that entry is missing.
+Layout 8 requires the hash and ordinal roots to be present together and agree on how many chunks they index. A read checks each opened child against the count in its parent and refuses a missing or incomplete child. A fresh read sees an empty directory when both roots are absent. Bounded paging also looks up each visited ordinal chunk in the hash tree and refuses if that entry is missing. The checks use records the page already opens and apply again on resume.
 
 The neighbourhood reader refuses a marked block that is absent or has no members. It also refuses a member without a matching add or edge record, or a member whose edges are outside the requested adjacency or label. A mask that omits a block still needs a separate consistency check, because readers open only the blocks they encounter through the mask.
 

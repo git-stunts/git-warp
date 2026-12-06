@@ -221,7 +221,7 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
     const store = new InMemoryConeRecordStore();
     const [hash, ordered] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
     const root = await store.writeRecords(ConeRoot.empty(), [
-      new SelectionDirectoryBucket(hash, [entryOf(chunkOf(1, 'old'), 1n)]),
+      new SelectionDirectoryBucket(hash, [entryOf(chunkOf(1, 'old'), 1n), entryOf(chunkOf(1, 'other'), 1n)]),
       new SelectionDirectoryBucket(ordered, [entryOf(chunkOf(1, 'old'), 0n), entryOf(chunkOf(1, 'w1'), 0n)]),
     ]);
     await expect(foldAll(store, [entry('w1', [add('a', 'w1', 1)])], { root })).rejects.toMatchObject({
@@ -263,8 +263,8 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
     const [hash, ordered] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
     const chunk = chunkOf(1, 'zz');
     const digit = Number(SelectionDirectoryRoute.of(chunk, 'hash')[0]);
-    const occupied = (1 << digit) | (1 << ((digit + 1) % 4));
-    const forged = [new SelectionDirectoryBranch(hash, '', occupied), new SelectionDirectoryBucket(ordered, [entryOf(chunk, 0n)])];
+    const counts = Array.from({ length: 4 }, (_unused, slot) => slot === digit || slot === (digit + 1) % 4 ? 1 : 0);
+    const forged = [new SelectionDirectoryBranch(hash, '', counts), new SelectionDirectoryBucket(ordered, [entryOf(chunkOf(1, 'xx'), 0n), entryOf(chunk, 0n)])];
     const root = await store.writeRecords(ConeRoot.empty(), forged);
     await expect(foldAll(store, [entry('zz', [add('late', 'zz', 1)])], { root }))
       .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory branch names a child whose record is absent' });

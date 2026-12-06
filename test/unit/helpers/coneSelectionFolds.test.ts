@@ -5,7 +5,7 @@ import { planeDifferences, type SelectionPlane, type SelectionPlaneRecord } from
 import { directoryRoots } from '../../helpers/selectionDirectoryFixtures.ts';
 
 const [address] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
-const rootOf = (occupied: number): SelectionDirectoryBranch => new SelectionDirectoryBranch(address, '', occupied);
+const rootOf = (occupied: number): SelectionDirectoryBranch => new SelectionDirectoryBranch(address, '', Array.from({ length: 4 }, (_unused, digit) => (occupied >> digit) & 1));
 
 function plane(...records: readonly SelectionPlaneRecord[]): SelectionPlane {
   return new Map(records.map((record): [string, SelectionPlaneRecord] => [record.key().toString(), record]));

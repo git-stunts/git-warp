@@ -32,7 +32,7 @@ const BUCKET_WIRE = z.object({
   chunks: z.array(z.tuple([z.string(), z.number(), z.number(), z.instanceof(Uint8Array)])),
 });
 const BRANCH_WIRE = z.object({
-  kind: z.literal('selection-directory-branch'), address: ADDRESS_WIRE, fork: PREFIX_WIRE, occupied: z.number(),
+  kind: z.literal('selection-directory-branch'), address: ADDRESS_WIRE, fork: PREFIX_WIRE, counts: z.array(z.number().int().nonnegative()).length(4),
 });
 type ChunkFields = { readonly kind: 'node' | 'edge'; readonly writerId: string; readonly segment: number; readonly index: number };
 
@@ -47,7 +47,7 @@ export type SelectionRecord = OrdinalBitmapBlock | SelectionDirectoryBranch | Se
  * Directory records carry a fixed-size index commitment and a packed
  * route prefix. A bucket stores its ordered [writer, segment, chunk, mask]
  * entries. A branch stores its compressed fork suffix and occupied child
- * mask. Only ordinal geometry version 1 is stored.
+ * counts. Only ordinal geometry version 1 is stored.
  */
 export function encodeSelectionRecord(record: SelectionRecord): object {
   if (record instanceof OrdinalBitmapBlock) {
@@ -58,7 +58,7 @@ export function encodeSelectionRecord(record: SelectionRecord): object {
     return { kind: 'selection-directory-bucket', address: encodeAddress(record.address), chunks };
   }
   const suffix = record.fork.path.slice(record.address.path.length);
-  return { kind: 'selection-directory-branch', address: encodeAddress(record.address), fork: encodePrefix(suffix), occupied: record.occupied };
+  return { kind: 'selection-directory-branch', address: encodeAddress(record.address), fork: encodePrefix(suffix), counts: record.counts };
 }
 
 /** The selection record a decoded CBOR value names, null when it is none of them. */
@@ -80,7 +80,7 @@ function decodeDirectoryNode(raw: unknown): SelectionDirectoryBucket | Selection
   }
   const address = decodeAddress(branch.data.address);
   const suffix = decodePrefix(branch.data.fork, SelectionDirectoryRoute.maxDepth(address.order) - address.path.length);
-  return new SelectionDirectoryBranch(address, address.path + suffix, branch.data.occupied);
+  return new SelectionDirectoryBranch(address, address.path + suffix, branch.data.counts);
 }
 
 function encodeAddress(address: SelectionDirectoryAddress): z.infer<typeof ADDRESS_WIRE> {

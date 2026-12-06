@@ -86,8 +86,8 @@ describe('ConeRecordCborCodec bounded selection directories (#1347)', () => {
     [HEAD.directory, 'edge', 'hash', HEAD.capacity, prefix];
   const storedBucket = (chunks: readonly [string, number, number, Uint8Array][], prefix?: [number, Uint8Array]): Uint8Array =>
     cbor.encode({ kind: 'selection-directory-bucket', address: address(prefix), chunks });
-  const storedBranch = (occupied: number, fork: [number, Uint8Array]): Uint8Array =>
-    cbor.encode({ kind: 'selection-directory-branch', address: address(), fork, occupied });
+  const storedBranch = (counts: readonly number[], fork: [number, Uint8Array]): Uint8Array =>
+    cbor.encode({ kind: 'selection-directory-branch', address: address(), fork, counts });
   const bad = { code: 'E_CONE_RECORD_CORRUPT' };
 
   it('round-trips a full bucket with canonical masks and the same address', () => {
@@ -106,11 +106,11 @@ describe('ConeRecordCborCodec bounded selection directories (#1347)', () => {
   });
 
   it('round-trips a compressed fork and only the child slots that are present', () => {
-    const branch = new SelectionDirectoryBranch(HEAD, '201', 0b1010);
+    const branch = new SelectionDirectoryBranch(HEAD, '201', [0, 2, 0, 3]);
     const decoded = codec.decode(codec.encode(branch));
     expect(decoded).toBeInstanceOf(SelectionDirectoryBranch);
     expect(decoded instanceof SelectionDirectoryBranch && decoded.children().map((child) => child.path)).toEqual(['2011', '2013']);
-    expect(wireOf(branch)).toEqual({ kind: 'selection-directory-branch', address: address(), fork: [3, Uint8Array.of(0x84)], occupied: 0b1010 });
+    expect(wireOf(branch)).toEqual({ kind: 'selection-directory-branch', address: address(), fork: [3, Uint8Array.of(0x84)], counts: [0, 2, 0, 3] });
   });
 
   it('rejects excess buckets, out-of-order identities, out-of-route entries and malformed masks', () => {
@@ -125,9 +125,9 @@ describe('ConeRecordCborCodec bounded selection directories (#1347)', () => {
   });
 
   it('rejects branch fan-out, truncated prefixes and noncanonical padding', () => {
-    expect(() => codec.decode(storedBranch(0b10001, [0, new Uint8Array()]))).toThrow(expect.objectContaining(bad));
-    expect(() => codec.decode(storedBranch(0b0011, [3, new Uint8Array()]))).toThrow(expect.objectContaining(bad));
-    expect(() => codec.decode(storedBranch(0b0011, [1, Uint8Array.of(0x01)]))).toThrow(expect.objectContaining(bad));
+    expect(() => codec.decode(storedBranch([1, 0, 0, 0, 1], [0, new Uint8Array()]))).toThrow(expect.objectContaining(bad));
+    expect(() => codec.decode(storedBranch([1, 1, 0, 0], [3, new Uint8Array()]))).toThrow(expect.objectContaining(bad));
+    expect(() => codec.decode(storedBranch([1, 1, 0, 0], [1, Uint8Array.of(0x01)]))).toThrow(expect.objectContaining(bad));
   });
 
   it('refuses valid records of the unreleased layout-7 directory rather than reading them as layout 8', () => {

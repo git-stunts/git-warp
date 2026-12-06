@@ -55,7 +55,7 @@ function reconstruct(key: string, routes: readonly string[], records: Map<string
   const depth = firstDifference(first, last);
   const prefix = first.slice(0, depth);
   const children = ['0', '1', '2', '3'].filter((digit) => routes.some((route) => route[depth] === digit));
-  records.set(key, `branch:${prefix}:${children.join('')}`);
+  records.set(key, `branch:${prefix}:${children.map((digit) => routes.filter((route) => route[depth] === digit).length).join(',')}:${children.join('')}`);
   for (const digit of children) {
     const child = prefix + digit;
     reconstruct(`${key.split('/')[0] ?? ''}/${child}`, routes.filter((route) => route.startsWith(child)), records);
