@@ -73,6 +73,11 @@ describe('EdgeLabelFilter', () => {
 });
 
 describe('TraversalAperture', () => {
+  it('rejects direct construction outside the validating factory', () => {
+    expect(() => { Reflect.construct(TraversalAperture, [Symbol(), { origin: 'a', maxDepth: 0 }]); })
+      .toThrow('Use TraversalAperture.of to create a traversal aperture');
+  });
+
   it('defaults to outgoing edges with every label, and freezes', () => {
     const aperture = TraversalAperture.of({ origin: 'a', maxDepth: 2 });
 

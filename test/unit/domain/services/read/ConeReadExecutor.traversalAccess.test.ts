@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts';
 import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
 import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
@@ -18,11 +18,14 @@ import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import WarpTraversalReadGrant from '../../../../../src/domain/api/WarpTraversalReadGrant.ts';
 import type WarpReadRequest from '../../../../../src/domain/api/WarpReadRequest.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
+import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
+import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
@@ -119,8 +122,64 @@ function continuationOf(receipt: OpticReceipt): PageContinuation {
 }
 
 const NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
+const CAPTURE_UNAVAILABLE = 'captured-traversal-basis-unavailable';
 
 describe('ConeReadExecutor authorizes the whole traversal aperture', () => {
+  it('fails before authorization or opening a cone when capture is unavailable', async () => {
+    const access = new Access();
+    const cone = vi.fn(() => Promise.reject(new Error('the cone must stay closed')));
+    const capture = vi.fn(() => Promise.reject(new PersistenceError('private ref detail', PersistenceError.E_REF_IO)));
+    const unconfigured = new ConeReadExecutor({ graph: 'graph', access, cone });
+    const unavailable = new ConeReadExecutor({ graph: 'graph', access, cone, captureTraversal: capture });
+
+    for (const executor of [unconfigured, unavailable]) {
+      const { readings, receipt } = await page(executor, question(aperture({ maxDepth: 2 })));
+      expect(readings).toEqual([]);
+      expect(receipt).toMatchObject({ status: 'failed', cause: CAPTURE_UNAVAILABLE, records: 0 });
+    }
+    expect(capture).toHaveBeenCalledOnce();
+    expect(access.asked).toEqual([]);
+    expect(cone).not.toHaveBeenCalled();
+  });
+
+  it.each([new Error('capture invariant'), 'non-Error capture failure'])(
+    'keeps an unexpected capture failure visible to the caller', async (failure) => {
+      const access = new Access();
+      const cone = vi.fn(() => Promise.reject(new Error('the cone must stay closed')));
+      const executor = new ConeReadExecutor({ graph: 'graph', access, cone, captureTraversal: () => Promise.reject(failure) });
+
+      await expect(page(executor, question(aperture({ maxDepth: 2 })))).rejects.toBe(failure);
+      expect(access.asked).toEqual([]);
+      expect(cone).not.toHaveBeenCalled();
+    },
+  );
+
+  it('propagates an unexpected access-port failure without opening the cone', async () => {
+    const failure = new Error('access port invariant');
+    const access = new Access();
+    vi.spyOn(access, 'authorizeRead').mockRejectedValue(failure);
+    const { executor, opened } = setup(access);
+
+    await expect(page(executor, question(aperture({ maxDepth: 2 })))).rejects.toBe(failure);
+    expect(opened()).toBe(0);
+  });
+
+  it('reports an unavailable basis when a fold cannot reach the authorized tip', async () => {
+    const store = new InMemoryConeRecordStore();
+    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: new MemoryConeFeed('graph') });
+    const access = new Access();
+    const capture = await CapturedConeBasis.of(new NodeCryptoAdapter(), 'graph', {
+      seedRevision: null, tips: new Map([['w1', 'f'.repeat(40)]]),
+    });
+    const executor = new ConeReadExecutor({ graph: 'graph', access, cone: () => Promise.resolve(basis), captureTraversal: () => Promise.resolve(capture) });
+
+    const { readings, receipt } = await page(executor, question(aperture({ maxDepth: 2 })));
+
+    expect(readings).toEqual([]);
+    expect(receipt).toMatchObject({ status: 'failed', cause: CAPTURE_UNAVAILABLE, records: 0 });
+    expect(access.asked[0]?.revision).toBe(capture.identity);
+  });
+
   it('shows the port the origin, maxDepth, direction and labels on every page, including resumes', async () => {
     const access = new Access();
     const { executor } = setup(access);

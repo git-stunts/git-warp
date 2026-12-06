@@ -1,13 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
+import { ObserverIdentity, Optic, Purpose } from '../../../index.ts';
 import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
 import WarpAccessDenied from '../../../src/domain/api/WarpAccessDenied.ts';
 import WarpWriteGrant from '../../../src/domain/api/WarpWriteGrant.ts';
 import type WarpWriteRequest from '../../../src/domain/api/WarpWriteRequest.ts';
+import CapturedConeBasis from '../../../src/domain/services/cone/CapturedConeBasis.ts';
 import { SWEEP_LIMIT } from '../../../src/domain/services/write/ConeWriteRecovery.ts';
 import WriterFrontierLimit from '../../../src/domain/services/write/WriterFrontierLimit.ts';
 import GitWriteAttemptJournalAdapter from '../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import GitWritePublicationHistoryAdapter from '../../../src/infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
+import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import * as fixture from '../../helpers/WarpWriteFixture.ts';
 
 /** A fixed composition clock: no write here may depend on host time. */
@@ -19,6 +22,26 @@ afterEach(async () => {
 });
 
 describe('Warp write composition (#1075)', () => {
+  it('binds a traversal request to the live writer tip before asking for access', async () => {
+    const access = new fixture.TestAccess(['reader']);
+    const authorize = vi.spyOn(access, 'authorizeRead');
+    const path = await fixture.repository();
+    const warp = await fixture.open(path, { clock: CLOCK }, access);
+    fixture.retained(await warp.as('alice').execute(intent.node.add({ subject: 'n' })));
+    const tip = fixture.tip(path, 'alice');
+    expect(tip).toMatch(/^[0-9a-f]{40}$/u);
+    const expected = await CapturedConeBasis.of(new NodeCryptoAdapter(), fixture.GRAPH, {
+      seedRevision: null, tips: new Map([['alice', tip ?? '']]),
+    });
+
+    const observation = await Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+      .forPurpose(Purpose.of('todos', 'display', 1)).node('n').traverse({ maxDepth: 1 }).read();
+
+    expect(await observation.receipt).toMatchObject({ status: 'refused', records: 0 });
+    expect(authorize).toHaveBeenCalledTimes(1);
+    expect(authorize.mock.calls[0]?.[0].revision).toBe(expected.identity);
+  });
+
   it('checks every write against the 4,096-writer frontier limit', async () => {
     const refusal = vi.spyOn(WriterFrontierLimit.prototype, 'refusal');
     const warp = await fixture.open(await fixture.repository(), { clock: CLOCK });
