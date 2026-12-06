@@ -1,6 +1,7 @@
 import RouteKey from '../../orset/route/RouteKey.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { FIELD_SEPARATOR } from '../KeyCodec.ts';
+import type OrdinalChunk from '../../retained/OrdinalChunk.ts';
 import type SelectionIndex from '../../retained/SelectionIndex.ts';
 
 /** The record families of a cone record trie. */
@@ -14,12 +15,14 @@ export type ConeDirection = 'out' | 'in';
 
 const FAMILIES: ReadonlySet<string> = new Set(['node', 'edge', 'dot', 'admission', 'selection', 'reference']);
 
-/** Where one page of a selection directory lies: an index, an OR-Set and the page's position. */
+/** Where one selection directory lies: an index and an OR-Set. */
 export type ConeSelectionDirectoryAddress = {
   readonly index: SelectionIndex;
   readonly set: ConeDotSet;
-  readonly pageIndex: number;
 };
+
+/** Where one leaf of a selection directory lies: the directory, and the chunk that ends the leaf, null for the tail. */
+export type ConeSelectionLeafAddress = ConeSelectionDirectoryAddress & { readonly end: OrdinalChunk | null };
 
 /** Where one selection block lies: an index, and one block of one chunk of a writer's dots of one kind and segment. */
 export type ConeSelectionBlockAddress = {
@@ -88,10 +91,22 @@ export default class ConeRecordKey {
     return new ConeRecordKey('selection', routeOf(['block', ...index.parts(), set, writerId, String(segment), String(chunk), String(block)]));
   }
 
-  /** The key of one page of a selection directory (#816): the chunks of one index and OR-Set with an owned dot. */
-  static forSelectionDirectoryPage(address: ConeSelectionDirectoryAddress): ConeRecordKey {
-    const { index, set, pageIndex } = address;
-    return new ConeRecordKey('selection', routeOf(['directory', ...index.parts(), set, String(pageIndex)]));
+  /** The key of a selection directory's root (#1292): the ends of its leaves before the tail. */
+  static forSelectionDirectoryRoot(address: ConeSelectionDirectoryAddress): ConeRecordKey {
+    return new ConeRecordKey('selection', routeOf(['directory-root', ...address.index.parts(), address.set]));
+  }
+
+  /**
+   * The key of one leaf of a selection directory (#1292): a leaf by the
+   * chunk that ends it, the tail by the index and OR-Set alone.
+   */
+  static forSelectionDirectoryLeaf(address: ConeSelectionLeafAddress): ConeRecordKey {
+    const { index, set, end } = address;
+    if (end === null) {
+      return new ConeRecordKey('selection', routeOf(['directory-tail', ...index.parts(), set]));
+    }
+    const { segment } = end;
+    return new ConeRecordKey('selection', routeOf(['directory-leaf', ...index.parts(), set, segment.writerId, String(segment.index), String(end.index)]));
   }
 
   /** The key of a node's graph-reference record (#819): its facts, its incident edges' facts and its live values. */

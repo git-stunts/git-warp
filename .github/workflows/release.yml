@@ -204,7 +204,11 @@ jobs:
           fi
 
       - name: Verify published files
-        run: npm run check:package-payload
+        env:
+          TAG_VERSION: ${{ steps.meta.outputs.tag_version }}
+        run: |
+          npm run check:package-payload
+          node scripts/workspace-release.ts preflight "$TAG_VERSION"
 
       - name: Verify JSR publishability
         run: npm run jsr:publish -- --dry-run
@@ -245,6 +249,12 @@ jobs:
           echo "name=$(node -p "require('./package.json').name")" >> "$GITHUB_OUTPUT"
           echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
+      - name: Publish and verify public npm workspaces
+        id: npm_workspaces
+        env:
+          TAG_VERSION: ${{ needs.verify.outputs.tag_version }}
+        run: node scripts/workspace-release.ts publish "$TAG_VERSION"
+
       - name: Skip if npm version already exists
         id: npm_exists
         shell: bash
@@ -262,7 +272,7 @@ jobs:
 
       - name: Publish npm (retry x3)
         id: npm_publish
-        if: ${{ steps.npm_exists.outputs.skip != 'true' }}
+        if: ${{ steps.npm_workspaces.outcome == 'success' && steps.npm_exists.outputs.skip != 'true' }}
         uses: ./.github/actions/retry
         with:
           attempts: '3'

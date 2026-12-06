@@ -1,0 +1,292 @@
+# Public documentation catalog.
+# Archive, design, audit, and release-evidence documents are outside
+# the public learning corpus unless explicitly listed here.
+# source identifies the repository-relative file that anchors the page.
+# The topology gate checks that listed pages and source files exist, the
+# catalog covers the live corpus, required metadata is non-empty, and type
+# and freshness values are recognized.
+# The catalog declares freshness policies and source anchors. The planned
+# freshness gate (#419) uses this inventory to check paths and selected counts.
+# An optional notes field can record a replacement or retirement.
+pages:
+  - path: README.md
+    title: "git-warp"
+    type: explanation
+    audience: application-developers
+    source: index.ts
+    freshness: link-checked
+
+  - path: ARCHITECTURE.md
+    title: "Architecture"
+    type: architecture
+    audience: contributors
+    source: src/application/Runtime.ts
+    freshness: source-cited
+
+  - path: CHANGELOG.md
+    title: "Changelog"
+    type: release-history
+    audience: operators
+    source: .continuum/release.yml
+    freshness: release-gated
+
+  - path: docs/migrations/v19/README.md
+    title: "v19 Public API Migration Guide"
+    type: how-to
+    audience: operators
+    source: scripts/v18-to-v19/migrate.ts
+    freshness: release-gated
+
+  - path: docs/migrations/v21/README.md
+    title: "v21 Worldline Migration Guide"
+    type: how-to
+    audience: operators
+    source: scripts/v20-to-v21/migrate.ts
+    freshness: release-gated
+
+  - path: docs/operations/README.md
+    title: "Operations"
+    type: operator-guide
+    audience: operators
+    source: bin/cli/commands/doctor/index.ts
+    freshness: source-cited
+
+  - path: docs/operations/bun-dependencies.md
+    title: "Locked dependencies in the Bun test image"
+    type: operator-guide
+    audience: maintainers
+    source: scripts/CheckBunLockedDependencyGraph.mjs
+    freshness: source-cited
+
+  - path: docs/operations/coverage.md
+    title: "Coverage runs and threshold updates"
+    type: operator-guide
+    audience: contributors
+    source: scripts/coverage-ratchet.ts
+    freshness: source-cited
+
+  - path: docs/operations/dependency-audit.md
+    title: "Locked dependency audit"
+    type: operator-guide
+    audience: maintainers
+    source: package-lock.json
+    freshness: source-cited
+
+  - path: docs/operations/mermaid-validation.md
+    title: "Mermaid validation lifecycle"
+    type: operator-guide
+    audience: contributors
+    source: scripts/validate-mermaid.ts
+    freshness: source-cited
+
+  - path: docs/operations/package-payload.md
+    title: "npm Package Payload Contract"
+    type: reference
+    audience: maintainers
+    source: scripts/package-payload/PackagePayloadPolicy.ts
+    freshness: source-cited
+
+  - path: docs/operations/public-surface.md
+    title: "Public capability guard"
+    type: operator-guide
+    audience: maintainers
+    source: scripts/public-surface/PublicSurfaceScanner.ts
+    freshness: source-cited
+
+  - path: docs/operations/session-event-conformance.md
+    title: "Session-event consumer conformance"
+    type: operator-guide
+    audience: integrators
+    source: CHANGELOG.md
+    freshness: release-gated
+    notes: v21 retired the public conformance proof and preserves its identity rules.
+
+  - path: docs/topics/README.md
+    title: "Topics"
+    type: reference
+    audience: application-developers
+    source: .continuum/release.yml
+    freshness: link-checked
+
+  - path: docs/topics/api/README.md
+    title: "v19 Public Vocabulary Checkpoint"
+    type: reference
+    audience: application-developers
+    source: bin/cli/capabilities/V19PublicVocabulary.generated.ts
+    freshness: source-cited
+
+  - path: docs/topics/cas-first-memoized-materialization.md
+    title: "WARP State-Cache Materialization"
+    type: explanation
+    audience: contributors
+    source: src/ports/WarpStateCachePort.ts
+    freshness: source-cited
+
+  - path: docs/topics/cli.md
+    title: "CLI guide"
+    type: how-to
+    audience: operators
+    source: bin/cli/commands/registry.ts
+    freshness: source-cited
+
+  - path: docs/topics/content-and-cas.md
+    title: "Content and CAS"
+    type: how-to
+    audience: application-developers
+    source: src/application/RuntimeContentObservation.ts
+    freshness: source-cited
+
+  - path: docs/topics/continuum-boundary.md
+    title: "Continuum boundary"
+    type: architecture
+    audience: integrators
+    source: src/domain/continuum/GitWarpTickReceiptWitnessCore.ts
+    freshness: source-cited
+
+  - path: docs/topics/crdt-construction.md
+    title: "CRDT construction and checkpoint admission"
+    type: explanation
+    audience: contributors
+    source: src/domain/services/OpStrategies.ts
+    freshness: source-cited
+
+  - path: docs/topics/entity-admission-inventory.md
+    title: "Entity admission inventory"
+    type: reference
+    audience: integrators
+    source: src/application/RuntimeEntityAdmissionInventory.ts
+    freshness: source-cited
+
+  - path: docs/topics/getting-started.md
+    title: "Getting Started"
+    type: tutorial
+    audience: application-developers
+    source: index.ts
+    freshness: link-checked
+
+  - path: docs/topics/git-perf.md
+    title: "Git performance"
+    type: explanation
+    audience: contributors
+    source: benchmarks/v19/policy.json
+    freshness: source-cited
+
+  - path: docs/topics/git-substrate.md
+    title: "Git substrate"
+    type: architecture
+    audience: contributors
+    source: src/domain/services/cone/ConeFrontier.ts
+    freshness: source-cited
+
+  - path: docs/topics/membership-compaction.md
+    title: "Membership compaction safety"
+    type: explanation
+    audience: contributors
+    source: src/domain/services/cone/ConeDotLedger.ts
+    freshness: source-cited
+
+  - path: docs/topics/observers.md
+    title: "Observers"
+    type: how-to
+    audience: application-developers
+    source: src/domain/WarpWorldline.ts
+    freshness: source-cited
+
+  - path: docs/topics/optic-reads.md
+    title: "Optic reads"
+    type: reference
+    audience: application-developers
+    source: src/domain/WarpWorldlineCoordinate.ts
+    freshness: source-cited
+
+  - path: docs/topics/property-reclamation.md
+    title: "Property reclamation"
+    type: explanation
+    audience: contributors
+    source: src/domain/services/cone/ConeEvictedValue.ts
+    freshness: source-cited
+
+  - path: docs/topics/querying.md
+    title: "Querying"
+    type: how-to
+    audience: application-developers
+    source: src/domain/api/Lane.ts
+    freshness: source-cited
+
+  - path: docs/topics/reference.md
+    title: "Source-backed reference"
+    type: reference
+    audience: application-developers
+    source: scripts/check-source-backed-reference.ts
+    freshness: generated
+
+  - path: docs/topics/retained-manifests.md
+    title: "Retained graph manifests and ordinals"
+    type: architecture
+    audience: contributors
+    source: src/domain/services/cone/ConeRoot.ts
+    freshness: source-cited
+
+  - path: docs/topics/strands.md
+    title: "Strands"
+    type: how-to
+    audience: application-developers
+    source: src/domain/WarpWorldlineDraftStorage.ts
+    freshness: source-cited
+
+  - path: docs/topics/structural-attachments.md
+    title: "Structural attachment ownership"
+    type: explanation
+    audience: integrators
+    source: test/unit/specs/StructuralAttachments.test.ts
+    freshness: source-cited
+
+  - path: docs/topics/supported-outcome-settlement.md
+    title: "Supported Outcome Settlement"
+    type: explanation
+    audience: integrators
+    source: src/domain/admission/IntentAdmissionReceipt.ts
+    freshness: source-cited
+
+  - path: docs/topics/sync.md
+    title: "Sync WARP refs"
+    type: operator-guide
+    audience: operators
+    source: src/domain/services/controllers/SyncController.ts
+    freshness: source-cited
+
+  - path: docs/topics/troubleshooting.md
+    title: "Troubleshooting"
+    type: operator-guide
+    audience: operators
+    source: bin/cli/commands/doctor/codes.ts
+    freshness: source-cited
+
+  - path: docs/topics/unmaterialized-intents.md
+    title: "Unmaterialized intents"
+    type: explanation
+    audience: integrators
+    source: src/domain/admission/AdmissionOutcome.ts
+    freshness: source-cited
+
+  - path: docs/topics/v19-1-performance-architecture-witness.md
+    title: "v19.1.0 release witness: bounded tries and compound admission"
+    type: release-history
+    audience: contributors
+    source: benchmarks/v19/README.md
+    freshness: release-gated
+    notes: Historical release evidence retained for the topic router.
+
+  - path: docs/topics/vocabulary.generated.md
+    title: "Public Vocabulary"
+    type: reference
+    audience: application-developers
+    source: bin/cli/capabilities/V19PublicVocabulary.generated.ts
+    freshness: generated
+
+  - path: docs/topics/wasm-verified-admission.md
+    title: "Wasm-verified admission port (WasmVerifiedAdmissionPort)"
+    type: reference
+    audience: integrators
+    source: src/ports/WasmVerifiedAdmissionPort.ts
+    freshness: source-cited

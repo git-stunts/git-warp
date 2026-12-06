@@ -2,11 +2,13 @@ import { expect } from 'vitest';
 import PatchEntry from '../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../src/domain/crdt/Dot.ts';
 import OrdinalBitmapBlock from '../../src/domain/retained/OrdinalBitmapBlock.ts';
-import SelectionDirectoryPage from '../../src/domain/retained/SelectionDirectoryPage.ts';
+import SelectionDirectoryLeaf from '../../src/domain/retained/SelectionDirectoryLeaf.ts';
+import SelectionDirectoryRoot from '../../src/domain/retained/SelectionDirectoryRoot.ts';
 import type SelectionIndex from '../../src/domain/retained/SelectionIndex.ts';
 import ConeFold from '../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../src/domain/services/cone/ConeFoldSession.ts';
+import type { ConeRecord } from '../../src/domain/services/cone/ConeRecord.ts';
 import ConeRoot from '../../src/domain/services/cone/ConeRoot.ts';
 import EdgeAdd from '../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../src/domain/types/ops/NodeAdd.ts';
@@ -15,7 +17,10 @@ import Patch from '../../src/domain/types/Patch.ts';
 import type InMemoryConeRecordStore from './InMemoryConeRecordStore.ts';
 
 /** The selection records under one root, by record key. */
-export type SelectionPlane = Map<string, OrdinalBitmapBlock | SelectionDirectoryPage>;
+export type SelectionPlane = Map<string, SelectionPlaneRecord>;
+
+/** A record of the selection plane: a block, a directory leaf or a directory root. */
+export type SelectionPlaneRecord = OrdinalBitmapBlock | SelectionDirectoryLeaf | SelectionDirectoryRoot;
 
 let shas = 0;
 
@@ -40,10 +45,10 @@ export async function foldSelection(store: InMemoryConeRecordStore, entries: rea
   return root;
 }
 
-/** Every block and directory page under `root`. */
+/** Every block and directory record under `root`. */
 export function selectionPlane(store: InMemoryConeRecordStore, root: ConeRoot): SelectionPlane {
   return new Map(store.allRecords(root).flatMap((record) =>
-    (record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryPage ? [[record.key().toString(), record] as const] : [])));
+    (isPlaneRecord(record) ? [[record.key().toString(), record] as const] : [])));
 }
 
 /** The keys at which two planes differ: a record only one holds, or a record they hold with other contents. */
@@ -54,8 +59,16 @@ export function planeDifferences(left: SelectionPlane, right: SelectionPlane): s
     if (mine instanceof OrdinalBitmapBlock) {
       return !(theirs instanceof OrdinalBitmapBlock && theirs.equals(mine));
     }
-    return !(mine instanceof SelectionDirectoryPage && theirs instanceof SelectionDirectoryPage && theirs.equals(mine));
+    if (mine instanceof SelectionDirectoryLeaf) {
+      return !(theirs instanceof SelectionDirectoryLeaf && theirs.equals(mine));
+    }
+    return !(mine instanceof SelectionDirectoryRoot && theirs instanceof SelectionDirectoryRoot && theirs.equals(mine));
   });
+}
+
+/** True for a block, a directory leaf or a directory root. */
+export function isPlaneRecord(record: ConeRecord): record is SelectionPlaneRecord {
+  return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryLeaf || record instanceof SelectionDirectoryRoot;
 }
 
 /** The members of every block of `index`, as `writer:counter`, sorted. */

@@ -138,13 +138,13 @@ describe('ConeReader.neighbourhoodRecords', () => {
     expect(neighbourhood.neighbours.map((node) => node.nodeId).sort()).toEqual(['m', 'n']);
     const out = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('out', 'hub'), new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 4 }), SelectionGeometry.chunks());
     const into = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('in', 'hub'), new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 5 }), SelectionGeometry.chunks());
-    // Per direction: directory pages 0 and the absent 1, the marked block, the address page and each named edge's record (#1288).
+    // Per direction: the directory's absent root and its tail (#1292), the marked block, the address page and each named edge's record (#1288).
     expect(neighbourhood.selectionKeys.map((key) => key.toString())).toEqual([
-      ConeRecordKey.forSelectionDirectoryPage({ index: out.index, set: 'edge', pageIndex: 0 }),
-      ConeRecordKey.forSelectionDirectoryPage({ index: out.index, set: 'edge', pageIndex: 1 }),
+      ConeRecordKey.forSelectionDirectoryRoot({ index: out.index, set: 'edge' }),
+      ConeRecordKey.forSelectionDirectoryLeaf({ index: out.index, set: 'edge', end: null }),
       out.key(), ConeRecordKey.forDotPage('edge', 'w1', 0), ConeRecordKey.forEdge(encodeEdgeKey('hub', 'n', 'has')),
-      ConeRecordKey.forSelectionDirectoryPage({ index: into.index, set: 'edge', pageIndex: 0 }),
-      ConeRecordKey.forSelectionDirectoryPage({ index: into.index, set: 'edge', pageIndex: 1 }),
+      ConeRecordKey.forSelectionDirectoryRoot({ index: into.index, set: 'edge' }),
+      ConeRecordKey.forSelectionDirectoryLeaf({ index: into.index, set: 'edge', end: null }),
       into.key(), ConeRecordKey.forDotPage('edge', 'w1', 0), ConeRecordKey.forEdge(encodeEdgeKey('m', 'hub', 'has')),
     ].map((key) => key.toString()));
     const keys = neighbourhood.recordKeys().map((key) => key.toString());

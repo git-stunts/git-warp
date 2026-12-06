@@ -41,7 +41,7 @@ class ReleaseProfileError extends Error {
   }
 }
 
-function readMapDocument(path: string, label: string): YAMLMap {
+export function readMapDocument(path: string, label: string): YAMLMap {
   const document = parseDocument(readFileSync(path, 'utf8'));
   if (document.errors.length > 0) {
     const parseError = document.errors[0]?.message ?? 'invalid document';
@@ -64,7 +64,7 @@ function requireMapField(map: YAMLMap, key: string, label: string): YAMLMap {
   return requireMapNode(map.get(key, true), label);
 }
 
-function requireStringField(map: YAMLMap, key: string, label: string): string {
+export function requireStringField(map: YAMLMap, key: string, label: string): string {
   const node = map.get(key, true);
   if (!isScalar(node) || typeof node.value !== 'string' || node.value.length === 0) {
     throw new ReleaseProfileError(`${label} must be a non-empty string`);
@@ -115,7 +115,7 @@ function assertVersionSourceType(
   return value;
 }
 
-function optionalBooleanField(map: YAMLMap, key: string, label: string): boolean | undefined {
+export function optionalBooleanField(map: YAMLMap, key: string, label: string): boolean | undefined {
   const node = map.get(key, true);
   if (node === undefined) {
     return undefined;
@@ -196,7 +196,7 @@ export function collectReleaseDocPaths(root: string = ROOT): readonly string[] {
   ]));
 }
 
-function expandVersionSourcePaths(root: string, source: ReleaseVersionSource): readonly string[] {
+export function expandVersionSourcePaths(root: string, source: ReleaseVersionSource): readonly string[] {
   if (!source.path.includes('*')) {
     return [source.path];
   }

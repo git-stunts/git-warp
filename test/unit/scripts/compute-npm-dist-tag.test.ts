@@ -12,8 +12,11 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 const SCRIPT = fileURLToPath(new URL('../../../scripts/compute-npm-dist-tag.sh', import.meta.url));
 
@@ -173,4 +176,81 @@ it('refuses non-E404 registry failures even when their description mentions E404
   });
   expect(result.status).toBe(1);
   expect(result.tag).toBeNull();
+});
+
+
+const workspaceRegistryRoots: string[] = [];
+
+afterEach(() => {
+  for (const root of workspaceRegistryRoots.splice(0)) {
+    rmSync(root, { recursive: true });
+  }
+});
+
+function workspaceDistTag(registryBody: string, httpStatus: string, transportStatus = '0') {
+  const root = mkdtempSync(join(tmpdir(), 'workspace-dist-tags-'));
+  workspaceRegistryRoots.push(root);
+  const noLatest = join(root, 'npm');
+  const curl = join(root, 'curl');
+  writeFileSync(noLatest, '#!/bin/sh\nexit 0\n');
+  writeFileSync(curl, `#!/bin/sh
+for argument do
+  if [ "$argument" = "https://registry.npmjs.org/@git-stunts%2Fwarp-orset" ]; then
+    printf '%s\n%s' "$WORKSPACE_DIST_TAG_BODY" "$WORKSPACE_DIST_TAG_HTTP"
+    exit "$WORKSPACE_DIST_TAG_TRANSPORT"
+  fi
+done
+exit 2
+`);
+  chmodSync(noLatest, 0o755);
+  chmodSync(curl, 0o755);
+
+  return spawnSync('env', [
+    '-u', 'NPM_DIST_TAG_PROBE_OUT',
+    '-u', 'NPM_MAINTENANCE_PROBE_OUT',
+    `WORKSPACE_DIST_TAG_BODY=${registryBody}`,
+    `WORKSPACE_DIST_TAG_HTTP=${httpStatus}`,
+    `WORKSPACE_DIST_TAG_TRANSPORT=${transportStatus}`,
+    'sh', '-c', 'PATH="$1:$PATH"; export PATH; exec "$2" 20.0.0 @git-stunts/warp-orset',
+    'workspace-dist-tag', root, SCRIPT,
+  ], { encoding: 'utf8' });
+}
+
+describe('npm workspace dist-tags', () => {
+  it('chooses latest when the verified registry map contains only prerelease tags', () => {
+    const result = workspaceDistTag('{"dist-tags":{"next":"20.0.0-rc.1"}}', '200');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe('latest');
+  });
+
+  it('chooses latest for a structured HTTP package absence', () => {
+    const result = workspaceDistTag('{"error":"Not found"}', '404');
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe('latest');
+  });
+
+  it.each([
+    ['', '200', '0'],
+    ['invalid JSON', '200', '0'],
+    ['{}', '200', '0'],
+    ['["20.0.0-rc.1"]', '200', '0'],
+    ['{"dist-tags":{"next":20}}', '200', '0'],
+    ['{"dist-tags":{"next":"invalid version"}}', '200', '0'],
+    ['{"dist-tags":{"next":"20.0.0-rc.1"}}', '503', '0'],
+    ['{"dist-tags":{"next":"20.0.0-rc.1"}}', '200', '28'],
+  ])('refuses malformed data or lookup failure (%s, HTTP %s, exit %s)', (body, http, transport) => {
+    const result = workspaceDistTag(body, http, transport);
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe('');
+  });
+
+  it('uses the same registry map to stop a maintenance tag from moving backward', () => {
+    const valid = workspaceDistTag('{"dist-tags":{"latest":"21.0.0","maintenance-v20":"20.0.0"}}', '200');
+    expect(valid.status, valid.stderr).toBe(0);
+    expect(valid.stdout.trim()).toBe('maintenance-v20');
+
+    const lower = workspaceDistTag('{"dist-tags":{"latest":"21.0.0","maintenance-v20":"20.0.1"}}', '200');
+    expect(lower.status).toBe(1);
+    expect(lower.stderr).toContain('Refusing to move maintenance-v20 backward');
+  });
 });
