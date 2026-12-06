@@ -93,6 +93,13 @@ pages:
     source: scripts/public-surface/PublicSurfaceScanner.ts
     freshness: source-cited
 
+  - path: docs/operations/scale-verification.md
+    title: "Scale verification"
+    type: operator-guide
+    audience: maintainers
+    source: .github/workflows/scale.yml
+    freshness: source-cited
+
   - path: docs/operations/session-event-conformance.md
     title: "Session-event consumer conformance"
     type: operator-guide
