@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import SelectionDirectoryAddress from '../../../../../src/domain/retained/SelectionDirectoryAddress.ts';
 import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
@@ -9,14 +10,17 @@ import ConeIngestAdvanced from '../../../../../src/domain/services/cone/ConeInge
 import ConeIngestObstructed from '../../../../../src/domain/services/cone/ConeIngestObstructed.ts';
 import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
 import ConeRecordOverBound from '../../../../../src/domain/services/cone/ConeRecordOverBound.ts';
+import ConeRecordSnapshot from '../../../../../src/domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeSelectionDirectory from '../../../../../src/domain/services/cone/ConeSelectionDirectory.ts';
+import ConeSelectionTree, { readNode } from '../../../../../src/domain/services/cone/ConeSelectionTree.ts';
 import LaneConeScope from '../../../../../src/domain/services/cone/LaneConeScope.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
+import { chunkOf, entryOfChunk } from '../../../../helpers/selectionDirectoryFixtures.ts';
 
 const LANE = 'events';
 const WRITER = 'w'.repeat(64);
@@ -47,6 +51,32 @@ class DirectoryByteBudgetStore extends InMemoryConeRecordStore {
 }
 
 describe('bounded selection directory publication (#1347)', () => {
+  it('inserts chunks inside and outside the relocated branch in one update', async () => {
+    const ordered = SelectionDirectoryAddress.root(
+      { index: LIVENESS_INDEX, set: 'node' }, new SelectionDirectoryLayout(1), 'ordinal',
+    );
+    const existing = entryOfChunk(chunkOf('alice'), 0n);
+    const sibling = entryOfChunk(chunkOf('allen'), 0n);
+    const inside = entryOfChunk(chunkOf('ally'), 0n);
+    const outside = entryOfChunk(chunkOf('zane'), 0n);
+    let snapshot = ConeRecordSnapshot.empty();
+    const tree = new ConeSelectionTree(async () => await Promise.resolve(snapshot));
+    const initial = [existing, sibling].map((entry) => ({ chunk: entry.chunk, apply: () => entry }));
+    snapshot = snapshot.with(await tree.update(ordered, null, initial));
+
+    const prior = readNode(snapshot, ordered);
+    expect(prior?.chunkCount).toBe(2);
+    const updates = [inside, outside].map((entry) => ({ chunk: entry.chunk, apply: () => entry }));
+    snapshot = snapshot.with(await tree.update(ordered, prior, updates));
+
+    const expected = [existing, sibling, inside, outside].map((entry) => ({ chunk: entry.chunk, apply: () => entry }));
+    const rebuilt = await tree.update(ordered, null, expected);
+    expect(readNode(snapshot, ordered)?.chunkCount).toBe(4);
+    for (const record of rebuilt) {
+      expect(snapshot.get(record.key())).toEqual(record);
+    }
+  });
+
   it('publishes the next patch and retains every chunk under a per-record byte limit', async () => {
     const store = new DirectoryByteBudgetStore();
     const feed = new MemoryConeFeed(LANE);

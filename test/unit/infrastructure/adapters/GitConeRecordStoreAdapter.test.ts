@@ -23,6 +23,7 @@ import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts
 import StoredConeBasis from '../../../../src/domain/services/cone/StoredConeBasis.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
 import SelectionDirectoryBucket from '../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryLayout from '../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import { chunkOf, directoryRoots, entryOfChunk } from '../../../helpers/selectionDirectoryFixtures.ts';
 import { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 
@@ -212,6 +213,17 @@ describe('GitConeRecordStoreAdapter', () => {
     await store.readBasis(HEAD_OF_LANE);
     // One layout read, then one frontier read per basis read.
     expect(blobs).toHaveBeenCalledTimes(3);
+  });
+
+  it('refuses a head written for a different directory capacity', async () => {
+    const { history, store } = await fixture();
+    const narrow = new GitConeRecordStoreAdapter({
+      history, codec: new CborCodec(), random: new SequenceRandomPort(), directory: new SelectionDirectoryLayout(2),
+    });
+    const published = await narrow.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    expect(published).toBeInstanceOf(StoredConeBasis);
+    expect((await narrow.readBasis(HEAD_OF_LANE))?.revision).toBe(published?.revision);
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
   });
 
   it('refuses heads of an unknown layout or without a frontier, and surfaces ref failures', async () => {

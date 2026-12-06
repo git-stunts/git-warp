@@ -19,6 +19,8 @@ describe('SelectionDirectoryBranch', () => {
       ['2011', '2013'].map((path) => hash.at(path).key().toString()),
     );
     expect(node.chunkCount).toBe(5);
+    expect(node.countAt(-1)).toBe(0);
+    expect(node.countAt(node.counts.length)).toBe(0);
     expect(Object.isFrozen(node.counts)).toBe(true);
     expect(Object.isFrozen(node)).toBe(true);
   });
