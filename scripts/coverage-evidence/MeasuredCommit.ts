@@ -19,7 +19,7 @@ export default function verifyMeasuredCommit(download: CoverageArtifactDownload)
   const path = join(download.directory, MEASURED_COMMIT_FILE);
   if (!existsSync(path)) {
     return new CoverageArtifactRefusal(`coverage artifact ${name} has no ${MEASURED_COMMIT_FILE}, so it cannot show which `
-      + 'commit CI measured. Rerun coverage-threshold on this head.');
+      + 'commit CI measured. Rerun all CI jobs for this head to regenerate the report.');
   }
   const measured = readFileSync(path, 'utf8').trim();
   if (measured !== headSha) return new CoverageArtifactRefusal(`coverage artifact ${name} measured commit ${measured}, not ${headSha}`);

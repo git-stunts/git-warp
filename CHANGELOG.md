@@ -331,6 +331,20 @@ that the maintainer accepted for this release
   cached in the GitHub Actions cache. CI and the link check also run on
   `merge_group` for a merge queue, and `AGENTS.md` lets a review approval carry
   to a head that only merges `main` without conflicts.
+- CI uses fewer jobs and less wall time
+  ([#1327](https://github.com/git-stunts/git-warp/issues/1327)). A full run
+  started 22 jobs, more than the organization's 20 concurrent hosted jobs.
+  The unit coverage suite runs as 4 shards (`coverage-shard`), each with the
+  single instrumented worker of #939; `coverage-threshold` merges their Vitest
+  blob reports, refuses an incomplete shard set or file set, applies the
+  threshold, and uploads the same `coverage-<head SHA>` artifact
+  (`npm run test:coverage:shard -- <k>/<N>`, `npm run test:coverage:merge -- <N>`).
+  The integration lane runs as 2 shards planned from measured file durations
+  (`scripts/test-shards/`), so `WriterFrontierOverflow` no longer delays the
+  files that shared its shard. Nine short `type-firewall-*` jobs and the
+  advisory test typecheck became `type-firewall-static` and
+  `type-firewall-docker`; every gate still runs after an earlier gate failed.
+  The required check names do not change.
 - Bound crash recovery's publication probe and the writer frontier
   ([#1075](https://github.com/git-stunts/git-warp/issues/1075)). The probe
   reads a writer chain in one `git log` (three Git processes a probe, however
