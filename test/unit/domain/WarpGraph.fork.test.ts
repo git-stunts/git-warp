@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
 import ForkError from '../../../src/domain/errors/ForkError.ts';
 import {
-  createMockPersistence,
+  createWarpGraphMockPersistence as createMockPersistence,
   createMockPatch,
 } from '../../helpers/warpGraphTestUtils.ts';
 

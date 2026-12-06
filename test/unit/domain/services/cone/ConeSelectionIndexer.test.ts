@@ -5,7 +5,8 @@ import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryPage from '../../../../../src/domain/retained/SelectionDirectoryPage.ts';
+import SelectionDirectoryLeaf from '../../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
+import SelectionDirectoryRoot from '../../../../../src/domain/retained/SelectionDirectoryRoot.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
@@ -13,6 +14,7 @@ import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSes
 import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
+import ConeSelectionDirectory from '../../../../../src/domain/services/cone/ConeSelectionDirectory.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
@@ -21,6 +23,7 @@ import Patch from '../../../../../src/domain/types/Patch.ts';
 import ConeRecordCborCodec from '../../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
+import { endsLeaf, leafChunks, referenceDirectory } from '../../../../helpers/selectionLeafChunks.ts';
 
 const V1 = SelectionGeometry.chunks();
 const SEGMENT = 2 ** 32;
@@ -58,18 +61,12 @@ const encodedSelection = (store: InMemoryConeRecordStore, root: ConeRoot): Map<s
   new Map(selectionRecords(store, root).map((record) => [record.key().toString(), codec.encode(record)]));
 const blockIn = async (store: InMemoryConeRecordStore, root: ConeRoot, chunk: OrdinalChunk, block: number): Promise<OrdinalBitmapBlock | null> =>
   (await store.readRecords(root, [OrdinalBitmapBlock.empty(LIVENESS_INDEX, chunk, block).key()])).selectionBlock(LIVENESS_INDEX, chunk, block);
-const directoryPage = (pageIndex: number): ConeRecordKey => ConeRecordKey.forSelectionDirectoryPage({ index: LIVENESS_INDEX, set: 'node', pageIndex });
-/** The node directory as `chunk:live blocks` strings, page by page. */
+/** The node directory as `chunk:live blocks` strings, in order. */
 async function directory(store: InMemoryConeRecordStore, root: ConeRoot): Promise<string[]> {
-  const listed: string[] = [];
-  for (let pageIndex = 0; ; pageIndex += 1) {
-    const page = (await store.readRecords(root, [directoryPage(pageIndex)])).get(directoryPage(pageIndex));
-    if (!(page instanceof SelectionDirectoryPage)) {
-      return listed;
-    }
-    listed.push(...page.entries.map((entry) => `${entry.chunk.toString()}:${entry.blocks().join(',')}`));
-  }
+  const read = await ConeSelectionDirectory.read(async (keys) => await store.readRecords(root, keys), { index: LIVENESS_INDEX, set: 'node' });
+  return read.entries.map((entry) => `${entry.chunk.toString()}:${entry.blocks().join(',')}`);
 }
+const isDirectoryRecord = (record: ConeRecord): boolean => record instanceof SelectionDirectoryLeaf || record instanceof SelectionDirectoryRoot;
 /** A fold whose store records every batch it writes. */
 function recording(store: InMemoryConeRecordStore): ConeRecord[][] {
   const batches: ConeRecord[][] = [];
@@ -81,8 +78,9 @@ function recording(store: InMemoryConeRecordStore): ConeRecord[][] {
   return batches;
 }
 const entryOf = (chunk: OrdinalChunk, liveBlocks: bigint): SelectionDirectoryEntry => new SelectionDirectoryEntry({ chunk, liveBlocks });
-const pageOf = (pageIndex: number, entries: readonly SelectionDirectoryEntry[]): SelectionDirectoryPage =>
-  new SelectionDirectoryPage({ index: LIVENESS_INDEX, set: 'node', pageIndex, entries });
+const directoryOf = (entries: readonly SelectionDirectoryEntry[]): ConeRecord[] => referenceDirectory(LIVENESS_INDEX, 'node', entries);
+const encodedByKey = (records: readonly ConeRecord[]): Map<string, Uint8Array> =>
+  new Map(records.map((record): [string, Uint8Array] => [record.key().toString(), codec.encode(record)]).sort(([left], [right]) => left.localeCompare(right)));
 
 describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
   it('gives a block its record and the chunk its directory entry, with the block marked live, when its first dot is added', async () => {
@@ -143,16 +141,24 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
     expect((await blockIn(store, root, chunkOf(SEGMENT), 0))?.offsets()).toEqual([0, 1]);
   });
 
-  it('packs the directory 256 to a page and rewrites every page when a writer that sorts first adds its first dot (P1)', async () => {
+  it('cuts the directory into content-defined leaves and rewrites only the leaf a first dot lands in (#1292)', async () => {
     const store = new InMemoryConeRecordStore();
-    const writers = Array.from({ length: 512 }, (_unused, index) => `w${String(index).padStart(4, '0')}`);
+    const writers = Array.from({ length: 512 }, (_unused, index) => `x${String(index).padStart(4, '0')}`);
     const filled = await foldAll(store, writers.map((writerId) => entry(writerId, [add(`n-${writerId}`, writerId, 1)])));
-    const { root, outcomes } = await foldAll(store, [entry('a', [add('first', 'a', 1)])], { root: filled.root });
-    const listed = await directory(store, root);
-    expect([listed.length, listed[0], listed[256]]).toEqual([513, 'node/a/0/0:0', 'node/w0255/0/0:0']);
-    // Oracle: 513 sorted entries fill pages 0 and 1 and start page 2, and the insert at position 0 shifts
-    // every entry, so the patch writes its node, dot page and block plus all three directory pages.
-    expect(outcomes[0]?.changedRecords).toBe(3 + 3);
+    const listedBefore = await directory(store, filled.root);
+    const newcomers = [leafChunks(1, 'interior'), leafChunks(1, 'boundary')].map((chunks) => chunks[0]?.segment.writerId ?? '');
+    for (const writer of newcomers) {
+      const { root, outcomes } = await foldAll(store, [entry(writer, [add(`first-${writer}`, writer, 1)])], { root: filled.root });
+      const listed = await directory(store, root);
+      expect([listed.length, listed[0]]).toEqual([513, `node/${writer}/0/0:0`]);
+      // Oracle: the writer sorts first. Its node, dot page and block, and its leaf: the leaf that the first
+      // boundary ends, or, when its own chunk is a boundary, the new leaf of that chunk alone and the root.
+      expect(outcomes[0]?.changedRecords, writer).toBe(3 + (endsLeaf(chunkOf(1, writer)) ? 2 : 1));
+      // The stored directory records are exactly the reference directory of the entries, so no stale leaf stays.
+      const { entries } = await ConeSelectionDirectory.read(async (keys) => await store.readRecords(root, keys), { index: LIVENESS_INDEX, set: 'node' });
+      expect(encodedByKey(selectionRecords(store, root).filter(isDirectoryRecord))).toEqual(encodedByKey(directoryOf(entries)));
+    }
+    expect(listedBefore).toHaveLength(512);
   });
 
   it('rewrites one block record of 128 bytes plus framing, not a whole shard, when one add lands in a dense chunk (#816 F1)', async () => {
@@ -174,7 +180,7 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
     const filled = await foldAll(store, [entry('w0', [add('a', 'w0', 1)]), entry('w1', [add('b', 'w1', 1)])]);
     const batches = recording(store);
     const { root } = await foldAll(store, [entry('w0', [add('c', 'w0', 2_000)])], { root: filled.root });
-    expect(batches.flat().filter((record) => record instanceof SelectionDirectoryPage)).toHaveLength(1);
+    expect(batches.flat().filter((record) => isDirectoryRecord(record))).toHaveLength(1);
     expect(await directory(store, root)).toEqual(['node/w0/0/0:0,1', 'node/w1/0/0:0']);
   });
 
@@ -182,9 +188,11 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
     const store = new InMemoryConeRecordStore();
     const batches = recording(store);
     const session = new ConeFoldSession({ store, root: ConeRoot.empty(), flushRecords: 3 });
-    await ConeFold.fold(session, entry('w1', [add('a', 'w1', 1), add('b', 'w1', 2)]));
+    // A writer whose first chunk is no boundary, so its directory is one tail.
+    const writer = leafChunks(1, 'interior')[0]?.segment.writerId ?? '';
+    await ConeFold.fold(session, entry(writer, [add('a', writer, 1), add('b', writer, 2)]));
     await session.commit();
-    // Two nodes, their dot page, the block and the directory page: five records, written three and two.
+    // Two nodes, their dot page, the block and the directory tail: five records, written three and two.
     expect(batches.map((batch) => batch.length)).toEqual([3, 2]);
     expect(batches.flat().filter((record) => record.key().family === 'selection')).toHaveLength(2);
   });
@@ -202,7 +210,7 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
 
   it('refuses a directory that marks a block live whose record is absent', async () => {
     const store = new InMemoryConeRecordStore();
-    const root = await store.writeRecords(ConeRoot.empty(), [pageOf(0, [entryOf(chunkOf(1), 1n)])]);
+    const root = await store.writeRecords(ConeRoot.empty(), directoryOf([entryOf(chunkOf(1), 1n)]));
     await expect(foldAll(store, [entry('w1', [add('a', 'w1', 1)])], { root }))
       .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', context: { chunk: 'node/w1/0/0', block: 0 } });
   });
@@ -215,16 +223,18 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
       .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', context: { chunk: 'node/w1/0/0', block: 0 } });
   });
 
-  it('refuses directory pages whose entries do not ascend from one page to the next', async () => {
+  it('refuses to fold into a leaf that lists an entry of another leaf', async () => {
     const store = new InMemoryConeRecordStore();
-    const full = pageOf(0, Array.from({ length: 256 }, (_unused, index) => entryOf(chunkOf(1, `w${String(index + 100).padStart(4, '0')}`), 1n)));
-    const root = await store.writeRecords(ConeRoot.empty(), [full, pageOf(1, [entryOf(chunkOf(1, 'w0001'), 1n)])]);
-    await expect(foldAll(store, [entry('w9', [add('a', 'w9', 1)])], { root })).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
-  });
-
-  it('refuses directory pages that are not densely packed in order', async () => {
-    const store = new InMemoryConeRecordStore();
-    const root = await store.writeRecords(ConeRoot.empty(), [pageOf(0, [entryOf(chunkOf(1, 'w5'), 1n)]), pageOf(1, [entryOf(chunkOf(1, 'w6'), 1n)])]);
-    await expect(foldAll(store, [entry('w1', [add('a', 'w1', 1)])], { root })).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
+    const [low, high] = leafChunks(2, 'boundary');
+    const stolen = leafChunks(64, 'interior').filter((chunk) => high !== undefined && chunk.compare(high) < 0);
+    expect(stolen.length).toBeGreaterThan(0);
+    const listed = [low, high].flatMap((chunk) => (chunk === undefined ? [] : [entryOf(chunk, 1n)]));
+    // The tail of a directory whose ends are `low` and `high` lists a chunk before `high`, which the leaf of `low` or of `high` holds.
+    const forged = [...directoryOf(listed).filter((record) => !(record instanceof SelectionDirectoryLeaf && record.isTail())),
+      new SelectionDirectoryLeaf({ index: LIVENESS_INDEX, set: 'node', end: null, rooted: true, entries: stolen.slice(0, 1).map((chunk) => entryOf(chunk, 0n)) })];
+    const root = await store.writeRecords(ConeRoot.empty(), forged);
+    await expect(foldAll(store, [entry('zz', [add('late', 'zz', 1)])], { root }))
+      .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory leaf lists an entry of another leaf' });
   });
 });
+

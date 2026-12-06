@@ -38,6 +38,7 @@ import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
+import { chunkOf, endsLeaf } from '../../../../helpers/selectionLeafChunks.ts';
 
 /** #1052, decision D1: `edgesAround` returns one edge reading per present edge, in pages. */
 const OBSERVER = ObserverIdentity.of('person', 'reader');
@@ -114,6 +115,10 @@ function names(readings: readonly OpticEdgeReading[]): string[] {
 }
 
 describe('ConeReadExecutor answers edgesAround in pages', () => {
+  it('keeps alice\'s edge chunk in the tail of each adjacency directory, as the record counts below assume (#1292)', () => {
+    expect(endsLeaf(chunkOf('alice', 1, 'edge'))).toBe(false);
+  });
+
   it('reads every present edge, outgoing first, in one complete page when it fits', async () => {
     const { readings, receipt } = await page(setup(hub(2, 1)), new EdgesAroundQuestion('h', PageSize.of(10)));
 
@@ -121,9 +126,9 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     expect(readings.every((reading) => reading.present && reading.label === 'links')).toBe(true);
     expect(receipt).toBeInstanceOf(CompletedObservationReceipt);
     expect(receipt instanceof CompletedObservationReceipt ? receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
-    // The node; per direction a directory page and a block; one address page that both directions
-    // share; and an edge record and its other endpoint per edge.
-    expect(receipt).toMatchObject({ question: 'node.edges-around/v1', records: 1 + 2 * 2 + 1 + 3 * 2, bytes: 0, aggregate: { pages: 1, records: 12, bytes: 0 } });
+    // The node; per direction the directory root and tail (alice's one chunk is in the tail) and a block;
+    // one address page that both directions share; and an edge record and its other endpoint per edge.
+    expect(receipt).toMatchObject({ question: 'node.edges-around/v1', records: 1 + 2 * (2 + 1) + 1 + 3 * 2, bytes: 0, aggregate: { pages: 1, records: 14, bytes: 0 } });
   });
 
   it('reads a 3-page neighbourhood through continuations and accounts for it across pages', async () => {
@@ -136,10 +141,10 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
 
     expect([names(first.readings), names(second.readings), names(third.readings)]).toEqual([['h>t0', 'h>t1'], ['h>t2', 's0>h'], ['s1>h']]);
     expect(third.receipt instanceof CompletedObservationReceipt ? third.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
-    // Each page opens again the node, each directory page and block it walks, and the address page.
-    expect(first.receipt).toMatchObject({ records: 1 + 1 + 1 + 1 + 2 * 2, aggregate: { pages: 1, records: 8 } });
-    expect(second.receipt).toMatchObject({ records: 1 + (1 + 1 + 1 + 2) + (1 + 1 + 2), aggregate: { pages: 2, records: 18 } });
-    expect(third.receipt).toMatchObject({ records: 1 + 1 + 1 + 1 + 2, aggregate: { pages: 3, records: 24, bytes: 0 } });
+    // Each page opens again the node, the root and tail of each directory and each block it walks, and the address page.
+    expect(first.receipt).toMatchObject({ records: 1 + 2 + 1 + 1 + 2 * 2, aggregate: { pages: 1, records: 9 } });
+    expect(second.receipt).toMatchObject({ records: 1 + (2 + 1 + 1 + 2) + (2 + 1 + 2), aggregate: { pages: 2, records: 21 } });
+    expect(third.receipt).toMatchObject({ records: 1 + 2 + 1 + 1 + 2, aggregate: { pages: 3, records: 28, bytes: 0 } });
   });
 
   it('answers an empty, complete page for a node with no edges and for a node that is not alive', async () => {
@@ -193,8 +198,8 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
   });
 
   it('ends budget-exhausted, with no continuation, when the session runs out of records mid-page', async () => {
-    // The first page costs 8; the second reads its node, directory page and block, then has no record left for the address page.
-    const executor = setup(hub(3, 0), new Access(11));
+    // The first page costs 9; the second reads its node, the root and tail and the block, then has no record left for the address page.
+    const executor = setup(hub(3, 0), new Access(13));
     const question = new EdgesAroundQuestion('h', PageSize.of(2));
 
     const first = await page(executor, question);
@@ -203,39 +208,39 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     expect(names(first.readings)).toEqual(['h>t0', 'h>t1']);
     expect(second.readings).toEqual([]);
     expect(second.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
-    expect(second.receipt).toMatchObject({ records: 3, aggregate: { pages: 2, records: 11 } });
+    expect(second.receipt).toMatchObject({ records: 4, aggregate: { pages: 2, records: 13 } });
   });
 
   it('ends budget-exhausted before an edge whose records would pass the budget', async () => {
-    // The node, the directory page, the block and the address page cost 4; the edge record of h>t0 would be the fifth.
-    const { readings, receipt } = await page(setup(hub(1, 0), new Access(4)), new EdgesAroundQuestion('h'));
+    // The node, the root and tail, the block and the address page cost 5; the edge record of h>t0 would be the sixth.
+    const { readings, receipt } = await page(setup(hub(1, 0), new Access(5)), new EdgesAroundQuestion('h'));
 
     expect(readings).toEqual([]);
     expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
-    expect(receipt).toMatchObject({ records: 4, aggregate: { pages: 1, records: 4 } });
+    expect(receipt).toMatchObject({ records: 5, aggregate: { pages: 1, records: 5 } });
   });
 
   it('ends budget-exhausted before reading the node when no record is left', async () => {
-    // The first page costs exactly the 8 records granted.
-    const executor = setup(hub(3, 0), new Access(8));
+    // The first page costs exactly the 9 records granted.
+    const executor = setup(hub(3, 0), new Access(9));
     const question = new EdgesAroundQuestion('h', PageSize.of(2));
 
     const first = await page(executor, question);
     const second = await page(executor, question, continuationOf(first.receipt));
 
     expect(second.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
-    expect(second.receipt).toMatchObject({ records: 0, aggregate: { pages: 2, records: 8 } });
+    expect(second.receipt).toMatchObject({ records: 0, aggregate: { pages: 2, records: 9 } });
   });
 
   it('continues a page that a narrower new grant stops at the next unread edge, and a wider grant reads the rest once (r4799958562)', async () => {
     const access = new Access(1000);
     const executor = setup(hub(4, 0), access);
     const question = new EdgesAroundQuestion('h', PageSize.of(2));
-    // The node, the directory page, the block, the address page, then an edge and its endpoint per edge.
+    // The node, the root and tail, the block, the address page, then an edge and its endpoint per edge.
     const first = await page(executor, question);
 
-    // The new grant allows 7 of the 992 left: h>t2 costs 6, and the endpoint record of h>t3 would be the eighth.
-    access.records = 7;
+    // The new grant allows 8 of the 991 left: h>t2 costs 7, and the endpoint record of h>t3 would be the ninth.
+    access.records = 8;
     const second = await page(executor, question, continuationOf(first.receipt));
     access.records = 1000;
     const third = await page(executor, question, continuationOf(second.receipt));
@@ -245,8 +250,8 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     const coverage = second.receipt instanceof CompletedObservationReceipt ? second.receipt.coverage : null;
     expect(coverage).toBeInstanceOf(ContinuedCoverage);
     expect(coverage).toBeInstanceOf(GrantLimitedContinuedCoverage);
-    expect(coverage instanceof GrantLimitedContinuedCoverage ? coverage.recordLimit : null).toBe(7);
-    expect(second.receipt).toMatchObject({ records: 7, aggregate: { pages: 2, records: 15 } });
+    expect(coverage instanceof GrantLimitedContinuedCoverage ? coverage.recordLimit : null).toBe(8);
+    expect(second.receipt).toMatchObject({ records: 8, aggregate: { pages: 2, records: 17 } });
     expect(third.receipt instanceof CompletedObservationReceipt ? third.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
   });
 
@@ -256,8 +261,8 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     const question = new EdgesAroundQuestion('h', PageSize.of(1));
     const first = await page(executor, question);
 
-    // A grant of 3 reads the node, the directory page and the block, and stops before the address page.
-    access.records = 3;
+    // A grant of 4 reads the node, the root and tail and the block, and stops before the address page.
+    access.records = 4;
     const stalled = await page(executor, question, continuationOf(first.receipt));
     const again = await page(executor, question, continuationOf(stalled.receipt));
     access.records = 1000;
@@ -268,8 +273,8 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     for (const each of [stalled, again]) {
       const coverage = each.receipt instanceof CompletedObservationReceipt ? each.receipt.coverage : null;
       expect(coverage).toBeInstanceOf(GrantLimitedContinuedCoverage);
-      expect(coverage instanceof GrantLimitedContinuedCoverage ? coverage.recordLimit : null).toBe(3);
-      expect(each.receipt.records).toBe(3);
+      expect(coverage instanceof GrantLimitedContinuedCoverage ? coverage.recordLimit : null).toBe(4);
+      expect(each.receipt.records).toBe(4);
     }
     // Every stopped page still counts against the session.
     expect(third.receipt).toMatchObject({ aggregate: { pages: 5 } });
@@ -286,8 +291,8 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
   });
 
   it('ends budget-exhausted, with no continuation, when a new grant equal to the session remainder stops the page (r4799958562)', async () => {
-    // The first page costs 8 of 11; the new grant of 3 equals what the session has left, so the session is spent.
-    const access = new Access(11);
+    // The first page costs 9 of 12; the new grant of 3 equals what the session has left, so the session is spent.
+    const access = new Access(12);
     const executor = setup(hub(3, 0), access);
     const question = new EdgesAroundQuestion('h', PageSize.of(2));
     const first = await page(executor, question);
@@ -296,12 +301,12 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     const second = await page(executor, question, continuationOf(first.receipt));
 
     expect(second.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
-    expect(second.receipt).toMatchObject({ records: 3, aggregate: { pages: 2, records: 11 } });
+    expect(second.receipt).toMatchObject({ records: 3, aggregate: { pages: 2, records: 12 } });
   });
 
   it('does not let a wider new grant extend the session past its first grant (r4799958562)', async () => {
-    // The first page costs 8 of the 11 records first granted; the resume is granted 1000.
-    const access = new Access(11);
+    // The first page costs 9 of the 12 records first granted; the resume is granted 1000.
+    const access = new Access(12);
     const executor = setup(hub(3, 0), access);
     const question = new EdgesAroundQuestion('h', PageSize.of(2));
     const first = await page(executor, question);
@@ -311,28 +316,29 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
 
     expect(second.readings).toEqual([]);
     expect(second.receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
-    expect(second.receipt).toMatchObject({ records: 3, aggregate: { pages: 2, records: 11 } });
+    expect(second.receipt).toMatchObject({ records: 3, aggregate: { pages: 2, records: 12 } });
   });
 
   it('continues from the right position across repeated resumes under narrower, wider and unchanged grants (r4799958562)', async () => {
-    const access = new Access(30);
+    const access = new Access(33);
     const executor = setup(hub(4, 0), access);
     const question = new EdgesAroundQuestion('h', PageSize.of(1));
 
     const first = await page(executor, question);
-    access.records = 6;
+    access.records = 7;
     const second = await page(executor, question, continuationOf(first.receipt));
     access.records = 500;
     const third = await page(executor, question, continuationOf(second.receipt));
-    access.records = 30;
+    access.records = 33;
     const fourth = await page(executor, question, continuationOf(third.receipt));
 
     // Each page reads exactly the next edge: none is lost or read twice.
     expect([first, second, third, fourth].map((each) => names(each.readings))).toEqual([['h>t0'], ['h>t1'], ['h>t2'], ['h>t3']]);
-    expect([first, second, third].map((each) => each.receipt.records)).toEqual([6, 6, 6]);
+    expect([first, second, third].map((each) => each.receipt.records)).toEqual([7, 7, 7]);
     expect(fourth.receipt instanceof CompletedObservationReceipt ? fourth.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
-    // The session total keeps every earlier cost; the fourth page's 7 records fit the 12 the first grant has left.
-    expect(fourth.receipt).toMatchObject({ records: 7, aggregate: { pages: 4, records: 25 } });
+    // The session total keeps every earlier cost; the fourth page's 9 records (its edge, then the empty `in`
+    // directory's root and tail) fit the 12 the first grant has left.
+    expect(fourth.receipt).toMatchObject({ records: 9, aggregate: { pages: 4, records: 30 } });
   });
 
   it('refuses a consumed continuation, one this executor never issued, one another executor issued, and a resume for another subject', async () => {
@@ -386,13 +392,13 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
     const again = await page(executor, question, continuation);
     const revoked = await page(executor, question, continuationOf(second.receipt));
 
-    // A page of one edge: node, directory page, block, address page, edge and endpoint.
-    expect(first.receipt).toMatchObject({ records: 6, aggregate: { pages: 1, records: 6, bytes: 0 } });
-    expect(second.receipt).toMatchObject({ aggregate: { pages: 2, records: 12 } });
+    // A page of one edge: node, root and tail, block, address page, edge and endpoint.
+    expect(first.receipt).toMatchObject({ records: 7, aggregate: { pages: 1, records: 7, bytes: 0 } });
+    expect(second.receipt).toMatchObject({ aggregate: { pages: 2, records: 14 } });
     for (const [refused, cause, aggregate] of [
-      [rebound, 'continuation-binding-mismatch', { pages: 1, records: 6, bytes: 0 }],
-      [again, 'continuation-consumed', { pages: 1, records: 6, bytes: 0 }],
-      [revoked, 'access-denied: revoked', { pages: 2, records: 12, bytes: 0 }],
+      [rebound, 'continuation-binding-mismatch', { pages: 1, records: 7, bytes: 0 }],
+      [again, 'continuation-consumed', { pages: 1, records: 7, bytes: 0 }],
+      [revoked, 'access-denied: revoked', { pages: 2, records: 14, bytes: 0 }],
     ] as const) {
       expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
       expect(refused.receipt).toMatchObject({ cause, records: 0, bytes: 0, aggregate });
@@ -428,8 +434,8 @@ describe('ConeReadExecutor answers edgesAround in pages', () => {
       expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
       expect(refused.receipt).toMatchObject({ cause: 'continuation-session-closed', records: 0 });
     }
-    expect(resumed.receipt.aggregate).toMatchObject({ pages: 1, records: 6, bytes: 0 });
-    expect(resumedConsumed.receipt.aggregate).toMatchObject({ pages: 1, records: 6, bytes: 0 });
+    expect(resumed.receipt.aggregate).toMatchObject({ pages: 1, records: 7, bytes: 0 });
+    expect(resumedConsumed.receipt.aggregate).toMatchObject({ pages: 1, records: 7, bytes: 0 });
     // No session of this executor is known for a foreign continuation, so its total is the refusal alone.
     expect(foreign.receipt.aggregate).toMatchObject({ pages: 1, records: 0, bytes: 0 });
   });
@@ -482,7 +488,7 @@ describe('ConeReadExecutor edgesAround failures and cancellation', () => {
     const second = await page(executor, question, continuationOf(first.receipt));
 
     expect(second.receipt).toBeInstanceOf(FailedObservationReceipt);
-    expect(second.receipt).toMatchObject({ records: 1, aggregate: { pages: 2, records: 7 } });
+    expect(second.receipt).toMatchObject({ records: 1, aggregate: { pages: 2, records: 8 } });
   });
 
   it('rethrows a defect that is not an operational failure', async () => {
@@ -547,13 +553,13 @@ describe('ConeReadExecutor edgesAround failures and cancellation', () => {
 
     const receipt = await observation.receipt;
     expect(receipt).toBeInstanceOf(CancelledObservationReceipt);
-    // The node, directory page, block, address page, and h>t0 with its endpoint.
-    expect(receipt).toMatchObject({ records: 6, aggregate: { pages: 1, records: 6 } });
+    // The node, root and tail, block, address page, and h>t0 with its endpoint.
+    expect(receipt).toMatchObject({ records: 7, aggregate: { pages: 1, records: 7 } });
   });
 
   it('refuses a cursor at a negative position and a completed receipt without real coverage', () => {
-    expect(() => new ConeNeighbourhoodCursor({ direction: 'out', page: -1, member: null, owner: 0 })).toThrow(ConeRecordError);
-    expect(() => new ConeNeighbourhoodCursor({ direction: 'in', page: 0, member: null, owner: 1.5 })).toThrow(ConeRecordError);
+    expect(() => new ConeNeighbourhoodCursor({ direction: 'out', leaf: -1, member: null, owner: 0 })).toThrow(ConeRecordError);
+    expect(() => new ConeNeighbourhoodCursor({ direction: 'in', leaf: 0, member: null, owner: 1.5 })).toThrow(ConeRecordError);
     // A string is structurally an empty CompleteCoverage; the runtime check still refuses it.
     expect(() => new CompletedObservationReceipt({ graph: 'g', observer: 'o', purpose: 'p', question: 'q', records: 0, coverage: 'complete' })).toThrow(OpticError);
   });

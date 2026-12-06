@@ -1,5 +1,5 @@
 export { createOidGenerator, createHashGenerator, generateOidFromNumber } from './WarpGraphObjectIds.ts';
-export { createMockPersistence, createPopulatedMockPersistence } from './WarpGraphMockPersistence.ts';
+export { createWarpGraphMockPersistence, createPopulatedMockPersistence } from './WarpGraphMockPersistence.ts';
 export {
   createInlineValue,
   createMockPatch,

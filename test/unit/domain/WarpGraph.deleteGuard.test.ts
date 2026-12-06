@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
-import { createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
+import { createWarpGraphMockPersistence as createMockPersistence } from '../../helpers/warpGraphTestUtils.ts';
 
 describe('WarpCore onDeleteWithData option', () => {
   it('defaults to warn when not specified', async () => {
