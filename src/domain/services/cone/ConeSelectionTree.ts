@@ -106,12 +106,18 @@ function changedBucket(
 ): SubtreeUpdate {
   const sorted = applyUpdates(before?.entries ?? [], updates);
   if (sorted.length <= address.capacity) {
-    const root = new SelectionDirectoryBucket(address, sorted);
-    return { root, records: before?.equals(root) === true ? [] : [root] };
+    return revisedBucket(address, before, sorted);
   }
   const routed = sorted.map((entry) => ({ entry, route: SelectionDirectoryRoute.of(entry.chunk, address.order) }));
   const records = build(address, routed);
   return { root: records[0], records };
+}
+
+function revisedBucket(
+  address: SelectionDirectoryAddress, before: SelectionDirectoryBucket | null, entries: readonly SelectionDirectoryEntry[],
+): SubtreeUpdate {
+  const root = new SelectionDirectoryBucket(address, entries);
+  return { root, records: before?.equals(root) === true ? [] : [root] };
 }
 
 function applyUpdates(stored: readonly SelectionDirectoryEntry[], updates: readonly RoutedUpdate[]): SelectionDirectoryEntry[] {
