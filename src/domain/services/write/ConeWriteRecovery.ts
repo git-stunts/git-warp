@@ -70,8 +70,10 @@ export default class ConeWriteRecovery {
   readonly #probe: WritePublicationProbe;
   readonly #settlement: ConeWriteSettlement;
   readonly #clock: () => number;
+  readonly #sweepLimit: number;
   readonly #verifier: FinalWriteOutcomeVerifier;
 
+  /** `sweepLimit` replaces {@link SWEEP_LIMIT} only where a test composes a smaller page (#1341). */
   constructor(fields: {
     readonly graph: string;
     readonly custody: ObservationCustodyService;
@@ -79,6 +81,7 @@ export default class ConeWriteRecovery {
     readonly probe: WritePublicationProbe;
     readonly settlement: ConeWriteSettlement;
     readonly clock: () => number;
+    readonly sweepLimit?: number | undefined;
   }) {
     this.#fields = fields;
     this.#graph = fields.graph;
@@ -87,6 +90,7 @@ export default class ConeWriteRecovery {
     this.#probe = fields.probe;
     this.#settlement = fields.settlement;
     this.#clock = fields.clock;
+    this.#sweepLimit = fields.sweepLimit ?? SWEEP_LIMIT;
     this.#verifier = new FinalWriteOutcomeVerifier({ graph: fields.graph, custody: fields.custody, probe: fields.probe });
     Object.freeze(this);
   }
@@ -115,7 +119,7 @@ export default class ConeWriteRecovery {
 
   async #listed(): Promise<WriteAttemptListing> {
     try {
-      return await this.#journal.list(SWEEP_LIMIT);
+      return await this.#journal.list(this.#sweepLimit);
     } catch {
       return WriteAttemptListing.empty();
     }

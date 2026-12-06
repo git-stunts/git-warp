@@ -223,6 +223,18 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The `/testing` entry point's `overrideWarpComposition` gains a `sweepPage` option, a
+  positive safe integer that replaces the page of pending write attempts one sweep reads
+  (`SWEEP_LIMIT`, 64) for the Warps that later open with one access port. A value that
+  is not a positive safe integer is refused with `E_WARP_COMPOSITION_OVERRIDES`.
+  Production composition does not change. The integration suites run more of their
+  invariants at the smallest scale that can falsify them: the sweep page at an injected
+  page of 2 (the production page keeps its 65-attempt witness), retained checkpoints at
+  one 2,000-node case, checkpoint fan-in at 64, 65 and 129 SHA-1 heads and 65 SHA-256
+  heads, the crash witness as a 17-step sequence that holds every ordered pair of kill
+  points, and the write-recovery and outcome-tamper fixtures as immutable seeds that each
+  test copies. The custody fixture writes its writer commits with one `git fast-import`
+  ([#1341](https://github.com/git-stunts/git-warp/issues/1341)).
 - The npm release workflow packs and publishes public workspace packages from
   the root release tag and verifies each workspace version before publishing the
   root package ([#519](https://github.com/git-stunts/git-warp/issues/519)).
