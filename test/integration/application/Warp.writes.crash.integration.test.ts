@@ -132,6 +132,47 @@ function consecutivePairs(points: readonly (KillPoint | null)[]): ReadonlySet<st
   return new Set(points.slice(1).map((point, index) => `${points[index] ?? 'none'}>${point ?? 'none'}`));
 }
 
+async function verifySequence(points: readonly (KillPoint | null)[]): Promise<void> {
+  const steps: StressStep[] = points.map((point, index) => ({ index, point }));
+  const path = await repository();
+  const landed: string[] = [];
+  let armed: string[] = [];
+
+  for (const { index, point } of steps) {
+    const exit = await runWriteChild({ path, writer: WRITER, kill: point, subjects: [`stress:${String(index)}`] });
+    if (point === null) {
+      expect(exit.code, exit.describe()).toBe(0);
+      const [receipt] = exit.receipts();
+      expect(receipt?.kind, exit.describe()).toBe('retained');
+      expect(receipt?.commit).toBe(tip(path, WRITER));
+      expect(exit.events.at(-1)?.hits).toEqual([]);
+      landed.push(receipt?.commit ?? '');
+    } else if (point === 'armed') {
+      const attempt = killedAttempt(exit, point);
+      expect(await reconciled(path, attempt)).toEqual(unresolved(attempt));
+      armed.push(attempt);
+      continue;
+    } else {
+      const attempt = killedAttempt(exit, point);
+      const recovered = await reconciled(path, attempt);
+      expect(recovered).toEqual(retainedAt(tip(path, WRITER)));
+      landed.push(recovered.commit ?? '');
+    }
+    // A write landed, so every attempt armed before it can no longer land.
+    for (const attempt of armed) {
+      expect(await reconciled(path, attempt)).toEqual(STALE);
+    }
+    armed = [];
+  }
+
+  expect([...chainOf(path)].reverse()).toEqual(landed);
+  expect(new Set(landed).size).toBe(landed.length);
+  expect(attemptRefs(path)).toHaveLength(armed.length);
+  for (const attempt of armed) {
+    expect(await reconciled(path, attempt)).toEqual(unresolved(attempt));
+  }
+}
+
 describe('kill points in every order across child-process writes', () => {
   it('takes each ordered pair of kill points once', () => {
     const choices = [...KILL_POINTS, null];
@@ -143,43 +184,10 @@ describe('kill points in every order across child-process writes', () => {
   });
 
   it(`reconciles every attempt of ${String(SEQUENCE.length)} child writes killed in that order`, { timeout: SEQUENCE_TIMEOUT_MS }, async () => {
-    const steps: StressStep[] = SEQUENCE.map((point, index) => ({ index, point }));
-    const path = await repository();
-    const landed: string[] = [];
-    let armed: string[] = [];
+    await verifySequence(SEQUENCE);
+  });
 
-    for (const { index, point } of steps) {
-      const exit = await runWriteChild({ path, writer: WRITER, kill: point, subjects: [`stress:${String(index)}`] });
-      if (point === null) {
-        expect(exit.code, exit.describe()).toBe(0);
-        const [receipt] = exit.receipts();
-        expect(receipt?.kind, exit.describe()).toBe('retained');
-        expect(receipt?.commit).toBe(tip(path, WRITER));
-        expect(exit.events.at(-1)?.hits).toEqual([]);
-        landed.push(receipt?.commit ?? '');
-      } else if (point === 'armed') {
-        const attempt = killedAttempt(exit, point);
-        expect(await reconciled(path, attempt)).toEqual(unresolved(attempt));
-        armed.push(attempt);
-        continue;
-      } else {
-        const attempt = killedAttempt(exit, point);
-        const recovered = await reconciled(path, attempt);
-        expect(recovered).toEqual(retainedAt(tip(path, WRITER)));
-        landed.push(recovered.commit ?? '');
-      }
-      // A write landed, so every attempt armed before it can no longer land.
-      for (const attempt of armed) {
-        expect(await reconciled(path, attempt)).toEqual(STALE);
-      }
-      armed = [];
-    }
-
-    expect([...chainOf(path)].reverse()).toEqual(landed);
-    expect(new Set(landed).size).toBe(landed.length);
-    expect(attemptRefs(path)).toHaveLength(armed.length);
-    for (const attempt of armed) {
-      expect(await reconciled(path, attempt)).toEqual(unresolved(attempt));
-    }
+  it('makes all three armed attempts stale after the next publication', { timeout: CRASH_TIMEOUT_MS }, async () => {
+    await verifySequence(['armed', 'armed', 'armed', 'published']);
   });
 });
