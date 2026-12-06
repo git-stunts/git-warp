@@ -230,6 +230,8 @@ that the maintainer accepted for this release
   exceeds the writer's separate 16 MiB byte limit.
   Pull request CI checks the same invariants at 64 and 4,096 heads, and at an injected
   item limit that fits one record. See `docs/operations/scale-verification.md`
+  ([#1341](https://github.com/git-stunts/git-warp/issues/1341)).
+
 - The `/testing` entry point's `overrideWarpComposition` gains a `sweepPage` option, a
   positive safe integer that replaces the page of pending write attempts one sweep reads
   (`SWEEP_LIMIT`, 64) for the Warps that later open with one access port. A value that
