@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { GitStorage } from '../../../index.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
@@ -62,10 +62,7 @@ async function withCone<T>(path: string, read: (basis: ConeLaneBasis, store: Git
 
 async function advance(lane: ConeLaneBasis): Promise<ConeBasis> {
   const basis = await lane.advance();
-  expect(basis).toBeInstanceOf(ConeBasis);
-  if (!(basis instanceof ConeBasis)) {
-    throw new Error('the lane did not reconstruct a cone basis');
-  }
+  assert(basis instanceof ConeBasis, 'the lane did not reconstruct a cone basis');
   return basis;
 }
 
@@ -218,10 +215,7 @@ it('publishes the same Git records tree after opposite join orders cross a direc
       const snapshot = await store.readRecords(basis.root, [hash.key(), ordinal.key()]);
       for (const address of [hash, ordinal]) {
         const record = snapshot.get(address.key());
-        expect(record).toBeInstanceOf(SelectionDirectoryBranch);
-        if (!(record instanceof SelectionDirectoryBranch)) {
-          throw new Error('the replica did not cross the directory bucket capacity');
-        }
+        assert(record instanceof SelectionDirectoryBranch, 'the replica did not cross the directory bucket capacity');
         expect(record.chunkCount).toBe(33);
       }
     });
