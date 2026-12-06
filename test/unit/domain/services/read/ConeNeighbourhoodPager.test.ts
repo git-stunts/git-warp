@@ -18,8 +18,10 @@ import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import OrdinalChunk from '../../../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
 import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryRoute from '../../../../../src/domain/retained/SelectionDirectoryRoute.ts';
 import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
@@ -624,7 +626,9 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
       const [first, second] = bucket.entries;
       if (first === undefined || second === undefined) { throw new Error('fixture must have two chunks'); }
       const digit = Number(SelectionDirectoryRoute.of(first.chunk, 'hash')[0]);
-      const damaged = shape === 'bucket' ? new SelectionDirectoryBucket(bucket.address, [second])
+      // Preserve the root count so a missing mask must be caught by chunk identity.
+      const unrelated = OrdinalChunk.of(GraphOrdinal.fromDot('edge', new Dot('zane', 2)), SelectionGeometry.chunks());
+      const damaged = shape === 'bucket' ? new SelectionDirectoryBucket(bucket.address, [second, new SelectionDirectoryEntry({ chunk: unrelated, liveBlocks: 1n })])
         : new SelectionDirectoryBranch(bucket.address, '', Array.from({ length: 4 }, (_unused, slot) => slot === digit || slot === (digit + 1) % 4 ? 0 : 1));
       return snapshot.with([damaged]);
     };

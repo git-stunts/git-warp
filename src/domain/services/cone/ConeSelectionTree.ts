@@ -17,6 +17,10 @@ type SelectionUpdate = {
 };
 type RoutedUpdate = SelectionUpdate & { readonly route: string };
 type EntryOnRoute = { readonly entry: SelectionDirectoryEntry; readonly route: string };
+type SubtreeUpdate = {
+  readonly root: ConeSelectionDirectoryRecord;
+  readonly records: ConeSelectionDirectoryRecord[];
+};
 
 /** Changes the occupied prefixes touched by a patch and opens nodes at one fixed cone root. */
 export default class ConeSelectionTree {
@@ -31,17 +35,18 @@ export default class ConeSelectionTree {
     address: SelectionDirectoryAddress, before: ConeSelectionDirectoryRecord | null, updates: readonly SelectionUpdate[],
   ): Promise<ConeSelectionDirectoryRecord[]> {
     const routed = updates.map((update) => ({ ...update, route: SelectionDirectoryRoute.of(update.chunk, address.order) }));
-    return await this.#update(address, before, routed);
+    const updated = await this.#update(address, before, routed);
+    return updated.records;
   }
 
-  async #update(address: SelectionDirectoryAddress, before: ConeSelectionDirectoryRecord | null, updates: readonly RoutedUpdate[]): Promise<ConeSelectionDirectoryRecord[]> {
+  async #update(address: SelectionDirectoryAddress, before: ConeSelectionDirectoryRecord | null, updates: readonly RoutedUpdate[]): Promise<SubtreeUpdate> {
     if (before instanceof SelectionDirectoryBranch) {
       return await this.#updateBranch(before, updates);
     }
     return changedBucket(address, before, updates);
   }
 
-  async #updateBranch(before: SelectionDirectoryBranch, changes: readonly RoutedUpdate[]): Promise<ConeSelectionDirectoryRecord[]> {
+  async #updateBranch(before: SelectionDirectoryBranch, changes: readonly RoutedUpdate[]): Promise<SubtreeUpdate> {
     const { address } = before;
     const prefix = changes.reduce((shared, change) => commonPrefix(shared, change.route, address.path.length), before.fork.path);
     const fork = address.at(prefix);
@@ -53,7 +58,7 @@ export default class ConeSelectionTree {
 
   async #replaceFork(
     before: SelectionDirectoryBranch, fork: SelectionDirectoryAddress, groups: ReadonlyMap<number, RoutedUpdate[]>,
-  ): Promise<ConeSelectionDirectoryRecord[]> {
+  ): Promise<SubtreeUpdate> {
     const oldDigit = digitAt(before.fork.path, fork.path.length);
     const relocated = new SelectionDirectoryBranch(fork.child(oldDigit), before.fork.path, before.counts);
     const records: ConeSelectionDirectoryRecord[] = [relocated];
@@ -63,17 +68,18 @@ export default class ConeSelectionTree {
       const prior = digit === oldDigit ? relocated : null;
       const address = fork.child(digit);
       const changed = await this.#update(address, prior, changes);
-      for (const record of changed) {
+      for (const record of changed.records) {
         records.push(record);
       }
-      counts[digit] = updatedCount(address, changed, prior);
+      counts[digit] = changed.root.chunkCount;
     }
     // A rewrite at the relocated address supersedes its initial value in the staged set.
     const updated = new Map(records.map((record) => [record.key().toString(), record]));
-    return [new SelectionDirectoryBranch(before.address, fork.path, counts), ...updated.values()];
+    const root = new SelectionDirectoryBranch(before.address, fork.path, counts);
+    return { root, records: [root, ...updated.values()] };
   }
 
-  async #updateChildren(before: SelectionDirectoryBranch, groups: ReadonlyMap<number, RoutedUpdate[]>): Promise<ConeSelectionDirectoryRecord[]> {
+  async #updateChildren(before: SelectionDirectoryBranch, groups: ReadonlyMap<number, RoutedUpdate[]>): Promise<SubtreeUpdate> {
     const children = [...groups].map(([digit, changes]) => ({ digit, changes, address: before.fork.child(digit) }));
     const keys = children.filter(({ digit }) => before.has(digit)).map(({ address }) => address.key());
     const snapshot = await this.#source(keys);
@@ -82,34 +88,30 @@ export default class ConeSelectionTree {
     for (const { digit, address, changes } of children) {
       const prior = before.has(digit) ? requireNode(snapshot, address, before.countAt(digit)) : null;
       const changed = await this.#update(address, prior, changes);
-      for (const record of changed) {
+      for (const record of changed.records) {
         records.push(record);
       }
-      counts[digit] = updatedCount(address, changed, prior);
+      counts[digit] = changed.root.chunkCount;
     }
     if (counts.some((count, digit) => count !== before.countAt(digit))) {
-      records.push(new SelectionDirectoryBranch(before.address, before.fork.path, counts));
+      const root = new SelectionDirectoryBranch(before.address, before.fork.path, counts);
+      return { root, records: [...records, root] };
     }
-    return records;
+    return { root: before, records };
   }
 }
 
 function changedBucket(
   address: SelectionDirectoryAddress, before: SelectionDirectoryBucket | null, updates: readonly RoutedUpdate[],
-): ConeSelectionDirectoryRecord[] {
+): SubtreeUpdate {
   const sorted = applyUpdates(before?.entries ?? [], updates);
   if (sorted.length <= address.capacity) {
-    return revisedBucket(address, before, sorted);
+    const root = new SelectionDirectoryBucket(address, sorted);
+    return { root, records: before?.equals(root) === true ? [] : [root] };
   }
   const routed = sorted.map((entry) => ({ entry, route: SelectionDirectoryRoute.of(entry.chunk, address.order) }));
-  return build(address, routed);
-}
-
-function revisedBucket(
-  address: SelectionDirectoryAddress, before: SelectionDirectoryBucket | null, entries: readonly SelectionDirectoryEntry[],
-): ConeSelectionDirectoryRecord[] {
-  const bucket = new SelectionDirectoryBucket(address, entries);
-  return before?.equals(bucket) === true ? [] : [bucket];
+  const records = build(address, routed);
+  return { root: records[0], records };
 }
 
 function applyUpdates(stored: readonly SelectionDirectoryEntry[], updates: readonly RoutedUpdate[]): SelectionDirectoryEntry[] {
@@ -149,16 +151,8 @@ export function requireMatchingRootCounts(hash: ConeSelectionDirectoryRecord, or
   }
 }
 
-function updatedCount(address: SelectionDirectoryAddress, records: readonly ConeSelectionDirectoryRecord[], prior: ConeSelectionDirectoryRecord | null): number {
-  const root = records.find((record) => record.address.path === address.path) ?? prior;
-  if (root === null) {
-    throw corrupt('Selection directory update did not produce a required child', address);
-  }
-  return root.chunkCount;
-}
-
 /** Builds a new subtree. The first differing digit gives its canonical compressed fork. */
-function build(address: SelectionDirectoryAddress, entries: readonly EntryOnRoute[]): ConeSelectionDirectoryRecord[] {
+function build(address: SelectionDirectoryAddress, entries: readonly EntryOnRoute[]): [ConeSelectionDirectoryRecord, ...ConeSelectionDirectoryRecord[]] {
   if (entries.length <= address.capacity) {
     return [new SelectionDirectoryBucket(address, entries.map(({ entry }) => entry))];
   }
