@@ -130,6 +130,27 @@ function repair(directory: string): void {
     '--writer', 'maintenance', '--action', 'materialization'], { timeout: COMMAND_TIMEOUT_MS, stdio: 'pipe' });
 }
 
+async function expectFrontierParents(
+  history: GitTimelineHistoryAdapter,
+  revision: string,
+  frontier: ReadonlyMap<string, string>,
+): Promise<void> {
+  const { parents } = await history.getNodeInfo(revision);
+  const expected = new Set(frontier.values());
+  if (frontier.size <= MAX_PUBLICATION_PARENTS) {
+    expect(new Set(parents)).toEqual(expected);
+    return;
+  }
+
+  const anchors = await Promise.all(parents.map(async (parent) => (
+    (await history.getNodeInfo(parent)).parents
+  )));
+  const sizes = Array.from({ length: Math.ceil(frontier.size / MAX_PUBLICATION_PARENTS) },
+    (_unused, index) => Math.min(MAX_PUBLICATION_PARENTS, frontier.size - index * MAX_PUBLICATION_PARENTS));
+  expect(anchors.map((heads) => heads.length)).toEqual(sizes);
+  expect(new Set(anchors.flat())).toEqual(expected);
+}
+
 async function retainedHeads(history: GitTimelineHistoryAdapter, checkpoint: string): Promise<Set<string>> {
   const visited = new Set<string>();
   const pending = [checkpoint];
@@ -151,6 +172,7 @@ it.each(CASES)('publishes and retains a bounded checkpoint: $format / $writers w
     const checkpoint = await fields.history.readRef('refs/warp/L/checkpoints/head');
     expect(checkpoint).not.toBeNull();
     if (checkpoint === null) { throw new Error('Repair did not publish a checkpoint'); }
+    await expectFrontierParents(fields.history, checkpoint, frontier);
     const reachable = await retainedHeads(fields.history, checkpoint);
     for (const sha of frontier.values()) { expect(reachable.has(sha)).toBe(true); }
     const store = new CborCheckpointStoreAdapter(checkpointDependencies(fields.history, fields.cas));
@@ -167,6 +189,7 @@ it.each(CASES)('publishes and retains a bounded checkpoint: $format / $writers w
     repair(fields.directory);
     for (const [writer, sha] of frontier) { expect(await fields.history.readRef(`refs/warp/L/writers/${writer}`)).toBe(sha); }
     const anchor = await store.publishCoverage({ graphName: 'L', parents: [...frontier.values()] });
+    await expectFrontierParents(fields.history, anchor, frontier);
     const coverage = await retainedHeads(fields.history, anchor);
     for (const sha of frontier.values()) { expect(coverage.has(sha)).toBe(true); }
     const finalCheckpoint = await store.resolveHead('L');

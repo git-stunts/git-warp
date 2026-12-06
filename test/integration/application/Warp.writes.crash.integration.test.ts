@@ -22,11 +22,11 @@ const WRITER = 'alice';
 /**
  * The kill points of the sequence run, one per child write; `null` lets the write finish.
  * Invariant: whatever the earlier writes left behind, each write's kill point is reconciled as it
- * would be alone, and every armed attempt turns stale once a later write lands. What a write
- * leaves to the next is fixed by its own kill point, so the smallest falsifying run takes each
- * ordered pair of the four choices once (#1341): a de Bruijn sequence of order 2 over {armed,
- * published, settled, none}, 17 steps. It also holds two armed attempts in a row before a
- * landing. The seeded run of 50 random points that it replaces held the same 16 pairs, with
+ * would be alone, and every armed attempt turns stale once a later write lands. The shortest
+ * sequence that covers all 16 adjacent ordered pairs is a de Bruijn sequence of order 2 over
+ * {armed, published, settled, none}, with 17 steps (#1341). It holds two armed attempts before
+ * a landing and checks both during reconciliation. The seeded run of 50 random points that
+ * it replaces held the same 16 pairs, with
  * repeats. The sequence ends on `armed`, so the run also checks an attempt that no later write
  * overtakes, which the seeded run (ending on `none`) did not.
  */
