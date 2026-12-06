@@ -11,6 +11,8 @@ import TraversalDirection from '../../../../../src/domain/api/TraversalDirection
 import TraversalQuestion from '../../../../../src/domain/api/TraversalQuestion.ts';
 import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts';
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
+import type WarpReadRequest from '../../../../../src/domain/api/WarpReadRequest.ts';
+import WarpTraversalReadGrant from '../../../../../src/domain/api/WarpTraversalReadGrant.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
@@ -31,8 +33,12 @@ const OBSERVER = ObserverIdentity.of('person', 'reader');
 const PURPOSE = Purpose.of('tasks', 'display', 1);
 
 class Access extends WarpAccessPort {
-  override authorizeRead(): Promise<WarpReadGrant> {
-    return Promise.resolve(new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 1_000_000, bytes: 4096, work: 1 }) }));
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpTraversalReadGrant> {
+    const fields = { authority: 'reader', budget: ReadBudget.of({ records: 1_000_000, bytes: 4096, work: 1 }) };
+    const aperture = TraversalAperture.of({ origin: 'n0', maxDepth: 4, direction: TraversalDirection.BOTH });
+    return Promise.resolve(request.aperture === null
+      ? new WarpReadGrant(fields)
+      : new WarpTraversalReadGrant({ ...fields, aperture }));
   }
 
   override authorizeWrite(): Promise<WarpAccessDenied> {

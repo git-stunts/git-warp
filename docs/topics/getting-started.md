@@ -31,11 +31,13 @@ override `authorizeRead` refuses every read.
 
 ```typescript
 import {
-  GitStorage, ReadBudget, RetainedWriteReceipt, Runtime, Warp, WarpAccessPort,
-  WarpAddress, WarpReadGrant, WarpWriteGrant,
+  GitStorage, ReadBudget, RetainedWriteReceipt, Runtime, TraversalAperture,
+  Warp, WarpAccessPort, WarpAddress, WarpReadGrant, WarpTraversalReadGrant, WarpWriteGrant,
 } from '@git-stunts/git-warp';
 import type { WarpReadRequest, WarpWriteRequest } from '@git-stunts/git-warp';
 import { users } from './users.generated.js';
+
+const localTraversal = TraversalAperture.of({ origin: 'user:alice', maxDepth: 2 });
 
 class LocalAccess extends WarpAccessPort {
   override authorizeWrite(request: WarpWriteRequest): Promise<WarpWriteGrant> {
@@ -45,11 +47,14 @@ class LocalAccess extends WarpAccessPort {
     }));
   }
 
-  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant> {
-    return Promise.resolve(new WarpReadGrant({
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpTraversalReadGrant> {
+    const fields = {
       authority: `local:${request.observer.toString()}`,
       budget: request.budget ?? ReadBudget.of({ records: 64, bytes: 65_536, work: 64 }),
-    }));
+    };
+    return Promise.resolve(request.aperture === null
+      ? new WarpReadGrant(fields)
+      : new WarpTraversalReadGrant({ ...fields, aperture: localTraversal }));
   }
 }
 
@@ -171,10 +176,13 @@ the ID, label and liveness of each neighbour of the centre node. An
 `edge.presence/v1` grant discloses whether both endpoints are alive. For a
 traversal, the port sees the question `node.traverse/v1`, the origin as `subject`
 and the whole `aperture`: origin, `maxDepth`, direction and labels. It sees them
-on every page. A `node.traverse/v1` grant discloses every edge that aperture
-admits, with its depth. To authorize less, set the grant's `aperture` to the
-aperture you allow. If that aperture does not cover the whole request, the read
-is refused before it reads anything. It never answers a narrower question. Decide on
+on every page. Return a `WarpTraversalReadGrant` with the aperture your policy
+authorizes. The sample policy permits outgoing traversal from `user:alice` up
+to depth 2. A traversal is refused before expansion when the port returns a
+point grant, the policy does not cover the request, or the grant restricts edge
+labels. The caller can still use `labels` to filter a traversal when policy
+authorizes all labels. The index can read shared adjacency records before it
+can filter the edge keys. Receipt counts include those reads. Decide on
 `question` as well as on `subject`. A reading larger than the granted `bytes` limit ends the read
 with a `BudgetExhaustedObservationReceipt`. The size of a reading includes the
 values in its `RegisterPlurality`. The `work` limit is validated but not

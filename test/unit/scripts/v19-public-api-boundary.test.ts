@@ -42,6 +42,7 @@ const ROOT_VALUE_EXPORTS = [
   'WarpAccessPort',
   'WarpAddress',
   'WarpReadGrant',
+  'WarpTraversalReadGrant',
   'WarpWriteGrant',
 ] as const;
 

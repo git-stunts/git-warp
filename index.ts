@@ -104,3 +104,5 @@ export type { RepairHint } from './src/domain/api/ReceiptSupport.ts';
 
 export type { default as ContentAttachment } from './src/domain/api/ContentAttachment.ts';
 export type { ContentOwnerDescriptor } from './src/domain/api/ContentOwner.ts';
+
+export { default as WarpTraversalReadGrant } from './src/domain/api/WarpTraversalReadGrant.ts';

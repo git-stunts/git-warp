@@ -7,19 +7,12 @@ import EffectiveAperture from '../../../../../src/domain/services/read/Effective
 const ASKED = TraversalAperture.of({ origin: 'a', maxDepth: 2, direction: TraversalDirection.BOTH, labels: ['x'] });
 
 describe('EffectiveAperture', () => {
-  it('is the request itself when the grant names no aperture: the port decided the whole aperture it was shown', () => {
-    const effective = new EffectiveAperture(ASKED, null);
-
-    expect(effective.authorized).toBe(ASKED);
-    expect(effective.aperture?.equals(ASKED)).toBe(true);
-    expect(effective.evaluable()).toBe(effective.aperture);
-    expect(Object.isFrozen(effective)).toBe(true);
-  });
-
   it('evaluates the request when the authorized aperture covers it', () => {
     const wider = TraversalAperture.of({ origin: 'a', maxDepth: 5, direction: TraversalDirection.BOTH });
 
-    expect(new EffectiveAperture(ASKED, wider).evaluable()?.equals(ASKED)).toBe(true);
+    const effective = new EffectiveAperture(ASKED, wider);
+    expect(effective.evaluable()?.equals(ASKED)).toBe(true);
+    expect(Object.isFrozen(effective)).toBe(true);
   });
 
   it.each([

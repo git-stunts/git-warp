@@ -2,8 +2,7 @@ import type TraversalAperture from '../../api/TraversalAperture.ts';
 
 /**
  * What one traversal page may observe (#1052, traversal ruling 4): the requested aperture
- * intersected with the aperture its grant authorizes. A grant that names no aperture authorizes
- * the one the port was shown, which is the request's. The read evaluates the intersection only
+ * intersected with the aperture its grant authorizes. The read evaluates the intersection only
  * when it is the whole request; when the grant authorizes less, the read is refused before it
  * reads, never truncated into an answer to a narrower question. It is decided from the two
  * apertures alone, without reading the graph.
@@ -14,9 +13,9 @@ export default class EffectiveAperture {
   /** requested ∩ authorized; null when they start at different origins or share no direction. */
   readonly aperture: TraversalAperture | null;
 
-  constructor(requested: TraversalAperture, authorized: TraversalAperture | null) {
+  constructor(requested: TraversalAperture, authorized: TraversalAperture) {
     this.requested = requested;
-    this.authorized = authorized ?? requested;
+    this.authorized = authorized;
     this.aperture = requested.intersect(this.authorized);
     Object.freeze(this);
   }
