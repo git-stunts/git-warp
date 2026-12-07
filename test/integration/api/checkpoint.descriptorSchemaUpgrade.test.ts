@@ -1,11 +1,12 @@
 /** A pre-admission checkpoint requires an explicit replay before use. */
-import handleRepair from '../../../bin/cli/commands/repair.ts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import ContentAddressableStore, { type AssetHandle } from '@git-stunts/git-cas';
-import { buildCheckpointRef } from '../../../src/domain/utils/RefLayout.ts';
+import { buildCheckpointRef, buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import { computeStateHash, projectState } from '../../../src/domain/services/state/StateSerializer.ts';
 import { decodeCanonicalWarpFullState } from '../../../src/infrastructure/adapters/WarpStateCborCodec.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
+import GitBasisRefPublication from '../../../src/infrastructure/adapters/GitBasisRefPublication.ts';
+import GitCheckpointRebuild from '../../../src/infrastructure/adapters/GitCheckpointRebuild.ts';
 import BundleHandle from '../../../src/domain/storage/BundleHandle.ts';
 import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
@@ -237,9 +238,20 @@ describe('API: checkpoint written before descriptor schema 6', () => {
 });
 
 async function repairCheckpoint(repo: TestRepo): Promise<void> {
-  const options = { repo: repo.tempDir, lane: GRAPH, writer: 'maintenance', writerExplicit: true,
-    json: true, jsonl: false, help: false };
-  await handleRepair({ options, args: ['--action', 'materialization'] });
+  const { codec, crypto, commitMessageCodec, clock } = getDefaultRuntimeHostNodePorts();
+  const runtime = new GitCasRepositoryAdapter({ plumbing: repo.plumbing, history: repo.persistence, clock });
+  try {
+    const services = await runtime.createBasisRebuildServices({ timelineName: GRAPH, codec, crypto, commitMessageCodec });
+    const tip = await repo.persistence.readRef(buildWriterRef(GRAPH, 'w1'));
+    if (tip === null) { throw new Error('expected the fixture writer tip'); }
+    const frontier = new Map([['w1', tip]]);
+    const publication = new GitBasisRefPublication(repo.persistence);
+    await new GitCheckpointRebuild({ storage: services, codec, crypto, publication }).run({
+      graph: GRAPH, frontier, previous: await services.checkpoints.resolveHead(GRAPH),
+    });
+  } finally {
+    await runtime.close();
+  }
 }
 
 /** Supplies the repository's storage services without the trie store. */
