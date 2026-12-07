@@ -3,7 +3,6 @@
 import process from 'node:process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import NodeCryptoAdapter from '../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import { createPersistence } from '../bin/cli/shared.ts';
 import { REF_PREFIX } from '../src/domain/utils/RefLayout.ts';
 import CliJsonFormatterAdapter from '../src/infrastructure/adapters/CliJsonFormatterAdapter.ts';
@@ -14,6 +13,7 @@ import {
 } from './migrations/v17.0.0/checkpoint-schema-upgrade.ts';
 import type CryptoPort from '../src/ports/CryptoPort.ts';
 import type RuntimeStorageProviderPort from '../src/ports/RuntimeStorageProviderPort.ts';
+import openVerifiedCheckpointUpgrade from './migrations/v17.0.0/openVerifiedCheckpointUpgrade.ts';
 import { openCheckpointMigrationStore } from './migrations/v17.0.0/openCheckpointMigrationStore.ts';
 
 const LEGACY_REBUILDABLE_CACHE_REF_SUFFIXES = [
@@ -143,7 +143,6 @@ export function parseArgs(argv: readonly string[], cwd: string): V16ToV17Upgrade
 export async function upgradeV16ToV17(
   options: V16ToV17UpgradeOptions,
 ): Promise<V16ToV17UpgradeResult> {
-  const crypto = options.crypto ?? new NodeCryptoAdapter();
   const dryRun = options.dryRun === true;
   const graphs: GraphV16ToV17UpgradeResult[] = [];
 
@@ -153,7 +152,10 @@ export async function upgradeV16ToV17(
       persistence: options.persistence,
       graphName,
       dryRun,
-      crypto,
+      rebuildCheckpoint: openVerifiedCheckpointUpgrade({
+        persistence: options.persistence, runtimeStorage: options.runtimeStorage, graphName,
+        ...(options.crypto === undefined ? {} : { crypto: options.crypto }),
+      }),
       ...migrationStorage,
     });
     const cacheRefs = await migrateRebuildableCacheRefs({

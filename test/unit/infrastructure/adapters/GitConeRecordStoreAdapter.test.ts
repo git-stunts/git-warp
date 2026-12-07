@@ -318,18 +318,17 @@ describe('GitConeRecordStoreAdapter', () => {
       expect(await history.readRef(headArchive)).toBeNull();
       expect(await history.readRef(HEAD)).toBeNull();
       expect(await history.readRef(overlayRef)).toBe(newTip);
-      return;
+    } else {
+      await new GitConeLaneBasisRebuild(services).run(LANE);
+
+      expect((await store.readBasis(baseHead))?.basis.frontier.entries().map(([writer]) => writer)).toEqual(['w1']);
+      expect((await store.readBasis(strandHead))?.basis.frontier.entries().map(([writer]) => writer)).toEqual([overlayWriter, 'w1']);
+      expect(await history.readRef(baseArchive)).toBe(oldBase?.revision);
+      expect(await history.readRef(headArchive)).toBe(oldHead?.revision);
+      expect(await history.readRef(descriptorRef)).toBe(descriptorTip);
+      expect(await history.readRef(overlayRef)).toBe(overlayTip);
+      expect(writerTips).toHaveBeenCalledWith(LANE);
     }
-
-    await new GitConeLaneBasisRebuild(services).run(LANE);
-
-    expect((await store.readBasis(baseHead))?.basis.frontier.entries().map(([writer]) => writer)).toEqual(['w1']);
-    expect((await store.readBasis(strandHead))?.basis.frontier.entries().map(([writer]) => writer)).toEqual([overlayWriter, 'w1']);
-    expect(await history.readRef(baseArchive)).toBe(oldBase?.revision);
-    expect(await history.readRef(headArchive)).toBe(oldHead?.revision);
-    expect(await history.readRef(descriptorRef)).toBe(descriptorTip);
-    expect(await history.readRef(overlayRef)).toBe(overlayTip);
-    expect(writerTips).toHaveBeenCalledWith(LANE);
   });
 
   it('refuses heads of an unknown layout or without a frontier, and surfaces ref failures', async () => {

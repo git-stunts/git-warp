@@ -119,10 +119,14 @@ git warp repair --lane <name> --action cone
 ```
 
 Use `materialization` for the lane checkpoint and `cone` for the live cone and
-its retained bases and saved strand cones. Repair starts at authoritative writer history. It updates
-the live basis and archives the prior basis in one Git transaction after replay
+its retained bases and saved strand cones. Repair starts at authoritative writer
+history. It updates the live basis and archives the prior basis in one Git transaction after replay
 and frontier verification succeed. Writer refs and custody evidence are left
 in place. A refusal or an interrupted replay leaves the old refs in place.
+Retained cache entries from before the ownership rule stay available as evidence
+under their original cache keys. Runtime lookups use the new admission epoch.
+The packaged v16 checkpoint upgrade also rebuilds from authoritative history.
+It refuses the upgrade when the old checkpoint's covered tips cannot be verified.
 
 ## Duplicate dots
 
