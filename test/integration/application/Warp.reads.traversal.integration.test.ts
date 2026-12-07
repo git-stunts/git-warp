@@ -192,16 +192,17 @@ describe('Optic traversal admission through Warp', () => {
 
     const allowed = await drained(await traverse(warp, { maxDepth: 0, labels: ['has'] }).read());
     const refused = await drained(await traverse(warp, { maxDepth: 3 }).read());
-    const wrongOrigin = await drained(await Optic(warp.forObserver(READER)).forPurpose(DISPLAY).node('story:1').traverse({ maxDepth: 2 }).read());
+    const wrongOrigin = await drained(await Optic(warp.forObserver(READER)).forPurpose(DISPLAY).node('story:1').traverse({ maxDepth: 0 }).read());
 
     expect(allowed.readings).toEqual([]);
     expect(allowed.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0 });
     expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
     expect(refused.readings).toEqual([]);
     expect(wrongOrigin.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(wrongOrigin.receipt.cause).toBe('access-denied: the grant authorizes less than the requested traversal aperture');
     expect(wrongOrigin.readings).toEqual([]);
     const traversals = access.reads.filter((request) => request.question === 'node.traverse/v1');
-    expect(traversals.map((request) => request.aperture?.maxDepth)).toEqual([0, 3, 2]);
+    expect(traversals.map((request) => request.aperture?.maxDepth)).toEqual([0, 3, 0]);
     expect(traversals[0]?.aperture?.labels.labels).toEqual(['has']);
   });
 });
