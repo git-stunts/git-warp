@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
@@ -35,6 +35,41 @@ function fixture(): { store: InMemoryConeRecordStore; feed: MemoryFeed; ingest: 
   const feed = new MemoryFeed();
   return { store, feed, ingest: new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) }) };
 }
+
+describe('ConeIngest.rebuildFromAuthority', () => {
+  it('replays the exact frontier from empty without opening or replacing the published basis', async () => {
+    const { store, feed, ingest } = fixture();
+    const first = feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    const advanced = await ingest.advance();
+    expect(advanced).toBeInstanceOf(ConeIngestAdvanced);
+    const original = await store.readBasis(HEAD_OF_LANE);
+    const tip = feed.append('w1', [new NodeAdd('b', new Dot('w1', 4))]);
+    const frontier = new Map([['w1', tip.sha]]);
+    const openHead = vi.spyOn(store, 'readBasis');
+    const publish = vi.spyOn(store, 'publishBasis');
+
+    const verified = await ingest.rebuildFromAuthority(frontier);
+    expect(verified).toBeInstanceOf(ConeBasis);
+    expect(verified instanceof ConeBasis ? verified.writerHeads() : null).toEqual(frontier);
+    expect(feed.ranges).toEqual([
+      { writerId: 'w1', fromSha: null, toSha: first.sha },
+      { writerId: 'w1', fromSha: null, toSha: tip.sha },
+    ]);
+    expect(openHead).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(await store.readBasis(HEAD_OF_LANE)).toBe(original);
+  });
+
+  it('refuses a replay whose last patch differs from the requested writer tip', async () => {
+    const { store, feed, ingest } = fixture();
+    feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    const untouched = await store.readBasis(HEAD_OF_LANE);
+
+    await expect(ingest.rebuildFromAuthority(new Map([['w1', 'f'.repeat(40)]])))
+      .rejects.toMatchObject({ code: 'E_CONE_REBUILD_FRONTIER' });
+    expect(await store.readBasis(HEAD_OF_LANE)).toBe(untouched);
+  });
+});
 
 describe('ConeIngest.advance', () => {
   it('folds every writer from the empty basis, then reports current', async () => {

@@ -78,6 +78,25 @@ export default class ConeIngest {
     return new ConeIngestObstructed(new ConeContendedObstruction(this.#scope.head.lane, this.#attempts));
   }
 
+  /** Replays a fixed frontier from authoritative patches without opening or publishing a saved basis. */
+  async rebuildFromAuthority(tips: ReadonlyMap<string, string>): Promise<ConeBasis | ConeObstruction> {
+    const requested = new Map(tips);
+    const basis = ConeBasis.empty();
+    const session = this.#session(basis);
+    const progress = await this.#foldWriters(session, basis, writersBehind(basis.frontier, requested));
+    if (progress instanceof ConeObstruction) {
+      return progress;
+    }
+    const actual = progress.frontier.entries();
+    if (actual.length !== requested.size || actual.some(([writer, position]) => requested.get(writer) !== position.sha)) {
+      throw new ConeRecordError('Rebuild did not replay the exact authoritative frontier', {
+        code: 'E_CONE_REBUILD_FRONTIER',
+        context: { lane: this.#scope.head.lane },
+      });
+    }
+    return new ConeBasis(await session.commit(), progress.frontier, progress.ownedReferences);
+  }
+
   /**
    * Folds one patch this clone just committed on top of `parentSha`. When the
    * basis has not folded that parent, or another fold wins the head, this
@@ -142,15 +161,23 @@ export default class ConeIngest {
       return new ConeIngestCurrent(stored, basis);
     }
     const session = this.#session(basis);
+    const progress = await this.#foldWriters(session, basis, behind);
+    if (progress instanceof ConeObstruction) {
+      return new ConeIngestObstructed(progress);
+    }
+    return await this.#publish({ session, stored, progress, from: basis });
+  }
+
+  async #foldWriters(session: ConeFoldSession, basis: ConeBasis, behind: ReadonlyArray<readonly [string, string]>): Promise<Progress | ConeObstruction> {
     let progress = startOf(basis);
     for (const [writerId, tipSha] of behind) {
       const next = await this.#foldWriter(session, progress, { writerId, tipSha });
       if (next instanceof ConeObstruction) {
-        return new ConeIngestObstructed(next);
+        return next;
       }
       progress = next;
     }
-    return await this.#publish({ session, stored, progress, from: basis });
+    return progress;
   }
 
   async #foldWriter(

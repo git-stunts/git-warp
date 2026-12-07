@@ -15,6 +15,8 @@ import ConeRecordKey from '../../../../src/domain/services/cone/ConeRecordKey.ts
 import ConeRoot from '../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeWriterPosition from '../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import { encodeEdgeKey } from '../../../../src/domain/services/KeyCodec.ts';
+import GitConeLaneBasisRebuild from '../../../../src/infrastructure/adapters/GitConeLaneBasisRebuild.ts';
+import MemoryConeFeed from '../../../helpers/MemoryConeFeed.ts';
 import GitConeRecordStoreAdapter, { CONE_RETAINED_BASES, CONE_TRIE_LAYOUT } from '../../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import { CONE_TRIE_BUCKET_RECORDS } from '../../../../src/infrastructure/adapters/GitConeRecordTrie.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
@@ -228,6 +230,24 @@ describe('GitConeRecordStoreAdapter', () => {
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
     expect(blobs.mock.calls).toEqual([[priorLayout]]);
     expect(await history.readRef(HEAD)).toBe(priorBasis);
+  });
+
+  it('archives the live head and retained ring together when explicitly rebuilding', async () => {
+    const { history, store } = await fixture();
+    const feed = new MemoryConeFeed(LANE);
+    const original = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    if (original === null) { throw new Error('expected published basis'); }
+    await store.retainBasis(LANE, original);
+    const retainedRef = `refs/warp/${LANE}/cone/retained`;
+    const priorRing = await history.readRef(retainedRef);
+
+    await new GitConeLaneBasisRebuild({ history, store, feed }).run(LANE);
+
+    const archive = `refs/warp-local/${LANE}/basis-archive/cone`;
+    expect(await history.readRef(`${archive}/head/${original.revision}`)).toBe(original.revision);
+    expect(await history.readRef(`${archive}/retained/${priorRing ?? ''}`)).toBe(priorRing);
+    expect((await store.readBasis(HEAD_OF_LANE))?.basis.equals(ConeBasis.empty())).toBe(true);
+    expect((await store.readRetainedBases(LANE)).map(({ basis }) => basis.frontier.entries())).toEqual([[]]);
   });
 
   it('refuses heads of an unknown layout or without a frontier, and surfaces ref failures', async () => {

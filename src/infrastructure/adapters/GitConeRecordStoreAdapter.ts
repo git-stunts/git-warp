@@ -352,6 +352,32 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     this.#knownLayouts.add(layout.oid);
   }
 
+  /** Stages the verified basis tree for an explicit guarded publication. */
+  async prepareRebuiltBasis(basis: ConeBasis): Promise<string> {
+    return await this.#writeBasisTree(basis);
+  }
+
+  /** Rebuilds retained coordinates from their writer tips without opening any old record trie. */
+  async prepareRebuiltRetention(
+    retained: string,
+    rebuild: (frontier: ReadonlyMap<string, string>) => Promise<ConeBasis>,
+  ): Promise<string> {
+    const entries: RetainedEntry[] = [];
+    for (const entry of await this.#retainedEntries(retained)) {
+      const frontier = (await this.#history.readTreeObjectEntries(entry.revision))
+        .find(({ name }) => name === FRONTIER_ENTRY);
+      if (frontier?.type !== 'blob') {
+        throw new ConeRecordError('Retained cone basis has no frontier blob', {
+          code: 'E_CONE_RECORD_CORRUPT', context: { revision: entry.revision },
+        });
+      }
+      const decoded = this.#frontiers.decode(await this.#history.readBlob(frontier.oid));
+      const basis = await rebuild(new Map(decoded.entries().map(([writer, position]) => [writer, position.sha])));
+      entries.push({ sequence: entry.sequence, revision: await this.#writeBasisTree(basis) });
+    }
+    return await this.#writeRetainedTree(entries);
+  }
+
   async #writeBasisTree(basis: ConeBasis): Promise<string> {
     const script = new GitFastImportTreeScript();
     script.write(FRONTIER_ENTRY, this.#frontiers.encode(basis.frontier));
@@ -439,7 +465,7 @@ async function trieTreeEntries(history: ConeTrieHistory, treeOid: string): Promi
 function layoutUnsupported(head: BasisLocation, marker: string | null): ConeRecordError {
   return new ConeRecordError(
     `Cone basis head ${head.ref} uses a record trie layout this version does not read; `
-    + 'delete it to rebuild it from the writer chains',
+    + 'rebuild it explicitly from the writer chains to preserve the prior basis',
     { code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { lane: head.lane, ref: head.ref, layout: marker ?? '(unmarked)' } },
   );
 }
