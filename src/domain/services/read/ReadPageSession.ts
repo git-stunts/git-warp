@@ -1,42 +1,44 @@
+import type { OpticExecution } from '../../api/OpticObservation.ts';
+import type PageSize from '../../api/PageSize.ts';
 import type ReadAccounting from '../../api/ReadAccounting.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
+import TraversalAperture from '../../api/TraversalAperture.ts';
 import type WarpReadRequest from '../../api/WarpReadRequest.ts';
-import type ConeBasis from '../cone/ConeBasis.ts';
-import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
-import type ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
+import type ObservationReceipts from './ObservationReceipts.ts';
+import type ReadPageSessions from './ReadPageSessions.ts';
+
+/** What one page of a session needs besides the session: its page size, its grant, and where its receipts and continuation go. */
+export type SessionPageRun = {
+  readonly pageSize: PageSize;
+  /** The budget access granted this page; on a resume, the new grant, not the first. */
+  readonly grant: ReadBudget;
+  readonly sessions: ReadPageSessions;
+  readonly receipt: ObservationReceipts;
+  readonly reportDefect: (error: Error) => void;
+};
 
 type ReadPageSessionFields = {
   readonly request: WarpReadRequest;
-  readonly cone: ConeLaneBasis;
-  readonly basis: ConeBasis;
   readonly budget: ReadBudget;
   readonly spent: ReadAccounting;
-  readonly cursor: ConeNeighbourhoodCursor;
 };
 
 /**
- * One paged read between two pages (#1052): the bindings every page shares (the first
- * page's request, its basis and its granted budget), what the pages so far spent, and where
- * the next page starts. All pages read at the first page's basis. The first grant's budget is
- * the cap of the whole session: a later page's grant can narrow that page, but never resets
- * or extends the session.
+ * One paged read between two pages (#1052): the bindings every page shares (the first page's
+ * request and its granted budget) and what the pages so far spent. Each kind of paged read
+ * adds where its next page starts and how it reads a page. All pages read at the first page's
+ * basis. The first grant's budget is the cap of the whole session: a later page's grant can
+ * narrow that page, but never resets or extends the session.
  */
-export default class ReadPageSession {
+export default abstract class ReadPageSession {
   readonly request: WarpReadRequest;
-  readonly cone: ConeLaneBasis;
-  readonly basis: ConeBasis;
   readonly budget: ReadBudget;
   readonly spent: ReadAccounting;
-  readonly cursor: ConeNeighbourhoodCursor;
 
-  constructor(fields: ReadPageSessionFields) {
+  protected constructor(fields: ReadPageSessionFields) {
     this.request = fields.request;
-    this.cone = fields.cone;
-    this.basis = fields.basis;
     this.budget = fields.budget;
     this.spent = fields.spent;
-    this.cursor = fields.cursor;
-    Object.freeze(this);
   }
 
   /** The records the session may still read. */
@@ -61,17 +63,20 @@ export default class ReadPageSession {
     return grant.records < this.remainingRecords();
   }
 
-  /** The session after one more page, which spent `spent` in total and stopped at `cursor`. */
-  next(spent: ReadAccounting, cursor: ConeNeighbourhoodCursor): ReadPageSession {
-    return new ReadPageSession({ ...this, spent, cursor });
-  }
-
-  /** Whether a resumed request asks the same question, as the same observer, for the same purpose. */
+  /**
+   * Whether a resumed request asks the same question, as the same observer, for the same
+   * purpose. A traversal's aperture is part of its question: a resume cannot change its
+   * origin, depth, direction or labels.
+   */
   binds(request: WarpReadRequest): boolean {
     const first = this.request;
     return request.question === first.question
       && request.subject === first.subject
+      && TraversalAperture.same(request.aperture, first.aperture)
       && request.observer.toString() === first.observer.toString()
       && request.purpose.toString() === first.purpose.toString();
   }
+
+  /** The next page of this session. */
+  abstract execution(run: SessionPageRun): OpticExecution;
 }

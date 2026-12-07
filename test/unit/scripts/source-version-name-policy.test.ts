@@ -65,6 +65,7 @@ describe('source version-name policy', () => {
       { path: 'src/domain/api/NodeQuestion.ts', source: "const NODE_PRESENCE_QUESTION = 'node.presence/v1';" },
       { path: 'src/domain/api/EdgeQuestion.ts', source: "const EDGE_PRESENCE_QUESTION = 'edge.presence/v1';" },
       { path: 'src/domain/api/EdgesAroundQuestion.ts', source: "const EDGES_AROUND_QUESTION = 'node.edges-around/v1';" },
+      { path: 'src/domain/api/TraversalQuestion.ts', source: "const TRAVERSAL_QUESTION = 'node.traverse/v1';" },
       { path: 'src/domain/api/Example.ts', source: "const QUESTION = 'edge.property/v1';" },
     ]);
 

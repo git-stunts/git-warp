@@ -59,8 +59,13 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
   }
 
   override async writerTips(lane: string): Promise<ReadonlyMap<string, string>> {
+    return await GitConePatchFeedAdapter.writerTips(this.#history, lane);
+  }
+
+  /** Lists writer references without opening their patch metadata or payloads. */
+  static async writerTips(history: Pick<ConeFeedHistory, 'readRefTargets'>, lane: string): Promise<ReadonlyMap<string, string>> {
     const tips = new Map<string, string>();
-    for (const [ref, tip] of await this.#history.readRefTargets(buildWritersPrefix(lane))) {
+    for (const [ref, tip] of await history.readRefTargets(buildWritersPrefix(lane))) {
       const writerId = parseWriterIdFromRef(ref);
       if (writerId !== null) {
         tips.set(writerId, tip);

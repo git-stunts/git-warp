@@ -3,24 +3,34 @@ import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type { EdgeIntentFields } from '../../api/Intent.ts';
 import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
 import NodeQuestion from '../../api/NodeQuestion.ts';
+import type TraversalAperture from '../../api/TraversalAperture.ts';
+import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
-/** What a question names, for the access boundary to decide: a node and property, or an edge. */
+/** What a question names, for the access boundary to decide: a node and property, an edge, or a traversal aperture. */
 export type ReadQuestionTarget = {
   readonly subject: string | null;
   readonly key: string | null;
   readonly edge: EdgeIntentFields | null;
+  readonly aperture: TraversalAperture | null;
 };
+
+/** A question the cone read executor answers. */
+export type AnswerableQuestion = NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
 
 /**
  * The target an answerable question names. An edges-around question names only its centre
- * node: the access boundary does not see the edges or neighbours a page will emit.
+ * node: the access boundary does not see the edges or neighbours a page will emit. A traversal
+ * names its origin and its whole aperture, so the boundary decides everything it may reach.
  */
-export default function readQuestionTarget(question: NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion): ReadQuestionTarget {
+export default function readQuestionTarget(question: AnswerableQuestion): ReadQuestionTarget {
   if (question instanceof NodePropertyQuestion) {
-    return { subject: question.subject, key: question.key, edge: null };
+    return { subject: question.subject, key: question.key, edge: null, aperture: null };
+  }
+  if (question instanceof TraversalQuestion) {
+    return { subject: question.subject, key: null, edge: null, aperture: question.aperture };
   }
   if (question instanceof NodeQuestion || question instanceof EdgesAroundQuestion) {
-    return { subject: question.subject, key: null, edge: null };
+    return { subject: question.subject, key: null, edge: null, aperture: null };
   }
-  return { subject: null, key: null, edge: { from: question.from, to: question.to, label: question.label } };
+  return { subject: null, key: null, edge: { from: question.from, to: question.to, label: question.label }, aperture: null };
 }

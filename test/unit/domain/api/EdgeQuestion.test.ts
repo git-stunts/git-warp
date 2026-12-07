@@ -41,4 +41,16 @@ describe('OpticEdgeReading', () => {
     // @ts-expect-error present must be a boolean
     expect(() => new OpticEdgeReading({ from: 'a', to: 'b', label: 'l', present: 'yes' })).toThrow(OpticError);
   });
+
+  it('carries a traversal depth only when a traversal emitted it (#1052, traversal ruling 3)', () => {
+    expect(new OpticEdgeReading({ from: 'a', to: 'b', label: 'l', present: true }).depth).toBeNull();
+    expect(new OpticEdgeReading({ from: 'a', to: 'b', label: 'l', present: true, depth: null }).depth).toBeNull();
+    expect(new OpticEdgeReading({ from: 'a', to: 'b', label: 'l', present: true, depth: 2 }).depth).toBe(2);
+  });
+
+  it('refuses a depth below 1 or one that is not a safe integer: an edge is at least one step from the origin', () => {
+    for (const depth of [0, -1, 1.5, Number.POSITIVE_INFINITY]) {
+      expect(() => new OpticEdgeReading({ from: 'a', to: 'b', label: 'l', present: true, depth })).toThrow(OpticError);
+    }
+  });
 });

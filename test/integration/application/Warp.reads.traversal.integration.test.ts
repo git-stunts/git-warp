@@ -1,0 +1,208 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { intent } from '../../../advanced.ts';
+import {
+  CompleteCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget,
+  RefusedObservationReceipt, TraversalAperture, TraversalDirection, WarpReadGrant, WarpTraversalReadGrant,
+} from '../../../index.ts';
+import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, Warp, WarpReadRequest } from '../../../index.ts';
+import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
+import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
+import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
+import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
+import CallLatch from '../../helpers/CallLatch.ts';
+import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
+import { edgeReadingOf } from '../../helpers/opticAnswers.ts';
+import { expectPaginationTransparent } from '../../helpers/paginationTransparency.ts';
+import { disposeWarpFixtures, git, GRAPH, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
+
+/** #1052, traversal rulings (https://github.com/git-stunts/git-warp/issues/1052#issuecomment-7423771833) through the public Warp. */
+const READER = ObserverIdentity.of('person', 'reader');
+const DISPLAY = Purpose.of('tasks', 'display', 1);
+const ROOMY = ReadBudget.of({ records: 10_000, bytes: 4096, work: 1 });
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await disposeWarpFixtures();
+});
+
+/** Records every read request, and authorizes traversals no deeper than `maxDepth`. */
+class ApertureAccess extends TestAccess {
+  readonly reads: WarpReadRequest[] = [];
+  readonly #maxDepth: number;
+
+  constructor(maxDepth: number) {
+    super();
+    this.#maxDepth = maxDepth;
+  }
+
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpTraversalReadGrant> {
+    this.reads.push(request);
+    const fields = { authority: 'reader', budget: request.budget ?? ROOMY };
+    const aperture = TraversalAperture.of({ origin: 'epic', maxDepth: this.#maxDepth, direction: TraversalDirection.BOTH });
+    return Promise.resolve(request.aperture === null
+      ? new WarpReadGrant(fields)
+      : new WarpTraversalReadGrant({ ...fields, aperture }));
+  }
+}
+
+class HeldApertureAccess extends ApertureAccess {
+  readonly authorization = new CallLatch('after');
+
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpTraversalReadGrant> {
+    return this.authorization.through(() => super.authorizeRead(request));
+  }
+}
+
+async function drained(observation: OpticObservation): Promise<{ readonly readings: OpticEdgeReading[]; readonly receipt: OpticReceipt }> {
+  const readings: OpticEdgeReading[] = [];
+  for await (const reading of observation) {
+    readings.push(edgeReadingOf(reading));
+  }
+  return { readings, receipt: await observation.receipt };
+}
+
+/** Two writers build `epic -> story:1, story:2 -> task:a`, with `task:a -> epic` closing a cycle. */
+async function backlog(warp: Warp): Promise<void> {
+  retained(await warp.as('alice').execute([
+    ...['epic', 'story:1', 'story:2', 'task:a'].map((subject) => intent.node.add({ subject })),
+    intent.edge.add({ from: 'epic', to: 'story:1', label: 'has' }),
+    intent.edge.add({ from: 'epic', to: 'story:2', label: 'has' }),
+  ]));
+  retained(await warp.as('bob').execute([
+    intent.edge.add({ from: 'story:1', to: 'task:a', label: 'has' }),
+    intent.edge.add({ from: 'story:2', to: 'task:a', label: 'has' }),
+    intent.edge.add({ from: 'task:a', to: 'epic', label: 'blocks' }),
+  ]));
+}
+
+function traverse(warp: Warp, bounds: { readonly maxDepth: number; readonly direction?: TraversalDirection; readonly labels?: readonly string[] }): OpticQuery {
+  return Optic(warp.forObserver(READER)).forPurpose(DISPLAY).withBudget(ROOMY).node('epic').traverse(bounds);
+}
+
+describe('Optic traversal admission through Warp', () => {
+  it('refuses positive depth across directions and labels without materializing', async () => {
+    const warp = await open(await repository(), {}, new ApertureAccess(5));
+    await backlog(warp);
+    const traps = WholeStateTraps.arm();
+    try {
+      for (const direction of [TraversalDirection.OUT, TraversalDirection.IN, TraversalDirection.BOTH]) {
+        const query = traverse(warp, { maxDepth: 5, direction, labels: ['has'] }).page(PageSize.of(2));
+        const result = await drained(await query.read());
+
+        expect(result.readings).toEqual([]);
+        expect(result.receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
+      }
+      expect(traps.hits).toEqual([]);
+    } finally {
+      traps.disarm();
+    }
+  });
+
+  it('authorizes depth zero using the writer tips captured before a concurrent write', async () => {
+    const repo = await repository();
+    const access = new HeldApertureAccess(2);
+    const writer = await open(repo);
+    const reader = await open(repo, {}, access);
+    await backlog(writer);
+
+    const query = traverse(reader, { maxDepth: 0, labels: ['has'] });
+    const reading = query.read();
+    try {
+      await access.authorization.arrived();
+      retained(await writer.as('bob').execute([
+        intent.node.add({ subject: 'task:new' }),
+        intent.edge.add({ from: 'story:1', to: 'task:new', label: 'has' }),
+      ]));
+    } finally {
+      access.authorization.release();
+    }
+
+    const first = await drained(await reading);
+    const fresh = await drained(await query.read());
+    expect(access.reads).toHaveLength(2);
+    const [firstRequest, freshRequest] = access.reads;
+    expect(firstRequest?.revision).toMatch(/^[0-9a-f]{64}$/u);
+    expect(freshRequest?.revision).toMatch(/^[0-9a-f]{64}$/u);
+    expect(freshRequest?.revision).not.toBe(firstRequest?.revision);
+    expect(first).toEqual(fresh);
+    expect(first.readings).toEqual([]);
+    expect(first.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0 });
+  });
+
+  it('leaves the published basis intact when a held positive-depth request is refused', async () => {
+    const repo = await repository();
+    const writer = await open(repo);
+    const access = new HeldApertureAccess(2);
+    const reader = await open(repo, {}, access);
+    await backlog(writer);
+    const reading = traverse(reader, { maxDepth: 2 }).page(PageSize.of(3)).read();
+    const head = buildConeHeadRef(GRAPH);
+    let currentBasis = '';
+    try {
+      await access.authorization.arrived();
+      retained(await writer.as('bob').execute([
+        intent.node.add({ subject: 'task:new' }),
+        intent.edge.add({ from: 'story:1', to: 'task:new', label: 'has' }),
+      ]));
+      currentBasis = git(repo, ['rev-parse', head]);
+    } finally {
+      access.authorization.release();
+    }
+    expect((await drained(await reading)).receipt).toMatchObject({ status: 'refused', records: 0 });
+    expect(git(repo, ['rev-parse', head])).toBe(currentBasis);
+  });
+
+  it('authorizes from metadata alone and stops a refused traversal before opening the cone', async () => {
+    const repo = await repository();
+    const access = new ApertureAccess(1);
+    const warp = await open(repo, {}, access);
+    const opens = vi.spyOn(GitCasRepositoryAdapter.prototype, 'createRuntimeStorageServices');
+    const patches = vi.spyOn(GitConePatchFeedAdapter.prototype, 'patchesAfter');
+    const basis = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readBasisAt');
+    const records = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readRecords');
+
+    const result = await drained(await traverse(warp, { maxDepth: 2 }).read());
+
+    expect(access.reads).toHaveLength(1);
+    expect(access.reads[0]?.revision).toMatch(/^[0-9a-f]{64}$/u);
+    expect(result.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(result.readings).toEqual([]);
+    for (const boundary of [opens, patches, basis, records]) {
+      expect(boundary).not.toHaveBeenCalled();
+    }
+    expect(git(repo, ['for-each-ref', '--format=%(refname)', `refs/warp/${GRAPH}/`])).toBe('');
+  });
+
+  it('obeys the pagination transparency law through the public surface', async () => {
+    const warp = await open(await repository(), {}, new ApertureAccess(5));
+    await backlog(warp);
+
+    const readings = await expectPaginationTransparent((pageSize) => {
+      const query = traverse(warp, { maxDepth: 0, direction: TraversalDirection.BOTH }).page(pageSize);
+      return { first: async () => await query.read(), resume: async (continuation) => await query.resume(continuation).read() };
+    });
+
+    expect(readings).toEqual([]);
+  });
+
+  it('shows the port the whole aperture and enforces a fixed policy', async () => {
+    const access = new ApertureAccess(2);
+    const warp = await open(await repository(), {}, access);
+    await backlog(warp);
+
+    const allowed = await drained(await traverse(warp, { maxDepth: 0, labels: ['has'] }).read());
+    const refused = await drained(await traverse(warp, { maxDepth: 3 }).read());
+    const wrongOrigin = await drained(await Optic(warp.forObserver(READER)).forPurpose(DISPLAY).node('story:1').traverse({ maxDepth: 0 }).read());
+
+    expect(allowed.readings).toEqual([]);
+    expect(allowed.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0 });
+    expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(refused.readings).toEqual([]);
+    expect(wrongOrigin.receipt).toBeInstanceOf(RefusedObservationReceipt);
+    expect(wrongOrigin.receipt.cause).toBe('access-denied: the grant authorizes less than the requested traversal aperture');
+    expect(wrongOrigin.readings).toEqual([]);
+    const traversals = access.reads.filter((request) => request.question === 'node.traverse/v1');
+    expect(traversals.map((request) => request.aperture?.maxDepth)).toEqual([0, 3, 0]);
+    expect(traversals[0]?.aperture?.labels.labels).toEqual(['has']);
+  });
+});

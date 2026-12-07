@@ -76,7 +76,7 @@ const sourceVersionNameExceptions: readonly SourceVersionNameException[] = Objec
       '|(?:whole|framed|convergent)-v[0-9]+',
       '|wesley\\.realization\\.manifest\\.v[0-9]+',
       '|property-target-key:length-prefixed-v[0-9]+',
-      '|node\\.(?:presence|property|edges-around)/v[0-9]+',
+      '|node\\.(?:presence|property|edges-around|traverse)/v[0-9]+',
       '|edge\\.presence/v[0-9]+',
       '|effect-emission-v[0-9]+',
       '|PATCH_STORAGE_FORMAT',

@@ -1,6 +1,8 @@
 import type { ContentMetadataInput } from '../domain/api/ContentMetadataInput.ts';
 import type StagedContent from '../domain/api/StagedContent.ts';
 import RetentionStoreOpenError from '../domain/errors/RetentionStoreOpenError.ts';
+import CapturedConeBasis from '../domain/services/cone/CapturedConeBasis.ts';
+import ConeBasisHead from '../domain/services/cone/ConeBasisHead.ts';
 import ConeLaneBasis from '../domain/services/cone/ConeLaneBasis.ts';
 import ContentStagingAuthority from '../domain/services/ContentStagingAuthority.ts';
 import ObservationCustodyService from '../domain/services/custody/ObservationCustodyService.ts';
@@ -23,6 +25,7 @@ import GitConeRecordStoreAdapter from '../infrastructure/adapters/GitConeRecordS
 import GitWriteAttemptJournalAdapter from '../infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import GitWritePublicationHistoryAdapter from '../infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import ObservationCustodyCborCodec from '../infrastructure/adapters/ObservationCustodyCborCodec.ts';
+import type CryptoPort from '../ports/CryptoPort.ts';
 import type LoggerPort from '../ports/LoggerPort.ts';
 import type WarpAccessPort from '../ports/WarpAccessPort.ts';
 import GitStorage from './GitStorage.ts';
@@ -31,6 +34,7 @@ import WarpCompositionOverrides from './WarpCompositionOverrides.ts';
 import { gitStorageLocation } from './GitStorageLocation.ts';
 import { getDefaultRuntimeHostNodePorts, type RuntimeHostNodePorts } from './RuntimeHostNodeDefaults.ts';
 import type WarpAddress from './WarpAddress.ts';
+import authorizeWarpRead from '../domain/services/read/authorizeWarpRead.ts';
 import { resolveConeWrites, resolveWarpStorage, type WarpConeWriteStorage } from './WarpStorageRegistry.ts';
 
 /**
@@ -115,10 +119,21 @@ function composeOverStorage(run: {
   return {
     openCustody: async () => (await opened()).custody,
     executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
-    reads: new ConeReadExecutor({ graph, access, cone: async () => (await readCone()).basis, ...(logger === undefined ? {} : { logger }) }),
+    reads: new ConeReadExecutor({
+      graph, access: { authorizeRead: (request) => authorizeWarpRead(access, request) }, cone: async () => (await readCone()).basis,
+      captureTraversal: async () => await captureTraversal(graph, git.history, ports.crypto),
+      ...(logger === undefined ? {} : { logger }),
+    }),
     stage: async (writer, staged) => await content.stage({ assetStorage: (await hosts(writer))._assetStorage, content: staged.content, metadata: staged.metadata, slug: `${graph}/${writer}` }),
     close: async () => await storage.close(),
   };
+}
+
+async function captureTraversal(graph: string, history: WarpConeWriteStorage['history'], crypto: CryptoPort): Promise<CapturedConeBasis> {
+  // Capture the seed first so a later publication cannot select the seed for these older tips.
+  const seedRevision = await history.readRef(ConeBasisHead.forLane(graph).ref());
+  const tips = await GitConePatchFeedAdapter.writerTips(history, graph);
+  return await CapturedConeBasis.of(crypto, graph, { seedRevision, tips });
 }
 
 /** Runs `open` once it succeeds; a failed open is tried again by the next caller. */

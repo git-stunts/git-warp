@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import ReadBudget from '../../../../src/domain/api/ReadBudget.ts';
+import TraversalAperture from '../../../../src/domain/api/TraversalAperture.ts';
 import WarpReadGrant from '../../../../src/domain/api/WarpReadGrant.ts';
+import WarpTraversalReadGrant from '../../../../src/domain/api/WarpTraversalReadGrant.ts';
 import WarpReadGrantError from '../../../../src/domain/errors/WarpReadGrantError.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 
@@ -35,5 +37,27 @@ describe('WarpReadGrant', () => {
 
   it('thrown error is an instance of WarpError', () => {
     expect(() => new WarpReadGrant({ authority: '', budget })).toThrow(WarpError);
+  });
+});
+
+describe('WarpTraversalReadGrant', () => {
+  const budget = ReadBudget.of({ records: 10, bytes: 1024, work: 10 });
+
+  it('requires an explicit aperture at runtime and in TypeScript', () => {
+    // @ts-expect-error Test the runtime response to a missing JavaScript grant aperture.
+    expect(() => new WarpTraversalReadGrant({ authority: 'reader', budget })).toThrow(WarpReadGrantError);
+  });
+
+  it('carries the policy aperture in a frozen grant', () => {
+    const aperture = TraversalAperture.of({ origin: 'a', maxDepth: 1 });
+    const grant = new WarpTraversalReadGrant({ authority: 'reader', budget, aperture });
+
+    expect(grant).toMatchObject({ authority: 'reader', budget, aperture });
+    expect(Object.isFrozen(grant)).toBe(true);
+  });
+
+  it('refuses an aperture that is not a TraversalAperture', () => {
+    // @ts-expect-error Test the runtime response to an invalid JavaScript grant aperture.
+    expect(() => new WarpTraversalReadGrant({ authority: 'reader', budget, aperture: { origin: 'a', maxDepth: 1 } })).toThrow(WarpReadGrantError);
   });
 });
