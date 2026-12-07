@@ -47,6 +47,27 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
     expect(harness.cas.readActiveCacheAcquisitionCount()).toBe(0);
   });
 
+  it('keeps rebuilt materializations in the workspace without replacing the published cache entry', async () => {
+    const { adapter, cas } = await createHarness();
+    const coordinate = exactCoordinate();
+    const roots = await createRoots(cas);
+    const original = await adapter.retain({ coordinate, roots, stateHash: 'original-state' });
+    const workspace = await adapter.openRebuildWorkspace(coordinate);
+
+    try {
+      const staged = await workspace.promote({ coordinate, roots, stateHash: 'verified-state' });
+      expect(staged.bundle.equals(original.bundle)).toBe(false);
+      expect(staged.retention.root.kind).toBe('root-set');
+      const cached = await adapter.acquireExact(coordinate);
+      expect(cached?.materialization.bundle.equals(original.bundle)).toBe(true);
+      await cached?.release();
+    } finally {
+      await workspace.release();
+      await adapter.close();
+    }
+    expect(cas.readActiveWorkspaceCount()).toBe(0);
+  });
+
   it('releases active workspaces when the adapter closes', async () => {
     const harness = await createHarness();
     const workspace = await harness.adapter.openWorkspace(exactCoordinate());

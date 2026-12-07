@@ -1,5 +1,10 @@
 import DerivedBasisRebuildRequiredError from '../../domain/errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
+import MaterializationCoordinate from '../../domain/materialization/MaterializationCoordinate.ts';
+import type MaterializationHandle from '../../domain/materialization/MaterializationHandle.ts';
+import type WarpState from '../../domain/services/state/WarpState.ts';
+import type { ProvenanceIndex } from '../../domain/services/provenance/ProvenanceIndex.ts';
+import { completeWithCleanup } from './OperationCleanup.ts';
 import type PatchEntry from '../../domain/artifacts/PatchEntry.ts';
 import MaterializePatchStreamReducer from '../../domain/services/controllers/MaterializePatchStreamReducer.ts';
 import { frontiersEqual } from '../../domain/services/controllers/MaterializeHelpers.ts';
@@ -11,7 +16,7 @@ import { buildCheckpointRef, buildWriterRef } from '../../domain/utils/RefLayout
 import type CodecPort from '../../ports/CodecPort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
 import type PatchJournalPort from '../../ports/PatchJournalPort.ts';
-import { retainMigratedCheckpoint } from './CheckpointMaterializationRebuild.ts';
+import { retainIndexedCheckpointMaterialization } from './CheckpointMaterializationRebuild.ts';
 import type GitBasisRefPublication from './GitBasisRefPublication.ts';
 import type { MigrationStorageServices } from './GitCasRepositoryAdapter.ts';
 
@@ -56,15 +61,31 @@ export default class GitCheckpointRebuild {
       options: { receipts: false, wantDiff: false },
     });
     const stateHash = await computeStateHash(state, { codec: this.#codec, crypto: this.#crypto });
-    const materialization = await retainMigratedCheckpoint({
-      materializations: this.#storage.materializations,
-      indexStore: this.#storage.indexes,
-      state, frontier, stateHash, provenanceIndex: summary.provenance,
-    });
+    const coordinate = new MaterializationCoordinate({ frontier, ceiling: null });
+    const workspace = await this.#storage.materializations.openRebuildWorkspace(coordinate);
+    return await completeWithCleanup(async () => {
+      const materialization = await retainIndexedCheckpointMaterialization({
+        replay: { coordinate, state, stateHash, provenanceIndex: summary.provenance },
+        indexStore: this.#storage.indexes, workspace,
+      });
+      return await this.#publish({ graph, previous, frontier, state, stateHash,
+        provenanceIndex: summary.provenance, materialization });
+    }, async () => await workspace.release(), 'checkpoint rebuild and workspace release both failed');
+  }
+
+  async #publish({ graph, previous, frontier, state, stateHash, materialization, provenanceIndex }: {
+    readonly graph: string;
+    readonly previous: string | null;
+    readonly frontier: Map<string, string>;
+    readonly state: WarpState;
+    readonly stateHash: string;
+    readonly materialization: MaterializationHandle;
+    readonly provenanceIndex: ProvenanceIndex;
+  }): Promise<string> {
     const parents = [...frontier.values(), ...(previous === null ? [] : [previous])];
     const verified = await this.#storage.checkpoints.prepareRebuiltCheckpoint({
       graphName: graph, state, stateHash, frontier, parents, appliedVV: computeAppliedVV(state),
-      provenanceIndex: summary.provenance, materialization,
+      provenanceIndex, materialization,
     }, this.#publication);
     await this.#requireVerifiedBasis({ graph, verified, frontier, stateHash });
     await this.#publication.publish({

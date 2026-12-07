@@ -55,6 +55,8 @@ import GitCasMaterializationProvenanceSupport
 import GitCasMaterializationBundleAdmission
   from './GitCasMaterializationBundleAdmission.ts';
 
+type MaterializationDestination = 'cache' | 'rebuild-workspace';
+
 const CACHE_NAMESPACE = 'git-warp/materializations';
 const WORKSPACE_NAMESPACE = 'git-warp/materializations';
 const WORKSPACE_TTL_MS = 2 * 60 * 60 * 1000;
@@ -135,6 +137,17 @@ export default class GitCasMaterializationStoreAdapter extends MaterializationSt
   override async openWorkspace(
     coordinate: MaterializationCoordinate,
   ): Promise<MaterializationWorkspacePort> {
+    return await this.#openWorkspace(coordinate, 'cache');
+  }
+
+  /** Retains rebuilt artifacts only in this workspace until its checkpoint is published. */
+  async openRebuildWorkspace(coordinate: MaterializationCoordinate): Promise<MaterializationWorkspacePort> {
+    return await this.#openWorkspace(coordinate, 'rebuild-workspace');
+  }
+
+  async #openWorkspace(
+    coordinate: MaterializationCoordinate, destination: MaterializationDestination,
+  ): Promise<MaterializationWorkspacePort> {
     this.#assertOpen();
     requireCoordinate(coordinate);
     return await this.#workspaceOwner.open({
@@ -148,7 +161,7 @@ export default class GitCasMaterializationStoreAdapter extends MaterializationSt
           if (!request.coordinate.equals(coordinate)) {
             throw storageError('workspace promotion coordinate does not match its open coordinate');
           }
-          return await this.#promoteWorkspace(activeWorkspace, request);
+          return await this.#retainWorkspaceMaterialization(activeWorkspace, request, destination);
         },
         onRelease,
       }),
@@ -166,18 +179,17 @@ export default class GitCasMaterializationStoreAdapter extends MaterializationSt
     );
   }
 
-  async #promoteWorkspace(
+  async #retainWorkspaceMaterialization(
     workspace: GitCasStagingWorkspace,
     request: RetainMaterializationRequest,
+    destination: MaterializationDestination,
   ): Promise<MaterializationHandle> {
     requireRetainRequest(request);
     const { stateHash } = request;
     const staged = await this.#bundleAdmission.stage(workspace, request, stateHash);
-    const retention = await this.#promoteWorkspaceBundle(
-      workspace,
-      staged.bundle,
-      request.coordinate,
-    );
+    const retention = destination === 'cache'
+      ? await this.#promoteWorkspaceBundle(workspace, staged.bundle, request.coordinate)
+      : staged.retention;
     return new MaterializationHandle({
       laneName: this.#laneName,
       bundle: new BundleHandle(staged.bundle.toString()),

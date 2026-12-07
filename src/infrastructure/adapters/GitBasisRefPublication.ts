@@ -1,6 +1,7 @@
 import { GitRefAdapter } from '@git-stunts/git-cas';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
+import { completeWithCleanup } from './OperationCleanup.ts';
 import { validateRef } from './adapterValidation.ts';
 import { type GitPlumbing, toGitError } from './gitErrorClassification.ts';
 
@@ -35,8 +36,12 @@ export default class GitBasisRefPublication {
     readonly parentOids: string[];
     readonly message: string;
   }): Promise<string> {
-    await using commits = new GitRefAdapter({ plumbing: this.#history.plumbing });
-    return (await commits.createCommit(options)).trim();
+    const commits = new GitRefAdapter({ plumbing: this.#history.plumbing });
+    return await completeWithCleanup(
+      async () => (await commits.createCommit(options)).trim(),
+      async () => await commits.close(),
+      'checkpoint commit staging and Git adapter closure both failed',
+    );
   }
 
   async publish(request: VerifiedBasisPublication): Promise<void> {

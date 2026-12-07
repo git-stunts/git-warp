@@ -105,6 +105,7 @@ export type GitCasRepositoryAdapterOptions = {
 /** Repository-scoped adapter for every git-cas-backed WARP service. */
 /** Runtime storage services with the concrete adapters a substrate migration reads through. */
 export type MigrationStorageServices = RuntimeStorageServices & {
+  readonly materializations: GitCasMaterializationStoreAdapter;
   readonly checkpoints: CborCheckpointStoreAdapter;
   readonly strands: GitCasStrandStoreAdapter;
   readonly allocationFloors: GitAllocationFloorStoreAdapter;
