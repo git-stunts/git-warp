@@ -148,15 +148,9 @@ export async function upgradeV16ToV17(
 
   for (const graphName of options.graphNames) {
     const migrationStorage = await openCheckpointMigrationStore(options.runtimeStorage, graphName);
+    const rebuildCheckpoint = openVerifiedCheckpointUpgrade({ ...options, graphName });
     const checkpoint = await upgradeCheckpointSchema({
-      persistence: options.persistence,
-      graphName,
-      dryRun,
-      rebuildCheckpoint: openVerifiedCheckpointUpgrade({
-        persistence: options.persistence, runtimeStorage: options.runtimeStorage, graphName,
-        ...(options.crypto === undefined ? {} : { crypto: options.crypto }),
-      }),
-      ...migrationStorage,
+      persistence: options.persistence, graphName, dryRun, rebuildCheckpoint, ...migrationStorage,
     });
     const cacheRefs = await migrateRebuildableCacheRefs({
       persistence: options.persistence,
