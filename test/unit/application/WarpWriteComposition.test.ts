@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { ObserverIdentity, Optic, Purpose } from '../../../index.ts';
+import { CompleteCoverage, ObserverIdentity, Optic, Purpose, ReadBudget, TraversalAperture, TraversalDirection, WarpTraversalReadGrant } from '../../../index.ts';
 import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
 import WarpAccessDenied from '../../../src/domain/api/WarpAccessDenied.ts';
 import WarpWriteGrant from '../../../src/domain/api/WarpWriteGrant.ts';
@@ -9,6 +9,7 @@ import CapturedConeBasis from '../../../src/domain/services/cone/CapturedConeBas
 import { SWEEP_LIMIT } from '../../../src/domain/services/write/ConeWriteRecovery.ts';
 import WriterFrontierLimit from '../../../src/domain/services/write/WriterFrontierLimit.ts';
 import GitWriteAttemptJournalAdapter from '../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
+import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import GitWritePublicationHistoryAdapter from '../../../src/infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import * as fixture from '../../helpers/WarpWriteFixture.ts';
@@ -22,6 +23,31 @@ afterEach(async () => {
 });
 
 describe('Warp write composition (#1075)', () => {
+  it('keeps protected cone reads closed for depth-zero and positive-depth traversal', async () => {
+    const access = new fixture.TestAccess();
+    const authorize = vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpTraversalReadGrant({
+      authority: 'test:reader', budget: ReadBudget.of({ records: 64, bytes: 4096, work: 1 }),
+      aperture: TraversalAperture.of({ origin: 'n', maxDepth: 3, direction: TraversalDirection.BOTH }),
+    }));
+    const warp = await fixture.open(await fixture.repository(), { clock: CLOCK }, access);
+    fixture.retained(await warp.as('alice').execute([
+      intent.node.add({ subject: 'n' }), intent.node.add({ subject: 'm' }),
+      intent.edge.add({ from: 'n', to: 'm', label: 'links' }),
+    ]));
+    const basis = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readBasisAt');
+    const records = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readRecords');
+    const optic = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+      .forPurpose(Purpose.of('todos', 'display', 1)).node('n');
+
+    const empty = await optic.traverse({ maxDepth: 0 }).read();
+    const unavailable = await optic.traverse({ maxDepth: 1 }).read();
+    expect(await empty.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0, bytes: 0 });
+    expect(await unavailable.receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
+    expect(authorize.mock.calls.map(([request]) => request.revision)).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/u), expect.stringMatching(/^[0-9a-f]{64}$/u)]);
+    expect(basis).not.toHaveBeenCalled();
+    expect(records).not.toHaveBeenCalled();
+  });
+
   it('binds a traversal request to the live writer tip before asking for access', async () => {
     const access = new fixture.TestAccess(['reader']);
     const authorize = vi.spyOn(access, 'authorizeRead');

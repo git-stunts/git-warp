@@ -37,7 +37,7 @@ import {
 import type { WarpReadRequest, WarpWriteRequest } from '@git-stunts/git-warp';
 import { users } from './users.generated.js';
 
-const localTraversal = TraversalAperture.of({ origin: 'user:alice', maxDepth: 2 });
+const localTraversal = TraversalAperture.of({ origin: 'user:alice', maxDepth: 0 });
 
 class LocalAccess extends WarpAccessPort {
   override authorizeWrite(request: WarpWriteRequest): Promise<WarpWriteGrant> {
@@ -154,15 +154,12 @@ continuation, the receipt reports the `aggregate` of the receipt that issued it,
 a later page can exceed. A continuation from another `Warp` reports the default of one page with
 zero records. Edge readings carry no value, so an `edgesAround` page reports
 `bytes: 0`, and the `bytes` limit does not end it.
-`Optic(view).forPurpose(purpose).node(id).traverse({ maxDepth: 2 }).page(PageSize.of(50)).read()`
-reads one page of a breadth-first traversal from a node. `maxDepth` is required.
-`direction` is `TraversalDirection.OUT` (the default), `IN` or `BOTH`, and `labels` limits
-the edge labels the traversal follows. Each edge the traversal reaches is one
-`OpticEdgeReading` whose `depth` is the depth of the node that found it, plus one. Each
-node is expanded once, and each edge is emitted once, also an edge back to a node already
-reached. Traversal pages follow the same continuation and budget rules as `edgesAround`.
-Reaching `maxDepth` completes the read. When the records run out first, the read ends with
-a `BudgetExhaustedObservationReceipt`. Generated Observers read through
+`Optic(view).forPurpose(purpose).node(id).traverse({ maxDepth: 0 }).read()`
+returns an empty, complete page with zero charged records after authorization.
+The result gives no evidence about whether the origin exists. Use a node
+question to ask that. Positive-depth traversal is temporarily unavailable.
+Warp refuses it before opening the cone or reading protected records, for
+every direction and label filter. Generated Observers read through
 `Runtime.open()`, `runtime.lane()` and `lane.observe()` until the rest of
 [#1052](https://github.com/git-stunts/git-warp/issues/1052) lands. A Lane has no writes.
 
@@ -176,16 +173,13 @@ the ID, label and liveness of each neighbour of the centre node. An
 `edge.presence/v1` grant discloses whether both endpoints are alive. For a
 traversal, the port sees the question `node.traverse/v1`, the origin as `subject`
 and the whole `aperture`: origin, `maxDepth`, direction and labels. It sees them
-on every page, together with `basis`, an opaque identity of the captured writer
-tips. A resume presents the same identity. Warp captures it from refs before
-asking the port. It opens the cone and reads records or patch payloads only
-after a grant. Return a `WarpTraversalReadGrant` with the aperture your policy
-authorizes. The sample policy permits outgoing traversal from `user:alice` up
-to depth 2. A traversal is refused before expansion when the port returns a
-point grant, the policy does not cover the request, or the grant restricts edge
-labels. The caller can still use `labels` to filter a traversal when policy
-authorizes all labels. The index can read shared adjacency records before it
-can filter the edge keys. Receipt counts include those reads. Decide on
+on every page, together with `revision`, an opaque identity of the captured
+writer tips. A resume presents the same identity. Warp captures it from refs
+before asking the port. Return a `WarpTraversalReadGrant` with the aperture
+your policy authorizes. The sample policy grants outgoing depth-zero traversal
+from `user:alice`. A point grant or an aperture that does not cover the request
+is refused. Positive-depth requests also receive a refusal under the current
+runtime policy. Decide on
 `question` as well as on `subject`. A reading larger than the granted `bytes` limit ends the read
 with a `BudgetExhaustedObservationReceipt`. The size of a reading includes the
 values in its `RegisterPlurality`. The `work` limit is validated but not

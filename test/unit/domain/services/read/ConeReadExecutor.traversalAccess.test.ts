@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import authorizeWarpRead from '../../../../../src/application/WarpReadAuthorization.ts';
 import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts';
 import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
 import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
@@ -45,6 +46,7 @@ const WIDE = TraversalAperture.of({ origin: 'a', maxDepth: 10, direction: Traver
 
 class Access extends WarpAccessPort {
   readonly asked: WarpReadRequest[] = [];
+  records = 1000;
   readonly #decisions: readonly (TraversalAperture | null | 'deny')[];
 
   constructor(decisions: readonly (TraversalAperture | null | 'deny')[] = [WIDE]) {
@@ -58,7 +60,7 @@ class Access extends WarpAccessPort {
     if (decision === 'deny') {
       return Promise.resolve(new WarpAccessDenied('revoked'));
     }
-    const budget = ReadBudget.of({ records: 1000, bytes: 4096, work: 1 });
+    const budget = ReadBudget.of({ records: this.records, bytes: 4096, work: 1 });
     const fields = { authority: 'reader', budget };
     return Promise.resolve(decision === null
       ? new WarpReadGrant(fields)
@@ -73,24 +75,34 @@ class Access extends WarpAccessPort {
 type Page = { readonly readings: OpticEdgeReading[]; readonly receipt: OpticReceipt };
 
 /** `a` links to `b` and `c`; `b` links to `d` with label `secret`. */
-function feed(hidden = 0): MemoryConeFeed {
+type HiddenScope = 'label' | 'incoming' | 'outgoing' | 'depth';
+
+const HIDDEN_ENDS: Readonly<Record<HiddenScope, { readonly from: string; readonly to: string }>> = {
+  label: { from: 'a', to: 'd' },
+  incoming: { from: 'd', to: 'a' },
+  outgoing: { from: 'a', to: 'd' },
+  depth: { from: 'b', to: 'd' },
+};
+
+function feed(hidden = 0, exclusion: HiddenScope = 'label'): MemoryConeFeed {
   const graph = new MemoryConeFeed('graph');
   let counter = 0;
   const ops: PatchOp[] = ['a', 'b', 'c', 'd'].map((node) => new NodeAdd(node, new Dot('alice', ++counter)));
   ops.push(new EdgeAdd({ from: 'a', to: 'b', label: 'links', dot: new Dot('alice', ++counter) }));
+  const ends = HIDDEN_ENDS[exclusion];
+  for (let edge = 0; edge < hidden; edge += 1) {
+    ops.push(new EdgeAdd({ ...ends, label: `hidden-${edge}`, dot: new Dot('alice', ++counter) }));
+  }
   ops.push(new EdgeAdd({ from: 'a', to: 'c', label: 'links', dot: new Dot('alice', ++counter) }));
   ops.push(new EdgeAdd({ from: 'b', to: 'd', label: 'secret', dot: new Dot('alice', ++counter) }));
-  for (let edge = 0; edge < hidden; edge += 1) {
-    ops.push(new EdgeAdd({ from: 'a', to: 'd', label: `hidden-${edge}`, dot: new Dot('alice', ++counter) }));
-  }
   graph.append('alice', ops);
   return graph;
 }
 
 /** The executor, and how many times it opened the cone. */
-function setup(access: WarpAccessPort, hidden = 0): { readonly executor: ConeReadExecutor; readonly opened: () => number } {
+function setup(access: Pick<WarpAccessPort, 'authorizeRead'>, hidden = 0, exclusion: HiddenScope = 'label'): { readonly executor: ConeReadExecutor; readonly opened: () => number } {
   const store = new InMemoryConeRecordStore();
-  const patches = feed(hidden);
+  const patches = feed(hidden, exclusion);
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: patches });
   let opened = 0;
   const executor = new ConeReadExecutor({ graph: 'graph', access, captureTraversal: async () => await captureMemoryConeBasis('graph', store, patches), cone: async () => { opened += 1; return await Promise.resolve(basis); } });
@@ -123,6 +135,60 @@ function continuationOf(receipt: OpticReceipt): PageContinuation {
 
 const NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
 const CAPTURE_UNAVAILABLE = 'captured-traversal-basis-unavailable';
+const CAPABILITY_UNAVAILABLE = 'access-denied: positive-depth traversal is unavailable';
+
+describe('Shipped traversal noninterference', () => {
+  const modes: readonly { readonly exclusion: HiddenScope; readonly direction: TraversalDirection; readonly labels?: readonly string[] }[] = [
+    { exclusion: 'label', direction: TraversalDirection.BOTH, labels: ['links'] },
+    { exclusion: 'incoming', direction: TraversalDirection.OUT },
+    { exclusion: 'outgoing', direction: TraversalDirection.IN },
+    { exclusion: 'depth', direction: TraversalDirection.BOTH },
+  ];
+
+  it.each(modes)('keeps the public trace independent of hidden adjacency for $exclusion and $direction.name', async ({ exclusion, direction, labels }) => {
+    const bounds = { direction, ...(labels === undefined ? {} : { labels }) };
+    const access = new Access([aperture({ maxDepth: 1, ...bounds })]);
+    const guarded = { authorizeRead: (request: WarpReadRequest) => authorizeWarpRead(access, request) };
+    const baseline = setup(guarded, 0, exclusion);
+    const changed = [1, 50, 500, 3_000].map((hidden) => setup(guarded, hidden, exclusion));
+
+    for (const records of [1, 9, 10, 11, 12, 13, 14, 1_000]) {
+      access.records = records;
+      for (const size of [1, 10, 100]) {
+        const zero = question(aperture({ maxDepth: 0, ...bounds }), size);
+        const positive = question(aperture({ maxDepth: 1, ...bounds }), size);
+        const complete = await page(baseline.executor, zero);
+        const refused = await page(baseline.executor, positive);
+
+        expect(complete).toMatchObject({ readings: [], receipt: { status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0, bytes: 0 } });
+        expect(refused).toMatchObject({ readings: [], receipt: { status: 'refused', cause: CAPABILITY_UNAVAILABLE, records: 0, bytes: 0 } });
+        for (const { executor } of changed) {
+          expect(await page(executor, zero)).toEqual(complete);
+          expect(await page(executor, positive)).toEqual(refused);
+        }
+      }
+    }
+    expect([baseline, ...changed].map(({ opened }) => opened())).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it('refuses a held positive-depth continuation with its prior accounting and captured revision', async () => {
+    const access = new Access();
+    let policyActive = false;
+    const { executor, opened } = setup({
+      authorizeRead: (request) => policyActive ? authorizeWarpRead(access, request) : access.authorizeRead(request),
+    });
+    const asked = question(aperture({ maxDepth: 2 }), 1);
+    const first = await page(executor, asked);
+    policyActive = true;
+
+    const resumed = await page(executor, asked, continuationOf(first.receipt));
+
+    expect(resumed).toMatchObject({ readings: [], receipt: { status: 'refused', cause: CAPABILITY_UNAVAILABLE, records: 0, aggregate: first.receipt.aggregate } });
+    expect(access.asked).toHaveLength(2);
+    expect(access.asked[1]?.revision).toBe(access.asked[0]?.revision);
+    expect(opened()).toBe(1);
+  });
+});
 
 describe('ConeReadExecutor authorizes the whole traversal aperture', () => {
   it('fails before authorization or opening a cone when capture is unavailable', async () => {

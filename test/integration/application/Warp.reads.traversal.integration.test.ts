@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import {
-  CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget,
+  CompleteCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget,
   RefusedObservationReceipt, TraversalAperture, TraversalDirection, WarpReadGrant, WarpTraversalReadGrant,
 } from '../../../index.ts';
-import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, PageContinuation, Warp, WarpReadRequest } from '../../../index.ts';
+import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, Warp, WarpReadRequest } from '../../../index.ts';
 import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
-import { buildSubstrateVersionRef, buildWritersPrefix } from '../../../src/domain/utils/RefLayout.ts';
 import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
@@ -62,13 +61,6 @@ async function drained(observation: OpticObservation): Promise<{ readonly readin
   return { readings, receipt: await observation.receipt };
 }
 
-function continuationOf(receipt: OpticReceipt): PageContinuation {
-  if (!(receipt instanceof CompletedObservationReceipt) || !(receipt.coverage instanceof ContinuedCoverage)) {
-    throw new TypeError('expected a continued page');
-  }
-  return receipt.coverage.continuation;
-}
-
 /** Two writers build `epic -> story:1, story:2 -> task:a`, with `task:a -> epic` closing a cycle. */
 async function backlog(warp: Warp): Promise<void> {
   retained(await warp.as('alice').execute([
@@ -87,41 +79,34 @@ function traverse(warp: Warp, bounds: { readonly maxDepth: number; readonly dire
   return Optic(warp.forObserver(READER)).forPurpose(DISPLAY).withBudget(ROOMY).node('epic').traverse(bounds);
 }
 
-function steps(readings: readonly OpticEdgeReading[]): string[] {
-  return readings.map((reading) => `${reading.from}>${reading.to}@${String(reading.depth)}`);
-}
-
-describe('Optic traversal pages through Warp', () => {
-  it('walks breadth-first across writers in pages, ends on the cycle, and never materializes whole state', async () => {
+describe('Optic traversal admission through Warp', () => {
+  it('refuses positive depth across directions and labels without materializing', async () => {
     const warp = await open(await repository(), {}, new ApertureAccess(5));
     await backlog(warp);
     const traps = WholeStateTraps.arm();
     try {
-      const query = traverse(warp, { maxDepth: 5 }).page(PageSize.of(2));
+      for (const direction of [TraversalDirection.OUT, TraversalDirection.IN, TraversalDirection.BOTH]) {
+        const query = traverse(warp, { maxDepth: 5, direction, labels: ['has'] }).page(PageSize.of(2));
+        const result = await drained(await query.read());
 
-      const first = await drained(await query.read());
-      const second = await drained(await query.resume(continuationOf(first.receipt)).read());
-      const third = await drained(await query.resume(continuationOf(second.receipt)).read());
-
-      expect(steps([first, second, third].flatMap((page) => page.readings))).toEqual(['epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2', 'task:a>epic@3']);
-      expect(third.receipt instanceof CompletedObservationReceipt ? third.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
-      expect(third.receipt.aggregate).toMatchObject({ pages: 3, bytes: 0 });
+        expect(result.readings).toEqual([]);
+        expect(result.receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
+      }
       expect(traps.hits).toEqual([]);
     } finally {
       traps.disarm();
     }
   });
 
-  it('authorizes each traversal page at the basis captured before a concurrent write', async () => {
+  it('authorizes depth zero using the writer tips captured before a concurrent write', async () => {
     const repo = await repository();
     const access = new HeldApertureAccess(2);
     const writer = await open(repo);
     const reader = await open(repo, {}, access);
     await backlog(writer);
 
-    const query = traverse(reader, { maxDepth: 2, labels: ['has'] });
-    const paged = query.page(PageSize.of(3));
-    const reading = paged.read();
+    const query = traverse(reader, { maxDepth: 0, labels: ['has'] });
+    const reading = query.read();
     try {
       await access.authorization.arrived();
       retained(await writer.as('bob').execute([
@@ -133,59 +118,38 @@ describe('Optic traversal pages through Warp', () => {
     }
 
     const first = await drained(await reading);
-    const second = await drained(await paged.resume(continuationOf(first.receipt)).read());
     const fresh = await drained(await query.read());
-    expect(steps(fresh.readings)).toContain('story:1>task:new@2');
-
-    expect(access.reads).toHaveLength(3);
-    const [firstRequest, resumedRequest, freshRequest] = access.reads;
-    expect.soft(firstRequest).toHaveProperty('revision', expect.anything());
-    expect.soft(resumedRequest).toHaveProperty('revision', expect.anything());
-    expect.soft(freshRequest).toHaveProperty('revision', expect.anything());
-    expect.soft(resumedRequest?.revision).toEqual(firstRequest?.revision);
-    expect.soft(freshRequest?.revision).not.toEqual(firstRequest?.revision);
-    expect(steps([...first.readings, ...second.readings])).toEqual([
-      'epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2',
-    ]);
-    expect(second.receipt instanceof CompletedObservationReceipt ? second.receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
+    expect(access.reads).toHaveLength(2);
+    const [firstRequest, freshRequest] = access.reads;
+    expect(firstRequest?.revision).toMatch(/^[0-9a-f]{64}$/u);
+    expect(freshRequest?.revision).toMatch(/^[0-9a-f]{64}$/u);
+    expect(freshRequest?.revision).not.toBe(firstRequest?.revision);
+    expect(first).toEqual(fresh);
+    expect(first.readings).toEqual([]);
+    expect(first.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0 });
   });
 
-  it('reads held writer tips after a different traversal publishes a newer basis in the same clone', async () => {
-    const source = await repository();
-    const replica = await repository();
-    const writer = await open(source);
-    await backlog(writer);
-    const marker = buildSubstrateVersionRef(GRAPH);
-    const writers = buildWritersPrefix(GRAPH);
-    git(replica, ['fetch', '--quiet', source, `${marker}:${marker}`, `${writers}*:${writers}*`]);
-
+  it('leaves the published basis intact when a held positive-depth request is refused', async () => {
+    const repo = await repository();
+    const writer = await open(repo);
     const access = new HeldApertureAccess(2);
-    const reader = await open(replica, {}, access);
-    const racingReader = await open(replica, {}, new ApertureAccess(2));
-    const held = traverse(reader, { maxDepth: 2 }).page(PageSize.of(3));
-    const reading = held.read();
+    const reader = await open(repo, {}, access);
+    await backlog(writer);
+    const reading = traverse(reader, { maxDepth: 2 }).page(PageSize.of(3)).read();
     const head = buildConeHeadRef(GRAPH);
-    let newerRevision: string;
+    let currentBasis = '';
     try {
       await access.authorization.arrived();
-      expect(git(replica, ['for-each-ref', '--format=%(objectname)', head])).toBe('');
       retained(await writer.as('bob').execute([
         intent.node.add({ subject: 'task:new' }),
         intent.edge.add({ from: 'story:1', to: 'task:new', label: 'has' }),
       ]));
-      git(replica, ['fetch', '--quiet', source, `${writers}*:${writers}*`]);
-      expect(steps((await drained(await traverse(racingReader, { maxDepth: 2 }).read())).readings)).toContain('story:1>task:new@2');
-      newerRevision = git(replica, ['rev-parse', head]);
+      currentBasis = git(repo, ['rev-parse', head]);
     } finally {
       access.authorization.release();
     }
-
-    const first = await drained(await reading);
-    const second = await drained(await held.resume(continuationOf(first.receipt)).read());
-    expect(steps([...first.readings, ...second.readings])).toEqual([
-      'epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2',
-    ]);
-    expect(git(replica, ['rev-parse', head])).toBe(newerRevision);
+    expect((await drained(await reading)).receipt).toMatchObject({ status: 'refused', records: 0 });
+    expect(git(repo, ['rev-parse', head])).toBe(currentBasis);
   });
 
   it('authorizes from metadata alone and stops a refused traversal before opening the cone', async () => {
@@ -214,11 +178,11 @@ describe('Optic traversal pages through Warp', () => {
     await backlog(warp);
 
     const readings = await expectPaginationTransparent((pageSize) => {
-      const query = traverse(warp, { maxDepth: 3, direction: TraversalDirection.BOTH }).page(pageSize);
+      const query = traverse(warp, { maxDepth: 0, direction: TraversalDirection.BOTH }).page(pageSize);
       return { first: async () => await query.read(), resume: async (continuation) => await query.resume(continuation).read() };
     });
 
-    expect(readings).toHaveLength(5);
+    expect(readings).toEqual([]);
   });
 
   it('shows the port the whole aperture and enforces a fixed policy', async () => {
@@ -226,17 +190,18 @@ describe('Optic traversal pages through Warp', () => {
     const warp = await open(await repository(), {}, access);
     await backlog(warp);
 
-    const allowed = await drained(await traverse(warp, { maxDepth: 2, labels: ['has'] }).read());
+    const allowed = await drained(await traverse(warp, { maxDepth: 0, labels: ['has'] }).read());
     const refused = await drained(await traverse(warp, { maxDepth: 3 }).read());
     const wrongOrigin = await drained(await Optic(warp.forObserver(READER)).forPurpose(DISPLAY).node('story:1').traverse({ maxDepth: 2 }).read());
 
-    expect(steps(allowed.readings)).toEqual(['epic>story:1@1', 'epic>story:2@1', 'story:1>task:a@2', 'story:2>task:a@2']);
+    expect(allowed.readings).toEqual([]);
+    expect(allowed.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0 });
     expect(refused.receipt).toBeInstanceOf(RefusedObservationReceipt);
     expect(refused.readings).toEqual([]);
     expect(wrongOrigin.receipt).toBeInstanceOf(RefusedObservationReceipt);
     expect(wrongOrigin.readings).toEqual([]);
     const traversals = access.reads.filter((request) => request.question === 'node.traverse/v1');
-    expect(traversals.map((request) => request.aperture?.maxDepth)).toEqual([2, 3, 2]);
+    expect(traversals.map((request) => request.aperture?.maxDepth)).toEqual([0, 3, 2]);
     expect(traversals[0]?.aperture?.labels.labels).toEqual(['has']);
   });
 });

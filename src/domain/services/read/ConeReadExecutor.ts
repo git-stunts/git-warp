@@ -89,7 +89,7 @@ type ExactRun = {
  */
 export default class ConeReadExecutor {
   readonly #graph: string;
-  readonly #access: WarpAccessPort;
+  readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #cone: () => Promise<ConeLaneBasis>;
   readonly #captureTraversal: (() => Promise<CapturedConeBasis>) | null;
   readonly #logger: LoggerPort;
@@ -98,7 +98,7 @@ export default class ConeReadExecutor {
   /** `logger` hears defects on reads nobody iterates (#1052); without one they are not reported. */
   constructor(fields: {
     readonly graph: string;
-    readonly access: WarpAccessPort;
+    readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
     readonly cone: () => Promise<ConeLaneBasis>;
     readonly captureTraversal?: () => Promise<CapturedConeBasis>;
     readonly logger?: LoggerPort;
@@ -195,6 +195,9 @@ export default class ConeReadExecutor {
     const { question, resumed } = run;
     if (resumed !== null && question instanceof PagedOpticQuestion) {
       return new OpticObservation(resumed.execution(this.#pageRun({ ...run, question, first: resumed.request })), onSettled);
+    }
+    if (isZeroDepthTraversal(question)) {
+      return new OpticObservation(run.receipt.completed(0), onSettled);
     }
     const opened = await this.#basis(run, onSettled);
     return opened instanceof OpticObservation ? opened : new OpticObservation(this.#firstPage(run, opened), onSettled);
@@ -348,9 +351,13 @@ function traversalRefusal(question: TraversalQuestion, grant: ReadGrant): string
   if (!WarpTraversalReadGrant.is(grant)) {
     return TRAVERSAL_GRANT_REQUIRED;
   }
-  if (grant.aperture.labels.labels !== null) {
+  if (grant.aperture.labels.labels !== null && question.aperture.maxDepth > 0) {
     // Selection records are shared across labels. Refuse before their costs can disclose excluded adjacency.
     return LABEL_RESTRICTED_GRANT;
   }
   return new EffectiveAperture(question.aperture, grant.aperture).evaluable() === null ? APERTURE_NOT_AUTHORIZED : null;
+}
+
+function isZeroDepthTraversal(question: AnswerableQuestion): boolean {
+  return question instanceof TraversalQuestion && question.aperture.maxDepth === 0;
 }

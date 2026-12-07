@@ -34,6 +34,7 @@ import WarpCompositionOverrides from './WarpCompositionOverrides.ts';
 import { gitStorageLocation } from './GitStorageLocation.ts';
 import { getDefaultRuntimeHostNodePorts, type RuntimeHostNodePorts } from './RuntimeHostNodeDefaults.ts';
 import type WarpAddress from './WarpAddress.ts';
+import authorizeWarpRead from './WarpReadAuthorization.ts';
 import { resolveConeWrites, resolveWarpStorage, type WarpConeWriteStorage } from './WarpStorageRegistry.ts';
 
 /**
@@ -119,7 +120,7 @@ function composeOverStorage(run: {
     openCustody: async () => (await opened()).custody,
     executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
     reads: new ConeReadExecutor({
-      graph, access, cone: async () => (await readCone()).basis,
+      graph, access: { authorizeRead: (request) => authorizeWarpRead(access, request) }, cone: async () => (await readCone()).basis,
       captureTraversal: async () => await captureTraversal(graph, git.history, ports.crypto),
       ...(logger === undefined ? {} : { logger }),
     }),

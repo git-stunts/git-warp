@@ -46,6 +46,21 @@ Do not write docs or product code that implies every query is bounded today.
 Exact id-only reads have the strongest shipped bounded evidence. Broader query
 shapes must carry their caveat until their provider proves stronger behavior.
 
+## Observer-relative noninterference
+
+Hold the observer, question, grant and budget fixed. If two states have the
+same authorized view, the observer must receive the same trace. The trace
+includes the readings, receipt counts, page boundaries, whether a continuation
+is available, and how the read ends. This rule also applies after resuming a
+read.
+
+The current Warp traversal admits depth zero. A granted depth-zero read has no
+edge readings, uses zero protected records, and completes without a continuation.
+Positive-depth requests are refused before cone expansion or protected record
+access. Shared adjacency can affect record charges even when the observer
+receives the same edges. The traversal implementation must satisfy the trace
+rule before it can expose those modes. [Traversal decision](https://github.com/git-stunts/git-warp/issues/1052#issuecomment-7423771833)
+
 ## Support rules
 
 The support rule is the runtime's description of how much graph history a read

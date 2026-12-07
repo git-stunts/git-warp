@@ -951,49 +951,22 @@ that the maintainer accepted for this release
   the values `PageSize`, `CompleteCoverage`, `ContinuedCoverage`, `PageSizeContinuedCoverage`
   and `GrantLimitedContinuedCoverage`, and the types
   `PageContinuation` and `ReadAccounting`.
-- Optic reads traverse in pages ([#1052](https://github.com/git-stunts/git-warp/issues/1052),
-  [maintainer rulings](https://github.com/git-stunts/git-warp/issues/1052#issuecomment-7423771833)).
-  `node(origin).traverse({ maxDepth, direction, labels }).page(PageSize.of(n)).read()` asks for a
-  breadth-first traversal (`node.traverse/v1`). `maxDepth` is required and must be a finite,
-  non-negative integer. `direction` is `TraversalDirection.OUT` (the default), `IN` or `BOTH`.
-  `labels` is an optional list of the edge labels to follow; without it, every label is followed.
-  The origin is at depth 0, and no node at `maxDepth` or deeper is expanded. Each node is
-  expanded at most once. Nodes are expanded level by level, in the order the walk found them;
-  inside one node, edges come in the edgesAround order. Each edge the aperture admits is one
-  `OpticEdgeReading` with a new `depth` field: the depth of the node whose expansion found the
-  edge, plus one. `depth` is null on edge and edgesAround readings. A traversal emits every
-  qualifying edge once, also an edge to a node it already reached, so its answer is not a
-  spanning tree. With `BOTH`, an edge whose ends are both expanded is still emitted once. An
-  origin with no edges, or one that is not alive, gives an empty, complete page; a node
-  question tells whether the origin exists. `pageSize` counts edge readings. A traversal pages
-  under the edgesAround paging model: one session, one basis, one successor per continuation,
-  each resume authorized again, and each resumed page limited to the smaller of the new grant's
-  `records` and what the first grant has left. Reaching `maxDepth` completes the read with
-  `CompleteCoverage`. When the records run out first, the read ends with a
-  `BudgetExhaustedObservationReceipt`, never with a complete one. The table of nodes to expand
-  (which holds the visited set and the pending frontier) lives in the session across pages. Each
-  entry costs one record of the session's budget, so the record budget bounds the table. A
-  traversal uses the edge key to skip an excluded edge's own record. Shared adjacency
-  records can still be read and charged. With `BOTH`, the walk skips the edge record if
-  it has already emitted the edge from its other end.
-  On every page, the access port receives the origin as `subject` and the whole
-  `TraversalAperture` as `aperture` (origin, `maxDepth`, `direction`, `labels`). The
-  request's opaque `basis` identifies the writer tips captured from refs before
-  authorization. Each resume presents the first page's identity. The authorized
-  traversal reads exactly those tips, while competing publications can move the
-  live cone head forward.
-  A traversal requires a `WarpTraversalReadGrant` with a valid policy aperture. A
-  `WarpReadGrant` permits only non-traversal reads. The traversal is refused before
-  expansion if the policy aperture fails to cover the request. Label-restricted traversal
-  grants are refused because shared adjacency charges can disclose excluded structure.
-  Caller label filters remain available under grants that authorize every label. A
-  continuation that asks another origin, depth, direction or label filter is refused with
-  `continuation-binding-mismatch`. An invalid aperture throws `TraversalApertureError`
-  (`E_TRAVERSAL_APERTURE`, a subclass of `OpticQuestionError`). The package root adds the
-  values `TraversalAperture`, `TraversalDirection`, `EdgeLabelFilter` and
-  `WarpTraversalReadGrant`, and the type `TraversalBounds`. A reusable test witness checks the pagination transparency law, which says
-  that the readings of every page joined in order are the same at page sizes 1, 10 and 100. The
-  tests apply it to traversal and edgesAround.
+- Optic has an explicit traversal aperture ([#1052](https://github.com/git-stunts/git-warp/issues/1052)).
+  `node(origin).traverse({ maxDepth: 0 }).read()` requires a matching
+  `WarpTraversalReadGrant` and completes with no edge readings, no continuation, and zero
+  charged records. Warp captures writer-ref metadata before authorizing the request and
+  passes its opaque `revision` to the access port. The request also carries the origin,
+  `maxDepth`, direction and label filter.
+  Positive-depth traversal is temporarily unavailable, including with direction, label
+  or depth restrictions. Warp refuses it after the access decision and before opening the
+  cone or reading protected records. This preserves the authorization guarantee across
+  receipt counts, budget exhaustion, page boundaries and completion while the
+  authorization-aligned read path is designed. The same admission policy applies on resume
+  and preserves any existing session accounting.
+  The package root adds `TraversalAperture`, `TraversalDirection`, `EdgeLabelFilter`,
+  `WarpTraversalReadGrant` and the `TraversalBounds` type. `maxDepth` must be a finite
+  non-negative integer. Invalid bounds throw `TraversalApertureError`
+  (`E_TRAVERSAL_APERTURE`).
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
   setting gives its tests no network, so in that service no test can reach the host

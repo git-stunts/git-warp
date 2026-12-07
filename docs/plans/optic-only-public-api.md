@@ -184,10 +184,19 @@ observer's default. Neither method can silently widen access.
 | Property | `node(id).prop(key)` | Exactly one present/absent result when the question is decidable |
 | Edge presence/property | `edge(id)` / `edge(id).prop(key)` | Same bounded semantics as node questions |
 | Neighborhood | `node(id).neighbors().page(size)` | Stream one bounded page; the receipt supplies coverage and any continuation |
-| Traversal | `node(id).traverse({ maxDepth, direction, labels }).page(size)` | Stream one bounded breadth-first page of edge readings with their depth; `maxDepth` is required, and the access boundary decides the whole aperture; no implicit exhaustive expansion |
+| Traversal | `node(id).traverse({ maxDepth, direction, labels }).page(size)` | The target is a bounded breadth-first page of edge readings with depth. The current slice admits depth zero, which completes without reading a record. |
 | Content | `node(id).content()` / `edge(id).content()` | Bounded metadata/readings and authorized byte streams; no whole-blob collector |
 | Entity inventory | `entities()` | Stream admitted occurrences at one fixed observation basis |
 | Generated structural observer | `witness(observer)` | Use the plan's declared cardinality, purpose, support requirements, and version |
+
+### Observer-relative noninterference
+
+For a fixed observer, question, grant and budget, states with the same authorized
+view must yield the same public trace. The trace includes readings, counts,
+page boundaries, continuation availability and terminal status. The law applies
+to initial and resumed reads. Internal accounting continues to charge every
+record accessed. A mode whose trace depends on hidden adjacency stays unavailable
+before protected record access.
 
 Every builder ends in `read(): Promise<Observation>`. Calling it starts one
 execution, checks authority, and establishes the observation basis before any
