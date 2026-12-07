@@ -125,3 +125,43 @@ describe('sync ingress refuses malformed removes', () => {
     expect([...result.frontier]).toEqual([['peer', SHA]]);
   });
 });
+
+describe('sync ingress validates add-dot ownership', () => {
+  it.each([
+    { type: 'NodeAdd', node: 'transient' },
+    { type: 'EdgeAdd', from: 'kept', to: 'transient', label: 'relates' },
+  ])('refuses a foreign $type and leaves the caller state and frontier unchanged', (op) => {
+    const state = seededState();
+    const before = cloneState(state);
+    const frontier = new Map([['local', 'b'.repeat(40)]]);
+    const foreignAdd = wirePatch([{ ...op, dot: { writerId: 'local', counter: 19 } }]);
+    const incoming: SyncResponse = {
+      ...response(foreignAdd),
+      patches: [
+        { writerId: 'peer', sha: 'c'.repeat(40), patch: wirePatch([
+          { type: 'NodeAdd', node: 'transient', dot: { writerId: 'peer', counter: 3 } },
+        ]) },
+        { writerId: 'peer', sha: SHA, patch: { ...foreignAdd, lamport: 2 } },
+      ],
+    };
+
+    const error = captureError(() => applySyncResponse(incoming, state, frontier));
+
+    expect(error).toBeInstanceOf(PatchError);
+    expect(error).toMatchObject({ code: 'E_PATCH_FOREIGN_ADD_DOT' });
+    expect(state).toEqual(before);
+    expect([...frontier]).toEqual([['local', 'b'.repeat(40)]]);
+  });
+
+  it('admits node and edge adds with gapped counters owned by the patch writer', () => {
+    const result = applySyncResponse(response(wirePatch([
+      { type: 'NodeAdd', node: 'added', dot: { writerId: 'peer', counter: 3 } },
+      { type: 'EdgeAdd', from: 'added', to: 'kept', label: 'relates', dot: { writerId: 'peer', counter: 19 } },
+    ])), seededState(), createFrontier());
+
+    expect(result.applied).toBe(1);
+    expect([...result.state.nodeAlive.elements()].sort()).toEqual(['added', 'kept']);
+    expect([...result.state.edgeAlive.elements()]).toHaveLength(1);
+    expect([...result.frontier]).toEqual([['peer', SHA]]);
+  });
+});
