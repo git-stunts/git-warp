@@ -34,7 +34,7 @@ import WarpCompositionOverrides from './WarpCompositionOverrides.ts';
 import { gitStorageLocation } from './GitStorageLocation.ts';
 import { getDefaultRuntimeHostNodePorts, type RuntimeHostNodePorts } from './RuntimeHostNodeDefaults.ts';
 import type WarpAddress from './WarpAddress.ts';
-import authorizeWarpRead from './WarpReadAuthorization.ts';
+import authorizeWarpRead from '../domain/services/read/authorizeWarpRead.ts';
 import { resolveConeWrites, resolveWarpStorage, type WarpConeWriteStorage } from './WarpStorageRegistry.ts';
 
 /**

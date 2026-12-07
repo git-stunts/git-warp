@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import authorizeWarpRead from '../../../../../src/application/WarpReadAuthorization.ts';
+import authorizeWarpRead from '../../../../../src/domain/services/read/authorizeWarpRead.ts';
 import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts';
 import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
 import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
