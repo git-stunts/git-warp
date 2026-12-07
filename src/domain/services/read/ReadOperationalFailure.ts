@@ -1,5 +1,6 @@
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../errors/ConeStoreUnavailableError.ts';
+import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../errors/PersistenceError.ts';
 import SyncError from '../../errors/SyncError.ts';
 import WarpError from '../../errors/WarpError.ts';
@@ -25,7 +26,7 @@ const HISTORY_FAILURES: ReadonlySet<string> = new Set(['E_SYNC_PATCH_HISTORY']);
  */
 export default function readOperationalFailure(error: Error, phase: 'opening' | 'reading'): string | null {
   if (!(error instanceof WarpError)) { return null; }
-  if (error instanceof ConeStoreUnavailableError) {
+  if (error instanceof ConeStoreUnavailableError || error instanceof DerivedBasisRebuildRequiredError) {
     return error.code;
   }
   const codes = failureCodes(error);

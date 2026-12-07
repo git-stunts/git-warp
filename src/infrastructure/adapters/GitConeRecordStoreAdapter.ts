@@ -1,5 +1,6 @@
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../domain/errors/ConeStoreUnavailableError.ts';
+import DerivedBasisRebuildRequiredError from '../../domain/errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import ConeBasis from '../../domain/services/cone/ConeBasis.ts';
@@ -11,6 +12,7 @@ import type ConeRecordOverBound from '../../domain/services/cone/ConeRecordOverB
 import ConeRecordSnapshot from '../../domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../domain/services/cone/StoredConeBasis.ts';
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import { textDecode, textEncode } from '../../domain/utils/bytes.ts';
 import { buildConeRetainedRef } from '../../domain/utils/ConeRefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
@@ -70,9 +72,10 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
  * A layout 7 basis can hold the optional `owned-references` mark (#1310).
  * An absent mark reads as no owned fact. A closed fold refuses owned attaches.
  */
-export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 7: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+const CONE_TRIE_GEOMETRY = 'git-warp cone record trie\nlayout 7: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
   + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
   + 'selection directories in content-defined leaves of 16 entries on average under a root\n';
+export const CONE_TRIE_LAYOUT = `${CONE_TRIE_GEOMETRY}admission ${DERIVED_BASIS_ADMISSION_EPOCH}\n`;
 /** Captured bases a clone keeps reachable under its retained ref, most recent first to survive. */
 export const CONE_RETAINED_BASES = 64;
 const RETAINED_DIRECTORY = 'r';
@@ -340,6 +343,9 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
       return;
     }
     const marker = textDecode(await this.#history.readBlob(layout.oid));
+    if (marker === CONE_TRIE_GEOMETRY) {
+      throw new DerivedBasisRebuildRequiredError(head.ref);
+    }
     if (marker !== CONE_TRIE_LAYOUT) {
       throw layoutUnsupported(head, marker);
     }
