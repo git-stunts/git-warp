@@ -3,7 +3,9 @@ import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
+import type CapturedConeBasis from './CapturedConeBasis.ts';
 import ConeBasis from './ConeBasis.ts';
+import ConeCapturedBasisObstruction from './ConeCapturedBasisObstruction.ts';
 import type ConeBasisScope from './ConeBasisScope.ts';
 import ConeContendedObstruction from './ConeContendedObstruction.ts';
 import ConeFold from './ConeFold.ts';
@@ -78,6 +80,34 @@ export default class ConeIngest {
     return new ConeIngestObstructed(new ConeContendedObstruction(this.#scope.head.lane, this.#attempts));
   }
 
+  /** Folds exactly the authorized tips and leaves any competing live publication in place. */
+  async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
+    const stored = capture.seedRevision === null ? null : await this.#store.readBasisAt(this.#scope.head, capture.seedRevision);
+    const basis = stored === null ? ConeBasis.empty() : stored.basis;
+    const obstruction = this.#markObstruction(basis);
+    if (obstruction !== null) {
+      return obstruction;
+    }
+    if (capture.matches(basis.frontier)) {
+      return basis;
+    }
+    return await this.#foldCaptured(capture, basis, stored);
+  }
+
+  async #foldCaptured(capture: CapturedConeBasis, basis: ConeBasis, stored: StoredConeBasis | null): Promise<ConeBasis | ConeObstruction> {
+    const session = this.#session(basis);
+    const progress = await this.#foldWriters(session, basis, writersBehind(basis.frontier, capture.writerTips()));
+    if (progress instanceof ConeObstruction) {
+      return progress;
+    }
+    if (!capture.matches(progress.frontier)) {
+      return new ConeCapturedBasisObstruction();
+    }
+    const captured = new ConeBasis(await session.commit(), progress.frontier, progress.ownedReferences);
+    await this.#store.publishBasis(this.#scope.head, captured, stored);
+    return captured;
+  }
+
   /**
    * Folds one patch this clone just committed on top of `parentSha`. When the
    * basis has not folded that parent, or another fold wins the head, this
@@ -142,15 +172,23 @@ export default class ConeIngest {
       return new ConeIngestCurrent(stored, basis);
     }
     const session = this.#session(basis);
+    const progress = await this.#foldWriters(session, basis, behind);
+    if (progress instanceof ConeObstruction) {
+      return new ConeIngestObstructed(progress);
+    }
+    return await this.#publish({ session, stored, progress, from: basis });
+  }
+
+  async #foldWriters(session: ConeFoldSession, basis: ConeBasis, behind: ReadonlyArray<readonly [string, string]>): Promise<Progress | ConeObstruction> {
     let progress = startOf(basis);
     for (const [writerId, tipSha] of behind) {
       const next = await this.#foldWriter(session, progress, { writerId, tipSha });
       if (next instanceof ConeObstruction) {
-        return new ConeIngestObstructed(next);
+        return next;
       }
       progress = next;
     }
-    return await this.#publish({ session, stored, progress, from: basis });
+    return progress;
   }
 
   async #foldWriter(

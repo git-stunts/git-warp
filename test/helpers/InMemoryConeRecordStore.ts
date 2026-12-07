@@ -24,6 +24,7 @@ export const IN_MEMORY_CONE_LAYOUT = 'in-memory cone record trie\n';
 export default class InMemoryConeRecordStore extends ConeRecordStorePort {
   readonly #roots = new Map<string, ReadonlyMap<string, ConeRecord>>();
   readonly #heads = new Map<string, StoredConeBasis>();
+  readonly #history = new Map<string, StoredConeBasis>();
   readonly #retained = new Map<string, StoredConeBasis[]>();
   #revisions = 0;
   recordReads = 0;
@@ -73,6 +74,14 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     return this.#heads.get(head.ref()) ?? null;
   }
 
+  override async readBasisAt(_head: ConeBasisHead, revision: string): Promise<StoredConeBasis> {
+    const stored = this.#history.get(revision);
+    if (stored === undefined) {
+      throw new Error('No in-memory cone basis at the requested revision');
+    }
+    return stored;
+  }
+
   override async publishBasis(head: ConeBasisHead, basis: ConeBasis, expected: StoredConeBasis | null): Promise<StoredConeBasis | null> {
     if (this.beforePublish !== null) {
       await this.beforePublish(head);
@@ -83,6 +92,7 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     }
     const stored = new StoredConeBasis(basis, this.#nextRevision());
     this.#heads.set(head.ref(), stored);
+    this.#history.set(stored.revision, stored);
     return stored;
   }
 
@@ -122,6 +132,7 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     const copy = new InMemoryConeRecordStore();
     for (const [revision, records] of this.#roots) copy.#roots.set(revision, records);
     for (const [ref, stored] of this.#heads) copy.#heads.set(ref, stored);
+    for (const [revision, stored] of this.#history) copy.#history.set(revision, stored);
     for (const [lane, stored] of this.#retained) copy.#retained.set(lane, [...stored]);
     copy.#revisions = this.#revisions;
     copy.recordReads = this.recordReads;
@@ -133,6 +144,7 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
   forceHead(head: ConeBasisHead, basis: ConeBasis = ConeBasis.empty()): StoredConeBasis {
     const stored = new StoredConeBasis(basis, this.#nextRevision());
     this.#heads.set(head.ref(), stored);
+    this.#history.set(stored.revision, stored);
     return stored;
   }
 

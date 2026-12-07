@@ -11,6 +11,10 @@ import NodePropertyQuestion from '../../../src/domain/api/NodePropertyQuestion.t
 import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../src/domain/api/ReadBudget.ts';
+import TraversalAperture from '../../../src/domain/api/TraversalAperture.ts';
+import TraversalDirection from '../../../src/domain/api/TraversalDirection.ts';
+import TraversalQuestion from '../../../src/domain/api/TraversalQuestion.ts';
+import TraversalApertureError from '../../../src/domain/errors/TraversalApertureError.ts';
 import OpticError from '../../../src/domain/errors/OpticError.ts';
 import OpticQuestionError from '../../../src/domain/errors/OpticQuestionError.ts';
 
@@ -167,5 +171,40 @@ describe('OpticQuery edge questions (decision D1)', () => {
     const query = new OpticQuery({ view: createView(), purpose, budget: null, question: null });
     expect(() => query.edge('', 'b', 'l')).toThrow(OpticQuestionError);
     expect(() => query.edge('a', 'b', 'l').prop('weight')).toThrow(OpticQuestionError);
+  });
+});
+
+describe('OpticQuery traversal questions (#1052, traversal rulings)', () => {
+  const purpose = Purpose.of('audit', 'investigation', 1);
+
+  function createView(runFn = vi.fn()) {
+    const view = new ObservedWarp(ObserverIdentity.of('audit', 'agent-1'));
+    bindObservedWarp(view, runFn);
+    return view;
+  }
+
+  it('asks a bounded traversal from the node, in pages of the size asked, and resumes from a continuation', async () => {
+    const runMock = vi.fn().mockResolvedValue('mock-observation');
+    const query = new OpticQuery({ view: createView(runMock), purpose, budget: null, question: null }).node('a');
+    const continuation = new PageContinuation();
+    const aperture = TraversalAperture.of({ origin: 'a', maxDepth: 2, direction: TraversalDirection.BOTH, labels: ['x'] });
+
+    await query.traverse({ maxDepth: 2, direction: TraversalDirection.BOTH, labels: ['x'] }).read();
+    await query.traverse({ maxDepth: 1 }).page(PageSize.of(3)).resume(continuation).read();
+
+    expect(runMock.mock.calls.map((call) => [call[0].question, call[0].continuation])).toEqual([
+      [new TraversalQuestion(aperture), null],
+      [new TraversalQuestion(TraversalAperture.of({ origin: 'a', maxDepth: 1 }), PageSize.of(3)), continuation],
+    ]);
+  });
+
+  it('refuses a traversal without a node, and an unbounded or invalid one', () => {
+    const query = new OpticQuery({ view: createView(), purpose, budget: null, question: null });
+    expect(() => query.traverse({ maxDepth: 1 })).toThrow(OpticQuestionError);
+    expect(() => query.node('a').prop('k').traverse({ maxDepth: 1 })).toThrow(OpticQuestionError);
+    // @ts-expect-error a traversal needs a maxDepth
+    expect(() => query.node('a').traverse({})).toThrow(TraversalApertureError);
+    expect(() => query.node('a').traverse({ maxDepth: Number.POSITIVE_INFINITY })).toThrow(TraversalApertureError);
+    expect(() => query.node('a').traverse({ maxDepth: 1, labels: [] })).toThrow(TraversalApertureError);
   });
 });

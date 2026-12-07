@@ -163,7 +163,11 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
 
   override async readBasis(head: ConeBasisHead): Promise<StoredConeBasis | null> {
     const revision = await this.#history.readRef(head.ref());
-    return revision === null ? null : await this.#readBasisTree(revision, head.ref(), head.lane);
+    return revision === null ? null : await this.readBasisAt(head, revision);
+  }
+
+  override async readBasisAt(head: ConeBasisHead, revision: string): Promise<StoredConeBasis> {
+    return await this.#readBasisTree(revision, head.ref(), head.lane);
   }
 
   override async publishBasis(
