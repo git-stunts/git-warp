@@ -50,6 +50,7 @@ export interface CheckpointCommitMessage {
   stateHash: string;
   schema: number;
   checkpointVersion: string | null;
+  basisAdmissionEpoch?: string;
   bundleHandle: BundleHandle;
   /** Present only when the checkpoint state holds owned graph reference facts (#1310). */
   ownedReferences?: 'held';

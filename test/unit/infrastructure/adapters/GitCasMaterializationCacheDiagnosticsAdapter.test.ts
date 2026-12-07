@@ -1,3 +1,4 @@
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import { PageHandle } from '@git-stunts/git-cas';
 import { describe, expect, it } from 'vitest';
 import MaterializationCoordinate
@@ -391,6 +392,7 @@ function descriptor(
 ): object {
   return {
     schemaVersion: 7,
+    basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     laneName: 'events',
     stateHash: 'state-hash',
     roots: ROOT_NAMES.map((name) => [name, 'retained']),

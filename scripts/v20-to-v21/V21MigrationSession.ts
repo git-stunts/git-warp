@@ -1,3 +1,5 @@
+import GitBasisRefPublication from '../../src/infrastructure/adapters/GitBasisRefPublication.ts';
+import GitCheckpointRebuild from '../../src/infrastructure/adapters/GitCheckpointRebuild.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../src/application/RuntimeHostNodeDefaults.ts';
 import GitCasRepositoryAdapter from '../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import HostClockAdapter from '../../src/infrastructure/adapters/HostClockAdapter.ts';
@@ -58,8 +60,12 @@ export default class V21MigrationSession {
 
   #migration(graph: string): V21Migration {
     const ports = getDefaultRuntimeHostNodePorts();
+    const services = this.#services(graph);
     return new V21Migration({
-      history: this.#history, services: this.#services(graph), codec: ports.commitMessageCodec, crypto: ports.crypto,
+      history: this.#history, services, codec: ports.commitMessageCodec, crypto: ports.crypto,
+      checkpointRebuild: new GitCheckpointRebuild({
+        storage: services, codec: ports.codec, crypto: ports.crypto, publication: new GitBasisRefPublication(this.#history),
+      }),
     });
   }
 

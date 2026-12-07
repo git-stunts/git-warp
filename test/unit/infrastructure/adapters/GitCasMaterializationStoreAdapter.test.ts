@@ -1,3 +1,4 @@
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import { describe, expect, it } from 'vitest';
 import type { CacheStoreResult } from '@git-stunts/git-cas';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
@@ -325,7 +326,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
 
   it.each([
     ['non-object descriptor', null, 'descriptor must be an object'],
-    ['schema', { schemaVersion: 2 }, 'schema is unsupported'],
+    ['schema', { schemaVersion: 2, basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH }, 'schema is unsupported'],
     [
       'coordinate object',
       descriptor({ coordinate: null }),
@@ -716,6 +717,7 @@ function exactCoordinate(): MaterializationCoordinate {
 function descriptor(overrides: Record<string, object | string | number | null> = {}): object {
   return {
     schemaVersion: 7,
+    basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     laneName: 'events',
     stateHash: 'state-hash',
     roots: rootStatusFixture(),

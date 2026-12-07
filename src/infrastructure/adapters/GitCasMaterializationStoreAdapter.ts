@@ -408,7 +408,7 @@ export default class GitCasMaterializationStoreAdapter extends MaterializationSt
       handle,
       maxBytes: MATERIALIZATION_DESCRIPTOR_MAX_BYTES,
     });
-    return decodeMaterializationDescriptor(this.#codec.decode(bytes));
+    return decodeMaterializationDescriptor(this.#codec.decode(bytes), handle.toString());
   }
 
   async #readMembers(bundle: BundleHandle): Promise<DecodedMaterializationMembers> {

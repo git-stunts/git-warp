@@ -1,3 +1,4 @@
+import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import type { OpticReadFailureCauseValue } from './OpticReadFailureCause.ts';
 import QueryError from '../../errors/QueryError.ts';
 import { isCurrentCheckpointSchema } from '../state/checkpointHelpers.ts';
@@ -62,6 +63,9 @@ async function loadAvailableBasis(
 }
 
 function throwUnavailableBasis(graphName: string, error: Error | null): never {
+  if (error instanceof DerivedBasisRebuildRequiredError) {
+    throw error;
+  }
   if (error instanceof QueryError && error.code === 'E_OPTIC_NO_BOUNDED_BASIS') {
     throw error;
   }
