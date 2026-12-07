@@ -80,7 +80,8 @@ function executor(): ConeReadExecutor {
   const store = new InMemoryConeRecordStore();
   const feed = tangle(40);
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
-  return new ConeReadExecutor({ graph: 'graph', access: new Access(), captureTraversal: async () => await captureMemoryConeBasis('graph', store, feed), cone: async () => await Promise.resolve(basis) });
+  const ready = basis.advance().then(() => basis);
+  return new ConeReadExecutor({ graph: 'graph', access: new Access(), captureTraversal: async () => { await ready; return await captureMemoryConeBasis('graph', store, feed); }, cone: async () => await ready });
 }
 
 /** The paged question `make(pageSize)` asks of one executor, so every page size reads one basis. */

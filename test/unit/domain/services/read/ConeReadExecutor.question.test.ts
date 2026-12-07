@@ -45,7 +45,8 @@ function secretTodo(access: WarpAccessPort): ConeReadExecutor {
   const feed = new MemoryConeFeed('graph');
   feed.append('alice', [new NodeAdd('todo', new Dot('alice', 1)), new NodePropSet('todo', 'ssn', 'secret')]);
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed });
-  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await Promise.resolve(basis) });
+  const ready = basis.advance().then(() => basis);
+  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await ready });
 }
 
 async function collected(observation: OpticObservation): Promise<OpticReading[]> {

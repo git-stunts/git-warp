@@ -258,7 +258,7 @@ export default class ConeReadExecutor {
 
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {
     try {
-      return run.capture === null ? await cone.advance() : await cone.advanceCaptured(run.capture);
+      return run.capture === null ? await cone.advanceForRead() : await cone.advanceCaptured(run.capture);
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
       if (cause === null) { throw error; }

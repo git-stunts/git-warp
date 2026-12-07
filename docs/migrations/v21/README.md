@@ -110,8 +110,10 @@ patch decoding and sync both enforce the ownership rule. A refused add gives
 `E_PATCH_FOREIGN_ADD_DOT` and identifies the writer and dot.
 
 Saved views from before this check give `E_DERIVED_BASIS_REBUILD_REQUIRED`.
-Bounded reads never start a history scan to rebuild an old basis. Run the
-explicit repair for the affected lane from inside the repository:
+Bounded reads never start a history scan to rebuild an old basis. A bounded
+cone read also refuses when a writer has history and the verified basis has
+never folded that writer. Run the explicit repair for the affected lane from
+inside the repository:
 
 ```bash
 git warp repair --lane <name> --action materialization

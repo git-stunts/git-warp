@@ -48,7 +48,8 @@ class RecordingAccess extends WarpAccessPort {
 
 function executorOver(feed: MemoryConeFeed, access: WarpAccessPort = new RecordingAccess()): ConeReadExecutor {
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed });
-  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await Promise.resolve(basis) });
+  const ready = basis.advance().then(() => basis);
+  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await ready });
 }
 
 async function read(executor: ConeReadExecutor, question: EdgeQuestion): Promise<{ readonly readings: OpticAnswer[]; readonly receipt: OpticReceipt }> {

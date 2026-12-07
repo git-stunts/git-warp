@@ -4,6 +4,8 @@ import { intent } from '../../../advanced.ts';
 import { LoggerPort, ObserverIdentity, Optic, OpticReceipt, Purpose, ReadBudget, Warp, WarpAccessDenied, WarpAccessPort, WarpWriteGrant } from '../../../index.ts';
 import type { LogFields, OpticObservation, OpticReading, WarpReadGrant, WarpReadRequest } from '../../../index.ts';
 import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
+import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
+import handleRepair from '../../../bin/cli/commands/repair.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
 import { GRAPH, TestAccess, disposeWarpFixtures, git, materialized, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
 
@@ -38,6 +40,30 @@ describe('a fresh repository reads its own writes', () => {
     expect(readings).toHaveLength(1);
     expect(readings[0]).toMatchObject({ subject: 'todo', key: 'title', present: true, value: 'one' });
     expect(receipt).toMatchObject({ status: 'completed', observer: 'person:reader', purpose: 'todos:display/v1', question: 'node.property/v1', records: 1 });
+  });
+
+  it('refuses a bounded read of imported writer history until explicit cone repair', async () => {
+    const source = await repository();
+    const writer = await open(source);
+    retained(await writer.as('alice').execute(intent.node.add({ subject: 'todo' })));
+    const destination = await repository();
+    const marker = `refs/warp/${GRAPH}/substrate-version`;
+    const writerRef = `refs/warp/${GRAPH}/writers/alice`;
+    git(destination, ['fetch', '-q', source, `${marker}:${marker}`, `${writerRef}:${writerRef}`]);
+    const originalWriter = git(destination, ['rev-parse', writerRef]);
+    const reader = await open(destination);
+    const question = Optic(reader.forObserver(READER)).forPurpose(DISPLAY).node('todo');
+    const ranges = vi.spyOn(GitConePatchFeedAdapter.prototype, 'patchesAfter');
+
+    const cold = await drained(await question.read());
+
+    expect(cold.readings).toEqual([]);
+    expect(cold.receipt).toMatchObject({ status: 'failed', cause: 'E_DERIVED_BASIS_REBUILD_REQUIRED', records: 0 });
+    expect(ranges).not.toHaveBeenCalled();
+    await handleRepair({ options: { repo: destination, lane: GRAPH, writer: 'maintenance', writerExplicit: true,
+      json: true, jsonl: false, help: false }, args: ['--action', 'cone'] });
+    expect(git(destination, ['rev-parse', writerRef])).toBe(originalWriter);
+    expect((await drained(await question.read())).readings[0]?.present).toBe(true);
   });
 
   it('answers what every whole-state read agrees with, after 64 writes and across writers', async () => {

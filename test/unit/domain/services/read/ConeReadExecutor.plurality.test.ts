@@ -81,7 +81,8 @@ class DeferredConcurrencyStore extends InMemoryConeRecordStore {
 
 function executorOver(feed: MemoryConeFeed, store: InMemoryConeRecordStore = new InMemoryConeRecordStore()): ConeReadExecutor {
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
-  return new ConeReadExecutor({ graph: 'graph', access: new OpenAccess(), cone: async () => await Promise.resolve(basis) });
+  const ready = basis.advance().then(() => basis);
+  return new ConeReadExecutor({ graph: 'graph', access: new OpenAccess(), cone: async () => await ready });
 }
 
 async function readingOf(executor: ConeReadExecutor, question: OpticQuestion): Promise<OpticReading | undefined> {
@@ -141,7 +142,7 @@ describe('ConeReadExecutor reports plurality', () => {
     feed.append('alice', [new NodeAdd('todo', new Dot('alice', 1)), new NodePropSet('todo', 'title', 'only')]);
     feed.append('alice', [new NodePropSet('todo', 'title', 'still only')]);
     const executor = executorOver(feed);
-    // The first read folds the writes, which builds the sets; later reads only read records.
+    // The fixture prepares the verified basis before the first read.
     await readingOf(executor, new NodeQuestion('todo'));
     const registers = vi.spyOn(ConeConcurrency.prototype, 'register');
     const lifecycle = vi.spyOn(ConeConcurrency.prototype, 'lifecycle', 'get');
@@ -165,7 +166,7 @@ describe('ConeReadExecutor reports plurality', () => {
     feed.append('bob', [new NodePropSet('raced', 'title', 'from bob')]);
     const store = new DeferredConcurrencyStore();
     const executor = executorOver(feed, store);
-    // The first read folds the writes into stored records; later reads load them from the store.
+    // The fixture prepares the verified basis before the first read.
     await readingOf(executor, new NodeQuestion('todo'));
     store.defer();
 
