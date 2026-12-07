@@ -4,8 +4,7 @@ import { buildWritersPrefix, parseWriterIdFromRef } from '../../../src/domain/ut
 import GitBasisRefPublication from '../../../src/infrastructure/adapters/GitBasisRefPublication.ts';
 import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import GitCheckpointRebuild from '../../../src/infrastructure/adapters/GitCheckpointRebuild.ts';
-import type { CliStorageBinding } from '../shared.ts';
-import { openGraph } from '../shared.ts';
+import { openGraph, type CliStorageBinding } from '../shared.ts';
 import type { CliOptions } from '../types.ts';
 
 export type MaterializationRepairPayload = Readonly<{

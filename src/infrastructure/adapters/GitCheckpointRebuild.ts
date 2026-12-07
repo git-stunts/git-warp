@@ -50,12 +50,11 @@ export default class GitCheckpointRebuild {
   async run(options: CheckpointRebuildRequest): Promise<string> {
     const { graph, previous } = options;
     const frontier = new Map(options.frontier);
-    const { reduced, summary } = await MaterializePatchStreamReducer.reduce({
+    const { reduced: { state }, summary } = await MaterializePatchStreamReducer.reduce({
       source: authorityPatches(this.#storage.patchJournal, frontier),
       base: undefined,
       options: { receipts: false, wantDiff: false },
     });
-    const state = reduced.state;
     const stateHash = await computeStateHash(state, { codec: this.#codec, crypto: this.#crypto });
     const materialization = await retainMigratedCheckpoint({
       materializations: this.#storage.materializations,
@@ -67,10 +66,7 @@ export default class GitCheckpointRebuild {
       graphName: graph, state, stateHash, frontier, parents, appliedVV: computeAppliedVV(state),
       provenanceIndex: summary.provenance, materialization,
     }, this.#publication);
-    const basis = await this.#storage.checkpoints.loadBasis(verified, graph);
-    if (!frontiersEqual(basis.frontier, frontier) || basis.stateHash !== stateHash) {
-      throw new PersistenceError('Rebuilt checkpoint differs from the verified frontier or state', 'E_CHECKPOINT_REBUILD_VERIFICATION');
-    }
+    await this.#requireVerifiedBasis({ graph, verified, frontier, stateHash });
     await this.#publication.publish({
       authority: new Map([...frontier].map(([writer, sha]) => [buildWriterRef(graph, writer), sha])),
       replacements: [{
@@ -79,6 +75,20 @@ export default class GitCheckpointRebuild {
       }],
     });
     return verified;
+  }
+
+  async #requireVerifiedBasis(
+    { graph, verified, frontier, stateHash }: {
+      readonly graph: string;
+      readonly verified: string;
+      readonly frontier: ReadonlyMap<string, string>;
+      readonly stateHash: string;
+    },
+  ): Promise<void> {
+    const basis = await this.#storage.checkpoints.loadBasis(verified, graph);
+    if (!frontiersEqual(basis.frontier, frontier) || basis.stateHash !== stateHash) {
+      throw new PersistenceError('Rebuilt checkpoint differs from the verified frontier or state', 'E_CHECKPOINT_REBUILD_VERIFICATION');
+    }
   }
 
   async #alreadyVerified(

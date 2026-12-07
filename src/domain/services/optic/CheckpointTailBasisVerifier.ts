@@ -58,14 +58,14 @@ async function loadAvailableBasis(
     requireIndexShards(source.graphName, basis);
     return basis;
   } catch (error) {
+    if (error instanceof DerivedBasisRebuildRequiredError) {
+      throw error;
+    }
     return throwUnavailableBasis(source.graphName, error instanceof Error ? error : null);
   }
 }
 
 function throwUnavailableBasis(graphName: string, error: Error | null): never {
-  if (error instanceof DerivedBasisRebuildRequiredError) {
-    throw error;
-  }
   if (error instanceof QueryError && error.code === 'E_OPTIC_NO_BOUNDED_BASIS') {
     throw error;
   }

@@ -20,37 +20,19 @@ export async function retainMigratedCheckpoint(options: {
   stateHash: string;
   provenanceIndex?: ProvenanceIndex;
 }): Promise<MaterializationHandle> {
-  const coordinate = new MaterializationCoordinate({
-    frontier: options.frontier,
-    ceiling: null,
-  });
-  if (options.indexStore !== undefined) {
-    const workspace = await options.materializations.openWorkspace(coordinate);
-    return await completeWithCleanup(async () => {
-      const prepared = await prepareMaterializationIndexRoots({
-        state: options.state,
-        store: options.indexStore,
-        workspace,
-      });
-      return await workspace.promote({
-        coordinate,
-        roots: materializationRootsWithIndexes(prepared),
-        stateHash: options.stateHash,
-        replayBasis: options.state,
-        ...(options.provenanceIndex === undefined
-          ? {}
-          : { provenanceSupport: options.provenanceIndex }),
-      });
-    }, async () => await workspace.release(),
-    'checkpoint migration and workspace release both failed');
+  const { state, stateHash, indexStore, materializations, provenanceIndex } = options;
+  const coordinate = new MaterializationCoordinate({ frontier: options.frontier, ceiling: null });
+  const replay = {
+    coordinate, stateHash, replayBasis: state,
+    ...(provenanceIndex === undefined ? {} : { provenanceSupport: provenanceIndex }),
+  };
+  if (indexStore === undefined) {
+    return await materializations.retain({ ...replay, roots: unavailableMaterializationRoots() });
   }
-  return await options.materializations.retain({
-    coordinate,
-    roots: unavailableMaterializationRoots(),
-    stateHash: options.stateHash,
-    replayBasis: options.state,
-    ...(options.provenanceIndex === undefined
-      ? {}
-      : { provenanceSupport: options.provenanceIndex }),
-  });
+  const workspace = await materializations.openWorkspace(coordinate);
+  return await completeWithCleanup(async () => {
+    const prepared = await prepareMaterializationIndexRoots({ state, store: indexStore, workspace });
+    return await workspace.promote({ ...replay, roots: materializationRootsWithIndexes(prepared) });
+  }, async () => await workspace.release(),
+  'checkpoint migration and workspace release both failed');
 }
