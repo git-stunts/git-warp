@@ -53,7 +53,6 @@
 #1052	src/domain/entity/ConeAdmissionMerge.ts
 #1052	src/domain/entity/ConeEntityAdmissionInventory.ts
 #814	src/domain/errors/CacheError.ts
-#814	src/domain/errors/ConeObstructedError.ts
 #814	src/domain/errors/ContinuumArtifactAuthorityError.ts
 #814	src/domain/errors/CryptoError.ts
 #814	src/domain/errors/EmptyMessageError.ts
