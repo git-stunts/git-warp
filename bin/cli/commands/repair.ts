@@ -1,10 +1,11 @@
 import { z } from 'zod';
+import DerivedBasisRebuildRequiredError from '../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 
 import { parseCommandArgs } from '../infrastructure.ts';
 import type { CliOptions } from '../types.ts';
 import { openRequiredLane, requireLaneName, withRuntime } from '../v19/V19Runtime.ts';
 import { stableStringify } from '../../presenters/json.ts';
-import prepareMaterialization from './MaterializationRepair.ts';
+import prepareMaterialization, { rebuildObsoleteCheckpoint, type MaterializationRepairPayload } from './MaterializationRepair.ts';
 
 const REPAIR_OPTIONS = {
   action: { type: 'string' },
@@ -26,10 +27,18 @@ export default async function handleRepair({
   readonly exitCode: number;
 }> {
   parseCommandArgs(args, REPAIR_OPTIONS, REPAIR_SCHEMA);
-  return await withRuntime(options, async (runtime) => {
+  return await withRuntime(options, async (runtime, storage) => {
     const name = requireLaneName(options.lane);
-    await openRequiredLane(runtime, name);
-    const payload = await prepareMaterialization(options, name);
+    let payload: MaterializationRepairPayload;
+    try {
+      await openRequiredLane(runtime, name);
+      payload = await prepareMaterialization(options, name);
+    } catch (error) {
+      if (!(error instanceof DerivedBasisRebuildRequiredError)) {
+        throw error;
+      }
+      payload = await rebuildObsoleteCheckpoint(storage, name);
+    }
     return {
       payload,
       human: stableStringify(payload),

@@ -82,7 +82,7 @@ export default class V21Migration {
     await mapLane({ legacy, inventory, record, converted, provenance });
     const previous = await this.#services.checkpoints.resolveHead(graph);
     if (previous !== null) {
-      await this.#checkpointRebuild.run({ graph, frontier: inventory.laneHeads, previous });
+      await this.#checkpointRebuild.ensureCurrent({ graph, frontier: inventory.laneHeads, previous });
     }
     record.status = 'complete';
     await records.write(record);

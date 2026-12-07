@@ -96,6 +96,34 @@ describe('retained CLI read path with real Git storage', () => {
     expect(observed.payload).toMatchObject({ readings: [{ value: 'admin' }] });
   });
 
+  it('rebuilds an obsolete checkpoint explicitly and archives the original ref target', async () => {
+    const git = (...args: string[]): string => execFileSync('git', args, {
+      cwd: repository, encoding: 'utf8', timeout: 10_000,
+    }).trim();
+    const repair = { options, args: ['--action', 'materialization'] };
+    await handleRepair(repair);
+    const head = 'refs/warp/events/checkpoints/head';
+    const writer = 'refs/warp/events/writers/alice';
+    const originalWriter = git('rev-parse', writer);
+    const current = git('rev-parse', head);
+    const oldMessage = git('show', '-s', '--format=%B', current)
+      .split('\n').filter((line) => !line.startsWith('eg-basis-admission:')).join('\n');
+    const oldCheckpoint = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      'commit-tree', git('rev-parse', `${current}^{tree}`), '-p', originalWriter, '-m', oldMessage);
+    git('update-ref', head, oldCheckpoint, current);
+
+    await expect(handleObserve({ options, args: READING_ARGS })).rejects
+      .toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    expect(git('rev-parse', head)).toBe(oldCheckpoint);
+
+    await expect(handleRepair(repair)).resolves.toMatchObject({ exitCode: 0 });
+    expect(git('rev-parse', head)).not.toBe(oldCheckpoint);
+    expect(git('rev-parse', writer)).toBe(originalWriter);
+    expect(git('rev-parse', `refs/warp-local/events/basis-archive/checkpoint/${oldCheckpoint}`)).toBe(oldCheckpoint);
+    const observed = await handleObserve({ options, args: READING_ARGS });
+    expect(observed.payload).toMatchObject({ readings: [{ value: 'admin' }] });
+  });
+
   it.each([null, ''])('rejects an absent Lane (%s) before repair', async (lane) => {
     await expect(handleRepair({ options: { ...options, lane }, args: ['--action', 'materialization'] }))
       .rejects.toMatchObject({ message: '--lane <name> is required', code: 'E_USAGE', exitCode: 1 });

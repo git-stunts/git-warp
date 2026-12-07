@@ -15,6 +15,12 @@ import { retainMigratedCheckpoint } from './CheckpointMaterializationRebuild.ts'
 import type GitBasisRefPublication from './GitBasisRefPublication.ts';
 import type { MigrationStorageServices } from './GitCasRepositoryAdapter.ts';
 
+type CheckpointRebuildRequest = Readonly<{
+  graph: string;
+  frontier: ReadonlyMap<string, string>;
+  previous: string | null;
+}>;
+
 /** Replays a fixed authoritative lane frontier and archives its prior checkpoint. */
 export default class GitCheckpointRebuild {
   readonly #storage: Pick<MigrationStorageServices, 'checkpoints' | 'indexes' | 'materializations' | 'patchJournal'>;
@@ -34,17 +40,16 @@ export default class GitCheckpointRebuild {
     this.#publication = options.publication;
   }
 
-  async run(options: {
-    readonly graph: string;
-    readonly frontier: ReadonlyMap<string, string>;
-    readonly previous: string | null;
-  }): Promise<string> {
+  async ensureCurrent(options: CheckpointRebuildRequest): Promise<string> {
     const { graph, previous } = options;
     const frontier = new Map(options.frontier);
     const existing = await this.#alreadyVerified(graph, previous, frontier);
-    if (existing !== null) {
-      return existing;
-    }
+    return existing ?? await this.run({ graph, previous, frontier });
+  }
+
+  async run(options: CheckpointRebuildRequest): Promise<string> {
+    const { graph, previous } = options;
+    const frontier = new Map(options.frontier);
     const { reduced, summary } = await MaterializePatchStreamReducer.reduce({
       source: authorityPatches(this.#storage.patchJournal, frontier),
       base: undefined,
