@@ -6,7 +6,7 @@ import ConeObstruction from '../../domain/services/cone/ConeObstruction.ts';
 import LaneConeScope from '../../domain/services/cone/LaneConeScope.ts';
 import { buildConeHeadRef, buildConeRetainedRef } from '../../domain/utils/ConeRefLayout.ts';
 import { LOCAL_REF_PREFIX } from '../../domain/utils/LocalRefLayout.ts';
-import { buildWriterRef } from '../../domain/utils/RefLayout.ts';
+import { buildWriterRef, buildWritersPrefix } from '../../domain/utils/RefLayout.ts';
 import type ConePatchFeedPort from '../../ports/ConePatchFeedPort.ts';
 import type StrandStorePort from '../../ports/StrandStorePort.ts';
 import GitConeStrandBasisRebuild from './GitConeStrandBasisRebuild.ts';
@@ -43,8 +43,7 @@ export default class GitConeLaneBasisRebuild {
       this.#history.readRef(head), this.#history.readRef(retention), this.#feed.writerTips(lane),
     ]);
     const ingest = new ConeIngest({ store: this.#store, feed: this.#feed, scope: new LaneConeScope(lane) });
-    const basis = await rebuild(ingest, lane, frontier);
-    const verified = await this.#store.prepareRebuiltBasis(basis);
+    const verified = await this.#store.prepareRebuiltBasis(await rebuild(ingest, lane, frontier));
     const guards = new Map([...frontier].map(([writer, sha]) => [buildWriterRef(lane, writer), sha]));
     const requireReachable = async (requested: ReadonlyMap<string, string>) => await this.#requireReachable(lane, requested, frontier);
     const strands = await this.#strandRebuild.prepare({ lane, ingest, requireReachable });
@@ -61,7 +60,10 @@ export default class GitConeLaneBasisRebuild {
         ref: retention, previous: retained, verified: retainedRoot, archive: `${archive}/retained/${retained}`,
       });
     }
-    await this.#publication.publish({ authority: new Map([...guards, ...strands.authority]), replacements });
+    await this.#publication.publish({
+      authority: new Map([...guards, ...strands.authority]), replacements,
+      prefixes: [{ prefix: buildWritersPrefix(lane), refs: guards }, ...strands.prefixes],
+    });
   }
 
   async #requireReachable(

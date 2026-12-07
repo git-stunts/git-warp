@@ -2,8 +2,10 @@ import { GitRefAdapter } from '@git-stunts/git-cas';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import { completeWithCleanup } from './OperationCleanup.ts';
+import runPreparedGitRefTransaction from './GitPreparedRefTransaction.ts';
+import type GitTimelineHistoryAdapter from './GitTimelineHistoryAdapter.ts';
 import { validateRef } from './adapterValidation.ts';
-import { type GitPlumbing, toGitError } from './gitErrorClassification.ts';
+import { toGitError } from './gitErrorClassification.ts';
 
 export type BasisReplacement = Readonly<{
   ref: string;
@@ -12,22 +14,22 @@ export type BasisReplacement = Readonly<{
   archive: string;
 }>;
 
+export type RefAuthoritySnapshot = Readonly<{
+  prefix: string;
+  refs: ReadonlyMap<string, string>;
+}>;
+
 export type VerifiedBasisPublication = Readonly<{
   authority: ReadonlyMap<string, string>;
   replacements: readonly BasisReplacement[];
+  prefixes: readonly RefAuthoritySnapshot[];
 }>;
 
 /** Publishes verified derived refs beside their archives under one Git transaction. */
 export default class GitBasisRefPublication {
-  readonly #history: {
-    readonly plumbing: Pick<GitPlumbing, 'execute'>;
-    readRef(ref: string): Promise<string | null>;
-  };
+  readonly #history: Pick<GitTimelineHistoryAdapter, 'plumbing' | 'readRef' | 'readRefTargets'>;
 
-  constructor(history: {
-    readonly plumbing: Pick<GitPlumbing, 'execute'>;
-    readRef(ref: string): Promise<string | null>;
-  }) {
+  constructor(history: Pick<GitTimelineHistoryAdapter, 'plumbing' | 'readRef' | 'readRefTargets'>) {
     this.#history = history;
   }
 
@@ -45,7 +47,7 @@ export default class GitBasisRefPublication {
   }
 
   async publish(request: VerifiedBasisPublication): Promise<void> {
-    const commands = ['start'];
+    const commands: string[] = [];
     for (const [ref, oid] of request.authority) {
       requireStoredRef(ref, oid);
       commands.push(`verify ${ref} ${oid}`);
@@ -53,14 +55,29 @@ export default class GitBasisRefPublication {
     for (const replacement of request.replacements) {
       commands.push(...await this.#commandsFor(replacement));
     }
-    commands.push('prepare', 'commit', '');
     try {
-      await this.#history.plumbing.execute({ args: ['update-ref', '--no-deref', '--stdin'], input: commands.join('\n') });
+      await runPreparedGitRefTransaction({
+        plumbing: this.#history.plumbing, commands,
+        verifyAuthority: async () => await this.#verifyPrefixes(request.prefixes),
+      });
     } catch (error) {
       throw new PersistenceError('Could not publish the verified basis and its archive', PersistenceError.E_REF_IO, {
         cause: toGitError(error),
         context: { refs: request.replacements.map(({ ref }) => ref) },
       });
+    }
+  }
+
+  async #verifyPrefixes(prefixes: readonly RefAuthoritySnapshot[]): Promise<void> {
+    // One Git listing provides the namespace snapshot while existing authority refs are locked.
+    const refs = await this.#history.readRefTargets('refs/warp/');
+    for (const { prefix, refs: captured } of prefixes) {
+      const current = [...refs].filter(([ref]) => ref.startsWith(prefix));
+      if (current.length !== captured.size || current.some(([ref, sha]) => captured.get(ref) !== sha)) {
+        throw new PersistenceError('Authoritative refs changed during the verified rebuild', PersistenceError.E_REF_IO, {
+          context: { prefix },
+        });
+      }
     }
   }
 

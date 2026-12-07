@@ -13,7 +13,7 @@ import { openDefaultGitPlumbing } from '../../src/infrastructure/adapters/GitPlu
 import defaultCrypto from '../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
 import defaultCodec from '../../src/infrastructure/codecs/CborCodec.ts';
 import type { PropValue } from '../../src/domain/types/PropValue.ts';
-import { retainMigratedCheckpoint } from '../../src/infrastructure/adapters/CheckpointMaterializationRebuild.ts';
+import { retainMigratedCheckpoint } from '../migrations/v17.0.0/CheckpointMaterializationMigration.ts';
 import {
   decodeCheckpointMigrationMessage,
 } from '../migrations/v17.0.0/LegacyCheckpointCommitMessageCodec.ts';

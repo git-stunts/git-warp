@@ -10,7 +10,7 @@ import { LOCAL_REF_PREFIX } from '../../domain/utils/LocalRefLayout.ts';
 import { parseStrandBlob } from '../../domain/utils/parseStrandBlob.ts';
 import { buildStrandBraidsPrefix, buildStrandRef, buildStrandWritersPrefix } from '../../domain/utils/RefLayout.ts';
 import type StrandStorePort from '../../ports/StrandStorePort.ts';
-import type { BasisReplacement, VerifiedBasisPublication } from './GitBasisRefPublication.ts';
+import type { BasisReplacement, RefAuthoritySnapshot, VerifiedBasisPublication } from './GitBasisRefPublication.ts';
 import type GitConeRecordStoreAdapter from './GitConeRecordStoreAdapter.ts';
 import type GitTimelineHistoryAdapter from './GitTimelineHistoryAdapter.ts';
 
@@ -26,6 +26,7 @@ type StrandBasisAuthority = Readonly<{
   guards: Map<string, string>;
   base: Map<string, string>;
   overlays: Map<string, string>;
+  prefixes: readonly RefAuthoritySnapshot[];
   lamportCeiling: number | null;
 }>;
 
@@ -51,12 +52,14 @@ export default class GitConeStrandBasisRebuild {
     const strandIds = new Set([...prior.keys()].map((ref) => strandIdOf(prefix, ref)));
     const authority = new Map<string, string>();
     const replacements: BasisReplacement[] = [];
+    const prefixes: RefAuthoritySnapshot[] = [];
     for (const strandId of strandIds) {
       const result = await this.#prepareStrand({ ...options, prior, strandId });
       result.authority.forEach((sha, ref) => authority.set(ref, sha));
       replacements.push(...result.replacements);
+      prefixes.push(...result.prefixes);
     }
-    return { authority, replacements };
+    return { authority, replacements, prefixes };
   }
 
   async #prepareStrand(options: StrandRebuildRequest): Promise<VerifiedBasisPublication> {
@@ -77,7 +80,7 @@ export default class GitConeStrandBasisRebuild {
     ]) {
       replacements.push(await this.#stage({ ref, previous: prior.get(ref) ?? null, basis, archive: `${archive}/${role}` }));
     }
-    return { authority: authority.guards, replacements };
+    return { authority: authority.guards, replacements, prefixes: authority.prefixes };
   }
 
   async #stage({ ref, previous, basis, archive }: {
@@ -98,12 +101,12 @@ export default class GitConeStrandBasisRebuild {
       throw strandObstruction(strandId, 'Strand descriptor is missing or changed during capture');
     }
     const descriptor = readPinnedDescriptor({ lane, strandId, bytes });
-    const { guards, overlays } = await this.#captureOverlays(lane, strandId);
+    const { guards, overlays, prefixes } = await this.#captureOverlays(lane, strandId);
     guards.set(descriptorRef, revision);
-    return { guards, overlays, base: new Map(Object.entries(descriptor.frontier)), lamportCeiling: descriptor.lamportCeiling ?? null };
+    return { guards, overlays, prefixes, base: new Map(Object.entries(descriptor.frontier)), lamportCeiling: descriptor.lamportCeiling ?? null };
   }
 
-  async #captureOverlays(lane: string, strandId: string): Promise<Pick<StrandBasisAuthority, 'guards' | 'overlays'>> {
+  async #captureOverlays(lane: string, strandId: string): Promise<Pick<StrandBasisAuthority, 'guards' | 'overlays' | 'prefixes'>> {
     const writersPrefix = buildStrandWritersPrefix(lane, strandId);
     const braidsPrefix = buildStrandBraidsPrefix(lane, strandId);
     const [writers, braids] = await Promise.all([
@@ -118,7 +121,8 @@ export default class GitConeStrandBasisRebuild {
       const mint = braidMint(ref.slice(braidsPrefix.length), strandId);
       addOverlay(overlays, { mint, tip, strandId });
     }
-    return { guards: new Map([...writers, ...braids]), overlays };
+    return { guards: new Map([...writers, ...braids]), overlays,
+      prefixes: [{ prefix: writersPrefix, refs: writers }, { prefix: braidsPrefix, refs: braids }] };
   }
 }
 

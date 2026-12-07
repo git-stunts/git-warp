@@ -53,15 +53,6 @@ that the maintainer accepted for this release
 
 ### Breaking
 
-- Persisted patches and sync now refuse add dots owned by a writer other than
-  the patch author (`E_PATCH_FOREIGN_ADD_DOT`, [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
-  Gapped counters and cross-writer observations in removal operations remain valid.
-  A saved basis from before the ownership check gives
-  `E_DERIVED_BASIS_REBUILD_REQUIRED`. The explicit repair commands replay the
-  authoritative frontier, keep the original basis under a local archive ref,
-  and publish the verified replacement. See the
-  [v21 migration guide](docs/migrations/v21/README.md#rebuild-a-saved-basis).
-
 - Each terminal status of an Optic read is its own frozen receipt class
   ([#1052](https://github.com/git-stunts/git-warp/issues/1052), decision D3 on
   [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)).
@@ -1129,6 +1120,15 @@ that the maintainer accepted for this release
   and keeps every object readable ([#1100](https://github.com/git-stunts/git-warp/issues/1100)).
 
 ### Fixed
+
+- Persisted patches and sync now refuse add dots owned by a writer other than
+  the patch author (`E_PATCH_FOREIGN_ADD_DOT`, [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+  Gapped counters and cross-writer observations in removal operations remain valid.
+  A saved basis from before the ownership check gives
+  `E_DERIVED_BASIS_REBUILD_REQUIRED`. The explicit repair commands replay the
+  authoritative frontier, keep the original basis under a local archive ref,
+  and publish the verified replacement. See the
+  [v21 migration guide](docs/migrations/v21/README.md#rebuild-a-saved-basis).
 
 - The retained-write cost witness
   (`test/integration/application/RetentionCost.integration.test.ts`) no longer

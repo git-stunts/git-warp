@@ -12,7 +12,7 @@ import { computeAppliedVV } from '../../domain/services/state/CheckpointSerializ
 import { computeStateHash } from '../../domain/services/state/StateSerializer.ts';
 import { compareStrings } from '../../domain/utils/StringComparison.ts';
 import { LOCAL_REF_PREFIX } from '../../domain/utils/LocalRefLayout.ts';
-import { buildCheckpointRef, buildWriterRef } from '../../domain/utils/RefLayout.ts';
+import { buildCheckpointRef, buildWriterRef, buildWritersPrefix } from '../../domain/utils/RefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
 import type PatchJournalPort from '../../ports/PatchJournalPort.ts';
@@ -88,8 +88,9 @@ export default class GitCheckpointRebuild {
       provenanceIndex, materialization,
     }, this.#publication);
     await this.#requireVerifiedBasis({ graph, verified, frontier, stateHash });
+    const authority = new Map([...frontier].map(([writer, sha]) => [buildWriterRef(graph, writer), sha]));
     await this.#publication.publish({
-      authority: new Map([...frontier].map(([writer, sha]) => [buildWriterRef(graph, writer), sha])),
+      authority, prefixes: [{ prefix: buildWritersPrefix(graph), refs: authority }],
       replacements: [{
         ref: buildCheckpointRef(graph), previous, verified,
         archive: `${LOCAL_REF_PREFIX}/${graph}/basis-archive/checkpoint/${previous ?? 'none'}`,

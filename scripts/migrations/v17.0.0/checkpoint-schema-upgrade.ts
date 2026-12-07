@@ -25,7 +25,7 @@ import LegacyCheckpointStorageReader, {
   requireMigratableLegacyStorage,
 } from './LegacyCheckpointStorageReader.ts';
 import CheckpointSchemaUpgradeError from './CheckpointSchemaUpgradeError.ts';
-import { retainMigratedCheckpoint } from '../../../src/infrastructure/adapters/CheckpointMaterializationRebuild.ts';
+import { retainMigratedCheckpoint } from './CheckpointMaterializationMigration.ts';
 import {
   decodeCheckpointMigrationMessage,
 } from './LegacyCheckpointCommitMessageCodec.ts';
