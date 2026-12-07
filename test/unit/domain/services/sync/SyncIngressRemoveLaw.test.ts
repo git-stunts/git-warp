@@ -9,6 +9,8 @@
 
 import { describe, expect, it } from 'vitest';
 import { applySyncResponse } from '../../../../../src/domain/services/sync/SyncProtocol.ts';
+import { requireAdmittedSyncPatches } from '../../../../../src/domain/services/sync/SyncIngressAdmission.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { cloneState, createEmptyState, reducePatches } from '../../../../../src/domain/services/JoinReducer.ts';
 import { createFrontier } from '../../../../../src/domain/services/Frontier.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
@@ -127,6 +129,17 @@ describe('sync ingress refuses malformed removes', () => {
 });
 
 describe('sync ingress validates add-dot ownership', () => {
+  it('requires the response envelope and patch to name the same writer', () => {
+    const incoming = {
+      ...response(wirePatch([])),
+      patches: [{ writerId: 'different-writer', sha: SHA, patch: wirePatch([]) }],
+    };
+    const materializingError = captureError(() => applySyncResponse(incoming, createEmptyState(), createFrontier()));
+    const acceptOnlyError = captureError(() => requireAdmittedSyncPatches(incoming.patches, ReferenceAdmissionPolicy.CURRENT));
+    expect(materializingError).toMatchObject({ code: 'E_PATCH_WRITER_MISMATCH' });
+    expect(acceptOnlyError).toMatchObject({ code: 'E_PATCH_WRITER_MISMATCH' });
+  });
+
   it.each([
     { type: 'NodeAdd', node: 'transient' },
     { type: 'EdgeAdd', from: 'kept', to: 'transient', label: 'relates' },

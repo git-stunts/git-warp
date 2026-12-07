@@ -1,6 +1,7 @@
 import { Dot } from '../../domain/crdt/Dot.ts';
 import PatchError from '../../domain/errors/PatchError.ts';
 import { hydrateDecodedPatch } from '../../domain/services/PatchHydrator.ts';
+import requireAddDotOwnership from '../../domain/services/requireAddDotOwnership.ts';
 import Patch from '../../domain/types/Patch.ts';
 import decodeObservedWriteFrontier from './ObservedWriteFrontierDecoder.ts';
 import EntityAdmissionBoundary from '../../domain/types/EntityAdmissionBoundary.ts';
@@ -13,6 +14,7 @@ type DecodedRecord = { readonly [key: string]: unknown };
 /** Validates raw entity-admission metadata before entering domain hydration. */
 export function hydratePatchAtDecodeBoundary(decoded: unknown): Patch {
   const patch = hydrateDecodedPatch(decoded, readEntityAdmissionsFromPatch(decoded));
+  requireAddDotOwnership(patch);
   const observedFrontier = decodeObservedWriteFrontier(decoded);
   return observedFrontier === undefined ? patch : new Patch({ ...patch, observedFrontier });
 }
