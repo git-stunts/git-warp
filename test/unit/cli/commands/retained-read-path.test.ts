@@ -124,6 +124,21 @@ describe('retained CLI read path with real Git storage', () => {
     expect(observed.payload).toMatchObject({ readings: [{ value: 'admin' }] });
   });
 
+  it('explicitly rebuilds the lane cone without changing its writer ref', async () => {
+    const git = (...args: string[]): string => execFileSync('git', args, {
+      cwd: repository, encoding: 'utf8', timeout: 10_000,
+    }).trim();
+    const writer = 'refs/warp/events/writers/alice';
+    const writerTip = git('rev-parse', writer);
+
+    await expect(handleRepair({ options, args: ['--action', 'cone'] })).resolves.toMatchObject({
+      payload: { type: 'Repair', action: 'cone', lane: 'events', status: 'completed' },
+      exitCode: 0,
+    });
+    expect(git('rev-parse', writer)).toBe(writerTip);
+    expect(git('cat-file', '-t', 'refs/warp/events/cone/head')).toBe('tree');
+  });
+
   it.each([null, ''])('rejects an absent Lane (%s) before repair', async (lane) => {
     await expect(handleRepair({ options: { ...options, lane }, args: ['--action', 'materialization'] }))
       .rejects.toMatchObject({ message: '--lane <name> is required', code: 'E_USAGE', exitCode: 1 });

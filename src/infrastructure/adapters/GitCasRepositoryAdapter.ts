@@ -167,8 +167,8 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
     return this._createServices(request);
   }
 
-  /** Opens persistence for an explicit rebuild without loading a checkpoint into RuntimeHost. */
-  async createCheckpointRebuildServices(request: RuntimeStorageRequest): Promise<MigrationStorageServices> {
+  /** Opens persistence for an explicit rebuild without loading a saved basis into RuntimeHost. */
+  async createBasisRebuildServices(request: RuntimeStorageRequest): Promise<MigrationStorageServices> {
     this._assertOpen();
     await this._substrateVersionGate.ensure(request.timelineName);
     return this._createServices(request);

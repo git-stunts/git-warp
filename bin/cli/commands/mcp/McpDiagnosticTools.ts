@@ -4,7 +4,7 @@ import type Runtime from '../../../../src/application/Runtime.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import { toMcpJson } from '../../../presenters/V19Json.ts';
 import { closeCliStorages } from '../../shared.ts';
-import prepareMaterialization from '../MaterializationRepair.ts';
+import handleRepair from '../repair.ts';
 import handleSubstrateDoctor from '../doctor/index.ts';
 import handleSubstrateAudit from '../verify-audit.ts';
 import type { McpDomainTool } from './McpDomainTool.ts';
@@ -18,7 +18,7 @@ const LANE_SCHEMA = z.object({
 
 const REPAIR_SCHEMA = z.object({
   lane: z.string().min(1),
-  action: z.literal('materialization'),
+  action: z.enum(['materialization', 'cone']),
 }).strict();
 
 const AUDIT_SCHEMA = z.object({
@@ -49,15 +49,15 @@ async function doctor(
 }
 
 async function repair(
-  runtime: Runtime,
+  _runtime: Runtime,
   session: McpRuntimeSession,
   args: McpJsonObject,
 ): Promise<McpJsonValue> {
-  const { lane } = parseMcpToolInput(REPAIR_SCHEMA, args);
-  await runtime.lane(lane);
-  return await runSubstrateDiagnostic(async () =>
-    toMcpJson(await prepareMaterialization(session.cliOptions(lane), lane)),
-  );
+  const { lane, action } = parseMcpToolInput(REPAIR_SCHEMA, args);
+  return await runSubstrateDiagnostic(async () => {
+    const result = await handleRepair({ options: session.cliOptions(lane), args: ['--action', action] });
+    return toMcpJson(result.payload);
+  });
 }
 
 async function audit(

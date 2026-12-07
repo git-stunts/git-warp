@@ -33,7 +33,7 @@ export async function rebuildObsoleteCheckpoint(
     throw new PersistenceError('Verified checkpoint repair requires Git storage', 'E_CHECKPOINT_REBUILD_STORAGE');
   }
   const { codec, crypto, commitMessageCodec } = getDefaultRuntimeHostNodePorts();
-  const services = await runtimeStorage.createCheckpointRebuildServices({
+  const services = await runtimeStorage.createBasisRebuildServices({
     timelineName: lane, codec, crypto, commitMessageCodec,
   });
   const frontier = new Map<string, string>();

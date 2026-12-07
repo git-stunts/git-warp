@@ -102,6 +102,28 @@ npx git-warp-v20-to-v21 --repo ./team-repo --check
 A fresh v20.0.0 open of a migrated graph is refused with
 `E_SUBSTRATE_VERSION_UNSUPPORTED`.
 
+## Rebuild a saved basis
+
+A patch author can add only dots owned by that writer. Gaps between its counters
+are valid. A remove can still observe dots owned by other writers. Persisted
+patch decoding and sync both enforce the ownership rule. A refused add gives
+`E_PATCH_FOREIGN_ADD_DOT` and identifies the writer and dot.
+
+Saved views from before this check give `E_DERIVED_BASIS_REBUILD_REQUIRED`.
+Bounded reads never start a history scan to rebuild an old basis. Run the
+explicit repair for the affected lane from inside the repository:
+
+```bash
+git warp repair --lane <name> --action materialization
+git warp repair --lane <name> --action cone
+```
+
+Use `materialization` for the lane checkpoint and `cone` for the live cone and
+its retained bases. Repair starts at authoritative writer history. It updates
+the live basis and archives the prior basis in one Git transaction after replay
+and frontier verification succeed. Writer refs and custody evidence are left
+in place. A refusal or an interrupted replay leaves the old refs in place.
+
 ## Duplicate dots
 
 v21.0.0 has no supported repair for duplicate dots. No package entry point and

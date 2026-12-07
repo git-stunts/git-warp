@@ -117,7 +117,8 @@ export const V19_MCP_CAPABILITIES = [
         "action": {
           "type": "string",
           "enum": [
-            "materialization"
+            "materialization",
+            "cone"
           ]
         }
       },

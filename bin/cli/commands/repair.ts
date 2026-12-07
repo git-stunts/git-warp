@@ -5,6 +5,7 @@ import { parseCommandArgs } from '../infrastructure.ts';
 import type { CliOptions } from '../types.ts';
 import { openRequiredLane, requireLaneName, withRuntime } from '../v19/V19Runtime.ts';
 import { stableStringify } from '../../presenters/json.ts';
+import repairCone from './ConeRepair.ts';
 import prepareMaterialization, { rebuildObsoleteCheckpoint, type MaterializationRepairPayload } from './MaterializationRepair.ts';
 
 const REPAIR_OPTIONS = {
@@ -12,7 +13,7 @@ const REPAIR_OPTIONS = {
 };
 
 const REPAIR_SCHEMA = z.object({
-  action: z.literal('materialization'),
+  action: z.enum(['materialization', 'cone']),
 });
 
 export default async function handleRepair({
@@ -26,9 +27,13 @@ export default async function handleRepair({
   readonly human: string;
   readonly exitCode: number;
 }> {
-  parseCommandArgs(args, REPAIR_OPTIONS, REPAIR_SCHEMA);
+  const { values: { action } } = parseCommandArgs(args, REPAIR_OPTIONS, REPAIR_SCHEMA);
   return await withRuntime(options, async (runtime, storage) => {
     const name = requireLaneName(options.lane);
+    if (action === 'cone') {
+      const payload = await repairCone(storage, name);
+      return { payload, human: stableStringify(payload), exitCode: 0 };
+    }
     let payload: MaterializationRepairPayload;
     try {
       await openRequiredLane(runtime, name);
