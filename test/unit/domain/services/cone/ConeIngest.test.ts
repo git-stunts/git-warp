@@ -16,6 +16,7 @@ import ConeOwnedReferenceObstruction from '../../../../../src/domain/services/co
 import ConeReader from '../../../../../src/domain/services/cone/ConeReader.ts';
 import ConeSharedDotObstruction from '../../../../../src/domain/services/cone/ConeSharedDotObstruction.ts';
 import ConeWriterDivergedObstruction from '../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
+import ConeWriterPosition from '../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import ConeWriterPatches from '../../../../../src/domain/services/cone/ConeWriterPatches.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
@@ -188,7 +189,9 @@ describe('ConeIngest.advanceCaptured', () => {
   it('keeps the captured seed mark when an open fold publishes an advanced basis', async () => {
     const { store, feed } = fixture();
     const empty = ConeBasis.empty();
-    store.forceHead(HEAD_OF_LANE, new ConeBasis(empty.root, empty.frontier, ConeOwnedReferenceMark.HELD));
+    const seed = feed.append('w1', []);
+    const frontier = empty.frontier.advanced('w1', new ConeWriterPosition(seed.sha, seed.patch.lamport));
+    store.forceHead(HEAD_OF_LANE, new ConeBasis(empty.root, frontier, ConeOwnedReferenceMark.HELD));
     feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
     const capture = await captureMemoryConeBasis(LANE, store, feed);
     const admission = ReferenceAdmissionPolicy.of(OwnedReferenceActivation.forState({ open: true }));

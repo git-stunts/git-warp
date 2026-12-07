@@ -104,8 +104,9 @@ function setup(access: Pick<WarpAccessPort, 'authorizeRead'>, hidden = 0, exclus
   const store = new InMemoryConeRecordStore();
   const patches = feed(hidden, exclusion);
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: patches });
+  const ready = basis.advance().then(() => basis);
   let opened = 0;
-  const executor = new ConeReadExecutor({ graph: 'graph', access, captureTraversal: async () => await captureMemoryConeBasis('graph', store, patches), cone: async () => { opened += 1; return await Promise.resolve(basis); } });
+  const executor = new ConeReadExecutor({ graph: 'graph', access, captureTraversal: async () => { await ready; return await captureMemoryConeBasis('graph', store, patches); }, cone: async () => { opened += 1; return await ready; } });
   return { executor, opened: () => opened };
 }
 
@@ -230,9 +231,10 @@ describe('ConeReadExecutor authorizes the whole traversal aperture', () => {
     expect(opened()).toBe(0);
   });
 
-  it('reports an unavailable basis when a fold cannot reach the authorized tip', async () => {
+  it('refuses a captured writer prefix when no verified seed exists', async () => {
     const store = new InMemoryConeRecordStore();
-    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: new MemoryConeFeed('graph') });
+    const feed = new MemoryConeFeed('graph');
+    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
     const access = new Access();
     const capture = await CapturedConeBasis.of(new NodeCryptoAdapter(), 'graph', {
       seedRevision: null, tips: new Map([['w1', 'f'.repeat(40)]]),
@@ -242,8 +244,9 @@ describe('ConeReadExecutor authorizes the whole traversal aperture', () => {
     const { readings, receipt } = await page(executor, question(aperture({ maxDepth: 2 })));
 
     expect(readings).toEqual([]);
-    expect(receipt).toMatchObject({ status: 'failed', cause: CAPTURE_UNAVAILABLE, records: 0 });
+    expect(receipt).toMatchObject({ status: 'failed', cause: 'E_DERIVED_BASIS_REBUILD_REQUIRED', records: 0 });
     expect(access.asked[0]?.revision).toBe(capture.identity);
+    expect(feed.ranges).toEqual([]);
   });
 
   it('shows the port the origin, maxDepth, direction and labels on every page, including resumes', async () => {

@@ -45,7 +45,7 @@ function createFixture(decision: WarpReadGrant | WarpAccessDenied) {
   const feed = new MemoryConeFeed(LANE);
   const cone = ConeLaneBasis.ofLane({ store, feed, lane: LANE });
   const access = new StaticReadAccess(decision);
-  const executor = new ConeReadExecutor({ graph: 'graph-1', access, cone: async () => await Promise.resolve(cone) });
+  const executor = new ConeReadExecutor({ graph: 'graph-1', access, cone: async () => { await cone.advance(); return cone; } });
   return { store, feed, cone, access, executor };
 }
 
@@ -101,8 +101,10 @@ describe('ConeReadExecutor', () => {
   });
 
   it('reports failed with repair hints when cone basis is obstructed', async () => {
-    const { feed, executor } = createFixture(grant);
+    const { feed, cone, executor } = createFixture(grant);
     feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1))]);
+    await cone.advance();
+    feed.append('alice', []);
     feed.diverged.add('alice');
 
     const observation = await executor.read({

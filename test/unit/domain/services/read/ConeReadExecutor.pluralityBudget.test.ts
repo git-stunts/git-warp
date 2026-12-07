@@ -47,6 +47,7 @@ class Access extends WarpAccessPort {
 
 async function read(feed: MemoryConeFeed, bytes: number): Promise<{ readonly readings: OpticReading[]; readonly receipt: OpticReceipt }> {
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed });
+  await basis.advance();
   const executor = new ConeReadExecutor({ graph: 'graph', access: new Access(bytes), cone: async () => await Promise.resolve(basis) });
   const observation = await executor.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: QUESTION });
   const readings: OpticReading[] = [];

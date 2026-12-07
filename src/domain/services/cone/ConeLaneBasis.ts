@@ -87,6 +87,11 @@ export default class ConeLaneBasis {
     return (await this.refresh()).settled();
   }
 
+  /** Advances a bounded read without implicitly rebuilding a writer prefix. */
+  async advanceForRead(): Promise<ConeBasis | ConeObstruction> {
+    return (await this.#ingest.advanceForRead()).settled();
+  }
+
   /** Advances to a traversal's captured metadata without refreshing its tips. */
   async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
     return await this.#ingest.advanceCaptured(capture);

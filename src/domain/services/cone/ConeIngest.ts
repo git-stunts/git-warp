@@ -1,4 +1,5 @@
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
+import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
@@ -20,11 +21,14 @@ import ConeOwnedReferenceMark from './ConeOwnedReferenceMark.ts';
 import ConeOwnedReferenceObstruction from './ConeOwnedReferenceObstruction.ts';
 import ConeWriterDivergedObstruction from './ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from './ConeWriterPosition.ts';
+import LaneConeScope from './LaneConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** Publication attempts before an advance reports contention. */
 export const CONE_INGEST_ATTEMPTS = 4;
+
+type ConeAdvanceMode = 'authority' | 'bounded-read';
 
 type WriterFold = Readonly<{
   readonly behind: ReadonlyArray<readonly [string, string]>;
@@ -76,8 +80,17 @@ export default class ConeIngest {
 
   /** Folds every patch new since the published frontier. */
   async advance(): Promise<ConeIngestOutcome> {
+    return await this.#advance('authority');
+  }
+
+  /** Advances from a verified basis without replaying any previously unfolded writer prefix. */
+  async advanceForRead(): Promise<ConeIngestOutcome> {
+    return await this.#advance('bounded-read');
+  }
+
+  async #advance(mode: ConeAdvanceMode): Promise<ConeIngestOutcome> {
     for (let attempt = 0; attempt < this.#attempts; attempt += 1) {
-      const outcome = await this.#attemptAdvance();
+      const outcome = await this.#attemptAdvance(mode);
       if (outcome !== null) {
         return outcome;
       }
@@ -144,7 +157,9 @@ export default class ConeIngest {
 
   async #foldCaptured(capture: CapturedConeBasis, basis: ConeBasis, stored: StoredConeBasis | null): Promise<ConeBasis | ConeObstruction> {
     const session = this.#session(basis);
-    const progress = await this.#foldWriters(session, basis, { behind: writersBehind(basis.frontier, capture.writerTips()) });
+    const behind = writersBehind(basis.frontier, capture.writerTips());
+    this.#requireFoldedWriters(basis, behind);
+    const progress = await this.#foldWriters(session, basis, { behind });
     if (progress instanceof ConeObstruction) {
       return progress;
     }
@@ -162,7 +177,7 @@ export default class ConeIngest {
    * falls back to a full advance, which also folds the patch.
    */
   async foldCommitted(entry: PatchEntry, parentSha: string | null): Promise<ConeIngestOutcome> {
-    const read = await this.#readBasis();
+    const read = await this.#readBasis('authority');
     return read instanceof ConeObstruction ? new ConeIngestObstructed(read) : await this.#foldOnto(read, { entry, parentSha });
   }
 
@@ -192,13 +207,20 @@ export default class ConeIngest {
    * admission is closed (#1310), before any record is read, so no advance,
    * read or write goes on over it.
    */
-  async #readBasis(): Promise<{ readonly stored: StoredConeBasis | null; readonly basis: ConeBasis } | ConeObstruction> {
+  async #readBasis(mode: ConeAdvanceMode): Promise<{ readonly stored: StoredConeBasis | null; readonly basis: ConeBasis } | ConeObstruction> {
     const stored = await this.#store.readBasis(this.#scope.head);
     if (stored !== null) {
       return this.#markObstruction(stored.basis) ?? { stored, basis: stored.basis };
     }
-    const seed = await this.#scope.seed();
+    const seed = mode === 'bounded-read' ? this.#boundedEmptySeed() : await this.#scope.seed();
     return seed instanceof ConeObstruction ? seed : { stored: null, basis: seed };
+  }
+
+  #boundedEmptySeed(): ConeBasis {
+    if (!(this.#scope instanceof LaneConeScope)) {
+      throw new DerivedBasisRebuildRequiredError(this.#scope.head.ref());
+    }
+    return ConeBasis.empty();
   }
 
   #markObstruction(basis: ConeBasis): ConeOwnedReferenceObstruction | null {
@@ -209,13 +231,14 @@ export default class ConeIngest {
     return refusal === null ? null : new ConeOwnedReferenceObstruction(refusal);
   }
 
-  async #attemptAdvance(): Promise<ConeIngestOutcome | null> {
-    const read = await this.#readBasis();
+  async #attemptAdvance(mode: ConeAdvanceMode): Promise<ConeIngestOutcome | null> {
+    const read = await this.#readBasis(mode);
     if (read instanceof ConeObstruction) {
       return new ConeIngestObstructed(read);
     }
     const { stored, basis } = read;
     const behind = writersBehind(basis.frontier, await this.#scope.tips(this.#feed));
+    if (mode === 'bounded-read') { this.#requireFoldedWriters(basis, behind); }
     if (behind.length === 0) {
       return new ConeIngestCurrent(stored, basis);
     }
@@ -225,6 +248,12 @@ export default class ConeIngest {
       return new ConeIngestObstructed(progress);
     }
     return await this.#publish({ session, stored, progress, from: basis });
+  }
+
+  #requireFoldedWriters(basis: ConeBasis, behind: WriterFold['behind']): void {
+    if (behind.some(([writer]) => basis.frontier.position(writer) === null)) {
+      throw new DerivedBasisRebuildRequiredError(this.#scope.head.ref());
+    }
   }
 
   async #foldWriters(session: ConeFoldSession, basis: ConeBasis, { behind, validateEntry }: WriterFold): Promise<Progress | ConeObstruction> {

@@ -104,6 +104,20 @@ describe('ConeReadExecutor operational failures', () => {
     expect(await collected(observation)).toEqual([]);
   });
 
+  it('refuses a cold writer history before a bounded read opens any patch range', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed('graph');
+    feed.append('w1', []);
+    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
+    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: async () => basis });
+
+    const observation = await executor.read(REQUEST);
+
+    expect(await collected(observation)).toEqual([]);
+    expect(await observation.receipt).toMatchObject({ status: 'failed', cause: 'E_DERIVED_BASIS_REBUILD_REQUIRED', records: 0 });
+    expect(feed.ranges).toEqual([]);
+  });
+
   it('returns the rebuild obstruction without readings or charges when the basis is obsolete', async () => {
     const store = new (class extends InMemoryConeRecordStore {
       override readBasis(): Promise<StoredConeBasis | null> {

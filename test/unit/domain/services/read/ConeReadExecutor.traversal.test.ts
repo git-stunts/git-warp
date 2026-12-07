@@ -90,7 +90,8 @@ function graph(edges: readonly string[], extra: readonly PatchOp[] = []): Memory
 function setup(feed: MemoryConeFeed, access: Access = new Access()): ConeReadExecutor {
   const store = new InMemoryConeRecordStore();
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
-  return new ConeReadExecutor({ graph: 'graph', access, captureTraversal: async () => await captureMemoryConeBasis('graph', store, feed), cone: async () => await Promise.resolve(basis) });
+  const ready = basis.advance().then(() => basis);
+  return new ConeReadExecutor({ graph: 'graph', access, captureTraversal: async () => { await ready; return await captureMemoryConeBasis('graph', store, feed); }, cone: async () => await ready });
 }
 
 function traversal(bounds: { readonly maxDepth: number; readonly direction?: TraversalDirection; readonly labels?: readonly string[] }, size = 100, origin = 'a'): TraversalQuestion {

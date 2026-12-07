@@ -80,7 +80,8 @@ type Page = { readonly readings: OpticEdgeReading[]; readonly receipt: OpticRece
 
 function over(feed: MemoryConeFeed, store = new WatchedStore(), access = new Access()): ConeReadExecutor {
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
-  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await Promise.resolve(basis) });
+  const ready = basis.advance().then(() => basis);
+  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await ready });
 }
 
 async function page(executor: ConeReadExecutor, question: EdgesAroundQuestion, continuation: PageContinuation | null = null): Promise<Page> {
@@ -190,10 +191,12 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     for (const [first, second] of [[['alice', alice], ['bob', bob]], [['bob', bob], ['alice', alice]]] as const) {
       const feed = new MemoryConeFeed('graph');
       feed.append('origin', [new NodeAdd('h', new Dot('origin', 1))]);
-      const executor = over(feed);
+      const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new WatchedStore(), feed });
       feed.append(first[0], [...first[1]]);
-      await page(executor, new EdgesAroundQuestion('h'));
+      await basis.advance();
       feed.append(second[0], [...second[1]]);
+      await basis.advance();
+      const executor = new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => basis });
       orders.push(names((await page(executor, new EdgesAroundQuestion('h'))).readings));
     }
 
