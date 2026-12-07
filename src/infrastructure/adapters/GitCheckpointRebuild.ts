@@ -81,7 +81,7 @@ export default class GitCheckpointRebuild {
     { graph, verified, frontier, stateHash }: {
       readonly graph: string;
       readonly verified: string;
-      readonly frontier: ReadonlyMap<string, string>;
+      readonly frontier: Map<string, string>;
       readonly stateHash: string;
     },
   ): Promise<void> {
