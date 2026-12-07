@@ -779,10 +779,8 @@ function replaceMember(
   path: string,
   handle: string,
 ): readonly [string, string][] {
-  return members.map(([candidate, existing]) => [
-    candidate,
-    candidate === path ? handle : existing,
-  ]);
+  return members.map(([candidate, existing]) =>
+    memberEntry(candidate, candidate === path ? handle : existing));
 }
 
 function renameMember(
