@@ -1,3 +1,5 @@
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../state/DerivedBasisAdmissionEpoch.ts';
+import { currentSnapshotId, requireCurrentSnapshotAdmission } from '../state/SnapshotAdmission.ts';
 /**
  * CheckpointController — snapshot lifecycle, GC, and coverage anchoring.
  *
@@ -132,6 +134,7 @@ export default class CheckpointController {
     if (stateCache !== null) {
       const exactSnapshot = await stateCache.getExact(coordinate);
       if (exactSnapshot !== null) {
+        requireCurrentSnapshotAdmission(exactSnapshot);
         const pinned = exactSnapshot.retention === 'pinned'
           ? exactSnapshot
           : await stateCache.pin(exactSnapshot.snapshotId);
@@ -259,13 +262,15 @@ export default class CheckpointController {
     coordinate: WarpStateCoordinate;
   }): Promise<WarpStateSnapshotRecord> {
     const stateHash = await this._computeStateHash(params.state, params.coordinate);
+    const snapshotId = currentSnapshotId(stateHash);
     return {
-      snapshotId: `snapshot:${stateHash}`,
+      snapshotId,
+      basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
       coordinate: params.coordinate,
       retention: 'evictable',
       provenancePosture: 'degraded',
       stateHash,
-      payloadRef: `snapshot:${stateHash}`,
+      payloadRef: snapshotId,
       createdAt: 'checkpoint-create',
       state: params.state,
     };
@@ -307,6 +312,7 @@ export default class CheckpointController {
     if (stateCache !== null) {
       const snapshotHead = await stateCache.resolveCheckpointHead(h._graphName);
       if (snapshotHead !== null && snapshotHead.state !== undefined) {
+        requireCurrentSnapshotAdmission(snapshotHead);
         admission.requireState(snapshotHead.state.references);
         return {
           state: snapshotHead.state,

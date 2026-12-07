@@ -1,3 +1,4 @@
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import PatchCollector, {
@@ -204,6 +205,7 @@ class ExactSnapshotCache extends WarpStateCachePort {
     state.nodeAlive.add('snapshot-node', Dot.create('snapshot', 1));
     return Promise.resolve({
       snapshotId: 'snapshot',
+      basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
       coordinate: { frontier: coordinate.frontier(), ceiling: null },
       retention: 'evictable',
       provenancePosture: 'degraded',

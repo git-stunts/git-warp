@@ -1,3 +1,4 @@
+import { requireCurrentSnapshotAdmission } from '../state/SnapshotAdmission.ts';
 import AdjacencyMap from '../../capabilities/AdjacencyMap.ts';
 import { ProvenanceIndex } from '../provenance/ProvenanceIndex.ts';
 import { buildAdjacency, maxObservedLamportInState } from './MaterializeHelpers.ts';
@@ -36,6 +37,7 @@ export function canUseSnapshot(
   if (!snapshotHasState(snapshot)) {
     return false;
   }
+  requireCurrentSnapshotAdmission(snapshot);
   return receiptsAllowSnapshot(snapshot, options);
 }
 
@@ -48,6 +50,7 @@ export function snapshotToMaterializeResult(
   snapshot: UsableSnapshotRecord,
   admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
 ): MaterializeResult {
+  requireCurrentSnapshotAdmission(snapshot);
   admission.requireState(snapshot.state.references);
   const adjacency = buildAdjacency(snapshot.state);
   return {

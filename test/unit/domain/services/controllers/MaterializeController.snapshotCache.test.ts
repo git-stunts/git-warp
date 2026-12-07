@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import MaterializeController from '../../../../../src/domain/services/controllers/MaterializeController.ts';
 import { createEmptyState } from '../../../../../src/domain/services/JoinReducer.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import type { CheckpointData, PatchWithSha } from '../../../../../src/domain/capabilities/PatchCollector.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
@@ -14,6 +15,7 @@ type Coordinate = {
 
 type SnapshotRecord = {
   snapshotId: string;
+  basisAdmissionEpoch?: string;
   coordinate: Coordinate;
   state: ReturnType<typeof createEmptyState>;
   retention: 'evictable' | 'pinned';
@@ -46,6 +48,7 @@ function snapshotRecord(
 ): SnapshotRecord {
   return {
     snapshotId,
+    basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     coordinate,
     state: createEmptyState(),
     retention: 'evictable',
@@ -150,6 +153,20 @@ function createControllerFixtures() {
 }
 
 describe('MaterializeController — unified snapshot cache', () => {
+  it.each(['getExact', 'getBestCompatiblePredecessor'] as const)(
+    'refuses a saved state from before ownership admission through %s without replay',
+    async (lookup) => {
+      const { controller, stateCache, patches } = createControllerFixtures();
+      const { basisAdmissionEpoch: _currentEpoch, ...prior } = snapshotRecord('older', {
+        frontier: new Map([['writer-1', 'tip-7']]), ceiling: null,
+      }, 'full');
+      stateCache[lookup].mockResolvedValue(prior);
+      await expect(controller.materialize()).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+      expect(patches.loadCheckpoint).not.toHaveBeenCalled();
+      expect(patches.streamForFrontierSinceCoordinate).not.toHaveBeenCalled();
+    },
+  );
+
   it('materializes live state with default options when called without arguments', async () => {
     const { controller, patches } = createControllerFixtures();
 
@@ -241,7 +258,7 @@ describe('MaterializeController — unified snapshot cache', () => {
     expect(patches.collectForFrontier).toHaveBeenCalledWith(target.frontier, null);
     expect(stateCache.put).toHaveBeenCalledWith(
       expect.objectContaining({
-        snapshotId: 'snapshot:state-hash-1',
+        snapshotId: `snapshot:${DERIVED_BASIS_ADMISSION_EPOCH}:state-hash-1`,
         coordinate: target,
         retention: 'evictable',
         provenancePosture: 'degraded',
