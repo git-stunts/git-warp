@@ -4,14 +4,14 @@ import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import { validateRef } from './adapterValidation.ts';
 import { type GitPlumbing, toGitError } from './gitErrorClassification.ts';
 
-type BasisReplacement = Readonly<{
+export type BasisReplacement = Readonly<{
   ref: string;
   previous: string | null;
   verified: string;
   archive: string;
 }>;
 
-type VerifiedBasisPublication = Readonly<{
+export type VerifiedBasisPublication = Readonly<{
   authority: ReadonlyMap<string, string>;
   replacements: readonly BasisReplacement[];
 }>;

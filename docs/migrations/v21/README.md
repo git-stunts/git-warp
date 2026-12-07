@@ -119,7 +119,7 @@ git warp repair --lane <name> --action cone
 ```
 
 Use `materialization` for the lane checkpoint and `cone` for the live cone and
-its retained bases. Repair starts at authoritative writer history. It updates
+its retained bases and saved strand cones. Repair starts at authoritative writer history. It updates
 the live basis and archives the prior basis in one Git transaction after replay
 and frontier verification succeed. Writer refs and custody evidence are left
 in place. A refusal or an interrupted replay leaves the old refs in place.

@@ -31,6 +31,7 @@ export default async function repairCone(
   });
   await new GitConeLaneBasisRebuild({
     history: persistence,
+    strands: services.strands,
     store: new GitConeRecordStoreAdapter({ history: persistence, codec, random }),
     feed: new GitConePatchFeedAdapter({ history: persistence, journal: services.patchJournal, commitMessageCodec }),
   }).run(lane);

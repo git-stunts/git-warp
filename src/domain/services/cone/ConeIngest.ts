@@ -24,6 +24,11 @@ import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 /** Publication attempts before an advance reports contention. */
 export const CONE_INGEST_ATTEMPTS = 4;
 
+type WriterFold = Readonly<{
+  readonly behind: ReadonlyArray<readonly [string, string]>;
+  readonly validateEntry?: (entry: PatchEntry) => void;
+}>;
+
 type Progress = { readonly frontier: ConeFrontier; readonly folded: number; readonly ownedReferences: ConeOwnedReferenceMark };
 
 /**
@@ -80,10 +85,34 @@ export default class ConeIngest {
 
   /** Replays a fixed frontier from authoritative patches without opening or publishing a saved basis. */
   async rebuildFromAuthority(tips: ReadonlyMap<string, string>): Promise<ConeBasis | ConeObstruction> {
-    const requested = new Map(tips);
-    const basis = ConeBasis.empty();
+    return await this.#replay(ConeBasis.empty(), new Map(tips));
+  }
+
+  /** Rebuilds the pinned lane prefix first, then folds all strand and braid chains on it. */
+  async rebuildStrandFromAuthority(
+    { baseTips, overlayTips, lamportCeiling }: {
+      readonly baseTips: ReadonlyMap<string, string>;
+      readonly overlayTips: ReadonlyMap<string, string>;
+      readonly lamportCeiling: number | null;
+    },
+  ): Promise<Readonly<{ base: ConeBasis; head: ConeBasis }> | ConeObstruction> {
+    const validateEntry = lamportCeiling === null ? undefined : requireCapturedCeiling(lamportCeiling);
+    const base = await this.#replay(ConeBasis.empty(), new Map(baseTips), validateEntry);
+    if (base instanceof ConeObstruction) {
+      return base;
+    }
+    const head = await this.#replay(base, new Map([...baseTips, ...overlayTips]));
+    return head instanceof ConeObstruction ? head : { base, head };
+  }
+
+  async #replay(
+    basis: ConeBasis, requested: ReadonlyMap<string, string>, validateEntry?: (entry: PatchEntry) => void,
+  ): Promise<ConeBasis | ConeObstruction> {
     const session = this.#session(basis);
-    const progress = await this.#foldWriters(session, basis, writersBehind(basis.frontier, requested));
+    const progress = await this.#foldWriters(session, basis, {
+      behind: writersBehind(basis.frontier, requested),
+      ...(validateEntry === undefined ? {} : { validateEntry }),
+    });
     if (progress instanceof ConeObstruction) {
       return progress;
     }
@@ -161,17 +190,17 @@ export default class ConeIngest {
       return new ConeIngestCurrent(stored, basis);
     }
     const session = this.#session(basis);
-    const progress = await this.#foldWriters(session, basis, behind);
+    const progress = await this.#foldWriters(session, basis, { behind });
     if (progress instanceof ConeObstruction) {
       return new ConeIngestObstructed(progress);
     }
     return await this.#publish({ session, stored, progress, from: basis });
   }
 
-  async #foldWriters(session: ConeFoldSession, basis: ConeBasis, behind: ReadonlyArray<readonly [string, string]>): Promise<Progress | ConeObstruction> {
+  async #foldWriters(session: ConeFoldSession, basis: ConeBasis, { behind, validateEntry }: WriterFold): Promise<Progress | ConeObstruction> {
     let progress = startOf(basis);
     for (const [writerId, tipSha] of behind) {
-      const next = await this.#foldWriter(session, progress, { writerId, tipSha });
+      const next = await this.#foldWriter(session, progress, { writerId, tipSha, validateEntry });
       if (next instanceof ConeObstruction) {
         return next;
       }
@@ -183,13 +212,14 @@ export default class ConeIngest {
   async #foldWriter(
     session: ConeFoldSession,
     progress: Progress,
-    writer: { readonly writerId: string; readonly tipSha: string },
+    writer: { readonly writerId: string; readonly tipSha: string; readonly validateEntry: ((entry: PatchEntry) => void) | undefined },
   ): Promise<Progress | ConeObstruction> {
     const fromSha = foldedSha(progress.frontier, writer.writerId);
     const range = await this.#feed.patchesAfter(this.#scope.head.lane, writer.writerId, { fromSha, toSha: writer.tipSha });
     if (range instanceof ConeWriterDivergedObstruction) {
       return range;
     }
+    if (writer.validateEntry !== undefined) { range.entries.forEach(writer.validateEntry); }
     return await this.#foldEntries(session, progress, range.entries);
   }
 
@@ -247,4 +277,14 @@ function writersBehind(frontier: ConeFrontier, tips: ReadonlyMap<string, string>
   return [...tips]
     .filter(([writerId, tipSha]) => foldedSha(frontier, writerId) !== tipSha)
     .sort(([left], [right]) => compareStrings(left, right));
+}
+
+function requireCapturedCeiling(ceiling: number): (entry: PatchEntry) => void {
+  return (entry) => {
+    if (entry.patch.lamport > ceiling) {
+      throw new ConeRecordError('Pinned frontier exceeds its captured Lamport ceiling', {
+        code: 'E_CONE_REBUILD_FRONTIER', context: { sha: entry.sha, ceiling },
+      });
+    }
+  };
 }

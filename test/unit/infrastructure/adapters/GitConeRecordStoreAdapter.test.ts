@@ -1,3 +1,8 @@
+import { buildStrandRef, buildStrandWriterRef, buildWriterRef } from '../../../../src/domain/utils/RefLayout.ts';
+import { textEncode } from '../../../../src/domain/utils/bytes.ts';
+import MintId from '../../../../src/domain/crdt/MintId.ts';
+import PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
+import Patch from '../../../../src/domain/types/Patch.ts';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -29,6 +34,10 @@ import { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlo
 import { entryOfChunk, writerChunks } from '../../../helpers/selectionLeafChunks.ts';
 
 const LANE = 'events';
+
+function testPatch(writer: string, sha: string): PatchEntry {
+  return new PatchEntry({ sha, patch: new Patch({ writer, lamport: 1, context: {}, ops: [] }) });
+}
 
 /** The envelope plumbing's own classifier throws when a Git command meets a held lock file. */
 function locked(): GitRepositoryLockedError {
@@ -253,13 +262,74 @@ describe('GitConeRecordStoreAdapter', () => {
     const retainedRef = `refs/warp/${LANE}/cone/retained`;
     const priorRing = await history.readRef(retainedRef);
 
-    await new GitConeLaneBasisRebuild({ history, store, feed }).run(LANE);
+    await new GitConeLaneBasisRebuild({ history, store, feed, strands: { readDescriptor: async () => null } }).run(LANE);
 
     const archive = `refs/warp-local/${LANE}/basis-archive/cone`;
     expect(await history.readRef(`${archive}/head/${original.revision}`)).toBe(original.revision);
     expect(await history.readRef(`${archive}/retained/${priorRing ?? ''}`)).toBe(priorRing);
     expect((await store.readBasis(HEAD_OF_LANE))?.basis.equals(ConeBasis.empty())).toBe(true);
     expect((await store.readRetainedBases(LANE)).map(({ basis }) => basis.frontier.entries())).toEqual([[]]);
+  });
+
+  it.each(['stable', 'advanced'])('rebuilds pinned strand bases only while their authoritative refs are %s', async (authority) => {
+    const { history, store } = await fixture();
+    const strandId = 'a'.repeat(64);
+    const overlayWriter = MintId.strand('w1', strandId).encode();
+    const baseHead = ConeBasisHead.forStrandBase(LANE, strandId);
+    const strandHead = ConeBasisHead.forStrand(LANE, strandId);
+    const oldBase = await store.publishBasis(baseHead, ConeBasis.empty(), null);
+    const oldHead = await store.publishBasis(strandHead, ConeBasis.empty(), null);
+    const parentTip = await history.writeBlob('parent writer fixture');
+    const overlayTip = await history.writeBlob('strand writer fixture');
+    const descriptor = textEncode(JSON.stringify({
+      schemaVersion: 2, strandId, name: 'draft', graphName: LANE, createdAt: 'fixture', updatedAt: 'fixture', owner: 'w1',
+      genesis: { lane: LANE, creator: 'w1', name: 'draft', base: 'base', occurrence: 1 }, lease: { expiresAt: null },
+      baseObservation: { coordinateVersion: 'fixture', frontier: { w1: parentTip }, frontierDigest: 'base', lamportCeiling: 1 },
+      overlay: { overlayId: overlayWriter, kind: 'overlay', headPatchSha: null, patchCount: 0 },
+      materialization: { cacheAuthority: 'derived' },
+    }));
+    const descriptorTip = await history.writeBlob(descriptor);
+    const descriptorRef = buildStrandRef(LANE, strandId);
+    const overlayRef = buildStrandWriterRef(LANE, strandId, 'w1');
+    await history.updateRef(buildWriterRef(LANE, 'w1'), parentTip);
+    await history.updateRef(overlayRef, overlayTip);
+    await history.updateRef(descriptorRef, descriptorTip);
+    const feed = new MemoryConeFeed(LANE);
+    feed.chains.set('w1', [testPatch('w1', parentTip)]);
+    const writerTips = vi.spyOn(feed, 'writerTips').mockResolvedValue(new Map([['w1', parentTip]]));
+    feed.chains.set(overlayWriter, [testPatch(overlayWriter, overlayTip)]);
+    const strands = { readDescriptor: async () => descriptor };
+    const services = { history, store, feed, strands };
+    const archive = `refs/warp-local/${LANE}/basis-archive/cone/strands/${strandId}`;
+    const baseArchive = `${archive}/base/${oldBase?.revision ?? ''}`;
+    const headArchive = `${archive}/head/${oldHead?.revision ?? ''}`;
+    if (authority === 'advanced') {
+      const prepare = store.prepareRebuiltBasis.bind(store);
+      const newTip = await history.writeBlob('new overlay writer tip');
+      vi.spyOn(store, 'prepareRebuiltBasis').mockImplementation(async (basis) => {
+        const staged = await prepare(basis);
+        if (basis.writerHeads().has(overlayWriter)) { await history.updateRef(overlayRef, newTip); }
+        return staged;
+      });
+      await expect(new GitConeLaneBasisRebuild(services).run(LANE)).rejects.toMatchObject({ code: 'E_REF_IO' });
+      expect(await history.readRef(baseHead.ref())).toBe(oldBase?.revision);
+      expect(await history.readRef(strandHead.ref())).toBe(oldHead?.revision);
+      expect(await history.readRef(baseArchive)).toBeNull();
+      expect(await history.readRef(headArchive)).toBeNull();
+      expect(await history.readRef(HEAD)).toBeNull();
+      expect(await history.readRef(overlayRef)).toBe(newTip);
+      return;
+    }
+
+    await new GitConeLaneBasisRebuild(services).run(LANE);
+
+    expect((await store.readBasis(baseHead))?.basis.frontier.entries().map(([writer]) => writer)).toEqual(['w1']);
+    expect((await store.readBasis(strandHead))?.basis.frontier.entries().map(([writer]) => writer)).toEqual([overlayWriter, 'w1']);
+    expect(await history.readRef(baseArchive)).toBe(oldBase?.revision);
+    expect(await history.readRef(headArchive)).toBe(oldHead?.revision);
+    expect(await history.readRef(descriptorRef)).toBe(descriptorTip);
+    expect(await history.readRef(overlayRef)).toBe(overlayTip);
+    expect(writerTips).toHaveBeenCalledWith(LANE);
   });
 
   it('refuses heads of an unknown layout or without a frontier, and surfaces ref failures', async () => {

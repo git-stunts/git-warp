@@ -8,6 +8,8 @@ import { buildConeHeadRef, buildConeRetainedRef } from '../../domain/utils/ConeR
 import { LOCAL_REF_PREFIX } from '../../domain/utils/LocalRefLayout.ts';
 import { buildWriterRef } from '../../domain/utils/RefLayout.ts';
 import type ConePatchFeedPort from '../../ports/ConePatchFeedPort.ts';
+import type StrandStorePort from '../../ports/StrandStorePort.ts';
+import GitConeStrandBasisRebuild from './GitConeStrandBasisRebuild.ts';
 import GitBasisRefPublication from './GitBasisRefPublication.ts';
 import type GitConeRecordStoreAdapter from './GitConeRecordStoreAdapter.ts';
 import type GitTimelineHistoryAdapter from './GitTimelineHistoryAdapter.ts';
@@ -17,16 +19,19 @@ export default class GitConeLaneBasisRebuild {
   readonly #history: GitTimelineHistoryAdapter;
   readonly #store: GitConeRecordStoreAdapter;
   readonly #feed: ConePatchFeedPort;
+  readonly #strandRebuild: GitConeStrandBasisRebuild;
   readonly #publication: GitBasisRefPublication;
 
   constructor(options: {
     readonly history: GitTimelineHistoryAdapter;
     readonly store: GitConeRecordStoreAdapter;
     readonly feed: ConePatchFeedPort;
+    readonly strands: Pick<StrandStorePort, 'readDescriptor'>;
   }) {
     this.#history = options.history;
     this.#store = options.store;
     this.#feed = options.feed;
+    this.#strandRebuild = new GitConeStrandBasisRebuild(options);
     this.#publication = new GitBasisRefPublication(options.history);
   }
 
@@ -40,23 +45,23 @@ export default class GitConeLaneBasisRebuild {
     const ingest = new ConeIngest({ store: this.#store, feed: this.#feed, scope: new LaneConeScope(lane) });
     const basis = await rebuild(ingest, lane, frontier);
     const verified = await this.#store.prepareRebuiltBasis(basis);
-    const archivedHead = {
-      ref: head, previous, verified, archive: `${archive}/head/${previous ?? 'none'}`,
-    };
-    const replacements = [archivedHead];
+    const guards = new Map([...frontier].map(([writer, sha]) => [buildWriterRef(lane, writer), sha]));
+    const requireReachable = async (requested: ReadonlyMap<string, string>) => await this.#requireReachable(lane, requested, frontier);
+    const strands = await this.#strandRebuild.prepare({ lane, ingest, requireReachable });
+    const replacements = [
+      { ref: head, previous, verified, archive: `${archive}/head/${previous ?? 'none'}` },
+      ...strands.replacements,
+    ];
     if (retained !== null) {
       const retainedRoot = await this.#store.prepareRebuiltRetention(retained, async (requested) => {
-        await this.#requireReachable(lane, requested, frontier);
+        await requireReachable(requested);
         return await rebuild(ingest, lane, requested);
       });
       replacements.push({
         ref: retention, previous: retained, verified: retainedRoot, archive: `${archive}/retained/${retained}`,
       });
     }
-    await this.#publication.publish({
-      authority: new Map([...frontier].map(([writer, sha]) => [buildWriterRef(lane, writer), sha])),
-      replacements,
-    });
+    await this.#publication.publish({ authority: new Map([...guards, ...strands.authority]), replacements });
   }
 
   async #requireReachable(

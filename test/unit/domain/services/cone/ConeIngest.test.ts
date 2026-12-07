@@ -60,6 +60,22 @@ describe('ConeIngest.rebuildFromAuthority', () => {
     expect(await store.readBasis(HEAD_OF_LANE)).toBe(original);
   });
 
+  it('verifies every pinned base patch against the strand ceiling before staging records', async () => {
+    const { store, feed, ingest } = fixture();
+    const first = feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    const tip = feed.append('w1', [new NodeAdd('b', new Dot('w1', 4))]);
+    feed.chains.set('w1', [
+      new PatchEntry({ sha: first.sha, patch: new Patch({ writer: 'w1', lamport: 3, context: {}, ops: first.patch.ops }) }),
+      new PatchEntry({ sha: tip.sha, patch: new Patch({ writer: 'w1', lamport: 1, context: {}, ops: tip.patch.ops }) }),
+    ]);
+    const writeRecords = vi.spyOn(store, 'writeRecords');
+
+    await expect(ingest.rebuildStrandFromAuthority({
+      baseTips: new Map([['w1', tip.sha]]), overlayTips: new Map(), lamportCeiling: 1,
+    })).rejects.toMatchObject({ code: 'E_CONE_REBUILD_FRONTIER', context: { sha: first.sha } });
+    expect(writeRecords).not.toHaveBeenCalled();
+  });
+
   it('refuses a replay whose last patch differs from the requested writer tip', async () => {
     const { store, feed, ingest } = fixture();
     feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
