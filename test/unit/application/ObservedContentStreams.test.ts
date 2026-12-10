@@ -78,3 +78,8 @@ it('reports a defect to the configured logger when only the stream receipt is co
   expect(await streams.open(request, 'asset').receipt).toMatchObject({ status: 'failed', cause: 'observation-failed' });
   expect(logger.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ error: defect, question: 'content.open/v1' }));
 });
+
+it('requires a captured identity exactly when a read requests attachment bytes', () => {
+  expect(() => new WarpReadRequest({ ...request, contentId: 'asset' })).toThrow(/captured content identity/);
+  expect(() => new WarpReadRequest({ ...request, question: 'content.open/v1' })).toThrow(/captured content identity/);
+});

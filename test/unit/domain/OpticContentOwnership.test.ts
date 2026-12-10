@@ -40,3 +40,12 @@ it.each([node, edge])('accepts an independently constructed matching owner or an
   expect(await answer.attachment?.open().receipt).toBeInstanceOf(CompletedObservationReceipt);
   expect(new OpticContentReading(owner, null, []).attachment).toBeNull();
 });
+
+it('rejects invalid owners and attachment metadata from JavaScript callers', () => {
+  // @ts-expect-error Exercise the JavaScript constructor boundary.
+  expect(() => new ContentQuestion(node)).toThrow(/node or edge owner/);
+  // @ts-expect-error A descriptor alone is not a validated owner.
+  expect(() => new OpticContentReading(node, null, [])).toThrow(/validated owner/);
+  // @ts-expect-error A raw attachment object has no stream capability.
+  expect(() => new OpticContentReading(new ContentOwner(node), {}, [])).toThrow(/validated owner/);
+});

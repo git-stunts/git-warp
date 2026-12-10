@@ -46,6 +46,7 @@ it('projects legacy content without optional metadata and charges its bytes', as
   const result = await read(new NodeQuestion('a'));
   expect(result.readings).toMatchObject([{ attachment: { id: 'asset-node', mime: null, size: null } }]);
   expect(result.receipt).toMatchObject({ status: 'completed', records: 1, bytes: JSON.stringify({ id: 'asset-node', mime: null, size: null }).length });
+  expect(() => result.readings[0]?.attachment?.open()).toThrow('Content streams are unavailable');
   expect((await read(new NodeQuestion('missing'))).readings).toMatchObject([{ attachment: null }]);
 });
 
