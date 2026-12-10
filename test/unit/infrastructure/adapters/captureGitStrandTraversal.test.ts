@@ -61,3 +61,12 @@ it('selects the nonempty braid pin and rejects a pin that names another strand',
   const clipped = encode({ ...descriptor, baseObservation: { ...descriptor.baseObservation, lamportCeiling: 1 } });
   expect(() => readStrandBasisDescriptor(clipped, graph, id)).toThrow(expect.objectContaining({ code: 'E_STRAND_CONE_CEILING' }));
 });
+
+it('refuses a missing descriptor before reading revision payloads', async () => {
+  const readRevision = vi.fn();
+  await expect(captureGitStrandTraversal({
+    graph: 'events', strandId: 'b'.repeat(64), readRevision, crypto: new NodeCryptoAdapter(),
+    history: { readRef: async () => null, readRefTargets: async () => new Map() },
+  })).rejects.toMatchObject({ code: 'E_STRAND_NOT_FOUND' });
+  expect(readRevision).not.toHaveBeenCalled();
+});
