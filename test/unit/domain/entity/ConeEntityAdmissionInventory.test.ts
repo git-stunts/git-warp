@@ -163,3 +163,21 @@ describe('cone entity admission index (#1039)', () => {
     expect(unproven.refusal()).toMatchObject({ code: 'E_X', message: 'no proof', context: { writerId: 'alice', ordinal: 2 } });
   });
 });
+
+it('quotes the refill cost before a read and proves exhaustion from the captured tallies', async () => {
+  const store = new InMemoryConeRecordStore();
+  const history = twoWriterHistory();
+  const basis = basisOf(await folded(store, history), ['alice', 'bob']);
+  const inventory = new ConeEntityAdmissionInventory({ reader: new ConeReader(store), page: 1 });
+  const merge = await inventory.open(basis, null);
+  const observed = [];
+  let refills = 0;
+  while (merge.hasRemaining) {
+    refills += merge.nextReadCost;
+    observed.push(await merge.next());
+  }
+  expect(observed).toEqual(scanned(history));
+  expect(refills).toBe(4);
+  expect(merge.nextReadCost).toBe(0);
+  expect(await merge.next()).toBeNull();
+});

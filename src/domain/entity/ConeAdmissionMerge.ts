@@ -67,6 +67,20 @@ export default class ConeAdmissionMerge {
     return admission;
   }
 
+  /** The fixed-basis tallies determine exhaustion without another index read. */
+  get hasRemaining(): boolean {
+    return this.#chains.some(chain => chain.remaining > 0);
+  }
+
+  /** Index records that the next call must fetch before choosing the newest admission. */
+  get nextReadCost(): number {
+    return this.#drained === null ? 0 : this.#fillCost(this.#drained);
+  }
+
+  #fillCost(chain: ChainCursor): number {
+    return chain.buffer.length === 0 ? Math.min(this.#source.page, chain.remaining) : 0;
+  }
+
   /** Per writer chain, how many admissions are still unread. */
   positions(): ReadonlyMap<string, number> {
     return new Map(this.#chains.map((chain) => [chain.writerId, chain.remaining]));
@@ -74,10 +88,11 @@ export default class ConeAdmissionMerge {
 
   /** Reads the next batch of a chain whose look-ahead ran out. */
   async #fill(chain: ChainCursor): Promise<void> {
-    if (chain.buffer.length > 0 || chain.remaining === 0) {
+    const cost = this.#fillCost(chain);
+    if (cost === 0) {
       return;
     }
-    const low = Math.max(0, chain.remaining - this.#source.page);
+    const low = chain.remaining - cost;
     const ordinals = Array.from({ length: chain.remaining - low }, (_unused, index) => chain.remaining - 1 - index);
     const keys = ordinals.map((ordinal) => ConeRecordKey.forAdmission(chain.writerId, ordinal));
     const records = await this.#source.reader.records(this.#source.root, keys);
