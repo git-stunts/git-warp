@@ -114,7 +114,7 @@ export default class RetainedConeRead {
       const receipt = yield* this.#collect(run, active, readings);
       if (!(receipt instanceof CompletedObservationReceipt)) { return receipt; }
       const core = observationCore(run.request, receipt, readings);
-      const terminal = await this.#settle(run, active, reservation, receipt, core);
+      const terminal = await this.#settle(run, active, { reservation, receipt, core });
       settled = terminal instanceof CompletedObservationReceipt;
       return terminal;
     } finally {
@@ -122,7 +122,12 @@ export default class RetainedConeRead {
     }
   }
 
-  async #settle(run: RetainedRun, active: ActiveRead, reservation: Reservation, receipt: CompletedObservationReceipt, core: ObservationReceiptCore): Promise<OpticReceipt> {
+  async #settle(run: RetainedRun, active: ActiveRead, completion: {
+    readonly reservation: Reservation;
+    readonly receipt: CompletedObservationReceipt;
+    readonly core: ObservationReceiptCore;
+  }): Promise<OpticReceipt> {
+    const { reservation, receipt, core } = completion;
     if (active.cancelled()) { return run.execution.cancelled(); }
     active.beginSettlement();
     const retained = await reservation.custody.settle(reservation.attempt, { core, publication: null });
