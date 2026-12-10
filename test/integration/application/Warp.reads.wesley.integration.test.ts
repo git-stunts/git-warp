@@ -70,3 +70,27 @@ it('exhausts a byte grant before passing an oversized trace to the observer', as
   expect(await observation.receipt).toMatchObject({ status: 'budget-exhausted', records: 1 });
   expect(decode).not.toHaveBeenCalled();
 });
+
+it('streams the generated many-role plan at one basis and stops at the aggregate record grant', async () => {
+  const access = new TestAccess();
+  const warp = await open(await repository(), {}, access);
+  const writer = warp.as('alice');
+  retained(await writer.execute(['first', 'second', 'third'].flatMap((subject) => [
+    intent.node.add({ subject }),
+    intent.property.set({ subject, key: 'role', value: subject }),
+  ])));
+  const authorize = vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpReadGrant({
+    authority: 'reader', budget: ReadBudget.of({ records: 2, bytes: 256, work: 2 }),
+  }));
+  const plan = users.observers.rolesOf({ subjects: ['first', 'second', 'third'] });
+  const observation = await Optic(warp.forObserver(ObserverIdentity.of('person', 'recipient'))).witness(plan).read();
+  const iterator = observation[Symbol.asyncIterator]();
+  expect(await iterator.next()).toMatchObject({ done: false, value: { value: 'first' } });
+  expect(authorize.mock.calls.map(([request]) => request.subject)).not.toContain('second');
+  retained(await writer.execute(intent.property.set({ subject: 'second', key: 'role', value: 'later' })));
+  expect(await iterator.next()).toMatchObject({ done: false, value: { value: 'second' } });
+  expect(await iterator.next()).toMatchObject({ done: true });
+  expect(await observation.receipt).toMatchObject({ status: 'budget-exhausted', records: 2 });
+  expect(authorize.mock.calls.map(([request]) => request.subject)).toContain('second');
+  expect(authorize.mock.calls.map(([request]) => request.subject)).not.toContain('third');
+});
