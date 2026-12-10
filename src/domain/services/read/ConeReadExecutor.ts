@@ -283,11 +283,24 @@ export default class ConeReadExecutor {
       return new StructuralFoldExecution({ ...opened, receipt: run.receipt, question, budget: grant.budget });
     }
     if (question instanceof WitnessSequenceQuestion) {
-      return new WitnessSequenceExecution({ ...run, ...opened, question, authorize: async request => {
-        const decision = await this.#access.authorizeRead(request);
-        return decision instanceof WarpReadGrant ? decision : null;
-      } });
+      return new WitnessSequenceExecution({ ...run, ...opened, question, authorize: target => this.#authorizeWitnessTarget(target) });
     }
+    if (pagedQuestion(question)) {
+      return this.#pagedExecution({ ...run, question }, opened, retainedRevision);
+    }
+    return this.#execution({ ...run, question, ...opened, openContent: (handle) => {
+      if (!this.#openContent) { throw new OpticQuestionError('Content streams are unavailable'); }
+      return this.#openContent(request, handle);
+    } });
+  }
+
+  async #authorizeWitnessTarget(target: WarpReadRequest) {
+    const decision = await this.#access.authorizeRead(target);
+    return decision instanceof WarpReadGrant ? decision : null;
+  }
+
+  #pagedExecution(run: GrantedRead & { question: EntityInventoryQuestion | EdgesAroundQuestion | TraversalQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): OpticExecution {
+    const { request, question, grant } = run;
     const first = { retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE };
     if (question instanceof EntityInventoryQuestion) {
       if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
@@ -299,14 +312,8 @@ export default class ConeReadExecutor {
       const pager = new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
       return new PagerSession({ ...first, cursor: ConeNeighbourhoodCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
     }
-    if (question instanceof TraversalQuestion) {
-      const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture });
-      return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
-    }
-    return this.#execution({ ...run, question, ...opened, openContent: (handle) => {
-      if (!this.#openContent) { throw new OpticQuestionError('Content streams are unavailable'); }
-      return this.#openContent(request, handle);
-    } });
+    const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture });
+    return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
   }
 
   /** What one page needs under `grant`, the grant access gave this read: the first one, or a resume's new one. */
@@ -423,7 +430,11 @@ async function exactReading(run: ExactRun): Promise<OpticAnswer | OpticReceipt> 
 }
 
 function answerable(question: OpticQuestion): question is AnswerableQuestion {
-  return question instanceof StructuralObserver || question instanceof WitnessSequenceQuestion || question instanceof EntityInventoryQuestion || ConeExactReader.answers(question) || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
+  return pagedQuestion(question) || question instanceof StructuralObserver || question instanceof WitnessSequenceQuestion || ConeExactReader.answers(question);
+}
+
+function pagedQuestion(question: OpticQuestion): question is EntityInventoryQuestion | EdgesAroundQuestion | TraversalQuestion {
+  return question instanceof EntityInventoryQuestion || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
 }
 
 function boundAdmission(read: AdmissionRead, identity: string): AdmissionRead {
