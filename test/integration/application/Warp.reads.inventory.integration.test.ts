@@ -1,7 +1,7 @@
-import { afterEach, expect, it } from 'vitest';
-import { CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose } from '../../../index.ts';
+import { afterEach, expect, it, vi } from 'vitest';
+import { CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, WarpAccessDenied } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
-import { disposeWarpFixtures, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
 
@@ -41,4 +41,20 @@ it('resumes across two writers at the original basis after another admission', a
       representation: { subject }, initialProperties: { title: subject },
     }));
   }
+});
+
+it('authorizes a graph-wide inventory before emitting any admissions', async () => {
+  const access = new TestAccess();
+  const warp = await open(await repository(), {}, access);
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'private', properties: {} })));
+  const authorize = vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpAccessDenied('private inventory'));
+  const observer = ObserverIdentity.of('person', 'reader');
+  const purpose = Purpose.of('inventory', 'display', 1);
+  const observation = await Optic(warp.forObserver(observer)).forPurpose(purpose).entities().read();
+  const answers = [];
+  for await (const answer of observation) { answers.push(answer); }
+  expect(answers).toEqual([]);
+  expect(authorize).toHaveBeenCalledOnce();
+  expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ observer, purpose, subject: null, edge: null }));
+  expect(await observation.receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
 });
