@@ -1,6 +1,6 @@
 import OpticQuestionError from '../errors/OpticQuestionError.ts';
 import ObserverBasis from '../services/query/ObserverBasis.ts';
-import ObserverPlan from '../services/query/ObserverPlan.ts';
+import ObserverProjection from '../services/query/ObserverProjection.ts';
 import { matchGlob } from '../utils/matchGlob.ts';
 import type { OpticValue } from './OpticValue.ts';
 import OpticQuestion from './OpticQuestion.ts';
@@ -29,7 +29,7 @@ type Fold<Memory> = {
 export default class StructuralObserver extends OpticQuestion {
   readonly name: string;
   readonly purpose: Purpose;
-  readonly plan: ObserverPlan;
+  readonly plan: ObserverProjection;
   readonly start: () => (trace: WitnessTrace) => OpticValue;
 
   private constructor(fields: Pick<StructuralObserver, 'name' | 'purpose' | 'plan' | 'start'>) {
@@ -49,7 +49,7 @@ export default class StructuralObserver extends OpticQuestion {
     if ([initial, update, emit].some(fn => typeof fn !== 'function')) {
       throw new OpticQuestionError('A structural observer needs initialization, update and emission functions');
     }
-    const plan = new ObserverPlan({ ...fields, name: fields.id, source: { kind: 'live' }, basis: ObserverBasis.from(fields.basis) });
+    const plan = new ObserverProjection({ ...fields, name: fields.id, basis: ObserverBasis.from(fields.basis) });
     const start = () => {
       let memory = initial();
       return (trace: WitnessTrace) => { memory = update(memory, trace); return emit(memory); };

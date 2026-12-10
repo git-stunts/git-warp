@@ -1,4 +1,4 @@
-import ObserverPlan from '../services/query/ObserverPlan.ts';
+import ObserverProjection from '../services/query/ObserverProjection.ts';
 import { requireStrandId } from '../crdt/StrandId.ts';
 import EntityInventoryQuestion from './EntityInventoryQuestion.ts';
 import WarpReadRequestError from '../errors/WarpReadRequestError.ts';
@@ -9,7 +9,7 @@ import ReadBudget from './ReadBudget.ts';
 import TraversalAperture from './TraversalAperture.ts';
 
 type WarpReadRequestFields = {
-  readonly projection?: ObserverPlan | null;
+  readonly projection?: ObserverProjection | null;
   readonly witnessScope?: 'sequence' | 'fold' | null;
   readonly retention?: 'coordinate' | null;
   readonly strandId?: string | null;
@@ -92,7 +92,7 @@ function graphWide(fields: WarpReadRequestFields): boolean {
 function witnessProjection(fields: WarpReadRequestFields) {
   const scope = fields.witnessScope ?? null;
   const projection = fields.projection ?? null;
-  if ((scope === 'fold') !== (projection instanceof ObserverPlan)) {
+  if ((scope === 'fold') !== (projection instanceof ObserverProjection)) {
     throw new WarpReadRequestError('A structural fold must declare its projection to access policy');
   }
   return { scope, projection };
@@ -144,7 +144,7 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
  * `question` as well as on the target.
  */
 export default class WarpReadRequest {
-  readonly projection: ObserverPlan | null;
+  readonly projection: ObserverProjection | null;
   readonly witnessScope: 'sequence' | 'fold' | null;
   readonly retention: 'coordinate' | null;
   /** The issued strand being read, or null for the parent Warp. */
