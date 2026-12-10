@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import PersistenceError from '../../../src/domain/errors/PersistenceError.ts';
 import { ObserverIdentity, Purpose, ReadBudget, WarpAccessDenied, WarpReadGrant } from '../../../index.ts';
-import CapturedContentExecution from '../../../src/application/CapturedContentExecution.ts';
+import CapturedContentExecution from '../../../src/domain/services/read/CapturedContentExecution.ts';
 import ObservedContentStreams from '../../../src/application/ObservedContentStreams.ts';
 import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
 import type AssetStoragePort from '../../../src/ports/AssetStoragePort.ts';
