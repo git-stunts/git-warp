@@ -41,8 +41,7 @@ it('spends no custody slot on an ordinary read and refuses completion when the s
   expect(await (await query.read()).receipt).toMatchObject({ status: 'completed', coordinate: null });
   expect(await (await query.withCoordinate().read()).receipt).toMatchObject({ status: 'completed', coordinate: expect.any(Coordinate) });
   const failed = await query.withCoordinate().read();
-  const answers = [];
-  for await (const value of failed) { answers.push(value); }
-  expect(answers).toEqual([]);
+  const iterator = failed[Symbol.asyncIterator]();
+  expect(await iterator.next()).toMatchObject({ done: true });
   expect(await failed.receipt).toMatchObject({ status: 'failed', cause: 'retention-reservation-failed' });
 });
