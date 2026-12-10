@@ -186,9 +186,8 @@ export default class ConeReadExecutor {
   async #storedBasis(cone: ConeLaneBasis, run: GrantedRead) {
     try {
       const capture = await resolveTraversalCapture(run.capture);
-      const result = capture === null ? await cone.writePremise() : await cone.storedCapture(capture);
-      if (result instanceof ConeObstruction) { return run.receipt.failed(coneObstructionFailure(result).reason); }
-      return result instanceof ConeWritePremise ? result.stored : result;
+      const result = await retentionBasis(cone, capture);
+      return result instanceof ConeObstruction ? run.receipt.failed(coneObstructionFailure(result).reason) : result;
     } catch (error) {
       if (!(error instanceof Error)) { throw error; }
       return readingFailure(error, run.receipt);
@@ -231,13 +230,12 @@ export default class ConeReadExecutor {
 
   /** The grant of a read, or its refusal, which carries `spent`: what a resumed session spent before it. */
   async #authorized(read: AdmissionRead): Promise<ReadGrant | OpticReceipt> {
-    const spent = read.resumed === null ? null : read.resumed.spent;
     try {
       const decision = await this.#access.authorizeRead(read.request);
-      return authorizedGrant(read, decision, spent);
+      return authorizedGrant(read, decision);
     } catch (error) {
       if (read.question instanceof TraversalQuestion && (error instanceof WarpReadGrantError || error instanceof TraversalApertureError)) {
-        return read.receipt.refused(TRAVERSAL_GRANT_REQUIRED, spent);
+        return read.receipt.refused(TRAVERSAL_GRANT_REQUIRED, previousCharges(read));
       }
       throw error;
     }
@@ -409,7 +407,12 @@ function boundAdmission(read: AdmissionRead, identity: string): AdmissionRead {
   return { ...read, request, receipt: new ObservationReceipts(request) };
 }
 
-function authorizedGrant(read: AdmissionRead, decision: ReadGrant | WarpAccessDenied, spent: ReadAccounting | null): ReadGrant | OpticReceipt {
+function previousCharges(read: AdmissionRead): ReadAccounting | undefined {
+  return read.resumed?.spent;
+}
+
+function authorizedGrant(read: AdmissionRead, decision: ReadGrant | WarpAccessDenied): ReadGrant | OpticReceipt {
+  const spent = previousCharges(read);
   if (decision instanceof WarpAccessDenied) {
     return read.receipt.refused(`access-denied: ${decision.cause}`, spent);
   }
@@ -433,6 +436,12 @@ function traversalRefusal(question: TraversalQuestion, grant: ReadGrant): string
 
 function isZeroDepthTraversal(question: AnswerableQuestion): boolean {
   return question instanceof TraversalQuestion && question.aperture.maxDepth === 0;
+}
+
+async function retentionBasis(cone: ConeLaneBasis, capture: CapturedConeBasis | null) {
+  if (capture !== null) { return await cone.storedCapture(capture); }
+  const premise = await cone.writePremise();
+  return premise instanceof ConeWritePremise ? premise.stored : premise;
 }
 
 async function resolveTraversalCapture(capture: TraversalCapture | null): Promise<CapturedConeBasis | null> {
