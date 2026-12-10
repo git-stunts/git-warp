@@ -19,11 +19,16 @@ export default class CompletedObservationReceipt extends OpticReceipt {
     if (!(coverage instanceof CompleteCoverage) && !(coverage instanceof ContinuedCoverage)) {
       throw new OpticError('A completed receipt needs CompleteCoverage or ContinuedCoverage');
     }
-    this.coordinate = fields.coordinate ?? null;
-    if (this.coordinate !== null && !(this.coordinate instanceof Coordinate)) {
-      throw new OpticError('A retained observation requires a Coordinate');
-    }
+    this.coordinate = retainedCoordinate(fields.coordinate);
     this.coverage = coverage;
     Object.freeze(this);
   }
+}
+
+function retainedCoordinate(value: Coordinate | undefined): Coordinate | null {
+  const coordinate = value ?? null;
+  if (coordinate !== null && !(coordinate instanceof Coordinate)) {
+    throw new OpticError('A retained observation requires a Coordinate');
+  }
+  return coordinate;
 }
