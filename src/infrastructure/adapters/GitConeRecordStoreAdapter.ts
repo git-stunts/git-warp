@@ -170,17 +170,22 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     return await this.#readBasisTree(revision, head.ref(), head.lane);
   }
 
+  override async storeBasis(basis: ConeBasis): Promise<StoredConeBasis> {
+    return new StoredConeBasis(basis, await this.#writeBasisTree(basis));
+  }
+
   override async publishBasis(
     head: ConeBasisHead,
     basis: ConeBasis,
     expected: StoredConeBasis | null,
   ): Promise<StoredConeBasis | null> {
-    const revision = await this.#writeBasisTree(basis);
+    const stored = await this.storeBasis(basis);
+    const { revision } = stored;
     const expectedRevision = expected === null ? null : expected.revision;
     if (revision === expectedRevision) {
-      return new StoredConeBasis(basis, revision);
+      return stored;
     }
-    return await this.#swapRef(head.ref(), revision, expectedRevision) ? new StoredConeBasis(basis, revision) : null;
+    return await this.#swapRef(head.ref(), revision, expectedRevision) ? stored : null;
   }
 
   override async retainBasis(lane: string, stored: StoredConeBasis): Promise<void> {

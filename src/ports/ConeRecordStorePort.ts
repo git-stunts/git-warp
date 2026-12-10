@@ -47,6 +47,8 @@ export default abstract class ConeRecordStorePort {
    * Publishes `basis` under `head` if it still is `expected` (null: no head).
    * Returns the stored basis, or null when another publication won the race.
    */
+  abstract storeBasis(_basis: ConeBasis): Promise<StoredConeBasis>;
+
   abstract publishBasis(
     _head: ConeBasisHead,
     _basis: ConeBasis,

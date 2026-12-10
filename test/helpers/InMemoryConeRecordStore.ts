@@ -82,6 +82,12 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     return stored;
   }
 
+  override async storeBasis(basis: ConeBasis): Promise<StoredConeBasis> {
+    const stored = new StoredConeBasis(basis, this.#nextRevision());
+    this.#history.set(stored.revision, stored);
+    return stored;
+  }
+
   override async publishBasis(head: ConeBasisHead, basis: ConeBasis, expected: StoredConeBasis | null): Promise<StoredConeBasis | null> {
     if (this.beforePublish !== null) {
       await this.beforePublish(head);
@@ -90,9 +96,8 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     if (current !== expected) {
       return null;
     }
-    const stored = new StoredConeBasis(basis, this.#nextRevision());
+    const stored = await this.storeBasis(basis);
     this.#heads.set(head.ref(), stored);
-    this.#history.set(stored.revision, stored);
     return stored;
   }
 
@@ -142,9 +147,8 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
 
   /** Publishes a basis directly, as another clone process would. */
   forceHead(head: ConeBasisHead, basis: ConeBasis = ConeBasis.empty()): StoredConeBasis {
-    const stored = new StoredConeBasis(basis, this.#nextRevision());
+    const stored = await this.storeBasis(basis);
     this.#heads.set(head.ref(), stored);
-    this.#history.set(stored.revision, stored);
     return stored;
   }
 

@@ -27,6 +27,7 @@ import StrandTraversalCapture from '../cone/StrandTraversalCapture.ts';
 import type CapturedConeBasis from '../cone/CapturedConeBasis.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import ConeCapturedBasisObstruction from '../cone/ConeCapturedBasisObstruction.ts';
+import ConeWritePremise from '../cone/ConeWritePremise.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeObstruction from '../cone/ConeObstruction.ts';
 import ConeExactReader, { type ExactQuestion } from './ConeExactReader.ts';
@@ -155,7 +156,7 @@ export default class ConeReadExecutor {
 
   async #retained(run: GrantedRead, onSettled?: () => void): Promise<OpticObservation> {
     const { question, receipt } = run;
-    if (!this.#retention || question instanceof TraversalQuestion) {
+    if (!this.#retention) {
       return new OpticObservation(receipt.failed('retention-unavailable'), onSettled);
     }
     if (run.resumed !== null && question instanceof PagedOpticQuestion) {
@@ -166,12 +167,17 @@ export default class ConeReadExecutor {
     }
     const cone = await this.#openCone(receipt, onSettled);
     if (cone instanceof OpticObservation) { return cone; }
-    const published = await cone.writePremise();
+    const capture = run.capture instanceof StrandTraversalCapture ? await run.capture.resolve() : run.capture;
+    const published = capture === null ? await cone.writePremise() : await cone.storedCapture(capture);
     if (published instanceof ConeObstruction) {
       return new OpticObservation(receipt.failed(coneObstructionFailure(published).reason), onSettled);
     }
-    const execution = this.#firstPage(run, { cone, basis: published.basis }, published.stored.revision);
-    return new OpticObservation(this.#retention.execution({ ...run, execution, basis: published.stored.revision }), onSettled);
+    const stored = published instanceof ConeWritePremise ? published.stored : published;
+    const execution = isZeroDepthTraversal(question) ? {
+      async *readings() { return receipt.completed(0); },
+      cancelled: () => receipt.cancelled(0), failed: (cause: string) => receipt.failed(cause),
+    } : this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
+    return new OpticObservation(this.#retention.execution({ ...run, execution, basis: stored.revision }), onSettled);
   }
 
   async #admit(asked: ConeReadRequest, question: AnswerableQuestion): Promise<AdmissionRead | OpticReceipt> {
