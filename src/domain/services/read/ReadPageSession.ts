@@ -70,7 +70,9 @@ export default abstract class ReadPageSession {
    */
   binds(request: WarpReadRequest): boolean {
     const first = this.request;
-    return request.question === first.question
+    return request.graph === first.graph
+      && request.strandId === first.strandId
+      && request.question === first.question
       && request.subject === first.subject
       && TraversalAperture.same(request.aperture, first.aperture)
       && request.observer.toString() === first.observer.toString()

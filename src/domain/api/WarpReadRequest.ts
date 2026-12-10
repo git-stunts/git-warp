@@ -1,3 +1,4 @@
+import { requireStrandId } from '../crdt/StrandId.ts';
 import EntityInventoryQuestion from './EntityInventoryQuestion.ts';
 import WarpReadRequestError from '../errors/WarpReadRequestError.ts';
 import type { EdgeIntentFields } from './Intent.ts';
@@ -7,6 +8,7 @@ import ReadBudget from './ReadBudget.ts';
 import TraversalAperture from './TraversalAperture.ts';
 
 type WarpReadRequestFields = {
+  readonly strandId?: string | null;
   readonly contentId?: string | null;
   readonly graph: string;
   readonly observer: ObserverIdentity;
@@ -125,6 +127,8 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
  * `question` as well as on the target.
  */
 export default class WarpReadRequest {
+  /** The issued strand being read, or null for the parent Warp. */
+  readonly strandId: string | null;
   readonly contentId: string | null;
   readonly graph: string;
   readonly observer: ObserverIdentity;
@@ -152,6 +156,7 @@ export default class WarpReadRequest {
     const revision = fields.revision ?? null;
     validateRevision(revision, aperture);
     this.contentId = capturedContentId(fields);
+    this.strandId = fields.strandId == null ? null : requireStrandId(fields.strandId);
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;

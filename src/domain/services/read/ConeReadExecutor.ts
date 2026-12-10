@@ -97,6 +97,7 @@ export default class ConeReadExecutor {
   readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
   readonly #createId: ApiRuntimeContext['createOpaqueId'] | undefined;
   readonly #graph: string;
+  readonly #strandId: string | null;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #cone: () => Promise<ConeLaneBasis>;
   readonly #captureTraversal: (() => Promise<CapturedConeBasis>) | null;
@@ -108,6 +109,7 @@ export default class ConeReadExecutor {
     readonly createId?: ApiRuntimeContext['createOpaqueId'];
     readonly openContent?: (request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>;
     readonly graph: string;
+    readonly strandId?: string;
     readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
     readonly cone: () => Promise<ConeLaneBasis>;
     readonly captureTraversal?: () => Promise<CapturedConeBasis>;
@@ -116,6 +118,7 @@ export default class ConeReadExecutor {
     this.#createId = fields.createId;
     this.#openContent = fields.openContent;
     this.#graph = fields.graph;
+    this.#strandId = fields.strandId ?? null;
     this.#access = fields.access;
     this.#cone = fields.cone;
     this.#captureTraversal = fields.captureTraversal ?? null;
@@ -274,7 +277,7 @@ export default class ConeReadExecutor {
   #fixed(asked: ConeReadRequest, question: AnswerableQuestion): WarpReadRequest {
     const { observer, purpose, budget } = asked;
     const target = readQuestionTarget(question);
-    return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: question.name, ...target, budget });
+    return new WarpReadRequest({ graph: this.#graph, strandId: this.#strandId, observer, purpose, question: question.name, ...target, budget });
   }
 
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {
