@@ -191,6 +191,10 @@ export default class ConeReadExecutor {
     this.#sessions.close();
   }
 
+  releasePins(): Promise<void> {
+    return this.#sessions.releasePins();
+  }
+
   /** The session a continuation resumes, null for a first read, or the refusal of the resume. */
   #resumed(continuation: PageContinuation | null, request: WarpReadRequest): ReadPageSession | ReadPageRefusal | null {
     if (continuation === null) {
