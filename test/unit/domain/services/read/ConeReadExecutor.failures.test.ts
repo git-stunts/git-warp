@@ -99,9 +99,9 @@ describe('ConeReadExecutor operational failures', () => {
         cone: () => Promise.reject(new StrandError('private descriptor detail', { code })),
       });
       const observation = await executor.read(REQUEST);
+      expect(await collected(observation)).toEqual([]);
       const terminal = await observation.receipt;
       expect(terminal).toMatchObject({ status: 'failed', cause: code, records: 0, bytes: 0 });
-      expect(await collected(observation)).toEqual([]);
       expect(await observation.cancel()).toBe(terminal);
     },
   );
