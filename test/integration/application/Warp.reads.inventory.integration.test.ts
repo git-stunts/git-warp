@@ -1,10 +1,11 @@
+import continuedInventoryPage from '../../helpers/continuedInventoryPage.ts';
 import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
 import CheckpointController from '../../../src/domain/services/controllers/CheckpointController.ts';
 import { PatchDiscovery } from '../../../src/domain/services/controllers/PatchDiscovery.ts';
 import CheckpointTailBasisLoader from '../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { type OpticAnswer, CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget, WarpAccessDenied } from '../../../index.ts';
+import { type OpticAnswer, CompleteCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget, WarpAccessDenied } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
 import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
@@ -46,11 +47,8 @@ it('resumes across two writers at the original basis after another admission', a
   for await (const value of first) { readings.push(value); }
   expect(readings).toHaveLength(1);
   const receipt = await first.receipt;
-  if (!(receipt instanceof CompletedObservationReceipt) || !(receipt.coverage instanceof ContinuedCoverage)) {
-    throw new Error('expected a second inventory page');
-  }
   retained(await warp.as('alice').execute(add('later')));
-  const second = await query.resume(receipt.coverage.continuation).read();
+  const second = await query.resume(continuedInventoryPage(receipt)).read();
   for await (const value of second) { readings.push(value); }
   expect(await second.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
   expect(readings).toHaveLength(2);
@@ -93,10 +91,7 @@ it('keeps the first page byte limit when a resume asks for a larger budget', asy
   const limited = query.withBudget(ReadBudget.of({ records: 64, bytes, work: 64 }));
   const first = await limited.read();
   const receipt = await first.receipt;
-  if (!(receipt instanceof CompletedObservationReceipt) || !(receipt.coverage instanceof ContinuedCoverage)) {
-    throw new Error('expected a continuation after one inventory admission');
-  }
-  const second = await limited.resume(receipt.coverage.continuation)
+  const second = await limited.resume(continuedInventoryPage(receipt))
     .withBudget(ReadBudget.of({ records: 64, bytes: bytes * 2, work: 64 })).read();
   const answers: OpticAnswer[] = [];
   for await (const answer of second) { answers.push(answer); }
@@ -151,12 +146,10 @@ it('bounds a resumed inventory by its current work grant and the first grant rem
     .forPurpose(Purpose.of('inventory', 'display', 1)).entities();
   const first = await query.withBudget(budget(6)).page(PageSize.of(1)).read();
   const a = await first.receipt;
-  if (!(a instanceof CompletedObservationReceipt && a.coverage instanceof ContinuedCoverage)) { throw new Error('expected first continuation'); }
   expect(a.records).toBe(4);
-  const narrow = await query.withBudget(budget(1)).page(PageSize.of(4)).resume(a.coverage.continuation).read();
+  const narrow = await query.withBudget(budget(1)).page(PageSize.of(4)).resume(continuedInventoryPage(a)).read();
   const b = await narrow.receipt;
   expect(b).toMatchObject({ status: 'completed', records: 1, aggregate: { records: 5 } });
-  if (!(b instanceof CompletedObservationReceipt && b.coverage instanceof ContinuedCoverage)) { throw new Error('expected narrow continuation'); }
-  const wider = await query.withBudget(budget(64)).page(PageSize.of(4)).resume(b.coverage.continuation).read();
+  const wider = await query.withBudget(budget(64)).page(PageSize.of(4)).resume(continuedInventoryPage(b)).read();
   expect(await wider.receipt).toMatchObject({ status: 'budget-exhausted', records: 1, aggregate: { records: 6 } });
 });

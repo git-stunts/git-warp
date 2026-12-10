@@ -4,6 +4,8 @@
  * before it reads the record.
  */
 export default class ReadMeter {
+  static readonly NEVER_CANCELLED = (): boolean => false;
+
   readonly #limit: number;
   readonly #isCancelled: () => boolean;
   #spent = 0;
@@ -23,7 +25,7 @@ export default class ReadMeter {
     return true;
   }
 
-  constructor(limit: number, byteLimit = 0, isCancelled = (): boolean => false) {
+  constructor(limit: number, byteLimit = 0, isCancelled = ReadMeter.NEVER_CANCELLED) {
     this.#isCancelled = isCancelled;
     this.#limit = limit;
     this.#byteLimit = byteLimit;

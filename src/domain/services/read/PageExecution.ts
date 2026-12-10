@@ -39,7 +39,7 @@ type PageRun<Position> = SessionPageRun & { readonly session: PagerSession<Posit
 export default class PageExecution<Position> implements OpticExecution {
   readonly #run: PageRun<Position>;
   readonly #meter: ReadMeter;
-  #isCancelled = (): boolean => false;
+  #isCancelled = ReadMeter.NEVER_CANCELLED;
   readonly reportDefect: (error: Error) => void;
 
   constructor(run: PageRun<Position>) {
