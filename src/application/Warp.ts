@@ -99,8 +99,8 @@ export default class Warp {
   }
 
   async #stopAll(): Promise<void> {
-    this.#writes.reads.close();
-    for (const reader of this.#strands.values()) { reader.close(); }
+    const readers = [this.#writes.reads, ...this.#strands.values()];
+    for (const reader of readers) { reader.close(); }
     await completeWithCleanup(
       () => completeConcurrentCleanup([
         () => this.#writes.closeStreams(),
@@ -108,7 +108,11 @@ export default class Warp {
         async () => { await Promise.allSettled([...this.#starting]); },
         () => this.#tail,
       ], 'Warp operations failed to stop'),
-      () => completeWithCleanup(() => this.#writes.reads.releasePins(), () => this.#writes.close(), 'Read pins and storage failed to close'),
+      () => completeWithCleanup(
+        () => completeConcurrentCleanup(readers.map(reader => () => reader.releasePins()), 'Inventory pins failed to release'),
+        () => this.#writes.close(),
+        'Read pins and storage failed to close',
+      ),
       'Warp shutdown and storage release both failed',
     );
   }
