@@ -1,4 +1,4 @@
-import type { ApiRuntimeContext } from '../api/ApiRuntimeContext.ts';
+import type { CreateOpaqueId } from '../api/createOpaqueId.ts';
 import EntityAdmission from '../api/EntityAdmission.ts';
 import type RetainedEntityAdmission from './RetainedEntityAdmission.ts';
 
@@ -6,7 +6,7 @@ import type RetainedEntityAdmission from './RetainedEntityAdmission.ts';
 export async function projectEntityAdmission(
   retained: RetainedEntityAdmission,
   position: { readonly occurrenceId: string; readonly ordinal: number },
-  createId: ApiRuntimeContext['createOpaqueId'],
+  createId: CreateOpaqueId,
 ): Promise<EntityAdmission> {
   const { occurrenceId, ordinal } = position;
   const orderingKey = await createId('admission', ['entity-admission-inventory-order', ordinal, occurrenceId]);

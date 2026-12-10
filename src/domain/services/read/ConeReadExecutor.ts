@@ -1,4 +1,4 @@
-import type { ApiRuntimeContext } from '../../api/ApiRuntimeContext.ts';
+import type { CreateOpaqueId } from '../../api/createOpaqueId.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
 import ConeInventoryPager from './ConeInventoryPager.ts';
@@ -95,7 +95,7 @@ type ExactRun = {
  */
 export default class ConeReadExecutor {
   readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
-  readonly #createId: ApiRuntimeContext['createOpaqueId'] | undefined;
+  readonly #createId: CreateOpaqueId | undefined;
   readonly #graph: string;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #cone: () => Promise<ConeLaneBasis>;
@@ -105,7 +105,7 @@ export default class ConeReadExecutor {
 
   /** `logger` hears defects on reads nobody iterates (#1052); without one they are not reported. */
   constructor(fields: {
-    readonly createId?: ApiRuntimeContext['createOpaqueId'];
+    readonly createId?: CreateOpaqueId;
     readonly openContent?: (request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>;
     readonly graph: string;
     readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
