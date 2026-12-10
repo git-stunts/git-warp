@@ -64,11 +64,11 @@ it.each(['retained', 'refused'])('returns the %s settlement outcome to a concurr
     if (outcome === 'refused') {
       expect(wasRetained).toBe(false);
       expect(terminal).toMatchObject({ status: 'failed', cause: 'retention-settlement-failed' });
-      return;
+    } else {
+      expect(wasRetained).toBe(true);
+      expect(terminal).toBeInstanceOf(CompletedObservationReceipt);
+      expect(terminal instanceof CompletedObservationReceipt && terminal.coordinate).toBeInstanceOf(Coordinate);
     }
-    expect(wasRetained).toBe(true);
-    expect(terminal).toBeInstanceOf(CompletedObservationReceipt);
-    expect(terminal instanceof CompletedObservationReceipt && terminal.coordinate).toBeInstanceOf(Coordinate);
   } finally {
     await product.close();
   }
