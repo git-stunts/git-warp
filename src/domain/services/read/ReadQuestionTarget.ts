@@ -1,3 +1,4 @@
+import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import ContentQuestion from '../../api/ContentQuestion.ts';
 import type EdgeQuestion from '../../api/EdgeQuestion.ts';
@@ -17,7 +18,7 @@ export type ReadQuestionTarget = {
 };
 
 /** A question the cone read executor answers. */
-export type AnswerableQuestion = EntityInventoryQuestion | ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
+export type AnswerableQuestion = WitnessPropertyQuestion | EntityInventoryQuestion | ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
 
 /**
  * The target an answerable question names. An edges-around question names only its centre
@@ -30,7 +31,7 @@ export default function readQuestionTarget(question: AnswerableQuestion): ReadQu
 
 function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): ReadQuestionTarget {
   if (question instanceof EntityInventoryQuestion) { return { subject: null, key: null, edge: null, aperture: null }; }
-  if (question instanceof NodePropertyQuestion) {
+  if (question instanceof NodePropertyQuestion || question instanceof WitnessPropertyQuestion) {
     return { subject: question.subject, key: question.key, edge: null, aperture: null };
   }
   if (question instanceof TraversalQuestion) {

@@ -1,3 +1,4 @@
+import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
 import ContentQuestion from '../../api/ContentQuestion.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import { readConeContent, type OpenCapturedContent } from './ConeContentReader.ts';
@@ -19,7 +20,7 @@ import { createStateReader } from '../state/StateReader.ts';
 import { edgeVisible } from '../state/StateSerializer.ts';
 
 /** The question kinds that one exact read answers with exactly one reading. */
-export type ExactQuestion = ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion;
+export type ExactQuestion = WitnessPropertyQuestion | ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion;
 
 const NODE_RECORDS = 1;
 
@@ -31,7 +32,7 @@ const NODE_RECORDS = 1;
 export default class ConeExactReader {
   /** Whether a question is one this reader answers. */
   static answers(question: OpticQuestion): question is ExactQuestion {
-    return question instanceof ContentQuestion || question instanceof NodeQuestion || question instanceof NodePropertyQuestion || question instanceof EdgeQuestion;
+    return question instanceof WitnessPropertyQuestion || question instanceof ContentQuestion || question instanceof NodeQuestion || question instanceof NodePropertyQuestion || question instanceof EdgeQuestion;
   }
 
   /** The records the answer reads: the node's record, or the edge's record and its endpoints'. */
@@ -47,6 +48,9 @@ export default class ConeExactReader {
     if (question instanceof ContentQuestion) { return await readConeContent(question, scope); }
     if (question instanceof EdgeQuestion) {
       return await edgeReading(question, scope);
+    }
+    if (question instanceof WitnessPropertyQuestion) {
+      return question.project(await nodeReading(question.subject, question.key, scope));
     }
     if (question instanceof NodePropertyQuestion) {
       return await nodeReading(question.subject, question.key, scope);
