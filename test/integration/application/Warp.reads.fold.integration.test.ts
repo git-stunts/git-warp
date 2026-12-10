@@ -19,7 +19,7 @@ it('folds node and edge traces as pulled and stops before exceeding the read bud
   const step = vi.fn((count: number) => count + 1);
   const observer = StructuralObserver.fold({
     id: 'tasks.count', version: 1, purpose: Purpose.of('tasks', 'count', 1),
-    match: 'task:*', expose: [], basis: [],
+    match: 'task:*', expose: [], distinctions: [],
     initial: () => 0, update: step, emit: count => count,
   });
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader'))).witness(observer);
@@ -58,7 +58,7 @@ it('authorizes the projection before folding and only passes redacted properties
   const emit = vi.fn((count: number) => count);
   const fields = {
     id: 'tasks.describe', version: 1, purpose: Purpose.of('tasks', 'display', 1),
-    match: 'task:*', expose: ['title', 'secret'], basis: ['title', 'secret', 'extra'], initial, update, emit,
+    match: 'task:*', expose: ['title', 'secret'], distinctions: ['title', 'secret', 'extra'], initial, update, emit,
   };
   const optic = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')));
   const denied = await optic.witness(StructuralObserver.fold(fields)).read();
@@ -82,7 +82,7 @@ it('stops the family walk at the work limit when plenty of records and bytes are
   const update = vi.fn((count: number) => count + 1);
   const observer = StructuralObserver.fold({
     id: 'tasks.work', version: 1, purpose: Purpose.of('tasks', 'count', 1),
-    match: '*', basis: [], initial: () => 0, update, emit: count => count,
+    match: '*', distinctions: [], initial: () => 0, update, emit: count => count,
   });
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader'))).witness(observer);
   const limited = await query.withBudget(ReadBudget.of({ work: 1, bytes: 4096, records: 64 })).read();
@@ -99,7 +99,7 @@ it('skips the edge callback when cancellation wins during endpoint lookup', asyn
   const update = vi.fn((count: number) => count + 1);
   const observer = StructuralObserver.fold({
     id: 'graph.count', version: 1, purpose: Purpose.of('graph', 'count', 1),
-    match: '*', basis: [], initial: () => 0, update, emit: count => count,
+    match: '*', distinctions: [], initial: () => 0, update, emit: count => count,
   });
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader'))).witness(observer);
   const observation = await query.read();

@@ -13,6 +13,8 @@ const ROOT_VALUE_EXPORTS = [
   'Coordinate',
   'EdgeLabelFilter',
   'EntityAdmission',
+  'FoldReading',
+  'StructuralObserver',
   'FailedObservationReceipt',
   'GitStorage',
   'GrantLimitedContinuedCoverage',
@@ -99,6 +101,7 @@ const ROOT_TYPE_EXPORTS = [
   'WriteRace',
   'Tick',
   'WitnessReference',
+  'WitnessTrace',
   'WriteIntentInput',
   'WriteReceipt',
 ] as const;

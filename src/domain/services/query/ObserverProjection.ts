@@ -1,5 +1,4 @@
 import QueryError from '../../errors/QueryError.ts';
-import type { Aperture } from '../../types/Aperture.ts';
 import ObserverBasis from './ObserverBasis.ts';
 
 export type ObserverProjectionFields = {
@@ -7,7 +6,7 @@ export type ObserverProjectionFields = {
   readonly match: string | readonly string[];
   readonly expose?: readonly string[];
   readonly redact?: readonly string[];
-  readonly basis: ObserverBasis;
+  readonly distinctions: readonly string[];
 };
 
 /** Immutable selection and disclosure rules, independent of a historical source. */
@@ -16,23 +15,23 @@ export default class ObserverProjection {
   readonly match: string | readonly string[];
   readonly expose: readonly string[] | null;
   readonly redact: readonly string[] | null;
-  readonly basis: ObserverBasis;
+  readonly distinctions: readonly string[];
 
   constructor(fields: ObserverProjectionFields) {
     this.name = requireNonEmptyString(fields.name, 'name');
     this.match = normalizeMatch(fields.match);
     this.expose = normalizeOptionalStringList(fields.expose, 'expose');
     this.redact = normalizeOptionalStringList(fields.redact, 'redact');
-    this.basis = requireBasis(fields.basis);
+    this.distinctions = new ObserverBasis(fields.distinctions).distinctions;
     Object.freeze(this);
   }
 
-  toConfig(): Aperture {
+  toConfig() {
     return {
       match: matchToConfigValue(this.match),
       ...(this.expose !== null ? { expose: [...this.expose] } : {}),
       ...(this.redact !== null ? { redact: [...this.redact] } : {}),
-      ...(!this.basis.isEmpty() ? { basis: this.basis.toConfigValue() } : {}),
+      ...(this.distinctions.length > 0 ? { distinctions: [...this.distinctions] } : {}),
     };
   }
 }
@@ -85,15 +84,6 @@ function freezeStringList(values: readonly string[], field: string): readonly st
     normalized.push(value);
   }
   return Object.freeze(normalized);
-}
-
-function requireBasis(basis: ObserverBasis): ObserverBasis {
-  if (basis instanceof ObserverBasis) {
-    return basis;
-  }
-  throw new QueryError('observer plan requires an ObserverBasis', {
-    code: 'E_OBSERVER_PLAN_BASIS',
-  });
 }
 
 function requireNonEmptyString(value: string, field: string): string {

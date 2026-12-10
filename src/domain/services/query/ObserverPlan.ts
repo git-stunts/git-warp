@@ -3,34 +3,39 @@ import CoordinateSelector from '../../types/CoordinateSelector.ts';
 import StrandSelector from '../../types/StrandSelector.ts';
 import WorldlineSelector from '../../types/WorldlineSelector.ts';
 import QueryError from '../../errors/QueryError.ts';
-import ObserverProjection, { type ObserverProjectionFields } from './ObserverProjection.ts';
+import ObserverProjection from './ObserverProjection.ts';
+import ObserverBasis from './ObserverBasis.ts';
 import type { ObserverConfig, WorldlineSource } from '../../capabilities/QueryCapability.ts';
 
-export type ObserverPlanFields = ObserverProjectionFields & {
+export type ObserverPlanFields = {
+  readonly name: string;
+  readonly match: string | readonly string[];
+  readonly expose?: readonly string[];
+  readonly redact?: readonly string[];
+  readonly basis: ObserverBasis;
   readonly source: WorldlineSelector | WorldlineSource;
 };
 
 /** Runtime-backed source/config plan for an observer reading. */
 export default class ObserverPlan {
   readonly #source: WorldlineSelector;
-  readonly #projection: ObserverProjection;
-  readonly name: ObserverProjection['name'];
-  readonly match: ObserverProjection['match'];
-  readonly expose: ObserverProjection['expose'];
-  readonly redact: ObserverProjection['redact'];
-  readonly basis: ObserverProjection['basis'];
+  readonly name: string;
+  readonly match: string | readonly string[];
+  readonly expose: readonly string[] | null;
+  readonly redact: readonly string[] | null;
+  readonly basis: ObserverBasis;
   readonly sourceKind: WorldlineSource['kind'];
 
   constructor(fields: ObserverPlanFields) {
     const checkedFields = requireFields(fields);
     const source = WorldlineSelector.from(checkedFields.source).clone();
     this.#source = source;
-    this.#projection = new ObserverProjection(checkedFields);
-    this.name = this.#projection.name;
-    this.match = this.#projection.match;
-    this.expose = this.#projection.expose;
-    this.redact = this.#projection.redact;
-    this.basis = this.#projection.basis;
+    this.basis = requireBasis(checkedFields.basis);
+    const projection = new ObserverProjection({ ...checkedFields, distinctions: this.basis.distinctions });
+    this.name = projection.name;
+    this.match = projection.match;
+    this.expose = projection.expose;
+    this.redact = projection.redact;
     this.sourceKind = selectorToSource(source).kind;
     Object.freeze(this);
   }
@@ -39,7 +44,14 @@ export default class ObserverPlan {
     return selectorToSource(this.#source);
   }
 
-  toConfig(): ObserverConfig { return this.#projection.toConfig(); }
+  toConfig(): ObserverConfig {
+    return {
+      match: matchToConfigValue(this.match),
+      ...(this.expose !== null ? { expose: [...this.expose] } : {}),
+      ...(this.redact !== null ? { redact: [...this.redact] } : {}),
+      ...(!this.basis.isEmpty() ? { basis: this.basis.toConfigValue() } : {}),
+    };
+  }
 }
 
 function requireFields(fields: ObserverPlanFields | null | undefined): ObserverPlanFields {
@@ -64,5 +76,21 @@ function selectorToSource(source: WorldlineSelector): WorldlineSource {
   throw new QueryError(`unrecognized observer plan source kind: ${source.constructor.name}`, {
     code: 'E_OBSERVER_PLAN_SOURCE_UNKNOWN',
     context: { sourceKind: source.constructor.name },
+  });
+}
+
+function matchToConfigValue(match: string | readonly string[]): string | string[] {
+  if (typeof match === 'string') {
+    return match;
+  }
+  return [...match];
+}
+
+function requireBasis(basis: ObserverBasis): ObserverBasis {
+  if (basis instanceof ObserverBasis) {
+    return basis;
+  }
+  throw new QueryError('observer plan requires an ObserverBasis', {
+    code: 'E_OBSERVER_PLAN_BASIS',
   });
 }
