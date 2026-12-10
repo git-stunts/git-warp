@@ -119,3 +119,10 @@ it('preserves the storage code and cause when an asset open fails', async () => 
   await expect(read).rejects.toBeInstanceOf(PersistenceError);
   await expect(read).rejects.toMatchObject({ code: 'NOT_FOUND', cause });
 });
+
+it('preserves an unexpected asset provider exception', async () => {
+  const { adapter, open } = createFixture();
+  const defect = new TypeError('provider invariant');
+  open.mockImplementationOnce(() => { throw defect; });
+  await expect(collect(adapter.open(validHandle()))).rejects.toBe(defect);
+});

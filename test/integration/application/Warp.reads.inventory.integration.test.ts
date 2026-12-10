@@ -1,3 +1,5 @@
+import continuedInventoryPage from '../../helpers/continuedInventoryPage.ts';
+import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
 import CheckpointController from '../../../src/domain/services/controllers/CheckpointController.ts';
 import { PatchDiscovery } from '../../../src/domain/services/controllers/PatchDiscovery.ts';
@@ -45,11 +47,8 @@ it('resumes across two writers at the original basis after another admission', a
   for await (const value of first) { readings.push(value); }
   expect(readings).toHaveLength(1);
   const receipt = await first.receipt;
-  if (!(receipt instanceof CompletedObservationReceipt) || !(receipt.coverage instanceof ContinuedCoverage)) {
-    throw new Error('expected a second inventory page');
-  }
   retained(await warp.as('alice').execute(add('later')));
-  const second = await query.resume(receipt.coverage.continuation).read();
+  const second = await query.resume(continuedInventoryPage(receipt)).read();
   for await (const value of second) { readings.push(value); }
   expect(await second.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
   expect(readings).toHaveLength(2);
@@ -92,10 +91,7 @@ it('keeps the first page byte limit when a resume asks for a larger budget', asy
   const limited = query.withBudget(ReadBudget.of({ records: 64, bytes, work: 64 }));
   const first = await limited.read();
   const receipt = await first.receipt;
-  if (!(receipt instanceof CompletedObservationReceipt) || !(receipt.coverage instanceof ContinuedCoverage)) {
-    throw new Error('expected a continuation after one inventory admission');
-  }
-  const second = await limited.resume(receipt.coverage.continuation)
+  const second = await limited.resume(continuedInventoryPage(receipt))
     .withBudget(ReadBudget.of({ records: 64, bytes: bytes * 2, work: 64 })).read();
   const answers: OpticAnswer[] = [];
   for await (const answer of second) { answers.push(answer); }
@@ -141,4 +137,59 @@ it('retains each of three inventory pages and accounts for every record and byte
   for (const subject of ['one', 'two', 'three']) {
     expect(answers).toContainEqual(expect.objectContaining({ representation: { subject } }));
   }
+});
+
+async function inventory() {
+  const warp = await open(await repository());
+  for (const writer of ['a', 'b']) {
+    retained(await warp.as(writer).execute(intent.entity.add({ subject: writer, properties: { title: writer } })));
+  }
+  return Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'demo', 1)).entities();
+}
+
+it('limits work independently of records', async () => {
+  const query = await inventory();
+  const run = await query.withBudget(ReadBudget.of({ records: 64, bytes: 4096, work: 1 })).read();
+  expect(await run.receipt).toMatchObject({ status: 'budget-exhausted', records: 0 });
+});
+
+it('begins no further record reads after cancellation', async () => {
+  const query = await inventory();
+  const run = await query.read();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const original = ConeReader.prototype.records;
+  using read = vi.spyOn(ConeReader.prototype, 'records').mockImplementation(async function(this: ConeReader, root, keys) {
+    entered.resolve();
+    await release.promise;
+    return original.call(this, root, keys);
+  });
+  const next = run[Symbol.asyncIterator]().next();
+  await entered.promise;
+  const stopped = run.cancel();
+  release.resolve();
+  await next;
+  expect((await stopped).status).toBe('cancelled');
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('bounds a resumed inventory by its current work grant and the first grant remaining across pages', async () => {
+  const warp = await open(await repository());
+  for (const writer of ['a', 'b']) {
+    retained(await warp.as(writer).execute([1, 2, 3, 4].map(i => intent.entity.add({
+      subject: writer + i, properties: { title: writer + i },
+    }))));
+  }
+  const budget = (work: number) => ReadBudget.of({ records: 64, bytes: 10000, work });
+  const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities();
+  const first = await query.withBudget(budget(6)).page(PageSize.of(1)).read();
+  const a = await first.receipt;
+  expect(a.records).toBe(4);
+  const narrow = await query.withBudget(budget(1)).page(PageSize.of(4)).resume(continuedInventoryPage(a)).read();
+  const b = await narrow.receipt;
+  expect(b).toMatchObject({ status: 'completed', records: 1, aggregate: { records: 5 } });
+  const wider = await query.withBudget(budget(64)).page(PageSize.of(4)).resume(continuedInventoryPage(b)).read();
+  expect(await wider.receipt).toMatchObject({ status: 'budget-exhausted', records: 1, aggregate: { records: 6 } });
 });

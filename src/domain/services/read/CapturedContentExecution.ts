@@ -1,16 +1,16 @@
-import type LoggerPort from '../ports/LoggerPort.ts';
-import reportUnseenReadDefect from '../domain/services/read/reportUnseenReadDefect.ts';
-import PersistenceError from '../domain/errors/PersistenceError.ts';
-import type { OpticExecution } from '../domain/api/OpticObservation.ts';
-import type OpticReceipt from '../domain/api/OpticReceipt.ts';
-import WarpAccessDenied from '../domain/api/WarpAccessDenied.ts';
-import WarpReadGrant from '../domain/api/WarpReadGrant.ts';
-import type WarpReadRequest from '../domain/api/WarpReadRequest.ts';
-import EncryptionError from '../domain/errors/EncryptionError.ts';
-import ObservationReceipts from '../domain/services/read/ObservationReceipts.ts';
-import AssetHandle from '../domain/storage/AssetHandle.ts';
-import type AssetStoragePort from '../ports/AssetStoragePort.ts';
-import type WarpAccessPort from '../ports/WarpAccessPort.ts';
+import type LoggerPort from '../../../ports/LoggerPort.ts';
+import reportUnseenReadDefect from './reportUnseenReadDefect.ts';
+import PersistenceError from '../../errors/PersistenceError.ts';
+import type { OpticExecution } from '../../api/OpticObservation.ts';
+import type OpticReceipt from '../../api/OpticReceipt.ts';
+import WarpAccessDenied from '../../api/WarpAccessDenied.ts';
+import WarpReadGrant from '../../api/WarpReadGrant.ts';
+import type WarpReadRequest from '../../api/WarpReadRequest.ts';
+import EncryptionError from '../../errors/EncryptionError.ts';
+import ObservationReceipts from './ObservationReceipts.ts';
+import AssetHandle from '../../storage/AssetHandle.ts';
+import type AssetStoragePort from '../../../ports/AssetStoragePort.ts';
+import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
 
 /** Authorizes one captured identity and accounts for the chunks emitted by this open. */
 export default class CapturedContentExecution implements OpticExecution<Uint8Array> {

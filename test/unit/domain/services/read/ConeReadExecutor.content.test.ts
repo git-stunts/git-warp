@@ -64,3 +64,15 @@ it('emits no metadata when the record or value budget is too small', async () =>
   const withOneByte = await fixture(8, 1).read(new NodeQuestion('a'));
   expect(withOneByte).toMatchObject({ readings: [], receipt: { status: 'budget-exhausted', records: 1 } });
 });
+
+it('charges both distinct endpoints and withholds content for a missing endpoint', async () => {
+  const { read, feed } = fixture();
+  const hidden = { from: 'a', to: 'missing', label: 'link' };
+  feed.append('bob', [
+    new EdgeAdd({ ...hidden, dot: new Dot('bob', 1) }),
+    new EdgePropSet({ ...hidden, key: CONTENT_PROPERTY_KEY, value: 'asset-hidden' }),
+  ]);
+  const result = await read(new EdgeQuestion(hidden.from, hidden.to, hidden.label));
+  expect(result.receipt).toMatchObject({ status: 'completed', records: 3 });
+  expect(result.readings).toMatchObject([{ attachment: null }]);
+});

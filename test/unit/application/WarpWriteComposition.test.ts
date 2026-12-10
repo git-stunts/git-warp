@@ -23,6 +23,16 @@ afterEach(async () => {
 });
 
 describe('Warp write composition (#1075)', () => {
+  it('binds the inventory ordering key to the retained admission through the configured crypto port', async () => {
+    const warp = await fixture.open(await fixture.repository(), { clock: CLOCK });
+    fixture.retained(await warp.as('alice').execute(intent.entity.add({ subject: 'task', properties: { title: 'Ready' } })));
+    const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+      .forPurpose(Purpose.of('inventory', 'display', 1)).entities();
+    const first = await Array.fromAsync(await query.read());
+    expect(first).toMatchObject([{ representation: { subject: 'task' }, ordering: { key: expect.stringMatching(/^admission:[a-f0-9]{64}$/u) } }]);
+    expect(await Array.fromAsync(await query.read())).toEqual(first);
+  });
+
   it('keeps protected cone reads closed for depth-zero and positive-depth traversal', async () => {
     const access = new fixture.TestAccess();
     const authorize = vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpTraversalReadGrant({

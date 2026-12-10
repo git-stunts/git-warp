@@ -1,3 +1,4 @@
+import ConeAdmissionMerge from '../../../../src/domain/entity/ConeAdmissionMerge.ts';
 import MeteredAdmissionInventory from '../../../../src/domain/entity/MeteredAdmissionInventory.ts';
 import ReadMeter from '../../../../src/domain/services/read/ReadMeter.ts';
 import ReadBudgetStop from '../../../../src/domain/services/read/ReadBudgetStop.ts';
@@ -190,6 +191,7 @@ it('charges writer tallies and heads separately and retains paid reads across gr
   const history = twoWriterHistory();
   const basis = basisOf(await folded(store, history), ['alice', 'bob']);
   const cursor = new MeteredAdmissionInventory(new ConeReader(store), basis);
+  expect(cursor.hasRemaining).toBe(true);
   const small = new ReadMeter(1);
   expect(await cursor.next(small)).toBeInstanceOf(ReadBudgetStop);
   expect(small.spent).toBe(0);
@@ -229,4 +231,25 @@ it('charges the attempted writer head when an unavailable index stops the merge'
   } finally {
     reads.mockRestore();
   }
+});
+
+it('primes a pending merge on its first unmetered read', async () => {
+  const store = new InMemoryConeRecordStore();
+  const history = twoWriterHistory();
+  const basis = basisOf(await folded(store, history), ['alice', 'bob']);
+  const reader = new ConeReader(store);
+  const chains = await new ConeEntityAdmissionInventory({ reader }).readChains(basis, null);
+  const merge = ConeAdmissionMerge.pending({ reader, root: basis.root, page: 1, chains });
+  expect(await merge.next()).toEqual(scanned(history)[0]);
+});
+
+it('completes a writerless basis without reading an index record', async () => {
+  const reader = new ConeReader(new InMemoryConeRecordStore());
+  const cursor = new MeteredAdmissionInventory(reader, basisOf(ConeRoot.empty(), []));
+  using reads = vi.spyOn(ConeReader.prototype, 'records');
+  expect(cursor.hasRemaining).toBe(false);
+  const meter = new ReadMeter(1);
+  expect(await cursor.next(meter)).toBeNull();
+  expect(meter.spent).toBe(0);
+  expect(reads).not.toHaveBeenCalled();
 });

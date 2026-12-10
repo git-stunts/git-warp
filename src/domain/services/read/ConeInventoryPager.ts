@@ -26,15 +26,21 @@ export default class ConeInventoryPager extends ReadPager<number> {
   async *page(from: number, size: number, meter: ReadMeter): AsyncGenerator<EntityAdmission, PageEnd<number>, undefined> {
     let ordinal = from;
     while (ordinal - from < size) {
-      const retained = await this.#inventory.next(meter);
-      if (retained instanceof ReadBudgetStop) { return new ReadBudgetStop(ordinal); }
-      if (retained === null) { return CompleteCoverage.INSTANCE; }
-      const admission = await this.#project(retained, ordinal);
-      if (!meter.chargeBytes(readingByteSize(admission))) { return new ReadBudgetStop(ordinal); }
+      const admission = await this.#next(ordinal, meter);
+      if (admission instanceof ReadBudgetStop) { return admission; }
+      if (admission === null) { return CompleteCoverage.INSTANCE; }
       ordinal++;
       yield admission;
     }
     return this.#end(ordinal);
+  }
+
+  async #next(ordinal: number, meter: ReadMeter): Promise<EntityAdmission | ReadBudgetStop<number> | null> {
+    const retained = await this.#inventory.next(meter);
+    if (meter.cancelled || retained instanceof ReadBudgetStop) { return new ReadBudgetStop(ordinal); }
+    if (retained === null) { return null; }
+    const admission = await this.#project(retained, ordinal);
+    return meter.chargeBytes(readingByteSize(admission)) ? admission : new ReadBudgetStop(ordinal);
   }
 
   #end(ordinal: number): number | CompleteCoverage {
