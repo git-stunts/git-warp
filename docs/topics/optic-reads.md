@@ -105,3 +105,13 @@ only to the extent that the composed support rule remains bounded.
 - [Querying](querying.md)
 - [Observers](observers.md)
 - [Continuum boundary](continuum-boundary.md)
+
+## Reading a content attachment
+
+Select the owner with `node(id).content()` or `edge(from, to, label).content()`.
+Each answer is an `OpticContentReading`. Its `attachment` is null when the
+owner has no visible attachment. Otherwise it carries the captured identity,
+MIME type and size. Iterating `attachment.open()` asks the access port for
+permission to open that identity. A revoked grant fails the stream before
+storage opens it. Replacing or clearing the attachment does not change the
+bytes of an authorized captured stream.

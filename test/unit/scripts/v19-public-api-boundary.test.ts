@@ -21,6 +21,7 @@ const ROOT_VALUE_EXPORTS = [
   'LoggerPort',
   'ObserverIdentity',
   'Optic',
+  'OpticContentReading',
   'OpticEdgeReading',
   'OpticReading',
   'OpticReceipt',
