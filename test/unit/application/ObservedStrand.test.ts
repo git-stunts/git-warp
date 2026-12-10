@@ -19,3 +19,9 @@ it('binds each inventory read to the issued strand and the observer selected on 
   expect(read).toHaveBeenCalledOnce();
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ strandId, observer, purpose }));
 });
+
+it('rejects a strand view without an observer identity', () => {
+  const strand = new Strand('b'.repeat(64), vi.fn());
+  // @ts-expect-error A JavaScript caller can omit the required identity.
+  expect(() => strand.forObserver()).toThrow('ObservedStrand requires an ObserverIdentity');
+});

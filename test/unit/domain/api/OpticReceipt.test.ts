@@ -26,6 +26,11 @@ describe('terminal Optic receipts (decision D3)', () => {
     expect(Object.isFrozen(receipt)).toBe(true);
   });
 
+  it('rejects an unparsed Coordinate on a completed observation', () => {
+    // @ts-expect-error The untyped caller passed a string instead of a Coordinate.
+    expect(() => new CompletedObservationReceipt({ ...READ, coordinate: 'unparsed' })).toThrow(OpticError);
+  });
+
   it('gives each incomplete status its own frozen class with a cause', () => {
     const variants = [
       [new CancelledObservationReceipt({ ...READ, cause: 'cancelled' }), 'cancelled'],

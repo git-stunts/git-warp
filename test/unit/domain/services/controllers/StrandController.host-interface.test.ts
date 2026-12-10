@@ -1,5 +1,5 @@
 import GitAllocationFloorStoreAdapter from '../../../../../src/infrastructure/adapters/GitAllocationFloorStoreAdapter.ts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import StrandController, {
   type StrandHost,
@@ -53,7 +53,7 @@ function createStrandHost(): StrandHost {
     _patchJournal: null,
     _strandStore: {
       readDescriptor: async () => null,
-      readDescriptorRevision: async () => { throw new Error('unexpected descriptor revision read'); },
+      readDescriptorRevision: vi.fn().mockRejectedValue(new Error('unexpected descriptor revision read')),
       publishDescriptor: async () => {
         throw new Error('unused descriptor publication');
       },
@@ -79,5 +79,6 @@ describe('StrandController host interface', () => {
     const controller = new StrandController(host);
 
     expect(controller._host).toBe(host);
+    expect(host._strandStore.readDescriptorRevision).not.toHaveBeenCalled();
   });
 });
