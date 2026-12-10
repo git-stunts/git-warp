@@ -1,6 +1,10 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
+    "paths": {
+      "@git-stunts/git-warp": ["./index.ts"],
+      "@git-stunts/git-warp/advanced": ["./advanced.ts"]
+    },
     "noImplicitAny": false,
     "noUnusedLocals": false,
     "noUnusedParameters": false

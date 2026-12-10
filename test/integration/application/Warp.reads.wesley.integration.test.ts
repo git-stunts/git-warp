@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createObserver, intent, reading } from '../../../advanced.ts';
-import { ObserverIdentity, Optic, Purpose, ReadBudget, WarpAccessDenied, WarpReadGrant } from '../../../index.ts';
+import { type OpticAnswer, ObserverIdentity, Optic, Purpose, ReadBudget, WarpAccessDenied, WarpReadGrant } from '../../../index.ts';
 import { users } from '../../fixtures/generated-sdk/users.generated.ts';
 import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
@@ -21,7 +21,7 @@ it('runs the generated role observer under its schema purpose and the selected i
   const identity = ObserverIdentity.of('person', 'recipient');
   const plan = users.observers.roleOf({ subject: 'user:alice' });
   const observation = await Optic(warp.forObserver(identity)).witness(plan).read();
-  const values = [];
+  const values: OpticAnswer[] = [];
   for await (const reading of observation) { values.push(reading); }
   expect(values).toEqual([expect.objectContaining({ value: 'editor' })]);
   expect(await observation.receipt).toMatchObject({ status: 'completed' });
