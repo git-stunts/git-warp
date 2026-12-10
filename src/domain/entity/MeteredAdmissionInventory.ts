@@ -2,7 +2,7 @@ import type ConeBasis from '../services/cone/ConeBasis.ts';
 import type ConeReader from '../services/cone/ConeReader.ts';
 import ReadBudgetStop from '../services/read/ReadBudgetStop.ts';
 import type ReadMeter from '../services/read/ReadMeter.ts';
-import ConeAdmissionMerge, { type ConeAdmissionChain } from './ConeAdmissionMerge.ts';
+import ConeAdmissionMerge from './ConeAdmissionMerge.ts';
 import ConeEntityAdmissionInventory from './ConeEntityAdmissionInventory.ts';
 import type RetainedEntityAdmission from './RetainedEntityAdmission.ts';
 
@@ -10,7 +10,6 @@ import type RetainedEntityAdmission from './RetainedEntityAdmission.ts';
 export default class MeteredAdmissionInventory {
   readonly #reader: ConeReader;
   readonly #basis: ConeBasis;
-  #chains: readonly ConeAdmissionChain[] | null = null;
   #merge: ConeAdmissionMerge | null = null;
 
   constructor(reader: ConeReader, basis: ConeBasis) {
@@ -24,15 +23,11 @@ export default class MeteredAdmissionInventory {
 
   async next(meter: ReadMeter): Promise<RetainedEntityAdmission | ReadBudgetStop<MeteredAdmissionInventory> | null> {
     if (this.#merge === null) {
-      if (this.#chains === null) {
-        if (!meter.charge(this.#basis.frontier.writerCount)) { return new ReadBudgetStop(this); }
-        this.#chains = await new ConeEntityAdmissionInventory({ reader: this.#reader }).readChains(this.#basis, null);
-      }
-      const heads = this.#chains.reduce((count, chain) => count + Number(chain.remaining > 0), 0);
-      if (!meter.charge(heads)) { return new ReadBudgetStop(this); }
-      this.#merge = await ConeAdmissionMerge.open({ reader: this.#reader, root: this.#basis.root, page: 1, chains: this.#chains });
-      this.#chains = null;
+      if (!meter.charge(this.#basis.frontier.writerCount)) { return new ReadBudgetStop(this); }
+      const chains = await new ConeEntityAdmissionInventory({ reader: this.#reader }).readChains(this.#basis, null);
+      this.#merge = ConeAdmissionMerge.pending({ reader: this.#reader, root: this.#basis.root, page: 1, chains });
     }
+    if (!await this.#merge.prime(meter)) { return new ReadBudgetStop(this); }
     if (!meter.charge(this.#merge.nextReadCost)) { return new ReadBudgetStop(this); }
     return await this.#merge.next();
   }

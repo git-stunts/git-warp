@@ -1,7 +1,7 @@
 import MeteredAdmissionInventory from '../../../../src/domain/entity/MeteredAdmissionInventory.ts';
 import ReadMeter from '../../../../src/domain/services/read/ReadMeter.ts';
 import ReadBudgetStop from '../../../../src/domain/services/read/ReadBudgetStop.ts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
@@ -207,4 +207,23 @@ it('charges writer tallies and heads separately and retains paid reads across gr
   }
   expect(cursor.hasRemaining).toBe(false);
   expect(rest.spent).toBe(4);
+});
+
+
+it('charges the attempted writer head when an unavailable index stops the merge', async () => {
+  const store = new InMemoryConeRecordStore();
+  const basis = basisOf(await folded(store, twoWriterHistory()), ['alice', 'bob']);
+  const reader = new ConeReader(store);
+  const records = reader.records.bind(reader);
+  const unavailable = new Error('head unavailable');
+  const reads = vi.spyOn(ConeReader.prototype, 'records').mockImplementationOnce(records).mockRejectedValueOnce(unavailable);
+  try {
+    const cursor = new MeteredAdmissionInventory(reader, basis);
+    const meter = new ReadMeter(4);
+    await expect(cursor.next(meter)).rejects.toBe(unavailable);
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(meter.spent).toBe(3);
+  } finally {
+    reads.mockRestore();
+  }
 });

@@ -1,3 +1,4 @@
+import type ReadMeter from '../services/read/ReadMeter.ts';
 import type ConeReader from '../services/cone/ConeReader.ts';
 import ConeAdmissionRecord from '../services/cone/ConeAdmissionRecord.ts';
 import ConeRecordKey from '../services/cone/ConeRecordKey.ts';
@@ -36,6 +37,7 @@ export default class ConeAdmissionMerge {
   readonly #chains: ChainCursor[];
   /** The chain the last admission came from; its look-ahead is read on the next call, as a scan read lazily. */
   #drained: ChainCursor | null = null;
+  #primed = 0;
 
   private constructor(source: MergeSource, chains: ChainCursor[]) {
     this.#source = source;
@@ -43,15 +45,29 @@ export default class ConeAdmissionMerge {
   }
 
   static async open(fields: MergeSource & { readonly chains: readonly ConeAdmissionChain[] }): Promise<ConeAdmissionMerge> {
-    const merge = new ConeAdmissionMerge(fields, fields.chains.map((chain) => ({ ...chain, buffer: [] })));
-    for (const chain of merge.#chains) {
-      await merge.#fill(chain);
-    }
+    const merge = ConeAdmissionMerge.pending(fields);
+    await merge.prime();
     return merge;
+  }
+
+  static pending(fields: MergeSource & { readonly chains: readonly ConeAdmissionChain[] }): ConeAdmissionMerge {
+    return new ConeAdmissionMerge(fields, fields.chains.map(chain => ({ ...chain, buffer: [] })));
+  }
+
+  /** Keeps each fetched writer head when a page grant stops the initial look-ahead. */
+  async prime(meter?: ReadMeter): Promise<boolean> {
+    while (this.#primed < this.#chains.length) {
+      const chain = this.#chains[this.#primed];
+      if (meter && !meter.charge(this.#fillCost(chain))) { return false; }
+      await this.#fill(chain);
+      this.#primed++;
+    }
+    return true;
   }
 
   /** The newest unread admission across the chains, or null when every chain is read. */
   async next(): Promise<RetainedEntityAdmission | null> {
+    await this.prime();
     if (this.#drained !== null) {
       await this.#fill(this.#drained);
       this.#drained = null;
