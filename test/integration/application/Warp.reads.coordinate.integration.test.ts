@@ -1,8 +1,9 @@
 import { afterEach, expect, it } from 'vitest';
-import { Coordinate, CompletedObservationReceipt, ObserverIdentity, Optic, Purpose } from '../../../index.ts';
+import { Coordinate, CompletedObservationReceipt, ObserverIdentity, Optic, Purpose, WarpAccessDenied } from '../../../index.ts';
+import { intent } from '../../../advanced.ts';
 import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
 import ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
-import { composed, disposeWarpFixtures, open, repository } from '../../helpers/WarpWriteFixture.ts';
+import { composed, disposeWarpFixtures, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
 
@@ -44,4 +45,32 @@ it('spends no custody slot on an ordinary read and refuses completion when the s
   const iterator = failed[Symbol.asyncIterator]();
   expect(await iterator.next()).toMatchObject({ done: true });
   expect(await failed.receipt).toMatchObject({ status: 'failed', cause: 'retention-reservation-failed' });
+});
+
+it('pins the captured asset tree in custody when an attachment changes after the read', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  const writer = warp.as('alice');
+  const content = await writer.stage('original payload');
+  if (content instanceof WarpAccessDenied) { throw new Error(content.cause); }
+  retained(await writer.execute([intent.node.add({ subject: 'a' }), intent.node.attachContent({ subject: 'a', content })]));
+  const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('attachments', 'display', 1)).node('a').content().withCoordinate();
+  const captured = await (await query.read()).receipt;
+  expect(captured).toMatchObject({ status: 'completed', coordinate: expect.any(Coordinate) });
+  if (!(captured instanceof CompletedObservationReceipt) || captured.coordinate === null) {
+    throw new Error('Expected a retained content observation');
+  }
+  retained(await writer.execute(intent.node.clearContent({ subject: 'a' })));
+  await warp.close();
+  const reopened = await composed(path);
+  try {
+    const coordinate = ObservationCoordinate.parse(captured.coordinate.toString());
+    if (coordinate === null) { throw new Error('Invalid content Coordinate'); }
+    const original = await (await reopened.openCustody()).resolve(coordinate);
+    if (!(original instanceof ResolvedObservation)) { throw new Error('Missing retained content evidence'); }
+    expect(original.preparation.bindings.dependencies.count).toBe(1);
+  } finally {
+    await reopened.close();
+  }
 });
