@@ -51,15 +51,15 @@ export default class RetainedExactRead {
     const iterator = run.execution.readings(cancelled);
     try {
       const first = await iterator.next();
-      if (first.done) { return first.value; }
-      return yield* this.#retain(run, first.value, iterator, cancelled);
+      if (first.done && !(first.value instanceof CompletedObservationReceipt)) { return first.value; }
+      return yield* this.#retain(run, first, iterator, cancelled);
     } finally {
       await iterator.return(run.execution.cancelled());
     }
   }
 
-  async *#retain(run: ExactRun, answer: OpticAnswer, iterator: ReturnType<OpticExecution['readings']>, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
-    const dependencies = this.#record.dependencies(answer);
+  async *#retain(run: ExactRun, first: IteratorResult<OpticAnswer, OpticReceipt>, iterator: ReturnType<OpticExecution['readings']>, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
+    const dependencies = first.done ? [] : this.#record.dependencies(first.value);
     const claim = await ObservationDependencyClaim.of(this.#crypto, dependencies);
     const custody = await this.#open();
     const admission = await custody.begin(await this.#bindings(run, claim));
@@ -69,13 +69,18 @@ export default class RetainedExactRead {
       const prepared = await custody.prepare(admission.attempt, { dependencies: dependencyStream(dependencies) });
       if (!(prepared instanceof ObservationPrepared)) { return run.execution.failed('retention-preparation-failed'); }
       if (cancelled()) { return run.execution.cancelled(); }
-      yield answer;
-      const terminal = await iterator.next();
-      if (!terminal.done) { return run.execution.failed('unexpected-extra-reading'); }
-      const receipt = terminal.value;
+      const readings: string[] = [];
+      let next = first;
+      while (!next.done) {
+        readings.push(hexEncode(this.#record.encode(next.value)));
+        yield next.value;
+        if (cancelled()) { return run.execution.cancelled(); }
+        next = await iterator.next();
+      }
+      const receipt = next.value;
       if (cancelled()) { return run.execution.cancelled(); }
       if (!(receipt instanceof CompletedObservationReceipt)) { return receipt; }
-      const core = exactCore(run.request, receipt, this.#record.encode(answer));
+      const core = exactCore(run.request, receipt, readings);
       const retained = await custody.settle(admission.attempt, { core, publication: null });
       if (!(retained instanceof RetainedObservation)) { return run.execution.failed('retention-settlement-failed'); }
       settled = true;
@@ -101,10 +106,10 @@ export default class RetainedExactRead {
 async function* dependencyStream(dependencies: readonly ObservationDependency[]) { yield* dependencies; }
 
 function targetOf(request: WarpReadRequest) {
-  return { graph: request.graph, strandId: request.strandId, question: request.question, subject: request.subject, key: request.key, edge: request.edge };
+  return { graph: request.graph, strandId: request.strandId, question: request.question, subject: request.subject, key: request.key, edge: request.edge, aperture: request.aperture, revision: request.revision };
 }
 
-function exactCore(request: WarpReadRequest, receipt: CompletedObservationReceipt, answer: Uint8Array): ObservationReceiptCore {
-  const outcome = { target: targetOf(request), encodedReading: hexEncode(answer), records: receipt.records, bytes: receipt.bytes, aggregate: receipt.aggregate };
+function exactCore(request: WarpReadRequest, receipt: CompletedObservationReceipt, encodedReadings: readonly string[]): ObservationReceiptCore {
+  const outcome = { target: targetOf(request), encodedReadings, records: receipt.records, bytes: receipt.bytes, aggregate: receipt.aggregate };
   return new ObservationReceiptCore({ family: 'observation', variant: 'completed', outcome: textEncode(canonicalStringify(outcome)) });
 }

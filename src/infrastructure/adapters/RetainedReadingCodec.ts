@@ -1,3 +1,4 @@
+import EntityAdmission from '../../domain/api/EntityAdmission.ts';
 import { AssetHandle } from '@git-stunts/git-cas';
 import OpticContentReading from '../../domain/api/OpticContentReading.ts';
 import ObservationDependency from '../../domain/services/custody/ObservationDependency.ts';
@@ -20,6 +21,9 @@ export default class RetainedReadingCodec {
   }
 
   encode(answer: OpticAnswer): Uint8Array {
+    if (answer instanceof EntityAdmission) {
+      return this.#codec.encode({ ...answer, initialProperties: propValueFromSnapshot(answer.initialProperties) });
+    }
     if (!(answer instanceof OpticReading || answer instanceof OpticContentReading)) { return this.#codec.encode(answer); }
     const plurality = answer.plurality.map(contender => contender instanceof RegisterPlurality
       ? { ...contender, winner: concurrent(contender.winner), siblings: contender.siblings.map(concurrent) }

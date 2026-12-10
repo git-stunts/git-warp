@@ -155,8 +155,14 @@ export default class ConeReadExecutor {
 
   async #retained(run: GrantedRead, onSettled?: () => void): Promise<OpticObservation> {
     const { question, receipt } = run;
-    if (!this.#retention || !ConeExactReader.answers(question)) {
+    if (!this.#retention || question instanceof TraversalQuestion) {
       return new OpticObservation(receipt.failed('retention-unavailable'), onSettled);
+    }
+    if (run.resumed !== null && question instanceof PagedOpticQuestion) {
+      const session = run.resumed;
+      if (session.retainedRevision === null) { return new OpticObservation(receipt.failed('retention-unavailable'), onSettled); }
+      const execution = session.execution(this.#pageRun({ ...run, question, first: session.request }));
+      return new OpticObservation(this.#retention.execution({ ...run, execution, basis: session.retainedRevision }), onSettled);
     }
     const cone = await this.#openCone(receipt, onSettled);
     if (cone instanceof OpticObservation) { return cone; }
@@ -164,7 +170,7 @@ export default class ConeReadExecutor {
     if (published instanceof ConeObstruction) {
       return new OpticObservation(receipt.failed(coneObstructionFailure(published).reason), onSettled);
     }
-    const execution = this.#firstPage(run, { cone, basis: published.basis });
+    const execution = this.#firstPage(run, { cone, basis: published.basis }, published.stored.revision);
     return new OpticObservation(this.#retention.execution({ ...run, execution, basis: published.stored.revision }), onSettled);
   }
 
@@ -245,9 +251,9 @@ export default class ConeReadExecutor {
   }
 
   /** The first read of a question: the first page of a paged question, which starts its session, or an exact answer. */
-  #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): OpticExecution {
+  #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null = null): OpticExecution {
     const { request, question, grant } = run;
-    const first = { request, budget: grant.budget, spent: ReadAccounting.NONE };
+    const first = { retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE };
     if (question instanceof EntityInventoryQuestion) {
       if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
       const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
