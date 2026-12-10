@@ -76,15 +76,17 @@ export default abstract class ReadPageSession {
    */
   binds(request: WarpReadRequest): boolean {
     const first = this.request;
-    return request.graph === first.graph
-      && request.strandId === first.strandId
+    return sameReadScope(request, first)
       && request.question === first.question
       && request.subject === first.subject
-      && TraversalAperture.same(request.aperture, first.aperture)
-      && request.observer.toString() === first.observer.toString()
-      && request.purpose.toString() === first.purpose.toString();
+      && TraversalAperture.same(request.aperture, first.aperture);
   }
 
   /** The next page of this session. */
   abstract execution(run: SessionPageRun): OpticExecution;
+}
+
+function sameReadScope(request: WarpReadRequest, first: WarpReadRequest): boolean {
+  return request.graph === first.graph && request.strandId === first.strandId
+    && request.observer.toString() === first.observer.toString() && request.purpose.toString() === first.purpose.toString();
 }

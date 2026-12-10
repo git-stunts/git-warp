@@ -156,7 +156,7 @@ export default class WarpReadRequest {
     const revision = fields.revision ?? null;
     validateRevision(revision, aperture);
     this.contentId = capturedContentId(fields);
-    this.strandId = fields.strandId == null ? null : requireStrandId(fields.strandId);
+    this.strandId = requestStrand(fields.strandId);
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;
@@ -177,4 +177,8 @@ function capturedContentId(fields: WarpReadRequestFields): string | null {
     throw new WarpReadRequestError('Only a stream open names a captured content identity');
   }
   return id;
+}
+
+function requestStrand(id: string | null | undefined): string | null {
+  return id === null || id === undefined ? null : requireStrandId(id);
 }

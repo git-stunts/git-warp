@@ -127,7 +127,22 @@ function composeOverStorage(run: WarpStorageComposition): WarpWrites {
   const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts, logger }));
   const streams = new ObservedContentStreams(new GitCasAssetStorageAdapter({ cas: git }), access, logger);
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage }));
-  const createId: CreateOpaqueId = (namespace, parts) => createOpaqueId(ports.crypto, namespace, parts);
+  return {
+    openCustody: async () => (await opened()).custody,
+    executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
+    ...composeReaders({ graph, git, crypto: ports.crypto, readCone, access, streams, logger }),
+    stage: async (writer, staged) => await content.stage({ assetStorage: (await hosts(writer))._assetStorage, content: staged.content, metadata: staged.metadata, slug: `${graph}/${writer}` }),
+    closeStreams: async () => await streams.close(),
+    close: async () => await storage.close(),
+  };
+}
+
+function composeReaders(fields: {
+  graph: string; git: WarpConeWriteStorage; crypto: CryptoPort; readCone: () => Promise<OpenedCone>;
+  access: WarpAccessPort; streams: ObservedContentStreams; logger: LoggerPort | undefined;
+}): Pick<WarpWrites, 'reads' | 'strandReads'> {
+  const { graph, git, crypto, readCone, access, streams, logger } = fields;
+  const createId: CreateOpaqueId = (namespace, parts) => createOpaqueId(crypto, namespace, parts);
   const sharedRead = {
     graph, access: { authorizeRead: (request: WarpReadRequest) => authorizeWarpRead(access, request) },
     createId,
@@ -135,25 +150,17 @@ function composeOverStorage(run: WarpStorageComposition): WarpWrites {
     ...(logger === undefined ? {} : { logger }),
   };
   return {
-    openCustody: async () => (await opened()).custody,
-    executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
     reads: new ConeReadExecutor({
       ...sharedRead, cone: async () => (await readCone()).basis,
-      captureTraversal: async () => await captureTraversal(graph, git.history, ports.crypto),
+      captureTraversal: async () => await captureTraversal(graph, git.history, crypto),
     }),
-    strandReads: strandId => {
-      const strand = onFirstUse(async () => (await readCone()).strand(strandId));
-      return new ConeReadExecutor({
-        ...sharedRead, strandId, cone: strand,
-        captureTraversal: async () => await captureGitStrandTraversal({
-          graph, strandId, crypto: ports.crypto, history: git.history,
-          readRevision: async revision => await (await readCone()).readStrandRevision(strandId, revision),
-        }),
-      });
-    },
-    stage: async (writer, staged) => await content.stage({ assetStorage: (await hosts(writer))._assetStorage, content: staged.content, metadata: staged.metadata, slug: `${graph}/${writer}` }),
-    closeStreams: async () => await streams.close(),
-    close: async () => await storage.close(),
+    strandReads: strandId => new ConeReadExecutor({
+      ...sharedRead, strandId, cone: async () => (await readCone()).strand(strandId),
+      captureTraversal: async () => await captureGitStrandTraversal({
+        graph, strandId, crypto, history: git.history,
+        readRevision: async revision => await (await readCone()).readStrandRevision(strandId, revision),
+      }),
+    }),
   };
 }
 

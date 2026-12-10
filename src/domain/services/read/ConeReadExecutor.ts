@@ -285,7 +285,7 @@ export default class ConeReadExecutor {
 
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {
     try {
-      const capture = run.capture instanceof StrandTraversalCapture ? await run.capture.resolve() : run.capture;
+      const capture = await resolveTraversalCapture(run.capture);
       return capture === null ? await cone.advance() : await cone.advanceCaptured(capture);
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
@@ -383,4 +383,8 @@ function traversalRefusal(question: TraversalQuestion, grant: ReadGrant): string
 
 function isZeroDepthTraversal(question: AnswerableQuestion): boolean {
   return question instanceof TraversalQuestion && question.aperture.maxDepth === 0;
+}
+
+async function resolveTraversalCapture(capture: TraversalCapture | null): Promise<CapturedConeBasis | null> {
+  return capture instanceof StrandTraversalCapture ? await capture.resolve() : capture;
 }
