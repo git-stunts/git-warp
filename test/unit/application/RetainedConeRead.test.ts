@@ -1,0 +1,64 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { ObserverIdentity, OpticReading, Purpose, ReadBudget, WarpReadGrant } from '../../../index.ts';
+import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
+import RetainedConeRead from '../../../src/domain/services/read/RetainedConeRead.ts';
+import ObservationReceipts from '../../../src/domain/services/read/ObservationReceipts.ts';
+import nodeCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
+import { composed, disposeWarpFixtures, repository } from '../../helpers/WarpWriteFixture.ts';
+
+afterEach(disposeWarpFixtures);
+
+const request = new WarpReadRequest({
+  graph: 'todos', observer: ObserverIdentity.of('person', 'reader'), purpose: Purpose.of('tasks', 'display', 1),
+  question: 'node.presence/v1', subject: 'todo', key: null, budget: null, retention: 'coordinate',
+});
+const grant = new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 2, bytes: 32, work: 4 }) });
+const receipt = new ObservationReceipts(request);
+const reading = new OpticReading({ subject: 'todo', key: null, value: null, present: false });
+const format = { dependencies: () => [], encode: () => Uint8Array.of(1) };
+const basis = 'a'.repeat(40);
+
+function execution() {
+  return {
+    async *readings() {
+      yield await Promise.resolve(reading);
+      return receipt.completed(1);
+    },
+    cancelled: () => receipt.cancelled(0),
+    failed: (cause: string) => receipt.failed(cause),
+  };
+}
+
+it('propagates a custody-open defect and delegates failure, cancellation and defect reporting', async () => {
+  const defect = new Error('broken custody provider');
+  const retention = new RetainedConeRead(() => Promise.reject(defect), nodeCrypto, format);
+  const reportDefect = vi.fn();
+  const wrapped = retention.execution({ request, grant, basis, execution: { ...execution(), reportDefect } });
+  await expect(wrapped.readings(() => false).next()).rejects.toBe(defect);
+  wrapped.reportDefect?.(defect);
+  expect(reportDefect).toHaveBeenCalledWith(defect);
+  expect(wrapped.failed('observation-failed')).toMatchObject({ status: 'failed', cause: 'observation-failed' });
+  expect(wrapped.cancelled()).toMatchObject({ status: 'cancelled' });
+  const silent = retention.execution({ request, grant, basis, execution: execution() });
+  expect(silent.reportDefect?.(defect)).toBeUndefined();
+});
+
+it.each(['before delivery', 'after delivery'])('releases a prepared attempt when cancelled %s', async phase => {
+  const product = await composed(await repository());
+  try {
+    const custody = await product.openCustody();
+    const cancel = vi.spyOn(custody, 'cancel');
+    const retention = new RetainedConeRead(() => Promise.resolve(custody), nodeCrypto, format);
+    const wrapped = retention.execution({ request, grant, basis, execution: execution() });
+    let cancelled = phase === 'before delivery';
+    const iterator = wrapped.readings(() => cancelled);
+    if (!cancelled) {
+      expect(await iterator.next()).toEqual({ done: false, value: reading });
+      cancelled = true;
+    }
+    expect(await iterator.next()).toMatchObject({ done: true, value: { status: 'cancelled' } });
+    expect(cancel).toHaveBeenCalledTimes(1);
+  } finally {
+    await product.close();
+  }
+});

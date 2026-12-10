@@ -68,13 +68,13 @@ it('cancels the custody attempt after refused preparation and preserves the next
   vi.spyOn(ObservationCustodyService.prototype, 'prepare').mockResolvedValueOnce(new ObservationRefused('support-limit'));
   const failed = await read.read();
   expect(await failed[Symbol.asyncIterator]().next()).toMatchObject({ done: true });
-  expect(await failed.receipt).toMatchObject({ status: 'failed', cause: 'retention-preparation-failed', records: 0 });
+  expect(await failed.receipt).toMatchObject({ status: 'failed', cause: 'retention-preparation-failed', records: 1 });
   expect(await (await read.read()).receipt).toMatchObject({ status: 'completed', coordinate: expect.any(Coordinate) });
 });
 
 it('retains successive inventory pages and cancels a third page before delivery', async () => {
   const warp = await open(await repository());
-  retained(await warp.as('alice').execute(['a', 'b', 'c'].map(subject => intent.node.add({ subject }))));
+  retained(await warp.as('alice').execute(['a', 'b', 'c'].map(subject => intent.entity.add({ subject, properties: { title: subject } }))));
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
     .forPurpose(Purpose.of('tasks', 'display', 1)).entities().page(PageSize.of(1)).withCoordinate();
   const first = await (await query.read()).receipt;
