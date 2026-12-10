@@ -22,14 +22,15 @@ export default class ObservedContentStreams {
 
   open(metadata: WarpReadRequest, handle: string): OpticObservation<Uint8Array> {
     const request = new WarpReadRequest({ ...metadata, question: 'content.open/v1', contentId: handle });
-    let stream: OpticObservation<Uint8Array>;
-    const start = (): boolean => {
+    const execution = new CapturedContentExecution({
+      request, handle, start: start.bind(this), logger: this.#logger,
+    }, this.#access, this.#storage);
+    const stream = new OpticObservation<Uint8Array>(execution, () => this.#active.delete(stream));
+    function start(this: ObservedContentStreams): boolean {
       if (this.#closed) { return false; }
       this.#active.add(stream);
       return true;
-    };
-    const execution = new CapturedContentExecution({ request, handle, start, logger: this.#logger }, this.#access, this.#storage);
-    stream = new OpticObservation<Uint8Array>(execution, () => this.#active.delete(stream));
+    }
     return stream;
   }
 
