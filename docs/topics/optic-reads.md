@@ -3,10 +3,8 @@
 Use optic reads when you want to ask a bounded question of causal history
 without treating the graph as one large in-memory object.
 
-An optic names the read intent: one node, one property, a neighborhood, or a
-traversal. The runtime turns that intent into a frozen `Optic` value before
-execution. That value carries the target, coordinate posture, aperture posture,
-basis posture, support rule, and evidence posture.
+Build a question with `Optic(view)`. Its `read()` method starts an observation.
+The observation yields answers and settles to a terminal receipt.
 
 ## Read a property through Warp
 
@@ -26,7 +24,7 @@ const observation = await Optic(warp.forObserver(reader))
   .read();
 
 for await (const answer of observation) {
-  if (answer instanceof OpticReading) console.log(answer.value);
+  if (answer instanceof OpticReading && answer.present) console.log(answer.value);
 }
 const receipt = await observation.receipt;
 console.log(receipt.status);
@@ -98,25 +96,14 @@ providers and target architecture.
 
 ## Missing values versus evidence failures
 
-Ordinary absence is data:
+`OpticReading.present` distinguishes absence from a stored null. An absent
+node yields a reading with `key: null`, `present: false`, and `value: null`.
+An absent property keeps the requested key and also has `present: false`
+and `value: null`. An empty node ID or property key is invalid.
 
-- a missing node reads as a node result with `alive: false`;
-- a missing property reads with `exists: false`;
-- blank node ids and blank property keys are invalid optic targets.
-
-Evidence failures are different. `E_OPTIC_NO_BOUNDED_BASIS`,
-`E_OPTIC_TAIL_BUDGET_EXCEEDED`, and `E_OPTIC_READ_IDENTITY` mean the runtime
-could not lawfully establish or preserve the read's evidence boundary.
-
-## Categorical reading
-
-The useful product version is simple: `S` is the coordinate, `A` is the bounded
-question, and `M` is the rest of history that the read deliberately does not
-materialize. `captureCoordinate()` verifies that the read can factor
-through a small enough support.
-
-Chaining `.node().prop()` composes optics. The composed read remains bounded
-only to the extent that the composed support rule remains bounded.
+When a read ends before it can answer, inspect its terminal receipt. For
+example, a refused read with zero answers tells you that access was refused.
+It gives no evidence about whether the node exists.
 
 ## See also
 
