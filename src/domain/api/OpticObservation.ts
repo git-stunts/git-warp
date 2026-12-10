@@ -5,6 +5,8 @@ import OpticReceipt from './OpticReceipt.ts';
 /** How a read runs: its readings in order, and the terminal result of any given status. */
 export type OpticExecution<Value = OpticAnswer> = {
   readings(cancelled: () => boolean): AsyncGenerator<Value, OpticReceipt, undefined>;
+  /** Records a value once the observation commits to yielding it. */
+  delivered?(value: Value): void;
   cancelled(): OpticReceipt;
   failed(cause: string): OpticReceipt;
   /** Hears a defect on a read nobody iterates, whose receipt alone would lose the error. */
@@ -93,6 +95,7 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
       this.#readings = readings;
       let next = await readings.next();
       while (this.#shouldYield(next)) {
+        execution.delivered?.(next.value);
         yield next.value;
         next = await readings.next();
       }
