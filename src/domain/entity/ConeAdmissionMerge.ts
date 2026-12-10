@@ -3,7 +3,7 @@ import ConeAdmissionRecord from '../services/cone/ConeAdmissionRecord.ts';
 import ConeRecordKey from '../services/cone/ConeRecordKey.ts';
 import type ConeUnprovenAdmissionRecord from '../services/cone/ConeUnprovenAdmissionRecord.ts';
 import type ConeRoot from '../services/cone/ConeRoot.ts';
-import WarpError from '../errors/WarpError.ts';
+import ConeRecordError from '../errors/ConeRecordError.ts';
 import type RetainedEntityAdmission from './RetainedEntityAdmission.ts';
 
 /** One writer chain to merge: its id and how many of its admissions are unread. */
@@ -126,8 +126,9 @@ function latestChain(chains: readonly ChainCursor[]): Selection | null {
   return selected;
 }
 
-function missingEntry(chain: ChainCursor): WarpError {
-  return new WarpError('Entity admission index entry is missing below its tally', 'E_CONE_RECORD_CORRUPT', {
+function missingEntry(chain: ChainCursor): ConeRecordError {
+  return new ConeRecordError('Entity admission index entry is missing below its tally', {
+    code: 'E_CONE_RECORD_CORRUPT',
     context: { writerId: chain.writerId, ordinal: chain.remaining - 1 },
   });
 }
