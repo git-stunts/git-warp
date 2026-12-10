@@ -24,6 +24,11 @@ describe('WarpReadRequest', () => {
     expect(Object.isFrozen(request)).toBe(true);
   });
 
+  it('rejects an unrecognized retention mode before authorization', () => {
+    // @ts-expect-error The untyped caller passed an unsupported retention mode.
+    expect(() => new WarpReadRequest({ ...valid, retention: 'forever' })).toThrow(WarpReadRequestError);
+  });
+
   it('names the subject and key of the question, so a port can decide on them', () => {
     expect(new WarpReadRequest(valid)).toMatchObject({ subject: 'item-1', key: 'title' });
     expect(new WarpReadRequest({ ...valid, question: 'node.presence/v1', key: null })).toMatchObject({ subject: 'item-1', key: null });
@@ -106,6 +111,11 @@ describe('WarpReadRequest for an edge question (decision D1)', () => {
   const purpose = Purpose.of('audit', 'incident-investigation', 1);
   const edge = { from: 'task:1', to: 'person:ada', label: 'assignedTo' };
   const asked = { graph: 'graph-1', observer, purpose, question: 'edge.presence/v1', subject: null, key: null, edge, budget: null };
+
+  it('rejects an unrecognized retention mode before authorization', () => {
+    // @ts-expect-error The untyped caller passed an unsupported retention mode.
+    expect(() => new WarpReadRequest({ ...valid, retention: 'forever' })).toThrow(WarpReadRequestError);
+  });
 
   it('names the edge with the triple a write uses, and no subject', () => {
     const request = new WarpReadRequest(asked);

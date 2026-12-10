@@ -76,6 +76,15 @@ describe('ConeReadExecutor operational failures', () => {
     expect(openings).toBe(1);
   });
 
+  it('fails a retained request before opening the cone when no retention provider is configured', async () => {
+    const executor = new ConeReadExecutor({
+      graph: 'graph', access: access(GRANT), cone: () => Promise.reject(new Error('unexpected cone open')),
+    });
+    const observation = await executor.read({ ...REQUEST, retention: 'coordinate' });
+    expect(await collected(observation)).toEqual([]);
+    expect(await observation.receipt).toMatchObject({ status: 'failed', cause: 'retention-unavailable', records: 0 });
+  });
+
   it('reports a corrupt record by stable code through iteration and receipt-only drain', async () => {
     const store = new (class extends InMemoryConeRecordStore {
       override readRecords(): Promise<ConeRecordSnapshot> {
