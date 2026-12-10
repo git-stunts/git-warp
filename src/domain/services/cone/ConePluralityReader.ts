@@ -9,7 +9,8 @@ import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConeConcurrency from './ConeConcurrency.ts';
 import type ConeConcurrentSet from './ConeConcurrentSet.ts';
 import type ConeConcurrentValue from './ConeConcurrentValue.ts';
-import type ConeEdgeRecord from './ConeEdgeRecord.ts';
+import EdgeRecord from '../../graph/EdgeRecord.ts';
+import ConeEdgeRecord from './ConeEdgeRecord.ts';
 import ConeLifecycleEvent from './ConeLifecycleEvent.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
 import { hydrateConeState } from './ConeStateHydration.ts';
@@ -25,14 +26,13 @@ import { hydrateConeState } from './ConeStateHydration.ts';
  */
 export default class ConePluralityReader {
   /** The plurality of the visible register `key` of a live node, or null. */
-  static register(record: ConeNodeRecord, key: string): RegisterPlurality | null {
+  static register(record: ConeNodeRecord | ConeEdgeRecord, key: string): RegisterPlurality | null {
     const winner = racingWinner(record, key);
     if (winner === null) {
       // The hint rules out a race, so the stored sibling set stays undecoded.
       return null;
     }
-    const state = hydrateConeState([record], []);
-    const stale = (register: LWWRegister<PropValue>): boolean => state.isStaleNodeRegister(record.nodeId, register);
+    const { stale, subject } = registerVisibility(record);
     if (stale(winner)) {
       // The node's latest clear hides the winner, and every sibling is older than the winner.
       return null;
@@ -43,7 +43,7 @@ export default class ConePluralityReader {
       return null;
     }
     return new RegisterPlurality({
-      subject: record.nodeId,
+      subject,
       key,
       winner: new ConcurrentValue({ writer: winner.eventId.writerId, value: winner.value }),
       siblings: siblings.map((member) => new ConcurrentValue({ writer: member.event.writerId, value: member.value })),
@@ -63,6 +63,21 @@ export default class ConePluralityReader {
   }
 }
 
+function registerVisibility(record: ConeNodeRecord | ConeEdgeRecord) {
+  if (record instanceof ConeEdgeRecord) {
+    const state = hydrateConeState([], [record]);
+    return {
+      subject: EdgeRecord.fromLegacyEdge(record).id.toString(),
+      stale: (value: LWWRegister<PropValue>) => state.isStaleEdgeRegister(record.edgeKey, value),
+    };
+  }
+  const state = hydrateConeState([record], []);
+  return {
+    subject: record.nodeId,
+    stale: (value: LWWRegister<PropValue>) => state.isStaleNodeRegister(record.nodeId, value),
+  };
+}
+
 /** The members other than the winner that the node's latest clear has not made stale. */
 function visibleSiblings(
   set: ConeConcurrentSet<ConeConcurrentValue>,
@@ -78,7 +93,7 @@ function visibleSiblings(
  * member or a counted eviction, as the record's hint says without loading
  * the sets), else null.
  */
-function racingWinner(record: ConeNodeRecord, key: string): LWWRegister<PropValue> | null {
+function racingWinner(record: ConeNodeRecord | ConeEdgeRecord, key: string): LWWRegister<PropValue> | null {
   const winner = record.props.get(key);
   const holdsRace = record.concurrency.hint().racedKeys.includes(key);
   return winner !== undefined && holdsRace && record.isAlive() ? winner : null;
