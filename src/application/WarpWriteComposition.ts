@@ -1,7 +1,6 @@
 import captureGitStrandTraversal from '../infrastructure/adapters/captureGitStrandTraversal.ts';
-import type { OpaqueIdNamespace, OpaqueIdPart } from '../domain/api/ApiRuntimeContext.ts';
 import type WarpReadRequest from '../domain/api/WarpReadRequest.ts';
-import createOpaqueId from '../domain/api/createOpaqueId.ts';
+import createOpaqueId, { type CreateOpaqueId } from '../domain/api/createOpaqueId.ts';
 import GitCasAssetStorageAdapter from '../infrastructure/adapters/GitCasAssetStorageAdapter.ts';
 import ObservedContentStreams from './ObservedContentStreams.ts';
 import type { ContentMetadataInput } from '../domain/api/ContentMetadataInput.ts';
@@ -128,9 +127,10 @@ function composeOverStorage(run: WarpStorageComposition): WarpWrites {
   const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts, logger }));
   const streams = new ObservedContentStreams(new GitCasAssetStorageAdapter({ cas: git }), access, logger);
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage }));
+  const createId: CreateOpaqueId = (namespace, parts) => createOpaqueId(ports.crypto, namespace, parts);
   const sharedRead = {
     graph, access: { authorizeRead: (request: WarpReadRequest) => authorizeWarpRead(access, request) },
-    createId: (namespace: OpaqueIdNamespace, parts: readonly OpaqueIdPart[]) => createOpaqueId(ports.crypto, namespace, parts),
+    createId,
     openContent: streams.open.bind(streams),
     ...(logger === undefined ? {} : { logger }),
   };
