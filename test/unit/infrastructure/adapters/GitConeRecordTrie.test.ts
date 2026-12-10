@@ -104,8 +104,7 @@ it('streams the first route before opening the next branch and charges each dire
   const trie = new GitConeRecordTrie(async oid => {
     visited.push(oid);
     if (oid === 'root') { return [tree('a', 'left'), tree('b', 'right')]; }
-    if (oid === 'left') { return [blob(route('a'), OID(7))]; }
-    throw new Error('The work budget does not permit the right branch');
+    return [blob(route(oid === 'left' ? 'a' : 'b'), OID(7))];
   });
   let remaining = 2;
   const records = trie.routes('root', () => remaining-- > 0);
@@ -114,4 +113,10 @@ it('streams the first route before opening the next branch and charges each dire
   expect(visited).toEqual(['root', 'left']);
   expect(await records.next()).toEqual({ done: true, value: 'exhausted' });
   expect(visited).toEqual(['root', 'left']);
+
+  const complete = trie.routes('root', () => true);
+  expect(await complete.next()).toMatchObject({ done: false, value: { route: route('a') } });
+  expect(await complete.next()).toMatchObject({ done: false, value: { route: route('b') } });
+  expect(await complete.next()).toEqual({ done: true, value: 'complete' });
+  expect(visited).toEqual(['root', 'left', 'root', 'left', 'right']);
 });
