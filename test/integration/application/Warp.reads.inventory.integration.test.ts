@@ -71,7 +71,12 @@ it('resumes the original inventory after the live basis advances and unreachable
   const answers: OpticAnswer[] = [];
   for await (const answer of firstPage) { answers.push(answer); }
   const first = await firstPage.receipt;
-  retained(await warp.as('alice').execute(add('later')));
+  // Import only the remote writer chain. A local retained write can pin the previous
+  // basis through its own custody receipt, masking a missing pagination reference.
+  const remote = await repository();
+  retained(await (await open(remote)).as('bob').execute(add('later')));
+  const writer = 'refs/warp/todos/writers/bob';
+  git(path, ['fetch', '--no-tags', remote, writer + ':' + writer]);
   expect(await (await query.read()).receipt).toMatchObject({ status: 'completed' });
   git(path, ['reflog', 'expire', '--expire=now', '--all']);
   git(path, ['gc', '--prune=now']);
