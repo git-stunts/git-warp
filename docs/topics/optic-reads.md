@@ -155,7 +155,13 @@ the original basis. An entity admitted after page one appears on a new observati
 Call `withCoordinate()` before `read()` when you need durable evidence of
 the answer. An ordinary read uses no retention slot and its completed receipt
 has a null `coordinate`. A retained page gets its own Coordinate, so keep
-each page’s receipt if you need to cite every page.
+each page’s receipt if you need to cite every page. For a paged query, save
+the result of `const retainedQuery = query.withCoordinate()`. Read the first
+page with `retainedQuery.read()`. When its completed receipt has
+`ContinuedCoverage`, call
+`retainedQuery.resume(receipt.coverage.continuation).read()`. Resuming from the
+original ordinary query consumes the single-use continuation and returns a
+refusal because the retention setting differs.
 
 ```typescript
 import { CompletedObservationReceipt, Optic } from '@git-stunts/git-warp';
