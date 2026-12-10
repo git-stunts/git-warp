@@ -1,3 +1,4 @@
+import FoldReading from '../../domain/api/FoldReading.ts';
 import EntityAdmission from '../../domain/api/EntityAdmission.ts';
 import { AssetHandle } from '@git-stunts/git-cas';
 import OpticContentReading from '../../domain/api/OpticContentReading.ts';
@@ -21,6 +22,7 @@ export default class RetainedReadingCodec {
   }
 
   encode(answer: OpticAnswer): Uint8Array {
+    if (answer instanceof FoldReading) { return this.#codec.encode({ value: propValueFromSnapshot(answer.value) }); }
     if (answer instanceof EntityAdmission) {
       return this.#codec.encode({ ...answer, initialProperties: propValueFromSnapshot(answer.initialProperties) });
     }

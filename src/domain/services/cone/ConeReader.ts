@@ -36,6 +36,10 @@ export default class ConeReader {
     this.#selection = new ConeSelectionReader(store);
   }
 
+  walkFamily(root: ConeRoot, family: 'node' | 'edge', charge: () => boolean) {
+    return this.#store.walkFamily(root, family, charge);
+  }
+
   /** The records stored at `keys` under `root`, read in one batch. */
   async records(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
     return await this.#store.readRecords(root, keys);
