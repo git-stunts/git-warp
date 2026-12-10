@@ -4,7 +4,7 @@ import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
 import RetainedConeRead from '../../../src/domain/services/read/RetainedConeRead.ts';
 import ObservationReceipts from '../../../src/domain/services/read/ObservationReceipts.ts';
 import nodeCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
-import { composed, disposeWarpFixtures, repository } from '../../helpers/WarpWriteFixture.ts';
+import { composed, disposeWarpFixtures, git, repository } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
 
@@ -44,12 +44,14 @@ it('propagates a custody-open defect and delegates failure, cancellation and def
 });
 
 it.each(['before delivery', 'after delivery'])('releases a prepared attempt when cancelled %s', async phase => {
-  const product = await composed(await repository());
+  const path = await repository();
+  const storedBasis = git(path, ['write-tree']);
+  const product = await composed(path);
   try {
     const custody = await product.openCustody();
     const cancel = vi.spyOn(custody, 'cancel');
     const retention = new RetainedConeRead(() => Promise.resolve(custody), nodeCrypto, format);
-    const wrapped = retention.execution({ request, grant, basis, execution: execution() });
+    const wrapped = retention.execution({ request, grant, basis: storedBasis, execution: execution() });
     let cancelled = phase === 'before delivery';
     const iterator = wrapped.readings(() => cancelled);
     if (!cancelled) {
@@ -61,4 +63,18 @@ it.each(['before delivery', 'after delivery'])('releases a prepared attempt when
   } finally {
     await product.close();
   }
+});
+
+it('propagates incomplete receipts without opening custody', async () => {
+  const open = vi.fn(() => Promise.reject(new Error('unnecessary custody open')));
+  const retention = new RetainedConeRead(open, nodeCrypto, format);
+  const exhausted = receipt.exhausted(0);
+  const wrapped = retention.execution({ request, grant, basis, execution: {
+    ...execution(),
+    // An already exhausted read terminates without emitting a value.
+    // eslint-disable-next-line require-yield
+    async *readings() { return await Promise.resolve(exhausted); },
+  } });
+  expect(await wrapped.readings(() => false).next()).toEqual({ done: true, value: exhausted });
+  expect(open).not.toHaveBeenCalled();
 });

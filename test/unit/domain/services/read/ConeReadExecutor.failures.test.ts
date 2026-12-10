@@ -1,4 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import EntityInventoryQuestion from '../../../../../src/domain/api/EntityInventoryQuestion.ts';
+import ReadAccounting from '../../../../../src/domain/api/ReadAccounting.ts';
+import PageContinuation from '../../../../../src/domain/api/PageContinuation.ts';
+import WarpReadRequest from '../../../../../src/domain/api/WarpReadRequest.ts';
+import PagerSession from '../../../../../src/domain/services/read/PagerSession.ts';
+import ReadPageSessions from '../../../../../src/domain/services/read/ReadPageSessions.ts';
+import RetainedConeRead from '../../../../../src/domain/services/read/RetainedConeRead.ts';
+import nodeCrypto from '../../../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
+import { describe, expect, it, vi } from 'vitest';
 import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import NodeQuestion from '../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
@@ -201,4 +209,26 @@ describe('ConeReadExecutor operational failures', () => {
       context: { error: failure, graph: 'graph', observer: 'person:reader', purpose: 'todos:display/v1', question: 'node.presence/v1' },
     }]);
   });
+});
+
+it('fails a retained request at cone opening or at a resumed session with a missing retained basis', async () => {
+  const failure = new ConeStoreUnavailableError('open retained cone', new Error('offline'));
+  const retention = new RetainedConeRead(() => Promise.reject(new Error('unexpected custody open')), nodeCrypto, {
+    encode: () => Uint8Array.of(0), dependencies: () => [],
+  });
+  const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: () => Promise.reject(failure), retention });
+  expect(await (await executor.read({ ...REQUEST, retention: 'coordinate' })).receipt).toMatchObject({ status: 'failed', cause: failure.code });
+  const question = new EntityInventoryQuestion();
+  const request = new WarpReadRequest({ ...REQUEST, graph: 'graph', question: question.name, subject: null, key: null, retention: 'coordinate' });
+  const session = new PagerSession({
+    request, budget: GRANT.budget, spent: ReadAccounting.NONE, cursor: 0,
+    pager: { page: () => { throw new Error('unexpected page execution'); } },
+  });
+  const take = vi.spyOn(ReadPageSessions.prototype, 'take').mockReturnValueOnce(session);
+  try {
+    const resumed = await executor.read({ ...REQUEST, question, retention: 'coordinate', continuation: new PageContinuation() });
+    expect(await resumed.receipt).toMatchObject({ status: 'failed', cause: 'retention-unavailable' });
+  } finally {
+    take.mockRestore();
+  }
 });
