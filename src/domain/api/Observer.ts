@@ -1,7 +1,7 @@
 import Purpose from './Purpose.ts';
 import WarpError from '../errors/WarpError.ts';
 import { requireNonEmptyString } from '../utils/scalarValidation.ts';
-import type { ReadingValue } from './ObservedReading.ts';
+import type { ReadingValue } from './ReadingValue.ts';
 
 export type ObserverCardinality = 'exactly-one' | 'many';
 

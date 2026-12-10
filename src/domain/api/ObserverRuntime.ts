@@ -1,7 +1,7 @@
 import WarpError from '../errors/WarpError.ts';
 import LegacyReading from './Reading.ts';
 import Observer, { type ObserverDeclaration } from './Observer.ts';
-import type { ReadingValue } from './ObservedReading.ts';
+import type { ReadingValue } from './ReadingValue.ts';
 
 export type ObserverReadingSource =
   | Iterable<LegacyReading>
