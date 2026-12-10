@@ -31,7 +31,7 @@ export default class RetainedReadingCodec {
       ? { ...contender, winner: concurrent(contender.winner), siblings: contender.siblings.map(concurrent) }
       : contender);
     if (answer instanceof OpticContentReading) {
-      const attachment = answer.attachment === null ? null : { ...answer.attachment };
+      const attachment = retainedAttachment(answer);
       return this.#codec.encode({ owner: answer.owner.descriptor, attachment, plurality });
     }
     return this.#codec.encode({ ...answer, value: propValueFromSnapshot(answer.value), plurality });
@@ -40,4 +40,8 @@ export default class RetainedReadingCodec {
 
 function concurrent(entry: ConcurrentValue) {
   return { writer: entry.writer, value: propValueFromSnapshot(entry.value) };
+}
+
+function retainedAttachment(answer: OpticContentReading) {
+  return answer.attachment === null ? null : { ...answer.attachment };
 }

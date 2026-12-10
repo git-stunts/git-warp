@@ -19,15 +19,7 @@ export default function openGitStrandReadBasis(fields: {
   readonly feed: ConePatchFeedPort;
 }): ConeLaneBasis {
   const { graph, strandId, descriptors, history, store, feed } = fields;
-  const readDescriptor = async () => {
-    const bytes = await descriptors.readDescriptor(graph, strandId);
-    if (bytes === null) {
-      throw new StrandError('The issued strand is unavailable', { code: 'E_STRAND_NOT_FOUND' });
-    }
-    return readStrandBasisDescriptor(bytes, graph, strandId);
-  };
-  let descriptor: ReturnType<typeof readDescriptor> | undefined;
-  const snapshot = () => descriptor ??= readDescriptor();
+  const snapshot = descriptorSnapshot(descriptors, graph, strandId);
   const base = {
     advance: async () => {
       const { baseObservation } = await snapshot();
@@ -40,6 +32,21 @@ export default function openGitStrandReadBasis(fields: {
     readPinnedTips: async () => pinnedStrandTips(await snapshot()),
   });
   return new ConeLaneBasis({ store, feed, scope: new StrandConeScope({ lane: graph, strandId, tips, base }) });
+}
+
+function descriptorSnapshot(descriptors: StrandStorePort, graph: string, strandId: string) {
+  const read = async () => {
+    const bytes = await descriptors.readDescriptor(graph, strandId);
+    if (bytes === null) {
+      throw new StrandError('The issued strand is unavailable', { code: 'E_STRAND_NOT_FOUND' });
+    }
+    return readStrandBasisDescriptor(bytes, graph, strandId);
+  };
+  let descriptor: ReturnType<typeof read> | undefined;
+  return () => {
+    descriptor ??= read();
+    return descriptor;
+  };
 }
 
 export function readStrandBasisDescriptor(bytes: Uint8Array, graph: string, strandId: string): ReturnType<typeof parseStrandBlob> {
