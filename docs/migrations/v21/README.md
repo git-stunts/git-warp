@@ -179,15 +179,16 @@ this representation, not a claim that persisted formats cannot be reverted.
 
 v21 removes the v20 write, strand and settlement capabilities of `Runtime`
 and `Lane` ([#1054](https://github.com/git-stunts/git-warp/issues/1054)).
-Writes go through `Warp`. Until [#1052](https://github.com/git-stunts/git-warp/issues/1052)
-adds the Optic read, reads keep `Runtime.open()`, `runtime.lane()`,
-`Lane.observe()`, the legacy `Optic` read, and `close()`.
+Open a `Warp` for the graph. Choose a writer for writes and an observer
+and purpose for reads. The [newcomer todo integration test](../../../test/integration/application/Runtime.newcomerTodo.integration.test.ts)
+shows both paths, including a fresh reader after the writer closes.
 
 | v20 | v21 |
 | --- | --- |
 | `lane.write(intent)` | `warp.as(writer).execute(intent)` |
 | `lane.stageContent(text)` | `warp.as(writer).stage(text)` (text only) |
-| `lane.name` | The graph name you passed to `runtime.lane()` |
+| `lane.name` | The graph name you pass to `WarpAddress.of(storage, graphName)` |
+| `Lane.observe()` for a property | `Optic(warp.forObserver(observer)).forPurpose(purpose).node(subject).prop(key).read()` |
 | `lane.writer`, `runtime.writer` | The writer identity you pass to `warp.as(writer)` |
 | `lane.kind`, `lane.descriptor`, `lane.reference` | Removed; no direct replacement |
 | `Runtime.fork`, `Runtime.strand` | Removed; #1053 adds Coordinate-derived strands |
