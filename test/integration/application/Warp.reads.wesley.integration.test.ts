@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { ObserverIdentity, Optic } from '../../../index.ts';
+import { ObserverIdentity, Optic, Purpose, WarpAccessDenied } from '../../../index.ts';
 import { users } from '../../fixtures/generated-sdk/users.generated.ts';
 import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
@@ -29,4 +29,26 @@ it('runs the generated role observer under its schema purpose and the selected i
     observer: identity, purpose: plan.purpose, subject: 'user:alice', key: 'role',
     question: 'users.role-of/v1',
   }));
+});
+
+it('rejects a different caller purpose on either side of the witness selector', async () => {
+  const access = new TestAccess();
+  const warp = await open(await repository(), {}, access);
+  const authorize = vi.spyOn(access, 'authorizeRead');
+  const optic = Optic(warp.forObserver(ObserverIdentity.of('person', 'recipient')));
+  const other = Purpose.of('users', 'audit', 1);
+  const plan = users.observers.roleOf({ subject: 'user:alice' });
+  await expect(optic.forPurpose(other).witness(plan).read()).rejects.toThrow('declared purpose');
+  await expect(optic.witness(plan).forPurpose(other).read()).rejects.toThrow('declared purpose');
+  expect(authorize).not.toHaveBeenCalled();
+});
+
+it('emits no generated reading when access denies the property under the declared purpose', async () => {
+  const access = new TestAccess();
+  const warp = await open(await repository(), {}, access);
+  vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpAccessDenied('role is private'));
+  const plan = users.observers.roleOf({ subject: 'user:alice' });
+  const observation = await Optic(warp.forObserver(ObserverIdentity.of('person', 'recipient'))).witness(plan).read();
+  expect(await observation[Symbol.asyncIterator]().next()).toMatchObject({ done: true });
+  expect(await observation.receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
 });
