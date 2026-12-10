@@ -32,6 +32,32 @@ export default class GitConeRecordTrie {
     this.#readTree = readTree;
   }
 
+  /** Walks a single family in Git tree order, charging each directory before opening it. */
+  routes(treeOid: string, charge: () => boolean) {
+    return this.#routes(treeOid, '', charge);
+  }
+
+  async *#routes(treeOid: string, prefix: string, charge: () => boolean): AsyncGenerator<
+    { readonly route: string; readonly oid: string }, 'complete' | 'exhausted', undefined
+  > {
+    if (!charge()) { return 'exhausted'; }
+    const entries = await this.#readTree(treeOid);
+    if (entries.length > CONE_TRIE_BUCKET_RECORDS) { throw corrupt('Oversized cone trie directory', { prefix }); }
+    if (entries.some(entry => entry.type === 'tree')) {
+      if (prefix.length >= 64) { throw corrupt('Cone trie exceeds route depth', { prefix }); }
+      for (const [digit, child] of branchChildren(entries)) {
+        const end = yield* this.#routes(child, prefix + digit, charge);
+        if (end === 'exhausted') { return end; }
+      }
+    } else {
+      for (const [route, oid] of bucketBlobs(entries)) {
+        if (!route.startsWith(prefix)) { throw corrupt('Record lies outside its cone trie prefix', { route, prefix }); }
+        yield { route, oid };
+      }
+    }
+    return 'complete';
+  }
+
   /** The blob holding `route` under the family directory `treeOid`, or null. */
   async locate(treeOid: string, route: string): Promise<string | null> {
     let directory = treeOid;
