@@ -6,7 +6,8 @@ import ReadBudgetError from '../errors/ReadBudgetError.ts';
  * value and of each value its register pluralities carry (the winner and each sibling). Identifiers,
  * keys and the writer lists of a lifecycle plurality are not counted. A read charges the records it
  * reads against `records`: a node or property read takes one record, which every budget allows,
- * and an edge read takes up to three. `work` is validated but not enforced yet.
+ * and an edge read takes up to three. A structural fold charges its family walk and endpoint
+ * lookups against both records and work. A witness sequence also limits its record reads by work.
  */
 export default class ReadBudget {
   readonly records: number;
