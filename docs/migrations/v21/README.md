@@ -182,7 +182,7 @@ and `Lane` ([#1054](https://github.com/git-stunts/git-warp/issues/1054)).
 Open a `Warp` for the graph. Choose a writer for writes and an observer
 and purpose for reads. A fresh reader can reopen the same graph after the
 writer closes and read the committed property through an observer-bound Optic.
-See the [Optic read examples](../../topics/optic-reads.md).
+See the [readings and optics guide](../../READINGS_AND_OPTICS.md).
 
 | v20 | v21 |
 | --- | --- |
