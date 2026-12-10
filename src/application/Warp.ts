@@ -1,3 +1,5 @@
+import Strand from './Strand.ts';
+import { bindStrandIssuer } from './WarpStrandRuntime.ts';
 import { assertWriterIdentity } from '../domain/api/assertIdentity.ts';
 import type { ContentMetadataInput } from '../domain/api/ContentMetadataInput.ts';
 import type { WriteIntentInput } from '../domain/api/IntentSequence.ts';
@@ -7,7 +9,7 @@ import { OPEN_WARP_IDENTITY_FAILURE } from '../domain/api/OpenWarpIdentityFailur
 import type StagedContent from '../domain/api/StagedContent.ts';
 import type WarpAccessDenied from '../domain/api/WarpAccessDenied.ts';
 import WarpError from '../domain/errors/WarpError.ts';
-import type { ConeReadRequest } from '../domain/services/read/ConeReadExecutor.ts';
+import type { default as ConeReadExecutor, ConeReadRequest } from '../domain/services/read/ConeReadExecutor.ts';
 import { textEncode } from '../domain/utils/bytes.ts';
 import WarpAccessPort from '../ports/WarpAccessPort.ts';
 import AuthoredWarp from './AuthoredWarp.ts';
@@ -25,6 +27,7 @@ import { composeWarpWrites, type WarpWrites } from './WarpWriteComposition.ts';
  */
 export default class Warp {
   readonly #writes: WarpWrites;
+  readonly #strands = new Map<string, ConeReadExecutor>();
   #tail: Promise<void> = Promise.resolve();
   #closing: Promise<void> | null = null;
   readonly #observations = new Set<OpticObservation>();
@@ -32,6 +35,20 @@ export default class Warp {
 
   private constructor(writes: WarpWrites) {
     this.#writes = writes;
+    bindStrandIssuer(this, strandId => this.#strand(strandId));
+  }
+
+  #strand(strandId: string): Strand {
+    if (this.#closing !== null) { throw new WarpError('This Warp is closed', 'E_WARP_CLOSED'); }
+    return new Strand(strandId, request => {
+      let reader = this.#strands.get(request.strandId);
+      if (reader === undefined) {
+        if (this.#closing !== null) { throw new WarpError('This Warp is closed', 'E_WARP_CLOSED'); }
+        reader = this.#writes.strandReads(request.strandId);
+        this.#strands.set(request.strandId, reader);
+      }
+      return this.#tracked(request, reader);
+    });
   }
 
   /**
@@ -83,6 +100,7 @@ export default class Warp {
   async #stopAll(): Promise<void> {
     const streamsClosed = this.#writes.closeStreams();
     this.#writes.reads.close();
+    for (const reader of this.#strands.values()) { reader.close(); }
     await Promise.all([...this.#observations].map(async (observation) => await observation.cancel()));
     await Promise.allSettled([...this.#starting]);
     await this.#tail;
@@ -91,14 +109,14 @@ export default class Warp {
   }
 
   /** A read isn't queued behind writes, but `close` stops it and waits for it. */
-  async #tracked(request: ConeReadRequest): Promise<OpticObservation> {
-    const afterClose = this.#afterClose(request);
+  async #tracked(request: ConeReadRequest, reader = this.#writes.reads): Promise<OpticObservation> {
+    const afterClose = this.#afterClose(request, reader);
     if (afterClose !== null) {
       return await afterClose;
     }
     let tracked: OpticObservation | null = null;
     let settled = false;
-    const starting = this.#writes.reads.read({
+    const starting = reader.read({
       ...request,
       onSettled: () => {
         settled = true;
@@ -125,14 +143,14 @@ export default class Warp {
    * Null while the Warp is open. Once it is closing, a new read throws; a resume reaches the
    * read executor, whose closed sessions refuse it without reading anything.
    */
-  #afterClose(request: ConeReadRequest): Promise<OpticObservation> | null {
+  #afterClose(request: ConeReadRequest, reader: ConeReadExecutor): Promise<OpticObservation> | null {
     if (this.#closing === null) {
       return null;
     }
     if ((request.continuation ?? null) === null) {
       throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
     }
-    return this.#writes.reads.read(request);
+    return reader.read(request);
   }
 
   #retainUnsettled(observation: OpticObservation, settled: boolean): void {
