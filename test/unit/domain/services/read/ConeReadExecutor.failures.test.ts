@@ -11,6 +11,7 @@ import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../../../../src/domain/errors/ConeStoreUnavailableError.ts';
 import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
+import StrandError from '../../../../../src/domain/errors/StrandError.ts';
 import SyncError from '../../../../../src/domain/errors/SyncError.ts';
 import WarpError from '../../../../../src/domain/errors/WarpError.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
@@ -90,6 +91,20 @@ describe('ConeReadExecutor operational failures', () => {
     expect(await iterated.cancel()).toBe(terminal);
     expect(await (await executor.read(REQUEST)).receipt).toMatchObject({ status: 'failed', cause: 'E_CONE_RECORD_CORRUPT' });
   });
+
+  it.each(['E_STRAND_NOT_FOUND', 'E_STRAND_CORRUPT', 'E_STRAND_CONE_CEILING'])(
+    'settles an unavailable strand basis with its stable code %s', async code => {
+      const executor = new ConeReadExecutor({
+        graph: 'graph', strandId: 'review', access: access(GRANT),
+        cone: () => Promise.reject(new StrandError('private descriptor detail', { code })),
+      });
+      const observation = await executor.read(REQUEST);
+      const terminal = await observation.receipt;
+      expect(terminal).toMatchObject({ status: 'failed', cause: code, records: 0, bytes: 0 });
+      expect(await collected(observation)).toEqual([]);
+      expect(await observation.cancel()).toBe(terminal);
+    },
+  );
 
   it('reports corruption while opening the basis as a decided failed observation', async () => {
     const store = new (class extends InMemoryConeRecordStore {
