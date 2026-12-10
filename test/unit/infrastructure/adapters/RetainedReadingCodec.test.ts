@@ -42,7 +42,7 @@ it('retains register contenders, lifecycle conflicts and admission properties', 
   });
   const entity = new EntityAdmission({ occurrenceId: 'one', orderingKey: 'first', subject: 'doc',
     origin: EntityAdmissionOrigin.suppliedSubject(), properties: { data: bytes } });
-  expect(codec.decode(retained.encode(entity))).toMatchObject({ initialProperties: { data: bytes }, subject: 'doc' });
+  expect(codec.decode(retained.encode(entity))).toMatchObject({ initialProperties: { data: bytes }, representation: { subject: 'doc' } });
   const edge = new OpticEdgeReading({ from: 'doc', to: 'other', label: 'links', present: true });
   expect(codec.decode(retained.encode(edge))).toMatchObject({ from: 'doc', to: 'other', label: 'links', present: true });
   expect(retained.dependencies(edge)).toEqual([]);
