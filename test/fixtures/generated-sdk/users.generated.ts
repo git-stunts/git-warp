@@ -1,6 +1,8 @@
 /* @generated from users.graphql by Wesley and the git-warp SDK fixture renderer. */
 
 /** Generated SDKs construct validated Intent and Observer values for Runtime Lane workflows. */
+import { Purpose } from '@git-stunts/git-warp';
+import { queryRoleOfOperation, queryRolesOfOperation } from './users.wesley.generated.js';
 import type {
   Intent,
   Observer,
@@ -20,8 +22,10 @@ import type {
 } from './users.wesley.generated.js';
 
 const ROLE_KEY = 'role';
-const ROLE_OF_OBSERVER_ID = 'users.role-of';
-const ROLES_OF_OBSERVER_ID = 'users.roles-of';
+function declaration(plan: typeof queryRoleOfOperation.directives.observer | typeof queryRolesOfOperation.directives.observer) {
+  const { id, version, purpose } = plan;
+  return { id, version, purpose: Purpose.of(purpose.namespace, purpose.name, purpose.version) };
+}
 const MAX_ROLE_READINGS = 256;
 
 class UsersSdkValidationError extends TypeError {
@@ -100,7 +104,7 @@ function roleOf(fields: QueryRoleOfRequest): Observer<string> {
     'users.roleOf.subject',
   );
   return createObserver(
-    ROLE_OF_OBSERVER_ID,
+    declaration(queryRoleOfOperation.directives.observer),
     reading.property({ subject, key: ROLE_KEY }),
     decodeRole,
   );
@@ -110,7 +114,7 @@ function rolesOf(fields: QueryRolesOfRequest): Observer<string> {
   const request = requireRequest(fields, 'users.rolesOf');
   const subjects = freezeSubjects(request.subjects);
   return createManyObserver(
-    ROLES_OF_OBSERVER_ID,
+    declaration(queryRolesOfOperation.directives.observer),
     function* roleReadings() {
       for (const subject of subjects) {
         yield reading.property({ subject, key: ROLE_KEY });

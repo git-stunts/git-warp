@@ -1,6 +1,6 @@
 import WarpError from '../errors/WarpError.ts';
 import LegacyReading from './Reading.ts';
-import Observer from './Observer.ts';
+import Observer, { type ObserverDeclaration } from './Observer.ts';
 import type { ReadingValue } from './ObservedReading.ts';
 
 export type ObserverReadingSource =
@@ -20,7 +20,7 @@ type ObserverPlan =
 const OBSERVER_PLANS = new WeakMap<Observer, ObserverPlan>();
 
 export function createObserver<TValue extends ReadingValue>(
-  id: string,
+  id: string | ObserverDeclaration,
   reading: LegacyReading,
   decode: (value: ReadingValue) => TValue,
 ): Observer<TValue> {
@@ -40,7 +40,7 @@ export function createObserver<TValue extends ReadingValue>(
 }
 
 export function createManyObserver<TValue extends ReadingValue>(
-  id: string,
+  id: string | ObserverDeclaration,
   readings: () => ObserverReadingSource,
   decode: (value: ReadingValue) => TValue,
 ): Observer<TValue> {
