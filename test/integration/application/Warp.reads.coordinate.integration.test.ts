@@ -1,5 +1,9 @@
 import { afterEach, expect, it } from 'vitest';
 import { Coordinate, CompletedObservationReceipt, ObserverIdentity, Optic, Purpose, WarpAccessDenied } from '../../../index.ts';
+import { AssetHandle } from '@git-stunts/git-cas';
+import ObservationDependency from '../../../src/domain/services/custody/ObservationDependency.ts';
+import ObservationDependencyClaim from '../../../src/domain/services/custody/ObservationDependencyClaim.ts';
+import nodeCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
 import { intent } from '../../../advanced.ts';
 import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
 import ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
@@ -69,7 +73,9 @@ it('pins the captured asset tree in custody when an attachment changes after the
     if (coordinate === null) { throw new Error('Invalid content Coordinate'); }
     const original = await (await reopened.openCustody()).resolve(coordinate);
     if (!(original instanceof ResolvedObservation)) { throw new Error('Missing retained content evidence'); }
-    expect(original.preparation.bindings.dependencies.count).toBe(1);
+    const manifest = new ObservationDependency('tree', AssetHandle.parse(content.id).oid);
+    const expected = await ObservationDependencyClaim.of(nodeCrypto, [manifest]);
+    expect(original.preparation.bindings.dependencies.equals(expected)).toBe(true);
   } finally {
     await reopened.close();
   }
