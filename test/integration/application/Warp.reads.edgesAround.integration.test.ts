@@ -100,6 +100,18 @@ describe('Optic edgesAround pages through Warp', () => {
     }
   });
 
+  it('cancels a retained neighbourhood after the first reading with the charged counts', async () => {
+    const warp = await open(await repository());
+    await project(warp);
+    const observation = await around(warp).withCoordinate().read();
+    const iterator = observation[Symbol.asyncIterator]();
+    expect((await iterator.next()).done).toBe(false);
+    const cancelled = await observation.cancel();
+    expect(cancelled).toMatchObject({ status: 'cancelled' });
+    expect(cancelled.records).toBeGreaterThan(0);
+    expect(await observation.receipt).toBe(cancelled);
+  });
+
   it('refuses a resume after the Warp closes, and a second resume of one continuation', async () => {
     const warp = await open(await repository());
     await project(warp);

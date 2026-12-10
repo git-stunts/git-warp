@@ -48,7 +48,13 @@ export default class RetainedConeRead {
   }
 
   execution(run: RetainedRun): OpticExecution {
-    return { ...run.execution, readings: cancelled => this.#readings(run, cancelled) };
+    const execution = run.execution;
+    return {
+      readings: cancelled => this.#readings(run, cancelled),
+      cancelled: () => execution.cancelled(),
+      failed: cause => execution.failed(cause),
+      reportDefect: error => execution.reportDefect?.(error),
+    };
   }
 
   async *#readings(run: RetainedRun, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
