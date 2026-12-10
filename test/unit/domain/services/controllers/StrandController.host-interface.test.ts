@@ -53,6 +53,7 @@ function createStrandHost(): StrandHost {
     _patchJournal: null,
     _strandStore: {
       readDescriptor: async () => null,
+      readDescriptorRevision: async () => { throw new Error('unexpected descriptor revision read'); },
       publishDescriptor: async () => {
         throw new Error('unused descriptor publication');
       },
