@@ -7,6 +7,7 @@ export type OpticExecution<Value = OpticAnswer> = {
   readings(cancelled: () => boolean): AsyncGenerator<Value, OpticReceipt, undefined>;
   /** Records a value once the observation commits to yielding it. */
   delivered?(value: Value): void;
+  releaseAfter?(receipt: OpticReceipt): Promise<void>;
   cancelled(): OpticReceipt;
   failed(cause: string): OpticReceipt;
   /** Hears a defect on a read nobody iterates, whose receipt alone would lose the error. */
@@ -168,7 +169,12 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
     try {
       await this.#readings?.return(receipt());
     } finally {
-      this.#publish(receipt());
+      const terminal = receipt();
+      try {
+        await this.#execution?.releaseAfter?.(terminal);
+      } finally {
+        this.#publish(terminal);
+      }
     }
   }
 

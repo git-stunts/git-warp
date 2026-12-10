@@ -1,4 +1,6 @@
 import type EntityAdmission from '../../api/EntityAdmission.ts';
+import CompletedObservationReceipt from '../../api/CompletedObservationReceipt.ts';
+import ContinuedCoverage from '../../api/ContinuedCoverage.ts';
 import CompleteCoverage from '../../api/CompleteCoverage.ts';
 import GrantLimitedContinuedCoverage from '../../api/GrantLimitedContinuedCoverage.ts';
 import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
@@ -49,6 +51,11 @@ export default class PageExecution<Position> implements OpticExecution {
     Object.freeze(this);
   }
 
+  async releaseAfter(receipt: OpticReceipt): Promise<void> {
+    if (receipt instanceof CompletedObservationReceipt && receipt.coverage instanceof ContinuedCoverage) { return; }
+    await this.#run.sessions.release(this.#run.session.pager);
+  }
+
   cancelled(): OpticReceipt {
     return this.#run.receipt.cancelled(this.#meter.spent, { aggregate: this.#aggregate(), bytes: this.#meter.bytes });
   }
@@ -86,7 +93,6 @@ export default class PageExecution<Position> implements OpticExecution {
       return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage });
     }
     if (end instanceof CompleteCoverage) {
-      await sessions.release(session.pager);
       return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage: CompleteCoverage.INSTANCE });
     }
     const continuation = await sessions.issuePage(session.next(aggregate, end));

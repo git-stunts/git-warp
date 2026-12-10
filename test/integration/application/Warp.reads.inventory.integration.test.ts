@@ -96,6 +96,50 @@ it('resumes the original inventory after the live basis advances and unreachable
   expect(receipt).toMatchObject({ coverage: expect.any(CompleteCoverage) });
 });
 
+it('releases just the completed inventory pin and releases the remaining pin on close', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(['first', 'second'].map(subject => intent.entity.add({ subject, properties: { title: subject } }))));
+  const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities().page(PageSize.of(1));
+  const pins = () => git(path, ['for-each-ref', '--format=%(refname)', 'refs/warp-local/read-sessions']);
+  const first = await (await query.read()).receipt;
+  const firstRef = pins();
+  expect(firstRef).toMatch(/^refs\/warp-local\/read-sessions\/[0-9a-f]+$/u);
+  const other = await (await query.read()).receipt;
+  const both = pins().split('\n');
+  expect(both).toHaveLength(2);
+  expect(both).toContain(firstRef);
+  expect(await (await query.resume(continuedInventoryPage(first)).read()).receipt)
+    .toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
+  expect(pins().split('\n')).toEqual(both.filter(ref => ref !== firstRef));
+  await warp.close();
+  expect(pins()).toBe('');
+  expect(await (await query.resume(continuedInventoryPage(other)).read()).receipt).toMatchObject({ status: 'refused' });
+});
+
+it.each(['cancel', 'deny'])('releases a consumed inventory pin on %s', async outcome => {
+  const path = await repository();
+  const access = new TestAccess();
+  const warp = await open(path, {}, access);
+  retained(await warp.as('alice').execute(['one', 'two'].map(subject => intent.entity.add({ subject, properties: { title: subject } }))));
+  const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities().page(PageSize.of(1));
+  const first = await (await query.read()).receipt;
+  const pins = () => git(path, ['for-each-ref', '--format=%(refname)', 'refs/warp-local/read-sessions']);
+  expect(pins()).toMatch(/^refs\/warp-local\/read-sessions\//u);
+  if (outcome === 'deny') {
+    vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpAccessDenied('permission withdrawn'));
+  }
+  const resumed = await query.resume(continuedInventoryPage(first)).read();
+  if (outcome === 'cancel') {
+    expect(await resumed.cancel()).toMatchObject({ status: 'cancelled' });
+  } else {
+    expect(await resumed.receipt).toMatchObject({ status: 'refused' });
+  }
+  expect(pins()).toBe('');
+});
+
 it('authorizes a graph-wide inventory before emitting any admissions', async () => {
   const access = new TestAccess();
   const warp = await open(await repository(), {}, access);
