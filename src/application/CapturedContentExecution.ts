@@ -57,7 +57,6 @@ export default class CapturedContentExecution implements OpticExecution<Uint8Arr
     for await (const chunk of this.#storage.open(this.#handle)) {
       if (cancelled()) { return this.cancelled(); }
       if (chunk.byteLength > limit - this.#bytes) { return this.#receipts.exhausted(0, undefined, this.#bytes); }
-      this.#bytes += chunk.byteLength;
       yield chunk;
     }
     return this.#receipts.completed(0, { bytes: this.#bytes });
@@ -68,6 +67,8 @@ export default class CapturedContentExecution implements OpticExecution<Uint8Arr
   }
 
   reportDefect(error: Error): void { reportUnseenReadDefect(this.#logger, this.#request, error); }
+
+  delivered(chunk: Uint8Array): void { this.#bytes += chunk.byteLength; }
 
   cancelled(): OpticReceipt { return this.#receipts.cancelled(0, { bytes: this.#bytes }); }
   failed(cause: string): OpticReceipt { return this.#receipts.failed(cause, { bytes: this.#bytes }); }
