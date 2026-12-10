@@ -1,10 +1,13 @@
 # Cone showcase process witness
 
 This witness reports actual Git process counts for a deterministic margins
-workload. It writes through `Warp` and reads through `Runtime.open`,
-`runtime.lane`, and `Lane.observe`. The independent corpus checks the exact
-thread and comment membership returned by each warm and cold read. Issue #1052
-owns the later port to the Optic read path.
+workload. It writes through `Warp`. Warm and cold readers open a separate
+`Warp` and ask the observer-bound Optic for the edges around each document
+and thread. The witness grants that observer and purpose up to 32,768 records,
+4,096 value bytes and 32,768 work units per neighbourhood. Each page contains
+at most 100 edges. The reader follows completed receipts' continuations and
+selects outgoing thread and comment edges. The independent corpus checks the
+exact thread and comment membership of each warm and cold read.
 
 Run from the repository root through the COPY-based Docker entry point:
 
@@ -52,8 +55,7 @@ outer Docker guard bounds growth during operations; the sample checks are not a
 filesystem quota.
 
 Sample records are retained before cleanup. Trace files remain while a warm
-session can hold them open. Cleanup follows awaited `Warp.close`,
-`Runtime.close`, or normal cold-child completion. Failed or killed children
+session can hold them open. Cleanup follows the close of each warm `Warp` handle or normal cold-child completion. Failed or killed children
 leave scratch to the outer worker's stop boundary. No elapsed-time assumption
 authorizes cleanup.
 
@@ -91,16 +93,25 @@ and close operations, actual counts, and verified read membership. Status 1
 means incomplete or failed evidence. Counts have no invented performance
 ceiling: issue #1041 owns performance limits.
 
-## What the witness asserts today
+## Optic measurements
 
-Today the witness asserts save cost and sample counts: every write is retained
-and every planned sample has an actual Git process count. It does not assert
-read membership. `Lane.observe` refuses a lane written only through `Warp`
-with `obstructed: missing_bounded_basis`, so every run ends with
-`read-check <scale> unchecked 0/35 obstructed%3A%20missing_bounded_basis=35`,
-`scale-end <scale> incomplete`, and status 1. Issue #1052 owns the read fix. At
-head `a5971b5e5` on 2026-11-11, Docker runs measured these values (two runs at
-200 threads, shown as ranges; one run at 2,000):
+The December 10, 2026 Docker run used the integrated Wesley implementation at
+`ae4efd78a` with this showcase conversion. The command returned status 0.
+All 60 saves per scale were retained. All 30 warm reads and five fresh-process
+reads per scale returned the exact thread and comment identities in the corpus.
+
+| Threads | Samples | Reads verified | Git processes per bulk write | Per save | Per warm read | Per cold read |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 117 | 35/35 | 194 / 199 / 199 | 200 / 200 / 201 | 22 / 24 / 28 | 26 / 28 / 28 |
+| 2,000 | 225 | 35/35 | 193 / 200 / 201 | 200 / 201 / 202 | 22 / 22 / 25 | 26 / 26 / 26 |
+
+Process counts show minimum, nearest-rank median, and maximum for this run.
+
+## Historical baseline
+
+At head `a5971b5e5` on 2026-11-11, the previous reader refused the
+Warp-written graph with `missing_bounded_basis`. It verified 0 of 35 reads
+at each scale. Those refused-read costs provide the pre-cutover baseline.
 
 | Threads | Samples | Git processes per bulk write (min/median/max) | Git processes per save (min/median/max) | Per refused warm read | Per refused cold read | Peak container bytes | Wall time |
 | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |

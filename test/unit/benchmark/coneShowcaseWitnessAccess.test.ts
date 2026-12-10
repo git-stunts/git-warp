@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
-  IndeterminateWriteReceipt, RetainedWriteReceipt, UnpublishedWriteReceipt, UnretainedWriteReceipt, WarpAccessDenied, WarpWriteGrant,
+  IndeterminateWriteReceipt, ObserverIdentity, Purpose, RetainedWriteReceipt, UnpublishedWriteReceipt, UnretainedWriteReceipt, WarpAccessDenied, WarpReadGrant, WarpWriteGrant,
 } from '../../../index.ts';
 import MarginCorpus, { WRITERS } from '../../../benchmarks/cone-showcase/MarginCorpus.ts';
 import { BULK_THREADS_PER_PATCH } from '../../../benchmarks/cone-showcase/WitnessWorkload.ts';
-import WitnessAccess from '../../../benchmarks/cone-showcase/WitnessAccess.ts';
+import WitnessAccess, { MARGIN_OBSERVER, MARGIN_PURPOSE } from '../../../benchmarks/cone-showcase/WitnessAccess.ts';
 import { initRepository, openWarp } from '../../../benchmarks/cone-showcase/ScaleRun.ts';
 import writeResult from '../../../benchmarks/cone-showcase/WriteResult.ts';
+import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
 import WarpWriteRequest from '../../../src/domain/api/WarpWriteRequest.ts';
 
 const WARP_TIMEOUT_MS = 60_000;
@@ -21,6 +22,25 @@ function request(writer: string): WarpWriteRequest {
 }
 
 describe('cone-showcase witness access', () => {
+  it('grants only the showcase observer its bounded margins neighbourhoods', async () => {
+    const access = new WitnessAccess(WRITERS);
+    const fields = {
+      graph: 'margins', observer: MARGIN_OBSERVER, purpose: MARGIN_PURPOSE,
+      question: 'node.edges-around/v1', subject: 'document:d0', key: null, budget: null,
+    };
+    for (const subject of ['document:d0', 'thread:t0']) {
+      const grant = await access.authorizeRead(new WarpReadRequest({ ...fields, subject }));
+      expect(grant).toBeInstanceOf(WarpReadGrant);
+      expect(grant).toMatchObject({ budget: { records: 32_768, bytes: 4_096, work: 32_768 } });
+    }
+    for (const change of [
+      { graph: 'other' }, { observer: ObserverIdentity.of('benchmark', 'other') },
+      { purpose: Purpose.of('cone-showcase', 'other', 1) }, { question: 'node.presence/v1' }, { subject: 'comment:c0' },
+    ]) {
+      expect(await access.authorizeRead(new WarpReadRequest({ ...fields, ...change }))).toBeInstanceOf(WarpAccessDenied);
+    }
+  });
+
   // Oracle: the WarpWriteGrant contract (specified): the port is asked again before
   // publication, so a grant must name one policy decision, equal on every ask.
   it('grants each witness writer the same policy decision on every ask', async () => {
