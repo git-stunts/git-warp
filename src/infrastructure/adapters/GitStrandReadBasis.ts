@@ -1,5 +1,6 @@
 import MintId from '../../domain/crdt/MintId.ts';
 import StrandError from '../../domain/errors/StrandError.ts';
+import StrandConeScope from '../../domain/services/cone/StrandConeScope.ts';
 import ConeLaneBasis from '../../domain/services/cone/ConeLaneBasis.ts';
 import { parseStrandBlob } from '../../domain/utils/parseStrandBlob.ts';
 import type ConePatchFeedPort from '../../ports/ConePatchFeedPort.ts';
@@ -9,14 +10,14 @@ import type { ConeFeedHistory } from './GitConePatchFeedAdapter.ts';
 import GitStrandConeTips from './GitStrandConeTips.ts';
 
 /** Opens the stored strand's pinned parent frontier and its own overlay cone. */
-export default async function openGitStrandReadBasis(fields: {
+export default function openGitStrandReadBasis(fields: {
   readonly graph: string;
   readonly strandId: string;
   readonly descriptors: StrandStorePort;
   readonly history: Pick<ConeFeedHistory, 'readRefTargets'>;
   readonly store: ConeRecordStorePort;
   readonly feed: ConePatchFeedPort;
-}): Promise<ConeLaneBasis> {
+}): ConeLaneBasis {
   const { graph, strandId, descriptors, history, store, feed } = fields;
   const readDescriptor = async () => {
     const bytes = await descriptors.readDescriptor(graph, strandId);
@@ -25,14 +26,18 @@ export default async function openGitStrandReadBasis(fields: {
     }
     return readStrandBasisDescriptor(bytes, graph, strandId);
   };
-  const descriptor = await readDescriptor();
-  const baseFrontier = new Map(Object.entries(descriptor.baseObservation.frontier));
-  const base = ConeLaneBasis.ofStrandBase({ lane: graph, strandId, baseFrontier, store, feed });
+  const base = {
+    advance: async () => {
+      const descriptor = await readDescriptor();
+      const baseFrontier = new Map(Object.entries(descriptor.baseObservation.frontier));
+      return await ConeLaneBasis.ofStrandBase({ lane: graph, strandId, baseFrontier, store, feed }).advance();
+    },
+  };
   const tips = new GitStrandConeTips({
     graph, strandId, history,
     readPinnedTips: async () => pinnedStrandTips(await readDescriptor()),
   });
-  return ConeLaneBasis.ofStrand({ strandId, tips, base, store, feed });
+  return new ConeLaneBasis({ store, feed, scope: new StrandConeScope({ lane: graph, strandId, tips, base }) });
 }
 
 export function readStrandBasisDescriptor(bytes: Uint8Array, graph: string, strandId: string): ReturnType<typeof parseStrandBlob> {

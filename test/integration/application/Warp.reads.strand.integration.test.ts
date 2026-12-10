@@ -58,6 +58,7 @@ it('completes a granted depth-zero strand traversal at its captured revision', a
   retained(await warp.as('alice').execute(intent.node.add({ subject: 'epic' })));
   const strandId = await storedStrand(path, 'epic-review');
   const payload = vi.spyOn(GitCasStrandStoreAdapter.prototype, 'readDescriptorRevision');
+  const currentDescriptor = vi.spyOn(GitCasStrandStoreAdapter.prototype, 'readDescriptor').mockRejectedValue(new Error('traversal re-read a moving descriptor'));
   const aperture = TraversalAperture.of({ origin: 'epic', direction: TraversalDirection.BOTH, maxDepth: 0 });
   const authorize = vi.spyOn(access, 'authorizeRead').mockImplementation(async request => {
     expect(payload).not.toHaveBeenCalled();
@@ -68,5 +69,6 @@ it('completes a granted depth-zero strand traversal at its captured revision', a
     .node('epic').traverse({ maxDepth: 0, direction: TraversalDirection.BOTH }).read();
   expect(await observation.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
   expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ strandId }));
-  expect(payload).toHaveBeenCalled();
+  expect(currentDescriptor).not.toHaveBeenCalled();
+  expect(payload).toHaveBeenCalledOnce();
 });

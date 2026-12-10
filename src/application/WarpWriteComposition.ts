@@ -92,7 +92,7 @@ type WriterHosts = (writer: string) => Promise<RuntimeHostProduct>;
 type OpenedPath = { readonly custody: ObservationCustodyService; readonly path: ConeWritePath };
 
 /** A lane's cone basis, and the release of the storage services opened to read it. */
-type OpenedCone = { readonly basis: ConeLaneBasis; strand(strandId: string): Promise<ConeLaneBasis>; readStrandRevision(strandId: string, revision: string): Promise<Uint8Array>; release(): Promise<void> };
+type OpenedCone = { readonly basis: ConeLaneBasis; strand(strandId: string): ConeLaneBasis; readStrandRevision(strandId: string, revision: string): Promise<Uint8Array>; release(): Promise<void> };
 
 /**
  * Composes one graph's write path over one opened Git repository. Composing changes nothing
@@ -140,7 +140,7 @@ function composeOverStorage(run: {
       captureTraversal: async () => await captureTraversal(graph, git.history, ports.crypto),
     }),
     strandReads: strandId => {
-      const strand = onFirstUse(async () => await (await readCone()).strand(strandId));
+      const strand = onFirstUse(async () => (await readCone()).strand(strandId));
       return new ConeReadExecutor({
         ...sharedRead, strandId, cone: strand,
         captureTraversal: async () => await captureGitStrandTraversal({
@@ -241,7 +241,7 @@ async function openCone(fields: {
   const feed = new GitConePatchFeedAdapter({ history: git.history, journal: services.patchJournal, commitMessageCodec: ports.commitMessageCodec });
   return {
     basis: ConeLaneBasis.ofLane({ lane: graph, store, feed }),
-    strand: async strandId => await openGitStrandReadBasis({ graph, strandId, history: git.history, descriptors: services.strands, store, feed }),
+    strand: strandId => openGitStrandReadBasis({ graph, strandId, history: git.history, descriptors: services.strands, store, feed }),
     readStrandRevision: (strandId, revision) => services.strands.readDescriptorRevision(graph, strandId, revision),
     release: async () => await services.materializations.close(),
   };
