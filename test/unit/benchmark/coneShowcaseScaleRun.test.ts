@@ -66,12 +66,7 @@ describe('cone-showcase scale run', () => {
     }
   });
 
-  // Oracle: the README "What the witness asserts today" (specified): every write is
-  // retained and every planned sample has an actual count, but Lane.observe refuses
-  // a Warp-written lane, so every planned read is unchecked and the scale is incomplete.
-  // The expected counts come from the small plan. #1052 must change this case to
-  // verified reads and a complete scale.
-  it('counts every planned sample of a one-thread run, and reports its refused reads', async () => {
+  it('counts every planned sample and verifies every read against the corpus', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'cone-scale-run-'));
     try {
       const traces = traceConfiguration(scratch);
@@ -92,11 +87,11 @@ describe('cone-showcase scale run', () => {
       expect(result.samples.filter((sample) => sample.phase === 'setup' || sample.phase === 'close')
         .every((sample) => sample.outcome.status === 'completed')).toBe(true);
       expect(new Set(result.samples.filter((sample) => sample.phase === 'margins' || sample.phase === 'cold')
-        .map((sample) => sample.outcome.detail))).toEqual(new Set(['obstructed: missing_bounded_basis']));
-      expect(result.isComplete()).toBe(false);
+        .map((sample) => sample.outcome.status))).toEqual(new Set(['verified']));
+      expect(result.isComplete()).toBe(true);
       const reads = String(SMALL_PLAN.plannedReads);
       expect(result.summary().split('\n').slice(-3)).toEqual([
-        'read-check\t1\tunchecked\t0/' + reads + '\tobstructed%3A%20missing_bounded_basis=' + reads, 'scale-end\t1\tincomplete', '',
+        'read-check\t1\tverified\t' + reads + '/' + reads + '\t-', 'scale-end\t1\tcomplete', '',
       ]);
       expect(output.lines.filter((line) => line.startsWith('sample-end\t'))).toHaveLength(result.samples.length);
       expect(readdirSync(traces)).toEqual([]);

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { GitStorage, Runtime, Warp, WarpAddress, type Intent } from '../../index.ts';
+import { GitStorage, Warp, WarpAddress, type Intent } from '../../index.ts';
 import parseColdOpenResult, { COLD_RESULT_LIMIT } from './ColdOpenResultParser.ts';
 import type GitProcessCounter from './GitProcessCounter.ts';
 import MarginCorpus, { MARGINS_LANE, WRITERS } from './MarginCorpus.ts';
@@ -130,35 +130,34 @@ export async function runScale(
   }
   counter.cleanupAfterWritersClosed();
 
-  const runtime = await Runtime.open({ at: repository, writer: writer(0) });
-  let runtimeClose: WitnessOutcome;
+  const readWarp = await openWarp(repository);
+  let readerClose: WitnessOutcome;
   try {
-    await recorder.measure({ phase: 'setup', operation: 'runtime-open', documentId: '', subjectId: '' },
+    await recorder.measure({ phase: 'setup', operation: 'reader-warp-open', documentId: '', subjectId: '' },
       () => new WitnessOutcome('completed', ''));
-    const lane = await runtime.lane(MARGINS_LANE);
-    await recorder.measure({ phase: 'setup', operation: 'lane-open', documentId: '', subjectId: MARGINS_LANE },
+    const reader = new MarginReader(readWarp);
+    await recorder.measure({ phase: 'setup', operation: 'optic-open', documentId: '', subjectId: MARGINS_LANE },
       () => new WitnessOutcome('completed', ''));
-    const reader = new MarginReader(lane);
     for (let index = 0; index < workload.marginsReads; index += 1) {
       const documentId = random.pick(corpus.documents);
       await recorder.measure({ phase: 'margins', operation: 'read-margins', documentId, subjectId: documentId },
         async () => readOutcome(await reader.margins(documentId), documentId, corpus));
     }
   } finally {
-    runtimeClose = await recorder.measure({ phase: 'close', operation: 'runtime-close', documentId: '', subjectId: '' }, async () => {
-      await runtime.close();
+    readerClose = await recorder.measure({ phase: 'close', operation: 'reader-warp-close', documentId: '', subjectId: '' }, async () => {
+      await readWarp.close();
       return new WitnessOutcome('completed', '');
     });
   }
-  if (!runtimeClose.isComplete()) {
-    throw new TypeError('Runtime close failed; trace cleanup is not authorized');
+  if (!readerClose.isComplete()) {
+    throw new TypeError('Reader Warp close failed; trace cleanup is not authorized');
   }
   counter.cleanupAfterWritersClosed();
 
   for (let index = 0; index < workload.coldOpens; index += 1) {
     const documentId = random.pick(corpus.documents);
     const outcome = await recorder.measure({ phase: 'cold', operation: 'cold-open-read-close', documentId, subjectId: documentId }, () => {
-      const output = execFileSync(process.execPath, [COLD_OPEN_SCRIPT, repository, writer(0), documentId], {
+      const output = execFileSync(process.execPath, [COLD_OPEN_SCRIPT, repository, documentId], {
         encoding: 'utf8', timeout: COLD_OPEN_TIMEOUT_MS, maxBuffer: COLD_RESULT_LIMIT,
       });
       return readOutcome(parseColdOpenResult(output, documentId), documentId, corpus);

@@ -36,7 +36,7 @@ export default class GitProcessCounter {
     return new GitProcessCount(fresh);
   }
 
-  /** Only after all owning Warp/Runtime handles or the cold child have closed. */
+  /** Only after all owning Warp handles or the cold child have closed. */
   cleanupAfterWritersClosed(): void {
     const files = this.#inspect();
     if ([...files.keys()].some((file) => !this.#seen.has(file))) {
