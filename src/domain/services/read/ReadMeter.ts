@@ -5,22 +5,26 @@
  */
 export default class ReadMeter {
   readonly #limit: number;
+  readonly #isCancelled: () => boolean;
   #spent = 0;
 
   readonly #byteLimit: number;
   #bytes = 0;
   #byteExhausted = false;
 
+  get cancelled(): boolean { return this.#isCancelled(); }
   get bytes(): number { return this.#bytes; }
   get byteExhausted(): boolean { return this.#byteExhausted; }
 
   chargeBytes(cost: number): boolean {
+    if (this.cancelled) { return false; }
     if (cost > this.#byteLimit - this.#bytes) { this.#byteExhausted = true; return false; }
     this.#bytes += cost;
     return true;
   }
 
-  constructor(limit: number, byteLimit = 0) {
+  constructor(limit: number, byteLimit = 0, isCancelled = (): boolean => false) {
+    this.#isCancelled = isCancelled;
     this.#limit = limit;
     this.#byteLimit = byteLimit;
   }
@@ -32,7 +36,7 @@ export default class ReadMeter {
 
   /** Spends `cost` records if the limit allows it, and says whether it did. */
   charge(cost: number): boolean {
-    if (this.#spent + cost > this.#limit) {
+    if (this.cancelled || this.#spent + cost > this.#limit) {
       return false;
     }
     this.#spent += cost;
