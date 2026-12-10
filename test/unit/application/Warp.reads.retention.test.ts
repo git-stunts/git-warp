@@ -1,5 +1,5 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
-import { CompletedObservationReceipt, ContinuedCoverage, Coordinate, PageSize, ObserverIdentity, Optic, Purpose } from '../../../index.ts';
+import { CompletedObservationReceipt, ContinuedCoverage, Coordinate, PageSize, ReadBudget, TraversalAperture, WarpTraversalReadGrant, ObserverIdentity, Optic, Purpose } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
 import ObservationCustodyService from '../../../src/domain/services/custody/ObservationCustodyService.ts';
 import ObservationRefused from '../../../src/domain/services/custody/ObservationRefused.ts';
@@ -7,7 +7,7 @@ import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeContendedObstruction from '../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeStoreUnavailableError from '../../../src/domain/errors/ConeStoreUnavailableError.ts';
 import ConeWriteRecovery from '../../../src/domain/services/write/ConeWriteRecovery.ts';
-import { disposeWarpFixtures, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
 afterEach(() => vi.restoreAllMocks());
@@ -85,4 +85,17 @@ it('retains successive inventory pages and cancels a third page before delivery'
   expect(second.coordinate?.toString()).not.toBe(first.coordinate?.toString());
   const third = await query.resume(second.coverage.continuation).read();
   expect(await third.cancel()).toMatchObject({ status: 'cancelled', records: 0 });
+});
+
+it('settles an empty retained traversal and reports its charged zero when custody refuses the next reservation', async () => {
+  const access = new TestAccess();
+  const warp = await open(await repository(), { limit: 1 }, access);
+  const aperture = TraversalAperture.of({ origin: 'absent', maxDepth: 0 });
+  vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpTraversalReadGrant({
+    authority: 'reader', aperture, budget: ReadBudget.of({ records: 4, bytes: 4096, work: 4 }),
+  }));
+  const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('tasks', 'display', 1)).node('absent').traverse({ maxDepth: 0 }).withCoordinate();
+  expect(await (await query.read()).receipt).toMatchObject({ status: 'completed', records: 0, coordinate: expect.any(Coordinate) });
+  expect(await (await query.read()).receipt).toMatchObject({ status: 'failed', records: 0, cause: 'retention-reservation-failed' });
 });
