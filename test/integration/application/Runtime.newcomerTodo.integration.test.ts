@@ -11,6 +11,7 @@ import {
   ObserverIdentity,
   Optic,
   OpticReading,
+  OpticEdgeReading,
   PageSize,
   Purpose,
   ReadBudget,
@@ -103,6 +104,17 @@ async function readTitle(query: OpticQuery, subject: string) {
   return { status: (await observation.receipt).status, values };
 }
 
+async function readMembership(query: OpticQuery, list: string, item: string): Promise<boolean[]> {
+  const observation = await query.edge(list, item, 'contains').read();
+  const presence: boolean[] = [];
+  for await (const reading of observation) {
+    if (!(reading instanceof OpticEdgeReading)) { throw new Error('expected an edge reading'); }
+    presence.push(reading.present);
+  }
+  expect((await observation.receipt).status).toBe('completed');
+  return presence;
+}
+
 afterEach(async () => {
   await Promise.all(repositories.splice(0).map(async (at) => await rm(at, { recursive: true, force: true })));
 });
@@ -125,11 +137,12 @@ describe('newcomer todo app: paths that work today', () => {
     const at = await freshRepository();
     const list = await addTodo(at, 'alice', 'inbox');
     const item = await addTodo(at, 'alice', 'buy milk');
-    const added = await execute(at, 'alice', intent.edge.add({ from: list, to: item, label: 'contains' }));
-    const removed = await execute(at, 'alice', intent.edge.remove({ from: list, to: item, label: 'contains' }));
-
-    expect(added).toBeInstanceOf(RetainedWriteReceipt);
-    expect(removed).toBeInstanceOf(RetainedWriteReceipt);
+    const membership = (query: OpticQuery) => readMembership(query, list, item);
+    const edge = { from: list, to: item, label: 'contains' };
+    expect(await execute(at, 'alice', intent.edge.add(edge))).toBeInstanceOf(RetainedWriteReceipt);
+    expect(await asReader(at, membership)).toEqual([true]);
+    expect(await execute(at, 'alice', intent.edge.remove(edge))).toBeInstanceOf(RetainedWriteReceipt);
+    expect(await asReader(at, membership)).toEqual([false]);
   });
 });
 
