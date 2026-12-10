@@ -112,13 +112,15 @@ export async function composeWarpWrites(opening: {
   return composeOverStorage({ address, access, overrides, logger, storage: await GitStorage.open({ cwd: gitStorageLocation(address.storage) }) });
 }
 
-function composeOverStorage(run: {
+type WarpStorageComposition = {
   readonly address: WarpAddress;
   readonly access: WarpAccessPort;
   readonly overrides: WarpCompositionOverrides;
   readonly logger: LoggerPort | undefined;
   readonly storage: GitStorage;
-}): WarpWrites {
+};
+
+function composeOverStorage(run: WarpStorageComposition): WarpWrites {
   const { address, access, overrides, logger, storage } = run;
   const graph = address.name;
   const ports = getDefaultRuntimeHostNodePorts();
