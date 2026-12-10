@@ -225,7 +225,6 @@ property questions yield `OpticReading`, edge questions yield
 `OpticReading` branch as an edge, add an explicit `instanceof OpticEdgeReading`
 branch and handle the content arm. This includes handlers for an unchanged
 query whose return type is the shared answer union.
-[Reading a content attachment](../../topics/optic-reads.md#reading-a-content-attachment)
 
 A
 `WarpAccessPort` that reads `request.subject` must accept `null`: an edge
