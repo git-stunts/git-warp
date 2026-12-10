@@ -17,6 +17,14 @@ export default class ContentOwner {
     this.descriptor = normalizeOwner(descriptor);
     Object.freeze(this);
   }
+
+  matches(other: ContentOwnerDescriptor): boolean {
+    const owner = this.descriptor;
+    if (owner.kind === 'node') {
+      return other.kind === 'node' && owner.subject === other.subject;
+    }
+    return other.kind === 'edge' && sameEdge(owner, other);
+  }
 }
 
 function normalizeOwner(descriptor: ContentOwnerDescriptor): ContentOwnerDescriptor {
@@ -38,4 +46,8 @@ function normalizeOwner(descriptor: ContentOwnerDescriptor): ContentOwnerDescrip
 function requireIdentity(value: string, field: string): void {
   requireNonEmptyString(value, `content.owner.${field}`);
   assertNoReservedBytes(value, field);
+}
+
+function sameEdge(left: Extract<ContentOwnerDescriptor, { kind: 'edge' }>, right: Extract<ContentOwnerDescriptor, { kind: 'edge' }>): boolean {
+  return left.from === right.from && left.to === right.to && left.label === right.label;
 }

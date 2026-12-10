@@ -105,3 +105,32 @@ only to the extent that the composed support rule remains bounded.
 - [Querying](querying.md)
 - [Observers](observers.md)
 - [Continuum boundary](continuum-boundary.md)
+
+## Reading a content attachment
+
+Use the package root’s `Optic` with an open `Warp`, an observer identity, and
+a purpose. Select the owner with `node(id).content()` or
+`edge(from, to, label).content()`.
+
+```typescript
+import { Optic, OpticContentReading } from '@git-stunts/git-warp';
+
+const query = Optic(warp.forObserver(observer)).forPurpose(purpose);
+const observation = await query.node('user:alice').content().read();
+
+for await (const answer of observation) {
+  if (answer instanceof OpticContentReading && answer.attachment !== null) {
+    console.log(answer.attachment.id, answer.attachment.mime, answer.attachment.size);
+  }
+}
+const receipt = await observation.receipt;
+console.log(receipt.status);
+```
+
+A null attachment means the owner has no visible attachment. MIME type and
+size can each be null even when the attachment exists. Iterating
+`attachment.open()` asks the access port for permission to read the captured
+identity. A revoked grant prevents storage from opening. Replacing or clearing
+the attachment preserves the identity an authorized stream reads. After
+iterating the stream, await its own `receipt` to check whether the byte read
+completed. The observation receipt above covers the metadata read.

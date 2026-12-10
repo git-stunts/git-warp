@@ -29,7 +29,7 @@ First-use product API: the `Warp` write and bounded `Optic` read surface with it
 
 ### Value exports
 
-Source: `index.ts`. Count: 39.
+Source: `index.ts`. Count: 40.
 
 ```text
 BudgetExhaustedObservationReceipt @ index.ts#L33
@@ -48,6 +48,7 @@ LiveGraphReference @ index.ts#L75
 LoggerPort @ index.ts#L60
 ObserverIdentity @ index.ts#L22
 Optic @ index.ts#L19
+OpticContentReading @ index.ts#L105
 OpticEdgeReading @ index.ts#L36
 OpticReading @ index.ts#L35
 OpticReceipt @ index.ts#L27
@@ -69,7 +70,7 @@ WarpAccessDenied @ index.ts#L53
 WarpAccessPort @ index.ts#L50
 WarpAddress @ index.ts#L18
 WarpReadGrant @ index.ts#L25
-WarpTraversalReadGrant @ index.ts#L108
+WarpTraversalReadGrant @ index.ts#L109
 WarpWriteGrant @ index.ts#L51
 ```
 
@@ -79,9 +80,9 @@ Source: `index.ts`. Count: 51.
 
 ```text
 AuthoredWarp @ index.ts#L17
-ContentAttachment @ index.ts#L105
+ContentAttachment @ index.ts#L106
 ContentMetadataInput @ index.ts#L78
-ContentOwnerDescriptor @ index.ts#L106
+ContentOwnerDescriptor @ index.ts#L107
 EntityAdmission @ index.ts#L94
 EntityAdmissionInitialProperties @ index.ts#L95
 EntityAdmissionInventoryCertificate @ index.ts#L101

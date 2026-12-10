@@ -1,3 +1,4 @@
+import ContentQuestion from '../domain/api/ContentQuestion.ts';
 import EdgeQuestion from '../domain/api/EdgeQuestion.ts';
 import EdgesAroundQuestion from '../domain/api/EdgesAroundQuestion.ts';
 import PageContinuation from '../domain/api/PageContinuation.ts';
@@ -56,6 +57,15 @@ export default class OpticQuery {
 
   node(subject: string): OpticQuery {
     return new OpticQuery({ ...this.#fields, question: new NodeQuestion(subject) });
+  }
+
+  /** Asks for the attachment of the selected node or edge. */
+  content(): OpticQuery {
+    const owner = this.#fields.question;
+    if (!(owner instanceof NodeQuestion || owner instanceof EdgeQuestion)) {
+      throw new OpticQuestionError('Select a node or edge before asking for its content');
+    }
+    return new OpticQuery({ ...this.#fields, question: new ContentQuestion(owner) });
   }
 
   /** Asks whether the edge `from -label-> to` is present, named as a write names it (#1052, D1). */
