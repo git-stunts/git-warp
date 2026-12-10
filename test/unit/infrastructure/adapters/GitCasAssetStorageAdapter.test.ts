@@ -1,8 +1,9 @@
 import {
-  AssetHandle as GitCasAssetHandle,
+  AssetHandle as GitCasAssetHandle, CasError,
 } from '@git-stunts/git-cas';
 import { describe, expect, it, vi } from 'vitest';
 
+import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import AssetHandle from '../../../../src/domain/storage/AssetHandle.ts';
 import GitCasAssetStorageAdapter from '../../../../src/infrastructure/adapters/GitCasAssetStorageAdapter.ts';
 import InMemoryBlobStorageAdapter from '../../../helpers/InMemoryBlobStorageAdapter.ts';
@@ -107,4 +108,14 @@ describe('GitCasAssetStorageAdapter', () => {
         code: 'E_CAS_LEGACY_ENCRYPTION_SCHEME',
       });
   });
+});
+
+
+it('preserves the storage code and cause when an asset open fails', async () => {
+  const { adapter, open } = createFixture();
+  const cause = new CasError('missing chunk', 'NOT_FOUND');
+  open.mockImplementationOnce(() => { throw cause; });
+  const read = collect(adapter.open(validHandle()));
+  await expect(read).rejects.toBeInstanceOf(PersistenceError);
+  await expect(read).rejects.toMatchObject({ code: 'NOT_FOUND', cause });
 });
