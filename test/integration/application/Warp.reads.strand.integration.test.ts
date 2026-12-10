@@ -1,5 +1,5 @@
 import GitCasStrandStoreAdapter from '../../../src/infrastructure/adapters/GitCasStrandStoreAdapter.ts';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { CompleteCoverage, ObserverIdentity, Optic, Purpose, ReadBudget, TraversalAperture, TraversalDirection, WarpAccessDenied, WarpReadGrant, WarpTraversalReadGrant, type OpticAnswer } from '../../../index.ts';
 import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
@@ -82,7 +82,7 @@ it('reads pinned edges and attachment metadata and enforces the shipped traversa
   const writer = warp.as('alice');
   const edge = { from: 'parent', to: 'child', label: 'owns' };
   const asset = await writer.stage('pinned');
-  if (asset instanceof WarpAccessDenied) { throw new Error(asset.cause); }
+  assert(!(asset instanceof WarpAccessDenied), 'The fixture writer must be authorized to stage the pinned attachment');
   retained(await writer.execute([
     intent.node.add({ subject: edge.from }), intent.node.add({ subject: edge.to }),
     intent.edge.add(edge), intent.edge.attachContent({ ...edge, content: asset }),

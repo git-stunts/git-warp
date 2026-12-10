@@ -20,6 +20,7 @@ import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import WarpTraversalReadGrant from '../../../../../src/domain/api/WarpTraversalReadGrant.ts';
 import type WarpReadRequest from '../../../../../src/domain/api/WarpReadRequest.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import StrandTraversalCapture from '../../../../../src/domain/services/cone/StrandTraversalCapture.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
@@ -126,6 +127,30 @@ function steps(readings: readonly OpticEdgeReading[]): string[] {
 const DIAMOND = ['a>b', 'a>c', 'b>d', 'c>d', 'd>e'];
 
 describe('ConeReadExecutor traverses breadth-first from an origin', () => {
+  it('opens the strand capture after the access port grants its revision', async () => {
+    const feed = graph(['a>b']);
+    const store = new InMemoryConeRecordStore();
+    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
+    const metadata = await captureMemoryConeBasis('graph', store, feed);
+    const strandId = 'b'.repeat(64);
+    const access = new Access();
+    let resolutions = 0;
+    const captured = new StrandTraversalCapture(metadata, async () => {
+      expect(access.asked).toHaveLength(1);
+      expect(access.asked[0]).toMatchObject({ strandId, revision: metadata.identity });
+      resolutions++;
+      return metadata;
+    });
+    const executor = new ConeReadExecutor({
+      graph: 'graph', strandId, access, captureTraversal: async () => captured, cone: async () => basis,
+    });
+
+    const { readings, receipt } = await page(executor, traversal({ maxDepth: 1 }));
+    expect(resolutions).toBe(1);
+    expect(steps(readings)).toEqual(['a>b@1']);
+    expect(coverageOf(receipt)).toBe(CompleteCoverage.INSTANCE);
+  });
+
   it('expands each node once, level by level, and keeps the edge to a node already reached', async () => {
     const { readings, receipt } = await page(setup(graph(DIAMOND)), traversal({ maxDepth: 3 }));
 
