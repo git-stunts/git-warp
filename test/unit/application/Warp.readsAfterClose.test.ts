@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
 import { intent } from '../../../advanced.ts';
 import { CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, RefusedObservationReceipt } from '../../../index.ts';
 import type { OpticObservation, OpticQuery, OpticReceipt, PageContinuation } from '../../../index.ts';
-import { disposeWarpFixtures, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, open, repository, retained, storedStrand } from '../../helpers/WarpWriteFixture.ts';
 
 /** #1052, decision D1: a Warp that closes refuses new reads, and its read executor refuses every resume. */
 const READER = ObserverIdentity.of('person', 'reader');
@@ -46,4 +47,23 @@ describe('Warp reads after close', () => {
     expect(afterClose).toMatchObject({ cause: 'continuation-session-closed', records: 0 });
     await expect(query.read()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
   });
+});
+
+it('closes both an active strand reader and a strand issued before its first read', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  const activeId = await storedStrand(path, 'active-strand');
+  const idleId = await storedStrand(path, 'idle-strand');
+  const inventory = (id: string) => Optic(issuedStrand(warp, id).forObserver(READER)).forPurpose(DISPLAY).entities();
+  const active = inventory(activeId);
+  const idle = inventory(idleId);
+  for (let read = 0; read < 2; read++) {
+    expect(await receiptOf(await active.read())).toBeInstanceOf(CompletedObservationReceipt);
+  }
+
+  await warp.close();
+
+  await expect(active.read()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
+  await expect(idle.read()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
+  expect(() => issuedStrand(warp, activeId)).toThrow(expect.objectContaining({ code: 'E_WARP_CLOSED' }));
 });
