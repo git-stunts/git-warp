@@ -50,8 +50,6 @@
 #814	src/domain/continuum/GitWarpWitnessedSuffixPatchFact.ts
 #814	src/domain/continuum/GitWarpWitnessedSuffixSourceFacts.ts
 #814	src/domain/continuum/createCurrentContinuumGeneratedFamilyInventory.ts
-#1052	src/domain/entity/ConeAdmissionMerge.ts
-#1052	src/domain/entity/ConeEntityAdmissionInventory.ts
 #814	src/domain/errors/CacheError.ts
 #814	src/domain/errors/ConeObstructedError.ts
 #814	src/domain/errors/ContinuumArtifactAuthorityError.ts
