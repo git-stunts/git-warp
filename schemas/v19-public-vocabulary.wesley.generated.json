@@ -226,7 +226,8 @@
               "directives": {
                 "allowedValues": {
                   "values": [
-                    "materialization"
+                    "materialization",
+                    "cone"
                   ]
                 }
               }
@@ -237,7 +238,7 @@
               "cliOrder": 4,
               "cliCommand": "repair",
               "cliSummary": "Apply one explicit Runtime repair.",
-              "cliUsage": "git warp repair --lane <name> --action materialization",
+              "cliUsage": "git warp repair --lane <name> --action <materialization|cone>",
               "mcpOrder": 6,
               "mcpName": "warp_repair",
               "mcpDescription": "Apply one explicit local Runtime repair."

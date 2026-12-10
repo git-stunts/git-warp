@@ -72,7 +72,8 @@ type Page = { readonly readings: OpticEdgeReading[]; readonly receipt: OpticRece
 
 function setup(feed: MemoryConeFeed, access: Access = new Access()): ConeReadExecutor {
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed });
-  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await Promise.resolve(basis) });
+  const ready = basis.advance().then(() => basis);
+  return new ConeReadExecutor({ graph: 'graph', access, cone: async () => await ready });
 }
 
 type Reader = { readonly observer?: ObserverIdentity; readonly purpose?: Purpose };
@@ -475,7 +476,8 @@ class FailingStore extends InMemoryConeRecordStore {
 describe('ConeReadExecutor edgesAround failures and cancellation', () => {
   function over(store: FailingStore): ConeReadExecutor {
     const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: hub(3, 0) });
-    return new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => await Promise.resolve(basis) });
+    const ready = basis.advance().then(() => basis);
+    return new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => await ready });
   }
 
   it('ends a page failed, with the session aggregate, when the store becomes unavailable', async () => {
@@ -504,10 +506,10 @@ describe('ConeReadExecutor edgesAround failures and cancellation', () => {
 
   it('passes a thrown value that is not an Error through a page unchanged', async () => {
     const thrown = Object.freeze({ reason: 'not an Error' });
-    const store = new (class extends InMemoryConeRecordStore {
-      override readRecords(): ReturnType<InMemoryConeRecordStore['readRecords']> { return Promise.reject(thrown); }
-    })();
+    const store = new FailingStore();
     const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: hub(1, 0) });
+    await basis.advance();
+    store.rejection = thrown;
     const executor = new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => await Promise.resolve(basis) });
 
     await expect(page(executor, new EdgesAroundQuestion('h'))).rejects.toBe(thrown);
@@ -529,6 +531,7 @@ describe('ConeReadExecutor edgesAround failures and cancellation', () => {
     const store = new FailingStore();
     const logger = new ErrorLog();
     const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: hub(3, 0) });
+    await basis.advance();
     const executor = new ConeReadExecutor({ graph: 'graph', access: new Access(), cone: async () => await Promise.resolve(basis), logger });
     const question = new EdgesAroundQuestion('h', PageSize.of(1));
     const first = await page(executor, question);

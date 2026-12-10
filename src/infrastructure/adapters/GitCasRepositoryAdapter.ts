@@ -105,6 +105,8 @@ export type GitCasRepositoryAdapterOptions = {
 /** Repository-scoped adapter for every git-cas-backed WARP service. */
 /** Runtime storage services with the concrete adapters a substrate migration reads through. */
 export type MigrationStorageServices = RuntimeStorageServices & {
+  readonly materializations: GitCasMaterializationStoreAdapter;
+  readonly checkpoints: CborCheckpointStoreAdapter;
   readonly strands: GitCasStrandStoreAdapter;
   readonly allocationFloors: GitAllocationFloorStoreAdapter;
 };
@@ -163,6 +165,13 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
    */
   createMigrationStorageServices(request: RuntimeStorageRequest): MigrationStorageServices {
     this._assertOpen();
+    return this._createServices(request);
+  }
+
+  /** Opens persistence for an explicit rebuild without loading a saved basis into RuntimeHost. */
+  async createBasisRebuildServices(request: RuntimeStorageRequest): Promise<MigrationStorageServices> {
+    this._assertOpen();
+    await this._substrateVersionGate.ensure(request.timelineName);
     return this._createServices(request);
   }
 

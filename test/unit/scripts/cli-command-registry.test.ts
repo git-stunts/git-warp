@@ -33,6 +33,7 @@ const REMOVED_COMMANDS = [
 ] as const;
 
 const COMMAND_SOURCE_FILES = [
+  'ConeRepair.ts',
   'MaterializationRepair.ts',
   'audit.ts',
   'doctor-v19.ts',

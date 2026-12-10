@@ -420,8 +420,8 @@ export function applySyncResponse(
   for (const [writerId, writerPatches] of patchesByWriter) {
     // Patches should already be in chronological order from processSyncRequest
     for (const { sha, patch } of writerPatches) {
-      // Structure, op types, hydration and schema version, as every sync ingress reads a patch.
-      const normalizedPatch = readSyncIngressPatch({ sha, patch });
+      // Use the same admission checks as accept-only sync.
+      const normalizedPatch = readSyncIngressPatch({ writerId, sha, patch });
       // Apply patch to state (applyFast mutates in-place; return value is the same reference)
       applyFast(newState, normalizedPatch, sha, admission);
       applied++;

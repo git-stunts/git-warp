@@ -1141,6 +1141,15 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- Persisted patches and sync now refuse add dots owned by a writer other than
+  the patch author (`E_PATCH_FOREIGN_ADD_DOT`, [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+  Gapped counters and cross-writer observations in removal operations remain valid.
+  A saved basis from before the ownership check gives
+  `E_DERIVED_BASIS_REBUILD_REQUIRED`. The explicit repair commands replay the
+  authoritative frontier, keep the original basis under a local archive ref,
+  and publish the verified replacement. See the
+  [v21 migration guide](docs/migrations/v21/README.md#rebuild-a-saved-basis).
+
 - The retained-write cost witness
   (`test/integration/application/RetentionCost.integration.test.ts`) no longer
   fails at random ([#1332](https://github.com/git-stunts/git-warp/issues/1332)).

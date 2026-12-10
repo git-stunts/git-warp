@@ -1,4 +1,4 @@
-import { createCheckpointEnvelope } from '../../../src/domain/services/state/checkpointCreate.ts';
+import DerivedBasisRebuildRequiredError from '../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import { loadCheckpoint } from '../../../src/domain/services/state/checkpointLoad.ts';
 import {
   CURRENT_CHECKPOINT_SCHEMA,
@@ -10,22 +10,18 @@ import defaultCodec from '../../../src/infrastructure/codecs/CborCodec.ts';
 import CborFullStateLifecycleDecoder from '../../../src/infrastructure/adapters/CborFullStateLifecycleDecoder.ts';
 import { buildCheckpointRef } from '../../../src/domain/utils/RefLayout.ts';
 import { ProvenanceIndex } from '../../../src/domain/services/provenance/ProvenanceIndex.ts';
-import { computeStateHash } from '../../../src/domain/services/state/StateSerializer.ts';
 import type AssetStoragePort from '../../../src/ports/AssetStoragePort.ts';
 import type CodecPort from '../../../src/ports/CodecPort.ts';
 import {
   CHECKPOINT_STORAGE_FORMAT,
   type default as CommitMessageCodecPort,
 } from '../../../src/ports/CommitMessageCodecPort.ts';
-import type CryptoPort from '../../../src/ports/CryptoPort.ts';
 import type CheckpointStorePort from '../../../src/ports/CheckpointStorePort.ts';
-import type MaterializationStorePort from '../../../src/ports/MaterializationStorePort.ts';
 import LegacyCheckpointStorageReader, {
   hasCurrentCheckpointStorage,
   requireMigratableLegacyStorage,
 } from './LegacyCheckpointStorageReader.ts';
 import CheckpointSchemaUpgradeError from './CheckpointSchemaUpgradeError.ts';
-import { retainMigratedCheckpoint } from './CheckpointMaterializationMigration.ts';
 import {
   decodeCheckpointMigrationMessage,
 } from './LegacyCheckpointCommitMessageCodec.ts';
@@ -47,10 +43,9 @@ export interface CheckpointSchemaUpgradeOptions {
   readonly dryRun?: boolean;
   readonly codec?: CodecPort;
   readonly commitMessageCodec?: CommitMessageCodecPort;
-  readonly crypto?: CryptoPort;
   readonly checkpointStore: CheckpointStorePort;
-  readonly materializationStore: MaterializationStorePort;
   readonly assetStorage: AssetStoragePort;
+  readonly rebuildCheckpoint?: (previous: string, covered: ReadonlyMap<string, string>) => Promise<string>;
 }
 
 export interface CheckpointSchemaUpgradeResult {
@@ -153,29 +148,10 @@ export async function upgradeCheckpointSchema(
     };
   }
 
-  const crypto = requireMigrationCrypto(options.crypto);
-  const stateHash = await computeStateHash(payload.state, { codec, crypto });
-  const materialization = await retainMigratedCheckpoint({
-    materializations: options.materializationStore,
-    state: payload.state,
-    frontier: payload.frontier,
-    stateHash,
-    ...(payload.provenanceIndex === undefined
-      ? {}
-      : { provenanceIndex: payload.provenanceIndex }),
-  });
-  const upgradedCheckpointSha = await createCheckpointEnvelope({
-    checkpointStore,
-    graphName: options.graphName,
-    state: payload.state,
-    frontier: payload.frontier,
-    parents: (await options.persistence.getNodeInfo(previousCheckpointSha)).parents,
-    expectedCheckpointSha: previousCheckpointSha,
-    codec,
-    crypto,
-    materialization,
-    ...(payload.provenanceIndex === undefined ? {} : { provenanceIndex: payload.provenanceIndex }),
-  });
+  if (options.rebuildCheckpoint === undefined) {
+    throw new DerivedBasisRebuildRequiredError(previousCheckpointSha);
+  }
+  const upgradedCheckpointSha = await options.rebuildCheckpoint(previousCheckpointSha, payload.frontier);
 
   await loadCheckpoint(checkpointStore, upgradedCheckpointSha, options.graphName);
 
@@ -192,14 +168,7 @@ export async function upgradeCheckpointSchema(
   };
 }
 
-function requireMigrationCrypto(crypto: CryptoPort | undefined): CryptoPort {
-  if (crypto === undefined) {
-    throw new CheckpointSchemaUpgradeError(
-      'Checkpoint migration requires the configured cryptographic hash service.',
-    );
-  }
-  return crypto;
-}
+
 
 function isRetiredCheckpointSchema(schema: number): schema is typeof RETIRED_CHECKPOINT_SCHEMAS[number] {
   return RETIRED_CHECKPOINT_SCHEMAS.some((retiredSchema) => retiredSchema === schema);

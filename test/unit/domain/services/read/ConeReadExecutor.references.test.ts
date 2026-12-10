@@ -54,8 +54,11 @@ function laneWithOwnedPatch(): MemoryConeFeed {
 }
 
 function executorOver(feed: MemoryConeFeed, admission?: ReferenceAdmissionPolicy): ConeReadExecutor {
-  const cone = ConeLaneBasis.ofLane({ store: new InMemoryConeRecordStore(), feed, lane: LANE, ...(admission === undefined ? {} : { admission }) });
-  return new ConeReadExecutor({ graph: 'graph-1', access: new GrantingReadAccess(), cone: async () => await Promise.resolve(cone) });
+  const store = new InMemoryConeRecordStore();
+  const producer = ConeLaneBasis.ofLane({ store, feed, lane: LANE, admission: OPEN_ADMISSION });
+  const cone = ConeLaneBasis.ofLane({ store, feed, lane: LANE, ...(admission === undefined ? {} : { admission }) });
+  const ready = producer.advance().then(() => cone);
+  return new ConeReadExecutor({ graph: 'graph-1', access: new GrantingReadAccess(), cone: async () => await ready });
 }
 
 async function readColor(executor: ConeReadExecutor) {
@@ -80,9 +83,13 @@ describe('ConeReadExecutor over owned graph references', () => {
   it('keeps cone_writer_diverged and its rebuild hint for a real writer divergence', async () => {
     const feed = new MemoryConeFeed(LANE);
     feed.append('alice', [...writer('alice', WarpState.empty()).addNode(ITEM).build().ops]);
+    const cone = ConeLaneBasis.ofLane({ store: new InMemoryConeRecordStore(), feed, lane: LANE });
+    await cone.advance();
+    feed.append('alice', []);
     feed.diverged.add('alice');
+    const executor = new ConeReadExecutor({ graph: 'graph-1', access: new GrantingReadAccess(), cone: async () => cone });
 
-    const { receipt } = await readColor(executorOver(feed));
+    const { receipt } = await readColor(executor);
 
     expect(receipt.cause).toBe('cone_writer_diverged');
     expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.map((hint) => hint.code) : null).toEqual(['rebuild_cone_basis']);

@@ -10,6 +10,7 @@ import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts'
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../../../../src/domain/errors/ConeStoreUnavailableError.ts';
+import DerivedBasisRebuildRequiredError from '../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
 import SyncError from '../../../../../src/domain/errors/SyncError.ts';
 import WarpError from '../../../../../src/domain/errors/WarpError.ts';
@@ -101,6 +102,34 @@ describe('ConeReadExecutor operational failures', () => {
     const observation = await executor.read(REQUEST);
     expect(await observation.cancel()).toMatchObject({ status: 'failed', cause: 'E_CONE_RECORD_CORRUPT' });
     expect(await collected(observation)).toEqual([]);
+  });
+
+  it('refuses a cold writer history before a bounded read opens any patch range', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed('graph');
+    feed.append('w1', []);
+    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
+    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: async () => basis });
+
+    const observation = await executor.read(REQUEST);
+
+    expect(await collected(observation)).toEqual([]);
+    expect(await observation.receipt).toMatchObject({ status: 'failed', cause: 'E_DERIVED_BASIS_REBUILD_REQUIRED', records: 0 });
+    expect(feed.ranges).toEqual([]);
+  });
+
+  it('returns the rebuild obstruction without readings or charges when the basis is obsolete', async () => {
+    const store = new (class extends InMemoryConeRecordStore {
+      override readBasis(): Promise<StoredConeBasis | null> {
+        return Promise.reject(new DerivedBasisRebuildRequiredError('events'));
+      }
+    })();
+    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: async () => await Promise.resolve(cone(store)) });
+    const observation = await executor.read(REQUEST);
+    expect(await collected(observation)).toEqual([]);
+    expect(await observation.receipt).toMatchObject({
+      status: 'failed', cause: DerivedBasisRebuildRequiredError.CODE, records: 0, bytes: 0,
+    });
   });
 
   it.each([

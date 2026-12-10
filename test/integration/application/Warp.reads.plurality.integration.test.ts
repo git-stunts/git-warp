@@ -6,8 +6,9 @@ import type { OpticObservation, OpticReading, Warp } from '../../../index.ts';
 import ConcurrentValue from '../../../src/domain/api/ConcurrentValue.ts';
 import LifecyclePlurality from '../../../src/domain/api/LifecyclePlurality.ts';
 import RegisterPlurality from '../../../src/domain/api/RegisterPlurality.ts';
+import handleRepair from '../../../bin/cli/commands/repair.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
-import { disposeWarpFixtures, open, repository, retained, unseen } from '../../helpers/WarpWriteFixture.ts';
+import { GRAPH, disposeWarpFixtures, open, repository, retained, unseen } from '../../helpers/WarpWriteFixture.ts';
 
 /**
  * #1052: an Optic reading reports the concurrency behind its answer. The rival writes go
@@ -31,6 +32,11 @@ async function readingOf(observation: OpticObservation): Promise<OpticReading | 
   return readings[0];
 }
 
+async function rebuildImportedCone(path: string): Promise<void> {
+  const options = { repo: path, lane: GRAPH, writer: 'maintenance', writerExplicit: true, json: true, jsonl: false, help: false };
+  await handleRepair({ options, args: ['--action', 'cone'] });
+}
+
 async function titleOf(warp: Warp): Promise<OpticReading | undefined> {
   return await readingOf(await Optic(warp.forObserver(READER)).forPurpose(DISPLAY).node('doc').prop('title').read());
 }
@@ -41,6 +47,7 @@ describe('a reading reports concurrent siblings', () => {
     const warp = await open(path);
     retained(await warp.as('alice').execute([intent.node.add({ subject: 'doc' }), intent.property.set({ subject: 'doc', key: 'title', value: 'alices' })]));
     await unseen(path, 'bob', (patch) => { patch.setProperty('doc', 'title', 'bobs'); });
+    await rebuildImportedCone(path);
     const materialize = vi.spyOn(RuntimeHost.prototype, 'materialize');
 
     const reading = await titleOf(warp);
@@ -59,6 +66,7 @@ describe('a reading reports concurrent siblings', () => {
     retained(await warp.as('alice').execute([intent.node.add({ subject: 'doc' }), intent.property.set({ subject: 'doc', key: 'title', value: 'alices' })]));
     await unseen(path, 'bob', (patch) => { patch.removeNode('doc'); });
     await unseen(path, 'carol', (patch) => { patch.setProperty('doc', 'title', 'carols'); });
+    await rebuildImportedCone(path);
 
     const presence = await readingOf(await Optic(warp.forObserver(READER)).forPurpose(DISPLAY).node('doc').read());
     // Bob's remove records no causal frontier, so it observed only its own chain: Alice's add races it too.

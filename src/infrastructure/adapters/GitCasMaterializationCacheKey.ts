@@ -1,3 +1,4 @@
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import type MaterializationCoordinate from '../../domain/materialization/MaterializationCoordinate.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
@@ -41,6 +42,7 @@ export default class GitCasMaterializationCacheKey {
   async currentPrefix(): Promise<string> {
     const digest = await this.#digest({
       schemaVersion: MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION,
+      admissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
       laneName: this.#laneName,
     }, 'lane digest');
     return `v${String(MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION)}:${digest}:`;

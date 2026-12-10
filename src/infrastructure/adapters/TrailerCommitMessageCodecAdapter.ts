@@ -35,6 +35,7 @@ export const TRAILER_KEYS = Object.freeze({
   stateHash: 'eg-state-hash',
   schema: 'eg-schema',
   checkpointVersion: 'eg-checkpoint',
+  basisAdmissionEpoch: 'eg-basis-admission',
   checkpointHandle: 'eg-checkpoint-handle',
   storageVersion: 'eg-storage-version',
   storageSchema: 'eg-storage-schema',
@@ -117,6 +118,7 @@ const checkpointCommitMessageSchema = z.object({
   stateHash: sha256Schema,
   schema: positiveIntegerSchema,
   checkpointVersion: z.literal(CHECKPOINT_STORAGE_FORMAT),
+  basisAdmissionEpoch: z.string().min(1).optional(),
   bundleHandle: z.string().min(1),
   ownedReferences: z.literal(OWNED_REFERENCES_HELD).optional(),
 });
@@ -286,6 +288,9 @@ export class TrailerCommitMessageCodecAdapter extends CommitMessageCodecPort {
       [TRAILER_KEYS.checkpointVersion]: parsed.data.checkpointVersion,
       [TRAILER_KEYS.checkpointHandle]: parsed.data.bundleHandle,
     };
+    if (parsed.data.basisAdmissionEpoch !== undefined) {
+      trailers[TRAILER_KEYS.basisAdmissionEpoch] = parsed.data.basisAdmissionEpoch;
+    }
     if (parsed.data.ownedReferences !== undefined) {
       trailers[TRAILER_KEYS.ownedReferences] = parsed.data.ownedReferences;
     }
@@ -303,16 +308,18 @@ export class TrailerCommitMessageCodecAdapter extends CommitMessageCodecPort {
       stateHash: parseSha256Trailer(trailers, TRAILER_KEYS.stateHash, 'stateHash'),
       schema: parsePositiveIntegerTrailer(trailers, TRAILER_KEYS.schema),
       checkpointVersion: trailers[TRAILER_KEYS.checkpointVersion] ?? null,
+      basisAdmissionEpoch: trailers[TRAILER_KEYS.basisAdmissionEpoch],
       bundleHandle: trailers[TRAILER_KEYS.checkpointHandle] ?? null,
       ...ownedReferencesOf(trailers),
     });
     if (!parsed.success) {
       throw messageCodecError(parsed.error.issues[0]?.message ?? 'invalid checkpoint commit message');
     }
-    const { ownedReferences, ...fields } = parsed.data;
+    const { ownedReferences, basisAdmissionEpoch, ...fields } = parsed.data;
     return {
       ...fields,
       bundleHandle: new BundleHandle(parsed.data.bundleHandle),
+      ...(basisAdmissionEpoch === undefined ? {} : { basisAdmissionEpoch }),
       ...(ownedReferences === undefined ? {} : { ownedReferences }),
     };
   }

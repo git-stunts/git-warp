@@ -1,3 +1,5 @@
+import DerivedBasisRebuildRequiredError from '../../domain/errors/DerivedBasisRebuildRequiredError.ts';
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import MaterializationCoordinate from '../../domain/materialization/MaterializationCoordinate.ts';
 import MaterializationRoot, {
   type MaterializationRootStatus,
@@ -32,6 +34,7 @@ export function materializationDescriptorData(input: {
 }): object {
   return {
     schemaVersion: MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION,
+    basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     laneName: input.laneName,
     stateHash: input.stateHash,
     coordinate: materializationCoordinateData(input.coordinate),
@@ -48,26 +51,14 @@ export function materializationCoordinateData(
   };
 }
 
-/**
- * True when an older runtime wrote the descriptor under an earlier schema.
- * Its state was built without the current visibility rules, so a reader
- * treats it as a miss and rebuilds rather than as corrupt storage.
- */
-export function isOlderMaterializationDescriptor(value: unknown): boolean {
-  if (!isDescriptorRecord(value)) {
-    return false;
-  }
-  const { schemaVersion } = value;
-  return typeof schemaVersion === 'number'
-    && Number.isSafeInteger(schemaVersion)
-    && schemaVersion > 0
-    && schemaVersion < MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION;
-}
-
 export function decodeMaterializationDescriptor(
   value: unknown,
+  basis: string,
 ): DecodedMaterializationDescriptor {
   requireRecord(value, 'descriptor');
+  if (value['basisAdmissionEpoch'] !== DERIVED_BASIS_ADMISSION_EPOCH) {
+    throw new DerivedBasisRebuildRequiredError(basis);
+  }
   if (value['schemaVersion'] !== MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION) {
     throw descriptorError('materialization descriptor schema is unsupported');
   }

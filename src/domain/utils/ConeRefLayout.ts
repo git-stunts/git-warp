@@ -40,10 +40,15 @@ export function buildConeRetainedRef(graphName: string): string {
   return `${REF_PREFIX}/${graphName}/cone/retained`;
 }
 
+/** Builds the prefix of all clone-local strand cones for a lane. */
+export function buildConeStrandsPrefix(graphName: string): string {
+  validateGraphName(graphName);
+  return `${REF_PREFIX}/${graphName}/cone/strands/`;
+}
+
 /** Builds the prefix of one strand's clone-local cone basis refs (#1039). */
 export function buildConeStrandPrefix(graphName: string, strandId: string): string {
-  validateGraphName(graphName);
-  return `${REF_PREFIX}/${graphName}/cone/strands/${requireStrandId(strandId)}/`;
+  return `${buildConeStrandsPrefix(graphName)}${requireStrandId(strandId)}/`;
 }
 
 /** Builds the ref pinning the cone basis a strand was forked from (#1039). */

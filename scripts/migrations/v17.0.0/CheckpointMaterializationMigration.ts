@@ -3,10 +3,7 @@ import type MaterializationHandle from '../../../src/domain/materialization/Mate
 import { unavailableMaterializationRoots } from '../../../src/domain/materialization/UnavailableMaterializationRoots.ts';
 import type { ProvenanceIndex } from '../../../src/domain/services/provenance/ProvenanceIndex.ts';
 import type WarpState from '../../../src/domain/services/state/WarpState.ts';
-import {
-  materializationRootsWithIndexes,
-  prepareMaterializationIndexRoots,
-} from '../../../src/domain/services/controllers/MaterializationIndexRoots.ts';
+import { checkpointReplayRequest, retainIndexedCheckpointMaterialization } from '../../../src/infrastructure/adapters/CheckpointMaterializationRebuild.ts';
 import { completeWithCleanup } from '../../../src/infrastructure/adapters/OperationCleanup.ts';
 import type IndexStorePort from '../../../src/ports/IndexStorePort.ts';
 import type MaterializationStorePort from '../../../src/ports/MaterializationStorePort.ts';
@@ -20,37 +17,17 @@ export async function retainMigratedCheckpoint(options: {
   stateHash: string;
   provenanceIndex?: ProvenanceIndex;
 }): Promise<MaterializationHandle> {
-  const coordinate = new MaterializationCoordinate({
-    frontier: options.frontier,
-    ceiling: null,
-  });
-  if (options.indexStore !== undefined) {
-    const workspace = await options.materializations.openWorkspace(coordinate);
-    return await completeWithCleanup(async () => {
-      const prepared = await prepareMaterializationIndexRoots({
-        state: options.state,
-        store: options.indexStore,
-        workspace,
-      });
-      return await workspace.promote({
-        coordinate,
-        roots: materializationRootsWithIndexes(prepared),
-        stateHash: options.stateHash,
-        replayBasis: options.state,
-        ...(options.provenanceIndex === undefined
-          ? {}
-          : { provenanceSupport: options.provenanceIndex }),
-      });
-    }, async () => await workspace.release(),
-    'checkpoint migration and workspace release both failed');
+  const { state, stateHash, indexStore, materializations, provenanceIndex } = options;
+  const coordinate = new MaterializationCoordinate({ frontier: options.frontier, ceiling: null });
+  const replay = { coordinate, state, stateHash,
+    ...(provenanceIndex === undefined ? {} : { provenanceIndex }) };
+  if (indexStore === undefined) {
+    return await materializations.retain({ ...checkpointReplayRequest(replay), roots: unavailableMaterializationRoots() });
   }
-  return await options.materializations.retain({
-    coordinate,
-    roots: unavailableMaterializationRoots(),
-    stateHash: options.stateHash,
-    replayBasis: options.state,
-    ...(options.provenanceIndex === undefined
-      ? {}
-      : { provenanceSupport: options.provenanceIndex }),
-  });
+  const workspace = await materializations.openWorkspace(coordinate);
+  return await completeWithCleanup(
+    async () => await retainIndexedCheckpointMaterialization({ replay, indexStore, workspace }),
+    async () => await workspace.release(),
+    'checkpoint migration and workspace release both failed',
+  );
 }

@@ -7,9 +7,18 @@ import { intent } from '../../../../advanced.ts';
 import handleObserve from '../../../../bin/cli/commands/observe.ts';
 import handleRepair from '../../../../bin/cli/commands/repair.ts';
 import type { McpJsonValue } from '../../../../bin/cli/commands/mcp/McpJsonValue.ts';
-import { closeCliStorages } from '../../../../bin/cli/shared.ts';
+import { closeCliStorages, createPersistence } from '../../../../bin/cli/shared.ts';
 import type { CliOptions } from '../../../../bin/cli/types.ts';
 import { writeThroughWarp } from '../../../helpers/WarpSeed.ts';
+
+import { serializeFrontier } from '../../../../src/domain/services/Frontier.ts';
+import { createEmptyState } from '../../../../src/domain/services/JoinReducer.ts';
+import { serializeFullState } from '../../../../src/domain/services/state/CheckpointSerializer.ts';
+import { computeStateHash } from '../../../../src/domain/services/state/StateSerializer.ts';
+import defaultCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
+import defaultCrypto from '../../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
+import { encodeLegacyCheckpointMessage } from '../../../../scripts/migrations/v17.0.0/LegacyCheckpointCommitMessageCodec.ts';
+import { upgradeV16ToV17 } from '../../../../scripts/upgrade-v16-to-v17.ts';
 
 const READING_ARGS = ['--observer', 'role-reader', '--reading',
   '{"kind":"property.get","subject":"user:alice","key":"role"}'];
@@ -94,6 +103,78 @@ describe('retained CLI read path with real Git storage', () => {
     expect(checkpoints()).toBe('refs/warp/events/checkpoints/head');
     const observed = await handleObserve({ options, args: READING_ARGS });
     expect(observed.payload).toMatchObject({ readings: [{ value: 'admin' }] });
+  });
+
+  it('rebuilds an obsolete checkpoint explicitly and archives the original ref target', async () => {
+    const git = (...args: string[]): string => execFileSync('git', args, {
+      cwd: repository, encoding: 'utf8', timeout: 10_000,
+    }).trim();
+    const repair = { options, args: ['--action', 'materialization'] };
+    await handleRepair(repair);
+    const head = 'refs/warp/events/checkpoints/head';
+    const writer = 'refs/warp/events/writers/alice';
+    const originalWriter = git('rev-parse', writer);
+    const current = git('rev-parse', head);
+    const oldMessage = git('show', '-s', '--format=%B', current)
+      .split('\n').filter((line) => !line.startsWith('eg-basis-admission:')).join('\n');
+    const oldCheckpoint = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      'commit-tree', git('rev-parse', `${current}^{tree}`), '-p', originalWriter, '-m', oldMessage);
+    git('update-ref', head, oldCheckpoint, current);
+
+    await expect(handleObserve({ options, args: READING_ARGS })).rejects
+      .toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    expect(git('rev-parse', head)).toBe(oldCheckpoint);
+
+    await expect(handleRepair(repair)).resolves.toMatchObject({ exitCode: 0 });
+    expect(git('rev-parse', head)).not.toBe(oldCheckpoint);
+    expect(git('rev-parse', writer)).toBe(originalWriter);
+    expect(git('rev-parse', `refs/warp-local/events/basis-archive/checkpoint/${oldCheckpoint}`)).toBe(oldCheckpoint);
+    const observed = await handleObserve({ options, args: READING_ARGS });
+    expect(observed.payload).toMatchObject({ readings: [{ value: 'admin' }] });
+  });
+
+  it('rebuilds the packaged legacy upgrade from writer history instead of restamping saved state', async () => {
+    const { persistence, runtimeStorage } = await createPersistence(repository);
+    const head = 'refs/warp/events/checkpoints/head';
+    const writerRef = 'refs/warp/events/writers/alice';
+    const writerTip = await persistence.readRef(writerRef);
+    if (writerTip === null) { throw new Error('Expected the fixture writer tip'); }
+    const frontier = new Map([['alice', writerTip]]);
+    const state = createEmptyState();
+    const [frontierOid, stateOid, stateHash] = await Promise.all([
+      persistence.writeBlob(serializeFrontier(frontier, { codec: defaultCodec })),
+      persistence.writeBlob(serializeFullState(state, { codec: defaultCodec })),
+      computeStateHash(state, { codec: defaultCodec, crypto: defaultCrypto }),
+    ]);
+    const treeOid = await persistence.writeTree([`100644 blob ${frontierOid}\tfrontier.cbor`, `100644 blob ${stateOid}\tstate.cbor`]);
+    const previous = execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+      'commit-tree', treeOid, '-p', writerTip, '-m', encodeLegacyCheckpointMessage({ graph: 'events', stateHash, schema: 4 })],
+    { cwd: repository, encoding: 'utf8', timeout: 10_000 }).trim();
+    await persistence.updateRef(head, previous);
+
+    const result = await upgradeV16ToV17({ persistence, runtimeStorage, graphNames: ['events'] });
+
+    const checkpoint = result.graphs[0]?.checkpoint;
+    expect(checkpoint).toMatchObject({ status: 'upgraded', previousCheckpointSha: previous });
+    expect(await persistence.readRef(head)).toBe(checkpoint?.upgradedCheckpointSha);
+    expect(await persistence.readRef(`refs/warp-local/events/basis-archive/checkpoint/${previous}`)).toBe(previous);
+    expect(await persistence.readRef(writerRef)).toBe(writerTip);
+    expect((await handleObserve({ options, args: READING_ARGS })).payload).toMatchObject({ readings: [{ value: 'admin' }] });
+  });
+
+  it('explicitly rebuilds the lane cone without changing its writer ref', async () => {
+    const git = (...args: string[]): string => execFileSync('git', args, {
+      cwd: repository, encoding: 'utf8', timeout: 10_000,
+    }).trim();
+    const writer = 'refs/warp/events/writers/alice';
+    const writerTip = git('rev-parse', writer);
+
+    await expect(handleRepair({ options, args: ['--action', 'cone'] })).resolves.toMatchObject({
+      payload: { type: 'Repair', action: 'cone', lane: 'events', status: 'completed' },
+      exitCode: 0,
+    });
+    expect(git('rev-parse', writer)).toBe(writerTip);
+    expect(git('cat-file', '-t', 'refs/warp/events/cone/head')).toBe('tree');
   });
 
   it.each([null, ''])('rejects an absent Lane (%s) before repair', async (lane) => {

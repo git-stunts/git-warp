@@ -1,3 +1,5 @@
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../state/DerivedBasisAdmissionEpoch.ts';
+import { currentSnapshotId } from '../state/SnapshotAdmission.ts';
 /** CRDT replay and retained-handle resolution across supported coordinates. */
 import { reducePatches as reduceJoinedPatches, createEmptyState } from '../JoinReducer.ts';
 import { ProvenanceIndex } from '../provenance/ProvenanceIndex.ts';
@@ -462,8 +464,10 @@ export default class MaterializeController {
     if (stateCache === null || args.frontier === null) {
       return;
     }
+    const snapshotId = currentSnapshotId(args.stateHash);
     await stateCache.put({
-      snapshotId: `snapshot:${args.stateHash}`,
+      snapshotId,
+      basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
       coordinate: {
         frontier: args.frontier,
         ceiling: args.ceiling,
@@ -471,7 +475,7 @@ export default class MaterializeController {
       retention: 'evictable',
       provenancePosture: 'degraded',
       stateHash: args.stateHash,
-      payloadRef: `snapshot:${args.stateHash}`,
+      payloadRef: snapshotId,
       createdAt: 'materialize-controller',
       state: args.state,
     });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
@@ -16,6 +16,7 @@ import ConeOwnedReferenceObstruction from '../../../../../src/domain/services/co
 import ConeReader from '../../../../../src/domain/services/cone/ConeReader.ts';
 import ConeSharedDotObstruction from '../../../../../src/domain/services/cone/ConeSharedDotObstruction.ts';
 import ConeWriterDivergedObstruction from '../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
+import ConeWriterPosition from '../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import ConeWriterPatches from '../../../../../src/domain/services/cone/ConeWriterPatches.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
@@ -43,6 +44,57 @@ function fixture(): { store: InMemoryConeRecordStore; feed: MemoryFeed; ingest: 
   const feed = new MemoryFeed();
   return { store, feed, ingest: new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) }) };
 }
+
+describe('ConeIngest.rebuildFromAuthority', () => {
+  it('replays the exact frontier from empty without opening or replacing the published basis', async () => {
+    const { store, feed, ingest } = fixture();
+    const first = feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    const advanced = await ingest.advance();
+    expect(advanced).toBeInstanceOf(ConeIngestAdvanced);
+    const original = await store.readBasis(HEAD_OF_LANE);
+    const tip = feed.append('w1', [new NodeAdd('b', new Dot('w1', 4))]);
+    const frontier = new Map([['w1', tip.sha]]);
+    const openHead = vi.spyOn(store, 'readBasis');
+    const publish = vi.spyOn(store, 'publishBasis');
+
+    const verified = await ingest.rebuildFromAuthority(frontier);
+    expect(verified).toBeInstanceOf(ConeBasis);
+    expect(verified instanceof ConeBasis ? verified.writerHeads() : null).toEqual(frontier);
+    expect(feed.ranges).toEqual([
+      { writerId: 'w1', fromSha: null, toSha: first.sha },
+      { writerId: 'w1', fromSha: null, toSha: tip.sha },
+    ]);
+    expect(openHead).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(await store.readBasis(HEAD_OF_LANE)).toBe(original);
+  });
+
+  it('verifies every pinned base patch against the strand ceiling before staging records', async () => {
+    const { store, feed, ingest } = fixture();
+    const first = feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    const tip = feed.append('w1', [new NodeAdd('b', new Dot('w1', 4))]);
+    feed.chains.set('w1', [
+      new PatchEntry({ sha: first.sha, patch: new Patch({ writer: 'w1', lamport: 3, context: {}, ops: first.patch.ops }) }),
+      new PatchEntry({ sha: tip.sha, patch: new Patch({ writer: 'w1', lamport: 1, context: {}, ops: tip.patch.ops }) }),
+    ]);
+    const writeRecords = vi.spyOn(store, 'writeRecords');
+
+    await expect(ingest.rebuildStrandFromAuthority({
+      baseTips: new Map([['w1', tip.sha]]), overlayTips: new Map(), lamportCeiling: 1,
+    })).rejects.toMatchObject({ code: 'E_CONE_REBUILD_FRONTIER', context: { sha: first.sha } });
+    expect(writeRecords).not.toHaveBeenCalled();
+  });
+
+  it('refuses a replay whose last patch differs from the requested writer tip', async () => {
+    const { store, feed, ingest } = fixture();
+    feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    const untouched = await store.readBasis(HEAD_OF_LANE);
+
+    await expect(ingest.rebuildFromAuthority(new Map([['w1', 'f'.repeat(40)]])))
+      .rejects.toMatchObject({ code: 'E_CONE_REBUILD_FRONTIER' });
+    expect(await store.readBasis(HEAD_OF_LANE)).toBe(untouched);
+  });
+});
 
 describe('ConeIngest.advance', () => {
   it('folds every writer from the empty basis, then reports current', async () => {
@@ -137,7 +189,9 @@ describe('ConeIngest.advanceCaptured', () => {
   it('keeps the captured seed mark when an open fold publishes an advanced basis', async () => {
     const { store, feed } = fixture();
     const empty = ConeBasis.empty();
-    store.forceHead(HEAD_OF_LANE, new ConeBasis(empty.root, empty.frontier, ConeOwnedReferenceMark.HELD));
+    const seed = feed.append('w1', []);
+    const frontier = empty.frontier.advanced('w1', new ConeWriterPosition(seed.sha, seed.patch.lamport));
+    store.forceHead(HEAD_OF_LANE, new ConeBasis(empty.root, frontier, ConeOwnedReferenceMark.HELD));
     feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
     const capture = await captureMemoryConeBasis(LANE, store, feed);
     const admission = ReferenceAdmissionPolicy.of(OwnedReferenceActivation.forState({ open: true }));

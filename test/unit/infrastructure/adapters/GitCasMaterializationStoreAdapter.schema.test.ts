@@ -13,6 +13,7 @@ import MaterializationRoots from '../../../../src/domain/materialization/Materia
 import BundleHandle from '../../../../src/domain/storage/BundleHandle.ts';
 import GitCasMaterializationCacheKey from '../../../../src/infrastructure/adapters/GitCasMaterializationCacheKey.ts';
 import { materializationDescriptorData } from '../../../../src/infrastructure/adapters/GitCasMaterializationDescriptor.ts';
+import GitCasMaterializationSnapshotReader from '../../../../src/infrastructure/adapters/GitCasMaterializationSnapshotReader.ts';
 import GitCasMaterializationStoreAdapter from '../../../../src/infrastructure/adapters/GitCasMaterializationStoreAdapter.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import defaultCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
@@ -48,6 +49,27 @@ function requireMember(members: readonly [string, string][], path: string): stri
 }
 
 describe('materialization cache entries across a descriptor schema bump', () => {
+  it('refuses a pre-ownership descriptor through exact, predecessor and snapshot reads', async () => {
+    const cas = new InMemoryGitCasFacade({ history: new InMemoryGraphAdapter(), storage: new InMemoryBlobStorageAdapter() });
+    const crypto = new NodeCryptoAdapter();
+    const adapter = new GitCasMaterializationStoreAdapter({ cas, codec: defaultCodec, crypto, laneName: LANE });
+    const coordinate = new MaterializationCoordinate({ frontier: new Map([['writer-a', 'patch-a']]), ceiling: 3 });
+    const roots = await nodeAliveOnlyRoots(cas);
+    const retained = await adapter.retain({ coordinate, roots, stateHash: null });
+    const descriptorPage = requireMember(cas.readBundleMembers(retained.bundle.toString()), 'meta/descriptor');
+    const descriptor = materializationDescriptorData({ coordinate, stateHash: null, laneName: LANE, roots });
+    const prior = Object.fromEntries(Object.entries(descriptor).filter(([key]) => key !== 'basisAdmissionEpoch'));
+    cas.replaceStoredPage(descriptorPage, defaultCodec.encode(prior));
+    const reader = new GitCasMaterializationSnapshotReader({ cas, codec: defaultCodec, crypto });
+    const target = new MaterializationCoordinate({ frontier: new Map([['writer-a', 'patch-b']]), ceiling: 6 });
+    const refusal = { code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' };
+
+    await expect(adapter.acquireExact(coordinate)).rejects.toMatchObject(refusal);
+    await expect(adapter.acquireBestCompatiblePredecessor(target, () => Promise.resolve(true))).rejects.toMatchObject(refusal);
+    await expect(reader.readBasis(retained.bundle)).rejects.toMatchObject(refusal);
+    await adapter.close();
+  });
+
   it.each([5, 6])('does not serve an entry written under descriptor schema %s', async (olderSchema) => {
     const cas = new InMemoryGitCasFacade({ history: new InMemoryGraphAdapter(), storage: new InMemoryBlobStorageAdapter() });
     const crypto = new NodeCryptoAdapter();
