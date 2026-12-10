@@ -17,12 +17,14 @@ import { edgeVisible } from '../state/StateSerializer.ts';
 
 export type OpenCapturedContent = (handle: string) => OpticObservation<Uint8Array>;
 
-/** Projects attachment registers from the owner's records at the captured root. */
-export async function readConeContent(question: ContentQuestion, scope: {
+type ContentReadScope = {
   readonly cone: ConeLaneBasis;
   readonly basis: ConeBasis;
   readonly openContent: OpenCapturedContent;
-}): Promise<OpticContentReading> {
+};
+
+/** Projects attachment registers from the owner's records at the captured root. */
+export async function readConeContent(question: ContentQuestion, scope: ContentReadScope): Promise<OpticContentReading> {
   const { owner } = question;
   const { reader } = scope.cone;
   const { root } = scope.basis;
