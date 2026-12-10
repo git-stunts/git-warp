@@ -2,7 +2,7 @@ import FoldReading from '../../api/FoldReading.ts';
 import type StructuralObserver from '../../api/StructuralObserver.ts';
 import type { WitnessTrace } from '../../api/StructuralObserver.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
-import type OpticReceipt from '../../api/OpticReceipt.ts';
+import OpticReceipt from '../../api/OpticReceipt.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
@@ -26,7 +26,10 @@ type Scope = {
   readonly budget: ReadBudget;
 };
 
-const FAMILIES: readonly ('node' | 'edge')[] = ['node', 'edge'];
+type FoldStep = ReturnType<StructuralObserver['start']>;
+type WitnessFamily = 'node' | 'edge';
+
+const FAMILIES: readonly WitnessFamily[] = ['node', 'edge'];
 
 /** Left-folds projected live records in family and route order, pulling only as the consumer advances. */
 export default class StructuralFoldExecution implements OpticExecution {
@@ -44,30 +47,46 @@ export default class StructuralFoldExecution implements OpticExecution {
   #exhausted() { return this.#scope.receipt.exhausted(this.#meter.spent, undefined, this.#meter.bytes); }
 
   async *readings(cancelled: () => boolean): AsyncGenerator<FoldReading, OpticReceipt, undefined> {
-    const { question, cone, basis, receipt } = this.#scope;
-    const update = question.start();
+    const update = this.#scope.question.start();
     for (const family of FAMILIES) {
-      const stream = cone.reader.walkFamily(basis.root, family, () => !cancelled() && this.#meter.charge(1));
-      try {
-        let next = await stream.next();
-        while (!next.done) {
-          if (cancelled()) { return this.cancelled(); }
-          const trace = await this.#trace(next.value);
-          if (trace instanceof ReadBudgetExhausted) { return this.#exhausted(); }
-          if (trace !== null) {
-            if (!this.#admitsTrace(trace)) { return this.#exhausted(); }
-            const reading = new FoldReading(update(Object.freeze(trace)));
-            if (!this.#meter.chargeBytes(valueByteLength(reading.value))) { return this.#exhausted(); }
-            yield reading;
-          }
-          next = await stream.next();
-        }
-        if (next.value === 'exhausted') { return this.#exhausted(); }
-      } finally {
-        await stream.return('complete');
-      }
+      const terminal = yield* this.#walk(family, update, cancelled);
+      if (terminal !== null) { return terminal; }
     }
-    return receipt.completed(this.#meter.spent, { bytes: this.#meter.bytes });
+    return this.#scope.receipt.completed(this.#meter.spent, { bytes: this.#meter.bytes });
+  }
+
+  async *#walk(family: WitnessFamily, update: FoldStep, cancelled: () => boolean): AsyncGenerator<FoldReading, OpticReceipt | null, undefined> {
+    const { cone, basis } = this.#scope;
+    const stream = cone.reader.walkFamily(basis.root, family, () => !cancelled() && this.#meter.charge(1));
+    try {
+      let next = await stream.next();
+      while (next.done !== true) {
+        const reading = await this.#reading(next.value, update, cancelled);
+        if (reading instanceof OpticReceipt) { return reading; }
+        if (reading !== null) { yield reading; }
+        next = await stream.next();
+      }
+      return next.value === 'exhausted' ? this.#exhausted() : null;
+    } finally {
+      await stream.return('complete');
+    }
+  }
+
+  async #reading(record: ConeRecord, update: FoldStep, cancelled: () => boolean): Promise<FoldReading | OpticReceipt | null> {
+    if (cancelled()) { return this.cancelled(); }
+    const trace = await this.#trace(record);
+    // Endpoint lookup can yield control after the family walk admits the edge.
+    if (cancelled()) { return this.cancelled(); }
+    if (trace === null) { return null; }
+    if (trace instanceof ReadBudgetExhausted) { return this.#exhausted(); }
+    return this.#emit(trace, update);
+  }
+
+  #emit(trace: WitnessTrace, update: FoldStep): FoldReading | OpticReceipt {
+    if (!this.#admitsTrace(trace)) { return this.#exhausted(); }
+    const reading = new FoldReading(update(Object.freeze(trace)));
+    if (!this.#meter.chargeBytes(valueByteLength(reading.value))) { return this.#exhausted(); }
+    return reading;
   }
 
   #admitsTrace(trace: WitnessTrace): boolean {
@@ -76,13 +95,20 @@ export default class StructuralFoldExecution implements OpticExecution {
   }
 
   async #trace(record: ConeRecord): Promise<WitnessTrace | ReadBudgetExhausted | null> {
+    if (record instanceof ConeNodeRecord) { return this.#node(record); }
+    return record instanceof ConeEdgeRecord ? await this.#edge(record) : null;
+  }
+
+  #node(record: ConeNodeRecord): WitnessTrace | null {
+    const { question } = this.#scope;
+    if (!record.isAlive() || !question.matches(record.nodeId)) { return null; }
+    const props = createStateReader(hydrateConeState([record], [])).getNodeProps(record.nodeId);
+    return { kind: 'node', subject: record.nodeId, ...question.projection(props ?? {}) };
+  }
+
+  async #edge(record: ConeEdgeRecord): Promise<WitnessTrace | ReadBudgetExhausted | null> {
     const { question, cone, basis } = this.#scope;
-    if (record instanceof ConeNodeRecord) {
-      if (!record.isAlive() || !question.matches(record.nodeId)) { return null; }
-      const props = createStateReader(hydrateConeState([record], [])).getNodeProps(record.nodeId);
-      return { kind: 'node', subject: record.nodeId, ...question.projection(props ?? {}) };
-    }
-    if (!(record instanceof ConeEdgeRecord) || !record.isAlive() || !question.matches(record.from) || !question.matches(record.to)) { return null; }
+    if (!this.#admitsEdge(record)) { return null; }
     const ids = [...new Set([record.from, record.to])];
     if (!this.#meter.charge(ids.length)) { return ReadBudgetExhausted.INSTANCE; }
     const ends = await cone.reader.records(basis.root, ids.map(id => ConeRecordKey.forNode(id)));
@@ -91,5 +117,10 @@ export default class StructuralFoldExecution implements OpticExecution {
     const { from, to, label } = record;
     const props = createStateReader(state).getEdgeProps(from, to, label);
     return { kind: 'edge', from, to, label, ...question.projection(props ?? {}) };
+  }
+
+  #admitsEdge(record: ConeEdgeRecord): boolean {
+    const { question } = this.#scope;
+    return record.isAlive() && question.matches(record.from) && question.matches(record.to);
   }
 }
