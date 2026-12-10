@@ -98,3 +98,20 @@ describe('GitConeRecordTrie', () => {
     await expect(place({ top: [] }, new Map([['XYZ', new Uint8Array([1])]]))).rejects.toMatchObject({ code: 'E_CONE_RECORD_INVALID' });
   });
 });
+
+it('streams the first route before opening the next branch and charges each directory first', async () => {
+  const visited: string[] = [];
+  const trie = new GitConeRecordTrie(async oid => {
+    visited.push(oid);
+    if (oid === 'root') { return [tree('a', 'left'), tree('b', 'right')]; }
+    if (oid === 'left') { return [blob(route('a'), OID(7))]; }
+    throw new Error('The work budget does not permit the right branch');
+  });
+  let remaining = 2;
+  const records = trie.routes('root', () => remaining-- > 0);
+  expect(visited).toEqual([]);
+  expect(await records.next()).toEqual({ done: false, value: { route: route('a'), oid: OID(7) } });
+  expect(visited).toEqual(['root', 'left']);
+  expect(await records.next()).toEqual({ done: true, value: 'exhausted' });
+  expect(visited).toEqual(['root', 'left']);
+});
