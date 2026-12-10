@@ -141,10 +141,14 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     if (!charge()) { return 'exhausted'; }
     const directory = (await this.#familiesOf(root)).get(FAMILY_DIRECTORIES[family]);
     if (directory === undefined) { return 'complete'; }
+    return yield* this.#walkDirectory(directory, family, charge);
+  }
+
+  async *#walkDirectory(directory: string, family: ConeWitnessFamily, charge: () => boolean): ConeRecordWalk {
     const routes = this.#trie.routes(directory, charge);
     try {
       let next = await routes.next();
-      while (!next.done) {
+      while (next.done !== true) {
         if (!charge()) { return 'exhausted'; }
         const record = this.#records.decode(await this.#history.readBlob(next.value.oid));
         const key = record.key();

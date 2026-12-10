@@ -42,18 +42,24 @@ export default class GitConeRecordTrie {
   > {
     if (!charge()) { return 'exhausted'; }
     const entries = await this.#readTree(treeOid);
-    if (entries.length > CONE_TRIE_BUCKET_RECORDS) { throw corrupt('Oversized cone trie directory', { prefix }); }
+    validateBucketSize(entries, prefix);
     if (entries.some(entry => entry.type === 'tree')) {
-      if (prefix.length >= 64) { throw corrupt('Cone trie exceeds route depth', { prefix }); }
-      for (const [digit, child] of branchChildren(entries)) {
-        const end = yield* this.#routes(child, prefix + digit, charge);
-        if (end === 'exhausted') { return end; }
-      }
-    } else {
-      for (const [route, oid] of bucketBlobs(entries)) {
-        if (!route.startsWith(prefix)) { throw corrupt('Record lies outside its cone trie prefix', { route, prefix }); }
-        yield { route, oid };
-      }
+      return yield* this.#branchRoutes(entries, prefix, charge);
+    }
+    for (const [route, oid] of bucketBlobs(entries)) {
+      if (!route.startsWith(prefix)) { throw corrupt('Record lies outside its cone trie prefix', { route, prefix }); }
+      yield { route, oid };
+    }
+    return 'complete';
+  }
+
+  async *#branchRoutes(entries: readonly GitTreeObjectEntry[], prefix: string, charge: () => boolean): AsyncGenerator<
+    { readonly route: string; readonly oid: string }, 'complete' | 'exhausted', undefined
+  > {
+    if (prefix.length >= 64) { throw corrupt('Cone trie exceeds route depth', { prefix }); }
+    for (const [digit, child] of branchChildren(entries)) {
+      const end = yield* this.#routes(child, prefix + digit, charge);
+      if (end === 'exhausted') { return end; }
     }
     return 'complete';
   }
@@ -209,4 +215,8 @@ function requireType(entry: GitTreeObjectEntry, type: 'blob' | 'tree'): string {
 
 function corrupt(message: string, context: Readonly<Record<string, string>>): ConeRecordError {
   return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT', context });
+}
+
+function validateBucketSize(entries: readonly GitTreeObjectEntry[], prefix: string): void {
+  if (entries.length > CONE_TRIE_BUCKET_RECORDS) { throw corrupt('Oversized cone trie directory', { prefix }); }
 }
