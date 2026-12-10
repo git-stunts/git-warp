@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { ObserverIdentity, OpticReading, Purpose, ReadBudget, WarpReadGrant } from '../../../index.ts';
+import { Coordinate, ObserverIdentity, OpticReading, Purpose, ReadBudget, WarpReadGrant } from '../../../index.ts';
 import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
 import { intent } from '../../../advanced.ts';
 import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
@@ -45,7 +45,7 @@ it('propagates a custody-open defect and delegates failure, cancellation and def
   expect(silent.reportDefect?.(defect)).toBeUndefined();
 });
 
-it.each(['before delivery', 'after delivery'])('releases a prepared attempt when cancelled %s', async phase => {
+it.each(['before delivery', 'after delivery', 'completed'])('settles custody for a read ending %s', async phase => {
   const path = await repository();
   const warp = await open(path);
   retained(await warp.as('alice').execute(intent.node.add({ subject: 'todo' })));
@@ -60,10 +60,16 @@ it.each(['before delivery', 'after delivery'])('releases a prepared attempt when
     const iterator = wrapped.readings(() => cancelled);
     if (!cancelled) {
       expect(await iterator.next()).toEqual({ done: false, value: reading });
-      cancelled = true;
+      cancelled = phase === 'after delivery';
     }
-    expect(await iterator.next()).toMatchObject({ done: true, value: { status: 'cancelled' } });
-    expect(cancel).toHaveBeenCalledTimes(1);
+    const terminal = await iterator.next();
+    if (phase === 'completed') {
+      expect(terminal).toMatchObject({ done: true, value: { status: 'completed', coordinate: expect.any(Coordinate) } });
+      expect(cancel).not.toHaveBeenCalled();
+    } else {
+      expect(terminal).toMatchObject({ done: true, value: { status: 'cancelled' } });
+      expect(cancel).toHaveBeenCalledOnce();
+    }
   } finally {
     await product.close();
   }
