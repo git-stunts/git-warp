@@ -149,7 +149,7 @@ async function emittedAdmission<TValue extends ReadingValue>(
     tick: options.tick,
   });
   const occurrence = retainedOccurrence(retained, evidence, options.timeline.name);
-  const admission = await projectEntityAdmission(retained, occurrence.id, ordinal, options.context.createOpaqueId);
+  const admission = await projectEntityAdmission(retained, { occurrenceId: occurrence.id, ordinal }, options.context.createOpaqueId);
   return Object.freeze({
     occurrenceId: occurrence.id,
     reading: new Reading<TValue>({
