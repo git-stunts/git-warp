@@ -1,3 +1,4 @@
+import EntityInventoryQuestion from './EntityInventoryQuestion.ts';
 import WarpReadRequestError from '../errors/WarpReadRequestError.ts';
 import type { EdgeIntentFields } from './Intent.ts';
 import ObserverIdentity from './ObserverIdentity.ts';
@@ -80,7 +81,13 @@ function validateScope(observer: ObserverIdentity, purpose: Purpose, budget: Rea
 
 function validateFields(fields: WarpReadRequestFields, edge: EdgeIntentFields | null): void {
   validateIdentifiers(fields.graph, fields.question);
-  validateTarget(fields.subject, edge);
+  if (fields.question === EntityInventoryQuestion.NAME) {
+    if (fields.subject !== null || fields.key !== null || edge !== null) {
+      throw new WarpReadRequestError('An entity inventory request covers its graph and names no node, edge or property');
+    }
+  } else {
+    validateTarget(fields.subject, edge);
+  }
   validateKey(fields.key, edge);
   validateScope(fields.observer, fields.purpose, fields.budget);
 }
