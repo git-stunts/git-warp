@@ -2,8 +2,9 @@ import type { OpticAnswer } from '../../../../../src/domain/api/OpticAnswer.ts';
 import StructuralObserver from '../../../../../src/domain/api/StructuralObserver.ts';
 import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequenceQuestion.ts';
 import Reading from '../../../../../src/domain/api/Reading.ts';
-import { createManyObserver } from '../../../../../src/domain/api/ObserverRuntime.ts';
-import { describe, expect, it } from 'vitest';
+import WitnessPropertyQuestion from '../../../../../src/domain/api/WitnessPropertyQuestion.ts';
+import { createManyObserver, createObserver } from '../../../../../src/domain/api/ObserverRuntime.ts';
+import { describe, expect, it, vi } from 'vitest';
 import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import CancelledObservationReceipt from '../../../../../src/domain/api/CancelledObservationReceipt.ts';
 import RefusedObservationReceipt from '../../../../../src/domain/api/RefusedObservationReceipt.ts';
@@ -89,6 +90,24 @@ describe('ConeReadExecutor', () => {
     for await (const answer of result) { answers.push(answer); }
     expect(answers).toMatchObject([{ value: 'FIRST', present: true }, { value: null, present: false }]);
     expect(await result.receipt).toMatchObject({ status: 'completed', records: 2 });
+  });
+
+  it.each([
+    { bytes: 64, status: 'completed', calls: 1 },
+    { bytes: 2, status: 'budget-exhausted', calls: 0 },
+    { bytes: 8, status: 'budget-exhausted', calls: 1 },
+  ])('checks both trace and projected bytes for a property witness with $bytes bytes', async ({ bytes, status, calls }) => {
+    const budget = ReadBudget.of({ records: 1, bytes, work: 1 });
+    const { feed, executor } = createFixture(new WarpReadGrant({ authority: 'reader', budget }));
+    feed.append('alice', [new NodeAdd('item', new Dot('alice', 1)), new NodePropSet('item', 'title', 'short')]);
+    const decode = vi.fn(() => 'projected title');
+    const plan = createObserver({ id: 'items.title', purpose, version: 1 }, Reading.property({ subject: 'item', key: 'title' }), decode);
+    const result = await executor.read({ observer, purpose, budget, question: new WitnessPropertyQuestion(plan) });
+    const answers: OpticAnswer[] = [];
+    for await (const answer of result) { answers.push(answer); }
+    expect(await result.receipt).toMatchObject({ status, records: 1 });
+    expect(decode).toHaveBeenCalledTimes(calls);
+    expect(answers).toMatchObject(status === 'completed' ? [{ value: 'projected title', subject: 'item', key: 'title' }] : []);
   });
 
   it('reports refused when access is denied by WarpAccessDenied', async () => {
