@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, RefusedObservationReceipt } from '../../../index.ts';
+import { CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, Coordinate, ObserverIdentity, Optic, PageSize, Purpose, RefusedObservationReceipt } from '../../../index.ts';
 import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, PageContinuation, Warp } from '../../../index.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
 import { edgeReadingOf } from '../../helpers/opticAnswers.ts';
@@ -61,6 +61,23 @@ describe('Optic edgesAround pages through Warp', () => {
     const records = [first, second, third].map((page) => page.receipt.records);
     expect(third.receipt.aggregate).toMatchObject({ pages: 3, records: records[0]! + records[1]! + records[2]!, bytes: 0 });
     expect(materialize).not.toHaveBeenCalled();
+  });
+
+  it('retains distinct Coordinates at the same basis across a resumed neighbourhood', async () => {
+    const warp = await open(await repository());
+    await project(warp);
+    const query = around(warp).withCoordinate();
+    const first = await drained(await query.read());
+    expect(first.receipt).toMatchObject({ status: 'completed', coordinate: expect.any(Coordinate) });
+    const continuation = continuationOf(first.receipt);
+    retained(await warp.as('alice').execute(intent.node.remove({ subject: 'project' })));
+    const second = await drained(await query.resume(continuation).read());
+    expect(second.readings).toHaveLength(2);
+    expect(second.receipt).toMatchObject({ status: 'completed', coordinate: expect.any(Coordinate), aggregate: { pages: 2 } });
+    if (!(first.receipt instanceof CompletedObservationReceipt) || !(second.receipt instanceof CompletedObservationReceipt)) {
+      throw new TypeError('Both retained pages must complete');
+    }
+    expect(first.receipt.coordinate?.toString()).not.toBe(second.receipt.coordinate?.toString());
   });
 
   it('refuses a resume after the Warp closes, and a second resume of one continuation', async () => {
