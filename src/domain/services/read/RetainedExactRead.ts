@@ -1,3 +1,5 @@
+import GrantLimitedContinuedCoverage from '../../api/GrantLimitedContinuedCoverage.ts';
+import PageSizeContinuedCoverage from '../../api/PageSizeContinuedCoverage.ts';
 import Coordinate from '../../api/Coordinate.ts';
 import CompletedObservationReceipt from '../../api/CompletedObservationReceipt.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
@@ -106,10 +108,21 @@ export default class RetainedExactRead {
 async function* dependencyStream(dependencies: readonly ObservationDependency[]) { yield* dependencies; }
 
 function targetOf(request: WarpReadRequest) {
-  return { graph: request.graph, strandId: request.strandId, question: request.question, subject: request.subject, key: request.key, edge: request.edge, aperture: request.aperture, revision: request.revision };
+  const aperture = request.aperture;
+  return {
+    graph: request.graph, strandId: request.strandId, question: request.question,
+    subject: request.subject, key: request.key, edge: request.edge, revision: request.revision,
+    aperture: aperture === null ? null : {
+      origin: aperture.origin, maxDepth: aperture.maxDepth, direction: aperture.direction.name, labels: aperture.labels.labels,
+    },
+  };
 }
 
 function exactCore(request: WarpReadRequest, receipt: CompletedObservationReceipt, encodedReadings: readonly string[]): ObservationReceiptCore {
-  const outcome = { target: targetOf(request), encodedReadings, records: receipt.records, bytes: receipt.bytes, aggregate: receipt.aggregate };
+  const coverage = receipt.coverage;
+  const pageEnd = coverage instanceof PageSizeContinuedCoverage ? { kind: 'page-size', records: coverage.pageSize.records }
+    : coverage instanceof GrantLimitedContinuedCoverage ? { kind: 'grant-limit', records: coverage.recordLimit }
+    : { kind: 'complete' };
+  const outcome = { pageEnd, target: targetOf(request), encodedReadings, records: receipt.records, bytes: receipt.bytes, aggregate: receipt.aggregate };
   return new ObservationReceiptCore({ family: 'observation', variant: 'completed', outcome: textEncode(canonicalStringify(outcome)) });
 }
