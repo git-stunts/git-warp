@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { intent } from '../../../advanced.ts';
-import { ObserverIdentity, Optic, Purpose, WarpAccessDenied } from '../../../index.ts';
+import { createObserver, intent, reading } from '../../../advanced.ts';
+import { ObserverIdentity, Optic, Purpose, ReadBudget, WarpAccessDenied, WarpReadGrant } from '../../../index.ts';
 import { users } from '../../fixtures/generated-sdk/users.generated.ts';
 import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
@@ -51,4 +51,22 @@ it('emits no generated reading when access denies the property under the declare
   const observation = await Optic(warp.forObserver(ObserverIdentity.of('person', 'recipient'))).witness(plan).read();
   expect(await observation[Symbol.asyncIterator]().next()).toMatchObject({ done: true });
   expect(await observation.receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
+});
+
+it('exhausts a byte grant before passing an oversized trace to the observer', async () => {
+  const access = new TestAccess();
+  const warp = await open(await repository(), {}, access);
+  retained(await warp.as('alice').execute([
+    intent.node.add({ subject: 'user:alice' }),
+    intent.property.set({ subject: 'user:alice', key: 'role', value: 'editor' }),
+  ]));
+  vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpReadGrant({
+    authority: 'reader', budget: ReadBudget.of({ records: 1, bytes: 2, work: 1 }),
+  }));
+  const decode = vi.fn(() => '');
+  const plan = createObserver({ id: 'users.abbreviate-role', version: 1, purpose: Purpose.of('users', 'role-display', 1) },
+    reading.property({ subject: 'user:alice', key: 'role' }), decode);
+  const observation = await Optic(warp.forObserver(ObserverIdentity.of('person', 'recipient'))).witness(plan).read();
+  expect(await observation.receipt).toMatchObject({ status: 'budget-exhausted', records: 1 });
+  expect(decode).not.toHaveBeenCalled();
 });
