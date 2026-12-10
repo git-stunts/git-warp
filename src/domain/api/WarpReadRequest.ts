@@ -8,6 +8,7 @@ import ReadBudget from './ReadBudget.ts';
 import TraversalAperture from './TraversalAperture.ts';
 
 type WarpReadRequestFields = {
+  readonly witnessScope?: 'sequence' | null;
   readonly retention?: 'coordinate' | null;
   readonly strandId?: string | null;
   readonly contentId?: string | null;
@@ -84,9 +85,9 @@ function validateScope(observer: ObserverIdentity, purpose: Purpose, budget: Rea
 
 function validateFields(fields: WarpReadRequestFields, edge: EdgeIntentFields | null): void {
   validateIdentifiers(fields.graph, fields.question);
-  if (fields.question === EntityInventoryQuestion.NAME) {
+  if (fields.question === EntityInventoryQuestion.NAME || fields.witnessScope === 'sequence') {
     if (fields.subject !== null || fields.key !== null || edge !== null) {
-      throw new WarpReadRequestError('An entity inventory request covers its graph and names no node, edge or property');
+      throw new WarpReadRequestError('A graph-wide request names no node, edge or property');
     }
   } else {
     validateTarget(fields.subject, edge);
@@ -128,6 +129,7 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
  * `question` as well as on the target.
  */
 export default class WarpReadRequest {
+  readonly witnessScope: 'sequence' | null;
   readonly retention: 'coordinate' | null;
   /** The issued strand being read, or null for the parent Warp. */
   readonly strandId: string | null;
@@ -163,6 +165,7 @@ export default class WarpReadRequest {
     if (this.retention !== null && this.retention !== 'coordinate') {
       throw new WarpReadRequestError('Unrecognized read retention request');
     }
+    this.witnessScope = fields.witnessScope ?? null;
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;

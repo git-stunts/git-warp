@@ -1,3 +1,4 @@
+import WitnessSequenceQuestion from '../domain/api/WitnessSequenceQuestion.ts';
 import type Observer from '../domain/api/Observer.ts';
 import type { OpticValue } from '../domain/api/OpticValue.ts';
 import WitnessPropertyQuestion from '../domain/api/WitnessPropertyQuestion.ts';
@@ -65,7 +66,7 @@ export default class OpticQuery {
   }
 
   witness(observer: Observer<OpticValue>): OpticQuery {
-    const question = new WitnessPropertyQuestion(observer);
+    const question = observer.cardinality === 'many' ? new WitnessSequenceQuestion(observer) : new WitnessPropertyQuestion(observer);
     const purpose = this.#fields.purpose ?? question.purpose;
     return new OpticQuery({ ...this.#fields, purpose, question });
   }
@@ -157,7 +158,7 @@ export default class OpticQuery {
     if (question === null) {
       throw new OpticQuestionError('A read needs a question');
     }
-    if (question instanceof WitnessPropertyQuestion && purpose.toString() !== question.purpose.toString()) {
+    if ((question instanceof WitnessSequenceQuestion || question instanceof WitnessPropertyQuestion) && purpose.toString() !== question.purpose.toString()) {
       throw new OpticQuestionError('A witness requires its declared purpose');
     }
     return await askObservedRead(view, { purpose, budget, question, continuation: continuation ?? null, ...(this.#fields.retention && { retention: this.#fields.retention }) });

@@ -72,7 +72,7 @@ async function edgeReading(question: EdgeQuestion, scope: { readonly cone: ConeL
   return new OpticEdgeReading({ from, to, label, present: edgeVisible(state, edgeKey), plurality: raced([ConePluralityReader.edge(edge)]) });
 }
 
-async function nodeReading(subject: string, key: string | null, scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<OpticReading> {
+export async function nodeReading(subject: string, key: string | null, scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<OpticReading> {
   const record = await scope.cone.reader.node(scope.basis.root, subject);
   const state = createStateReader(hydrateConeState([record], []));
   const alive = state.hasNode(subject);

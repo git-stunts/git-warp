@@ -1,3 +1,5 @@
+import WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
+import WitnessSequenceExecution from './WitnessSequenceExecution.ts';
 import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
 import OpticReading from '../../api/OpticReading.ts';
 import type RetainedConeRead from './RetainedConeRead.ts';
@@ -270,6 +272,12 @@ export default class ConeReadExecutor {
   /** The first read of a question: the first page of a paged question, which starts its session, or an exact answer. */
   #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null = null): OpticExecution {
     const { request, question, grant } = run;
+    if (question instanceof WitnessSequenceQuestion) {
+      return new WitnessSequenceExecution({ ...run, ...opened, question, authorize: async request => {
+        const decision = await this.#access.authorizeRead(request);
+        return decision instanceof WarpReadGrant ? decision : null;
+      } });
+    }
     const first = { retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE };
     if (question instanceof EntityInventoryQuestion) {
       if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
@@ -326,7 +334,7 @@ export default class ConeReadExecutor {
   #fixed(asked: ConeReadRequest, question: AnswerableQuestion): WarpReadRequest {
     const { observer, purpose, budget } = asked;
     const target = readQuestionTarget(question);
-    return new WarpReadRequest({ graph: this.#graph, strandId: this.#strandId, retention: asked.retention ?? null, observer, purpose, question: question.name, ...target, budget });
+    return new WarpReadRequest({ witnessScope: question instanceof WitnessSequenceQuestion ? 'sequence' : null, graph: this.#graph, strandId: this.#strandId, retention: asked.retention ?? null, observer, purpose, question: question.name, ...target, budget });
   }
 
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {
@@ -406,7 +414,7 @@ async function exactReading(run: ExactRun): Promise<OpticAnswer | OpticReceipt> 
 }
 
 function answerable(question: OpticQuestion): question is AnswerableQuestion {
-  return question instanceof EntityInventoryQuestion || ConeExactReader.answers(question) || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
+  return question instanceof WitnessSequenceQuestion || question instanceof EntityInventoryQuestion || ConeExactReader.answers(question) || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
 }
 
 function boundAdmission(read: AdmissionRead, identity: string): AdmissionRead {
