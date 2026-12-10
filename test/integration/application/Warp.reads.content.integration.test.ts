@@ -2,7 +2,7 @@ import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
 import CheckpointController from '../../../src/domain/services/controllers/CheckpointController.ts';
 import { PatchDiscovery } from '../../../src/domain/services/controllers/PatchDiscovery.ts';
 import CheckpointTailBasisLoader from '../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
-import { CasError } from '@git-stunts/git-cas';
+import PersistenceError from '../../../src/domain/errors/PersistenceError.ts';
 import GitCasAssetStorageAdapter from '../../../src/infrastructure/adapters/GitCasAssetStorageAdapter.ts';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
@@ -66,7 +66,7 @@ it('checks current permission again when captured attachment bytes are opened', 
   expect(await limited.receipt).toMatchObject({ status: 'budget-exhausted', bytes: 2 });
   storage.mockImplementationOnce(async function* () {
     yield new Uint8Array([1]);
-    throw new CasError('missing chunk', 'NOT_FOUND');
+    throw new PersistenceError('missing chunk', 'NOT_FOUND');
   });
   expect(await attachment.open().receipt).toMatchObject({ status: 'failed', bytes: 1 });
   denied.mockRestore();

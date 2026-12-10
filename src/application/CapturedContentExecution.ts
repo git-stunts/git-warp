@@ -1,6 +1,6 @@
 import type LoggerPort from '../ports/LoggerPort.ts';
 import reportUnseenReadDefect from '../domain/services/read/reportUnseenReadDefect.ts';
-import { CasError } from '@git-stunts/git-cas';
+import PersistenceError from '../domain/errors/PersistenceError.ts';
 import type { OpticExecution } from '../domain/api/OpticObservation.ts';
 import type OpticReceipt from '../domain/api/OpticReceipt.ts';
 import WarpAccessDenied from '../domain/api/WarpAccessDenied.ts';
@@ -48,7 +48,7 @@ export default class CapturedContentExecution implements OpticExecution<Uint8Arr
     try {
       return yield* this.#chunks(limit, cancelled);
     } catch (error) {
-      if (error instanceof CasError || error instanceof EncryptionError) { return this.failed('content-unavailable'); }
+      if (error instanceof PersistenceError || error instanceof EncryptionError) { return this.failed('content-unavailable'); }
       throw error;
     }
   }

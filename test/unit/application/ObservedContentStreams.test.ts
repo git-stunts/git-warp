@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { CasError } from '@git-stunts/git-cas';
+import PersistenceError from '../../../src/domain/errors/PersistenceError.ts';
 import { ObserverIdentity, Purpose, ReadBudget, WarpAccessDenied, WarpReadGrant } from '../../../index.ts';
 import ObservedContentStreams from '../../../src/application/ObservedContentStreams.ts';
 import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
@@ -52,7 +52,7 @@ it('accounts for bytes before budget exhaustion and for operational storage fail
   expect(await streams.open(request, 'asset').receipt).toMatchObject({ status: 'budget-exhausted', bytes: 1 });
   const failed = fixture(async function* () {
     yield Uint8Array.of(1);
-    throw new CasError('missing', 'NOT_FOUND');
+    throw new PersistenceError('missing', 'NOT_FOUND');
   });
   expect(await failed.streams.open(request, 'asset').receipt).toMatchObject({ status: 'failed', bytes: 1 });
 });
