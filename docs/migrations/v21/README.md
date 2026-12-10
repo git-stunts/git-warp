@@ -218,17 +218,24 @@ An Optic read settles to one receipt class per terminal status
 
 `status` stays on each receipt as a display name.
 
-An `OpticObservation` yields one of three `OpticAnswer` classes. Node and
-property questions yield `OpticReading`, edge questions yield
-`OpticEdgeReading`, and content questions on either owner yield
-`OpticContentReading`. If your handler treats every answer after the
-`OpticReading` branch as an edge, add an explicit `instanceof OpticEdgeReading`
-branch and handle the content arm. This includes handlers for an unchanged
-query whose return type is the shared answer union.
+An `OpticObservation` yields answers according to the question. Use
+`instanceof` when one handler consumes different questions.
 
-A
-`WarpAccessPort` that reads `request.subject` must accept `null`: an edge
-question names its edge in `request.edge` and has no subject.
+| Question | Answer |
+| --- | --- |
+| Node or property | `OpticReading` |
+| Edge | `OpticEdgeReading` |
+| Node or edge content | `OpticContentReading` |
+| Paged entity inventory (`entities()`) | `EntityAdmission` |
+| Structural observer fold | `FoldReading` |
+
+To retain a read, call `withCoordinate()` before `read()`. Check the terminal
+receipt before using its coordinate. For a paged question, follow the
+continuation until the final page.
+
+A `WarpAccessPort` that reads `request.subject` must handle a null subject.
+An edge question names its edge in `request.edge`. An entity inventory or
+structural fold requests graph-wide access and names no individual subject.
 
 ### Write attempt recovery
 
