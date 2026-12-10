@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import {
-  CompleteCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget,
+  CompleteCoverage, CompletedObservationReceipt, Coordinate, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget,
   RefusedObservationReceipt, TraversalAperture, TraversalDirection, WarpReadGrant, WarpTraversalReadGrant,
 } from '../../../index.ts';
 import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, Warp, WarpReadRequest } from '../../../index.ts';
+import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
+import ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
 import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
 import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
@@ -13,7 +15,7 @@ import CallLatch from '../../helpers/CallLatch.ts';
 import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
 import { edgeReadingOf } from '../../helpers/opticAnswers.ts';
 import { expectPaginationTransparent } from '../../helpers/paginationTransparency.ts';
-import { disposeWarpFixtures, git, GRAPH, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
+import { composed, disposeWarpFixtures, git, GRAPH, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 /** #1052, traversal rulings (https://github.com/git-stunts/git-warp/issues/1052#issuecomment-7423771833) through the public Warp. */
 const READER = ObserverIdentity.of('person', 'reader');
@@ -127,6 +129,40 @@ describe('Optic traversal admission through Warp', () => {
     expect(first).toEqual(fresh);
     expect(first.readings).toEqual([]);
     expect(first.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0 });
+  });
+
+  it('retains the authorized traversal basis when the writer moves during authorization', async () => {
+    const repo = await repository();
+    const writer = await open(repo);
+    const access = new HeldApertureAccess(0);
+    const reader = await open(repo, {}, access);
+    await backlog(writer);
+    const head = buildConeHeadRef(GRAPH);
+    const original = git(repo, ['rev-parse', head]);
+    const pending = traverse(reader, { maxDepth: 0 }).withCoordinate().read();
+    try {
+      await access.authorization.arrived();
+      retained(await writer.as('bob').execute(intent.node.add({ subject: 'late' })));
+    } finally {
+      access.authorization.release();
+    }
+    const result = await drained(await pending);
+    expect(result.receipt).toMatchObject({ status: 'completed', records: 0, coordinate: expect.any(Coordinate) });
+    expect(result.readings).toEqual([]);
+    if (!(result.receipt instanceof CompletedObservationReceipt) || result.receipt.coordinate === null) {
+      throw new TypeError('Expected a retained traversal');
+    }
+    const coordinate = ObservationCoordinate.parse(result.receipt.coordinate.toString());
+    if (coordinate === null) { throw new TypeError('Invalid traversal Coordinate'); }
+    expect(git(repo, ['rev-parse', head])).not.toBe(original);
+    const reopened = await composed(repo);
+    try {
+      const resolved = await (await reopened.openCustody()).resolve(coordinate);
+      if (!(resolved instanceof ResolvedObservation)) { throw new TypeError('Missing retained traversal'); }
+      expect(resolved.preparation.bindings.basis).toBe(original);
+    } finally {
+      await reopened.close();
+    }
   });
 
   it('leaves the published basis intact when a held positive-depth request is refused', async () => {
