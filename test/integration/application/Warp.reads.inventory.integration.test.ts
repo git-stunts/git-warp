@@ -4,7 +4,7 @@ import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
 import CheckpointController from '../../../src/domain/services/controllers/CheckpointController.ts';
 import { PatchDiscovery } from '../../../src/domain/services/controllers/PatchDiscovery.ts';
 import CheckpointTailBasisLoader from '../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest';
 import { type OpticAnswer, CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, Coordinate, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget, WarpAccessDenied } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
 import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
@@ -116,9 +116,8 @@ it('retains each of three inventory pages and accounts for every record and byte
     expect(values).toHaveLength(1);
     answers.push(...values);
     const receipt = await observation.receipt;
-    if (!(receipt instanceof CompletedObservationReceipt) || !(receipt.coordinate instanceof Coordinate)) {
-      throw new Error('Expected a retained inventory page');
-    }
+    assert(receipt instanceof CompletedObservationReceipt, 'Expected a retained inventory page');
+    assert(receipt.coordinate instanceof Coordinate, 'Expected a retained inventory page');
     coordinates.add(receipt.coordinate.toString());
     const chargedBytes = new TextEncoder().encode(JSON.stringify(values[0])).length;
     expect(receipt.bytes).toBe(chargedBytes);
@@ -129,7 +128,7 @@ it('retains each of three inventory pages and accounts for every record and byte
     if (page === 3) {
       expect(receipt.coverage).toBe(CompleteCoverage.INSTANCE);
     } else {
-      if (!(receipt.coverage instanceof ContinuedCoverage)) { throw new Error('Expected another inventory page'); }
+      assert(receipt.coverage instanceof ContinuedCoverage, 'Expected another inventory page');
       observation = await query.resume(receipt.coverage.continuation).read();
     }
   }

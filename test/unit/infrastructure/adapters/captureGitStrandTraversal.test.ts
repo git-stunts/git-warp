@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { buildStrandRef, buildStrandWriterRef } from '../../../../src/domain/utils/RefLayout.ts';
 import MintId from '../../../../src/domain/crdt/MintId.ts';
 import captureGitStrandTraversal from '../../../../src/infrastructure/adapters/captureGitStrandTraversal.ts';
+import { pinnedStrandTips, readStrandBasisDescriptor } from '../../../../src/infrastructure/adapters/GitStrandReadBasis.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 
 it('resolves the captured descriptor and writer heads after both live refs move', async () => {
@@ -14,14 +15,7 @@ it('resolves the captured descriptor and writer heads after both live refs move'
   const parent = '3'.repeat(40);
   const refs = new Map([[descriptorRef, revision], [writerRef, head]]);
   const overlayId = MintId.strand('alice', strandId).encode();
-  const descriptor = {
-    schemaVersion: 2, strandId, graphName: graph, name: 'review', owner: null, scope: null,
-    createdAt: '2026-01-01', updatedAt: '2026-01-01', lease: { expiresAt: null },
-    genesis: { lane: graph, creator: 'alice', occurrence: 1, name: 'review', base: parent },
-    baseObservation: { coordinateVersion: 'v1', frontier: { alice: parent }, frontierDigest: parent, lamportCeiling: null },
-    overlay: { overlayId, kind: 'patch-log', headPatchSha: null, patchCount: 0 },
-    materialization: { cacheAuthority: 'derived' },
-  };
+  const descriptor = strandDescriptor(graph, strandId, parent, overlayId);
   const readRevision = vi.fn(async (id: string) => {
     expect(id).toBe(revision);
     return new TextEncoder().encode(JSON.stringify(descriptor));
@@ -36,4 +30,34 @@ it('resolves the captured descriptor and writer heads after both live refs move'
   const resolved = await capture.resolve();
   expect(readRevision).toHaveBeenCalledOnce();
   expect(resolved.writerTips()).toEqual(new Map([['alice', parent], [overlayId, head]]));
+});
+
+function strandDescriptor(graph: string, strandId: string, parent: string, overlayId: string) {
+  return {
+    schemaVersion: 2, strandId, graphName: graph, name: 'review', owner: null, scope: null,
+    createdAt: '2026-01-01', updatedAt: '2026-01-01', lease: { expiresAt: null },
+    genesis: { lane: graph, creator: 'alice', occurrence: 1, name: 'review', base: parent },
+    baseObservation: { coordinateVersion: 'v1', frontier: { alice: parent }, frontierDigest: parent, lamportCeiling: null },
+    overlay: { overlayId, kind: 'patch-log', headPatchSha: null, patchCount: 0 },
+    materialization: { cacheAuthority: 'derived' },
+  };
+}
+
+it('selects the nonempty braid pin and rejects a pin that names another strand', () => {
+  const graph = 'events';
+  const id = 'b'.repeat(64);
+  const braidId = 'c'.repeat(64);
+  const head = '2'.repeat(40);
+  const parent = '3'.repeat(40);
+  const descriptor = strandDescriptor(graph, id, parent, MintId.strand('alice', id).encode());
+  const overlay = { strandId: braidId, overlayId: MintId.strand('bob', braidId).encode(), kind: 'patch-log', headPatchSha: head, patchCount: 1 };
+  const empty = { ...overlay, overlayId: MintId.strand('carol', braidId).encode(), headPatchSha: null, patchCount: 0 };
+  const encode = (value: object) => new TextEncoder().encode(JSON.stringify(value));
+  const bytes = encode({ ...descriptor, braid: { readOverlays: [empty, overlay] } });
+  expect(pinnedStrandTips(readStrandBasisDescriptor(bytes, graph, id))).toEqual(new Map([['alice', parent], [overlay.overlayId, head]]));
+  const corrupt = encode({ ...descriptor, braid: { readOverlays: [{ ...overlay, strandId: id }] } });
+  expect(() => pinnedStrandTips(readStrandBasisDescriptor(corrupt, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+  expect(() => readStrandBasisDescriptor(bytes, graph, braidId)).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+  const clipped = encode({ ...descriptor, baseObservation: { ...descriptor.baseObservation, lamportCeiling: 1 } });
+  expect(() => readStrandBasisDescriptor(clipped, graph, id)).toThrow(expect.objectContaining({ code: 'E_STRAND_CONE_CEILING' }));
 });

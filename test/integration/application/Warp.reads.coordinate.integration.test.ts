@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, assert, expect, it } from 'vitest';
 import { Coordinate, CompletedObservationReceipt, ObserverIdentity, Optic, Purpose, WarpAccessDenied } from '../../../index.ts';
 import { AssetHandle } from '@git-stunts/git-cas';
 import ObservationDependency from '../../../src/domain/services/custody/ObservationDependency.ts';
@@ -19,9 +19,8 @@ it('retains a requested empty-graph node read so its Coordinate resolves after r
   const ordinary = await (await query.read()).receipt;
   expect(ordinary).toBeInstanceOf(CompletedObservationReceipt);
   const result = await (await query.withCoordinate().read()).receipt;
-  if (!(result instanceof CompletedObservationReceipt) || !(result.coordinate instanceof Coordinate)) {
-    throw new Error('The requested completed observation must carry its Coordinate');
-  }
+  assert(result instanceof CompletedObservationReceipt, 'The requested completed observation must carry its Coordinate');
+  assert(result.coordinate instanceof Coordinate, 'The requested completed observation must carry its Coordinate');
   expect(ordinary).toMatchObject({ coordinate: null });
   const saved = result.coordinate.toString();
   await warp.close();
@@ -29,9 +28,9 @@ it('retains a requested empty-graph node read so its Coordinate resolves after r
   const reopened = await composed(path);
   try {
     const coordinate = ObservationCoordinate.parse(saved);
-    if (coordinate === null) { throw new Error('The retained Coordinate did not round trip'); }
+    assert(coordinate !== null, 'The retained Coordinate did not round trip');
     const original = await (await reopened.openCustody()).resolve(coordinate);
-    if (!(original instanceof ResolvedObservation)) { throw new Error('The saved read has no retained evidence'); }
+    assert(original instanceof ResolvedObservation, 'The saved read has no retained evidence');
     expect(original.preparation.bindings.writePremise).toBeNull();
     expect(original.core().byteLength).toBeGreaterThan(0);
   } finally {
@@ -56,23 +55,22 @@ it('pins the captured asset tree in custody when an attachment changes after the
   const warp = await open(path);
   const writer = warp.as('alice');
   const content = await writer.stage('original payload');
-  if (content instanceof WarpAccessDenied) { throw new Error(content.cause); }
+  assert(!(content instanceof WarpAccessDenied), 'The writer must be allowed to stage content');
   retained(await writer.execute([intent.node.add({ subject: 'a' }), intent.node.attachContent({ subject: 'a', content })]));
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
     .forPurpose(Purpose.of('attachments', 'display', 1)).node('a').content().withCoordinate();
   const captured = await (await query.read()).receipt;
   expect(captured).toMatchObject({ status: 'completed', coordinate: expect.any(Coordinate) });
-  if (!(captured instanceof CompletedObservationReceipt) || captured.coordinate === null) {
-    throw new Error('Expected a retained content observation');
-  }
+  assert(captured instanceof CompletedObservationReceipt, 'Expected a retained content observation');
+  assert(captured.coordinate instanceof Coordinate, 'Expected a retained content observation');
   retained(await writer.execute(intent.node.clearContent({ subject: 'a' })));
   await warp.close();
   const reopened = await composed(path);
   try {
     const coordinate = ObservationCoordinate.parse(captured.coordinate.toString());
-    if (coordinate === null) { throw new Error('Invalid content Coordinate'); }
+    assert(coordinate !== null, 'Invalid content Coordinate');
     const original = await (await reopened.openCustody()).resolve(coordinate);
-    if (!(original instanceof ResolvedObservation)) { throw new Error('Missing retained content evidence'); }
+    assert(original instanceof ResolvedObservation, 'Missing retained content evidence');
     const manifest = new ObservationDependency('tree', AssetHandle.parse(content.id).oid);
     const expected = await ObservationDependencyClaim.of(nodeCrypto, [manifest]);
     expect(original.preparation.bindings.dependencies.equals(expected)).toBe(true);

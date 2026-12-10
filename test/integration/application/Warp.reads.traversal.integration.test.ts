@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import {
   CompleteCoverage, CompletedObservationReceipt, Coordinate, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget,
@@ -149,16 +149,15 @@ describe('Optic traversal admission through Warp', () => {
     const result = await drained(await pending);
     expect(result.receipt).toMatchObject({ status: 'completed', records: 0, coordinate: expect.any(Coordinate) });
     expect(result.readings).toEqual([]);
-    if (!(result.receipt instanceof CompletedObservationReceipt) || result.receipt.coordinate === null) {
-      throw new TypeError('Expected a retained traversal');
-    }
+    assert(result.receipt instanceof CompletedObservationReceipt, 'Expected a retained traversal');
+    assert(result.receipt.coordinate instanceof Coordinate, 'Expected a retained traversal');
     const coordinate = ObservationCoordinate.parse(result.receipt.coordinate.toString());
-    if (coordinate === null) { throw new TypeError('Invalid traversal Coordinate'); }
+    assert(coordinate !== null, 'Invalid traversal Coordinate');
     expect(git(repo, ['rev-parse', head])).not.toBe(original);
     const reopened = await composed(repo);
     try {
       const resolved = await (await reopened.openCustody()).resolve(coordinate);
-      if (!(resolved instanceof ResolvedObservation)) { throw new TypeError('Missing retained traversal'); }
+      assert(resolved instanceof ResolvedObservation, 'Missing retained traversal');
       expect(resolved.preparation.bindings.basis).toBe(original);
     } finally {
       await reopened.close();
