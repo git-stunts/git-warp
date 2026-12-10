@@ -1,7 +1,7 @@
 import GitCasStrandStoreAdapter from '../../../src/infrastructure/adapters/GitCasStrandStoreAdapter.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { CompleteCoverage, ObserverIdentity, Optic, Purpose, type OpticAnswer } from '../../../index.ts';
+import { CompleteCoverage, ObserverIdentity, Optic, Purpose, ReadBudget, TraversalAperture, TraversalDirection, WarpTraversalReadGrant, type OpticAnswer } from '../../../index.ts';
 import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
 import { PatchDiscovery } from '../../../src/domain/services/controllers/PatchDiscovery.ts';
@@ -49,4 +49,24 @@ it('binds a denied traversal to strand ref metadata without opening a descriptor
   expect(await observation.receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
   expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ strandId, revision: expect.stringMatching(/^[0-9a-f]{64}$/u) }));
   expect(payload).not.toHaveBeenCalled();
+});
+
+it('completes a granted depth-zero strand traversal at its captured revision', async () => {
+  const path = await repository();
+  const access = new TestAccess();
+  const warp = await open(path, {}, access);
+  retained(await warp.as('alice').execute(intent.node.add({ subject: 'epic' })));
+  const strandId = await storedStrand(path, 'epic-review');
+  const payload = vi.spyOn(GitCasStrandStoreAdapter.prototype, 'readDescriptorRevision');
+  const aperture = TraversalAperture.of({ origin: 'epic', direction: TraversalDirection.BOTH, maxDepth: 0 });
+  const authorize = vi.spyOn(access, 'authorizeRead').mockImplementation(async request => {
+    expect(payload).not.toHaveBeenCalled();
+    return new WarpTraversalReadGrant({ authority: 'reader', budget: request.budget ?? ReadBudget.of({ records: 32, bytes: 4096, work: 32 }), aperture });
+  });
+  const view = issuedStrand(warp, strandId).forObserver(ObserverIdentity.of('person', 'reader'));
+  const observation = await Optic(view).forPurpose(Purpose.of('tasks', 'display', 1))
+    .node('epic').traverse({ maxDepth: 0, direction: TraversalDirection.BOTH }).read();
+  expect(await observation.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
+  expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ strandId }));
+  expect(payload).toHaveBeenCalled();
 });
