@@ -32,8 +32,8 @@ export default function readQuestionTarget(question: AnswerableQuestion): ReadQu
 }
 
 function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): ReadQuestionTarget {
-  if (question instanceof StructuralObserver || question instanceof EntityInventoryQuestion || question instanceof WitnessSequenceQuestion) { return { subject: null, key: null, edge: null, aperture: null }; }
-  if (question instanceof NodePropertyQuestion || question instanceof WitnessPropertyQuestion) {
+  if (graphWide(question)) { return { subject: null, key: null, edge: null, aperture: null }; }
+  if (propertyTarget(question)) {
     return { subject: question.subject, key: question.key, edge: null, aperture: null };
   }
   if (question instanceof TraversalQuestion) {
@@ -43,4 +43,12 @@ function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): 
     return { subject: null, key: null, edge: { from: question.from, to: question.to, label: question.label }, aperture: null };
   }
   return { subject: question.subject, key: null, edge: null, aperture: null };
+}
+
+function graphWide(question: AnswerableQuestion): question is StructuralObserver | EntityInventoryQuestion | WitnessSequenceQuestion {
+  return question instanceof StructuralObserver || question instanceof EntityInventoryQuestion || question instanceof WitnessSequenceQuestion;
+}
+
+function propertyTarget(question: AnswerableQuestion): question is NodePropertyQuestion | WitnessPropertyQuestion {
+  return question instanceof NodePropertyQuestion || question instanceof WitnessPropertyQuestion;
 }

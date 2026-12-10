@@ -159,9 +159,15 @@ export default class OpticQuery {
     if (question === null) {
       throw new OpticQuestionError('A read needs a question');
     }
-    if ((question instanceof StructuralObserver || question instanceof WitnessSequenceQuestion || question instanceof WitnessPropertyQuestion) && purpose.toString() !== question.purpose.toString()) {
+    requireWitnessPurpose(question, purpose);
+    return await askObservedRead(view, { purpose, budget, question, continuation: continuation ?? null, ...(this.#fields.retention && { retention: this.#fields.retention }) });
+  }
+}
+
+function requireWitnessPurpose(question: OpticQuestion, purpose: Purpose): void {
+  if (question instanceof StructuralObserver || question instanceof WitnessSequenceQuestion || question instanceof WitnessPropertyQuestion) {
+    if (purpose.toString() !== question.purpose.toString()) {
       throw new OpticQuestionError('A witness requires its declared purpose');
     }
-    return await askObservedRead(view, { purpose, budget, question, continuation: continuation ?? null, ...(this.#fields.retention && { retention: this.#fields.retention }) });
   }
 }
