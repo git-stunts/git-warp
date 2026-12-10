@@ -218,9 +218,16 @@ An Optic read settles to one receipt class per terminal status
 
 `status` stays on each receipt as a display name.
 
-An `OpticObservation` yields an `OpticAnswer`: an `OpticReading` for a node or
-property question, or an `OpticEdgeReading` for an edge question. Narrow each
-answer with `instanceof` before you read `subject`, `key` or `value`. A
+An `OpticObservation` yields one of three `OpticAnswer` classes. Node and
+property questions yield `OpticReading`, edge questions yield
+`OpticEdgeReading`, and content questions on either owner yield
+`OpticContentReading`. If your handler treats every answer after the
+`OpticReading` branch as an edge, add an explicit `instanceof OpticEdgeReading`
+branch and handle the content arm. This includes handlers for an unchanged
+query whose return type is the shared answer union.
+[Reading a content attachment](../../topics/optic-reads.md#reading-a-content-attachment)
+
+A
 `WarpAccessPort` that reads `request.subject` must accept `null`: an edge
 question names its edge in `request.edge` and has no subject.
 
