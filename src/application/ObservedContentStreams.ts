@@ -37,6 +37,6 @@ export default class ObservedContentStreams {
 
   async close(): Promise<void> {
     this.#closed = true;
-    await completeConcurrentCleanup([...this.#active].map(stream => () => stream.cancel()), 'Captured content streams failed to close');
+    await completeConcurrentCleanup([...this.#active].map(stream => async () => { await stream.cancel(); }), 'Captured content streams failed to close');
   }
 }
