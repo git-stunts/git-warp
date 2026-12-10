@@ -73,3 +73,41 @@ it.each(['retained', 'refused'])('returns the %s settlement outcome to a concurr
     await product.close();
   }
 });
+
+it('cancels the prepared reservation when collection finishes before settlement claims it', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.node.add({ subject: 'todo' })));
+  const basis = git(path, ['rev-parse', buildConeHeadRef(GRAPH)]);
+  const product = await composed(path);
+  try {
+    const custody = await product.openCustody();
+    const settle = vi.spyOn(custody, 'settle');
+    const cancel = vi.spyOn(custody, 'cancel');
+    const collected = Promise.withResolvers<void>();
+    const source = execution();
+    const iterator = source.readings();
+    const completed = receipt.completed(1);
+    const next = iterator.next.bind(iterator);
+    vi.spyOn(iterator, 'next').mockImplementationOnce(next).mockResolvedValueOnce({
+      done: true,
+      get value() {
+        collected.resolve();
+        return completed;
+      },
+    });
+    const retention = new RetainedConeRead(() => Promise.resolve(custody), nodeCrypto, format);
+    const wrapped = retention.execution({ request, grant, basis, execution: { ...source, readings: () => iterator } });
+    let cancelled = false;
+    const readings = wrapped.readings(() => cancelled);
+    expect(await readings.next()).toEqual({ done: false, value: reading });
+    const terminal = readings.next();
+    await collected.promise;
+    cancelled = true;
+    expect(await terminal).toMatchObject({ done: true, value: { status: 'cancelled' } });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(settle).not.toHaveBeenCalled();
+  } finally {
+    await product.close();
+  }
+});
