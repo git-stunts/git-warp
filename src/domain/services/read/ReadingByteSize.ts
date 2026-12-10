@@ -1,5 +1,6 @@
+import OpticContentReading from '../../api/OpticContentReading.ts';
+import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import OpticReading from '../../api/OpticReading.ts';
-import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import type { OpticValue } from '../../api/OpticValue.ts';
 import type { Plurality } from '../../api/Plurality.ts';
 import RegisterPlurality from '../../api/RegisterPlurality.ts';
@@ -13,11 +14,15 @@ import ImmutableBytes from '../snapshot/ImmutableBytes.ts';
  * `RegisterPlurality` it carries. A presence answer about a node or an edge emits no value, and a
  * `LifecyclePlurality` names writers only, so neither costs bytes.
  */
-export default function readingByteSize(reading: OpticReading | OpticEdgeReading): number {
+export default function readingByteSize(reading: OpticAnswer): number {
   return reading.plurality.reduce((total, plurality) => total + pluralityByteLength(plurality), presentValueByteLength(reading));
 }
 
-function presentValueByteLength(reading: OpticReading | OpticEdgeReading): number {
+function presentValueByteLength(reading: OpticAnswer): number {
+  if (reading instanceof OpticContentReading) {
+    const content = reading.attachment;
+    return content === null ? 0 : valueByteLength({ id: content.id, mime: content.mime, size: content.size });
+  }
   if (!(reading instanceof OpticReading) || reading.key === null || !reading.present) {
     return 0;
   }

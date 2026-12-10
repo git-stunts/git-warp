@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { ObserverIdentity, Optic, Purpose, WarpAccessDenied } from '../../../index.ts';
+import { ObserverIdentity, Optic, OpticContentReading, Purpose, WarpAccessDenied } from '../../../index.ts';
 import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
@@ -18,7 +18,8 @@ it('checks current permission again when captured attachment bytes are opened', 
   for await (const answer of observation) { answers.push(answer); }
   expect((await observation.receipt).status).toBe('completed');
   expect(answers).toHaveLength(1);
-  const attachment = answers[0]?.attachment;
+  const answer = answers[0];
+  const attachment = answer instanceof OpticContentReading ? answer.attachment : null;
   if (!attachment) { throw new Error('expected a captured attachment'); }
   const denied = vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpAccessDenied('revoked'));
   const stream = attachment.open()[Symbol.asyncIterator]();

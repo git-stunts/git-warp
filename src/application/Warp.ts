@@ -81,10 +81,12 @@ export default class Warp {
   }
 
   async #stopAll(): Promise<void> {
+    const streamsClosed = this.#writes.closeStreams();
     this.#writes.reads.close();
     await Promise.all([...this.#observations].map(async (observation) => await observation.cancel()));
     await Promise.allSettled([...this.#starting]);
     await this.#tail;
+    await streamsClosed;
     await this.#writes.close();
   }
 

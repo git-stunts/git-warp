@@ -1,3 +1,5 @@
+import GitCasAssetStorageAdapter from '../infrastructure/adapters/GitCasAssetStorageAdapter.ts';
+import ObservedContentStreams from './ObservedContentStreams.ts';
 import type { ContentMetadataInput } from '../domain/api/ContentMetadataInput.ts';
 import type StagedContent from '../domain/api/StagedContent.ts';
 import RetentionStoreOpenError from '../domain/errors/RetentionStoreOpenError.ts';
@@ -75,6 +77,7 @@ export type WarpWrites = {
    */
   openCustody(): Promise<ObservationCustodyService>;
   stage(writer: string, staged: { readonly content: string; readonly metadata: ContentMetadataInput | undefined }): Promise<StagedContent>;
+  closeStreams(): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -115,16 +118,19 @@ function composeOverStorage(run: {
   const hosts = writerHosts({ graph, storage, ports, logger });
   const content = new ContentStagingAuthority();
   const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts, logger }));
+  const streams = new ObservedContentStreams(new GitCasAssetStorageAdapter({ cas: git }), access);
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage }));
   return {
     openCustody: async () => (await opened()).custody,
     executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
     reads: new ConeReadExecutor({
       graph, access: { authorizeRead: (request) => authorizeWarpRead(access, request) }, cone: async () => (await readCone()).basis,
+      openContent: (request, handle) => streams.open(request, handle),
       captureTraversal: async () => await captureTraversal(graph, git.history, ports.crypto),
       ...(logger === undefined ? {} : { logger }),
     }),
     stage: async (writer, staged) => await content.stage({ assetStorage: (await hosts(writer))._assetStorage, content: staged.content, metadata: staged.metadata, slug: `${graph}/${writer}` }),
+    closeStreams: async () => await streams.close(),
     close: async () => await storage.close(),
   };
 }

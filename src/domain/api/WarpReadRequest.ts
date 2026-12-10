@@ -6,6 +6,7 @@ import ReadBudget from './ReadBudget.ts';
 import TraversalAperture from './TraversalAperture.ts';
 
 type WarpReadRequestFields = {
+  readonly contentId?: string | null;
   readonly graph: string;
   readonly observer: ObserverIdentity;
   readonly purpose: Purpose;
@@ -117,6 +118,7 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
  * `question` as well as on the target.
  */
 export default class WarpReadRequest {
+  readonly contentId: string | null;
   readonly graph: string;
   readonly observer: ObserverIdentity;
   readonly purpose: Purpose;
@@ -142,6 +144,11 @@ export default class WarpReadRequest {
     validateAperture(aperture, fields);
     const revision = fields.revision ?? null;
     validateRevision(revision, aperture);
+    const contentId = fields.contentId ?? null;
+    if (fields.question === 'content.open/v1' ? !isNonEmpty(contentId ?? '') : contentId !== null) {
+      throw new WarpReadRequestError('Only a stream open names a captured content identity');
+    }
+    this.contentId = contentId;
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;

@@ -102,6 +102,7 @@ export type { default as EntityAdmissionInventoryCertificate } from './src/domai
 export type { Receipt } from './src/domain/api/PublicReceipt.ts';
 export type { RepairHint } from './src/domain/api/ReceiptSupport.ts';
 
+export { default as OpticContentReading } from './src/domain/api/OpticContentReading.ts';
 export type { default as ContentAttachment } from './src/domain/api/ContentAttachment.ts';
 export type { ContentOwnerDescriptor } from './src/domain/api/ContentOwner.ts';
 
