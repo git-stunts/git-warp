@@ -1,3 +1,4 @@
+import EntityAdmission from '../../api/EntityAdmission.ts';
 import OpticContentReading from '../../api/OpticContentReading.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import OpticReading from '../../api/OpticReading.ts';
@@ -15,6 +16,10 @@ import ImmutableBytes from '../snapshot/ImmutableBytes.ts';
  * `LifecyclePlurality` names writers only, so neither costs bytes.
  */
 export default function readingByteSize(reading: OpticAnswer): number {
+  if (reading instanceof EntityAdmission) {
+    const { occurrence, representation, initialProperties, origin, ordering } = reading;
+    return valueByteLength({ occurrence, representation, initialProperties, origin, ordering });
+  }
   return reading.plurality.reduce((total, plurality) => total + pluralityByteLength(plurality), presentValueByteLength(reading));
 }
 

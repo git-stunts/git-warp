@@ -1,0 +1,40 @@
+import type { ApiRuntimeContext } from '../../api/ApiRuntimeContext.ts';
+import CompleteCoverage from '../../api/CompleteCoverage.ts';
+import type EntityAdmission from '../../api/EntityAdmission.ts';
+import { entityOccurrenceId } from '../../api/EntityOccurrence.ts';
+import type MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
+import { projectEntityAdmission } from '../../entity/projectEntityAdmission.ts';
+import ReadBudgetStop from './ReadBudgetStop.ts';
+import type ReadMeter from './ReadMeter.ts';
+import ReadPager, { type PageEnd } from './ReadPager.ts';
+import readingByteSize from './ReadingByteSize.ts';
+
+/** Emits admissions in merge order and carries their ordinal across pages at the same basis. */
+export default class ConeInventoryPager extends ReadPager<number> {
+  readonly #inventory: MeteredAdmissionInventory;
+  readonly #graph: string;
+  readonly #createId: ApiRuntimeContext['createOpaqueId'];
+
+  constructor(inventory: MeteredAdmissionInventory, graph: string, createId: ApiRuntimeContext['createOpaqueId']) {
+    super();
+    this.#inventory = inventory;
+    this.#graph = graph;
+    this.#createId = createId;
+  }
+
+  async *page(from: number, size: number, meter: ReadMeter): AsyncGenerator<EntityAdmission, PageEnd<number>, undefined> {
+    let ordinal = from;
+    while (ordinal - from < size && this.#inventory.hasRemaining) {
+      const retained = await this.#inventory.next(meter);
+      if (retained instanceof ReadBudgetStop) { return new ReadBudgetStop(ordinal); }
+      if (retained === null) { return CompleteCoverage.INSTANCE; }
+      const event = retained.eventId;
+      const id = entityOccurrenceId(this.#graph, [event.lamport, event.writerId, event.patchSha, event.opIndex]);
+      const admission = await projectEntityAdmission(retained, id, ordinal, this.#createId);
+      if (!meter.chargeBytes(readingByteSize(admission))) { return new ReadBudgetStop(ordinal); }
+      ordinal++;
+      yield admission;
+    }
+    return this.#inventory.hasRemaining ? ordinal : CompleteCoverage.INSTANCE;
+  }
+}

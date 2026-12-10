@@ -1,3 +1,7 @@
+import type { ApiRuntimeContext } from '../../api/ApiRuntimeContext.ts';
+import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
+import MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
+import ConeInventoryPager from './ConeInventoryPager.ts';
 import reportUnseenReadDefect from './reportUnseenReadDefect.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import type { OpenCapturedContent } from './ConeContentReader.ts';
@@ -91,6 +95,7 @@ type ExactRun = {
  */
 export default class ConeReadExecutor {
   readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
+  readonly #createId: ApiRuntimeContext['createOpaqueId'] | undefined;
   readonly #graph: string;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #cone: () => Promise<ConeLaneBasis>;
@@ -100,6 +105,7 @@ export default class ConeReadExecutor {
 
   /** `logger` hears defects on reads nobody iterates (#1052); without one they are not reported. */
   constructor(fields: {
+    readonly createId?: ApiRuntimeContext['createOpaqueId'];
     readonly openContent?: (request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>;
     readonly graph: string;
     readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
@@ -107,6 +113,7 @@ export default class ConeReadExecutor {
     readonly captureTraversal?: () => Promise<CapturedConeBasis>;
     readonly logger?: LoggerPort;
   }) {
+    this.#createId = fields.createId;
     this.#openContent = fields.openContent;
     this.#graph = fields.graph;
     this.#access = fields.access;
@@ -212,6 +219,12 @@ export default class ConeReadExecutor {
   #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): OpticExecution {
     const { request, question, grant } = run;
     const first = { request, budget: grant.budget, spent: ReadAccounting.NONE };
+    if (question instanceof EntityInventoryQuestion) {
+      if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
+      const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
+      const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
+      return new PagerSession({ ...first, cursor: 0, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+    }
     if (question instanceof EdgesAroundQuestion) {
       const pager = new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
       return new PagerSession({ ...first, cursor: ConeNeighbourhoodCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
@@ -331,7 +344,7 @@ async function exactReading(run: ExactRun): Promise<OpticAnswer | OpticReceipt> 
 }
 
 function answerable(question: OpticQuestion): question is AnswerableQuestion {
-  return ConeExactReader.answers(question) || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
+  return question instanceof EntityInventoryQuestion || ConeExactReader.answers(question) || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
 }
 
 function boundAdmission(read: AdmissionRead, identity: string): AdmissionRead {

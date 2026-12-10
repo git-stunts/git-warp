@@ -1,3 +1,4 @@
+import createOpaqueId from '../domain/api/createOpaqueId.ts';
 import GitCasAssetStorageAdapter from '../infrastructure/adapters/GitCasAssetStorageAdapter.ts';
 import ObservedContentStreams from './ObservedContentStreams.ts';
 import type { ContentMetadataInput } from '../domain/api/ContentMetadataInput.ts';
@@ -124,6 +125,7 @@ function composeOverStorage(run: {
     openCustody: async () => (await opened()).custody,
     executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
     reads: new ConeReadExecutor({
+      createId: (namespace, parts) => createOpaqueId(ports.crypto, namespace, parts),
       graph, access: { authorizeRead: (request) => authorizeWarpRead(access, request) }, cone: async () => (await readCone()).basis,
       openContent: (request, handle) => streams.open(request, handle),
       captureTraversal: async () => await captureTraversal(graph, git.history, ports.crypto),

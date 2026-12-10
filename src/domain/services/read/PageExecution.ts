@@ -1,3 +1,4 @@
+import type EntityAdmission from '../../api/EntityAdmission.ts';
 import CompleteCoverage from '../../api/CompleteCoverage.ts';
 import GrantLimitedContinuedCoverage from '../../api/GrantLimitedContinuedCoverage.ts';
 import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
@@ -11,9 +12,6 @@ import ReadMeter from './ReadMeter.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
 import type { SessionPageRun } from './ReadPageSession.ts';
 import type { PageEnd } from './ReadPager.ts';
-
-/** Edge readings emit no value, so a page of them emits no bytes. */
-const EDGE_PAGE_BYTES = 0;
 
 type PageRun<Position> = SessionPageRun & { readonly session: PagerSession<Position> };
 
@@ -45,20 +43,20 @@ export default class PageExecution<Position> implements OpticExecution {
 
   constructor(run: PageRun<Position>) {
     this.#run = run;
-    this.#meter = new ReadMeter(run.session.pageRecordLimit(run.grant));
+    this.#meter = new ReadMeter(run.session.pageRecordLimit(run.grant), Math.min(run.grant.bytes, run.session.budget.bytes - run.session.spent.bytes));
     this.reportDefect = run.reportDefect;
     Object.freeze(this);
   }
 
   cancelled(): OpticReceipt {
-    return this.#run.receipt.cancelled(this.#meter.spent, { aggregate: this.#aggregate() });
+    return this.#run.receipt.cancelled(this.#meter.spent, { aggregate: this.#aggregate(), bytes: this.#meter.bytes });
   }
 
   failed(cause: string): OpticReceipt {
-    return this.#run.receipt.failed(cause, { records: this.#meter.spent, aggregate: this.#aggregate() });
+    return this.#run.receipt.failed(cause, { records: this.#meter.spent, aggregate: this.#aggregate(), bytes: this.#meter.bytes });
   }
 
-  async *readings(): AsyncGenerator<OpticEdgeReading, OpticReceipt, undefined> {
+  async *readings(): AsyncGenerator<OpticEdgeReading | EntityAdmission, OpticReceipt, undefined> {
     const { session, pageSize } = this.#run;
     try {
       return this.#settled(yield* session.pager.page(session.cursor, pageSize.records, this.#meter));
@@ -70,25 +68,25 @@ export default class PageExecution<Position> implements OpticExecution {
   }
 
   #aggregate(): ReadAccounting {
-    return this.#run.session.spent.withPage({ records: this.#meter.spent, bytes: EDGE_PAGE_BYTES });
+    return this.#run.session.spent.withPage({ records: this.#meter.spent, bytes: this.#meter.bytes });
   }
 
   #settled(end: PageEnd<Position>): OpticReceipt {
     const { receipt, session, sessions, grant, pageSize } = this.#run;
     const aggregate = this.#aggregate();
     if (ReadBudgetStop.stopped(end)) {
-      if (!session.grantLimits(grant)) {
-        return receipt.exhausted(this.#meter.spent, aggregate);
+      if (this.#meter.byteExhausted || !session.grantLimits(grant)) {
+        return receipt.exhausted(this.#meter.spent, aggregate, this.#meter.bytes);
       }
       const continuation = sessions.issue(session.next(aggregate, end.resume));
       const coverage = new GrantLimitedContinuedCoverage({ continuation, recordLimit: grant.records });
-      return receipt.completed(this.#meter.spent, { aggregate, coverage });
+      return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage });
     }
     if (end instanceof CompleteCoverage) {
-      return receipt.completed(this.#meter.spent, { aggregate, coverage: CompleteCoverage.INSTANCE });
+      return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage: CompleteCoverage.INSTANCE });
     }
     const continuation = sessions.issue(session.next(aggregate, end));
     const coverage = new PageSizeContinuedCoverage({ continuation, pageSize });
-    return receipt.completed(this.#meter.spent, { aggregate, coverage });
+    return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage });
   }
 }

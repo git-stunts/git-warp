@@ -7,8 +7,22 @@ export default class ReadMeter {
   readonly #limit: number;
   #spent = 0;
 
-  constructor(limit: number) {
+  readonly #byteLimit: number;
+  #bytes = 0;
+  #byteExhausted = false;
+
+  get bytes(): number { return this.#bytes; }
+  get byteExhausted(): boolean { return this.#byteExhausted; }
+
+  chargeBytes(cost: number): boolean {
+    if (cost > this.#byteLimit - this.#bytes) { this.#byteExhausted = true; return false; }
+    this.#bytes += cost;
+    return true;
+  }
+
+  constructor(limit: number, byteLimit = 0) {
     this.#limit = limit;
+    this.#byteLimit = byteLimit;
   }
 
   /** Records charged so far. */
