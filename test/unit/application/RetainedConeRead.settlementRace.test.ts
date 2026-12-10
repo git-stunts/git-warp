@@ -1,3 +1,4 @@
+import ObservationRefused from '../../../src/domain/services/custody/ObservationRefused.ts';
 import OpticObservation from '../../../src/domain/api/OpticObservation.ts';
 import RetainedObservation from '../../../src/domain/services/custody/RetainedObservation.ts';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -32,7 +33,7 @@ function execution() {
   };
 }
 
-it('keeps public cancellation consistent with durable settlement', async () => {
+it.each(['retained', 'refused'])('returns the %s settlement outcome to a concurrent cancellation', async outcome => {
   const path = await repository();
   const warp = await open(path);
   retained(await warp.as('alice').execute(intent.node.add({ subject: 'todo' })));
@@ -47,7 +48,7 @@ it('keeps public cancellation consistent with durable settlement', async () => {
     vi.spyOn(custody, 'settle').mockImplementation(async (...args) => {
       entered.resolve();
       await release.promise;
-      const result = await settle(...args);
+      const result = outcome === 'retained' ? await settle(...args) : new ObservationRefused('support-limit');
       durable.resolve(result instanceof RetainedObservation);
       return result;
     });
@@ -60,6 +61,11 @@ it('keeps public cancellation consistent with durable settlement', async () => {
     const terminal = await result;
     expect(await cancellation).toBe(terminal);
     const wasRetained = await durable.promise;
+    if (outcome === 'refused') {
+      expect(wasRetained).toBe(false);
+      expect(terminal).toMatchObject({ status: 'failed', cause: 'retention-settlement-failed' });
+      return;
+    }
     expect(wasRetained).toBe(true);
     expect(terminal).toBeInstanceOf(CompletedObservationReceipt);
     expect(terminal instanceof CompletedObservationReceipt && terminal.coordinate).toBeInstanceOf(Coordinate);
