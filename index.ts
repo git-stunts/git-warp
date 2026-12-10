@@ -18,6 +18,8 @@ export type { default as AuthoredWarp } from './src/application/AuthoredWarp.ts'
 export { default as WarpAddress } from './src/application/WarpAddress.ts';
 export { default as Optic } from './src/application/Optic.ts';
 export type { default as OpticQuery } from './src/application/OpticQuery.ts';
+export type { default as Strand } from './src/application/Strand.ts';
+export type { default as ObservedStrand } from './src/application/ObservedStrand.ts';
 export type { default as ObservedWarp } from './src/application/ObservedWarp.ts';
 export { default as ObserverIdentity } from './src/domain/api/ObserverIdentity.ts';
 export { default as Purpose } from './src/domain/api/Purpose.ts';

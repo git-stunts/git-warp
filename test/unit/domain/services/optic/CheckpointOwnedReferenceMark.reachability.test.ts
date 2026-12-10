@@ -30,7 +30,7 @@ const BOUNDED_ENTRIES: readonly string[] = Object.freeze([
   'src/domain/services/cone/ConeLaneBasis.ts',
   'src/domain/services/read/ConeReadExecutor.ts',
   'src/application/Optic.ts',
-  'src/application/ObservedWarpRuntime.ts',
+  'src/application/ObservedReadRuntime.ts',
 ]);
 
 function repoPath(path: string): string {
