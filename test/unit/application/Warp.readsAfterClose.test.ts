@@ -67,3 +67,16 @@ it('closes both an active strand reader and a strand issued before its first rea
   await expect(idle.read()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
   expect(() => issuedStrand(warp, activeId)).toThrow(expect.objectContaining({ code: 'E_WARP_CLOSED' }));
 });
+
+it('returns a typed failure when the issued strand descriptor is missing', async () => {
+  const warp = await open(await repository());
+  const view = issuedStrand(warp, 'b'.repeat(64)).forObserver(READER);
+  const query = Optic(view).forPurpose(DISPLAY);
+  const receipt = await receiptOf(await query.entities().read());
+  expect(receipt).toMatchObject({ status: 'failed', cause: 'E_STRAND_NOT_FOUND', records: 0, bytes: 0 });
+});
+
+it('rejects a strand producer call without an opened Warp', () => {
+  // @ts-expect-error An address alone does not carry the issuing Warp's runtime.
+  expect(() => issuedStrand({ graph: 'events' }, 'b'.repeat(64))).toThrow(expect.objectContaining({ code: 'E_WARP_CLOSED' }));
+});
