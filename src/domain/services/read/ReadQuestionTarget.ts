@@ -2,11 +2,11 @@ import WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
 import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import ContentQuestion from '../../api/ContentQuestion.ts';
-import type EdgeQuestion from '../../api/EdgeQuestion.ts';
-import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
+import EdgeQuestion from '../../api/EdgeQuestion.ts';
+import type EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type { EdgeIntentFields } from '../../api/Intent.ts';
 import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
-import NodeQuestion from '../../api/NodeQuestion.ts';
+import type NodeQuestion from '../../api/NodeQuestion.ts';
 import type TraversalAperture from '../../api/TraversalAperture.ts';
 import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
@@ -38,8 +38,8 @@ function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): 
   if (question instanceof TraversalQuestion) {
     return { subject: question.subject, key: null, edge: null, aperture: question.aperture };
   }
-  if (question instanceof NodeQuestion || question instanceof EdgesAroundQuestion) {
-    return { subject: question.subject, key: null, edge: null, aperture: null };
+  if (question instanceof EdgeQuestion) {
+    return { subject: null, key: null, edge: { from: question.from, to: question.to, label: question.label }, aperture: null };
   }
-  return { subject: null, key: null, edge: { from: question.from, to: question.to, label: question.label }, aperture: null };
+  return { subject: question.subject, key: null, edge: null, aperture: null };
 }
