@@ -63,7 +63,7 @@ it('resumes across two writers at the original basis after another admission', a
 it('authorizes a graph-wide inventory before emitting any admissions', async () => {
   const access = new TestAccess();
   const warp = await open(await repository(), {}, access);
-  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'private', properties: {} })));
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'private', properties: { title: 'private' } })));
   const authorize = vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpAccessDenied('private inventory'));
   const observer = ObserverIdentity.of('person', 'reader');
   const purpose = Purpose.of('inventory', 'display', 1);
