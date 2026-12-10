@@ -2,6 +2,7 @@ import ContentAttachment from '../../api/ContentAttachment.ts';
 import type ContentOwner from '../../api/ContentOwner.ts';
 import type ContentQuestion from '../../api/ContentQuestion.ts';
 import NodeQuestion from '../../api/NodeQuestion.ts';
+import type OpticObservation from '../../api/OpticObservation.ts';
 import OpticContentReading from '../../api/OpticContentReading.ts';
 import type { Plurality } from '../../api/Plurality.ts';
 import type ContentAttachmentRecord from '../../graph/ContentAttachmentRecord.ts';
@@ -14,7 +15,7 @@ import ConeRecordKey from '../cone/ConeRecordKey.ts';
 import { hydrateConeState } from '../cone/ConeStateHydration.ts';
 import { edgeVisible } from '../state/StateSerializer.ts';
 
-export type OpenCapturedContent = (handle: string) => AsyncIterable<Uint8Array, void, undefined>;
+export type OpenCapturedContent = (handle: string) => OpticObservation<Uint8Array>;
 
 /** Projects attachment registers from the owner's records at the captured root. */
 export async function readConeContent(question: ContentQuestion, scope: {
@@ -28,9 +29,12 @@ export async function readConeContent(question: ContentQuestion, scope: {
   if (owner instanceof NodeQuestion) {
     const node = await reader.node(root, owner.subject);
     const state = hydrateConeState([node], []);
-    return reading({ owner: question.contentOwner, record:
-      ContentAttachmentProjection.forNode(state, owner.subject), open: scope.openContent,
-      pluralities: [ConePluralityReader.node(node), ConePluralityReader.register(node, CONTENT_PROPERTY_KEY)] });
+    return reading({
+      owner: question.contentOwner,
+      record: ContentAttachmentProjection.forNode(state, owner.subject),
+      open: scope.openContent,
+      pluralities: [ConePluralityReader.node(node), ConePluralityReader.register(node, CONTENT_PROPERTY_KEY)],
+    });
   }
   const { from, to, label } = owner;
   const endpoints = from === to ? [from] : [from, to];
@@ -38,9 +42,13 @@ export async function readConeContent(question: ContentQuestion, scope: {
   const snapshot = await reader.records(root, [...endpoints.map(id => ConeRecordKey.forNode(id)), ConeRecordKey.forEdge(key)]);
   const edge = snapshot.edge(key);
   const state = hydrateConeState(endpoints.map(id => snapshot.node(id)), [edge]);
-  return reading({ owner: question.contentOwner, record:
-    edgeVisible(state, key) ? ContentAttachmentProjection.forEdge(state, owner) : null, open: scope.openContent,
-    pluralities: [ConePluralityReader.edge(edge)] });
+  const visible = edgeVisible(state, key);
+  return reading({
+    owner: question.contentOwner,
+    record: visible ? ContentAttachmentProjection.forEdge(state, owner) : null,
+    open: scope.openContent,
+    pluralities: [ConePluralityReader.edge(edge), visible ? ConePluralityReader.register(edge, CONTENT_PROPERTY_KEY) : null],
+  });
 }
 
 function reading(fields: {
@@ -54,7 +62,7 @@ function reading(fields: {
     pluralities.filter(item => item !== null));
 }
 
-function attachment(record: ContentAttachmentRecord, owner: ContentOwner, open: OpenCapturedContent): ContentAttachment {
+function attachment(record: ContentAttachmentRecord, owner: ContentOwner, open: OpenCapturedContent): ContentAttachment<OpticObservation<Uint8Array>> {
   const { payload } = record;
   const id = payload.handle.toString();
   return new ContentAttachment({
