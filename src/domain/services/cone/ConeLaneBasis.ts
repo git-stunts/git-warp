@@ -1,6 +1,7 @@
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
+import type CapturedConeBasis from './CapturedConeBasis.ts';
 import type ConeBasis from './ConeBasis.ts';
 import ConeContendedObstruction from './ConeContendedObstruction.ts';
 import ConeWritePremise from './ConeWritePremise.ts';
@@ -87,6 +88,11 @@ export default class ConeLaneBasis {
   /** Advances to the writers' tips and answers the resulting basis. */
   async advance(): Promise<ConeBasis | ConeObstruction> {
     return (await this.refresh()).settled();
+  }
+
+  /** Advances to a traversal's captured metadata without refreshing its tips. */
+  async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
+    return await this.#ingest.advanceCaptured(capture);
   }
 
   /**

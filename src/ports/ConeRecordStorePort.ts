@@ -40,6 +40,9 @@ export default abstract class ConeRecordStorePort {
   /** Reads the basis published under `head`, or null when the clone has none. */
   abstract readBasis(_head: ConeBasisHead): Promise<StoredConeBasis | null>;
 
+  /** Reads one immutable basis revision without resolving the current head. */
+  abstract readBasisAt(_head: ConeBasisHead, _revision: string): Promise<StoredConeBasis>;
+
   /**
    * Publishes `basis` under `head` if it still is `expected` (null: no head).
    * Returns the stored basis, or null when another publication won the race.

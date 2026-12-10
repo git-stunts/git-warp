@@ -31,11 +31,13 @@ override `authorizeRead` refuses every read.
 
 ```typescript
 import {
-  GitStorage, ReadBudget, RetainedWriteReceipt, Runtime, Warp, WarpAccessPort,
-  WarpAddress, WarpReadGrant, WarpWriteGrant,
+  GitStorage, ReadBudget, RetainedWriteReceipt, Runtime, TraversalAperture,
+  Warp, WarpAccessPort, WarpAddress, WarpReadGrant, WarpTraversalReadGrant, WarpWriteGrant,
 } from '@git-stunts/git-warp';
 import type { WarpReadRequest, WarpWriteRequest } from '@git-stunts/git-warp';
 import { users } from './users.generated.js';
+
+const localTraversal = TraversalAperture.of({ origin: 'user:alice', maxDepth: 0 });
 
 class LocalAccess extends WarpAccessPort {
   override authorizeWrite(request: WarpWriteRequest): Promise<WarpWriteGrant> {
@@ -45,11 +47,14 @@ class LocalAccess extends WarpAccessPort {
     }));
   }
 
-  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant> {
-    return Promise.resolve(new WarpReadGrant({
+  override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpTraversalReadGrant> {
+    const fields = {
       authority: `local:${request.observer.toString()}`,
       budget: request.budget ?? ReadBudget.of({ records: 64, bytes: 65_536, work: 64 }),
-    }));
+    };
+    return Promise.resolve(request.aperture === null
+      ? new WarpReadGrant(fields)
+      : new WarpTraversalReadGrant({ ...fields, aperture: localTraversal }));
   }
 }
 
@@ -148,7 +153,13 @@ the pages read so far. A refused resume counts no page. When this `Warp` issued 
 continuation, the receipt reports the `aggregate` of the receipt that issued it, a snapshot that
 a later page can exceed. A continuation from another `Warp` reports the default of one page with
 zero records. Edge readings carry no value, so an `edgesAround` page reports
-`bytes: 0`, and the `bytes` limit does not end it. Generated Observers read through
+`bytes: 0`, and the `bytes` limit does not end it.
+`Optic(view).forPurpose(purpose).node(id).traverse({ maxDepth: 0 }).read()`
+returns an empty, complete page with zero charged records after authorization.
+The result gives no evidence about whether the origin exists. Use a node
+question to ask that. Positive-depth traversal is temporarily unavailable.
+Warp refuses it before opening the cone or reading protected records, for
+every direction and label filter. Generated Observers read through
 `Runtime.open()`, `runtime.lane()` and `lane.observe()` until the rest of
 [#1052](https://github.com/git-stunts/git-warp/issues/1052) lands. A Lane has no writes.
 
@@ -159,7 +170,16 @@ For `edgesAround`, the port sees only the question `node.edges-around/v1` and
 the centre node as `subject`. It does not see each edge or neighbour, so it
 cannot refuse one edge of the page. A `node.edges-around/v1` grant discloses
 the ID, label and liveness of each neighbour of the centre node. An
-`edge.presence/v1` grant discloses whether both endpoints are alive. Decide on
+`edge.presence/v1` grant discloses whether both endpoints are alive. For a
+traversal, the port sees the question `node.traverse/v1`, the origin as `subject`
+and the whole `aperture`: origin, `maxDepth`, direction and labels. It sees them
+on every page, together with `revision`, an opaque identity of the captured
+writer tips. A resume presents the same identity. Warp captures it from refs
+before asking the port. Return a `WarpTraversalReadGrant` with the aperture
+your policy authorizes. The sample policy grants outgoing depth-zero traversal
+from `user:alice`. A point grant or an aperture that does not cover the request
+is refused. Positive-depth requests also receive a refusal under the current
+runtime policy. Decide on
 `question` as well as on `subject`. A reading larger than the granted `bytes` limit ends the read
 with a `BudgetExhaustedObservationReceipt`. The size of a reading includes the
 values in its `RegisterPlurality`. The `work` limit is validated but not

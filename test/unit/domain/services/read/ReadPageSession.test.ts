@@ -8,7 +8,9 @@ import ReadBudgetError from '../../../../../src/domain/errors/ReadBudgetError.ts
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeNeighbourhoodCursor from '../../../../../src/domain/services/read/ConeNeighbourhoodCursor.ts';
-import ReadPageSession from '../../../../../src/domain/services/read/ReadPageSession.ts';
+import ConeNeighbourhoodPager from '../../../../../src/domain/services/read/ConeNeighbourhoodPager.ts';
+import EdgesAroundRule from '../../../../../src/domain/services/read/EdgesAroundRule.ts';
+import PagerSession from '../../../../../src/domain/services/read/PagerSession.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 
@@ -18,7 +20,7 @@ function records(limit: number): ReadBudget {
 }
 
 /** A session whose first grant allowed `budget` records and whose pages spent `spent`. */
-async function session(budget: number, spent: number): Promise<ReadPageSession> {
+async function session(budget: number, spent: number): Promise<PagerSession<ConeNeighbourhoodCursor>> {
   const cone = ConeLaneBasis.ofLane({ lane: 'graph', store: new InMemoryConeRecordStore(), feed: new MemoryConeFeed('graph') });
   const basis = await cone.advance();
   if (!(basis instanceof ConeBasis)) {
@@ -28,7 +30,8 @@ async function session(budget: number, spent: number): Promise<ReadPageSession> 
     graph: 'graph', observer: ObserverIdentity.of('person', 'reader'), purpose: Purpose.of('tasks', 'display', 1),
     question: 'node.edges-around/v1', subject: 'h', key: null, budget: null,
   });
-  return new ReadPageSession({ request, cone, basis, budget: records(budget), spent: new ReadAccounting({ pages: 1, records: spent, bytes: 0 }), cursor: ConeNeighbourhoodCursor.START });
+  const pager = new ConeNeighbourhoodPager({ cone, basis, subject: 'h', rule: EdgesAroundRule.INSTANCE });
+  return new PagerSession({ request, budget: records(budget), spent: new ReadAccounting({ pages: 1, records: spent, bytes: 0 }), cursor: ConeNeighbourhoodCursor.START, pager });
 }
 
 describe('ReadPageSession limits each resumed page', () => {

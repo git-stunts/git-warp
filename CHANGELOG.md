@@ -955,6 +955,22 @@ that the maintainer accepted for this release
   the values `PageSize`, `CompleteCoverage`, `ContinuedCoverage`, `PageSizeContinuedCoverage`
   and `GrantLimitedContinuedCoverage`, and the types
   `PageContinuation` and `ReadAccounting`.
+- Optic has an explicit traversal aperture ([#1052](https://github.com/git-stunts/git-warp/issues/1052)).
+  `node(origin).traverse({ maxDepth: 0 }).read()` requires a matching
+  `WarpTraversalReadGrant` and completes with no edge readings, no continuation, and zero
+  charged records. Warp captures writer-ref metadata before authorizing the request and
+  passes its opaque `revision` to the access port. The request also carries the origin,
+  `maxDepth`, direction and label filter.
+  Positive-depth traversal is temporarily unavailable, including with direction, label
+  or depth restrictions. Warp refuses it after the access decision and before opening the
+  cone or reading protected records. This preserves the authorization guarantee across
+  receipt counts, budget exhaustion, page boundaries and completion while the
+  authorization-aligned read path is designed. The same admission policy applies on resume
+  and preserves any existing session accounting.
+  The package root adds `TraversalAperture`, `TraversalDirection`, `EdgeLabelFilter`,
+  `WarpTraversalReadGrant` and the `TraversalBounds` type. `maxDepth` must be a finite
+  non-negative integer. Invalid bounds throw `TraversalApertureError`
+  (`E_TRAVERSAL_APERTURE`).
 - Add the hermetic contributor test service `docker/docker-compose.hermetic.yml`. It
   builds the slim Node 22 image and mounts no host checkout. Its `network_mode: "none"`
   setting gives its tests no network, so in that service no test can reach the host
@@ -1125,6 +1141,16 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- The retained-write cost witness
+  (`test/integration/application/RetentionCost.integration.test.ts`) no longer
+  fails at random ([#1332](https://github.com/git-stunts/git-warp/issues/1332)).
+  It checked one ceiling of 64 loose objects per write, but a write costs a
+  fixed base plus 4 objects for each level of its attempt in the git-cas
+  reservation trie, and random attempt ids reach level 4 (67 objects) in about
+  7% of runs. The ceiling was an observed maximum, not a bound. The witness now
+  injects fixed attempt ids that reach levels 1 to 8. It checks that every
+  write costs the same base plus 4 objects for each level, and that the base
+  is at most 51. The runtime does not change.
 - The Mermaid shutdown test (`test/unit/scripts/mermaid-shutdown.test.ts`)
   no longer fails when other heavy Docker work runs on the host
   ([#1295](https://github.com/git-stunts/git-warp/issues/1295)). Before, one

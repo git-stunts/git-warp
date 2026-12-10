@@ -7,7 +7,16 @@ type OpticEdgeReadingFields = {
   readonly label: string;
   readonly present: boolean;
   readonly plurality?: readonly Plurality[];
+  /** The traversal depth; omitted or null outside a traversal. */
+  readonly depth?: number | null;
 };
+
+function requireDepth(depth: number | null): number | null {
+  if (depth !== null && (!Number.isSafeInteger(depth) || depth < 1)) {
+    throw new OpticError('An edge reading depth must be a positive integer or null');
+  }
+  return depth;
+}
 
 function requirePart(value: string, part: string): string {
   if (typeof value !== 'string' || value.length === 0) {
@@ -28,6 +37,11 @@ export default class OpticEdgeReading {
   readonly present: boolean;
   /** `LifecyclePlurality` when a remove of the edge raced an add. Empty when nothing raced. */
   readonly plurality: readonly Plurality[];
+  /**
+   * How many steps from a traversal's origin the edge is: the depth of the node whose expansion
+   * found it, plus one (#1052, traversal ruling 3). Null for an edge or edges-around reading.
+   */
+  readonly depth: number | null;
 
   constructor(fields: OpticEdgeReadingFields) {
     this.from = requirePart(fields.from, 'from node');
@@ -38,6 +52,7 @@ export default class OpticEdgeReading {
     }
     this.present = fields.present;
     this.plurality = freezePlurality(fields.plurality ?? []);
+    this.depth = requireDepth(fields.depth ?? null);
     Object.freeze(this);
   }
 }

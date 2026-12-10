@@ -1,5 +1,5 @@
 import CompleteCoverage from '../../api/CompleteCoverage.ts';
-import OpticEdgeReading from '../../api/OpticEdgeReading.ts';
+import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import type OrdinalAddressPage from '../../retained/OrdinalAddressPage.ts';
 import SelectionIndex from '../../retained/SelectionIndex.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
@@ -15,12 +15,14 @@ import { hydrateConeState } from '../cone/ConeStateHydration.ts';
 import { edgeVisible } from '../state/StateSerializer.ts';
 import ConeAdjacencyMembers, { type ConeAdjacencyMember } from './ConeAdjacencyMembers.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
+import type NeighbourhoodRule from './NeighbourhoodRule.ts';
 import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
 import ReadBudgetStop from './ReadBudgetStop.ts';
 import type ReadMeter from './ReadMeter.ts';
+import ReadPager, { type PageEnd } from './ReadPager.ts';
 
 /** How a page ends: at a cursor with more positions to read, at the end, or at its record limit. */
-export type NeighbourhoodPageEnd = ConeNeighbourhoodCursor | CompleteCoverage | ReadBudgetStop;
+export type NeighbourhoodPageEnd = PageEnd<ConeNeighbourhoodCursor>;
 
 type Walk = {
   readonly node: ConeNodeRecord;
@@ -39,26 +41,28 @@ type Candidate = { readonly direction: ConeDirection; readonly member: ConeAdjac
 type ReadingGenerator = AsyncGenerator<OpticEdgeReading, NeighbourhoodPageEnd | null, undefined>;
 
 const ONE_RECORD = 1;
-const DIRECTIONS: readonly ConeDirection[] = ['out', 'in'];
 
 /**
  * Pages through the edges around one node under one fixed basis (#1052, on the #816 S2
- * selection plane). It walks the node's `out` adjacency index and then its `in` index, member
- * by member in ordinal order (by writer, then counter), and opens each directory node, block,
- * address page, edge record and other endpoint's record only when it reaches it, so a page
- * costs what it reads and never loads the whole neighbourhood. An edge added by several
- * writers has one member per writer; it is emitted once, at its first member. Each present
- * edge is one `OpticEdgeReading`. A self-loop is read once, as an outgoing edge.
+ * selection plane). It walks the node's adjacency indexes in the order its rule names (for
+ * edgesAround, `out` and then `in`), member by member in ordinal order (by writer, then
+ * counter), and opens each directory node, block, address page, edge record and other
+ * endpoint's record only when it reaches it, so a page costs what it reads and never loads the
+ * whole neighbourhood. The rule decides from an edge's key whether the walk reads the edge record. An edge added by several writers has one member per writer; it is emitted once, at
+ * its first member. Each present edge is one `OpticEdgeReading`.
  */
-export default class ConeNeighbourhoodPager {
+export default class ConeNeighbourhoodPager extends ReadPager<ConeNeighbourhoodCursor> {
   readonly #cone: ConeLaneBasis;
   readonly #basis: ConeBasis;
   readonly #subject: string;
+  readonly #rule: NeighbourhoodRule;
 
-  constructor(scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis; readonly subject: string }) {
+  constructor(scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis; readonly subject: string; readonly rule: NeighbourhoodRule }) {
+    super();
     this.#cone = scope.cone;
     this.#basis = scope.basis;
     this.#subject = scope.subject;
+    this.#rule = scope.rule;
     Object.freeze(this);
   }
 
@@ -76,7 +80,8 @@ export default class ConeNeighbourhoodPager {
   }
 
   async *#directions(walk: Walk, from: ConeNeighbourhoodCursor): AsyncGenerator<OpticEdgeReading, NeighbourhoodPageEnd, undefined> {
-    for (const direction of directionsFrom(from)) {
+    const { walks } = this.#rule;
+    for (const direction of walks.slice(walks.indexOf(from.direction))) {
       const start = from.direction === direction ? from : ConeNeighbourhoodCursor.startOf(direction);
       // A direction is reached only after the one before it is finished.
       walk.resume = start;
@@ -115,6 +120,7 @@ export default class ConeNeighbourhoodPager {
       // This position is finished: a later page resumes at the next one.
       walk.resume = new ConeNeighbourhoodCursor({ direction, path: member.path, member: member.ordinal, owner: owner + 1 });
       if (reading !== null) {
+        this.#rule.reached(reading);
         walk.emitted += 1;
         yield reading;
       }
@@ -122,9 +128,9 @@ export default class ConeNeighbourhoodPager {
     return null;
   }
 
-  /** The reading of one named edge, null when it is not present or is emitted at another member. */
+  /** The reading of one named edge, null when the rule skips it, it is not present, or it is emitted at another member. */
   async #edge(walk: Walk, candidate: Candidate): Promise<OpticEdgeReading | ReadBudgetExhausted | null> {
-    if (incomingSelfLoop(candidate)) {
+    if (!this.#rule.reads(candidate.direction, decodeEdgeKey(candidate.edgeKey))) {
       return null;
     }
     if (!walk.meter.charge(ONE_RECORD)) {
@@ -156,18 +162,10 @@ export default class ConeNeighbourhoodPager {
       return null;
     }
     const lifecycle = ConePluralityReader.edge(edge);
-    return new OpticEdgeReading({ ...decodeEdgeKey(edge.edgeKey), present: true, plurality: lifecycle === null ? [] : [lifecycle] });
+    const reading = this.#rule.reading(decodeEdgeKey(edge.edgeKey), lifecycle === null ? [] : [lifecycle]);
+    // What keeping the edge's other end costs is charged before the edge is emitted.
+    return walk.meter.charge(this.#rule.retains(reading)) ? reading : ReadBudgetExhausted.INSTANCE;
   }
-}
-
-/** A self-loop is in both indexes of its node; it is read once, as an outgoing edge. */
-function incomingSelfLoop(candidate: Candidate): boolean {
-  const { from, to } = decodeEdgeKey(candidate.edgeKey);
-  return candidate.direction === 'in' && from === to;
-}
-
-function directionsFrom(cursor: ConeNeighbourhoodCursor): readonly ConeDirection[] {
-  return DIRECTIONS.slice(DIRECTIONS.indexOf(cursor.direction));
 }
 
 /**
