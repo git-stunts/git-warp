@@ -95,7 +95,7 @@ describe('ConeReadExecutor operational failures', () => {
   it.each(['E_STRAND_NOT_FOUND', 'E_STRAND_CORRUPT', 'E_STRAND_CONE_CEILING'])(
     'settles an unavailable strand basis with its stable code %s', async code => {
       const executor = new ConeReadExecutor({
-        graph: 'graph', strandId: 'review', access: access(GRANT),
+        graph: 'graph', strandId: 'a'.repeat(64), access: access(GRANT),
         cone: () => Promise.reject(new StrandError('private descriptor detail', { code })),
       });
       const observation = await executor.read(REQUEST);
