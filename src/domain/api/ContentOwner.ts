@@ -17,6 +17,14 @@ export default class ContentOwner {
     this.descriptor = normalizeOwner(descriptor);
     Object.freeze(this);
   }
+
+  matches(other: ContentOwnerDescriptor): boolean {
+    const owner = this.descriptor;
+    if (owner.kind === 'node') {
+      return other.kind === 'node' && owner.subject === other.subject;
+    }
+    return other.kind === 'edge' && owner.from === other.from && owner.to === other.to && owner.label === other.label;
+  }
 }
 
 function normalizeOwner(descriptor: ContentOwnerDescriptor): ContentOwnerDescriptor {

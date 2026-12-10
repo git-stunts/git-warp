@@ -13,6 +13,9 @@ export default class OpticContentReading {
     if (!(owner instanceof ContentOwner) || !(attachment === null || attachment instanceof ContentAttachment)) {
       throw new OpticError('A content reading needs a validated owner and attachment');
     }
+    if (attachment !== null && !owner.matches(attachment.owner)) {
+      throw new OpticError('The attachment belongs to a different owner');
+    }
     this.owner = owner;
     this.attachment = attachment;
     this.plurality = freezePlurality(plurality);

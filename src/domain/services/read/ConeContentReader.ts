@@ -1,5 +1,5 @@
 import ContentAttachment from '../../api/ContentAttachment.ts';
-import ContentOwner from '../../api/ContentOwner.ts';
+import type ContentOwner from '../../api/ContentOwner.ts';
 import type ContentQuestion from '../../api/ContentQuestion.ts';
 import NodeQuestion from '../../api/NodeQuestion.ts';
 import OpticContentReading from '../../api/OpticContentReading.ts';
@@ -28,7 +28,7 @@ export async function readConeContent(question: ContentQuestion, scope: {
   if (owner instanceof NodeQuestion) {
     const node = await reader.node(root, owner.subject);
     const state = hydrateConeState([node], []);
-    return reading({ owner: new ContentOwner({ kind: 'node', subject: owner.subject }), record:
+    return reading({ owner: question.contentOwner, record:
       ContentAttachmentProjection.forNode(state, owner.subject), open: scope.openContent,
       pluralities: [ConePluralityReader.node(node), ConePluralityReader.register(node, CONTENT_PROPERTY_KEY)] });
   }
@@ -38,7 +38,7 @@ export async function readConeContent(question: ContentQuestion, scope: {
   const snapshot = await reader.records(root, [...endpoints.map(id => ConeRecordKey.forNode(id)), ConeRecordKey.forEdge(key)]);
   const edge = snapshot.edge(key);
   const state = hydrateConeState(endpoints.map(id => snapshot.node(id)), [edge]);
-  return reading({ owner: new ContentOwner({ kind: 'edge', from, to, label }), record:
+  return reading({ owner: question.contentOwner, record:
     edgeVisible(state, key) ? ContentAttachmentProjection.forEdge(state, owner) : null, open: scope.openContent,
     pluralities: [ConePluralityReader.edge(edge)] });
 }
