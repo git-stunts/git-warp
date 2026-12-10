@@ -32,9 +32,11 @@ it.each<readonly [ContentOwnerDescriptor, ContentOwnerDescriptor]>([
   expect(() => new OpticContentReading(new ContentOwner(owner), attachment(other), [])).toThrow(/owner/);
 });
 
-it.each([node, edge])('accepts an independently constructed matching owner or an absent attachment', descriptor => {
+it.each([node, edge])('accepts an independently constructed matching owner or an absent attachment', async descriptor => {
   const owner = new ContentOwner(descriptor);
   const content = attachment(descriptor);
-  expect(new OpticContentReading(owner, content, []).attachment).toBe(content);
+  const answer = new OpticContentReading(owner, content, []);
+  expect(answer.attachment).toBe(content);
+  expect(await answer.attachment?.open().receipt).toBeInstanceOf(CompletedObservationReceipt);
   expect(new OpticContentReading(owner, null, []).attachment).toBeNull();
 });
