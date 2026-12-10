@@ -4,14 +4,18 @@ import ContentOwner, { type ContentOwnerDescriptor } from '../../../src/domain/a
 import ContentQuestion from '../../../src/domain/api/ContentQuestion.ts';
 import EdgeQuestion from '../../../src/domain/api/EdgeQuestion.ts';
 import NodeQuestion from '../../../src/domain/api/NodeQuestion.ts';
+import CompletedObservationReceipt from '../../../src/domain/api/CompletedObservationReceipt.ts';
+import OpticObservation from '../../../src/domain/api/OpticObservation.ts';
 import OpticContentReading from '../../../src/domain/api/OpticContentReading.ts';
 
 const node: ContentOwnerDescriptor = { kind: 'node', subject: 'A' };
 const edge: ContentOwnerDescriptor = { kind: 'edge', from: 'A', to: 'B', label: 'knows' };
 
-function attachment(owner: ContentOwnerDescriptor): ContentAttachment {
+function attachment(owner: ContentOwnerDescriptor): ContentAttachment<OpticObservation<Uint8Array>> {
   return new ContentAttachment({ id: 'asset', mime: null, size: null, owner,
-    open: async function* () { yield new Uint8Array(); } });
+    open: () => new OpticObservation<Uint8Array>(new CompletedObservationReceipt({
+      graph: 'graph', observer: 'reader', purpose: 'display', question: 'content.open/v1', records: 0,
+    })) });
 }
 
 it.each([
