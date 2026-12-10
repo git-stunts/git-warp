@@ -1,8 +1,9 @@
+import type { ReadingDescriptor } from '../../api/Reading.ts';
 import type WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
 import OpticReading from '../../api/OpticReading.ts';
 import type OpticReceipt from '../../api/OpticReceipt.ts';
-import WarpReadGrant from '../../api/WarpReadGrant.ts';
+import type WarpReadGrant from '../../api/WarpReadGrant.ts';
 import WarpReadRequest from '../../api/WarpReadRequest.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
@@ -34,18 +35,27 @@ export default class WitnessSequenceExecution implements OpticExecution {
   #exhausted() { return this.#run.receipt.exhausted(this.#records, undefined, this.#bytes); }
 
   async *readings(cancelled: () => boolean): AsyncGenerator<OpticReading, OpticReceipt, undefined> {
-    const { question, grant, receipt } = this.#run;
+    const { question, receipt } = this.#run;
     for await (const reading of question.targets()) {
-      if (cancelled()) { return this.cancelled(); }
-      if (this.#records >= Math.min(grant.budget.records, grant.budget.work)) { return this.#exhausted(); }
+      const stop = this.#beforeTarget(cancelled);
+      if (stop !== null) { return stop; }
       const target = reading.descriptor;
-      if (target.kind !== 'property.get') { return this.failed('unsupported-witness-target'); }
-      const projected = await this.#read(target);
+      const projected = await this.#project(target);
       if (!(projected instanceof OpticReading)) { return projected; }
       if (cancelled()) { return this.cancelled(); }
       yield projected;
     }
     return receipt.completed(this.#records, { bytes: this.#bytes });
+  }
+
+  #project(target: ReadingDescriptor) {
+    return target.kind === 'property.get' ? this.#read(target) : this.failed('unsupported-witness-target');
+  }
+
+  #beforeTarget(cancelled: () => boolean): OpticReceipt | null {
+    if (cancelled()) { return this.cancelled(); }
+    const { budget } = this.#run.grant;
+    return this.#records >= Math.min(budget.records, budget.work) ? this.#exhausted() : null;
   }
 
   async #read(target: { readonly subject: string; readonly key: string }): Promise<OpticReading | OpticReceipt> {
