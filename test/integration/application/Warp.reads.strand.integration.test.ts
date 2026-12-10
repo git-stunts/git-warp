@@ -1,10 +1,9 @@
 import GitCasStrandStoreAdapter from '../../../src/infrastructure/adapters/GitCasStrandStoreAdapter.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { CompleteCoverage, ObserverIdentity, Optic, Purpose, ReadBudget, TraversalAperture, TraversalDirection, WarpTraversalReadGrant, type OpticAnswer } from '../../../index.ts';
+import { CompleteCoverage, ObserverIdentity, Optic, Purpose, ReadBudget, TraversalAperture, TraversalDirection, WarpAccessDenied, WarpReadGrant, WarpTraversalReadGrant, type OpticAnswer } from '../../../index.ts';
 import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
-import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
-import { PatchDiscovery } from '../../../src/domain/services/controllers/PatchDiscovery.ts';
+import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
 import { disposeWarpFixtures, open, repository, retained, storedStrand, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(async () => {
@@ -21,19 +20,21 @@ it('reads the issued strand inventory at its pinned parent frontier after the pa
   const strandId = await storedStrand(path, 'review');
   retained(await writer.execute(intent.entity.add({ subject: 'later', properties: { title: 'later' } })));
   const authorize = vi.spyOn(access, 'authorizeRead');
-  const trap = () => { throw new Error('strand inventory reached whole-state history'); };
-  vi.spyOn(RuntimeHost.prototype, '_materializeGraph').mockImplementation(trap);
-  vi.spyOn(RuntimeHost.prototype, 'materialize').mockImplementation(trap);
-  vi.spyOn(PatchDiscovery.prototype, 'loadPatchChainFromSha').mockImplementation(trap);
   const strand = issuedStrand(warp, strandId);
   const observer = ObserverIdentity.of('person', 'reader');
   const view = strand.forObserver(observer);
-  const observation = await Optic(view).forPurpose(Purpose.of('inventory', 'display', 1)).entities().read();
-  const answers: OpticAnswer[] = [];
-  for await (const answer of observation) { answers.push(answer); }
-  expect(answers).toEqual([expect.objectContaining({ representation: { subject: 'inherited' } })]);
-  expect(await observation.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
-  expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ strandId, observer }));
+  const traps = WholeStateTraps.arm();
+  try {
+    const observation = await Optic(view).forPurpose(Purpose.of('inventory', 'display', 1)).entities().read();
+    const answers: OpticAnswer[] = [];
+    for await (const answer of observation) { answers.push(answer); }
+    expect(answers).toEqual([expect.objectContaining({ representation: { subject: 'inherited' } })]);
+    expect(await observation.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
+    expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ strandId, observer }));
+    expect(traps.hits).toEqual([]);
+  } finally {
+    traps.disarm();
+  }
 });
 
 it('binds a denied traversal to strand ref metadata without opening a descriptor', async () => {
@@ -71,4 +72,60 @@ it('completes a granted depth-zero strand traversal from ref metadata alone', as
   expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ strandId }));
   expect(currentDescriptor).not.toHaveBeenCalled();
   expect(payload).not.toHaveBeenCalled();
+});
+
+
+it('reads pinned edges and attachment metadata and enforces the shipped traversal policy', async () => {
+  const path = await repository();
+  const access = new TestAccess();
+  const warp = await open(path, {}, access);
+  const writer = warp.as('alice');
+  const edge = { from: 'parent', to: 'child', label: 'owns' };
+  const asset = await writer.stage('pinned');
+  if (asset instanceof WarpAccessDenied) { throw new Error(asset.cause); }
+  retained(await writer.execute([
+    intent.node.add({ subject: edge.from }), intent.node.add({ subject: edge.to }),
+    intent.edge.add(edge), intent.edge.attachContent({ ...edge, content: asset }),
+  ]));
+  const strandId = await storedStrand(path, 'pinned');
+  retained(await writer.execute(intent.node.remove({ subject: edge.to })));
+  const authorize = vi.spyOn(access, 'authorizeRead').mockImplementation(async request => {
+    const grant = { authority: 'reader', budget: ReadBudget.of({ records: 128, bytes: 4096, work: 128 }) };
+    return request.aperture === null ? new WarpReadGrant(grant) : new WarpTraversalReadGrant({ ...grant, aperture: request.aperture });
+  });
+  const view = issuedStrand(warp, strandId).forObserver(ObserverIdentity.of('person', 'reader'));
+  const query = Optic(view).forPurpose(Purpose.of('strand', 'display', 1));
+  const traps = WholeStateTraps.arm();
+  try {
+    const exact = query.edge(edge.from, edge.to, edge.label);
+    expect(await Array.fromAsync(await exact.read())).toMatchObject([{ ...edge, present: true }]);
+    expect(await Array.fromAsync(await query.node(edge.from).edgesAround().read())).toMatchObject([{ ...edge, present: true }]);
+    expect(await Array.fromAsync(await exact.content().read())).toMatchObject([{ attachment: { size: 6 } }]);
+    const traversal = await query.node(edge.from).traverse({ maxDepth: 1 }).read();
+    expect(await Array.fromAsync(traversal)).toEqual([]);
+    expect(await traversal.receipt).toMatchObject({ status: 'refused', cause: 'access-denied: positive-depth traversal is unavailable', records: 0, bytes: 0 });
+    expect(authorize.mock.calls.map(([request]) => request.strandId)).toEqual([strandId, strandId, strandId, strandId]);
+    expect(traps.hits).toEqual([]);
+  } finally {
+    traps.disarm();
+  }
+});
+
+it('uses one descriptor revision for seed and tips and resolves it again on the next read', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'seed', properties: { title: 'seed' } })));
+  const strandId = await storedStrand(path, 'single-revision');
+  const view = issuedStrand(warp, strandId).forObserver(ObserverIdentity.of('person', 'reader'));
+  const inventory = Optic(view).forPurpose(Purpose.of('inventory', 'display', 1)).entities();
+  const descriptor = GitCasStrandStoreAdapter.prototype.readDescriptor;
+  using reads = vi.spyOn(GitCasStrandStoreAdapter.prototype, 'readDescriptor')
+    .mockImplementationOnce(descriptor).mockResolvedValue(null);
+  const first = await inventory.read();
+  expect(await Array.fromAsync(first)).toMatchObject([{ representation: { subject: 'seed' } }]);
+  expect(await first.receipt).toMatchObject({ status: 'completed' });
+  expect(reads).toHaveBeenCalledTimes(1);
+  const next = await inventory.read();
+  expect(await next.receipt).toMatchObject({ status: 'failed', cause: 'E_STRAND_NOT_FOUND' });
+  expect(reads).toHaveBeenCalledTimes(2);
 });

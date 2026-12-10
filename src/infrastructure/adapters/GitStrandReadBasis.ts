@@ -26,16 +26,18 @@ export default function openGitStrandReadBasis(fields: {
     }
     return readStrandBasisDescriptor(bytes, graph, strandId);
   };
+  let descriptor: ReturnType<typeof readDescriptor> | undefined;
+  const snapshot = () => descriptor ??= readDescriptor();
   const base = {
     advance: async () => {
-      const descriptor = await readDescriptor();
-      const baseFrontier = new Map(Object.entries(descriptor.baseObservation.frontier));
+      const { baseObservation } = await snapshot();
+      const baseFrontier = new Map(Object.entries(baseObservation.frontier));
       return await ConeLaneBasis.ofStrandBase({ lane: graph, strandId, baseFrontier, store, feed }).advance();
     },
   };
   const tips = new GitStrandConeTips({
     graph, strandId, history,
-    readPinnedTips: async () => pinnedStrandTips(await readDescriptor()),
+    readPinnedTips: async () => pinnedStrandTips(await snapshot()),
   });
   return new ConeLaneBasis({ store, feed, scope: new StrandConeScope({ lane: graph, strandId, tips, base }) });
 }
@@ -54,11 +56,14 @@ export function readStrandBasisDescriptor(bytes: Uint8Array, graph: string, stra
 export function pinnedStrandTips(descriptor: ReturnType<typeof parseStrandBlob>): ReadonlyMap<string, string> {
   const pinned = new Map(Object.entries(descriptor.baseObservation.frontier));
   for (const overlay of descriptor.braid?.readOverlays ?? []) {
-    const mint = MintId.decode(overlay.overlayId);
-    if (mint.strandId !== overlay.strandId) {
-      throw new StrandError('The braid pin names another strand', { code: 'E_STRAND_CORRUPT' });
-    }
+    requireMatchingMint(overlay.overlayId, overlay.strandId);
     if (overlay.headPatchSha !== null) { pinned.set(overlay.overlayId, overlay.headPatchSha); }
   }
   return pinned;
+}
+
+function requireMatchingMint(overlayId: string, strandId: string): void {
+  if (MintId.decode(overlayId).strandId !== strandId) {
+    throw new StrandError('The braid pin names another strand', { code: 'E_STRAND_CORRUPT' });
+  }
 }
