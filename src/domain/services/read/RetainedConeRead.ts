@@ -23,33 +23,35 @@ import ObservationReceiptCore from '../custody/ObservationReceiptCore.ts';
 import RetainedObservation from '../custody/RetainedObservation.ts';
 import { digestOf } from '../custody/observationDigestOf.ts';
 
-type ExactRun = {
+type RetainedReadingFormat = {
+  encode(answer: OpticAnswer): Uint8Array;
+  dependencies(answer: OpticAnswer): readonly ObservationDependency[];
+};
+
+type RetainedRun = {
   readonly request: WarpReadRequest;
   readonly grant: WarpReadGrant;
   readonly basis: string;
   readonly execution: OpticExecution;
 };
 
-/** Prepares durable support before publishing the exact answer. */
-export default class RetainedExactRead {
+/** Prepares custody before yielding a cone reading and settles one Coordinate per completed page. */
+export default class RetainedConeRead {
   readonly #open: () => Promise<ObservationCustodyService>;
   readonly #crypto: CryptoPort;
-  readonly #record: {
-    encode(answer: OpticAnswer): Uint8Array;
-    dependencies(answer: OpticAnswer): readonly ObservationDependency[];
-  };
+  readonly #record: RetainedReadingFormat;
 
-  constructor(open: () => Promise<ObservationCustodyService>, crypto: CryptoPort, record: { encode(answer: OpticAnswer): Uint8Array; dependencies(answer: OpticAnswer): readonly ObservationDependency[] }) {
+  constructor(open: () => Promise<ObservationCustodyService>, crypto: CryptoPort, record: RetainedReadingFormat) {
     this.#open = open;
     this.#crypto = crypto;
     this.#record = record;
   }
 
-  execution(run: ExactRun): OpticExecution {
+  execution(run: RetainedRun): OpticExecution {
     return { ...run.execution, readings: cancelled => this.#readings(run, cancelled) };
   }
 
-  async *#readings(run: ExactRun, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
+  async *#readings(run: RetainedRun, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
     const iterator = run.execution.readings(cancelled);
     try {
       const first = await iterator.next();
@@ -60,7 +62,7 @@ export default class RetainedExactRead {
     }
   }
 
-  async *#retain(run: ExactRun, first: IteratorResult<OpticAnswer, OpticReceipt>, iterator: ReturnType<OpticExecution['readings']>, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
+  async *#retain(run: RetainedRun, first: IteratorResult<OpticAnswer, OpticReceipt>, iterator: ReturnType<OpticExecution['readings']>, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
     const dependencies = first.done ? [] : this.#record.dependencies(first.value);
     const claim = await ObservationDependencyClaim.of(this.#crypto, dependencies);
     const custody = await this.#open();
@@ -82,7 +84,7 @@ export default class RetainedExactRead {
       const receipt = next.value;
       if (cancelled()) { return run.execution.cancelled(); }
       if (!(receipt instanceof CompletedObservationReceipt)) { return receipt; }
-      const core = exactCore(run.request, receipt, readings);
+      const core = observationCore(run.request, receipt, readings);
       const retained = await custody.settle(admission.attempt, { core, publication: null });
       if (!(retained instanceof RetainedObservation)) { return run.execution.failed('retention-settlement-failed'); }
       settled = true;
@@ -92,7 +94,7 @@ export default class RetainedExactRead {
     }
   }
 
-  async #bindings(run: ExactRun, dependencies: ObservationDependencyClaim): Promise<ObservationBindings> {
+  async #bindings(run: RetainedRun, dependencies: ObservationDependencyClaim): Promise<ObservationBindings> {
     const { request, grant, basis } = run;
     const authority = await digestOf(this.#crypto, textEncode(grant.authority));
     const target = await digestOf(this.#crypto, textEncode(canonicalStringify(targetOf(request))));
@@ -118,7 +120,7 @@ function targetOf(request: WarpReadRequest) {
   };
 }
 
-function exactCore(request: WarpReadRequest, receipt: CompletedObservationReceipt, encodedReadings: readonly string[]): ObservationReceiptCore {
+function observationCore(request: WarpReadRequest, receipt: CompletedObservationReceipt, encodedReadings: readonly string[]): ObservationReceiptCore {
   const coverage = receipt.coverage;
   const pageEnd = coverage instanceof PageSizeContinuedCoverage ? { kind: 'page-size', records: coverage.pageSize.records }
     : coverage instanceof GrantLimitedContinuedCoverage ? { kind: 'grant-limit', records: coverage.recordLimit }

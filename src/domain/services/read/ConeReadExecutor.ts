@@ -1,4 +1,4 @@
-import type RetainedExactRead from './RetainedExactRead.ts';
+import type RetainedConeRead from './RetainedConeRead.ts';
 import type { ApiRuntimeContext } from '../../api/ApiRuntimeContext.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
@@ -102,7 +102,7 @@ type ExactRun = {
 export default class ConeReadExecutor {
   readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
   readonly #createId: ApiRuntimeContext['createOpaqueId'] | undefined;
-  readonly #retention: RetainedExactRead | undefined;
+  readonly #retention: RetainedConeRead | undefined;
   readonly #graph: string;
   readonly #strandId: string | null;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
@@ -113,7 +113,7 @@ export default class ConeReadExecutor {
 
   /** `logger` hears defects on reads nobody iterates (#1052); without one they are not reported. */
   constructor(fields: {
-    readonly retention?: RetainedExactRead;
+    readonly retention?: RetainedConeRead;
     readonly createId?: ApiRuntimeContext['createOpaqueId'];
     readonly openContent?: (request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>;
     readonly graph: string;

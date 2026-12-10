@@ -1,5 +1,5 @@
 import RetainedReadingCodec from '../infrastructure/adapters/RetainedReadingCodec.ts';
-import RetainedExactRead from '../domain/services/read/RetainedExactRead.ts';
+import RetainedConeRead from '../domain/services/read/RetainedConeRead.ts';
 import captureGitStrandTraversal from '../infrastructure/adapters/captureGitStrandTraversal.ts';
 import type { OpaqueIdNamespace, OpaqueIdPart } from '../domain/api/ApiRuntimeContext.ts';
 import type WarpReadRequest from '../domain/api/WarpReadRequest.ts';
@@ -130,7 +130,7 @@ function composeOverStorage(run: {
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage }));
   const readings = new RetainedReadingCodec(ports.codec);
   const sharedRead = {
-    retention: new RetainedExactRead(async () => (await opened()).custody, ports.crypto, readings),
+    retention: new RetainedConeRead(async () => (await opened()).custody, ports.crypto, readings),
     graph, access: { authorizeRead: (request: WarpReadRequest) => authorizeWarpRead(access, request) },
     createId: (namespace: OpaqueIdNamespace, parts: readonly OpaqueIdPart[]) => createOpaqueId(ports.crypto, namespace, parts),
     openContent: streams.open.bind(streams),
