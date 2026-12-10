@@ -12,7 +12,7 @@ it('pins node, edge and property readings to the selected two-writer history', a
     });
     const bob = await repo.openGraph('work', 'bob');
     await bob.materialize();
-    await bob.patch(patch => {
+    const second = await bob.patch(patch => {
       patch.addNode('later').setProperty('story', 'title', 'after')
         .setEdgeProperty('story', 'task', 'has', 'rank', 2);
     });
@@ -31,6 +31,11 @@ it('pins node, edge and property readings to the selected two-writer history', a
     };
     expect(await read({ kind: 'live', ceiling: 1 })).toEqual(earlier);
     expect(await read({ kind: 'coordinate', frontier: { alice: first } })).toEqual(earlier);
+    const bothWriters = { alice: first, bob: second };
+    expect(await read({ kind: 'coordinate', frontier: bothWriters, ceiling: 1 })).toEqual(earlier);
+    expect(await read({ kind: 'coordinate', frontier: bothWriters, ceiling: 0 })).toEqual({
+      nodes: [], story: null, edges: [],
+    });
     expect(await read({ kind: 'strand', strandId: strand.strandId })).toEqual(earlier);
     expect(await read({ kind: 'live', ceiling: 0 })).toEqual({ nodes: [], story: null, edges: [] });
     expect(await read({ kind: 'live' })).toEqual({
