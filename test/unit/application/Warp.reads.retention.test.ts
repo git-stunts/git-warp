@@ -1,13 +1,14 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
-import { CompletedObservationReceipt, ContinuedCoverage, Coordinate, PageSize, ReadBudget, TraversalAperture, WarpTraversalReadGrant, ObserverIdentity, Optic, Purpose } from '../../../index.ts';
+import { CompletedObservationReceipt, ContinuedCoverage, GrantLimitedContinuedCoverage, Coordinate, PageSize, ReadBudget, TraversalAperture, WarpTraversalReadGrant, ObserverIdentity, Optic, Purpose } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
 import ObservationCustodyService from '../../../src/domain/services/custody/ObservationCustodyService.ts';
 import ObservationRefused from '../../../src/domain/services/custody/ObservationRefused.ts';
+import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeContendedObstruction from '../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeStoreUnavailableError from '../../../src/domain/errors/ConeStoreUnavailableError.ts';
 import ConeWriteRecovery from '../../../src/domain/services/write/ConeWriteRecovery.ts';
-import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, open, repository, retained, storedStrand, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
 afterEach(() => vi.restoreAllMocks());
@@ -98,4 +99,39 @@ it('settles an empty retained traversal and reports its charged zero when custod
     .forPurpose(Purpose.of('tasks', 'display', 1)).node('absent').traverse({ maxDepth: 0 }).withCoordinate();
   expect(await (await query.read()).receipt).toMatchObject({ status: 'completed', records: 0, coordinate: expect.any(Coordinate) });
   expect(await (await query.read()).receipt).toMatchObject({ status: 'failed', records: 0, cause: 'retention-reservation-failed' });
+});
+
+it('retains the pinned strand basis for a zero-depth traversal', async () => {
+  const path = await repository();
+  const access = new TestAccess();
+  const warp = await open(path, {}, access);
+  retained(await warp.as('alice').execute(intent.node.add({ subject: 'root' })));
+  const strandId = await storedStrand(path, 'review');
+  const view = issuedStrand(warp, strandId).forObserver(ObserverIdentity.of('person', 'reader'));
+  const aperture = TraversalAperture.of({ origin: 'root', maxDepth: 0 });
+  vi.spyOn(access, 'authorizeRead').mockResolvedValue(new WarpTraversalReadGrant({
+    authority: 'reader', aperture, budget: ReadBudget.of({ records: 4, bytes: 4096, work: 4 }),
+  }));
+  const query = Optic(view).forPurpose(Purpose.of('tasks', 'display', 1)).node('root').traverse({ maxDepth: 0 }).withCoordinate();
+  expect(await (await query.read()).receipt).toMatchObject({ status: 'completed', coordinate: expect.any(Coordinate), records: 0 });
+});
+
+it('retains a page stopped by its narrower grant and declines custody when the remaining budget runs out', async () => {
+  const warp = await open(await repository());
+  for (const writer of ['a', 'b']) {
+    retained(await warp.as(writer).execute([1, 2, 3, 4].map(i => intent.entity.add({
+      subject: writer + i, properties: { title: writer + i },
+    }))));
+  }
+  const budget = (work: number) => ReadBudget.of({ records: 64, bytes: 10000, work });
+  const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('tasks', 'display', 1)).entities().withCoordinate();
+  const first = await (await query.withBudget(budget(6)).page(PageSize.of(1)).read()).receipt;
+  assert(first instanceof CompletedObservationReceipt && first.coverage instanceof ContinuedCoverage);
+  const narrow = await (await query.withBudget(budget(1)).page(PageSize.of(4)).resume(first.coverage.continuation).read()).receipt;
+  assert(narrow instanceof CompletedObservationReceipt && narrow.coverage instanceof GrantLimitedContinuedCoverage);
+  expect(narrow.coordinate).toBeInstanceOf(Coordinate);
+  expect(narrow.coverage.recordLimit).toBe(1);
+  const exhausted = await (await query.withBudget(budget(64)).page(PageSize.of(4)).resume(narrow.coverage.continuation).read()).receipt;
+  expect(exhausted).toMatchObject({ status: 'budget-exhausted', aggregate: { records: 6 } });
 });
