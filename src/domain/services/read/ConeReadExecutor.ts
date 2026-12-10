@@ -1,5 +1,3 @@
-import ConeContendedObstruction from '../cone/ConeContendedObstruction.ts';
-import ConeOwnedReferenceObstruction from '../cone/ConeOwnedReferenceObstruction.ts';
 import StructuralObserver from '../../api/StructuralObserver.ts';
 import StructuralFoldExecution from './StructuralFoldExecution.ts';
 import WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
@@ -41,7 +39,7 @@ import ConeObstruction from '../cone/ConeObstruction.ts';
 import ConeExactReader, { type ExactQuestion } from './ConeExactReader.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
 import readingByteSize from './ReadingByteSize.ts';
-import readOperationalFailure from './ReadOperationalFailure.ts';
+import readOperationalFailure, { readObstructionHints } from './ReadOperationalFailure.ts';
 import readQuestionTarget, { type AnswerableQuestion } from './ReadQuestionTarget.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
 import type { default as ReadPageSession, SessionPageRun } from './ReadPageSession.ts';
@@ -58,16 +56,6 @@ import type PageContinuation from '../../api/PageContinuation.ts';
 import PagedOpticQuestion from '../../api/PagedOpticQuestion.ts';
 import ReadAccounting from '../../api/ReadAccounting.ts';
 import TraversalQuestion from '../../api/TraversalQuestion.ts';
-
-function readObstructionHints(obstruction: ConeObstruction) {
-  if (obstruction instanceof ConeOwnedReferenceObstruction) {
-    return [{ code: 'await_owned_reference_admission', message: 'This version cannot read owned graph references.' }];
-  }
-  if (obstruction instanceof ConeContendedObstruction) {
-    return [{ code: 'retry_read', message: 'Concurrent changes interrupted the read. Retry the read.' }];
-  }
-  return [];
-}
 
 const CAPTURE_UNAVAILABLE = 'captured-traversal-unavailable';
 const BINDING_MISMATCH = 'continuation-binding-mismatch';

@@ -1,3 +1,7 @@
+import ConeContendedObstruction from '../cone/ConeContendedObstruction.ts';
+import ConeOwnedReferenceObstruction from '../cone/ConeOwnedReferenceObstruction.ts';
+import type ConeObstruction from '../cone/ConeObstruction.ts';
+import type { RepairHint } from '../../api/ReceiptSupport.ts';
 import UnprovenAdmissionError from '../../errors/UnprovenAdmissionError.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../errors/ConeStoreUnavailableError.ts';
@@ -50,4 +54,14 @@ function substrateFailure(error: WarpError, phase: 'opening' | 'reading'): strin
 
 function codeIn(error: WarpError, codes: ReadonlySet<string>): string | null {
   return codes.has(error.code) ? error.code : null;
+}
+
+export function readObstructionHints(obstruction: ConeObstruction): readonly RepairHint[] {
+  if (obstruction instanceof ConeOwnedReferenceObstruction) {
+    return [{ code: 'await_owned_reference_admission', message: 'This version cannot read owned graph references.' }];
+  }
+  if (obstruction instanceof ConeContendedObstruction) {
+    return [{ code: 'retry_read', message: 'Concurrent changes interrupted the read. Retry the read.' }];
+  }
+  return [];
 }
