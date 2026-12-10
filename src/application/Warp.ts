@@ -108,7 +108,7 @@ export default class Warp {
         async () => { await Promise.allSettled([...this.#starting]); },
         () => this.#tail,
       ], 'Warp operations failed to stop'),
-      () => this.#writes.close(),
+      () => completeWithCleanup(() => this.#writes.reads.releasePins(), () => this.#writes.close(), 'Read pins and storage failed to close'),
       'Warp shutdown and storage release both failed',
     );
   }

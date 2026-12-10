@@ -23,6 +23,10 @@ export default class ConeInventoryPager extends ReadPager<number> {
     this.#createId = createId;
   }
 
+  override pinRoot(): Promise<() => Promise<void>> {
+    return this.#inventory.pinRoot();
+  }
+
   async *page(from: number, size: number, meter: ReadMeter): AsyncGenerator<EntityAdmission, PageEnd<number>, undefined> {
     let ordinal = from;
     while (ordinal - from < size) {
