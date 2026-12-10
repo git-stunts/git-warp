@@ -17,9 +17,9 @@ it('reads the issued strand inventory at its pinned parent frontier after the pa
   const access = new TestAccess();
   const warp = await open(path, {}, access);
   const writer = warp.as('alice');
-  retained(await writer.execute(intent.entity.add({ subject: 'inherited', properties: {} })));
+  retained(await writer.execute(intent.entity.add({ subject: 'inherited', properties: { title: 'inherited' } })));
   const strandId = await storedStrand(path, 'review');
-  retained(await writer.execute(intent.entity.add({ subject: 'later', properties: {} })));
+  retained(await writer.execute(intent.entity.add({ subject: 'later', properties: { title: 'later' } })));
   const authorize = vi.spyOn(access, 'authorizeRead');
   const trap = () => { throw new Error('strand inventory reached whole-state history'); };
   vi.spyOn(RuntimeHost.prototype, '_materializeGraph').mockImplementation(trap);
