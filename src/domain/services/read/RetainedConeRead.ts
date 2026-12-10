@@ -69,6 +69,7 @@ export default class RetainedConeRead {
     return {
       readings: cancelled => this.#readings(run, cancelled, beginSettlement),
       settling: () => settling,
+      ...(execution.releaseAfter && { releaseAfter: execution.releaseAfter.bind(execution) }),
       cancelled: () => execution.cancelled(),
       failed: cause => execution.failed(cause),
       reportDefect: error => execution.reportDefect?.(error),
