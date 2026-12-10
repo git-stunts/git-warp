@@ -339,7 +339,7 @@ export default class ConeReadExecutor {
   #fixed(asked: ConeReadRequest, question: AnswerableQuestion): WarpReadRequest {
     const { observer, purpose, budget } = asked;
     const target = readQuestionTarget(question);
-    return new WarpReadRequest({ witnessScope: question instanceof StructuralObserver ? 'fold' : question instanceof WitnessSequenceQuestion ? 'sequence' : null, graph: this.#graph, strandId: this.#strandId, retention: asked.retention ?? null, observer, purpose, question: question.name, ...target, budget });
+    return new WarpReadRequest({ projection: question instanceof StructuralObserver ? question.plan : null, witnessScope: question instanceof StructuralObserver ? 'fold' : question instanceof WitnessSequenceQuestion ? 'sequence' : null, graph: this.#graph, strandId: this.#strandId, retention: asked.retention ?? null, observer, purpose, question: question.name, ...target, budget });
   }
 
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {

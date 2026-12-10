@@ -1,12 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { StructuralObserver, ObserverIdentity, Optic, Purpose, ReadBudget } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
-import { disposeWarpFixtures, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
 
 it('folds node and edge traces as pulled and stops before exceeding the read budget', async () => {
-  const warp = await open(await repository());
+  const access = new TestAccess();
+  const authorize = vi.spyOn(access, 'authorizeRead');
+  const warp = await open(await repository(), {}, access);
   const subjects = ['task:a', 'task:b', 'task:c', 'task:d', 'private'];
   retained(await warp.as('alice').execute([
     ...subjects.map(subject => intent.node.add({ subject })),
@@ -21,6 +23,9 @@ it('folds node and edge traces as pulled and stops before exceeding the read bud
   });
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader'))).witness(observer);
   const observation = await query.read();
+  expect(authorize).toHaveBeenCalledWith(expect.objectContaining({
+    witnessScope: 'fold', projection: expect.objectContaining({ match: 'task:*', expose: [] }),
+  }));
   const iterator = observation[Symbol.asyncIterator]();
   expect(step).not.toHaveBeenCalled();
   expect(await iterator.next()).toMatchObject({ done: false, value: { value: 1 } });

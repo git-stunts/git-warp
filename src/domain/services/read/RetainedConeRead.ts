@@ -118,6 +118,7 @@ async function* dependencyStream(dependencies: readonly ObservationDependency[])
 function targetOf(request: WarpReadRequest) {
   const aperture = request.aperture;
   return {
+    projection: request.projection?.toConfig() ?? null, witnessScope: request.witnessScope,
     graph: request.graph, strandId: request.strandId, question: request.question,
     subject: request.subject, key: request.key, edge: request.edge, revision: request.revision,
     aperture: aperture === null ? null : {
