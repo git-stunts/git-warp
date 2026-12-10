@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, Coordinate, ObserverIdentity, Optic, PageSize, Purpose, RefusedObservationReceipt } from '../../../index.ts';
 import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, PageContinuation, Warp } from '../../../index.ts';
+import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
+import ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
 import { edgeReadingOf } from '../../helpers/opticAnswers.ts';
-import { disposeWarpFixtures, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
+import { composed, disposeWarpFixtures, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
 
 /** #1052, decision D1: `edgesAround` pages through a node's edges with explicit continuation and aggregate accounting. */
 const READER = ObserverIdentity.of('person', 'reader');
@@ -64,7 +66,8 @@ describe('Optic edgesAround pages through Warp', () => {
   });
 
   it('retains distinct Coordinates at the same basis across a resumed neighbourhood', async () => {
-    const warp = await open(await repository());
+    const path = await repository();
+    const warp = await open(path);
     await project(warp);
     const query = around(warp).withCoordinate();
     const first = await drained(await query.read());
@@ -77,7 +80,24 @@ describe('Optic edgesAround pages through Warp', () => {
     if (!(first.receipt instanceof CompletedObservationReceipt) || !(second.receipt instanceof CompletedObservationReceipt)) {
       throw new TypeError('Both retained pages must complete');
     }
-    expect(first.receipt.coordinate?.toString()).not.toBe(second.receipt.coordinate?.toString());
+    const coordinates = [first.receipt.coordinate, second.receipt.coordinate];
+    expect(coordinates[0]?.toString()).not.toBe(coordinates[1]?.toString());
+    await warp.close();
+    const reopened = await composed(path);
+    try {
+      const custody = await reopened.openCustody();
+      const bases: string[] = [];
+      for (const saved of coordinates) {
+        const coordinate = saved && ObservationCoordinate.parse(saved.toString());
+        if (!coordinate) { throw new TypeError('Missing page Coordinate'); }
+        const resolved = await custody.resolve(coordinate);
+        if (!(resolved instanceof ResolvedObservation)) { throw new TypeError('Missing retained page evidence'); }
+        bases.push(resolved.preparation.bindings.basis);
+      }
+      expect(bases[1]).toBe(bases[0]);
+    } finally {
+      await reopened.close();
+    }
   });
 
   it('refuses a resume after the Warp closes, and a second resume of one continuation', async () => {
