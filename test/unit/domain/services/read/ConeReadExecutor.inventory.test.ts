@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import ObservedWarp from '../../../../../src/application/ObservedWarp.ts';
-import { bindObservedWarp } from '../../../../../src/application/ObservedWarpRuntime.ts';
+import { bindObservedRead } from '../../../../../src/application/ObservedReadRuntime.ts';
 import Optic from '../../../../../src/application/Optic.ts';
 import type { CreateOpaqueId } from '../../../../../src/domain/api/createOpaqueId.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
@@ -28,7 +28,7 @@ function inventory(entries: readonly PatchEntry[], createId?: CreateOpaqueId) {
   const executor = new ConeReadExecutor({ graph: 'graph', access: new TestAccess(), cone: () => Promise.resolve(basis),
     ...(createId === undefined ? {} : { createId }) });
   const view = new ObservedWarp(ObserverIdentity.of('person', 'reader'));
-  bindObservedWarp(view, asked => executor.read(asked));
+  bindObservedRead(view, asked => executor.read(asked));
   return Optic(view).forPurpose(Purpose.of('inventory', 'display', 1)).entities();
 }
 
