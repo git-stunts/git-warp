@@ -83,3 +83,22 @@ it('requires a captured identity exactly when a read requests attachment bytes',
   expect(() => new WarpReadRequest({ ...request, contentId: 'asset' })).toThrow(/captured content identity/);
   expect(() => new WarpReadRequest({ ...request, question: 'content.open/v1' })).toThrow(/captured content identity/);
 });
+
+it('waits for each active storage iterator to close and reports every teardown failure', async () => {
+  const first = new Error('first release failed');
+  const second = new Error('second release failed');
+  const failures = [first, second].values();
+  const { streams } = fixture(async function* () {
+    const failure = failures.next().value;
+    try {
+      yield Uint8Array.of(1);
+    } finally {
+      await Promise.reject(failure);
+    }
+  });
+  const one = streams.open(request, 'one')[Symbol.asyncIterator]();
+  const two = streams.open(request, 'two')[Symbol.asyncIterator]();
+  await one.next();
+  await two.next();
+  await expect(streams.close()).rejects.toMatchObject({ errors: [first, second] });
+});

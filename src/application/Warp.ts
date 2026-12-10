@@ -8,6 +8,7 @@ import type StagedContent from '../domain/api/StagedContent.ts';
 import type WarpAccessDenied from '../domain/api/WarpAccessDenied.ts';
 import WarpError from '../domain/errors/WarpError.ts';
 import type { ConeReadRequest } from '../domain/services/read/ConeReadExecutor.ts';
+import { completeConcurrentCleanup, completeWithCleanup } from '../domain/utils/OperationCleanup.ts';
 import { textEncode } from '../domain/utils/bytes.ts';
 import WarpAccessPort from '../ports/WarpAccessPort.ts';
 import AuthoredWarp from './AuthoredWarp.ts';
@@ -81,13 +82,17 @@ export default class Warp {
   }
 
   async #stopAll(): Promise<void> {
-    const streamsClosed = this.#writes.closeStreams();
     this.#writes.reads.close();
-    await Promise.all([...this.#observations].map(async (observation) => await observation.cancel()));
-    await Promise.allSettled([...this.#starting]);
-    await this.#tail;
-    await streamsClosed;
-    await this.#writes.close();
+    await completeWithCleanup(
+      () => completeConcurrentCleanup([
+        () => this.#writes.closeStreams(),
+        ...[...this.#observations].map(observation => () => observation.cancel()),
+        async () => { await Promise.allSettled([...this.#starting]); },
+        () => this.#tail,
+      ], 'Warp operations failed to stop'),
+      () => this.#writes.close(),
+      'Warp shutdown and storage release both failed',
+    );
   }
 
   /** A read isn't queued behind writes, but `close` stops it and waits for it. */
