@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, Coordinate, ObserverIdentity, Optic, PageSize, Purpose, RefusedObservationReceipt } from '../../../index.ts';
 import type { OpticEdgeReading, OpticObservation, OpticQuery, OpticReceipt, PageContinuation, Warp } from '../../../index.ts';
@@ -77,21 +77,22 @@ describe('Optic edgesAround pages through Warp', () => {
     const second = await drained(await query.resume(continuation).read());
     expect(second.readings).toHaveLength(2);
     expect(second.receipt).toMatchObject({ status: 'completed', coordinate: expect.any(Coordinate), aggregate: { pages: 2 } });
-    if (!(first.receipt instanceof CompletedObservationReceipt) || !(second.receipt instanceof CompletedObservationReceipt)) {
-      throw new TypeError('Both retained pages must complete');
-    }
+    assert(first.receipt instanceof CompletedObservationReceipt);
+    assert(second.receipt instanceof CompletedObservationReceipt);
+    assert(first.receipt.coordinate instanceof Coordinate);
+    assert(second.receipt.coordinate instanceof Coordinate);
     const coordinates = [first.receipt.coordinate, second.receipt.coordinate];
-    expect(coordinates[0]?.toString()).not.toBe(coordinates[1]?.toString());
+    expect(first.receipt.coordinate.toString()).not.toBe(second.receipt.coordinate.toString());
     await warp.close();
     const reopened = await composed(path);
     try {
       const custody = await reopened.openCustody();
       const bases: string[] = [];
       for (const saved of coordinates) {
-        const coordinate = saved && ObservationCoordinate.parse(saved.toString());
-        if (!coordinate) { throw new TypeError('Missing page Coordinate'); }
+        const coordinate = ObservationCoordinate.parse(saved.toString());
+        assert(coordinate !== null, 'Missing page Coordinate');
         const resolved = await custody.resolve(coordinate);
-        if (!(resolved instanceof ResolvedObservation)) { throw new TypeError('Missing retained page evidence'); }
+        assert(resolved instanceof ResolvedObservation, 'Missing retained page evidence');
         bases.push(resolved.preparation.bindings.basis);
       }
       expect(bases[1]).toBe(bases[0]);

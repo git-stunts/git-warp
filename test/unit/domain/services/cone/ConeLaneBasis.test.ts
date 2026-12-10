@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
+import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
+import { assert, describe, expect, it } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeObstructedError from '../../../../../src/domain/errors/ConeObstructedError.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
@@ -33,6 +35,24 @@ function requireBasis(value: ConeBasis | ConeObstruction): ConeBasis {
 }
 
 describe('ConeLaneBasis', () => {
+  it('retains the selected revision without replacing a newer writer head', async () => {
+    const { store, feed, cone } = fixture();
+    const first = feed.append('alice', [new NodeAdd('first', new Dot('alice', 1))]);
+    const capture = await captureMemoryConeBasis(LANE, store, feed);
+    const second = feed.append('alice', [new NodeAdd('second', new Dot('alice', 2))]);
+    await cone.advance();
+    const head = ConeBasisHead.forLane(LANE);
+    const published = await store.readBasis(head);
+    assert(published !== null);
+    expect(published.basis.writerHeads().get('alice')).toBe(second.sha);
+    const saved = await cone.storedCapture(capture);
+    assert(!(saved instanceof ConeObstruction));
+    expect((await store.readBasisAt(head, saved.revision)).basis.writerHeads().get('alice')).toBe(first.sha);
+    expect(await store.readBasis(head)).toBe(published);
+    feed.diverged.add('alice');
+    expect(await cone.storedCapture(capture)).toBeInstanceOf(ConeWriterDivergedObstruction);
+  });
+
   it('answers the advanced basis, the current basis and a folded commit', async () => {
     const { feed, cone } = fixture();
     expect(requireBasis(await cone.advance()).equals(ConeBasis.empty())).toBe(true);
