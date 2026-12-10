@@ -27,6 +27,10 @@ export default class RetainedReadingCodec {
       return this.#codec.encode({ ...answer, initialProperties: propValueFromSnapshot(answer.initialProperties) });
     }
     if (!(answer instanceof OpticReading || answer instanceof OpticContentReading)) { return this.#codec.encode(answer); }
+    return this.#encodeReading(answer);
+  }
+
+  #encodeReading(answer: OpticReading | OpticContentReading): Uint8Array {
     const plurality = answer.plurality.map(contender => contender instanceof RegisterPlurality
       ? { ...contender, winner: concurrent(contender.winner), siblings: contender.siblings.map(concurrent) }
       : contender);

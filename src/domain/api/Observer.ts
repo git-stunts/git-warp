@@ -31,22 +31,16 @@ export default class Observer<TValue extends ReadingValue = ReadingValue> {
     if (options === null || options === undefined) {
       throw new WarpError('Observer options are required', 'E_OBSERVER_OPTIONS');
     }
-    const declaration = options.id;
-    const id = typeof declaration === 'string' ? declaration : declaration?.id;
-    requireNonEmptyString(id, 'observer.id');
-    if (typeof declaration !== 'string' && (!(declaration.purpose instanceof Purpose)
-      || !Number.isSafeInteger(declaration.version) || declaration.version < 1)) {
-      throw new WarpError('A declared observer needs a Purpose and a positive question version', 'E_OBSERVER_DECLARATION');
-    }
+    const declaration = observerDeclaration(options.id);
     if (!OBSERVER_CARDINALITIES.has(options.cardinality)) {
       throw new WarpError('Observer cardinality is unsupported', 'E_OBSERVER_CARDINALITY');
     }
     if (typeof options.decode !== 'function') {
       throw new WarpError('Observer requires a value decoder', 'E_OBSERVER_DECODER');
     }
-    this.id = id;
-    this.purpose = typeof declaration === 'string' ? null : declaration.purpose;
-    this.version = typeof declaration === 'string' ? null : declaration.version;
+    this.id = declaration.id;
+    this.purpose = declaration.purpose;
+    this.version = declaration.version;
     this.cardinality = options.cardinality;
     this.#decode = options.decode;
     Object.freeze(this);
@@ -58,4 +52,20 @@ export default class Observer<TValue extends ReadingValue = ReadingValue> {
   ): TValue {
     return observer.#decode(value);
   }
+}
+
+function observerDeclaration(declaration: string | ObserverDeclaration) {
+  if (typeof declaration === 'string') {
+    requireNonEmptyString(declaration, 'observer.id');
+    return { id: declaration, purpose: null, version: null };
+  }
+  requireNonEmptyString(declaration?.id, 'observer.id');
+  if (!(declaration.purpose instanceof Purpose) || !positiveVersion(declaration.version)) {
+    throw new WarpError('A declared observer needs a Purpose and a positive question version', 'E_OBSERVER_DECLARATION');
+  }
+  return declaration;
+}
+
+function positiveVersion(version: number): boolean {
+  return Number.isSafeInteger(version) && version >= 1;
 }

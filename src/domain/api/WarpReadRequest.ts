@@ -85,9 +85,22 @@ function validateScope(observer: ObserverIdentity, purpose: Purpose, budget: Rea
   }
 }
 
+function graphWide(fields: WarpReadRequestFields): boolean {
+  return fields.question === EntityInventoryQuestion.NAME || fields.witnessScope === 'sequence' || fields.witnessScope === 'fold';
+}
+
+function witnessProjection(fields: WarpReadRequestFields) {
+  const scope = fields.witnessScope ?? null;
+  const projection = fields.projection ?? null;
+  if ((scope === 'fold') !== (projection instanceof ObserverPlan)) {
+    throw new WarpReadRequestError('A structural fold must declare its projection to access policy');
+  }
+  return { scope, projection };
+}
+
 function validateFields(fields: WarpReadRequestFields, edge: EdgeIntentFields | null): void {
   validateIdentifiers(fields.graph, fields.question);
-  if (fields.question === EntityInventoryQuestion.NAME || fields.witnessScope === 'sequence' || fields.witnessScope === 'fold') {
+  if (graphWide(fields)) {
     if (fields.subject !== null || fields.key !== null || edge !== null) {
       throw new WarpReadRequestError('A graph-wide request names no node, edge or property');
     }
@@ -165,11 +178,9 @@ export default class WarpReadRequest {
     this.contentId = capturedContentId(fields);
     this.strandId = requestStrand(fields.strandId);
     this.retention = requestedRetention(fields.retention);
-    this.witnessScope = fields.witnessScope ?? null;
-    this.projection = fields.projection ?? null;
-    if ((this.witnessScope === 'fold') !== (this.projection instanceof ObserverPlan)) {
-      throw new WarpReadRequestError('A structural fold must declare its projection to access policy');
-    }
+    const witness = witnessProjection(fields);
+    this.witnessScope = witness.scope;
+    this.projection = witness.projection;
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;
