@@ -7,7 +7,7 @@ import CheckpointTailBasisLoader from '../../../src/domain/services/optic/Checkp
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { type OpticAnswer, CompleteCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget, WarpAccessDenied } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
-import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, git, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 beforeEach(() => {
   const wholeState = () => { throw new Error('inventory read reached a whole-state path'); };
@@ -57,6 +57,36 @@ it('resumes across two writers at the original basis after another admission', a
       representation: { subject }, initialProperties: { title: subject },
     }));
   }
+});
+
+it('resumes the original inventory after the live basis advances and unreachable objects are pruned', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  const add = (subject: string) => intent.entity.add({ subject, properties: { title: subject } });
+  const subjects = ['first', 'second', 'third', 'fourth'];
+  retained(await warp.as('alice').execute(subjects.map(add)));
+  const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities().page(PageSize.of(1));
+  const firstPage = await query.read();
+  const answers: OpticAnswer[] = [];
+  for await (const answer of firstPage) { answers.push(answer); }
+  const first = await firstPage.receipt;
+  retained(await warp.as('alice').execute(add('later')));
+  expect(await (await query.read()).receipt).toMatchObject({ status: 'completed' });
+  git(path, ['reflog', 'expire', '--expire=now', '--all']);
+  git(path, ['gc', '--prune=now']);
+  let receipt = first;
+  for (let page = 1; page < subjects.length; page++) {
+    const next = await query.resume(continuedInventoryPage(receipt)).read();
+    for await (const answer of next) { answers.push(answer); }
+    receipt = await next.receipt;
+    expect(receipt).toMatchObject({ status: 'completed' });
+  }
+  expect(answers).toHaveLength(subjects.length);
+  for (const subject of subjects) {
+    expect(answers).toContainEqual(expect.objectContaining({ representation: { subject } }));
+  }
+  expect(receipt).toMatchObject({ coverage: expect.any(CompleteCoverage) });
 });
 
 it('authorizes a graph-wide inventory before emitting any admissions', async () => {
