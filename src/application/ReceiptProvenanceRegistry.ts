@@ -2,6 +2,7 @@ import type ContentStagingAuthority from '../domain/services/ContentStagingAutho
 import WarpError from '../domain/errors/WarpError.ts';
 import type { ApiRuntimeContext, ReceiptProvenance } from '../domain/api/ApiRuntimeContext.ts';
 import type ReadReceipt from '../domain/api/ReadReceipt.ts';
+import createOpaqueId from '../domain/api/createOpaqueId.ts';
 import type CryptoPort from '../ports/CryptoPort.ts';
 import type WarpStorage from './WarpStorage.ts';
 
@@ -24,10 +25,7 @@ export function createApiRuntimeContext(
 ): ApiRuntimeContext {
   return Object.freeze({
     ...(content === undefined ? {} : { content }),
-    createOpaqueId: async (namespace, parts) => {
-      const digest = await crypto.hash('sha256', opaqueIdPayload(namespace, parts));
-      return `${namespace}:${digest}`;
-    },
+    createOpaqueId: (namespace, parts) => createOpaqueId(crypto, namespace, parts),
     reserveRecoveryNonce: () => reserveRecoveryNonce(storage),
     bindReceipt: (receipt, provenance) => {
       if (RECEIPT_PROVENANCE.has(receipt)) {
@@ -49,16 +47,6 @@ function reserveRecoveryNonce(storage: WarpStorage): string {
   }
   state.sequence += 1;
   return `${state.nonce}:${state.sequence}`;
-}
-
-function opaqueIdPayload(namespace: string, parts: readonly (string | number)[]): string {
-  return [namespace, ...parts].map(encodeOpaqueIdPart).join('');
-}
-
-function encodeOpaqueIdPart(part: string | number): string {
-  const value = String(part);
-  const type = typeof part === 'number' ? 'n' : 's';
-  return `${type}${value.length}:${value}`;
 }
 
 export function resolveReceiptProvenance(receipt: ReadReceipt): ReceiptProvenance {

@@ -8,12 +8,13 @@ export type ReceiptProvenance = {
   readonly identity: ReadIdentity | undefined;
 };
 
+export type OpaqueIdNamespace = 'tick' | 'evidence' | 'admission';
 export type OpaqueIdPart = string | number;
 
 export type ApiRuntimeContext = {
   readonly content?: ContentStagingAuthority;
   readonly createOpaqueId: (
-    namespace: 'tick' | 'evidence' | 'admission',
+    namespace: OpaqueIdNamespace,
     parts: readonly OpaqueIdPart[]
   ) => Promise<string>;
   readonly reserveRecoveryNonce: () => string;
