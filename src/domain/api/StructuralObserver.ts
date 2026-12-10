@@ -32,12 +32,12 @@ export default class StructuralObserver extends OpticQuestion {
   readonly plan: ObserverPlan;
   readonly start: () => (trace: WitnessTrace) => OpticValue;
 
-  private constructor(name: string, purpose: Purpose, plan: ObserverPlan, start: () => (trace: WitnessTrace) => OpticValue) {
+  private constructor(fields: Pick<StructuralObserver, 'name' | 'purpose' | 'plan' | 'start'>) {
     super();
-    this.name = name;
-    this.purpose = purpose;
-    this.plan = plan;
-    this.start = start;
+    this.name = fields.name;
+    this.purpose = fields.purpose;
+    this.plan = fields.plan;
+    this.start = fields.start;
     Object.freeze(this);
   }
 
@@ -50,10 +50,11 @@ export default class StructuralObserver extends OpticQuestion {
       throw new OpticQuestionError('A structural observer needs initialization, update and emission functions');
     }
     const plan = new ObserverPlan({ ...fields, name: fields.id, source: { kind: 'live' }, basis: ObserverBasis.from(fields.basis) });
-    return new StructuralObserver(`${fields.id}/v${fields.version}`, fields.purpose, plan, () => {
+    const start = () => {
       let memory = initial();
-      return trace => { memory = update(memory, trace); return emit(memory); };
-    });
+      return (trace: WitnessTrace) => { memory = update(memory, trace); return emit(memory); };
+    };
+    return new StructuralObserver({ name: `${fields.id}/v${fields.version}`, purpose: fields.purpose, plan, start });
   }
 
   matches(id: string): boolean {
@@ -64,7 +65,7 @@ export default class StructuralObserver extends OpticQuestion {
   projection(values: Properties) {
     const { expose, redact, basis } = this.plan;
     const properties = Object.freeze(Object.fromEntries(Object.entries(values).filter(([key]) =>
-      (expose === null || expose.includes(key)) && !redact?.includes(key))));
+      (expose === null || expose.includes(key)) && redact?.includes(key) !== true)));
     return { properties, distinctions: basis.matchedBy(Object.keys(properties)) };
   }
 }
