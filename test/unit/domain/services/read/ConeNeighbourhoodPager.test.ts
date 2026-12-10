@@ -35,6 +35,7 @@ import ConeRecordSnapshot from '../../../../../src/domain/services/cone/ConeReco
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeNeighbourhoodCursor from '../../../../../src/domain/services/read/ConeNeighbourhoodCursor.ts';
 import ConeNeighbourhoodPager from '../../../../../src/domain/services/read/ConeNeighbourhoodPager.ts';
+import EdgesAroundRule from '../../../../../src/domain/services/read/EdgesAroundRule.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import ReadBudgetStop from '../../../../../src/domain/services/read/ReadBudgetStop.ts';
 import ReadMeter from '../../../../../src/domain/services/read/ReadMeter.ts';
@@ -279,7 +280,7 @@ describe('ConeNeighbourhoodPager on the selection plane', () => {
     if (published === null || first === undefined || second === undefined || later === undefined) {
       throw new Error('the fixture must have a published basis with at least three ordered buckets');
     }
-    const pager = new ConeNeighbourhoodPager({ cone, basis: published.basis, subject: 'h' });
+    const pager = new ConeNeighbourhoodPager({ cone, basis: published.basis, subject: 'h', rule: EdgesAroundRule.INSTANCE });
     const collect = async (from: ConeNeighbourhoodCursor, size: number, meter: ReadMeter) => {
       const iterator = pager.page(from, size, meter);
       const edges: OpticEdgeReading[] = [];

@@ -21,6 +21,7 @@ import ConeWriterPosition from '../../src/domain/services/cone/ConeWriterPositio
 import { encodeEdgeKey } from '../../src/domain/services/KeyCodec.ts';
 import ConeNeighbourhoodCursor from '../../src/domain/services/read/ConeNeighbourhoodCursor.ts';
 import ConeNeighbourhoodPager from '../../src/domain/services/read/ConeNeighbourhoodPager.ts';
+import EdgesAroundRule from '../../src/domain/services/read/EdgesAroundRule.ts';
 import ReadMeter from '../../src/domain/services/read/ReadMeter.ts';
 import EdgeAdd from '../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../src/domain/types/ops/NodeAdd.ts';
@@ -216,7 +217,7 @@ async function measure(entries: number, distribution: CounterDistribution): Prom
     bytes: storedBytes.reduce((total, bytes) => total + bytes, 0),
     largestRecordBytes: storedBytes.reduce((largest, bytes) => Math.max(largest, bytes), 0),
   };
-  const pager = new ConeNeighbourhoodPager({ cone, basis, subject: HUB });
+  const pager = new ConeNeighbourhoodPager({ cone, basis, subject: HUB, rule: EdgesAroundRule.INSTANCE });
   const one = pager.page(ConeNeighbourhoodCursor.START, 1, new ReadMeter(PAGE_RECORD_LIMIT));
   const first = await one.next();
   if (first.done || !first.value.present || first.value.from !== 'node-0' || !(await one.next()).done) {
