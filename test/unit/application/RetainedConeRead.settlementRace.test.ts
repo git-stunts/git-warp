@@ -1,0 +1,69 @@
+import OpticObservation from '../../../src/domain/api/OpticObservation.ts';
+import RetainedObservation from '../../../src/domain/services/custody/RetainedObservation.ts';
+import { afterEach, expect, it, vi } from 'vitest';
+import { CompletedObservationReceipt, Coordinate, ObserverIdentity, OpticReading, Purpose, ReadBudget, WarpReadGrant } from '../../../index.ts';
+import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
+import { intent } from '../../../advanced.ts';
+import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
+import RetainedConeRead from '../../../src/domain/services/read/RetainedConeRead.ts';
+import ObservationReceipts from '../../../src/domain/services/read/ObservationReceipts.ts';
+import nodeCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
+import { composed, disposeWarpFixtures, git, GRAPH, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
+
+afterEach(disposeWarpFixtures);
+
+const request = new WarpReadRequest({
+  graph: 'todos', observer: ObserverIdentity.of('person', 'reader'), purpose: Purpose.of('tasks', 'display', 1),
+  question: 'node.presence/v1', subject: 'todo', key: null, budget: null, retention: 'coordinate',
+});
+const grant = new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 2, bytes: 32, work: 4 }) });
+const receipt = new ObservationReceipts(request);
+const reading = new OpticReading({ subject: 'todo', key: null, value: null, present: false });
+const format = { dependencies: () => [], encode: () => Uint8Array.of(1) };
+
+function execution() {
+  return {
+    async *readings() {
+      yield await Promise.resolve(reading);
+      return receipt.completed(1);
+    },
+    cancelled: () => receipt.cancelled(0),
+    failed: (cause: string) => receipt.failed(cause),
+  };
+}
+
+it('keeps public cancellation consistent with durable settlement', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.node.add({ subject: 'todo' })));
+  const storedBasis = git(path, ['rev-parse', buildConeHeadRef(GRAPH)]);
+  const product = await composed(path);
+  try {
+    const custody = await product.openCustody();
+    const settle = custody.settle.bind(custody);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const durable = Promise.withResolvers<boolean>();
+    vi.spyOn(custody, 'settle').mockImplementation(async (...args) => {
+      entered.resolve();
+      await release.promise;
+      const result = await settle(...args);
+      durable.resolve(result instanceof RetainedObservation);
+      return result;
+    });
+    const retention = new RetainedConeRead(() => Promise.resolve(custody), nodeCrypto, format);
+    const observation = new OpticObservation(retention.execution({ request, grant, basis: storedBasis, execution: execution() }));
+    const result = observation.receipt;
+    await entered.promise;
+    const cancellation = observation.cancel();
+    release.resolve();
+    const terminal = await result;
+    expect(await cancellation).toBe(terminal);
+    const wasRetained = await durable.promise;
+    expect(wasRetained).toBe(true);
+    expect(terminal).toBeInstanceOf(CompletedObservationReceipt);
+    expect(terminal instanceof CompletedObservationReceipt && terminal.coordinate).toBeInstanceOf(Coordinate);
+  } finally {
+    await product.close();
+  }
+});
