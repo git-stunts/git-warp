@@ -200,8 +200,11 @@ it('charges writer tallies and heads separately and retains paid reads across gr
   expect(await cursor.next(heads)).toEqual(scanned(history)[0]);
   expect(heads.spent).toBe(2);
   const rest = new ReadMeter(4);
-  const remaining = [];
-  while (cursor.hasRemaining) { remaining.push(await cursor.next(rest)); }
-  expect(remaining).toEqual(scanned(history).slice(1));
+  for (const expected of scanned(history).slice(1)) {
+    expect(cursor.hasRemaining).toBe(true);
+    const next = await cursor.next(rest);
+    expect(next).toEqual(expected);
+  }
+  expect(cursor.hasRemaining).toBe(false);
   expect(rest.spent).toBe(4);
 });
