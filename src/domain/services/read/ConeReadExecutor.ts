@@ -1,3 +1,5 @@
+import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
+import OpticReading from '../../api/OpticReading.ts';
 import type RetainedConeRead from './RetainedConeRead.ts';
 import type { ApiRuntimeContext } from '../../api/ApiRuntimeContext.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
@@ -369,18 +371,27 @@ export default class ConeReadExecutor {
         const reading = await exactReading(run);
         if (reading instanceof OpticReceipt) { return reading; }
         records += cost;
-        const size = readingByteSize(reading);
+        const answer = projectedAnswer(run, reading);
+        if (answer === null) { return receipt.exhausted(records); }
+        const size = readingByteSize(answer);
         if (size > run.grant.budget.bytes) {
           return receipt.exhausted(records);
         }
         // Charged, not yet delivered: the consumer receives the reading at its next `next()`.
         bytes = size;
-        yield reading;
+        yield answer;
         return receipt.completed(records, { bytes });
       },
     };
   }
 
+}
+
+/** A decoder may inspect its trace only when that trace fits the observer's grant. */
+function projectedAnswer(run: ExactRun, trace: OpticAnswer): OpticAnswer | null {
+  if (!(run.question instanceof WitnessPropertyQuestion)) { return trace; }
+  if (!(trace instanceof OpticReading)) { throw new OpticQuestionError('Expected a property trace'); }
+  return readingByteSize(trace) > run.grant.budget.bytes ? null : run.question.project(trace);
 }
 
 /** The exact answer, or a failed receipt when the store reports a known operational failure. */

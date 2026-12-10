@@ -49,10 +49,7 @@ export default class ConeExactReader {
     if (question instanceof EdgeQuestion) {
       return await edgeReading(question, scope);
     }
-    if (question instanceof WitnessPropertyQuestion) {
-      return question.project(await nodeReading(question.subject, question.key, scope));
-    }
-    if (question instanceof NodePropertyQuestion) {
+    if (question instanceof NodePropertyQuestion || question instanceof WitnessPropertyQuestion) {
       return await nodeReading(question.subject, question.key, scope);
     }
     return await nodeReading(question.subject, null, scope);
