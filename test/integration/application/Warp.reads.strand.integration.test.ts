@@ -51,7 +51,7 @@ it('binds a denied traversal to strand ref metadata without opening a descriptor
   expect(payload).not.toHaveBeenCalled();
 });
 
-it('completes a granted depth-zero strand traversal at its captured revision', async () => {
+it('completes a granted depth-zero strand traversal from ref metadata alone', async () => {
   const path = await repository();
   const access = new TestAccess();
   const warp = await open(path, {}, access);
@@ -70,5 +70,5 @@ it('completes a granted depth-zero strand traversal at its captured revision', a
   expect(await observation.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
   expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ strandId }));
   expect(currentDescriptor).not.toHaveBeenCalled();
-  expect(payload).toHaveBeenCalledOnce();
+  expect(payload).not.toHaveBeenCalled();
 });
