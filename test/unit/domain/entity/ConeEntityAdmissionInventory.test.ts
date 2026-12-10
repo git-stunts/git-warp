@@ -173,7 +173,7 @@ it('quotes the refill cost before a read and proves exhaustion from the captured
   const basis = basisOf(await folded(store, history), ['alice', 'bob']);
   const inventory = new ConeEntityAdmissionInventory({ reader: new ConeReader(store), page: 1 });
   const merge = await inventory.open(basis, null);
-  const observed = [];
+  const observed: (RetainedEntityAdmission | null)[] = [];
   let refills = 0;
   while (merge.hasRemaining) {
     refills += merge.nextReadCost;

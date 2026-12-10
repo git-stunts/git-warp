@@ -3,7 +3,7 @@ import CheckpointController from '../../../src/domain/services/controllers/Check
 import { PatchDiscovery } from '../../../src/domain/services/controllers/PatchDiscovery.ts';
 import CheckpointTailBasisLoader from '../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget, WarpAccessDenied } from '../../../index.ts';
+import { type OpticAnswer, CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget, WarpAccessDenied } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
 import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
@@ -27,7 +27,7 @@ it('completes an empty entity inventory without emitting an occurrence or a cont
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
     .forPurpose(Purpose.of('inventory', 'display', 1));
   const observation = await query.entities().page(PageSize.of(1)).read();
-  const answers = [];
+  const answers: OpticAnswer[] = [];
   for await (const answer of observation) { answers.push(answer); }
   expect(answers).toEqual([]);
   expect(await observation.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
@@ -41,7 +41,7 @@ it('resumes across two writers at the original basis after another admission', a
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
     .forPurpose(Purpose.of('inventory', 'display', 1)).entities().page(PageSize.of(1));
   const first = await query.read();
-  const readings = [];
+  const readings: OpticAnswer[] = [];
   for await (const value of first) { readings.push(value); }
   expect(readings).toHaveLength(1);
   const receipt = await first.receipt;
@@ -68,7 +68,7 @@ it('authorizes a graph-wide inventory before emitting any admissions', async () 
   const observer = ObserverIdentity.of('person', 'reader');
   const purpose = Purpose.of('inventory', 'display', 1);
   const observation = await Optic(warp.forObserver(observer)).forPurpose(purpose).entities().read();
-  const answers = [];
+  const answers: OpticAnswer[] = [];
   for await (const answer of observation) { answers.push(answer); }
   expect(answers).toEqual([]);
   expect(authorize).toHaveBeenCalledOnce();
@@ -84,7 +84,7 @@ it('keeps the first page byte limit when a resume asks for a larger budget', asy
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
     .forPurpose(Purpose.of('inventory', 'display', 1)).entities().page(PageSize.of(1));
   const measured = await query.read();
-  const firstAnswers = [];
+  const firstAnswers: OpticAnswer[] = [];
   for await (const answer of measured) { firstAnswers.push(answer); }
   expect(firstAnswers).toHaveLength(1);
   const bytes = new TextEncoder().encode(JSON.stringify(firstAnswers[0])).length;
@@ -97,7 +97,7 @@ it('keeps the first page byte limit when a resume asks for a larger budget', asy
   }
   const second = await limited.resume(receipt.coverage.continuation)
     .withBudget(ReadBudget.of({ records: 64, bytes: bytes * 2, work: 64 })).read();
-  const answers = [];
+  const answers: OpticAnswer[] = [];
   for await (const answer of second) { answers.push(answer); }
   expect(answers).toEqual([]);
   expect(await second.receipt).toMatchObject({ status: 'budget-exhausted', bytes: 0, aggregate: { pages: 2, bytes } });
