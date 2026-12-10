@@ -1,6 +1,3 @@
-import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
-import NodeQuestion from '../../api/NodeQuestion.ts';
-import EdgeQuestion from '../../api/EdgeQuestion.ts';
 import type RetainedExactRead from './RetainedExactRead.ts';
 import type { ApiRuntimeContext } from '../../api/ApiRuntimeContext.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
@@ -158,7 +155,7 @@ export default class ConeReadExecutor {
 
   async #retained(run: GrantedRead, onSettled?: () => void): Promise<OpticObservation> {
     const { question, receipt } = run;
-    if (!this.#retention || !(question instanceof NodeQuestion || question instanceof NodePropertyQuestion || question instanceof EdgeQuestion)) {
+    if (!this.#retention || !ConeExactReader.answers(question)) {
       return new OpticObservation(receipt.failed('retention-unavailable'), onSettled);
     }
     const cone = await this.#openCone(receipt, onSettled);

@@ -130,7 +130,7 @@ function composeOverStorage(run: {
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage }));
   const readings = new RetainedReadingCodec(ports.codec);
   const sharedRead = {
-    retention: new RetainedExactRead(async () => (await opened()).custody, ports.crypto, answer => readings.encode(answer)),
+    retention: new RetainedExactRead(async () => (await opened()).custody, ports.crypto, readings),
     graph, access: { authorizeRead: (request: WarpReadRequest) => authorizeWarpRead(access, request) },
     createId: (namespace: OpaqueIdNamespace, parts: readonly OpaqueIdPart[]) => createOpaqueId(ports.crypto, namespace, parts),
     openContent: streams.open.bind(streams),
