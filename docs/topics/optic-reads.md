@@ -149,3 +149,26 @@ admissions and its completed receipt has `CompleteCoverage`.
 Resume with `query.resume(receipt.coverage.continuation).read()` when the completed
 receipt has `ContinuedCoverage`. Each resume checks current permission and keeps
 the original basis. An entity admitted after page one appears on a new observation.
+
+## Retaining a read
+
+Call `withCoordinate()` before `read()` when you need durable evidence of
+the answer. An ordinary read uses no retention slot and its completed receipt
+has a null `coordinate`. A retained page gets its own Coordinate, so keep
+each page’s receipt if you need to cite every page.
+
+```typescript
+import { CompletedObservationReceipt, Optic } from '@git-stunts/git-warp';
+
+const observation = await Optic(warp.forObserver(observer))
+  .forPurpose(purpose).node('task').prop('title').withCoordinate().read();
+const receipt = await observation.receipt;
+if (receipt instanceof CompletedObservationReceipt && receipt.coordinate !== null) {
+  console.log(receipt.coordinate.toString());
+}
+```
+
+Check the terminal receipt even if the iterator already returned a value.
+Custody can refuse settlement after delivery. The failed receipt reports
+the records and bytes charged, and only a completed receipt can carry the
+Coordinate.

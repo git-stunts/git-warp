@@ -163,11 +163,8 @@ export default class WarpReadRequest {
     const revision = fields.revision ?? null;
     validateRevision(revision, aperture);
     this.contentId = capturedContentId(fields);
-    this.strandId = fields.strandId == null ? null : requireStrandId(fields.strandId);
-    this.retention = fields.retention ?? null;
-    if (this.retention !== null && this.retention !== 'coordinate') {
-      throw new WarpReadRequestError('Unrecognized read retention request');
-    }
+    this.strandId = requestStrand(fields.strandId);
+    this.retention = requestedRetention(fields.retention);
     this.witnessScope = fields.witnessScope ?? null;
     this.projection = fields.projection ?? null;
     if ((this.witnessScope === 'fold') !== (this.projection instanceof ObserverPlan)) {
@@ -193,4 +190,16 @@ function capturedContentId(fields: WarpReadRequestFields): string | null {
     throw new WarpReadRequestError('Only a stream open names a captured content identity');
   }
   return id;
+}
+
+function requestStrand(id: string | null | undefined): string | null {
+  return id === null || id === undefined ? null : requireStrandId(id);
+}
+
+function requestedRetention(value: WarpReadRequestFields['retention']): 'coordinate' | null {
+  const retention = value ?? null;
+  if (retention !== null && retention !== 'coordinate') {
+    throw new WarpReadRequestError('Unrecognized read retention request');
+  }
+  return retention;
 }
