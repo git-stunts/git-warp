@@ -360,7 +360,7 @@ export default class ConeReadExecutor {
     let bytes = 0;
     return {
       cancelled: () => receipt.cancelled(records, { bytes }),
-      failed: (cause: string) => receipt.failed(cause, { records }),
+      failed: (cause: string) => receipt.failed(cause, { records, bytes }),
       reportDefect: (error: Error) => { reportUnseenReadDefect(this.#logger, run.request, error); },
       async *readings(): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
         if (cost > run.grant.budget.records) {

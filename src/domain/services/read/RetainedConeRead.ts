@@ -1,10 +1,11 @@
 import GrantLimitedContinuedCoverage from '../../api/GrantLimitedContinuedCoverage.ts';
 import PageSizeContinuedCoverage from '../../api/PageSizeContinuedCoverage.ts';
+import RetentionStoreOpenError from '../../errors/RetentionStoreOpenError.ts';
 import Coordinate from '../../api/Coordinate.ts';
 import CompletedObservationReceipt from '../../api/CompletedObservationReceipt.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
-import type OpticReceipt from '../../api/OpticReceipt.ts';
+import OpticReceipt from '../../api/OpticReceipt.ts';
 import type WarpReadGrant from '../../api/WarpReadGrant.ts';
 import type WarpReadRequest from '../../api/WarpReadRequest.ts';
 import type CryptoPort from '../../../ports/CryptoPort.ts';
@@ -13,6 +14,7 @@ import { hexEncode, textEncode } from '../../utils/bytes.ts';
 import ObservationAdmitted from '../custody/ObservationAdmitted.ts';
 import ObservationBindings from '../custody/ObservationBindings.ts';
 import ObservationBudget from '../custody/ObservationBudget.ts';
+import type ObservationAttempt from '../custody/ObservationAttempt.ts';
 import type ObservationCustodyService from '../custody/ObservationCustodyService.ts';
 import type ObservationDependency from '../custody/ObservationDependency.ts';
 import ObservationDependencyClaim from '../custody/ObservationDependencyClaim.ts';
@@ -35,6 +37,18 @@ type RetainedRun = {
   readonly execution: OpticExecution;
 };
 
+type ActiveRead = {
+  readonly iterator: ReturnType<OpticExecution['readings']>;
+  readonly first: IteratorResult<OpticAnswer, OpticReceipt>;
+  readonly cancelled: () => boolean;
+};
+
+type Reservation = {
+  readonly custody: ObservationCustodyService;
+  readonly attempt: ObservationAttempt;
+  readonly dependencies: readonly ObservationDependency[];
+};
+
 /** Prepares custody before yielding a cone reading and settles one Coordinate per completed page. */
 export default class RetainedConeRead {
   readonly #open: () => Promise<ObservationCustodyService>;
@@ -48,7 +62,7 @@ export default class RetainedConeRead {
   }
 
   execution(run: RetainedRun): OpticExecution {
-    const execution = run.execution;
+    const { execution } = run;
     return {
       readings: cancelled => this.#readings(run, cancelled),
       cancelled: () => execution.cancelled(),
@@ -61,43 +75,60 @@ export default class RetainedConeRead {
     const iterator = run.execution.readings(cancelled);
     try {
       const first = await iterator.next();
-      if (first.done && !(first.value instanceof CompletedObservationReceipt)) { return first.value; }
-      return yield* this.#retain(run, first, iterator, cancelled);
+      if (first.done === true && !(first.value instanceof CompletedObservationReceipt)) { return first.value; }
+      const active = { first, iterator, cancelled };
+      const reservation = await this.#reserve(run, first);
+      if (reservation instanceof OpticReceipt) { return reservation; }
+      return yield* this.#retain(run, active, reservation);
     } finally {
       await iterator.return(run.execution.cancelled());
     }
   }
 
-  async *#retain(run: RetainedRun, first: IteratorResult<OpticAnswer, OpticReceipt>, iterator: ReturnType<OpticExecution['readings']>, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
-    const dependencies = first.done ? [] : this.#record.dependencies(first.value);
+  async #reserve(run: RetainedRun, first: ActiveRead['first']): Promise<Reservation | OpticReceipt> {
+    const dependencies = first.done === true ? [] : this.#record.dependencies(first.value);
     const claim = await ObservationDependencyClaim.of(this.#crypto, dependencies);
-    const custody = await this.#open();
+    let custody: ObservationCustodyService;
+    try {
+      custody = await this.#open();
+    } catch (error) {
+      if (error instanceof RetentionStoreOpenError) { return run.execution.failed(error.code); }
+      throw error;
+    }
     const admission = await custody.begin(await this.#bindings(run, claim));
     if (!(admission instanceof ObservationAdmitted)) { return run.execution.failed('retention-reservation-failed'); }
+    return { custody, attempt: admission.attempt, dependencies };
+  }
+
+  async *#retain(run: RetainedRun, active: ActiveRead, reservation: Reservation): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
+    const { custody, attempt, dependencies } = reservation;
     let settled = false;
     try {
-      const prepared = await custody.prepare(admission.attempt, { dependencies: dependencyStream(dependencies) });
+      const prepared = await custody.prepare(attempt, { dependencies: dependencyStream(dependencies) });
       if (!(prepared instanceof ObservationPrepared)) { return run.execution.failed('retention-preparation-failed'); }
-      if (cancelled()) { return run.execution.cancelled(); }
       const readings: string[] = [];
-      let next = first;
-      while (!next.done) {
-        readings.push(hexEncode(this.#record.encode(next.value)));
-        yield next.value;
-        if (cancelled()) { return run.execution.cancelled(); }
-        next = await iterator.next();
-      }
-      const receipt = next.value;
-      if (cancelled()) { return run.execution.cancelled(); }
+      const receipt = yield* this.#collect(run, active, readings);
       if (!(receipt instanceof CompletedObservationReceipt)) { return receipt; }
       const core = observationCore(run.request, receipt, readings);
-      const retained = await custody.settle(admission.attempt, { core, publication: null });
+      const retained = await custody.settle(attempt, { core, publication: null });
       if (!(retained instanceof RetainedObservation)) { return run.execution.failed('retention-settlement-failed'); }
       settled = true;
       return new CompletedObservationReceipt({ ...receipt, coordinate: Coordinate.parse(retained.coordinate.toString()) });
     } finally {
-      if (!settled) { await custody.cancel(admission.attempt); }
+      if (!settled) { await custody.cancel(attempt); }
     }
+  }
+
+  async *#collect(run: RetainedRun, active: ActiveRead, readings: string[]): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
+    let next = active.first;
+    while (!active.cancelled()) {
+      if (next.done === true) { return next.value; }
+      readings.push(hexEncode(this.#record.encode(next.value)));
+      yield next.value;
+      if (active.cancelled()) { break; }
+      next = await active.iterator.next();
+    }
+    return run.execution.cancelled();
   }
 
   async #bindings(run: RetainedRun, dependencies: ObservationDependencyClaim): Promise<ObservationBindings> {
@@ -113,10 +144,12 @@ export default class RetainedConeRead {
   }
 }
 
+// The custody port consumes an async iterable even when one reading supplies all dependencies.
+// eslint-disable-next-line @typescript-eslint/require-await
 async function* dependencyStream(dependencies: readonly ObservationDependency[]) { yield* dependencies; }
 
 function targetOf(request: WarpReadRequest) {
-  const aperture = request.aperture;
+  const { aperture } = request;
   return {
     graph: request.graph, strandId: request.strandId, question: request.question,
     subject: request.subject, key: request.key, edge: request.edge, revision: request.revision,
@@ -127,7 +160,7 @@ function targetOf(request: WarpReadRequest) {
 }
 
 function observationCore(request: WarpReadRequest, receipt: CompletedObservationReceipt, encodedReadings: readonly string[]): ObservationReceiptCore {
-  const coverage = receipt.coverage;
+  const { coverage } = receipt;
   const pageEnd = coverage instanceof PageSizeContinuedCoverage ? { kind: 'page-size', records: coverage.pageSize.records }
     : coverage instanceof GrantLimitedContinuedCoverage ? { kind: 'grant-limit', records: coverage.recordLimit }
     : { kind: 'complete' };
