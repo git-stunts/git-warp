@@ -8,6 +8,7 @@ import ReadBudget from './ReadBudget.ts';
 import TraversalAperture from './TraversalAperture.ts';
 
 type WarpReadRequestFields = {
+  readonly retention?: 'coordinate' | null;
   readonly strandId?: string | null;
   readonly contentId?: string | null;
   readonly graph: string;
@@ -127,6 +128,7 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
  * `question` as well as on the target.
  */
 export default class WarpReadRequest {
+  readonly retention: 'coordinate' | null;
   /** The issued strand being read, or null for the parent Warp. */
   readonly strandId: string | null;
   readonly contentId: string | null;
@@ -157,6 +159,10 @@ export default class WarpReadRequest {
     validateRevision(revision, aperture);
     this.contentId = capturedContentId(fields);
     this.strandId = fields.strandId == null ? null : requireStrandId(fields.strandId);
+    this.retention = fields.retention ?? null;
+    if (this.retention !== null && this.retention !== 'coordinate') {
+      throw new WarpReadRequestError('Unrecognized read retention request');
+    }
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;

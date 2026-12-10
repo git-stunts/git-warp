@@ -56,6 +56,7 @@ const LABEL_RESTRICTED_GRANT = 'access-denied: traversal grants restricted by ed
 const APERTURE_NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
 
 export type ConeReadRequest = {
+  readonly retention?: 'coordinate';
   readonly observer: ObserverIdentity;
   readonly purpose: Purpose;
   readonly budget: ReadBudget | null;
@@ -141,6 +142,9 @@ export default class ConeReadExecutor {
     const grant = await this.#authorized(admitted, admitted.resumed === null ? null : admitted.resumed.spent);
     if (grant instanceof OpticReceipt) {
       return new OpticObservation(grant, onSettled);
+    }
+    if (admitted.request.retention === 'coordinate') {
+      return new OpticObservation(admitted.receipt.failed('retention-unavailable'), onSettled);
     }
     return await this.#granted({ ...admitted, grant }, onSettled);
   }
@@ -280,7 +284,7 @@ export default class ConeReadExecutor {
   #fixed(asked: ConeReadRequest, question: AnswerableQuestion): WarpReadRequest {
     const { observer, purpose, budget } = asked;
     const target = readQuestionTarget(question);
-    return new WarpReadRequest({ graph: this.#graph, strandId: this.#strandId, observer, purpose, question: question.name, ...target, budget });
+    return new WarpReadRequest({ graph: this.#graph, strandId: this.#strandId, retention: asked.retention ?? null, observer, purpose, question: question.name, ...target, budget });
   }
 
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {

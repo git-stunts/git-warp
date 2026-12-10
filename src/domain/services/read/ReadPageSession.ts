@@ -72,6 +72,7 @@ export default abstract class ReadPageSession {
     const first = this.request;
     return request.graph === first.graph
       && request.strandId === first.strandId
+      && request.retention === first.retention
       && request.question === first.question
       && request.subject === first.subject
       && TraversalAperture.same(request.aperture, first.aperture)
