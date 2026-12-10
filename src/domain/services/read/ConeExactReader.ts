@@ -1,3 +1,6 @@
+import ContentQuestion from '../../api/ContentQuestion.ts';
+import type { OpticAnswer } from '../../api/OpticAnswer.ts';
+import { readConeContent, type OpenCapturedContent } from './ConeContentReader.ts';
 import EdgeQuestion from '../../api/EdgeQuestion.ts';
 import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
 import NodeQuestion from '../../api/NodeQuestion.ts';
@@ -16,7 +19,7 @@ import { createStateReader } from '../state/StateReader.ts';
 import { edgeVisible } from '../state/StateSerializer.ts';
 
 /** The question kinds that one exact read answers with exactly one reading. */
-export type ExactQuestion = NodeQuestion | NodePropertyQuestion | EdgeQuestion;
+export type ExactQuestion = ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion;
 
 const NODE_RECORDS = 1;
 
@@ -28,18 +31,20 @@ const NODE_RECORDS = 1;
 export default class ConeExactReader {
   /** Whether a question is one this reader answers. */
   static answers(question: OpticQuestion): question is ExactQuestion {
-    return question instanceof NodeQuestion || question instanceof NodePropertyQuestion || question instanceof EdgeQuestion;
+    return question instanceof ContentQuestion || question instanceof NodeQuestion || question instanceof NodePropertyQuestion || question instanceof EdgeQuestion;
   }
 
   /** The records the answer reads: the node's record, or the edge's record and its endpoints'. */
   static cost(question: ExactQuestion): number {
+    if (question instanceof ContentQuestion) { return ConeExactReader.cost(question.owner); }
     if (question instanceof EdgeQuestion) {
       return endpointIds(question).length + 1;
     }
     return NODE_RECORDS;
   }
 
-  static async answer(question: ExactQuestion, scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<OpticReading | OpticEdgeReading> {
+  static async answer(question: ExactQuestion, scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis; readonly openContent: OpenCapturedContent }): Promise<OpticAnswer> {
+    if (question instanceof ContentQuestion) { return await readConeContent(question, scope); }
     if (question instanceof EdgeQuestion) {
       return await edgeReading(question, scope);
     }

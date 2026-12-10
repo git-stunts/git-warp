@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Content reads
+
+Optic reads node and edge content metadata. Each attachment stream checks current permission for the captured content identity before accessing storage.
+
 ### Release notes
 
 v21.0.0 ships with one capacity limit, one known write failure and one support policy

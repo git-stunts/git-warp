@@ -319,6 +319,12 @@ The effective aperture combines the requested question with current policy and
 the observer's admitted rights. Generated Wesley queries must declare a typed
 purpose; schema omission fails closed.
 
+An attachment metadata read captures the attachment identity. Each time the
+caller opens its byte stream, check the observer's current permission for that
+captured attachment before reading any payload bytes. If access was revoked
+after the metadata read, refuse the open. An authorized open reads the captured
+attachment even if the owner has since acquired different content.
+
 Question changes always create new observations. Observer or purpose changes
 cannot reuse the old standpoint. A permitted coarsening requires a checked
 policy relation proving the newly released information is no finer than the

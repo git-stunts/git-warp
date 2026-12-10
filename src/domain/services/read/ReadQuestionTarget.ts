@@ -1,3 +1,4 @@
+import ContentQuestion from '../../api/ContentQuestion.ts';
 import type EdgeQuestion from '../../api/EdgeQuestion.ts';
 import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type { EdgeIntentFields } from '../../api/Intent.ts';
@@ -15,7 +16,7 @@ export type ReadQuestionTarget = {
 };
 
 /** A question the cone read executor answers. */
-export type AnswerableQuestion = NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
+export type AnswerableQuestion = ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
 
 /**
  * The target an answerable question names. An edges-around question names only its centre
@@ -23,6 +24,10 @@ export type AnswerableQuestion = NodeQuestion | NodePropertyQuestion | EdgeQuest
  * names its origin and its whole aperture, so the boundary decides everything it may reach.
  */
 export default function readQuestionTarget(question: AnswerableQuestion): ReadQuestionTarget {
+  return targetOfOwner(question instanceof ContentQuestion ? question.owner : question);
+}
+
+function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): ReadQuestionTarget {
   if (question instanceof NodePropertyQuestion) {
     return { subject: question.subject, key: question.key, edge: null, aperture: null };
   }

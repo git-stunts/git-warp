@@ -1,9 +1,10 @@
+import reportUnseenReadDefect from './reportUnseenReadDefect.ts';
+import type { OpticAnswer } from '../../api/OpticAnswer.ts';
+import type { OpenCapturedContent } from './ConeContentReader.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
 import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
-import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import OpticObservation, { type OpticExecution } from '../../api/OpticObservation.ts';
-import type OpticReading from '../../api/OpticReading.ts';
 import OpticReceipt from '../../api/OpticReceipt.ts';
 import type OpticQuestion from '../../api/OpticQuestion.ts';
 import type ObserverIdentity from '../../api/ObserverIdentity.ts';
@@ -74,6 +75,7 @@ type AdmissionRead = {
 type GrantedRead = AdmissionRead & { readonly grant: ReadGrant };
 
 type ExactRun = {
+  readonly openContent: OpenCapturedContent;
   readonly request: WarpReadRequest;
   readonly question: ExactQuestion;
   readonly grant: ReadGrant;
@@ -88,6 +90,7 @@ type ExactRun = {
  * authorizes the first page's basis identity and keeps reading the same root.
  */
 export default class ConeReadExecutor {
+  readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
   readonly #graph: string;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #cone: () => Promise<ConeLaneBasis>;
@@ -97,12 +100,14 @@ export default class ConeReadExecutor {
 
   /** `logger` hears defects on reads nobody iterates (#1052); without one they are not reported. */
   constructor(fields: {
+    readonly openContent?: (request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>;
     readonly graph: string;
     readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
     readonly cone: () => Promise<ConeLaneBasis>;
     readonly captureTraversal?: () => Promise<CapturedConeBasis>;
     readonly logger?: LoggerPort;
   }) {
+    this.#openContent = fields.openContent;
     this.#graph = fields.graph;
     this.#access = fields.access;
     this.#cone = fields.cone;
@@ -215,7 +220,10 @@ export default class ConeReadExecutor {
       const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture });
       return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
     }
-    return this.#execution({ ...run, question, ...opened });
+    return this.#execution({ ...run, question, ...opened, openContent: (handle) => {
+      if (!this.#openContent) { throw new OpticQuestionError('Content streams are unavailable'); }
+      return this.#openContent(request, handle);
+    } });
   }
 
   /** What one page needs under `grant`, the grant access gave this read: the first one, or a resume's new one. */
@@ -223,7 +231,7 @@ export default class ConeReadExecutor {
     const { question, grant, receipt, first } = page;
     return {
       pageSize: question.pageSize, grant: grant.budget, sessions: this.#sessions, receipt,
-      reportDefect: (error: Error) => { this.#reportDefect(first, error); },
+      reportDefect: (error: Error) => { reportUnseenReadDefect(this.#logger, first, error); },
     };
   }
 
@@ -289,8 +297,8 @@ export default class ConeReadExecutor {
     return {
       cancelled: () => receipt.cancelled(records, { bytes }),
       failed: (cause: string) => receipt.failed(cause, { records }),
-      reportDefect: (error: Error) => { this.#reportDefect(run.request, error); },
-      async *readings(): AsyncGenerator<OpticReading | OpticEdgeReading, OpticReceipt, undefined> {
+      reportDefect: (error: Error) => { reportUnseenReadDefect(this.#logger, run.request, error); },
+      async *readings(): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
         if (cost > run.grant.budget.records) {
           return receipt.exhausted(records);
         }
@@ -309,15 +317,10 @@ export default class ConeReadExecutor {
     };
   }
 
-  #reportDefect(request: WarpReadRequest, error: Error): void {
-    this.#logger.error('A read nobody iterated failed with a defect; its receipt says observation-failed', {
-      error, graph: request.graph, observer: request.observer.toString(), purpose: request.purpose.toString(), question: request.question,
-    });
-  }
 }
 
 /** The exact answer, or a failed receipt when the store reports a known operational failure. */
-async function exactReading(run: ExactRun): Promise<OpticReading | OpticEdgeReading | OpticReceipt> {
+async function exactReading(run: ExactRun): Promise<OpticAnswer | OpticReceipt> {
   try {
     return await ConeExactReader.answer(run.question, run);
   } catch (error) {
