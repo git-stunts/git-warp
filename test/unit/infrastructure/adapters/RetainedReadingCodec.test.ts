@@ -9,7 +9,8 @@ import OpticEdgeReading from '../../../../src/domain/api/OpticEdgeReading.ts';
 import RegisterPlurality from '../../../../src/domain/api/RegisterPlurality.ts';
 import EntityAdmissionOrigin from '../../../../src/domain/types/EntityAdmissionOrigin.ts';
 import ObservationDependency from '../../../../src/domain/services/custody/ObservationDependency.ts';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import type OpticObservation from '../../../../src/domain/api/OpticObservation.ts';
 import OpticReading from '../../../../src/domain/api/OpticReading.ts';
 import ImmutableBytes from '../../../../src/domain/services/snapshot/ImmutableBytes.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../../src/application/RuntimeHostNodeDefaults.ts';
@@ -54,12 +55,13 @@ it('pins only the captured attachment tree and retains absent content distinctly
   const owner = new ContentOwner({ kind: 'node', subject: 'doc' });
   const oid = 'a'.repeat(40);
   const id = new AssetHandle({ codec: 'cbor', oid }).toString();
-  const attachment = new ContentAttachment({ id, mime: 'text/plain', size: 5, owner: owner.descriptor,
-    open: () => { throw new Error('retaining metadata must not open attachment bytes'); } });
+  const open = vi.fn<() => OpticObservation<Uint8Array>>();
+  const attachment = new ContentAttachment({ id, mime: 'text/plain', size: 5, owner: owner.descriptor, open });
   const present = new OpticContentReading(owner, attachment, []);
   const absent = new OpticContentReading(owner, null, []);
   expect(codec.decode(retained.encode(present))).toMatchObject({ attachment: { id, size: 5 }, owner: owner.descriptor });
   expect(retained.dependencies(present)).toEqual([new ObservationDependency('tree', oid)]);
   expect(codec.decode(retained.encode(absent))).toMatchObject({ attachment: null, owner: owner.descriptor });
   expect(retained.dependencies(absent)).toEqual([]);
+  expect(open).not.toHaveBeenCalled();
 });
