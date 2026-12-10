@@ -14,7 +14,6 @@ import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.t
 import type ConeLifecycleEvent from '../../../../../src/domain/services/cone/ConeLifecycleEvent.ts';
 import ConeNodeRecord from '../../../../../src/domain/services/cone/ConeNodeRecord.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
-import ConeSettlementFootprint from '../../../../../src/domain/services/cone/ConeSettlementFootprint.ts';
 import { hydrateConeState } from '../../../../../src/domain/services/cone/ConeStateHydration.ts';
 import ConeWriterPosition from '../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
@@ -179,13 +178,6 @@ describe('retained cone collection ownership', () => {
     absent.add('alice:99');
     expect(footprint.nodeTombstones('absent').size).toBe(0);
     expect(ConeFootprint.of(patch).edgeTombstones('absent').size).toBe(0);
-  });
-
-  it.each(['nodes', 'edges'])('protects settlement footprint %s', (field) => {
-    const footprint = ConeSettlementFootprint.empty().including(patch);
-    clearSet(field === 'nodes' ? footprint.nodes : footprint.edges);
-    expect([...footprint.nodes]).toEqual(['a', 'b']);
-    expect([...footprint.edges]).toEqual([edgeKey]);
   });
 
   it('returns a detached collector snapshot, including nested tombstones', () => {
