@@ -139,4 +139,5 @@ it('charges only delivered bytes when cancellation wins during chunk handoff', a
   release.resolve();
   expect(await pending).toMatchObject({ done: true });
   expect(await stopping).toMatchObject({ status: 'cancelled', bytes: 1 });
+  expect(await streams.open(request, 'asset').receipt).toMatchObject({ status: 'completed', bytes: 2 });
 });
