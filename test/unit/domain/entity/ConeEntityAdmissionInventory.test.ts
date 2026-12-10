@@ -1,3 +1,6 @@
+import MeteredAdmissionInventory from '../../../../src/domain/entity/MeteredAdmissionInventory.ts';
+import ReadMeter from '../../../../src/domain/services/read/ReadMeter.ts';
+import ReadBudgetStop from '../../../../src/domain/services/read/ReadBudgetStop.ts';
 import { describe, expect, it } from 'vitest';
 import type PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
@@ -180,4 +183,25 @@ it('quotes the refill cost before a read and proves exhaustion from the captured
   expect(refills).toBe(4);
   expect(merge.nextReadCost).toBe(0);
   expect(await merge.next()).toBeNull();
+});
+
+it('charges writer tallies and heads separately and retains paid reads across grants', async () => {
+  const store = new InMemoryConeRecordStore();
+  const history = twoWriterHistory();
+  const basis = basisOf(await folded(store, history), ['alice', 'bob']);
+  const cursor = new MeteredAdmissionInventory(new ConeReader(store), basis);
+  const small = new ReadMeter(1);
+  expect(await cursor.next(small)).toBeInstanceOf(ReadBudgetStop);
+  expect(small.spent).toBe(0);
+  const tallies = new ReadMeter(2);
+  expect(await cursor.next(tallies)).toBeInstanceOf(ReadBudgetStop);
+  expect(tallies.spent).toBe(2);
+  const heads = new ReadMeter(2);
+  expect(await cursor.next(heads)).toEqual(scanned(history)[0]);
+  expect(heads.spent).toBe(2);
+  const rest = new ReadMeter(4);
+  const remaining = [];
+  while (cursor.hasRemaining) { remaining.push(await cursor.next(rest)); }
+  expect(remaining).toEqual(scanned(history).slice(1));
+  expect(rest.spent).toBe(4);
 });
