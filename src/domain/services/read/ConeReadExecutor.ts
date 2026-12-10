@@ -167,17 +167,26 @@ export default class ConeReadExecutor {
     }
     const cone = await this.#openCone(receipt, onSettled);
     if (cone instanceof OpticObservation) { return cone; }
-    const capture = run.capture instanceof StrandTraversalCapture ? await run.capture.resolve() : run.capture;
-    const published = capture === null ? await cone.writePremise() : await cone.storedCapture(capture);
-    if (published instanceof ConeObstruction) {
-      return new OpticObservation(receipt.failed(coneObstructionFailure(published).reason), onSettled);
-    }
-    const stored = published instanceof ConeWritePremise ? published.stored : published;
+    const stored = await this.#storedBasis(cone, run);
+    if (stored instanceof OpticReceipt) { return new OpticObservation(stored, onSettled); }
     const execution = isZeroDepthTraversal(question) ? {
       async *readings() { return receipt.completed(0); },
       cancelled: () => receipt.cancelled(0), failed: (cause: string) => receipt.failed(cause),
     } : this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
     return new OpticObservation(this.#retention.execution({ ...run, execution, basis: stored.revision }), onSettled);
+  }
+
+  async #storedBasis(cone: ConeLaneBasis, run: GrantedRead) {
+    try {
+      const capture = run.capture instanceof StrandTraversalCapture ? await run.capture.resolve() : run.capture;
+      const result = capture === null ? await cone.writePremise() : await cone.storedCapture(capture);
+      if (result instanceof ConeObstruction) { return run.receipt.failed(coneObstructionFailure(result).reason); }
+      return result instanceof ConeWritePremise ? result.stored : result;
+    } catch (error) {
+      const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+      if (cause === null) { throw error; }
+      return run.receipt.failed(cause);
+    }
   }
 
   async #admit(asked: ConeReadRequest, question: AnswerableQuestion): Promise<AdmissionRead | OpticReceipt> {
