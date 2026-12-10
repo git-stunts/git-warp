@@ -1,3 +1,7 @@
+import StructuralObserver from '../../../../../src/domain/api/StructuralObserver.ts';
+import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequenceQuestion.ts';
+import Reading from '../../../../../src/domain/api/Reading.ts';
+import { createManyObserver } from '../../../../../src/domain/api/ObserverRuntime.ts';
 import { describe, expect, it } from 'vitest';
 import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import CancelledObservationReceipt from '../../../../../src/domain/api/CancelledObservationReceipt.ts';
@@ -54,6 +58,37 @@ describe('ConeReadExecutor', () => {
   const purpose = Purpose.of('audit', 'investigation', 1);
   const defaultBudget = ReadBudget.of({ records: 5, bytes: 4096, work: 10 });
   const grant = new WarpReadGrant({ authority: 'auth-1', budget: defaultBudget });
+
+  it('folds only matching traces from a mixed in-memory graph', async () => {
+    const ample = new WarpReadGrant({ authority: 'graph', budget: ReadBudget.of({ records: 64, bytes: 8192, work: 64 }) });
+    const { feed, executor } = createFixture(ample);
+    feed.append('alice', [
+      new NodeAdd('task:a', new Dot('alice', 1)),
+      new NodeAdd('other', new Dot('alice', 2)),
+    ]);
+    const question = StructuralObserver.fold({
+      id: 'tasks.count', version: 1, purpose, match: 'task:*', expose: [], distinctions: [],
+      initial: () => 0, update: (count: number) => count + 1, emit: count => count,
+    });
+    const result = await executor.read({ observer, purpose, budget: null, question });
+    const answers = [];
+    for await (const answer of result) { answers.push(answer); }
+    expect(answers).toMatchObject([{ value: 1 }]);
+    expect(await result.receipt).toMatchObject({ status: 'completed' });
+  });
+
+  it('decodes property targets in declaration order against one captured basis', async () => {
+    const { feed, executor } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('item', new Dot('alice', 1)), new NodePropSet('item', 'title', 'first')]);
+    const sequence = createManyObserver({ id: 'items.titles', purpose, version: 1 }, () => [
+      Reading.property({ subject: 'item', key: 'title' }), Reading.property({ subject: 'missing', key: 'title' }),
+    ], value => typeof value === 'string' ? value.toUpperCase() : null);
+    const result = await executor.read({ observer, purpose, budget: null, question: new WitnessSequenceQuestion(sequence) });
+    const answers = [];
+    for await (const answer of result) { answers.push(answer); }
+    expect(answers).toMatchObject([{ value: 'FIRST', present: true }, { value: null, present: false }]);
+    expect(await result.receipt).toMatchObject({ status: 'completed', records: 2 });
+  });
 
   it('reports refused when access is denied by WarpAccessDenied', async () => {
     const { executor } = createFixture(new WarpAccessDenied('unauthorized'));
