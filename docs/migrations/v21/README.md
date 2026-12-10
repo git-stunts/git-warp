@@ -180,8 +180,9 @@ this representation, not a claim that persisted formats cannot be reverted.
 v21 removes the v20 write, strand and settlement capabilities of `Runtime`
 and `Lane` ([#1054](https://github.com/git-stunts/git-warp/issues/1054)).
 Open a `Warp` for the graph. Choose a writer for writes and an observer
-and purpose for reads. The [newcomer todo integration test](../../../test/integration/application/Runtime.newcomerTodo.integration.test.ts)
-shows both paths, including a fresh reader after the writer closes.
+and purpose for reads. A fresh reader can reopen the same graph after the
+writer closes and read the committed property through an observer-bound Optic.
+See the [Optic read examples](../../topics/optic-reads.md).
 
 | v20 | v21 |
 | --- | --- |
