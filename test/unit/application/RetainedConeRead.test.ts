@@ -1,10 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ObserverIdentity, OpticReading, Purpose, ReadBudget, WarpReadGrant } from '../../../index.ts';
 import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
+import { intent } from '../../../advanced.ts';
+import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
 import RetainedConeRead from '../../../src/domain/services/read/RetainedConeRead.ts';
 import ObservationReceipts from '../../../src/domain/services/read/ObservationReceipts.ts';
 import nodeCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
-import { composed, disposeWarpFixtures, git, repository } from '../../helpers/WarpWriteFixture.ts';
+import { composed, disposeWarpFixtures, git, GRAPH, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
 
@@ -45,7 +47,9 @@ it('propagates a custody-open defect and delegates failure, cancellation and def
 
 it.each(['before delivery', 'after delivery'])('releases a prepared attempt when cancelled %s', async phase => {
   const path = await repository();
-  const storedBasis = git(path, ['write-tree']);
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.node.add({ subject: 'todo' })));
+  const storedBasis = git(path, ['rev-parse', buildConeHeadRef(GRAPH)]);
   const product = await composed(path);
   try {
     const custody = await product.openCustody();
