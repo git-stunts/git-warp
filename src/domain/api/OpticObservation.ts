@@ -94,8 +94,7 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
       const readings = execution.readings(() => this.#terminal !== null);
       this.#readings = readings;
       let next = await readings.next();
-      while (this.#shouldYield(next)) {
-        execution.delivered?.(next.value);
+      while (this.#acceptDelivery(execution, next)) {
         yield next.value;
         next = await readings.next();
       }
@@ -115,8 +114,10 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
     return this.#terminal === null ? this.#execution : null;
   }
 
-  #shouldYield(next: IteratorResult<Value, OpticReceipt>): next is IteratorYieldResult<Value> {
-    return next.done !== true && this.#terminal === null;
+  #acceptDelivery(execution: OpticExecution<Value>, next: IteratorResult<Value, OpticReceipt>): next is IteratorYieldResult<Value> {
+    if (next.done === true || this.#terminal !== null) { return false; }
+    execution.delivered?.(next.value);
+    return true;
   }
 
   #finishCompleted(next: IteratorResult<Value, OpticReceipt>): void {
