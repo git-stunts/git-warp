@@ -1,6 +1,5 @@
 import OpticObservation from '../domain/api/OpticObservation.ts';
 import WarpReadRequest from '../domain/api/WarpReadRequest.ts';
-import ObservationReceipts from '../domain/services/read/ObservationReceipts.ts';
 import type AssetStoragePort from '../ports/AssetStoragePort.ts';
 import type WarpAccessPort from '../ports/WarpAccessPort.ts';
 import CapturedContentExecution from './CapturedContentExecution.ts';
@@ -19,12 +18,13 @@ export default class ObservedContentStreams {
 
   open(metadata: WarpReadRequest, handle: string): OpticObservation<Uint8Array> {
     const request = new WarpReadRequest({ ...metadata, question: 'content.open/v1', contentId: handle });
-    if (this.#closed) {
-      return new OpticObservation<Uint8Array>(new ObservationReceipts(request).refused('warp-closed'));
-    }
-    const execution = new CapturedContentExecution({ request, handle }, this.#access, this.#storage);
+    const start = (): boolean => {
+      if (this.#closed) { return false; }
+      this.#active.add(stream);
+      return true;
+    };
+    const execution = new CapturedContentExecution({ request, handle, start }, this.#access, this.#storage);
     const stream = new OpticObservation<Uint8Array>(execution, () => this.#active.delete(stream));
-    this.#active.add(stream);
     return stream;
   }
 

@@ -17,9 +17,11 @@ export default class CapturedContentExecution implements OpticExecution<Uint8Arr
   readonly #handle: AssetHandle;
   readonly #access: WarpAccessPort;
   readonly #storage: AssetStoragePort;
+  readonly #start: () => boolean;
   #bytes = 0;
 
-  constructor({ request, handle }: { request: WarpReadRequest; handle: string }, access: WarpAccessPort, storage: AssetStoragePort) {
+  constructor({ request, handle, start }: { request: WarpReadRequest; handle: string; start: () => boolean }, access: WarpAccessPort, storage: AssetStoragePort) {
+    this.#start = start;
     this.#request = request;
     this.#receipts = new ObservationReceipts(request);
     this.#handle = new AssetHandle(handle);
@@ -28,6 +30,7 @@ export default class CapturedContentExecution implements OpticExecution<Uint8Arr
   }
 
   async *readings(cancelled: () => boolean): AsyncGenerator<Uint8Array, OpticReceipt, undefined> {
+    if (!this.#start()) { return this.#receipts.refused('warp-closed'); }
     const grant = await this.#access.authorizeRead(this.#request);
     if (!(grant instanceof WarpReadGrant)) {
       const cause = grant instanceof WarpAccessDenied ? grant.cause : 'the access boundary gave no grant';

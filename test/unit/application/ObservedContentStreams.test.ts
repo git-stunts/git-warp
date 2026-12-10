@@ -1,0 +1,70 @@
+import { expect, it, vi } from 'vitest';
+import { CasError } from '@git-stunts/git-cas';
+import { ObserverIdentity, Purpose, ReadBudget, WarpAccessDenied, WarpReadGrant } from '../../../index.ts';
+import ObservedContentStreams from '../../../src/application/ObservedContentStreams.ts';
+import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
+import type AssetStoragePort from '../../../src/ports/AssetStoragePort.ts';
+import { TestAccess } from '../../helpers/WarpWriteFixture.ts';
+
+const budget = ReadBudget.of({ records: 1, bytes: 2, work: 1 });
+const request = new WarpReadRequest({
+  graph: 'test', observer: ObserverIdentity.of('person', 'reader'), purpose: Purpose.of('attachment', 'display', 1),
+  question: 'node.content/v1', subject: 'node', key: null, budget,
+});
+const grant = new WarpReadGrant({ authority: 'read', budget });
+
+function fixture(open: AssetStoragePort['open']) {
+  const access = new TestAccess();
+  const authorize = vi.spyOn(access, 'authorizeRead').mockResolvedValue(grant);
+  return { streams: new ObservedContentStreams({ stage: vi.fn(), open }, access), authorize };
+}
+
+it('checks a dormant open against shutdown before starting authorization', async () => {
+  const { streams, authorize } = fixture(vi.fn());
+  const dormant = streams.open(request, 'asset');
+  await streams.close();
+  expect(await dormant.receipt).toMatchObject({ status: 'refused', cause: 'warp-closed' });
+  expect(authorize).not.toHaveBeenCalled();
+});
+
+it('quiesces an in-flight grant without opening storage after cancellation', async () => {
+  const open = vi.fn();
+  const { streams, authorize } = fixture(open);
+  const started = Promise.withResolvers<void>();
+  const allowed = Promise.withResolvers<WarpReadGrant>();
+  authorize.mockImplementation(async () => { started.resolve(); return await allowed.promise; });
+  const source = streams.open(request, 'asset');
+  const outcome = source.receipt;
+  await started.promise;
+  const closed = streams.close();
+  allowed.resolve(grant);
+  await closed;
+  expect(await outcome).toMatchObject({ status: 'cancelled', bytes: 0 });
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('accounts for bytes before budget exhaustion and for operational storage failures', async () => {
+  const { streams } = fixture(async function* () {
+    yield Uint8Array.of(1);
+    yield Uint8Array.of(2, 3);
+  });
+  expect(await streams.open(request, 'asset').receipt).toMatchObject({ status: 'budget-exhausted', bytes: 1 });
+  const failed = fixture(async function* () {
+    yield Uint8Array.of(1);
+    throw new CasError('missing', 'NOT_FOUND');
+  });
+  expect(await failed.streams.open(request, 'asset').receipt).toMatchObject({ status: 'failed', bytes: 1 });
+});
+
+it('refuses before storage and exposes unexpected storage defects to the consumer', async () => {
+  const open = vi.fn(async function* () { yield Uint8Array.of(1); throw new Error('storage defect'); });
+  const { streams, authorize } = fixture(open);
+  authorize.mockResolvedValueOnce(new WarpAccessDenied('revoked'));
+  expect(await streams.open(request, 'asset').receipt).toMatchObject({ status: 'refused', bytes: 0 });
+  expect(open).not.toHaveBeenCalled();
+  const stream = streams.open(request, 'asset');
+  const iterator = stream[Symbol.asyncIterator]();
+  expect(await iterator.next()).toMatchObject({ done: false, value: Uint8Array.of(1) });
+  await expect(iterator.next()).rejects.toThrow('storage defect');
+  expect(await stream.receipt).toMatchObject({ status: 'failed', bytes: 1 });
+});
