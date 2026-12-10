@@ -7,7 +7,7 @@ import type WarpReadGrant from '../../api/WarpReadGrant.ts';
 import type WarpReadRequest from '../../api/WarpReadRequest.ts';
 import type CryptoPort from '../../../ports/CryptoPort.ts';
 import { canonicalStringify } from '../../utils/canonicalStringify.ts';
-import { textEncode } from '../../utils/bytes.ts';
+import { hexEncode, textEncode } from '../../utils/bytes.ts';
 import ObservationAdmitted from '../custody/ObservationAdmitted.ts';
 import ObservationBindings from '../custody/ObservationBindings.ts';
 import ObservationBudget from '../custody/ObservationBudget.ts';
@@ -20,28 +20,30 @@ import ObservationReceiptCore from '../custody/ObservationReceiptCore.ts';
 import RetainedObservation from '../custody/RetainedObservation.ts';
 import { digestOf } from '../custody/observationDigestOf.ts';
 
-type PresenceRun = {
+type ExactRun = {
   readonly request: WarpReadRequest;
   readonly grant: WarpReadGrant;
   readonly basis: string;
   readonly execution: OpticExecution;
 };
 
-/** Presence reads depend only on records in their retained basis. They open no external asset. */
-export default class RetainedPresenceRead {
+/** Node, property and edge reads require only records in their retained basis. */
+export default class RetainedExactRead {
   readonly #open: () => Promise<ObservationCustodyService>;
   readonly #crypto: CryptoPort;
+  readonly #encodeReading: (answer: OpticAnswer) => Uint8Array;
 
-  constructor(open: () => Promise<ObservationCustodyService>, crypto: CryptoPort) {
+  constructor(open: () => Promise<ObservationCustodyService>, crypto: CryptoPort, encodeReading: (answer: OpticAnswer) => Uint8Array) {
     this.#open = open;
     this.#crypto = crypto;
+    this.#encodeReading = encodeReading;
   }
 
-  execution(run: PresenceRun): OpticExecution {
+  execution(run: ExactRun): OpticExecution {
     return { ...run.execution, readings: cancelled => this.#readings(run, cancelled) };
   }
 
-  async *#readings(run: PresenceRun, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
+  async *#readings(run: ExactRun, cancelled: () => boolean): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
     const custody = await this.#open();
     const admission = await custody.begin(await this.#bindings(run));
     if (!(admission instanceof ObservationAdmitted)) { return run.execution.failed('retention-reservation-failed'); }
@@ -50,9 +52,9 @@ export default class RetainedPresenceRead {
       const prepared = await custody.prepare(admission.attempt, { dependencies: noExternalDependencies() });
       if (!(prepared instanceof ObservationPrepared)) { return run.execution.failed('retention-preparation-failed'); }
       if (cancelled()) { return run.execution.cancelled(); }
-      const outcome = yield* capturePresence(run.execution, cancelled);
+      const outcome = yield* captureAnswer(run.execution, cancelled);
       if (!(outcome.receipt instanceof CompletedObservationReceipt) || cancelled()) { return outcome.receipt; }
-      const core = presenceCore(run.request, outcome.receipt, outcome.answer);
+      const core = exactCore(run.request, outcome.receipt, outcome.answer === null ? null : this.#encodeReading(outcome.answer));
       const retained = await custody.settle(admission.attempt, { core, publication: null });
       if (!(retained instanceof RetainedObservation)) { return run.execution.failed('retention-settlement-failed'); }
       settled = true;
@@ -62,7 +64,7 @@ export default class RetainedPresenceRead {
     }
   }
 
-  async #bindings(run: PresenceRun): Promise<ObservationBindings> {
+  async #bindings(run: ExactRun): Promise<ObservationBindings> {
     const { request, grant, basis } = run;
     const authority = await digestOf(this.#crypto, textEncode(grant.authority));
     const target = await digestOf(this.#crypto, textEncode(canonicalStringify(targetOf(request))));
@@ -78,15 +80,15 @@ export default class RetainedPresenceRead {
 async function* noExternalDependencies(): AsyncGenerator<never> { /* The pinned basis supplies every presence record. */ }
 
 function targetOf(request: WarpReadRequest) {
-  return { graph: request.graph, strandId: request.strandId, question: request.question, subject: request.subject, edge: request.edge };
+  return { graph: request.graph, strandId: request.strandId, question: request.question, subject: request.subject, key: request.key, edge: request.edge };
 }
 
-function presenceCore(request: WarpReadRequest, receipt: CompletedObservationReceipt, answer: OpticAnswer | null): ObservationReceiptCore {
-  const outcome = { target: targetOf(request), answer, records: receipt.records, bytes: receipt.bytes, aggregate: receipt.aggregate };
+function exactCore(request: WarpReadRequest, receipt: CompletedObservationReceipt, answer: Uint8Array | null): ObservationReceiptCore {
+  const outcome = { target: targetOf(request), encodedReading: answer === null ? null : hexEncode(answer), records: receipt.records, bytes: receipt.bytes, aggregate: receipt.aggregate };
   return new ObservationReceiptCore({ family: 'observation', variant: 'completed', outcome: textEncode(canonicalStringify(outcome)) });
 }
 
-async function* capturePresence(execution: OpticExecution, cancelled: () => boolean) {
+async function* captureAnswer(execution: OpticExecution, cancelled: () => boolean) {
   const iterator = execution.readings(cancelled);
   let answer: OpticAnswer | null = null;
   try {

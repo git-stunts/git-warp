@@ -139,7 +139,7 @@ function propMapFromSnapshot(
 }
 
 /** Converts immutable snapshot values back into projection-local values. */
-function propValueFromSnapshot(value: SnapshotPropValue): PropValue {
+export function propValueFromSnapshot(value: SnapshotPropValue): PropValue {
   return propValueFromSnapshotWithSeen(value, new WeakSet<object>());
 }
 

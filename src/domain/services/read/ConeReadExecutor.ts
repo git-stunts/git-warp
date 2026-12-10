@@ -1,6 +1,7 @@
+import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
 import NodeQuestion from '../../api/NodeQuestion.ts';
 import EdgeQuestion from '../../api/EdgeQuestion.ts';
-import type RetainedPresenceRead from './RetainedPresenceRead.ts';
+import type RetainedExactRead from './RetainedExactRead.ts';
 import type { ApiRuntimeContext } from '../../api/ApiRuntimeContext.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
@@ -103,7 +104,7 @@ type ExactRun = {
 export default class ConeReadExecutor {
   readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
   readonly #createId: ApiRuntimeContext['createOpaqueId'] | undefined;
-  readonly #retention: RetainedPresenceRead | undefined;
+  readonly #retention: RetainedExactRead | undefined;
   readonly #graph: string;
   readonly #strandId: string | null;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
@@ -114,7 +115,7 @@ export default class ConeReadExecutor {
 
   /** `logger` hears defects on reads nobody iterates (#1052); without one they are not reported. */
   constructor(fields: {
-    readonly retention?: RetainedPresenceRead;
+    readonly retention?: RetainedExactRead;
     readonly createId?: ApiRuntimeContext['createOpaqueId'];
     readonly openContent?: (request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>;
     readonly graph: string;
@@ -157,7 +158,7 @@ export default class ConeReadExecutor {
 
   async #retained(run: GrantedRead, onSettled?: () => void): Promise<OpticObservation> {
     const { question, receipt } = run;
-    if (!this.#retention || !(question instanceof NodeQuestion || question instanceof EdgeQuestion)) {
+    if (!this.#retention || !(question instanceof NodeQuestion || question instanceof NodePropertyQuestion || question instanceof EdgeQuestion)) {
       return new OpticObservation(receipt.failed('retention-unavailable'), onSettled);
     }
     const cone = await this.#openCone(receipt, onSettled);
