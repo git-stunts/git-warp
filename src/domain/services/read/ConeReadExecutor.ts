@@ -1,3 +1,6 @@
+import NodeQuestion from '../../api/NodeQuestion.ts';
+import EdgeQuestion from '../../api/EdgeQuestion.ts';
+import type RetainedPresenceRead from './RetainedPresenceRead.ts';
 import type { ApiRuntimeContext } from '../../api/ApiRuntimeContext.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
@@ -100,6 +103,7 @@ type ExactRun = {
 export default class ConeReadExecutor {
   readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
   readonly #createId: ApiRuntimeContext['createOpaqueId'] | undefined;
+  readonly #retention: RetainedPresenceRead | undefined;
   readonly #graph: string;
   readonly #strandId: string | null;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
@@ -110,6 +114,7 @@ export default class ConeReadExecutor {
 
   /** `logger` hears defects on reads nobody iterates (#1052); without one they are not reported. */
   constructor(fields: {
+    readonly retention?: RetainedPresenceRead;
     readonly createId?: ApiRuntimeContext['createOpaqueId'];
     readonly openContent?: (request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>;
     readonly graph: string;
@@ -119,6 +124,7 @@ export default class ConeReadExecutor {
     readonly captureTraversal?: () => Promise<TraversalCapture>;
     readonly logger?: LoggerPort;
   }) {
+    this.#retention = fields.retention;
     this.#createId = fields.createId;
     this.#openContent = fields.openContent;
     this.#graph = fields.graph;
@@ -144,9 +150,24 @@ export default class ConeReadExecutor {
       return new OpticObservation(grant, onSettled);
     }
     if (admitted.request.retention === 'coordinate') {
-      return new OpticObservation(admitted.receipt.failed('retention-unavailable'), onSettled);
+      return await this.#retained({ ...admitted, grant }, onSettled);
     }
     return await this.#granted({ ...admitted, grant }, onSettled);
+  }
+
+  async #retained(run: GrantedRead, onSettled?: () => void): Promise<OpticObservation> {
+    const { question, receipt } = run;
+    if (!this.#retention || !(question instanceof NodeQuestion || question instanceof EdgeQuestion)) {
+      return new OpticObservation(receipt.failed('retention-unavailable'), onSettled);
+    }
+    const cone = await this.#openCone(receipt, onSettled);
+    if (cone instanceof OpticObservation) { return cone; }
+    const published = await cone.writePremise();
+    if (published instanceof ConeObstruction) {
+      return new OpticObservation(receipt.failed(coneObstructionFailure(published).reason), onSettled);
+    }
+    const execution = this.#firstPage(run, { cone, basis: published.basis });
+    return new OpticObservation(this.#retention.execution({ ...run, execution, basis: published.stored.revision }), onSettled);
   }
 
   async #admit(asked: ConeReadRequest, question: AnswerableQuestion): Promise<AdmissionRead | OpticReceipt> {
