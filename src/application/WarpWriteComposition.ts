@@ -118,7 +118,7 @@ function composeOverStorage(run: {
   const hosts = writerHosts({ graph, storage, ports, logger });
   const content = new ContentStagingAuthority();
   const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts, logger }));
-  const streams = new ObservedContentStreams(new GitCasAssetStorageAdapter({ cas: git }), access);
+  const streams = new ObservedContentStreams(new GitCasAssetStorageAdapter({ cas: git }), access, logger);
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage }));
   return {
     openCustody: async () => (await opened()).custody,

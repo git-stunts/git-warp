@@ -1,3 +1,4 @@
+import reportUnseenReadDefect from './reportUnseenReadDefect.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import type { OpenCapturedContent } from './ConeContentReader.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
@@ -230,7 +231,7 @@ export default class ConeReadExecutor {
     const { question, grant, receipt, first } = page;
     return {
       pageSize: question.pageSize, grant: grant.budget, sessions: this.#sessions, receipt,
-      reportDefect: (error: Error) => { this.#reportDefect(first, error); },
+      reportDefect: (error: Error) => { reportUnseenReadDefect(this.#logger, first, error); },
     };
   }
 
@@ -296,7 +297,7 @@ export default class ConeReadExecutor {
     return {
       cancelled: () => receipt.cancelled(records, { bytes }),
       failed: (cause: string) => receipt.failed(cause, { records }),
-      reportDefect: (error: Error) => { this.#reportDefect(run.request, error); },
+      reportDefect: (error: Error) => { reportUnseenReadDefect(this.#logger, run.request, error); },
       async *readings(): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
         if (cost > run.grant.budget.records) {
           return receipt.exhausted(records);
@@ -316,11 +317,6 @@ export default class ConeReadExecutor {
     };
   }
 
-  #reportDefect(request: WarpReadRequest, error: Error): void {
-    this.#logger.error('A read nobody iterated failed with a defect; its receipt says observation-failed', {
-      error, graph: request.graph, observer: request.observer.toString(), purpose: request.purpose.toString(), question: request.question,
-    });
-  }
 }
 
 /** The exact answer, or a failed receipt when the store reports a known operational failure. */

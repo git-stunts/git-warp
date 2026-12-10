@@ -1,9 +1,23 @@
+import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
+import CheckpointController from '../../../src/domain/services/controllers/CheckpointController.ts';
+import { PatchDiscovery } from '../../../src/domain/services/controllers/PatchDiscovery.ts';
+import CheckpointTailBasisLoader from '../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
 import { CasError } from '@git-stunts/git-cas';
 import GitCasAssetStorageAdapter from '../../../src/infrastructure/adapters/GitCasAssetStorageAdapter.ts';
-import { afterEach, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { type OpticAnswer, ObserverIdentity, Optic, OpticContentReading, Purpose, ReadBudget, WarpAccessDenied, WarpReadGrant } from '../../../index.ts';
 import { disposeWarpFixtures, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
+
+beforeEach(() => {
+  const wholeState = () => { throw new Error('content read reached a whole-state path'); };
+  vi.spyOn(RuntimeHost.prototype, '_materializeGraph').mockImplementation(wholeState);
+  vi.spyOn(RuntimeHost.prototype, 'materialize').mockImplementation(wholeState);
+  vi.spyOn(RuntimeHost.prototype, 'materializeCoordinate').mockImplementation(wholeState);
+  vi.spyOn(CheckpointController.prototype, 'createCheckpoint').mockImplementation(wholeState);
+  vi.spyOn(CheckpointTailBasisLoader.prototype, 'load').mockImplementation(wholeState);
+  vi.spyOn(PatchDiscovery.prototype, 'loadPatchChainFromSha').mockImplementation(wholeState);
+});
 
 afterEach(async () => {
   vi.restoreAllMocks();

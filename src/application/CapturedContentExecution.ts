@@ -1,3 +1,5 @@
+import type LoggerPort from '../ports/LoggerPort.ts';
+import reportUnseenReadDefect from '../domain/services/read/reportUnseenReadDefect.ts';
 import { CasError } from '@git-stunts/git-cas';
 import type { OpticExecution } from '../domain/api/OpticObservation.ts';
 import type OpticReceipt from '../domain/api/OpticReceipt.ts';
@@ -15,12 +17,14 @@ export default class CapturedContentExecution implements OpticExecution<Uint8Arr
   readonly #request: WarpReadRequest;
   readonly #receipts: ObservationReceipts;
   readonly #handle: AssetHandle;
+  readonly #logger: LoggerPort;
   readonly #access: WarpAccessPort;
   readonly #storage: AssetStoragePort;
   readonly #start: () => boolean;
   #bytes = 0;
 
-  constructor({ request, handle, start }: { request: WarpReadRequest; handle: string; start: () => boolean }, access: WarpAccessPort, storage: AssetStoragePort) {
+  constructor({ request, handle, start, logger }: { request: WarpReadRequest; handle: string; start: () => boolean; logger: LoggerPort }, access: WarpAccessPort, storage: AssetStoragePort) {
+    this.#logger = logger;
     this.#start = start;
     this.#request = request;
     this.#receipts = new ObservationReceipts(request);
@@ -62,6 +66,8 @@ export default class CapturedContentExecution implements OpticExecution<Uint8Arr
   #limit(grant: WarpReadGrant): number {
     return Math.min(grant.budget.bytes, this.#request.budget?.bytes ?? grant.budget.bytes);
   }
+
+  reportDefect(error: Error): void { reportUnseenReadDefect(this.#logger, this.#request, error); }
 
   cancelled(): OpticReceipt { return this.#receipts.cancelled(0, { bytes: this.#bytes }); }
   failed(cause: string): OpticReceipt { return this.#receipts.failed(cause, { bytes: this.#bytes }); }
