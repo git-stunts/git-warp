@@ -142,7 +142,10 @@ Ask `entities()` on an observer-bound Optic to read admitted entity occurrences.
 Each `EntityAdmission` carries the occurrence ID, subject, initial properties,
 origin and deterministic ordering key. `page(PageSize.of(n))` limits the number
 of admissions returned by one read. Each writer tally and admission index record costs
-one record and one unit of work when fetched. A resume can narrow the page grant
+one record and one unit of work when fetched. The byte budget covers the complete
+canonical admission, including its occurrence ID, representation, initial properties,
+origin and ordering key. An admission with empty initial properties still costs bytes.
+A resume can narrow the page grant
 and cannot exceed the first grant's remaining budget. For an empty inventory, the page yields no
 admissions and its completed receipt has `CompleteCoverage`.
 
