@@ -7,6 +7,7 @@
 
 import {
   Optic as publicOptic,
+  EntityAdmission,
   OpticContentReading,
   OpticEdgeReading,
   OpticReading,
@@ -52,6 +53,9 @@ for await (const answer of contentRead) {
     void label;
   } else if (answer instanceof OpticContentReading) {
     const id: string | undefined = answer.attachment?.id;
+    void id;
+  } else if (answer instanceof EntityAdmission) {
+    const id: string = answer.occurrence.id;
     void id;
   } else {
     const exhaustive: never = answer;

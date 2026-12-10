@@ -134,3 +134,16 @@ identity. A revoked grant prevents storage from opening. Replacing or clearing
 the attachment preserves the identity an authorized stream reads. After
 iterating the stream, await its own `receipt` to check whether the byte read
 completed. The observation receipt above covers the metadata read.
+
+
+## Entity inventory
+
+Ask `entities()` on an observer-bound Optic to read admitted entity occurrences.
+Each `EntityAdmission` carries the occurrence ID, subject, initial properties,
+origin and deterministic ordering key. `page(PageSize.of(n))` limits the number
+of admissions returned by one read. For an empty inventory, the page yields no
+admissions and its completed receipt has `CompleteCoverage`.
+
+Resume with `query.resume(receipt.coverage.continuation).read()` when the completed
+receipt has `ContinuedCoverage`. Each resume checks current permission and keeps
+the original basis. An entity admitted after page one appears on a new observation.
