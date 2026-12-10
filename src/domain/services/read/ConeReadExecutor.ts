@@ -22,6 +22,7 @@ import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import TraversalApertureError from '../../errors/TraversalApertureError.ts';
 import WarpReadGrantError from '../../errors/WarpReadGrantError.ts';
 import nullLogger from '../../utils/nullLogger.ts';
+import StrandTraversalCapture from '../cone/StrandTraversalCapture.ts';
 import type CapturedConeBasis from '../cone/CapturedConeBasis.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import ConeCapturedBasisObstruction from '../cone/ConeCapturedBasisObstruction.ts';
@@ -64,12 +65,14 @@ export type ConeReadRequest = {
   readonly onSettled?: () => void;
 };
 
+type TraversalCapture = CapturedConeBasis | StrandTraversalCapture;
+
 type ReadGrant = WarpReadGrant | WarpTraversalReadGrant;
 
 /** One read before access decides it. */
 type AdmissionRead = {
   readonly resumed: ReadPageSession | null;
-  readonly capture: CapturedConeBasis | null;
+  readonly capture: TraversalCapture | null;
   readonly question: AnswerableQuestion;
   readonly request: WarpReadRequest;
   readonly receipt: ObservationReceipts;
@@ -100,7 +103,7 @@ export default class ConeReadExecutor {
   readonly #strandId: string | null;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #cone: () => Promise<ConeLaneBasis>;
-  readonly #captureTraversal: (() => Promise<CapturedConeBasis>) | null;
+  readonly #captureTraversal: (() => Promise<TraversalCapture>) | null;
   readonly #logger: LoggerPort;
   readonly #sessions = new ReadPageSessions();
 
@@ -112,7 +115,7 @@ export default class ConeReadExecutor {
     readonly strandId?: string;
     readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
     readonly cone: () => Promise<ConeLaneBasis>;
-    readonly captureTraversal?: () => Promise<CapturedConeBasis>;
+    readonly captureTraversal?: () => Promise<TraversalCapture>;
     readonly logger?: LoggerPort;
   }) {
     this.#createId = fields.createId;
@@ -163,7 +166,7 @@ export default class ConeReadExecutor {
     return capture instanceof OpticReceipt ? capture : boundAdmission({ ...read, capture }, capture.identity);
   }
 
-  async #captureBasis(receipt: ObservationReceipts): Promise<CapturedConeBasis | OpticReceipt> {
+  async #captureBasis(receipt: ObservationReceipts): Promise<TraversalCapture | OpticReceipt> {
     if (this.#captureTraversal === null) {
       return receipt.failed(CAPTURE_UNAVAILABLE);
     }
@@ -282,7 +285,8 @@ export default class ConeReadExecutor {
 
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {
     try {
-      return run.capture === null ? await cone.advance() : await cone.advanceCaptured(run.capture);
+      const capture = run.capture instanceof StrandTraversalCapture ? await run.capture.resolve() : run.capture;
+      return capture === null ? await cone.advance() : await cone.advanceCaptured(capture);
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
       if (cause === null) { throw error; }

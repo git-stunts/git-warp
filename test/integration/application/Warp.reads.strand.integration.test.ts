@@ -1,3 +1,4 @@
+import GitCasStrandStoreAdapter from '../../../src/infrastructure/adapters/GitCasStrandStoreAdapter.ts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { CompleteCoverage, ObserverIdentity, Optic, Purpose, type OpticAnswer } from '../../../index.ts';
@@ -33,4 +34,19 @@ it('reads the issued strand inventory at its pinned parent frontier after the pa
   expect(answers).toEqual([expect.objectContaining({ representation: { subject: 'inherited' } })]);
   expect(await observation.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage) });
   expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ strandId, observer }));
+});
+
+it('binds a denied traversal to strand ref metadata without opening a descriptor', async () => {
+  const path = await repository();
+  const access = new TestAccess(['reader']);
+  const warp = await open(path, {}, access);
+  const strandId = await storedStrand(path, 'private-review');
+  const payload = vi.spyOn(GitCasStrandStoreAdapter.prototype, 'readDescriptorRevision');
+  const authorize = vi.spyOn(access, 'authorizeRead');
+  const view = issuedStrand(warp, strandId).forObserver(ObserverIdentity.of('person', 'reader'));
+  const observation = await Optic(view).forPurpose(Purpose.of('tasks', 'display', 1))
+    .node('epic').traverse({ maxDepth: 0 }).read();
+  expect(await observation.receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
+  expect(authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ strandId, revision: expect.stringMatching(/^[0-9a-f]{64}$/u) }));
+  expect(payload).not.toHaveBeenCalled();
 });

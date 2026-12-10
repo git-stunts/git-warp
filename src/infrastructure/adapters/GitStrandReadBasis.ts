@@ -23,31 +23,37 @@ export default async function openGitStrandReadBasis(fields: {
     if (bytes === null) {
       throw new StrandError('The issued strand is unavailable', { code: 'E_STRAND_NOT_FOUND' });
     }
-    const descriptor = parseStrandBlob(bytes, 'strand read basis');
-    if (descriptor.graphName !== graph || descriptor.genesis.lane !== graph || descriptor.strandId !== strandId) {
-      throw new StrandError('The stored strand does not match the issued identity', { code: 'E_STRAND_CORRUPT' });
-    }
-    if (descriptor.baseObservation.lamportCeiling !== null) {
-      throw new StrandError('The stored strand has a clipped parent frontier', { code: 'E_STRAND_CONE_CEILING' });
-    }
-    return descriptor;
+    return readStrandBasisDescriptor(bytes, graph, strandId);
   };
   const descriptor = await readDescriptor();
   const baseFrontier = new Map(Object.entries(descriptor.baseObservation.frontier));
   const base = ConeLaneBasis.ofStrandBase({ lane: graph, strandId, baseFrontier, store, feed });
   const tips = new GitStrandConeTips({
     graph, strandId, history,
-    readPinnedTips: async () => {
-      const pinned = new Map(baseFrontier);
-      for (const overlay of (await readDescriptor()).braid?.readOverlays ?? []) {
-        const mint = MintId.decode(overlay.overlayId);
-        if (mint.strandId !== overlay.strandId) {
-          throw new StrandError('The braid pin names another strand', { code: 'E_STRAND_CORRUPT' });
-        }
-        if (overlay.headPatchSha !== null) { pinned.set(overlay.overlayId, overlay.headPatchSha); }
-      }
-      return pinned;
-    },
+    readPinnedTips: async () => pinnedStrandTips(await readDescriptor()),
   });
   return ConeLaneBasis.ofStrand({ strandId, tips, base, store, feed });
+}
+
+export function readStrandBasisDescriptor(bytes: Uint8Array, graph: string, strandId: string): ReturnType<typeof parseStrandBlob> {
+  const descriptor = parseStrandBlob(bytes, 'strand read basis');
+  if (descriptor.graphName !== graph || descriptor.genesis.lane !== graph || descriptor.strandId !== strandId) {
+    throw new StrandError('The stored strand does not match the issued identity', { code: 'E_STRAND_CORRUPT' });
+  }
+  if (descriptor.baseObservation.lamportCeiling !== null) {
+    throw new StrandError('The stored strand has a clipped parent frontier', { code: 'E_STRAND_CONE_CEILING' });
+  }
+  return descriptor;
+}
+
+export function pinnedStrandTips(descriptor: ReturnType<typeof parseStrandBlob>): ReadonlyMap<string, string> {
+  const pinned = new Map(Object.entries(descriptor.baseObservation.frontier));
+  for (const overlay of descriptor.braid?.readOverlays ?? []) {
+    const mint = MintId.decode(overlay.overlayId);
+    if (mint.strandId !== overlay.strandId) {
+      throw new StrandError('The braid pin names another strand', { code: 'E_STRAND_CORRUPT' });
+    }
+    if (overlay.headPatchSha !== null) { pinned.set(overlay.overlayId, overlay.headPatchSha); }
+  }
+  return pinned;
 }
