@@ -56,11 +56,12 @@ export default class ConeAdmissionMerge {
 
   /** Keeps each fetched writer head when a page grant stops the initial look-ahead. */
   async prime(meter?: ReadMeter): Promise<boolean> {
-    while (this.#primed < this.#chains.length) {
-      const chain = this.#chains[this.#primed];
+    let chain = this.#chains[this.#primed];
+    while (chain !== undefined) {
       if (meter && !meter.charge(this.#fillCost(chain))) { return false; }
       await this.#fill(chain);
       this.#primed++;
+      chain = this.#chains[this.#primed];
     }
     return true;
   }
