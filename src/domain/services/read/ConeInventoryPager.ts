@@ -1,4 +1,4 @@
-import type { ApiRuntimeContext } from '../../api/ApiRuntimeContext.ts';
+import type { CreateOpaqueId } from '../../api/createOpaqueId.ts';
 import CompleteCoverage from '../../api/CompleteCoverage.ts';
 import type EntityAdmission from '../../api/EntityAdmission.ts';
 import { entityOccurrenceId } from '../../api/EntityOccurrence.ts';
@@ -14,9 +14,9 @@ import readingByteSize from './ReadingByteSize.ts';
 export default class ConeInventoryPager extends ReadPager<number> {
   readonly #inventory: MeteredAdmissionInventory;
   readonly #graph: string;
-  readonly #createId: ApiRuntimeContext['createOpaqueId'];
+  readonly #createId: CreateOpaqueId;
 
-  constructor(inventory: MeteredAdmissionInventory, graph: string, createId: ApiRuntimeContext['createOpaqueId']) {
+  constructor(inventory: MeteredAdmissionInventory, graph: string, createId: CreateOpaqueId) {
     super();
     this.#inventory = inventory;
     this.#graph = graph;

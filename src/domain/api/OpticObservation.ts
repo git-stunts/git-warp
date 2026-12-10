@@ -5,6 +5,8 @@ import OpticReceipt from './OpticReceipt.ts';
 /** How a read runs: its readings in order, and the terminal result of any given status. */
 export type OpticExecution<Value = OpticAnswer> = {
   readings(cancelled: () => boolean): AsyncGenerator<Value, OpticReceipt, undefined>;
+  /** Records a value once the observation commits to yielding it. */
+  delivered?(value: Value): void;
   cancelled(): OpticReceipt;
   failed(cause: string): OpticReceipt;
   /** Hears a defect on a read nobody iterates, whose receipt alone would lose the error. */
@@ -92,7 +94,7 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
       const readings = execution.readings(() => this.#terminal !== null);
       this.#readings = readings;
       let next = await readings.next();
-      while (this.#shouldYield(next)) {
+      while (this.#acceptDelivery(execution, next)) {
         yield next.value;
         next = await readings.next();
       }
@@ -112,8 +114,10 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
     return this.#terminal === null ? this.#execution : null;
   }
 
-  #shouldYield(next: IteratorResult<Value, OpticReceipt>): next is IteratorYieldResult<Value> {
-    return next.done !== true && this.#terminal === null;
+  #acceptDelivery(execution: OpticExecution<Value>, next: IteratorResult<Value, OpticReceipt>): next is IteratorYieldResult<Value> {
+    if (next.done === true || this.#terminal !== null) { return false; }
+    execution.delivered?.(next.value);
+    return true;
   }
 
   #finishCompleted(next: IteratorResult<Value, OpticReceipt>): void {

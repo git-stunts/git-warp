@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import PersistenceError from '../../../src/domain/errors/PersistenceError.ts';
 import { ObserverIdentity, Purpose, ReadBudget, WarpAccessDenied, WarpReadGrant } from '../../../index.ts';
+import CapturedContentExecution from '../../../src/application/CapturedContentExecution.ts';
 import ObservedContentStreams from '../../../src/application/ObservedContentStreams.ts';
 import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
 import type AssetStoragePort from '../../../src/ports/AssetStoragePort.ts';
@@ -101,4 +102,42 @@ it('waits for each active storage iterator to close and reports every teardown f
   await one.next();
   await two.next();
   await expect(streams.close()).rejects.toMatchObject({ errors: [first, second] });
+});
+
+it('charges only delivered bytes when cancellation wins during chunk handoff', async () => {
+  const staged = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const original = CapturedContentExecution.prototype.readings;
+  using handoff = vi.spyOn(CapturedContentExecution.prototype, 'readings');
+  handoff.mockImplementation(async function* (this: CapturedContentExecution, cancelled) {
+    const source = original.call(this, cancelled);
+    try {
+      let chunk = await source.next();
+      while (!chunk.done) {
+        if (chunk.value[0] === 2) {
+          staged.resolve();
+          await release.promise;
+        }
+        yield chunk.value;
+        chunk = await source.next();
+      }
+      return chunk.value;
+    } finally {
+      await source.return(this.cancelled());
+    }
+  });
+  const { streams } = fixture(async function* () {
+    yield Uint8Array.of(1);
+    yield Uint8Array.of(2);
+  });
+  const observation = streams.open(request, 'asset');
+  const iterator = observation[Symbol.asyncIterator]();
+  expect(await iterator.next()).toMatchObject({ done: false, value: Uint8Array.of(1) });
+  const pending = iterator.next();
+  await staged.promise;
+  const stopping = observation.cancel();
+  release.resolve();
+  expect(await pending).toMatchObject({ done: true });
+  expect(await stopping).toMatchObject({ status: 'cancelled', bytes: 1 });
+  expect(await streams.open(request, 'asset').receipt).toMatchObject({ status: 'completed', bytes: 2 });
 });
