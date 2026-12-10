@@ -114,15 +114,21 @@ export default class RetainedConeRead {
       const receipt = yield* this.#collect(run, active, readings);
       if (!(receipt instanceof CompletedObservationReceipt)) { return receipt; }
       const core = observationCore(run.request, receipt, readings);
-      if (active.cancelled()) { return run.execution.cancelled(); }
-      active.beginSettlement();
-      const retained = await custody.settle(attempt, { core, publication: null });
-      if (!(retained instanceof RetainedObservation)) { return run.execution.failed('retention-settlement-failed'); }
-      settled = true;
-      return new CompletedObservationReceipt({ ...receipt, coordinate: Coordinate.parse(retained.coordinate.toString()) });
+      const terminal = await this.#settle(run, active, reservation, receipt, core);
+      settled = terminal instanceof CompletedObservationReceipt;
+      return terminal;
     } finally {
       if (!settled) { await custody.cancel(attempt); }
     }
+  }
+
+  async #settle(run: RetainedRun, active: ActiveRead, reservation: Reservation, receipt: CompletedObservationReceipt, core: ObservationReceiptCore): Promise<OpticReceipt> {
+    if (active.cancelled()) { return run.execution.cancelled(); }
+    active.beginSettlement();
+    const retained = await reservation.custody.settle(reservation.attempt, { core, publication: null });
+    return retained instanceof RetainedObservation
+      ? new CompletedObservationReceipt({ ...receipt, coordinate: Coordinate.parse(retained.coordinate.toString()) })
+      : run.execution.failed('retention-settlement-failed');
   }
 
   async *#collect(run: RetainedRun, active: ActiveRead, readings: string[]): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
