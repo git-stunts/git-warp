@@ -104,7 +104,7 @@ export default class Warp {
     await completeWithCleanup(
       () => completeConcurrentCleanup([
         () => this.#writes.closeStreams(),
-        ...[...this.#observations].map(observation => () => observation.cancel()),
+        ...[...this.#observations].map(observation => async () => { await observation.cancel(); }),
         async () => { await Promise.allSettled([...this.#starting]); },
         () => this.#tail,
       ], 'Warp operations failed to stop'),
