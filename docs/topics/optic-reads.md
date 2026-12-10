@@ -8,27 +8,46 @@ traversal. The runtime turns that intent into a frozen `Optic` value before
 execution. That value carries the target, coordinate posture, aperture posture,
 basis posture, support rule, and evidence posture.
 
-## The shipped path
+## Read a property through Warp
+
+With an open `warp`, bind the read to an observer and a purpose. Iterate
+the observation before awaiting its receipt. Awaiting the receipt first
+consumes the observation.
 
 ```typescript
-import { captureCoordinate } from '@git-stunts/git-warp/advanced';
+import { ObserverIdentity, Optic, OpticReading, Purpose } from '@git-stunts/git-warp';
 
-const coordinate = await captureCoordinate(events);
-
-const role = await coordinate
-  .optic()
+const reader = ObserverIdentity.of('person', 'reader');
+const display = Purpose.of('users', 'display', 1);
+const observation = await Optic(warp.forObserver(reader))
+  .forPurpose(display)
   .node('user:alice')
   .prop('role')
   .read();
+
+for await (const answer of observation) {
+  if (answer instanceof OpticReading) console.log(answer.value);
+}
+const receipt = await observation.receipt;
+console.log(receipt.status);
 ```
 
-`captureCoordinate()` verifies an existing checkpoint-tail basis. It does not
-create one by materializing the whole graph. If the runtime cannot prove a
-bounded basis, the read fails closed with `E_OPTIC_NO_BOUNDED_BASIS`.
+For a read that needs a durable coordinate, add `withCoordinate()` to the
+query before calling `read()`. Check the final receipt for successful completion
+before using its coordinate.
 
-Use a captured coordinate when multiple reads must answer from the same causal
-position. Later writes can advance the live worldline; the coordinate keeps the
-read pinned to the captured basis.
+## Read an issued strand
+
+A `Strand` handle accepts the same observer binding:
+`Optic(strand.forObserver(reader)).forPurpose(display)`. Its entity inventory
+includes entities from the pinned parent history and the strand overlay.
+Later writes to the parent do not advance that pin. The read asks for access
+with the strand ID, and a continuation belongs to that strand and observer.
+
+A missing strand descriptor fails an inventory read with `E_STRAND_NOT_FOUND`.
+A descriptor with a clipped parent frontier currently fails with
+`E_STRAND_CONE_CEILING`. A positive-depth traversal is refused by the shipped
+read policy. These outcomes matter when handling the terminal receipt.
 
 ## Cost posture
 
