@@ -1,4 +1,5 @@
 import type LoggerPort from '../ports/LoggerPort.ts';
+import { completeConcurrentCleanup } from '../domain/utils/OperationCleanup.ts';
 import nullLogger from '../domain/utils/nullLogger.ts';
 import OpticObservation from '../domain/api/OpticObservation.ts';
 import WarpReadRequest from '../domain/api/WarpReadRequest.ts';
@@ -36,6 +37,6 @@ export default class ObservedContentStreams {
 
   async close(): Promise<void> {
     this.#closed = true;
-    await Promise.all([...this.#active].map(stream => stream.cancel()));
+    await completeConcurrentCleanup([...this.#active].map(stream => () => stream.cancel()), 'Captured content streams failed to close');
   }
 }
