@@ -24,7 +24,10 @@ export type AnswerableQuestion = ContentQuestion | NodeQuestion | NodePropertyQu
  * names its origin and its whole aperture, so the boundary decides everything it may reach.
  */
 export default function readQuestionTarget(question: AnswerableQuestion): ReadQuestionTarget {
-  if (question instanceof ContentQuestion) { return readQuestionTarget(question.owner); }
+  return targetOfOwner(question instanceof ContentQuestion ? question.owner : question);
+}
+
+function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): ReadQuestionTarget {
   if (question instanceof NodePropertyQuestion) {
     return { subject: question.subject, key: question.key, edge: null, aperture: null };
   }

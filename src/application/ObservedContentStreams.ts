@@ -22,10 +22,7 @@ export default class ObservedContentStreams {
     const lease = this.#activity.acquire();
     try {
       const request = new WarpReadRequest({ ...metadata, question: 'content.open/v1', contentId: handle });
-      const grant = await this.#access.authorizeRead(request);
-      if (!(grant instanceof WarpReadGrant)) {
-        throw new OpticError(grant instanceof WarpAccessDenied ? grant.cause : 'Content stream access refused');
-      }
+      const grant = await this.#grant(request);
       let remaining = Math.min(grant.budget.bytes, metadata.budget?.bytes ?? grant.budget.bytes);
       for await (const chunk of this.#storage.open(new AssetHandle(handle))) {
         if (chunk.byteLength > remaining) { throw new OpticError('Content stream byte budget exhausted'); }
@@ -35,6 +32,14 @@ export default class ObservedContentStreams {
     } finally {
       lease.release();
     }
+  }
+
+  async #grant(request: WarpReadRequest): Promise<WarpReadGrant> {
+    const grant = await this.#access.authorizeRead(request);
+    if (!(grant instanceof WarpReadGrant)) {
+      throw new OpticError(grant instanceof WarpAccessDenied ? grant.cause : 'Content stream access refused');
+    }
+    return grant;
   }
 
   close(): Promise<void> { return this.#activity.close(() => Promise.resolve()); }

@@ -20,8 +20,7 @@ export default function readingByteSize(reading: OpticAnswer): number {
 
 function presentValueByteLength(reading: OpticAnswer): number {
   if (reading instanceof OpticContentReading) {
-    const content = reading.attachment;
-    return content === null ? 0 : valueByteLength({ id: content.id, mime: content.mime, size: content.size });
+    return contentByteLength(reading);
   }
   if (!(reading instanceof OpticReading) || reading.key === null || !reading.present) {
     return 0;
@@ -68,4 +67,9 @@ function objectByteLength(record: { readonly [key: string]: OpticValue }): numbe
     total += textEncode(canonicalStringify(key)).length + 1 + valueByteLength(val) + 1;
   }
   return entries.length > 0 ? total - 1 : 2;
+}
+
+function contentByteLength(reading: OpticContentReading): number {
+  const content = reading.attachment;
+  return content === null ? 0 : valueByteLength({ id: content.id, mime: content.mime, size: content.size });
 }

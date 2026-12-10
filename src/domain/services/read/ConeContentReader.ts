@@ -28,9 +28,9 @@ export async function readConeContent(question: ContentQuestion, scope: {
   if (owner instanceof NodeQuestion) {
     const node = await reader.node(root, owner.subject);
     const state = hydrateConeState([node], []);
-    return reading(new ContentOwner({ kind: 'node', subject: owner.subject }),
-      ContentAttachmentProjection.forNode(state, owner.subject), scope.openContent,
-      [ConePluralityReader.node(node), ConePluralityReader.register(node, CONTENT_PROPERTY_KEY)]);
+    return reading({ owner: new ContentOwner({ kind: 'node', subject: owner.subject }), record:
+      ContentAttachmentProjection.forNode(state, owner.subject), open: scope.openContent,
+      pluralities: [ConePluralityReader.node(node), ConePluralityReader.register(node, CONTENT_PROPERTY_KEY)] });
   }
   const { from, to, label } = owner;
   const endpoints = from === to ? [from] : [from, to];
@@ -38,16 +38,27 @@ export async function readConeContent(question: ContentQuestion, scope: {
   const snapshot = await reader.records(root, [...endpoints.map(id => ConeRecordKey.forNode(id)), ConeRecordKey.forEdge(key)]);
   const edge = snapshot.edge(key);
   const state = hydrateConeState(endpoints.map(id => snapshot.node(id)), [edge]);
-  return reading(new ContentOwner({ kind: 'edge', from, to, label }),
-    edgeVisible(state, key) ? ContentAttachmentProjection.forEdge(state, owner) : null, scope.openContent,
-    [ConePluralityReader.edge(edge)]);
+  return reading({ owner: new ContentOwner({ kind: 'edge', from, to, label }), record:
+    edgeVisible(state, key) ? ContentAttachmentProjection.forEdge(state, owner) : null, open: scope.openContent,
+    pluralities: [ConePluralityReader.edge(edge)] });
 }
 
-function reading(owner: ContentOwner, record: ContentAttachmentRecord | null, open: OpenCapturedContent, pluralities: readonly (Plurality | null)[]): OpticContentReading {
-  const payload = record?.payload;
-  const attachment = payload === undefined ? null : new ContentAttachment({
-    id: payload.handle.toString(), owner: owner.descriptor, mime: payload.mime?.toString() ?? null,
-    size: payload.size?.toNumber() ?? null, open: () => open(payload.handle.toString()),
+function reading(fields: {
+  owner: ContentOwner;
+  record: ContentAttachmentRecord | null;
+  open: OpenCapturedContent;
+  pluralities: readonly (Plurality | null)[];
+}): OpticContentReading {
+  const { owner, record, open, pluralities } = fields;
+  return new OpticContentReading(owner, record === null ? null : attachment(record, owner, open),
+    pluralities.filter(item => item !== null));
+}
+
+function attachment(record: ContentAttachmentRecord, owner: ContentOwner, open: OpenCapturedContent): ContentAttachment {
+  const { payload } = record;
+  const id = payload.handle.toString();
+  return new ContentAttachment({
+    id, owner: owner.descriptor, mime: payload.mime?.toString() ?? null,
+    size: payload.size?.toNumber() ?? null, open: () => open(id),
   });
-  return new OpticContentReading(owner, attachment, pluralities.filter(item => item !== null));
 }
