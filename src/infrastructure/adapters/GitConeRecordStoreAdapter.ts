@@ -14,7 +14,7 @@ import StoredConeBasis from '../../domain/services/cone/StoredConeBasis.ts';
 import { textDecode, textEncode } from '../../domain/utils/bytes.ts';
 import { buildConeRetainedRef } from '../../domain/utils/ConeRefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
-import ConeRecordStorePort from '../../ports/ConeRecordStorePort.ts';
+import ConeRecordStorePort, { type ConeRecordWalk, type ConeWitnessFamily } from '../../ports/ConeRecordStorePort.ts';
 import type RandomPort from '../../ports/RandomPort.ts';
 import ConeFrontierCborCodec from './ConeFrontierCborCodec.ts';
 import ConeRecordCborCodec from './ConeRecordCborCodec.ts';
@@ -134,6 +134,30 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
 
   override recordLayout(): string {
     return CONE_TRIE_LAYOUT;
+  }
+
+  override async *walkFamily(root: ConeRoot, family: ConeWitnessFamily, charge: () => boolean): ConeRecordWalk {
+    if (root.isEmpty()) { return 'complete'; }
+    if (!charge()) { return 'exhausted'; }
+    const directory = (await this.#familiesOf(root)).get(FAMILY_DIRECTORIES[family]);
+    if (directory === undefined) { return 'complete'; }
+    const routes = this.#trie.routes(directory, charge);
+    try {
+      let next = await routes.next();
+      while (!next.done) {
+        if (!charge()) { return 'exhausted'; }
+        const record = this.#records.decode(await this.#history.readBlob(next.value.oid));
+        const key = record.key();
+        if (key.family !== family || key.route !== next.value.route) {
+          throw new ConeRecordError('Witness record does not match its cone trie address', { code: 'E_CONE_RECORD_CORRUPT' });
+        }
+        yield record;
+        next = await routes.next();
+      }
+      return next.value;
+    } finally {
+      await routes.return('complete');
+    }
   }
 
   override async readRecords(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {

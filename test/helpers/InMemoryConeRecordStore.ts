@@ -5,7 +5,7 @@ import type ConeRecordKey from '../../src/domain/services/cone/ConeRecordKey.ts'
 import ConeRecordSnapshot from '../../src/domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../src/domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../src/domain/services/cone/StoredConeBasis.ts';
-import ConeRecordStorePort from '../../src/ports/ConeRecordStorePort.ts';
+import ConeRecordStorePort, { type ConeRecordWalk, type ConeWitnessFamily } from '../../src/ports/ConeRecordStorePort.ts';
 import type ConeRecordOverBound from '../../src/domain/services/cone/ConeRecordOverBound.ts';
 import ConeRecordCborCodec from '../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../src/infrastructure/codecs/CborCodec.ts';
@@ -34,6 +34,16 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
 
   override recordLayout(): string {
     return IN_MEMORY_CONE_LAYOUT;
+  }
+
+  override async *walkFamily(root: ConeRoot, family: ConeWitnessFamily, charge: () => boolean): ConeRecordWalk {
+    for (const record of this.#records(root).values()) {
+      if (record.key().family !== family) { continue; }
+      if (!charge()) { return 'exhausted'; }
+      this.recordReads++;
+      yield record;
+    }
+    return 'complete';
   }
 
   override async readRecords(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
