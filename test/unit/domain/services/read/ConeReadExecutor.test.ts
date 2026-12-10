@@ -1,3 +1,4 @@
+import type { OpticAnswer } from '../../../../../src/domain/api/OpticAnswer.ts';
 import StructuralObserver from '../../../../../src/domain/api/StructuralObserver.ts';
 import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequenceQuestion.ts';
 import Reading from '../../../../../src/domain/api/Reading.ts';
@@ -71,7 +72,7 @@ describe('ConeReadExecutor', () => {
       initial: () => 0, update: (count: number) => count + 1, emit: count => count,
     });
     const result = await executor.read({ observer, purpose, budget: null, question });
-    const answers = [];
+    const answers: OpticAnswer[] = [];
     for await (const answer of result) { answers.push(answer); }
     expect(answers).toMatchObject([{ value: 1 }]);
     expect(await result.receipt).toMatchObject({ status: 'completed' });
@@ -84,7 +85,7 @@ describe('ConeReadExecutor', () => {
       Reading.property({ subject: 'item', key: 'title' }), Reading.property({ subject: 'missing', key: 'title' }),
     ], value => typeof value === 'string' ? value.toUpperCase() : null);
     const result = await executor.read({ observer, purpose, budget: null, question: new WitnessSequenceQuestion(sequence) });
-    const answers = [];
+    const answers: OpticAnswer[] = [];
     for await (const answer of result) { answers.push(answer); }
     expect(answers).toMatchObject([{ value: 'FIRST', present: true }, { value: null, present: false }]);
     expect(await result.receipt).toMatchObject({ status: 'completed', records: 2 });
