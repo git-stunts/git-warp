@@ -3,13 +3,13 @@ import ContinuedCoverage from './ContinuedCoverage.ts';
 import type PageContinuation from './PageContinuation.ts';
 
 /**
- * Coverage of a page that the `records` limit of its own grant stopped while the read still
+ * Coverage of a page stopped by its own grant's record allowance while the read still
  * had records left (#1052). Its continuation resumes at the position after the last one the
- * page finished, so a resume under a wider grant reads the remaining edges once each, still
+ * page finished, so a resume under a wider grant reads the remaining records once each, still
  * within what the first grant has left.
  */
 export default class GrantLimitedContinuedCoverage extends ContinuedCoverage {
-  /** The `records` limit of the grant that stopped the page. */
+  /** The effective page record allowance. Inventory uses the smaller of the record and work limits. */
   readonly recordLimit: number;
 
   constructor(fields: { readonly continuation: PageContinuation; readonly recordLimit: number }) {

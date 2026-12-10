@@ -79,3 +79,10 @@ it('narrows an attachment answer and opens its captured bytes', async () => {
   if (!(answer instanceof OpticContentReading) || !answer.attachment) { throw new Error('missing attachment'); }
   expect(await answer.attachment.open().receipt).toMatchObject({ status: 'completed', bytes: 5 });
 });
+
+it('cancels an outstanding content metadata observation when the Warp closes', async () => {
+  const warp = await open(await repository());
+  const observation = await Optic(warp.forObserver(READER)).forPurpose(DISPLAY).node('task').content().read();
+  await warp.close();
+  expect(await observation.receipt).toMatchObject({ status: 'cancelled', records: 0, bytes: 0 });
+});

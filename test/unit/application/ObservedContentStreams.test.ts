@@ -1,9 +1,10 @@
 import { expect, it, vi } from 'vitest';
 import PersistenceError from '../../../src/domain/errors/PersistenceError.ts';
-import { ObserverIdentity, Purpose, ReadBudget, WarpAccessDenied, WarpReadGrant } from '../../../index.ts';
-import CapturedContentExecution from '../../../src/application/CapturedContentExecution.ts';
+import { ObserverIdentity, Purpose, ReadBudget, TraversalAperture, TraversalDirection, WarpAccessDenied, WarpReadGrant, WarpTraversalReadGrant } from '../../../index.ts';
+import CapturedContentExecution from '../../../src/domain/services/read/CapturedContentExecution.ts';
 import ObservedContentStreams from '../../../src/application/ObservedContentStreams.ts';
 import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
+import type WarpAccessPort from '../../../src/ports/WarpAccessPort.ts';
 import type AssetStoragePort from '../../../src/ports/AssetStoragePort.ts';
 import nullLogger from '../../../src/domain/utils/nullLogger.ts';
 import { TestAccess } from '../../helpers/WarpWriteFixture.ts';
@@ -16,7 +17,7 @@ const request = new WarpReadRequest({
 const grant = new WarpReadGrant({ authority: 'read', budget });
 
 function fixture(open: AssetStoragePort['open']) {
-  const access = new TestAccess();
+  const access: WarpAccessPort = new TestAccess();
   const authorize = vi.spyOn(access, 'authorizeRead').mockResolvedValue(grant);
   return { streams: new ObservedContentStreams({ stage: vi.fn(), open }, access), authorize };
 }
@@ -140,4 +141,30 @@ it('charges only delivered bytes when cancellation wins during chunk handoff', a
   expect(await pending).toMatchObject({ done: true });
   expect(await stopping).toMatchObject({ status: 'cancelled', bytes: 1 });
   expect(await streams.open(request, 'asset').receipt).toMatchObject({ status: 'completed', bytes: 2 });
+});
+
+it('refuses a traversal-only grant before storage opens', async () => {
+  const open = vi.fn();
+  const { streams, authorize } = fixture(open);
+  authorize.mockResolvedValueOnce(new WarpTraversalReadGrant({
+    authority: 'traversal', budget,
+    aperture: TraversalAperture.of({ origin: 'node', maxDepth: 1, direction: TraversalDirection.BOTH }),
+  }));
+  expect(await streams.open(request, 'asset').receipt).toMatchObject({
+    status: 'refused', cause: 'access-denied: the access boundary gave no grant', bytes: 0,
+  });
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('discards a storage chunk that arrives after cancellation', async () => {
+  const entered = Promise.withResolvers<void>();
+  const chunk = Promise.withResolvers<Uint8Array>();
+  const { streams } = fixture(async function* () { entered.resolve(); yield await chunk.promise; });
+  const stream = streams.open(request, 'asset');
+  const pending = stream[Symbol.asyncIterator]().next();
+  await entered.promise;
+  const stopped = stream.cancel();
+  chunk.resolve(Uint8Array.of(1));
+  expect(await pending).toMatchObject({ done: true });
+  expect(await stopped).toMatchObject({ status: 'cancelled', bytes: 0 });
 });

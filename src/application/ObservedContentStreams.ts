@@ -5,7 +5,7 @@ import OpticObservation from '../domain/api/OpticObservation.ts';
 import WarpReadRequest from '../domain/api/WarpReadRequest.ts';
 import type AssetStoragePort from '../ports/AssetStoragePort.ts';
 import type WarpAccessPort from '../ports/WarpAccessPort.ts';
-import CapturedContentExecution from './CapturedContentExecution.ts';
+import CapturedContentExecution from '../domain/services/read/CapturedContentExecution.ts';
 
 /** Owns active captured-content reads until their iterators release storage. */
 export default class ObservedContentStreams {
