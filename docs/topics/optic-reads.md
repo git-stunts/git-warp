@@ -141,7 +141,9 @@ completed. The observation receipt above covers the metadata read.
 Ask `entities()` on an observer-bound Optic to read admitted entity occurrences.
 Each `EntityAdmission` carries the occurrence ID, subject, initial properties,
 origin and deterministic ordering key. `page(PageSize.of(n))` limits the number
-of admissions returned by one read. For an empty inventory, the page yields no
+of admissions returned by one read. Each writer tally and admission index record costs
+one record and one unit of work when fetched. A resume can narrow the page grant
+and cannot exceed the first grant's remaining budget. For an empty inventory, the page yields no
 admissions and its completed receipt has `CompleteCoverage`.
 
 Resume with `query.resume(receipt.coverage.continuation).read()` when the completed

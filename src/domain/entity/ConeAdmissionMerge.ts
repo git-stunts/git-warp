@@ -68,7 +68,7 @@ export default class ConeAdmissionMerge {
 
   /** The newest unread admission across the chains, or null when every chain is read. */
   async next(): Promise<RetainedEntityAdmission | null> {
-    await this.prime();
+    if (this.#primed < this.#chains.length) { await this.prime(); }
     if (this.#drained !== null) {
       await this.#fill(this.#drained);
       this.#drained = null;

@@ -39,11 +39,12 @@ type PageRun<Position> = SessionPageRun & { readonly session: PagerSession<Posit
 export default class PageExecution<Position> implements OpticExecution {
   readonly #run: PageRun<Position>;
   readonly #meter: ReadMeter;
+  #isCancelled = ReadMeter.NEVER_CANCELLED;
   readonly reportDefect: (error: Error) => void;
 
   constructor(run: PageRun<Position>) {
     this.#run = run;
-    this.#meter = new ReadMeter(run.session.pageRecordLimit(run.grant), Math.min(run.grant.bytes, run.session.budget.bytes - run.session.spent.bytes));
+    this.#meter = new ReadMeter(run.session.pageRecordLimit(run.grant), Math.min(run.grant.bytes, run.session.budget.bytes - run.session.spent.bytes), () => this.#isCancelled());
     this.reportDefect = run.reportDefect;
     Object.freeze(this);
   }
@@ -56,10 +57,12 @@ export default class PageExecution<Position> implements OpticExecution {
     return this.#run.receipt.failed(cause, { records: this.#meter.spent, aggregate: this.#aggregate(), bytes: this.#meter.bytes });
   }
 
-  async *readings(): AsyncGenerator<OpticEdgeReading | EntityAdmission, OpticReceipt, undefined> {
+  async *readings(cancelled: () => boolean): AsyncGenerator<OpticEdgeReading | EntityAdmission, OpticReceipt, undefined> {
+    this.#isCancelled = cancelled;
     const { session, pageSize } = this.#run;
     try {
-      return this.#settled(yield* session.pager.page(session.cursor, pageSize.records, this.#meter));
+      const end = yield* session.pager.page(session.cursor, pageSize.records, this.#meter);
+      return cancelled() ? this.cancelled() : this.#settled(end);
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
       if (cause === null) { throw error; }
@@ -79,7 +82,7 @@ export default class PageExecution<Position> implements OpticExecution {
         return receipt.exhausted(this.#meter.spent, aggregate, this.#meter.bytes);
       }
       const continuation = sessions.issue(session.next(aggregate, end.resume));
-      const coverage = new GrantLimitedContinuedCoverage({ continuation, recordLimit: grant.records });
+      const coverage = new GrantLimitedContinuedCoverage({ continuation, recordLimit: session.pageRecordLimit(grant) });
       return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage });
     }
     if (end instanceof CompleteCoverage) {

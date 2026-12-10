@@ -1,3 +1,4 @@
+import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
 import type PageSize from '../../api/PageSize.ts';
 import type ReadAccounting from '../../api/ReadAccounting.ts';
@@ -46,7 +47,7 @@ export default abstract class ReadPageSession {
 
   /** The records the session may still read. */
   remainingRecords(): number {
-    return this.budget.records - this.spent.records;
+    return this.#recordAllowance(this.budget) - this.spent.records;
   }
 
   /**
@@ -55,7 +56,7 @@ export default abstract class ReadPageSession {
    * not permission: a narrower grant caps the page, and a wider one does not extend the session.
    */
   pageRecordLimit(grant: ReadBudget): number {
-    return Math.min(grant.records, this.remainingRecords());
+    return Math.min(this.#recordAllowance(grant), this.remainingRecords());
   }
 
   /**
@@ -63,7 +64,12 @@ export default abstract class ReadPageSession {
    * what the session has left. A page that such a grant stops can continue under a wider one.
    */
   grantLimits(grant: ReadBudget): boolean {
-    return grant.records < this.remainingRecords();
+    return this.#recordAllowance(grant) < this.remainingRecords();
+  }
+
+  /** Each inventory tally or index record costs one unit of work, including buffered heads read on prior pages. */
+  #recordAllowance(budget: ReadBudget): number {
+    return this.request.question === EntityInventoryQuestion.NAME ? Math.min(budget.records, budget.work) : budget.records;
   }
 
   /**
