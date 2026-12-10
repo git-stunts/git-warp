@@ -1,5 +1,4 @@
 import OpticQuestionError from '../errors/OpticQuestionError.ts';
-import ObserverBasis from '../services/query/ObserverBasis.ts';
 import ObserverProjection from '../services/query/ObserverProjection.ts';
 import { matchGlob } from '../utils/matchGlob.ts';
 import type { OpticValue } from './OpticValue.ts';
@@ -19,7 +18,7 @@ type Fold<Memory> = {
   readonly match: string | readonly string[];
   readonly expose?: readonly string[];
   readonly redact?: readonly string[];
-  readonly basis: readonly string[];
+  readonly distinctions: readonly string[];
   readonly initial: () => Memory;
   readonly update: (memory: Memory, trace: WitnessTrace) => Memory;
   readonly emit: (memory: Memory) => OpticValue;
@@ -49,7 +48,7 @@ export default class StructuralObserver extends OpticQuestion {
     if ([initial, update, emit].some(fn => typeof fn !== 'function')) {
       throw new OpticQuestionError('A structural observer needs initialization, update and emission functions');
     }
-    const plan = new ObserverProjection({ ...fields, name: fields.id, basis: ObserverBasis.from(fields.basis) });
+    const plan = new ObserverProjection({ ...fields, name: fields.id });
     const start = () => {
       let memory = initial();
       return (trace: WitnessTrace) => { memory = update(memory, trace); return emit(memory); };
@@ -63,9 +62,9 @@ export default class StructuralObserver extends OpticQuestion {
   }
 
   projection(values: Properties) {
-    const { expose, redact, basis } = this.plan;
+    const { expose, redact, distinctions } = this.plan;
     const properties = Object.freeze(Object.fromEntries(Object.entries(values).filter(([key]) =>
       (expose === null || expose.includes(key)) && redact?.includes(key) !== true)));
-    return { properties, distinctions: basis.matchedBy(Object.keys(properties)) };
+    return { properties, distinctions: Object.freeze(distinctions.filter(key => Object.hasOwn(properties, key))) };
   }
 }
