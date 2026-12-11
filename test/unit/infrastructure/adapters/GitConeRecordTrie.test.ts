@@ -120,3 +120,14 @@ it('streams the first route before opening the next branch and charges each dire
   expect(await complete.next()).toEqual({ done: true, value: 'complete' });
   expect(visited).toEqual(['root', 'left', 'root', 'left', 'right']);
 });
+
+it('rejects misplaced, over-deep, and oversized Git trie directories before yielding a route', async () => {
+  const outside = trieOver({ root: [tree('a', 'leaf')], leaf: [blob(route('b'))] });
+  await expect(outside.routes('root', () => true).next()).rejects.toThrow('outside its cone trie prefix');
+
+  const depth = new GitConeRecordTrie(() => Promise.resolve([tree('a', 'child')]));
+  await expect(depth.routes('root', () => true).next()).rejects.toThrow('exceeds route depth');
+
+  const bucket = Array.from({ length: CONE_TRIE_BUCKET_RECORDS + 1 }, (_, index) => blob(route('a', index)));
+  await expect(trieOver({ root: bucket }).routes('root', () => true).next()).rejects.toThrow('Oversized cone trie directory');
+});
