@@ -22,6 +22,7 @@ import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import ImmutableBytes from '../../../../../src/domain/services/snapshot/ImmutableBytes.ts';
+import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
@@ -78,6 +79,50 @@ describe('ConeReadExecutor', () => {
     for await (const answer of result) { answers.push(answer); }
     expect(answers).toMatchObject([{ value: 1 }]);
     expect(await result.receipt).toMatchObject({ status: 'completed' });
+  });
+
+  it('emits only edges with two matching visible endpoints', async () => {
+    const ample = new WarpReadGrant({ authority: 'graph', budget: ReadBudget.of({ records: 128, bytes: 8192, work: 128 }) });
+    const { executor, feed } = createFixture(ample);
+    feed.append('alice', [
+      new NodeAdd('task:a', new Dot('alice', 1)),
+      new NodeAdd('task:b', new Dot('alice', 2)),
+      new EdgeAdd({ from: 'task:a', to: 'task:b', label: 'visible', dot: new Dot('alice', 3) }),
+      new EdgeAdd({ from: 'task:a', to: 'task:missing', label: 'dangling', dot: new Dot('alice', 4) }),
+      new EdgeAdd({ from: 'task:a', to: 'private', label: 'outside', dot: new Dot('alice', 5) }),
+    ]);
+    const question = StructuralObserver.fold({
+      id: 'tasks.edges', version: 1, purpose, match: 'task:*', expose: [], distinctions: [],
+      initial: () => '', update: (_previous: string, trace) => trace.kind === 'edge' ? trace.label : trace.subject,
+      emit: value => value,
+    });
+    const result = await executor.read({ observer, purpose, question, budget: null });
+    const answers: OpticAnswer[] = [];
+    for await (const answer of result) { answers.push(answer); }
+    expect(answers).toHaveLength(3);
+    expect(answers).toEqual(expect.arrayContaining([
+      expect.objectContaining({ value: 'task:a' }), expect.objectContaining({ value: 'task:b' }),
+    ]));
+    expect(answers[2]).toMatchObject({ value: 'visible' });
+    expect(await result.receipt).toMatchObject({ status: 'completed' });
+  });
+
+  it.each([
+    { bytes: 1, updates: 0 },
+    { bytes: 512, updates: 1 },
+  ])('charges the projected input before the fold and the answer before delivery at $bytes bytes', async ({ bytes, updates }) => {
+    const allowed = new WarpReadGrant({ authority: 'graph', budget: ReadBudget.of({ records: 32, bytes, work: 32 }) });
+    const { executor, feed } = createFixture(allowed);
+    feed.append('alice', [new NodeAdd('task:a', new Dot('alice', 1))]);
+    const update = vi.fn((count: number) => count + 1);
+    const question = StructuralObserver.fold({
+      id: 'tasks.digest', version: 1, purpose, match: 'task:*', distinctions: [], expose: [],
+      initial: () => 0, update, emit: () => 'x'.repeat(1024),
+    });
+    const result = await executor.read({ observer, purpose, question, budget: null });
+    expect(await result[Symbol.asyncIterator]().next()).toMatchObject({ done: true });
+    expect(update).toHaveBeenCalledTimes(updates);
+    expect(await result.receipt).toMatchObject({ status: 'budget-exhausted', bytes: 0 });
   });
 
   it('decodes property targets in declaration order against one captured basis', async () => {
