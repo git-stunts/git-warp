@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import OpticQuestionError from '../../../../src/domain/errors/OpticQuestionError.ts';
 import ConcurrentValue from '../../../../src/domain/api/ConcurrentValue.ts';
 import LifecyclePlurality from '../../../../src/domain/api/LifecyclePlurality.ts';
 import OpticReading from '../../../../src/domain/api/OpticReading.ts';
@@ -50,4 +51,25 @@ it('decodes a present null and skips the decoder for an absent property without 
   expect(decode).not.toHaveBeenCalled();
   expect(projectWitnessReading(new OpticReading({ ...fields, present: true }), decode)).toMatchObject({ value: 'present-null', present: true });
   expect(decode.mock.calls).toEqual([[null]]);
+});
+
+it('keeps each delivered value independent when a decoder reuses its mutable result', () => {
+  const scratch: string[] = [];
+  const project = (value: OpticReading['value']) => {
+    scratch.splice(0, scratch.length, String(value));
+    return scratch;
+  };
+  const reading = (value: string) => new OpticReading({ subject: 'doc', key: 'title', present: true, value });
+  const first = projectWitnessReading(reading('first'), project);
+  const second = projectWitnessReading(reading('second'), project);
+  scratch.push('after delivery');
+  expect(first.value).toEqual(['first']);
+  expect(second.value).toEqual(['second']);
+  expect(Object.isFrozen(first.value)).toBe(true);
+});
+
+it('rejects a callback result outside the snapshot value domain', () => {
+  const reading = new OpticReading({ subject: 'doc', key: 'title', present: true, value: 'input' });
+  // @ts-expect-error a JavaScript callback can return a function
+  expect(() => projectWitnessReading(reading, () => () => null)).toThrow(OpticQuestionError);
 });
