@@ -52,19 +52,22 @@ it('settles and closes the sequence producer before a pull outside the grant', a
       yield await Promise.resolve(title);
       throw new Error('A second producer pull exceeded the grant');
     } finally { closed(); }
-  }, value => typeof value === 'string' ? value : null);
+  }, () => null);
   const observation = await Optic(warp.forObserver(reader)).witness(witness)
     .withBudget(ReadBudget.of({ records: 1, work: 1, bytes: 1024 })).read();
   expect(await Array.fromAsync(observation)).toHaveLength(1);
   expect(await observation.receipt).toMatchObject({ status: 'budget-exhausted', records: 1 });
   expect(closed).toHaveBeenCalledOnce();
+  const ample = await Optic(warp.forObserver(reader)).witness(witness).read();
+  await expect(Array.fromAsync(ample)).rejects.toThrow('A second producer pull exceeded the grant');
+  expect(closed).toHaveBeenCalledTimes(2);
 });
 
 it.each(['sequence', 'fold'])('keeps the captured %s records reachable before the first pull and releases them on completion', async kind => {
   const path = await repository();
   const warp = await open(path);
   retained(await warp.as('alice').execute(intent.entity.add({ subject: 'doc', properties: { title: 'original' } })));
-  const witness = kind === 'sequence' ? createManyObserver(declaration, () => [title], value => typeof value === 'string' ? value : null)
+  const witness = kind === 'sequence' ? createManyObserver(declaration, () => [title], value => value === 'original')
     : StructuralObserver.fold({ ...declaration, match: '*', expose: [], distinctions: [], initial: () => 0, update: count => count + 1, emit: count => count });
   const query = Optic(warp.forObserver(reader)).witness(witness);
   const first = await query.read();
@@ -78,7 +81,7 @@ it.each(['sequence', 'fold'])('keeps the captured %s records reachable before th
   expect(await (await query.read()).receipt).toMatchObject({ status: 'completed' });
   git(path, ['reflog', 'expire', '--expire=now', '--all']);
   git(path, ['gc', '--prune=now']);
-  expect(await Array.fromAsync(first)).toMatchObject([{ value: kind === 'sequence' ? 'original' : 1 }]);
+  expect(await Array.fromAsync(first)).toMatchObject([{ value: kind === 'sequence' ? true : 1 }]);
   expect(await first.receipt).toMatchObject({ status: 'completed' });
   expect(pins()).toBe('');
 });
@@ -101,7 +104,7 @@ it('releases only the terminated sequence pin on cancellation and exhaustion, th
   const path = await repository();
   const warp = await open(path);
   retained(await warp.as('alice').execute(intent.entity.add({ subject: 'doc', properties: { title: 'doc' } })));
-  const witness = createManyObserver(declaration, () => [title, title], value => typeof value === 'string' ? value : null);
+  const witness = createManyObserver(declaration, () => [title, title], () => null);
   const query = Optic(warp.forObserver(reader)).witness(witness);
   const refs = () => git(path, ['for-each-ref', '--format=%(refname)', 'refs/warp-local/read-sessions']);
   const abandoned = await query.read();

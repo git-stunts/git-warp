@@ -73,6 +73,14 @@ describe('OpticQuery', () => {
       expect(ask).toHaveBeenCalledTimes(1);
     });
 
+    it('dispatches the same executable fold declaration the caller supplied', async () => {
+      const ask = vi.fn();
+      const query = new OpticQuery({ view: createView(ask), purpose, question: null, budget });
+      await query.witness(fold).read();
+      expect(ask).toHaveBeenCalledWith(expect.objectContaining({ question: fold }));
+      expect(fold.start()({ kind: 'node', subject: 'item', properties: {}, distinctions: [] })).toBe(1);
+    });
+
     it('refuses a missing witness with a question error before dispatch', () => {
       const ask = vi.fn();
       const query = new OpticQuery({ view: createView(ask), purpose, question: null, budget });
