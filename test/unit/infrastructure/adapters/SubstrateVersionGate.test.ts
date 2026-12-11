@@ -108,6 +108,20 @@ describe('SubstrateVersionGate', () => {
     expect(history.writes).toBe(1);
   });
 
+  it('rejects an unsupported marker published after the initial lookup', async () => {
+    const history = new MemorySubstrateHistory();
+    vi.spyOn(history, 'readRef').mockImplementationOnce(() => {
+      history.refs.set(MARKER_REF, MARKER_OID);
+      history.objectTypes.set(MARKER_OID, 'blob');
+      history.blobs.set(MARKER_OID, textEncode('unsupported marker'));
+      return Promise.resolve(null);
+    });
+    const gate = new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC);
+
+    await expect(gate.ensure('events')).rejects.toMatchObject({ code: 'E_SUBSTRATE_VERSION_UNSUPPORTED' });
+    expect(history.writes).toBe(0);
+  });
+
   it('requires migration for unmarked v18 writer chains before writing a marker', async () => {
     const history = new MemorySubstrateHistory();
     history.refs.set('refs/warp/events/writers/alice', HEAD_OID);
