@@ -293,7 +293,7 @@ export default class ConeReadExecutor {
     const { request, question, grant } = run;
     const first = { retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE };
     if (question instanceof EntityInventoryQuestion) {
-      return await this.#firstInventoryPage({ ...run, question }, opened);
+      return await this.#firstInventoryPage({ ...run, question }, opened, retainedRevision);
     }
     if (question instanceof EdgesAroundQuestion) {
       const pager = new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
@@ -309,14 +309,14 @@ export default class ConeReadExecutor {
     } });
   }
 
-  async #firstInventoryPage(run: GrantedRead & { readonly question: EntityInventoryQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<OpticExecution | OpticReceipt> {
+  async #firstInventoryPage(run: GrantedRead & { readonly question: EntityInventoryQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
     if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
     const { request, question, grant } = run;
     const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
     const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
     const failure = await this.#pinInventory(pager, opened);
     if (failure !== null) { return run.receipt.failed(failure); }
-    const session = new PagerSession({ request, budget: grant.budget, spent: ReadAccounting.NONE, cursor: 0, pager });
+    const session = new PagerSession({ retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE, cursor: 0, pager });
     return session.execution(this.#pageRun({ ...run, question, first: request }));
   }
 
