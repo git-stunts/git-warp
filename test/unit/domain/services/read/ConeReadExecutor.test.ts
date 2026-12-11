@@ -93,6 +93,25 @@ describe('ConeReadExecutor', () => {
   });
 
   it.each([
+    { bytes: 2, expectedDecodes: 0 },
+    { bytes: 8, expectedDecodes: 1 },
+  ])('accounts for sequence trace and projection bytes with a $bytes byte grant', async ({ bytes, expectedDecodes }) => {
+    const budget = ReadBudget.of({ records: 2, bytes, work: 2 });
+    const { feed, executor } = createFixture(new WarpReadGrant({ authority: 'reader', budget }));
+    feed.append('alice', [new NodeAdd('item', new Dot('alice', 1)), new NodePropSet('item', 'title', 'short')]);
+    const decode = vi.fn(() => 'projected title');
+    const sequence = createManyObserver({ id: 'items.titles', purpose, version: 1 }, () => [
+      Reading.property({ subject: 'item', key: 'title' }),
+    ], decode);
+    const result = await executor.read({ observer, purpose, budget, question: new WitnessSequenceQuestion(sequence) });
+    const answers: OpticAnswer[] = [];
+    for await (const answer of result) { answers.push(answer); }
+    expect(answers).toEqual([]);
+    expect(decode).toHaveBeenCalledTimes(expectedDecodes);
+    expect(await result.receipt).toMatchObject({ status: 'budget-exhausted', records: 1, bytes: 0 });
+  });
+
+  it.each([
     { bytes: 64, status: 'completed', calls: 1 },
     { bytes: 2, status: 'budget-exhausted', calls: 0 },
     { bytes: 8, status: 'budget-exhausted', calls: 1 },
