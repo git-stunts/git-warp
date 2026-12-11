@@ -1,3 +1,4 @@
+import projectWitnessReading from '../../api/projectWitnessReading.ts';
 import { readStorage } from './ReadOperationalFailure.ts';
 import type { ReadingDescriptor } from '../../api/Reading.ts';
 import type WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
@@ -40,25 +41,21 @@ export default class WitnessSequenceExecution implements OpticExecution {
   async *readings(cancelled: () => boolean): AsyncGenerator<OpticReading, OpticReceipt, undefined> {
     const { question, receipt } = this.#run;
     for await (const reading of question.targets()) {
-      const stop = this.#beforeTarget(cancelled);
-      if (stop !== null) { return stop; }
+      if (cancelled()) { return this.cancelled(); }
       const target = reading.descriptor;
       const projected = await this.#project(target, cancelled);
       if (!(projected instanceof OpticReading)) { return projected; }
       if (cancelled()) { return this.cancelled(); }
       yield projected;
+      if (cancelled()) { return this.cancelled(); }
+      const { budget } = this.#run.grant;
+      if (this.#records >= Math.min(budget.records, budget.work)) { return this.#exhausted(); }
     }
     return receipt.completed(this.#records, { bytes: this.#bytes });
   }
 
   #project(target: ReadingDescriptor, cancelled: () => boolean) {
     return target.kind === 'property.get' ? this.#read(target, cancelled) : this.failed('unsupported-witness-target');
-  }
-
-  #beforeTarget(cancelled: () => boolean): OpticReceipt | null {
-    if (cancelled()) { return this.cancelled(); }
-    const { budget } = this.#run.grant;
-    return this.#records >= Math.min(budget.records, budget.work) ? this.#exhausted() : null;
   }
 
   async #read(target: { readonly subject: string; readonly key: string }, cancelled: () => boolean): Promise<OpticReading | OpticReceipt> {
@@ -78,7 +75,7 @@ export default class WitnessSequenceExecution implements OpticExecution {
     const size = readingByteSize(trace);
     if (size > Math.min(targetBytes, grant.budget.bytes - this.#traceBytes)) { return this.#exhausted(); }
     this.#traceBytes += size;
-    const answer = new OpticReading({ ...trace, value: question.project(trace.value) });
+    const answer = projectWitnessReading(trace, value => question.project(value));
     const bytes = readingByteSize(answer);
     if (bytes > Math.min(targetBytes, grant.budget.bytes - this.#bytes)) { return this.#exhausted(); }
     this.#bytes += bytes;
