@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { nodeReadingOf } from '../../../helpers/opticAnswers.ts';
 import OpticObservation, { type OpticExecution } from '../../../../src/domain/api/OpticObservation.ts';
 import OpticReading from '../../../../src/domain/api/OpticReading.ts';
@@ -83,15 +83,15 @@ describe('OpticObservation', () => {
 
   it('rethrows a release defect to the iterator and preserves the selected receipt', async () => {
     const defect = new Error('release failed');
-    const reported: Error[] = [];
+    const reportDefect = vi.fn<(error: Error) => void>();
     const observation = new OpticObservation({
       ...makeExecution([]),
       releaseAfter: () => Promise.reject(defect),
-      reportDefect: error => { reported.push(error); },
+      reportDefect,
     });
     await expect(observation[Symbol.asyncIterator]().next()).rejects.toBe(defect);
     expect(await observation.receipt).toMatchObject({ status: 'completed' });
-    expect(reported).toEqual([]);
+    expect(reportDefect).not.toHaveBeenCalled();
   });
 
   it('cancels observation when cancel() is explicitly called', async () => {
