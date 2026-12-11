@@ -1,6 +1,7 @@
 import type { OpticAnswer } from '../../../../../src/domain/api/OpticAnswer.ts';
 import StructuralObserver from '../../../../../src/domain/api/StructuralObserver.ts';
 import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequenceQuestion.ts';
+import type { ReadingValue } from '../../../../../src/domain/api/ReadingValue.ts';
 import Reading from '../../../../../src/domain/api/Reading.ts';
 import WitnessPropertyQuestion from '../../../../../src/domain/api/WitnessPropertyQuestion.ts';
 import { createManyObserver, createObserver } from '../../../../../src/domain/api/ObserverRuntime.ts';
@@ -90,6 +91,48 @@ describe('ConeReadExecutor', () => {
     for await (const answer of result) { answers.push(answer); }
     expect(answers).toMatchObject([{ value: 'FIRST', present: true }, { value: null, present: false }]);
     expect(await result.receipt).toMatchObject({ status: 'completed', records: 2 });
+  });
+
+  it('starts no record read when cancellation wins during sequence target authorization', async () => {
+    const { access, executor, store } = createFixture(grant);
+    const entered = Promise.withResolvers<void>();
+    const permission = Promise.withResolvers<WarpReadGrant>();
+    const port: WarpAccessPort = access;
+    vi.spyOn(port, 'authorizeRead').mockImplementation(request => {
+      if (request.subject === null) { return Promise.resolve(grant); }
+      entered.resolve();
+      return permission.promise;
+    });
+    const sequence = createManyObserver({ id: 'items.titles', purpose, version: 1 }, () => [
+      Reading.property({ subject: 'item', key: 'title' }),
+    ], () => null);
+    const result = await executor.read({ observer, purpose, budget: null, question: new WitnessSequenceQuestion(sequence) });
+    const next = result[Symbol.asyncIterator]().next();
+    await entered.promise;
+    const reads = vi.spyOn(store, 'readRecords');
+    const cancelled = result.cancel();
+    permission.resolve(grant);
+    expect(await next).toMatchObject({ done: true });
+    expect(reads).not.toHaveBeenCalled();
+    expect(await cancelled).toMatchObject({ status: 'cancelled', records: 0, bytes: 0 });
+  });
+
+  it('keeps the first answer when the next sequence target is denied', async () => {
+    const { access, executor, feed } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('allowed', new Dot('alice', 1)), new NodePropSet('allowed', 'title', 'first')]);
+    const port: WarpAccessPort = access;
+    const requests = vi.spyOn(port, 'authorizeRead').mockImplementation(request =>
+      Promise.resolve(request.subject === 'denied' ? new WarpAccessDenied('private') : grant));
+    const decode = vi.fn((value: ReadingValue) => typeof value === 'string' ? value : null);
+    const sequence = createManyObserver({ id: 'items.titles', purpose, version: 1 }, () =>
+      ['allowed', 'denied', 'unreached'].map(subject => Reading.property({ subject, key: 'title' })), decode);
+    const result = await executor.read({ observer, purpose, budget: null, question: new WitnessSequenceQuestion(sequence) });
+    const answers: OpticAnswer[] = [];
+    for await (const answer of result) { answers.push(answer); }
+    expect(answers).toMatchObject([{ subject: 'allowed', value: 'first' }]);
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(requests.mock.calls.map(([request]) => request.subject)).toEqual([null, 'allowed', 'denied']);
+    expect(await result.receipt).toMatchObject({ status: 'failed', cause: 'witness-target-refused', records: 1 });
   });
 
   it.each([
