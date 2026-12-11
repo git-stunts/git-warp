@@ -176,3 +176,32 @@ the original basis. A nonempty basis stays reachable in Git from the time the fi
 read opens through the last page. Completing the inventory, cancelling a page,
 refusing a resume, or closing the Warp releases its session pin. An entity admitted after
 page one appears on a new observation.
+
+## Retaining a read
+
+Call `withCoordinate()` before `read()` when you need durable evidence of
+the answer. An ordinary read uses no retention slot and its completed receipt
+has a null `coordinate`. A retained page gets its own Coordinate, so keep
+each page’s receipt if you need to cite every page. For a paged query, save
+the result of `const retainedQuery = query.withCoordinate()`. Read the first
+page with `retainedQuery.read()`. When its completed receipt has
+`ContinuedCoverage`, call
+`retainedQuery.resume(receipt.coverage.continuation).read()`. Resuming from the
+original ordinary query consumes the single-use continuation and returns a
+refusal because the retention setting differs.
+
+```typescript
+import { CompletedObservationReceipt, Optic } from '@git-stunts/git-warp';
+
+const observation = await Optic(warp.forObserver(observer))
+  .forPurpose(purpose).node('task').prop('title').withCoordinate().read();
+const receipt = await observation.receipt;
+if (receipt instanceof CompletedObservationReceipt && receipt.coordinate !== null) {
+  console.log(receipt.coordinate.toString());
+}
+```
+
+Check the terminal receipt even if the iterator already returned a value.
+Custody can refuse settlement after delivery. The failed receipt reports
+the records and bytes charged, and only a completed receipt can carry the
+Coordinate.

@@ -19,6 +19,7 @@ export type SessionPageRun = {
 };
 
 type ReadPageSessionFields = {
+  readonly retainedRevision?: string | null;
   readonly request: WarpReadRequest;
   readonly budget: ReadBudget;
   readonly spent: ReadAccounting;
@@ -32,11 +33,13 @@ type ReadPageSessionFields = {
  * narrow that page, but never resets or extends the session.
  */
 export default abstract class ReadPageSession {
+  readonly retainedRevision: string | null;
   readonly request: WarpReadRequest;
   readonly budget: ReadBudget;
   readonly spent: ReadAccounting;
 
   protected constructor(fields: ReadPageSessionFields) {
+    this.retainedRevision = fields.retainedRevision ?? null;
     this.request = fields.request;
     this.budget = fields.budget;
     this.spent = fields.spent;
@@ -77,6 +80,7 @@ export default abstract class ReadPageSession {
   binds(request: WarpReadRequest): boolean {
     const first = this.request;
     return sameReadScope(request, first)
+      && request.retention === first.retention
       && request.question === first.question
       && request.subject === first.subject
       && TraversalAperture.same(request.aperture, first.aperture);

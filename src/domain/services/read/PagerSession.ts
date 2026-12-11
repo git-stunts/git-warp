@@ -8,6 +8,7 @@ import type ReadPageSessions from './ReadPageSessions.ts';
 import type ReadPager from './ReadPager.ts';
 
 type PagerSessionFields<Position> = {
+  readonly retainedRevision?: string | null;
   readonly request: WarpReadRequest;
   readonly budget: ReadBudget;
   readonly spent: ReadAccounting;
@@ -33,7 +34,7 @@ export default class PagerSession<Position> extends ReadPageSession {
 
   /** The session after one more page, which spent `spent` in total and stopped at `cursor`. */
   next(spent: ReadAccounting, cursor: Position): PagerSession<Position> {
-    return new PagerSession({ request: this.request, budget: this.budget, spent, cursor, pager: this.pager });
+    return new PagerSession({ retainedRevision: this.retainedRevision, request: this.request, budget: this.budget, spent, cursor, pager: this.pager });
   }
 
   releasePin(sessions: ReadPageSessions): Promise<void> {

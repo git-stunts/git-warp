@@ -5,8 +5,8 @@ import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
 import CheckpointController from '../../../src/domain/services/controllers/CheckpointController.ts';
 import { PatchDiscovery } from '../../../src/domain/services/controllers/PatchDiscovery.ts';
 import CheckpointTailBasisLoader from '../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { type OpticAnswer, CompleteCoverage, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget, WarpAccessDenied } from '../../../index.ts';
+import { afterEach, assert, beforeEach, expect, it, vi } from 'vitest';
+import { type OpticAnswer, CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, Coordinate, ObserverIdentity, Optic, PageSize, Purpose, ReadBudget, WarpAccessDenied } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
 import { disposeWarpFixtures, git, open, repository, retained, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
@@ -213,6 +213,45 @@ it('keeps the first page byte limit when a resume asks for a larger budget', asy
   for await (const answer of second) { answers.push(answer); }
   expect(answers).toEqual([]);
   expect(await second.receipt).toMatchObject({ status: 'budget-exhausted', bytes: 0, aggregate: { pages: 2, bytes } });
+});
+
+it('retains each of three inventory pages and accounts for every record and byte', async () => {
+  const warp = await open(await repository());
+  retained(await warp.as('alice').execute(['one', 'two', 'three'].map(subject =>
+    intent.entity.add({ subject, properties: { title: subject } }))));
+  const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities().page(PageSize.of(1)).withCoordinate();
+  const coordinates = new Set<string>();
+  const answers: OpticAnswer[] = [];
+  let observation = await query.read();
+  let totalRecords = 0;
+  let totalBytes = 0;
+  for (let page = 1; page <= 3; page++) {
+    const values: OpticAnswer[] = [];
+    for await (const value of observation) { values.push(value); }
+    expect(values).toHaveLength(1);
+    answers.push(...values);
+    const receipt = await observation.receipt;
+    assert(receipt instanceof CompletedObservationReceipt, 'Expected a retained inventory page');
+    assert(receipt.coordinate instanceof Coordinate, 'Expected a retained inventory page');
+    coordinates.add(receipt.coordinate.toString());
+    const chargedBytes = new TextEncoder().encode(JSON.stringify(values[0])).length;
+    expect(receipt.bytes).toBe(chargedBytes);
+    expect(receipt.records).toBeGreaterThan(0);
+    totalBytes += chargedBytes;
+    totalRecords += receipt.records;
+    expect(receipt.aggregate).toMatchObject({ pages: page, records: totalRecords, bytes: totalBytes });
+    if (page === 3) {
+      expect(receipt.coverage).toBe(CompleteCoverage.INSTANCE);
+    } else {
+      assert(receipt.coverage instanceof ContinuedCoverage, 'Expected another inventory page');
+      observation = await query.resume(receipt.coverage.continuation).read();
+    }
+  }
+  expect(coordinates.size).toBe(3);
+  for (const subject of ['one', 'two', 'three']) {
+    expect(answers).toContainEqual(expect.objectContaining({ representation: { subject } }));
+  }
 });
 
 async function inventory() {
