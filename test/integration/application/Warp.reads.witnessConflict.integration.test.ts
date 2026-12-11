@@ -46,6 +46,7 @@ it.each(['single', 'many'])('projects every contender in a %s answer and its ret
 
 it('settles and closes the sequence producer before a pull outside the grant', async () => {
   const warp = await open(await repository());
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'doc', properties: { title: 'first' } })));
   const closed = vi.fn();
   const witness = createManyObserver(declaration, async function* () {
     try {
