@@ -63,7 +63,13 @@ export default class SubstrateVersionGate {
 
     const refs = await this.#history.listRefs(`${REF_PREFIX}/${graphName}/`, { limit: 1 });
     if (refs.length > 0) {
-      throw await this.#unmarkedFailure(graphName, markerRef);
+      // A concurrent first opener can publish the marker between our two reads.
+      const concurrentMarker = await this.#history.readRef(markerRef);
+      if (concurrentMarker === null) {
+        throw await this.#unmarkedFailure(graphName, markerRef);
+      }
+      await this.#requireCurrentMarker(markerRef, concurrentMarker);
+      return;
     }
 
     const newMarkerOid = await this.#history.writeBlob(textEncode(CURRENT_SUBSTRATE_MARKER));
