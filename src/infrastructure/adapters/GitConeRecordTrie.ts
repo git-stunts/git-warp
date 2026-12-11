@@ -35,8 +35,11 @@ export default class GitConeRecordTrie {
   }
 
   /** Decode only admitted blobs and verify each record against its family and full trie route. */
-  async *walkRecords(directory: string, family: ConeWitnessFamily, charge: () => boolean,
-    readRecord: (oid: string) => Promise<ConeRecord>): ConeRecordWalk {
+  async *walkRecords(directory: string, family: ConeWitnessFamily, access: {
+    readonly charge: () => boolean;
+    readonly readRecord: (oid: string) => Promise<ConeRecord>;
+  }): ConeRecordWalk {
+    const { charge, readRecord } = access;
     const routes = this.routes(directory, charge);
     try {
       let next = await routes.next();
