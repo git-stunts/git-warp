@@ -3,6 +3,8 @@
  *
  * Public application boundary.
  *
+ * Write intents. Observe lanes. Keep receipts.
+ *
  * Warp accepts write intents. Optic reads bind an observer to a Warp or Strand
  * and settle with an OpticReceipt. Generated SDKs provide validated Intent
  * and Observer values.
