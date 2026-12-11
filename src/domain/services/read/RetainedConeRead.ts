@@ -82,7 +82,8 @@ export default class RetainedConeRead {
       const first = await iterator.next();
       if (first.done === true && !(first.value instanceof CompletedObservationReceipt)) { return first.value; }
       const active = { first, iterator, cancelled, beginSettlement };
-      const reservation = await this.#reserve(run, first);
+      if (cancelled()) { return run.execution.cancelled(); }
+      const reservation = await this.#reserve(run, active);
       if (reservation instanceof OpticReceipt) { return reservation; }
       return yield* this.#retain(run, active, reservation);
     } finally {
@@ -90,9 +91,20 @@ export default class RetainedConeRead {
     }
   }
 
-  async #reserve(run: RetainedRun, first: ActiveRead['first']): Promise<Reservation | OpticReceipt> {
+  async #reserve(run: RetainedRun, { first, cancelled }: ActiveRead): Promise<Reservation | OpticReceipt> {
     const dependencies = first.done === true ? [] : this.#record.dependencies(first.value);
     const claim = await ObservationDependencyClaim.of(this.#crypto, dependencies);
+    const bindings = await this.#bindings(run, claim);
+    if (cancelled()) { return run.execution.cancelled(); }
+    return await this.#admit(run, { bindings, dependencies, cancelled });
+  }
+
+  async #admit(run: RetainedRun, reservation: {
+    readonly bindings: ObservationBindings;
+    readonly dependencies: readonly ObservationDependency[];
+    readonly cancelled: () => boolean;
+  }): Promise<Reservation | OpticReceipt> {
+    const { bindings, dependencies, cancelled } = reservation;
     let custody: ObservationCustodyService;
     try {
       custody = await this.#open();
@@ -100,7 +112,8 @@ export default class RetainedConeRead {
       if (error instanceof RetentionStoreOpenError) { return run.execution.failed(error.code); }
       throw error;
     }
-    const admission = await custody.begin(await this.#bindings(run, claim));
+    if (cancelled()) { return run.execution.cancelled(); }
+    const admission = await custody.begin(bindings);
     if (!(admission instanceof ObservationAdmitted)) { return run.execution.failed('retention-reservation-failed'); }
     return { custody, attempt: admission.attempt, dependencies };
   }
@@ -109,6 +122,7 @@ export default class RetainedConeRead {
     const { custody, attempt, dependencies } = reservation;
     let settled = false;
     try {
+      if (active.cancelled()) { return run.execution.cancelled(); }
       const prepared = await custody.prepare(attempt, { dependencies: dependencyStream(dependencies) });
       if (!(prepared instanceof ObservationPrepared)) { return run.execution.failed('retention-preparation-failed'); }
       const readings: string[] = [];

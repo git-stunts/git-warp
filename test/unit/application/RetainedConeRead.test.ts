@@ -68,7 +68,7 @@ it.each(['before delivery', 'after delivery', 'completed'])('settles custody for
       expect(cancel).not.toHaveBeenCalled();
     } else {
       expect(terminal).toMatchObject({ done: true, value: { status: 'cancelled' } });
-      expect(cancel).toHaveBeenCalledOnce();
+      expect(cancel).toHaveBeenCalledTimes(phase === 'before delivery' ? 0 : 1);
     }
   } finally {
     await product.close();
