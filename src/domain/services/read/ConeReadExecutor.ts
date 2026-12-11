@@ -2,8 +2,6 @@ import StructuralObserver from '../../api/StructuralObserver.ts';
 import StructuralFoldExecution from './StructuralFoldExecution.ts';
 import WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
 import WitnessSequenceExecution from './WitnessSequenceExecution.ts';
-import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
-import OpticReading from '../../api/OpticReading.ts';
 import type RetainedConeRead from './RetainedConeRead.ts';
 import type { CreateOpaqueId } from '../../api/createOpaqueId.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
@@ -412,7 +410,7 @@ export default class ConeReadExecutor {
         const reading = await exactReading(run);
         if (reading instanceof OpticReceipt) { return reading; }
         records += cost;
-        const answer = projectedAnswer(run, reading);
+        const answer = ConeExactReader.projectedAnswer(run.question, reading, run.grant.budget.bytes);
         if (answer === null) { return receipt.exhausted(records); }
         const size = readingByteSize(answer);
         if (size > run.grant.budget.bytes) {
@@ -426,13 +424,6 @@ export default class ConeReadExecutor {
     };
   }
 
-}
-
-/** A decoder may inspect its trace only when that trace fits the observer's grant. */
-function projectedAnswer(run: ExactRun, trace: OpticAnswer): OpticAnswer | null {
-  if (!(run.question instanceof WitnessPropertyQuestion)) { return trace; }
-  if (!(trace instanceof OpticReading)) { throw new OpticQuestionError('Expected a property trace'); }
-  return readingByteSize(trace) > run.grant.budget.bytes ? null : run.question.project(trace);
 }
 
 /** The exact answer, or a failed receipt when the store reports a known operational failure. */
