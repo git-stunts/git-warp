@@ -1,6 +1,6 @@
 import StructuralObserver from '../domain/api/StructuralObserver.ts';
 import WitnessSequenceQuestion from '../domain/api/WitnessSequenceQuestion.ts';
-import type Observer from '../domain/api/Observer.ts';
+import Observer from '../domain/api/Observer.ts';
 import type { OpticValue } from '../domain/api/OpticValue.ts';
 import WitnessPropertyQuestion from '../domain/api/WitnessPropertyQuestion.ts';
 import ContentQuestion from '../domain/api/ContentQuestion.ts';
@@ -67,7 +67,7 @@ export default class OpticQuery {
   }
 
   witness(observer: Observer<OpticValue> | StructuralObserver): OpticQuery {
-    const question = observer instanceof StructuralObserver ? observer : observer.cardinality === 'many' ? new WitnessSequenceQuestion(observer) : new WitnessPropertyQuestion(observer);
+    const question = witnessQuestion(observer);
     const purpose = this.#fields.purpose ?? question.purpose;
     return new OpticQuery({ ...this.#fields, purpose, question });
   }
@@ -162,6 +162,12 @@ export default class OpticQuery {
     requireWitnessPurpose(question, purpose);
     return await askObservedRead(view, { purpose, budget, question, continuation: continuation ?? null, ...(this.#fields.retention && { retention: this.#fields.retention }) });
   }
+}
+
+function witnessQuestion(observer: Observer<OpticValue> | StructuralObserver) {
+  if (observer instanceof StructuralObserver) { return observer; }
+  if (!(observer instanceof Observer)) { throw new OpticQuestionError('A witness requires an observer'); }
+  return observer.cardinality === 'many' ? new WitnessSequenceQuestion(observer) : new WitnessPropertyQuestion(observer);
 }
 
 function requireWitnessPurpose(question: OpticQuestion, purpose: Purpose): void {

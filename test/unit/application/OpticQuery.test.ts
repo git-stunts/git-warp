@@ -4,6 +4,11 @@ import { bindObservedRead } from '../../../src/application/ObservedReadRuntime.t
 import OpticQuery from '../../../src/application/OpticQuery.ts';
 import EdgeQuestion from '../../../src/domain/api/EdgeQuestion.ts';
 import EdgesAroundQuestion from '../../../src/domain/api/EdgesAroundQuestion.ts';
+import { createManyObserver, createObserver } from '../../../src/domain/api/ObserverRuntime.ts';
+import Reading from '../../../src/domain/api/Reading.ts';
+import StructuralObserver from '../../../src/domain/api/StructuralObserver.ts';
+import WitnessPropertyQuestion from '../../../src/domain/api/WitnessPropertyQuestion.ts';
+import WitnessSequenceQuestion from '../../../src/domain/api/WitnessSequenceQuestion.ts';
 import PageContinuation from '../../../src/domain/api/PageContinuation.ts';
 import PageSize from '../../../src/domain/api/PageSize.ts';
 import PageSizeError from '../../../src/domain/errors/PageSizeError.ts';
@@ -41,6 +46,52 @@ describe('OpticQuery', () => {
     expect(q2).not.toBe(q3);
     expect(q3).not.toBe(q4);
     expect(q4).not.toBe(q5);
+  });
+
+  describe('witness purpose and declaration', () => {
+    const declaration = { id: 'items.title', version: 1, purpose };
+    const property = Reading.property({ subject: 'item', key: 'title' });
+    const one = createObserver(declaration, property, () => 'one');
+    const many = createManyObserver(declaration, () => [property], () => 'many');
+    const fold = StructuralObserver.fold({
+      ...declaration, match: '*', distinctions: [], initial: () => 0, update: (count: number) => count + 1, emit: count => count,
+    });
+
+    it.each([
+      { plan: one, question: WitnessPropertyQuestion },
+      { plan: many, question: WitnessSequenceQuestion },
+      { plan: fold, question: StructuralObserver },
+    ])('binds a $question.name to its declared purpose', async ({ plan, question }) => {
+      const ask = vi.fn();
+      const query = new OpticQuery({ view: createView(ask), purpose: null, question: null, budget });
+      await query.witness(plan).read();
+      expect(ask).toHaveBeenCalledWith({
+        observer, purpose, budget, continuation: null, question: expect.any(question),
+      });
+      const queryPurpose = Purpose.of('tasks', 'display', 1);
+      await expect(query.forPurpose(queryPurpose).witness(plan).read()).rejects.toThrow(OpticQuestionError);
+      expect(ask).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a missing witness with a question error before dispatch', () => {
+      const ask = vi.fn();
+      const query = new OpticQuery({ view: createView(ask), purpose, question: null, budget });
+      // @ts-expect-error A JavaScript caller can omit the observer declaration.
+      expect(() => query.witness()).toThrow(OpticQuestionError);
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it('refuses a single-reading witness whose target is a node presence check', () => {
+      const plan = createObserver(declaration, Reading.nodeExists({ subject: 'item' }), () => true);
+      const query = new OpticQuery({ view: createView(), purpose, question: null, budget });
+      expect(() => query.witness(plan)).toThrow(OpticQuestionError);
+    });
+
+    it('requires a purpose declaration for single and many witnesses', () => {
+      const query = new OpticQuery({ view: createView(), purpose, question: null, budget });
+      expect(() => query.witness(createObserver('anonymous', property, () => null))).toThrow(OpticQuestionError);
+      expect(() => query.witness(createManyObserver('anonymous', () => [property], () => null))).toThrow(OpticQuestionError);
+    });
   });
 
   it('refuses empty subject for node() with OpticError (E_OPTIC_QUESTION)', () => {
