@@ -2,6 +2,7 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import { CompletedObservationReceipt, FoldReading, GitStorage, type OpticAnswer, OpticEdgeReading, PageSize, PageSizeContinuedCoverage, Warp, WarpAddress, WarpAccessDenied } from '../../../index.ts';
 import OpticQuery from '../../../src/application/OpticQuery.ts';
+import OpticReceipt from '../../../src/domain/api/OpticReceipt.ts';
 import OpticObservation from '../../../src/domain/api/OpticObservation.ts';
 import PageContinuation from '../../../src/domain/api/PageContinuation.ts';
 import MarginReader from '../../../benchmarks/cone-showcase/MarginReader.ts';
@@ -87,6 +88,25 @@ it.each(pages)('handles a supplied neighbourhood stream with diagnostic $message
     } else {
       await expect(result).rejects.toThrow(message);
     }
+  } finally {
+    await warp.close();
+  }
+});
+
+it('reports the provider status when a nonstandard terminal receipt supplies no failure cause', async () => {
+  // Built-in incomplete receipts require a cause. A provider that violates this
+  // contract must still produce an unavailable benchmark sample.
+  class UnexplainedFailure extends OpticReceipt {
+    readonly status = 'failed';
+    constructor() {
+      super({ graph: MARGINS_LANE, observer: 'reader', purpose: 'margins', question: 'edges-around', records: 0 }, null);
+      Object.freeze(this);
+    }
+  }
+  const warp = await Warp.open(WarpAddress.of(GitStorage.at(await repository()), MARGINS_LANE), new WitnessAccess(WRITERS));
+  try {
+    vi.spyOn(OpticQuery.prototype, 'read').mockResolvedValue(new OpticObservation(new UnexplainedFailure()));
+    expect(await new MarginReader(warp).margins('d0')).toEqual(new MarginsUnavailable('reader', 'failed', 'failed'));
   } finally {
     await warp.close();
   }
