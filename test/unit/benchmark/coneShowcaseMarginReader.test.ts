@@ -1,6 +1,6 @@
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { CompletedObservationReceipt, GitStorage, PageSize, PageSizeContinuedCoverage, Warp, WarpAddress, WarpAccessDenied } from '../../../index.ts';
+import { CompletedObservationReceipt, FoldReading, GitStorage, type OpticAnswer, OpticEdgeReading, PageSize, PageSizeContinuedCoverage, Warp, WarpAddress, WarpAccessDenied } from '../../../index.ts';
 import OpticQuery from '../../../src/application/OpticQuery.ts';
 import OpticObservation from '../../../src/domain/api/OpticObservation.ts';
 import PageContinuation from '../../../src/domain/api/PageContinuation.ts';
@@ -57,6 +57,29 @@ it('stops before reading page 101 when the provider keeps issuing continuations'
     )));
     await expect(new MarginReader(warp).margins('d0')).rejects.toThrow('bounded margins page reserve is exhausted');
     expect(pages).toHaveBeenCalledTimes(100);
+  } finally {
+    await warp.close();
+  }
+});
+
+const threadEdge = new OpticEdgeReading({ from: 'document:d0', to: 'thread:t0', label: THREAD_LABEL, present: true });
+const wrongTarget = new OpticEdgeReading({ from: 'document:d0', to: 'note:n0', label: THREAD_LABEL, present: true });
+const invalidPages: readonly { message: string; answers: readonly OpticAnswer[] }[] = [
+  { message: 'expected an edge reading', answers: [new FoldReading(1)] },
+  { message: 'unexpected margins target note:n0', answers: [wrongTarget] },
+  { message: 'repeated a neighbour identity', answers: [threadEdge, threadEdge] },
+];
+
+it.each(invalidPages)('rejects an inconsistent neighbourhood stream: $message', async ({ answers, message }) => {
+  const warp = await Warp.open(WarpAddress.of(GitStorage.at(await repository()), MARGINS_LANE), new WitnessAccess(WRITERS));
+  try {
+    // The real neighbourhood provider cannot return these malformed pages.
+    // Replace only its emitted readings and exercise the benchmark consumer.
+    vi.spyOn(OpticObservation.prototype, Symbol.asyncIterator).mockImplementation(async function* () {
+      for (const answer of answers) { yield await Promise.resolve(answer); }
+      return undefined;
+    });
+    await expect(new MarginReader(warp).margins('d0')).rejects.toThrow(message);
   } finally {
     await warp.close();
   }
