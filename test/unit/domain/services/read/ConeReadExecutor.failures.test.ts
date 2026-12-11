@@ -118,11 +118,16 @@ describe('ConeReadExecutor operational failures', () => {
       }
     }
     const question = new WitnessSequenceQuestion(createManyObserver({ id: 'todos.titles', version: 1, purpose: REQUEST.purpose }, targets, () => null));
-    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: () => Promise.resolve(cone(new InMemoryConeRecordStore())) });
+    const policy = access(GRANT);
+    const executor = new ConeReadExecutor({ graph: 'graph', access: policy, cone: () => Promise.resolve(cone(new InMemoryConeRecordStore())) });
     const observation = await executor.read({ ...REQUEST, question });
     expect(await Array.fromAsync(observation)).toMatchObject([{ subject: 'todo', present: false }]);
     expect(await observation.receipt).toMatchObject({ status: 'budget-exhausted', records: 1 });
     expect(closed).toHaveBeenCalledOnce();
+    vi.spyOn(policy, 'authorizeRead').mockResolvedValue(new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 2, bytes: 4096, work: 2 }) }));
+    const ample = await executor.read({ ...REQUEST, question });
+    await expect(Array.fromAsync(ample)).rejects.toThrow('the producer was pulled past its granted record');
+    expect(closed).toHaveBeenCalledTimes(2);
   });
 
   it('rejects an inconsistent property trace before calling the declared decoder', async () => {
