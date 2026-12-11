@@ -6,7 +6,7 @@ import ObservationReceiptCore from '../../../src/domain/services/custody/Observa
 import ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
 import ObservationCustodyCborCodec from '../../../src/infrastructure/adapters/ObservationCustodyCborCodec.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
-import { composed, disposeWarpFixtures, git, open, repository, retained, unseen } from '../../helpers/WarpWriteFixture.ts';
+import { composed, disposeWarpFixtures, git, open, repository, retained, TestAccess, unseen } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
 
@@ -27,6 +27,7 @@ it.each(['single', 'many'])('projects every contender in a %s answer and its ret
   expect(decode.mock.calls).toEqual([['bob-secret'], ['alice-secret']]);
   const receipt = await observation.receipt;
   assert(receipt instanceof CompletedObservationReceipt && receipt.coordinate !== null);
+  expect(receipt).toMatchObject({ status: 'completed', records: 1, bytes: 30 });
   const coordinate = ObservationCoordinate.parse(receipt.coordinate.toString());
   assert(coordinate !== null);
   const reopened = await composed(path);
@@ -80,4 +81,18 @@ it.each(['sequence', 'fold'])('keeps the captured %s records reachable before th
   expect(await Array.fromAsync(first)).toMatchObject([{ value: kind === 'sequence' ? 'original' : 1 }]);
   expect(await first.receipt).toMatchObject({ status: 'completed' });
   expect(pins()).toBe('');
+});
+
+it('refuses a retained projection before either contender reaches the decoder', async () => {
+  const path = await repository();
+  const warp = await open(path, {}, new TestAccess(['reader']));
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'doc', properties: { title: 'alice-secret' } })));
+  await unseen(path, 'bob', patch => { patch.setProperty('doc', 'title', 'bob-secret'); });
+  const decode = vi.fn(() => 'redacted');
+  const observation = await Optic(warp.forObserver(reader)).witness(createObserver(declaration, title, decode)).withCoordinate().read();
+  expect(await Array.fromAsync(observation)).toEqual([]);
+  const receipt = await observation.receipt;
+  expect(receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
+  expect(receipt).not.toHaveProperty('coordinate');
+  expect(decode).not.toHaveBeenCalled();
 });

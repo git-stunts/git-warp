@@ -184,7 +184,7 @@ This example counts both task nodes and edges between matching task nodes.
 It uses the purpose declared by the witness, `tasks/count` version 1.
 
 ```typescript
-import { Optic, Purpose, StructuralObserver } from '@git-stunts/git-warp';
+import { FoldReading, Optic, Purpose, StructuralObserver } from '@git-stunts/git-warp';
 
 const witness = StructuralObserver.fold({
   id: 'tasks.count', version: 1, purpose: Purpose.of('tasks', 'count', 1),
@@ -194,7 +194,7 @@ const witness = StructuralObserver.fold({
 const observation = await Optic(warp.forObserver(observer)).witness(witness).read();
 let count = 0;
 for await (const reading of observation) {
-  if (typeof reading.value === 'number') count = reading.value;
+  if (reading instanceof FoldReading && typeof reading.value === 'number') count = reading.value;
 }
 const receipt = await observation.receipt;
 if (receipt.status === 'completed') console.log(count);
