@@ -6,10 +6,11 @@ import RegisterPlurality from './RegisterPlurality.ts';
 
 /** Apply the witness to each disclosed register value while retaining the conflict evidence. */
 export default function projectWitnessReading(reading: OpticReading, decode: (value: OpticValue) => OpticValue): OpticReading {
-  const value = decode(reading.value);
+  const value = reading.present ? decode(reading.value) : null;
   const plurality = reading.plurality.map(conflict => {
     if (!(conflict instanceof RegisterPlurality)) { return conflict; }
-    const winner = new ConcurrentValue({ writer: conflict.winner.writer, value: propValueFromSnapshot(value) });
+    const winnerValue = reading.present ? value : decode(conflict.winner.value);
+    const winner = new ConcurrentValue({ writer: conflict.winner.writer, value: propValueFromSnapshot(winnerValue) });
     const siblings = conflict.siblings.map(sibling => new ConcurrentValue({
       writer: sibling.writer, value: propValueFromSnapshot(decode(sibling.value)),
     }));

@@ -183,6 +183,14 @@ read opens through the last page. Completing the inventory, cancelling a page,
 refusing a resume, or closing the Warp releases its session pin. An entity admitted after
 page one appears on a new observation.
 
+## Property witnesses
+
+An absent property yields a reading with `present: false` and `value: null`
+without calling the value decoder. A property whose stored value is null has
+`present: true`, and the decoder receives that null. If an absent property
+still carries register conflict evidence, the decoder receives each surviving
+contender value for the plurality.
+
 A many-reading witness pulls each requested property from one captured set of
 records. When it spends its last record or unit of work, it returns a
 `budget-exhausted` receipt and closes the producer. Even if that property was

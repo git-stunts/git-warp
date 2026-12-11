@@ -24,3 +24,30 @@ it('projects each register contender once and preserves the independent lifecycl
   expect(answer.plurality[1]).toBe(lifecycle);
   expect(decode.mock.calls).toEqual([['secret-b'], ['secret-a']]);
 });
+
+it('keeps witnessed absence separate from the values of surviving contenders', () => {
+  const subject = 'removed';
+  const key = 'title';
+  const contenders = new RegisterPlurality({
+    subject, key, winner: new ConcurrentValue({ writer: 'bob', value: 'b' }),
+    siblings: [new ConcurrentValue({ writer: 'alice', value: 'a' })], overflow: 0, causality: 'underdetermined',
+  });
+  const absent = new OpticReading({ subject, key, present: false, value: null, plurality: [contenders] });
+  const decode = vi.fn(() => 'projected');
+  const answer = projectWitnessReading(absent, decode);
+  expect(answer).toMatchObject({
+    present: false, value: null, plurality: [{
+      winner: { writer: 'bob', value: 'projected' }, siblings: [{ writer: 'alice', value: 'projected' }],
+    }],
+  });
+  expect(decode.mock.calls).toEqual([['b'], ['a']]);
+});
+
+it('decodes a present null and skips the decoder for an absent property without contenders', () => {
+  const fields = { subject: 'doc', key: 'title', value: null };
+  const decode = vi.fn(() => 'present-null');
+  expect(projectWitnessReading(new OpticReading({ ...fields, present: false }), decode)).toMatchObject({ value: null, present: false });
+  expect(decode).not.toHaveBeenCalled();
+  expect(projectWitnessReading(new OpticReading({ ...fields, present: true }), decode)).toMatchObject({ value: 'present-null', present: true });
+  expect(decode.mock.calls).toEqual([[null]]);
+});
