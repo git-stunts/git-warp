@@ -283,18 +283,19 @@ export default class ConeReadExecutor {
   /** The first read of a question: the first page of a paged question, which starts its session, or an exact answer. */
   async #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
     const { request, question, grant } = run;
+    const reportDefect = (error: Error) => reportUnseenReadDefect(this.#logger, request, error);
     if (question instanceof StructuralObserver) {
-      return new StructuralFoldExecution({ ...opened, receipt: run.receipt, question, budget: grant.budget });
+      return new StructuralFoldExecution({ ...opened, reportDefect, receipt: run.receipt, question, budget: grant.budget });
     }
     if (question instanceof WitnessSequenceQuestion) {
-      return new WitnessSequenceExecution({ ...run, ...opened, question, authorize: target => this.#authorizeWitnessTarget(target) });
+      return new WitnessSequenceExecution({ ...run, ...opened, reportDefect, question, authorize: target => this.#authorizeWitnessTarget(target) });
     }
     if (pagedQuestion(question)) {
       return await this.#pagedExecution({ ...run, question }, opened, retainedRevision);
     }
     return ConeExactReader.execution({
       ...opened, receipt: run.receipt, budget: grant.budget, question,
-      reportDefect: error => reportUnseenReadDefect(this.#logger, request, error),
+      reportDefect,
       openContent: handle => {
         if (!this.#openContent) { throw new OpticQuestionError('Content streams are unavailable'); }
         return this.#openContent(request, handle);

@@ -9,16 +9,18 @@ import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeNodeRecord from '../cone/ConeNodeRecord.ts';
 import ConeEdgeRecord from '../cone/ConeEdgeRecord.ts';
 import type { ConeRecord } from '../cone/ConeRecord.ts';
+import type ConeRecordSnapshot from '../cone/ConeRecordSnapshot.ts';
 import ConeRecordKey from '../cone/ConeRecordKey.ts';
 import { hydrateConeState } from '../cone/ConeStateHydration.ts';
 import { createStateReader } from '../state/StateReader.ts';
 import { edgeVisible } from '../state/StateSerializer.ts';
 import type ObservationReceipts from './ObservationReceipts.ts';
 import { valueByteLength } from './ReadingByteSize.ts';
-import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
+import { readStorage } from './ReadOperationalFailure.ts';
 import ReadMeter from './ReadMeter.ts';
 
 type Scope = {
+  readonly reportDefect: (error: Error) => void;
   readonly question: StructuralObserver;
   readonly cone: ConeLaneBasis;
   readonly basis: ConeBasis;
@@ -42,6 +44,7 @@ export default class StructuralFoldExecution implements OpticExecution {
     this.#meter = new ReadMeter(Math.min(scope.budget.records, scope.budget.work), scope.budget.bytes);
   }
 
+  reportDefect(error: Error): void { this.#scope.reportDefect(error); }
   cancelled() { return this.#scope.receipt.cancelled(this.#meter.spent, { bytes: this.#meter.bytes }); }
   failed(cause: string) { return this.#scope.receipt.failed(cause, { records: this.#meter.spent, bytes: this.#meter.bytes }); }
   #exhausted() { return this.#scope.receipt.exhausted(this.#meter.spent, undefined, this.#meter.bytes); }
@@ -58,18 +61,25 @@ export default class StructuralFoldExecution implements OpticExecution {
   async *#walk(family: WitnessFamily, update: FoldStep, cancelled: () => boolean): AsyncGenerator<FoldReading, OpticReceipt | null, undefined> {
     const { cone, basis } = this.#scope;
     const stream = cone.reader.walkFamily(basis.root, family, () => !cancelled() && this.#meter.charge(1));
+    const failed = (cause: string): IteratorReturnResult<OpticReceipt> => ({ done: true, value: this.failed(cause) });
+    const pull = () => readStorage(() => stream.next(), failed);
     try {
-      let next = await stream.next();
+      let next = await pull();
       while (next.done !== true) {
         const reading = await this.#reading(next.value, update, cancelled);
         if (reading instanceof OpticReceipt) { return reading; }
         if (reading !== null) { yield reading; }
-        next = await stream.next();
+        next = await pull();
       }
-      return next.value === 'exhausted' ? this.#exhausted() : null;
+      return this.#walkEnd(next.value);
     } finally {
       await stream.return('complete');
     }
+  }
+
+  #walkEnd(end: 'complete' | 'exhausted' | OpticReceipt): OpticReceipt | null {
+    if (end instanceof OpticReceipt) { return end; }
+    return end === 'exhausted' ? this.#exhausted() : null;
   }
 
   async #reading(record: ConeRecord, update: FoldStep, cancelled: () => boolean): Promise<FoldReading | OpticReceipt | null> {
@@ -78,7 +88,7 @@ export default class StructuralFoldExecution implements OpticExecution {
     // Endpoint lookup can yield control after the family walk admits the edge.
     if (cancelled()) { return this.cancelled(); }
     if (trace === null) { return null; }
-    if (trace instanceof ReadBudgetExhausted) { return this.#exhausted(); }
+    if (trace instanceof OpticReceipt) { return trace; }
     return this.#emit(trace, update);
   }
 
@@ -94,7 +104,7 @@ export default class StructuralFoldExecution implements OpticExecution {
     return this.#inputBytes <= this.#scope.budget.bytes;
   }
 
-  async #trace(record: ConeRecord): Promise<WitnessTrace | ReadBudgetExhausted | null> {
+  async #trace(record: ConeRecord): Promise<WitnessTrace | OpticReceipt | null> {
     if (record instanceof ConeNodeRecord) { return this.#node(record); }
     return record instanceof ConeEdgeRecord ? await this.#edge(record) : null;
   }
@@ -106,12 +116,19 @@ export default class StructuralFoldExecution implements OpticExecution {
     return { kind: 'node', subject: record.nodeId, ...question.projection(props ?? {}) };
   }
 
-  async #edge(record: ConeEdgeRecord): Promise<WitnessTrace | ReadBudgetExhausted | null> {
-    const { question, cone, basis } = this.#scope;
+  async #edge(record: ConeEdgeRecord): Promise<WitnessTrace | OpticReceipt | null> {
+    const { cone, basis } = this.#scope;
     if (!this.#admitsEdge(record)) { return null; }
     const ids = [...new Set([record.from, record.to])];
-    if (!this.#meter.charge(ids.length)) { return ReadBudgetExhausted.INSTANCE; }
-    const ends = await cone.reader.records(basis.root, ids.map(id => ConeRecordKey.forNode(id)));
+    if (!this.#meter.charge(ids.length)) { return this.#exhausted(); }
+    const keys = ids.map(id => ConeRecordKey.forNode(id));
+    const ends = await readStorage(() => cone.reader.records(basis.root, keys), cause => this.failed(cause));
+    if (ends instanceof OpticReceipt) { return ends; }
+    return this.#visibleEdge(record, ids, ends);
+  }
+
+  #visibleEdge(record: ConeEdgeRecord, ids: readonly string[], ends: ConeRecordSnapshot): WitnessTrace | null {
+    const { question } = this.#scope;
     const state = hydrateConeState(ids.map(id => ends.node(id)), [record]);
     if (!edgeVisible(state, record.edgeKey)) { return null; }
     const { from, to, label } = record;

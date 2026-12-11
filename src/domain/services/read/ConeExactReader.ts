@@ -2,7 +2,7 @@ import type { OpticExecution } from '../../api/OpticObservation.ts';
 import OpticReceipt from '../../api/OpticReceipt.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
 import type ObservationReceipts from './ObservationReceipts.ts';
-import readOperationalFailure from './ReadOperationalFailure.ts';
+import { readStorage } from './ReadOperationalFailure.ts';
 import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import readingByteSize from './ReadingByteSize.ts';
 import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
@@ -120,13 +120,7 @@ export default class ConeExactReader {
 
 /** The exact answer, or a failed receipt when the store reports a known operational failure. */
 async function exactReading(run: ExactRun): Promise<OpticAnswer | OpticReceipt> {
-  try {
-    return await ConeExactReader.answer(run.question, run);
-  } catch (error) {
-    const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
-    if (cause === null) { throw error; }
-    return run.receipt.failed(cause);
-  }
+  return await readStorage(() => ConeExactReader.answer(run.question, run), cause => run.receipt.failed(cause));
 }
 
 function endpointIds(question: EdgeQuestion): string[] {
