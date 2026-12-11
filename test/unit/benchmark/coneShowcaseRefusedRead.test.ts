@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import parseColdOpenResult from '../../../benchmarks/cone-showcase/ColdOpenResultParser.ts';
 import GitProcessCount from '../../../benchmarks/cone-showcase/GitProcessCount.ts';
@@ -71,4 +71,34 @@ describe('cone-showcase refused reads', () => {
       rmSync(scratch, { recursive: true, force: true });
     }
   }, CHILD_TIMEOUT_MS * 2);
+});
+
+describe('cold-open command', () => {
+  const originalArguments = process.argv;
+  afterEach(() => { process.argv = originalArguments; });
+
+  it.each([[], ['repository']])('rejects incomplete command arguments before opening storage', async (...args: string[]) => {
+    vi.resetModules();
+    process.argv = [process.execPath, COLD_OPEN, ...args];
+    const stopped = new Error('captured CLI exit');
+    using exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw stopped; });
+    using stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    await expect(import('../../../benchmarks/cone-showcase/ColdOpen.ts')).rejects.toBe(stopped);
+    expect(exit).toHaveBeenCalledWith(2);
+    expect(stderr).toHaveBeenCalledWith('Usage: node ColdOpen.ts <repository> <document-id>\n');
+  });
+
+  it('writes one framed empty result for a missing document in a real repository', async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cone-cold-command-'));
+    try {
+      vi.resetModules();
+      initRepository(scratch);
+      process.argv = [process.execPath, COLD_OPEN, scratch, 'd0'];
+      using stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+      await import('../../../benchmarks/cone-showcase/ColdOpen.ts');
+      expect(stdout).toHaveBeenCalledWith('cone-margins-v1\tcompleted\td0\nend\td0\t0\t0\n');
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });
