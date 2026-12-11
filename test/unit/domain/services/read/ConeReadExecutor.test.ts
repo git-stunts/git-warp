@@ -68,7 +68,7 @@ describe('ConeReadExecutor', () => {
 
   it.each(['sequence', 'fold'])('settles a %s pin failure before a callback can observe values', async kind => {
     const { feed, executor, store } = createFixture(grant);
-    feed.append('alice', [new NodeAdd('task:a', new Dot('alice', 1))]);
+    feed.append('alice', [new NodeAdd('task:a', new Dot('alice', 1)), new NodePropSet('task:a', 'title', 'present')]);
     const decode = vi.fn(() => 1);
     const declaration = { id: 'tasks.pin', version: 1, purpose };
     const question = kind === 'sequence'
