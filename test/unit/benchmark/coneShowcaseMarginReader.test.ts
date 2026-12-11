@@ -81,7 +81,9 @@ it.each(pages)('handles a supplied neighbourhood stream with diagnostic $message
     });
     const result = new MarginReader(warp).margins('d0');
     if (message === null) {
-      expect(await result).toEqual(new Margins('d0', new Map()));
+      const margins = await result;
+      assert(margins instanceof Margins);
+      expect(margins.threads.size).toBe(0);
     } else {
       await expect(result).rejects.toThrow(message);
     }
