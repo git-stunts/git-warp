@@ -138,7 +138,11 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   override async pinReadRoot(root: ConeRoot): Promise<() => Promise<void>> {
     const revision = root.revision();
     const ref = `refs/warp-local/read-sessions/${hexEncode(drawEntropy(this.#random, 16))}`;
-    await this.#history.compareAndSwapRef(ref, revision, null);
+    try {
+      await this.#history.compareAndSwapRef(ref, revision, null);
+    } catch (error) {
+      return await this.#refFailure(ref, revision, error);
+    }
     return async () => {
       await this.#history.plumbing.execute({ args: ['update-ref', '-d', ref, revision] });
     };
@@ -272,14 +276,19 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
       if (await this.#history.readRef(ref) !== expectedOid) {
         return false;
       }
-      if (await this.#absent(newOid)) {
-        throw new ConeStoreUnavailableError(`update ${ref}`, new PersistenceError(
-          `Missing Git object: ${newOid}; a concurrent git gc removed it before the ref named it`,
-          PersistenceError.E_MISSING_OBJECT, { cause: toGitError(error), context: { ref, oid: newOid } },
-        ));
-      }
-      throw error;
+      return await this.#refFailure(ref, newOid, error);
     }
+  }
+
+  /** A ref update can lose its object to concurrent pruning before Git publishes it. */
+  async #refFailure(ref: string, oid: string, error: unknown): Promise<never> {
+    if (await this.#absent(oid)) {
+      throw new ConeStoreUnavailableError(`update ${ref}`, new PersistenceError(
+        `Missing Git object: ${oid}; a concurrent git gc removed it before the ref named it`,
+        PersistenceError.E_MISSING_OBJECT, { cause: toGitError(error), context: { ref, oid } },
+      ));
+    }
+    throw error;
   }
 
   /** True only when `git cat-file -e` proves `oid` absent; any other failure proves nothing. */

@@ -1,3 +1,4 @@
+import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import continuedInventoryPage from '../../helpers/continuedInventoryPage.ts';
 import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
@@ -98,6 +99,36 @@ it.each(['before first pull', 'between pages'])('preserves the captured inventor
     expect(answers).toContainEqual(expect.objectContaining({ representation: { subject } }));
   }
   expect(receipt).toMatchObject({ coverage: expect.any(CompleteCoverage) });
+});
+
+it('returns an unavailable-store receipt when pruning wins the race to pin a captured inventory', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  const add = (subject: string) => intent.entity.add({ subject, properties: { title: subject } });
+  retained(await warp.as('alice').execute(add('first')));
+  const remote = await repository();
+  retained(await (await open(remote)).as('bob').execute(add('later')));
+  const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities();
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const pin = GitConeRecordStoreAdapter.prototype.pinReadRoot;
+  vi.spyOn(GitConeRecordStoreAdapter.prototype, 'pinReadRoot').mockImplementationOnce(async function(this: GitConeRecordStoreAdapter, root) {
+    entered.resolve();
+    await resume.promise;
+    return await pin.call(this, root);
+  });
+  const reading = query.read();
+  await entered.promise;
+  const writer = 'refs/warp/todos/writers/bob';
+  git(path, ['fetch', '--no-tags', remote, writer + ':' + writer]);
+  expect(await (await query.read()).receipt).toMatchObject({ status: 'completed' });
+  git(path, ['reflog', 'expire', '--expire=now', '--all']);
+  git(path, ['gc', '--prune=now']);
+  resume.resolve();
+  const observation = await reading;
+  expect(await Array.fromAsync(observation)).toEqual([]);
+  expect(await observation.receipt).toMatchObject({ status: 'failed', cause: 'E_CONE_STORE_UNAVAILABLE', records: 0, bytes: 0 });
 });
 
 it('releases just the completed inventory pin and releases the remaining pin on close', async () => {

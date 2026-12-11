@@ -484,6 +484,24 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
     execFileSync('git', ['gc', '--prune=now', '--quiet'], { cwd: directory });
   }
 
+  it('reports a captured records tree pruned before its inventory pin is created', async () => {
+    const { directory, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('pruned')]);
+    pruneNow(directory);
+    await expect(store.pinReadRoot(root)).rejects.toMatchObject({
+      code: 'E_CONE_STORE_UNAVAILABLE',
+      cause: { code: PersistenceError.E_MISSING_OBJECT, context: { oid: root.revision() } },
+    });
+  });
+
+  it('preserves the original pin failure when its records tree still exists', async () => {
+    const { history, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('present')]);
+    const defect = new TypeError('pin transaction rejected');
+    vi.spyOn(history, 'compareAndSwapRef').mockRejectedValueOnce(defect);
+    await expect(store.pinReadRoot(root)).rejects.toBe(defect);
+  });
+
   it('reports a basis tree that Git removed before the head named it as an unavailable store, and writes it again next time', async () => {
     const { directory, history, store } = await fixture();
     const compareAndSwapRef = history.compareAndSwapRef.bind(history);
