@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Root receipt types
+
+Removed the legacy `ObservationReceipt` type export from the package root. Observer-bound Optic reads return an `OpticReceipt`.
+
 ### Content reads
 
 Optic reads node and edge content metadata. Each attachment stream checks current permission for the captured content identity before accessing storage.
