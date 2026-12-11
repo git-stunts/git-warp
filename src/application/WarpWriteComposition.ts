@@ -131,7 +131,7 @@ function composeOverStorage(run: WarpStorageComposition): WarpWrites {
   const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts, logger, openCustody }));
   const streams = new ObservedContentStreams(new GitCasAssetStorageAdapter({ cas: git }), access, logger);
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage }));
-  const retention = new RetainedConeRead(openCustody, ports.crypto, new RetainedReadingCodec(ports.codec));
+  const retention = new RetainedConeRead({ open: openCustody, crypto: ports.crypto, record: new RetainedReadingCodec(ports.codec), logger });
   return {
     openCustody: async () => (await opened()).custody,
     executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),

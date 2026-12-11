@@ -171,7 +171,8 @@ export default class ConeReadExecutor {
       // eslint-disable-next-line require-yield, @typescript-eslint/require-await
       async *readings() { return receipt.completed(0); },
       cancelled: () => receipt.cancelled(0), failed: (cause: string) => receipt.failed(cause),
-    } : this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
+    } : await this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
+    if (execution instanceof OpticReceipt) { return new OpticObservation(execution, onSettled); }
     return new OpticObservation(retention.execution({ ...run, execution, basis: stored.revision }), onSettled);
   }
 
@@ -276,11 +277,11 @@ export default class ConeReadExecutor {
       return new OpticObservation(run.receipt.completed(0), onSettled);
     }
     const opened = await this.#basis(run, onSettled);
-    return opened instanceof OpticObservation ? opened : new OpticObservation(this.#firstPage(run, opened, null), onSettled);
+    return opened instanceof OpticObservation ? opened : new OpticObservation(await this.#firstPage(run, opened, null), onSettled);
   }
 
   /** The first read of a question: the first page of a paged question, which starts its session, or an exact answer. */
-  #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): OpticExecution {
+  async #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
     const { request, question, grant } = run;
     if (question instanceof StructuralObserver) {
       return new StructuralFoldExecution({ ...opened, receipt: run.receipt, question, budget: grant.budget });
@@ -289,7 +290,7 @@ export default class ConeReadExecutor {
       return new WitnessSequenceExecution({ ...run, ...opened, question, authorize: target => this.#authorizeWitnessTarget(target) });
     }
     if (pagedQuestion(question)) {
-      return this.#pagedExecution({ ...run, question }, opened, retainedRevision);
+      return await this.#pagedExecution({ ...run, question }, opened, retainedRevision);
     }
     return ConeExactReader.execution({
       ...opened, receipt: run.receipt, budget: grant.budget, question,
@@ -306,14 +307,11 @@ export default class ConeReadExecutor {
     return decision instanceof WarpReadGrant ? decision : null;
   }
 
-  #pagedExecution(run: GrantedRead & { question: EntityInventoryQuestion | EdgesAroundQuestion | TraversalQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): OpticExecution {
+  async #pagedExecution(run: GrantedRead & { question: EntityInventoryQuestion | EdgesAroundQuestion | TraversalQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
     const { request, question, grant } = run;
     const first = { retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE };
     if (question instanceof EntityInventoryQuestion) {
-      if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
-      const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
-      const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
-      return new PagerSession({ ...first, cursor: 0, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+      return await this.#firstInventoryPage({ ...run, question }, opened, retainedRevision);
     }
     if (question instanceof EdgesAroundQuestion) {
       const pager = new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
@@ -321,6 +319,29 @@ export default class ConeReadExecutor {
     }
     const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture });
     return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+  }
+
+  async #firstInventoryPage(run: GrantedRead & { readonly question: EntityInventoryQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
+    if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
+    const { request, question, grant } = run;
+    const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
+    const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
+    const failure = await this.#pinInventory(pager, opened);
+    if (failure !== null) { return run.receipt.failed(failure); }
+    const session = new PagerSession({ retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE, cursor: 0, pager });
+    return session.execution(this.#pageRun({ ...run, question, first: request }));
+  }
+
+  async #pinInventory(pager: ConeInventoryPager, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<string | null> {
+    if (opened.basis.root.isEmpty()) { return null; }
+    try {
+      this.#sessions.holdPin(pager, await opened.cone.reader.pinReadRoot(opened.basis.root));
+      return null;
+    } catch (error) {
+      const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+      if (cause === null) { throw error; }
+      return cause;
+    }
   }
 
   /** What one page needs under `grant`, the grant access gave this read: the first one, or a resume's new one. */

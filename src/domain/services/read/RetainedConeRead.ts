@@ -8,6 +8,11 @@ import type { OpticExecution } from '../../api/OpticObservation.ts';
 import OpticReceipt from '../../api/OpticReceipt.ts';
 import type WarpReadGrant from '../../api/WarpReadGrant.ts';
 import type WarpReadRequest from '../../api/WarpReadRequest.ts';
+import type LoggerPort from '../../../ports/LoggerPort.ts';
+import nullLogger from '../../utils/nullLogger.ts';
+import ObservationKnownUnpublished from '../custody/ObservationKnownUnpublished.ts';
+import ObservationIndeterminate from '../custody/ObservationIndeterminate.ts';
+import ObservationRefused from '../custody/ObservationRefused.ts';
 import type CryptoPort from '../../../ports/CryptoPort.ts';
 import { canonicalStringify } from '../../utils/canonicalStringify.ts';
 import { hexEncode, textEncode } from '../../utils/bytes.ts';
@@ -56,10 +61,19 @@ export default class RetainedConeRead {
   readonly #crypto: CryptoPort;
   readonly #record: RetainedReadingFormat;
 
-  constructor(open: () => Promise<ObservationCustodyService>, crypto: CryptoPort, record: RetainedReadingFormat) {
+  readonly #logger: LoggerPort;
+
+  constructor(fields: {
+    readonly open: () => Promise<ObservationCustodyService>;
+    readonly crypto: CryptoPort;
+    readonly record: RetainedReadingFormat;
+    readonly logger?: LoggerPort | undefined;
+  }) {
+    const { open, crypto, record, logger = nullLogger } = fields;
     this.#open = open;
     this.#crypto = crypto;
     this.#record = record;
+    this.#logger = logger;
   }
 
   execution(run: RetainedRun): OpticExecution {
@@ -82,7 +96,8 @@ export default class RetainedConeRead {
       const first = await iterator.next();
       if (first.done === true && !(first.value instanceof CompletedObservationReceipt)) { return first.value; }
       const active = { first, iterator, cancelled, beginSettlement };
-      const reservation = await this.#reserve(run, first);
+      if (cancelled()) { return run.execution.cancelled(); }
+      const reservation = await this.#reserve(run, active);
       if (reservation instanceof OpticReceipt) { return reservation; }
       return yield* this.#retain(run, active, reservation);
     } finally {
@@ -90,9 +105,20 @@ export default class RetainedConeRead {
     }
   }
 
-  async #reserve(run: RetainedRun, first: ActiveRead['first']): Promise<Reservation | OpticReceipt> {
+  async #reserve(run: RetainedRun, { first, cancelled }: ActiveRead): Promise<Reservation | OpticReceipt> {
     const dependencies = first.done === true ? [] : this.#record.dependencies(first.value);
     const claim = await ObservationDependencyClaim.of(this.#crypto, dependencies);
+    const bindings = await this.#bindings(run, claim);
+    if (cancelled()) { return run.execution.cancelled(); }
+    return await this.#admit(run, { bindings, dependencies, cancelled });
+  }
+
+  async #admit(run: RetainedRun, reservation: {
+    readonly bindings: ObservationBindings;
+    readonly dependencies: readonly ObservationDependency[];
+    readonly cancelled: () => boolean;
+  }): Promise<Reservation | OpticReceipt> {
+    const { bindings, dependencies, cancelled } = reservation;
     let custody: ObservationCustodyService;
     try {
       custody = await this.#open();
@@ -100,7 +126,8 @@ export default class RetainedConeRead {
       if (error instanceof RetentionStoreOpenError) { return run.execution.failed(error.code); }
       throw error;
     }
-    const admission = await custody.begin(await this.#bindings(run, claim));
+    if (cancelled()) { return run.execution.cancelled(); }
+    const admission = await custody.begin(bindings);
     if (!(admission instanceof ObservationAdmitted)) { return run.execution.failed('retention-reservation-failed'); }
     return { custody, attempt: admission.attempt, dependencies };
   }
@@ -109,6 +136,7 @@ export default class RetainedConeRead {
     const { custody, attempt, dependencies } = reservation;
     let settled = false;
     try {
+      if (active.cancelled()) { return run.execution.cancelled(); }
       const prepared = await custody.prepare(attempt, { dependencies: dependencyStream(dependencies) });
       if (!(prepared instanceof ObservationPrepared)) { return run.execution.failed('retention-preparation-failed'); }
       const readings: string[] = [];
@@ -119,8 +147,20 @@ export default class RetainedConeRead {
       settled = terminal instanceof CompletedObservationReceipt;
       return terminal;
     } finally {
-      if (!settled) { await custody.cancel(attempt); }
+      if (!settled) { await this.#cancelReservation(reservation); }
     }
+  }
+
+  async #cancelReservation(reservation: Reservation): Promise<void> {
+    const { custody, attempt } = reservation;
+    const result = await custody.cancel(attempt);
+    if (result instanceof ObservationKnownUnpublished) { return; }
+    const detail = result instanceof ObservationIndeterminate
+      ? { error: result.cause }
+      : { reason: result instanceof ObservationRefused ? result.reason : 'reconcile-only' };
+    this.#logger.error('Custody did not confirm release of a retained read reservation', {
+      attempt: attempt.identity.attemptId.value, ...detail,
+    });
   }
 
   async #settle(run: RetainedRun, active: ActiveRead, completion: {

@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
+import { parseStrandBlob } from '../../../src/domain/utils/parseStrandBlob.ts';
+import GitCasStrandStoreAdapter from '../../../src/infrastructure/adapters/GitCasStrandStoreAdapter.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
 import { intent } from '../../../advanced.ts';
 import { CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, RefusedObservationReceipt } from '../../../index.ts';
@@ -10,6 +13,7 @@ const READER = ObserverIdentity.of('person', 'reader');
 const DISPLAY = Purpose.of('tasks', 'display', 1);
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await disposeWarpFixtures();
 });
 
@@ -80,7 +84,50 @@ it('returns a typed failure when the issued strand descriptor is missing', async
   });
 });
 
+it('reports a malformed stored braid mint as a failed strand read before delivery', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  const strandId = await storedStrand(path, 'braid');
+  const read = GitCasStrandStoreAdapter.prototype.readDescriptorRevision;
+  using descriptor = vi.spyOn(GitCasStrandStoreAdapter.prototype, 'readDescriptorRevision').mockImplementation(
+    async function (this: GitCasStrandStoreAdapter, graph, id, revision) {
+      const stored = parseStrandBlob(await read.call(this, graph, id, revision), 'stored test descriptor');
+      const overlay = { strandId, overlayId: '@malformed', kind: 'patch-log', headPatchSha: null, patchCount: 0 };
+      return new TextEncoder().encode(JSON.stringify({ ...stored, braid: { readOverlays: [overlay] } }));
+    },
+  );
+  const query = Optic(issuedStrand(warp, strandId).forObserver(READER)).forPurpose(DISPLAY).entities();
+  const observation = await query.read();
+  expect(await Array.fromAsync(observation)).toEqual([]);
+  expect(await observation.receipt).toMatchObject({ status: 'failed', cause: 'E_STRAND_CORRUPT', records: 0, bytes: 0 });
+  expect(descriptor).toHaveBeenCalledOnce();
+});
+
 it('rejects a strand producer call without an opened Warp', () => {
   // @ts-expect-error An address alone does not carry the issuing Warp's runtime.
   expect(() => issuedStrand({ graph: 'events' }, 'b'.repeat(64))).toThrow(expect.objectContaining({ code: 'E_WARP_CLOSED' }));
+});
+
+it('releases the inventory pin once when closing during the first read', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'one', properties: { title: 'one' } })));
+  const acquired = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const pin = GitConeRecordStoreAdapter.prototype.pinReadRoot;
+  const releasePin = vi.fn(async (release: () => Promise<void>) => await release());
+  vi.spyOn(GitConeRecordStoreAdapter.prototype, 'pinReadRoot').mockImplementation(async function(this: GitConeRecordStoreAdapter, root) {
+    const release = await pin.call(this, root);
+    acquired.resolve();
+    await resume.promise;
+    return async () => await releasePin(release);
+  });
+  const reading = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities().read();
+  await acquired.promise;
+  const closing = warp.close();
+  resume.resolve();
+  const [observation] = await Promise.all([reading, closing]);
+  expect(await observation.receipt).toMatchObject({ status: 'cancelled' });
+  expect(releasePin).toHaveBeenCalledTimes(1);
 });
