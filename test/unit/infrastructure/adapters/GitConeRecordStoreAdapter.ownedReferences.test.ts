@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Plumbing from '@git-stunts/plumbing';
+import SelectionDirectoryLayout from '../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeFrontier from '../../../../src/domain/services/cone/ConeFrontier.ts';
@@ -37,14 +38,14 @@ afterEach(async () => {
   }
 });
 
-async function fixture() {
+async function fixture(directoryLayout = SelectionDirectoryLayout.CURRENT) {
   const directory = await mkdtemp(join(tmpdir(), 'cone-store-owned-'));
   directories.push(directory);
   const plumbing = await Plumbing.createDefault({ cwd: directory });
   await plumbing.execute({ args: ['init', '--quiet'] });
   const history = new GitTimelineHistoryAdapter({ plumbing });
   histories.push(history);
-  const store = new GitConeRecordStoreAdapter({ history, codec: new CborCodec(), random: new SequenceRandomPort() });
+  const store = new GitConeRecordStoreAdapter({ history, codec: new CborCodec(), random: new SequenceRandomPort(), directory: directoryLayout });
   return { plumbing, history, store };
 }
 
@@ -53,12 +54,13 @@ async function entryNames(plumbing: Plumbing, revision: string): Promise<string[
 }
 
 describe('GitConeRecordStoreAdapter owned-reference mark (#1310)', () => {
-  it('writes the mark of a basis that holds owned facts and reads it back without a blob read', async () => {
-    const { history, plumbing, store } = await fixture();
+  it.each([SelectionDirectoryLayout.CURRENT.bucketCapacity, 2])('recovers the mark without a blob read at directory capacity %i', async (capacity) => {
+    const directory = new SelectionDirectoryLayout(capacity);
+    const { history, plumbing, store } = await fixture(directory);
     const published = await store.publishBasis(HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER, ConeOwnedReferenceMark.HELD), null);
     expect(await entryNames(plumbing, published?.revision ?? '')).toContain('owned-references');
 
-    const reopened = new GitConeRecordStoreAdapter({ history, codec: new CborCodec(), random: new SequenceRandomPort() });
+    const reopened = new GitConeRecordStoreAdapter({ history, codec: new CborCodec(), random: new SequenceRandomPort(), directory });
     await reopened.readBasis(HEAD_OF_LANE);
     const blobs = vi.spyOn(history, 'readBlob');
     const stored = await reopened.readBasis(HEAD_OF_LANE);

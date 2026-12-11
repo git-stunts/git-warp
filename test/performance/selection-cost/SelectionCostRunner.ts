@@ -1,6 +1,4 @@
 import OrdinalBitmapBlock from '../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import type SelectionDirectoryLeaf from '../../../src/domain/retained/SelectionDirectoryLeaf.ts';
-import type SelectionDirectoryRoot from '../../../src/domain/retained/SelectionDirectoryRoot.ts';
 import ConeFold from '../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../src/domain/services/cone/ConeFoldSession.ts';
@@ -22,33 +20,33 @@ const codec = new ConeRecordCborCodec(new CborCodec());
 /** A monotonic clock in milliseconds; the measurement entry point passes the real one, tests a fake one. */
 export type MeasurementClock = () => number;
 
-/** Directory roots (#1292) count under a category that holds this class name. */
-const ROOT_CLASS = 'SelectionDirectoryRoot';
-
-/**
- * True for a selection directory record. It names no directory class, so the
- * runner imports none, and the same runner measures a baseline whose `src/`
- * stores directory pages (before #1292) and a candidate whose `src/` stores
- * leaves and roots: every selection record that is not a block is one, and
- * every one has an index.
- */
-function isDirectoryRecord(record: ConeRecord): record is SelectionDirectoryLeaf | SelectionDirectoryRoot {
+/** Historic records are also measured when the ledger overlays baseline src/. */
+function isDirectoryRecord(record: ConeRecord): boolean {
   return record.key().family === 'selection' && !(record instanceof OrdinalBitmapBlock);
 }
 
-/**
- * The category a record's bytes count under: its family, and for a selection
- * record its class and index family. It reads only what every layout since
- * the liveness plane has, so the same runner measures the baseline.
- */
 export function costCategory(record: ConeRecord): string {
-  if (!(record instanceof OrdinalBitmapBlock || isDirectoryRecord(record))) {
+  if (record.key().family !== 'selection') {
     return record.key().family;
   }
-  return `selection:${record.constructor.name}:${itemAt(String(record.index).split('/'), 0)}`;
+  if (record instanceof OrdinalBitmapBlock) {
+    return `selection:${record.constructor.name}:${record.index.family}`;
+  }
+  if ('address' in record) {
+    // Layout 8 commits the subject in a digest, so use position and view for
+    // directory accounting rather than trying to recover a subject or index.
+    const position = record.address.path === '' ? 'root' : 'child';
+    return `selection:${record.constructor.name}:${position}:${record.address.order}`;
+  }
+  if ('index' in record) {
+    return `selection:${record.constructor.name}:${itemAt(String(record.index).split('/'), 0)}`;
+  }
+  throw new RangeError('selection record has neither an index nor a directory address');
 }
 
-const isRoot = (record: ConeRecord): boolean => isDirectoryRecord(record) && record.constructor.name === ROOT_CLASS;
+function isRoot(record: ConeRecord): boolean {
+  return 'address' in record ? record.address.path === '' : record.constructor.name === 'SelectionDirectoryRoot';
+}
 
 /**
  * An in-memory store that keeps only the latest records, since each write

@@ -227,6 +227,12 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- Lane cones use layout 8 with bounded selection-directory branches and buckets
+  ([#1347](https://github.com/git-stunts/git-warp/issues/1347)). Sparse writer
+  counters no longer fill a single directory root. The runtime refuses layout 7.
+  Maintainers with a layout-7 development store can rehearse a rebuild from
+  writer history using the [operator procedure](docs/operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported).
+
 - The full-scale test witnesses now run in a scale-verification lane
   (`npm run test:scale`, `.github/workflows/scale.yml`, every day and on demand), not
   in pull request CI: the frontier anchor witness at 70,000 writer heads and the
@@ -927,30 +933,28 @@ that the maintainer accepted for this release
   snapshot that a later page can exceed; a continuation from another `Warp` reports the
   default of one page with zero records. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
   the `bytes` limit does not end it. A page reads the node record, then for each direction it
-  reads the root and the tail of the node's adjacency selection directory (two records), then
-  walks the leaves the root lists, the blocks and the address pages, each when it reaches it, and
-  reads each address page at most once per page. A member is one
-  add-dot. The page reads one edge record for each reached member and each edge that the member
-  names, so it can read the same edge record more than once: each reached member that names an
-  edge reads that edge's record. An edge that W writers added has one member for each writer,
+  charges the hash and ordinal roots of the node's adjacency selection directory together
+  before reading either (two records even when both are absent). The page walks the ordinal
+  tree in chunk order and visits the hash tree to get each reached chunk's block mask. It
+  opens blocks and address pages on demand and reads each address page at most once per page.
+  A member is one add-dot. The page reads one edge record for each reached member and each
+  edge that the member names. It can read the same record more than once when several reached
+  members name the edge. An edge that W writers added has one member for each writer,
   so it costs up to W edge-record reads, unless a legacy shared add-dot (#1022) names it again
   at another member of the same writer: each such member adds one read. The page also reads
   the record of a removed edge. It does not read
   the record of an incoming self-loop. It reads one endpoint record for each live edge it
   reaches at that edge's first add-dot, except a self-loop. A page that has emitted its full
   size walks on to the next edge position to tell a continued page from a complete one. This
-  read-ahead has no fixed bound, and it charges every record it reads. It is 0 when the member
-  that gave the last reading names another edge, or when the last reading is the last `in`
-  member, because the tail is the last leaf. Otherwise the walk reads, only until it reaches a
-  member that names an edge: the `in` root and tail when the `out` walk ends (2 records, and
-  nothing more when the node has no `in` directory), each listed leaf it enters, each block, and
-  each member's address page unless the page already read it. So it is 0 to 2 within one leaf,
-  2 or 3 into the next listed leaf, and 2 to 5 into the `in` directory. A listed leaf whose
-  entries mark no live block, and a member that names no edge of the index, add the records the
-  walk reads for them. So
-  when the budget holds exactly the records of a full page, that page ends budget-exhausted,
-  with no continuation, if its read-ahead needs at least one record; if it needs none, the page
-  completes. An invalid page size
+  read-ahead spends no records when the next edge position is already available. Otherwise
+  the page charges the records it needs, within its remaining record grant. Entering the `in`
+  direction after `out` charges both `in` roots together. Each opened ordinal child, each hash
+  child opened on a cache miss, each bitmap block, and each address page first opened on the
+  page costs one record. The page caches up to 64 hash children per direction. An empty mask
+  lets the walk advance without opening a block for that chunk. A member with no incident edge
+  makes the page fail with `E_CONE_RECORD_CORRUPT`. When the page has spent the session's entire
+  record budget, it ends budget-exhausted without a continuation if it needs another record.
+  It can complete when it needs none. An invalid page size
   throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
   the values `PageSize`, `CompleteCoverage`, `ContinuedCoverage`, `PageSizeContinuedCoverage`
   and `GrantLimitedContinuedCoverage`, and the types
@@ -1073,10 +1077,10 @@ that the maintainer accepted for this release
   bytes against 545,650. The mean of 4,096 successive newcomers falls from 273,660.4 to 4,705.3
   bytes per write. Every representative workload stays within 0.5% of its net write: F1 +0.45%,
   `history-8w` +0.17%, `margins` +0.45% and `edge-upsert` +0.36%. The ledger reports the root
-  costs apart from the leaf costs. The record trie moves to layout 7. Every read and write of a
-  lane whose cone head is in layout 6 refuses with `E_CONE_LAYOUT_UNSUPPORTED`, and the head needs
-  the same deletion of the lane's clone-local cone refs. No published release wrote layout 6. A
-  revert does not undo layout 7, so a revert needs the same deletion.
+  costs apart from the leaf costs. This slice moved the record trie from layout 6 to layout 7.
+  The current layout is 8. Layout-6 and layout-7 lane heads refuse with
+  `E_CONE_LAYOUT_UNSUPPORTED`. Follow the [archive-first rebuild procedure](docs/operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported)
+  for an unsupported lane head. The procedure preserves authoritative and retained evidence.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
   `warp.as(writer).execute(intent)`: cone writes through persisted observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns

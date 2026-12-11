@@ -22,6 +22,12 @@ export default class SelectionDirectoryEntry {
     if (!(fields.chunk instanceof OrdinalChunk)) {
       throw new ConeRecordError('A selection directory entry needs an ordinal chunk');
     }
+    const lastSegment = fields.chunk.geometry.ordinals.segmentIndexOf(Number.MAX_SAFE_INTEGER);
+    if (fields.chunk.segment.index > lastSegment) {
+      throw new ConeRecordError('A selection directory entry must name a reachable ordinal segment', {
+        code: 'E_CONE_RECORD_CORRUPT', context: { segment: fields.chunk.segment.index, lastSegment },
+      });
+    }
     this.chunk = fields.chunk;
     this.liveBlocks = requireMask(fields.liveBlocks, fields.chunk);
     Object.freeze(this);

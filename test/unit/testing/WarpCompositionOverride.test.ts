@@ -61,6 +61,16 @@ describe('the /testing composition override (#1249)', () => {
     expect(WarpCompositionOverrides.for(new DenyAll()).clock).toBeUndefined();
   });
 
+  it('composes the directory layout from a scalar fixture capacity', () => {
+    const access = new DenyAll();
+
+    overrideWarpComposition(access, { selectionDirectoryBucketCapacity: 2, sweepPage: 5 });
+
+    expect(WarpCompositionOverrides.for(access).selectionDirectory.bucketCapacity).toBe(2);
+    expect(WarpCompositionOverrides.for(access).sweepPage).toBe(5);
+    expect(WarpCompositionOverrides.for(new DenyAll()).selectionDirectory.bucketCapacity).toBe(32);
+  });
+
   it('mints each attempt id from the text the test returns, so a package consumer needs no internal class', () => {
     const access = new DenyAll();
     const ids = ['c'.repeat(32), 'd'.repeat(32)];
@@ -110,8 +120,9 @@ describe('the /testing composition override (#1249)', () => {
     ['a writer limit that is not a number', { writers: '2' } as never],
     ['a zero sweep page', { sweepPage: 0 }],
     ['a fractional sweep page', { sweepPage: 2.5 }],
-    // @ts-expect-error Intentionally pass an invalid JavaScript option.
-    ['a sweep page that is not a number', { sweepPage: '2' }],
+    ['a zero directory capacity', { selectionDirectoryBucketCapacity: 0 }],
+    ['a fractional directory capacity', { selectionDirectoryBucketCapacity: 1.5 }],
+    ['a directory capacity above the production limit', { selectionDirectoryBucketCapacity: 33 }],
   ])('refuses %s', (_name, options) => {
     const access = new DenyAll();
 
@@ -119,5 +130,18 @@ describe('the /testing composition override (#1249)', () => {
     expect(WarpCompositionOverrides.for(access).limit).toBeUndefined();
     expect(WarpCompositionOverrides.for(access).writers).toBeUndefined();
     expect(WarpCompositionOverrides.for(access).sweepPage).toBeUndefined();
+  });
+
+  it('refuses string values for numeric sweep and directory overrides', () => {
+    const access = new DenyAll();
+
+    // @ts-expect-error Intentionally pass an invalid JavaScript option.
+    expect(() => overrideWarpComposition(access, { sweepPage: '2' }))
+      .toThrow(expect.objectContaining({ code: 'E_WARP_COMPOSITION_OVERRIDES' }));
+    // @ts-expect-error Intentionally pass an invalid JavaScript option.
+    expect(() => overrideWarpComposition(access, { selectionDirectoryBucketCapacity: '2' }))
+      .toThrow(expect.objectContaining({ code: 'E_WARP_COMPOSITION_OVERRIDES' }));
+    expect(WarpCompositionOverrides.for(access).sweepPage).toBeUndefined();
+    expect(WarpCompositionOverrides.for(access).selectionDirectory.bucketCapacity).toBe(32);
   });
 });

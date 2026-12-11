@@ -46,7 +46,7 @@ const ONE_RECORD = 1;
  * Pages through the edges around one node under one fixed basis (#1052, on the #816 S2
  * selection plane). It walks the node's adjacency indexes in the order its rule names (for
  * edgesAround, `out` and then `in`), member by member in ordinal order (by writer, then
- * counter), and opens each directory leaf, block, address page, edge record and other
+ * counter), and opens each directory node, block, address page, edge record and other
  * endpoint's record only when it reaches it, so a page costs what it reads and never loads the
  * whole neighbourhood. The rule decides from an edge's key whether the walk reads the edge record. An edge added by several writers has one member per writer; it is emitted once, at
  * its first member. Each present edge is one `OpticEdgeReading`.
@@ -111,14 +111,14 @@ export default class ConeNeighbourhoodPager extends ReadPager<ConeNeighbourhoodC
     for (const [offset, edgeKey] of member.owners.slice(member.first).entries()) {
       const owner = member.first + offset;
       if (walk.emitted === walk.size) {
-        return new ConeNeighbourhoodCursor({ direction, leaf: member.leaf, member: member.ordinal, owner });
+        return new ConeNeighbourhoodCursor({ direction, path: member.path, member: member.ordinal, owner });
       }
       const reading = await this.#edge(walk, { direction, member, edgeKey });
       if (reading instanceof ReadBudgetExhausted) {
         return new ReadBudgetStop(walk.resume);
       }
       // This position is finished: a later page resumes at the next one.
-      walk.resume = new ConeNeighbourhoodCursor({ direction, leaf: member.leaf, member: member.ordinal, owner: owner + 1 });
+      walk.resume = new ConeNeighbourhoodCursor({ direction, path: member.path, member: member.ordinal, owner: owner + 1 });
       if (reading !== null) {
         this.#rule.reached(reading);
         walk.emitted += 1;

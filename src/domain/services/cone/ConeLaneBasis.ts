@@ -18,10 +18,11 @@ import LaneConeScope from './LaneConeScope.ts';
 import StrandBaseConeScope from './StrandBaseConeScope.ts';
 import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
-type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort; readonly admission?: ReferenceAdmissionPolicy };
+type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort; readonly admission?: ReferenceAdmissionPolicy; readonly directory?: SelectionDirectoryLayout };
 
 /**
  * One Lane's internal cone basis for read and write integration (#1039):
@@ -38,17 +39,19 @@ type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatch
 export default class ConeLaneBasis {
   readonly lane: string;
   readonly reader: ConeReader;
+  readonly directory: SelectionDirectoryLayout;
   readonly #store: ConeRecordStorePort;
   readonly #ingest: ConeIngest;
   readonly #head: ConeBasisHead;
 
   constructor(options: ConePorts & { readonly scope: ConeBasisScope }) {
     this.lane = options.scope.head.lane;
-    this.reader = new ConeReader(options.store);
+    this.directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
+    this.reader = new ConeReader(options.store, this.directory);
     this.#store = options.store;
     this.#head = options.scope.head;
     this.#ingest = new ConeIngest({
-      store: options.store, feed: options.feed, scope: options.scope,
+      store: options.store, feed: options.feed, scope: options.scope, directory: this.directory,
       ...(options.admission === undefined ? {} : { admission: options.admission }),
     });
     Object.freeze(this);
@@ -200,5 +203,7 @@ function publishedBasis(outcome: ConeIngestOutcome): StoredConeBasis | null {
 
 /** Only the ports and admission of `options`, without the caller's scope fields. */
 function portsOf(options: ConePorts): ConePorts {
-  return { store: options.store, feed: options.feed, ...(options.admission === undefined ? {} : { admission: options.admission }) };
+  return { store: options.store, feed: options.feed,
+    ...(options.directory === undefined ? {} : { directory: options.directory }),
+    ...(options.admission === undefined ? {} : { admission: options.admission }) };
 }

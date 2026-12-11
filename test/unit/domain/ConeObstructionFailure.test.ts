@@ -4,7 +4,7 @@ import { coneObstructionFailure } from '../../../src/domain/api/ConeObstructionF
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import ConeContendedObstruction from '../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeDirectoryCapacityObstruction from '../../../src/domain/services/cone/ConeDirectoryCapacityObstruction.ts';
-import ConeRecordKey from '../../../src/domain/services/cone/ConeRecordKey.ts';
+import { directoryRoots } from '../../helpers/selectionDirectoryFixtures.ts';
 import ConeRecordOverBound from '../../../src/domain/services/cone/ConeRecordOverBound.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import type ConeObstruction from '../../../src/domain/services/cone/ConeObstruction.ts';
@@ -27,7 +27,7 @@ const SHARED_DOT = new ConeSharedDotObstruction({ set: 'node', dot: new Dot('ali
 const DIRECTORY_FULL = new ConeDirectoryCapacityObstruction({
   patchSha: SHA_A,
   overBound: new ConeRecordOverBound({
-    key: ConeRecordKey.forSelectionDirectoryRoot({ index: SelectionIndex.liveness(), set: 'node' }),
+    key: directoryRoots({ index: SelectionIndex.liveness(), set: 'node' })[0].key(),
     encodedBytes: 5_242_951,
     reason: 'encoded byte length 5242951 exceeds 5242880',
   }),
@@ -63,11 +63,11 @@ describe('coneObstructionFailure', () => {
     expect(failure.repairHints[0]?.message).toContain('Retrying, or rebuilding the cone basis, gives the same result.');
   });
 
-  it('says that a full directory refuses until a directory of more than one level exists, and that a rebuild does not help', () => {
+  it('describes the record bound and preserves the lane and writer history for diagnosis', () => {
     const [hint] = coneObstructionFailure(DIRECTORY_FULL).repairHints;
 
-    expect(hint?.message).toContain('Retrying, or rebuilding the cone basis, gives the same result.');
-    expect(hint?.message).toContain('#1344');
+    expect(hint?.message).toContain('would exceed its encoded size limit');
+    expect(hint?.message).toContain('The writer history and the last published cone basis are kept.');
     expect(DIRECTORY_FULL.describe()).toContain('5242951 encoded bytes');
   });
 

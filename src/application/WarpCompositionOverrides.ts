@@ -1,3 +1,4 @@
+import SelectionDirectoryLayout from '../domain/retained/SelectionDirectoryLayout.ts';
 import WarpError from '../domain/errors/WarpError.ts';
 import type ObservationAttemptSourcePort from '../ports/ObservationAttemptSourcePort.ts';
 import type ObservationCustodyPort from '../ports/ObservationCustodyPort.ts';
@@ -15,11 +16,13 @@ export type WarpCompositionOverrideOptions = {
   readonly writers?: number;
   /** The most pending attempt records one sweep reads, in place of the production sweep page, `SWEEP_LIMIT` (#1341). */
   readonly sweepPage?: number;
+  /** Selection directory bucket capacity for a disposable runtime fixture (#1347). */
+  readonly selectionDirectoryBucketCapacity?: number;
 };
 
 type OverrideFunction = NonNullable<WarpCompositionOverrideOptions['attempts' | 'clock' | 'wrapCustody']>;
 
-const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['attempts', 'clock', 'wrapCustody', 'limit', 'writers', 'sweepPage']);
+const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['attempts', 'clock', 'wrapCustody', 'limit', 'writers', 'sweepPage', 'selectionDirectoryBucketCapacity']);
 const OVERRIDES_CODE = 'E_WARP_COMPOSITION_OVERRIDES';
 
 /**
@@ -37,16 +40,18 @@ export default class WarpCompositionOverrides {
   readonly limit: number | undefined;
   readonly writers: number | undefined;
   readonly sweepPage: number | undefined;
+  readonly selectionDirectory: SelectionDirectoryLayout;
 
   constructor(options: WarpCompositionOverrideOptions) {
     requirePlainOptions(options);
-    const { attempts, clock, wrapCustody, limit, writers, sweepPage } = options;
+    const { attempts, clock, wrapCustody, limit, writers, sweepPage, selectionDirectoryBucketCapacity } = options;
     requireFunction(attempts, 'attempts');
     requireFunction(clock, 'clock');
     requireFunction(wrapCustody, 'wrapCustody');
     requireCount(limit, 'limit');
     requireCount(writers, 'writers');
     requireCount(sweepPage, 'sweepPage');
+    this.selectionDirectory = directoryLayout(selectionDirectoryBucketCapacity);
     this.attempts = attempts === undefined ? undefined : new MintedAttemptSource(attempts);
     this.clock = clock;
     this.wrapCustody = wrapCustody;
@@ -72,7 +77,7 @@ export default class WarpCompositionOverrides {
 
 function requirePlainOptions(options: WarpCompositionOverrideOptions): void {
   if (!isPlainObject(options) || !Object.keys(options).every((key) => KNOWN_OPTIONS.has(key))) {
-    throw new WarpError('Composition overrides must be a plain object naming only attempts, clock, wrapCustody, limit, writers and sweepPage', OVERRIDES_CODE);
+    throw new WarpError('Composition overrides must be a plain object naming only attempts, clock, wrapCustody, limit, writers, sweepPage and selectionDirectoryBucketCapacity', OVERRIDES_CODE);
   }
 }
 
@@ -94,4 +99,14 @@ function requireCount(count: number | undefined, name: string): void {
   if (count !== undefined && !(Number.isSafeInteger(count) && count > 0)) {
     throw new WarpError(`Composition override ${name} must be a positive safe integer`, OVERRIDES_CODE);
   }
+}
+
+function directoryLayout(capacity: number | undefined): SelectionDirectoryLayout {
+  if (capacity === undefined) {
+    return SelectionDirectoryLayout.CURRENT;
+  }
+  if (!SelectionDirectoryLayout.supports(capacity)) {
+    throw new WarpError('Selection directory fixture capacity must be an integer within the production bucket limit', OVERRIDES_CODE);
+  }
+  return new SelectionDirectoryLayout(capacity);
 }

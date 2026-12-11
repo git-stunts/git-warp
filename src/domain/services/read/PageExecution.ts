@@ -28,12 +28,12 @@ type PageRun<Position> = SessionPageRun & { readonly session: PagerSession<Posit
  * under a wider grant loses and repeats no edge. A page whose next record passes what the
  * session has left ends budget-exhausted, with no continuation. After a page emits its full
  * size, an edges-around page walks on to the next edge position to tell continued from complete.
- * That read-ahead has no fixed bound and charges every record it reads. It stops when it finds
- * the next edge position or runs out of records. It may read the next direction's root and tail,
- * each listed leaf it enters, each block, and each member's address page if this page did not
- * already read it. Empty leaves and members without an edge still cost the records read while
- * skipping them. With exactly the full page's record budget, the page ends budget-exhausted
- * when it needs a read-ahead record and completes when it needs none. A
+ * Read-ahead spends zero records when another edge position is already available. Entering a
+ * direction charges its hash and ordinal roots together, even when both are absent. The pager
+ * charges each ordered child, each uncached hash child, each bitmap block and each address page
+ * it opens. A direction caches up to 64 hash children per page. An empty mask skips the block.
+ * A member whose address page has no incident edge is corrupt. The remaining record budget
+ * bounds read-ahead. With no records left, a page can complete if it needs no further read. A
  * traversal page reads ahead the same way to the end of the node it is expanding, and continues
  * at the next node without reading it. Every receipt carries the session's aggregate up to and
  * including this page.

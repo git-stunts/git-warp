@@ -66,17 +66,16 @@ function ownedReferenceFailure(obstruction: ConeOwnedReferenceObstruction): Cone
 }
 
 /**
- * A selection directory record would break the decode bound (#1292 F-1,
- * ruling A). The fold folds the same history to the same record, so no
- * retry or rebuild helps; a directory of more than one level (#1344) would.
+ * The defensive codec guard refused selection directory publication.
+ * Preserve the last published basis and writer history for diagnosis.
  */
 const DIRECTORY_CAPACITY: ConeObstructionFailure = Object.freeze({
   outcome: 'obstructed',
   reason: 'cone_directory_capacity',
   repairHints: Object.freeze([Object.freeze({
     code: 'await_multilevel_directory',
-    message: 'A selection directory of this lane is at the capacity of one record, so this lane cone cannot advance. '
-      + 'The history is kept. Retrying, or rebuilding the cone basis, gives the same result. A directory of more than one level (#1344) removes the limit.',
+    message: 'A selection directory record would exceed its encoded size limit, so this lane cone cannot advance. '
+      + 'The writer history and the last published cone basis are kept. Report the lane, basis, and patch for diagnosis.',
   })]),
 });
 
