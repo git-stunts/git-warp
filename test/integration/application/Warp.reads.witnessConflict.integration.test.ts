@@ -47,9 +47,9 @@ it.each(['single', 'many'])('projects every contender in a %s answer and its ret
 it('settles and closes the sequence producer before a pull outside the grant', async () => {
   const warp = await open(await repository());
   const closed = vi.fn();
-  const witness = createManyObserver(declaration, function* () {
+  const witness = createManyObserver(declaration, async function* () {
     try {
-      yield title;
+      yield await Promise.resolve(title);
       throw new Error('A second producer pull exceeded the grant');
     } finally { closed(); }
   }, value => value);
@@ -95,4 +95,25 @@ it('refuses a retained projection before either contender reaches the decoder', 
   expect(receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
   expect(receipt).not.toHaveProperty('coordinate');
   expect(decode).not.toHaveBeenCalled();
+});
+
+it('releases only the terminated sequence pin on cancellation and exhaustion, then releases the last pin on Warp close', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'doc', properties: { title: 'doc' } })));
+  const witness = createManyObserver(declaration, () => [title, title], value => value);
+  const query = Optic(warp.forObserver(reader)).witness(witness);
+  const refs = () => git(path, ['for-each-ref', '--format=%(refname)', 'refs/warp-local/read-sessions']);
+  const abandoned = await query.read();
+  const firstPin = refs();
+  const cancelled = await query.read();
+  const limited = await query.withBudget(ReadBudget.of({ work: 1, records: 1, bytes: 128 })).read();
+  expect(refs().split('\n')).toHaveLength(3);
+  expect(await cancelled.cancel()).toMatchObject({ status: 'cancelled', records: 0 });
+  expect(refs().split('\n')).toHaveLength(2);
+  expect(await limited.receipt).toMatchObject({ status: 'budget-exhausted', records: 1 });
+  expect(refs()).toBe(firstPin);
+  await warp.close();
+  expect(await abandoned.receipt).toMatchObject({ status: 'cancelled', records: 0 });
+  expect(refs()).toBe('');
 });
