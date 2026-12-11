@@ -64,22 +64,27 @@ it('stops before reading page 101 when the provider keeps issuing continuations'
 
 const threadEdge = new OpticEdgeReading({ from: 'document:d0', to: 'thread:t0', label: THREAD_LABEL, present: true });
 const wrongTarget = new OpticEdgeReading({ from: 'document:d0', to: 'note:n0', label: THREAD_LABEL, present: true });
-const invalidPages: readonly { message: string; answers: readonly OpticAnswer[] }[] = [
+const pages: readonly { message: string | null; answers: readonly OpticAnswer[] }[] = [
+  { message: null, answers: [new OpticEdgeReading({ ...threadEdge, present: false })] },
   { message: 'expected an edge reading', answers: [new FoldReading(1)] },
   { message: 'unexpected margins target note:n0', answers: [wrongTarget] },
   { message: 'repeated a neighbour identity', answers: [threadEdge, threadEdge] },
 ];
 
-it.each(invalidPages)('rejects an inconsistent neighbourhood stream: $message', async ({ answers, message }) => {
+it.each(pages)('handles a supplied neighbourhood stream with diagnostic $message', async ({ answers, message }) => {
   const warp = await Warp.open(WarpAddress.of(GitStorage.at(await repository()), MARGINS_LANE), new WitnessAccess(WRITERS));
   try {
-    // The real neighbourhood provider cannot return these malformed pages.
-    // Replace only its emitted readings and exercise the benchmark consumer.
+    // Replace only the emitted readings to check the benchmark consumer.
     vi.spyOn(OpticObservation.prototype, Symbol.asyncIterator).mockImplementation(async function* () {
       for (const answer of answers) { yield await Promise.resolve(answer); }
       return undefined;
     });
-    await expect(new MarginReader(warp).margins('d0')).rejects.toThrow(message);
+    const result = new MarginReader(warp).margins('d0');
+    if (message === null) {
+      expect(await result).toEqual(new Margins('d0', new Map()));
+    } else {
+      await expect(result).rejects.toThrow(message);
+    }
   } finally {
     await warp.close();
   }
