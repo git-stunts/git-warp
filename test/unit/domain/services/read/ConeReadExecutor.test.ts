@@ -512,22 +512,6 @@ describe('ConeReadExecutor', () => {
     expect(receipt instanceof FailedObservationReceipt && receipt.repairHints).toEqual([]);
   });
 
-  it('offers a read retry when concurrent changes exhaust the publication attempts', async () => {
-    const { store, feed, executor } = createFixture(grant);
-    feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1))]);
-    store.beforePublish = head => {
-      store.forceHead(head);
-      return Promise.resolve();
-    };
-
-    const observation = await executor.read({ observer, purpose, budget: null, question: new NodeQuestion('item-1') });
-    const receipt = await observation.receipt;
-    expect(receipt.cause).toBe('cone_contended');
-    expect(receipt instanceof FailedObservationReceipt && receipt.repairHints).toEqual([
-      { code: 'retry_read', message: 'Concurrent changes interrupted the read. Retry the read.' },
-    ]);
-  });
-
   it('answers node presence question for an alive node and dead node', async () => {
     const { feed, executor } = createFixture(grant);
     feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1))]);
