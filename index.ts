@@ -82,6 +82,8 @@ export type { default as StagedContent } from './src/domain/api/StagedContent.ts
 export type { default as Observation } from './src/domain/api/Observation.ts';
 export type { default as ObservationReceipt } from './src/domain/api/ObservationReceipt.ts';
 export type { ObservationStatus } from './src/domain/api/ObservationReceipt.ts';
+export { default as StructuralObserver, type WitnessTrace } from './src/domain/api/StructuralObserver.ts';
+export { default as FoldReading } from './src/domain/api/FoldReading.ts';
 export type { default as Observer } from './src/domain/api/Observer.ts';
 export type { ObserverCardinality } from './src/domain/api/Observer.ts';
 export type { default as Reading } from './src/domain/api/ObservedReading.ts';

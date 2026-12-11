@@ -98,3 +98,36 @@ describe('GitConeRecordTrie', () => {
     await expect(place({ top: [] }, new Map([['XYZ', new Uint8Array([1])]]))).rejects.toMatchObject({ code: 'E_CONE_RECORD_INVALID' });
   });
 });
+
+it('streams the first route before opening the next branch and charges each directory first', async () => {
+  const visited: string[] = [];
+  const trie = new GitConeRecordTrie(async oid => {
+    visited.push(oid);
+    if (oid === 'root') { return [tree('a', 'left'), tree('b', 'right')]; }
+    return [blob(route(oid === 'left' ? 'a' : 'b'), OID(7))];
+  });
+  let remaining = 2;
+  const records = trie.routes('root', () => remaining-- > 0);
+  expect(visited).toEqual([]);
+  expect(await records.next()).toEqual({ done: false, value: { route: route('a'), oid: OID(7) } });
+  expect(visited).toEqual(['root', 'left']);
+  expect(await records.next()).toEqual({ done: true, value: 'exhausted' });
+  expect(visited).toEqual(['root', 'left']);
+
+  const complete = trie.routes('root', () => true);
+  expect(await complete.next()).toMatchObject({ done: false, value: { route: route('a') } });
+  expect(await complete.next()).toMatchObject({ done: false, value: { route: route('b') } });
+  expect(await complete.next()).toEqual({ done: true, value: 'complete' });
+  expect(visited).toEqual(['root', 'left', 'root', 'left', 'right']);
+});
+
+it('rejects misplaced, over-deep, and oversized Git trie directories before yielding a route', async () => {
+  const outside = trieOver({ root: [tree('a', 'leaf')], leaf: [blob(route('b'))] });
+  await expect(outside.routes('root', () => true).next()).rejects.toThrow('outside its cone trie prefix');
+
+  const depth = new GitConeRecordTrie(() => Promise.resolve([tree('a', 'child')]));
+  await expect(depth.routes('root', () => true).next()).rejects.toThrow('exceeds route depth');
+
+  const bucket = Array.from({ length: CONE_TRIE_BUCKET_RECORDS + 1 }, (_, index) => blob(route('a', index)));
+  await expect(trieOver({ root: bucket }).routes('root', () => true).next()).rejects.toThrow('Oversized cone trie directory');
+});

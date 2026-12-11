@@ -1,3 +1,5 @@
+import type { ConeRecord } from '../../domain/services/cone/ConeRecord.ts';
+import type { ConeRecordWalk, ConeWitnessFamily } from '../../ports/ConeRecordStorePort.ts';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import type GitFastImportTreeScript from './GitFastImportTreeScript.ts';
 import type { GitTreeObjectEntry } from './GitTreeObjectEntry.ts';
@@ -30,6 +32,63 @@ export default class GitConeRecordTrie {
 
   constructor(readTree: GitTreeReader) {
     this.#readTree = readTree;
+  }
+
+  /** Decode only admitted blobs and verify each record against its family and full trie route. */
+  async *walkRecords(directory: string, family: ConeWitnessFamily, access: {
+    readonly charge: () => boolean;
+    readonly readRecord: (oid: string) => Promise<ConeRecord>;
+  }): ConeRecordWalk {
+    const { charge, readRecord } = access;
+    const routes = this.routes(directory, charge);
+    try {
+      let next = await routes.next();
+      while (next.done !== true) {
+        if (!charge()) { return 'exhausted'; }
+        const record = await readRecord(next.value.oid);
+        const key = record.key();
+        if (key.family !== family || key.route !== next.value.route) {
+          throw new ConeRecordError('Witness record does not match its cone trie address', { code: 'E_CONE_RECORD_CORRUPT' });
+        }
+        yield record;
+        next = await routes.next();
+      }
+      return next.value;
+    } finally {
+      await routes.return('complete');
+    }
+  }
+
+  /** Walks a single family in Git tree order, charging each directory before opening it. */
+  routes(treeOid: string, charge: () => boolean) {
+    return this.#routes(treeOid, '', charge);
+  }
+
+  async *#routes(treeOid: string, prefix: string, charge: () => boolean): AsyncGenerator<
+    { readonly route: string; readonly oid: string }, 'complete' | 'exhausted', undefined
+  > {
+    if (!charge()) { return 'exhausted'; }
+    const entries = await this.#readTree(treeOid);
+    validateBucketSize(entries, prefix);
+    if (entries.some(entry => entry.type === 'tree')) {
+      return yield* this.#branchRoutes(entries, prefix, charge);
+    }
+    for (const [route, oid] of bucketBlobs(entries)) {
+      if (!route.startsWith(prefix)) { throw corrupt('Record lies outside its cone trie prefix', { route, prefix }); }
+      yield { route, oid };
+    }
+    return 'complete';
+  }
+
+  async *#branchRoutes(entries: readonly GitTreeObjectEntry[], prefix: string, charge: () => boolean): AsyncGenerator<
+    { readonly route: string; readonly oid: string }, 'complete' | 'exhausted', undefined
+  > {
+    if (prefix.length >= 64) { throw corrupt('Cone trie exceeds route depth', { prefix }); }
+    for (const [digit, child] of branchChildren(entries)) {
+      const end = yield* this.#routes(child, prefix + digit, charge);
+      if (end === 'exhausted') { return end; }
+    }
+    return 'complete';
   }
 
   /** The blob holding `route` under the family directory `treeOid`, or null. */
@@ -183,4 +242,8 @@ function requireType(entry: GitTreeObjectEntry, type: 'blob' | 'tree'): string {
 
 function corrupt(message: string, context: Readonly<Record<string, string>>): ConeRecordError {
   return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT', context });
+}
+
+function validateBucketSize(entries: readonly GitTreeObjectEntry[], prefix: string): void {
+  if (entries.length > CONE_TRIE_BUCKET_RECORDS) { throw corrupt('Oversized cone trie directory', { prefix }); }
 }

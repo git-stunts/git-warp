@@ -51,3 +51,14 @@ function substrateFailure(error: WarpError, phase: 'opening' | 'reading'): strin
 function codeIn(error: WarpError, codes: ReadonlySet<string>): string | null {
   return codes.has(error.code) ? error.code : null;
 }
+
+/** Convert an operational failure at the storage call boundary and preserve all other thrown values. */
+export async function readStorage<T, Failure>(read: () => Promise<T>, failed: (code: string) => Failure): Promise<T | Failure> {
+  try {
+    return await read();
+  } catch (error) {
+    const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+    if (cause === null) { throw error; }
+    return failed(cause);
+  }
+}

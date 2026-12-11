@@ -177,6 +177,48 @@ read opens through the last page. Completing the inventory, cancelling a page,
 refusing a resume, or closing the Warp releases its session pin. An entity admitted after
 page one appears on a new observation.
 
+## Property witnesses
+
+An absent property yields a reading with `present: false` and `value: null`
+without calling the value decoder. A property whose stored value is null has
+`present: true`, and the decoder receives that null. If an absent property
+still carries register conflict evidence, the decoder receives each surviving
+contender value for the plurality.
+
+A many-reading witness pulls each requested property from one captured set of
+records. When it spends its last record or unit of work, it returns a
+`budget-exhausted` receipt and closes the producer. Even if that property was
+the producer's last, proving completion would require another pull. A witness
+that reads a conflicted register applies its decoder to the winner and each
+retained sibling. The reading and its Coordinate carry those projected values
+alongside the original writer identities.
+
+## Counting with a structural witness
+
+A structural fold emits a running answer as it visits each matching trace.
+This example counts both task nodes and edges between matching task nodes.
+It uses the purpose declared by the witness, `tasks/count` version 1.
+
+```typescript
+import { FoldReading, Optic, Purpose, StructuralObserver } from '@git-stunts/git-warp';
+
+const witness = StructuralObserver.fold({
+  id: 'tasks.count', version: 1, purpose: Purpose.of('tasks', 'count', 1),
+  match: 'task:*', expose: [], distinctions: [],
+  initial: () => 0, update: count => count + 1, emit: count => count,
+});
+const observation = await Optic(warp.forObserver(observer)).witness(witness).read();
+let count = 0;
+for await (const reading of observation) {
+  if (reading instanceof FoldReading && typeof reading.value === 'number') count = reading.value;
+}
+const receipt = await observation.receipt;
+if (receipt.status === 'completed') console.log(count);
+```
+
+An empty completed fold has a count of zero. If the budget runs out during
+the fold, the last emitted count covers only the traces visited so far.
+
 ## Retaining a read
 
 Call `withCoordinate()` before `read()` when you need durable evidence of

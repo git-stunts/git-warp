@@ -1,3 +1,10 @@
+import ConeExactReader from '../../../../../src/domain/services/read/ConeExactReader.ts';
+import OpticEdgeReading from '../../../../../src/domain/api/OpticEdgeReading.ts';
+import OpticQuestionError from '../../../../../src/domain/errors/OpticQuestionError.ts';
+import Reading, { type ReadingDescriptor } from '../../../../../src/domain/api/Reading.ts';
+import WitnessPropertyQuestion from '../../../../../src/domain/api/WitnessPropertyQuestion.ts';
+import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequenceQuestion.ts';
+import { createManyObserver, createObserver } from '../../../../../src/domain/api/ObserverRuntime.ts';
 import type ReadPager from '../../../../../src/domain/services/read/ReadPager.ts';
 import EntityInventoryQuestion from '../../../../../src/domain/api/EntityInventoryQuestion.ts';
 import ReadAccounting from '../../../../../src/domain/api/ReadAccounting.ts';
@@ -72,6 +79,71 @@ async function collected(observation: OpticObservation): Promise<OpticReading[]>
 }
 
 describe('ConeReadExecutor operational failures', () => {
+  it('authorizes a frozen property request and returns that same subject and key', async () => {
+    const policy = access(GRANT);
+    const authorize = vi.spyOn(policy, 'authorizeRead');
+    const subject = vi.fn(() => 'todo');
+    const key = vi.fn(() => 'title');
+    class CountedProperty extends Reading {
+      override get descriptor(): ReadingDescriptor {
+        return { kind: 'property.get', get subject() { return subject(); }, get key() { return key(); } };
+      }
+    }
+    const target = new CountedProperty(Reading.property({ subject: 'todo', key: 'title' }).descriptor);
+    const question = new WitnessSequenceQuestion(createManyObserver({ id: 'todos.titles', version: 1, purpose: REQUEST.purpose }, () => [target], () => null));
+    const executor = new ConeReadExecutor({ graph: 'graph', access: policy, cone: () => Promise.resolve(cone(new InMemoryConeRecordStore())) });
+    const observation = await executor.read({ ...REQUEST, question });
+    const answers = await Array.fromAsync(observation);
+    const request = authorize.mock.calls[1]?.[0];
+    expect(Object.isFrozen(request)).toBe(true);
+    expect(request).toMatchObject({
+      graph: 'graph', observer: REQUEST.observer, purpose: REQUEST.purpose,
+      question: 'todos.titles/v1', subject: 'todo', key: 'title', witnessScope: null, projection: null,
+    });
+    expect(answers).toMatchObject([{ subject: 'todo', key: 'title', present: false }]);
+    expect(subject).toHaveBeenCalledOnce();
+    expect(key).toHaveBeenCalledOnce();
+  });
+
+  it('closes a sequence producer at its granted last record before requesting another target', async () => {
+    const closed = vi.fn();
+    function* targets() {
+      try {
+        yield Reading.property({ subject: 'todo', key: 'title' });
+        throw new Error('the producer was pulled past its granted record');
+      } finally {
+        closed();
+      }
+    }
+    const question = new WitnessSequenceQuestion(createManyObserver({ id: 'todos.titles', version: 1, purpose: REQUEST.purpose }, targets, () => null));
+    const policy = access(GRANT);
+    const executor = new ConeReadExecutor({ graph: 'graph', access: policy, cone: () => Promise.resolve(cone(new InMemoryConeRecordStore())) });
+    const observation = await executor.read({ ...REQUEST, question });
+    expect(await Array.fromAsync(observation)).toMatchObject([{ subject: 'todo', present: false }]);
+    expect(await observation.receipt).toMatchObject({ status: 'budget-exhausted', records: 1 });
+    expect(closed).toHaveBeenCalledOnce();
+    vi.spyOn(policy, 'authorizeRead').mockResolvedValue(new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 2, bytes: 4096, work: 2 }) }));
+    const ample = await executor.read({ ...REQUEST, question });
+    await expect(Array.fromAsync(ample)).rejects.toThrow('the producer was pulled past its granted record');
+    expect(closed).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects an inconsistent property trace before calling the declared decoder', async () => {
+    const decode = vi.fn(() => null);
+    const target = Reading.property({ subject: 'todo', key: 'title' });
+    const question = new WitnessPropertyQuestion(createObserver({ id: 'todos.title', version: 1, purpose: REQUEST.purpose }, target, decode));
+    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: () => Promise.resolve(cone(new InMemoryConeRecordStore())) });
+    const observation = await executor.read({ ...REQUEST, question });
+    const wrong = new OpticEdgeReading({ from: 'todo', to: 'other', label: 'next', present: true });
+    const answer = vi.spyOn(ConeExactReader, 'answer').mockResolvedValueOnce(wrong);
+    try {
+      await expect(observation[Symbol.asyncIterator]().next()).rejects.toThrow(OpticQuestionError);
+      expect(decode).not.toHaveBeenCalled();
+    } finally {
+      answer.mockRestore();
+    }
+  });
+
   it('does not open a cone capability before access grants the read', async () => {
     let openings = 0;
     const openCone = async () => {

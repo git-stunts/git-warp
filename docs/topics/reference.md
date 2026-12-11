@@ -29,7 +29,7 @@ First-use product API: the `Warp` write and bounded `Optic` read surface with it
 
 ### Value exports
 
-Source: `index.ts`. Count: 41.
+Source: `index.ts`. Count: 44.
 
 ```text
 BudgetExhaustedObservationReceipt @ index.ts#L35
@@ -39,8 +39,9 @@ CompletedObservationReceipt @ index.ts#L31
 ContinuedCoverage @ index.ts#L42
 Coordinate @ index.ts#L57
 EdgeLabelFilter @ index.ts#L50
-EntityAdmission @ index.ts#L95
+EntityAdmission @ index.ts#L97
 FailedObservationReceipt @ index.ts#L34
+FoldReading @ index.ts#L86
 GitStorage @ index.ts#L51
 GrantLimitedContinuedCoverage @ index.ts#L44
 GraphReference @ index.ts#L75
@@ -49,7 +50,7 @@ LiveGraphReference @ index.ts#L77
 LoggerPort @ index.ts#L62
 ObserverIdentity @ index.ts#L24
 Optic @ index.ts#L19
-OpticContentReading @ index.ts#L107
+OpticContentReading @ index.ts#L109
 OpticEdgeReading @ index.ts#L38
 OpticReading @ index.ts#L37
 OpticReceipt @ index.ts#L29
@@ -62,6 +63,7 @@ ReferenceSlotPlurality @ index.ts#L78
 RefusedObservationReceipt @ index.ts#L33
 RetainedWriteReceipt @ index.ts#L58
 Runtime @ index.ts#L15
+StructuralObserver @ index.ts#L85
 TraversalAperture @ index.ts#L47
 TraversalDirection @ index.ts#L49
 UnpublishedWriteReceipt @ index.ts#L60
@@ -71,8 +73,9 @@ WarpAccessDenied @ index.ts#L55
 WarpAccessPort @ index.ts#L52
 WarpAddress @ index.ts#L18
 WarpReadGrant @ index.ts#L27
-WarpTraversalReadGrant @ index.ts#L111
+WarpTraversalReadGrant @ index.ts#L113
 WarpWriteGrant @ index.ts#L53
+WitnessTrace @ index.ts#L85
 ```
 
 ### Type exports
@@ -81,15 +84,15 @@ Source: `index.ts`. Count: 52.
 
 ```text
 AuthoredWarp @ index.ts#L17
-ContentAttachment @ index.ts#L108
+ContentAttachment @ index.ts#L110
 ContentMetadataInput @ index.ts#L80
-ContentOwnerDescriptor @ index.ts#L109
-EntityAdmissionInitialProperties @ index.ts#L97
-EntityAdmissionInventoryCertificate @ index.ts#L103
-EntityAdmissionOccurrenceReference @ index.ts#L98
-EntityAdmissionOrdering @ index.ts#L99
-EntityAdmissionOriginReading @ index.ts#L100
-EntityAdmissionRepresentationReference @ index.ts#L101
+ContentOwnerDescriptor @ index.ts#L111
+EntityAdmissionInitialProperties @ index.ts#L99
+EntityAdmissionInventoryCertificate @ index.ts#L105
+EntityAdmissionOccurrenceReference @ index.ts#L100
+EntityAdmissionOrdering @ index.ts#L101
+EntityAdmissionOriginReading @ index.ts#L102
+EntityAdmissionRepresentationReference @ index.ts#L103
 Evidence @ index.ts#L72
 EvidenceHandle @ index.ts#L72
 Intent @ index.ts#L73
@@ -101,30 +104,30 @@ ObservationReceipt @ index.ts#L83
 ObservationStatus @ index.ts#L84
 ObservedStrand @ index.ts#L22
 ObservedWarp @ index.ts#L23
-Observer @ index.ts#L85
-ObserverCardinality @ index.ts#L86
+Observer @ index.ts#L87
+ObserverCardinality @ index.ts#L88
 OpticAnswer @ index.ts#L39
 OpticObservation @ index.ts#L36
 OpticQuery @ index.ts#L20
 OpticReceiptStatus @ index.ts#L30
 PageContinuation @ index.ts#L45
 ReadAccounting @ index.ts#L46
-Reading @ index.ts#L87
-ReadingCoordinate @ index.ts#L89
-ReadingValue @ index.ts#L90
-Receipt @ index.ts#L104
-RepairHint @ index.ts#L105
+Reading @ index.ts#L89
+ReadingCoordinate @ index.ts#L91
+ReadingValue @ index.ts#L92
+Receipt @ index.ts#L106
+RepairHint @ index.ts#L107
 RuntimeOpenOptions @ index.ts#L71
 StagedContent @ index.ts#L81
 Strand @ index.ts#L21
-SupportReport @ index.ts#L91
-Tick @ index.ts#L94
+SupportReport @ index.ts#L93
+Tick @ index.ts#L96
 TraversalBounds @ index.ts#L48
 WarpOpenOptions @ index.ts#L63
 WarpReadRequest @ index.ts#L28
 WarpWriteBudget @ index.ts#L54
 WarpWriteRequest @ index.ts#L56
-WitnessReference @ index.ts#L92
+WitnessReference @ index.ts#L94
 WriteAdmission @ index.ts#L67
 WriteAdmissionKind @ index.ts#L67
 WriteIntentInput @ index.ts#L74

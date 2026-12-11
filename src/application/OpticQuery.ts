@@ -1,3 +1,8 @@
+import StructuralObserver from '../domain/api/StructuralObserver.ts';
+import WitnessSequenceQuestion from '../domain/api/WitnessSequenceQuestion.ts';
+import Observer from '../domain/api/Observer.ts';
+import type { OpticValue } from '../domain/api/OpticValue.ts';
+import WitnessPropertyQuestion from '../domain/api/WitnessPropertyQuestion.ts';
 import ContentQuestion from '../domain/api/ContentQuestion.ts';
 import EntityInventoryQuestion from '../domain/api/EntityInventoryQuestion.ts';
 import EdgeQuestion from '../domain/api/EdgeQuestion.ts';
@@ -59,6 +64,12 @@ export default class OpticQuery {
   /** Asks custody to retain the evidence and issue a Coordinate on completion. */
   withCoordinate(): OpticQuery {
     return new OpticQuery({ ...this.#fields, retention: 'coordinate' });
+  }
+
+  witness(observer: Observer<OpticValue> | StructuralObserver): OpticQuery {
+    const question = witnessQuestion(observer);
+    const purpose = this.#fields.purpose ?? question.purpose;
+    return new OpticQuery({ ...this.#fields, purpose, question });
   }
 
   entities(): OpticQuery {
@@ -148,6 +159,21 @@ export default class OpticQuery {
     if (question === null) {
       throw new OpticQuestionError('A read needs a question');
     }
+    requireWitnessPurpose(question, purpose);
     return await askObservedRead(view, { purpose, budget, question, continuation: continuation ?? null, ...(this.#fields.retention && { retention: this.#fields.retention }) });
+  }
+}
+
+function witnessQuestion(observer: Observer<OpticValue> | StructuralObserver) {
+  if (observer instanceof StructuralObserver) { return observer; }
+  if (!(observer instanceof Observer)) { throw new OpticQuestionError('A witness requires an observer'); }
+  return observer.cardinality === 'many' ? new WitnessSequenceQuestion(observer) : new WitnessPropertyQuestion(observer);
+}
+
+function requireWitnessPurpose(question: OpticQuestion, purpose: Purpose): void {
+  if (question instanceof StructuralObserver || question instanceof WitnessSequenceQuestion || question instanceof WitnessPropertyQuestion) {
+    if (purpose.toString() !== question.purpose.toString()) {
+      throw new OpticQuestionError('A witness requires its declared purpose');
+    }
   }
 }

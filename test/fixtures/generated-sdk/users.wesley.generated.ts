@@ -8,6 +8,12 @@ export type IntentKind = "NODE_ADD" | "PROPERTY_SET";
 
 export type ObserverCardinality = "EXACTLY_ONE" | "MANY";
 
+export interface ObserverPurpose {
+  namespace: string;
+  name: string;
+  version: number;
+}
+
 export type ReadingKind = "PROPERTY";
 
 export type ValueDecoder = "STRING";
@@ -58,7 +64,7 @@ export type QueryRoleOfResponse = string;
 export const queryRoleOfOperation = {
   operationType: "QUERY",
   fieldName: "roleOf",
-  directives: {"observer":{"id":"users.role-of","reading":"PROPERTY","subject":"subject","key":"role","cardinality":"EXACTLY_ONE","decoder":"STRING"}},
+  directives: {"observer":{"version":1,"purpose":{"namespace":"users","name":"role-display","version":1},"id":"users.role-of","reading":"PROPERTY","subject":"subject","key":"role","cardinality":"EXACTLY_ONE","decoder":"STRING"}},
 } as const;
 
 export type QueryRoleOfOperation = {
@@ -76,7 +82,7 @@ export type QueryRolesOfResponse = string[];
 export const queryRolesOfOperation = {
   operationType: "QUERY",
   fieldName: "rolesOf",
-  directives: {"observer":{"id":"users.roles-of","reading":"PROPERTY","subject":"subjects","key":"role","cardinality":"MANY","decoder":"STRING","maxReadings":256}},
+  directives: {"observer":{"version":1,"purpose":{"namespace":"users","name":"role-display","version":1},"id":"users.roles-of","reading":"PROPERTY","subject":"subjects","key":"role","cardinality":"MANY","decoder":"STRING","maxReadings":256}},
 } as const;
 
 export type QueryRolesOfOperation = {

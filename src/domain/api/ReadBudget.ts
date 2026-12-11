@@ -9,6 +9,8 @@ import ReadBudgetError from '../errors/ReadBudgetError.ts';
  * reads against `records`: a node or property read takes one record, which every budget allows,
  * and an edge read takes up to three. Entity inventory pages charge one unit of work per writer
  * tally or admission index record fetched, including look-ahead. Resumes retain the first grant's limit.
+ * A structural fold charges its family walk and endpoint lookups against both records and work.
+ * A witness sequence also limits its record reads by work.
  */
 export default class ReadBudget {
   readonly records: number;
