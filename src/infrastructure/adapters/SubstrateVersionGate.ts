@@ -63,12 +63,7 @@ export default class SubstrateVersionGate {
 
     const refs = await this.#history.listRefs(`${REF_PREFIX}/${graphName}/`, { limit: 1 });
     if (refs.length > 0) {
-      // A concurrent first opener can publish the marker between our two reads.
-      const concurrentMarker = await this.#history.readRef(markerRef);
-      if (concurrentMarker === null) {
-        throw await this.#unmarkedFailure(graphName, markerRef);
-      }
-      await this.#requireCurrentMarker(markerRef, concurrentMarker);
+      await this.#validatePopulatedGraph(graphName, markerRef);
       return;
     }
 
@@ -82,6 +77,15 @@ export default class SubstrateVersionGate {
       }
       await this.#requireCurrentMarker(markerRef, concurrentMarker);
     }
+  }
+
+  async #validatePopulatedGraph(graphName: string, markerRef: string): Promise<void> {
+    // A concurrent first opener can publish the marker between our two reads.
+    const markerOid = await this.#history.readRef(markerRef);
+    if (markerOid === null) {
+      throw await this.#unmarkedFailure(graphName, markerRef);
+    }
+    await this.#requireCurrentMarker(markerRef, markerOid);
   }
 
   async #unmarkedFailure(graphName: string, markerRef: string): Promise<WarpError> {
