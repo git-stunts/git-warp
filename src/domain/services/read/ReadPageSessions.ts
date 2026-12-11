@@ -1,5 +1,4 @@
 import { completeConcurrentCleanup } from '../../utils/OperationCleanup.ts';
-import type PagerSession from './PagerSession.ts';
 import PageContinuation from '../../api/PageContinuation.ts';
 import type ReadAccounting from '../../api/ReadAccounting.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
@@ -23,12 +22,9 @@ export default class ReadPageSessions {
   readonly #pins = new Map<object, () => Promise<void>>();
   #closed = false;
 
-  async issuePage<Position>(session: PagerSession<Position>): Promise<PageContinuation> {
-    const { pager } = session;
-    if (pager.pinRoot && !this.#pins.has(pager)) {
-      this.#pins.set(pager, await pager.pinRoot());
-    }
-    return this.issue(session);
+  /** Own the captured root until this pager terminates or its Warp closes. */
+  holdPin(pager: object, release: () => Promise<void>): void {
+    this.#pins.set(pager, release);
   }
 
   async release(pager: object): Promise<void> {

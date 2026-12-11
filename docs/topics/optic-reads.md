@@ -151,7 +151,10 @@ admissions and its completed receipt has `CompleteCoverage`.
 
 Resume with `query.resume(receipt.coverage.continuation).read()` when the completed
 receipt has `ContinuedCoverage`. Each resume checks current permission and keeps
-the original basis. An entity admitted after page one appears on a new observation.
+the original basis. A nonempty basis stays reachable in Git from the time the first
+read opens through the last page. Completing the inventory, cancelling a page,
+refusing a resume, or closing the Warp releases its session pin. An entity admitted after
+page one appears on a new observation.
 
 ## Retaining a read
 

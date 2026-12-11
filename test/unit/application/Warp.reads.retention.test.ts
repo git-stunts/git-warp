@@ -4,6 +4,7 @@ import { intent } from '../../../advanced.ts';
 import ObservationCustodyService from '../../../src/domain/services/custody/ObservationCustodyService.ts';
 import ObservationRefused from '../../../src/domain/services/custody/ObservationRefused.ts';
 import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
+import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeContendedObstruction from '../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeStoreUnavailableError from '../../../src/domain/errors/ConeStoreUnavailableError.ts';
@@ -71,6 +72,19 @@ it('cancels the custody attempt after refused preparation and preserves the next
   expect(await failed[Symbol.asyncIterator]().next()).toMatchObject({ done: true });
   expect(await failed.receipt).toMatchObject({ status: 'failed', cause: 'retention-preparation-failed', records: 1 });
   expect(await (await read.read()).receipt).toMatchObject({ status: 'completed', coordinate: expect.any(Coordinate) });
+});
+
+it('returns a failed retained inventory receipt without reserving custody when its read pin is unavailable', async () => {
+  const warp = await open(await repository());
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'item', properties: {} })));
+  const failure = new ConeStoreUnavailableError('pin inventory', new Error('unavailable'));
+  vi.spyOn(ConeReader.prototype, 'pinReadRoot').mockRejectedValueOnce(failure);
+  const begin = vi.spyOn(ObservationCustodyService.prototype, 'begin');
+  const read = await Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('tasks', 'display', 1)).entities().page(PageSize.of(1)).withCoordinate().read();
+  expect(await Array.fromAsync(read)).toEqual([]);
+  expect(await read.receipt).toMatchObject({ status: 'failed', cause: failure.code, records: 0, bytes: 0 });
+  expect(begin).not.toHaveBeenCalled();
 });
 
 it('retains successive inventory pages and cancels a third page before delivery', async () => {

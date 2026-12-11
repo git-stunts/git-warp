@@ -13,7 +13,5 @@ export type PageEnd<Position> = Position | CompleteCoverage | ReadBudgetStop<Pos
  * are its two kinds; each names its own position type.
  */
 export default abstract class ReadPager<Position> {
-  pinRoot?(): Promise<() => Promise<void>>;
-
   abstract page(from: Position, size: number, meter: ReadMeter): AsyncGenerator<OpticEdgeReading | EntityAdmission, PageEnd<Position>, undefined>;
 }

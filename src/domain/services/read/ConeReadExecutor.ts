@@ -179,7 +179,8 @@ export default class ConeReadExecutor {
       // eslint-disable-next-line require-yield, @typescript-eslint/require-await
       async *readings() { return receipt.completed(0); },
       cancelled: () => receipt.cancelled(0), failed: (cause: string) => receipt.failed(cause),
-    } : this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
+    } : await this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
+    if (execution instanceof OpticReceipt) { return new OpticObservation(execution, onSettled); }
     return new OpticObservation(retention.execution({ ...run, execution, basis: stored.revision }), onSettled);
   }
 
@@ -284,17 +285,26 @@ export default class ConeReadExecutor {
       return new OpticObservation(run.receipt.completed(0), onSettled);
     }
     const opened = await this.#basis(run, onSettled);
-    return opened instanceof OpticObservation ? opened : new OpticObservation(this.#firstPage(run, opened, null), onSettled);
+    return opened instanceof OpticObservation ? opened : new OpticObservation(await this.#firstPage(run, opened, null), onSettled);
   }
 
   /** The first read of a question: the first page of a paged question, which starts its session, or an exact answer. */
-  #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): OpticExecution {
+  async #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
     const { request, question, grant } = run;
     const first = { retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE };
     if (question instanceof EntityInventoryQuestion) {
       if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
       const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
       const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
+      if (!opened.basis.root.isEmpty()) {
+        try {
+          this.#sessions.holdPin(pager, await opened.cone.reader.pinReadRoot(opened.basis.root));
+        } catch (error) {
+          const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+          if (cause === null) { throw error; }
+          return run.receipt.failed(cause);
+        }
+      }
       return new PagerSession({ ...first, cursor: 0, pager }).execution(this.#pageRun({ ...run, question, first: request }));
     }
     if (question instanceof EdgesAroundQuestion) {
