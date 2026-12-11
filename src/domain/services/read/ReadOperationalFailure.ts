@@ -2,6 +2,7 @@ import UnprovenAdmissionError from '../../errors/UnprovenAdmissionError.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../errors/ConeStoreUnavailableError.ts';
 import PersistenceError from '../../errors/PersistenceError.ts';
+import StrandError from '../../errors/StrandError.ts';
 import SyncError from '../../errors/SyncError.ts';
 import WarpError from '../../errors/WarpError.ts';
 
@@ -12,6 +13,7 @@ const PERSISTENCE_FAILURES: ReadonlySet<string> = new Set([
 const SUBSTRATE_FAILURES: ReadonlySet<string> = new Set([
   'E_SUBSTRATE_VERSION_UNSUPPORTED', 'E_SUBSTRATE_MARKER_MISSING', 'E_SUBSTRATE_MIGRATION_REQUIRED',
 ]);
+const STRAND_FAILURES: ReadonlySet<string> = new Set(['E_STRAND_NOT_FOUND', 'E_STRAND_CORRUPT', 'E_STRAND_CONE_CEILING']);
 const HISTORY_FAILURES: ReadonlySet<string> = new Set(['E_SYNC_PATCH_HISTORY']);
 
 /**
@@ -34,6 +36,7 @@ export default function readOperationalFailure(error: Error, phase: 'opening' | 
 }
 
 function failureCodes(error: WarpError): ReadonlySet<string> | null {
+  if (error instanceof StrandError) { return STRAND_FAILURES; }
   if (error instanceof ConeRecordError) { return RECORD_FAILURES; }
   if (error instanceof PersistenceError) {
     return PERSISTENCE_FAILURES;

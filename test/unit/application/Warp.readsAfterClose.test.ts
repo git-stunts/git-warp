@@ -1,9 +1,12 @@
 import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
+import { parseStrandBlob } from '../../../src/domain/utils/parseStrandBlob.ts';
+import GitCasStrandStoreAdapter from '../../../src/infrastructure/adapters/GitCasStrandStoreAdapter.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
 import { intent } from '../../../advanced.ts';
 import { CompletedObservationReceipt, ContinuedCoverage, ObserverIdentity, Optic, PageSize, Purpose, RefusedObservationReceipt } from '../../../index.ts';
 import type { OpticObservation, OpticQuery, OpticReceipt, PageContinuation } from '../../../index.ts';
-import { disposeWarpFixtures, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, open, repository, retained, storedStrand } from '../../helpers/WarpWriteFixture.ts';
 
 /** #1052, decision D1: a Warp that closes refuses new reads, and its read executor refuses every resume. */
 const READER = ObserverIdentity.of('person', 'reader');
@@ -48,6 +51,61 @@ describe('Warp reads after close', () => {
     expect(afterClose).toMatchObject({ cause: 'continuation-session-closed', records: 0 });
     await expect(query.read()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
   });
+});
+
+it('closes both an active strand reader and a strand issued before its first read', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  const activeId = await storedStrand(path, 'active-strand');
+  const idleId = await storedStrand(path, 'idle-strand');
+  const inventory = (id: string) => Optic(issuedStrand(warp, id).forObserver(READER)).forPurpose(DISPLAY).entities();
+  const active = inventory(activeId);
+  const idle = inventory(idleId);
+  for (let read = 0; read < 2; read++) {
+    expect(await receiptOf(await active.read())).toBeInstanceOf(CompletedObservationReceipt);
+  }
+
+  await warp.close();
+
+  await expect(active.read()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
+  await expect(idle.read()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
+  expect(() => issuedStrand(warp, activeId)).toThrow(expect.objectContaining({ code: 'E_WARP_CLOSED' }));
+});
+
+it('returns a typed failure when the issued strand descriptor is missing', async () => {
+  const warp = await open(await repository());
+  const view = issuedStrand(warp, 'b'.repeat(64)).forObserver(READER);
+  const query = Optic(view).forPurpose(DISPLAY);
+  const receipt = await receiptOf(await query.entities().read());
+  expect(receipt).toMatchObject({ status: 'failed', cause: 'E_STRAND_NOT_FOUND', records: 0, bytes: 0 });
+  const traversal = await query.node('origin').traverse({ maxDepth: 0 }).read();
+  expect(await traversal.receipt).toMatchObject({
+    status: 'failed', cause: 'captured-traversal-basis-unavailable', records: 0, bytes: 0,
+  });
+});
+
+it('reports a malformed stored braid mint as a failed strand read before delivery', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  const strandId = await storedStrand(path, 'braid');
+  const read = GitCasStrandStoreAdapter.prototype.readDescriptorRevision;
+  using descriptor = vi.spyOn(GitCasStrandStoreAdapter.prototype, 'readDescriptorRevision').mockImplementation(
+    async function (this: GitCasStrandStoreAdapter, graph, id, revision) {
+      const stored = parseStrandBlob(await read.call(this, graph, id, revision), 'stored test descriptor');
+      const overlay = { strandId, overlayId: '@malformed', kind: 'patch-log', headPatchSha: null, patchCount: 0 };
+      return new TextEncoder().encode(JSON.stringify({ ...stored, braid: { readOverlays: [overlay] } }));
+    },
+  );
+  const query = Optic(issuedStrand(warp, strandId).forObserver(READER)).forPurpose(DISPLAY).entities();
+  const observation = await query.read();
+  expect(await Array.fromAsync(observation)).toEqual([]);
+  expect(await observation.receipt).toMatchObject({ status: 'failed', cause: 'E_STRAND_CORRUPT', records: 0, bytes: 0 });
+  expect(descriptor).toHaveBeenCalledOnce();
+});
+
+it('rejects a strand producer call without an opened Warp', () => {
+  // @ts-expect-error An address alone does not carry the issuing Warp's runtime.
+  expect(() => issuedStrand({ graph: 'events' }, 'b'.repeat(64))).toThrow(expect.objectContaining({ code: 'E_WARP_CLOSED' }));
 });
 
 it('releases the inventory pin once when closing during the first read', async () => {

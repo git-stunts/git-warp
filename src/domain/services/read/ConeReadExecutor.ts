@@ -22,6 +22,7 @@ import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import TraversalApertureError from '../../errors/TraversalApertureError.ts';
 import WarpReadGrantError from '../../errors/WarpReadGrantError.ts';
 import nullLogger from '../../utils/nullLogger.ts';
+import StrandTraversalCapture from '../cone/StrandTraversalCapture.ts';
 import type CapturedConeBasis from '../cone/CapturedConeBasis.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import ConeCapturedBasisObstruction from '../cone/ConeCapturedBasisObstruction.ts';
@@ -64,12 +65,14 @@ export type ConeReadRequest = {
   readonly onSettled?: () => void;
 };
 
+type TraversalCapture = CapturedConeBasis | StrandTraversalCapture;
+
 type ReadGrant = WarpReadGrant | WarpTraversalReadGrant;
 
 /** One read before access decides it. */
 type AdmissionRead = {
   readonly resumed: ReadPageSession | null;
-  readonly capture: CapturedConeBasis | null;
+  readonly capture: TraversalCapture | null;
   readonly question: AnswerableQuestion;
   readonly request: WarpReadRequest;
   readonly receipt: ObservationReceipts;
@@ -97,9 +100,10 @@ export default class ConeReadExecutor {
   readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
   readonly #createId: CreateOpaqueId | undefined;
   readonly #graph: string;
+  readonly #strandId: string | null;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #cone: () => Promise<ConeLaneBasis>;
-  readonly #captureTraversal: (() => Promise<CapturedConeBasis>) | null;
+  readonly #captureTraversal: (() => Promise<TraversalCapture>) | null;
   readonly #logger: LoggerPort;
   readonly #sessions = new ReadPageSessions();
 
@@ -108,14 +112,16 @@ export default class ConeReadExecutor {
     readonly createId?: CreateOpaqueId;
     readonly openContent?: (request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>;
     readonly graph: string;
+    readonly strandId?: string;
     readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
     readonly cone: () => Promise<ConeLaneBasis>;
-    readonly captureTraversal?: () => Promise<CapturedConeBasis>;
+    readonly captureTraversal?: () => Promise<TraversalCapture>;
     readonly logger?: LoggerPort;
   }) {
     this.#createId = fields.createId;
     this.#openContent = fields.openContent;
     this.#graph = fields.graph;
+    this.#strandId = fields.strandId ?? null;
     this.#access = fields.access;
     this.#cone = fields.cone;
     this.#captureTraversal = fields.captureTraversal ?? null;
@@ -172,7 +178,7 @@ export default class ConeReadExecutor {
     return capture instanceof OpticReceipt ? capture : boundAdmission({ ...read, capture }, capture.identity);
   }
 
-  async #captureBasis(receipt: ObservationReceipts): Promise<CapturedConeBasis | OpticReceipt> {
+  async #captureBasis(receipt: ObservationReceipts): Promise<TraversalCapture | OpticReceipt> {
     if (this.#captureTraversal === null) {
       return receipt.failed(CAPTURE_UNAVAILABLE);
     }
@@ -311,12 +317,13 @@ export default class ConeReadExecutor {
   #fixed(asked: ConeReadRequest, question: AnswerableQuestion): WarpReadRequest {
     const { observer, purpose, budget } = asked;
     const target = readQuestionTarget(question);
-    return new WarpReadRequest({ graph: this.#graph, observer, purpose, question: question.name, ...target, budget });
+    return new WarpReadRequest({ graph: this.#graph, strandId: this.#strandId, observer, purpose, question: question.name, ...target, budget });
   }
 
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {
     try {
-      return run.capture === null ? await cone.advance() : await cone.advanceCaptured(run.capture);
+      const capture = await resolveTraversalCapture(run.capture);
+      return capture === null ? await cone.advance() : await cone.advanceCaptured(capture);
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
       if (cause === null) { throw error; }
@@ -413,4 +420,8 @@ function traversalRefusal(question: TraversalQuestion, grant: ReadGrant): string
 
 function isZeroDepthTraversal(question: AnswerableQuestion): boolean {
   return question instanceof TraversalQuestion && question.aperture.maxDepth === 0;
+}
+
+async function resolveTraversalCapture(capture: TraversalCapture | null): Promise<CapturedConeBasis | null> {
+  return capture instanceof StrandTraversalCapture ? await capture.resolve() : capture;
 }
