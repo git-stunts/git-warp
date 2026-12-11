@@ -206,14 +206,16 @@ describe('ConeReadExecutor', () => {
   it('decodes property targets in declaration order against one captured basis', async () => {
     const { feed, executor } = createFixture(grant);
     feed.append('alice', [new NodeAdd('item', new Dot('alice', 1)), new NodePropSet('item', 'title', 'first')]);
+    feed.append('alice', [new NodePropSet('item', 'optional', null)]);
     const sequence = createManyObserver({ id: 'items.titles', purpose, version: 1 }, () => [
       Reading.property({ subject: 'item', key: 'title' }), Reading.property({ subject: 'missing', key: 'title' }),
-    ], value => typeof value === 'string' ? value.toUpperCase() : null);
+      Reading.property({ subject: 'item', key: 'optional' }),
+    ], value => typeof value === 'string' ? value.toUpperCase() : 'present null');
     const result = await executor.read({ observer, purpose, budget: null, question: new WitnessSequenceQuestion(sequence) });
     const answers: OpticAnswer[] = [];
     for await (const answer of result) { answers.push(answer); }
-    expect(answers).toMatchObject([{ value: 'FIRST', present: true }, { value: null, present: false }]);
-    expect(await result.receipt).toMatchObject({ status: 'completed', records: 2 });
+    expect(answers).toMatchObject([{ value: 'FIRST', present: true }, { value: null, present: false }, { value: 'present null', present: true }]);
+    expect(await result.receipt).toMatchObject({ status: 'completed', records: 3 });
   });
 
   it('starts no record read when cancellation wins during sequence target authorization', async () => {
