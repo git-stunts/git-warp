@@ -1,6 +1,9 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { GitStorage, Warp, WarpAddress, WarpAccessDenied } from '../../../index.ts';
+import { CompletedObservationReceipt, GitStorage, PageSize, PageSizeContinuedCoverage, Warp, WarpAddress, WarpAccessDenied } from '../../../index.ts';
+import OpticQuery from '../../../src/application/OpticQuery.ts';
+import OpticObservation from '../../../src/domain/api/OpticObservation.ts';
+import PageContinuation from '../../../src/domain/api/PageContinuation.ts';
 import MarginReader from '../../../benchmarks/cone-showcase/MarginReader.ts';
 import { COMMENT_LABEL, MARGINS_LANE, THREAD_LABEL, WRITERS } from '../../../benchmarks/cone-showcase/MarginCorpus.ts';
 import { Margins, MarginsUnavailable } from '../../../benchmarks/cone-showcase/Margins.ts';
@@ -26,10 +29,11 @@ it('resumes the neighbourhood receipt and filters incoming and unrelated edges',
       ...comments.map(id => intent.edge.add({ from: 'thread:t0', to: 'comment:' + id, label: COMMENT_LABEL })),
     ]));
     const result = await new MarginReader(warp).margins('d0');
-    expect(result).toBeInstanceOf(Margins);
-    if (!(result instanceof Margins)) throw new TypeError('expected readable margins');
+    assert(result instanceof Margins, 'expected readable margins');
     expect([...result.threads.keys()]).toEqual(['t0']);
-    expect([...(result.threads.get('t0') ?? [])].sort()).toEqual(comments.sort());
+    const visible = result.threads.get('t0');
+    assert(visible !== undefined);
+    expect([...visible].sort()).toEqual(comments.sort());
     expect(reads.mock.calls.map(([request]) => request.subject)).toEqual(['document:d0', 'thread:t0', 'thread:t0']);
     reads.mockClear();
     reads.mockImplementationOnce(authorize)
@@ -41,3 +45,19 @@ it('resumes the neighbourhood receipt and filters incoming and unrelated edges',
     await warp.close();
   }
 }, 120_000);
+
+it('stops before reading page 101 when the provider keeps issuing continuations', async () => {
+  const warp = await Warp.open(WarpAddress.of(GitStorage.at(await repository()), MARGINS_LANE), new WitnessAccess(WRITERS));
+  try {
+    const pages = vi.spyOn(OpticQuery.prototype, 'read').mockImplementation(() => Promise.resolve(new OpticObservation(
+      new CompletedObservationReceipt({
+        graph: MARGINS_LANE, observer: 'reader', purpose: 'margins', question: 'edges-around', records: 1,
+        coverage: new PageSizeContinuedCoverage({ continuation: new PageContinuation(), pageSize: PageSize.of(1) }),
+      }),
+    )));
+    await expect(new MarginReader(warp).margins('d0')).rejects.toThrow('bounded margins page reserve is exhausted');
+    expect(pages).toHaveBeenCalledTimes(100);
+  } finally {
+    await warp.close();
+  }
+});

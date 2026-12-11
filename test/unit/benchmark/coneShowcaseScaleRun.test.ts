@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { Warp } from '../../../index.ts';
 import GitProcessCounter, { TRACE_FILE_LIMIT } from '../../../benchmarks/cone-showcase/GitProcessCounter.ts';
 import MarginCorpus from '../../../benchmarks/cone-showcase/MarginCorpus.ts';
 import { expectedBulkPatches, runScale } from '../../../benchmarks/cone-showcase/ScaleRun.ts';
@@ -65,6 +66,28 @@ describe('cone-showcase scale run', () => {
       rmSync(scratch, { recursive: true, force: true });
     }
   });
+
+  it('keeps the reader traces when Warp close reports a failure', async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cone-scale-close-'));
+    try {
+      const traces = traceConfiguration(scratch);
+      const counter = new GitProcessCounter(traces);
+      const cleanup = vi.spyOn(counter, 'cleanupAfterWritersClosed');
+      const close = Warp.prototype.close;
+      using closes = vi.spyOn(Warp.prototype, 'close').mockImplementationOnce(close).mockImplementationOnce(async function (this: Warp) {
+        await close.call(this);
+        throw new Error('reader close failed');
+      });
+      const output = new ConeShowcaseReportOutput();
+      await expect(runScale(join(scratch, 'repo'), 1, counter, new WitnessReport(1, output), SMALL_PLAN))
+        .rejects.toThrow('Reader Warp close failed');
+      expect(closes).toHaveBeenCalledTimes(2);
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(output.lines).toContainEqual(expect.stringContaining('reader-warp-close'));
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }, RUN_TIMEOUT_MS);
 
   it('counts every planned sample and verifies every read against the corpus', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'cone-scale-run-'));

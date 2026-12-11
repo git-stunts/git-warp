@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, assert, describe, expect, it } from 'vitest';
 import {
   GitStorage,
   RetainedWriteReceipt,
@@ -88,7 +88,7 @@ async function listTodoSubjects(query: OpticQuery) {
   const observation = await query.entities().page(PageSize.of(100)).read();
   const subjects: string[] = [];
   for await (const entry of observation) {
-    if (!(entry instanceof EntityAdmission)) { throw new Error('expected an entity admission'); }
+    assert(entry instanceof EntityAdmission, 'expected an entity admission');
     if (entry.origin.namespace === TODO) { subjects.push(entry.representation.subject); }
   }
   return { status: (await observation.receipt).status, subjects };
@@ -98,7 +98,7 @@ async function readTitle(query: OpticQuery, subject: string) {
   const observation = await query.node(subject).prop('title').read();
   const values: OpticReading['value'][] = [];
   for await (const entry of observation) {
-    if (!(entry instanceof OpticReading)) { throw new Error('expected a property reading'); }
+    assert(entry instanceof OpticReading, 'expected a property reading');
     values.push(entry.value);
   }
   return { status: (await observation.receipt).status, values };
@@ -108,7 +108,7 @@ async function readMembership(query: OpticQuery, list: string, item: string): Pr
   const observation = await query.edge(list, item, 'contains').read();
   const presence: boolean[] = [];
   for await (const reading of observation) {
-    if (!(reading instanceof OpticEdgeReading)) { throw new Error('expected an edge reading'); }
+    assert(reading instanceof OpticEdgeReading, 'expected an edge reading');
     presence.push(reading.present);
   }
   expect((await observation.receipt).status).toBe('completed');
@@ -126,6 +126,7 @@ describe('newcomer todo app: paths that work today', () => {
     for (const writer of ['alice', 'bob', 'carol']) {
       added.push(await addTodo(at, writer, `from ${writer}`));
     }
+    expect(await execute(at, 'alice', intent.entity.addAuto({ namespace: 'note', properties: { title: 'unrelated' } }))).toBeInstanceOf(RetainedWriteReceipt);
 
     const listed = await asReader(at, listTodoSubjects);
 
@@ -168,9 +169,9 @@ describe('newcomer public Optic reads', () => {
       const writer = warp.as('alice');
       for (let index = 0; index < 64; index++) {
         const receipt = await writer.execute(intent.entity.addAuto({ namespace: TODO, properties: { title: String(index) } }));
-        if (!(receipt instanceof RetainedWriteReceipt)) { throw new Error('expected a retained write'); }
+        assert(receipt instanceof RetainedWriteReceipt, 'expected a retained write');
         const occurrence = receipt.occurrences[0];
-        if (occurrence === undefined) { throw new Error('expected a todo occurrence'); }
+        assert(occurrence !== undefined, 'expected a todo occurrence');
         subjects.push(occurrence.subject);
       }
     } finally {
