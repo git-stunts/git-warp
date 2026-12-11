@@ -13,7 +13,6 @@ import type ConeRecordSnapshot from '../cone/ConeRecordSnapshot.ts';
 import ConeRecordKey from '../cone/ConeRecordKey.ts';
 import { hydrateConeState } from '../cone/ConeStateHydration.ts';
 import { createStateReader } from '../state/StateReader.ts';
-import { edgeVisible } from '../state/StateSerializer.ts';
 import type ObservationReceipts from './ObservationReceipts.ts';
 import { valueByteLength } from './ReadingByteSize.ts';
 import { readStorage } from './ReadOperationalFailure.ts';
@@ -111,9 +110,9 @@ export default class StructuralFoldExecution implements OpticExecution {
 
   #node(record: ConeNodeRecord): WitnessTrace | null {
     const { question } = this.#scope;
-    if (!record.isAlive() || !question.matches(record.nodeId)) { return null; }
+    if (!question.matches(record.nodeId)) { return null; }
     const props = createStateReader(hydrateConeState([record], [])).getNodeProps(record.nodeId);
-    return { kind: 'node', subject: record.nodeId, ...question.projection(props ?? {}) };
+    return props === null ? null : { kind: 'node', subject: record.nodeId, ...question.projection(props) };
   }
 
   async #edge(record: ConeEdgeRecord): Promise<WitnessTrace | OpticReceipt | null> {
@@ -130,10 +129,9 @@ export default class StructuralFoldExecution implements OpticExecution {
   #visibleEdge(record: ConeEdgeRecord, ids: readonly string[], ends: ConeRecordSnapshot): WitnessTrace | null {
     const { question } = this.#scope;
     const state = hydrateConeState(ids.map(id => ends.node(id)), [record]);
-    if (!edgeVisible(state, record.edgeKey)) { return null; }
     const { from, to, label } = record;
     const props = createStateReader(state).getEdgeProps(from, to, label);
-    return { kind: 'edge', from, to, label, ...question.projection(props ?? {}) };
+    return props === null ? null : { kind: 'edge', from, to, label, ...question.projection(props) };
   }
 
   #admitsEdge(record: ConeEdgeRecord): boolean {
