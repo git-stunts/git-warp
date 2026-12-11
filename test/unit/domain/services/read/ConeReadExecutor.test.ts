@@ -66,6 +66,21 @@ describe('ConeReadExecutor', () => {
   const defaultBudget = ReadBudget.of({ records: 5, bytes: 4096, work: 10 });
   const grant = new WarpReadGrant({ authority: 'auth-1', budget: defaultBudget });
 
+  it.each(['sequence', 'fold'])('settles a %s pin failure before a callback can observe values', async kind => {
+    const { feed, executor, store } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('task:a', new Dot('alice', 1))]);
+    const decode = vi.fn(() => 1);
+    const declaration = { id: 'tasks.pin', version: 1, purpose };
+    const question = kind === 'sequence'
+      ? new WitnessSequenceQuestion(createManyObserver(declaration, () => [Reading.property({ subject: 'task:a', key: 'title' })], decode))
+      : StructuralObserver.fold({ ...declaration, match: '*', distinctions: [], initial: () => 0, update: decode, emit: n => n });
+    vi.spyOn(store, 'pinReadRoot').mockRejectedValueOnce(new ConeStoreUnavailableError('pin', new Error('unavailable')));
+    const result = await executor.read({ observer, purpose, question, budget: null });
+    expect(await Array.fromAsync(result)).toEqual([]);
+    expect(await result.receipt).toMatchObject({ status: 'failed', records: 0, cause: 'E_CONE_STORE_UNAVAILABLE' });
+    expect(decode).not.toHaveBeenCalled();
+  });
+
   it('folds only matching traces from a mixed in-memory graph', async () => {
     const ample = new WarpReadGrant({ authority: 'graph', budget: ReadBudget.of({ records: 64, bytes: 8192, work: 64 }) });
     const { feed, executor } = createFixture(ample);
