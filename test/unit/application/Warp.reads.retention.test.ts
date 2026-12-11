@@ -2,6 +2,9 @@ import { afterEach, assert, expect, it, vi } from 'vitest';
 import { CompletedObservationReceipt, ContinuedCoverage, GrantLimitedContinuedCoverage, Coordinate, PageSize, ReadBudget, TraversalAperture, WarpTraversalReadGrant, ObserverIdentity, Optic, Purpose } from '../../../index.ts';
 import { intent } from '../../../advanced.ts';
 import ObservationCustodyService from '../../../src/domain/services/custody/ObservationCustodyService.ts';
+import NoOpLogger from '../../../src/infrastructure/adapters/NoOpLogger.ts';
+import ObservationIndeterminate from '../../../src/domain/services/custody/ObservationIndeterminate.ts';
+import ObservationReconcileOnly from '../../../src/domain/services/custody/ObservationReconcileOnly.ts';
 import ObservationRefused from '../../../src/domain/services/custody/ObservationRefused.ts';
 import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
 import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
@@ -76,7 +79,7 @@ it('cancels the custody attempt after refused preparation and preserves the next
 
 it('returns a failed retained inventory receipt without reserving custody when its read pin is unavailable', async () => {
   const warp = await open(await repository());
-  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'item', properties: {} })));
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'item', properties: { title: 'item' } })));
   const failure = new ConeStoreUnavailableError('pin inventory', new Error('unavailable'));
   vi.spyOn(ConeReader.prototype, 'pinReadRoot').mockRejectedValueOnce(failure);
   const begin = vi.spyOn(ObservationCustodyService.prototype, 'begin');
@@ -152,4 +155,24 @@ it('retains a page stopped by its narrower grant and declines custody when the r
   expect(narrow.coverage.recordLimit).toBe(1);
   const exhausted = await (await query.withBudget(budget(64)).page(PageSize.of(4)).resume(narrow.coverage.continuation).read()).receipt;
   expect(exhausted).toMatchObject({ status: 'budget-exhausted', aggregate: { records: 6 } });
+});
+
+it.each(['indeterminate', 'refused', 'reconcile'])('reports %s cleanup without overriding cancellation', async mode => {
+  const logger = new NoOpLogger();
+  const error = vi.spyOn(logger, 'error');
+  const warp = await open(await repository(), {}, new TestAccess(), { logger });
+  const cause = new Error('storage unavailable');
+  const cancel = vi.spyOn(ObservationCustodyService.prototype, 'cancel').mockImplementation(async attempt => {
+    if (mode === 'indeterminate') { return await Promise.resolve(new ObservationIndeterminate('cancellation', cause)); }
+    if (mode === 'refused') { return new ObservationRefused('contention'); }
+    return new ObservationReconcileOnly(attempt);
+  });
+  const observation = await Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('tasks', 'display', 1)).node('task').withCoordinate().read();
+  expect(await observation[Symbol.asyncIterator]().next()).toMatchObject({ done: false });
+  expect(await observation.cancel()).toMatchObject({ status: 'cancelled' });
+  expect(cancel).toHaveBeenCalledTimes(1);
+  const attempt = cancel.mock.calls[0][0];
+  const detail = mode === 'indeterminate' ? { error: cause } : { reason: mode === 'refused' ? 'contention' : 'reconcile-only' };
+  expect(error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ attempt: attempt.identity.attemptId.value, ...detail }));
 });
