@@ -32,10 +32,17 @@ const repositories: string[] = [];
 
 /** Read and write grants for the single-principal todo app. */
 class TodoAccess extends WarpAccessPort {
+  readonly #readBudget: ReadBudget;
+
+  constructor(readBudget = ReadBudget.of({ records: 1024, bytes: 1024 * 1024, work: 50_000 })) {
+    super();
+    this.#readBudget = readBudget;
+  }
+
   override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant> {
     return Promise.resolve(new WarpReadGrant({
       authority: request.observer.toString(),
-      budget: ReadBudget.of({ records: 1024, bytes: 1024 * 1024, work: 50_000 }),
+      budget: this.#readBudget,
     }));
   }
 
@@ -76,8 +83,8 @@ async function addTodo(at: string, writer: string, title: string): Promise<strin
   return subject;
 }
 
-async function asReader<T>(at: string, work: (query: OpticQuery) => Promise<T>): Promise<T> {
-  const warp = await Warp.open(WarpAddress.of(GitStorage.at(at), LANE), new TodoAccess());
+async function asReader<T>(at: string, work: (query: OpticQuery) => Promise<T>, access = new TodoAccess()): Promise<T> {
+  const warp = await Warp.open(WarpAddress.of(GitStorage.at(at), LANE), access);
   try {
     return await work(Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
       .forPurpose(Purpose.of('todos', 'display', 1)));
@@ -148,7 +155,7 @@ describe('newcomer todo app: paths that work today', () => {
     const at = await freshRepository();
     await addTodo(at, 'alice', 'buy milk');
     const budget = ReadBudget.of({ records: 64, bytes: 1, work: 50_000 });
-    const listed = await asReader(at, (query) => listTodoSubjects(query.withBudget(budget)));
+    const listed = await asReader(at, listTodoSubjects, new TodoAccess(budget));
     expect(listed).toEqual({ status: 'budget-exhausted', subjects: [] });
   });
 
