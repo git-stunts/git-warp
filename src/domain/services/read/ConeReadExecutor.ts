@@ -285,10 +285,12 @@ export default class ConeReadExecutor {
     const { request, question, grant } = run;
     const reportDefect = (error: Error) => reportUnseenReadDefect(this.#logger, request, error);
     if (question instanceof StructuralObserver) {
-      return new StructuralFoldExecution({ ...opened, reportDefect, receipt: run.receipt, question, budget: grant.budget });
+      const execution = new StructuralFoldExecution({ ...opened, reportDefect, receipt: run.receipt, question, budget: grant.budget });
+      return await this.#pinnedWitness(execution, opened);
     }
     if (question instanceof WitnessSequenceQuestion) {
-      return new WitnessSequenceExecution({ ...run, ...opened, reportDefect, question, authorize: target => this.#authorizeWitnessTarget(target) });
+      const execution = new WitnessSequenceExecution({ ...run, ...opened, reportDefect, question, authorize: target => this.#authorizeWitnessTarget(target) });
+      return await this.#pinnedWitness(execution, opened);
     }
     if (pagedQuestion(question)) {
       return await this.#pagedExecution({ ...run, question }, opened, retainedRevision);
@@ -301,6 +303,18 @@ export default class ConeReadExecutor {
         return this.#openContent(request, handle);
       },
     });
+  }
+
+  async #pinnedWitness(execution: StructuralFoldExecution | WitnessSequenceExecution, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<OpticExecution | OpticReceipt> {
+    const failure = await this.#pinRoot(execution, opened);
+    if (failure !== null) { return execution.failed(failure); }
+    return {
+      readings: cancelled => execution.readings(cancelled),
+      cancelled: () => execution.cancelled(),
+      failed: cause => execution.failed(cause),
+      reportDefect: error => execution.reportDefect(error),
+      releaseAfter: () => this.#sessions.release(execution),
+    };
   }
 
   async #authorizeWitnessTarget(target: WarpReadRequest) {
@@ -327,16 +341,16 @@ export default class ConeReadExecutor {
     const { request, question, grant } = run;
     const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
     const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
-    const failure = await this.#pinInventory(pager, opened);
+    const failure = await this.#pinRoot(pager, opened);
     if (failure !== null) { return run.receipt.failed(failure); }
     const session = new PagerSession({ retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE, cursor: 0, pager });
     return session.execution(this.#pageRun({ ...run, question, first: request }));
   }
 
-  async #pinInventory(pager: ConeInventoryPager, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<string | null> {
+  async #pinRoot(owner: object, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<string | null> {
     if (opened.basis.root.isEmpty()) { return null; }
     try {
-      this.#sessions.holdPin(pager, await opened.cone.reader.pinReadRoot(opened.basis.root));
+      this.#sessions.holdPin(owner, await opened.cone.reader.pinReadRoot(opened.basis.root));
       return null;
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;

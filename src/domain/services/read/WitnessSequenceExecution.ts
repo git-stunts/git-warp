@@ -1,3 +1,4 @@
+import projectWitnessReading from '../../api/projectWitnessReading.ts';
 import { readStorage } from './ReadOperationalFailure.ts';
 import type { ReadingDescriptor } from '../../api/Reading.ts';
 import type WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
@@ -47,6 +48,8 @@ export default class WitnessSequenceExecution implements OpticExecution {
       if (!(projected instanceof OpticReading)) { return projected; }
       if (cancelled()) { return this.cancelled(); }
       yield projected;
+      const terminal = this.#beforeTarget(cancelled);
+      if (terminal !== null) { return terminal; }
     }
     return receipt.completed(this.#records, { bytes: this.#bytes });
   }
@@ -78,7 +81,7 @@ export default class WitnessSequenceExecution implements OpticExecution {
     const size = readingByteSize(trace);
     if (size > Math.min(targetBytes, grant.budget.bytes - this.#traceBytes)) { return this.#exhausted(); }
     this.#traceBytes += size;
-    const answer = new OpticReading({ ...trace, value: question.project(trace.value) });
+    const answer = projectWitnessReading(trace, value => question.project(value));
     const bytes = readingByteSize(answer);
     if (bytes > Math.min(targetBytes, grant.budget.bytes - this.#bytes)) { return this.#exhausted(); }
     this.#bytes += bytes;

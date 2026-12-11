@@ -2,7 +2,8 @@ import OpticQuestionError from '../errors/OpticQuestionError.ts';
 import Observer from './Observer.ts';
 import { requireObserverReading } from './ObserverRuntime.ts';
 import OpticQuestion from './OpticQuestion.ts';
-import OpticReading from './OpticReading.ts';
+import projectWitnessReading from './projectWitnessReading.ts';
+import type OpticReading from './OpticReading.ts';
 import type { OpticValue } from './OpticValue.ts';
 import Purpose from './Purpose.ts';
 
@@ -30,7 +31,6 @@ export default class WitnessPropertyQuestion extends OpticQuestion {
   }
 
   project(reading: OpticReading): OpticReading {
-    const value = Observer.decodeValue(this.#observer, reading.value);
-    return new OpticReading({ ...reading, value });
+    return projectWitnessReading(reading, value => Observer.decodeValue(this.#observer, value));
   }
 }
