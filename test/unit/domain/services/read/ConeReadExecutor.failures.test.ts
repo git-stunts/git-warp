@@ -203,7 +203,7 @@ describe('ConeReadExecutor operational failures', () => {
 
     expect(await (await executor.read(REQUEST)).receipt).toMatchObject({ status: 'failed', cause: 'observation-failed' });
     expect(logger.errors).toEqual([{
-      message: 'A read nobody iterated failed with a defect; its receipt says observation-failed',
+      message: 'A receipt-only read encountered a defect',
       context: { error: failure, graph: 'graph', observer: 'person:reader', purpose: 'todos:display/v1', question: 'node.presence/v1' },
     }]);
   });

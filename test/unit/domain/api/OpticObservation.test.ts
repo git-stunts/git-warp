@@ -68,6 +68,32 @@ describe('OpticObservation', () => {
     expect(receipt.status).toBe('completed');
   });
 
+  it.each([new Error('release failed'), 'release failed'])('reports a receipt-only release defect before settlement', async defect => {
+    const reported: Error[] = [];
+    const settled: number[] = [];
+    const observation = new OpticObservation({
+      ...makeExecution([]),
+      releaseAfter: () => Promise.reject(defect),
+      reportDefect: error => { reported.push(error); },
+    }, () => { settled.push(reported.length); });
+    expect(await observation.receipt).toMatchObject({ status: 'completed' });
+    expect(settled).toEqual([1]);
+    expect(reported[0]).toEqual(defect instanceof Error ? defect : expect.objectContaining({ code: 'E_OBSERVATION_DEFECT' }));
+  });
+
+  it('rethrows a release defect to the iterator and preserves the selected receipt', async () => {
+    const defect = new Error('release failed');
+    const reported: Error[] = [];
+    const observation = new OpticObservation({
+      ...makeExecution([]),
+      releaseAfter: () => Promise.reject(defect),
+      reportDefect: error => { reported.push(error); },
+    });
+    await expect(observation[Symbol.asyncIterator]().next()).rejects.toBe(defect);
+    expect(await observation.receipt).toMatchObject({ status: 'completed' });
+    expect(reported).toEqual([]);
+  });
+
   it('cancels observation when cancel() is explicitly called', async () => {
     const obs = new OpticObservation(makeExecution([]));
     const receipt = await obs.cancel();
