@@ -82,7 +82,6 @@ const RETAIN_ATTEMPTS = 4;
 /** `git cat-file -e` exits 1, and prints nothing, only for an object that is not there. */
 const ABSENT_OBJECT_EXIT_CODE = 1;
 
-type RetainedEntry = { readonly sequence: number; readonly revision: string };
 /** Where a basis tree was found: the ref that names it and its lane. */
 type BasisLocation = { readonly ref: string; readonly lane: string };
 
