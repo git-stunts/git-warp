@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import StructuralObserver from '../../../src/domain/api/StructuralObserver.ts';
+import FoldReading from '../../../src/domain/api/FoldReading.ts';
+import readingByteSize from '../../../src/domain/services/read/ReadingByteSize.ts';
 import Purpose from '../../../src/domain/api/Purpose.ts';
 
 const fields = {
@@ -43,6 +45,23 @@ describe('StructuralObserver', () => {
 
   it.each([0, 1.5])('rejects unsupported question version %s', version => {
     expect(() => StructuralObserver.fold({ ...fields, version })).toThrow('positive question version');
+  });
+
+  it('rejects invalid fold callbacks and malformed disclosure lists at declaration', () => {
+    // @ts-expect-error A JavaScript caller supplied a value in place of its emit callback.
+    expect(() => StructuralObserver.fold({ ...fields, emit: 3 })).toThrow('initialization, update and emission functions');
+    // @ts-expect-error A JavaScript caller supplied a scalar disclosure list.
+    expect(() => StructuralObserver.fold({ ...fields, expose: 'owner' })).toThrow('must be a string array');
+  });
+
+  it('snapshots emitted values and charges the canonical bytes of that snapshot', () => {
+    const value = ['xy'];
+    const reading = new FoldReading(value);
+    value.push('later');
+    expect(reading.value).toEqual(['xy']);
+    expect(readingByteSize(reading)).toBe(6);
+    // @ts-expect-error A callable value is outside the public reading value format.
+    expect(() => new FoldReading(() => null)).toThrow('Invalid structural observer emission');
   });
 
   it('rejects an empty disclosure key at construction', () => {

@@ -65,3 +65,14 @@ export function readObstructionHints(obstruction: ConeObstruction): readonly Rep
   }
   return [];
 }
+
+/** Convert an operational failure at the storage call boundary and preserve all other thrown values. */
+export async function readStorage<T, Failure>(read: () => Promise<T>, failed: (code: string) => Failure): Promise<T | Failure> {
+  try {
+    return await read();
+  } catch (error) {
+    const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+    if (cause === null) { throw error; }
+    return failed(cause);
+  }
+}

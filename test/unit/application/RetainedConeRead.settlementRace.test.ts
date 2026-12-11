@@ -151,8 +151,7 @@ it.each(['first reading', 'binding hash', 'custody open', 'custody admission'])(
       ...execution(),
       async *readings() {
         await barrier('first reading');
-        yield reading;
-        return receipt.completed(1);
+        return yield* execution().readings();
       },
     };
     const observation = new OpticObservation(retention.execution({ request, grant, basis, execution: source }));

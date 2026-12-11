@@ -1,3 +1,4 @@
+import { readStorage } from './ReadOperationalFailure.ts';
 import type { ReadingDescriptor } from '../../api/Reading.ts';
 import type WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
@@ -12,6 +13,7 @@ import type ObservationReceipts from './ObservationReceipts.ts';
 import readingByteSize from './ReadingByteSize.ts';
 
 type SequenceRun = {
+  readonly reportDefect: (error: Error) => void;
   readonly question: WitnessSequenceQuestion;
   readonly grant: WarpReadGrant;
   readonly request: WarpReadRequest;
@@ -30,6 +32,7 @@ export default class WitnessSequenceExecution implements OpticExecution {
 
   constructor(run: SequenceRun) { this.#run = run; }
 
+  reportDefect(error: Error): void { this.#run.reportDefect(error); }
   cancelled() { return this.#run.receipt.cancelled(this.#records, { bytes: this.#bytes }); }
   failed(cause: string) { return this.#run.receipt.failed(cause, { records: this.#records, bytes: this.#bytes }); }
   #exhausted() { return this.#run.receipt.exhausted(this.#records, undefined, this.#bytes); }
@@ -63,7 +66,8 @@ export default class WitnessSequenceExecution implements OpticExecution {
     const current = await authorize(new WarpReadRequest({ ...request, ...target, witnessScope: null }));
     if (current === null) { return this.failed('witness-target-refused'); }
     if (cancelled()) { return this.cancelled(); }
-    const trace = await nodeReading(target.subject, target.key, this.#run);
+    const trace = await readStorage(() => nodeReading(target.subject, target.key, this.#run), cause => this.failed(cause));
+    if (!(trace instanceof OpticReading)) { return trace; }
     this.#records++;
     if (cancelled()) { return this.cancelled(); }
     return this.#decode(trace, current.budget.bytes);

@@ -1,3 +1,6 @@
+import ConeStoreUnavailableError from '../../../../../src/domain/errors/ConeStoreUnavailableError.ts';
+import type LoggerPort from '../../../../../src/ports/LoggerPort.ts';
+import NoOpLogger from '../../../../../src/infrastructure/adapters/NoOpLogger.ts';
 import type { OpticAnswer } from '../../../../../src/domain/api/OpticAnswer.ts';
 import StructuralObserver from '../../../../../src/domain/api/StructuralObserver.ts';
 import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequenceQuestion.ts';
@@ -48,12 +51,12 @@ class StaticReadAccess extends WarpAccessPort {
   }
 }
 
-function createFixture(decision: WarpReadGrant | WarpAccessDenied) {
+function createFixture(decision: WarpReadGrant | WarpAccessDenied, logger: LoggerPort = new NoOpLogger()) {
   const store = new InMemoryConeRecordStore();
   const feed = new MemoryConeFeed(LANE);
   const cone = ConeLaneBasis.ofLane({ store, feed, lane: LANE });
   const access = new StaticReadAccess(decision);
-  const executor = new ConeReadExecutor({ graph: 'graph-1', access, cone: async () => await Promise.resolve(cone) });
+  const executor = new ConeReadExecutor({ graph: 'graph-1', access, logger, cone: async () => await Promise.resolve(cone) });
   return { store, feed, cone, access, executor };
 }
 
@@ -123,6 +126,63 @@ describe('ConeReadExecutor', () => {
     expect(await result[Symbol.asyncIterator]().next()).toMatchObject({ done: true });
     expect(update).toHaveBeenCalledTimes(updates);
     expect(await result.receipt).toMatchObject({ status: 'budget-exhausted', bytes: 0 });
+  });
+
+  it.each(['sequence', 'fold'])('settles a %s storage failure as a typed receipt before delivery', async kind => {
+    const { executor, feed, store } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('task:a', new Dot('alice', 1))]);
+    const declaration = { id: 'items.title', purpose, version: 1 };
+    const question = kind === 'sequence'
+      ? new WitnessSequenceQuestion(createManyObserver(declaration, () => [Reading.property({ subject: 'task:a', key: 'title' })], () => null))
+      : StructuralObserver.fold({ ...declaration, match: '*', distinctions: [], initial: () => 0, update: (n: number) => n + 1, emit: n => n });
+    const result = await executor.read({ observer, purpose, question, budget: null });
+    const fault = new ConeStoreUnavailableError('read', new Error('offline'));
+    if (kind === 'sequence') {
+      vi.spyOn(store, 'readRecords').mockRejectedValueOnce(fault);
+    } else {
+      const walk = store.walkFamily.bind(store);
+      vi.spyOn(store, 'walkFamily').mockImplementationOnce((root, family, charge) => {
+        const stream = walk(root, family, charge);
+        vi.spyOn(stream, 'next').mockRejectedValueOnce(fault);
+        return stream;
+      });
+    }
+    expect(await result[Symbol.asyncIterator]().next()).toMatchObject({ done: true });
+    expect(await result.receipt).toMatchObject({ status: 'failed', cause: 'E_CONE_STORE_UNAVAILABLE', records: 0, bytes: 0 });
+  });
+
+  it('keeps the node answer and its charges when a folded edge endpoint lookup fails', async () => {
+    const { executor, feed, store } = createFixture(grant);
+    feed.append('alice', [
+      new NodeAdd('task', new Dot('alice', 1)),
+      new EdgeAdd({ from: 'task', to: 'task', label: 'loop', dot: new Dot('alice', 2) }),
+    ]);
+    const question = StructuralObserver.fold({
+      id: 'tasks.tally', purpose, version: 1, match: '*', distinctions: [],
+      initial: () => 0, update: (count: number) => count + 1, emit: n => n,
+    });
+    const result = await executor.read({ observer, purpose, question, budget: null });
+    const iterator = result[Symbol.asyncIterator]();
+    expect(await iterator.next()).toMatchObject({ value: { value: 1 } });
+    vi.spyOn(store, 'readRecords').mockRejectedValueOnce(new ConeStoreUnavailableError('read endpoints', new Error('offline')));
+    expect(await iterator.next()).toMatchObject({ done: true });
+    expect(await result.receipt).toMatchObject({ status: 'failed', cause: 'E_CONE_STORE_UNAVAILABLE', records: 3, bytes: 1 });
+  });
+
+  it.each(['sequence', 'fold'])('reports a %s callback defect on receipt demand', async kind => {
+    const logger = new NoOpLogger();
+    const reported = vi.spyOn(logger, 'error');
+    const { executor, feed } = createFixture(grant, logger);
+    feed.append('alice', [new NodeAdd('task:a', new Dot('alice', 1))]);
+    const declaration = { id: 'items.title', purpose, version: 1 };
+    const defect = new ConeStoreUnavailableError('user callback', new Error('private detail'));
+    function broken(): never { throw defect; }
+    const question = kind === 'sequence'
+      ? new WitnessSequenceQuestion(createManyObserver(declaration, () => [Reading.property({ subject: 'task:a', key: 'title' })], broken))
+      : StructuralObserver.fold({ ...declaration, match: '*', distinctions: [], initial: () => 0, update: broken, emit: n => n });
+    const result = await executor.read({ observer, purpose, question, budget: null });
+    expect(await result.receipt).toMatchObject({ status: 'failed', cause: 'observation-failed' });
+    expect(reported).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ error: defect, question: 'items.title/v1' }));
   });
 
   it('decodes property targets in declaration order against one captured basis', async () => {
