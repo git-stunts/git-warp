@@ -13,6 +13,7 @@ const READER = ObserverIdentity.of('person', 'reader');
 const DISPLAY = Purpose.of('tasks', 'display', 1);
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await disposeWarpFixtures();
 });
 
