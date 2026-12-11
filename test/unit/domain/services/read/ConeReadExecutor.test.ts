@@ -1,3 +1,9 @@
+import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import ObservationReceipts from '../../../../../src/domain/services/read/ObservationReceipts.ts';
+import WitnessSequenceExecution from '../../../../../src/domain/services/read/WitnessSequenceExecution.ts';
+import WarpReadRequest from '../../../../../src/domain/api/WarpReadRequest.ts';
+import ConeAdmissionTally from '../../../../../src/domain/services/cone/ConeAdmissionTally.ts';
+import EdgePropSet from '../../../../../src/domain/types/ops/EdgePropSet.ts';
 import ConeStoreUnavailableError from '../../../../../src/domain/errors/ConeStoreUnavailableError.ts';
 import type LoggerPort from '../../../../../src/ports/LoggerPort.ts';
 import NoOpLogger from '../../../../../src/infrastructure/adapters/NoOpLogger.ts';
@@ -8,7 +14,7 @@ import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequen
 import Reading from '../../../../../src/domain/api/Reading.ts';
 import WitnessPropertyQuestion from '../../../../../src/domain/api/WitnessPropertyQuestion.ts';
 import { createManyObserver, createObserver } from '../../../../../src/domain/api/ObserverRuntime.ts';
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import CancelledObservationReceipt from '../../../../../src/domain/api/CancelledObservationReceipt.ts';
 import RefusedObservationReceipt from '../../../../../src/domain/api/RefusedObservationReceipt.ts';
@@ -26,6 +32,7 @@ import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import ImmutableBytes from '../../../../../src/domain/services/snapshot/ImmutableBytes.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
+import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
@@ -84,12 +91,127 @@ describe('ConeReadExecutor', () => {
     expect(decode).toHaveBeenCalledOnce();
   });
 
+  it.each(['record', 'endpoint'])('stops a fold cancelled while awaiting the next %s', async stage => {
+    const { feed, executor, store } = createFixture(grant);
+    feed.append('alice', [
+      new NodeAdd('task', new Dot('alice', 1)),
+      new EdgeAdd({ from: 'task', to: 'task', label: 'loop', dot: new Dot('alice', 2) }),
+    ]);
+    const question = StructuralObserver.fold({
+      id: 'tasks.count', version: 1, purpose, match: '*', distinctions: [],
+      initial: () => 0, update: (count: number) => count + 1, emit: count => count,
+    });
+    const result = await executor.read({ observer, purpose, budget: null, question });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const iterator = result[Symbol.asyncIterator]();
+    if (stage === 'record') {
+      const walk = store.walkFamily.bind(store);
+      vi.spyOn(store, 'walkFamily').mockImplementationOnce((root, family, charge) => {
+        const stream = walk(root, family, charge);
+        const next = stream.next.bind(stream);
+        vi.spyOn(stream, 'next').mockImplementationOnce(async () => {
+          const record = await next();
+          entered.resolve();
+          await release.promise;
+          return record;
+        });
+        return stream;
+      });
+    } else {
+      expect(await iterator.next()).toMatchObject({ value: { value: 1 } });
+      const read = store.readRecords.bind(store);
+      vi.spyOn(store, 'readRecords').mockImplementationOnce(async (root, keys) => {
+        entered.resolve();
+        await release.promise;
+        return await read(root, keys);
+      });
+    }
+    const pending = iterator.next();
+    await entered.promise;
+    const cancelled = result.cancel();
+    release.resolve();
+    expect(await pending).toMatchObject({ done: true });
+    expect(await cancelled).toMatchObject({ status: 'cancelled', records: stage === 'record' ? 1 : 3 });
+  });
+
+  it.each([1, 2])('stops at the fold family or endpoint admission barrier with %i work units', async limit => {
+    const budget = ReadBudget.of({ records: limit, work: limit, bytes: 4096 });
+    const { executor, feed } = createFixture(new WarpReadGrant({ authority: 'reader', budget }));
+    feed.append('alice', [
+      new NodeAdd('task', new Dot('alice', 1)),
+      new EdgeAdd({ from: 'task', to: 'task', label: 'loop', dot: new Dot('alice', 2) }),
+    ]);
+    const question = StructuralObserver.fold({
+      id: 'tasks.count', version: 1, purpose, match: '*', distinctions: [],
+      initial: () => 0, update: (count: number) => count + 1, emit: n => n,
+    });
+    const result = await executor.read({ observer, purpose, question, budget });
+    expect(await Array.fromAsync(result)).toMatchObject([{ value: 1 }]);
+    expect(await result.receipt).toMatchObject({ status: 'budget-exhausted', records: limit });
+  });
+
+  it('withholds a non-witness record returned by a family storage implementation', async () => {
+    const { executor, store } = createFixture(grant);
+    const update = vi.fn((count: number) => count + 1);
+    const question = StructuralObserver.fold({
+      id: 'tasks.count', version: 1, purpose, match: '*', distinctions: [], initial: () => 0, update, emit: n => n,
+    });
+    const result = await executor.read({ observer, purpose, question, budget: null });
+    const tally = ConeAdmissionTally.empty('alice');
+    const walk = store.walkFamily.bind(store);
+    vi.spyOn(store, 'walkFamily').mockImplementationOnce((root, family, charge) => {
+      const stream = walk(root, family, charge);
+      vi.spyOn(stream, 'next').mockResolvedValueOnce({ done: false, value: tally });
+      return stream;
+    });
+    expect(await Array.fromAsync(result)).toEqual([]);
+    expect(await result.receipt).toMatchObject({ status: 'completed', records: 0 });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each(['target', 'decode', 'delivery'])('closes a sequence as cancellation arrives at %s', async stage => {
+    const { cone, feed } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('item', new Dot('alice', 1)), new NodePropSet('item', 'title', 'first')]);
+    const basis = await cone.advance();
+    assert(basis instanceof ConeBasis);
+    let stopped = false;
+    const targets = () => {
+      stopped = stage === 'target';
+      return [Reading.property({ subject: 'item', key: 'title' })];
+    };
+    const decode = () => { stopped = stage === 'decode'; return 'value'; };
+    const question = new WitnessSequenceQuestion(createManyObserver({ id: 'tasks.values', version: 1, purpose }, targets, decode));
+    const request = new WarpReadRequest({ observer, purpose, budget: null, graph: 'graph', question: question.name, witnessScope: 'sequence', subject: null, key: null });
+    const execution = new WitnessSequenceExecution({ request, receipt: new ObservationReceipts(request), question, cone, basis, grant,
+      reportDefect: vi.fn(), authorize: () => Promise.resolve(grant) });
+    const iterator = execution.readings(() => stopped);
+    if (stage === 'delivery') {
+      expect(await iterator.next()).toMatchObject({ done: false, value: { value: 'value' } });
+      stopped = true;
+    }
+    expect(await iterator.next()).toMatchObject({ done: true, value: { status: 'cancelled', records: stage === 'target' ? 0 : 1 } });
+  });
+
+  it('ends an unsupported sequence target before requesting its record', async () => {
+    const { executor, store } = createFixture(grant);
+    const question = new WitnessSequenceQuestion(createManyObserver({ id: 'tasks.values', version: 1, purpose },
+      () => [Reading.nodeExists({ subject: 'task' })], () => null));
+    const result = await executor.read({ observer, purpose, question, budget: null });
+    const records = vi.spyOn(store, 'readRecords');
+    expect(await Array.fromAsync(result)).toEqual([]);
+    expect(await result.receipt).toMatchObject({ status: 'failed', cause: 'unsupported-witness-target', records: 0 });
+    expect(records).not.toHaveBeenCalled();
+  });
+
   it('folds only matching traces from a mixed in-memory graph', async () => {
     const ample = new WarpReadGrant({ authority: 'graph', budget: ReadBudget.of({ records: 64, bytes: 8192, work: 64 }) });
     const { feed, executor } = createFixture(ample);
     feed.append('alice', [
       new NodeAdd('task:a', new Dot('alice', 1)),
       new NodeAdd('other', new Dot('alice', 2)),
+      new NodeAdd('task:deleted', new Dot('alice', 3)),
+      new NodeRemove('task:deleted', [Dot.encode(new Dot('alice', 3))]),
     ]);
     const question = StructuralObserver.fold({
       id: 'tasks.count', version: 1, purpose, match: 'task:*', expose: [], distinctions: [],
@@ -109,6 +231,7 @@ describe('ConeReadExecutor', () => {
       new NodeAdd('task:a', new Dot('alice', 1)),
       new NodeAdd('task:b', new Dot('alice', 2)),
       new EdgeAdd({ from: 'task:a', to: 'task:b', label: 'visible', dot: new Dot('alice', 3) }),
+      new EdgePropSet({ from: 'task:a', to: 'task:b', label: 'visible', key: 'color', value: 'blue' }),
       new EdgeAdd({ from: 'task:a', to: 'task:missing', label: 'dangling', dot: new Dot('alice', 4) }),
       new EdgeAdd({ from: 'task:a', to: 'private', label: 'outside', dot: new Dot('alice', 5) }),
     ]);
