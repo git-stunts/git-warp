@@ -185,7 +185,7 @@ writer closes and read the committed property through an observer-bound Optic.
 Use `OpticReceipt` for the terminal receipt of an observer-bound Optic read. The
 root package no longer exports the legacy `ObservationReceipt` type.
 
-See the [readings and optics guide](../../READINGS_AND_OPTICS.md).
+See the [Optic reads guide](../../topics/optic-reads.md) for an observer-bound read and its terminal receipt.
 
 | v20 | v21 |
 | --- | --- |

@@ -36,19 +36,6 @@ before using its coordinate.
 
 ## Read an issued strand
 
-A `Strand` handle accepts the same observer binding:
-`Optic(strand.forObserver(reader)).forPurpose(display)`. Its entity inventory
-includes entities from the pinned parent history and the strand overlay.
-Later writes to the parent do not advance that pin. The read asks for access
-with the strand ID, and a continuation belongs to that strand and observer.
-
-A missing strand descriptor fails an inventory read with `E_STRAND_NOT_FOUND`.
-A descriptor with a clipped parent frontier currently fails with
-`E_STRAND_CONE_CEILING`. A positive-depth traversal is refused by the shipped
-read policy. These outcomes matter when handling the terminal receipt.
-
-## Read an issued strand
-
 When your application receives a `Strand` handle, call
 `strand.forObserver(observer)` to bind the read to that strand and observer.
 Pass the resulting view to `Optic`. The runtime checks the read grant for the
@@ -65,8 +52,14 @@ for await (const admission of page) {
 const receipt = await page.receipt;
 ```
 
-The strand inventory uses its stored parent frontier. Later admissions on the
-parent are outside that frontier.
+The strand inventory combines the pinned parent history with the strand overlay.
+Later parent writes leave that frontier unchanged. A continuation belongs to the
+strand and observer that issued the read.
+
+Check the terminal receipt if the read ends early. A missing strand descriptor
+fails an inventory read with `E_STRAND_NOT_FOUND`. A clipped parent frontier
+fails with `E_STRAND_CONE_CEILING`. The shipped read policy refuses a
+positive-depth traversal.
 
 ## Cost posture
 
