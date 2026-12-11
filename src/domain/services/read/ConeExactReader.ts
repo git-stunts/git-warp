@@ -1,3 +1,5 @@
+import OpticQuestionError from '../../errors/OpticQuestionError.ts';
+import readingByteSize from './ReadingByteSize.ts';
 import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
 import ContentQuestion from '../../api/ContentQuestion.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
@@ -42,6 +44,13 @@ export default class ConeExactReader {
       return endpointIds(question).length + 1;
     }
     return NODE_RECORDS;
+  }
+
+  /** A decoder may inspect its trace only when that trace fits the observer's grant. */
+  static projectedAnswer(question: ExactQuestion, trace: OpticAnswer, availableBytes: number): OpticAnswer | null {
+    if (!(question instanceof WitnessPropertyQuestion)) { return trace; }
+    if (!(trace instanceof OpticReading)) { throw new OpticQuestionError('Expected a property trace'); }
+    return readingByteSize(trace) > availableBytes ? null : question.project(trace);
   }
 
   static async answer(question: ExactQuestion, scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis; readonly openContent: OpenCapturedContent }): Promise<OpticAnswer> {
