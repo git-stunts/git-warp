@@ -40,7 +40,7 @@ export default class WitnessSequenceExecution implements OpticExecution {
       const stop = this.#beforeTarget(cancelled);
       if (stop !== null) { return stop; }
       const target = reading.descriptor;
-      const projected = await this.#project(target);
+      const projected = await this.#project(target, cancelled);
       if (!(projected instanceof OpticReading)) { return projected; }
       if (cancelled()) { return this.cancelled(); }
       yield projected;
@@ -48,8 +48,8 @@ export default class WitnessSequenceExecution implements OpticExecution {
     return receipt.completed(this.#records, { bytes: this.#bytes });
   }
 
-  #project(target: ReadingDescriptor) {
-    return target.kind === 'property.get' ? this.#read(target) : this.failed('unsupported-witness-target');
+  #project(target: ReadingDescriptor, cancelled: () => boolean) {
+    return target.kind === 'property.get' ? this.#read(target, cancelled) : this.failed('unsupported-witness-target');
   }
 
   #beforeTarget(cancelled: () => boolean): OpticReceipt | null {
@@ -58,11 +58,11 @@ export default class WitnessSequenceExecution implements OpticExecution {
     return this.#records >= Math.min(budget.records, budget.work) ? this.#exhausted() : null;
   }
 
-  async #read(target: { readonly subject: string; readonly key: string }): Promise<OpticReading | OpticReceipt> {
+  async #read(target: { readonly subject: string; readonly key: string }, cancelled: () => boolean): Promise<OpticReading | OpticReceipt> {
     const { request, grant, authorize, question } = this.#run;
     const current = await authorize(new WarpReadRequest({ ...request, ...target, witnessScope: null }));
     if (current === null) { return this.failed('witness-target-refused'); }
-    if (Math.min(current.budget.records, current.budget.work) < 1) { return this.#exhausted(); }
+    if (cancelled()) { return this.cancelled(); }
     const trace = await nodeReading(target.subject, target.key, this.#run);
     this.#records++;
     const size = readingByteSize(trace);

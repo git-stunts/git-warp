@@ -93,6 +93,30 @@ describe('ConeReadExecutor', () => {
     expect(await result.receipt).toMatchObject({ status: 'completed', records: 2 });
   });
 
+  it('starts no record read when cancellation wins during sequence target authorization', async () => {
+    const { access, executor, store } = createFixture(grant);
+    const entered = Promise.withResolvers<void>();
+    const permission = Promise.withResolvers<WarpReadGrant>();
+    const port: WarpAccessPort = access;
+    vi.spyOn(port, 'authorizeRead').mockImplementation(request => {
+      if (request.subject === null) { return Promise.resolve(grant); }
+      entered.resolve();
+      return permission.promise;
+    });
+    const sequence = createManyObserver({ id: 'items.titles', purpose, version: 1 }, () => [
+      Reading.property({ subject: 'item', key: 'title' }),
+    ], () => null);
+    const result = await executor.read({ observer, purpose, budget: null, question: new WitnessSequenceQuestion(sequence) });
+    const next = result[Symbol.asyncIterator]().next();
+    await entered.promise;
+    const reads = vi.spyOn(store, 'readRecords');
+    const cancelled = result.cancel();
+    permission.resolve(grant);
+    expect(await next).toMatchObject({ done: true });
+    expect(reads).not.toHaveBeenCalled();
+    expect(await cancelled).toMatchObject({ status: 'cancelled', records: 0, bytes: 0 });
+  });
+
   it('keeps the first answer when the next sequence target is denied', async () => {
     const { access, executor, feed } = createFixture(grant);
     feed.append('alice', [new NodeAdd('allowed', new Dot('alice', 1)), new NodePropSet('allowed', 'title', 'first')]);
