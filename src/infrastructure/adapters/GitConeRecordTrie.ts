@@ -1,3 +1,5 @@
+import type { ConeRecord } from '../../domain/services/cone/ConeRecord.ts';
+import type { ConeRecordWalk, ConeWitnessFamily } from '../../ports/ConeRecordStorePort.ts';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import type GitFastImportTreeScript from './GitFastImportTreeScript.ts';
 import type { GitTreeObjectEntry } from './GitTreeObjectEntry.ts';
@@ -30,6 +32,28 @@ export default class GitConeRecordTrie {
 
   constructor(readTree: GitTreeReader) {
     this.#readTree = readTree;
+  }
+
+  /** Decode only admitted blobs and verify each record against its family and full trie route. */
+  async *walkRecords(directory: string, family: ConeWitnessFamily, charge: () => boolean,
+    readRecord: (oid: string) => Promise<ConeRecord>): ConeRecordWalk {
+    const routes = this.routes(directory, charge);
+    try {
+      let next = await routes.next();
+      while (next.done !== true) {
+        if (!charge()) { return 'exhausted'; }
+        const record = await readRecord(next.value.oid);
+        const key = record.key();
+        if (key.family !== family || key.route !== next.value.route) {
+          throw new ConeRecordError('Witness record does not match its cone trie address', { code: 'E_CONE_RECORD_CORRUPT' });
+        }
+        yield record;
+        next = await routes.next();
+      }
+      return next.value;
+    } finally {
+      await routes.return('complete');
+    }
   }
 
   /** Walks a single family in Git tree order, charging each directory before opening it. */

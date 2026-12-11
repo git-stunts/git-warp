@@ -164,27 +164,8 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     if (!charge()) { return 'exhausted'; }
     const directory = (await this.#familiesOf(root)).get(FAMILY_DIRECTORIES[family]);
     if (directory === undefined) { return 'complete'; }
-    return yield* this.#walkDirectory(directory, family, charge);
-  }
-
-  async *#walkDirectory(directory: string, family: ConeWitnessFamily, charge: () => boolean): ConeRecordWalk {
-    const routes = this.#trie.routes(directory, charge);
-    try {
-      let next = await routes.next();
-      while (next.done !== true) {
-        if (!charge()) { return 'exhausted'; }
-        const record = this.#records.decode(await this.#history.readBlob(next.value.oid));
-        const key = record.key();
-        if (key.family !== family || key.route !== next.value.route) {
-          throw new ConeRecordError('Witness record does not match its cone trie address', { code: 'E_CONE_RECORD_CORRUPT' });
-        }
-        yield record;
-        next = await routes.next();
-      }
-      return next.value;
-    } finally {
-      await routes.return('complete');
-    }
+    return yield* this.#trie.walkRecords(directory, family, charge,
+      async oid => this.#records.decode(await this.#history.readBlob(oid)));
   }
 
   override async readRecords(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
