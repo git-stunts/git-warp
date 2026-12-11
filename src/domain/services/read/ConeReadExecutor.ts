@@ -150,7 +150,7 @@ export default class ConeReadExecutor {
     if (admitted instanceof OpticReceipt) {
       return new OpticObservation(admitted, onSettled);
     }
-    const grant = await this.#authorized(admitted);
+    const grant = await this.#grantPage(admitted);
     if (grant instanceof OpticReceipt) {
       return new OpticObservation(grant, onSettled);
     }
@@ -200,10 +200,22 @@ export default class ConeReadExecutor {
     }
   }
 
+  async #grantPage(read: AdmissionRead): Promise<ReadGrant | OpticReceipt> {
+    const { resumed } = read;
+    let granted = false;
+    try {
+      const grant = await this.#authorized(read);
+      granted = !(grant instanceof OpticReceipt);
+      return grant;
+    } finally {
+      if (!granted) { await resumed?.releasePin(this.#sessions); }
+    }
+  }
+
   async #admit(asked: ConeReadRequest, question: AnswerableQuestion): Promise<AdmissionRead | OpticReceipt> {
     const request = this.#fixed(asked, question);
     const receipt = new ObservationReceipts(request);
-    const resumed = this.#resumed(asked.continuation ?? null, request);
+    const resumed = await this.#resumed(asked.continuation ?? null, request);
     if (resumed instanceof ReadPageRefusal) {
       return receipt.refused(resumed.cause, resumed.spent);
     }
@@ -252,8 +264,12 @@ export default class ConeReadExecutor {
     this.#sessions.close();
   }
 
+  releasePins(): Promise<void> {
+    return this.#sessions.releasePins();
+  }
+
   /** The session a continuation resumes, null for a first read, or the refusal of the resume. */
-  #resumed(continuation: PageContinuation | null, request: WarpReadRequest): ReadPageSession | ReadPageRefusal | null {
+  async #resumed(continuation: PageContinuation | null, request: WarpReadRequest): Promise<ReadPageSession | ReadPageRefusal | null> {
     if (continuation === null) {
       return null;
     }
@@ -261,6 +277,7 @@ export default class ConeReadExecutor {
     if (session instanceof ReadPageRefusal || session.binds(request)) {
       return session;
     }
+    await session.releasePin(this.#sessions);
     return new ReadPageRefusal(BINDING_MISMATCH, session.spent);
   }
 

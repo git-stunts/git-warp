@@ -17,6 +17,10 @@ export default class MeteredAdmissionInventory {
     this.#basis = basis;
   }
 
+  pinRoot(): Promise<() => Promise<void>> {
+    return this.#reader.pinReadRoot(this.#basis.root);
+  }
+
   get hasRemaining(): boolean {
     return this.#merge?.hasRemaining ?? this.#basis.frontier.writerCount > 0;
   }

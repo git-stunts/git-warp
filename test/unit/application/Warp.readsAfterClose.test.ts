@@ -74,6 +74,10 @@ it('returns a typed failure when the issued strand descriptor is missing', async
   const query = Optic(view).forPurpose(DISPLAY);
   const receipt = await receiptOf(await query.entities().read());
   expect(receipt).toMatchObject({ status: 'failed', cause: 'E_STRAND_NOT_FOUND', records: 0, bytes: 0 });
+  const traversal = await query.node('origin').traverse({ maxDepth: 0 }).read();
+  expect(await traversal.receipt).toMatchObject({
+    status: 'failed', cause: 'captured-traversal-basis-unavailable', records: 0, bytes: 0,
+  });
 });
 
 it('rejects a strand producer call without an opened Warp', () => {

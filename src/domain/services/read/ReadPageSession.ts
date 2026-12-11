@@ -87,6 +87,8 @@ export default abstract class ReadPageSession {
   }
 
   /** The next page of this session. */
+  abstract releasePin(sessions: ReadPageSessions): Promise<void>;
+
   abstract execution(run: SessionPageRun): OpticExecution;
 }
 

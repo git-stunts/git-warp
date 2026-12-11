@@ -1,3 +1,5 @@
+import { completeConcurrentCleanup } from '../../utils/OperationCleanup.ts';
+import type PagerSession from './PagerSession.ts';
 import PageContinuation from '../../api/PageContinuation.ts';
 import type ReadAccounting from '../../api/ReadAccounting.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
@@ -18,7 +20,28 @@ export default class ReadPageSessions {
   readonly #sessions = new WeakMap<PageContinuation, ReadPageSession>();
   /** What each consumed continuation's session had spent when it was taken. */
   readonly #consumed = new WeakMap<PageContinuation, ReadAccounting>();
+  readonly #pins = new Map<object, () => Promise<void>>();
   #closed = false;
+
+  async issuePage<Position>(session: PagerSession<Position>): Promise<PageContinuation> {
+    const { pager } = session;
+    if (pager.pinRoot && !this.#pins.has(pager)) {
+      this.#pins.set(pager, await pager.pinRoot());
+    }
+    return this.issue(session);
+  }
+
+  async release(pager: object): Promise<void> {
+    const release = this.#pins.get(pager);
+    if (release) {
+      await release();
+      this.#pins.delete(pager);
+    }
+  }
+
+  async releasePins(): Promise<void> {
+    await completeConcurrentCleanup([...this.#pins.keys()].map(pager => () => this.release(pager)), 'Inventory pins failed to release');
+  }
 
   /** A continuation for the next page of `session`. */
   issue(session: ReadPageSession): PageContinuation {
