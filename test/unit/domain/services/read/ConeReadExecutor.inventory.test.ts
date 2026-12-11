@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import ObservedWarp from '../../../../../src/application/ObservedWarp.ts';
 import { bindObservedRead } from '../../../../../src/application/ObservedReadRuntime.ts';
 import Optic from '../../../../../src/application/Optic.ts';
+import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts';
 import type { CreateOpaqueId } from '../../../../../src/domain/api/createOpaqueId.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
 import PageSize from '../../../../../src/domain/api/PageSize.ts';
@@ -24,7 +25,7 @@ const identity: CreateOpaqueId = (namespace, parts) => Promise.resolve([namespac
 
 function inventory(entries: readonly PatchEntry[], createId?: CreateOpaqueId) {
   const feed = new MemoryConeFeed('graph');
-  feed.chains.set('alice', [...entries]);
+  if (entries.length > 0) { feed.chains.set('alice', [...entries]); }
   const basis = ConeLaneBasis.ofLane({ lane: 'graph', feed, store: new InMemoryConeRecordStore() });
   const executor = new ConeReadExecutor({ graph: 'graph', access: new TestAccess(), cone: () => Promise.resolve(basis),
     ...(createId === undefined ? {} : { createId }) });
@@ -32,6 +33,16 @@ function inventory(entries: readonly PatchEntry[], createId?: CreateOpaqueId) {
   bindObservedRead(view, asked => executor.read(asked));
   return Optic(view).forPurpose(Purpose.of('inventory', 'display', 1)).entities();
 }
+
+it('completes an empty inventory without acquiring a records-tree pin', async () => {
+  using pin = vi.spyOn(ConeReader.prototype, 'pinReadRoot');
+  const observation = await inventory([], identity).read();
+  expect(await Array.fromAsync(observation)).toEqual([]);
+  expect(await observation.receipt).toMatchObject({
+    status: 'completed', records: 0, bytes: 0, coverage: expect.any(CompleteCoverage),
+  });
+  expect(pin).not.toHaveBeenCalled();
+});
 
 it('charges the first writer tally and head, then resumes at the next unread admission', async () => {
   const query = inventory([births], identity).page(PageSize.of(1));
