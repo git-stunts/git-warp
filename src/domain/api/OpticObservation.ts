@@ -104,7 +104,7 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
       this.#finishCompleted(next);
     } catch (error) {
       this.#finishFailed(execution);
-      this.#reportUnseen(execution, error instanceof Error ? error : nonErrorDefect());
+      this.#reportUnseen(error instanceof Error ? error : nonErrorDefect());
       throw error;
     } finally {
       await this.#closeExecution(this.#decide(() => execution.cancelled()));
@@ -137,9 +137,9 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
   }
 
   /** A defect reaches an iterating consumer as an exception; on a drained read it is reported before the receipt settles. */
-  #reportUnseen(execution: OpticExecution<Value>, error: Error): void {
+  #reportUnseen(error: Error): void {
     if (this.#draining) {
-      execution.reportDefect?.(error);
+      this.#execution?.reportDefect?.(error);
     }
   }
 
@@ -171,12 +171,18 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
     try {
       await this.#readings?.return(receipt());
     } finally {
-      const terminal = receipt();
-      try {
-        await this.#execution?.releaseAfter?.(terminal);
-      } finally {
-        this.#publish(terminal);
-      }
+      await this.#releaseAndPublish(receipt());
+    }
+  }
+
+  async #releaseAndPublish(terminal: OpticReceipt): Promise<void> {
+    try {
+      await this.#execution?.releaseAfter?.(terminal);
+    } catch (error) {
+      this.#reportUnseen(error instanceof Error ? error : nonErrorDefect());
+      throw error;
+    } finally {
+      this.#publish(terminal);
     }
   }
 
