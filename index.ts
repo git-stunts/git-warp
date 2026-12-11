@@ -90,8 +90,8 @@ export type {
   WitnessReference,
 } from './src/domain/api/ObservedReading.ts';
 export type { default as Tick } from './src/domain/api/LaneTick.ts';
+export { default as EntityAdmission } from './src/domain/api/EntityAdmission.ts';
 export type {
-  default as EntityAdmission,
   EntityAdmissionInitialProperties,
   EntityAdmissionOccurrenceReference,
   EntityAdmissionOrdering,

@@ -4,6 +4,7 @@ import type ReadBudget from '../../api/ReadBudget.ts';
 import type WarpReadRequest from '../../api/WarpReadRequest.ts';
 import PageExecution from './PageExecution.ts';
 import ReadPageSession, { type SessionPageRun } from './ReadPageSession.ts';
+import type ReadPageSessions from './ReadPageSessions.ts';
 import type ReadPager from './ReadPager.ts';
 
 type PagerSessionFields<Position> = {
@@ -33,6 +34,10 @@ export default class PagerSession<Position> extends ReadPageSession {
   /** The session after one more page, which spent `spent` in total and stopped at `cursor`. */
   next(spent: ReadAccounting, cursor: Position): PagerSession<Position> {
     return new PagerSession({ request: this.request, budget: this.budget, spent, cursor, pager: this.pager });
+  }
+
+  releasePin(sessions: ReadPageSessions): Promise<void> {
+    return sessions.release(this.pager);
   }
 
   execution(run: SessionPageRun): OpticExecution {

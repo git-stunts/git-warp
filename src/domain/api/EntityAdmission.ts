@@ -4,7 +4,7 @@ import type { EntityCapturePayload } from '../types/EntityCapturePayload.ts';
 import type EntityAdmissionOrigin from '../types/EntityAdmissionOrigin.ts';
 import type { PropValue } from '../types/PropValue.ts';
 import { requireNonEmptyString } from '../utils/scalarValidation.ts';
-import type { ReadingValue } from './ReadingValue.ts';
+import type { OpticValue } from './OpticValue.ts';
 import { registerReadingDomainObject } from './ReadingValueRuntime.ts';
 
 type EntityAdmissionOptions = Readonly<{
@@ -26,7 +26,7 @@ export type EntityAdmissionOriginReading = Readonly<{
   readonly namespace: string | null;
 }>;
 export type EntityAdmissionInitialProperties = Readonly<{
-  readonly [key: string]: ReadingValue;
+  readonly [key: string]: OpticValue;
 }>;
 
 /** Public storage-neutral Reading value for one retained entity birth. */
@@ -69,7 +69,7 @@ function snapshotProperties(
   return snapshotPropertyRecord(properties);
 }
 
-function snapshotPropertyValue(value: PropValue): ReadingValue {
+function snapshotPropertyValue(value: PropValue): OpticValue {
   if (value instanceof Uint8Array) {
     return new ImmutableBytes(value);
   }
@@ -84,8 +84,8 @@ function snapshotPropertyValue(value: PropValue): ReadingValue {
 
 function snapshotPropertyRecord(
   value: { readonly [key: string]: PropValue },
-): Readonly<{ readonly [key: string]: ReadingValue }> {
-  const snapshot: { [key: string]: ReadingValue } = {};
+): Readonly<{ readonly [key: string]: OpticValue }> {
+  const snapshot: { [key: string]: OpticValue } = {};
   for (const [key, entry] of Object.entries(value)) {
     Object.defineProperty(snapshot, key, {
       value: snapshotPropertyValue(entry),

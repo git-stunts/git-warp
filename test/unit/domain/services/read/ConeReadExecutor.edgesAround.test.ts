@@ -539,7 +539,7 @@ describe('ConeReadExecutor edgesAround failures and cancellation', () => {
 
     expect(receipt).toBeInstanceOf(FailedObservationReceipt);
     expect(logger.errors).toEqual([{
-      message: 'A read nobody iterated failed with a defect; its receipt says observation-failed',
+      message: 'A receipt-only read encountered a defect',
       context: { error: failure, graph: 'graph', observer: 'person:reader', purpose: 'tasks:display/v1', question: 'node.edges-around/v1' },
     }]);
   });

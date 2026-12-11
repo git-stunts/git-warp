@@ -1,9 +1,10 @@
+import type ReadMeter from '../services/read/ReadMeter.ts';
 import type ConeReader from '../services/cone/ConeReader.ts';
 import ConeAdmissionRecord from '../services/cone/ConeAdmissionRecord.ts';
 import ConeRecordKey from '../services/cone/ConeRecordKey.ts';
 import type ConeUnprovenAdmissionRecord from '../services/cone/ConeUnprovenAdmissionRecord.ts';
 import type ConeRoot from '../services/cone/ConeRoot.ts';
-import WarpError from '../errors/WarpError.ts';
+import ConeRecordError from '../errors/ConeRecordError.ts';
 import type RetainedEntityAdmission from './RetainedEntityAdmission.ts';
 
 /** One writer chain to merge: its id and how many of its admissions are unread. */
@@ -36,6 +37,7 @@ export default class ConeAdmissionMerge {
   readonly #chains: ChainCursor[];
   /** The chain the last admission came from; its look-ahead is read on the next call, as a scan read lazily. */
   #drained: ChainCursor | null = null;
+  #primed = 0;
 
   private constructor(source: MergeSource, chains: ChainCursor[]) {
     this.#source = source;
@@ -43,15 +45,30 @@ export default class ConeAdmissionMerge {
   }
 
   static async open(fields: MergeSource & { readonly chains: readonly ConeAdmissionChain[] }): Promise<ConeAdmissionMerge> {
-    const merge = new ConeAdmissionMerge(fields, fields.chains.map((chain) => ({ ...chain, buffer: [] })));
-    for (const chain of merge.#chains) {
-      await merge.#fill(chain);
-    }
+    const merge = ConeAdmissionMerge.pending(fields);
+    await merge.prime();
     return merge;
+  }
+
+  static pending(fields: MergeSource & { readonly chains: readonly ConeAdmissionChain[] }): ConeAdmissionMerge {
+    return new ConeAdmissionMerge(fields, fields.chains.map(chain => ({ ...chain, buffer: [] })));
+  }
+
+  /** Keeps each fetched writer head when a page grant stops the initial look-ahead. */
+  async prime(meter?: ReadMeter): Promise<boolean> {
+    let chain = this.#chains[this.#primed];
+    while (chain !== undefined) {
+      if (meter && !meter.charge(this.#fillCost(chain))) { return false; }
+      await this.#fill(chain);
+      this.#primed++;
+      chain = this.#chains[this.#primed];
+    }
+    return true;
   }
 
   /** The newest unread admission across the chains, or null when every chain is read. */
   async next(): Promise<RetainedEntityAdmission | null> {
+    if (this.#primed < this.#chains.length) { await this.prime(); }
     if (this.#drained !== null) {
       await this.#fill(this.#drained);
       this.#drained = null;
@@ -67,6 +84,20 @@ export default class ConeAdmissionMerge {
     return admission;
   }
 
+  /** The fixed-basis tallies determine exhaustion without another index read. */
+  get hasRemaining(): boolean {
+    return this.#chains.some(chain => chain.remaining > 0);
+  }
+
+  /** Index records that the next call must fetch before choosing the newest admission. */
+  get nextReadCost(): number {
+    return this.#drained === null ? 0 : this.#fillCost(this.#drained);
+  }
+
+  #fillCost(chain: ChainCursor): number {
+    return chain.buffer.length === 0 ? Math.min(this.#source.page, chain.remaining) : 0;
+  }
+
   /** Per writer chain, how many admissions are still unread. */
   positions(): ReadonlyMap<string, number> {
     return new Map(this.#chains.map((chain) => [chain.writerId, chain.remaining]));
@@ -74,10 +105,11 @@ export default class ConeAdmissionMerge {
 
   /** Reads the next batch of a chain whose look-ahead ran out. */
   async #fill(chain: ChainCursor): Promise<void> {
-    if (chain.buffer.length > 0 || chain.remaining === 0) {
+    const cost = this.#fillCost(chain);
+    if (cost === 0) {
       return;
     }
-    const low = Math.max(0, chain.remaining - this.#source.page);
+    const low = chain.remaining - cost;
     const ordinals = Array.from({ length: chain.remaining - low }, (_unused, index) => chain.remaining - 1 - index);
     const keys = ordinals.map((ordinal) => ConeRecordKey.forAdmission(chain.writerId, ordinal));
     const records = await this.#source.reader.records(this.#source.root, keys);
@@ -111,8 +143,9 @@ function latestChain(chains: readonly ChainCursor[]): Selection | null {
   return selected;
 }
 
-function missingEntry(chain: ChainCursor): WarpError {
-  return new WarpError('Entity admission index entry is missing below its tally', 'E_CONE_RECORD_CORRUPT', {
+function missingEntry(chain: ChainCursor): ConeRecordError {
+  return new ConeRecordError('Entity admission index entry is missing below its tally', {
+    code: 'E_CONE_RECORD_CORRUPT',
     context: { writerId: chain.writerId, ordinal: chain.remaining - 1 },
   });
 }

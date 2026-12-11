@@ -1,3 +1,4 @@
+import { completeConcurrentCleanup } from '../../utils/OperationCleanup.ts';
 import PageContinuation from '../../api/PageContinuation.ts';
 import type ReadAccounting from '../../api/ReadAccounting.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
@@ -18,7 +19,25 @@ export default class ReadPageSessions {
   readonly #sessions = new WeakMap<PageContinuation, ReadPageSession>();
   /** What each consumed continuation's session had spent when it was taken. */
   readonly #consumed = new WeakMap<PageContinuation, ReadAccounting>();
+  readonly #pins = new Map<object, () => Promise<void>>();
   #closed = false;
+
+  /** Own the captured root until this pager terminates or its Warp closes. */
+  holdPin(pager: object, release: () => Promise<void>): void {
+    this.#pins.set(pager, release);
+  }
+
+  async release(pager: object): Promise<void> {
+    const release = this.#pins.get(pager);
+    if (release) {
+      await release();
+      this.#pins.delete(pager);
+    }
+  }
+
+  async releasePins(): Promise<void> {
+    await completeConcurrentCleanup([...this.#pins.keys()].map(pager => () => this.release(pager)), 'Inventory pins failed to release');
+  }
 
   /** A continuation for the next page of `session`. */
   issue(session: ReadPageSession): PageContinuation {

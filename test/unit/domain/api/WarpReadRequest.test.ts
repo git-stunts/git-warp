@@ -29,6 +29,14 @@ describe('WarpReadRequest', () => {
     expect(new WarpReadRequest({ ...valid, question: 'node.presence/v1', key: null })).toMatchObject({ subject: 'item-1', key: null });
   });
 
+  it('admits an inventory for the whole graph and rejects narrower targets for that question', () => {
+    const inventory = { ...valid, question: 'entity.inventory/v1', subject: null, key: null };
+    expect(new WarpReadRequest(inventory)).toMatchObject({ graph: valid.graph, subject: null, edge: null });
+    expect(() => new WarpReadRequest({ ...inventory, subject: 'node' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...inventory, key: 'title' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...inventory, edge: { from: 'a', to: 'b', label: 'link' } })).toThrow(WarpReadRequestError);
+  });
+
   it('allows budget to be null', () => {
     const request = new WarpReadRequest({ ...valid, budget: null });
     expect(request.budget).toBeNull();

@@ -1,4 +1,4 @@
-import WarpError from '../../errors/WarpError.ts';
+import UnprovenAdmissionError from '../../errors/UnprovenAdmissionError.ts';
 import ConeRecordKey from './ConeRecordKey.ts';
 import { requireCount, requireIdentity } from './ConeRecordValidation.ts';
 
@@ -36,7 +36,7 @@ export default class ConeUnprovenAdmissionRecord {
   }
 
   /** The refusal an inventory reaching this position reports. */
-  refusal(): WarpError {
-    return new WarpError(this.message, this.code, { context: { writerId: this.writerId, ordinal: this.ordinal } });
+  refusal(): UnprovenAdmissionError {
+    return new UnprovenAdmissionError(this.message, this.code, { context: { writerId: this.writerId, ordinal: this.ordinal } });
   }
 }

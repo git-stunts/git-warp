@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { nodeReadingOf } from '../../../helpers/opticAnswers.ts';
 import OpticObservation, { type OpticExecution } from '../../../../src/domain/api/OpticObservation.ts';
 import OpticReading from '../../../../src/domain/api/OpticReading.ts';
@@ -66,6 +66,32 @@ describe('OpticObservation', () => {
     const obs = new OpticObservation(makeExecution([reading]));
     const receipt = await obs.receipt;
     expect(receipt.status).toBe('completed');
+  });
+
+  it.each([new Error('release failed'), 'release failed'])('reports a receipt-only release defect before settlement', async defect => {
+    const reported: Error[] = [];
+    const settled: number[] = [];
+    const observation = new OpticObservation({
+      ...makeExecution([]),
+      releaseAfter: () => Promise.reject(defect),
+      reportDefect: error => { reported.push(error); },
+    }, () => { settled.push(reported.length); });
+    expect(await observation.receipt).toMatchObject({ status: 'completed' });
+    expect(settled).toEqual([1]);
+    expect(reported[0]).toEqual(defect instanceof Error ? defect : expect.objectContaining({ code: 'E_OBSERVATION_DEFECT' }));
+  });
+
+  it('rethrows a release defect to the iterator and preserves the selected receipt', async () => {
+    const defect = new Error('release failed');
+    const reportDefect = vi.fn<(error: Error) => void>();
+    const observation = new OpticObservation({
+      ...makeExecution([]),
+      releaseAfter: () => Promise.reject(defect),
+      reportDefect,
+    });
+    await expect(observation[Symbol.asyncIterator]().next()).rejects.toBe(defect);
+    expect(await observation.receipt).toMatchObject({ status: 'completed' });
+    expect(reportDefect).not.toHaveBeenCalled();
   });
 
   it('cancels observation when cancel() is explicitly called', async () => {
