@@ -1,3 +1,4 @@
+import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
 import { expect, it, vi } from 'vitest';
 import ObservedWarp from '../../../../../src/application/ObservedWarp.ts';
 import { bindObservedWarp } from '../../../../../src/application/ObservedWarpRuntime.ts';
@@ -56,6 +57,20 @@ it('settles byte exhaustion before emitting or charging a partial admission', as
 
 it('refuses unavailable identity construction before issuing an inventory observation', async () => {
   await expect(inventory([births]).read()).rejects.toThrow('Inventory identity provider is unavailable');
+});
+
+it.each([PersistenceError.E_REF_IO, PersistenceError.E_MISSING_OBJECT])('returns a failed receipt when the inventory pin fails with %s', async code => {
+  using pin = vi.spyOn(ConeReader.prototype, 'pinReadRoot').mockRejectedValue(new PersistenceError('pin failed', code));
+  const observation = await inventory([births], identity).read();
+  expect(await Array.fromAsync(observation)).toEqual([]);
+  expect(await observation.receipt).toMatchObject({ status: 'failed', cause: code, records: 0, bytes: 0 });
+  expect(pin).toHaveBeenCalledOnce();
+});
+
+it.each([new TypeError('pin defect'), 'unexpected rejection'])('propagates an unexpected defect when opening an inventory pin', async defect => {
+  using pin = vi.spyOn(ConeReader.prototype, 'pinReadRoot').mockRejectedValue(defect);
+  await expect(inventory([births], identity).read()).rejects.toBe(defect);
+  expect(pin).toHaveBeenCalledOnce();
 });
 
 it('preserves a refused admission as an operational failure at its index position', async () => {

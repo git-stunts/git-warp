@@ -69,7 +69,7 @@ export default class PageExecution<Position> implements OpticExecution {
     const { session, pageSize } = this.#run;
     try {
       const end = yield* session.pager.page(session.cursor, pageSize.records, this.#meter);
-      return cancelled() ? this.cancelled() : await this.#settled(end);
+      return cancelled() ? this.cancelled() : this.#settled(end);
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
       if (cause === null) { throw error; }
@@ -81,21 +81,21 @@ export default class PageExecution<Position> implements OpticExecution {
     return this.#run.session.spent.withPage({ records: this.#meter.spent, bytes: this.#meter.bytes });
   }
 
-  async #settled(end: PageEnd<Position>): Promise<OpticReceipt> {
+  #settled(end: PageEnd<Position>): OpticReceipt {
     const { receipt, session, sessions, grant, pageSize } = this.#run;
     const aggregate = this.#aggregate();
     if (ReadBudgetStop.stopped(end)) {
       if (this.#meter.byteExhausted || !session.grantLimits(grant)) {
         return receipt.exhausted(this.#meter.spent, aggregate, this.#meter.bytes);
       }
-      const continuation = await sessions.issuePage(session.next(aggregate, end.resume));
+      const continuation = sessions.issue(session.next(aggregate, end.resume));
       const coverage = new GrantLimitedContinuedCoverage({ continuation, recordLimit: session.pageRecordLimit(grant) });
       return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage });
     }
     if (end instanceof CompleteCoverage) {
       return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage: CompleteCoverage.INSTANCE });
     }
-    const continuation = await sessions.issuePage(session.next(aggregate, end));
+    const continuation = sessions.issue(session.next(aggregate, end));
     const coverage = new PageSizeContinuedCoverage({ continuation, pageSize });
     return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage });
   }
