@@ -66,6 +66,7 @@ describe('cone-showcase refused reads', () => {
         encoding: 'utf8', timeout: CHILD_TIMEOUT_MS,
       }), 'd0');
       expect(readOutcome(warm, 'd0', corpus).status).toBe('verified');
+      expect(readOutcome(cold, 'd0', corpus).status).toBe('verified');
       expect(cold).toEqual(warm);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
