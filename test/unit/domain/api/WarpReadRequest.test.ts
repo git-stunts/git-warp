@@ -24,6 +24,12 @@ describe('WarpReadRequest', () => {
     expect(Object.isFrozen(request)).toBe(true);
   });
 
+  it('requires the structural projection when constructing a fold request', () => {
+    expect(() => new WarpReadRequest({
+      ...valid, subject: null, key: null, witnessScope: 'fold',
+    })).toThrow('must declare its projection');
+  });
+
   it('rejects an unrecognized retention mode before authorization', () => {
     // @ts-expect-error The untyped caller passed an unsupported retention mode.
     expect(() => new WarpReadRequest({ ...valid, retention: 'forever' })).toThrow(WarpReadRequestError);
