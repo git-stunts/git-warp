@@ -123,6 +123,22 @@ describe('GitConeRecordStoreAdapter', () => {
     await expect(store.walkFamily(root, family, () => true).next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
   });
 
+  it('releases only the requesting inventory session ref when two sessions pin the same root', async () => {
+    const { plumbing, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('item')]);
+    const listPins = () => plumbing.execute({ args: ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/warp-local/read-sessions'] });
+    const releaseFirst = await store.pinReadRoot(root);
+    const first = (await listPins()).trim();
+    expect(first).toMatch(new RegExp(`^refs/warp-local/read-sessions/[0-9a-f]{32} ${root.revision()}$`));
+    const releaseSecond = await store.pinReadRoot(root);
+    const both = (await listPins()).trim().split('\n');
+    expect(both).toHaveLength(2);
+    await releaseFirst();
+    expect((await listPins()).trim().split('\n')).toEqual(both.filter(entry => entry !== first));
+    await releaseSecond();
+    expect((await listPins()).trim()).toBe('');
+  });
+
   it('writes records into family tries keyed by route and reads them back', async () => {
     const { plumbing, store } = await fixture();
     const edge = ConeEdgeRecord.empty(encodeEdgeKey('a', 'b', 'l'));

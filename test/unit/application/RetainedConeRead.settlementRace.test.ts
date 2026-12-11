@@ -8,6 +8,7 @@ import { intent } from '../../../advanced.ts';
 import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
 import RetainedConeRead from '../../../src/domain/services/read/RetainedConeRead.ts';
 import ObservationReceipts from '../../../src/domain/services/read/ObservationReceipts.ts';
+import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import nodeCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
 import { composed, disposeWarpFixtures, git, GRAPH, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
 
@@ -52,7 +53,7 @@ it.each(['retained', 'refused'])('returns the %s settlement outcome to a concurr
       durable.resolve(result instanceof RetainedObservation);
       return result;
     });
-    const retention = new RetainedConeRead(() => Promise.resolve(custody), nodeCrypto, format);
+    const retention = new RetainedConeRead({ open: () => Promise.resolve(custody), crypto: nodeCrypto, record: format });
     const observation = new OpticObservation(retention.execution({ request, grant, basis: storedBasis, execution: execution() }));
     const result = observation.receipt;
     await entered.promise;
@@ -96,7 +97,7 @@ it('cancels the prepared reservation when collection finishes before settlement 
         return completed;
       },
     });
-    const retention = new RetainedConeRead(() => Promise.resolve(custody), nodeCrypto, format);
+    const retention = new RetainedConeRead({ open: () => Promise.resolve(custody), crypto: nodeCrypto, record: format });
     const wrapped = retention.execution({ request, grant, basis, execution: { ...source, readings: () => iterator } });
     let cancelled = false;
     const readings = wrapped.readings(() => cancelled);
@@ -107,6 +108,64 @@ it('cancels the prepared reservation when collection finishes before settlement 
     expect(await terminal).toMatchObject({ done: true, value: { status: 'cancelled' } });
     expect(cancel).toHaveBeenCalledOnce();
     expect(settle).not.toHaveBeenCalled();
+  } finally {
+    await product.close();
+  }
+});
+
+it.each(['first reading', 'binding hash', 'custody open', 'custody admission'])('starts no new custody work after cancellation during %s', async phase => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.node.add({ subject: 'todo' })));
+  const basis = git(path, ['rev-parse', buildConeHeadRef(GRAPH)]);
+  const product = await composed(path);
+  try {
+    const custody = await product.openCustody();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    async function barrier(stage: string) {
+      if (phase === stage) {
+        entered.resolve();
+        await release.promise;
+      }
+    }
+    const crypto = new NodeCryptoAdapter();
+    const hash = crypto.hash.bind(crypto);
+    vi.spyOn(crypto, 'hash').mockImplementationOnce(async (...args) => {
+      await barrier('binding hash');
+      return await hash(...args);
+    });
+    const openCustody = vi.fn(async () => {
+      await barrier('custody open');
+      return custody;
+    });
+    const admit = custody.begin.bind(custody);
+    const begin = vi.spyOn(custody, 'begin').mockImplementation(async bindings => {
+      await barrier('custody admission');
+      return await admit(bindings);
+    });
+    const prepare = vi.spyOn(custody, 'prepare');
+    const cancel = vi.spyOn(custody, 'cancel');
+    const retention = new RetainedConeRead({ open: openCustody, crypto, record: format });
+    const source = {
+      ...execution(),
+      async *readings() {
+        await barrier('first reading');
+        yield reading;
+        return receipt.completed(1);
+      },
+    };
+    const observation = new OpticObservation(retention.execution({ request, grant, basis, execution: source }));
+    const next = observation[Symbol.asyncIterator]().next();
+    await entered.promise;
+    const cancellation = observation.cancel();
+    release.resolve();
+    expect(await next).toMatchObject({ done: true });
+    expect(await cancellation).toMatchObject({ status: 'cancelled' });
+    expect(openCustody).toHaveBeenCalledTimes(phase === 'custody open' || phase === 'custody admission' ? 1 : 0);
+    expect(begin).toHaveBeenCalledTimes(phase === 'custody admission' ? 1 : 0);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledTimes(phase === 'custody admission' ? 1 : 0);
   } finally {
     await product.close();
   }

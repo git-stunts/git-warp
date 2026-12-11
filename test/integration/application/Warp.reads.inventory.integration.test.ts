@@ -59,7 +59,7 @@ it('resumes across two writers at the original basis after another admission', a
   }
 });
 
-it('resumes the original inventory after the live basis advances and unreachable objects are pruned', async () => {
+it.each(['before first pull', 'between pages'])('preserves the captured inventory when Git prunes %s', async pause => {
   const path = await repository();
   const warp = await open(path);
   const add = (subject: string) => intent.entity.add({ subject, properties: { title: subject } });
@@ -69,8 +69,9 @@ it('resumes the original inventory after the live basis advances and unreachable
     .forPurpose(Purpose.of('inventory', 'display', 1)).entities().page(PageSize.of(1));
   const firstPage = await query.read();
   const answers: OpticAnswer[] = [];
-  for await (const answer of firstPage) { answers.push(answer); }
-  const first = await firstPage.receipt;
+  if (pause === 'between pages') {
+    for await (const answer of firstPage) { answers.push(answer); }
+  }
   const records = git(path, ['rev-parse', 'refs/warp/todos/cone/head:records']);
   // Import only the remote writer chain. A local retained write can pin the previous
   // basis through its own custody receipt, masking a missing pagination reference.
@@ -82,7 +83,10 @@ it('resumes the original inventory after the live basis advances and unreachable
   git(path, ['reflog', 'expire', '--expire=now', '--all']);
   git(path, ['gc', '--prune=now']);
   expect(git(path, ['cat-file', '-t', records])).toBe('tree');
-  let receipt = first;
+  if (pause === 'before first pull') {
+    for await (const answer of firstPage) { answers.push(answer); }
+  }
+  let receipt = await firstPage.receipt;
   for (let page = 1; page < subjects.length; page++) {
     const next = await query.resume(continuedInventoryPage(receipt)).read();
     for await (const answer of next) { answers.push(answer); }

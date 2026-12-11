@@ -8,7 +8,6 @@ import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
 import ConeInventoryPager from './ConeInventoryPager.ts';
 import reportUnseenReadDefect from './reportUnseenReadDefect.ts';
-import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import type { OpenCapturedContent } from './ConeContentReader.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
@@ -34,9 +33,8 @@ import ConeCapturedBasisObstruction from '../cone/ConeCapturedBasisObstruction.t
 import ConeWritePremise from '../cone/ConeWritePremise.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeObstruction from '../cone/ConeObstruction.ts';
-import ConeExactReader, { type ExactQuestion } from './ConeExactReader.ts';
+import ConeExactReader from './ConeExactReader.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
-import readingByteSize from './ReadingByteSize.ts';
 import readOperationalFailure, { readObstructionHints } from './ReadOperationalFailure.ts';
 import readQuestionTarget, { type AnswerableQuestion } from './ReadQuestionTarget.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
@@ -87,16 +85,6 @@ type AdmissionRead = {
 
 /** One read access granted, and the session it resumes, if any. */
 type GrantedRead = AdmissionRead & { readonly grant: ReadGrant };
-
-type ExactRun = {
-  readonly openContent: OpenCapturedContent;
-  readonly request: WarpReadRequest;
-  readonly question: ExactQuestion;
-  readonly grant: ReadGrant;
-  readonly cone: ConeLaneBasis;
-  readonly basis: ConeBasis;
-  readonly receipt: ObservationReceipts;
-};
 
 /**
  * Runs one bounded read (#1052). A traversal captures ref metadata before authorization.
@@ -183,7 +171,8 @@ export default class ConeReadExecutor {
       // eslint-disable-next-line require-yield, @typescript-eslint/require-await
       async *readings() { return receipt.completed(0); },
       cancelled: () => receipt.cancelled(0), failed: (cause: string) => receipt.failed(cause),
-    } : this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
+    } : await this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
+    if (execution instanceof OpticReceipt) { return new OpticObservation(execution, onSettled); }
     return new OpticObservation(retention.execution({ ...run, execution, basis: stored.revision }), onSettled);
   }
 
@@ -288,11 +277,11 @@ export default class ConeReadExecutor {
       return new OpticObservation(run.receipt.completed(0), onSettled);
     }
     const opened = await this.#basis(run, onSettled);
-    return opened instanceof OpticObservation ? opened : new OpticObservation(this.#firstPage(run, opened, null), onSettled);
+    return opened instanceof OpticObservation ? opened : new OpticObservation(await this.#firstPage(run, opened, null), onSettled);
   }
 
   /** The first read of a question: the first page of a paged question, which starts its session, or an exact answer. */
-  #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): OpticExecution {
+  async #firstPage(run: GrantedRead, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
     const { request, question, grant } = run;
     if (question instanceof StructuralObserver) {
       return new StructuralFoldExecution({ ...opened, receipt: run.receipt, question, budget: grant.budget });
@@ -301,12 +290,16 @@ export default class ConeReadExecutor {
       return new WitnessSequenceExecution({ ...run, ...opened, question, authorize: target => this.#authorizeWitnessTarget(target) });
     }
     if (pagedQuestion(question)) {
-      return this.#pagedExecution({ ...run, question }, opened, retainedRevision);
+      return await this.#pagedExecution({ ...run, question }, opened, retainedRevision);
     }
-    return this.#execution({ ...run, question, ...opened, openContent: (handle) => {
-      if (!this.#openContent) { throw new OpticQuestionError('Content streams are unavailable'); }
-      return this.#openContent(request, handle);
-    } });
+    return ConeExactReader.execution({
+      ...opened, receipt: run.receipt, budget: grant.budget, question,
+      reportDefect: error => reportUnseenReadDefect(this.#logger, request, error),
+      openContent: handle => {
+        if (!this.#openContent) { throw new OpticQuestionError('Content streams are unavailable'); }
+        return this.#openContent(request, handle);
+      },
+    });
   }
 
   async #authorizeWitnessTarget(target: WarpReadRequest) {
@@ -314,14 +307,11 @@ export default class ConeReadExecutor {
     return decision instanceof WarpReadGrant ? decision : null;
   }
 
-  #pagedExecution(run: GrantedRead & { question: EntityInventoryQuestion | EdgesAroundQuestion | TraversalQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): OpticExecution {
+  async #pagedExecution(run: GrantedRead & { question: EntityInventoryQuestion | EdgesAroundQuestion | TraversalQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
     const { request, question, grant } = run;
     const first = { retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE };
     if (question instanceof EntityInventoryQuestion) {
-      if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
-      const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
-      const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
-      return new PagerSession({ ...first, cursor: 0, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+      return await this.#firstInventoryPage({ ...run, question }, opened, retainedRevision);
     }
     if (question instanceof EdgesAroundQuestion) {
       const pager = new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
@@ -329,6 +319,29 @@ export default class ConeReadExecutor {
     }
     const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture });
     return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+  }
+
+  async #firstInventoryPage(run: GrantedRead & { readonly question: EntityInventoryQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }, retainedRevision: string | null): Promise<OpticExecution | OpticReceipt> {
+    if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
+    const { request, question, grant } = run;
+    const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
+    const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
+    const failure = await this.#pinInventory(pager, opened);
+    if (failure !== null) { return run.receipt.failed(failure); }
+    const session = new PagerSession({ retainedRevision, request, budget: grant.budget, spent: ReadAccounting.NONE, cursor: 0, pager });
+    return session.execution(this.#pageRun({ ...run, question, first: request }));
+  }
+
+  async #pinInventory(pager: ConeInventoryPager, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<string | null> {
+    if (opened.basis.root.isEmpty()) { return null; }
+    try {
+      this.#sessions.holdPin(pager, await opened.cone.reader.pinReadRoot(opened.basis.root));
+      return null;
+    } catch (error) {
+      const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+      if (cause === null) { throw error; }
+      return cause;
+    }
   }
 
   /** What one page needs under `grant`, the grant access gave this read: the first one, or a resume's new one. */
@@ -387,53 +400,6 @@ export default class ConeReadExecutor {
       if (cause === null) { throw error; }
       return new OpticObservation(receipt.failed(cause), onSettled);
     }
-  }
-
-  /**
-   * One exact answer: its records are charged before it reads, and its bytes before it is
-   * delivered. Its receipts report the charged bytes, so a cancel that arrives while the
-   * consumer's `next()` is pending reports bytes that were charged but not delivered.
-   */
-  #execution(run: ExactRun): OpticExecution {
-    const { receipt } = run;
-    const cost = ConeExactReader.cost(run.question);
-    let records = 0;
-    let bytes = 0;
-    return {
-      cancelled: () => receipt.cancelled(records, { bytes }),
-      failed: (cause: string) => receipt.failed(cause, { records, bytes }),
-      reportDefect: (error: Error) => { reportUnseenReadDefect(this.#logger, run.request, error); },
-      async *readings(): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
-        if (cost > run.grant.budget.records) {
-          return receipt.exhausted(records);
-        }
-        const reading = await exactReading(run);
-        if (reading instanceof OpticReceipt) { return reading; }
-        records += cost;
-        const answer = ConeExactReader.projectedAnswer(run.question, reading, run.grant.budget.bytes);
-        if (answer === null) { return receipt.exhausted(records); }
-        const size = readingByteSize(answer);
-        if (size > run.grant.budget.bytes) {
-          return receipt.exhausted(records);
-        }
-        // Charged, not yet delivered: the consumer receives the reading at its next `next()`.
-        bytes = size;
-        yield answer;
-        return receipt.completed(records, { bytes });
-      },
-    };
-  }
-
-}
-
-/** The exact answer, or a failed receipt when the store reports a known operational failure. */
-async function exactReading(run: ExactRun): Promise<OpticAnswer | OpticReceipt> {
-  try {
-    return await ConeExactReader.answer(run.question, run);
-  } catch (error) {
-    const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
-    if (cause === null) { throw error; }
-    return run.receipt.failed(cause);
   }
 }
 

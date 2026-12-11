@@ -47,6 +47,27 @@ A descriptor with a clipped parent frontier currently fails with
 `E_STRAND_CONE_CEILING`. A positive-depth traversal is refused by the shipped
 read policy. These outcomes matter when handling the terminal receipt.
 
+## Read an issued strand
+
+When your application receives a `Strand` handle, call
+`strand.forObserver(observer)` to bind the read to that strand and observer.
+Pass the resulting view to `Optic`. The runtime checks the read grant for the
+strand when the question runs.
+
+```typescript
+import { Optic } from '@git-stunts/git-warp';
+
+const view = strand.forObserver(observer);
+const page = await Optic(view).forPurpose(purpose).entities().read();
+for await (const admission of page) {
+  console.log(admission);
+}
+const receipt = await page.receipt;
+```
+
+The strand inventory uses its stored parent frontier. Later admissions on the
+parent are outside that frontier.
+
 ## Cost posture
 
 These labels describe current provider cost, not aspirational architecture.
@@ -157,7 +178,10 @@ admissions and its completed receipt has `CompleteCoverage`.
 
 Resume with `query.resume(receipt.coverage.continuation).read()` when the completed
 receipt has `ContinuedCoverage`. Each resume checks current permission and keeps
-the original basis. An entity admitted after page one appears on a new observation.
+the original basis. A nonempty basis stays reachable in Git from the time the first
+read opens through the last page. Completing the inventory, cancelling a page,
+refusing a resume, or closing the Warp releases its session pin. An entity admitted after
+page one appears on a new observation.
 
 ## Retaining a read
 
