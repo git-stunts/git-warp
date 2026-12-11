@@ -185,7 +185,7 @@ writer closes and read the committed property through an observer-bound Optic.
 Use `OpticReceipt` for the terminal receipt of an observer-bound Optic read. The
 root package no longer exports the legacy `ObservationReceipt` type.
 
-See the [Optic reads guide](../../topics/optic-reads.md) for an observer-bound read and its terminal receipt.
+See the [Optic reads guide](https://github.com/git-stunts/git-warp/blob/3e377f69948d278cd571a4c507895a95c0a0cab3/docs/topics/optic-reads.md#read-a-property-through-warp) for an observer-bound read and its terminal receipt.
 
 | v20 | v21 |
 | --- | --- |
