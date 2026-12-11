@@ -41,27 +41,21 @@ export default class WitnessSequenceExecution implements OpticExecution {
   async *readings(cancelled: () => boolean): AsyncGenerator<OpticReading, OpticReceipt, undefined> {
     const { question, receipt } = this.#run;
     for await (const reading of question.targets()) {
-      const stop = this.#beforeTarget(cancelled);
-      if (stop !== null) { return stop; }
+      if (cancelled()) { return this.cancelled(); }
       const target = reading.descriptor;
       const projected = await this.#project(target, cancelled);
       if (!(projected instanceof OpticReading)) { return projected; }
       if (cancelled()) { return this.cancelled(); }
       yield projected;
-      const terminal = this.#beforeTarget(cancelled);
-      if (terminal !== null) { return terminal; }
+      if (cancelled()) { return this.cancelled(); }
+      const { budget } = this.#run.grant;
+      if (this.#records >= Math.min(budget.records, budget.work)) { return this.#exhausted(); }
     }
     return receipt.completed(this.#records, { bytes: this.#bytes });
   }
 
   #project(target: ReadingDescriptor, cancelled: () => boolean) {
     return target.kind === 'property.get' ? this.#read(target, cancelled) : this.failed('unsupported-witness-target');
-  }
-
-  #beforeTarget(cancelled: () => boolean): OpticReceipt | null {
-    if (cancelled()) { return this.cancelled(); }
-    const { budget } = this.#run.grant;
-    return this.#records >= Math.min(budget.records, budget.work) ? this.#exhausted() : null;
   }
 
   async #read(target: { readonly subject: string; readonly key: string }, cancelled: () => boolean): Promise<OpticReading | OpticReceipt> {

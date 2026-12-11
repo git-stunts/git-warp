@@ -177,6 +177,14 @@ read opens through the last page. Completing the inventory, cancelling a page,
 refusing a resume, or closing the Warp releases its session pin. An entity admitted after
 page one appears on a new observation.
 
+A many-reading witness pulls each requested property from one captured set of
+records. When it spends its last record or unit of work, it returns a
+`budget-exhausted` receipt and closes the producer. Even if that property was
+the producer's last, proving completion would require another pull. A witness
+that reads a conflicted register applies its decoder to the winner and each
+retained sibling. The reading and its Coordinate carry those projected values
+alongside the original writer identities.
+
 ## Counting with a structural witness
 
 A structural fold emits a running answer as it visits each matching trace.
