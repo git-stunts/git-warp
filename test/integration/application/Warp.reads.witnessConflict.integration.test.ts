@@ -72,7 +72,7 @@ it.each(['sequence', 'fold'])('keeps the captured %s records reachable before th
   const pins = () => git(path, ['for-each-ref', '--format=%(objectname)', 'refs/warp-local/read-sessions']);
   expect(pins()).toBe(records);
   const remote = await repository();
-  retained(await (await open(remote)).as('bob').execute(intent.entity.add({ subject: 'later', properties: {} })));
+  retained(await (await open(remote)).as('bob').execute(intent.entity.add({ subject: 'later', properties: { title: 'later' } })));
   const writer = 'refs/warp/todos/writers/bob';
   git(path, ['fetch', '--no-tags', remote, writer + ':' + writer]);
   expect(await (await query.read()).receipt).toMatchObject({ status: 'completed' });
