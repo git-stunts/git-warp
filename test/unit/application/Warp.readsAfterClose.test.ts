@@ -1,3 +1,4 @@
+import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import { parseStrandBlob } from '../../../src/domain/utils/parseStrandBlob.ts';
 import GitCasStrandStoreAdapter from '../../../src/infrastructure/adapters/GitCasStrandStoreAdapter.ts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -104,4 +105,28 @@ it('reports a malformed stored braid mint as a failed strand read before deliver
 it('rejects a strand producer call without an opened Warp', () => {
   // @ts-expect-error An address alone does not carry the issuing Warp's runtime.
   expect(() => issuedStrand({ graph: 'events' }, 'b'.repeat(64))).toThrow(expect.objectContaining({ code: 'E_WARP_CLOSED' }));
+});
+
+it('releases the inventory pin once when closing during the first read', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'one', properties: { title: 'one' } })));
+  const acquired = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const pin = GitConeRecordStoreAdapter.prototype.pinReadRoot;
+  const releasePin = vi.fn(async (release: () => Promise<void>) => await release());
+  vi.spyOn(GitConeRecordStoreAdapter.prototype, 'pinReadRoot').mockImplementation(async function(this: GitConeRecordStoreAdapter, root) {
+    const release = await pin.call(this, root);
+    acquired.resolve();
+    await resume.promise;
+    return async () => await releasePin(release);
+  });
+  const reading = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities().read();
+  await acquired.promise;
+  const closing = warp.close();
+  resume.resolve();
+  const [observation] = await Promise.all([reading, closing]);
+  expect(await observation.receipt).toMatchObject({ status: 'cancelled' });
+  expect(releasePin).toHaveBeenCalledTimes(1);
 });
