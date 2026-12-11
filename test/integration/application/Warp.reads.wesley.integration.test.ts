@@ -94,3 +94,12 @@ it('streams the generated many-role plan at one basis and stops at the aggregate
   expect(authorize.mock.calls.map(([request]) => request.subject)).toContain('second');
   expect(authorize.mock.calls.map(([request]) => request.subject)).not.toContain('third');
 });
+
+it.each(['single', 'many'])('reports an absent role under the generated %s string observer', async cardinality => {
+  const warp = await open(await repository());
+  const subject = 'user:missing';
+  const plan = cardinality === 'single' ? users.observers.roleOf({ subject }) : users.observers.rolesOf({ subjects: [subject] });
+  const observation = await Optic(warp.forObserver(ObserverIdentity.of('person', 'reader'))).witness(plan).read();
+  expect(await Array.fromAsync(observation)).toMatchObject([{ subject, key: 'role', value: null, present: false }]);
+  expect(await observation.receipt).toMatchObject({ status: 'completed', records: 1, bytes: 0 });
+});
