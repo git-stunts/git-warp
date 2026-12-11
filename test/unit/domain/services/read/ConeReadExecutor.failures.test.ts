@@ -229,11 +229,11 @@ describe('ConeReadExecutor operational failures', () => {
 
 it('fails a retained request at cone opening or at a resumed session with a missing retained basis', async () => {
   const failure = new ConeStoreUnavailableError('open retained cone', new Error('offline'));
-  const open = vi.fn<ConstructorParameters<typeof RetainedConeRead>[0]>();
+  const open = vi.fn<ConstructorParameters<typeof RetainedConeRead>[0]['open']>();
   const format = {
     encode: vi.fn<() => Uint8Array>(), dependencies: vi.fn<() => []>(),
   };
-  const retention = new RetainedConeRead(open, nodeCrypto, format);
+  const retention = new RetainedConeRead({ open, crypto: nodeCrypto, record: format });
   const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: () => Promise.reject(failure), retention });
   expect(await (await executor.read({ ...REQUEST, retention: 'coordinate' })).receipt).toMatchObject({ status: 'failed', cause: failure.code });
   const question = new EntityInventoryQuestion();

@@ -8,6 +8,11 @@ import type { OpticExecution } from '../../api/OpticObservation.ts';
 import OpticReceipt from '../../api/OpticReceipt.ts';
 import type WarpReadGrant from '../../api/WarpReadGrant.ts';
 import type WarpReadRequest from '../../api/WarpReadRequest.ts';
+import type LoggerPort from '../../../ports/LoggerPort.ts';
+import nullLogger from '../../utils/nullLogger.ts';
+import ObservationKnownUnpublished from '../custody/ObservationKnownUnpublished.ts';
+import ObservationIndeterminate from '../custody/ObservationIndeterminate.ts';
+import ObservationRefused from '../custody/ObservationRefused.ts';
 import type CryptoPort from '../../../ports/CryptoPort.ts';
 import { canonicalStringify } from '../../utils/canonicalStringify.ts';
 import { hexEncode, textEncode } from '../../utils/bytes.ts';
@@ -56,10 +61,19 @@ export default class RetainedConeRead {
   readonly #crypto: CryptoPort;
   readonly #record: RetainedReadingFormat;
 
-  constructor(open: () => Promise<ObservationCustodyService>, crypto: CryptoPort, record: RetainedReadingFormat) {
+  readonly #logger: LoggerPort;
+
+  constructor(fields: {
+    readonly open: () => Promise<ObservationCustodyService>;
+    readonly crypto: CryptoPort;
+    readonly record: RetainedReadingFormat;
+    readonly logger?: LoggerPort | undefined;
+  }) {
+    const { open, crypto, record, logger = nullLogger } = fields;
     this.#open = open;
     this.#crypto = crypto;
     this.#record = record;
+    this.#logger = logger;
   }
 
   execution(run: RetainedRun): OpticExecution {
@@ -133,8 +147,20 @@ export default class RetainedConeRead {
       settled = terminal instanceof CompletedObservationReceipt;
       return terminal;
     } finally {
-      if (!settled) { await custody.cancel(attempt); }
+      if (!settled) { await this.#cancelReservation(reservation); }
     }
+  }
+
+  async #cancelReservation(reservation: Reservation): Promise<void> {
+    const { custody, attempt } = reservation;
+    const result = await custody.cancel(attempt);
+    if (result instanceof ObservationKnownUnpublished) { return; }
+    const detail = result instanceof ObservationIndeterminate
+      ? { error: result.cause }
+      : { reason: result instanceof ObservationRefused ? result.reason : 'reconcile-only' };
+    this.#logger.error('Custody did not confirm release of a retained read reservation', {
+      attempt: attempt.identity.attemptId.value, ...detail,
+    });
   }
 
   async #settle(run: RetainedRun, active: ActiveRead, completion: {

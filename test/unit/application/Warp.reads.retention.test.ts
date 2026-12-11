@@ -172,7 +172,9 @@ it.each(['indeterminate', 'refused', 'reconcile'])('reports %s cleanup without o
   expect(await observation[Symbol.asyncIterator]().next()).toMatchObject({ done: false });
   expect(await observation.cancel()).toMatchObject({ status: 'cancelled' });
   expect(cancel).toHaveBeenCalledTimes(1);
-  const attempt = cancel.mock.calls[0][0];
+  const call = cancel.mock.calls[0];
+  assert(call, 'Cancellation must identify its admitted attempt');
+  const [attempt] = call;
   const detail = mode === 'indeterminate' ? { error: cause } : { reason: mode === 'refused' ? 'contention' : 'reconcile-only' };
   expect(error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ attempt: attempt.identity.attemptId.value, ...detail }));
 });

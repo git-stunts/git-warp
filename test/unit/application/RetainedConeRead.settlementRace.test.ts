@@ -53,7 +53,7 @@ it.each(['retained', 'refused'])('returns the %s settlement outcome to a concurr
       durable.resolve(result instanceof RetainedObservation);
       return result;
     });
-    const retention = new RetainedConeRead(() => Promise.resolve(custody), nodeCrypto, format);
+    const retention = new RetainedConeRead({ open: () => Promise.resolve(custody), crypto: nodeCrypto, record: format });
     const observation = new OpticObservation(retention.execution({ request, grant, basis: storedBasis, execution: execution() }));
     const result = observation.receipt;
     await entered.promise;
@@ -97,7 +97,7 @@ it('cancels the prepared reservation when collection finishes before settlement 
         return completed;
       },
     });
-    const retention = new RetainedConeRead(() => Promise.resolve(custody), nodeCrypto, format);
+    const retention = new RetainedConeRead({ open: () => Promise.resolve(custody), crypto: nodeCrypto, record: format });
     const wrapped = retention.execution({ request, grant, basis, execution: { ...source, readings: () => iterator } });
     let cancelled = false;
     const readings = wrapped.readings(() => cancelled);
@@ -146,7 +146,7 @@ it.each(['first reading', 'binding hash', 'custody open', 'custody admission'])(
     });
     const prepare = vi.spyOn(custody, 'prepare');
     const cancel = vi.spyOn(custody, 'cancel');
-    const retention = new RetainedConeRead(openCustody, crypto, format);
+    const retention = new RetainedConeRead({ open: openCustody, crypto, record: format });
     const source = {
       ...execution(),
       async *readings() {

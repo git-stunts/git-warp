@@ -33,7 +33,7 @@ function execution() {
 
 it('propagates a custody-open defect and delegates failure, cancellation and defect reporting', async () => {
   const defect = new Error('broken custody provider');
-  const retention = new RetainedConeRead(() => Promise.reject(defect), nodeCrypto, format);
+  const retention = new RetainedConeRead({ open: () => Promise.reject(defect), crypto: nodeCrypto, record: format });
   const reportDefect = vi.fn();
   const wrapped = retention.execution({ request, grant, basis, execution: { ...execution(), reportDefect } });
   await expect(wrapped.readings(() => false).next()).rejects.toBe(defect);
@@ -54,7 +54,7 @@ it.each(['before delivery', 'after delivery', 'completed'])('settles custody for
   try {
     const custody = await product.openCustody();
     const cancel = vi.spyOn(custody, 'cancel');
-    const retention = new RetainedConeRead(() => Promise.resolve(custody), nodeCrypto, format);
+    const retention = new RetainedConeRead({ open: () => Promise.resolve(custody), crypto: nodeCrypto, record: format });
     const wrapped = retention.execution({ request, grant, basis: storedBasis, execution: execution() });
     let cancelled = phase === 'before delivery';
     const iterator = wrapped.readings(() => cancelled);
@@ -77,7 +77,7 @@ it.each(['before delivery', 'after delivery', 'completed'])('settles custody for
 
 it('propagates incomplete receipts without opening custody', async () => {
   const open = vi.fn(() => Promise.reject(new Error('unnecessary custody open')));
-  const retention = new RetainedConeRead(open, nodeCrypto, format);
+  const retention = new RetainedConeRead({ open, crypto: nodeCrypto, record: format });
   const exhausted = receipt.exhausted(0);
   const wrapped = retention.execution({ request, grant, basis, execution: {
     ...execution(),
