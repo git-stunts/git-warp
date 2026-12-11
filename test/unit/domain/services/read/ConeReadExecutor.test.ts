@@ -3,8 +3,8 @@ import type LoggerPort from '../../../../../src/ports/LoggerPort.ts';
 import NoOpLogger from '../../../../../src/infrastructure/adapters/NoOpLogger.ts';
 import type { OpticAnswer } from '../../../../../src/domain/api/OpticAnswer.ts';
 import StructuralObserver from '../../../../../src/domain/api/StructuralObserver.ts';
-import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequenceQuestion.ts';
 import type { ReadingValue } from '../../../../../src/domain/api/ReadingValue.ts';
+import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequenceQuestion.ts';
 import Reading from '../../../../../src/domain/api/Reading.ts';
 import WitnessPropertyQuestion from '../../../../../src/domain/api/WitnessPropertyQuestion.ts';
 import { createManyObserver, createObserver } from '../../../../../src/domain/api/ObserverRuntime.ts';
@@ -79,6 +79,9 @@ describe('ConeReadExecutor', () => {
     expect(await Array.fromAsync(result)).toEqual([]);
     expect(await result.receipt).toMatchObject({ status: 'failed', records: 0, cause: 'E_CONE_STORE_UNAVAILABLE' });
     expect(decode).not.toHaveBeenCalled();
+    const recovered = await executor.read({ observer, purpose, question, budget: null });
+    expect(await Array.fromAsync(recovered)).toHaveLength(1);
+    expect(decode).toHaveBeenCalledOnce();
   });
 
   it('folds only matching traces from a mixed in-memory graph', async () => {
@@ -223,9 +226,10 @@ describe('ConeReadExecutor', () => {
       entered.resolve();
       return permission.promise;
     });
+    const noValue = vi.fn<() => null>().mockReturnValue(null);
     const sequence = createManyObserver({ id: 'items.titles', purpose, version: 1 }, () => [
       Reading.property({ subject: 'item', key: 'title' }),
-    ], () => null);
+    ], noValue);
     const result = await executor.read({ observer, purpose, budget: null, question: new WitnessSequenceQuestion(sequence) });
     const next = result[Symbol.asyncIterator]().next();
     await entered.promise;
@@ -234,6 +238,7 @@ describe('ConeReadExecutor', () => {
     permission.resolve(grant);
     expect(await next).toMatchObject({ done: true });
     expect(reads).not.toHaveBeenCalled();
+    expect(noValue).not.toHaveBeenCalled();
     expect(await cancelled).toMatchObject({ status: 'cancelled', records: 0, bytes: 0 });
   });
 
@@ -242,7 +247,7 @@ describe('ConeReadExecutor', () => {
     feed.append('alice', [new NodeAdd('item', new Dot('alice', 1)), new NodePropSet('item', 'title', 'secret')]);
     const declaration = { id: 'items.title', version: 1, purpose };
     const target = Reading.property({ subject: 'item', key: 'title' });
-    const decode = vi.fn((value: ReadingValue) => typeof value === 'string' ? value : null);
+    const decode = vi.fn(() => null);
     const question = kind === 'property'
       ? new WitnessPropertyQuestion(createObserver(declaration, target, decode))
       : new WitnessSequenceQuestion(createManyObserver(declaration, () => [target], decode));
@@ -270,13 +275,13 @@ describe('ConeReadExecutor', () => {
     const port: WarpAccessPort = access;
     const requests = vi.spyOn(port, 'authorizeRead').mockImplementation(request =>
       Promise.resolve(request.subject === 'denied' ? new WarpAccessDenied('private') : grant));
-    const decode = vi.fn((value: ReadingValue) => typeof value === 'string' ? value : null);
+    const decode = vi.fn((value: ReadingValue) => value === 'first');
     const sequence = createManyObserver({ id: 'items.titles', purpose, version: 1 }, () =>
       ['allowed', 'denied', 'unreached'].map(subject => Reading.property({ subject, key: 'title' })), decode);
     const result = await executor.read({ observer, purpose, budget: null, question: new WitnessSequenceQuestion(sequence) });
     const answers: OpticAnswer[] = [];
     for await (const answer of result) { answers.push(answer); }
-    expect(answers).toMatchObject([{ subject: 'allowed', value: 'first' }]);
+    expect(answers).toMatchObject([{ subject: 'allowed', value: true }]);
     expect(decode).toHaveBeenCalledTimes(1);
     expect(requests.mock.calls.map(([request]) => request.subject)).toEqual([null, 'allowed', 'denied']);
     expect(await result.receipt).toMatchObject({ status: 'failed', cause: 'witness-target-refused', records: 1 });
