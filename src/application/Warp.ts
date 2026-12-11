@@ -123,9 +123,20 @@ export default class Warp {
     if (afterClose !== null) {
       return await afterClose;
     }
+    const starting = this.#startObservation(request, reader);
+    this.#starting.add(starting);
+    try {
+      return await starting;
+    } finally {
+      this.#starting.delete(starting);
+    }
+  }
+
+  /** Finish startup cancellation before shutdown releases the remaining pins and storage. */
+  async #startObservation(request: ConeReadRequest, reader: ConeReadExecutor): Promise<OpticObservation> {
     let tracked: OpticObservation | null = null;
     let settled = false;
-    const starting = reader.read({
+    const observation = await reader.read({
       ...request,
       onSettled: () => {
         settled = true;
@@ -134,18 +145,12 @@ export default class Warp {
         }
       },
     });
-    this.#starting.add(starting);
-    try {
-      const observation = await starting;
-      tracked = observation;
-      this.#retainUnsettled(observation, settled);
-      if (this.#closing !== null) {
-        await observation.cancel();
-      }
-      return observation;
-    } finally {
-      this.#starting.delete(starting);
+    tracked = observation;
+    this.#retainUnsettled(observation, settled);
+    if (this.#closing !== null) {
+      await observation.cancel();
     }
+    return observation;
   }
 
   /**
