@@ -6,7 +6,7 @@
  * whose policy is open folds and answers the same history.
  */
 
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
@@ -77,7 +77,7 @@ describe('ConeReadExecutor over owned graph references', () => {
     expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.map((hint) => hint.code) : null).toEqual(['await_owned_reference_admission']);
   });
 
-  it('keeps cone_writer_diverged and its rebuild hint for a real writer divergence', async () => {
+  it('preserves the divergence cause without prescribing a storage repair', async () => {
     const feed = new MemoryConeFeed(LANE);
     feed.append('alice', [...writer('alice', WarpState.empty()).addNode(ITEM).build().ops]);
     feed.diverged.add('alice');
@@ -85,7 +85,8 @@ describe('ConeReadExecutor over owned graph references', () => {
     const { receipt } = await readColor(executorOver(feed));
 
     expect(receipt.cause).toBe('cone_writer_diverged');
-    expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.map((hint) => hint.code) : null).toEqual(['rebuild_cone_basis']);
+    assert(receipt instanceof FailedObservationReceipt);
+    expect(receipt.repairHints).toEqual([]);
   });
 
   it('folds and answers the same history when the cone policy is open', async () => {

@@ -51,10 +51,6 @@
 1054	. Observation Observation%3Adeclared%3Adeclared%3Adeclared%3C2%3E uninspectable-type
 1054	. Observation Observation%3Adeclared%3C1%3E uninspectable-type
 1054	. Observation Observation%3Adeclared%3C2%3E uninspectable-type
-1054	. ObservationReceipt ObservationReceipt.lane lane
-1054	. ObservationReceipt ObservationReceipt%3Adeclared.lane lane
-1054	. ObservationReceipt ObservationReceipt%3Adeclared%3Adeclared.lane lane
-1054	. ObservationReceipt ObservationReceipt%3Adeclared%3C0%3E.basis basis
 1054	. Reading Reading%3Adeclared.evidence%3C0%3E.basis basis
 1054	. Reading Reading%3Adeclared.lane lane
 1054	. Reading Reading%3Adeclared%3Adeclared.lane lane

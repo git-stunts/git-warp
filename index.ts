@@ -1,15 +1,13 @@
 /**
  * @module
  *
- * Public v19 application boundary.
+ * Public application boundary.
  *
  * Write intents. Observe lanes. Keep receipts.
  *
- * `Warp` writes and bounded Optic reads form the new application surface. `Runtime`
- * keeps the legacy read path until the remaining #1052 queries replace it. Generated
- * SDKs provide validated
- * Intent and Observer values; formal optics and diagnostics remain on named
- * expert subpaths.
+ * Warp accepts write intents. Optic reads bind an observer to a Warp or Strand
+ * and settle with an OpticReceipt. Generated SDKs provide validated Intent
+ * and Observer values.
  */
 
 export { default as Runtime } from './src/application/Runtime.ts';
@@ -80,7 +78,6 @@ export type { default as Lane } from './src/domain/api/Lane.ts';
 export type { ContentMetadataInput } from './src/domain/api/ContentMetadataInput.ts';
 export type { default as StagedContent } from './src/domain/api/StagedContent.ts';
 export type { default as Observation } from './src/domain/api/Observation.ts';
-export type { default as ObservationReceipt } from './src/domain/api/ObservationReceipt.ts';
 export type { ObservationStatus } from './src/domain/api/ObservationReceipt.ts';
 export { default as StructuralObserver, type WitnessTrace } from './src/domain/api/StructuralObserver.ts';
 export { default as FoldReading } from './src/domain/api/FoldReading.ts';

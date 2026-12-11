@@ -651,15 +651,9 @@ non-interference, overlap, or the exact obstruction reason. The outcome also
 carries a residual posture so callers do not reconstruct resulting topology
 from a label.
 
-Admission execution is a separate outer union:
-
-```text
-completed -> AdmissionOutcome
-failed    -> AdmissionRuntimeFailure
-```
-
-A runtime failure is not an obstruction. Obstruction is a completed causal
-classification; a runtime failure means classification did not complete.
+A completed `admitIntent()` call returns an admission receipt. An obstruction
+is one possible classification in that receipt. If a runtime failure prevents
+classification, the call rejects.
 
 The operation axis remains separate:
 

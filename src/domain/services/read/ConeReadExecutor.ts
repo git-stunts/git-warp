@@ -35,7 +35,7 @@ import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeObstruction from '../cone/ConeObstruction.ts';
 import ConeExactReader from './ConeExactReader.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
-import readOperationalFailure from './ReadOperationalFailure.ts';
+import readOperationalFailure, { readObstructionHints } from './ReadOperationalFailure.ts';
 import readQuestionTarget, { type AnswerableQuestion } from './ReadQuestionTarget.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
 import type { default as ReadPageSession, SessionPageRun } from './ReadPageSession.ts';
@@ -53,7 +53,7 @@ import PagedOpticQuestion from '../../api/PagedOpticQuestion.ts';
 import ReadAccounting from '../../api/ReadAccounting.ts';
 import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
-const CAPTURE_UNAVAILABLE = 'captured-traversal-basis-unavailable';
+const CAPTURE_UNAVAILABLE = 'captured-traversal-unavailable';
 const BINDING_MISMATCH = 'continuation-binding-mismatch';
 const TRAVERSAL_GRANT_REQUIRED = 'access-denied: traversal requires an explicit valid aperture grant';
 const LABEL_RESTRICTED_GRANT = 'access-denied: traversal grants restricted by edge label are unavailable';
@@ -180,7 +180,7 @@ export default class ConeReadExecutor {
     try {
       const capture = await resolveTraversalCapture(run.capture);
       const result = await retentionBasis(cone, capture);
-      return result instanceof ConeObstruction ? run.receipt.failed(coneObstructionFailure(result).reason) : result;
+      return result instanceof ConeObstruction ? obstructedRead(run.receipt, result) : result;
     } catch (error) {
       if (!(error instanceof Error)) { throw error; }
       return readingFailure(error, run.receipt);
@@ -380,8 +380,7 @@ export default class ConeReadExecutor {
       return new OpticObservation(receipt.failed(CAPTURE_UNAVAILABLE), onSettled);
     }
     if (basis instanceof ConeObstruction) {
-      const failure = coneObstructionFailure(basis);
-      return new OpticObservation(receipt.failed(failure.reason, { repairHints: failure.repairHints }), onSettled);
+      return new OpticObservation(obstructedRead(receipt, basis), onSettled);
     }
     return basis instanceof OpticReceipt ? new OpticObservation(basis, onSettled) : { cone, basis };
   }
@@ -470,6 +469,10 @@ async function retentionBasis(cone: ConeLaneBasis, capture: CapturedConeBasis | 
 
 async function resolveTraversalCapture(capture: TraversalCapture | null): Promise<CapturedConeBasis | null> {
   return capture instanceof StrandTraversalCapture ? await capture.resolve() : capture;
+}
+
+function obstructedRead(receipts: ObservationReceipts, obstruction: ConeObstruction): OpticReceipt {
+  return receipts.failed(coneObstructionFailure(obstruction).reason, { repairHints: readObstructionHints(obstruction) });
 }
 
 function readingFailure(error: Error, receipts: ObservationReceipts): OpticReceipt {

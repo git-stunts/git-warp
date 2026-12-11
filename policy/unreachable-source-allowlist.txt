@@ -10,11 +10,6 @@
 #814	src/application/provenance/BtrOperations.ts
 #814	src/continuumExports.ts
 #814	src/domain/WarpApp.ts
-#1052	src/domain/admission/AdmissionExecution.ts
-#1052	src/domain/admission/AdmissionResidualPosture.ts
-#1052	src/domain/admission/AdmissionRuntimeFailure.ts
-#1052	src/domain/admission/CompletedAdmissionExecution.ts
-#1052	src/domain/admission/FailedAdmissionExecution.ts
 #814	src/domain/artifacts/AppliedVVArtifact.ts
 #814	src/domain/artifacts/CheckpointArtifact.ts
 #814	src/domain/artifacts/FrontierArtifact.ts
@@ -133,11 +128,6 @@
 #814	src/domain/services/BisectService.ts
 #814	src/domain/services/GraphOpAlgebraProjection.ts
 #1052	src/domain/services/admission/WasmVerifiedAdmissionService.ts
-#1052	src/domain/services/cone/ConeReadBasisSource.ts
-#1052	src/domain/services/cone/ConeSettlementFootprint.ts
-#1052	src/domain/services/cone/LiveConeReadBasis.ts
-#1052	src/domain/services/cone/PinnedConeReadBasis.ts
-#1052	src/domain/services/coordinate/SubstrateCoordinateBoundary.ts
 #814	src/domain/services/dag/CommitDagTraversalService.ts
 #814	src/domain/services/dag/DagPathFinding.ts
 #814	src/domain/services/dag/DagTopology.ts

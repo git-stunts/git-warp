@@ -3,32 +3,36 @@
 Use optic reads when you want to ask a bounded question of causal history
 without treating the graph as one large in-memory object.
 
-An optic names the read intent: one node, one property, a neighborhood, or a
-traversal. The runtime turns that intent into a frozen `Optic` value before
-execution. That value carries the target, coordinate posture, aperture posture,
-basis posture, support rule, and evidence posture.
+Build a question with `Optic(view)`. Its `read()` method starts an observation.
+The observation yields answers and settles to a terminal receipt.
 
-## The shipped path
+## Read a property through Warp
+
+With an open `warp`, bind the read to an observer and a purpose. Iterate
+the observation before awaiting its receipt. Awaiting the receipt first
+consumes the observation.
 
 ```typescript
-import { captureCoordinate } from '@git-stunts/git-warp/advanced';
+import { ObserverIdentity, Optic, OpticReading, Purpose } from '@git-stunts/git-warp';
 
-const coordinate = await captureCoordinate(events);
-
-const role = await coordinate
-  .optic()
+const reader = ObserverIdentity.of('person', 'reader');
+const display = Purpose.of('users', 'display', 1);
+const observation = await Optic(warp.forObserver(reader))
+  .forPurpose(display)
   .node('user:alice')
   .prop('role')
   .read();
+
+for await (const answer of observation) {
+  if (answer instanceof OpticReading && answer.present) console.log(answer.value);
+}
+const receipt = await observation.receipt;
+console.log(receipt.status);
 ```
 
-`captureCoordinate()` verifies an existing checkpoint-tail basis. It does not
-create one by materializing the whole graph. If the runtime cannot prove a
-bounded basis, the read fails closed with `E_OPTIC_NO_BOUNDED_BASIS`.
-
-Use a captured coordinate when multiple reads must answer from the same causal
-position. Later writes can advance the live worldline; the coordinate keeps the
-read pinned to the captured basis.
+For a read that needs a durable coordinate, add `withCoordinate()` to the
+query before calling `read()`. Check the final receipt for successful completion
+before using its coordinate.
 
 ## Read an issued strand
 
@@ -48,8 +52,14 @@ for await (const admission of page) {
 const receipt = await page.receipt;
 ```
 
-The strand inventory uses its stored parent frontier. Later admissions on the
-parent are outside that frontier.
+The strand inventory combines the pinned parent history with the strand overlay.
+Later parent writes leave that frontier unchanged. A continuation belongs to the
+strand and observer that issued the read.
+
+Check the terminal receipt if the read ends early. A missing strand descriptor
+fails an inventory read with `E_STRAND_NOT_FOUND`. A clipped parent frontier
+fails with `E_STRAND_CONE_CEILING`. The shipped read policy refuses a
+positive-depth traversal.
 
 ## Cost posture
 
@@ -100,25 +110,14 @@ providers and target architecture.
 
 ## Missing values versus evidence failures
 
-Ordinary absence is data:
+`OpticReading.present` distinguishes absence from a stored null. An absent
+node yields a reading with `key: null`, `present: false`, and `value: null`.
+An absent property keeps the requested key and also has `present: false`
+and `value: null`. An empty node ID or property key is invalid.
 
-- a missing node reads as a node result with `alive: false`;
-- a missing property reads with `exists: false`;
-- blank node ids and blank property keys are invalid optic targets.
-
-Evidence failures are different. `E_OPTIC_NO_BOUNDED_BASIS`,
-`E_OPTIC_TAIL_BUDGET_EXCEEDED`, and `E_OPTIC_READ_IDENTITY` mean the runtime
-could not lawfully establish or preserve the read's evidence boundary.
-
-## Categorical reading
-
-The useful product version is simple: `S` is the coordinate, `A` is the bounded
-question, and `M` is the rest of history that the read deliberately does not
-materialize. `captureCoordinate()` verifies that the read can factor
-through a small enough support.
-
-Chaining `.node().prop()` composes optics. The composed read remains bounded
-only to the extent that the composed support rule remains bounded.
+When a read ends before it can answer, inspect its terminal receipt. For
+example, a refused read with zero answers tells you that access was refused.
+It gives no evidence about whether the node exists.
 
 ## See also
 

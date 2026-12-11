@@ -17,7 +17,6 @@ import {
   type Lane,
   type ObservedWarp,
   type Observation,
-  type ObservationReceipt,
   type Observer,
   type OpticObservation,
   type OpticReceipt,
@@ -30,6 +29,9 @@ import {
   type WriteIntentInput,
   type WriteReceipt,
 } from '../../index.ts';
+// @ts-expect-error The root removed the legacy ObservationReceipt type.
+type RemovedObservationReceipt = import('../../index.ts').ObservationReceipt;
+
 import { users } from '../fixtures/generated-sdk/users.generated.ts';
 import { intent as buildIntent } from '../../advanced.ts';
 
@@ -57,7 +59,7 @@ const observer: Observer<string> = users.observers.roleOf({ subject: 'user:alice
 const observation: Observation<string> = lane.observe(observer);
 const emitted: Reading<string> = await observation.one();
 const support: SupportReport = emitted.support;
-const observationReceipt: ObservationReceipt = await observation.receipt;
+const observationReceipt = await observation.receipt;
 const receipt: Receipt = observationReceipt;
 const evidence: Evidence | undefined = observationReceipt.evidence;
 const manyObservation: Observation<string> = lane.observe(users.observers.rolesOf({
@@ -67,7 +69,7 @@ for await (const reading of manyObservation) {
   const value: string = reading.value;
   void value;
 }
-const manyReceipt: ObservationReceipt = await manyObservation.receipt;
+const manyReceipt = await manyObservation.receipt;
 
 // @ts-expect-error Runtime does not expose transitional timelines.
 await runtime.timeline('events');

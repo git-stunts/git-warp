@@ -4,7 +4,6 @@ import {
   Runtime,
   type EntityAdmission,
   type EntityAdmissionInventoryCertificate,
-  type ObservationReceipt,
   type Reading,
   type WriteIntentInput,
 } from '../../../index.ts';
@@ -13,6 +12,7 @@ import {
   intent,
   requireEntityAdmissionInventoryCertificate,
 } from '../../../advanced.ts';
+import type ObservationReceipt from '../../../src/domain/api/ObservationReceipt.ts';
 import handleObserve from '../../../bin/cli/commands/observe.ts';
 import type { McpJsonValue } from '../../../bin/cli/commands/mcp/McpJsonValue.ts';
 import type { CliOptions } from '../../../bin/cli/types.ts';

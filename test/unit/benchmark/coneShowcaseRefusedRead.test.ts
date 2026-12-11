@@ -5,12 +5,11 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { Runtime } from '../../../index.ts';
 import parseColdOpenResult from '../../../benchmarks/cone-showcase/ColdOpenResultParser.ts';
 import GitProcessCount from '../../../benchmarks/cone-showcase/GitProcessCount.ts';
-import MarginCorpus, { MARGINS_LANE, WRITERS } from '../../../benchmarks/cone-showcase/MarginCorpus.ts';
+import MarginCorpus, { WRITERS } from '../../../benchmarks/cone-showcase/MarginCorpus.ts';
 import MarginReader from '../../../benchmarks/cone-showcase/MarginReader.ts';
 import { Margins, MarginsUnavailable, type MarginsRead } from '../../../benchmarks/cone-showcase/Margins.ts';
 import ReadCheck from '../../../benchmarks/cone-showcase/ReadCheck.ts';
@@ -41,9 +40,7 @@ describe('cone-showcase refused reads', () => {
     expect(readCheckLine(OBSTRUCTED, corpus)).toBe('read-check\t200\tunchecked\t0/35\tobstructed%3A%20missing_bounded_basis=1,missing-sample=34');
   });
 
-  // Oracle: current product behaviour, recorded on #1099 and #1052 (change detection).
-  // #1052 lets a Warp-written lane be read; it must replace this case with a verified read.
-  it('reads a Warp-written lane as obstructed, warm and cold, until #1052', async () => {
+  it('verifies the same Warp-written margins warm and in a fresh process', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'cone-refused-read-'));
     try {
       const repository = join(scratch, 'repo');
@@ -58,21 +55,51 @@ describe('cone-showcase refused reads', () => {
       } finally {
         await warp.close();
       }
-      const runtime = await Runtime.open({ at: repository, writer: WRITERS[0] ?? 'alice' });
+      const reader = await openWarp(repository);
       let warm: MarginsRead;
       try {
-        warm = await new MarginReader(await runtime.lane(MARGINS_LANE)).margins('d0');
+        warm = await new MarginReader(reader).margins('d0');
       } finally {
-        await runtime.close();
+        await reader.close();
       }
-      const cold = parseColdOpenResult(execFileSync(process.execPath, [COLD_OPEN, repository, WRITERS[0] ?? 'alice', 'd0'], {
+      const cold = parseColdOpenResult(execFileSync(process.execPath, [COLD_OPEN, repository, 'd0'], {
         encoding: 'utf8', timeout: CHILD_TIMEOUT_MS,
       }), 'd0');
-      expect(warm).toEqual(OBSTRUCTED);
-      expect(cold).toEqual(OBSTRUCTED);
-      expect(readCheckLine(warm, corpus)).toBe('read-check\t200\tunchecked\t0/35\tobstructed%3A%20missing_bounded_basis=1,missing-sample=34');
+      expect(readOutcome(warm, 'd0', corpus).status).toBe('verified');
+      expect(readOutcome(cold, 'd0', corpus).status).toBe('verified');
+      expect(cold).toEqual(warm);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
   }, CHILD_TIMEOUT_MS * 2);
+});
+
+describe('cold-open command', () => {
+  const originalArguments = process.argv;
+  afterEach(() => { process.argv = originalArguments; });
+
+  it.each([[], ['repository']])('rejects incomplete command arguments before opening storage', async (...args: string[]) => {
+    vi.resetModules();
+    process.argv = [process.execPath, COLD_OPEN, ...args];
+    const stopped = new Error('captured CLI exit');
+    using exit = vi.spyOn(process, 'exit').mockImplementation(() => { throw stopped; });
+    using stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    await expect(import('../../../benchmarks/cone-showcase/ColdOpen.ts')).rejects.toBe(stopped);
+    expect(exit).toHaveBeenCalledWith(2);
+    expect(stderr).toHaveBeenCalledWith('Usage: node ColdOpen.ts <repository> <document-id>\n');
+  });
+
+  it('writes one framed empty result for a missing document in a real repository', async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cone-cold-command-'));
+    try {
+      vi.resetModules();
+      initRepository(scratch);
+      process.argv = [process.execPath, COLD_OPEN, scratch, 'd0'];
+      using stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+      await import('../../../benchmarks/cone-showcase/ColdOpen.ts');
+      expect(stdout).toHaveBeenCalledWith('cone-margins-v1\tcompleted\td0\nend\td0\t0\t0\n');
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });

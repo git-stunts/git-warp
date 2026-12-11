@@ -1,3 +1,5 @@
+import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import ConeExactReader from '../../../../../src/domain/services/read/ConeExactReader.ts';
 import OpticEdgeReading from '../../../../../src/domain/api/OpticEdgeReading.ts';
 import OpticQuestionError from '../../../../../src/domain/errors/OpticQuestionError.ts';
@@ -142,6 +144,24 @@ describe('ConeReadExecutor operational failures', () => {
     } finally {
       answer.mockRestore();
     }
+  });
+
+  it('offers a read retry when concurrent changes exhaust the publication attempts', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed('graph');
+    feed.append('alice', [new NodeAdd('todo', new Dot('alice', 1))]);
+    const lane = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
+    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: () => Promise.resolve(lane) });
+    store.beforePublish = head => {
+      store.forceHead(head);
+      return Promise.resolve();
+    };
+
+    const observation = await executor.read(REQUEST);
+    expect(await observation.receipt).toMatchObject({
+      cause: 'cone_contended',
+      repairHints: [{ code: 'retry_read', message: 'Concurrent changes interrupted the read. Retry the read.' }],
+    });
   });
 
   it('does not open a cone capability before access grants the read', async () => {

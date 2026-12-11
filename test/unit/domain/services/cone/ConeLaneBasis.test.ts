@@ -2,7 +2,6 @@ import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead
 import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
 import { assert, describe, expect, it } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
-import ConeObstructedError from '../../../../../src/domain/errors/ConeObstructedError.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
@@ -12,8 +11,6 @@ import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis
 import ConeObstruction from '../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeWriterDivergedObstruction from '../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
-import LiveConeReadBasis from '../../../../../src/domain/services/cone/LiveConeReadBasis.ts';
-import PinnedConeReadBasis from '../../../../../src/domain/services/cone/PinnedConeReadBasis.ts';
 import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
@@ -114,31 +111,6 @@ describe('ConeLaneBasis', () => {
     feed.append('w1', [new NodeAdd('b', new Dot('w1', 2))]);
     feed.diverged.add('w1');
     expect(await cone.advanceObserved()).toBeInstanceOf(ConeWriterDivergedObstruction);
-  });
-});
-
-describe('cone read basis sources', () => {
-  it('pins one basis, or advances the lane on every read', async () => {
-    const { feed, cone } = fixture();
-    feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
-    const pinned = new PinnedConeReadBasis(cone, ConeBasis.empty());
-    feed.append('w1', [new NodeAdd('b', new Dot('w1', 2))]);
-    expect((await pinned.basis()).equals(ConeBasis.empty())).toBe(true);
-    expect(pinned.lane).toBe(LANE);
-    const live = new LiveConeReadBasis(cone);
-    expect((await live.basis()).writerHeads().size).toBe(1);
-    expect(live.reader).toBe(cone.reader);
-  });
-
-  it('throws a typed obstruction when the live lane cannot advance', async () => {
-    const { feed, cone } = fixture();
-    feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
-    feed.diverged.add('w1');
-    await expect(new LiveConeReadBasis(cone).basis()).rejects.toThrowError(ConeObstructedError);
-    await expect(new LiveConeReadBasis(cone).basis()).rejects.toMatchObject({
-      code: 'E_OPTIC_CONE_OBSTRUCTED', context: { lane: LANE, obstruction: 'E_CONE_WRITER_DIVERGED' },
-      obstruction: expect.any(ConeWriterDivergedObstruction),
-    });
   });
 });
 
