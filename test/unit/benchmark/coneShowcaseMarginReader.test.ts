@@ -75,7 +75,11 @@ const pages: readonly { message: string | null; answers: readonly OpticAnswer[] 
 it.each(pages)('handles a supplied neighbourhood stream with diagnostic $message', async ({ answers, message }) => {
   const warp = await Warp.open(WarpAddress.of(GitStorage.at(await repository()), MARGINS_LANE), new WitnessAccess(WRITERS));
   try {
-    // Replace only the emitted readings to check the benchmark consumer.
+    const end = new CompletedObservationReceipt({
+      graph: MARGINS_LANE, observer: 'reader', purpose: 'margins', question: 'edges-around', records: answers.length,
+    });
+    vi.spyOn(OpticQuery.prototype, 'read').mockResolvedValue(new OpticObservation(end));
+    // The injected page supplies its recorded readings and its terminal receipt.
     vi.spyOn(OpticObservation.prototype, Symbol.asyncIterator).mockImplementation(async function* () {
       for (const answer of answers) { yield await Promise.resolve(answer); }
       return undefined;
