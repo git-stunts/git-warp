@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, assert, describe, expect, it } from 'vitest';
 import {
+  CompletedObservationReceipt,
+  ContinuedCoverage,
   GitStorage,
   RetainedWriteReceipt,
   EntityAdmission,
@@ -84,14 +86,22 @@ async function asReader<T>(at: string, work: (query: OpticQuery) => Promise<T>):
   }
 }
 
-async function listTodoSubjects(query: OpticQuery) {
-  const observation = await query.entities().page(PageSize.of(100)).read();
+async function listTodoSubjects(query: OpticQuery, pageSize = PageSize.of(100)) {
+  const inventory = query.entities().page(pageSize);
+  let page = inventory;
   const subjects: string[] = [];
-  for await (const entry of observation) {
-    assert(entry instanceof EntityAdmission, 'expected an entity admission');
-    if (entry.origin.namespace === TODO) { subjects.push(entry.representation.subject); }
+  for (;;) {
+    const observation = await page.read();
+    for await (const entry of observation) {
+      assert(entry instanceof EntityAdmission, 'expected an entity admission');
+      if (entry.origin.namespace === TODO) { subjects.push(entry.representation.subject); }
+    }
+    const receipt = await observation.receipt;
+    if (!(receipt instanceof CompletedObservationReceipt && receipt.coverage instanceof ContinuedCoverage)) {
+      return { status: receipt.status, subjects };
+    }
+    page = inventory.resume(receipt.coverage.continuation);
   }
-  return { status: (await observation.receipt).status, subjects };
 }
 
 async function readTitle(query: OpticQuery, subject: string) {
@@ -128,10 +138,18 @@ describe('newcomer todo app: paths that work today', () => {
     }
     expect(await execute(at, 'alice', intent.entity.addAuto({ namespace: 'note', properties: { title: 'unrelated' } }))).toBeInstanceOf(RetainedWriteReceipt);
 
-    const listed = await asReader(at, listTodoSubjects);
+    const listed = await asReader(at, (query) => listTodoSubjects(query, PageSize.of(2)));
 
     expect(listed.status).toBe('completed');
     expect([...listed.subjects].sort()).toEqual([...added].sort());
+  });
+
+  it('returns a budget-exhausted status when an inventory page cannot emit its first item', async () => {
+    const at = await freshRepository();
+    await addTodo(at, 'alice', 'buy milk');
+    const budget = ReadBudget.of({ records: 64, bytes: 1, work: 50_000 });
+    const listed = await asReader(at, (query) => listTodoSubjects(query.withBudget(budget)));
+    expect(listed).toEqual({ status: 'budget-exhausted', subjects: [] });
   });
 
   it('adds and then removes an edge through Warp', async () => {

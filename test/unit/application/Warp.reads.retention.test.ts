@@ -63,7 +63,9 @@ it('ends a retained read before delivery when its captured basis cannot be store
   const basis = vi.spyOn(ConeLaneBasis.prototype, 'writePremise').mockRejectedValueOnce(failure);
   expect(await (await read.read()).receipt).toMatchObject({ status: 'failed', cause: failure.code, records: 0 });
   basis.mockResolvedValueOnce(new ConeContendedObstruction('todos', 3));
-  expect(await (await read.read()).receipt).toMatchObject({ status: 'failed', records: 0 });
+  expect(await (await read.read()).receipt).toMatchObject({
+    status: 'failed', cause: 'cone_contended', records: 0, repairHints: [{ code: 'retry_read' }],
+  });
   basis.mockRejectedValueOnce('transport failure');
   await expect(read.read()).rejects.toBe('transport failure');
 });
