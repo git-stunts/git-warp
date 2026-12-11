@@ -191,7 +191,7 @@ describe('ConeReadExecutor', () => {
     const logger = new NoOpLogger();
     const reported = vi.spyOn(logger, 'error');
     const { executor, feed } = createFixture(grant, logger);
-    feed.append('alice', [new NodeAdd('task:a', new Dot('alice', 1))]);
+    feed.append('alice', [new NodeAdd('task:a', new Dot('alice', 1)), new NodePropSet('task:a', 'title', 'present')]);
     const declaration = { id: 'items.title', purpose, version: 1 };
     const defect = new ConeStoreUnavailableError('user callback', new Error('private detail'));
     function broken(): never { throw defect; }
