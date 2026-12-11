@@ -70,6 +70,9 @@ export function pinnedStrandTips(descriptor: ReturnType<typeof parseStrandBlob>)
 }
 
 function requireMatchingMint(overlayId: string, strandId: string): void {
+  if (!MintId.isSpelling(overlayId)) {
+    throw new StrandError('The braid pin has an invalid mint id', { code: 'E_STRAND_CORRUPT' });
+  }
   if (MintId.decode(overlayId).strandId !== strandId) {
     throw new StrandError('The braid pin names another strand', { code: 'E_STRAND_CORRUPT' });
   }
