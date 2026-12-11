@@ -19,15 +19,23 @@ it.each(['single', 'many'])('projects every contender in a %s answer and its ret
   const warp = await open(path);
   retained(await warp.as('alice').execute([intent.node.add({ subject: 'doc' }), intent.property.set({ subject: 'doc', key: 'title', value: 'alice-secret' })]));
   await unseen(path, 'bob', patch => { patch.setProperty('doc', 'title', 'bob-secret'); });
-  const decode = vi.fn(() => 'redacted');
+  const scratch: string[] = [];
+  let ordinal = 0;
+  const decode = vi.fn(() => {
+    ordinal += 1;
+    scratch.splice(0, scratch.length, 'projection-' + ordinal);
+    return scratch;
+  });
   const witness = cardinality === 'single' ? createObserver(declaration, title, decode) : createManyObserver(declaration, () => [title], decode);
   const observation = await Optic(warp.forObserver(reader)).witness(witness).withCoordinate().read();
-  const expected = { value: 'redacted', plurality: [{ winner: { writer: 'bob', value: 'redacted' }, siblings: [{ writer: 'alice', value: 'redacted' }] }] };
-  expect(await Array.fromAsync(observation)).toMatchObject([expected]);
+  const expected = { value: ['projection-1'], plurality: [{ winner: { writer: 'bob', value: ['projection-1'] }, siblings: [{ writer: 'alice', value: ['projection-2'] }] }] };
+  const answers = await Array.fromAsync(observation);
+  scratch.push('later caller mutation');
+  expect(answers).toMatchObject([expected]);
   expect(decode.mock.calls).toEqual([['bob-secret'], ['alice-secret']]);
   const receipt = await observation.receipt;
   assert(receipt instanceof CompletedObservationReceipt && receipt.coordinate !== null);
-  expect(receipt).toMatchObject({ status: 'completed', records: 1, bytes: 30 });
+  expect(receipt).toMatchObject({ status: 'completed', records: 1, bytes: 3 * Buffer.byteLength(JSON.stringify(['projection-1'])) });
   const coordinate = ObservationCoordinate.parse(receipt.coordinate.toString());
   assert(coordinate !== null);
   const reopened = await composed(path);
@@ -42,6 +50,21 @@ it.each(['single', 'many'])('projects every contender in a %s answer and its ret
   } finally {
     await reopened.close();
   }
+});
+
+it('holds each delivered sequence value and its byte charge when the decoder reuses an array', async () => {
+  const warp = await open(await repository());
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'doc', properties: { title: 'task' } })));
+  const scratch: number[] = [];
+  const witness = createManyObserver(declaration, () => [title, title], () => {
+    scratch.push(scratch.length + 1);
+    return scratch;
+  });
+  const observation = await Optic(warp.forObserver(reader)).witness(witness).read();
+  const answers = await Array.fromAsync(observation);
+  scratch.push(3);
+  expect(answers).toMatchObject([{ value: [1] }, { value: [1, 2] }]);
+  expect(await observation.receipt).toMatchObject({ status: 'completed', records: 2, bytes: 8 });
 });
 
 it('settles and closes the sequence producer before a pull outside the grant', async () => {

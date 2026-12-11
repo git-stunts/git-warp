@@ -79,6 +79,23 @@ async function collected(observation: OpticObservation): Promise<OpticReading[]>
 }
 
 describe('ConeReadExecutor operational failures', () => {
+  it('authorizes a frozen property request and returns that same subject and key', async () => {
+    const policy = access(GRANT);
+    const authorize = vi.spyOn(policy, 'authorizeRead');
+    const target = Reading.property({ subject: 'todo', key: 'title' });
+    const question = new WitnessSequenceQuestion(createManyObserver({ id: 'todos.titles', version: 1, purpose: REQUEST.purpose }, () => [target], value => value));
+    const executor = new ConeReadExecutor({ graph: 'graph', access: policy, cone: () => Promise.resolve(cone(new InMemoryConeRecordStore())) });
+    const observation = await executor.read({ ...REQUEST, question });
+    const answers = await Array.fromAsync(observation);
+    const request = authorize.mock.calls[1]?.[0];
+    expect(Object.isFrozen(request)).toBe(true);
+    expect(request).toMatchObject({
+      graph: 'graph', observer: REQUEST.observer, purpose: REQUEST.purpose,
+      question: 'todos.titles/v1', subject: 'todo', key: 'title', witnessScope: null, projection: null,
+    });
+    expect(answers).toMatchObject([{ subject: 'todo', key: 'title', present: false }]);
+  });
+
   it('closes a sequence producer at its granted last record before requesting another target', async () => {
     const closed = vi.fn();
     function* targets() {

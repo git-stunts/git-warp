@@ -3,6 +3,7 @@ import { readStorage } from './ReadOperationalFailure.ts';
 import type { ReadingDescriptor } from '../../api/Reading.ts';
 import type WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
+import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
 import OpticReading from '../../api/OpticReading.ts';
 import type OpticReceipt from '../../api/OpticReceipt.ts';
 import type WarpReadGrant from '../../api/WarpReadGrant.ts';
@@ -59,15 +60,16 @@ export default class WitnessSequenceExecution implements OpticExecution {
 
   #project(target: ReadingDescriptor, cancelled: () => boolean) {
     if (cancelled()) { return this.cancelled(); }
-    return target.kind === 'property.get' ? this.#read(target, cancelled) : this.failed('unsupported-witness-target');
+    return target.kind === 'property.get' ? this.#read(new NodePropertyQuestion(target.subject, target.key), cancelled) : this.failed('unsupported-witness-target');
   }
 
-  async #read(target: { readonly subject: string; readonly key: string }, cancelled: () => boolean): Promise<OpticReading | OpticReceipt> {
+  async #read(target: NodePropertyQuestion, cancelled: () => boolean): Promise<OpticReading | OpticReceipt> {
     const { request, authorize } = this.#run;
-    const current = await authorize(new WarpReadRequest({ ...request, ...target, witnessScope: null }));
+    const { subject, key } = target;
+    const current = await authorize(new WarpReadRequest({ ...request, subject, key, witnessScope: null }));
     if (current === null) { return this.failed('witness-target-refused'); }
     if (cancelled()) { return this.cancelled(); }
-    const trace = await readStorage(() => nodeReading(target.subject, target.key, this.#run), cause => this.failed(cause));
+    const trace = await readStorage(() => nodeReading(subject, key, this.#run), cause => this.failed(cause));
     if (!(trace instanceof OpticReading)) { return trace; }
     this.#records++;
     if (cancelled()) { return this.cancelled(); }
