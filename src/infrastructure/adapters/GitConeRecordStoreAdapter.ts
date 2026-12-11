@@ -143,9 +143,17 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     } catch (error) {
       return await this.#refFailure(ref, revision, error);
     }
-    return async () => {
+    return async () => await this.#releaseReadPin(ref, revision);
+  }
+
+  async #releaseReadPin(ref: string, revision: string): Promise<void> {
+    try {
       await this.#history.plumbing.execute({ args: ['update-ref', '-d', ref, revision] });
-    };
+    } catch (error) {
+      // An acknowledgement can be lost after Git has already removed this pin.
+      const absent = await this.#history.readRef(ref).then(current => current === null, () => false);
+      if (!absent) { throw error; }
+    }
   }
 
   override recordLayout(): string {

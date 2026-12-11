@@ -73,3 +73,26 @@ it('releases the inventory pin once when closing during the first read', async (
   expect(await observation.receipt).toMatchObject({ status: 'cancelled' });
   expect(releasePin).toHaveBeenCalledTimes(1);
 });
+
+it('closes cleanly when an ordinary inventory retries a pin deletion after losing its acknowledgement', async () => {
+  const warp = await open(await repository());
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'one', properties: { title: 'one' } })));
+  const lostAcknowledgement = new Error('lost inventory-release acknowledgement');
+  const releasePin = vi.fn(async (release: () => Promise<void>) => await release());
+  releasePin.mockImplementationOnce(async release => {
+    await release();
+    throw lostAcknowledgement;
+  });
+  const pin = GitConeRecordStoreAdapter.prototype.pinReadRoot;
+  vi.spyOn(GitConeRecordStoreAdapter.prototype, 'pinReadRoot').mockImplementation(async function(this: GitConeRecordStoreAdapter, root) {
+    const release = await pin.call(this, root);
+    return async () => await releasePin(release);
+  });
+  const observation = await Optic(warp.forObserver(READER)).forPurpose(DISPLAY).entities().read();
+  const iterator = observation[Symbol.asyncIterator]();
+  expect(await iterator.next()).toMatchObject({ done: false });
+  await expect(iterator.next()).rejects.toBe(lostAcknowledgement);
+  expect(await observation.receipt).toMatchObject({ status: 'completed' });
+  await expect(warp.close()).resolves.toBeUndefined();
+  expect(releasePin).toHaveBeenCalledTimes(2);
+});

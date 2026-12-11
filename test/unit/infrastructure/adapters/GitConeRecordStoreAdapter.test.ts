@@ -101,6 +101,40 @@ describe('GitConeRecordStoreAdapter', () => {
     expect((await listPins()).trim()).toBe('');
   });
 
+  it('confirms release after Git deletes the inventory pin but its acknowledgement is lost', async () => {
+    const { history, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('item')]);
+    const release = await store.pinReadRoot(root);
+    const execute = history.plumbing.execute.bind(history.plumbing);
+    vi.spyOn(history.plumbing, 'execute').mockImplementationOnce(async options => {
+      await execute(options);
+      throw new Error('deletion acknowledgement lost');
+    });
+    await expect(release()).resolves.toBeUndefined();
+    await expect(release()).resolves.toBeUndefined();
+  });
+
+  it('preserves the new target if an inventory pin changes before release', async () => {
+    const { plumbing, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('first')]);
+    const other = await store.writeRecords(ConeRoot.empty(), [node('second')]);
+    const release = await store.pinReadRoot(root);
+    const ref = (await plumbing.execute({ args: ['for-each-ref', '--format=%(refname)', 'refs/warp-local/read-sessions'] })).trim();
+    await plumbing.execute({ args: ['update-ref', ref, other.revision(), root.revision()] });
+    await expect(release()).rejects.toThrow();
+    expect((await plumbing.execute({ args: ['rev-parse', ref] })).trim()).toBe(other.revision());
+  });
+
+  it('preserves the original deletion error if checking the inventory pin also fails', async () => {
+    const { history, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('first')]);
+    const release = await store.pinReadRoot(root);
+    const defect = new Error('failed to delete the inventory pin');
+    vi.spyOn(history.plumbing, 'execute').mockRejectedValueOnce(defect);
+    vi.spyOn(history, 'readRef').mockRejectedValueOnce(new Error('cannot check the ref'));
+    await expect(release()).rejects.toBe(defect);
+  });
+
   it('writes records into family tries keyed by route and reads them back', async () => {
     const { plumbing, store } = await fixture();
     const edge = ConeEdgeRecord.empty(encodeEdgeKey('a', 'b', 'l'));
