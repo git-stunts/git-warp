@@ -1,3 +1,4 @@
+import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import continuedInventoryPage from '../../helpers/continuedInventoryPage.ts';
 import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
 import RuntimeHost from '../../../src/domain/RuntimeHost.ts';
@@ -98,6 +99,30 @@ it.each(['before first pull', 'between pages'])('preserves the captured inventor
     expect(answers).toContainEqual(expect.objectContaining({ representation: { subject } }));
   }
   expect(receipt).toMatchObject({ coverage: expect.any(CompleteCoverage) });
+});
+
+it('releases the inventory pin once when closing during the first read', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.entity.add({ subject: 'one', properties: { title: 'one' } })));
+  const acquired = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const pin = GitConeRecordStoreAdapter.prototype.pinReadRoot;
+  const releasePin = vi.fn(async (release: () => Promise<void>) => await release());
+  vi.spyOn(GitConeRecordStoreAdapter.prototype, 'pinReadRoot').mockImplementation(async function(this: GitConeRecordStoreAdapter, root) {
+    const release = await pin.call(this, root);
+    acquired.resolve();
+    await resume.promise;
+    return async () => await releasePin(release);
+  });
+  const reading = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities().read();
+  await acquired.promise;
+  const closing = warp.close();
+  resume.resolve();
+  const [observation] = await Promise.all([reading, closing]);
+  expect(await observation.receipt).toMatchObject({ status: 'cancelled' });
+  expect(releasePin).toHaveBeenCalledTimes(1);
 });
 
 it('releases just the completed inventory pin and releases the remaining pin on close', async () => {
