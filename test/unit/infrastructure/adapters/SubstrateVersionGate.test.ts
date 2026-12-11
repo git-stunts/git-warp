@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import { textEncode } from '../../../../src/domain/utils/bytes.ts';
@@ -91,6 +91,21 @@ describe('SubstrateVersionGate', () => {
     expect(history.refs.get(MARKER_REF)).toBe(MARKER_OID);
     expect(history.writes).toBe(1);
     expect(history.blobs.get(MARKER_OID)).toEqual(textEncode(CURRENT_SUBSTRATE_MARKER));
+  });
+
+  it('validates a marker another gate publishes after the initial ref lookup', async () => {
+    const history = new MemorySubstrateHistory();
+    const first = new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC);
+    const second = new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC);
+    vi.spyOn(history, 'readRef').mockImplementationOnce(async () => {
+      await second.ensure('events');
+      return null;
+    });
+
+    await first.ensure('events');
+
+    expect(history.refs.get(MARKER_REF)).toBe(MARKER_OID);
+    expect(history.writes).toBe(1);
   });
 
   it('requires migration for unmarked v18 writer chains before writing a marker', async () => {
