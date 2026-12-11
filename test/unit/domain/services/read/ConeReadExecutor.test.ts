@@ -162,6 +162,33 @@ describe('ConeReadExecutor', () => {
     expect(await cancelled).toMatchObject({ status: 'cancelled', records: 0, bytes: 0 });
   });
 
+  it.each(['property', 'sequence'])('skips the %s decoder when cancellation wins during its record read', async kind => {
+    const { executor, feed, store } = createFixture(grant);
+    feed.append('alice', [new NodeAdd('item', new Dot('alice', 1)), new NodePropSet('item', 'title', 'secret')]);
+    const declaration = { id: 'items.title', version: 1, purpose };
+    const target = Reading.property({ subject: 'item', key: 'title' });
+    const decode = vi.fn((value: ReadingValue) => typeof value === 'string' ? value : null);
+    const question = kind === 'property'
+      ? new WitnessPropertyQuestion(createObserver(declaration, target, decode))
+      : new WitnessSequenceQuestion(createManyObserver(declaration, () => [target], decode));
+    const result = await executor.read({ observer, purpose, question, budget: null });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const readRecords = store.readRecords.bind(store);
+    vi.spyOn(store, 'readRecords').mockImplementation(async (root, keys) => {
+      entered.resolve();
+      await release.promise;
+      return await readRecords(root, keys);
+    });
+    const next = result[Symbol.asyncIterator]().next();
+    await entered.promise;
+    const cancelled = result.cancel();
+    release.resolve();
+    expect(await next).toMatchObject({ done: true });
+    expect(decode).not.toHaveBeenCalled();
+    expect(await cancelled).toMatchObject({ status: 'cancelled', records: 1, bytes: 0 });
+  });
+
   it('keeps the first answer when the next sequence target is denied', async () => {
     const { access, executor, feed } = createFixture(grant);
     feed.append('alice', [new NodeAdd('allowed', new Dot('alice', 1)), new NodePropSet('allowed', 'title', 'first')]);

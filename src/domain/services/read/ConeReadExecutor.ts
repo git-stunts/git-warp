@@ -8,7 +8,6 @@ import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
 import ConeInventoryPager from './ConeInventoryPager.ts';
 import reportUnseenReadDefect from './reportUnseenReadDefect.ts';
-import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import type { OpenCapturedContent } from './ConeContentReader.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
@@ -34,9 +33,8 @@ import ConeCapturedBasisObstruction from '../cone/ConeCapturedBasisObstruction.t
 import ConeWritePremise from '../cone/ConeWritePremise.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeObstruction from '../cone/ConeObstruction.ts';
-import ConeExactReader, { type ExactQuestion } from './ConeExactReader.ts';
+import ConeExactReader from './ConeExactReader.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
-import readingByteSize from './ReadingByteSize.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
 import readQuestionTarget, { type AnswerableQuestion } from './ReadQuestionTarget.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
@@ -87,16 +85,6 @@ type AdmissionRead = {
 
 /** One read access granted, and the session it resumes, if any. */
 type GrantedRead = AdmissionRead & { readonly grant: ReadGrant };
-
-type ExactRun = {
-  readonly openContent: OpenCapturedContent;
-  readonly request: WarpReadRequest;
-  readonly question: ExactQuestion;
-  readonly grant: ReadGrant;
-  readonly cone: ConeLaneBasis;
-  readonly basis: ConeBasis;
-  readonly receipt: ObservationReceipts;
-};
 
 /**
  * Runs one bounded read (#1052). A traversal captures ref metadata before authorization.
@@ -303,10 +291,14 @@ export default class ConeReadExecutor {
     if (pagedQuestion(question)) {
       return this.#pagedExecution({ ...run, question }, opened, retainedRevision);
     }
-    return this.#execution({ ...run, question, ...opened, openContent: (handle) => {
-      if (!this.#openContent) { throw new OpticQuestionError('Content streams are unavailable'); }
-      return this.#openContent(request, handle);
-    } });
+    return ConeExactReader.execution({
+      ...opened, receipt: run.receipt, budget: grant.budget, question,
+      reportDefect: error => reportUnseenReadDefect(this.#logger, request, error),
+      openContent: handle => {
+        if (!this.#openContent) { throw new OpticQuestionError('Content streams are unavailable'); }
+        return this.#openContent(request, handle);
+      },
+    });
   }
 
   async #authorizeWitnessTarget(target: WarpReadRequest) {
@@ -387,53 +379,6 @@ export default class ConeReadExecutor {
       if (cause === null) { throw error; }
       return new OpticObservation(receipt.failed(cause), onSettled);
     }
-  }
-
-  /**
-   * One exact answer: its records are charged before it reads, and its bytes before it is
-   * delivered. Its receipts report the charged bytes, so a cancel that arrives while the
-   * consumer's `next()` is pending reports bytes that were charged but not delivered.
-   */
-  #execution(run: ExactRun): OpticExecution {
-    const { receipt } = run;
-    const cost = ConeExactReader.cost(run.question);
-    let records = 0;
-    let bytes = 0;
-    return {
-      cancelled: () => receipt.cancelled(records, { bytes }),
-      failed: (cause: string) => receipt.failed(cause, { records, bytes }),
-      reportDefect: (error: Error) => { reportUnseenReadDefect(this.#logger, run.request, error); },
-      async *readings(): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
-        if (cost > run.grant.budget.records) {
-          return receipt.exhausted(records);
-        }
-        const reading = await exactReading(run);
-        if (reading instanceof OpticReceipt) { return reading; }
-        records += cost;
-        const answer = ConeExactReader.projectedAnswer(run.question, reading, run.grant.budget.bytes);
-        if (answer === null) { return receipt.exhausted(records); }
-        const size = readingByteSize(answer);
-        if (size > run.grant.budget.bytes) {
-          return receipt.exhausted(records);
-        }
-        // Charged, not yet delivered: the consumer receives the reading at its next `next()`.
-        bytes = size;
-        yield answer;
-        return receipt.completed(records, { bytes });
-      },
-    };
-  }
-
-}
-
-/** The exact answer, or a failed receipt when the store reports a known operational failure. */
-async function exactReading(run: ExactRun): Promise<OpticAnswer | OpticReceipt> {
-  try {
-    return await ConeExactReader.answer(run.question, run);
-  } catch (error) {
-    const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
-    if (cause === null) { throw error; }
-    return run.receipt.failed(cause);
   }
 }
 

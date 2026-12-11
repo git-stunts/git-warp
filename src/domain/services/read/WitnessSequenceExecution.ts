@@ -59,18 +59,24 @@ export default class WitnessSequenceExecution implements OpticExecution {
   }
 
   async #read(target: { readonly subject: string; readonly key: string }, cancelled: () => boolean): Promise<OpticReading | OpticReceipt> {
-    const { request, grant, authorize, question } = this.#run;
+    const { request, authorize } = this.#run;
     const current = await authorize(new WarpReadRequest({ ...request, ...target, witnessScope: null }));
     if (current === null) { return this.failed('witness-target-refused'); }
     if (cancelled()) { return this.cancelled(); }
     const trace = await nodeReading(target.subject, target.key, this.#run);
     this.#records++;
+    if (cancelled()) { return this.cancelled(); }
+    return this.#decode(trace, current.budget.bytes);
+  }
+
+  #decode(trace: OpticReading, targetBytes: number): OpticReading | OpticReceipt {
+    const { question, grant } = this.#run;
     const size = readingByteSize(trace);
-    if (size > Math.min(current.budget.bytes, grant.budget.bytes - this.#traceBytes)) { return this.#exhausted(); }
+    if (size > Math.min(targetBytes, grant.budget.bytes - this.#traceBytes)) { return this.#exhausted(); }
     this.#traceBytes += size;
     const answer = new OpticReading({ ...trace, value: question.project(trace.value) });
     const bytes = readingByteSize(answer);
-    if (bytes > Math.min(current.budget.bytes, grant.budget.bytes - this.#bytes)) { return this.#exhausted(); }
+    if (bytes > Math.min(targetBytes, grant.budget.bytes - this.#bytes)) { return this.#exhausted(); }
     this.#bytes += bytes;
     return answer;
   }

@@ -1,3 +1,8 @@
+import type { OpticExecution } from '../../api/OpticObservation.ts';
+import OpticReceipt from '../../api/OpticReceipt.ts';
+import type ReadBudget from '../../api/ReadBudget.ts';
+import type ObservationReceipts from './ObservationReceipts.ts';
+import readOperationalFailure from './ReadOperationalFailure.ts';
 import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import readingByteSize from './ReadingByteSize.ts';
 import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
@@ -24,6 +29,16 @@ import { edgeVisible } from '../state/StateSerializer.ts';
 /** The question kinds that one exact read answers with exactly one reading. */
 export type ExactQuestion = WitnessPropertyQuestion | ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion;
 
+type ExactRun = {
+  readonly openContent: OpenCapturedContent;
+  readonly reportDefect: (error: Error) => void;
+  readonly question: ExactQuestion;
+  readonly budget: ReadBudget;
+  readonly cone: ConeLaneBasis;
+  readonly basis: ConeBasis;
+  readonly receipt: ObservationReceipts;
+};
+
 const NODE_RECORDS = 1;
 
 /**
@@ -32,6 +47,36 @@ const NODE_RECORDS = 1;
  * in one batch, under the read's fixed basis.
  */
 export default class ConeExactReader {
+  /**
+   * Check the record budget before lookup and charge the records read after a successful lookup.
+   * Cancellation during lookup stops projection. Charge answer bytes before yielding the answer.
+   */
+  static execution(run: ExactRun): OpticExecution {
+    const { receipt } = run;
+    const cost = ConeExactReader.cost(run.question);
+    let records = 0;
+    let bytes = 0;
+    return {
+      cancelled: () => receipt.cancelled(records, { bytes }),
+      failed: (cause: string) => receipt.failed(cause, { records, bytes }),
+      reportDefect: run.reportDefect,
+      async *readings(cancelled): AsyncGenerator<OpticAnswer, OpticReceipt, undefined> {
+        if (cost > run.budget.records) {
+          return receipt.exhausted(records);
+        }
+        const reading = await exactReading(run);
+        if (reading instanceof OpticReceipt) { return reading; }
+        records += cost;
+        if (cancelled()) { return receipt.cancelled(records); }
+        const charged = ConeExactReader.chargedAnswer(run.question, reading, run.budget.bytes);
+        if (charged === null) { return receipt.exhausted(records); }
+        bytes = charged.bytes;
+        yield charged.answer;
+        return receipt.completed(records, { bytes });
+      },
+    };
+  }
+
   /** Whether a question is one this reader answers. */
   static answers(question: OpticQuestion): question is ExactQuestion {
     return question instanceof WitnessPropertyQuestion || question instanceof ContentQuestion || question instanceof NodeQuestion || question instanceof NodePropertyQuestion || question instanceof EdgeQuestion;
@@ -46,8 +91,16 @@ export default class ConeExactReader {
     return NODE_RECORDS;
   }
 
+  /** Admit the stored input before projection and charge the answer before delivery. */
+  private static chargedAnswer(question: ExactQuestion, trace: OpticAnswer, availableBytes: number) {
+    const answer = ConeExactReader.projectedAnswer(question, trace, availableBytes);
+    if (answer === null) { return null; }
+    const bytes = readingByteSize(answer);
+    return bytes > availableBytes ? null : { answer, bytes };
+  }
+
   /** A decoder may inspect its trace only when that trace fits the observer's grant. */
-  static projectedAnswer(question: ExactQuestion, trace: OpticAnswer, availableBytes: number): OpticAnswer | null {
+  private static projectedAnswer(question: ExactQuestion, trace: OpticAnswer, availableBytes: number): OpticAnswer | null {
     if (!(question instanceof WitnessPropertyQuestion)) { return trace; }
     if (!(trace instanceof OpticReading)) { throw new OpticQuestionError('Expected a property trace'); }
     return readingByteSize(trace) > availableBytes ? null : question.project(trace);
@@ -62,6 +115,17 @@ export default class ConeExactReader {
       return await nodeReading(question.subject, question.key, scope);
     }
     return await nodeReading(question.subject, null, scope);
+  }
+}
+
+/** The exact answer, or a failed receipt when the store reports a known operational failure. */
+async function exactReading(run: ExactRun): Promise<OpticAnswer | OpticReceipt> {
+  try {
+    return await ConeExactReader.answer(run.question, run);
+  } catch (error) {
+    const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+    if (cause === null) { throw error; }
+    return run.receipt.failed(cause);
   }
 }
 
