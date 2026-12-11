@@ -1,5 +1,6 @@
 import RetainedReadingCodec from '../infrastructure/adapters/RetainedReadingCodec.ts';
 import RetainedConeRead from '../domain/services/read/RetainedConeRead.ts';
+import type StrandStorePort from '../ports/StrandStorePort.ts';
 import captureGitStrandTraversal from '../infrastructure/adapters/captureGitStrandTraversal.ts';
 import type WarpReadRequest from '../domain/api/WarpReadRequest.ts';
 import createOpaqueId, { type CreateOpaqueId } from '../domain/api/createOpaqueId.ts';
@@ -93,7 +94,7 @@ type WriterHosts = (writer: string) => Promise<RuntimeHostProduct>;
 type OpenedPath = { readonly custody: ObservationCustodyService; readonly path: ConeWritePath };
 
 /** A lane's cone basis, and the release of the storage services opened to read it. */
-type OpenedCone = { readonly basis: ConeLaneBasis; strand(strandId: string): ConeLaneBasis; readStrandRevision(strandId: string, revision: string): Promise<Uint8Array>; release(): Promise<void> };
+type OpenedCone = { readonly basis: ConeLaneBasis; strand(strandId: string): ConeLaneBasis; readonly descriptors: StrandStorePort; release(): Promise<void> };
 
 /**
  * Composes one graph's write path over one opened Git repository. Composing changes nothing
@@ -163,8 +164,7 @@ function composeReaders(fields: {
     strandReads: strandId => new ConeReadExecutor({
       ...sharedRead, strandId, cone: async () => (await readCone()).strand(strandId),
       captureTraversal: async () => await captureGitStrandTraversal({
-        graph, strandId, crypto, history: git.history,
-        readRevision: async revision => await (await readCone()).readStrandRevision(strandId, revision),
+        graph, strandId, crypto, history: git.history, openCone: readCone,
       }),
     }),
   };
@@ -258,7 +258,7 @@ async function openCone(fields: {
   return {
     basis: ConeLaneBasis.ofLane({ lane: graph, store, feed }),
     strand: strandId => openGitStrandReadBasis({ graph, strandId, history: git.history, descriptors: services.strands, store, feed }),
-    readStrandRevision: (strandId, revision) => services.strands.readDescriptorRevision(graph, strandId, revision),
+    descriptors: services.strands,
     release: async () => await services.materializations.close(),
   };
 }

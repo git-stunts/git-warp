@@ -16,19 +16,19 @@ it('resolves the captured descriptor and writer heads after both live refs move'
   const refs = new Map([[descriptorRef, revision], [writerRef, head]]);
   const overlayId = MintId.strand('alice', strandId).encode();
   const descriptor = strandDescriptor(graph, strandId, parent, overlayId);
-  const readRevision = vi.fn(async (id: string) => {
-    expect(id).toBe(revision);
+  const readDescriptorRevision = vi.fn(async () => {
     return new TextEncoder().encode(JSON.stringify(descriptor));
   });
+  const openCone = vi.fn(async () => ({ descriptors: { readDescriptorRevision } }));
   const capture = await captureGitStrandTraversal({
-    graph, strandId, readRevision, crypto: new NodeCryptoAdapter(),
+    graph, strandId, openCone, crypto: new NodeCryptoAdapter(),
     history: { readRef: async () => null, readRefTargets: async () => refs },
   });
-  expect(readRevision).not.toHaveBeenCalled();
+  expect(openCone).not.toHaveBeenCalled();
   refs.set(descriptorRef, '4'.repeat(40));
   refs.set(writerRef, '5'.repeat(40));
   const resolved = await capture.resolve();
-  expect(readRevision).toHaveBeenCalledOnce();
+  expect(readDescriptorRevision).toHaveBeenCalledExactlyOnceWith(graph, strandId, revision);
   expect(resolved.writerTips()).toEqual(new Map([['alice', parent], [overlayId, head]]));
 });
 
@@ -63,10 +63,10 @@ it('selects the nonempty braid pin and rejects a pin that names another strand',
 });
 
 it('refuses a missing descriptor before reading revision payloads', async () => {
-  const readRevision = vi.fn();
+  const openCone = vi.fn();
   await expect(captureGitStrandTraversal({
-    graph: 'events', strandId: 'b'.repeat(64), readRevision, crypto: new NodeCryptoAdapter(),
+    graph: 'events', strandId: 'b'.repeat(64), openCone, crypto: new NodeCryptoAdapter(),
     history: { readRef: async () => null, readRefTargets: async () => new Map() },
   })).rejects.toMatchObject({ code: 'E_STRAND_NOT_FOUND' });
-  expect(readRevision).not.toHaveBeenCalled();
+  expect(openCone).not.toHaveBeenCalled();
 });

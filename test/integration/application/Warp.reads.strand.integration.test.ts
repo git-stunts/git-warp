@@ -1,10 +1,10 @@
 import GitCasStrandStoreAdapter from '../../../src/infrastructure/adapters/GitCasStrandStoreAdapter.ts';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { CompleteCoverage, ObserverIdentity, Optic, Purpose, ReadBudget, TraversalAperture, TraversalDirection, WarpAccessDenied, WarpReadGrant, WarpTraversalReadGrant, type OpticAnswer } from '../../../index.ts';
+import { CompleteCoverage, ContinuedCoverage, PageSize, ObserverIdentity, Optic, Purpose, ReadBudget, TraversalAperture, TraversalDirection, WarpAccessDenied, WarpReadGrant, WarpTraversalReadGrant, type OpticAnswer } from '../../../index.ts';
 import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
 import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
-import { disposeWarpFixtures, open, repository, retained, storedStrand, TestAccess } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, git, open, repository, retained, storedStrand, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -35,6 +35,20 @@ it('reads the issued strand inventory at its pinned parent frontier after the pa
   } finally {
     traps.disarm();
   }
+});
+
+it('drops the pending strand inventory pin when its Warp closes', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(['one', 'two'].map(subject => intent.entity.add({ subject, properties: { title: subject } }))));
+  const strand = issuedStrand(warp, await storedStrand(path, 'inventory'));
+  const query = Optic(strand.forObserver(ObserverIdentity.of('person', 'reader')))
+    .forPurpose(Purpose.of('inventory', 'display', 1)).entities().page(PageSize.of(1));
+  expect(await (await query.read()).receipt).toMatchObject({ coverage: expect.any(ContinuedCoverage) });
+  const pins = () => git(path, ['for-each-ref', '--format=%(refname)', 'refs/warp-local/read-sessions']);
+  expect(pins()).toMatch(/^refs\/warp-local\/read-sessions\//u);
+  await warp.close();
+  expect(pins()).toBe('');
 });
 
 it('binds a denied traversal to strand ref metadata without opening a descriptor', async () => {

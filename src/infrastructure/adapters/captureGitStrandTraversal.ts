@@ -4,6 +4,7 @@ import CapturedConeBasis from '../../domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../../domain/services/cone/ConeBasisHead.ts';
 import StrandTraversalCapture from '../../domain/services/cone/StrandTraversalCapture.ts';
 import { buildStrandPrefix, buildStrandRef, buildStrandWritersPrefix } from '../../domain/utils/RefLayout.ts';
+import type StrandStorePort from '../../ports/StrandStorePort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
 import type { ConeFeedHistory } from './GitConePatchFeedAdapter.ts';
 import { pinnedStrandTips, readStrandBasisDescriptor } from './GitStrandReadBasis.ts';
@@ -14,9 +15,9 @@ export default async function captureGitStrandTraversal(fields: {
   readonly strandId: string;
   readonly history: Pick<ConeFeedHistory, 'readRefTargets'> & { readRef(ref: string): Promise<string | null> };
   readonly crypto: CryptoPort;
-  readonly readRevision: (revision: string) => Promise<Uint8Array>;
+  readonly openCone: () => Promise<{ readonly descriptors: Pick<StrandStorePort, 'readDescriptorRevision'> }>;
 }): Promise<StrandTraversalCapture> {
-  const { graph, strandId, history, crypto, readRevision } = fields;
+  const { graph, strandId, history, crypto, openCone } = fields;
   const seedRevision = await history.readRef(ConeBasisHead.forStrand(graph, strandId).ref());
   const refs = await history.readRefTargets(buildStrandPrefix(graph, strandId));
   const descriptorRef = buildStrandRef(graph, strandId);
@@ -31,7 +32,9 @@ export default async function captureGitStrandTraversal(fields: {
     seedRevision, tips: new Map([...owned, [descriptorRef, revision]]),
   });
   return new StrandTraversalCapture(metadata, async () => {
-    const descriptor = readStrandBasisDescriptor(await readRevision(revision), graph, strandId);
+    const { descriptors } = await openCone();
+    const bytes = await descriptors.readDescriptorRevision(graph, strandId, revision);
+    const descriptor = readStrandBasisDescriptor(bytes, graph, strandId);
     const tips = new Map([...pinnedStrandTips(descriptor), ...owned]);
     return await CapturedConeBasis.of(crypto, graph, { seedRevision, tips });
   });

@@ -43,6 +43,9 @@ export default abstract class ConeRecordStorePort {
   /** Writes `records` over `root`, replacing records at the same keys, and returns the new root. */
   abstract writeRecords(_root: ConeRoot, _records: readonly ConeRecord[]): Promise<ConeRoot>;
 
+  /** Keeps a non-empty records tree reachable until the caller releases this particular pin. */
+  abstract pinReadRoot(root: ConeRoot): Promise<() => Promise<void>>;
+
   /** Reads the basis published under `head`, or null when the clone has none. */
   abstract readBasis(_head: ConeBasisHead): Promise<StoredConeBasis | null>;
 

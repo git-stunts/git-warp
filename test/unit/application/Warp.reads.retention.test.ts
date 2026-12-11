@@ -8,7 +8,7 @@ import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeContendedObstruction from '../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeStoreUnavailableError from '../../../src/domain/errors/ConeStoreUnavailableError.ts';
 import ConeWriteRecovery from '../../../src/domain/services/write/ConeWriteRecovery.ts';
-import { disposeWarpFixtures, open, repository, retained, storedStrand, TestAccess } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, git, open, repository, retained, storedStrand, TestAccess } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(disposeWarpFixtures);
 afterEach(() => vi.restoreAllMocks());
@@ -74,7 +74,8 @@ it('cancels the custody attempt after refused preparation and preserves the next
 });
 
 it('retains successive inventory pages and cancels a third page before delivery', async () => {
-  const warp = await open(await repository());
+  const path = await repository();
+  const warp = await open(path);
   retained(await warp.as('alice').execute(['a', 'b', 'c'].map(subject => intent.entity.add({ subject, properties: { title: subject } }))));
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader')))
     .forPurpose(Purpose.of('tasks', 'display', 1)).entities().page(PageSize.of(1)).withCoordinate();
@@ -84,8 +85,11 @@ it('retains successive inventory pages and cancels a third page before delivery'
   assert(second instanceof CompletedObservationReceipt && second.coverage instanceof ContinuedCoverage);
   expect(second.coordinate).toBeInstanceOf(Coordinate);
   expect(second.coordinate?.toString()).not.toBe(first.coordinate?.toString());
+  const pins = () => git(path, ['for-each-ref', '--format=%(refname)', 'refs/warp-local/read-sessions']);
+  expect(pins()).toMatch(/^refs\/warp-local\/read-sessions\//u);
   const third = await query.resume(second.coverage.continuation).read();
   expect(await third.cancel()).toMatchObject({ status: 'cancelled', records: 0 });
+  expect(pins()).toBe('');
 });
 
 it('settles an empty retained traversal and reports its charged zero when custody refuses the next reservation', async () => {

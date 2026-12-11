@@ -3,8 +3,9 @@ import ReadBudgetError from '../errors/ReadBudgetError.ts';
 /**
  * Finite limits on one read: records it may read, value bytes it may emit, and work it may do. A
  * read checks each reading against `bytes`. It counts the canonical bytes of the reading's present
- * value and of each value its register pluralities carry (the winner and each sibling). Identifiers,
- * keys and the writer lists of a lifecycle plurality are not counted. A read charges the records it
+ * value and of each value its register pluralities carry (the winner and each sibling). Property readings omit identifier and
+ * key bytes, and lifecycle pluralities omit writer lists. Inventory charges the canonical bytes
+ * of the complete admission, including its occurrence, representation, initial properties, origin and ordering. A read charges the records it
  * reads against `records`: a node or property read takes one record, which every budget allows,
  * and an edge read takes up to three. Entity inventory pages charge one unit of work per writer
  * tally or admission index record fetched, including look-ahead. Resumes retain the first grant's limit.
