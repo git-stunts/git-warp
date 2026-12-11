@@ -243,19 +243,7 @@ export default class ConeReadExecutor {
     const { request, question, grant } = run;
     const first = { request, budget: grant.budget, spent: ReadAccounting.NONE };
     if (question instanceof EntityInventoryQuestion) {
-      if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
-      const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
-      const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
-      if (!opened.basis.root.isEmpty()) {
-        try {
-          this.#sessions.holdPin(pager, await opened.cone.reader.pinReadRoot(opened.basis.root));
-        } catch (error) {
-          const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
-          if (cause === null) { throw error; }
-          return run.receipt.failed(cause);
-        }
-      }
-      return new PagerSession({ ...first, cursor: 0, pager }).execution(this.#pageRun({ ...run, question, first: request }));
+      return await this.#firstInventoryPage({ ...run, question }, opened);
     }
     if (question instanceof EdgesAroundQuestion) {
       const pager = new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
@@ -269,6 +257,29 @@ export default class ConeReadExecutor {
       if (!this.#openContent) { throw new OpticQuestionError('Content streams are unavailable'); }
       return this.#openContent(request, handle);
     } });
+  }
+
+  async #firstInventoryPage(run: GrantedRead & { readonly question: EntityInventoryQuestion }, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<OpticExecution | OpticReceipt> {
+    if (!this.#createId) { throw new OpticQuestionError('Inventory identity provider is unavailable'); }
+    const { request, question, grant } = run;
+    const cursor = new MeteredAdmissionInventory(opened.cone.reader, opened.basis);
+    const pager = new ConeInventoryPager(cursor, request.graph, this.#createId);
+    const failure = await this.#pinInventory(pager, opened);
+    if (failure !== null) { return run.receipt.failed(failure); }
+    const session = new PagerSession({ request, budget: grant.budget, spent: ReadAccounting.NONE, cursor: 0, pager });
+    return session.execution(this.#pageRun({ ...run, question, first: request }));
+  }
+
+  async #pinInventory(pager: ConeInventoryPager, opened: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<string | null> {
+    if (opened.basis.root.isEmpty()) { return null; }
+    try {
+      this.#sessions.holdPin(pager, await opened.cone.reader.pinReadRoot(opened.basis.root));
+      return null;
+    } catch (error) {
+      const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+      if (cause === null) { throw error; }
+      return cause;
+    }
   }
 
   /** What one page needs under `grant`, the grant access gave this read: the first one, or a resume's new one. */
