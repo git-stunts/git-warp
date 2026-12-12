@@ -171,9 +171,7 @@ function runPrePushHook(options: RunPrePushOptions = {}) {
     timeout: 5000,
   });
 
-  if (result.error) {
-    throw result.error;
-  }
+  expect(result.error).toBeUndefined();
 
   return {
     status: result.status,

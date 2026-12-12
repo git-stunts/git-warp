@@ -2,13 +2,18 @@
 # ═══════════════════════════════════════════════════════════════════════════
 # IRONCLAD M9 — pre-push gate
 #
-# Static gates plus one advisory link check in parallel, then unit tests.
-# This is the last local line of defense before CI.
+# Default push: runs Gate P only (outgoing machine-local path scan) so
+# irreversible path leaks cannot reach a remote, while CI and the GitHub
+# merge queue enforce the full static and test firewall.
+#
+# Opt-in full local firewall: set WARP_FULL_PUSH=1 (or true) to run Gate 0
+# (optional link check), Gates 1-8 in parallel, and Gate 9 (Docker unit
+# tests, unless WARP_QUICK_PUSH=1 or true).
 # ═══════════════════════════════════════════════════════════════════════════
 set -e
 
 clear_git_repository_environment() {
-  git_local_env_vars="$(git rev-parse --local-env-vars 2>/dev/null)"
+  git_local_env_vars="$(git rev-parse --local-env-vars 2>/dev/null || true)"
   for git_local_env_var in $git_local_env_vars; do
     unset "$git_local_env_var"
   done
@@ -19,7 +24,7 @@ clear_git_repository_environment() {
 clear_git_repository_environment
 echo "pre-push: cleared inherited Git repository environment"
 
-ROOT="$(git rev-parse --show-toplevel 2>/dev/null)"
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 if [ -z "$ROOT" ]; then
   echo "pre-push: unable to locate repo root" >&2
   exit 1
@@ -33,6 +38,16 @@ cat > "$PUSH_INPUT"
 
 echo "[Gate P] Scanning exact outgoing Git objects for machine-local paths..."
 node scripts/check-machine-local-paths.ts --pre-push "$REMOTE_NAME" < "$PUSH_INPUT"
+
+FULL=0
+if [ "${WARP_FULL_PUSH:-}" = "1" ] || [ "${WARP_FULL_PUSH:-}" = "true" ]; then
+  FULL=1
+fi
+
+if [ "$FULL" != "1" ]; then
+  echo "[Gate P] Outgoing objects clean. Push authorized (CI enforces static and test gates; set WARP_FULL_PUSH=1 for full local firewall)."
+  exit 0
+fi
 
 command_exists() {
   launcher="$1"
@@ -62,7 +77,7 @@ LINKCHECK_LAUNCHER="${WARP_LINKCHECK_LAUNCHER:-}"
 
 # ── Quick mode: skip unit tests when WARP_QUICK_PUSH=1 or true ──────────
 QUICK=0
-if [ "$WARP_QUICK_PUSH" = "1" ] || [ "$WARP_QUICK_PUSH" = "true" ]; then
+if [ "${WARP_QUICK_PUSH:-}" = "1" ] || [ "${WARP_QUICK_PUSH:-}" = "true" ]; then
   QUICK=1
   echo "WARP_QUICK_PUSH: quick mode active — Gate 9 (unit tests) will be skipped"
 fi
