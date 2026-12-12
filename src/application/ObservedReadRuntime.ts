@@ -10,6 +10,7 @@ import type ObservedWarp from './ObservedWarp.ts';
 
 /** A question `OpticQuery` built and checked. */
 export type ObservedQuestion = {
+  readonly retention?: 'coordinate';
   readonly purpose: Purpose;
   readonly budget: ReadBudget | null;
   readonly question: OpticQuestion;
@@ -33,5 +34,5 @@ export async function askObservedRead(view: ObservedView, asked: ObservedQuestio
   if (backend === undefined) {
     throw new OpticError('Optic requires a handle from forObserver', { code: 'E_OPTIC_VIEW' });
   }
-  return await backend({ observer: view.observer, purpose: asked.purpose, budget: asked.budget, question: asked.question, continuation: asked.continuation ?? null });
+  return await backend({ ...asked, observer: view.observer, continuation: asked.continuation ?? null });
 }

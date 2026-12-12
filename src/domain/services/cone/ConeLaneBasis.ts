@@ -87,6 +87,12 @@ export default class ConeLaneBasis {
     return (await this.refresh()).settled();
   }
 
+  /** Stores the exact authorized basis for custody even if its publication lost a race. */
+  async storedCapture(capture: CapturedConeBasis): Promise<StoredConeBasis | ConeObstruction> {
+    const basis = await this.advanceCaptured(capture);
+    return basis instanceof ConeObstruction ? basis : await this.#store.storeBasis(basis);
+  }
+
   /** Advances to a traversal's captured metadata without refreshing its tips. */
   async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
     return await this.#ingest.advanceCaptured(capture);

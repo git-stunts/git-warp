@@ -19,6 +19,7 @@ import OpticQuestionError from '../domain/errors/OpticQuestionError.ts';
 import { askObservedRead, type ObservedView } from './ObservedReadRuntime.ts';
 
 type QueryFields = {
+  readonly retention?: 'coordinate';
   readonly view: ObservedView;
   readonly purpose: Purpose | null;
   readonly budget: ReadBudget | null;
@@ -53,6 +54,11 @@ export default class OpticQuery {
       });
     }
     return new OpticQuery({ ...this.#fields, budget });
+  }
+
+  /** Asks custody to retain the evidence and issue a Coordinate on completion. */
+  withCoordinate(): OpticQuery {
+    return new OpticQuery({ ...this.#fields, retention: 'coordinate' });
   }
 
   entities(): OpticQuery {
@@ -142,6 +148,6 @@ export default class OpticQuery {
     if (question === null) {
       throw new OpticQuestionError('A read needs a question');
     }
-    return await askObservedRead(view, { purpose, budget, question, continuation: continuation ?? null });
+    return await askObservedRead(view, { purpose, budget, question, continuation: continuation ?? null, ...(this.#fields.retention && { retention: this.#fields.retention }) });
   }
 }
