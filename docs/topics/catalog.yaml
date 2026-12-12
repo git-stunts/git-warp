@@ -100,14 +100,6 @@ pages:
     source: .github/workflows/scale.yml
     freshness: source-cited
 
-  - path: docs/operations/session-event-conformance.md
-    title: "Session-event consumer conformance"
-    type: operator-guide
-    audience: integrators
-    source: CHANGELOG.md
-    freshness: release-gated
-    notes: v21 retired the public conformance proof and preserves its identity rules.
-
   - path: docs/topics/README.md
     title: "Topics"
     type: reference
@@ -157,13 +149,6 @@ pages:
     source: src/domain/services/OpStrategies.ts
     freshness: source-cited
 
-  - path: docs/topics/entity-admission-inventory.md
-    title: "Entity admission inventory"
-    type: reference
-    audience: integrators
-    source: src/application/RuntimeEntityAdmissionInventory.ts
-    freshness: source-cited
-
   - path: docs/topics/getting-started.md
     title: "Getting Started"
     type: tutorial
@@ -192,13 +177,6 @@ pages:
     source: src/domain/services/cone/ConeDotLedger.ts
     freshness: source-cited
 
-  - path: docs/topics/observers.md
-    title: "Observers"
-    type: how-to
-    audience: application-developers
-    source: src/domain/WarpWorldline.ts
-    freshness: source-cited
-
   - path: docs/topics/optic-reads.md
     title: "Optic reads"
     type: reference
@@ -211,13 +189,6 @@ pages:
     type: explanation
     audience: contributors
     source: src/domain/services/cone/ConeEvictedValue.ts
-    freshness: source-cited
-
-  - path: docs/topics/querying.md
-    title: "Querying"
-    type: how-to
-    audience: application-developers
-    source: src/domain/api/Lane.ts
     freshness: source-cited
 
   - path: docs/topics/reference.md
@@ -268,21 +239,6 @@ pages:
     audience: operators
     source: bin/cli/commands/doctor/codes.ts
     freshness: source-cited
-
-  - path: docs/topics/unmaterialized-intents.md
-    title: "Unmaterialized intents"
-    type: explanation
-    audience: integrators
-    source: src/domain/admission/AdmissionOutcome.ts
-    freshness: source-cited
-
-  - path: docs/topics/v19-1-performance-architecture-witness.md
-    title: "v19.1.0 release witness: bounded tries and compound admission"
-    type: release-history
-    audience: contributors
-    source: benchmarks/v19/README.md
-    freshness: release-gated
-    notes: Historical release evidence retained for the topic router.
 
   - path: docs/topics/vocabulary.generated.md
     title: "Public Vocabulary"
