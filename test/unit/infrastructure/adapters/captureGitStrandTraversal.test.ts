@@ -62,6 +62,43 @@ it('selects the nonempty braid pin and rejects a pin that names another strand',
   expect(() => readStrandBasisDescriptor(clipped, graph, id)).toThrow(expect.objectContaining({ code: 'E_STRAND_CONE_CEILING' }));
 });
 
+it('rejects self-braids, malformed braid headPatchSha values, and invalid base frontier entries', () => {
+  const graph = 'events';
+  const id = 'b'.repeat(64);
+  const braidId = 'c'.repeat(64);
+  const parent = '3'.repeat(40);
+  const sha256Head = 'a'.repeat(64);
+  const descriptor = strandDescriptor(graph, id, parent, MintId.strand('alice', id).encode());
+  const encode = (value: object) => new TextEncoder().encode(JSON.stringify(value));
+  const validOverlay = { strandId: braidId, overlayId: MintId.strand('bob', braidId).encode(), kind: 'patch-log', headPatchSha: sha256Head, patchCount: 1 };
+  expect(pinnedStrandTips(readStrandBasisDescriptor(encode({ ...descriptor, braid: { readOverlays: [validOverlay] } }), graph, id)))
+    .toEqual(new Map([['alice', parent], [validOverlay.overlayId, sha256Head]]));
+
+  const selfBraid = encode({
+    ...descriptor,
+    braid: { readOverlays: [{ strandId: id, overlayId: MintId.strand('bob', id).encode(), kind: 'patch-log', headPatchSha: null, patchCount: 0 }] },
+  });
+  expect(() => pinnedStrandTips(readStrandBasisDescriptor(selfBraid, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+
+  const omittedHead = encode({
+    ...descriptor,
+    braid: { readOverlays: [{ strandId: braidId, overlayId: MintId.strand('bob', braidId).encode(), kind: 'patch-log', patchCount: 0 }] },
+  });
+  expect(() => pinnedStrandTips(readStrandBasisDescriptor(omittedHead, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+
+  for (const badSha of ['', 'not-an-oid', 'A'.repeat(40)]) {
+    const badBraid = encode({ ...descriptor, braid: { readOverlays: [{ ...validOverlay, headPatchSha: badSha }] } });
+    expect(() => pinnedStrandTips(readStrandBasisDescriptor(badBraid, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+    const badBase = encode({ ...descriptor, baseObservation: { ...descriptor.baseObservation, frontier: { alice: badSha } } });
+    expect(() => pinnedStrandTips(readStrandBasisDescriptor(badBase, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+  }
+
+  for (const badWriter of ['', MintId.strand('alice', braidId).encode()]) {
+    const badBaseWriter = encode({ ...descriptor, baseObservation: { ...descriptor.baseObservation, frontier: { [badWriter]: parent } } });
+    expect(() => pinnedStrandTips(readStrandBasisDescriptor(badBaseWriter, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+  }
+});
+
 it('refuses a missing descriptor before reading revision payloads', async () => {
   const openCone = vi.fn();
   await expect(captureGitStrandTraversal({

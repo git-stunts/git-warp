@@ -287,3 +287,8 @@ export function boundRaces(core: ObservationReceiptCore): string {
 export async function storedStrand(path: string, name: string): Promise<string> {
   return await withReader(path, async host => (await host.createStrand({ strandId: name })).strandId);
 }
+
+/** Runs a strand management operation on the fixture repository. */
+export async function withStrandHost<T>(path: string, run: (host: RuntimeHostProduct) => Promise<T>): Promise<T> {
+  return await withReader(path, run);
+}

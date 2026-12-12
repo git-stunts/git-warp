@@ -24,6 +24,7 @@ import type { PatchOp } from '../../../../../src/domain/types/ops/unions.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
+import ConeBasisScope from '../../../../../src/domain/services/cone/ConeBasisScope.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import LaneConeScope from '../../../../../src/domain/services/cone/LaneConeScope.ts';
 import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
@@ -120,6 +121,38 @@ describe('ConeIngest.advance', () => {
     const { store, feed } = fixture();
     expect(() => new ConeIngest({ store, feed, scope: new LaneConeScope(LANE), attempts: 0 })).toThrow('at least one attempt');
   });
+
+  it('re-seeds and publishes over a stored basis when a previously folded writer leaves the scope tips', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryFeed();
+    const w1 = feed.append('w1', [new NodeAdd('kept', new Dot('w1', 1))]);
+    const w2 = feed.append('w2', [new NodeAdd('removed', new Dot('w2', 1))]);
+    let currentTips = new Map([['w1', w1.sha], ['w2', w2.sha]]);
+    const scope = new (class extends ConeBasisScope {
+      readonly head = HEAD_OF_LANE;
+      override tips(): Promise<ReadonlyMap<string, string>> { return Promise.resolve(new Map(currentTips)); }
+      override seed(): Promise<ConeBasis> { return Promise.resolve(ConeBasis.empty()); }
+    })();
+    const ingest = new ConeIngest({ store, feed, scope });
+    expect(await ingest.advance()).toBeInstanceOf(ConeIngestAdvanced);
+
+    currentTips = new Map([['w1', w1.sha]]);
+    const rebuilt = await ingest.advance();
+    expect(rebuilt).toBeInstanceOf(ConeIngestAdvanced);
+    const storedAfterDrop = await store.readBasis(HEAD_OF_LANE);
+    expect(storedAfterDrop?.basis.frontier.position('w2')).toBeNull();
+    const reader = new ConeReader(store);
+    expect((await reader.node(storedAfterDrop?.basis.root ?? ConeBasis.empty().root, 'kept')).isAlive()).toBe(true);
+    expect((await reader.node(storedAfterDrop?.basis.root ?? ConeBasis.empty().root, 'removed')).isAlive()).toBe(false);
+
+    currentTips = new Map();
+    const cleared = await ingest.advance();
+    expect(cleared).toBeInstanceOf(ConeIngestAdvanced);
+    const storedEmpty = await store.readBasis(HEAD_OF_LANE);
+    expect(storedEmpty?.basis.frontier.writerCount).toBe(0);
+    expect((await reader.node(storedEmpty?.basis.root ?? ConeBasis.empty().root, 'kept')).isAlive()).toBe(false);
+    expect(await ingest.advance()).toBeInstanceOf(ConeIngestCurrent);
+  });
 });
 
 describe('ConeIngest.advanceCaptured', () => {
@@ -178,6 +211,35 @@ describe('ConeIngest.advanceCaptured', () => {
     expect(outcome instanceof ConeCapturedBasisObstruction ? outcome.describe() : null)
       .toBe('The authorized basis could not be reconstructed');
     expect(await store.readBasis(HEAD_OF_LANE)).toBe(published);
+  });
+
+  it('rebuilds from empty and publishes over a stale seed when a writer is absent from the captured tips', async () => {
+    const { store, feed, ingest } = fixture();
+    const w1 = feed.append('w1', [new NodeAdd('kept', new Dot('w1', 1))]);
+    feed.append('w2', [new NodeAdd('removed', new Dot('w2', 1))]);
+    await ingest.advance();
+    const stale = await store.readBasis(HEAD_OF_LANE);
+    const reduced = await CapturedConeBasis.of(new NodeCryptoAdapter(), LANE, {
+      seedRevision: stale?.revision ?? null,
+      tips: new Map([['w1', w1.sha]]),
+    });
+    const outcome = await ingest.advanceCaptured(reduced);
+    expect(outcome).toBeInstanceOf(ConeBasis);
+    const reader = new ConeReader(store);
+    const keptBasis = outcome instanceof ConeBasis ? outcome : ConeBasis.empty();
+    expect(keptBasis.frontier.position('w2')).toBeNull();
+    expect((await reader.node(keptBasis.root, 'kept')).isAlive()).toBe(true);
+    expect((await reader.node(keptBasis.root, 'removed')).isAlive()).toBe(false);
+    const afterReduced = await store.readBasis(HEAD_OF_LANE);
+    expect(afterReduced?.basis.frontier.position('w2')).toBeNull();
+
+    const emptyCapture = await CapturedConeBasis.of(new NodeCryptoAdapter(), LANE, {
+      seedRevision: afterReduced?.revision ?? null,
+      tips: new Map(),
+    });
+    const emptyOutcome = await ingest.advanceCaptured(emptyCapture);
+    expect(emptyOutcome).toBeInstanceOf(ConeBasis);
+    expect((await store.readBasis(HEAD_OF_LANE))?.basis.frontier.writerCount).toBe(0);
   });
 });
 
