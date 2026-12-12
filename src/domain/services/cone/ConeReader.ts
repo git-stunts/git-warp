@@ -36,6 +36,10 @@ export default class ConeReader {
     this.#selection = new ConeSelectionReader(store);
   }
 
+  walkFamily(root: ConeRoot, family: 'node' | 'edge', charge: () => boolean) {
+    return this.#store.walkFamily(root, family, charge);
+  }
+
   pinReadRoot(root: ConeRoot): Promise<() => Promise<void>> {
     return this.#store.pinReadRoot(root);
   }

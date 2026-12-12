@@ -1,3 +1,4 @@
+import { retainedEntry, retainedName, type RetainedEntry } from './GitRetainedConeEntry.ts';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../domain/errors/ConeStoreUnavailableError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
@@ -15,7 +16,7 @@ import { drawEntropy } from '../../domain/utils/EntropyDraw.ts';
 import { hexEncode, textDecode, textEncode } from '../../domain/utils/bytes.ts';
 import { buildConeRetainedRef } from '../../domain/utils/ConeRefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
-import ConeRecordStorePort from '../../ports/ConeRecordStorePort.ts';
+import ConeRecordStorePort, { type ConeRecordWalk, type ConeWitnessFamily } from '../../ports/ConeRecordStorePort.ts';
 import type RandomPort from '../../ports/RandomPort.ts';
 import ConeFrontierCborCodec from './ConeFrontierCborCodec.ts';
 import ConeRecordCborCodec from './ConeRecordCborCodec.ts';
@@ -77,12 +78,10 @@ export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 7: 16-way rou
 /** Captured bases a clone keeps reachable under its retained ref, most recent first to survive. */
 export const CONE_RETAINED_BASES = 64;
 const RETAINED_DIRECTORY = 'r';
-const RETAINED_SEQUENCE_DIGITS = 12;
 const RETAIN_ATTEMPTS = 4;
 /** `git cat-file -e` exits 1, and prints nothing, only for an object that is not there. */
 const ABSENT_OBJECT_EXIT_CODE = 1;
 
-type RetainedEntry = { readonly sequence: number; readonly revision: string };
 /** Where a basis tree was found: the ref that names it and its lane. */
 type BasisLocation = { readonly ref: string; readonly lane: string };
 
@@ -158,6 +157,16 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
 
   override recordLayout(): string {
     return CONE_TRIE_LAYOUT;
+  }
+
+  override async *walkFamily(root: ConeRoot, family: ConeWitnessFamily, charge: () => boolean): ConeRecordWalk {
+    if (root.isEmpty()) { return 'complete'; }
+    if (!charge()) { return 'exhausted'; }
+    const directory = (await this.#familiesOf(root)).get(FAMILY_DIRECTORIES[family]);
+    if (directory === undefined) { return 'complete'; }
+    return yield* this.#trie.walkRecords(directory, family, {
+      charge, readRecord: async oid => this.#records.decode(await this.#history.readBlob(oid)),
+    });
   }
 
   override async readRecords(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
@@ -474,22 +483,6 @@ function layoutUnsupported(head: BasisLocation, marker: string | null): ConeReco
     + 'delete it to rebuild it from the writer chains',
     { code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { lane: head.lane, ref: head.ref, layout: marker ?? '(unmarked)' } },
   );
-}
-
-function retainedName(sequence: number, revision: string): string {
-  return `${String(sequence).padStart(RETAINED_SEQUENCE_DIGITS, '0')}-${revision}`;
-}
-
-/** A retained entry named `<sequence>-<tree id>` and naming that tree, or a corrupt-store failure. */
-function retainedEntry(entry: GitTreeObjectEntry): RetainedEntry {
-  const separator = entry.name.indexOf('-');
-  const sequence = Number(entry.name.slice(0, separator));
-  const wellFormed = separator === RETAINED_SEQUENCE_DIGITS && Number.isSafeInteger(sequence)
-    && entry.name.slice(separator + 1) === entry.oid && entry.type === 'tree';
-  if (!wellFormed) {
-    throw new ConeRecordError('Retained cone basis entry is malformed', { code: 'E_CONE_RECORD_CORRUPT', context: { name: entry.name } });
-  }
-  return { sequence, revision: entry.oid };
 }
 
 function uniqueKeys(keys: readonly ConeRecordKey[]): ConeRecordKey[] {

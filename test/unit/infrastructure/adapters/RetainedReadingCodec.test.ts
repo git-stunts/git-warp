@@ -2,6 +2,7 @@ import { AssetHandle } from '@git-stunts/git-cas';
 import ContentAttachment from '../../../../src/domain/api/ContentAttachment.ts';
 import ContentOwner from '../../../../src/domain/api/ContentOwner.ts';
 import ConcurrentValue from '../../../../src/domain/api/ConcurrentValue.ts';
+import FoldReading from '../../../../src/domain/api/FoldReading.ts';
 import EntityAdmission from '../../../../src/domain/api/EntityAdmission.ts';
 import LifecyclePlurality from '../../../../src/domain/api/LifecyclePlurality.ts';
 import OpticContentReading from '../../../../src/domain/api/OpticContentReading.ts';
@@ -15,6 +16,13 @@ import OpticReading from '../../../../src/domain/api/OpticReading.ts';
 import ImmutableBytes from '../../../../src/domain/services/snapshot/ImmutableBytes.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../../src/application/RuntimeHostNodeDefaults.ts';
 import RetainedReadingCodec from '../../../../src/infrastructure/adapters/RetainedReadingCodec.ts';
+
+it('retains the projected fold bytes through its codec', () => {
+  const codec = getDefaultRuntimeHostNodePorts().codec;
+  const retained = new RetainedReadingCodec(codec);
+  const bytes = new Uint8Array([2, 4, 8]);
+  expect(codec.decode(retained.encode(new FoldReading(new ImmutableBytes(bytes))))).toEqual({ value: bytes });
+});
 
 it('retains nested binary values distinctly from records of numbered keys', () => {
   const codec = getDefaultRuntimeHostNodePorts().codec;

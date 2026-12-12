@@ -7,6 +7,9 @@ import type ConeRecordSnapshot from '../domain/services/cone/ConeRecordSnapshot.
 import type ConeRoot from '../domain/services/cone/ConeRoot.ts';
 import type StoredConeBasis from '../domain/services/cone/StoredConeBasis.ts';
 
+export type ConeWitnessFamily = 'node' | 'edge';
+export type ConeRecordWalk = AsyncGenerator<ConeRecord, 'complete' | 'exhausted', undefined>;
+
 /**
  * Storage boundary for cone records and the clone-local cone basis (#1039).
  *
@@ -23,6 +26,9 @@ export default abstract class ConeRecordStorePort {
    * depends on the layout (#815).
    */
   abstract recordLayout(): string;
+
+  /** Pulls one immutable family in route order. Directory and record access each require a charge. */
+  abstract walkFamily(_root: ConeRoot, _family: ConeWitnessFamily, _charge: () => boolean): ConeRecordWalk;
 
   /** Reads the records stored at `keys` under `root`; absent keys are simply missing. */
   abstract readRecords(_root: ConeRoot, _keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot>;

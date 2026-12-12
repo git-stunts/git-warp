@@ -1,3 +1,4 @@
+import FoldReading from '../../api/FoldReading.ts';
 import EntityAdmission from '../../api/EntityAdmission.ts';
 import OpticContentReading from '../../api/OpticContentReading.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
@@ -17,6 +18,7 @@ import ImmutableBytes from '../snapshot/ImmutableBytes.ts';
  * occurrence and subject identifiers, ordering metadata and initial properties.
  */
 export default function readingByteSize(reading: OpticAnswer): number {
+  if (reading instanceof FoldReading) { return valueByteLength(reading.value); }
   if (reading instanceof EntityAdmission) {
     const { occurrence, representation, initialProperties, origin, ordering } = reading;
     return valueByteLength({ occurrence, representation, initialProperties, origin, ordering });
@@ -45,7 +47,7 @@ function isOpticValueArray(value: OpticValue | null): value is readonly OpticVal
   return Array.isArray(value);
 }
 
-function valueByteLength(value: OpticValue | null): number {
+export function valueByteLength(value: OpticValue | null): number {
   if (value instanceof ImmutableBytes) {
     return value.length;
   }

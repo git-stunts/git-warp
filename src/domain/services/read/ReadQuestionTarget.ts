@@ -1,3 +1,6 @@
+import StructuralObserver from '../../api/StructuralObserver.ts';
+import WitnessSequenceQuestion from '../../api/WitnessSequenceQuestion.ts';
+import WitnessPropertyQuestion from '../../api/WitnessPropertyQuestion.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import ContentQuestion from '../../api/ContentQuestion.ts';
 import EdgeQuestion from '../../api/EdgeQuestion.ts';
@@ -17,7 +20,7 @@ export type ReadQuestionTarget = {
 };
 
 /** A question the cone read executor answers. */
-export type AnswerableQuestion = EntityInventoryQuestion | ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
+export type AnswerableQuestion = StructuralObserver | WitnessSequenceQuestion | WitnessPropertyQuestion | EntityInventoryQuestion | ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
 
 /**
  * The target an answerable question names. An edges-around question names only its centre
@@ -29,8 +32,8 @@ export default function readQuestionTarget(question: AnswerableQuestion): ReadQu
 }
 
 function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): ReadQuestionTarget {
-  if (question instanceof EntityInventoryQuestion) { return { subject: null, key: null, edge: null, aperture: null }; }
-  if (question instanceof NodePropertyQuestion) {
+  if (graphWide(question)) { return { subject: null, key: null, edge: null, aperture: null }; }
+  if (propertyTarget(question)) {
     return { subject: question.subject, key: question.key, edge: null, aperture: null };
   }
   if (question instanceof TraversalQuestion) {
@@ -40,4 +43,12 @@ function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): 
     return { subject: null, key: null, edge: { from: question.from, to: question.to, label: question.label }, aperture: null };
   }
   return { subject: question.subject, key: null, edge: null, aperture: null };
+}
+
+function graphWide(question: AnswerableQuestion): question is StructuralObserver | EntityInventoryQuestion | WitnessSequenceQuestion {
+  return question instanceof StructuralObserver || question instanceof EntityInventoryQuestion || question instanceof WitnessSequenceQuestion;
+}
+
+function propertyTarget(question: AnswerableQuestion): question is NodePropertyQuestion | WitnessPropertyQuestion {
+  return question instanceof NodePropertyQuestion || question instanceof WitnessPropertyQuestion;
 }

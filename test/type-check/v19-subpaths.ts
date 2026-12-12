@@ -8,6 +8,7 @@
 import {
   Optic as publicOptic,
   EntityAdmission,
+  FoldReading,
   OpticContentReading,
   OpticEdgeReading,
   OpticReading,
@@ -57,6 +58,9 @@ for await (const answer of contentRead) {
   } else if (answer instanceof EntityAdmission) {
     const id: string = answer.occurrence.id;
     void id;
+  } else if (answer instanceof FoldReading) {
+    const emission: FoldReading['value'] = answer.value;
+    void emission;
   } else {
     const exhaustive: never = answer;
     void exhaustive;

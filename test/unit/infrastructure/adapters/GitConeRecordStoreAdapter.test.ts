@@ -85,6 +85,44 @@ async function pathOf(plumbing: Plumbing, root: ConeRoot, key: ConeRecordKey): P
 }
 
 describe('GitConeRecordStoreAdapter', () => {
+  it('walks one witness family and completes an absent family without opening a blob', async () => {
+    const { store, history } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('a')]);
+    const blobs = vi.spyOn(history, 'readBlob');
+    const charge = vi.fn(() => true);
+    expect(await store.walkFamily(ConeRoot.empty(), 'node', charge).next()).toEqual({ done: true, value: 'complete' });
+    expect(charge).not.toHaveBeenCalled();
+    expect(await store.walkFamily(root, 'edge', charge).next()).toEqual({ done: true, value: 'complete' });
+    expect(blobs).not.toHaveBeenCalled();
+    const nodes = store.walkFamily(root, 'node', charge);
+    expect(await nodes.next()).toEqual({ done: false, value: node('a') });
+    expect(await nodes.next()).toEqual({ done: true, value: 'complete' });
+    expect(blobs).toHaveBeenCalledOnce();
+  });
+
+  it.each([0, 1, 2])('stops the witness walk before the first uncharged read with %i units', async allowance => {
+    const { store, history } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('a')]);
+    const trees = vi.spyOn(history, 'readTreeObjectEntries');
+    const blobs = vi.spyOn(history, 'readBlob');
+    let spent = 0;
+    const walk = store.walkFamily(root, 'node', () => spent++ < allowance);
+    expect(await walk.next()).toEqual({ done: true, value: 'exhausted' });
+    expect(trees).toHaveBeenCalledTimes(allowance);
+    expect(blobs).not.toHaveBeenCalled();
+  });
+
+  it.each(['family', 'route'])('refuses a real record stored at the wrong witness %s', async mismatch => {
+    const { store, history, plumbing } = await fixture();
+    const original = await store.writeRecords(ConeRoot.empty(), [node('a')]);
+    const blob = (await plumbing.execute({ args: ['rev-parse', original.revision() + ':' + await pathOf(plumbing, original, node('a').key())] })).trim();
+    const route = node(mismatch === 'route' ? 'b' : 'a').key().route;
+    const directory = await history.writeTree([`100644 blob ${blob}\t${route}`]);
+    const family = mismatch === 'family' ? 'edge' : 'node';
+    const root = ConeRoot.at(await history.writeTree([`040000 tree ${directory}\t${family === 'edge' ? 'e' : 'n'}`]));
+    await expect(store.walkFamily(root, family, () => true).next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
+  });
+
   it('releases only the requesting inventory session ref when two sessions pin the same root', async () => {
     const { plumbing, store } = await fixture();
     const root = await store.writeRecords(ConeRoot.empty(), [node('item')]);

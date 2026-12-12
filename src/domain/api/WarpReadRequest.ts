@@ -1,3 +1,4 @@
+import ObserverProjection from '../services/query/ObserverProjection.ts';
 import { requireStrandId } from '../crdt/StrandId.ts';
 import EntityInventoryQuestion from './EntityInventoryQuestion.ts';
 import WarpReadRequestError from '../errors/WarpReadRequestError.ts';
@@ -8,6 +9,8 @@ import ReadBudget from './ReadBudget.ts';
 import TraversalAperture from './TraversalAperture.ts';
 
 type WarpReadRequestFields = {
+  readonly projection?: ObserverProjection | null;
+  readonly witnessScope?: 'sequence' | 'fold' | null;
   readonly retention?: 'coordinate' | null;
   readonly strandId?: string | null;
   readonly contentId?: string | null;
@@ -82,11 +85,24 @@ function validateScope(observer: ObserverIdentity, purpose: Purpose, budget: Rea
   }
 }
 
+function graphWide(fields: WarpReadRequestFields): boolean {
+  return fields.question === EntityInventoryQuestion.NAME || fields.witnessScope === 'sequence' || fields.witnessScope === 'fold';
+}
+
+function witnessProjection(fields: WarpReadRequestFields) {
+  const scope = fields.witnessScope ?? null;
+  const projection = fields.projection ?? null;
+  if ((scope === 'fold') !== (projection instanceof ObserverProjection)) {
+    throw new WarpReadRequestError('A structural fold must declare its projection to access policy');
+  }
+  return { scope, projection };
+}
+
 function validateFields(fields: WarpReadRequestFields, edge: EdgeIntentFields | null): void {
   validateIdentifiers(fields.graph, fields.question);
-  if (fields.question === EntityInventoryQuestion.NAME) {
+  if (graphWide(fields)) {
     if (fields.subject !== null || fields.key !== null || edge !== null) {
-      throw new WarpReadRequestError('An entity inventory request covers its graph and names no node, edge or property');
+      throw new WarpReadRequestError('A graph-wide request names no node, edge or property');
     }
   } else {
     validateTarget(fields.subject, edge);
@@ -124,10 +140,16 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
  * (`edge.presence/v1`) discloses whether both endpoints are alive. A traversal question
  * (`node.traverse/v1`) names its origin as `subject` and its whole `aperture`: the origin,
  * `maxDepth`, direction and labels. Its `revision` identifies the exact writer tips captured from ref
- * metadata. Resumed pages present the same revision for authorization. A port decides on
- * `question` as well as on the target.
+ * metadata. Resumed pages present the same revision for authorization. A witness sequence
+ * (`witnessScope: 'sequence'`) is authorized once at admission and again for each exact
+ * `(subject, key)` target before storage access. A structural fold (`witnessScope: 'fold'`)
+ * presents its `projection` at admission and currently requires an unrestricted subject match
+ * (`match` equal to `'*'` or containing `'*'`); structurally restricted folds fail closed before
+ * storage access (#1442, #1468). A port decides on `question` as well as on the target.
  */
 export default class WarpReadRequest {
+  readonly projection: ObserverProjection | null;
+  readonly witnessScope: 'sequence' | 'fold' | null;
   readonly retention: 'coordinate' | null;
   /** The issued strand being read, or null for the parent Warp. */
   readonly strandId: string | null;
@@ -160,6 +182,9 @@ export default class WarpReadRequest {
     this.contentId = capturedContentId(fields);
     this.strandId = requestStrand(fields.strandId);
     this.retention = requestedRetention(fields.retention);
+    const witness = witnessProjection(fields);
+    this.witnessScope = witness.scope;
+    this.projection = witness.projection;
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;
