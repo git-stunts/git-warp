@@ -283,7 +283,7 @@ it('preserves capture-unavailable and obstruction repairHints on retained basis 
   expect(await capturedFailure.receipt).toMatchObject({ status: 'failed', cause: 'captured-traversal-basis-unavailable' });
   expect(storedCapture).toHaveBeenCalledOnce();
 
-  const diverged = new ConeWriterDivergedObstruction('graph', 'alice', '1'.repeat(40), '2'.repeat(40));
+  const diverged = new ConeWriterDivergedObstruction({ writerId: 'alice', foldedSha: '1'.repeat(40), tipSha: '2'.repeat(40) });
   const expected = coneObstructionFailure(diverged);
   using writePremise = vi.spyOn(ConeLaneBasis.prototype, 'writePremise').mockResolvedValueOnce(diverged);
   const premiseExecutor = new ConeReadExecutor({

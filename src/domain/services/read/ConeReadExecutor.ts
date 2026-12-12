@@ -179,6 +179,7 @@ export default class ConeReadExecutor {
       // eslint-disable-next-line require-yield, @typescript-eslint/require-await
       async *readings() { return receipt.completed(0); },
       cancelled: () => receipt.cancelled(0), failed: (cause: string) => receipt.failed(cause),
+      reportDefect: (error: Error) => { reportUnseenReadDefect(this.#logger, run.request, error); },
     } : await this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
     if (execution instanceof OpticReceipt) { return new OpticObservation(execution, onSettled); }
     return new OpticObservation(retention.execution({ ...run, execution, basis: stored.revision }), onSettled);
@@ -188,7 +189,7 @@ export default class ConeReadExecutor {
     try {
       const capture = await resolveTraversalCapture(run.capture);
       const result = await retentionBasis(cone, capture);
-      return result instanceof ConeObstruction ? run.receipt.failed(coneObstructionFailure(result).reason) : result;
+      return result instanceof ConeObstruction ? coneObstructionReceipt(result, run.receipt) : result;
     } catch (error) {
       if (!(error instanceof Error)) { throw error; }
       return readingFailure(error, run.receipt);
@@ -349,12 +350,8 @@ export default class ConeReadExecutor {
       return cone;
     }
     const basis = await this.#advance(cone, run);
-    if (basis instanceof ConeCapturedBasisObstruction) {
-      return new OpticObservation(receipt.failed(CAPTURE_UNAVAILABLE), onSettled);
-    }
     if (basis instanceof ConeObstruction) {
-      const failure = coneObstructionFailure(basis);
-      return new OpticObservation(receipt.failed(failure.reason, { repairHints: failure.repairHints }), onSettled);
+      return new OpticObservation(coneObstructionReceipt(basis, receipt), onSettled);
     }
     return basis instanceof OpticReceipt ? new OpticObservation(basis, onSettled) : { cone, basis };
   }
@@ -490,4 +487,10 @@ function readingFailure(error: Error, receipts: ObservationReceipts): OpticRecei
   const cause = readOperationalFailure(error, 'reading');
   if (cause === null) { throw error; }
   return receipts.failed(cause);
+}
+
+function coneObstructionReceipt(obstruction: ConeObstruction, receipt: ObservationReceipts): OpticReceipt {
+  if (obstruction instanceof ConeCapturedBasisObstruction) { return receipt.failed(CAPTURE_UNAVAILABLE); }
+  const failure = coneObstructionFailure(obstruction);
+  return receipt.failed(failure.reason, { repairHints: failure.repairHints });
 }
