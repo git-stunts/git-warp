@@ -231,6 +231,14 @@ that the maintainer accepted for this release
 
 ### Changed
 
+- The default `pre-push` hook now runs only `Gate P`
+  (`scripts/check-machine-local-paths.ts --pre-push`), scanning outgoing Git
+  objects for machine-local paths before remote publication while CI and the
+  merge queue enforce the full static and test firewall. Setting
+  `WARP_FULL_PUSH=1` (or `true`) runs the full local pre-push sweep, and
+  `WARP_QUICK_PUSH=1` continues to skip Gate 9 unit tests within
+  `WARP_FULL_PUSH=1` ([#1225](https://github.com/git-stunts/git-warp/issues/1225)).
+
 - The full-scale test witnesses now run in a scale-verification lane
   (`npm run test:scale`, `.github/workflows/scale.yml`, every day and on demand), not
   in pull request CI: the frontier anchor witness at 70,000 writer heads and the
@@ -2351,7 +2359,7 @@ Two compatibility notes are explicit:
 
 The deeply source-anchored architecture, trie-byte topology, benchmark method,
 Code Lawyer audit, compatibility matrix, and reproduction commands live in the
-[v19.1.0 release witness](docs/topics/v19-1-performance-architecture-witness.md).
+[v19.1.0 release witness](https://github.com/git-stunts/git-warp/blob/7b43e330cefd1c15584e2262c4fac571e5893709/docs/topics/v19-1-performance-architecture-witness.md).
 
 ### Performance
 

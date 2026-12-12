@@ -140,8 +140,6 @@ only to the extent that the composed support rule remains bounded.
 ## See also
 
 - [Getting started](getting-started.md)
-- [Querying](querying.md)
-- [Observers](observers.md)
 - [Continuum boundary](continuum-boundary.md)
 
 ## Reading a content attachment

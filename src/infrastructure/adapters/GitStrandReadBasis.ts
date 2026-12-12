@@ -9,6 +9,8 @@ import type StrandStorePort from '../../ports/StrandStorePort.ts';
 import type { ConeFeedHistory } from './GitConePatchFeedAdapter.ts';
 import GitStrandConeTips from './GitStrandConeTips.ts';
 
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+
 /** Opens the stored strand's pinned parent frontier and its own overlay cone. */
 export default function openGitStrandReadBasis(fields: {
   readonly graph: string;
@@ -22,8 +24,7 @@ export default function openGitStrandReadBasis(fields: {
   const snapshot = descriptorSnapshot(descriptors, graph, strandId);
   const base = {
     advance: async () => {
-      const { baseObservation } = await snapshot();
-      const baseFrontier = new Map(Object.entries(baseObservation.frontier));
+      const baseFrontier = baseFrontierOf(await snapshot());
       return await ConeLaneBasis.ofStrandBase({ lane: graph, strandId, baseFrontier, store, feed }).advance();
     },
   };
@@ -61,12 +62,34 @@ export function readStrandBasisDescriptor(bytes: Uint8Array, graph: string, stra
 }
 
 export function pinnedStrandTips(descriptor: ReturnType<typeof parseStrandBlob>): ReadonlyMap<string, string> {
-  const pinned = new Map(Object.entries(descriptor.baseObservation.frontier));
+  const pinned = baseFrontierOf(descriptor);
   for (const overlay of descriptor.braid?.readOverlays ?? []) {
-    requireMatchingMint(overlay.overlayId, overlay.strandId);
+    requireValidBraidOverlay(overlay, descriptor.strandId);
     if (overlay.headPatchSha !== null) { pinned.set(overlay.overlayId, overlay.headPatchSha); }
   }
   return pinned;
+}
+
+function baseFrontierOf(descriptor: ReturnType<typeof parseStrandBlob>): Map<string, string> {
+  const frontier = new Map<string, string>();
+  for (const [writerId, tipSha] of Object.entries(descriptor.baseObservation.frontier)) {
+    if (!MintId.isSpelling(writerId) || !MintId.decode(writerId).isRoot || !OBJECT_ID.test(tipSha)) {
+      throw new StrandError('The stored strand has an invalid parent frontier entry', { code: 'E_STRAND_CORRUPT' });
+    }
+    frontier.set(writerId, tipSha);
+  }
+  return frontier;
+}
+
+function requireValidBraidOverlay(
+  overlay: { readonly strandId: string; readonly overlayId: string; readonly headPatchSha: string | null },
+  ownerStrandId: string,
+): void {
+  if (overlay.strandId === ownerStrandId) {
+    throw new StrandError('The braid pin names the strand itself', { code: 'E_STRAND_CORRUPT' });
+  }
+  requireMatchingMint(overlay.overlayId, overlay.strandId);
+  requireValidPatchSha(overlay.headPatchSha);
 }
 
 function requireMatchingMint(overlayId: string, strandId: string): void {
@@ -75,5 +98,11 @@ function requireMatchingMint(overlayId: string, strandId: string): void {
   }
   if (MintId.decode(overlayId).strandId !== strandId) {
     throw new StrandError('The braid pin names another strand', { code: 'E_STRAND_CORRUPT' });
+  }
+}
+
+function requireValidPatchSha(headPatchSha: string | null): void {
+  if (headPatchSha !== null && (typeof headPatchSha !== 'string' || !OBJECT_ID.test(headPatchSha))) {
+    throw new StrandError('The braid pin needs a full Git object identity or null', { code: 'E_STRAND_CORRUPT' });
   }
 }
