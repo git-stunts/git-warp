@@ -58,6 +58,7 @@ const BINDING_MISMATCH = 'continuation-binding-mismatch';
 const TRAVERSAL_GRANT_REQUIRED = 'access-denied: traversal requires an explicit valid aperture grant';
 const LABEL_RESTRICTED_GRANT = 'access-denied: traversal grants restricted by edge label are unavailable';
 const APERTURE_NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
+const RESTRICTED_STRUCTURAL_FOLD = 'access-denied: restricted structural folds are unavailable';
 
 export type ConeReadRequest = {
   readonly retention?: 'coordinate';
@@ -440,11 +441,22 @@ function authorizedGrant(read: AdmissionRead, decision: ReadGrant | WarpAccessDe
   if (decision instanceof WarpAccessDenied) {
     return read.receipt.refused(`access-denied: ${decision.cause}`, spent);
   }
-  if (read.question instanceof TraversalQuestion) {
-    const refusal = traversalRefusal(read.question, decision);
-    return refusal === null ? decision : read.receipt.refused(refusal, spent);
+  const refusal = questionGrantRefusal(read.question, decision);
+  return refusal === null ? decision : read.receipt.refused(refusal, spent);
+}
+
+function questionGrantRefusal(question: AnswerableQuestion, decision: ReadGrant): string | null {
+  if (question instanceof TraversalQuestion) {
+    return traversalRefusal(question, decision);
   }
-  return decision instanceof WarpReadGrant ? decision : read.receipt.refused('access-denied: the access boundary gave no grant', spent);
+  if (!(decision instanceof WarpReadGrant)) {
+    return 'access-denied: the access boundary gave no grant';
+  }
+  return isRestrictedFold(question) ? RESTRICTED_STRUCTURAL_FOLD : null;
+}
+
+function isRestrictedFold(question: AnswerableQuestion): boolean {
+  return question instanceof StructuralObserver && !question.plan.matchesAllSubjects();
 }
 
 function traversalRefusal(question: TraversalQuestion, grant: ReadGrant): string | null {

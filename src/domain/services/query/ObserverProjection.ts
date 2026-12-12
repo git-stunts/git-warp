@@ -26,6 +26,11 @@ export default class ObserverProjection {
     Object.freeze(this);
   }
 
+  /** True only when the projection matches every subject without structural filtering. */
+  matchesAllSubjects(): boolean {
+    return typeof this.match === 'string' ? this.match === '*' : this.match.includes('*');
+  }
+
   toConfig() {
     return {
       match: matchToConfigValue(this.match),

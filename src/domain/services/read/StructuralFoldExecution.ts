@@ -70,14 +70,15 @@ export default class StructuralFoldExecution implements OpticExecution {
         if (reading !== null) { yield reading; }
         next = await pull();
       }
-      return this.#walkEnd(next.value);
+      return this.#walkEnd(next.value, cancelled);
     } finally {
       await stream.return('complete');
     }
   }
 
-  #walkEnd(end: 'complete' | 'exhausted' | OpticReceipt): OpticReceipt | null {
+  #walkEnd(end: 'complete' | 'exhausted' | OpticReceipt, cancelled: () => boolean): OpticReceipt | null {
     if (end instanceof OpticReceipt) { return end; }
+    if (cancelled()) { return this.cancelled(); }
     return end === 'exhausted' ? this.#exhausted() : null;
   }
 

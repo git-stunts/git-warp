@@ -1,6 +1,7 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import {
   CompletedObservationReceipt,
+  type Intent,
   ObserverIdentity,
   Optic,
   type OpticAnswer,
@@ -62,8 +63,8 @@ async function collectObservation(path: string, observation: Awaited<ReturnType<
   return { readings, status: receipt.status, records: receipt.records, bytes: receipt.bytes, cause, core };
 }
 
-function hiddenTopologyIntents(hiddenCount: number) {
-  const ops = [];
+function hiddenTopologyIntents(hiddenCount: number): Intent[] {
+  const ops: Intent[] = [];
   for (let index = 0; index < hiddenCount; index++) {
     const subject = `private:${String(index).padStart(3, '0')}`;
     ops.push(intent.node.add({ subject }));

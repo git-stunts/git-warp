@@ -191,7 +191,7 @@ describe('StructuralFoldExecution direct matching and cancellation', () => {
     const question = StructuralObserver.fold({
       id: 'tasks.filter', version: 1, purpose: PURPOSE, match: 'task:*', expose: ['color'], distinctions: [],
       initial: () => '',
-      update: (_prev: string, trace: WitnessTrace) => trace.kind === 'edge' ? `${trace.label}:${String(trace.properties.color)}` : trace.subject,
+      update: (_prev: string, trace: WitnessTrace) => trace.kind === 'edge' ? `${trace.label}:${String(trace.properties['color'])}` : trace.subject,
       emit: value => value,
     });
     const budget = ReadBudget.of({ records: 64, bytes: 4096, work: 64 });

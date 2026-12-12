@@ -1,6 +1,7 @@
 import OpticQuestionError from '../errors/OpticQuestionError.ts';
 import ObserverProjection from '../services/query/ObserverProjection.ts';
 import { matchGlob } from '../utils/matchGlob.ts';
+import { compareStrings } from '../utils/StringComparison.ts';
 import type { OpticValue } from './OpticValue.ts';
 import OpticQuestion from './OpticQuestion.ts';
 import Purpose from './Purpose.ts';
@@ -63,8 +64,10 @@ export default class StructuralObserver extends OpticQuestion {
 
   projection(values: Properties) {
     const { expose, redact, distinctions } = this.plan;
-    const properties = Object.freeze(Object.fromEntries(Object.entries(values).filter(([key]) =>
-      (expose === null || expose.includes(key)) && redact?.includes(key) !== true)));
+    const entries = Object.entries(values)
+      .filter(([key]) => (expose === null || expose.includes(key)) && redact?.includes(key) !== true)
+      .sort(([left], [right]) => compareStrings(left, right));
+    const properties = Object.freeze(Object.fromEntries(entries));
     return { properties, distinctions: Object.freeze(distinctions.filter(key => Object.hasOwn(properties, key))) };
   }
 }
