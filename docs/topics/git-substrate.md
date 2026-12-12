@@ -162,7 +162,7 @@ next `git gc --cruft`. See
 ## See also
 
 - [Getting started](getting-started.md)
-- [Querying](querying.md)
+- [Optic reads](optic-reads.md)
 - [Content and CAS](content-and-cas.md)
 - [Operations](../operations/)
 - [Troubleshooting](troubleshooting.md)

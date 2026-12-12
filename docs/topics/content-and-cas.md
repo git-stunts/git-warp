@@ -268,7 +268,6 @@ graph adapter, and migrate legacy encrypted manifests before rewriting them.
 ## See also
 
 - [Git substrate](git-substrate.md)
-- [Observers](observers.md)
 - [Structural attachment ownership](structural-attachments.md)
 - [Attachment API migration](../migrations/v19/README.md#attachment-api-restoration-v20)
 - [Operations](../operations/)

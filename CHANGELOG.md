@@ -2347,7 +2347,7 @@ Two compatibility notes are explicit:
 
 The deeply source-anchored architecture, trie-byte topology, benchmark method,
 Code Lawyer audit, compatibility matrix, and reproduction commands live in the
-[v19.1.0 release witness](docs/topics/v19-1-performance-architecture-witness.md).
+[v19.1.0 release witness](https://github.com/git-stunts/git-warp/blob/7b43e330cefd1c15584e2262c4fac571e5893709/docs/topics/v19-1-performance-architecture-witness.md).
 
 ### Performance
 

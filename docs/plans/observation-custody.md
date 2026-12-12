@@ -1,5 +1,8 @@
 # Shared observation identity and custody
 
+> [!IMPORTANT]
+> **Application write-receipt projection amended by [v21.0.0 first-use experience contract](./v21-first-use-contract.md) §§5 and 7.** Private `ObservationCoordinate` custody remains unchanged for `saved.before` (the justifying pre-write observation basis preserved for `#1053` replay), while application-facing retained writes expose both `saved.before` and `saved.after` (the race-free resulting causal cut) without an ambiguous singular `.coordinate` on write receipts.
+
 Implementation contract for [#1067](https://github.com/git-stunts/git-warp/issues/1067),
 under the [Optic contract](./optic-only-public-api.md), especially section 7.
 This document specifies the private prerequisite. The service, its production

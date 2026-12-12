@@ -51,7 +51,7 @@ The earlier backend spikes and public-package checkpoints below remain the
 historical evidence that selected the architecture. The complete current
 corpus, route-key and trie topology, compound-publication graph, benchmark
 method, failure controls, compatibility ruling, and reproduction commands live
-in the [v19.1.0 release witness](v19-1-performance-architecture-witness.md).
+in the [v19.1.0 release witness](https://github.com/git-stunts/git-warp/blob/7b43e330cefd1c15584e2262c4fac571e5893709/docs/topics/v19-1-performance-architecture-witness.md).
 
 ## What was actually slow
 
@@ -486,6 +486,5 @@ NODE_NO_WARNINGS=1 mise exec node@24.12.0 -- npm run semantics
 
 - [Git substrate](git-substrate.md)
 - [WARP state-cache materialization](cas-first-memoized-materialization.md)
-- [v19.1.0 release witness](v19-1-performance-architecture-witness.md)
 - [Content and CAS](content-and-cas.md)
 - [Optic reads](optic-reads.md)
