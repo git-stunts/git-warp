@@ -1,5 +1,8 @@
 # Public surface guard
 
+> [!IMPORTANT]
+> **Target export map amended by [v21.0.0 first-use experience contract](./v21-first-use-contract.md) §2.** For `v21.0.0`, the root `@git-stunts/git-warp` runtime budget narrows to five core nouns (`Warp`, `Intent`, `GitStorage`, `WarpError`, `WarpObstructionError` plus type-only exports), with authorization and grant types moving to `@git-stunts/git-warp/policy` alongside `/diagnostics`, `/advanced`, and `/testing`.
+
 Implementation plan for [#1050](https://github.com/git-stunts/git-warp/issues/1050).
 The [accepted Optic contract](./optic-only-public-api.md), sections 2 and 9,
 defines the capability boundary. The implementation and operating limits are

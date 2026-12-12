@@ -459,6 +459,19 @@ _Table 8.2. Exact substrate gap matrix mapping each `v21.0.0` contract capabilit
 
 Separating thin facade alignment (G1, G2, G4, G7, G10) from true storage, custody, and index work (G3, G5, G6, G8, G9, G11) prevents Phase 2 implementation slices from silently colliding or hiding scope.
 
+### 8.3. Living documentation deletion and rewrite manifest
+
+Living documentation under `README.md`, `ARCHITECTURE.md`, `docs/topics/`, and `docs/migrations/` describes only behavior shipped on `main` (`DOCUMENTATION_STANDARDS.md`) and is enforced by `docs/topics/catalog.yaml` and `.continuum/release.yml`, so these changes land in Phase 2 and Phase 3 alongside runtime implementation under [#1055](https://github.com/git-stunts/git-warp/issues/1055) rather than in the Phase 1 specification PR.
+
+| Disposition | Files affected | Target change as `v21.0.0` implementation lands |
+| --- | --- | --- |
+| Delete (with `catalog.yaml` removal) | `docs/topics/api/README.md`, `docs/topics/querying.md`, `docs/topics/observers.md`, `docs/topics/vocabulary.generated.md`, `docs/topics/entity-admission-inventory.md`, `docs/topics/unmaterialized-intents.md`, `docs/topics/v19-1-performance-architecture-witness.md` | Retire dead `v18`/`v19` `Runtime`/`Lane`/`WarpWorldline` learning pages and historical benchmark dumps; replace `observers.md` with a dedicated `policy-and-access.md` page for `@git-stunts/git-warp/policy` and fold surviving audit material into `/diagnostics` docs |
+| Rewrite under `#1055` | `README.md`, `docs/topics/getting-started.md`, `docs/topics/optic-reads.md`, `docs/topics/strands.md`, `docs/topics/sync.md`, `docs/topics/cli.md`, `docs/topics/troubleshooting.md`, `docs/topics/reference.md`, `docs/migrations/v21/README.md`, `ARCHITECTURE.md`, `ROADMAP.md` | Cut `README.md` to ~150 lines sourced from `00-consumer-smoke/hello.mjs`, move contributor Docker/`prepare` internals to `CONTRIBUTING.md` and frontier capacity math to `docs/operations/README.md`, update `docs/migrations/v21/README.md` from `execute()`/`Lane.observe()` to `.commit()`/`before`/`after`/replica refs, replace the `Runtime`/`Lane` diagram in `ARCHITECTURE.md`, and regenerate `ROADMAP.md` |
+
+_Table 8.3. Phase 2 and Phase 3 living documentation deletion and rewrite manifest tracked under `#1055`._
+
+Explicitly retiring stale `v18` and `v19` learning pages prevents `v21.0.0` from shipping contradictory documentation alongside the new five-noun surface.
+
 ## 9. Proposed Taskalisk backlog and edge changes
 
 Under Taskalisk's *Propose, then apply* rule, no GitHub issues or `.blocked_by` edges are created or modified by this specification PR; the table below records the exact proposed graph changes for maintainer review before applying them.
@@ -475,6 +488,7 @@ Under Taskalisk's *Propose, then apply* rule, no GitHub issues or `.blocked_by` 
 | New Issue F | `task` (`v21.0.0`) | `[Issue C, Issue D, Issue E, git-stunts/git-warp#1437]` | Packed-artifact First-Use CI acceptance gate (`00` consumer smoke + `01`–`08` + isolated `09-wesley.ts`); **blocks `#1253`** |
 | Deferred Issue G | `feature` (`v21.1.0`) | `[git-stunts/git-warp#817, git-stunts/git-warp#1053]` | Bounded `warp.diff(before, after)` over retained cone roots |
 | Deferred Issue H | `feature` (`v21.1.0`) | `[git-stunts/git-warp#1334, Issue D]` | Bounded `.prop(k).explain()` provenance chain walk |
+| Hygiene Issue I | `task` (`Engineering Hygiene`) | `[]` | Retire frozen October 2026 Linear-era snapshot directories (`docs/plans/v20.0.0` through `docs/plans/v22.0.0`) superseded by live GitHub issues and compiled root `ROADMAP.md` |
 
 _Table 9.1. Proposed Taskalisk issues and edge changes awaiting explicit maintainer approval before creation._
 
