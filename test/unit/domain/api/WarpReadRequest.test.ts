@@ -37,6 +37,13 @@ describe('WarpReadRequest', () => {
     expect(() => new WarpReadRequest({ ...inventory, edge: { from: 'a', to: 'b', label: 'link' } })).toThrow(WarpReadRequestError);
   });
 
+  it('distinguishes a strand from its parent graph at authorization', () => {
+    const strandId = 'b'.repeat(64);
+    expect(new WarpReadRequest({ ...valid, strandId }).strandId).toBe(strandId);
+    expect(new WarpReadRequest(valid).strandId).toBeNull();
+    expect(() => new WarpReadRequest({ ...valid, strandId: 'named-branch' })).toThrow();
+  });
+
   it('allows budget to be null', () => {
     const request = new WarpReadRequest({ ...valid, budget: null });
     expect(request.budget).toBeNull();

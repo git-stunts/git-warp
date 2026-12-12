@@ -1,3 +1,5 @@
+import Strand from './Strand.ts';
+import { bindStrandIssuer } from './WarpStrandRuntime.ts';
 import { assertWriterIdentity } from '../domain/api/assertIdentity.ts';
 import type { ContentMetadataInput } from '../domain/api/ContentMetadataInput.ts';
 import type { WriteIntentInput } from '../domain/api/IntentSequence.ts';
@@ -7,13 +9,13 @@ import { OPEN_WARP_IDENTITY_FAILURE } from '../domain/api/OpenWarpIdentityFailur
 import type StagedContent from '../domain/api/StagedContent.ts';
 import type WarpAccessDenied from '../domain/api/WarpAccessDenied.ts';
 import WarpError from '../domain/errors/WarpError.ts';
-import type { ConeReadRequest } from '../domain/services/read/ConeReadExecutor.ts';
+import type { default as ConeReadExecutor, ConeReadRequest } from '../domain/services/read/ConeReadExecutor.ts';
 import { completeConcurrentCleanup, completeWithCleanup } from '../domain/utils/OperationCleanup.ts';
 import { textEncode } from '../domain/utils/bytes.ts';
 import WarpAccessPort from '../ports/WarpAccessPort.ts';
 import AuthoredWarp from './AuthoredWarp.ts';
 import ObservedWarp from './ObservedWarp.ts';
-import { bindObservedWarp } from './ObservedWarpRuntime.ts';
+import { bindObservedRead } from './ObservedReadRuntime.ts';
 import WarpAddress from './WarpAddress.ts';
 import { readWarpOpenLogger, type WarpOpenOptions } from './WarpOpenOptions.ts';
 import { composeWarpWrites, type WarpWrites } from './WarpWriteComposition.ts';
@@ -26,6 +28,7 @@ import { composeWarpWrites, type WarpWrites } from './WarpWriteComposition.ts';
  */
 export default class Warp {
   readonly #writes: WarpWrites;
+  readonly #strands = new Map<string, ConeReadExecutor>();
   #tail: Promise<void> = Promise.resolve();
   #closing: Promise<void> | null = null;
   readonly #observations = new Set<OpticObservation>();
@@ -33,6 +36,20 @@ export default class Warp {
 
   private constructor(writes: WarpWrites) {
     this.#writes = writes;
+    bindStrandIssuer(this, strandId => this.#strand(strandId));
+  }
+
+  #strand(strandId: string): Strand {
+    if (this.#closing !== null) { throw new WarpError('This Warp is closed', 'E_WARP_CLOSED'); }
+    return new Strand(strandId, request => {
+      let reader = this.#strands.get(request.strandId);
+      if (reader === undefined) {
+        if (this.#closing !== null) { throw new WarpError('This Warp is closed', 'E_WARP_CLOSED'); }
+        reader = this.#writes.strandReads(request.strandId);
+        this.#strands.set(request.strandId, reader);
+      }
+      return this.#tracked(request, reader);
+    });
   }
 
   /**
@@ -61,7 +78,7 @@ export default class Warp {
       throw new WarpError('forObserver requires an ObserverIdentity', 'E_WARP_OBSERVER');
     }
     const view = new ObservedWarp(observer);
-    bindObservedWarp(view, async (request) => await this.#tracked(request));
+    bindObservedRead(view, async (request) => await this.#tracked(request));
     return view;
   }
 
@@ -82,7 +99,8 @@ export default class Warp {
   }
 
   async #stopAll(): Promise<void> {
-    this.#writes.reads.close();
+    const readers = [this.#writes.reads, ...this.#strands.values()];
+    for (const reader of readers) { reader.close(); }
     await completeWithCleanup(
       () => completeConcurrentCleanup([
         () => this.#writes.closeStreams(),
@@ -90,18 +108,22 @@ export default class Warp {
         async () => { await Promise.allSettled([...this.#starting]); },
         () => this.#tail,
       ], 'Warp operations failed to stop'),
-      () => completeWithCleanup(() => this.#writes.reads.releasePins(), () => this.#writes.close(), 'Read pins and storage failed to close'),
+      () => completeWithCleanup(
+        () => completeConcurrentCleanup(readers.map(reader => () => reader.releasePins()), 'Inventory pins failed to release'),
+        () => this.#writes.close(),
+        'Read pins and storage failed to close',
+      ),
       'Warp shutdown and storage release both failed',
     );
   }
 
   /** A read isn't queued behind writes, but `close` stops it and waits for it. */
-  async #tracked(request: ConeReadRequest): Promise<OpticObservation> {
-    const afterClose = this.#afterClose(request);
+  async #tracked(request: ConeReadRequest, reader = this.#writes.reads): Promise<OpticObservation> {
+    const afterClose = this.#afterClose(request, reader);
     if (afterClose !== null) {
       return await afterClose;
     }
-    const starting = this.#startObservation(request);
+    const starting = this.#startObservation(request, reader);
     this.#starting.add(starting);
     try {
       return await starting;
@@ -111,10 +133,10 @@ export default class Warp {
   }
 
   /** Finish startup cancellation before shutdown releases the remaining pins and storage. */
-  async #startObservation(request: ConeReadRequest): Promise<OpticObservation> {
+  async #startObservation(request: ConeReadRequest, reader: ConeReadExecutor): Promise<OpticObservation> {
     let tracked: OpticObservation | null = null;
     let settled = false;
-    const observation = await this.#writes.reads.read({
+    const observation = await reader.read({
       ...request,
       onSettled: () => {
         settled = true;
@@ -135,14 +157,14 @@ export default class Warp {
    * Null while the Warp is open. Once it is closing, a new read throws; a resume reaches the
    * read executor, whose closed sessions refuse it without reading anything.
    */
-  #afterClose(request: ConeReadRequest): Promise<OpticObservation> | null {
+  #afterClose(request: ConeReadRequest, reader: ConeReadExecutor): Promise<OpticObservation> | null {
     if (this.#closing === null) {
       return null;
     }
     if ((request.continuation ?? null) === null) {
       throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
     }
-    return this.#writes.reads.read(request);
+    return reader.read(request);
   }
 
   #retainUnsettled(observation: OpticObservation, settled: boolean): void {

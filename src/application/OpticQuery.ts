@@ -16,11 +16,10 @@ import Purpose from '../domain/api/Purpose.ts';
 import ReadBudget from '../domain/api/ReadBudget.ts';
 import OpticError from '../domain/errors/OpticError.ts';
 import OpticQuestionError from '../domain/errors/OpticQuestionError.ts';
-import type ObservedWarp from './ObservedWarp.ts';
-import { askObservedWarp } from './ObservedWarpRuntime.ts';
+import { askObservedRead, type ObservedView } from './ObservedReadRuntime.ts';
 
 type QueryFields = {
-  readonly view: ObservedWarp;
+  readonly view: ObservedView;
   readonly purpose: Purpose | null;
   readonly budget: ReadBudget | null;
   readonly question: OpticQuestion | null;
@@ -143,6 +142,6 @@ export default class OpticQuery {
     if (question === null) {
       throw new OpticQuestionError('A read needs a question');
     }
-    return await askObservedWarp(view, { purpose, budget, question, continuation: continuation ?? null });
+    return await askObservedRead(view, { purpose, budget, question, continuation: continuation ?? null });
   }
 }

@@ -30,6 +30,27 @@ Use a captured coordinate when multiple reads must answer from the same causal
 position. Later writes can advance the live worldline; the coordinate keeps the
 read pinned to the captured basis.
 
+## Read an issued strand
+
+When your application receives a `Strand` handle, call
+`strand.forObserver(observer)` to bind the read to that strand and observer.
+Pass the resulting view to `Optic`. The runtime checks the read grant for the
+strand when the question runs.
+
+```typescript
+import { Optic } from '@git-stunts/git-warp';
+
+const view = strand.forObserver(observer);
+const page = await Optic(view).forPurpose(purpose).entities().read();
+for await (const admission of page) {
+  console.log(admission);
+}
+const receipt = await page.receipt;
+```
+
+The strand inventory uses its stored parent frontier. Later admissions on the
+parent are outside that frontier.
+
 ## Cost posture
 
 These labels describe current provider cost, not aspirational architecture.

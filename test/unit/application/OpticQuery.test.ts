@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import ObservedWarp from '../../../src/application/ObservedWarp.ts';
-import { bindObservedWarp } from '../../../src/application/ObservedWarpRuntime.ts';
+import { bindObservedRead } from '../../../src/application/ObservedReadRuntime.ts';
 import OpticQuery from '../../../src/application/OpticQuery.ts';
 import EdgeQuestion from '../../../src/domain/api/EdgeQuestion.ts';
 import EdgesAroundQuestion from '../../../src/domain/api/EdgesAroundQuestion.ts';
@@ -25,7 +25,7 @@ describe('OpticQuery', () => {
 
   function createView(runFn = vi.fn()) {
     const view = new ObservedWarp(observer);
-    bindObservedWarp(view, runFn);
+    bindObservedRead(view, runFn);
     return view;
   }
 
@@ -130,7 +130,7 @@ describe('OpticQuery edge questions (decision D1)', () => {
 
   function createView(runFn = vi.fn()) {
     const view = new ObservedWarp(ObserverIdentity.of('audit', 'agent-1'));
-    bindObservedWarp(view, runFn);
+    bindObservedRead(view, runFn);
     return view;
   }
 
@@ -179,7 +179,7 @@ describe('OpticQuery traversal questions (#1052, traversal rulings)', () => {
 
   function createView(runFn = vi.fn()) {
     const view = new ObservedWarp(ObserverIdentity.of('audit', 'agent-1'));
-    bindObservedWarp(view, runFn);
+    bindObservedRead(view, runFn);
     return view;
   }
 
