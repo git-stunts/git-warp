@@ -6,7 +6,7 @@ If you are learning the product for the first time, start with:
 
 - [README.md](README.md)
 - [Getting started](docs/topics/getting-started.md)
-- [Querying](docs/topics/querying.md)
+- [Optic reads](docs/topics/optic-reads.md)
 
 ## Release posture
 
@@ -33,7 +33,7 @@ The Entity surface and admission inventory remain unofficial, unstable previews.
 
 Bounded Git history streams, trie write waves and compound git-cas generations
 preserve patch, trie-page, index-root and materialization identity. Their historical
-[v19.1.0 performance witness](docs/topics/v19-1-performance-architecture-witness.md)
+[v19.1.0 performance witness](https://github.com/git-stunts/git-warp/blob/7b43e330cefd1c15584e2262c4fac571e5893709/docs/topics/v19-1-performance-architecture-witness.md)
 remains applicable to that measured release. See [CHANGELOG.md](CHANGELOG.md),
 [v20 upgrade guidance](docs/migrations/v19/README.md#upgrade-v19-to-v20) and
 [property reclamation](docs/topics/property-reclamation.md) for the current

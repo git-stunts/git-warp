@@ -33,4 +33,4 @@ An unverified report or untrusted module digest produces an `invalid-derivation`
 
 ## See also
 
-- [Unmaterialized Intents](unmaterialized-intents.md)
+- [Supported outcome settlement](supported-outcome-settlement.md)
