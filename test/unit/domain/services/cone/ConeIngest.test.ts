@@ -153,6 +153,26 @@ describe('ConeIngest.advance', () => {
     expect((await reader.node(storedEmpty?.basis.root ?? ConeBasis.empty().root, 'kept')).isAlive()).toBe(false);
     expect(await ingest.advance()).toBeInstanceOf(ConeIngestCurrent);
   });
+
+  it('returns the seed obstruction when re-seeding after a writer leaves the scope tips', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryFeed();
+    const w1 = feed.append('w1', [new NodeAdd('kept', new Dot('w1', 1))]);
+    let currentTips = new Map([['w1', w1.sha]]);
+    let seedObstruction: ConeContendedObstruction | null = null;
+    const scope = new (class extends ConeBasisScope {
+      readonly head = HEAD_OF_LANE;
+      override tips(): Promise<ReadonlyMap<string, string>> { return Promise.resolve(new Map(currentTips)); }
+      override seed(): Promise<ConeBasis | ConeContendedObstruction> { return Promise.resolve(seedObstruction ?? ConeBasis.empty()); }
+    })();
+    const ingest = new ConeIngest({ store, feed, scope });
+    expect(await ingest.advance()).toBeInstanceOf(ConeIngestAdvanced);
+
+    currentTips = new Map();
+    seedObstruction = new ConeContendedObstruction(LANE, 1);
+    const blocked = await ingest.advance();
+    expect(blocked instanceof ConeIngestObstructed ? blocked.obstruction : null).toBe(seedObstruction);
+  });
 });
 
 describe('ConeIngest.advanceCaptured', () => {
