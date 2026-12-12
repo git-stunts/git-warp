@@ -60,6 +60,8 @@ The [public surface guard plan](./public-surface-guard.md), tracked by
 driven capability check and shrinking legacy inventory for the accepted Optic
 contract. It does not remove existing APIs.
 
+The [v21.0.0 first-use experience contract](./v21-first-use-contract.md) and its [executable first-use specifications](./v21-first-use/README.md) define the proposed five-noun application surface, before/after write coordinates, three-state publication contract, plurality inspection, replica identity, retention policy, and packed-artifact release gate under [#1048](https://github.com/git-stunts/git-warp/issues/1048), [#1055](https://github.com/git-stunts/git-warp/issues/1055), and [#1253](https://github.com/git-stunts/git-warp/issues/1253); it is a proposed Phase 1 specification, not a shipped API.
+
 ## Task plan house format
 
 GitHub is the source of truth for planning. An issue is the task plan, and there is no local task-file state. The Taskalisk skill compiles the plan from the issues on every run and keeps no state of its own; its helper is `scripts/taskalisk.py` inside the skill directory. Every command below is read-only unless it says otherwise.
