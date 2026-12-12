@@ -32,6 +32,12 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
   /** Called before a publication compares the head, so tests can race it. */
   beforePublish: ((head: ConeBasisHead) => Promise<void>) | null = null;
 
+  override pinReadRoot(root: ConeRoot): Promise<() => Promise<void>> {
+    if (!this.#roots.has(root.revision())) { throw new Error('Missing in-memory records tree'); }
+    // This store owns immutable roots for its entire lifetime.
+    return Promise.resolve(() => Promise.resolve());
+  }
+
   override recordLayout(): string {
     return IN_MEMORY_CONE_LAYOUT;
   }

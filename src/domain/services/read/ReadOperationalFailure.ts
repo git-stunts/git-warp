@@ -1,3 +1,4 @@
+import UnprovenAdmissionError from '../../errors/UnprovenAdmissionError.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../errors/ConeStoreUnavailableError.ts';
 import PersistenceError from '../../errors/PersistenceError.ts';
@@ -25,7 +26,7 @@ const HISTORY_FAILURES: ReadonlySet<string> = new Set(['E_SYNC_PATCH_HISTORY']);
  */
 export default function readOperationalFailure(error: Error, phase: 'opening' | 'reading'): string | null {
   if (!(error instanceof WarpError)) { return null; }
-  if (error instanceof ConeStoreUnavailableError) {
+  if (error instanceof ConeStoreUnavailableError || error instanceof UnprovenAdmissionError) {
     return error.code;
   }
   const codes = failureCodes(error);

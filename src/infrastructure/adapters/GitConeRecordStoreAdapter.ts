@@ -11,7 +11,8 @@ import type ConeRecordOverBound from '../../domain/services/cone/ConeRecordOverB
 import ConeRecordSnapshot from '../../domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../domain/services/cone/StoredConeBasis.ts';
-import { textDecode, textEncode } from '../../domain/utils/bytes.ts';
+import { drawEntropy } from '../../domain/utils/EntropyDraw.ts';
+import { hexEncode, textDecode, textEncode } from '../../domain/utils/bytes.ts';
 import { buildConeRetainedRef } from '../../domain/utils/ConeRefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import ConeRecordStorePort from '../../ports/ConeRecordStorePort.ts';
@@ -120,16 +121,39 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   readonly #frontiers: ConeFrontierCborCodec;
   readonly #trie: GitConeRecordTrie;
   readonly #writer: GitFastImportTreeWriter;
+  readonly #random: RandomPort;
   /** Layout blobs already read and found to be this adapter's layout. */
   readonly #knownLayouts = new Set<string>();
 
   constructor(options: { readonly history: ConeTrieHistory; readonly codec: CodecPort; readonly random: RandomPort }) {
     super();
+    this.#random = options.random;
     this.#history = new GitConeStoreHost(options.history);
     this.#records = new ConeRecordCborCodec(options.codec);
     this.#frontiers = new ConeFrontierCborCodec(options.codec);
     this.#trie = new GitConeRecordTrie(async (treeOid) => await trieTreeEntries(this.#history, treeOid));
     this.#writer = new GitFastImportTreeWriter({ plumbing: this.#history.plumbing, random: options.random });
+  }
+
+  override async pinReadRoot(root: ConeRoot): Promise<() => Promise<void>> {
+    const revision = root.revision();
+    const ref = `refs/warp-local/read-sessions/${hexEncode(drawEntropy(this.#random, 16))}`;
+    try {
+      await this.#history.compareAndSwapRef(ref, revision, null);
+    } catch (error) {
+      return await this.#refFailure(ref, revision, error);
+    }
+    return async () => await this.#releaseReadPin(ref, revision);
+  }
+
+  async #releaseReadPin(ref: string, revision: string): Promise<void> {
+    try {
+      await this.#history.plumbing.execute({ args: ['update-ref', '-d', ref, revision] });
+    } catch (error) {
+      // An acknowledgement can be lost after Git has already removed this pin.
+      const absent = await this.#history.readRef(ref).then(current => current === null, () => false);
+      if (!absent) { throw error; }
+    }
   }
 
   override recordLayout(): string {
@@ -260,14 +284,19 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
       if (await this.#history.readRef(ref) !== expectedOid) {
         return false;
       }
-      if (await this.#absent(newOid)) {
-        throw new ConeStoreUnavailableError(`update ${ref}`, new PersistenceError(
-          `Missing Git object: ${newOid}; a concurrent git gc removed it before the ref named it`,
-          PersistenceError.E_MISSING_OBJECT, { cause: toGitError(error), context: { ref, oid: newOid } },
-        ));
-      }
-      throw error;
+      return await this.#refFailure(ref, newOid, error);
     }
+  }
+
+  /** A ref update can lose its object to concurrent pruning before Git publishes it. */
+  async #refFailure(ref: string, oid: string, error: unknown): Promise<never> {
+    if (await this.#absent(oid)) {
+      throw new ConeStoreUnavailableError(`update ${ref}`, new PersistenceError(
+        `Missing Git object: ${oid}; a concurrent git gc removed it before the ref named it`,
+        PersistenceError.E_MISSING_OBJECT, { cause: toGitError(error), context: { ref, oid } },
+      ));
+    }
+    throw error;
   }
 
   /** True only when `git cat-file -e` proves `oid` absent; any other failure proves nothing. */

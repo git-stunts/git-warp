@@ -80,6 +80,7 @@ const sourceVersionNameExceptions: readonly SourceVersionNameException[] = Objec
       '|edge\\.presence/v[0-9]+',
       '|(?:node|edge)\\.content/v1\\b',
       '|content\\.open/v1\\b',
+      '|entity\\.inventory/v1\\b',
       '|effect-emission-v[0-9]+',
       '|PATCH_STORAGE_FORMAT',
       '|CHECKPOINT_STORAGE_FORMAT',

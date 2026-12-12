@@ -1,3 +1,4 @@
+import createOpaqueId from '../domain/api/createOpaqueId.ts';
 import GitCasAssetStorageAdapter from '../infrastructure/adapters/GitCasAssetStorageAdapter.ts';
 import ObservedContentStreams from './ObservedContentStreams.ts';
 import type { ContentMetadataInput } from '../domain/api/ContentMetadataInput.ts';
@@ -104,13 +105,15 @@ export async function composeWarpWrites(opening: {
   return composeOverStorage({ address, access, overrides, logger, storage: await GitStorage.open({ cwd: gitStorageLocation(address.storage) }) });
 }
 
-function composeOverStorage(run: {
+type WarpStorageComposition = {
   readonly address: WarpAddress;
   readonly access: WarpAccessPort;
   readonly overrides: WarpCompositionOverrides;
   readonly logger: LoggerPort | undefined;
   readonly storage: GitStorage;
-}): WarpWrites {
+};
+
+function composeOverStorage(run: WarpStorageComposition): WarpWrites {
   const { address, access, overrides, logger, storage } = run;
   const graph = address.name;
   const ports = getDefaultRuntimeHostNodePorts();
@@ -124,6 +127,7 @@ function composeOverStorage(run: {
     openCustody: async () => (await opened()).custody,
     executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
     reads: new ConeReadExecutor({
+      createId: (namespace, parts) => createOpaqueId(ports.crypto, namespace, parts),
       graph, access: { authorizeRead: (request) => authorizeWarpRead(access, request) }, cone: async () => (await readCone()).basis,
       openContent: (request, handle) => streams.open(request, handle),
       captureTraversal: async () => await captureTraversal(graph, git.history, ports.crypto),

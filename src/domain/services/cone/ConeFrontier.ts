@@ -40,6 +40,8 @@ export default class ConeFrontier {
     return new ConeFrontier(new Map([...this.#positions, [writerId, position]]));
   }
 
+  get writerCount(): number { return this.#positions.size; }
+
   /** Writer positions in writer-id order. */
   entries(): ReadonlyArray<readonly [string, ConeWriterPosition]> {
     return Object.freeze([...this.#positions]);

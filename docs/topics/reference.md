@@ -29,7 +29,7 @@ First-use product API: the `Warp` write and bounded `Optic` read surface with it
 
 ### Value exports
 
-Source: `index.ts`. Count: 40.
+Source: `index.ts`. Count: 41.
 
 ```text
 BudgetExhaustedObservationReceipt @ index.ts#L33
@@ -39,6 +39,7 @@ CompletedObservationReceipt @ index.ts#L29
 ContinuedCoverage @ index.ts#L40
 Coordinate @ index.ts#L55
 EdgeLabelFilter @ index.ts#L48
+EntityAdmission @ index.ts#L93
 FailedObservationReceipt @ index.ts#L32
 GitStorage @ index.ts#L49
 GrantLimitedContinuedCoverage @ index.ts#L42
@@ -76,14 +77,13 @@ WarpWriteGrant @ index.ts#L51
 
 ### Type exports
 
-Source: `index.ts`. Count: 51.
+Source: `index.ts`. Count: 50.
 
 ```text
 AuthoredWarp @ index.ts#L17
 ContentAttachment @ index.ts#L106
 ContentMetadataInput @ index.ts#L78
 ContentOwnerDescriptor @ index.ts#L107
-EntityAdmission @ index.ts#L94
 EntityAdmissionInitialProperties @ index.ts#L95
 EntityAdmissionInventoryCertificate @ index.ts#L101
 EntityAdmissionOccurrenceReference @ index.ts#L96

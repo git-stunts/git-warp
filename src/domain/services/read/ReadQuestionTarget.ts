@@ -1,9 +1,10 @@
+import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import ContentQuestion from '../../api/ContentQuestion.ts';
-import type EdgeQuestion from '../../api/EdgeQuestion.ts';
-import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
+import EdgeQuestion from '../../api/EdgeQuestion.ts';
+import type EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type { EdgeIntentFields } from '../../api/Intent.ts';
 import NodePropertyQuestion from '../../api/NodePropertyQuestion.ts';
-import NodeQuestion from '../../api/NodeQuestion.ts';
+import type NodeQuestion from '../../api/NodeQuestion.ts';
 import type TraversalAperture from '../../api/TraversalAperture.ts';
 import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
@@ -16,7 +17,7 @@ export type ReadQuestionTarget = {
 };
 
 /** A question the cone read executor answers. */
-export type AnswerableQuestion = ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
+export type AnswerableQuestion = EntityInventoryQuestion | ContentQuestion | NodeQuestion | NodePropertyQuestion | EdgeQuestion | EdgesAroundQuestion | TraversalQuestion;
 
 /**
  * The target an answerable question names. An edges-around question names only its centre
@@ -28,14 +29,15 @@ export default function readQuestionTarget(question: AnswerableQuestion): ReadQu
 }
 
 function targetOfOwner(question: Exclude<AnswerableQuestion, ContentQuestion>): ReadQuestionTarget {
+  if (question instanceof EntityInventoryQuestion) { return { subject: null, key: null, edge: null, aperture: null }; }
   if (question instanceof NodePropertyQuestion) {
     return { subject: question.subject, key: question.key, edge: null, aperture: null };
   }
   if (question instanceof TraversalQuestion) {
     return { subject: question.subject, key: null, edge: null, aperture: question.aperture };
   }
-  if (question instanceof NodeQuestion || question instanceof EdgesAroundQuestion) {
-    return { subject: question.subject, key: null, edge: null, aperture: null };
+  if (question instanceof EdgeQuestion) {
+    return { subject: null, key: null, edge: { from: question.from, to: question.to, label: question.label }, aperture: null };
   }
-  return { subject: null, key: null, edge: { from: question.from, to: question.to, label: question.label }, aperture: null };
+  return { subject: question.subject, key: null, edge: null, aperture: null };
 }

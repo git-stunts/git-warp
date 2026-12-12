@@ -1,4 +1,5 @@
 import ContentQuestion from '../domain/api/ContentQuestion.ts';
+import EntityInventoryQuestion from '../domain/api/EntityInventoryQuestion.ts';
 import EdgeQuestion from '../domain/api/EdgeQuestion.ts';
 import EdgesAroundQuestion from '../domain/api/EdgesAroundQuestion.ts';
 import PageContinuation from '../domain/api/PageContinuation.ts';
@@ -53,6 +54,10 @@ export default class OpticQuery {
       });
     }
     return new OpticQuery({ ...this.#fields, budget });
+  }
+
+  entities(): OpticQuery {
+    return new OpticQuery({ ...this.#fields, question: new EntityInventoryQuestion() });
   }
 
   node(subject: string): OpticQuery {
