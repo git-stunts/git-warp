@@ -7,7 +7,7 @@
 # fails. No ceiling file, no threshold — just zero.
 #
 # Used by:
-#   - pre-push hook (Gate 4 already runs `npm run lint`)
+#   - pre-push hook under WARP_FULL_PUSH=1 (Gate 4 runs `npm run lint`)
 #   - CI type-firewall job (Gate 4)
 #
 # This script exists as an explicit, auditable assertion that the
