@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest';
 
 import packageJson from '../../../package.json' with { type: 'json' };
 
-// Oracle: docs/ANTI_SLUDGE_DECISIONS.md section 5 puts the determinism gate in
-// the pre-push hook and CI; both reach it through `npm run lint`.
+// Oracle: docs/ANTI_SLUDGE_DECISIONS.md section 5 enforces the determinism gate
+// unconditionally in CI and under WARP_FULL_PUSH=1 in the pre-push hook; both
+// reach it through `npm run lint`.
 const CI_WORKFLOW = readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)), 'utf8');
 const PRE_PUSH_HOOK = readFileSync(fileURLToPath(new URL('../../../scripts/hooks/pre-push', import.meta.url)), 'utf8');
 // The ESLint gate runs in the consolidated static firewall job (#1327).
@@ -39,7 +40,8 @@ describe('determinism gate wiring', () => {
     expect(CI_WORKFLOW).toContain("test \"${{ needs['type-firewall-static'].result }}\" = \"success\"");
   });
 
-  it('the pre-push hook runs npm run lint', () => {
+  it('the pre-push hook runs npm run lint under WARP_FULL_PUSH=1', () => {
+    expect(PRE_PUSH_HOOK).toContain('WARP_FULL_PUSH');
     expect(PRE_PUSH_HOOK).toContain('run_tool "$NPM_LAUNCHER" "$NPM_BIN" run lint &');
   });
 });
