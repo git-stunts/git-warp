@@ -55,8 +55,9 @@ it('selects the nonempty braid pin and rejects a pin that names another strand',
   const encode = (value: object) => new TextEncoder().encode(JSON.stringify(value));
   const bytes = encode({ ...descriptor, braid: { readOverlays: [empty, overlay] } });
   expect(pinnedStrandTips(readStrandBasisDescriptor(bytes, graph, id))).toEqual(new Map([['alice', parent], [overlay.overlayId, head]]));
-  const corrupt = encode({ ...descriptor, braid: { readOverlays: [{ ...overlay, strandId: id }] } });
-  expect(() => pinnedStrandTips(readStrandBasisDescriptor(corrupt, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+  const otherBraidId = 'd'.repeat(64);
+  const corrupt = encode({ ...descriptor, braid: { readOverlays: [{ ...overlay, strandId: otherBraidId }] } });
+  expect(() => pinnedStrandTips(readStrandBasisDescriptor(corrupt, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT', message: 'The braid pin names another strand' }));
   expect(() => readStrandBasisDescriptor(bytes, graph, braidId)).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
   const clipped = encode({ ...descriptor, baseObservation: { ...descriptor.baseObservation, lamportCeiling: 1 } });
   expect(() => readStrandBasisDescriptor(clipped, graph, id)).toThrow(expect.objectContaining({ code: 'E_STRAND_CONE_CEILING' }));
@@ -78,7 +79,13 @@ it('rejects self-braids, malformed braid headPatchSha values, and invalid base f
     ...descriptor,
     braid: { readOverlays: [{ strandId: id, overlayId: MintId.strand('bob', id).encode(), kind: 'patch-log', headPatchSha: null, patchCount: 0 }] },
   });
-  expect(() => pinnedStrandTips(readStrandBasisDescriptor(selfBraid, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT' }));
+  expect(() => pinnedStrandTips(readStrandBasisDescriptor(selfBraid, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT', message: 'The braid pin names the strand itself' }));
+
+  const invalidMint = encode({
+    ...descriptor,
+    braid: { readOverlays: [{ strandId: braidId, overlayId: '@malformed', kind: 'patch-log', headPatchSha: null, patchCount: 0 }] },
+  });
+  expect(() => pinnedStrandTips(readStrandBasisDescriptor(invalidMint, graph, id))).toThrow(expect.objectContaining({ code: 'E_STRAND_CORRUPT', message: 'The braid pin has an invalid mint id' }));
 
   const omittedHead = encode({
     ...descriptor,
