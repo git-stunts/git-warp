@@ -16,6 +16,7 @@ export async function openLocalWarp(
     address: parsed.address,
     access,
     logger: parsed.logger,
+    replicaIsolation: true,
     ...(parsed.retention === undefined ? {} : { retention: parsed.retention }),
   });
 }

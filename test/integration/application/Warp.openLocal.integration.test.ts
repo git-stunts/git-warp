@@ -135,7 +135,9 @@ describe('Warp.openLocal integration (#1454)', () => {
 
     assertHeadUnborn(repo);
     expect(git(repo, ['status', '--porcelain'])).toBe('');
-    expect(git(repo, ['rev-parse', '--verify', 'refs/warp/tasks/writers/alice'])).toMatch(/^[0-9a-f]{40,64}$/u);
+    const replicaId = (await readFile(join(repo, '.git', 'warp', 'replica-id'), 'utf8')).trim();
+    expect(replicaId).toMatch(/^[0-9a-f]{32}$/u);
+    expect(git(repo, ['rev-parse', '--verify', `refs/warp/tasks/writers/alice--${replicaId}`])).toMatch(/^[0-9a-f]{40,64}$/u);
 
     // Direct plumbing commit-tree through GitTimelineHistoryAdapter also succeeds with fallback identity.
     const commitSha = await withUnsetIdentityEnv(async () => {

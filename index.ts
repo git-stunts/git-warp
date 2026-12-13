@@ -55,6 +55,7 @@ export type { WarpWriteBudget } from './src/domain/api/WarpWriteGrant.ts';
 export { default as WarpAccessDenied } from './src/domain/api/WarpAccessDenied.ts';
 export type { default as WarpWriteRequest } from './src/domain/api/WarpWriteRequest.ts';
 export { default as Coordinate } from './src/domain/api/Coordinate.ts';
+export { default as ReplicaIdentity } from './src/domain/api/ReplicaIdentity.ts';
 export { default as RetainedWriteReceipt } from './src/domain/api/RetainedWriteReceipt.ts';
 export { default as UnretainedWriteReceipt } from './src/domain/api/UnretainedWriteReceipt.ts';
 export { default as UnpublishedWriteReceipt } from './src/domain/api/UnpublishedWriteReceipt.ts';

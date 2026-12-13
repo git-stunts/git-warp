@@ -35,6 +35,7 @@ export interface GitError extends Error {
 /** Shape of a stream with a collect() method from plumbing. */
 export interface CollectableStream extends AsyncIterable<Uint8Array> {
   collect(opts?: { asString?: boolean; maxBytes?: number }): Promise<Buffer | string>;
+  readonly finished?: Promise<{ readonly code?: number | null; readonly stderr?: string }>;
 }
 
 /** Options accepted by Git plumbing command execution. */
