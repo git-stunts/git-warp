@@ -102,5 +102,23 @@ describe('BoundedSupportRule', () => {
         undefined
       )
     ).toThrow(QueryError);
+
+    expect(
+      () =>
+        new BoundedSupportRule({
+          surface: 'query',
+          kind: 'neighborhood',
+          reason: 'bad direction',
+          rootNodeIds: ['node:a'],
+          maxDepth: 1,
+          // @ts-expect-error runtime guard for unsupported direction string
+          directions: ['sideways'],
+        })
+    ).toThrow(
+      expect.objectContaining({
+        code: 'E_QUERY_SUPPORT_RULE',
+        context: { direction: 'sideways' },
+      })
+    );
   });
 });

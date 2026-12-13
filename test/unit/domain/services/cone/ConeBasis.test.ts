@@ -61,7 +61,9 @@ describe('ConeWriterPosition and ConeFrontier', () => {
     expect(() => new ConeFrontier({})).toThrow('must be a Map');
     expect(() => new ConeFrontier(new Map([['bad writer', new ConeWriterPosition(SHA_A, 1)]]))).toThrow();
     // @ts-expect-error Exercise a structural impostor in place of a writer position.
-    expect(() => new ConeFrontier(new Map([['w1', {}]]))).toThrow('must be writer positions');
+    expect(() => new ConeFrontier(new Map([['w1', {}]]))).toThrow(
+      expect.objectContaining({ message: 'Cone frontier entries must be writer positions', context: { writerId: 'w1' } }),
+    );
   });
 });
 

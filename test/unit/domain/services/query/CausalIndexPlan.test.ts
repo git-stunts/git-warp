@@ -56,5 +56,25 @@ describe('CausalIndexPlan', () => {
         undefined
       )
     ).toThrow(QueryError);
+
+    const supportRule = BoundedSupportRule.entityRead({
+      surface: 'query',
+      nodeIds: ['node:a'],
+    });
+    expect(
+      () =>
+        new CausalIndexPlan({
+          supportRule,
+          posture: 'available',
+          // @ts-expect-error runtime guard for unsupported index family
+          families: ['unknown-family'],
+          reason: 'bad family',
+        })
+    ).toThrow(
+      expect.objectContaining({
+        code: 'E_QUERY_CAUSAL_INDEX_PLAN',
+        context: { family: 'unknown-family' },
+      })
+    );
   });
 });

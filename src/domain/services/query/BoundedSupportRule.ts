@@ -194,7 +194,7 @@ function freezeDirections(values: readonly BoundedSupportDirection[]): readonly 
     if (!SUPPORT_DIRECTIONS.includes(value)) {
       throw new QueryError('directions contains unsupported direction', {
         code: 'E_QUERY_SUPPORT_RULE',
-        context: { direction: value },
+        context: { direction: String(value) },
       });
     }
     normalized.push(value);

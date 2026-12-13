@@ -91,7 +91,7 @@ function requireClaims(claims: ReadonlyMap<number, ConeDotClaim>, pageIndex: num
   }
   for (const [counter, claim] of claims) {
     if (!isClaimOnPage(counter, claim, pageIndex)) {
-      throw new ConeRecordError('Cone dot page claim lies outside its page', { context: { counter, pageIndex } });
+      throw new ConeRecordError('Cone dot page claim lies outside its page', { context: { counter: String(counter), pageIndex } });
     }
   }
   return new Map(claims);
