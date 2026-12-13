@@ -328,7 +328,7 @@ function writerCasFailure(error: WarpError): OperationalWriteFailure | null {
 
 function writeOwnerTargets(intent: Intent): readonly string[] {
   const { descriptor } = intent;
-  if (descriptor.kind === 'node.remove') { return [descriptor.subject]; }
+  if (descriptor.kind === 'node.remove') { return ['id' in descriptor ? descriptor.id : descriptor.subject]; }
   if (isReferenceIntentDescriptor(descriptor)) { return referenceWriteTargets(descriptor).nodes; }
   if (!isContentIntentDescriptor(descriptor)) { return []; }
   return 'subject' in descriptor ? [descriptor.subject] : [descriptor.from, descriptor.to];

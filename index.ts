@@ -74,6 +74,8 @@ export type { default as WriteRace } from './src/domain/api/WriteRace.ts';
 export type { RuntimeOpenOptions } from './src/application/Runtime.ts';
 export type { default as Evidence, EvidenceHandle } from './src/domain/api/Evidence.ts';
 export type { default as Intent } from './src/domain/api/Intent.ts';
+export type { CanonicalIntentDescriptor } from './src/domain/api/CanonicalIntentDescriptor.ts';
+export type { UnsetMarker } from './src/domain/api/UnsetMarker.ts';
 export type { WriteIntentInput } from './src/domain/api/IntentSequence.ts';
 export { default as GraphReference } from './src/domain/graph/reference/GraphReference.ts';
 export { default as OwnedGraphReference } from './src/domain/graph/reference/OwnedGraphReference.ts';

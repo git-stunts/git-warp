@@ -6,9 +6,10 @@ import Intent, { type IntentDescriptor, type IntentKind } from './Intent.ts';
 export const MAX_ATOMIC_WRITE_INTENTS = 50_000;
 
 export type AtomicIntentArray = readonly [Intent, ...Intent[]];
-export type WriteIntentInput = Intent | readonly Intent[];
+export type WriteIntentMember = Intent | IntentDescriptor;
+export type WriteIntentInput = WriteIntentMember | readonly WriteIntentMember[];
 export type NormalizedWriteIntentInput<TInput extends WriteIntentInput> =
-  TInput extends Intent ? Intent : AtomicIntentArray;
+  TInput extends WriteIntentMember ? Intent : AtomicIntentArray;
 
 export type AtomicIntentDescriptor = Readonly<{
   readonly kind: 'intent.sequence';
@@ -100,7 +101,7 @@ function normalizeIntentSequence(input: WriteIntentInput): NormalizedIntentSeque
   return normalizeAtomicIntentArray(input);
 }
 
-function normalizeAtomicIntentArray(input: readonly Intent[]): NormalizedIntentSequence {
+function normalizeAtomicIntentArray(input: readonly WriteIntentMember[]): NormalizedIntentSequence {
   requireAtomicIntentCardinality(input);
   const first = requireIntent(input[0], 0);
   const intents = freezeIntentArray(first, input.slice(1));
@@ -108,7 +109,7 @@ function normalizeAtomicIntentArray(input: readonly Intent[]): NormalizedIntentS
   return Object.freeze({ atomic: true, descriptor, input: intents, intents });
 }
 
-function requireAtomicIntentCardinality(input: readonly Intent[]): void {
+function requireAtomicIntentCardinality(input: readonly WriteIntentMember[]): void {
   if (input.length === 0) {
     throw new WarpError(
       'Atomic intent array must contain at least one Intent',
@@ -123,7 +124,7 @@ function requireAtomicIntentCardinality(input: readonly Intent[]): void {
   }
 }
 
-function freezeIntentArray(first: Intent, remaining: readonly Intent[]): AtomicIntentArray {
+function freezeIntentArray(first: Intent, remaining: readonly WriteIntentMember[]): AtomicIntentArray {
   const intents: [Intent, ...Intent[]] = [requireIntent(first, 0)];
   for (const [offset, candidate] of remaining.entries()) {
     intents.push(requireIntent(candidate, offset + 1));
@@ -131,7 +132,7 @@ function freezeIntentArray(first: Intent, remaining: readonly Intent[]): AtomicI
   return Object.freeze(intents);
 }
 
-function requireIntent(candidate: Intent | undefined, index: number): Intent {
+function requireIntent(candidate: WriteIntentMember | undefined, index: number): Intent {
   if (!(candidate instanceof Intent)) {
     throw new WarpError(
       `Atomic intent array member ${String(index)} is not an Intent`,

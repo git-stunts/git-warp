@@ -292,7 +292,7 @@ function registerTarget({ descriptor }: Intent): string | null {
 
 /** The node or edge one intent must observe, or null for a blind intent. */
 function coneWriteTarget({ descriptor }: Intent): string | ConeWriteEdgeTarget | null {
-  if (descriptor.kind === 'node.remove') { return descriptor.subject; }
+  if (descriptor.kind === 'node.remove') { return 'id' in descriptor ? descriptor.id : descriptor.subject; }
   if (descriptor.kind === 'edge.remove') { return descriptor; }
   if (!isContentIntentDescriptor(descriptor)) { return null; }
   return 'subject' in descriptor ? descriptor.subject : descriptor;

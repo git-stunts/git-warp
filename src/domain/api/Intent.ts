@@ -16,12 +16,19 @@ import {
   type NodeReferenceIntentFields,
   type ReferenceIntentDescriptor,
 } from './ReferenceIntentDescriptor.ts';
+import type { CanonicalIntentDescriptor } from './CanonicalIntentDescriptor.ts';
+import { UNSET_MARKER, type UnsetMarker } from './UnsetMarker.ts';
 
 export type IntentKind =
   | 'node.add'
+  | 'node.create'
+  | 'node.put'
+  | 'node.patch'
   | 'node.remove'
   | 'edge.add'
   | 'edge.remove'
+  | 'edge.link'
+  | 'edge.unlink'
   | 'property.set'
   | 'entity.add'
   | 'node.content.attach'
@@ -87,6 +94,7 @@ export type PropertyIntentFields = {
 };
 
 export type IntentDescriptor =
+  | CanonicalIntentDescriptor
   | ContentIntentDescriptor
   | ReferenceIntentDescriptor
   | (NodeIntentFields & { readonly kind: 'node.add' })
@@ -112,12 +120,45 @@ export default class Intent {
     Object.freeze(this);
   }
 
+  static from(_input: Intent | IntentDescriptor): Intent {
+    throw new WarpError('Intent.from is not implemented yet', 'E_NOT_IMPLEMENTED');
+  }
+
+  static createNode(_id: string, _props?: Readonly<Record<string, PropValue>>): Intent {
+    throw new WarpError('Intent.createNode is not implemented yet', 'E_NOT_IMPLEMENTED');
+  }
+
+  static putNode(_id: string, _props: Readonly<Record<string, PropValue>>): Intent {
+    throw new WarpError('Intent.putNode is not implemented yet', 'E_NOT_IMPLEMENTED');
+  }
+
+  static patchNode(_id: string, _props: Readonly<Record<string, PropValue | UnsetMarker>>): Intent {
+    throw new WarpError('Intent.patchNode is not implemented yet', 'E_NOT_IMPLEMENTED');
+  }
+
+  static unset(): UnsetMarker {
+    return UNSET_MARKER;
+  }
+
+  static link(_from: string, _label: string, _to: string): Intent {
+    throw new WarpError('Intent.link is not implemented yet', 'E_NOT_IMPLEMENTED');
+  }
+
+  static unlink(_from: string, _label: string, _to: string): Intent {
+    throw new WarpError('Intent.unlink is not implemented yet', 'E_NOT_IMPLEMENTED');
+  }
+
   static addNode(fields: NodeIntentFields): Intent {
     return new Intent(nodeDescriptor(NODE_ADD, fields));
   }
 
-  static removeNode(fields: NodeIntentFields): Intent {
-    return new Intent(nodeDescriptor(NODE_REMOVE, fields));
+  static removeNode(id: string): Intent;
+  static removeNode(fields: NodeIntentFields): Intent;
+  static removeNode(target: string | NodeIntentFields): Intent {
+    if (typeof target === 'string') {
+      throw new WarpError('Canonical Intent.removeNode(id) is not implemented yet', 'E_NOT_IMPLEMENTED');
+    }
+    return new Intent(nodeDescriptor(NODE_REMOVE, target));
   }
 
   static addEdge(fields: EdgeIntentFields): Intent {
@@ -174,6 +215,14 @@ export default class Intent {
     return normalizeKnownDescriptor(this.#descriptor);
   }
 
+  toDescriptor(): IntentDescriptor {
+    throw new WarpError('Intent.toDescriptor is not implemented yet', 'E_NOT_IMPLEMENTED');
+  }
+
+  toJSON(): IntentDescriptor {
+    throw new WarpError('Intent.toJSON is not implemented yet', 'E_NOT_IMPLEMENTED');
+  }
+
   /** Checks the validated private snapshot before allocating its normalized copy. */
   descriptorWithinAtomicBudget(budget: AtomicDescriptorByteBudgetReader): IntentDescriptor {
     if (usesBaseDescriptorGetter(this)) { budget.preview(this.#descriptor); }
@@ -214,10 +263,14 @@ function normalizePayloadDescriptor(descriptor: IntentDescriptor): IntentDescrip
   throw new WarpError('Intent kind is unsupported', 'E_INTENT_KIND');
 }
 
+type LegacyNodeIntentDescriptor =
+  | (NodeIntentFields & { readonly kind: 'node.add' })
+  | (NodeIntentFields & { readonly kind: 'node.remove' });
+
 function isNodeDescriptor(
   descriptor: IntentDescriptor
-): descriptor is NodeIntentFields & { readonly kind: 'node.add' | 'node.remove' } {
-  return descriptor.kind === NODE_ADD || descriptor.kind === NODE_REMOVE;
+): descriptor is LegacyNodeIntentDescriptor {
+  return !('schema' in descriptor) && (descriptor.kind === NODE_ADD || descriptor.kind === NODE_REMOVE);
 }
 
 function isEdgeDescriptor(
@@ -229,10 +282,12 @@ function isEdgeDescriptor(
 function nodeDescriptor(
   kind: 'node.add' | 'node.remove',
   fields: NodeIntentFields
-): IntentDescriptor {
+): LegacyNodeIntentDescriptor {
   const checkedFields = requireIntentFields(fields);
   requireNonEmptyString(checkedFields.subject, 'intent.subject');
-  return Object.freeze({ kind, subject: checkedFields.subject });
+  return kind === NODE_ADD
+    ? Object.freeze({ kind: NODE_ADD, subject: checkedFields.subject })
+    : Object.freeze({ kind: NODE_REMOVE, subject: checkedFields.subject });
 }
 
 function edgeDescriptor(

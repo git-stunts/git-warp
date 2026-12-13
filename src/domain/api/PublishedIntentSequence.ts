@@ -120,6 +120,9 @@ function inspectReferenceIntent(cursor: PublicationCursor, intent: Intent, descr
 }
 
 function inspectStructuralIntent(cursor: PublicationCursor, intent: Intent, descriptor: Exclude<IntentDescriptor, ReferenceIntentDescriptor | ContentIntentDescriptor>): void {
+  if ('schema' in descriptor) {
+    throw new WarpError('Canonical intent publication inspection is not implemented yet', 'E_NOT_IMPLEMENTED');
+  }
   if (isNodeIntentDescriptor(descriptor)) {
     inspectNodeIntent(cursor, intent, descriptor);
     return;
@@ -159,9 +162,10 @@ function inspectNodeRemove(
   intent: Intent,
   descriptor: NodeRemoveIntentDescriptor,
 ): void {
-  consumeCascadingEdgeRemovals(cursor, intent, descriptor.subject);
+  const subject = 'id' in descriptor ? descriptor.id : descriptor.subject;
+  consumeCascadingEdgeRemovals(cursor, intent, subject);
   const operation = cursor.take(intent);
-  if (!(operation instanceof NodeRemove) || operation.node !== descriptor.subject) {
+  if (!(operation instanceof NodeRemove) || operation.node !== subject) {
     throw publicationError(intent, 'Published node removal does not match its requested subject');
   }
 }

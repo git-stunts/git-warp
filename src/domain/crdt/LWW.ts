@@ -76,16 +76,18 @@ import CrdtError from '../errors/CrdtError.ts';
 export class LWWRegister<T> {
   readonly eventId: EventId | LegacyEventId;
   readonly value: T;
+  readonly cleared: boolean;
 
   /**
    * Creates an LWW register.
    */
-  constructor(eventId: EventId | LegacyEventId, value: T) {
+  constructor(eventId: EventId | LegacyEventId, value: T, cleared = false) {
     if (!(eventId instanceof EventId) && !(eventId instanceof LegacyEventId)) {
       throw new CrdtError('LWW register requires an admitted EventId');
     }
     this.eventId = eventId;
     this.value = value;
+    this.cleared = cleared;
     Object.freeze(this);
   }
 
@@ -93,7 +95,14 @@ export class LWWRegister<T> {
    * Creates an LWW register with the given EventId and value.
    */
   static set<V>(eventId: EventId | LegacyEventId, value: V): LWWRegister<V> {
-    return new LWWRegister(eventId, value);
+    return new LWWRegister(eventId, value, false);
+  }
+
+  /**
+   * Creates a cleared LWW register tombstone with the given EventId.
+   */
+  static clear<V = null>(_eventId: EventId | LegacyEventId): LWWRegister<V | null> {
+    throw new CrdtError('LWWRegister.clear is not implemented yet');
   }
 
   /**

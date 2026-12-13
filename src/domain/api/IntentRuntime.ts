@@ -267,7 +267,7 @@ function lowerNodeAdd(descriptor: IntentDescriptor, patch: PatchBuilder): void {
 
 function lowerNodeRemove(descriptor: IntentDescriptor, patch: PatchBuilder): void {
   assertDescriptorKind(descriptor, 'node.remove');
-  patch.removeNode(descriptor.subject);
+  patch.removeNode('id' in descriptor ? descriptor.id : descriptor.subject);
 }
 
 function lowerEdgeAdd(descriptor: IntentDescriptor, patch: PatchBuilder): void {
