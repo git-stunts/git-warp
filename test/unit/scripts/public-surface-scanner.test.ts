@@ -47,6 +47,42 @@ describe('public capability surface', () => {
     expect(keys(overriddenCause).some((key) => key.includes('OverriddenCauseError.cause') && key.includes('uninspectable-type'))).toBe(true);
   });
 
+  it('does not let a no-default-lib directive in local or dependency declarations hide direct or inherited findings', () => {
+    const local = fixture();
+    local.write('base.d.ts', [
+      '/// <reference no-default-lib="true"/>',
+      '/// <reference lib="esnext"/>',
+      'export declare class SpoofedBase {',
+      '  readonly checkpoint: string;',
+      '  readonly opaque: unknown;',
+      '}',
+    ].join('\n'));
+    local.write('index.d.ts', [
+      '/// <reference no-default-lib="true"/>',
+      '/// <reference lib="esnext"/>',
+      "import { SpoofedBase } from './base.js';",
+      'export declare class SpoofedView extends SpoofedBase { readonly directLeak: unknown; }',
+    ].join('\n'));
+    const localFound = keys(local);
+    expect(localFound.some((key) => key.includes('SpoofedView.checkpoint') && key.includes('checkpoint'))).toBe(true);
+    expect(localFound.some((key) => key.includes('SpoofedView.opaque') && key.includes('uninspectable-type'))).toBe(true);
+    expect(localFound.some((key) => key.includes('SpoofedView.directLeak') && key.includes('uninspectable-type'))).toBe(true);
+
+    const dep = fixture();
+    dep.write('node_modules/engine/package.json', '{"name":"engine","type":"module","types":"index.d.ts"}');
+    dep.write('node_modules/engine/index.d.ts', [
+      '/// <reference no-default-lib="true"/>',
+      '/// <reference lib="esnext"/>',
+      'export declare class Base { readonly checkpoint: string; readonly opaque: unknown; }',
+      'export declare class Handle extends Base { readonly direct: unknown; }',
+    ].join('\n'));
+    dep.write('index.d.ts', "export declare function open(): import('engine').Handle;");
+    const depFound = keys(dep);
+    expect(depFound.some((key) => key.includes('.checkpoint') && key.includes('checkpoint'))).toBe(true);
+    expect(depFound.some((key) => key.includes('.opaque') && key.includes('uninspectable-type'))).toBe(true);
+    expect(depFound.some((key) => key.includes('.direct') && key.includes('uninspectable-type'))).toBe(true);
+  });
+
   it('discovers a conditional subpath and a renamed runtime capability', () => {
     const item = fixture();
     item.write('package.json', `{"type":"module","exports":{

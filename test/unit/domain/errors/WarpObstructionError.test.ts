@@ -211,7 +211,7 @@ describe('WarpObstructionError (#1453)', () => {
     expect(readRefusedError.publicationStatus).toBeNull();
   });
 
-  it('accepts an optional custom message and falls back when empty', () => {
+  it('accepts an optional custom message and falls back when empty or non-string', () => {
     const receipt = new UnpublishedWriteReceipt({
       graph: 'tasks',
       writer: 'planner',
@@ -219,12 +219,18 @@ describe('WarpObstructionError (#1453)', () => {
     });
     const custom = new WarpObstructionError(receipt, 'Custom write obstruction summary');
     const emptyFallback = new WarpObstructionError(receipt, '');
+    // @ts-expect-error Untyped caller passed null as custom message.
+    const nullFallback = new WarpObstructionError(receipt, null);
+    // @ts-expect-error Untyped caller passed a non-string custom message.
+    const numberFallback = new WarpObstructionError(receipt, 42);
 
     expect(custom.message).toBe('Custom write obstruction summary');
     expect(custom.code).toBe('E_WRITE_UNPUBLISHED');
     expect(custom.publicationStatus).toBe('unpublished');
     expect(custom.receipt).toBe(receipt);
     expect(emptyFallback.message).toContain('stale-predecessor');
+    expect(nullFallback.message).toContain('stale-predecessor');
+    expect(numberFallback.message).toContain('stale-predecessor');
   });
 
   it('preserves publicationStatus and receipt identity through serialization', () => {

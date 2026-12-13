@@ -80,7 +80,7 @@ export default class WarpObstructionError extends WarpError {
 
   constructor(receipt: ObstructionReceipt, message?: string) {
     const classified = classifyReceipt(receipt);
-    const resolvedMessage = message !== undefined && message.length > 0 ? message : classified.message;
+    const resolvedMessage = typeof message === 'string' && message.length > 0 ? message : classified.message;
     super(resolvedMessage, classified.code, { context: classified.context });
     this.code = classified.code;
     this.context = classified.context;
