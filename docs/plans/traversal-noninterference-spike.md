@@ -5,7 +5,7 @@ summary: Evaluates three traversal designs against observer-relative noninterfer
 type: decision
 audience: git-warp maintainers, Optic read implementers and security reviewers
 visibility: public
-status: draft
+status: accepted
 authors: [James Ross, Antigravity (Gemini)]
 created: 2026-12-13T07:10:00Z
 related: [git-stunts/git-warp#816, git-stunts/git-warp#1052, git-stunts/git-warp#1350, git-stunts/git-warp#1436, git-stunts/git-warp#1437, git-stunts/git-warp#1468, ./optic-only-public-api.md, ../topics/optic-reads.md]
@@ -14,7 +14,7 @@ related: [git-stunts/git-warp#816, git-stunts/git-warp#1052, git-stunts/git-warp
 # Traversal noninterference design spike
 
 > [!IMPORTANT]
-> Status: **Design spike report (pending maintainer decision on Model C).** Production positive-depth traversal remains refused by `src/domain/services/read/authorizeWarpRead.ts` (`access-denied: positive-depth traversal is unavailable`). All measurements in this report were captured on 2026-12-13 against baseline commit `9563ccb61` (`@git-stunts/git-warp@20.0.0`) inside Docker using `test/unit/domain/services/read/TraversalNoninterferenceSpike.test.ts`.
+> Status: **Design spike report (Model C accepted by maintainer ruling on `#1436`; production positive-depth traversal and restricted structural folds remain fail-closed until `#1437` and `#1468` satisfy all mandatory noninterference obligations below).** Production positive-depth traversal remains refused by `src/domain/services/read/authorizeWarpRead.ts` (`access-denied: positive-depth traversal is unavailable`), and restricted structural folds remain refused by `src/domain/services/read/ConeReadExecutor.ts`. All measurements in this report were captured on 2026-12-13 against baseline commit `9563ccb61` (`@git-stunts/git-warp@20.0.0`) inside Docker using `test/unit/domain/services/read/TraversalNoninterferenceSpike.test.ts`.
 
 ## Table of contents
 
@@ -25,7 +25,7 @@ related: [git-stunts/git-warp#816, git-stunts/git-warp#1052, git-stunts/git-warp
 - [Measured differential evidence from Docker](#measured-differential-evidence-from-docker)
 - [Bounded storage, read, memory and layout-migration cost analysis](#bounded-storage-read-memory-and-layout-migration-cost-analysis)
 - [Restoration matrix for #1437 and applicability to #1468](#restoration-matrix-for-1437-and-applicability-to-1468)
-- [Limits, open risks and maintainer decision requested](#limits-open-risks-and-maintainer-decision-requested)
+- [Limits, open risks and maintainer ruling](#limits-open-risks-and-maintainer-ruling)
 - [Appendices](#appendices)
 
 ## Executive summary
@@ -127,7 +127,8 @@ The observer's `ReadBudget` (`records`, `bytes`, `work`) and cumulative `ReadAcc
    Let retained = (depth + 1 < maxDepth && !visits.has(other)) ? 1 : 0.
    Let logicalRecords = 1 + retained.
    Let logicalBytes   = valueByteLength({ from, to, label, depth, present }).
-   Charge meter.charge(logicalRecords) and meter.chargeBytes(logicalBytes) BEFORE yielding.
+   Charge meter.charge(logicalRecords) and meter.chargeBytes(logicalBytes) ATOMICALLY BEFORE yielding
+   (production `#1437` and `#1468` must check and commit logical records and bytes together so a byte-budget boundary never mutates `records` without `bytes`).
    If either check fails, emit ReadBudgetStop at the canonical cursor after the last emitted edge.
 
 3. Page-size boundary lookahead:
@@ -143,6 +144,9 @@ Under Listing 1, the two-edge `maxDepth = 1` fixture has an exact logical comple
 ### Internal physical guard meter and exact internal accounting
 
 Model C does not suppress, approximate, or discount physical work. Every call to `ConeRecordStorePort` passes through `PhysicalReadGuard`, which records exact counts by record kind (`node`, `directoryHead`, `directoryLeaf`, `bitmapBlock`, `addressPage`, `edge`) and checks `guard.total + amount <= maxPhysicalRecords` before issuing storage I/O. In the spike suite, `expect(executor.guard.total).toBe(store.recordReads)` passes on every single Model C run. If an adversarial graph ever exceeds the operator-configured internal `maxPhysicalRecords` DoS ceiling, execution fails closed with a `FailedObservationReceipt` (`cause: 'traversal-physical-guard-exceeded'`, `records: 0`, preserving prior `aggregate` pages) and never exposes physical record counts or impersonates a `BudgetExhaustedObservationReceipt`.
+
+> [!WARNING]
+> **Physical-guard terminal-outcome qualification:** The 240-run spike matrix used a generous default ceiling (`maxPhysicalRecords = 100,000`), while the separate tight-guard test (`maxPhysicalRecords = 3`) demonstrated guard enforcement at a single `N` without sweeping paired-graph hidden variation across the physical exhaustion boundary. **A hidden physical budget can still become a visible disclosure through its terminal outcome** whenever hidden adjacency causes `PhysicalReadGuard` to trip at a lower threshold in one paired graph than another (for example on Layout-7 shared directories or ordinal blocks). Closing that channel requires authorization-aligned Layout-8 postings (zero extra physical reads from hidden variation) verified by paired-graph physical exhaustion threshold sweeps (`G*-1`, `G*`, `G*+1`) in `#1437` and `#1468`.
 
 ### Canonical resume cursor and captured-basis contracts
 
@@ -234,10 +238,10 @@ Table 7 maps every positive-depth traversal mode currently refused by `authorize
 
 | Traversal mode | Direction and filter posture | Required substrate and runtime changes for `#1437` | Mandatory paired-graph conformance evidence before enabling |
 | --- | --- | --- | --- |
-| Positive-depth directional traversal (`maxDepth > 0`, all labels) | `OUT`, `IN`, or `BOTH`; `labels: ALL` | `DualMeterTraversalPager` + `CanonicalCursor` + `PhysicalReadGuard` + Layout-8 canonical `(direction, subject)` live edge postings; remove `maxDepth > 0` blanket refusal in `authorizeWarpRead.ts` for verified modes | Paired graphs differing in hidden `incoming`, `outgoing`, and `depth` edges (distinct and same-writer interleaved across 256/1024/leaf-split boundaries), first and resumed pages (`PageSize = 1, 2`), budgets `R*-1`, `R*`, `R*+1`, and byte-budget thresholds |
-| Positive-depth label-filtered traversal (unrestricted-label grant) | `OUT`, `IN`, or `BOTH`; `question.aperture.labels !== ALL` | Same Dual-Meter pager + Layout-8 composite `(direction, subject, label)` live postings (k-way canonical merge across `|labels|`) | Paired graphs differing in hidden `label` edges (`N ∈ {0, 1, 260, 1050, 3000}`, 32-writer leaf splits, same-writer interleaved), verifying zero phantom trailing pages and exact logical/physical meters |
-| Label-restricted traversal grant (`grant.aperture.labels !== ALL`) | `WarpTraversalReadGrant` with explicit label subset | Lift `LABEL_RESTRICTED_GRANT` refusal in `ConeReadExecutor.ts` lines 463–466 once composite `(direction, subject, label)` postings and `DualMeterTraversalPager` are live | All label-filtered paired-graph checks above plus grant-narrowing refusal, grant-revocation refusal, and `EffectiveAperture` rejection before cone opening |
-| Resumed multi-hop traversal (`maxDepth >= 2`, cycles, converging paths) | Any authorized direction and label set, resumed across node boundaries | Canonical `TraversalVisits` ordering (deterministic because incident edges stream in canonical `edgeKey` order) + `CanonicalCursor` + cumulative `ReadAccounting` + pinned `CapturedConeBasis` | Multi-hop (`maxDepth = 2, 3`) with cycles, self-loops, converging paths, hidden depth `maxDepth + 1` edges, `GrantLimitedContinuedCoverage` resume under widened/narrowed grants, and `guard.total === store.recordReads` |
+| Positive-depth directional traversal (`maxDepth > 0`, all labels) | `OUT`, `IN`, or `BOTH`; `labels: ALL` | `DualMeterTraversalPager` + `CanonicalCursor` + `PhysicalReadGuard` + Layout-8 canonical `(direction, subject)` live edge postings; remove `maxDepth > 0` blanket refusal in `authorizeWarpRead.ts` for verified modes | Paired graphs differing in hidden `incoming`, `outgoing`, and `depth` edges (distinct and same-writer interleaved across 256/1024/leaf-split boundaries), first and resumed pages (`PageSize = 1, 2`), logical budgets `R*-1`, `R*`, `R*+1`, byte-budget boundaries (atomic record+byte charging), and physical-guard exhaustion sweeps (`G*-1`, `G*`, `G*+1`) |
+| Positive-depth label-filtered traversal (unrestricted-label grant) | `OUT`, `IN`, or `BOTH`; `question.aperture.labels !== ALL` | Same Dual-Meter pager + Layout-8 composite `(direction, subject, label)` live postings (k-way canonical merge across `|labels|`) | Paired graphs differing in hidden `label` edges (`N ∈ {0, 1, 260, 1050, 3000}`, 32-writer leaf splits, same-writer interleaved), verifying zero phantom trailing pages, exact logical/physical meters, and identical terminal outcomes across physical-guard sweeps (`G*-1`, `G*`, `G*+1`) |
+| Label-restricted traversal grant (`grant.aperture.labels !== ALL`) | `WarpTraversalReadGrant` with explicit label subset | Lift `LABEL_RESTRICTED_GRANT` refusal in `ConeReadExecutor.ts` lines 463–466 once composite `(direction, subject, label)` postings and `DualMeterTraversalPager` are live | All label-filtered paired-graph checks above (including physical-guard sweeps `G*-1`, `G*`, `G*+1`) plus grant-narrowing refusal, grant-revocation refusal, and `EffectiveAperture` rejection before cone opening |
+| Resumed multi-hop traversal (`maxDepth >= 2`, cycles, converging paths) | Any authorized direction and label set, resumed across node boundaries | Canonical `TraversalVisits` ordering (deterministic because incident edges stream in canonical `edgeKey` order) + `CanonicalCursor` + cumulative `ReadAccounting` + pinned `CapturedConeBasis` | Multi-hop (`maxDepth = 2, 3`) with cycles, self-loops, converging paths, hidden depth `maxDepth + 1` edges, `GrantLimitedContinuedCoverage` resume under widened/narrowed grants, physical-guard sweeps (`G*-1`, `G*`, `G*+1`), and `guard.total === store.recordReads` |
 
 _Table 7. Mode-by-mode restoration matrix for `#1437`. Each mode remains closed in `authorizeWarpRead.ts` and `ConeReadExecutor.ts` until its paired-graph conformance suite passes in Docker._
 
@@ -250,22 +254,24 @@ The same architectural root cause blocks structurally restricted `StructuralObse
 
 Coordinating Layout 8 across `#1437` and `#1468` allows both restricted traversal and restricted structural folds to ship on one unified Dual-Meter noninterference contract and a single layout transition.
 
-## Limits, open risks and maintainer decision requested
+## Limits, open risks and maintainer ruling
 
 This spike establishes executable evidence in an in-memory cone store (`InMemoryConeRecordStore`) and identifies three explicit boundaries that `#1437` must verify on the production Git trie adapter (`GitConeRecordStoreAdapter`) before lifting the interim refusal.
 
 ### Scope limits and remaining uncertainties
 
-First, the spike executed against `InMemoryConeRecordStore`, which exercises the exact same `ConeLaneBasis`, `ConeSelectionIndexer`, `ConeSelectionDirectory`, `OrdinalBitmapBlock`, and `OrdinalAddressPage` domain logic as production, but does not measure Git tree-object fanout or `git fast-import` wall-clock latency for Layout-8 composite postings. Second, the storage overhead in Table 6 (`~80–144 bytes/edge` amortized for Layout-8 composite postings) is a derived estimate from `ConeSelectionCborWire.ts` rather than a benchmark over a million-edge Git repository; `#1437` should benchmark Layout-8 pack size on a representative corpus. Third, the spike kept `maxPhysicalRecords` as an executor parameter; `#1437` must define the operator configuration surface and telemetry hook for `PhysicalReadGuard` so internal physical counts remain observable to operators and audits without leaking to unauthorized read observers.
+First, the spike executed against `InMemoryConeRecordStore`, which exercises the exact same `ConeLaneBasis`, `ConeSelectionIndexer`, `ConeSelectionDirectory`, `OrdinalBitmapBlock`, and `OrdinalAddressPage` domain logic as production, but does not measure Git tree-object fanout or `git fast-import` wall-clock latency for Layout-8 composite postings. Second, the storage overhead in Table 6 (`~80–144 bytes/edge` amortized for Layout-8 composite postings) is a derived estimate from `ConeSelectionCborWire.ts` rather than a benchmark over a million-edge Git repository; `#1437` must benchmark Layout-8 pack size, read amplification, and bounded migration costs on a real Git repository. Third, the spike kept `maxPhysicalRecords` as an executor parameter and ran the 240-run threshold matrix under a generous default ceiling (`100,000` records); `#1437` must both define the operator configuration and telemetry surface for `PhysicalReadGuard` and prove paired-graph noninterference directly across physical exhaustion thresholds (`G*-1`, `G*`, `G*+1`).
 
-### Decision requested from the maintainer
+### Maintainer ruling and mandatory acceptance obligations for #1437 and #1468
 
-To close [#1436](https://github.com/git-stunts/git-warp/issues/1436) and unblock [#1437](https://github.com/git-stunts/git-warp/issues/1437) and [#1468](https://github.com/git-stunts/git-warp/issues/1468), please confirm:
+On 2026-12-13, the maintainer **approved Model C** (authorization-aligned Layout-8 composite `(direction, subject, label)` live edge postings, canonical `edgeKey` resume cursors, and Dual-Meter accounting) as the binding design direction closing [#1436](https://github.com/git-stunts/git-warp/issues/1436). Production positive-depth traversal (`src/domain/services/read/authorizeWarpRead.ts`) and restricted structural folds (`src/domain/services/read/ConeReadExecutor.ts`) remain fail-closed until their respective implementations in [#1437](https://github.com/git-stunts/git-warp/issues/1437) and [#1468](https://github.com/git-stunts/git-warp/issues/1468) independently satisfy all six mandatory acceptance obligations:
 
-1. **Approve Model C (Dual-Meter accounting + canonical `edgeKey` resume cursors)** as the target noninterference architecture for `#1437` and `#1468`.
-2. **Approve Layout-8 composite `(direction, subject, label)` live edge postings** (canonical `edgeKey`-sorted content-defined leaves) as the production substrate for `#1437`, rather than shipping a hub-bounded Layout-7 intersection intermediate.
-
-Until that maintainer ruling is recorded on `#1436`, production `authorizeWarpRead.ts` and `ConeReadExecutor.ts` stay unchanged and fail closed for all positive-depth traversals.
+1. **Atomic logical record and byte charging:** Check and commit observer-visible logical `records` and canonical `bytes` atomically before yielding any reading, so a byte-budget boundary never mutates `records` without `bytes`.
+2. **Exact internal physical accounting:** Maintain `guard.total === store.recordReads` across every read path with zero suppression or discounting of physical storage reads.
+3. **Paired-graph physical exhaustion threshold sweeps (`G*-1`, `G*`, `G*+1`):** Sweep physical guard ceilings immediately below, at, and above completion across paired graphs differing solely in unauthorized records, proving that hidden physical budgets cannot become visible outcome side channels.
+4. **Identical observable terminal behavior under hidden variation:** Verify identical callbacks, emitted readings, page boundaries, continuation cursors, logical receipts, and terminal outcomes across paired graphs.
+5. **Pinned-basis and cumulative resumed-page accounting:** Enforce `CapturedConeBasis` pinning and cumulative `ReadAccounting` invariance across multi-page resumes (`PageSize = 1` vs `PageSize = 2`).
+6. **Real-Git verification of Layout-8 storage, read amplification, and bounded migration costs:** Measure Layout-8 composite posting storage overhead, physical read amplification, and bounded migration cost directly on `GitConeRecordStoreAdapter`.
 
 ## Appendices
 
@@ -303,4 +309,4 @@ All source references above were verified against commit `9563ccb61` before publ
 
 ### Colophon
 
-This spike report was written on 2026-12-13 by Antigravity (Gemini) for James Ross against `git-stunts/git-warp` commit `9563ccb61` (`@git-stunts/git-warp@20.0.0`). Every measured figure in Tables 1, 4, and 5 was captured from Docker execution of `test/unit/domain/services/read/TraversalNoninterferenceSpike.test.ts` and verified alongside `npm run typecheck`, `npm run typecheck:policy`, `npm run lint`, `npm run lint:md`, and `npm run lint:docs-topology`. This document is agent-written and **pending human editorial review and maintainer decision approval** on `#1436`.
+This spike report was written on 2026-12-13 by Antigravity (Gemini) for James Ross against `git-stunts/git-warp` commit `9563ccb61` (`@git-stunts/git-warp@20.0.0`). Every measured figure in Tables 1, 4, and 5 was captured from Docker execution of `test/unit/domain/services/read/TraversalNoninterferenceSpike.test.ts` and verified alongside `npm run typecheck`, `npm run typecheck:policy`, `npm run lint`, `npm run lint:md`, and `npm run lint:docs-topology`. Model C and its six mandatory `#1437`/`#1468` acceptance obligations were accepted by maintainer ruling on `#1436`.
