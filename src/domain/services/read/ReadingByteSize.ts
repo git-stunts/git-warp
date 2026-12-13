@@ -1,5 +1,8 @@
+import FoldReading from '../../api/FoldReading.ts';
+import EntityAdmission from '../../api/EntityAdmission.ts';
+import OpticContentReading from '../../api/OpticContentReading.ts';
+import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import OpticReading from '../../api/OpticReading.ts';
-import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import type { OpticValue } from '../../api/OpticValue.ts';
 import type { Plurality } from '../../api/Plurality.ts';
 import RegisterPlurality from '../../api/RegisterPlurality.ts';
@@ -11,13 +14,22 @@ import ImmutableBytes from '../snapshot/ImmutableBytes.ts';
  * The bytes a reading emits, which a read charges to its `ReadBudget` `bytes` limit: the
  * canonical size of a present property's value, plus the winner and sibling values of each
  * `RegisterPlurality` it carries. A presence answer about a node or an edge emits no value, and a
- * `LifecyclePlurality` names writers only, so neither costs bytes.
+ * `LifecyclePlurality` names writers only, so neither costs bytes. Inventory charges the complete admission envelope, including
+ * occurrence and subject identifiers, ordering metadata and initial properties.
  */
-export default function readingByteSize(reading: OpticReading | OpticEdgeReading): number {
+export default function readingByteSize(reading: OpticAnswer): number {
+  if (reading instanceof FoldReading) { return valueByteLength(reading.value); }
+  if (reading instanceof EntityAdmission) {
+    const { occurrence, representation, initialProperties, origin, ordering } = reading;
+    return valueByteLength({ occurrence, representation, initialProperties, origin, ordering });
+  }
   return reading.plurality.reduce((total, plurality) => total + pluralityByteLength(plurality), presentValueByteLength(reading));
 }
 
-function presentValueByteLength(reading: OpticReading | OpticEdgeReading): number {
+function presentValueByteLength(reading: OpticAnswer): number {
+  if (reading instanceof OpticContentReading) {
+    return contentByteLength(reading);
+  }
   if (!(reading instanceof OpticReading) || reading.key === null || !reading.present) {
     return 0;
   }
@@ -35,7 +47,7 @@ function isOpticValueArray(value: OpticValue | null): value is readonly OpticVal
   return Array.isArray(value);
 }
 
-function valueByteLength(value: OpticValue | null): number {
+export function valueByteLength(value: OpticValue | null): number {
   if (value instanceof ImmutableBytes) {
     return value.length;
   }
@@ -63,4 +75,9 @@ function objectByteLength(record: { readonly [key: string]: OpticValue }): numbe
     total += textEncode(canonicalStringify(key)).length + 1 + valueByteLength(val) + 1;
   }
   return entries.length > 0 ? total - 1 : 2;
+}
+
+function contentByteLength(reading: OpticContentReading): number {
+  const content = reading.attachment;
+  return content === null ? 0 : valueByteLength({ id: content.id, mime: content.mime, size: content.size });
 }

@@ -14,13 +14,13 @@ import type ConeTipSource from './ConeTipSource.ts';
 export default class StrandConeScope extends ConeBasisScope {
   readonly head: ConeBasisHead;
   readonly #tips: ConeTipSource;
-  readonly #base: ConeLaneBasis;
+  readonly #base: Pick<ConeLaneBasis, 'advance'>;
 
   constructor(fields: {
     readonly lane: string;
     readonly strandId: string;
     readonly tips: ConeTipSource;
-    readonly base: ConeLaneBasis;
+    readonly base: Pick<ConeLaneBasis, 'advance'>;
   }) {
     super();
     this.head = ConeBasisHead.forStrand(fields.lane, fields.strandId);

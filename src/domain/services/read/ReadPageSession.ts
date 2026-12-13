@@ -1,3 +1,4 @@
+import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
 import type PageSize from '../../api/PageSize.ts';
 import type ReadAccounting from '../../api/ReadAccounting.ts';
@@ -18,6 +19,7 @@ export type SessionPageRun = {
 };
 
 type ReadPageSessionFields = {
+  readonly retainedRevision?: string | null;
   readonly request: WarpReadRequest;
   readonly budget: ReadBudget;
   readonly spent: ReadAccounting;
@@ -31,11 +33,13 @@ type ReadPageSessionFields = {
  * narrow that page, but never resets or extends the session.
  */
 export default abstract class ReadPageSession {
+  readonly retainedRevision: string | null;
   readonly request: WarpReadRequest;
   readonly budget: ReadBudget;
   readonly spent: ReadAccounting;
 
   protected constructor(fields: ReadPageSessionFields) {
+    this.retainedRevision = fields.retainedRevision ?? null;
     this.request = fields.request;
     this.budget = fields.budget;
     this.spent = fields.spent;
@@ -43,7 +47,7 @@ export default abstract class ReadPageSession {
 
   /** The records the session may still read. */
   remainingRecords(): number {
-    return this.budget.records - this.spent.records;
+    return this.#recordAllowance(this.budget) - this.spent.records;
   }
 
   /**
@@ -52,7 +56,7 @@ export default abstract class ReadPageSession {
    * not permission: a narrower grant caps the page, and a wider one does not extend the session.
    */
   pageRecordLimit(grant: ReadBudget): number {
-    return Math.min(grant.records, this.remainingRecords());
+    return Math.min(this.#recordAllowance(grant), this.remainingRecords());
   }
 
   /**
@@ -60,7 +64,12 @@ export default abstract class ReadPageSession {
    * what the session has left. A page that such a grant stops can continue under a wider one.
    */
   grantLimits(grant: ReadBudget): boolean {
-    return grant.records < this.remainingRecords();
+    return this.#recordAllowance(grant) < this.remainingRecords();
+  }
+
+  /** Each inventory tally or index record costs one unit of work, including buffered heads read on prior pages. */
+  #recordAllowance(budget: ReadBudget): number {
+    return this.request.question === EntityInventoryQuestion.NAME ? Math.min(budget.records, budget.work) : budget.records;
   }
 
   /**
@@ -70,13 +79,20 @@ export default abstract class ReadPageSession {
    */
   binds(request: WarpReadRequest): boolean {
     const first = this.request;
-    return request.question === first.question
+    return sameReadScope(request, first)
+      && request.retention === first.retention
+      && request.question === first.question
       && request.subject === first.subject
-      && TraversalAperture.same(request.aperture, first.aperture)
-      && request.observer.toString() === first.observer.toString()
-      && request.purpose.toString() === first.purpose.toString();
+      && TraversalAperture.same(request.aperture, first.aperture);
   }
 
   /** The next page of this session. */
+  abstract releasePin(sessions: ReadPageSessions): Promise<void>;
+
   abstract execution(run: SessionPageRun): OpticExecution;
+}
+
+function sameReadScope(request: WarpReadRequest, first: WarpReadRequest): boolean {
+  return request.graph === first.graph && request.strandId === first.strandId
+    && request.observer.toString() === first.observer.toString() && request.purpose.toString() === first.purpose.toString();
 }

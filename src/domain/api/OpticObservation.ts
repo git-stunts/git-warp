@@ -3,8 +3,13 @@ import type { OpticAnswer } from './OpticAnswer.ts';
 import OpticReceipt from './OpticReceipt.ts';
 
 /** How a read runs: its readings in order, and the terminal result of any given status. */
-export type OpticExecution = {
-  readings(): AsyncGenerator<OpticAnswer, OpticReceipt, undefined>;
+export type OpticExecution<Value = OpticAnswer> = {
+  readings(cancelled: () => boolean): AsyncGenerator<Value, OpticReceipt, undefined>;
+  /** Records a value once the observation commits to yielding it. */
+  delivered?(value: Value): void;
+  /** A durable settlement that already owns the terminal outcome must finish before cancellation returns. */
+  settling?(): boolean;
+  releaseAfter?(receipt: OpticReceipt): Promise<void>;
   cancelled(): OpticReceipt;
   failed(cause: string): OpticReceipt;
   /** Hears a defect on a read nobody iterates, whose receipt alone would lose the error. */
@@ -16,9 +21,9 @@ export type OpticExecution = {
  * and receipt demand share it. Receipt demand alone drains without keeping values.
  * Breaking iteration cancels. One serialized transition wins, and every later ask gets its receipt.
  */
-export default class OpticObservation implements AsyncIterable<OpticAnswer, undefined, undefined> {
+export default class OpticObservation<Value = OpticAnswer> implements AsyncIterable<Value, undefined, undefined> {
   /** Null when the terminal result was decided before anything was read. */
-  readonly #execution: OpticExecution | null;
+  readonly #execution: OpticExecution<Value> | null;
   readonly #onSettled: (() => void) | undefined;
   readonly #settled: Promise<OpticReceipt>;
   readonly #settle: (receipt: OpticReceipt) => void;
@@ -26,14 +31,14 @@ export default class OpticObservation implements AsyncIterable<OpticAnswer, unde
   #consumed = false;
   /** Receipt demand alone consumes this read, so nobody sees a defect unless it is reported. */
   #draining = false;
-  #readings: AsyncGenerator<OpticAnswer, OpticReceipt, undefined> | null = null;
+  #readings: AsyncGenerator<Value, OpticReceipt, undefined> | null = null;
   #closing: Promise<void> | null = null;
 
   /**
    * Runs `read`, or holds a receipt decided before anything was read, such as a refusal,
    * which emits nothing. `onSettled` hears the one terminal result.
    */
-  constructor(read: OpticExecution | OpticReceipt, onSettled?: () => void) {
+  constructor(read: OpticExecution<Value> | OpticReceipt, onSettled?: () => void) {
     const settlement = Promise.withResolvers<OpticReceipt>();
     this.#settled = settlement.promise;
     this.#settle = settlement.resolve;
@@ -58,13 +63,13 @@ export default class OpticObservation implements AsyncIterable<OpticAnswer, unde
   /** Stops the read. If a terminal result already won, this returns it unchanged. */
   async cancel(): Promise<OpticReceipt> {
     const execution = this.#execution;
-    if (execution !== null) {
+    if (execution !== null && execution.settling?.() !== true) {
       await this.#closeExecution(this.#decide(() => execution.cancelled()));
     }
     return await this.#settled;
   }
 
-  [Symbol.asyncIterator](): AsyncIterator<OpticAnswer, undefined, undefined> {
+  [Symbol.asyncIterator](): AsyncIterator<Value, undefined, undefined> {
     if (this.#consumed) {
       throw new OpticError('An observation has one consumer, and this one already has it', {
         code: 'E_OBSERVATION_CONSUMED',
@@ -83,23 +88,23 @@ export default class OpticObservation implements AsyncIterable<OpticAnswer, unde
     };
   }
 
-  async *#iterate(): AsyncGenerator<OpticAnswer, undefined, undefined> {
+  async *#iterate(): AsyncGenerator<Value, undefined, undefined> {
     const execution = this.#unstarted();
     if (execution === null) {
       return undefined;
     }
     try {
-      const readings = execution.readings();
+      const readings = execution.readings(() => this.#terminal !== null);
       this.#readings = readings;
       let next = await readings.next();
-      while (this.#shouldYield(next)) {
+      while (this.#acceptDelivery(execution, next)) {
         yield next.value;
         next = await readings.next();
       }
       this.#finishCompleted(next);
     } catch (error) {
       this.#finishFailed(execution);
-      this.#reportUnseen(execution, error instanceof Error ? error : nonErrorDefect());
+      this.#reportUnseen(error instanceof Error ? error : nonErrorDefect());
       throw error;
     } finally {
       await this.#closeExecution(this.#decide(() => execution.cancelled()));
@@ -108,31 +113,33 @@ export default class OpticObservation implements AsyncIterable<OpticAnswer, unde
   }
 
   /** The execution to start, or null when the result was decided before anything was read. */
-  #unstarted(): OpticExecution | null {
+  #unstarted(): OpticExecution<Value> | null {
     return this.#terminal === null ? this.#execution : null;
   }
 
-  #shouldYield(next: IteratorResult<OpticAnswer, OpticReceipt>): next is IteratorYieldResult<OpticAnswer> {
-    return next.done !== true && this.#terminal === null;
+  #acceptDelivery(execution: OpticExecution<Value>, next: IteratorResult<Value, OpticReceipt>): next is IteratorYieldResult<Value> {
+    if (next.done === true || this.#terminal !== null) { return false; }
+    execution.delivered?.(next.value);
+    return true;
   }
 
-  #finishCompleted(next: IteratorResult<OpticAnswer, OpticReceipt>): void {
+  #finishCompleted(next: IteratorResult<Value, OpticReceipt>): void {
     if (next.done === true) {
       const receipt = next.value;
       this.#decide(() => receipt);
     }
   }
 
-  #finishFailed(execution: OpticExecution): void {
+  #finishFailed(execution: OpticExecution<Value>): void {
     const cause = 'observation-failed';
     const receipt = execution.failed(cause);
     this.#decide(() => receipt);
   }
 
   /** A defect reaches an iterating consumer as an exception; on a drained read it is reported before the receipt settles. */
-  #reportUnseen(execution: OpticExecution, error: Error): void {
+  #reportUnseen(error: Error): void {
     if (this.#draining) {
-      execution.reportDefect?.(error);
+      this.#execution?.reportDefect?.(error);
     }
   }
 
@@ -164,7 +171,18 @@ export default class OpticObservation implements AsyncIterable<OpticAnswer, unde
     try {
       await this.#readings?.return(receipt());
     } finally {
-      this.#publish(receipt());
+      await this.#releaseAndPublish(receipt());
+    }
+  }
+
+  async #releaseAndPublish(terminal: OpticReceipt): Promise<void> {
+    try {
+      await this.#execution?.releaseAfter?.(terminal);
+    } catch (error) {
+      this.#reportUnseen(error instanceof Error ? error : nonErrorDefect());
+      throw error;
+    } finally {
+      this.#publish(terminal);
     }
   }
 

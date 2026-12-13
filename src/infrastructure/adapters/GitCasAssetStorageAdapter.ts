@@ -1,3 +1,4 @@
+import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import {
   AssetHandle as GitCasAssetHandle,
   CasError,
@@ -62,6 +63,9 @@ export default class GitCasAssetStorageAdapter extends AssetStoragePort {
       );
       if (encryptionError !== null) {
         throw encryptionError;
+      }
+      if (error instanceof CasError) {
+        throw new PersistenceError(error.message, error.code, { cause: error });
       }
       throw error;
     }

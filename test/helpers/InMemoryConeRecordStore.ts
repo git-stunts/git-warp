@@ -5,7 +5,7 @@ import type ConeRecordKey from '../../src/domain/services/cone/ConeRecordKey.ts'
 import ConeRecordSnapshot from '../../src/domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../src/domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../src/domain/services/cone/StoredConeBasis.ts';
-import ConeRecordStorePort from '../../src/ports/ConeRecordStorePort.ts';
+import ConeRecordStorePort, { type ConeRecordWalk, type ConeWitnessFamily } from '../../src/ports/ConeRecordStorePort.ts';
 import type ConeRecordOverBound from '../../src/domain/services/cone/ConeRecordOverBound.ts';
 import ConeRecordCborCodec from '../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../src/infrastructure/codecs/CborCodec.ts';
@@ -32,8 +32,24 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
   /** Called before a publication compares the head, so tests can race it. */
   beforePublish: ((head: ConeBasisHead) => Promise<void>) | null = null;
 
+  override pinReadRoot(root: ConeRoot): Promise<() => Promise<void>> {
+    if (!this.#roots.has(root.revision())) { throw new Error('Missing in-memory records tree'); }
+    // This store owns immutable roots for its entire lifetime.
+    return Promise.resolve(() => Promise.resolve());
+  }
+
   override recordLayout(): string {
     return IN_MEMORY_CONE_LAYOUT;
+  }
+
+  override async *walkFamily(root: ConeRoot, family: ConeWitnessFamily, charge: () => boolean): ConeRecordWalk {
+    for (const record of this.#records(root).values()) {
+      if (record.key().family !== family) { continue; }
+      if (!charge()) { return 'exhausted'; }
+      this.recordReads++;
+      yield record;
+    }
+    return 'complete';
   }
 
   override async readRecords(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
@@ -82,6 +98,16 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     return stored;
   }
 
+  override async storeBasis(basis: ConeBasis): Promise<StoredConeBasis> {
+    return this.#storeBasis(basis);
+  }
+
+  #storeBasis(basis: ConeBasis): StoredConeBasis {
+    const stored = new StoredConeBasis(basis, this.#nextRevision());
+    this.#history.set(stored.revision, stored);
+    return stored;
+  }
+
   override async publishBasis(head: ConeBasisHead, basis: ConeBasis, expected: StoredConeBasis | null): Promise<StoredConeBasis | null> {
     if (this.beforePublish !== null) {
       await this.beforePublish(head);
@@ -90,9 +116,8 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     if (current !== expected) {
       return null;
     }
-    const stored = new StoredConeBasis(basis, this.#nextRevision());
+    const stored = this.#storeBasis(basis);
     this.#heads.set(head.ref(), stored);
-    this.#history.set(stored.revision, stored);
     return stored;
   }
 
@@ -142,9 +167,8 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
 
   /** Publishes a basis directly, as another clone process would. */
   forceHead(head: ConeBasisHead, basis: ConeBasis = ConeBasis.empty()): StoredConeBasis {
-    const stored = new StoredConeBasis(basis, this.#nextRevision());
+    const stored = this.#storeBasis(basis);
     this.#heads.set(head.ref(), stored);
-    this.#history.set(stored.revision, stored);
     return stored;
   }
 

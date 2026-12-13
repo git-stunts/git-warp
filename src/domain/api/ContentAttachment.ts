@@ -4,23 +4,25 @@ import { requireNonEmptyString } from '../utils/scalarValidation.ts';
 import ContentOwner, { type ContentOwnerDescriptor } from './ContentOwner.ts';
 import { registerReadingDomainObject } from './ReadingValueRuntime.ts';
 
-type ContentAttachmentFields = Readonly<{
+type ContentBytes = AsyncIterable<Uint8Array, void, undefined>;
+
+type ContentAttachmentFields<Stream extends ContentBytes> = Readonly<{
   id: string;
   mime: string | null;
   size: number | null;
   owner: ContentOwnerDescriptor;
-  open: () => AsyncIterable<Uint8Array, void, undefined>;
+  open: () => Stream;
 }>;
 
 /** One captured attachment identity and its stream-opening capability. No payload bytes are retained. */
-export default class ContentAttachment {
+export default class ContentAttachment<Stream extends ContentBytes = ContentBytes> {
   readonly id: string;
   readonly mime: string | null;
   readonly size: number | null;
   readonly owner: ContentOwnerDescriptor;
-  readonly #open: () => AsyncIterable<Uint8Array, void, undefined>;
+  readonly #open: () => Stream;
 
-  constructor(fields: ContentAttachmentFields | null | undefined) {
+  constructor(fields: ContentAttachmentFields<Stream> | null | undefined) {
     if (fields === null || fields === undefined) {
       throw new WarpError('Content attachment fields are required', 'E_CONTENT_FIELDS');
     }
@@ -39,7 +41,7 @@ export default class ContentAttachment {
   }
 
   /** Opens the captured bytes, even when the current owner has since changed. */
-  open(): AsyncIterable<Uint8Array, void, undefined> { return this.#open(); }
+  open(): Stream { return this.#open(); }
 }
 
 function requireSize(size: number | null): number | null {

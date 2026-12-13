@@ -31,6 +31,16 @@ export async function completeCleanupSteps(
   aggregateMessage: string,
 ): Promise<void> {
   const failures = await cleanupFailures(steps);
+  throwCleanupFailures(failures, aggregateMessage);
+}
+
+/** Starts independent cleanups together and waits for every one before reporting errors. */
+export async function completeConcurrentCleanup(steps: readonly CleanupStep[], aggregateMessage: string): Promise<void> {
+  const results = await Promise.all(steps.map(cleanupStepFailure));
+  throwCleanupFailures(results.filter(result => result !== null), aggregateMessage);
+}
+
+function throwCleanupFailures(failures: readonly Error[], aggregateMessage: string): void {
   const first = failures[0];
   if (first === undefined) {
     return;

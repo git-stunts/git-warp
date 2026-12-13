@@ -1,5 +1,8 @@
 # Optic-only public API contract
 
+> [!IMPORTANT]
+> **Amended for `v21.0.0` by [v21.0.0 first-use experience contract](./v21-first-use-contract.md).** The underlying bounded-cone, security, observation-custody, and observer-relative noninterference invariants in this document remain in force, while the public application surface is superseded by `./v21-first-use-contract.md`: five-noun root barrel plus `@git-stunts/git-warp/policy` (§2), explicit `Warp.openLocal()` alongside `Warp.open({ storage, graph, access })` (§3), persistent Git-safe replica identity and instance `warp.id()` (§3), canonical versioned `IntentDescriptor` values (§4), dual `saved.before` / `saved.after` write coordinates and three-state `PublicationStatus` with `.commit()` / `.tryCommit()` / `.reconcile()` (§5), and `.get()` / `.read()` parity with complete bounded `NodeSnapshot` reads, `.select()`, live `warp.nodes({ prefix })` scans, and `hasPlurality` / `.plurality()` inspection (§6).
+
 Status: **Implementation contract, effective on integration of
 [#1059](https://github.com/git-stunts/git-warp/pull/1059); not a shipped API.**
 
@@ -318,6 +321,12 @@ opening that could affect the answer. Filtering after evaluation is insufficient
 The effective aperture combines the requested question with current policy and
 the observer's admitted rights. Generated Wesley queries must declare a typed
 purpose; schema omission fails closed.
+
+An attachment metadata read captures the attachment identity. Each time the
+caller opens its byte stream, check the observer's current permission for that
+captured attachment before reading any payload bytes. If access was revoked
+after the metadata read, refuse the open. An authorized open reads the captured
+attachment even if the owner has since acquired different content.
 
 Question changes always create new observations. Observer or purpose changes
 cannot reuse the old standpoint. A permitted coarsening requires a checked

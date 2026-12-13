@@ -7,6 +7,9 @@ import type ConeRecordSnapshot from '../domain/services/cone/ConeRecordSnapshot.
 import type ConeRoot from '../domain/services/cone/ConeRoot.ts';
 import type StoredConeBasis from '../domain/services/cone/StoredConeBasis.ts';
 
+export type ConeWitnessFamily = 'node' | 'edge';
+export type ConeRecordWalk = AsyncGenerator<ConeRecord, 'complete' | 'exhausted', undefined>;
+
 /**
  * Storage boundary for cone records and the clone-local cone basis (#1039).
  *
@@ -24,6 +27,9 @@ export default abstract class ConeRecordStorePort {
    */
   abstract recordLayout(): string;
 
+  /** Pulls one immutable family in route order. Directory and record access each require a charge. */
+  abstract walkFamily(_root: ConeRoot, _family: ConeWitnessFamily, _charge: () => boolean): ConeRecordWalk;
+
   /** Reads the records stored at `keys` under `root`; absent keys are simply missing. */
   abstract readRecords(_root: ConeRoot, _keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot>;
 
@@ -37,11 +43,17 @@ export default abstract class ConeRecordStorePort {
   /** Writes `records` over `root`, replacing records at the same keys, and returns the new root. */
   abstract writeRecords(_root: ConeRoot, _records: readonly ConeRecord[]): Promise<ConeRoot>;
 
+  /** Keeps a non-empty records tree reachable until the caller releases this particular pin. */
+  abstract pinReadRoot(root: ConeRoot): Promise<() => Promise<void>>;
+
   /** Reads the basis published under `head`, or null when the clone has none. */
   abstract readBasis(_head: ConeBasisHead): Promise<StoredConeBasis | null>;
 
   /** Reads one immutable basis revision without resolving the current head. */
   abstract readBasisAt(_head: ConeBasisHead, _revision: string): Promise<StoredConeBasis>;
+
+  /** Writes the immutable basis tree and returns its revision without moving a head. */
+  abstract storeBasis(_basis: ConeBasis): Promise<StoredConeBasis>;
 
   /**
    * Publishes `basis` under `head` if it still is `expected` (null: no head).

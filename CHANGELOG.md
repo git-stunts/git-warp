@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Observed strands (`strand.forObserver(observer)`), retained Optic read Coordinates (`withCoordinate()`), Wesley property witnesses, and `StructuralObserver.fold` ([#1052](https://github.com/git-stunts/git-warp/issues/1052), [PR #1440](https://github.com/git-stunts/git-warp/pull/1440), [PR #1441](https://github.com/git-stunts/git-warp/pull/1441), [PR #1442](https://github.com/git-stunts/git-warp/pull/1442)). Structurally restricted `StructuralObserver.fold` patterns narrower than `'*'` fail closed before storage access until observer-relative noninterference is proven ([#1468](https://github.com/git-stunts/git-warp/issues/1468)); unrestricted `match: '*'` folds with property-only `expose`/`redact` restrictions and `witnessScope: 'sequence'` property witnesses remain supported.
+
+### Content reads
+
+Optic reads node and edge content metadata. Each attachment stream checks current permission for the captured content identity before accessing storage.
+
 ### Release notes
 
 v21.0.0 ships with one capacity limit, one known write failure and one support policy
@@ -222,6 +230,14 @@ that the maintainer accepted for this release
   ([#1089](https://github.com/git-stunts/git-warp/issues/1089)).
 
 ### Changed
+
+- The default `pre-push` hook now runs only `Gate P`
+  (`scripts/check-machine-local-paths.ts --pre-push`), scanning outgoing Git
+  objects for machine-local paths before remote publication while CI and the
+  merge queue enforce the full static and test firewall. Setting
+  `WARP_FULL_PUSH=1` (or `true`) runs the full local pre-push sweep, and
+  `WARP_QUICK_PUSH=1` continues to skip Gate 9 unit tests within
+  `WARP_FULL_PUSH=1` ([#1225](https://github.com/git-stunts/git-warp/issues/1225)).
 
 - The full-scale test witnesses now run in a scale-verification lane
   (`npm run test:scale`, `.github/workflows/scale.yml`, every day and on demand), not
@@ -2352,7 +2368,7 @@ Two compatibility notes are explicit:
 
 The deeply source-anchored architecture, trie-byte topology, benchmark method,
 Code Lawyer audit, compatibility matrix, and reproduction commands live in the
-[v19.1.0 release witness](docs/topics/v19-1-performance-architecture-witness.md).
+[v19.1.0 release witness](https://github.com/git-stunts/git-warp/blob/7b43e330cefd1c15584e2262c4fac571e5893709/docs/topics/v19-1-performance-architecture-witness.md).
 
 ### Performance
 

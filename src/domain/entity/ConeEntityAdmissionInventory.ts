@@ -41,13 +41,19 @@ export default class ConeEntityAdmissionInventory {
     basis: ConeBasis,
     remaining: ReadonlyMap<string, number> | null,
   ): Promise<ConeAdmissionMerge> {
+    const chains = await this.readChains(basis, remaining);
+    return await ConeAdmissionMerge.open({ reader: this.#reader, root: basis.root, page: this.#page, chains });
+  }
+
+  /** Reads exactly one admission tally per writer at the supplied basis. */
+  async readChains(basis: ConeBasis, remaining: ReadonlyMap<string, number> | null): Promise<readonly ConeAdmissionChain[]> {
     const writers = basis.frontier.entries().map(([writerId]) => writerId);
+    if (writers.length === 0) { return []; }
     const tallies = await this.#reader.records(basis.root, writers.map((writerId) => ConeRecordKey.forAdmissionTally(writerId)));
-    const chains = writers.map((writerId): ConeAdmissionChain => ({
+    return writers.map((writerId): ConeAdmissionChain => ({
       writerId,
       remaining: startingPosition(tallies.admissionTally(writerId).count, remaining?.get(writerId)),
     }));
-    return await ConeAdmissionMerge.open({ reader: this.#reader, root: basis.root, page: this.#page, chains });
   }
 }
 

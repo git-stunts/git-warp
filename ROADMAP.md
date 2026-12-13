@@ -6,7 +6,7 @@ This roadmap gives the work that remains before the `v21.0.0` release (substrate
 
 ### What v21.0.0 changes
 
-In `v20` and earlier, git-warp answers a query by replaying the full history of all writers into one complete graph state in memory. The cost of a read follows the size of the graph and its history, not the size of the question. Large repositories then fail: one recorded replay value was 23,995,927 bytes (22.9 MiB), and the production CBOR decoder limit is 5 MiB (5,242,880 bytes). The incident is recorded in [`docs/plans/streaming-indexed-recursive-warp.md`](docs/plans/streaming-indexed-recursive-warp.md).
+In `v20` and earlier, git-warp answers a query by replaying the full history of all writers into one complete graph state in memory. The cost of a read follows the size of the graph and its history, not the size of the question. Large repositories then fail: one recorded replay value was 23,995,927 bytes (22.9 MiB), and the production CBOR decoder limit is 5 MiB (5,242,880 bytes). The incident and bounded-storage requirements are tracked in [#815](https://github.com/git-stunts/git-warp/issues/815) and [#824](https://github.com/git-stunts/git-warp/issues/824).
 
 `v21.0.0` removes that model. After this release:
 

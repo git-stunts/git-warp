@@ -44,11 +44,11 @@ export default class ObservationReceipts {
     return new RefusedObservationReceipt({ ...this.#read, records: 0, cause, ...(spent === null ? {} : { aggregate: spent }) });
   }
 
-  failed(cause: string, detail: Aggregate & { readonly records?: number; readonly repairHints?: readonly RepairHint[] } = {}): FailedObservationReceipt {
+  failed(cause: string, detail: Charged & { readonly records?: number; readonly repairHints?: readonly RepairHint[] } = {}): FailedObservationReceipt {
     return new FailedObservationReceipt({ ...this.#read, ...detail, records: detail.records ?? 0, cause });
   }
 
-  exhausted(records: number, aggregate?: ReadAccounting): BudgetExhaustedObservationReceipt {
-    return new BudgetExhaustedObservationReceipt({ ...this.#read, records, cause: BUDGET_EXHAUSTED, ...(aggregate === undefined ? {} : { aggregate }) });
+  exhausted(records: number, aggregate?: ReadAccounting, bytes = 0): BudgetExhaustedObservationReceipt {
+    return new BudgetExhaustedObservationReceipt({ ...this.#read, records, bytes, cause: BUDGET_EXHAUSTED, ...(aggregate === undefined ? {} : { aggregate }) });
   }
 }

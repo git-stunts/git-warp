@@ -24,9 +24,35 @@ describe('WarpReadRequest', () => {
     expect(Object.isFrozen(request)).toBe(true);
   });
 
+  it('requires the structural projection when constructing a fold request', () => {
+    expect(() => new WarpReadRequest({
+      ...valid, subject: null, key: null, witnessScope: 'fold',
+    })).toThrow('must declare its projection');
+  });
+
+  it('rejects an unrecognized retention mode before authorization', () => {
+    // @ts-expect-error The untyped caller passed an unsupported retention mode.
+    expect(() => new WarpReadRequest({ ...valid, retention: 'forever' })).toThrow(WarpReadRequestError);
+  });
+
   it('names the subject and key of the question, so a port can decide on them', () => {
     expect(new WarpReadRequest(valid)).toMatchObject({ subject: 'item-1', key: 'title' });
     expect(new WarpReadRequest({ ...valid, question: 'node.presence/v1', key: null })).toMatchObject({ subject: 'item-1', key: null });
+  });
+
+  it('admits an inventory for the whole graph and rejects narrower targets for that question', () => {
+    const inventory = { ...valid, question: 'entity.inventory/v1', subject: null, key: null };
+    expect(new WarpReadRequest(inventory)).toMatchObject({ graph: valid.graph, subject: null, edge: null });
+    expect(() => new WarpReadRequest({ ...inventory, subject: 'node' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...inventory, key: 'title' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...inventory, edge: { from: 'a', to: 'b', label: 'link' } })).toThrow(WarpReadRequestError);
+  });
+
+  it('distinguishes a strand from its parent graph at authorization', () => {
+    const strandId = 'b'.repeat(64);
+    expect(new WarpReadRequest({ ...valid, strandId }).strandId).toBe(strandId);
+    expect(new WarpReadRequest(valid).strandId).toBeNull();
+    expect(() => new WarpReadRequest({ ...valid, strandId: 'named-branch' })).toThrow();
   });
 
   it('allows budget to be null', () => {

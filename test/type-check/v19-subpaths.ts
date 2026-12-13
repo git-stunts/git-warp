@@ -6,6 +6,14 @@
  */
 
 import {
+  Optic as publicOptic,
+  EntityAdmission,
+  FoldReading,
+  OpticContentReading,
+  OpticEdgeReading,
+  OpticReading,
+  type ObservedWarp,
+  type Purpose,
   type Intent,
   type Lane,
   type Observer,
@@ -33,6 +41,31 @@ import {
   type WarpCompositionOverrideOptions,
 } from '../../testing.ts';
 import type { WarpAccessPort } from '../../index.ts';
+
+declare const observed: ObservedWarp;
+declare const purpose: Purpose;
+const contentRead = await publicOptic(observed).forPurpose(purpose).node('user:alice').content().read();
+for await (const answer of contentRead) {
+  if (answer instanceof OpticReading) {
+    const subject: string = answer.subject;
+    void subject;
+  } else if (answer instanceof OpticEdgeReading) {
+    const label: string = answer.label;
+    void label;
+  } else if (answer instanceof OpticContentReading) {
+    const id: string | undefined = answer.attachment?.id;
+    void id;
+  } else if (answer instanceof EntityAdmission) {
+    const id: string = answer.occurrence.id;
+    void id;
+  } else if (answer instanceof FoldReading) {
+    const emission: FoldReading['value'] = answer.value;
+    void emission;
+  } else {
+    const exhaustive: never = answer;
+    void exhaustive;
+  }
+}
 
 declare const lane: Lane;
 const coordinate: InstanceType<typeof Coordinate> = await captureCoordinate(lane);

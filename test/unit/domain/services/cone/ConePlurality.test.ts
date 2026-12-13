@@ -67,6 +67,18 @@ describe('cone plurality readings (#1039)', () => {
     expect(ConePluralityReader.register(node({ members: [write('bob', 5, 'b'), write('alice', 2, 'a')], clear: event('carol', 3) }), 'title')).toBeNull();
   });
 
+  it('reports concurrent values for a live edge attachment register', () => {
+    const members = node({ members: [write('bob', 3, 'blob-b'), write('alice', 2, 'blob-a')] });
+    const edgeKey = encodeEdgeKey('a', 'b', 'link');
+    const edge = new ConeEdgeRecord({
+      edgeKey, addDots: members.addDots, tombstones: new Set(), birth: null, remove: null,
+      props: members.props, concurrency: members.concurrency,
+    });
+    const plurality = ConePluralityReader.register(edge, 'title');
+    expect(plurality?.winner.value).toBe('blob-b');
+    expect(plurality?.siblings.map(sibling => sibling.value)).toEqual(['blob-a']);
+  });
+
   it('reports a delete raced by an edit on a node or an edge', () => {
     const raced = [new ConeLifecycleEvent({ event: event('bob', 2), role: 'remove', causal: true }),
       new ConeLifecycleEvent({ event: event('alice', 2), role: 'edit', causal: true })];

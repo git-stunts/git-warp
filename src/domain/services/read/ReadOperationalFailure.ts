@@ -1,7 +1,9 @@
+import UnprovenAdmissionError from '../../errors/UnprovenAdmissionError.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../errors/ConeStoreUnavailableError.ts';
 import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../errors/PersistenceError.ts';
+import StrandError from '../../errors/StrandError.ts';
 import SyncError from '../../errors/SyncError.ts';
 import WarpError from '../../errors/WarpError.ts';
 
@@ -12,6 +14,7 @@ const PERSISTENCE_FAILURES: ReadonlySet<string> = new Set([
 const SUBSTRATE_FAILURES: ReadonlySet<string> = new Set([
   'E_SUBSTRATE_VERSION_UNSUPPORTED', 'E_SUBSTRATE_MARKER_MISSING', 'E_SUBSTRATE_MIGRATION_REQUIRED',
 ]);
+const STRAND_FAILURES: ReadonlySet<string> = new Set(['E_STRAND_NOT_FOUND', 'E_STRAND_CORRUPT', 'E_STRAND_CONE_CEILING']);
 const HISTORY_FAILURES: ReadonlySet<string> = new Set(['E_SYNC_PATCH_HISTORY']);
 
 /**
@@ -26,14 +29,21 @@ const HISTORY_FAILURES: ReadonlySet<string> = new Set(['E_SYNC_PATCH_HISTORY']);
  */
 export default function readOperationalFailure(error: Error, phase: 'opening' | 'reading'): string | null {
   if (!(error instanceof WarpError)) { return null; }
-  if (error instanceof ConeStoreUnavailableError || error instanceof DerivedBasisRebuildRequiredError) {
+  if (isDirectOperationalFailure(error)) {
     return error.code;
   }
   const codes = failureCodes(error);
   return codes === null ? substrateFailure(error, phase) : codeIn(error, codes);
 }
 
+function isDirectOperationalFailure(error: WarpError): boolean {
+  return error instanceof ConeStoreUnavailableError
+    || error instanceof DerivedBasisRebuildRequiredError
+    || error instanceof UnprovenAdmissionError;
+}
+
 function failureCodes(error: WarpError): ReadonlySet<string> | null {
+  if (error instanceof StrandError) { return STRAND_FAILURES; }
   if (error instanceof ConeRecordError) { return RECORD_FAILURES; }
   if (error instanceof PersistenceError) {
     return PERSISTENCE_FAILURES;
@@ -47,4 +57,15 @@ function substrateFailure(error: WarpError, phase: 'opening' | 'reading'): strin
 
 function codeIn(error: WarpError, codes: ReadonlySet<string>): string | null {
   return codes.has(error.code) ? error.code : null;
+}
+
+/** Convert an operational failure at the storage call boundary and preserve all other thrown values. */
+export async function readStorage<T, Failure>(read: () => Promise<T>, failed: (code: string) => Failure): Promise<T | Failure> {
+  try {
+    return await read();
+  } catch (error) {
+    const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
+    if (cause === null) { throw error; }
+    return failed(cause);
+  }
 }

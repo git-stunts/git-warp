@@ -1,3 +1,6 @@
+import ObserverProjection from '../services/query/ObserverProjection.ts';
+import { requireStrandId } from '../crdt/StrandId.ts';
+import EntityInventoryQuestion from './EntityInventoryQuestion.ts';
 import WarpReadRequestError from '../errors/WarpReadRequestError.ts';
 import type { EdgeIntentFields } from './Intent.ts';
 import ObserverIdentity from './ObserverIdentity.ts';
@@ -6,6 +9,11 @@ import ReadBudget from './ReadBudget.ts';
 import TraversalAperture from './TraversalAperture.ts';
 
 type WarpReadRequestFields = {
+  readonly projection?: ObserverProjection | null;
+  readonly witnessScope?: 'sequence' | 'fold' | null;
+  readonly retention?: 'coordinate' | null;
+  readonly strandId?: string | null;
+  readonly contentId?: string | null;
   readonly graph: string;
   readonly observer: ObserverIdentity;
   readonly purpose: Purpose;
@@ -77,9 +85,28 @@ function validateScope(observer: ObserverIdentity, purpose: Purpose, budget: Rea
   }
 }
 
+function graphWide(fields: WarpReadRequestFields): boolean {
+  return fields.question === EntityInventoryQuestion.NAME || fields.witnessScope === 'sequence' || fields.witnessScope === 'fold';
+}
+
+function witnessProjection(fields: WarpReadRequestFields) {
+  const scope = fields.witnessScope ?? null;
+  const projection = fields.projection ?? null;
+  if ((scope === 'fold') !== (projection instanceof ObserverProjection)) {
+    throw new WarpReadRequestError('A structural fold must declare its projection to access policy');
+  }
+  return { scope, projection };
+}
+
 function validateFields(fields: WarpReadRequestFields, edge: EdgeIntentFields | null): void {
   validateIdentifiers(fields.graph, fields.question);
-  validateTarget(fields.subject, edge);
+  if (graphWide(fields)) {
+    if (fields.subject !== null || fields.key !== null || edge !== null) {
+      throw new WarpReadRequestError('A graph-wide request names no node, edge or property');
+    }
+  } else {
+    validateTarget(fields.subject, edge);
+  }
   validateKey(fields.key, edge);
   validateScope(fields.observer, fields.purpose, fields.budget);
 }
@@ -113,10 +140,20 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
  * (`edge.presence/v1`) discloses whether both endpoints are alive. A traversal question
  * (`node.traverse/v1`) names its origin as `subject` and its whole `aperture`: the origin,
  * `maxDepth`, direction and labels. Its `revision` identifies the exact writer tips captured from ref
- * metadata. Resumed pages present the same revision for authorization. A port decides on
- * `question` as well as on the target.
+ * metadata. Resumed pages present the same revision for authorization. A witness sequence
+ * (`witnessScope: 'sequence'`) is authorized once at admission and again for each exact
+ * `(subject, key)` target before storage access. A structural fold (`witnessScope: 'fold'`)
+ * presents its `projection` at admission and currently requires an unrestricted subject match
+ * (`match` equal to `'*'` or containing `'*'`); structurally restricted folds fail closed before
+ * storage access (#1442, #1468). A port decides on `question` as well as on the target.
  */
 export default class WarpReadRequest {
+  readonly projection: ObserverProjection | null;
+  readonly witnessScope: 'sequence' | 'fold' | null;
+  readonly retention: 'coordinate' | null;
+  /** The issued strand being read, or null for the parent Warp. */
+  readonly strandId: string | null;
+  readonly contentId: string | null;
   readonly graph: string;
   readonly observer: ObserverIdentity;
   readonly purpose: Purpose;
@@ -142,6 +179,12 @@ export default class WarpReadRequest {
     validateAperture(aperture, fields);
     const revision = fields.revision ?? null;
     validateRevision(revision, aperture);
+    this.contentId = capturedContentId(fields);
+    this.strandId = requestStrand(fields.strandId);
+    this.retention = requestedRetention(fields.retention);
+    const witness = witnessProjection(fields);
+    this.witnessScope = witness.scope;
+    this.projection = witness.projection;
     this.graph = fields.graph;
     this.observer = fields.observer;
     this.purpose = fields.purpose;
@@ -154,4 +197,24 @@ export default class WarpReadRequest {
     this.budget = fields.budget;
     Object.freeze(this);
   }
+}
+
+function capturedContentId(fields: WarpReadRequestFields): string | null {
+  const id = fields.contentId ?? null;
+  if (fields.question === 'content.open/v1' ? !isNonEmpty(id ?? '') : id !== null) {
+    throw new WarpReadRequestError('Only a stream open names a captured content identity');
+  }
+  return id;
+}
+
+function requestStrand(id: string | null | undefined): string | null {
+  return id === null || id === undefined ? null : requireStrandId(id);
+}
+
+function requestedRetention(value: WarpReadRequestFields['retention']): 'coordinate' | null {
+  const retention = value ?? null;
+  if (retention !== null && retention !== 'coordinate') {
+    throw new WarpReadRequestError('Unrecognized read retention request');
+  }
+  return retention;
 }

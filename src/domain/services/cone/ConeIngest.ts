@@ -144,15 +144,29 @@ export default class ConeIngest {
   /** Folds exactly the authorized tips and leaves any competing live publication in place. */
   async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
     const stored = capture.seedRevision === null ? null : await this.#store.readBasisAt(this.#scope.head, capture.seedRevision);
-    const basis = stored === null ? ConeBasis.empty() : stored.basis;
-    const obstruction = this.#markObstruction(basis);
+    const start = this.#capturedStart(stored, capture.writerTips());
+    if (start instanceof ConeObstruction) {
+      return start;
+    }
+    if (!start.staleWriter && capture.matches(start.basis.frontier)) {
+      return start.basis;
+    }
+    return await this.#foldCaptured(capture, start.basis, stored);
+  }
+
+  #capturedStart(
+    stored: StoredConeBasis | null,
+    tips: ReadonlyMap<string, string>,
+  ): { readonly basis: ConeBasis; readonly staleWriter: boolean } | ConeObstruction {
+    if (stored === null) {
+      return { basis: ConeBasis.empty(), staleWriter: false };
+    }
+    const obstruction = this.#markObstruction(stored.basis);
     if (obstruction !== null) {
       return obstruction;
     }
-    if (capture.matches(basis.frontier)) {
-      return basis;
-    }
-    return await this.#foldCaptured(capture, basis, stored);
+    const staleWriter = hasRemovedWriter(stored.basis.frontier, tips);
+    return { basis: staleWriter ? ConeBasis.empty() : stored.basis, staleWriter };
   }
 
   async #foldCaptured(capture: CapturedConeBasis, basis: ConeBasis, stored: StoredConeBasis | null): Promise<ConeBasis | ConeObstruction> {
@@ -236,18 +250,50 @@ export default class ConeIngest {
     if (read instanceof ConeObstruction) {
       return new ConeIngestObstructed(read);
     }
-    const { stored, basis } = read;
-    const behind = writersBehind(basis.frontier, await this.#scope.tips(this.#feed));
-    if (mode === 'bounded-read') { this.#requireFoldedWriters(basis, behind); }
-    if (behind.length === 0) {
-      return new ConeIngestCurrent(stored, basis);
+    const tips = await this.#scope.tips(this.#feed);
+    const start = await this.#advanceStart(read, tips, mode);
+    if (start instanceof ConeObstruction) {
+      return new ConeIngestObstructed(start);
     }
-    const session = this.#session(basis);
-    const progress = await this.#foldWriters(session, basis, { behind });
+    const behind = writersBehind(start.basis.frontier, tips);
+    this.#requireBoundedWriters(mode, start.basis, behind);
+    if (behind.length === 0 && !start.staleWriter) {
+      return new ConeIngestCurrent(read.stored, start.basis);
+    }
+    return await this.#foldAndPublish({ start: start.basis, stored: read.stored, from: read.basis, behind });
+  }
+
+  async #advanceStart(
+    read: { readonly stored: StoredConeBasis | null; readonly basis: ConeBasis },
+    tips: ReadonlyMap<string, string>,
+    mode: ConeAdvanceMode,
+  ): Promise<{ readonly basis: ConeBasis; readonly staleWriter: boolean } | ConeObstruction> {
+    if (read.stored === null || !hasRemovedWriter(read.basis.frontier, tips)) {
+      return { basis: read.basis, staleWriter: false };
+    }
+    if (mode === 'bounded-read') {
+      throw new DerivedBasisRebuildRequiredError(this.#scope.head.ref());
+    }
+    const seed = await this.#scope.seed();
+    return seed instanceof ConeObstruction ? seed : { basis: seed, staleWriter: true };
+  }
+
+  async #foldAndPublish(run: {
+    readonly start: ConeBasis;
+    readonly stored: StoredConeBasis | null;
+    readonly from: ConeBasis;
+    readonly behind: ReadonlyArray<readonly [string, string]>;
+  }): Promise<ConeIngestOutcome | null> {
+    const session = this.#session(run.start);
+    const progress = await this.#foldWriters(session, run.start, { behind: run.behind });
     if (progress instanceof ConeObstruction) {
       return new ConeIngestObstructed(progress);
     }
-    return await this.#publish({ session, stored, progress, from: basis });
+    return await this.#publish({ session, stored: run.stored, progress, from: run.from });
+  }
+
+  #requireBoundedWriters(mode: ConeAdvanceMode, basis: ConeBasis, behind: WriterFold['behind']): void {
+    if (mode === 'bounded-read') { this.#requireFoldedWriters(basis, behind); }
   }
 
   #requireFoldedWriters(basis: ConeBasis, behind: WriterFold['behind']): void {
@@ -337,7 +383,6 @@ function writersBehind(frontier: ConeFrontier, tips: ReadonlyMap<string, string>
     .filter(([writerId, tipSha]) => foldedSha(frontier, writerId) !== tipSha)
     .sort(([left], [right]) => compareStrings(left, right));
 }
-
 function requireCapturedCeiling(ceiling: number): (entry: PatchEntry) => void {
   return (entry) => {
     if (entry.patch.lamport > ceiling) {
@@ -346,4 +391,9 @@ function requireCapturedCeiling(ceiling: number): (entry: PatchEntry) => void {
       });
     }
   };
+}
+
+/** True when `frontier` folded a writer chain no longer present in `tips`. */
+function hasRemovedWriter(frontier: ConeFrontier, tips: ReadonlyMap<string, string>): boolean {
+  return frontier.entries().some(([writerId]) => !tips.has(writerId));
 }

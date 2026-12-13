@@ -18,6 +18,8 @@ export type { default as AuthoredWarp } from './src/application/AuthoredWarp.ts'
 export { default as WarpAddress } from './src/application/WarpAddress.ts';
 export { default as Optic } from './src/application/Optic.ts';
 export type { default as OpticQuery } from './src/application/OpticQuery.ts';
+export type { default as Strand } from './src/application/Strand.ts';
+export type { default as ObservedStrand } from './src/application/ObservedStrand.ts';
 export type { default as ObservedWarp } from './src/application/ObservedWarp.ts';
 export { default as ObserverIdentity } from './src/domain/api/ObserverIdentity.ts';
 export { default as Purpose } from './src/domain/api/Purpose.ts';
@@ -80,6 +82,9 @@ export type { default as StagedContent } from './src/domain/api/StagedContent.ts
 export type { default as Observation } from './src/domain/api/Observation.ts';
 export type { default as ObservationReceipt } from './src/domain/api/ObservationReceipt.ts';
 export type { ObservationStatus } from './src/domain/api/ObservationReceipt.ts';
+export { default as StructuralObserver } from './src/domain/api/StructuralObserver.ts';
+export type { WitnessTrace } from './src/domain/api/StructuralObserver.ts';
+export { default as FoldReading } from './src/domain/api/FoldReading.ts';
 export type { default as Observer } from './src/domain/api/Observer.ts';
 export type { ObserverCardinality } from './src/domain/api/Observer.ts';
 export type { default as Reading } from './src/domain/api/ObservedReading.ts';
@@ -90,8 +95,8 @@ export type {
   WitnessReference,
 } from './src/domain/api/ObservedReading.ts';
 export type { default as Tick } from './src/domain/api/LaneTick.ts';
+export { default as EntityAdmission } from './src/domain/api/EntityAdmission.ts';
 export type {
-  default as EntityAdmission,
   EntityAdmissionInitialProperties,
   EntityAdmissionOccurrenceReference,
   EntityAdmissionOrdering,
@@ -102,6 +107,7 @@ export type { default as EntityAdmissionInventoryCertificate } from './src/domai
 export type { Receipt } from './src/domain/api/PublicReceipt.ts';
 export type { RepairHint } from './src/domain/api/ReceiptSupport.ts';
 
+export { default as OpticContentReading } from './src/domain/api/OpticContentReading.ts';
 export type { default as ContentAttachment } from './src/domain/api/ContentAttachment.ts';
 export type { ContentOwnerDescriptor } from './src/domain/api/ContentOwner.ts';
 

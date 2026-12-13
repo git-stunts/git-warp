@@ -1,3 +1,6 @@
+import type EntityAdmission from '../../api/EntityAdmission.ts';
+import CompletedObservationReceipt from '../../api/CompletedObservationReceipt.ts';
+import ContinuedCoverage from '../../api/ContinuedCoverage.ts';
 import CompleteCoverage from '../../api/CompleteCoverage.ts';
 import GrantLimitedContinuedCoverage from '../../api/GrantLimitedContinuedCoverage.ts';
 import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
@@ -11,9 +14,6 @@ import ReadMeter from './ReadMeter.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
 import type { SessionPageRun } from './ReadPageSession.ts';
 import type { PageEnd } from './ReadPager.ts';
-
-/** Edge readings emit no value, so a page of them emits no bytes. */
-const EDGE_PAGE_BYTES = 0;
 
 type PageRun<Position> = SessionPageRun & { readonly session: PagerSession<Position> };
 
@@ -41,27 +41,35 @@ type PageRun<Position> = SessionPageRun & { readonly session: PagerSession<Posit
 export default class PageExecution<Position> implements OpticExecution {
   readonly #run: PageRun<Position>;
   readonly #meter: ReadMeter;
+  #isCancelled = ReadMeter.NEVER_CANCELLED;
   readonly reportDefect: (error: Error) => void;
 
   constructor(run: PageRun<Position>) {
     this.#run = run;
-    this.#meter = new ReadMeter(run.session.pageRecordLimit(run.grant));
+    this.#meter = new ReadMeter(run.session.pageRecordLimit(run.grant), Math.min(run.grant.bytes, run.session.budget.bytes - run.session.spent.bytes), () => this.#isCancelled());
     this.reportDefect = run.reportDefect;
     Object.freeze(this);
   }
 
+  async releaseAfter(receipt: OpticReceipt): Promise<void> {
+    if (receipt instanceof CompletedObservationReceipt && receipt.coverage instanceof ContinuedCoverage) { return; }
+    await this.#run.sessions.release(this.#run.session.pager);
+  }
+
   cancelled(): OpticReceipt {
-    return this.#run.receipt.cancelled(this.#meter.spent, { aggregate: this.#aggregate() });
+    return this.#run.receipt.cancelled(this.#meter.spent, { aggregate: this.#aggregate(), bytes: this.#meter.bytes });
   }
 
   failed(cause: string): OpticReceipt {
-    return this.#run.receipt.failed(cause, { records: this.#meter.spent, aggregate: this.#aggregate() });
+    return this.#run.receipt.failed(cause, { records: this.#meter.spent, aggregate: this.#aggregate(), bytes: this.#meter.bytes });
   }
 
-  async *readings(): AsyncGenerator<OpticEdgeReading, OpticReceipt, undefined> {
+  async *readings(cancelled: () => boolean): AsyncGenerator<OpticEdgeReading | EntityAdmission, OpticReceipt, undefined> {
+    this.#isCancelled = cancelled;
     const { session, pageSize } = this.#run;
     try {
-      return this.#settled(yield* session.pager.page(session.cursor, pageSize.records, this.#meter));
+      const end = yield* session.pager.page(session.cursor, pageSize.records, this.#meter);
+      return cancelled() ? this.cancelled() : this.#settled(end);
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
       if (cause === null) { throw error; }
@@ -70,25 +78,25 @@ export default class PageExecution<Position> implements OpticExecution {
   }
 
   #aggregate(): ReadAccounting {
-    return this.#run.session.spent.withPage({ records: this.#meter.spent, bytes: EDGE_PAGE_BYTES });
+    return this.#run.session.spent.withPage({ records: this.#meter.spent, bytes: this.#meter.bytes });
   }
 
   #settled(end: PageEnd<Position>): OpticReceipt {
     const { receipt, session, sessions, grant, pageSize } = this.#run;
     const aggregate = this.#aggregate();
     if (ReadBudgetStop.stopped(end)) {
-      if (!session.grantLimits(grant)) {
-        return receipt.exhausted(this.#meter.spent, aggregate);
+      if (this.#meter.byteExhausted || !session.grantLimits(grant)) {
+        return receipt.exhausted(this.#meter.spent, aggregate, this.#meter.bytes);
       }
       const continuation = sessions.issue(session.next(aggregate, end.resume));
-      const coverage = new GrantLimitedContinuedCoverage({ continuation, recordLimit: grant.records });
-      return receipt.completed(this.#meter.spent, { aggregate, coverage });
+      const coverage = new GrantLimitedContinuedCoverage({ continuation, recordLimit: session.pageRecordLimit(grant) });
+      return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage });
     }
     if (end instanceof CompleteCoverage) {
-      return receipt.completed(this.#meter.spent, { aggregate, coverage: CompleteCoverage.INSTANCE });
+      return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage: CompleteCoverage.INSTANCE });
     }
     const continuation = sessions.issue(session.next(aggregate, end));
     const coverage = new PageSizeContinuedCoverage({ continuation, pageSize });
-    return receipt.completed(this.#meter.spent, { aggregate, coverage });
+    return receipt.completed(this.#meter.spent, { aggregate, bytes: this.#meter.bytes, coverage });
   }
 }

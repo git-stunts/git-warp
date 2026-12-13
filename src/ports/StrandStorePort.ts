@@ -21,6 +21,8 @@ export type PublishedStrandDescriptor = Readonly<{
 export default abstract class StrandStorePort {
   abstract readDescriptor(_graphName: string, _strandId: string): Promise<Uint8Array | null>;
 
+  abstract readDescriptorRevision(graphName: string, strandId: string, revision: string): Promise<Uint8Array>;
+
   abstract publishDescriptor(
     _request: PublishStrandDescriptorRequest,
   ): Promise<PublishedStrandDescriptor>;

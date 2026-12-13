@@ -1,3 +1,4 @@
+import type EntityAdmission from '../../api/EntityAdmission.ts';
 import type CompleteCoverage from '../../api/CompleteCoverage.ts';
 import type OpticEdgeReading from '../../api/OpticEdgeReading.ts';
 import type ReadBudgetStop from './ReadBudgetStop.ts';
@@ -12,5 +13,5 @@ export type PageEnd<Position> = Position | CompleteCoverage | ReadBudgetStop<Pos
  * are its two kinds; each names its own position type.
  */
 export default abstract class ReadPager<Position> {
-  abstract page(from: Position, size: number, meter: ReadMeter): AsyncGenerator<OpticEdgeReading, PageEnd<Position>, undefined>;
+  abstract page(from: Position, size: number, meter: ReadMeter): AsyncGenerator<OpticEdgeReading | EntityAdmission, PageEnd<Position>, undefined>;
 }
