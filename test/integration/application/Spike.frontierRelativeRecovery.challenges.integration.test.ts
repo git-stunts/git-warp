@@ -342,7 +342,7 @@ describe('Spike #1435 Phase 2 Challenges (Experiments 10-13)', () => {
       expect(resolved.preparation.bindings.basis).toBe(h0.revision);
 
       // F_0 was causally closed at T_0 (linearizes at T_0), yet stale by delivery time T_2.
-      expect(auditCausalClosure([alice1, bob1], h0.frontier)).toEqual({ status: 'closed', gaps: [] });
+      expect(auditCausalClosure([alice1, bob1], h0.frontier)).toMatchObject({ status: 'closed', gaps: [] });
       const supportAtDelivery = Support.for(h0, liveTips0, { liveTipsAfter: liveTips1 });
       expect(supportAtDelivery.completeness).toBe('complete');
       expect(supportAtDelivery.currency).toBe('sample-stale');
@@ -396,18 +396,15 @@ describe('Spike #1435 Phase 2 Challenges (Experiments 10-13)', () => {
 
     const tornAudit = auditCausalClosure([alice1, bob1, zane1], hTorn.frontier);
     expect(tornAudit.status).toBe('torn-causal-gap');
-    expect(tornAudit.gaps).toEqual([{
-      patchSha: zane1.sha,
-      patchWriter: 'zane',
-      writer: 'alice',
-      requiredTick: 2,
-      coveredTick: 1,
-    }]);
+    expect(tornAudit.gaps).toEqual([
+      { patchSha: zane1.sha, patchWriter: 'zane', writer: 'alice', dimension: 'dot', required: 2, covered: 1 },
+      { patchSha: zane1.sha, patchWriter: 'zane', writer: 'alice', dimension: 'lamport', required: 2, covered: 1 },
+    ]);
 
     // Extending to the causally closed cut restores closure and makes task:child live.
     const liveTipsClosed = new Map([['alice', alice2.sha], ['bob', bob1.sha], ['zane', zane1.sha]]);
     const hClosed = await repo.recovery.extendCoverage(hTorn, liveTipsClosed);
-    expect(auditCausalClosure([alice1, alice2, bob1, zane1], hClosed.frontier)).toEqual({ status: 'closed', gaps: [] });
+    expect(auditCausalClosure([alice1, alice2, bob1, zane1], hClosed.frontier)).toMatchObject({ status: 'closed', gaps: [] });
     expect((await repo.reader.node(hClosed.root, 'task:child')).isAlive()).toBe(true);
     expect((await repo.reader.neighbourhood(hClosed.root, 'task:dep')).getNodeProps('task:dep')).toEqual({ phase: 'ready' });
   }, CASE_TIMEOUT_MS);
@@ -577,6 +574,7 @@ describe('Spike #1435 Phase 2 Challenges (Experiments 10-13)', () => {
       stored: await sparseRepo.store.readBasisAt(ConeBasisHead.forLane(sparseRepo.lane), h20Src.revision),
       admissionLaw: DERIVED_BASIS_ADMISSION_EPOCH,
       derivationLaw: DEFAULT_DERIVATION_LAW,
+      causalClosure: h20Src.causalClosure,
       predecessorRevision: null,
       derivationRef: h20Ref,
       patchesValidated: 20,
@@ -614,6 +612,7 @@ describe('Spike #1435 Phase 2 Challenges (Experiments 10-13)', () => {
       stored: await partialRepo.store.readBasisAt(ConeBasisHead.forLane(partialRepo.lane), h20Src.revision),
       admissionLaw: DERIVED_BASIS_ADMISSION_EPOCH,
       derivationLaw: DEFAULT_DERIVATION_LAW,
+      causalClosure: h20Src.causalClosure,
       predecessorRevision: null,
       derivationRef: null,
       patchesValidated: 20,
@@ -739,6 +738,7 @@ describe('Spike #1435 Phase 2 Challenges (Experiments 10-13)', () => {
       admissionLaw: hA.admissionLaw,
       derivationLaw: hA.derivationLaw,
       verificationStatus: 'verified',
+      causalClosure: hA.causalClosure,
       predecessorRevision: null,
       derivationRef: null,
       patchesValidated: hA.patchesValidated,
@@ -762,6 +762,7 @@ describe('Spike #1435 Phase 2 Challenges (Experiments 10-13)', () => {
       admissionLaw: hA.admissionLaw,
       derivationLaw: hA.derivationLaw,
       verificationStatus: 'verified',
+      causalClosure: hA.causalClosure,
       predecessorRevision: null,
       derivationRef: null,
       patchesValidated: hA.patchesValidated,

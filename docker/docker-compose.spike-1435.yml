@@ -1,0 +1,29 @@
+# Self-contained hermetic runner for Spike #1435 (Draft PR #1470).
+#
+# Reproduces all 14 real-Git frontier-relative recovery experiments with zero
+# host Node/Rust/Wesley installation required — only git and docker:
+#
+#   git fetch origin pull/1470/head:spike-1435 && git checkout spike-1435
+#   docker compose -f docker/docker-compose.spike-1435.yml run --build --rm spike
+#
+# Modeled on docker/docker-compose.hermetic.yml: source is copied into the
+# image (never bind-mounted), .dockerignore excludes **/.git, and the container
+# runs with network_mode: none.
+services:
+  spike:
+    init: true
+    build:
+      context: ${GIT_WARP_DOCKER_CONTEXT:-..}
+      dockerfile: docker/Dockerfile.node22-slim
+    environment:
+      - GIT_STUNTS_DOCKER=1
+    network_mode: "none"
+    command:
+      - npx
+      - vitest
+      - run
+      - --reporter=verbose
+      - test/integration/application/Spike.frontierRelativeRecovery.core.integration.test.ts
+      - test/integration/application/Spike.frontierRelativeRecovery.differential.integration.test.ts
+      - test/integration/application/Spike.frontierRelativeRecovery.challenges.integration.test.ts
+      - test/integration/application/Spike.frontierRelativeRecovery.exp14.integration.test.ts

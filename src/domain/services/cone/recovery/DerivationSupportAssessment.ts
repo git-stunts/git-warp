@@ -3,6 +3,7 @@ import DerivedBasisRebuildRequiredError from '../../../errors/DerivedBasisRebuil
 import { compareStrings } from '../../../utils/StringComparison.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../state/DerivedBasisAdmissionEpoch.ts';
 import ConeFrontier from '../ConeFrontier.ts';
+import type { CausalClosureStatus, CausalGap } from './CausalClosureWitness.ts';
 import VerifiedDerivationHologram, { type VerificationStatus } from './VerifiedDerivationHologram.ts';
 
 /** Obstruction code when a derivation's law does not match the required law. */
@@ -13,6 +14,12 @@ export const E_DERIVATION_FRONTIER_STALE = 'E_DERIVATION_FRONTIER_STALE';
 
 /** Obstruction code when two derivations share law and frontier yet disagree on root or marks. */
 export const E_DERIVATION_ROOT_DIVERGENCE = 'E_DERIVATION_ROOT_DIVERGENCE';
+
+/** Obstruction code when a derivation's folded cut is missing a declared causal prerequisite. */
+export const E_DERIVATION_CAUSAL_GAP = 'E_DERIVATION_CAUSAL_GAP';
+
+/** Obstruction code when a derivation carries no genesis-to-frontier causal closure witness. */
+export const E_DERIVATION_CAUSAL_UNWITNESSED = 'E_DERIVATION_CAUSAL_UNWITNESSED';
 
 /** Combined validity of a derivation under its intrinsic verification and the requested law. */
 export type DerivationValidity = 'verified' | 'refused';
@@ -70,12 +77,23 @@ type OperationalSupport = Readonly<{
   readonly blocksEntityScan: boolean;
 }>;
 
+type SupportPrerequisites = Readonly<{
+  readonly historicalVerification: VerificationStatus;
+  readonly lawMatch: boolean;
+  readonly causalClosure: CausalClosureStatus;
+  readonly completeness: DerivationCompleteness;
+  readonly currency: DerivationCurrency;
+  readonly disagreement: DerivationDisagreement;
+}>;
+
 type AssessmentFields = CoveragePartition & OperationalSupport & Readonly<{
   readonly frontier: ConeFrontier;
   readonly historicalVerification: VerificationStatus;
   readonly lawCompatibility: LawCompatibility;
   readonly lawMatch: boolean;
   readonly validity: DerivationValidity;
+  readonly causalClosure: CausalClosureStatus;
+  readonly causalGaps: readonly CausalGap[];
   readonly currency: DerivationCurrency;
   readonly disagreement: DerivationDisagreement;
   readonly obstructionCode: string | null;
@@ -85,7 +103,7 @@ type AssessmentFields = CoveragePartition & OperationalSupport & Readonly<{
  * Evaluates whether a frontier-relative `VerifiedDerivationHologram` supports
  * current reads, historical reads at a pinned frontier, absence proofs, and
  * full entity scans while keeping historical verification, law compatibility,
- * completeness, currency, and root agreement strictly independent.
+ * causal closure, completeness, currency, and root agreement independent.
  */
 export default class DerivationSupportAssessment {
   readonly #frontier: ConeFrontier;
@@ -93,6 +111,8 @@ export default class DerivationSupportAssessment {
   readonly lawCompatibility: LawCompatibility;
   readonly lawMatch: boolean;
   readonly validity: DerivationValidity;
+  readonly causalClosure: CausalClosureStatus;
+  readonly causalGaps: readonly CausalGap[];
   readonly coveredWriters: readonly string[];
   readonly uncoveredWriters: readonly string[];
   readonly staleWriters: readonly StaleWriterCoverage[];
@@ -111,6 +131,8 @@ export default class DerivationSupportAssessment {
     this.lawCompatibility = fields.lawCompatibility;
     this.lawMatch = fields.lawMatch;
     this.validity = fields.validity;
+    this.causalClosure = fields.causalClosure;
+    this.causalGaps = fields.causalGaps;
     this.coveredWriters = fields.coveredWriters;
     this.uncoveredWriters = fields.uncoveredWriters;
     this.staleWriters = fields.staleWriters;
@@ -132,39 +154,51 @@ export default class DerivationSupportAssessment {
     options?: SupportAssessmentOptions,
   ): DerivationSupportAssessment {
     requireHologram(hologram);
-    const historicalVerification = hologram.verificationStatus;
-    const lawCompatibility = assessLawCompatibility(hologram, options);
-    const lawMatch = lawCompatibility === 'compatible';
-    const validity: DerivationValidity = historicalVerification === 'verified' && lawMatch ? 'verified' : 'refused';
-    const coverage = partitionCoverage(hologram.frontier, resolveCoverageTarget(hologram.frontier, liveTips, options));
-    const currency = assessCurrency(hologram.frontier, liveTips, options?.liveTipsAfter);
-    const disagreement = classifyDisagreement(hologram, { lawMatch, coverage, compareWith: options?.compareWith });
-    const obstructionCode = computeObstructionCode({ historicalVerification, lawMatch, completeness: coverage.completeness, currency, disagreement });
-    const operational = computeOperationalSupport({ historicalVerification, lawMatch, completeness: coverage.completeness, currency, disagreement });
-    return new DerivationSupportAssessment({
-      frontier: hologram.frontier,
-      historicalVerification,
-      lawCompatibility,
-      lawMatch,
-      validity,
-      ...coverage,
-      currency,
-      disagreement,
-      obstructionCode,
-      ...operational,
-    });
+    return new DerivationSupportAssessment(buildAssessmentFields(hologram, liveTips, options));
   }
 
-  /** True iff this hologram is intrinsically verified, matches required law, has no root equivocation, and equals `frontier`. */
+  /** True iff this hologram is verified, law-compatible, causally closed, non-equivocating, and equals `frontier`. */
   supportsHistoricalReadAt(frontier: ConeFrontier): boolean {
     if (!(frontier instanceof ConeFrontier)) {
       throw new ConeRecordError('Historical read check requires a ConeFrontier');
     }
+    return this.#isHistoricallySound() && this.#frontier.equals(frontier);
+  }
+
+  #isHistoricallySound(): boolean {
     return this.historicalVerification === 'verified'
       && this.lawMatch
-      && this.disagreement !== 'incompatible-root'
-      && this.#frontier.equals(frontier);
+      && this.causalClosure === 'closed'
+      && this.disagreement !== 'incompatible-root';
   }
+}
+
+function buildAssessmentFields(
+  hologram: VerifiedDerivationHologram,
+  liveTips: ReadonlyMap<string, string> | null,
+  options: SupportAssessmentOptions | undefined,
+): AssessmentFields {
+  const historicalVerification = hologram.verificationStatus;
+  const lawCompatibility = assessLawCompatibility(hologram, options);
+  const lawMatch = lawCompatibility === 'compatible';
+  const causalClosure = hologram.causalClosure.status;
+  const validity: DerivationValidity = historicalVerification === 'verified' && lawMatch ? 'verified' : 'refused';
+  const coverage = partitionCoverage(hologram.frontier, resolveCoverageTarget(hologram.frontier, liveTips, options));
+  const currency = assessCurrency(hologram.frontier, liveTips, options?.liveTipsAfter);
+  const disagreement = classifyDisagreement(hologram, { lawMatch, coverage, compareWith: options?.compareWith });
+  const prerequisites: SupportPrerequisites = {
+    historicalVerification, lawMatch, causalClosure, completeness: coverage.completeness, currency, disagreement,
+  };
+  return {
+    frontier: hologram.frontier,
+    ...prerequisites,
+    lawCompatibility,
+    validity,
+    causalGaps: hologram.causalClosure.gaps,
+    ...coverage,
+    obstructionCode: computeObstructionCode(prerequisites),
+    ...computeOperationalSupport(prerequisites),
+  };
 }
 
 /** Named entry point matching the spike's `Support.for(hologram, liveTips, options)` notation. */
@@ -243,23 +277,25 @@ function frontierMatchesTips(frontier: ConeFrontier, tips: ReadonlyMap<string, s
     && entries.every(([writer, position]) => tips.get(writer) === position.sha);
 }
 
-function computeOperationalSupport(state: {
-  readonly historicalVerification: VerificationStatus;
-  readonly lawMatch: boolean;
-  readonly completeness: DerivationCompleteness;
-  readonly currency: DerivationCurrency;
-  readonly disagreement: DerivationDisagreement;
-}): OperationalSupport {
-  const currentReady = state.historicalVerification === 'verified'
-    && state.lawMatch
-    && state.completeness === 'complete'
-    && state.currency === 'current'
-    && state.disagreement === 'none';
+function computeOperationalSupport(state: SupportPrerequisites): OperationalSupport {
+  const currentReady = isSoundBasis(state) && isCurrentComplete(state);
   return {
     supportsCurrentRead: currentReady,
     blocksAbsenceProof: !currentReady,
     blocksEntityScan: !currentReady,
   };
+}
+
+function isSoundBasis(state: SupportPrerequisites): boolean {
+  return state.historicalVerification === 'verified'
+    && state.lawMatch
+    && state.causalClosure === 'closed';
+}
+
+function isCurrentComplete(state: SupportPrerequisites): boolean {
+  return state.completeness === 'complete'
+    && state.currency === 'current'
+    && state.disagreement === 'none';
 }
 
 function partitionCoverage(
@@ -371,23 +407,27 @@ function sameDerivedRoot(left: VerifiedDerivationHologram, right: VerifiedDeriva
   return left.root.equals(right.root) && left.basis.ownedReferences === right.basis.ownedReferences;
 }
 
-function computeObstructionCode(state: {
-  readonly historicalVerification: VerificationStatus;
-  readonly lawMatch: boolean;
-  readonly completeness: DerivationCompleteness;
-  readonly currency: DerivationCurrency;
-  readonly disagreement: DerivationDisagreement;
-}): string | null {
+function computeObstructionCode(state: SupportPrerequisites): string | null {
+  return basisObstructionCode(state)
+    ?? causalObstructionCode(state.causalClosure)
+    ?? coverageObstructionCode(state.completeness, state.currency);
+}
+
+function basisObstructionCode(state: SupportPrerequisites): string | null {
   if (state.disagreement === 'incompatible-root') {
     return E_DERIVATION_ROOT_DIVERGENCE;
   }
   if (!state.lawMatch) {
     return E_DERIVATION_INCOMPATIBLE_LAW;
   }
-  if (state.historicalVerification !== 'verified') {
-    return DerivedBasisRebuildRequiredError.CODE;
+  return state.historicalVerification === 'verified' ? null : DerivedBasisRebuildRequiredError.CODE;
+}
+
+function causalObstructionCode(causalClosure: CausalClosureStatus): string | null {
+  if (causalClosure === 'torn-causal-gap') {
+    return E_DERIVATION_CAUSAL_GAP;
   }
-  return coverageObstructionCode(state.completeness, state.currency);
+  return causalClosure === 'unwitnessed' ? E_DERIVATION_CAUSAL_UNWITNESSED : null;
 }
 
 function coverageObstructionCode(

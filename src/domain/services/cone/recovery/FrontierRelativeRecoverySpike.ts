@@ -17,6 +17,7 @@ import ConeObstruction from '../ConeObstruction.ts';
 import ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../ConeWriterPosition.ts';
+import CausalClosureWitness from './CausalClosureWitness.ts';
 import { MeteredConePatchFeed, type RecoveryBudgetOptions } from './RecoveryBudget.ts';
 import VerifiedDerivationHologram, {
   LEGACY_UNVERIFIED_ADMISSION_LAW,
@@ -64,6 +65,7 @@ type FoldProgress = Readonly<{
   readonly frontier: ConeFrontier;
   readonly ownedReferences: ConeOwnedReferenceMark;
   readonly validated: number;
+  readonly entries: readonly PatchEntry[];
 }>;
 
 type FoldPlan = Readonly<{
@@ -80,6 +82,7 @@ type FinalizeRequest = Readonly<{
   readonly admissionLaw: string;
   readonly derivationLaw: string;
   readonly verificationStatus: VerificationStatus;
+  readonly causalClosure: CausalClosureWitness;
   readonly predecessorRevision: string | null;
   readonly derivationRef: string | null;
   readonly onBeforeFinalize: (() => Promise<void>) | undefined;
@@ -88,8 +91,8 @@ type FinalizeRequest = Readonly<{
 /**
  * Spike prototype for frontier-relative verified derivations: replays pinned
  * frontiers from scratch without mutating `cone/head`, pins concurrent
- * derivations under isolated refs, and incrementally extends coverage over
- * newly discovered writer deltas with optional deterministic budget bounds.
+ * derivations under isolated refs, carries genesis-to-frontier causal closure
+ * witnesses across incremental extensions, and supports deterministic budgets.
  */
 export default class FrontierRelativeRecoverySpike {
   readonly #lane: string;
@@ -122,12 +125,14 @@ export default class FrontierRelativeRecoverySpike {
       feed: this.#feedFor(options.budget),
     });
     requireExactFrontier(this.#lane, progress.frontier, options.frontier);
+    const causalClosure = CausalClosureWitness.fromGenesis(progress.entries, progress.frontier);
     return await this.#finalize({
       session,
       progress,
       admissionLaw,
       derivationLaw,
       verificationStatus,
+      causalClosure,
       predecessorRevision: null,
       derivationRef: options.derivationRef ?? null,
       onBeforeFinalize: options.onBeforeFinalize,
@@ -149,12 +154,14 @@ export default class FrontierRelativeRecoverySpike {
       feed: this.#feedFor(options.budget),
     });
     requireExactFrontier(this.#lane, progress.frontier, targetTips);
+    const causalClosure = hologram.causalClosure.extended(progress.entries, progress.frontier);
     return await this.#finalize({
       session,
       progress,
       admissionLaw: hologram.admissionLaw,
       derivationLaw: hologram.derivationLaw,
       verificationStatus: hologram.verificationStatus,
+      causalClosure,
       predecessorRevision: hologram.revision,
       derivationRef: options.derivationRef ?? null,
       onBeforeFinalize: options.onBeforeFinalize,
@@ -172,6 +179,11 @@ export default class FrontierRelativeRecoverySpike {
     if (hologram.lane !== this.#lane) {
       throw new ConeRecordError('Hologram belongs to a different lane', {
         context: { expectedLane: this.#lane, actualLane: hologram.lane },
+      });
+    }
+    if (hologram.causalClosure.status === 'unwitnessed') {
+      throw new ConeRecordError('Cannot extend an unwitnessed hologram without verifying from genesis', {
+        code: 'E_DERIVATION_CAUSAL_UNWITNESSED',
       });
     }
     if (hasRemovedWriter(hologram.frontier, targetTips)) {
@@ -251,6 +263,7 @@ export default class FrontierRelativeRecoverySpike {
       admissionLaw: request.admissionLaw,
       derivationLaw: request.derivationLaw,
       verificationStatus: request.verificationStatus,
+      causalClosure: request.causalClosure,
       predecessorRevision: request.predecessorRevision,
       derivationRef: request.derivationRef,
       patchesValidated: request.progress.validated,
@@ -275,7 +288,7 @@ function defaultVerificationStatus(admissionLaw: string): VerificationStatus {
 }
 
 function initialProgress(basis: ConeBasis): FoldProgress {
-  return { frontier: basis.frontier, ownedReferences: basis.ownedReferences, validated: 0 };
+  return { frontier: basis.frontier, ownedReferences: basis.ownedReferences, validated: 0, entries: [] };
 }
 
 function advanceProgress(session: ConeFoldSession, progress: FoldProgress, entry: PatchEntry): FoldProgress {
@@ -287,6 +300,7 @@ function advanceProgress(session: ConeFoldSession, progress: FoldProgress, entry
     frontier: progress.frontier.advanced(entry.patch.writer, position),
     ownedReferences: owned,
     validated: progress.validated + 1,
+    entries: [...progress.entries, entry],
   };
 }
 
