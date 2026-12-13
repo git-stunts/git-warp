@@ -184,8 +184,8 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
       await reopenedA.close();
     }
 
-    // Exchange writer refs across hub with zero non-fast-forward conflicts.
-    const refspec = `+refs/warp/${GRAPH}/writers/*:refs/warp/${GRAPH}/writers/*`;
+    // Exchange writer refs across hub using non-force refspecs to strictly prove zero non-fast-forward conflicts (F-6).
+    const refspec = `refs/warp/${GRAPH}/writers/*:refs/warp/${GRAPH}/writers/*`;
     git(cloneA, ['push', '--quiet', 'origin', refspec]);
     git(cloneB, ['push', '--quiet', 'origin', refspec]);
     git(cloneA, ['fetch', '--quiet', 'origin', refspec]);
@@ -319,7 +319,7 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
     }
     git(cloneA, ['push', '--quiet', 'origin', `+refs/warp/${GRAPH}/writers/*:refs/warp/${GRAPH}/writers/*`]);
 
-    // Signal A: copyDirect fetches direct writer refs (moving its own james--R1 tip ahead of published-tips.json).
+    // Signal A: copyDirect fetches direct writer refs (moving its own james--R1 tip ahead of published tip record).
     git(copyDirect, ['fetch', '--quiet', 'origin', `+refs/warp/${GRAPH}/writers/*:refs/warp/${GRAPH}/writers/*`]);
     const warpDirect = await Warp.openLocal(GRAPH, { at: copyDirect });
     try {
@@ -328,8 +328,41 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
       expect(rotated.replica).toMatch(REPLICA_HEX);
       expect(rotated.replica).not.toBe(initialReplica);
       expect((await readFile(join(copyDirect, '.git', 'warp', 'replica-id'), 'utf8')).trim()).toBe(rotated.replica);
+
+      // F-2: Pre-rotation and post-rotation attempts are both visible and reconcile with their own replica IDs.
+      const jamesAttempts = await warpDirect.as('james').attempts();
+      expect(Array.isArray(jamesAttempts)).toBe(true);
+      expect(jamesAttempts).toHaveLength(2);
+      const [preRotation = '', postRotation = ''] = Array.isArray(jamesAttempts) ? jamesAttempts : [];
+      expect((await warpDirect.as('james').reconcile(preRotation))?.replica).toBe(initialReplica);
+      expect((await warpDirect.as('james').reconcile(postRotation))?.replica).toBe(rotated.replica);
     } finally {
       await warpDirect.close();
+    }
+
+    // F-7: Cross-actor `cp -r` divergence: copyCross fetches cloneA's `james--R1`, then writes as `bob` -> must rotate!
+    const copyCross = join(root, 'copy-cross');
+    await cp(cloneA, copyCross, { recursive: true });
+    // Advance cloneA as `james` again and push, then fetch into copyCross.
+    const warpACross = await Warp.openLocal(GRAPH, { at: cloneA });
+    try {
+      expect(await warpACross.as('james').execute(intent.node.add({ subject: 'task:cross-seed' })))
+        .toBeInstanceOf(RetainedWriteReceipt);
+    } finally {
+      await warpACross.close();
+    }
+    git(cloneA, ['push', '--quiet', 'origin', `refs/warp/${GRAPH}/writers/*:refs/warp/${GRAPH}/writers/*`]);
+    git(copyCross, ['fetch', '--quiet', 'origin', `refs/warp/${GRAPH}/writers/*:refs/warp/${GRAPH}/writers/*`]);
+    const warpCross = await Warp.openLocal(GRAPH, { at: copyCross });
+    try {
+      const bobRotated = await warpCross.as('bob').execute(intent.node.add({ subject: 'task:bob-cross' }));
+      expect(bobRotated).toBeInstanceOf(RetainedWriteReceipt);
+      expect(bobRotated.actor).toBe('bob');
+      expect(bobRotated.replica).toMatch(REPLICA_HEX);
+      expect(bobRotated.replica).not.toBe(initialReplica);
+      expect((await readFile(join(copyCross, '.git', 'warp', 'replica-id'), 'utf8')).trim()).toBe(bobRotated.replica);
+    } finally {
+      await warpCross.close();
     }
 
     // Signal B: copyRemote writes offline first (keeping same tip as published-tips.json), then fetches into refs/remotes/origin/...
@@ -369,7 +402,7 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
     }
   });
 
-  it('converges cleanly on one replica ID under concurrent first-write races in the same worktree', async () => {
+  it('converges cleanly on one replica ID under concurrent first-write races and preserves both tips on follow-up writes (F-3, F-5)', async () => {
     const repo = await makeTempDir('warp-replica-race-');
     git(repo, ['init', '--quiet']);
 
@@ -384,8 +417,17 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
       expect(second).toBeInstanceOf(RetainedWriteReceipt);
       expect(first.replica).toMatch(REPLICA_HEX);
       expect(second.replica).toBe(first.replica);
+      const initialReplica = first.replica ?? '';
       const stored = (await readFile(join(repo, '.git', 'warp', 'replica-id'), 'utf8')).trim();
-      expect(stored).toBe(first.replica);
+      expect(stored).toBe(initialReplica);
+
+      // F-3: Follow-up writes from both actors must retain initialReplica (no lost update across disjoint tip files).
+      const aliceNext = await warp1.as('alice').execute(intent.node.add({ subject: 'task:race-3' }));
+      const bobNext = await warp2.as('bob').execute(intent.node.add({ subject: 'task:race-4' }));
+      expect(aliceNext).toBeInstanceOf(RetainedWriteReceipt);
+      expect(bobNext).toBeInstanceOf(RetainedWriteReceipt);
+      expect(aliceNext.replica).toBe(initialReplica);
+      expect(bobNext.replica).toBe(initialReplica);
     } finally {
       await Promise.all([warp1.close(), warp2.close()]);
     }
@@ -398,7 +440,9 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
 
     const local = await Warp.openLocal(GRAPH, { at: repo });
     try {
-      local.as('james');
+      const handle = local.as('james');
+      expect(await handle.attempts()).toEqual([]);
+      expect(await handle.reconcile('0'.repeat(32))).toBeNull();
       expect(await fileExists(replicaPath)).toBe(false);
     } finally {
       await local.close();

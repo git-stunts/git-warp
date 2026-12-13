@@ -1,13 +1,17 @@
+import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type ReplicaIdentityPort from '../../../ports/ReplicaIdentityPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
+import type { WriteAttemptOwnerFilter } from '../../../ports/WriteAttemptJournalPort.ts';
 import IntentSequence, { type WriteIntentInput } from '../../api/IntentSequence.ts';
-import type ReplicaIdentity from '../../api/ReplicaIdentity.ts';
+import ReplicaIdentity from '../../api/ReplicaIdentity.ts';
 import UnpublishedWriteReceipt from '../../api/UnpublishedWriteReceipt.ts';
 import WarpAccessDenied from '../../api/WarpAccessDenied.ts';
 import WarpWriteGrant from '../../api/WarpWriteGrant.ts';
 import WarpWriteRequest from '../../api/WarpWriteRequest.ts';
 import type { WriteReceipt } from '../../api/WriteReceipt.ts';
 import { attachReplicaIdentityToReceipt, publishedTipOfReceipt } from '../../api/WriteReceiptIdentity.ts';
+import WarpError from '../../errors/WarpError.ts';
+import nullLogger from '../../utils/nullLogger.ts';
 import { WRITE_PURPOSE } from './ConeWriteLowering.ts';
 import type ConeWritePath from './ConeWritePath.ts';
 import { ACCESS_DENIED_PREFIX, AUTHORITY_CHANGED } from './UnpublishedWriteCause.ts';
@@ -24,17 +28,20 @@ export default class ConeWriteExecutor {
   readonly #access: WarpAccessPort;
   readonly #path: () => Promise<ConeWritePath>;
   readonly #replicaIdentity: ReplicaIdentityPort | undefined;
+  readonly #logger: LoggerPort;
 
   constructor(fields: {
     readonly graph: string;
     readonly access: WarpAccessPort;
     readonly path: () => Promise<ConeWritePath>;
     readonly replicaIdentity?: ReplicaIdentityPort;
+    readonly logger?: LoggerPort;
   }) {
     this.#graph = fields.graph;
     this.#access = fields.access;
     this.#path = fields.path;
     this.#replicaIdentity = fields.replicaIdentity;
+    this.#logger = fields.logger ?? nullLogger;
     Object.freeze(this);
   }
 
@@ -48,27 +55,31 @@ export default class ConeWriteExecutor {
     return await this.#executeGranted({ actor, sequence, request, grant });
   }
 
-  /** Asks again after a writer's indeterminate write. A writer denied now learns nothing of it, as if no record remained. */
+  /**
+   * Asks again after a writer's indeterminate write. A writer denied now learns nothing of it.
+   * Under replica isolation, matches any rotated replica belonging to `actor` without creating
+   * `$GIT_DIR/warp/replica-id`, and attaches the receipt's own parsed `ReplicaIdentity`.
+   */
   async reconcile(actor: string, attempt: string): Promise<WriteReceipt | null> {
     const grant = await this.#writerGrant(actor);
     if (!(grant instanceof WarpWriteGrant)) {
       return null;
     }
-    const identity = await this.#resolveIdentity(actor, false);
-    const writer = identity === null ? actor : identity.writer;
-    const receipt = await (await this.#path()).recovery.reconcile(writer, attempt);
-    return receipt === null || identity === null ? receipt : attachReplicaIdentityToReceipt(receipt, identity);
+    const receipt = await (await this.#path()).recovery.reconcile(this.#ownerFilter(actor), attempt);
+    return receipt === null ? null : this.#attachRecoveredIdentity(receipt);
   }
 
-  /** Lists a writer's attempts that `reconcile` can answer. A writer denied now learns nothing of them. */
+  /**
+   * Lists a writer's attempts that `reconcile` can answer. A writer denied now learns nothing.
+   * Under replica isolation, includes attempts across rotated replicas of `actor` without
+   * lazily creating `$GIT_DIR/warp/replica-id`.
+   */
   async attempts(actor: string): Promise<readonly string[] | WarpAccessDenied> {
     const grant = await this.#writerGrant(actor);
     if (!(grant instanceof WarpWriteGrant)) {
       return grant;
     }
-    const identity = await this.#resolveIdentity(actor, false);
-    const writer = identity === null ? actor : identity.writer;
-    return await (await this.#path()).recovery.attempts(writer);
+    return await (await this.#path()).recovery.attempts(this.#ownerFilter(actor));
   }
 
   /** Asks whether a writer may stage content, which writes objects before any intent exists. */
@@ -86,7 +97,7 @@ export default class ConeWriteExecutor {
     readonly request: WarpWriteRequest;
     readonly grant: WarpWriteGrant;
   }): Promise<WriteReceipt> {
-    const identity = await this.#resolveIdentity(run.actor, true);
+    const identity = await this.#resolveWriteIdentity(run.actor);
     const writer = identity === null ? run.actor : identity.writer;
     const { lowering, publisher } = await this.#path();
     const lowered = await lowering.lower({ writer, sequence: run.sequence, grant: run.grant });
@@ -96,19 +107,46 @@ export default class ConeWriteExecutor {
     return identity === null ? receipt : await this.#finalizeReplicaReceipt(receipt, identity);
   }
 
-  async #resolveIdentity(actor: string, fenceDivergence: boolean): Promise<ReplicaIdentity | null> {
+  async #resolveWriteIdentity(actor: string): Promise<ReplicaIdentity | null> {
     if (this.#replicaIdentity === undefined) {
       return null;
     }
-    return await this.#replicaIdentity.resolveForWrite({ graph: this.#graph, actor, fenceDivergence });
+    return await this.#replicaIdentity.resolveForWrite({ graph: this.#graph, actor, fenceDivergence: true });
+  }
+
+  #ownerFilter(actor: string): WriteAttemptOwnerFilter {
+    if (this.#replicaIdentity === undefined) {
+      return actor;
+    }
+    return (writerId: string): boolean => ReplicaIdentity.parseWriterId(writerId)?.actor === actor;
+  }
+
+  #attachRecoveredIdentity(receipt: WriteReceipt): WriteReceipt {
+    if (this.#replicaIdentity === undefined) {
+      return receipt;
+    }
+    const ownIdentity = ReplicaIdentity.parseWriterId(receipt.writer);
+    return ownIdentity === null ? receipt : attachReplicaIdentityToReceipt(receipt, ownIdentity);
   }
 
   async #finalizeReplicaReceipt(receipt: WriteReceipt, identity: ReplicaIdentity): Promise<WriteReceipt> {
     const tipSha = publishedTipOfReceipt(receipt);
-    if (tipSha !== null && this.#replicaIdentity !== undefined) {
-      await this.#replicaIdentity.recordPublishedTip({ graph: this.#graph, writer: identity.writer, tipSha });
+    if (tipSha !== null) {
+      await this.#recordTipBestEffort(identity.writer, tipSha);
     }
     return attachReplicaIdentityToReceipt(receipt, identity);
+  }
+
+  /** Post-publication tip recording is best-effort: a failure must never discard a published receipt. */
+  async #recordTipBestEffort(writer: string, tipSha: string): Promise<void> {
+    try {
+      await this.#replicaIdentity?.recordPublishedTip({ graph: this.#graph, writer, tipSha });
+    } catch (error) {
+      const code = error instanceof WarpError ? error.code : 'E_REPLICA_ID_STORAGE';
+      this.#logger.warn('Published write succeeded, but recording clone-local tip fence failed', {
+        graph: this.#graph, writer, tipSha, code,
+      });
+    }
   }
 
   /** The grant for a call that names no intent. Only a real grant authorizes; anything else a port returns is a denial. */

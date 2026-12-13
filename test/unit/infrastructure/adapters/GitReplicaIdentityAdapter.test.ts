@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../../advanced.ts';
-import { WarpAccessDenied } from '../../../../index.ts';
-import * as fixture from '../../../helpers/WarpWriteFixture.ts';
+import { LoggerPort, WarpAccessDenied, type LogFields } from '../../../../index.ts';
 import { readWarpOpenOptions } from '../../../../src/application/WarpOpenOptions.ts';
 import Coordinate from '../../../../src/domain/api/Coordinate.ts';
 import IndeterminateWriteReceipt from '../../../../src/domain/api/IndeterminateWriteReceipt.ts';
@@ -28,6 +28,7 @@ import GitReplicaIdentityAdapter, {
 } from '../../../../src/infrastructure/adapters/GitReplicaIdentityAdapter.ts';
 import type { GitPlumbing } from '../../../../src/infrastructure/adapters/gitErrorClassification.ts';
 import type RandomPort from '../../../../src/ports/RandomPort.ts';
+import * as fixture from '../../../helpers/WarpWriteFixture.ts';
 
 const COORD = Coordinate.parse(`warp-observation:1:${'a'.repeat(32)}:${'b'.repeat(64)}:${'c'.repeat(64)}`);
 const PUB = new WritePublication('d'.repeat(40));
@@ -71,11 +72,15 @@ function fakePlumbing(gitDir: string | Error): GitPlumbing {
 
 function fakeHistory(overrides: Partial<ReplicaDivergenceHistory> = {}): ReplicaDivergenceHistory {
   return {
-    readRef: async () => null,
     readRefTargets: async () => new Map<string, string>(),
     isAncestor: async () => false,
     ...overrides,
   };
+}
+
+function tipKeyPath(baseDir: string, graph: string, writer: string): string {
+  const hash = createHash('sha256').update(`${graph}\0${writer}`, 'utf8').digest('hex');
+  return path.resolve(baseDir, 'warp', 'published-tips', `${hash}.txt`);
 }
 
 function memoryFs(initial: ReadonlyMap<string, string> = new Map()): {
@@ -102,6 +107,16 @@ function memoryFs(initial: ReadonlyMap<string, string> = new Map()): {
       }
       return found;
     },
+    link: async (existingPath, newPath) => {
+      if (files.has(newPath)) {
+        throw errnoError('EEXIST', `exists: ${newPath}`);
+      }
+      const content = files.get(existingPath);
+      if (content === undefined) {
+        throw errnoError('ENOENT', `missing: ${existingPath}`);
+      }
+      files.set(newPath, content);
+    },
     rename: async (oldPath, newPath) => {
       const content = files.get(oldPath);
       if (content === undefined) {
@@ -116,6 +131,20 @@ function memoryFs(initial: ReadonlyMap<string, string> = new Map()): {
   };
   return { files, fs };
 }
+
+class RecordingLogger extends LoggerPort {
+  readonly warnings: Array<readonly [string, LogFields | undefined]> = [];
+  override debug(): void {}
+  override info(): void {}
+  override warn(message: string, context?: LogFields): void { this.warnings.push([message, context]); }
+  override error(): void {}
+  override child(): LoggerPort { return this; }
+}
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await fixture.disposeWarpFixtures();
+});
 
 describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
   it('resolves relative $GIT_DIR, caches it, and handles empty or failing rev-parse', async () => {
@@ -132,7 +161,9 @@ describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
     const second = await adapter.resolveForWrite({ graph: 'tasks', actor: 'alice', fenceDivergence: false });
     expect(first.replica).toBe(REPLICA_ONE);
     expect(second.replica).toBe(REPLICA_ONE);
-    expect(files.get(path.resolve('/repo', '.git', 'warp', 'replica-id'))?.trim()).toBe(REPLICA_ONE);
+    const replicaPath = path.resolve('/repo', '.git', 'warp', 'replica-id');
+    expect(files.get(replicaPath)?.trim()).toBe(REPLICA_ONE);
+    expect([...files.keys()]).toEqual([replicaPath]);
 
     const emptyAdapter = new GitReplicaIdentityAdapter({
       plumbing: fakePlumbing('   '),
@@ -155,28 +186,20 @@ describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
       .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
   });
 
-  it('handles concurrent EEXIST creation with delayed visibility and fails cleanly if empty or unreadable', async () => {
+  it('publishes replica-id atomically via fs.link, handles EEXIST winner read, and fails cleanly on link or read faults', async () => {
     const replicaPath = path.resolve('/repo', '.git', 'warp', 'replica-id');
-    let readCount = 0;
-    const { fs } = memoryFs();
+    const { fs, files } = memoryFs();
+    let winnerInjected = false;
     const racingFs: ReplicaStorageFs = {
       ...fs,
-      open: async () => { throw errnoError('EEXIST', 'race'); },
-      readFile: async (target) => {
-        if (target !== replicaPath) {
-          throw errnoError('ENOENT', 'missing');
+      link: async (existingPath, newPath) => {
+        if (!winnerInjected) {
+          winnerInjected = true;
+          files.set(replicaPath, `${REPLICA_TWO}\n`);
         }
-        readCount += 1;
-        if (readCount === 1) {
-          throw errnoError('ENOENT', 'not created yet');
-        }
-        if (readCount === 2) {
-          return '';
-        }
-        return `${REPLICA_TWO}\n`;
+        await fs.link(existingPath, newPath);
       },
     };
-
     const adapter = new GitReplicaIdentityAdapter({
       plumbing: fakePlumbing('.git'),
       cwd: '/repo',
@@ -186,38 +209,60 @@ describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
     });
     const resolved = await adapter.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: false });
     expect(resolved.replica).toBe(REPLICA_TWO);
+    expect([...files.keys()]).toEqual([replicaPath]);
 
-    const emptyFs: ReplicaStorageFs = {
-      ...fs,
-      readFile: async () => '   ',
-    };
-    const emptyReader = new GitReplicaIdentityAdapter({
+    // Non-EEXIST link failure (including error without errno code) fails closed and cleans up temp file.
+    const { fs: failLinkBase, files: failLinkFiles } = memoryFs();
+    const failLink = new GitReplicaIdentityAdapter({
       plumbing: fakePlumbing('.git'),
       cwd: '/repo',
       history: fakeHistory(),
       random: fixedRandom([new Uint8Array(16).fill(0x11)]),
-      fs: emptyFs,
+      fs: { ...failLinkBase, link: async () => { throw new Error('link failed without errno code'); } },
     });
-    await expect(emptyReader.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: false }))
+    await expect(failLink.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: false }))
+      .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
+    expect([...failLinkFiles.keys()]).toEqual([]);
+
+    // EEXIST followed by corrupt winner content fails closed.
+    const corruptWinner = new GitReplicaIdentityAdapter({
+      plumbing: fakePlumbing('.git'),
+      cwd: '/repo',
+      history: fakeHistory(),
+      random: fixedRandom([new Uint8Array(16).fill(0x11)]),
+      fs: {
+        ...memoryFs().fs,
+        link: async () => { throw errnoError('EEXIST', 'race'); },
+        readFile: async (target) => {
+          if (target === replicaPath && winnerInjected) {
+            winnerInjected = false;
+            throw errnoError('ENOENT', 'first probe');
+          }
+          return 'bad-winner-id\n';
+        },
+      },
+    });
+    await expect(corruptWinner.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: false }))
       .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
 
-    const unreadableWinnerFs: ReplicaStorageFs = {
-      ...fs,
-      open: async () => { throw errnoError('EEXIST', 'race'); },
-      readFile: async () => {
-        if (readCount < 10) {
-          readCount = 10;
-          throw errnoError('ENOENT', 'missing first');
-        }
-        throw errnoError('EACCES', 'denied');
-      },
-    };
+    // EEXIST followed by unreadable winner file fails closed.
+    let firstMissing = true;
     const unreadableWinner = new GitReplicaIdentityAdapter({
       plumbing: fakePlumbing('.git'),
       cwd: '/repo',
       history: fakeHistory(),
       random: fixedRandom([new Uint8Array(16).fill(0x11)]),
-      fs: unreadableWinnerFs,
+      fs: {
+        ...memoryFs().fs,
+        link: async () => { throw errnoError('EEXIST', 'race'); },
+        readFile: async () => {
+          if (firstMissing) {
+            firstMissing = false;
+            throw errnoError('ENOENT', 'first probe');
+          }
+          throw errnoError('EACCES', 'denied');
+        },
+      },
     });
     await expect(unreadableWinner.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: false }))
       .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
@@ -281,80 +326,102 @@ describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
       .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
   });
 
-  it('rejects corrupt published-tips.json shapes and handles remote ref matching and rotation collisions', async () => {
-    const replicaPath = path.resolve('/repo', '.git', 'warp', 'replica-id');
-    const tipsPath = path.resolve('/repo', '.git', 'warp', 'published-tips.json');
-    const writer = `james--${REPLICA_ONE}`;
+  it('rejects corrupt tip files, detects cross-actor remote divergence, guards against tip regression, and handles rotation collisions', async () => {
+    const gitDir = path.resolve('/repo', '.git');
+    const replicaPath = path.resolve(gitDir, 'warp', 'replica-id');
+    const aliceWriter = `alice--${REPLICA_ONE}`;
+    const tipA = 'a'.repeat(40);
+    const tipB = 'b'.repeat(40);
 
-    for (const badJson of ['{bad', '[]', '{"tasks":[]}', '{"tasks":{"w":""}}']) {
-      const { fs } = memoryFs(new Map([[replicaPath, `${REPLICA_ONE}\n`], [tipsPath, badJson]]));
-      const adapter = new GitReplicaIdentityAdapter({
-        plumbing: fakePlumbing('.git'),
-        cwd: '/repo',
-        history: fakeHistory(),
-        random: fixedRandom([new Uint8Array(16).fill(0x22)]),
-        fs,
-      });
-      await expect(adapter.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: true }))
-        .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
-    }
+    // Corrupt tip file fails closed with E_REPLICA_ID_STORAGE.
+    const { fs: corruptTipFs } = memoryFs(new Map([
+      [replicaPath, `${REPLICA_ONE}\n`],
+      [tipKeyPath(gitDir, 'tasks', aliceWriter), 'not-a-sha\n'],
+    ]));
+    const corruptTipAdapter = new GitReplicaIdentityAdapter({
+      plumbing: fakePlumbing('.git'),
+      cwd: '/repo',
+      history: fakeHistory({
+        readRefTargets: async (prefix) => (
+          prefix === 'refs/warp/tasks/writers/'
+            ? new Map([[`refs/warp/tasks/writers/${aliceWriter}`, tipA]])
+            : new Map()
+        ),
+      }),
+      random: fixedRandom([new Uint8Array(16).fill(0x22)]),
+      fs: corruptTipFs,
+    });
+    await expect(corruptTipAdapter.resolveForWrite({ graph: 'tasks', actor: 'bob', fenceDivergence: true }))
+      .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
 
-    // Remote ref without /warp/ prefix (refs/remotes/origin/tasks/writers/<writer>) with currentTip === null triggers rotation.
+    // Cross-actor remote ref without /warp/ prefix (refs/remotes/origin/tasks/writers/alice--R1) triggers rotation when bob writes!
     const { fs: remoteFs } = memoryFs(new Map([[replicaPath, `${REPLICA_ONE}\n`]]));
     const remoteAdapter = new GitReplicaIdentityAdapter({
       plumbing: fakePlumbing('.git'),
       cwd: '/repo',
       history: fakeHistory({
-        readRef: async () => null,
-        readRefTargets: async () => new Map([
-          ['refs/heads/main', 'a'.repeat(40)],
-          ['refs/remotes/broken', 'b'.repeat(40)],
-          [`refs/remotes/origin/other/writers/${writer}`, 'c'.repeat(40)],
-          [`refs/remotes/origin/tasks/writers/${writer}`, 'd'.repeat(40)],
-        ]),
+        readRefTargets: async (prefix) => (
+          prefix === 'refs/remotes/'
+            ? new Map([
+              ['refs/heads/main', tipA],
+              ['refs/remotes/broken', tipA],
+              ['refs/remotes/origin/tasks/writers/nested/bad', tipA],
+              [`refs/remotes/origin/other/writers/${aliceWriter}`, tipA],
+              [`refs/remotes/origin/tasks/writers/alice--${REPLICA_TWO}`, tipA],
+              [`refs/remotes/origin/tasks/writers/${aliceWriter}`, tipB],
+            ])
+            : new Map()
+        ),
       }),
-      random: fixedRandom([new Uint8Array(16).fill(0x11), new Uint8Array(16).fill(0x22)]),
+      random: fixedRandom([new Uint8Array(16).fill(0x11), new Uint8Array(16).fill(0x22), new Uint8Array(8).fill(0x33)]),
       fs: remoteFs,
     });
-    const rotated = await remoteAdapter.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: true });
+    const rotated = await remoteAdapter.resolveForWrite({ graph: 'tasks', actor: 'bob', fenceDivergence: true });
     expect(rotated.replica).toBe(REPLICA_TWO);
+    expect(rotated.writer).toBe(`bob--${REPLICA_TWO}`);
 
     // Exhausted rotation draws when RandomPort keeps returning the same replica ID fails closed.
     const { fs: stuckFs } = memoryFs(new Map([[replicaPath, `${REPLICA_ONE}\n`]]));
     const stuckAdapter = new GitReplicaIdentityAdapter({
       plumbing: fakePlumbing('.git'),
       cwd: '/repo',
-      history: fakeHistory({ readRef: async () => 'e'.repeat(40) }),
+      history: fakeHistory({
+        readRefTargets: async (prefix) => (
+          prefix === 'refs/warp/tasks/writers/'
+            ? new Map([[`refs/warp/tasks/writers/${aliceWriter}`, tipA]])
+            : new Map()
+        ),
+      }),
       random: fixedRandom([new Uint8Array(16).fill(0x11)]),
       fs: stuckFs,
     });
-    await expect(stuckAdapter.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: true }))
+    await expect(stuckAdapter.resolveForWrite({ graph: 'tasks', actor: 'bob', fenceDivergence: true }))
       .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
-  });
 
-  it('keeps replica ID when remote tip matches or is an ancestor, records tips, handles non-Error causes, and cleans up failed real-FS renames', async () => {
-    const replicaPath = path.resolve('/repo', '.git', 'warp', 'replica-id');
-    const writer = `james--${REPLICA_ONE}`;
-    const tipA = 'a'.repeat(40);
-    const tipB = 'b'.repeat(40);
-
-    const { fs } = memoryFs(new Map([[replicaPath, `${REPLICA_ONE}\n`]]));
-    const adapter = new GitReplicaIdentityAdapter({
+    // Non-regression guard: recording same tip or older ancestor never overwrites newer tip.
+    const { fs: tipFs, files: tipFiles } = memoryFs(new Map([[replicaPath, `${REPLICA_ONE}\n`]]));
+    const tipAdapter = new GitReplicaIdentityAdapter({
       plumbing: fakePlumbing('.git'),
       cwd: '/repo',
       history: fakeHistory({
-        readRef: async () => tipB,
-        readRefTargets: async () => new Map([
-          [`refs/remotes/origin/warp/tasks/writers/${writer}`, tipB],
-          [`refs/remotes/upstream/tasks/writers/${writer}`, tipA],
-        ]),
+        readRefTargets: async (prefix) => (
+          prefix === 'refs/warp/tasks/writers/'
+            ? new Map([[`refs/warp/tasks/writers/${aliceWriter}`, tipB]])
+            : new Map([
+              [`refs/remotes/origin/warp/tasks/writers/${aliceWriter}`, tipB],
+              [`refs/remotes/upstream/tasks/writers/${aliceWriter}`, tipA],
+            ])
+        ),
         isAncestor: async (anc, desc) => anc === tipA && desc === tipB,
       }),
       random: fixedRandom([new Uint8Array(16).fill(0x22)]),
-      fs,
+      fs: tipFs,
     });
-    await adapter.recordPublishedTip({ graph: 'tasks', writer, tipSha: tipB });
-    const kept = await adapter.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: true });
+    await tipAdapter.recordPublishedTip({ graph: 'tasks', writer: aliceWriter, tipSha: tipB });
+    await tipAdapter.recordPublishedTip({ graph: 'tasks', writer: aliceWriter, tipSha: tipB });
+    await tipAdapter.recordPublishedTip({ graph: 'tasks', writer: aliceWriter, tipSha: tipA });
+    expect(tipFiles.get(tipKeyPath(gitDir, 'tasks', aliceWriter))?.trim()).toBe(tipB);
+    const kept = await tipAdapter.resolveForWrite({ graph: 'tasks', actor: 'alice', fenceDivergence: true });
     expect(kept.replica).toBe(REPLICA_ONE);
 
     // Non-Error string and non-string causes format safely without [object Object].
@@ -368,28 +435,36 @@ describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
         cwd: '/repo',
         history: fakeHistory(),
         random: fixedRandom([new Uint8Array(16).fill(0x11)]),
-        fs,
+        fs: tipFs,
       });
       await expect(failing.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: false }))
         .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
     }
 
-    // Real filesystem DEFAULT_FS.unlink runs when rename onto a directory fails during rotation.
+    // Real filesystem DEFAULT_FS.link + DEFAULT_FS.unlink execute when rename onto a directory fails during rotation.
     const tempDir = await mkdtemp(path.join(tmpdir(), 'warp-replica-fs-'));
     try {
       const realAdapter = new GitReplicaIdentityAdapter({
         plumbing: fakePlumbing(tempDir),
         cwd: tempDir,
         history: fakeHistory({
-          readRef: async () => {
-            await rm(path.join(tempDir, 'warp', 'replica-id'), { force: true });
-            await mkdir(path.join(tempDir, 'warp', 'replica-id'), { recursive: true });
-            return tipA;
+          readRefTargets: async (prefix) => {
+            if (prefix === 'refs/warp/tasks/writers/') {
+              await rm(path.join(tempDir, 'warp', 'replica-id'), { force: true });
+              await mkdir(path.join(tempDir, 'warp', 'replica-id'), { recursive: true });
+              return new Map([[`refs/warp/tasks/writers/${aliceWriter}`, tipA]]);
+            }
+            return new Map();
           },
         }),
-        random: fixedRandom([new Uint8Array(16).fill(0x11), new Uint8Array(16).fill(0x22)]),
+        random: fixedRandom([
+          new Uint8Array(16).fill(0x11),
+          new Uint8Array(8).fill(0xaa),
+          new Uint8Array(16).fill(0x22),
+          new Uint8Array(8).fill(0xbb),
+        ]),
       });
-      await expect(realAdapter.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: true }))
+      await expect(realAdapter.resolveForWrite({ graph: 'tasks', actor: 'alice', fenceDivergence: true }))
         .rejects.toMatchObject({ code: REPLICA_ID_STORAGE_ERROR_CODE });
     } finally {
       await rm(tempDir, { recursive: true, force: true });
@@ -397,31 +472,68 @@ describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
   });
 });
 
-afterEach(async () => {
-  await fixture.disposeWarpFixtures();
-});
-
-describe('Warp replicaIsolation unit composition (#1452)', () => {
-  it('wires replica isolation through Warp.open, ConeWriteExecutor, attempts, reconcile, and stage', async () => {
+describe('Warp replicaIsolation unit composition, F-1 best-effort tip record, and F-2 pre-rotation recovery (#1452)', () => {
+  it('wires replica isolation through Warp.open, does not create replica-id on attempts/reconcile, survives tip-record failure, and recovers pre-rotation attempts', async () => {
     const repo = await fixture.repository();
-    const warp = await fixture.open(repo, { clock: () => 1_000 }, new fixture.TestAccess(['mallory']), { replicaIsolation: true });
+    const logger = new RecordingLogger();
+    const warp = await fixture.open(repo, { clock: () => 1_000 }, new fixture.TestAccess(['mallory']), { replicaIsolation: true, logger });
+    const replicaPath = path.join(repo, '.git', 'warp', 'replica-id');
 
-    const authored = warp.as('Alice Smith');
-    expect(authored.actor).toBe('Alice Smith');
-    const receipt = await authored.execute(intent.node.add({ subject: 'task:unit-1' }));
-    expect(receipt).toBeInstanceOf(RetainedWriteReceipt);
-    expect(receipt.actor).toBe('Alice Smith');
-    expect(receipt.replica).toMatch(/^[0-9a-f]{32}$/u);
-    expect(receipt.writer).toBe(`_41lice_20_53mith--${receipt.replica ?? ''}`);
+    // F-2: attempts() and reconcile() before any write must NOT lazily create replica-id.
+    const alice = warp.as('Alice Smith');
+    expect(alice.actor).toBe('Alice Smith');
+    expect(await alice.attempts()).toEqual([]);
+    expect(await alice.reconcile('0'.repeat(32))).toBeNull();
+    await expect(readFile(replicaPath, 'utf8')).rejects.toThrow();
 
-    const listed = await authored.attempts();
-    expect(Array.isArray(listed)).toBe(true);
-    const attempt = Array.isArray(listed) ? listed[0] : '';
-    const reconciled = await authored.reconcile(attempt ?? '');
-    expect(reconciled).toBeInstanceOf(RetainedWriteReceipt);
-    expect(reconciled?.actor).toBe('Alice Smith');
-    expect(await authored.reconcile('0'.repeat(32))).toBeNull();
-    expect(await authored.stage('unit stage payload')).not.toBeInstanceOf(WarpAccessDenied);
+    // F-1: post-publication recordPublishedTip failure must NOT discard RetainedWriteReceipt.
+    const tipSpy = vi.spyOn(GitReplicaIdentityAdapter.prototype, 'recordPublishedTip')
+      .mockRejectedValueOnce(new WarpError('disk full', REPLICA_ID_STORAGE_ERROR_CODE))
+      .mockRejectedValueOnce(new Error('non-warp disk error'));
+    const first = await alice.execute(intent.node.add({ subject: 'task:f1-a' }));
+    expect(first).toBeInstanceOf(RetainedWriteReceipt);
+    expect(first.actor).toBe('Alice Smith');
+    expect(first.replica).toMatch(/^[0-9a-f]{32}$/u);
+    const firstReplica = first.replica ?? '';
+    expect(first.writer).toBe(`_41lice_20_53mith--${firstReplica}`);
+    expect(logger.warnings).toHaveLength(1);
+
+    // Second write sees missing tip file (Signal A) -> rotates replica to R2, and still returns receipt when tip record throws non-WarpError!
+    const second = await alice.execute(intent.node.add({ subject: 'task:f1-b' }));
+    expect(second).toBeInstanceOf(RetainedWriteReceipt);
+    expect(second.replica).toMatch(/^[0-9a-f]{32}$/u);
+    expect(second.replica).not.toBe(firstReplica);
+    const secondReplica = second.replica ?? '';
+    expect(logger.warnings).toHaveLength(2);
+    tipSpy.mockRestore();
+
+    // Another actor writes under R2; cross-actor isolation must hold.
+    const bob = warp.as('Bob Jones');
+    const bobWrite = await bob.execute(intent.node.add({ subject: 'task:bob-1' }));
+    expect(bobWrite).toBeInstanceOf(RetainedWriteReceipt);
+
+    // F-2: Alice's attempts() lists BOTH pre-rotation (R1) and post-rotation (R2) attempts, excluding Bob.
+    const aliceAttempts = await alice.attempts();
+    expect(Array.isArray(aliceAttempts)).toBe(true);
+    expect(aliceAttempts).toHaveLength(2);
+    const [firstAttempt = '', secondAttempt = ''] = Array.isArray(aliceAttempts) ? aliceAttempts : [];
+
+    // Reconciling pre-rotation attempt returns its OWN original R1 identity, NOT R2!
+    const recFirst = await alice.reconcile(firstAttempt);
+    expect(recFirst).toBeInstanceOf(RetainedWriteReceipt);
+    expect(recFirst?.actor).toBe('Alice Smith');
+    expect(recFirst?.replica).toBe(firstReplica);
+    expect(recFirst?.writer).toBe(`_41lice_20_53mith--${firstReplica}`);
+    expect(recFirst?.writerIdentity?.replica).toBe(firstReplica);
+
+    const recSecond = await alice.reconcile(secondAttempt);
+    expect(recSecond).toBeInstanceOf(RetainedWriteReceipt);
+    expect(recSecond?.replica).toBe(secondReplica);
+    expect(recSecond?.writer).toBe(`_41lice_20_53mith--${secondReplica}`);
+
+    // Cross-actor reconcile returns null; stage resolves cleanly.
+    expect(await bob.reconcile(firstAttempt)).toBeNull();
+    expect(await alice.stage('unit stage payload')).not.toBeInstanceOf(WarpAccessDenied);
   });
 });
 

@@ -13,7 +13,7 @@ import WriteOutcomeRetention, { WRITE_OUTCOME_BYTES, WRITE_OUTCOME_RECORDS } fro
 import { buildWriteAttemptRef, buildWriteAttemptsPrefix, buildWriteOutcomesRef } from '../../domain/utils/WriteAttemptRefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type ObservationCustodyCodecPort from '../../ports/ObservationCustodyCodecPort.ts';
-import WriteAttemptJournalPort from '../../ports/WriteAttemptJournalPort.ts';
+import WriteAttemptJournalPort, { type WriteAttemptOwnerFilter } from '../../ports/WriteAttemptJournalPort.ts';
 import { MAX_CBOR_DECODE_BYTES } from '../codecs/CborCodec.ts';
 import GitWriteOutcomeLedger, { type WriteOutcomeHistory } from './GitWriteOutcomeLedger.ts';
 import { isTransientGitFailure } from './GitTransientFailure.ts';
@@ -162,15 +162,16 @@ export default class GitWriteAttemptJournalAdapter extends WriteAttemptJournalPo
   }
 
   /** Reads every pending record once, then the ledger's entry names; no outcome blob is read. */
-  override async attemptsOf(writer: string): Promise<readonly string[]> {
+  override async attemptsOf(owner: WriteAttemptOwnerFilter): Promise<readonly string[]> {
+    const matches = typeof owner === 'string' ? (writerId: string): boolean => writerId === owner : owner;
     const pending: string[] = [];
     for (const oid of (await this.#history.readRefTargets(buildWriteAttemptsPrefix(this.#graph))).values()) {
       const record = await this.#readRecord(oid);
-      if (record instanceof WriteAttemptRecord && record.premise.writerId === writer) {
+      if (record instanceof WriteAttemptRecord && matches(record.premise.writerId)) {
         pending.push(record.attemptId.value);
       }
     }
-    const finalized = await this.#ledger.attemptsOf(writer);
+    const finalized = await this.#ledger.attemptsOf(owner);
     const retained = new Set(finalized);
     return [...pending.filter((attempt) => !retained.has(attempt)).sort(), ...finalized];
   }
