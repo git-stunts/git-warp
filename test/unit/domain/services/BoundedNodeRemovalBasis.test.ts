@@ -12,6 +12,7 @@ import EdgeAdd from '../../../../src/domain/types/ops/EdgeAdd.ts';
 import EdgeRemove from '../../../../src/domain/types/ops/EdgeRemove.ts';
 import PropSet from '../../../../src/domain/types/ops/PropSet.ts';
 import NodePropSet from '../../../../src/domain/types/ops/NodePropSet.ts';
+import PropertyClear from '../../../../src/domain/types/ops/PropertyClear.ts';
 import Patch from '../../../../src/domain/types/Patch.ts';
 import type { PatchOp } from '../../../../src/domain/types/ops/unions.ts';
 import PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
@@ -247,4 +248,13 @@ it('loads the ownership facts of its history and refuses a removal that would in
   await patch.prepareWriteBasis(['n']);
   expect(() => patch.removeNode('n')).toThrow(ReferenceOwnershipError);
   expect(patch.ops).toEqual([]);
+});
+
+it('tracks PropertyClear tombstones in BoundedNodeRemovalBasis and omits cleared keys from visibleNodeKeys (#1451)', async () => {
+  const fields = fixture([
+    entry([new PropertyClear('n', 'gone')], 4),
+    entry([new NodeAdd('n', new Dot('alice', 1)), new NodePropSet('n', 'gone', 'v'), new NodePropSet('n', 'keep', 'v')], 2),
+  ]);
+  const basis = await BoundedNodeRemovalBasis.capture(fields);
+  expect(basis.visibleNodeKeys('n')).toEqual(['keep']);
 });

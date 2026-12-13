@@ -5,6 +5,19 @@ import { applyIntentToPatch, intentFromOperation } from '../../../src/domain/api
 import { applyIntentSequenceToPatch } from '../../../src/domain/api/IntentSequenceRuntime.ts';
 import { inspectPublishedIntentSequence } from '../../../src/domain/api/PublishedIntentSequence.ts';
 import { operationalWriteFailure } from '../../../src/domain/api/WriteRuntime.ts';
+import Timeline from '../../../src/domain/api/Timeline.ts';
+import { CANONICAL_INTENT_SCHEMA } from '../../../src/domain/api/UnsetMarker.ts';
+import { isPropValue } from '../../../src/domain/types/PropValue.ts';
+import InlineBinaryBudget from '../../../src/domain/types/InlineBinaryBudget.ts';
+import EdgePropSet from '../../../src/domain/types/ops/EdgePropSet.ts';
+import { accumulatePropDiff, snapshotNodeProp, snapshotProp } from '../../../src/domain/types/ops/propHelpers.ts';
+import { encodePropKey } from '../../../src/domain/services/KeyCodec.ts';
+import ConeConcurrency from '../../../src/domain/services/cone/ConeConcurrency.ts';
+import ConeConcurrentValue from '../../../src/domain/services/cone/ConeConcurrentValue.ts';
+import ConeObservation from '../../../src/domain/services/cone/ConeObservation.ts';
+import CheckpointTailFactReducer from '../../../src/domain/services/optic/CheckpointTailFactReducer.ts';
+import ConflictOpAnchor from '../../../src/domain/services/strand/ConflictOpAnchor.ts';
+import ConflictTargetResolver from '../../../src/domain/services/strand/ConflictTargetResolver.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../src/domain/crdt/VersionVector.ts';
 import PatchError from '../../../src/domain/errors/PatchError.ts';
@@ -327,5 +340,125 @@ describe('Unit coverage across #1451 touched subsystems', () => {
     const lifecycle = new ConeLifecycleEvent({ event: new EventId(1, 'alice', SHA_A, 0), role: 'edit', causal: true });
     // @ts-expect-error Exercise runtime guard for non-Set clears argument
     expect(() => new ConeElementEffect(lifecycle, new Map(), [])).toThrow(ConeRecordError);
+  });
+
+  it('covers remaining touched branches across ConeConcurrency, Conflict, PropValue, Timeline, IntentSequence, CheckpointTail, and propHelpers', async () => {
+    // 1. ConeConcurrency.withRegisterClear: both observed retirement (retaining observed clocks) and empty-observation deletion (line 94)
+    const obsZero = ConeObservation.ofWrite(new ObservedWriteFrontier('tasks', []), 'alice', 0);
+    const afterEmptyClear = ConeConcurrency.empty().withRegisterClear('tmp', obsZero);
+    expect(afterEmptyClear.isEmpty()).toBe(true);
+
+    const obs1 = ConeObservation.ofPatch(
+      new PatchEntry({ sha: SHA_A, patch: new Patch({ schema: 2, writer: 'alice', lamport: 1, context: {}, ops: [] }) }),
+      new Map(),
+    );
+    const obs2 = ConeObservation.ofPatch(
+      new PatchEntry({ sha: SHA_B, patch: new Patch({ schema: 2, writer: 'alice', lamport: 2, context: {}, ops: [] }) }),
+      new Map([['alice', 1]]),
+    );
+    const withWrite = ConeConcurrency.empty().withRegisterWrite(
+      'tmp',
+      new ConeConcurrentValue({ event: new EventId(1, 'alice', SHA_A, 0), value: 'v', causal: true }),
+      obs1,
+    );
+    const afterObservedClear = withWrite.withRegisterClear('tmp', obs2);
+    expect(afterObservedClear.register('tmp').members).toEqual([]);
+
+    // 1b. InlineBinaryBudget rejects non-plain object tags (Map) and custom class instances
+    // @ts-expect-error Exercise runtime non-plain-tag rejection in InlineBinaryBudget
+    expect(() => InlineBinaryBudget.copy(new Map())).toThrow(expect.objectContaining({ code: 'E_INLINE_PROPERTY_VALUE' }));
+    class CustomBox { readonly value = 1; }
+    // @ts-expect-error Exercise runtime custom-prototype rejection in InlineBinaryBudget
+    expect(() => InlineBinaryBudget.copy(new CustomBox())).toThrow(expect.objectContaining({ code: 'E_INLINE_PROPERTY_VALUE' }));
+
+    // 2. ConflictEffectPayload + ConflictTargetResolver anchor & edge/fallback branches
+    const setAnchor = ConflictOpAnchor.from(new NodePropSet('n', 'k', 'v'));
+    const clearAnchor = ConflictOpAnchor.from(new PropertyClear('n', 'k'));
+    expect(ConflictEffectPayload.forOp(setAnchor, 'NodePropSet')).toBeInstanceOf(ConflictEffectPayload);
+    expect(ConflictEffectPayload.forOp(new EdgePropSet({ from: 'a', to: 'b', label: 'rel', key: 'k', value: 'v' }), 'EdgePropSet'))
+      .toBeInstanceOf(ConflictEffectPayload);
+    expect(ConflictEffectPayload.forOp(new NodeAdd('n', new Dot('alice', 1)), 'NodePropSet')).toBeNull();
+    expect(ConflictTargetResolver.resolve(new PropertyClear('n', 'k'), 'n\0k')).not.toBeNull();
+    if (clearAnchor !== null) {
+      expect(ConflictTargetResolver.resolve(clearAnchor, 'n\0k')).not.toBeNull();
+    }
+
+    // 3. PropValue non-plain object tag (Map) and typed-array view (Int8Array)
+    expect(isPropValue(new Map())).toBe(false);
+    expect(isPropValue(new Int8Array([1]))).toBe(false);
+
+    // 4. Intent & IntentSequence non-object / null / undefined / array guards
+    // @ts-expect-error Exercise runtime null guard on Intent.from
+    expect(() => Intent.from(null)).toThrow(expect.objectContaining({ code: 'E_INTENT_DESCRIPTOR' }));
+    // @ts-expect-error Exercise runtime undefined guard on Intent.from
+    expect(() => Intent.from(undefined)).toThrow(expect.objectContaining({ code: 'E_INTENT_DESCRIPTOR' }));
+    // @ts-expect-error Exercise runtime primitive guard on Intent.from
+    expect(() => Intent.from('bad')).toThrow(expect.objectContaining({ code: 'E_INTENT_DESCRIPTOR' }));
+    // @ts-expect-error Exercise runtime array guard on Intent.from
+    expect(() => Intent.from([])).toThrow(expect.objectContaining({ code: 'E_INTENT_DESCRIPTOR' }));
+    // @ts-expect-error Exercise runtime null guard on IntentSequence.from
+    expect(() => IntentSequence.from(null)).toThrow(expect.objectContaining({ code: 'E_INTENT_SEQUENCE_INPUT' }));
+    // @ts-expect-error Exercise runtime primitive guard on IntentSequence.from
+    expect(() => IntentSequence.from('bad')).toThrow(expect.objectContaining({ code: 'E_INTENT_SEQUENCE_INPUT' }));
+    // @ts-expect-error Exercise runtime undefined member guard on IntentSequence.from
+    expect(() => IntentSequence.from([Intent.createNode('a'), undefined])).toThrow(expect.objectContaining({ code: 'E_INTENT_SEQUENCE_MEMBER' }));
+
+    // 4b. Legacy Intent.removeNode({ subject }) lowering alongside canonical Intent.removeNode(id)
+    const legacyState = WarpState.empty();
+    new NodeAdd('legacy:n', new Dot('alice', 1)).mutate(legacyState, new EventId(1, 'alice', SHA_A, 0));
+    const legacyBuilder = makeBuilder(legacyState);
+    applyIntentToPatch(Intent.removeNode({ subject: 'legacy:n' }), legacyBuilder);
+    expect(legacyBuilder.build().ops).toHaveLength(1);
+
+    // 5. Timeline.write input guard across Intent, canonical plain object, array, and invalid object
+    const timeline = new Timeline({ name: 'main', writer: 'alice' });
+    await expect(timeline.write(Intent.createNode('a'))).rejects.toMatchObject({ code: 'E_TIMELINE_RUNTIME_UNAVAILABLE' });
+    await expect(timeline.write({ schema: CANONICAL_INTENT_SCHEMA, kind: 'node.create', id: 'a' }))
+      .rejects.toMatchObject({ code: 'E_TIMELINE_RUNTIME_UNAVAILABLE' });
+    await expect(timeline.write([Intent.createNode('a')])).rejects.toMatchObject({ code: 'E_TIMELINE_RUNTIME_UNAVAILABLE' });
+    await expect(timeline.write({ kind: 'node.add', subject: 'a' })).rejects.toMatchObject({ code: 'E_TIMELINE_WRITE_INTENT' });
+
+    // 6. PatchBuilderCanonicalNodeRuntime.#latestBatchLifecycle removed-only branch (added=false, removed=true)
+    const liveState = WarpState.empty();
+    const e1 = new EventId(1, 'alice', SHA_A, 0);
+    new NodeAdd('live', new Dot('alice', 1)).mutate(liveState, e1);
+    const removeOnlyBuilder = makeBuilder(liveState);
+    removeOnlyBuilder.removeNode('live');
+    expect(() => removeOnlyBuilder.patchNode('live', { a: 1 })).toThrow(expect.objectContaining({ code: 'E_PATCH_ENTITY_NOT_FOUND' }));
+
+    // 7. CheckpointTailFactReducer tail PropertyClear beating a checkpoint value
+    const reducer = new CheckpointTailFactReducer({ graphName: 'tasks' });
+    const tailClear = [{
+      sha: SHA_B,
+      patch: new Patch({ schema: 2, writer: 'alice', lamport: 5, context: {}, ops: [new PropertyClear('n', 'k')] }),
+    }];
+    expect(reducer.reduceProperty({
+      baseValue: 'before',
+      checkpointLifecycle: {
+        kind: 'witnessed',
+        lifecycle: { nodeBirthEvent: new Map([['n', e1]]) },
+        baseRegisterEvent: e1,
+        baseRegisterCleared: false,
+        baseAlive: true,
+        floatingTombstones: new Set(),
+      },
+      tailEntries: tailClear,
+      nodeId: 'n',
+      propertyKey: 'k',
+    })).toBeUndefined();
+
+    // 8. propHelpers snapshotProp / snapshotNodeProp / accumulatePropDiff on absent, live, and cleared registers
+    const clearedState = WarpState.empty();
+    new NodeAdd('n', new Dot('alice', 1)).mutate(clearedState, e1);
+    const encoded = encodePropKey('n', 'k');
+    expect(snapshotProp(clearedState, encoded).prevPropValue).toBeUndefined();
+    new NodePropSet('n', 'k', 'live-val').mutate(clearedState, e1);
+    expect(snapshotProp(clearedState, encoded).prevPropValue).toBe('live-val');
+    new PropertyClear('n', 'k').mutate(clearedState, new EventId(2, 'alice', SHA_B, 0));
+    expect(snapshotProp(clearedState, encoded).prevPropValue).toBeUndefined();
+    expect(snapshotNodeProp(clearedState, 'n', encoded).prevPropValue).toBeUndefined();
+    const diffAcc = createPatchDiffAccumulator();
+    accumulatePropDiff(diffAcc, clearedState, 'n', 'k', { prevPropValue: 'old', propKey: encoded });
+    expect(diffAcc.propsChanged).toEqual([{ nodeId: 'n', key: 'k', value: undefined, prevValue: 'old' }]);
   });
 });

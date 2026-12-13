@@ -24,7 +24,6 @@ import {
   canonicalNodePutDescriptor,
   canonicalNodeRemoveDescriptor,
   hasCanonicalSchemaField,
-  isCanonicalIntentDescriptor,
   normalizeCanonicalDescriptor,
   type CanonicalIntentDescriptor,
 } from './CanonicalIntentDescriptor.ts';
@@ -256,7 +255,7 @@ function requireDescriptor(descriptor: IntentDescriptor | null | undefined): Int
 }
 
 function normalizeKnownDescriptor(descriptor: IntentDescriptor): IntentDescriptor {
-  if (hasCanonicalSchemaField(descriptor) || isCanonicalIntentDescriptor(descriptor)) {
+  if (hasCanonicalSchemaField(descriptor)) {
     return normalizeCanonicalDescriptor(descriptor);
   }
   if (isNodeDescriptor(descriptor)) {

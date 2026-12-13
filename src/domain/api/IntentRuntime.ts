@@ -11,7 +11,6 @@ import type EntityAdmissionOrigin from '../types/EntityAdmissionOrigin.ts';
 import { findRetainedEntityIntentOrigin } from './RetainedEntityIntentRuntime.ts';
 import { isReferenceIntentDescriptor } from './ReferenceIntentDescriptor.ts';
 import { applyReferenceIntentToPatch, referenceIntentFromOperation } from './ReferenceIntentRuntime.ts';
-import { isCanonicalIntentDescriptor } from './CanonicalIntentDescriptor.ts';
 import { intentFromEntityAdmissionBoundary } from '../entity/EntityAdmissionBoundaryIntent.ts';
 
 type IntentLowerer = (descriptor: IntentDescriptor, patch: PatchBuilder) => void;
@@ -275,23 +274,17 @@ function lowerNodeAdd(descriptor: IntentDescriptor, patch: PatchBuilder): void {
 }
 
 function lowerNodeCreate(descriptor: IntentDescriptor, patch: PatchBuilder): void {
-  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'node.create') {
-    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
-  }
+  assertDescriptorKind(descriptor, 'node.create');
   patch.createNode(descriptor.id, descriptor.props);
 }
 
 function lowerNodePut(descriptor: IntentDescriptor, patch: PatchBuilder): void {
-  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'node.put') {
-    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
-  }
+  assertDescriptorKind(descriptor, 'node.put');
   patch.putNode(descriptor.id, descriptor.props);
 }
 
 function lowerNodePatch(descriptor: IntentDescriptor, patch: PatchBuilder): void {
-  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'node.patch') {
-    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
-  }
+  assertDescriptorKind(descriptor, 'node.patch');
   patch.patchNode(descriptor.id, descriptor.props);
 }
 
@@ -311,16 +304,12 @@ function lowerEdgeRemove(descriptor: IntentDescriptor, patch: PatchBuilder): voi
 }
 
 function lowerEdgeLink(descriptor: IntentDescriptor, patch: PatchBuilder): void {
-  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'edge.link') {
-    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
-  }
+  assertDescriptorKind(descriptor, 'edge.link');
   patch.addEdge(descriptor.from, descriptor.to, descriptor.label);
 }
 
 function lowerEdgeUnlink(descriptor: IntentDescriptor, patch: PatchBuilder): void {
-  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'edge.unlink') {
-    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
-  }
+  assertDescriptorKind(descriptor, 'edge.unlink');
   patch.removeEdge(descriptor.from, descriptor.to, descriptor.label);
 }
 

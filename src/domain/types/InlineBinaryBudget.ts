@@ -60,10 +60,7 @@ export default class InlineBinaryBudget {
   }
 }
 
-function requirePlainPropertyObject(value: PropValue): void {
-  if (typeof value !== 'object' || value === null) {
-    return;
-  }
+function requirePlainPropertyObject(value: object): void {
   if (!hasPlainPropertyPrototype(value)) {
     throw new WarpError('Inline snapshot requires plain property objects', 'E_INLINE_PROPERTY_VALUE');
   }
