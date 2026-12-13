@@ -69,7 +69,7 @@ type ObstructionClassification = Readonly<{
  *
  * Exposes `publicationStatus` directly for write failures (`null` for read
  * obstructions) and assigns distinct codes so callers can separate publication
- * uncertainty (`'unknown'`) from verified `'published'` writes, `'unpublished'`
+ * uncertainty (unverified publication) from verified `'published'` writes, `'unpublished'`
  * refusals, and read obstructions.
  */
 export default class WarpObstructionError extends WarpError {

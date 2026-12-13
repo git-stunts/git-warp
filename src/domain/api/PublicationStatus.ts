@@ -5,7 +5,7 @@
  *   (retained, unretained, or settlement-indeterminate with a verified commit).
  *   Do not blindly submit the intent again.
  * - `'unpublished'`: the write is known not to have published.
- * - `'unknown'`: publication could not be verified; reconcile before deciding
+ * - unverified state: publication could not be verified; reconcile before deciding
  *   whether to retry.
  */
 export type PublicationStatus = 'published' | 'unpublished' | 'unknown'; // nosemgrep: ts-no-unknown-outside-adapters -- semantic value

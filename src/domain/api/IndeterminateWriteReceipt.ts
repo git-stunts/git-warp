@@ -7,7 +7,7 @@ import type WritePublication from './WritePublication.ts';
  */
 export default class IndeterminateWriteReceipt {
   readonly operation: 'write' = 'write';
-  /** `'published'` when `publication` is chain-verified; `'unknown'` otherwise. */
+  /** `'published'` when `publication` is chain-verified; unverified otherwise. */
   readonly publicationStatus: 'published' | 'unknown'; // nosemgrep: ts-no-unknown-outside-adapters -- semantic value
   readonly graph: string;
   readonly writer: string;
