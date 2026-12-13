@@ -4,7 +4,25 @@ import { compareStrings } from '../../../utils/StringComparison.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../state/DerivedBasisAdmissionEpoch.ts';
 import ConeFrontier from '../ConeFrontier.ts';
 import type { CausalClosureStatus, CausalGap } from './CausalClosureWitness.ts';
+import {
+  assessDotMembership,
+  E_DERIVATION_DOT_MISSING_EVIDENCE,
+  E_DERIVATION_DOT_REFUTED,
+  type DotDiscrepancyClassification,
+  type DotMembershipDiscrepancy,
+  type DotMembershipStatus,
+} from './DotMembershipAssessment.ts';
+import { E_DERIVATION_DOT_UNWITNESSED } from './ExactDotMembershipWitness.ts';
 import VerifiedDerivationHologram, { type VerificationStatus } from './VerifiedDerivationHologram.ts';
+
+export {
+  E_DERIVATION_DOT_MISSING_EVIDENCE,
+  E_DERIVATION_DOT_REFUTED,
+  E_DERIVATION_DOT_UNWITNESSED,
+  type DotDiscrepancyClassification,
+  type DotMembershipDiscrepancy,
+  type DotMembershipStatus,
+};
 
 /** Obstruction code when a derivation's law does not match the required law. */
 export const E_DERIVATION_INCOMPATIBLE_LAW = 'E_DERIVATION_INCOMPATIBLE_LAW';
@@ -81,21 +99,18 @@ type SupportPrerequisites = Readonly<{
   readonly historicalVerification: VerificationStatus;
   readonly lawMatch: boolean;
   readonly causalClosure: CausalClosureStatus;
+  readonly dotMembership: DotMembershipStatus;
   readonly completeness: DerivationCompleteness;
   readonly currency: DerivationCurrency;
   readonly disagreement: DerivationDisagreement;
 }>;
 
-type AssessmentFields = CoveragePartition & OperationalSupport & Readonly<{
+type AssessmentFields = CoveragePartition & OperationalSupport & SupportPrerequisites & Readonly<{
   readonly frontier: ConeFrontier;
-  readonly historicalVerification: VerificationStatus;
   readonly lawCompatibility: LawCompatibility;
-  readonly lawMatch: boolean;
   readonly validity: DerivationValidity;
-  readonly causalClosure: CausalClosureStatus;
   readonly causalGaps: readonly CausalGap[];
-  readonly currency: DerivationCurrency;
-  readonly disagreement: DerivationDisagreement;
+  readonly dotDiscrepancies: readonly DotMembershipDiscrepancy[];
   readonly obstructionCode: string | null;
 }>;
 
@@ -103,7 +118,8 @@ type AssessmentFields = CoveragePartition & OperationalSupport & Readonly<{
  * Evaluates whether a frontier-relative `VerifiedDerivationHologram` supports
  * current reads, historical reads at a pinned frontier, absence proofs, and
  * full entity scans while keeping historical verification, law compatibility,
- * causal closure, completeness, currency, and root agreement independent.
+ * causal closure, exact per-OR-Set dot membership, completeness, currency, and
+ * root agreement independent.
  */
 export default class DerivationSupportAssessment {
   readonly #frontier: ConeFrontier;
@@ -113,6 +129,8 @@ export default class DerivationSupportAssessment {
   readonly validity: DerivationValidity;
   readonly causalClosure: CausalClosureStatus;
   readonly causalGaps: readonly CausalGap[];
+  readonly dotMembership: DotMembershipStatus;
+  readonly dotDiscrepancies: readonly DotMembershipDiscrepancy[];
   readonly coveredWriters: readonly string[];
   readonly uncoveredWriters: readonly string[];
   readonly staleWriters: readonly StaleWriterCoverage[];
@@ -133,6 +151,8 @@ export default class DerivationSupportAssessment {
     this.validity = fields.validity;
     this.causalClosure = fields.causalClosure;
     this.causalGaps = fields.causalGaps;
+    this.dotMembership = fields.dotMembership;
+    this.dotDiscrepancies = fields.dotDiscrepancies;
     this.coveredWriters = fields.coveredWriters;
     this.uncoveredWriters = fields.uncoveredWriters;
     this.staleWriters = fields.staleWriters;
@@ -157,7 +177,7 @@ export default class DerivationSupportAssessment {
     return new DerivationSupportAssessment(buildAssessmentFields(hologram, liveTips, options));
   }
 
-  /** True iff this hologram is verified, law-compatible, causally closed, non-equivocating, and equals `frontier`. */
+  /** True iff this hologram is verified, law-compatible, causally closed, dot-verified, non-equivocating, and equals `frontier`. */
   supportsHistoricalReadAt(frontier: ConeFrontier): boolean {
     if (!(frontier instanceof ConeFrontier)) {
       throw new ConeRecordError('Historical read check requires a ConeFrontier');
@@ -169,6 +189,7 @@ export default class DerivationSupportAssessment {
     return this.historicalVerification === 'verified'
       && this.lawMatch
       && this.causalClosure === 'closed'
+      && this.dotMembership === 'verified'
       && this.disagreement !== 'incompatible-root';
   }
 }
@@ -178,23 +199,26 @@ function buildAssessmentFields(
   liveTips: ReadonlyMap<string, string> | null,
   options: SupportAssessmentOptions | undefined,
 ): AssessmentFields {
-  const historicalVerification = hologram.verificationStatus;
   const lawCompatibility = assessLawCompatibility(hologram, options);
   const lawMatch = lawCompatibility === 'compatible';
-  const causalClosure = hologram.causalClosure.status;
-  const validity: DerivationValidity = historicalVerification === 'verified' && lawMatch ? 'verified' : 'refused';
   const coverage = partitionCoverage(hologram.frontier, resolveCoverageTarget(hologram.frontier, liveTips, options));
-  const currency = assessCurrency(hologram.frontier, liveTips, options?.liveTipsAfter);
-  const disagreement = classifyDisagreement(hologram, { lawMatch, coverage, compareWith: options?.compareWith });
+  const dots = assessDotMembership(hologram, liveTips);
   const prerequisites: SupportPrerequisites = {
-    historicalVerification, lawMatch, causalClosure, completeness: coverage.completeness, currency, disagreement,
+    historicalVerification: hologram.verificationStatus,
+    lawMatch,
+    causalClosure: hologram.causalClosure.status,
+    dotMembership: dots.status,
+    completeness: coverage.completeness,
+    currency: assessCurrency(hologram.frontier, liveTips, options?.liveTipsAfter),
+    disagreement: classifyDisagreement(hologram, { lawMatch, coverage, compareWith: options?.compareWith }),
   };
   return {
     frontier: hologram.frontier,
     ...prerequisites,
     lawCompatibility,
-    validity,
+    validity: hologram.verificationStatus === 'verified' && lawMatch ? 'verified' : 'refused',
     causalGaps: hologram.causalClosure.gaps,
+    dotDiscrepancies: dots.discrepancies,
     ...coverage,
     obstructionCode: computeObstructionCode(prerequisites),
     ...computeOperationalSupport(prerequisites),
@@ -289,7 +313,8 @@ function computeOperationalSupport(state: SupportPrerequisites): OperationalSupp
 function isSoundBasis(state: SupportPrerequisites): boolean {
   return state.historicalVerification === 'verified'
     && state.lawMatch
-    && state.causalClosure === 'closed';
+    && state.causalClosure === 'closed'
+    && state.dotMembership === 'verified';
 }
 
 function isCurrentComplete(state: SupportPrerequisites): boolean {
@@ -410,6 +435,7 @@ function sameDerivedRoot(left: VerifiedDerivationHologram, right: VerifiedDeriva
 function computeObstructionCode(state: SupportPrerequisites): string | null {
   return basisObstructionCode(state)
     ?? causalObstructionCode(state.causalClosure)
+    ?? dotMembershipObstructionCode(state.dotMembership)
     ?? coverageObstructionCode(state.completeness, state.currency);
 }
 
@@ -428,6 +454,16 @@ function causalObstructionCode(causalClosure: CausalClosureStatus): string | nul
     return E_DERIVATION_CAUSAL_GAP;
   }
   return causalClosure === 'unwitnessed' ? E_DERIVATION_CAUSAL_UNWITNESSED : null;
+}
+
+function dotMembershipObstructionCode(dotMembership: DotMembershipStatus): string | null {
+  if (dotMembership === 'positively-refuted') {
+    return E_DERIVATION_DOT_REFUTED;
+  }
+  if (dotMembership === 'missing-evidence') {
+    return E_DERIVATION_DOT_MISSING_EVIDENCE;
+  }
+  return dotMembership === 'unwitnessed' ? E_DERIVATION_DOT_UNWITNESSED : null;
 }
 
 function coverageObstructionCode(

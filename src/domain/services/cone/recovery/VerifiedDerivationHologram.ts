@@ -6,6 +6,7 @@ import { requireCount } from '../ConeRecordValidation.ts';
 import type ConeRoot from '../ConeRoot.ts';
 import StoredConeBasis from '../StoredConeBasis.ts';
 import CausalClosureWitness from './CausalClosureWitness.ts';
+import ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 
 const REVISION_PATTERN = /^[0-9a-f]{4,64}$/u;
 const REF_PREFIX = 'refs/';
@@ -24,6 +25,7 @@ export type VerifiedDerivationHologramFields = Readonly<{
   readonly derivationLaw: string;
   readonly verificationStatus?: VerificationStatus;
   readonly causalClosure?: CausalClosureWitness;
+  readonly dotMembership?: ExactDotMembershipWitness;
   readonly predecessorRevision: string | null;
   readonly derivationRef: string | null;
   readonly patchesValidated: number;
@@ -33,8 +35,8 @@ export type VerifiedDerivationHologramFields = Readonly<{
  * Immutable value object representing a law-bound, frontier-relative derived
  * cone basis. Validity is bound to the exact frontier stored inside `stored`,
  * its intrinsic `verificationStatus`, its genesis-to-frontier `causalClosure`
- * witness (defaulting fail-closed to `unwitnessed`), and the admission and
- * derivation laws that produced it.
+ * and `dotMembership` witnesses (both defaulting fail-closed to `unwitnessed`),
+ * and the admission and derivation laws that produced it.
  */
 export default class VerifiedDerivationHologram {
   readonly lane: string;
@@ -43,6 +45,7 @@ export default class VerifiedDerivationHologram {
   readonly derivationLaw: string;
   readonly verificationStatus: VerificationStatus;
   readonly causalClosure: CausalClosureWitness;
+  readonly dotMembership: ExactDotMembershipWitness;
   readonly predecessorRevision: string | null;
   readonly derivationRef: string | null;
   readonly patchesValidated: number;
@@ -61,6 +64,7 @@ export default class VerifiedDerivationHologram {
     this.derivationLaw = fields.derivationLaw;
     this.verificationStatus = resolveVerificationStatus(fields.admissionLaw, fields.verificationStatus);
     this.causalClosure = resolveCausalClosure(fields.causalClosure);
+    this.dotMembership = resolveDotMembership(fields.dotMembership);
     this.predecessorRevision = fields.predecessorRevision;
     this.derivationRef = fields.derivationRef;
     this.patchesValidated = requireCount(fields.patchesValidated, 'patchesValidated');
@@ -94,6 +98,16 @@ function resolveCausalClosure(explicit: CausalClosureWitness | undefined): Causa
   }
   if (!(explicit instanceof CausalClosureWitness)) {
     throw new ConeRecordError('Verified derivation hologram requires a CausalClosureWitness');
+  }
+  return explicit;
+}
+
+function resolveDotMembership(explicit: ExactDotMembershipWitness | undefined): ExactDotMembershipWitness {
+  if (explicit === undefined) {
+    return ExactDotMembershipWitness.unwitnessed();
+  }
+  if (!(explicit instanceof ExactDotMembershipWitness)) {
+    throw new ConeRecordError('Verified derivation hologram requires an ExactDotMembershipWitness');
   }
   return explicit;
 }

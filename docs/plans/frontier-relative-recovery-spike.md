@@ -6,7 +6,7 @@
 
 ## Reproducing All 15 Experiments Locally
 
-All **15 real-Git experiments (24 integration tests)** run hermetically with zero host Node/Rust/Wesley setup — only `git` and `docker`:
+All **15 real-Git experiments (25 integration tests)** run hermetically with zero host Node/Rust/Wesley setup — only `git` and `docker`:
 
 ### Standalone Docker Compose (requires only `git` and `docker`)
 
@@ -25,18 +25,20 @@ bash scripts/reproduce-frontier-recovery-spike.sh
 
 | Path | LOC | Responsibility |
 | --- | ---: | --- |
-| `src/domain/services/cone/recovery/VerifiedDerivationHologram.ts` | 140 | Frozen value object binding `stored` basis, laws, intrinsic `verificationStatus`, fail-closed `causalClosure` witness, `predecessorRevision`, and `derivationRef`. |
-| `src/domain/services/cone/recovery/DerivationSupportAssessment.ts` | 444 | `Support.for(hologram, liveTips, options)` separating `historicalVerification`, `lawCompatibility`, `causalClosure`, `completeness`, `currency`, and peer root equivocation (`incompatible-root`). |
-| `src/domain/services/cone/recovery/FrontierRelativeRecoverySpike.ts` | 358 | `verifyFrontier()` and `extendCoverage()` over `ConeRecordStorePort` / `ConePatchFeedPort` / `ConeFold` / `requireAddDotOwnership` without mutating `cone/head`. |
-| `src/domain/services/cone/recovery/CausalClosureWitness.ts` | 270 | Genesis-to-frontier causal closure envelope tracking minted dot counters (`NodeAdd`/`EdgeAdd`/`ReferenceAttach`), required dots (`patch.context` + remove/attach `observedDots`), and required Lamports (`observedFrontier`) independently. |
+| `src/domain/services/cone/recovery/VerifiedDerivationHologram.ts` | 154 | Frozen value object binding `stored` basis, laws, intrinsic `verificationStatus`, fail-closed `causalClosure` and `dotMembership` witnesses, `predecessorRevision`, and `derivationRef`. |
+| `src/domain/services/cone/recovery/DerivationSupportAssessment.ts` | 480 | `Support.for(hologram, liveTips, options)` separating `historicalVerification`, `lawCompatibility`, `causalClosure`, `dotMembership`, `completeness`, `currency`, and peer root equivocation (`incompatible-root`). |
+| `src/domain/services/cone/recovery/DotMembershipAssessment.ts` | 115 | R2 epistemic classifier distinguishing `missing-evidence` from `positively-refuted` (`refuted-never-minted`, `refuted-wrong-or-set`). |
+| `src/domain/services/cone/recovery/ExactDotMembershipWitness.ts` | 250 | R1 exact per-OR-Set historical dot-membership witness backed by persisted `ConeDotPage.owners` (`0` extra trie records; `pagesRead` metered). |
+| `src/domain/services/cone/recovery/FrontierRelativeRecoverySpike.ts` | 381 | `verifyFrontier()` and `extendCoverage()` over `ConeRecordStorePort` / `ConePatchFeedPort` / `ConeFold` / `requireAddDotOwnership` without mutating `cone/head`. |
+| `src/domain/services/cone/recovery/CausalClosureWitness.ts` | 260 | Genesis-to-frontier vector-clock (`witnessedClockCounters` + `mintedMaxDots`) and Lamport (`observedFrontier`) causal closure envelope. |
 | `src/domain/services/cone/recovery/CausalCutAudit.ts` | 33 | Public `auditCausalClosure(entries, frontier)` helper returning `'closed'` or `'torn-causal-gap'` with dimensional gaps. |
 | `src/domain/services/cone/recovery/RecoveryBudget.ts` | 148 | Deterministic `MeteredConePatchFeed` enforcing `maxPatchDecodes`, `maxResurrectionReads`, and `maxTotalPatchReads` (`E_RECOVERY_BUDGET_EXHAUSTED`). |
 | `test/helpers/FrontierRelativeRecoveryFixture.ts` | 323 | Real-Git test harness with `CountingConePatchFeed`, v21 `SubstrateVersionGate`, `MeteredAdmissionInventory`, and `StructuralObserver.fold`. |
 | `test/integration/application/Spike.frontierRelativeRecovery.core.integration.test.ts` | 444 | Experiments 1–7 (concurrent Dave, fail-closed refusal, historical preservation, incremental delta, foreign add-dots, incompatible derivations, interrupted restart). |
 | `test/integration/application/Spike.frontierRelativeRecovery.differential.integration.test.ts` | 405 | Experiments 8–9 (interleaved differential parity, 20-writer `ConeConcurrency` & 21-writer retirement probe, absence proofs, wildcard scans). |
-| `test/integration/application/Spike.frontierRelativeRecovery.challenges.integration.test.ts` | 775 | Experiments 10–13 (acquisition linearization & torn cuts, budget non-confluence vs `ReadBudget` confluence, missing/tampered resurrection patches, 4-way Support independence & root equivocation). |
+| `test/integration/application/Spike.frontierRelativeRecovery.challenges.integration.test.ts` | 779 | Experiments 10–13 (acquisition linearization & torn cuts, budget non-confluence vs `ReadBudget` confluence, missing/tampered resurrection patches, 4-way Support independence & root equivocation). |
 | `test/integration/application/Spike.frontierRelativeRecovery.exp14.integration.test.ts` | 310 | Experiment 14 (self-consistent but causally impossible support, causal closure vs physical snapshot linearizability, 4 incomplete-audit evasion probes). |
-| `test/integration/application/Spike.frontierRelativeRecovery.exp15.integration.test.ts` | 497 | Experiment 15 (sparse causal evidence & dot identity: Cases 15a–15e falsifying max-dot bounds on unmodified `e43d0cfdf`). |
+| `test/integration/application/Spike.frontierRelativeRecovery.exp15.integration.test.ts` | 557 | Experiment 15 (R1/R2 remediation verification across Cases 15a–15e + Exp 15f storage/read costs and fail-closed missing dot-page storage errors). |
 | `docker/docker-compose.spike-1435.yml` | 30 | Self-contained hermetic Docker Compose runner (`network_mode: none`, `Dockerfile.node22-slim`). |
 | `scripts/reproduce-frontier-recovery-spike.sh` | 11 | Fast cached local Docker harness wrapper. |
 
@@ -59,7 +61,7 @@ flowchart LR
 
 ## Measured Results Across All 15 Experiments
 
-Verified in both `bash scripts/reproduce-frontier-recovery-spike.sh` (`5/5` files, `24/24` tests in `7.80s`) and standalone `docker compose -f docker/docker-compose.spike-1435.yml run --build --rm spike` (`5/5` files, `24/24` tests).
+Verified in both `bash scripts/reproduce-frontier-recovery-spike.sh` (`5/5` files, `25/25` tests) and standalone `docker compose -f docker/docker-compose.spike-1435.yml run --build --rm spike` (`5/5` files, `25/25` tests).
 
 | Exp | Scenario | Result | Exact Measured Evidence |
 | --- | --- | --- | --- |
@@ -83,11 +85,12 @@ Verified in both `bash scripts/reproduce-frontier-recovery-spike.sh` (`5/5` file
 | **14a** | Direct `Support.for(hTorn, liveTipsTorn)` tautology proof | PASS | Frontier-equality dimensions were tautologically green (`completeness='complete'`, `currency='current'`, `disagreement='none'`), while `causalClosure='torn-causal-gap'` blocked BOTH current & historical support (`E_DERIVATION_CAUSAL_GAP`, `supportsCurrentRead=false`, `supportsHistoricalReadAt=false`, `blocksAbsenceProof=true`, `blocksEntityScan=true`). Healing with `alice: A_2` restored `causalClosure='closed'`. |
 | **14b** | Causal closure vs physical snapshot linearizability | PASS | Straddling independent cut `{ alice: A_1, zane: Z_1 }` never existed at any Git wall-clock instant yet is causally `'closed'` (`supportsHistoricalReadAt=true`); `liveTipsAfter: { alice: A_2, zane: Z_1 }` flagged `currency='sample-stale'` and `supportsCurrentRead=false`. |
 | **14c** | Four incomplete-audit evasion probes | PASS | (1) Unwitnessed hologram -> `E_DERIVATION_CAUSAL_UNWITNESSED`; (2) Clean delta `[bob2]` (`patchesDecoded=1`) preserved earlier `zane -> alice` gap (`torn-causal-gap`); (3) Completely omitted writer `carol` caught (`covered=0 < required=1`); (4) Lamport-skew (`alice` at `lamport=11`, `mintedMaxDots=1`) + `NodeRemove(['alice:2'])` caught on `dimension='dot'` (`required=2, covered=1`). |
-| **15a** | Sparse dot: referenced `alice:2` never minted | COUNTEREXAMPLE PROVEN | `ConeFold` admitted `Z_1` leaving unowned remover claim `claim(2)={owners:[], removers:['task:target']}`; unmodified `CausalClosureWitness` falsely certified `status='closed'`, `supportsCurrentRead=true`, `supportsHistoricalReadAt=true` (`mintedMaxDots['alice']=3 >= 2`, and `context: { alice: 3 }` overwrote `required: 2` with `3`). |
-| **15b** | Sparse dot: `alice:2` minted in omitted non-monotone `A_3` | COUNTEREXAMPLE PROVEN | **15b-i (no `observedFrontier`):** unmodified witness falsely certified torn cut `F_torn={alice:A_2, zane:Z_1}` `'closed'` (`mintedMaxDots=3 >= 2`), then extending to `A_3` tombstoned `task:a2`. **15b-ii (`observedFrontier:[A_3]`):** only `dimension='lamport'` (`2 < 3`) caught missing `A_3`; `dimension='dot'` still missed it. |
-| **15c** | Sparse dot: `alice:2` minted for different entity / OR-Set | CONTRAST + COUNTEREXAMPLE | **15c-i (same `'node'` set):** `JoinReducer` (`applyFast`) hid `task:other` via `#1120`/`#1124` F1 floating tombstone, while `ConeDotLedger` refused with `ConeSharedDotObstruction` (`E_CONE_SHARED_DOT`, `elements=['task:other','task:target']`). **15c-ii (cross-set `'edge'` vs `'node'`):** `ConeDotLedger` admitted unowned `'node'` remover claim (`task:target` stayed alive) and set-blind witness falsely certified `'closed'`. |
-| **15d** | Sparse dot: `alice:2` minted, removed by `bob`, referenced by `zane` | PASS (CONTRACT) | `ConeFold`, `JoinReducer`, and `CausalClosureWitness` (`status='closed'`) all accepted; `ConeDotPage.claim(2)` retained `owners=['task:target']` while `isLive()===false`, proving dot membership checks historical minting in the cut, not current liveness. |
-| **15e** | Legitimate counter gaps (`reserveAllocation` / prop-only) | PASS (15e-i) + INVERSE COUNTEREXAMPLE (15e-ii) | **15e-i (trailing add `alice:3`):** all accepted (`status='closed'`). **15e-ii (property-only `A_2` with `context:{alice:2}`, zero adds):** `JoinReducer` & `ConeFold` succeeded (`v:2`), yet unmodified `CausalClosureWitness` falsely rejected complete valid history as `'torn-causal-gap'` (`mintedMaxDots['alice']=1 < required=2`). |
+| **15a** | Sparse dot: referenced `alice:2` never minted (R1/R2) | PASS (REFUTED) | `ConeFold` unchanged (unowned remover claim preserved); R1/R2 `Support.for` against live tips returned `dotMembership='positively-refuted'` (`refuted-never-minted`, `E_DERIVATION_DOT_REFUTED`, `supportsCurrentRead=false`, `supportsHistoricalReadAt=false`); offline (`liveTips=null`) returned `missing-evidence` (`E_DERIVATION_DOT_MISSING_EVIDENCE`). |
+| **15b** | Sparse dot: `alice:2` minted in omitted non-monotone `A_3` (R1/R2) | PASS (MISSING-EVIDENCE + HEALS) | **15b-i:** Against real `liveTips` (`alice->A_3`): `dotMembership='missing-evidence'` (`E_DERIVATION_DOT_MISSING_EVIDENCE`), refused current & historical support; against synthetic torn tips: refused (`E_DERIVATION_DOT_REFUTED`); `extendCoverage` to `A_3` healed to `dotMembership='verified'`, `supportsCurrentRead=true`, `task:a2` tombstoned. **15b-ii:** Both `causalClosure='torn-causal-gap'` (`lamport`) and `dotMembership='missing-evidence'` detected (`E_DERIVATION_CAUSAL_GAP` precedes dot code). |
+| **15c** | Sparse dot: different entity / OR-Set (R1/R2) | PASS (CONTRACT + REFUTED) | **15c-i (same `'node'` set):** `JoinReducer` (`#1124` F1) hid `task:other` and `ConeDotLedger` refused with `ConeSharedDotObstruction` (`E_CONE_SHARED_DOT`) unchanged. **15c-ii (cross-set `'edge'` vs `'node'`):** `ConeFold` unchanged, while R1/R2 positively refuted (`refuted-wrong-or-set`, `witnessedInSet='edge'`, `E_DERIVATION_DOT_REFUTED`) both live and offline. |
+| **15d** | Sparse dot: `alice:2` minted, removed by `bob`, referenced by `zane` | PASS (VERIFIED) | `ConeDotPage.claim(2).owners=['task:target']` (`isLive()===false`) satisfied exact historical dot membership (`dotMembership='verified'`, `supportsCurrentRead=true`, `supportsHistoricalReadAt=true`). |
+| **15e** | Legitimate counter gaps (`reserveAllocation` / prop-only) (R1) | PASS (BOTH 15e-i & 15e-ii) | **15e-i (trailing add `alice:3`):** `closed` + `verified`. **15e-ii (property-only `A_2`, `context:{alice:2}`, zero adds):** `witnessedClockCounters['alice']=2`, `mintedMaxDots['alice']=1`, `causalClosure='closed'`, `dotMembership='verified'` (`pagesRead=0`), `supportsCurrentRead=true` — **inverse false negative eliminated**. |
+| **15f** | R1/R2 incremental storage & read costs + missing dot-page blob | PASS | `0` extra `ConeRoot` trie records/bytes (bit-for-bit root OID match vs `ConeIngest.rebuildFromAuthority` at `F_0` and `F_3`); `pagesRead=0` on add-only & prop-only deltas, `2` on 1-page remove delta, `4` on 2-page remove delta (`<= 2` per unique `(writer, pageIndex)`); `0` record/feed reads in `Support.for`; missing `ConeDotPage` blob fails closed (`E_MISSING_OBJECT`), transient failure propagates `ConeStoreUnavailableError`. |
 
 ---
 
@@ -111,29 +114,35 @@ Experiment 8b and Experiment 11 establish that "confluence" is not a single prop
 2. **Causal closure vs physical snapshot linearizability (Exp 14b):** Causal closure (a Mattern/Chandy-Lamport consistent cut) is strictly weaker than physical snapshot linearizability. When `alice` advances `A_1 -> A_2` and independent writer `zane` commits `Z_1` without observing `A_2`, the cut `{ alice: A_1, zane: Z_1 }` is causally `'closed'` (valid for historical observation) even though it never existed in Git at any real-time instant. Physical snapshot linearizability at delivery time `T_2` additionally requires quiescent ref verification (`liveTipsBefore === liveTipsAfter`, rejecting `currency='sample-stale'`) or write-side coordination.
 3. **Omitted dependencies cannot escape incomplete audit inputs (Exp 14c):** Tracking `mintedMaxDots`, `requiredMaxDots`, and `requiredLamports` independently from genesis prevents all four evasion paths: unwitnessed manual holograms fail closed (`E_DERIVATION_CAUSAL_UNWITNESSED`); incremental `extendCoverage` inherits prior requirements so a clean delta (`[bob2]`, `1` patch decoded) cannot launder an earlier torn cut; iterating over all requirement keys catches completely omitted writers (`carol`: `covered=0 < required=1`); and comparing dot counters against `mintedMaxDots` instead of Lamport clocks defeats Lamport-skew evasion (`alice` at `lamport=11`, `mintedMaxDots=1` vs `NodeRemove(['alice:2'])` -> `dimension='dot'`, `required=2, covered=1`).
 
-### Challenge 6 (Experiment 15) — Sparse Causal Evidence & Dot Identity
+### Challenge 6 (Experiment 15) — Sparse Causal Evidence, Dot Identity & Approved R1/R2 Remediation
 
-Experiment 15 tested unmodified `e43d0cfdf` (`src/**` untouched per maintainer ruling) against the existing semantic contract in `openDotMint.ts:28-55` (pre-`#1013` non-monotone counter resets and `reserveAllocation` wasted counters), `OrdinalGeometry.ts:27-28` (shared per-writer counter sequence across `'node'` and `'edge'` OR-Sets), and `#1120` / `#1124` F1 (`#1124#issuecomment-6964720305`: global OR-Set floating tombstones in `JoinReducer` vs per-element `ConeDotLedger` obstruction).
+Baseline Experiment 15 (`b4f7e5931`) falsified scalar `mintedMaxDots` against `openDotMint.ts:28-55`, `OrdinalGeometry.ts:27-28`, and `#1120` / `#1124` F1 (`#1124#issuecomment-6964720305`), exposing two counterexample classes: (1) false-positive certification on unminted, omitted non-monotone, and cross-OR-Set dots (`15a`, `15b`, `15c-ii`) and (2) an inverse false-negative refusal on legitimate property-only gapped patches (`15e-ii`).
 
-#### Five Distinct Semantic Concepts
+**Maintainer Ruling — R1 APPROVED, R2 APPROVED (Track A1):**
 
-| Concept | Carrier / Source | Existing Contract & Boundary |
+- **R1 (Split vector-clock dominance from exact per-OR-Set historical dot membership):** `CausalClosureWitness` tracks self-allocated `witnessedClockCounters` alongside `mintedMaxDots` and checks `patch.context` against `witnessedClockCounters` (preserving legitimate counter gaps and property-only patches like `15e-ii`). `ExactDotMembershipWitness` verifies explicit `NodeRemove.observedDots`, `EdgeRemove.observedDots`, and `ReferenceAttach.observed` claims against persisted `ConeDotPage.owners` in the folded `ConeRoot` (checking historical minting rather than current liveness, preserving `15d`).
+- **R2 (Epistemic obstruction split in `Support.for()`):** `DotMembershipAssessment` classifies unresolved explicit dot claims into **`missing-evidence`** (`E_DERIVATION_DOT_MISSING_EVIDENCE`, e.g., `15b` against real live tips or offline `liveTips === null`) versus **`positively-refuted`** (`E_DERIVATION_DOT_REFUTED`, subdivided into `refuted-wrong-or-set` for `15c-ii` and `refuted-never-minted` when a writer's live chain is complete at `liveTips` and `counter <= witnessedClockCounters` for `15a`). Both block current and historical support fail-closed.
+- **Admission boundary preserved:** `ConeFold`, `ConeDotLedger`, `JoinReducer`, `requireAddDotOwnership`, and sync/decode admission remain untouched (`#1120`/`#1124` F1 and `ConeSharedDotObstruction` preserved). Tightening persisted-history or sync admission requires a separate compatibility-reviewed decision.
+
+#### Five Independent Propositions
+
+| Proposition | Carrier / Witness | Verified Contract |
 | --- | --- | --- |
-| **1. Vector-clock dominance** | `patch.context` (`VersionVector`) | High-water mark of observed writer counters; legitimately advances across `reserveAllocation` gaps and property-only patches (Exp 15e-ii). |
-| **2. Exact dot membership** | `op.observedDots` (`NodeRemove`/`EdgeRemove`), `op.observed` (`ReferenceAttach`) | Whether a specific `(set, writer, counter)` dot was historically minted in the cut — NOT whether it is currently live (Exp 15d: `ConeDotPage.claim(2).owners` retains `'task:target'` after `isLive() === false`). |
-| **3. Element & OR-Set ownership** | `ConeDotClaim` per `('node' \| 'edge')` page vs `JoinReducer` global tombstone set | `#1124` F1 preserves global floating tombstones in `JoinReducer`/session reducers (`task:other` hidden in Exp 15c-i), while `ConeDotLedger` obstructs same-set cross-element removes (`E_CONE_SHARED_DOT`) yet partitions `'node'` and `'edge'` pages independently (Exp 15c-ii). |
-| **4. Causal closure** | `observedFrontier` heads + vector-clock dominance + exact dot membership | Whether every causal prerequisite of folded patches is present in the frontier cut. |
-| **5. Operation admissibility** | `requireAddDotOwnership`, owned-reference admission, decode bounds | Whether individual patches are lawful to fold regardless of cut completeness. |
+| **1. Vector-clock dominance** | `patch.context` -> `CausalClosureWitness.witnessedClockCounters` | High-water mark of observed writer counters; legitimately advances across `reserveAllocation` gaps and property-only patches (Exp 15e-ii). |
+| **2. Exact per-OR-Set historical dot membership** | `op.observedDots`/`op.observed` -> `ExactDotMembershipWitness` (`ConeDotPage.owners`) | Exact `(set, writer, counter)` historical minting in the folded cut, independent of current OR-Set liveness (Exp 15a–15d). |
+| **3. Element & OR-Set ownership** | `ConeDotClaim` per `('node' \| 'edge')` page vs `JoinReducer` global tombstone set | `#1124` F1 floating tombstones in `JoinReducer` (`15c-i`) and `ConeSharedDotObstruction` in `ConeDotLedger` remain intact; cross-set references (`15c-ii`) are positively refuted at `Support.for()`. |
+| **4. Causal closure** | `CausalClosureWitness` (`witnessedClockCounters` + `observedFrontier` Lamports) | Every declared vector-clock and Lamport prerequisite of folded patches is present in the cut. |
+| **5. Operation admissibility** | `requireAddDotOwnership`, owned-reference admission, decode bounds | Individual patch lawfulness remains orthogonal to cut completeness and causal/dot-membership support. |
 
-#### Two Empirical Counterexample Classes on Unmodified `e43d0cfdf`
+#### Measured R1/R2 Storage & Read Costs (Exp 15f)
 
-1. **Class 1 — False-positive certification (soundness gap of scalar `mintedMaxDots`):** Because `CausalClosureWitness` collapses minted dots into one set-blind scalar maximum per writer (`mintedMaxDots[w]`) and merges `patch.context` with `observedDots` via `max`, a higher minted counter (`alice:3`) masks any missing lower counter (`alice:2`): never-minted references (Exp 15a), non-monotone pre-`#1013` dots omitted from a torn cut (Exp 15b-i, and dot-dimension blind spot in 15b-ii), and cross-OR-Set `'edge'` vs `'node'` references (Exp 15c-ii) all pass with `status='closed'` and `supportsCurrentRead=true`.
-2. **Class 2 — Inverse false-negative refusal (rejection of valid gapped history):** Because `CausalClosureWitness` checks `patch.context` vector-clock counters against `mintedMaxDots`, a legitimate counter gap followed by a property-only patch (`A_2` with `context: { alice: 2 }`, zero add ops, Exp 15e-ii) has `mintedMaxDots['alice'] = 1 < 2` and is falsely rejected as `'torn-causal-gap'` even though the cut is complete and causally closed.
-
-#### Proposed Remediation Options (Pending Maintainer Ruling; `src/**` Unmodified)
-
-- **Option R1 (Separate vector-clock high-water from exact per-set dot membership):** Track `observedContextMax[w]` (from folded writers' own `patch.context` / Lamport tips) separately from exact per-OR-Set minted dot sets (reusing persisted `ConeDotPage` `owners` rather than duplicating dot bitmaps in memory), so `patch.context` checks vector-clock dominance without rejecting property-only gapped patches (fixes 15e-ii), while explicit `op.observedDots` checks exact per-set historical minting in the cut (fixes 15a, 15b, 15c-ii while preserving 15d and 15e-i).
-- **Option R2 (Explicit policy ruling on unowned / cross-set remover claims):** Decide whether unowned remover claims (`owners.size === 0` after folding a closed cut, Exp 15a & 15c-ii) are (a) causal-closure gaps (`E_DERIVATION_CAUSAL_GAP`), (b) cone dot-ledger obstructions (`ConeSharedDotObstruction` / unowned-dot refusal), or (c) tolerated legacy no-ops under `#1124` F1 floating-tombstone semantics when no matching owner exists in the same OR-Set.
+| Metric | Measured Value | Boundary |
+| --- | --- | --- |
+| Extra `ConeRoot` trie records / bytes vs `ConeIngest.rebuildFromAuthority` | **`0` records / `0` bytes** | Bit-for-bit identical `ConeRoot` OID at `F_0` and `F_3` (reuses `ConeDotPage.owners`). |
+| `ExactDotMembershipWitness.pagesRead` on add-only & property-only deltas | **`0` pages** | Zero `store.readRecords` calls when no explicit remove/attach dot claims exist. |
+| `ExactDotMembershipWitness.pagesRead` on remove deltas | **`2` (1 page) / `4` (2 pages)** | Strictly bounded by `<= 2` dot pages (`node` + `edge`) per unique `(writer, pageIndex)`. |
+| `Support.for()` I/O on ordinary reads | **`0` store reads / `0` feed reads** | Pure in-memory assessment over frozen hologram witnesses and observed tips. |
+| Missing `ConeDotPage` blob / transient store failure | **Fail-closed** | Missing Git blob throws `PersistenceError` (`E_MISSING_OBJECT`); transient store failure propagates `ConeStoreUnavailableError`. |
 
 ### Challenges 2, 3 & 4 (Exp 11, Exp 12 & Exp 13)
 

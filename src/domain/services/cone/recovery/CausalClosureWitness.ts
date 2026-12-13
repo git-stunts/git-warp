@@ -1,11 +1,8 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
-import { Dot } from '../../../crdt/Dot.ts';
 import VersionVector from '../../../crdt/VersionVector.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import EdgeAdd from '../../../types/ops/EdgeAdd.ts';
-import EdgeRemove from '../../../types/ops/EdgeRemove.ts';
 import NodeAdd from '../../../types/ops/NodeAdd.ts';
-import NodeRemove from '../../../types/ops/NodeRemove.ts';
 import ReferenceAttach from '../../../types/ops/ReferenceAttach.ts';
 import type { PatchOp } from '../../../types/ops/unions.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
@@ -35,6 +32,7 @@ export type CausalRequirement = Readonly<{
 }>;
 
 type EnvelopeAccumulator = {
+  readonly witnessedClockCounters: Map<string, number>;
   readonly mintedMaxDots: Map<string, number>;
   readonly dotRequirements: Map<string, CausalRequirement>;
   readonly lamportRequirements: Map<string, CausalRequirement>;
@@ -42,6 +40,7 @@ type EnvelopeAccumulator = {
 
 type WitnessFields = Readonly<{
   readonly status: CausalClosureStatus;
+  readonly witnessedClockCounters: ReadonlyMap<string, number>;
   readonly mintedMaxDots: ReadonlyMap<string, number>;
   readonly dotRequirements: ReadonlyMap<string, CausalRequirement>;
   readonly lamportRequirements: ReadonlyMap<string, CausalRequirement>;
@@ -49,14 +48,15 @@ type WitnessFields = Readonly<{
 }>;
 
 /**
- * Immutable genesis-to-frontier causal closure witness. Tracks minted dot
- * counters independently from Lamport clocks so dot requirements in
- * `patch.context` and remove/attach `observedDots` are never compared against
- * Lamport timestamps, and preserves prior requirements across incremental
- * extensions so clean deltas cannot launder an earlier torn cut.
+ * Immutable genesis-to-frontier vector-clock and Lamport causal closure witness.
+ * Tracks self-allocated writer counter progression (`witnessedClockCounters`)
+ * separately from minted add/reassertion dots (`mintedMaxDots`) and Lamport
+ * clocks so legitimate counter gaps and property-only patches are preserved,
+ * while exact per-OR-Set dot membership lives in `ExactDotMembershipWitness`.
  */
 export default class CausalClosureWitness {
   readonly status: CausalClosureStatus;
+  readonly witnessedClockCounters: ReadonlyMap<string, number>;
   readonly mintedMaxDots: ReadonlyMap<string, number>;
   readonly requiredMaxDots: ReadonlyMap<string, number>;
   readonly requiredLamports: ReadonlyMap<string, number>;
@@ -66,6 +66,7 @@ export default class CausalClosureWitness {
 
   private constructor(fields: WitnessFields) {
     this.status = fields.status;
+    this.witnessedClockCounters = fields.witnessedClockCounters;
     this.mintedMaxDots = fields.mintedMaxDots;
     this.#dotRequirements = fields.dotRequirements;
     this.#lamportRequirements = fields.lamportRequirements;
@@ -79,6 +80,7 @@ export default class CausalClosureWitness {
   static unwitnessed(): CausalClosureWitness {
     return new CausalClosureWitness({
       status: 'unwitnessed',
+      witnessedClockCounters: new Map(),
       mintedMaxDots: new Map(),
       dotRequirements: new Map(),
       lamportRequirements: new Map(),
@@ -101,6 +103,7 @@ export default class CausalClosureWitness {
       });
     }
     const envelope: EnvelopeAccumulator = {
+      witnessedClockCounters: new Map(this.witnessedClockCounters),
       mintedMaxDots: new Map(this.mintedMaxDots),
       dotRequirements: new Map(this.#dotRequirements),
       lamportRequirements: new Map(this.#lamportRequirements),
@@ -116,6 +119,7 @@ export default class CausalClosureWitness {
     gaps.sort(compareGaps);
     return new CausalClosureWitness({
       status: gaps.length === 0 ? 'closed' : 'torn-causal-gap',
+      witnessedClockCounters: sortedMap(envelope.witnessedClockCounters),
       mintedMaxDots: sortedMap(envelope.mintedMaxDots),
       dotRequirements: sortedMap(envelope.dotRequirements),
       lamportRequirements: sortedMap(envelope.lamportRequirements),
@@ -126,6 +130,7 @@ export default class CausalClosureWitness {
 
 function emptyEnvelope(): EnvelopeAccumulator {
   return {
+    witnessedClockCounters: new Map(),
     mintedMaxDots: new Map(),
     dotRequirements: new Map(),
     lamportRequirements: new Map(),
@@ -134,15 +139,22 @@ function emptyEnvelope(): EnvelopeAccumulator {
 
 function ingestEntries(envelope: EnvelopeAccumulator, entries: readonly PatchEntry[]): void {
   for (const entry of entries) {
-    ingestContextDots(envelope.dotRequirements, entry);
+    ingestContextDots(envelope, entry);
     ingestObservedLamports(envelope.lamportRequirements, entry);
-    ingestOps(envelope, entry);
+    ingestMintedOps(envelope, entry);
   }
 }
 
-function ingestContextDots(requirements: Map<string, CausalRequirement>, entry: PatchEntry): void {
+function ingestContextDots(envelope: EnvelopeAccumulator, entry: PatchEntry): void {
   for (const [writer, counter] of VersionVector.from(entry.patch.context).entries()) {
-    recordRequirement(requirements, writer, { patchSha: entry.sha, patchWriter: entry.patch.writer, required: counter });
+    if (writer === entry.patch.writer) {
+      recordMax(envelope.witnessedClockCounters, writer, counter);
+    }
+    recordRequirement(envelope.dotRequirements, writer, {
+      patchSha: entry.sha,
+      patchWriter: entry.patch.writer,
+      required: counter,
+    });
   }
 }
 
@@ -156,54 +168,32 @@ function ingestObservedLamports(requirements: Map<string, CausalRequirement>, en
   }
 }
 
-function ingestOps(envelope: EnvelopeAccumulator, entry: PatchEntry): void {
+function ingestMintedOps(envelope: EnvelopeAccumulator, entry: PatchEntry): void {
   for (const op of entry.patch.ops) {
-    recordOpMintedDots(envelope.mintedMaxDots, op);
-    recordOpObservedDots(envelope.dotRequirements, entry, op);
+    recordOpMintedDots(envelope, op);
   }
 }
 
-function recordOpMintedDots(minted: Map<string, number>, op: PatchOp): void {
+function recordOpMintedDots(envelope: EnvelopeAccumulator, op: PatchOp): void {
   if (op instanceof NodeAdd || op instanceof EdgeAdd) {
-    recordMax(minted, op.dot.writerId, op.dot.counter);
+    recordMintedDot(envelope, op.dot.writerId, op.dot.counter);
     return;
   }
   if (op instanceof ReferenceAttach) {
     for (const dot of op.dots) {
-      recordMax(minted, dot.writerId, dot.counter);
+      recordMintedDot(envelope, dot.writerId, dot.counter);
     }
   }
 }
 
-function recordOpObservedDots(
-  requirements: Map<string, CausalRequirement>,
-  entry: PatchEntry,
-  op: PatchOp,
-): void {
-  const encodedDots = observedDotsOf(op);
-  for (const encoded of encodedDots) {
-    const dot = Dot.decode(encoded);
-    recordRequirement(requirements, dot.writerId, {
-      patchSha: entry.sha,
-      patchWriter: entry.patch.writer,
-      required: dot.counter,
-    });
-  }
-}
-
-function observedDotsOf(op: PatchOp): readonly string[] {
-  if (op instanceof NodeRemove || op instanceof EdgeRemove) {
-    return op.observedDots;
-  }
-  if (op instanceof ReferenceAttach) {
-    return op.observed;
-  }
-  return [];
+function recordMintedDot(envelope: EnvelopeAccumulator, writer: string, counter: number): void {
+  recordMax(envelope.mintedMaxDots, writer, counter);
+  recordMax(envelope.witnessedClockCounters, writer, counter);
 }
 
 function collectDotGaps(envelope: EnvelopeAccumulator, gaps: CausalGap[]): void {
   for (const [writer, req] of envelope.dotRequirements) {
-    const covered = envelope.mintedMaxDots.get(writer) ?? 0;
+    const covered = envelope.witnessedClockCounters.get(writer) ?? 0;
     if (covered < req.required) {
       gaps.push(Object.freeze({
         patchSha: req.patchSha,

@@ -18,6 +18,7 @@ import ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../ConeWriterPosition.ts';
 import CausalClosureWitness from './CausalClosureWitness.ts';
+import ExactDotMembershipWitness, { E_DERIVATION_DOT_UNWITNESSED } from './ExactDotMembershipWitness.ts';
 import { MeteredConePatchFeed, type RecoveryBudgetOptions } from './RecoveryBudget.ts';
 import VerifiedDerivationHologram, {
   LEGACY_UNVERIFIED_ADMISSION_LAW,
@@ -83,6 +84,7 @@ type FinalizeRequest = Readonly<{
   readonly derivationLaw: string;
   readonly verificationStatus: VerificationStatus;
   readonly causalClosure: CausalClosureWitness;
+  readonly priorDotMembership: ExactDotMembershipWitness | null;
   readonly predecessorRevision: string | null;
   readonly derivationRef: string | null;
   readonly onBeforeFinalize: (() => Promise<void>) | undefined;
@@ -92,7 +94,8 @@ type FinalizeRequest = Readonly<{
  * Spike prototype for frontier-relative verified derivations: replays pinned
  * frontiers from scratch without mutating `cone/head`, pins concurrent
  * derivations under isolated refs, carries genesis-to-frontier causal closure
- * witnesses across incremental extensions, and supports deterministic budgets.
+ * and exact per-OR-Set dot-membership witnesses across incremental extensions,
+ * and supports deterministic budgets.
  */
 export default class FrontierRelativeRecoverySpike {
   readonly #lane: string;
@@ -133,6 +136,7 @@ export default class FrontierRelativeRecoverySpike {
       derivationLaw,
       verificationStatus,
       causalClosure,
+      priorDotMembership: null,
       predecessorRevision: null,
       derivationRef: options.derivationRef ?? null,
       onBeforeFinalize: options.onBeforeFinalize,
@@ -162,6 +166,7 @@ export default class FrontierRelativeRecoverySpike {
       derivationLaw: hologram.derivationLaw,
       verificationStatus: hologram.verificationStatus,
       causalClosure,
+      priorDotMembership: hologram.dotMembership,
       predecessorRevision: hologram.revision,
       derivationRef: options.derivationRef ?? null,
       onBeforeFinalize: options.onBeforeFinalize,
@@ -181,11 +186,7 @@ export default class FrontierRelativeRecoverySpike {
         context: { expectedLane: this.#lane, actualLane: hologram.lane },
       });
     }
-    if (hologram.causalClosure.status === 'unwitnessed') {
-      throw new ConeRecordError('Cannot extend an unwitnessed hologram without verifying from genesis', {
-        code: 'E_DERIVATION_CAUSAL_UNWITNESSED',
-      });
-    }
+    requireWitnessedPredecessor(hologram);
     if (hasRemovedWriter(hologram.frontier, targetTips)) {
       throw new DerivedBasisRebuildRequiredError(hologram.derivationRef ?? hologram.revision);
     }
@@ -250,11 +251,9 @@ export default class FrontierRelativeRecoverySpike {
     if (request.onBeforeFinalize !== undefined) {
       await request.onBeforeFinalize();
     }
-    const basis = new ConeBasis(
-      await request.session.commit(),
-      request.progress.frontier,
-      request.progress.ownedReferences,
-    );
+    const root = await request.session.commit();
+    const dotMembership = await this.#buildDotMembership(request.priorDotMembership, request.progress.entries, root);
+    const basis = new ConeBasis(root, request.progress.frontier, request.progress.ownedReferences);
     const stored = await this.#store.storeBasis(basis);
     await this.#pinIfRequested(request.derivationRef, stored.revision);
     return new VerifiedDerivationHologram({
@@ -264,10 +263,21 @@ export default class FrontierRelativeRecoverySpike {
       derivationLaw: request.derivationLaw,
       verificationStatus: request.verificationStatus,
       causalClosure: request.causalClosure,
+      dotMembership,
       predecessorRevision: request.predecessorRevision,
       derivationRef: request.derivationRef,
       patchesValidated: request.progress.validated,
     });
+  }
+
+  async #buildDotMembership(
+    prior: ExactDotMembershipWitness | null,
+    entries: readonly PatchEntry[],
+    root: ConeBasis['root'],
+  ): Promise<ExactDotMembershipWitness> {
+    return prior === null
+      ? await ExactDotMembershipWitness.fromGenesis(entries, this.#store, root)
+      : await prior.extended(entries, this.#store, root);
   }
 
   async #pinIfRequested(ref: string | null, revision: string): Promise<void> {
@@ -280,6 +290,19 @@ export default class FrontierRelativeRecoverySpike {
       });
     }
     await this.#pinDerivation(ref, revision);
+  }
+}
+
+function requireWitnessedPredecessor(hologram: VerifiedDerivationHologram): void {
+  if (hologram.causalClosure.status === 'unwitnessed') {
+    throw new ConeRecordError('Cannot extend an unwitnessed hologram without verifying from genesis', {
+      code: 'E_DERIVATION_CAUSAL_UNWITNESSED',
+    });
+  }
+  if (hologram.dotMembership.status === 'unwitnessed') {
+    throw new ConeRecordError('Cannot extend a hologram without an exact dot-membership witness', {
+      code: E_DERIVATION_DOT_UNWITNESSED,
+    });
   }
 }
 
