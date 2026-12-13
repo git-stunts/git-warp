@@ -266,14 +266,16 @@ describe('one execution, one consumer, one terminal result', () => {
 
   it('close stops an unfinished observation, leaves a finished one, and refuses new reads', async () => {
     const { warp, observed } = await observation();
-    const done = await Optic(warp.forObserver(READER)).forPurpose(DISPLAY).node('b').read();
+    const view = warp.forObserver(READER);
+    const done = await Optic(view).forPurpose(DISPLAY).node('b').read();
     const doneReceipt = await done.receipt;
 
     await warp.close();
 
     expect((await observed.receipt).status).toBe('cancelled');
     expect(await done.receipt).toBe(doneReceipt);
-    await expect(Optic(warp.forObserver(READER)).forPurpose(DISPLAY).node('a').read()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
+    expect(() => warp.forObserver(READER)).toThrow(expect.objectContaining({ code: 'E_WARP_CLOSED' }));
+    await expect(Optic(view).forPurpose(DISPLAY).node('a').read()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
   });
 });
 

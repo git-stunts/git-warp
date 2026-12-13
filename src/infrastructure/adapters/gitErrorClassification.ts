@@ -37,11 +37,25 @@ export interface CollectableStream extends AsyncIterable<Uint8Array> {
   collect(opts?: { asString?: boolean; maxBytes?: number }): Promise<Buffer | string>;
 }
 
+/** Options accepted by Git plumbing command execution. */
+export interface GitPlumbingExecuteOptions {
+  readonly args: string[];
+  readonly input?: string | Buffer;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+/** Options accepted by Git plumbing streaming command execution. */
+export interface GitPlumbingStreamOptions {
+  readonly args: string[];
+  readonly input?: string | Buffer;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
 /** Minimal contract for the plumbing dependency injected into adapters. */
 export interface GitPlumbing {
   readonly emptyTree: string;
-  execute(options: { args: string[]; input?: string | Buffer }): Promise<string>;
-  executeStream(options: { args: string[] }): Promise<CollectableStream>;
+  execute(options: GitPlumbingExecuteOptions): Promise<string>;
+  executeStream(options: GitPlumbingStreamOptions): Promise<CollectableStream>;
 }
 
 // ---------------------------------------------------------------------------

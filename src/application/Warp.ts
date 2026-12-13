@@ -17,6 +17,8 @@ import AuthoredWarp from './AuthoredWarp.ts';
 import ObservedWarp from './ObservedWarp.ts';
 import { bindObservedRead } from './ObservedReadRuntime.ts';
 import WarpAddress from './WarpAddress.ts';
+import type { WarpLocalOptions } from './WarpLocalOptions.ts';
+import { openLocalWarp } from './openLocalWarp.ts';
 import { readWarpOpenLogger, type WarpOpenOptions } from './WarpOpenOptions.ts';
 import { composeWarpWrites, type WarpWrites } from './WarpWriteComposition.ts';
 
@@ -72,8 +74,20 @@ export default class Warp {
     return new Warp(await composeWarpWrites({ address, access, logger: readWarpOpenLogger(options) }));
   }
 
+  /**
+   * Opens a local Git graph with explicit local OS-process authority (#1454).
+   * Never use this as a server-side or multi-tenant trust boundary; use `Warp.open` with
+   * an explicit `WarpAccessPort` there.
+   */
+  static async openLocal(graph: string, options: WarpLocalOptions = {}): Promise<Warp> {
+    return new Warp(await openLocalWarp(graph, options));
+  }
+
   /** This Warp as one observer sees it. Each read asks the access boundary, which is what authenticates. */
   forObserver(observer: ObserverIdentity): ObservedWarp {
+    if (this.#closing !== null) {
+      throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
+    }
     if (!(observer instanceof ObserverIdentity)) {
       throw new WarpError('forObserver requires an ObserverIdentity', 'E_WARP_OBSERVER');
     }
@@ -83,6 +97,9 @@ export default class Warp {
   }
 
   as(writer: string): AuthoredWarp {
+    if (this.#closing !== null) {
+      throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
+    }
     assertWriterIdentity(writer, 'writer', OPEN_WARP_IDENTITY_FAILURE);
     return new AuthoredWarp(writer, {
       execute: async (name: string, input: WriteIntentInput) => await this.#queued(async () => await this.#writes.executor.execute(name, input)),
@@ -104,6 +121,11 @@ export default class Warp {
   close(): Promise<void> {
     this.#closing ??= this.#stopAll();
     return this.#closing;
+  }
+
+  /** Async-disposable alias for `close()`. */
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.close();
   }
 
   async #stopAll(): Promise<void> {

@@ -63,6 +63,7 @@ export type { PublicationStatus } from './src/domain/api/PublicationStatus.ts';
 export { default as WarpObstructionError } from './src/domain/errors/WarpObstructionError.ts';
 export { default as LoggerPort } from './src/ports/LoggerPort.ts';
 export type { WarpOpenOptions } from './src/application/WarpOpenOptions.ts';
+export type { WarpLocalOptions } from './src/application/WarpLocalOptions.ts';
 export type { default as LogFields } from './src/domain/types/log/LogFields.ts';
 export type { default as LogFieldValue } from './src/domain/types/log/LogFieldValue.ts';
 export type { WriteReceipt } from './src/domain/api/WriteReceipt.ts';
