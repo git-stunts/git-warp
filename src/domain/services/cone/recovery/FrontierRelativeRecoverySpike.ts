@@ -17,13 +17,16 @@ import ConeObstruction from '../ConeObstruction.ts';
 import ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../ConeWriterPosition.ts';
-import VerifiedDerivationHologram from './VerifiedDerivationHologram.ts';
+import { MeteredConePatchFeed, type RecoveryBudgetOptions } from './RecoveryBudget.ts';
+import VerifiedDerivationHologram, {
+  LEGACY_UNVERIFIED_ADMISSION_LAW,
+  type VerificationStatus,
+} from './VerifiedDerivationHologram.ts';
+
+export { LEGACY_UNVERIFIED_ADMISSION_LAW };
 
 /** Default derivation law identifier for the layout-7 cone record trie. */
 export const DEFAULT_DERIVATION_LAW = 'cone-record-trie/7';
-
-/** Legacy admission law label used to model an unverified pre-epoch derivation. */
-export const LEGACY_UNVERIFIED_ADMISSION_LAW = 'legacy-unverified/0';
 
 /** Callback that pins a stored basis tree OID under an isolated derivation ref. */
 export type PinDerivationRef = (ref: string, revision: string) => Promise<void>;
@@ -42,8 +45,10 @@ export type VerifyFrontierOptions = Readonly<{
   readonly frontier: ReadonlyMap<string, string>;
   readonly admissionLaw?: string;
   readonly derivationLaw?: string;
+  readonly verificationStatus?: VerificationStatus;
   readonly derivationRef?: string | null;
   readonly writerOrder?: readonly string[];
+  readonly budget?: RecoveryBudgetOptions;
   readonly onBeforeFinalize?: () => Promise<void>;
 }>;
 
@@ -51,6 +56,7 @@ export type VerifyFrontierOptions = Readonly<{
 export type ExtendCoverageOptions = Readonly<{
   readonly derivationRef?: string | null;
   readonly writerOrder?: readonly string[];
+  readonly budget?: RecoveryBudgetOptions;
   readonly onBeforeFinalize?: () => Promise<void>;
 }>;
 
@@ -65,6 +71,7 @@ type FoldPlan = Readonly<{
   readonly targetTips: ReadonlyMap<string, string>;
   readonly admissionLaw: string;
   readonly writerOrder: readonly string[] | undefined;
+  readonly feed: ConePatchFeedPort;
 }>;
 
 type FinalizeRequest = Readonly<{
@@ -72,6 +79,7 @@ type FinalizeRequest = Readonly<{
   readonly progress: FoldProgress;
   readonly admissionLaw: string;
   readonly derivationLaw: string;
+  readonly verificationStatus: VerificationStatus;
   readonly predecessorRevision: string | null;
   readonly derivationRef: string | null;
   readonly onBeforeFinalize: (() => Promise<void>) | undefined;
@@ -81,7 +89,7 @@ type FinalizeRequest = Readonly<{
  * Spike prototype for frontier-relative verified derivations: replays pinned
  * frontiers from scratch without mutating `cone/head`, pins concurrent
  * derivations under isolated refs, and incrementally extends coverage over
- * newly discovered writer deltas.
+ * newly discovered writer deltas with optional deterministic budget bounds.
  */
 export default class FrontierRelativeRecoverySpike {
   readonly #lane: string;
@@ -105,12 +113,13 @@ export default class FrontierRelativeRecoverySpike {
   async verifyFrontier(options: VerifyFrontierOptions): Promise<VerifiedDerivationHologram> {
     const admissionLaw = options.admissionLaw ?? DERIVED_BASIS_ADMISSION_EPOCH;
     const derivationLaw = options.derivationLaw ?? DEFAULT_DERIVATION_LAW;
-    const basis = ConeBasis.empty();
+    const verificationStatus = options.verificationStatus ?? defaultVerificationStatus(admissionLaw);
     const { session, progress } = await this.#foldPlan({
-      basis,
+      basis: ConeBasis.empty(),
       targetTips: options.frontier,
       admissionLaw,
       writerOrder: options.writerOrder,
+      feed: this.#feedFor(options.budget),
     });
     requireExactFrontier(this.#lane, progress.frontier, options.frontier);
     return await this.#finalize({
@@ -118,6 +127,7 @@ export default class FrontierRelativeRecoverySpike {
       progress,
       admissionLaw,
       derivationLaw,
+      verificationStatus,
       predecessorRevision: null,
       derivationRef: options.derivationRef ?? null,
       onBeforeFinalize: options.onBeforeFinalize,
@@ -128,14 +138,15 @@ export default class FrontierRelativeRecoverySpike {
   async extendCoverage(
     hologram: VerifiedDerivationHologram,
     targetTips: ReadonlyMap<string, string>,
-    options?: ExtendCoverageOptions,
+    options: ExtendCoverageOptions = {},
   ): Promise<VerifiedDerivationHologram> {
     this.#requireCompatibleHologram(hologram, targetTips);
     const { session, progress } = await this.#foldPlan({
       basis: hologram.basis,
       targetTips,
       admissionLaw: hologram.admissionLaw,
-      writerOrder: options?.writerOrder,
+      writerOrder: options.writerOrder,
+      feed: this.#feedFor(options.budget),
     });
     requireExactFrontier(this.#lane, progress.frontier, targetTips);
     return await this.#finalize({
@@ -143,10 +154,15 @@ export default class FrontierRelativeRecoverySpike {
       progress,
       admissionLaw: hologram.admissionLaw,
       derivationLaw: hologram.derivationLaw,
+      verificationStatus: hologram.verificationStatus,
       predecessorRevision: hologram.revision,
-      derivationRef: options?.derivationRef ?? null,
-      onBeforeFinalize: options?.onBeforeFinalize,
+      derivationRef: options.derivationRef ?? null,
+      onBeforeFinalize: options.onBeforeFinalize,
     });
+  }
+
+  #feedFor(budget: RecoveryBudgetOptions | undefined): ConePatchFeedPort {
+    return budget === undefined ? this.#feed : new MeteredConePatchFeed(this.#feed, budget);
   }
 
   #requireCompatibleHologram(
@@ -168,12 +184,17 @@ export default class FrontierRelativeRecoverySpike {
       store: this.#store,
       root: plan.basis.root,
       from: plan.basis.frontier,
-      source: { feed: this.#feed, lane: this.#lane },
+      source: { feed: plan.feed, lane: this.#lane },
       admission: this.#admission,
     });
     let progress = initialProgress(plan.basis);
     for (const [writerId, tipSha] of orderedBehind(plan.basis.frontier, plan.targetTips, plan.writerOrder)) {
-      progress = await this.#foldWriter(session, progress, { writerId, tipSha, admissionLaw: plan.admissionLaw });
+      progress = await this.#foldWriter(session, progress, {
+        writerId,
+        tipSha,
+        admissionLaw: plan.admissionLaw,
+        feed: plan.feed,
+      });
     }
     return { session, progress };
   }
@@ -181,10 +202,15 @@ export default class FrontierRelativeRecoverySpike {
   async #foldWriter(
     session: ConeFoldSession,
     progress: FoldProgress,
-    writer: { readonly writerId: string; readonly tipSha: string; readonly admissionLaw: string },
+    writer: {
+      readonly writerId: string;
+      readonly tipSha: string;
+      readonly admissionLaw: string;
+      readonly feed: ConePatchFeedPort;
+    },
   ): Promise<FoldProgress> {
     const fromSha = foldedSha(progress.frontier, writer.writerId);
-    const range = await this.#feed.patchesAfter(this.#lane, writer.writerId, { fromSha, toSha: writer.tipSha });
+    const range = await writer.feed.patchesAfter(this.#lane, writer.writerId, { fromSha, toSha: writer.tipSha });
     if (range instanceof ConeWriterDivergedObstruction) {
       throw new ConeObstructedError(this.#lane, range);
     }
@@ -224,6 +250,7 @@ export default class FrontierRelativeRecoverySpike {
       stored,
       admissionLaw: request.admissionLaw,
       derivationLaw: request.derivationLaw,
+      verificationStatus: request.verificationStatus,
       predecessorRevision: request.predecessorRevision,
       derivationRef: request.derivationRef,
       patchesValidated: request.progress.validated,
@@ -241,6 +268,10 @@ export default class FrontierRelativeRecoverySpike {
     }
     await this.#pinDerivation(ref, revision);
   }
+}
+
+function defaultVerificationStatus(admissionLaw: string): VerificationStatus {
+  return admissionLaw === LEGACY_UNVERIFIED_ADMISSION_LAW ? 'unverified' : 'verified';
 }
 
 function initialProgress(basis: ConeBasis): FoldProgress {

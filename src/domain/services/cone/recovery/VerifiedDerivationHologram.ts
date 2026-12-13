@@ -9,12 +9,19 @@ import StoredConeBasis from '../StoredConeBasis.ts';
 const REVISION_PATTERN = /^[0-9a-f]{4,64}$/u;
 const REF_PREFIX = 'refs/';
 
+/** Legacy admission law label used to model an unverified pre-epoch derivation. */
+export const LEGACY_UNVERIFIED_ADMISSION_LAW = 'legacy-unverified/0';
+
+/** Whether the derivation itself passed an active verification law when built. */
+export type VerificationStatus = 'verified' | 'unverified';
+
 /** Fields needed to construct a law-bound, frontier-relative derived basis. */
 export type VerifiedDerivationHologramFields = Readonly<{
   readonly lane: string;
   readonly stored: StoredConeBasis;
   readonly admissionLaw: string;
   readonly derivationLaw: string;
+  readonly verificationStatus?: VerificationStatus;
   readonly predecessorRevision: string | null;
   readonly derivationRef: string | null;
   readonly patchesValidated: number;
@@ -22,14 +29,16 @@ export type VerifiedDerivationHologramFields = Readonly<{
 
 /**
  * Immutable value object representing a law-bound, frontier-relative derived
- * cone basis. Validity is bound to the exact frontier stored inside `stored`
- * and the admission and derivation laws that produced it.
+ * cone basis. Validity is bound to the exact frontier stored inside `stored`,
+ * its intrinsic `verificationStatus`, and the admission and derivation laws
+ * that produced it.
  */
 export default class VerifiedDerivationHologram {
   readonly lane: string;
   readonly stored: StoredConeBasis;
   readonly admissionLaw: string;
   readonly derivationLaw: string;
+  readonly verificationStatus: VerificationStatus;
   readonly predecessorRevision: string | null;
   readonly derivationRef: string | null;
   readonly patchesValidated: number;
@@ -46,6 +55,7 @@ export default class VerifiedDerivationHologram {
     this.stored = fields.stored;
     this.admissionLaw = fields.admissionLaw;
     this.derivationLaw = fields.derivationLaw;
+    this.verificationStatus = resolveVerificationStatus(fields.admissionLaw, fields.verificationStatus);
     this.predecessorRevision = fields.predecessorRevision;
     this.derivationRef = fields.derivationRef;
     this.patchesValidated = requireCount(fields.patchesValidated, 'patchesValidated');
@@ -71,6 +81,19 @@ export default class VerifiedDerivationHologram {
   get revision(): string {
     return this.stored.revision;
   }
+}
+
+function resolveVerificationStatus(
+  admissionLaw: string,
+  explicit: VerificationStatus | undefined,
+): VerificationStatus {
+  if (explicit === undefined) {
+    return admissionLaw === LEGACY_UNVERIFIED_ADMISSION_LAW ? 'unverified' : 'verified';
+  }
+  if (explicit !== 'verified' && explicit !== 'unverified') {
+    throw new ConeRecordError('Verification status must be verified or unverified');
+  }
+  return explicit;
 }
 
 function requireStoredBasis(stored: StoredConeBasis): void {

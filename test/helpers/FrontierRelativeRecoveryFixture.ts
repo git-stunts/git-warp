@@ -40,6 +40,7 @@ import GitCasAssetStorageAdapter from '../../src/infrastructure/adapters/GitCasA
 import GitConePatchFeedAdapter from '../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import GitConeRecordStoreAdapter from '../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import GitTimelineHistoryAdapter from '../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import SubstrateVersionGate from '../../src/infrastructure/adapters/SubstrateVersionGate.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import codec from '../../src/infrastructure/codecs/CborCodec.ts';
 import ConePatchFeedPort from '../../src/ports/ConePatchFeedPort.ts';
@@ -128,6 +129,7 @@ export async function createSpikeRepo(lane = SPIKE_LANE): Promise<SpikeRepositor
   await plumbing.execute({ args: ['config', 'user.email', 'spike@example.invalid'] });
   await plumbing.execute({ args: ['config', 'user.name', 'Spike 1435'] });
   const history = new GitTimelineHistoryAdapter({ plumbing });
+  await new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC).ensure(lane);
   const cas = ContentAddressableStore.createCbor({ plumbing, applicationRefPrefixes: ['refs/warp/'] });
   const journal = new CborPatchJournalAdapter({
     assetStorage: new GitCasAssetStorageAdapter({ cas }),
