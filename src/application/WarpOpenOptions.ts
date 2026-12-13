@@ -8,9 +8,10 @@ import LoggerPort from '../ports/LoggerPort.ts';
  */
 export type WarpOpenOptions = {
   readonly logger?: LoggerPort;
+  readonly replicaIsolation?: boolean;
 };
 
-const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['logger']);
+const KNOWN_OPTIONS: ReadonlySet<string> = new Set(['logger', 'replicaIsolation']);
 const LOGGER_METHODS = ['debug', 'info', 'warn', 'error', 'child'] as const;
 
 /**
