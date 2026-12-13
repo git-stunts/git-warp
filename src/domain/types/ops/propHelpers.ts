@@ -24,17 +24,17 @@ export function mutateProp(
 /** Pre-op snapshot for a property register. */
 export function snapshotProp(state: WarpState, propKey: string): SnapshotBeforeOp {
   const reg = state.getEncodedProp(propKey);
-  return { prevPropValue: reg !== undefined ? reg.value : undefined, propKey };
+  return { prevPropValue: reg !== undefined && !reg.cleared ? reg.value : undefined, propKey };
 }
 
 /**
  * Pre-op snapshot for a node property register. A register the node
- * lifecycle rule hides has no visible value, so a later write of the same
- * value still shows up as a change.
+ * lifecycle rule hides or a cleared tombstone has no visible value, so a
+ * later write of the same value still shows up as a change.
  */
 export function snapshotNodeProp(state: WarpState, nodeId: string, propKey: string): SnapshotBeforeOp {
   const reg = state.getEncodedProp(propKey);
-  const visible = reg !== undefined && !state.isStaleNodeRegister(nodeId, reg);
+  const visible = reg !== undefined && !reg.cleared && !state.isStaleNodeRegister(nodeId, reg);
   return { prevPropValue: visible ? reg.value : undefined, propKey };
 }
 
@@ -47,7 +47,7 @@ export function accumulatePropDiff(
   before: SnapshotBeforeOp,
 ): void {
   const reg = before.propKey !== undefined ? state.getEncodedProp(before.propKey) : undefined;
-  const newVal = reg !== undefined ? reg.value : undefined;
+  const newVal = reg !== undefined && !reg.cleared ? reg.value : undefined;
   if (newVal !== before.prevPropValue) {
     diff.propsChanged.push({
       nodeId,

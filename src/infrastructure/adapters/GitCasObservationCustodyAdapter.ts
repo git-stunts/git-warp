@@ -12,6 +12,7 @@ import type {
   ReservationIndeterminate,
 } from '@git-stunts/git-cas';
 import ObservationCustodyError from '../../domain/errors/ObservationCustodyError.ts';
+import type LogFieldValue from '../../domain/types/log/LogFieldValue.ts';
 import CustodyAcknowledged from '../../domain/services/custody/CustodyAcknowledged.ts';
 import CustodyEvidence from '../../domain/services/custody/CustodyEvidence.ts';
 import CustodyIndeterminate from '../../domain/services/custody/CustodyIndeterminate.ts';
@@ -150,9 +151,25 @@ export default class GitCasObservationCustodyAdapter extends ObservationCustodyP
  * the value is kept in `context.thrown`.
  */
 function storeFailure(thrown: unknown): Error {
-  return thrown instanceof Error
-    ? thrown
-    : new ObservationCustodyError(`The reservation store failed with a value that is not an Error: ${typeof thrown === 'string' ? thrown : typeof thrown}`, { context: { thrown } });
+  if (thrown instanceof Error) {
+    return thrown;
+  }
+  return new ObservationCustodyError(
+    `The reservation store failed with a value that is not an Error: ${typeof thrown === 'string' ? thrown : typeof thrown}`,
+    { context: { thrown: describeNonErrorThrown(thrown) } },
+  );
+}
+
+function describeNonErrorThrown(thrown: unknown): LogFieldValue {
+  if (typeof thrown === 'string' || thrown === undefined) {
+    return thrown;
+  }
+  try {
+    const serialized = JSON.stringify(thrown);
+    return typeof serialized === 'string' ? serialized.slice(0, 256) : typeof thrown;
+  } catch {
+    return typeof thrown;
+  }
 }
 
 function identityOf(record: ReservationIdentity): ObservationCustodyIdentity {

@@ -58,6 +58,7 @@ type PublicVocabulary
       "WitnessReferences"
       "witnessRef"
       "witnessRefs"
+      "git-warp.intent/v1"
     ]
     exceptionPaths: [
       "docs/migrations/"

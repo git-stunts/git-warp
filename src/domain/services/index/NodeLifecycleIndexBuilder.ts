@@ -23,6 +23,11 @@ import type WarpState from '../state/WarpState.ts';
 
 const NODE_LIFECYCLE_RECEIPT_SHARDS = 1;
 
+type NodeRegisterBucket = Readonly<{
+  readonly registers: Map<string, EventId | LegacyEventId>;
+  readonly cleared: Set<string>;
+}>;
+
 export default class NodeLifecycleIndexBuilder {
   private readonly _recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>;
   private readonly _floatingTombstones: readonly string[];
@@ -37,24 +42,13 @@ export default class NodeLifecycleIndexBuilder {
   }
 
   static fromState(state: WarpState): NodeLifecycleIndexBuilder {
-    const nodesByShard = new Map<string, Map<string, Map<string, EventId | LegacyEventId>>>();
-    const registersOf = (nodeId: string): Map<string, EventId | LegacyEventId> => {
-      const shardKey = computeShardKey(nodeId);
-      const nodes = nodesByShard.get(shardKey) ?? new Map<string, Map<string, EventId | LegacyEventId>>();
-      nodesByShard.set(shardKey, nodes);
-      const registers = nodes.get(nodeId) ?? new Map<string, EventId | LegacyEventId>();
-      nodes.set(nodeId, registers);
-      return registers;
-    };
+    const nodesByShard = new Map<string, Map<string, NodeRegisterBucket>>();
+    const bucketOf = (nodeId: string): NodeRegisterBucket => ensureNodeBucket(nodesByShard, nodeId);
     const heldTombstones = heldTombstonedDots(state);
     for (const nodeId of [...lifecycleNodeIds(state), ...heldTombstones.keys()]) {
-      registersOf(nodeId);
+      bucketOf(nodeId);
     }
-    for (const entry of state.nodeProperties()) {
-      if (!state.isStaleNodeRegister(entry.nodeId, entry.register)) {
-        registersOf(entry.nodeId).set(entry.key, entry.register.eventId);
-      }
-    }
+    recordNonStaleRegisters(state, bucketOf);
     return new NodeLifecycleIndexBuilder(
       NodeLifecycleIndexBuilder.captureRecords(state, nodesByShard, heldTombstones), floatingNodeTombstones(state),
     );
@@ -62,20 +56,21 @@ export default class NodeLifecycleIndexBuilder {
 
   private static captureRecords(
     state: WarpState,
-    nodesByShard: ReadonlyMap<string, ReadonlyMap<string, Map<string, EventId | LegacyEventId>>>,
+    nodesByShard: ReadonlyMap<string, ReadonlyMap<string, NodeRegisterBucket>>,
     heldTombstones: ReadonlyMap<string, readonly string[]>,
   ): ReadonlyMap<string, readonly NodeLifecycleRecord[]> {
     const recordsByShard = new Map<string, readonly NodeLifecycleRecord[]>();
     for (const [shardKey, nodes] of nodesByShard) {
       recordsByShard.set(shardKey, Object.freeze(
         [...nodes.entries()].sort(([left], [right]) => compareStrings(left, right))
-          .map(([nodeId, registers]) => new NodeLifecycleRecord({
+          .map(([nodeId, bucket]) => new NodeLifecycleRecord({
             nodeId,
             birth: optionalEvent(state.nodeBirthEvent.get(nodeId)),
             clear: optionalEvent(state.nodeClearEvent.get(nodeId)),
             pendingRemoves: (state.nodePendingRemoveEvents.get(nodeId) ?? []).map(eventIdOf),
-            registers: [...registers.entries()]
+            registers: [...bucket.registers.entries()]
               .sort(([left], [right]) => compareStrings(left, right)),
+            clearedRegisters: [...bucket.cleared].sort(compareStrings),
             tombstonedDots: heldTombstones.get(nodeId) ?? [],
           })),
       ));
@@ -153,4 +148,36 @@ function lifecycleNodeIds(state: WarpState): ReadonlySet<string> {
     ...state.nodeClearEvent.keys(),
     ...state.nodePendingRemoveEvents.keys(),
   ]);
+}
+
+function ensureNodeBucket(
+  nodesByShard: Map<string, Map<string, NodeRegisterBucket>>,
+  nodeId: string,
+): NodeRegisterBucket {
+  const shardKey = computeShardKey(nodeId);
+  const nodes = nodesByShard.get(shardKey) ?? new Map<string, NodeRegisterBucket>();
+  nodesByShard.set(shardKey, nodes);
+  const existing = nodes.get(nodeId);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created: NodeRegisterBucket = { registers: new Map(), cleared: new Set() };
+  nodes.set(nodeId, created);
+  return created;
+}
+
+function recordNonStaleRegisters(
+  state: WarpState,
+  bucketOf: (nodeId: string) => NodeRegisterBucket,
+): void {
+  for (const entry of state.nodeProperties()) {
+    if (state.isStaleNodeRegister(entry.nodeId, entry.register)) {
+      continue;
+    }
+    const bucket = bucketOf(entry.nodeId);
+    bucket.registers.set(entry.key, entry.register.eventId);
+    if (entry.register.cleared) {
+      bucket.cleared.add(entry.key);
+    }
+  }
 }

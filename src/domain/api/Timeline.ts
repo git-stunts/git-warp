@@ -2,6 +2,7 @@ import WarpError from '../errors/WarpError.ts';
 import { assertTimelineNameIdentity, assertWriterIdentity } from './assertIdentity.ts';
 import DraftTimeline from './DraftTimeline.ts';
 import Intent from './Intent.ts';
+import { hasCanonicalSchemaField } from './CanonicalIntentDescriptor.ts';
 import IntentSequence, { type WriteIntentInput } from './IntentSequence.ts';
 import type JoinResult from './JoinResult.ts';
 import Reading from './Reading.ts';
@@ -190,7 +191,7 @@ function assertReadingInstance(reading: Reading): void {
 }
 
 function assertIntentInput(intent: WriteIntentInput): void {
-  if (!(intent instanceof Intent) && !Array.isArray(intent)) {
+  if (!(intent instanceof Intent) && !hasCanonicalSchemaField(intent) && !Array.isArray(intent)) {
     throw new WarpError('Timeline.write requires an Intent', 'E_TIMELINE_WRITE_INTENT');
   }
 }

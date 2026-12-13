@@ -123,7 +123,7 @@ function freezeFamilies(values: readonly CausalIndexFamily[]): readonly CausalIn
     if (!INDEX_FAMILIES.includes(value)) {
       throw new QueryError('families contains unsupported index family', {
         code: CAUSAL_INDEX_PLAN_ERROR,
-        context: { family: value },
+        context: { family: typeof value === 'string' ? value : typeof value },
       });
     }
     normalized.push(value);

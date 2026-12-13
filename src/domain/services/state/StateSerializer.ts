@@ -49,7 +49,9 @@ export function edgeVisible(state: WarpState, edgeKey: string): boolean {
  * Callers obtain entries from WarpState property iterators — prop existence is implied.
  */
 export function propertyVisible(state: WarpState, entry: NodePropertyEntry): boolean {
-  return nodeVisible(state, entry.nodeId) && !isStaleNodeRegisterIn(state, entry.nodeId, entry.register.eventId);
+  return !entry.register.cleared
+    && nodeVisible(state, entry.nodeId)
+    && !isStaleNodeRegisterIn(state, entry.nodeId, entry.register.eventId);
 }
 
 // ============================================================================

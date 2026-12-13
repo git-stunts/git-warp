@@ -9,7 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Canonical versioned `git-warp.intent/v1` `CanonicalIntentDescriptor` values and structural `UnsetMarker` (`property.unset`) admitted across write frontends without `instanceof` checks, `Intent.from`, `Intent.createNode`, `Intent.putNode`, `Intent.patchNode`, `Intent.unset()`, overloaded `Intent.removeNode(id)`, `Intent.link`, `Intent.unlink`, `toDescriptor()`/`toJSON()`, and the `PropertyClear` patch op with LWW register clear tombstones ([#1451](https://github.com/git-stunts/git-warp/issues/1451)).
+- `Warp.openLocal(graph, options?)` for opening local Git graphs with explicit local OS-process authority (`LocalWarpAccessAdapter`), bounded default read/write budgets, configurable write-outcome `retention` (`maxTransitions`, `maxBytes`), fallback commit identity for fresh repositories without Git `user.name`/`user.email`, `Warp.prototype[Symbol.asyncDispose]()`, and post-close `E_WARP_CLOSED` guards on `as()` and `forObserver()` ([#1454](https://github.com/git-stunts/git-warp/issues/1454)).
+- Three-state `PublicationStatus` (`'published' | 'unpublished' | 'unknown'`) on `RetainedWriteReceipt`, `UnretainedWriteReceipt`, `UnpublishedWriteReceipt`, and `IndeterminateWriteReceipt`, plus `WarpObstructionError` carrying the complete underlying read obstruction or non-retained write receipt ([#1453](https://github.com/git-stunts/git-warp/issues/1453)).
+- Instance-scoped `warp.id(prefix?)` for minting 128-bit opaque node identifiers through the injected `RandomPort`, with prefix validation refusing empty strings, `:`, whitespace, control characters, and Git-ref-breaking characters or segments ([#1450](https://github.com/git-stunts/git-warp/issues/1450), [PR #1471](https://github.com/git-stunts/git-warp/pull/1471)).
 - Observed strands (`strand.forObserver(observer)`), retained Optic read Coordinates (`withCoordinate()`), Wesley property witnesses, and `StructuralObserver.fold` ([#1052](https://github.com/git-stunts/git-warp/issues/1052), [PR #1440](https://github.com/git-stunts/git-warp/pull/1440), [PR #1441](https://github.com/git-stunts/git-warp/pull/1441), [PR #1442](https://github.com/git-stunts/git-warp/pull/1442)). Structurally restricted `StructuralObserver.fold` patterns narrower than `'*'` fail closed before storage access until observer-relative noninterference is proven ([#1468](https://github.com/git-stunts/git-warp/issues/1468)); unrestricted `match: '*'` folds with property-only `expose`/`redact` restrictions and `witnessScope: 'sequence'` property witnesses remain supported.
+
+### Changed
+
+- `Warp.openLocal()` (and `Warp.open(..., { replicaIsolation: true })`) now isolates writer refs with a persistent clone-local 128-bit replica identifier stored at `$GIT_DIR/warp/replica-id`, encoding writer refs as `refs/warp/<graph>/writers/<encodedActor>--<replica>` (Git-safe `[a-z0-9._-]`, zero `~`), fencing byte-copied repository divergence, and exposing `{ actor, replica, writerIdentity }` metadata via `ReplicaIdentity` on write receipts ([#1452](https://github.com/git-stunts/git-warp/issues/1452)).
 
 ### Content reads
 

@@ -115,6 +115,25 @@ describe("TrieCursor", () => {
       );
     });
 
+    it("rejects null and null-prototype dot fields without throwing TypeError", async () => {
+      const { cursor } = makeCursor();
+      // @ts-expect-error Untyped caller passed null as a Dot.
+      await expect(cursor.add("node:1", null)).rejects.toMatchObject({
+        name: "TrieCursorError",
+        code: "E_TRIE_CURSOR_INPUT",
+        context: { dot: "null" },
+      });
+      const nullProtoDot = {
+        writerId: Object.create(null),
+        counter: Object.create(null),
+      };
+      await expect(cursor.add("node:1", nullProtoDot)).rejects.toMatchObject({
+        name: "TrieCursorError",
+        code: "E_TRIE_CURSOR_INPUT",
+        context: { dot: "object:object" },
+      });
+    });
+
     it("rejects an empty rebase root", () => {
       const { cursor } = makeCursor();
 

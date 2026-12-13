@@ -1,5 +1,6 @@
 import { Dot } from '../../domain/crdt/Dot.ts';
 import PatchError from '../../domain/errors/PatchError.ts';
+import type LogFields from '../../domain/types/log/LogFields.ts';
 import { hydrateDecodedPatch } from '../../domain/services/PatchHydrator.ts';
 import requireAddDotOwnership from '../../domain/services/requireAddDotOwnership.ts';
 import Patch from '../../domain/types/Patch.ts';
@@ -208,6 +209,6 @@ function isRecord(value: unknown): value is DecodedRecord {
     && !Array.isArray(value);
 }
 
-function failPatch(message: string, context: DecodedRecord): never {
+function failPatch(message: string, context: LogFields): never {
   throw new PatchError(message, { context });
 }

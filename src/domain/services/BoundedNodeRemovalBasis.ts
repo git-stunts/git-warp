@@ -1,6 +1,7 @@
 import type RefPort from '../../ports/RefPort.ts';
 import type PatchJournalPort from '../../ports/PatchJournalPort.ts';
 import { Dot } from '../crdt/Dot.ts';
+import { LWWRegister } from '../crdt/LWW.ts';
 import ORSet from '../crdt/ORSet.ts';
 import VersionVector from '../crdt/VersionVector.ts';
 import PatchError from '../errors/PatchError.ts';
@@ -10,14 +11,17 @@ import EdgeAdd from '../types/ops/EdgeAdd.ts';
 import EdgeRemove from '../types/ops/EdgeRemove.ts';
 import PropSet from '../types/ops/PropSet.ts';
 import NodePropSet from '../types/ops/NodePropSet.ts';
+import PropertyClear from '../types/ops/PropertyClear.ts';
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import OwnershipFactSet from '../graph/reference/OwnershipFactSet.ts';
 import type { PatchOp } from '../types/ops/unions.ts';
+import { EventId } from '../utils/EventId.ts';
 import { buildWritersPrefix, parseWriterIdFromRef } from '../utils/RefLayout.ts';
 import { graphFrontierCoordinateRef } from './admission/GraphCoordinateRef.ts';
 import { decodeEdgeKey, encodeEdgeKey } from './KeyCodec.ts';
 import { compareStrings } from '../utils/StringComparison.ts';
 import NodeRemovalObservation from './NodeRemovalObservation.ts';
+import { emptyNodeLifecycle, isStaleNodeRegisterIn, recordNodeAdd, recordNodeRemove } from './state/NodeLifecycle.ts';
 import type ObservedWriteFrontier from '../types/ObservedWriteFrontier.ts';
 
 export const MAX_REMOVAL_BASIS_WRITERS = 1024;
@@ -30,7 +34,8 @@ export const MAX_REMOVAL_BASIS_TEXT_UNITS = 8 * 1024 * 1024;
 export default class BoundedNodeRemovalBasis {
   readonly #nodes = ORSet.empty();
   readonly #edges = ORSet.empty();
-  readonly #properties = new Map<string, Set<string>>();
+  readonly #properties = new Map<string, Map<string, LWWRegister<null>>>();
+  readonly #lifecycle = emptyNodeLifecycle();
   #facts = OwnershipFactSet.unbound();
   readonly #targets: ReadonlySet<string>;
   #context = VersionVector.empty();
@@ -90,6 +95,22 @@ export default class BoundedNodeRemovalBasis {
     return Object.freeze([...this.#edges.getDots(encodeEdgeKey(from, to, label))].sort(compareStrings));
   }
 
+  /** Visible property keys on a target node at this basis, in code-unit order. */
+  visibleNodeKeys(nodeId: string): readonly string[] {
+    if (!this.containsNode(nodeId)) {
+      return Object.freeze([]);
+    }
+    const entries = [...(this.#properties.get(nodeId) ?? [])];
+    const keys = entries
+      .filter(([, register]) => this.#isVisibleProperty(nodeId, register))
+      .map(([key]) => key);
+    return Object.freeze(keys.sort(compareStrings));
+  }
+
+  #isVisibleProperty(nodeId: string, register: LWWRegister<null>): boolean {
+    return !register.cleared && !isStaleNodeRegisterIn(this.#lifecycle, nodeId, register.eventId);
+  }
+
   node(nodeId: string): NodeRemovalObservation {
     if (!this.#targets.has(nodeId)) {throw budgetExceeded();}
     const edges = this.#edges.elements().filter((key) => {
@@ -99,33 +120,47 @@ export default class BoundedNodeRemovalBasis {
     return new NodeRemovalObservation(
       new NodeRemove(nodeId, [...this.#nodes.getDots(nodeId)].sort()),
       edges.sort().map((key) => new EdgeRemove({ ...decodeEdgeKey(key), observedDots: [...this.#edges.getDots(key)].sort() })),
-      this.#properties.get(nodeId)?.size ?? 0,
+      this.visibleNodeKeys(nodeId).length,
     );
   }
 
   async #replay(journal: PatchJournalPort, frontier: ReadonlyMap<string, string>): Promise<void> {
-    let patchCount = 0;
-    let operationCount = 0;
+    const counts = { patches: 0, operations: 0 };
     for (const [writer, sha] of frontier) {
-      for await (const entry of journal.scanPatchHistory(writer, sha)) {
-        patchCount++;
-        operationCount += entry.patch.ops.length;
-        requireReplayBounds(patchCount, operationCount);
-        this.#lamport = Math.max(this.#lamport, entry.patch.lamport);
-        const context = VersionVector.from(entry.patch.context);
-        for (const [writerId] of context) { this.#chargeText(writerId); }
-        this.#context = this.#context.merge(context);
-        for (const op of entry.patch.ops) { this.#observe(op); }
-      }
+      await this.#replayWriter({ journal, writer, sha, counts });
     }
   }
 
-  #observe(op: PatchOp): void {
+  async #replayWriter(input: {
+    readonly journal: PatchJournalPort;
+    readonly writer: string;
+    readonly sha: string;
+    readonly counts: { patches: number; operations: number };
+  }): Promise<void> {
+    for await (const entry of input.journal.scanPatchHistory(input.writer, input.sha)) {
+      input.counts.patches += 1;
+      input.counts.operations += entry.patch.ops.length;
+      requireReplayBounds(input.counts.patches, input.counts.operations);
+      this.#replayEntry(entry);
+    }
+  }
+
+  #replayEntry(entry: { readonly sha: string; readonly patch: { readonly lamport: number; readonly writer: string; readonly context: VersionVector | Record<string, number>; readonly ops: readonly PatchOp[] } }): void {
+    this.#lamport = Math.max(this.#lamport, entry.patch.lamport);
+    const context = VersionVector.from(entry.patch.context);
+    for (const [writerId] of context) { this.#chargeText(writerId); }
+    this.#context = this.#context.merge(context);
+    entry.patch.ops.forEach((op, opIndex) => {
+      this.#observe(op, new EventId(entry.patch.lamport, entry.patch.writer, entry.sha, opIndex));
+    });
+  }
+
+  #observe(op: PatchOp, eventId: EventId): void {
     if (op instanceof NodeAdd || op instanceof EdgeAdd) {
       this.#context.set(op.dot.writerId, Math.max(this.#context.get(op.dot.writerId) ?? 0, op.dot.counter));
     }
-    this.#observeMembership(op);
-    this.#observePropertyName(op);
+    this.#observeMembership(op, eventId);
+    this.#observePropertyName(op, eventId);
     this.#observeOwnership(op);
   }
 
@@ -133,16 +168,28 @@ export default class BoundedNodeRemovalBasis {
     if (op instanceof ReferenceAttach && op.fact !== null) { this.#facts = this.#facts.with(op.fact); }
   }
 
-  #observeMembership(op: PatchOp): void {
+  #observeMembership(op: PatchOp, eventId: EventId): void {
     if (op instanceof NodeAdd) {
-      if (this.#targets.has(op.node)) {
-        this.#chargeText(op.node, Dot.encode(op.dot));
-        this.#nodes.add(op.node, op.dot);
-      }
+      this.#observeNodeAdd(op, eventId);
     } else if (op instanceof NodeRemove) {
-      this.#nodes.remove(this.#removedDots(op.observedDots));
+      this.#observeNodeRemove(op, eventId);
     } else {
       this.#observeEdge(op);
+    }
+  }
+
+  #observeNodeAdd(op: NodeAdd, eventId: EventId): void {
+    if (!this.#targets.has(op.node)) { return; }
+    this.#chargeText(op.node, Dot.encode(op.dot));
+    this.#nodes.add(op.node, op.dot);
+    recordNodeAdd(this.#lifecycle, op.node, eventId);
+  }
+
+  #observeNodeRemove(op: NodeRemove, eventId: EventId): void {
+    const dots = this.#removedDots(op.observedDots);
+    this.#nodes.remove(dots);
+    if (dots.size > 0 && this.#targets.has(op.node)) {
+      recordNodeRemove(this.#lifecycle, op.node, eventId);
     }
   }
 
@@ -170,14 +217,20 @@ export default class BoundedNodeRemovalBasis {
     }
   }
 
-  #observePropertyName(op: PatchOp): void {
-    if ((op instanceof PropSet || op instanceof NodePropSet) && this.#targets.has(op.node)) {
-      this.#chargeText(op.node, op.key);
-      const keys = this.#properties.get(op.node) ?? new Set<string>();
-      keys.add(op.key);
-      this.#properties.set(op.node, keys);
+  #observePropertyName(op: PatchOp, eventId: EventId): void {
+    if (!isObservedNodePropertyOp(op) || !this.#targets.has(op.node)) {
+      return;
     }
+    this.#chargeText(op.node, op.key);
+    const keys = this.#properties.get(op.node) ?? new Map<string, LWWRegister<null>>();
+    const incoming = op instanceof PropertyClear ? LWWRegister.clear(eventId) : LWWRegister.set(eventId, null);
+    keys.set(op.key, LWWRegister.max(keys.get(op.key), incoming));
+    this.#properties.set(op.node, keys);
   }
+}
+
+function isObservedNodePropertyOp(op: PatchOp): op is PropSet | NodePropSet | PropertyClear {
+  return op instanceof PropSet || op instanceof NodePropSet || op instanceof PropertyClear;
 }
 
 async function captureFrontier(fields: {

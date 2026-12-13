@@ -164,11 +164,11 @@ describe('ReferenceAttach on the wire (#819)', () => {
       .toThrow(expect.objectContaining({ code: 'E_INVALID_FULL_STATE_REFERENCES' }));
   });
 
-  it('is a type outside the v20 reader known-op sets, which differ from the current sets by ReferenceAttach only', () => {
+  it('is a type outside the v20 reader known-op sets, which differ from the current sets by ReferenceAttach and PropertyClear only', () => {
     expect(V20_RAW_KNOWN_OPS.has('ReferenceAttach')).toBe(false);
     expect(V20_CANONICAL_KNOWN_OPS.has('ReferenceAttach')).toBe(false);
-    expect(new Set([...V20_RAW_KNOWN_OPS, 'ReferenceAttach'])).toEqual(OpValidator.RAW_KNOWN_OPS);
-    expect(new Set([...V20_CANONICAL_KNOWN_OPS, 'ReferenceAttach'])).toEqual(OpValidator.CANONICAL_KNOWN_OPS);
+    expect(new Set([...V20_RAW_KNOWN_OPS, 'PropertyClear', 'ReferenceAttach'])).toEqual(OpValidator.RAW_KNOWN_OPS);
+    expect(new Set([...V20_CANONICAL_KNOWN_OPS, 'PropertyClear', 'ReferenceAttach'])).toEqual(OpValidator.CANONICAL_KNOWN_OPS);
   });
 
   it('is refused with E_PATCH_UNKNOWN_OP by a reducer that has the v20 known-op sets', () => {

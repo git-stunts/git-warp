@@ -187,7 +187,7 @@ Opening a repository separates single-principal local scripts from multi-tenant 
 
 | Method | Authority posture | Signature |
 | --- | --- | --- |
-| `Warp.openLocal(graph, options?)` | Explicitly grants local OS-process authority through an internal local `WarpAccessPort` with bounded default budgets | `Warp.openLocal(graph: string, options?: { at?: string \| GitStorage; readBudget?: ReadBudgetLimits; writeBudget?: WarpWriteBudget; logger?: LoggerPort })` |
+| `Warp.openLocal(graph, options?)` | Explicitly grants local OS-process authority through an internal local `WarpAccessPort` with bounded default budgets | `Warp.openLocal(graph: string, options?: { at?: string \| GitStorage; readBudget?: ReadBudgetLimits; writeBudget?: WarpWriteBudget; retention?: { maxTransitions?: number; maxBytes?: number }; logger?: LoggerPort })` |
 | `Warp.open(options)` | Zero implicit authority; caller MUST inject a `WarpAccessPort` that decides every write and every read | `Warp.open(options: { storage: GitStorage; graph: string; access: WarpAccessPort; logger?: LoggerPort })` |
 
 _Table 3.1. Explicit separation between local process trust and injected policy boundaries._

@@ -1,10 +1,16 @@
 import { freezeRepairHints, type RepairHint } from './ReceiptSupport.ts';
+import type ReplicaIdentity from './ReplicaIdentity.ts';
+import { resolveWriteReceiptIdentity } from './WriteReceiptIdentity.ts';
 
 /** Known not to have published. Submitting the intent again is a new attempt, and the caller's decision. */
 export default class UnpublishedWriteReceipt {
   readonly operation: 'write' = 'write';
+  readonly publicationStatus: 'unpublished' = 'unpublished';
   readonly graph: string;
   readonly writer: string;
+  readonly actor: string;
+  readonly replica: string | null;
+  readonly writerIdentity: ReplicaIdentity | null;
   /**
    * The policy-safe reason, such as `stale-predecessor`. A denial reads `access-denied: <its cause>`.
    * An unavailable store at the basis-open, premise-read, attempt-journal or custody-support step
@@ -21,11 +27,18 @@ export default class UnpublishedWriteReceipt {
   constructor(fields: {
     readonly graph: string;
     readonly writer: string;
+    readonly actor?: string;
+    readonly replica?: string | null;
+    readonly writerIdentity?: ReplicaIdentity | null;
     readonly cause: string;
     readonly repairHints?: readonly RepairHint[];
   }) {
     this.graph = fields.graph;
     this.writer = fields.writer;
+    const identity = resolveWriteReceiptIdentity(fields);
+    this.writerIdentity = identity.writerIdentity;
+    this.actor = identity.actor;
+    this.replica = identity.replica;
     this.cause = fields.cause;
     this.repairHints = freezeRepairHints(fields.repairHints ?? []);
     Object.freeze(this);

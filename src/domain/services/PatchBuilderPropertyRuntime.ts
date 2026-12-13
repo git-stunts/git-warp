@@ -8,6 +8,7 @@ import NodePropertyWriteIntent from '../graph/NodePropertyWriteIntent.ts';
 import type AssetHandle from '../storage/AssetHandle.ts';
 import EdgePropSet from '../types/ops/EdgePropSet.ts';
 import NodePropSet from '../types/ops/NodePropSet.ts';
+import PropertyClear from '../types/ops/PropertyClear.ts';
 import type { PatchOp } from '../types/ops/unions.ts';
 import PatchError from '../errors/PatchError.ts';
 import {
@@ -83,6 +84,14 @@ export default class PatchBuilderPropertyRuntime {
       requirePatchPropertyValue(value)
     );
     this.#lowerNodePropertyIntent(intent);
+  }
+
+  clearNodeProperty(nodeId: string, key: string): void {
+    assertNoReservedBytes(nodeId, 'nodeId');
+    assertNoReservedBytes(key, 'key');
+    this.#options.ops.push(new PropertyClear(nodeId, key));
+    this.#options.observedOperands.add(nodeId);
+    this.#options.writes.add(nodeId);
   }
 
   setEdgeProperty<T>(input: EdgePropertyInput<T>): void {

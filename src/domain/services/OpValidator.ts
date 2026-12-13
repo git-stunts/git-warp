@@ -40,16 +40,16 @@ export default class OpValidator {
    */
   static readonly RAW_KNOWN_OPS: ReadonlySet<string> = new Set([
     'NodeAdd', 'NodeRemove', 'EdgeAdd', 'EdgeRemove',
-    'PropSet', 'BlobValue', 'ReferenceAttach',
+    'PropSet', 'PropertyClear', 'BlobValue', 'ReferenceAttach',
   ]);
 
   /**
-   * Known canonical (internal) op types. Includes the 6 raw types
+   * Known canonical (internal) op types. Includes the raw types
    * plus the ADR-1 canonical split types `NodePropSet` and `EdgePropSet`.
    */
   static readonly CANONICAL_KNOWN_OPS: ReadonlySet<string> = new Set([
     'NodeAdd', 'NodeRemove', 'EdgeAdd', 'EdgeRemove',
-    'PropSet', 'NodePropSet', 'EdgePropSet', 'BlobValue', 'ReferenceAttach',
+    'PropSet', 'NodePropSet', 'EdgePropSet', 'PropertyClear', 'BlobValue', 'ReferenceAttach',
   ]);
 
   /**

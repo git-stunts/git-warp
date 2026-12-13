@@ -88,7 +88,7 @@ export function requireRegisters(
     if (!isPropValue(register.value)) {
       throw new ConeRecordError('Cone record property registers must carry a property value', { context: { key } });
     }
-    return [key, new LWWRegister(register.eventId, copyPropValue(register.value))];
+    return [key, new LWWRegister(register.eventId, copyPropValue(register.value), register.cleared)];
   }));
 }
 

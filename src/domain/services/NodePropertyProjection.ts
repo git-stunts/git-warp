@@ -103,7 +103,7 @@ function nodePropertyRecordForRegister(
   register: LWWRegister<PropValue>,
 ): VisibleNodePropertyRecord | null {
   const keyParts = decodeVisibleNodePropertyKey(encodedKey);
-  if (keyParts === null || state.isStaleNodeRegister(keyParts.nodeId, register)) {
+  if (keyParts === null || register.cleared || state.isStaleNodeRegister(keyParts.nodeId, register)) {
     return null;
   }
   const owner = state.getNodeRecord(keyParts.nodeId);
@@ -128,7 +128,7 @@ function nodePropertyRecordForOwnerRegister(
   if (keyParts === null || keyParts.nodeId !== owner.id.toString()) {
     return null;
   }
-  if (state.isStaleNodeRegister(keyParts.nodeId, register)) {
+  if (register.cleared || state.isStaleNodeRegister(keyParts.nodeId, register)) {
     return null;
   }
   return new VisibleNodePropertyRecord({

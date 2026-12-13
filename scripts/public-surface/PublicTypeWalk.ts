@@ -1,4 +1,4 @@
-import { relative } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import forbiddenPublicNouns from './ForbiddenPublicNoun.ts';
 import SurfaceFinding from './SurfaceFinding.ts';
@@ -18,6 +18,7 @@ const PRIMITIVE_TYPE_FLAGS = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike
 export default class PublicTypeWalk {
   private readonly checker: ts.TypeChecker;
   private readonly program: ts.Program;
+  private readonly libraryDirectory: string;
   private readonly scope: readonly string[];
   private readonly coordinates: ReadonlySet<ts.Symbol>;
   private readonly visited = new Set<ts.Type>();
@@ -30,6 +31,7 @@ export default class PublicTypeWalk {
   constructor(program: ts.Program, scope: readonly string[], coordinates: ReadonlySet<ts.Symbol>) {
     this.program = program;
     this.checker = program.getTypeChecker();
+    this.libraryDirectory = resolve(dirname(ts.getDefaultLibFilePath(program.getCompilerOptions())));
     this.scope = Object.freeze([...scope]);
     this.coordinates = coordinates;
   }
@@ -120,21 +122,39 @@ export default class PublicTypeWalk {
 
   private intrinsic(type: ts.Type): boolean {
     if ((type.flags & PRIMITIVE_TYPE_FLAGS) !== 0) return true;
-    const declarations = type.getSymbol()?.getDeclarations() ?? [];
-    return declarations.length > 0 && declarations.every((declaration) => {
-      const source = declaration.getSourceFile();
-      return this.program.isSourceFileDefaultLibrary(source);
-    });
+    return this.defaultLibrarySymbol(type.getSymbol());
+  }
+
+  private defaultLibrarySymbol(symbol: ts.Symbol | undefined): boolean {
+    const declarations = symbol?.getDeclarations() ?? [];
+    return declarations.length > 0 && declarations.every((declaration) =>
+      this.isDefaultLibrarySource(declaration.getSourceFile()));
+  }
+
+  private isDefaultLibrarySource(source: ts.SourceFile): boolean {
+    return this.program.isSourceFileDefaultLibrary(source)
+      && resolve(dirname(source.fileName)) === this.libraryDirectory;
   }
 
   private walkMembers(type: ts.Type, path: string): void {
     for (const property of publicMembers(type)) {
       const declaration = property.valueDeclaration ?? firstDeclaration(property);
       if (declaration === undefined) continue;
+      const memberType = this.checker.getTypeOfSymbolAtLocation(property, declaration);
+      if (this.isUnchangedDefaultLibraryMember(property, declaration, memberType)) continue;
       const route = `${path}.${property.getName()}`;
       this.checkName(property.getName(), route, declaration);
-      this.walk(this.checker.getTypeOfSymbolAtLocation(property, declaration), route);
+      this.walk(memberType, route);
     }
+  }
+
+  private isUnchangedDefaultLibraryMember(
+    property: ts.Symbol,
+    declaration: ts.Declaration,
+    memberType: ts.Type,
+  ): boolean {
+    return this.defaultLibrarySymbol(property)
+      && memberType === this.checker.getTypeAtLocation(declaration);
   }
 
   private walkSignatures(type: ts.Type, path: string): void {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../../../advanced.ts';
+import Intent from '../../../../../src/domain/api/Intent.ts';
 import LiveGraphReference from '../../../../../src/domain/graph/reference/LiveGraphReference.ts';
 import IntentSequence from '../../../../../src/domain/api/IntentSequence.ts';
 import UnpublishedWriteReceipt from '../../../../../src/domain/api/UnpublishedWriteReceipt.ts';
@@ -272,5 +273,32 @@ describe('ConeWriteLowering at the writer limit (#1075)', () => {
   it('refuses a limit that is not a count', () => {
     expect(() => new WriterFrontierLimit(-1)).toThrow('count');
     expect(() => new WriterFrontierLimit(0.5)).toThrow('count');
+  });
+
+  it('lowers canonical intents, rejects standalone empty patchNode, and enforces work budget (#1451)', async () => {
+    const createReq = {
+      writer: 'alice',
+      grant: GRANT,
+      sequence: IntentSequence.from([
+        Intent.createNode('task:1', { title: 'One', drop: 'old' }),
+        Intent.putNode('task:1', { title: 'Two' }),
+        Intent.patchNode('task:1', { title: Intent.unset() }),
+        Intent.link('task:1', 'rel', 'task:2'),
+      ]),
+    };
+    await expect(lowering({}).lower(createReq)).resolves.toBeInstanceOf(LoweredConeWrite);
+
+    const unlinkReq = { writer: 'alice', grant: GRANT, sequence: IntentSequence.from(Intent.unlink('task:1', 'rel', 'task:2')) };
+    expect(causeOf(await lowering({}).lower(unlinkReq))).toBe('git-warp.write.entity-not-found');
+
+    const emptyPatchBuilder = builder();
+    vi.spyOn(emptyPatchBuilder, 'prepareConeWriteBasis').mockResolvedValue(undefined);
+    vi.spyOn(emptyPatchBuilder, 'patchNode').mockImplementation(() => emptyPatchBuilder);
+    const emptyPatchReq = { writer: 'alice', grant: GRANT, sequence: IntentSequence.from(Intent.patchNode('task:1', {})) };
+    expect(causeOf(await lowering({ patch: emptyPatchBuilder }).lower(emptyPatchReq))).toBe('git-warp.write.empty-patch');
+
+    const tightGrant = new WarpWriteGrant({ authority: 'a', budget: { records: 9, bytes: 9999, work: 1 } });
+    const overWorkReq = { writer: 'alice', grant: tightGrant, sequence: IntentSequence.from(Intent.createNode('task:big', { a: 1, b: 2 })) };
+    expect(causeOf(await lowering({}).lower(overWorkReq))).toBe('budget-exhausted');
   });
 });

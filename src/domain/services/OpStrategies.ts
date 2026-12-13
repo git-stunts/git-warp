@@ -311,6 +311,30 @@ class PropSetStrategy extends OpStrategy {
   }
 }
 
+class PropertyClearStrategy extends OpStrategy {
+  readonly receiptName = 'PropertyClear';
+  validate(op: OpLike): void { // nosemgrep: ts-no-like-types -- 0025C
+    OpValidator.assertString(op, 'node');
+    OpValidator.assertString(op, 'key');
+  }
+  mutate(state: WarpState, op: OpLike, eventId: EventId): void { // nosemgrep: ts-no-like-types -- 0025C
+    state.clearPropLWW(encodePropKey(op.node as string, op.key as string), eventId);
+  }
+  outcome(state: WarpState, op: OpLike, eventId: EventId): OpOutcomeResult { // nosemgrep: ts-no-like-types -- 0025C
+    return ReceiptBuilder.propSetOutcome(state, { node: op.node as string, key: op.key as string }, eventId);
+  }
+  snapshot(state: WarpState, op: OpLike): SnapshotBeforeOp { // nosemgrep: ts-no-like-types -- 0025C
+    return OpStrategy._snapshotProp(state, encodePropKey(op.node as string, op.key as string));
+  }
+  accumulate(diff: MutablePatchDiff, state: WarpState, op: OpLike, before: SnapshotBeforeOp): void { // nosemgrep: ts-no-like-types -- 0025C
+    OpStrategy._accumulatePropDiff(diff, state, {
+      nodeId: op.node as string,
+      key: op.key as string,
+      before,
+    });
+  }
+}
+
 class BlobValueStrategy extends OpStrategy {
   readonly receiptName = 'BlobValue';
   validate(_op: OpLike): void { /* forward-compat: no structural check */ } // nosemgrep: ts-no-like-types -- 0025C
@@ -357,6 +381,7 @@ export const OP_STRATEGIES: ReadonlyMap<string, OpStrategy> = sealRegistry(new M
   ['NodePropSet', new NodePropSetStrategy()],
   ['EdgePropSet', new EdgePropSetStrategy()],
   ['PropSet', new PropSetStrategy()],
+  ['PropertyClear', new PropertyClearStrategy()],
   ['BlobValue', new BlobValueStrategy()],
   ['ReferenceAttach', new ReferenceAttachStrategy()],
 ]));

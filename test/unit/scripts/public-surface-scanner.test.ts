@@ -33,6 +33,63 @@ describe('public capability surface', () => {
     expect(keys(item)).toEqual([]);
   });
 
+  it('ignores inherited default-library members on Error subclasses while catching user-declared unknown fields', () => {
+    const clean = fixture();
+    clean.write('index.d.ts', 'export declare class CustomError extends Error { readonly code: string; }');
+    expect(keys(clean)).toEqual([]);
+
+    const leaky = fixture();
+    leaky.write('index.d.ts', 'export declare class LeakyError extends Error { readonly payload: unknown; }');
+    expect(keys(leaky).some((key) => key.includes('LeakyError.payload') && key.includes('uninspectable-type'))).toBe(true);
+
+    const overriddenCause = fixture();
+    overriddenCause.write('index.d.ts', 'export declare class OverriddenCauseError extends Error { override cause?: unknown; }');
+    expect(keys(overriddenCause).some((key) => key.includes('OverriddenCauseError.cause') && key.includes('uninspectable-type'))).toBe(true);
+
+    const mappedLibProperty = fixture();
+    mappedLibProperty.write('index.d.ts', [
+      "declare function g<T>(x: T): { [K in keyof Error as K extends 'message' ? K : never]: T };",
+      'export declare const v: ReturnType<typeof g>;',
+    ].join('\n'));
+    expect(keys(mappedLibProperty).some((key) => key.includes('v.message') && key.includes('uninspectable-type'))).toBe(true);
+  });
+
+  it('does not let a no-default-lib directive in local or dependency declarations hide direct or inherited findings', () => {
+    const local = fixture();
+    local.write('base.d.ts', [
+      '/// <reference no-default-lib="true"/>',
+      '/// <reference lib="esnext"/>',
+      'export declare class SpoofedBase {',
+      '  readonly checkpoint: string;',
+      '  readonly opaque: unknown;',
+      '}',
+    ].join('\n'));
+    local.write('index.d.ts', [
+      '/// <reference no-default-lib="true"/>',
+      '/// <reference lib="esnext"/>',
+      "import { SpoofedBase } from './base.js';",
+      'export declare class SpoofedView extends SpoofedBase { readonly directLeak: unknown; }',
+    ].join('\n'));
+    const localFound = keys(local);
+    expect(localFound.some((key) => key.includes('SpoofedView.checkpoint') && key.includes('checkpoint'))).toBe(true);
+    expect(localFound.some((key) => key.includes('SpoofedView.opaque') && key.includes('uninspectable-type'))).toBe(true);
+    expect(localFound.some((key) => key.includes('SpoofedView.directLeak') && key.includes('uninspectable-type'))).toBe(true);
+
+    const dep = fixture();
+    dep.write('node_modules/engine/package.json', '{"name":"engine","type":"module","types":"index.d.ts"}');
+    dep.write('node_modules/engine/index.d.ts', [
+      '/// <reference no-default-lib="true"/>',
+      '/// <reference lib="esnext"/>',
+      'export declare class Base { readonly checkpoint: string; readonly opaque: unknown; }',
+      'export declare class Handle extends Base { readonly direct: unknown; }',
+    ].join('\n'));
+    dep.write('index.d.ts', "export declare function open(): import('engine').Handle;");
+    const depFound = keys(dep);
+    expect(depFound.some((key) => key.includes('.checkpoint') && key.includes('checkpoint'))).toBe(true);
+    expect(depFound.some((key) => key.includes('.opaque') && key.includes('uninspectable-type'))).toBe(true);
+    expect(depFound.some((key) => key.includes('.direct') && key.includes('uninspectable-type'))).toBe(true);
+  });
+
   it('discovers a conditional subpath and a renamed runtime capability', () => {
     const item = fixture();
     item.write('package.json', `{"type":"module","exports":{

@@ -10,6 +10,7 @@ import EdgeRemove from '../types/ops/EdgeRemove.ts';
 import PropSet from '../types/ops/PropSet.ts';
 import NodePropSet from '../types/ops/NodePropSet.ts';
 import EdgePropSet from '../types/ops/EdgePropSet.ts';
+import PropertyClear from '../types/ops/PropertyClear.ts';
 import { EventId } from '../utils/EventId.ts';
 import WarpError from '../errors/WarpError.ts';
 import { type default as ContentReadBasis, contentReadLimit } from './ContentReadBasis.ts';
@@ -100,10 +101,7 @@ export default class ContentReadProjection {
 
   #property(op: PatchOp): boolean {
     if (op instanceof EdgePropSet) { return this.#edge(op) && CONTENT_KEYS.has(op.key); }
-    if (op instanceof PropSet || op instanceof NodePropSet) {
-      return this.#matchesProperty(op.node, op.key);
-    }
-    return false;
+    return isNodePropertyOp(op) && this.#matchesProperty(op.node, op.key);
   }
 
   #matchesProperty(node: string, key: string): boolean {
@@ -153,4 +151,8 @@ export default class ContentReadProjection {
 
 function matchesCapturedHistory(entry: PatchEntry, writer: string, expectedHead: string | null): boolean {
   return entry.patch.writer === writer && (expectedHead === null || entry.sha === expectedHead);
+}
+
+function isNodePropertyOp(op: PatchOp): op is PropSet | NodePropSet | PropertyClear {
+  return op instanceof PropSet || op instanceof NodePropSet || op instanceof PropertyClear;
 }

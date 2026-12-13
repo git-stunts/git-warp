@@ -27,6 +27,7 @@ import NodeAdd from '../types/ops/NodeAdd.ts';
 import NodePropSet from '../types/ops/NodePropSet.ts';
 import NodeRemove from '../types/ops/NodeRemove.ts';
 import PropSet from '../types/ops/PropSet.ts';
+import PropertyClear from '../types/ops/PropertyClear.ts';
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import type { CanonicalPatchOp, PatchOp } from '../types/ops/unions.ts';
 import type { OpLike } from './OpLike.ts'; // nosemgrep: ts-no-like-types -- 0025C
@@ -40,6 +41,7 @@ const RUNTIME_OP_CLASSES = [
   PropSet,
   NodePropSet,
   EdgePropSet,
+  PropertyClear,
   BlobValue,
   ReferenceAttach,
 ];
@@ -193,6 +195,13 @@ function hydrateNodePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-ty
   return new NodePropSet(rawOp.node, rawOp.key, rawOp.value);
 }
 
+function hydratePropertyClear(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-types -- 0025C
+  return new PropertyClear(
+    expectString(rawOp.node, rawOp.type, 'node'),
+    expectString(rawOp.key, rawOp.type, 'key'),
+  );
+}
+
 function hydrateEdgePropSet(rawOp: OpLike): OpLike { // nosemgrep: ts-no-like-types -- 0025C
   if (!hasEdgePropIdentity(rawOp)) {
     return rawOp;
@@ -233,6 +242,7 @@ const HYDRATORS: ReadonlyMap<string, (rawOp: OpLike) => OpLike> = Object.freeze(
   ['PropSet', hydratePropSet],
   ['NodePropSet', hydrateNodePropSet],
   ['EdgePropSet', hydrateEdgePropSet],
+  ['PropertyClear', hydratePropertyClear],
   ['BlobValue', hydrateBlobValue],
   ['ReferenceAttach', refuseUnhydratedReferenceAttach],
 ]));

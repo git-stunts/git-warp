@@ -1,6 +1,7 @@
 import VersionVector from '../crdt/VersionVector.ts';
 import { Dot } from '../crdt/Dot.ts';
 import PatchError from '../errors/PatchError.ts';
+import type LogFields from '../types/log/LogFields.ts';
 import Patch from '../types/Patch.ts';
 import type { PatchOp } from '../types/ops/unions.ts';
 import type EntityAdmissionBoundary from '../types/EntityAdmissionBoundary.ts';
@@ -24,12 +25,13 @@ const OP_NORMALIZERS = Object.freeze({
   NodePropSet: normalizeDecodedNodePropSet,
   NodeRemove: normalizeDecodedNodeRemove,
   PropSet: normalizeDecodedPropSet,
+  PropertyClear: normalizeDecodedPropertyClear,
   ReferenceAttach: normalizeDecodedReferenceAttach,
 });
 
 type DecodedOpType = keyof typeof OP_NORMALIZERS;
 
-function failPatch(message: string, context?: DecodedRecord): never {
+function failPatch(message: string, context?: LogFields): never {
   throw new PatchError(message, context === undefined ? undefined : { context });
 }
 
@@ -274,6 +276,16 @@ function normalizeDecodedPropSet(record: DecodedRecord): OpLike { // nosemgrep: 
     ...(node !== undefined ? { node } : {}),
     ...(key !== undefined ? { key } : {}),
     value: record['value'],
+  };
+}
+
+function normalizeDecodedPropertyClear(record: DecodedRecord): OpLike { // nosemgrep: ts-no-like-types -- 0025C
+  const node = readOptionalString(record, 'node');
+  const key = readOptionalString(record, 'key');
+  return {
+    type: 'PropertyClear',
+    ...(node !== undefined ? { node } : {}),
+    ...(key !== undefined ? { key } : {}),
   };
 }
 

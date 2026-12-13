@@ -442,7 +442,7 @@ describe('TickReceipt', () => {
   // Constants
   // -----------------------------------------------------------------------
   describe('constants', () => {
-    it('exports the nine valid op types', () => {
+    it('exports the ten valid op types', () => {
       expect(OP_TYPES).toEqual([
         'NodeAdd',
         'NodeTombstone',
@@ -451,6 +451,7 @@ describe('TickReceipt', () => {
         'PropSet',
         'NodePropSet',
         'EdgePropSet',
+        'PropertyClear',
         'BlobValue',
         'ReferenceAttach',
       ]);

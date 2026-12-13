@@ -9,6 +9,7 @@ import EdgeRemove from '../../../../src/domain/types/ops/EdgeRemove.ts';
 import PropSet from '../../../../src/domain/types/ops/PropSet.ts';
 import NodePropSet from '../../../../src/domain/types/ops/NodePropSet.ts';
 import EdgePropSet from '../../../../src/domain/types/ops/EdgePropSet.ts';
+import PropertyClear from '../../../../src/domain/types/ops/PropertyClear.ts';
 import BlobValue from '../../../../src/domain/types/ops/BlobValue.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import Patch from '../../../../src/domain/types/Patch.ts';
@@ -129,4 +130,13 @@ it('refuses a whole patch with an owned graph reference while the gate is closed
   const { journal, basis } = fixture([mixed, added]);
   const opened = await new ContentReadProjection(OWNER, OPEN_ADMISSION).read(journal, basis);
   expect(opened?.payload.handle.toString()).toBe('refused-handle');
+});
+
+it('returns null when PropertyClear clears the node _content register (#1451, F-5)', async () => {
+  const attached = entry([
+    new NodeAdd('n', new Dot('alice', 1)),
+    new NodePropSet('n', '_content', 'asset:abc'),
+  ], 'a001', 1);
+  const cleared = entry([new PropertyClear('n', '_content')], HEAD, 2);
+  expect(await read([cleared, attached])).toBeNull();
 });

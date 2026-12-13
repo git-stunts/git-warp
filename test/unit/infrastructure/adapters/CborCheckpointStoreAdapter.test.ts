@@ -2,7 +2,7 @@ import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../src/domain/services/s
 import { describe, expect, it, vi } from 'vitest';
 import { RetentionWitness } from '@git-stunts/git-cas';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
-import type { LWWRegister } from '../../../../src/domain/crdt/LWW.ts';
+import { LWWRegister } from '../../../../src/domain/crdt/LWW.ts';
 import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import ReferenceState from '../../../../src/domain/graph/reference/ReferenceState.ts';
@@ -58,10 +58,7 @@ function createState(): WarpState {
   const edgeAlive = ORSet.empty();
   edgeAlive.add('user:alice\0user:bob\0knows', Dot.create('w1', 3));
   const prop = new Map<string, LWWRegister<PropValue>>();
-  prop.set('user:alice\0name', {
-    eventId: new EventId(1, 'w1', 'a'.repeat(40), 0),
-    value: 'Alice',
-  });
+  prop.set('user:alice\0name', LWWRegister.set(new EventId(1, 'w1', 'a'.repeat(40), 0), 'Alice'));
   const observedFrontier = VersionVector.empty();
   observedFrontier.set('w1', 3);
   return new WarpState({ nodeAlive, edgeAlive, prop, observedFrontier, references: ReferenceState.empty() });

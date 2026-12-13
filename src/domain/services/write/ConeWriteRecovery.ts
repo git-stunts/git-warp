@@ -1,4 +1,5 @@
 import type WriteAttemptJournalPort from '../../../ports/WriteAttemptJournalPort.ts';
+import type { WriteAttemptOwnerFilter } from '../../../ports/WriteAttemptJournalPort.ts';
 import type { WriteReceipt } from '../../api/WriteReceipt.ts';
 import IndeterminateWriteReceipt from '../../api/IndeterminateWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../api/UnpublishedWriteReceipt.ts';
@@ -157,27 +158,28 @@ export default class ConeWriteRecovery {
    * Ownership is checked before any refusal, so another writer's record in an unreadable layout also answers null.
    * A record that names no writer this build can read cannot be proved foreign, so it refuses every writer.
    */
-  async reconcile(writer: string, attemptText: string): Promise<WriteReceipt | null> {
+  async reconcile(owner: WriteAttemptOwnerFilter, attemptText: string): Promise<WriteReceipt | null> {
+    const matches = toOwnerMatcher(owner);
     const attemptId = new ObservationAttemptId(attemptText);
     const finalized = await this.#journal.readOutcome(attemptId);
     if (finalized !== null) {
-      return await this.#finalAnswer(writer, finalized);
+      return await this.#finalAnswer(matches, finalized);
     }
-    const record = await this.#ownRecord(writer, attemptId);
-    return record === null ? await this.#finalizedMeanwhile(writer, attemptId) : await this.#pendingAnswer(record);
+    const record = await this.#ownRecord(matches, attemptId);
+    return record === null ? await this.#finalizedMeanwhile(matches, attemptId) : await this.#pendingAnswer(record);
   }
 
   /**
    * A finalization swaps the ledger first and removes the pending record after, so a record gone
    * since the ledger read may have been finalized in between: the ledger is read again before null.
    */
-  async #finalizedMeanwhile(writer: string, attemptId: ObservationAttemptId): Promise<WriteReceipt | null> {
+  async #finalizedMeanwhile(matches: (writerId: string) => boolean, attemptId: ObservationAttemptId): Promise<WriteReceipt | null> {
     const finalized = await this.#journal.readOutcome(attemptId);
-    return finalized === null ? null : await this.#finalAnswer(writer, finalized);
+    return finalized === null ? null : await this.#finalAnswer(matches, finalized);
   }
 
-  async #finalAnswer(writer: string, finalized: FinalizedWriteAttempt): Promise<WriteReceipt | null> {
-    return finalized.writer === writer ? await this.#answered(finalized) : null;
+  async #finalAnswer(matches: (writerId: string) => boolean, finalized: FinalizedWriteAttempt): Promise<WriteReceipt | null> {
+    return matches(finalized.writer) ? await this.#answered(finalized) : null;
   }
 
   async #pendingAnswer(record: WriteAttemptRecord): Promise<WriteReceipt> {
@@ -192,8 +194,8 @@ export default class ConeWriteRecovery {
    * One writer's attempts that `reconcile` can answer: pending ones in attempt-id order, then retained
    * finalized ones in finalization order. Listing changes nothing, so it never ages an outcome.
    */
-  async attempts(writer: string): Promise<readonly string[]> {
-    return await this.#journal.attemptsOf(writer);
+  async attempts(owner: WriteAttemptOwnerFilter): Promise<readonly string[]> {
+    return await this.#journal.attemptsOf(owner);
   }
 
   /**
@@ -253,11 +255,11 @@ export default class ConeWriteRecovery {
     }
   }
 
-  async #ownRecord(writer: string, attemptId: ObservationAttemptId): Promise<WriteAttemptRecord | null> {
+  async #ownRecord(matches: (writerId: string) => boolean, attemptId: ObservationAttemptId): Promise<WriteAttemptRecord | null> {
     try {
-      return ownedBy(await this.#journal.read(attemptId), writer);
+      return ownedBy(await this.#journal.read(attemptId), matches);
     } catch (error) {
-      if (error instanceof UnsupportedWriteAttemptLayoutError && error.writer !== null && error.writer !== writer) {
+      if (error instanceof UnsupportedWriteAttemptLayoutError && error.writer !== null && !matches(error.writer)) {
         return null;
       }
       throw error;
@@ -466,6 +468,10 @@ export default class ConeWriteRecovery {
   }
 }
 
-function ownedBy(record: WriteAttemptRecord | null, writer: string): WriteAttemptRecord | null {
-  return record?.premise.writerId === writer ? record : null;
+function toOwnerMatcher(owner: WriteAttemptOwnerFilter): (writerId: string) => boolean {
+  return typeof owner === 'string' ? (writerId) => writerId === owner : owner;
+}
+
+function ownedBy(record: WriteAttemptRecord | null, matches: (writerId: string) => boolean): WriteAttemptRecord | null {
+  return record !== null && matches(record.premise.writerId) ? record : null;
 }
