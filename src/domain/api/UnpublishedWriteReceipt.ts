@@ -3,6 +3,7 @@ import { freezeRepairHints, type RepairHint } from './ReceiptSupport.ts';
 /** Known not to have published. Submitting the intent again is a new attempt, and the caller's decision. */
 export default class UnpublishedWriteReceipt {
   readonly operation: 'write' = 'write';
+  readonly publicationStatus: 'unpublished' = 'unpublished';
   readonly graph: string;
   readonly writer: string;
   /**

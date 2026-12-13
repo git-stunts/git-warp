@@ -186,9 +186,10 @@ describe('GitCasObservationCustodyAdapter', () => {
   });
 
   it.each([
-    ['a string', 'ledger offline', 'ledger offline'],
-    ['nothing', undefined, 'undefined'],
-  ])('keeps a store failure that is %s inside an Error, so the retention rejection can be built', async (_, thrown, described) => {
+    ['a string', 'ledger offline', 'ledger offline', 'ledger offline'],
+    ['nothing', undefined, 'undefined', undefined],
+    ['a plain object', { detail: 'offline' }, 'object', 'object'],
+  ])('keeps a store failure that is %s inside an Error, so the retention rejection can be built', async (_, thrown, described, recorded) => {
     // git-cas never gives this; the fake breaks the declared type on purpose.
     const held: object = { thrown };
     const failing: ObservationReservations = {
@@ -201,7 +202,7 @@ describe('GitCasObservationCustodyAdapter', () => {
 
     const rejection = new RetentionStoreOpenError(failure);
 
-    expect(rejection.cause instanceof WarpError ? rejection.cause.context : 'not a WarpError').toEqual({ thrown });
+    expect(rejection.cause instanceof WarpError ? rejection.cause.context : 'not a WarpError').toEqual({ thrown: recorded });
     expect(rejection.message).toBe(`This graph's retention store did not open: the store could not answer (The reservation store failed with a value that is not an Error: ${described})`);
   });
 

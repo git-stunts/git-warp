@@ -1,3 +1,5 @@
+import type LogFields from '../types/log/LogFields.ts';
+
 /**
  * Base error class for all WARP domain errors.
  *
@@ -8,12 +10,12 @@
 
 export interface WarpErrorOptions {
   readonly code?: string;
-  readonly context?: Record<string, unknown>; // nosemgrep: ts-no-record-string-unknown-outside-adapters -- 0025B; nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+  readonly context?: LogFields;
 }
 
 export default class WarpError extends Error {
   readonly code: string;
-  readonly context: Record<string, unknown>; // nosemgrep: ts-no-record-string-unknown-outside-adapters -- 0025B; nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+  readonly context: LogFields;
 
   constructor(message: string, defaultCode: string, options: WarpErrorOptions | null = {}) {
     super(message);

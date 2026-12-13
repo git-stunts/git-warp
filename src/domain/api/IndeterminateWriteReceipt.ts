@@ -7,6 +7,8 @@ import type WritePublication from './WritePublication.ts';
  */
 export default class IndeterminateWriteReceipt {
   readonly operation: 'write' = 'write';
+  /** `'published'` when `publication` is chain-verified; `'unknown'` otherwise. */
+  readonly publicationStatus: 'published' | 'unknown';
   readonly graph: string;
   readonly writer: string;
   /** Opaque evidence naming the attempt. */
@@ -35,6 +37,7 @@ export default class IndeterminateWriteReceipt {
     this.attempt = fields.attempt;
     this.requirement = fields.requirement;
     this.publication = fields.publication ?? null;
+    this.publicationStatus = this.publication === null ? 'unknown' : 'published';
     Object.freeze(this);
   }
 }

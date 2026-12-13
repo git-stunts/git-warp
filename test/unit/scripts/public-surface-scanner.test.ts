@@ -33,6 +33,20 @@ describe('public capability surface', () => {
     expect(keys(item)).toEqual([]);
   });
 
+  it('ignores inherited default-library members on Error subclasses while catching user-declared unknown fields', () => {
+    const clean = fixture();
+    clean.write('index.d.ts', 'export declare class CustomError extends Error { readonly code: string; }');
+    expect(keys(clean)).toEqual([]);
+
+    const leaky = fixture();
+    leaky.write('index.d.ts', 'export declare class LeakyError extends Error { readonly payload: unknown; }');
+    expect(keys(leaky).some((key) => key.includes('LeakyError.payload') && key.includes('uninspectable-type'))).toBe(true);
+
+    const overriddenCause = fixture();
+    overriddenCause.write('index.d.ts', 'export declare class OverriddenCauseError extends Error { override cause?: unknown; }');
+    expect(keys(overriddenCause).some((key) => key.includes('OverriddenCauseError.cause') && key.includes('uninspectable-type'))).toBe(true);
+  });
+
   it('discovers a conditional subpath and a renamed runtime capability', () => {
     const item = fixture();
     item.write('package.json', `{"type":"module","exports":{

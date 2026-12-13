@@ -120,15 +120,18 @@ export default class PublicTypeWalk {
 
   private intrinsic(type: ts.Type): boolean {
     if ((type.flags & PRIMITIVE_TYPE_FLAGS) !== 0) return true;
-    const declarations = type.getSymbol()?.getDeclarations() ?? [];
-    return declarations.length > 0 && declarations.every((declaration) => {
-      const source = declaration.getSourceFile();
-      return this.program.isSourceFileDefaultLibrary(source);
-    });
+    return this.defaultLibrarySymbol(type.getSymbol());
+  }
+
+  private defaultLibrarySymbol(symbol: ts.Symbol | undefined): boolean {
+    const declarations = symbol?.getDeclarations() ?? [];
+    return declarations.length > 0 && declarations.every((declaration) =>
+      this.program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
   }
 
   private walkMembers(type: ts.Type, path: string): void {
     for (const property of publicMembers(type)) {
+      if (this.defaultLibrarySymbol(property)) continue;
       const declaration = property.valueDeclaration ?? firstDeclaration(property);
       if (declaration === undefined) continue;
       const route = `${path}.${property.getName()}`;

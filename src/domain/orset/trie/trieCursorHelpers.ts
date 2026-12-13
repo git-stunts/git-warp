@@ -42,9 +42,10 @@ export function validateElement(element: string): void {
 
 export function validateDot(dot: Dot): void {
   if (!isWellFormedDot(dot)) {
+    const label = dot === null || dot === undefined ? String(dot) : `${String(dot.writerId)}:${String(dot.counter)}`;
     throw new TrieCursorError(
       "TrieCursor dot must be {writerId: non-empty string, counter: positive integer}",
-      { code: "E_TRIE_CURSOR_INPUT", context: { dot } },
+      { code: "E_TRIE_CURSOR_INPUT", context: { dot: label } },
     );
   }
 }

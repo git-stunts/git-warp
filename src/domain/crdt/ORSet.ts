@@ -38,6 +38,13 @@ import CrdtError from '../errors/CrdtError.ts';
 
 import type VersionVector from './VersionVector.ts';
 
+function describeInvalidDot(dot: Dot): string {
+  if (dot === null || dot === undefined) {
+    return String(dot);
+  }
+  return `${String(dot.writerId)}:${String(dot.counter)}`;
+}
+
 /**
  * Throws if the dot is not a well-formed {writerId: string, counter: integer}.
  */
@@ -45,7 +52,7 @@ function _assertValidDot(dot: Dot): void {
   if (dot === null || dot === undefined || typeof dot.writerId !== 'string' || !Number.isInteger(dot.counter)) {
     throw new CrdtError('ORSet.add: invalid dot -- expected {writerId: string, counter: integer}', {
       code: 'E_CRDT_MALFORMED',
-      context: { dot },
+      context: { dot: describeInvalidDot(dot) },
     });
   }
 }

@@ -5,6 +5,7 @@ import type WritePublication from './WritePublication.ts';
 /** Published, but its retention did not complete. This is not an unapplied write: do not submit it again. */
 export default class UnretainedWriteReceipt {
   readonly operation: 'write' = 'write';
+  readonly publicationStatus: 'published' = 'published';
   readonly graph: string;
   readonly writer: string;
   readonly outcome: WriteAdmission;

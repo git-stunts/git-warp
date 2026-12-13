@@ -211,18 +211,20 @@ describe('WarpObstructionError (#1453)', () => {
     expect(readRefusedError.publicationStatus).toBeNull();
   });
 
-  it('accepts an optional custom message while preserving receipt classification', () => {
+  it('accepts an optional custom message and falls back when empty', () => {
     const receipt = new UnpublishedWriteReceipt({
       graph: 'tasks',
       writer: 'planner',
       cause: 'stale-predecessor',
     });
-    const error = new WarpObstructionError(receipt, 'Custom write obstruction summary');
+    const custom = new WarpObstructionError(receipt, 'Custom write obstruction summary');
+    const emptyFallback = new WarpObstructionError(receipt, '');
 
-    expect(error.message).toBe('Custom write obstruction summary');
-    expect(error.code).toBe('E_WRITE_UNPUBLISHED');
-    expect(error.publicationStatus).toBe('unpublished');
-    expect(error.receipt).toBe(receipt);
+    expect(custom.message).toBe('Custom write obstruction summary');
+    expect(custom.code).toBe('E_WRITE_UNPUBLISHED');
+    expect(custom.publicationStatus).toBe('unpublished');
+    expect(custom.receipt).toBe(receipt);
+    expect(emptyFallback.message).toContain('stale-predecessor');
   });
 
   it('preserves publicationStatus and receipt identity through serialization', () => {
