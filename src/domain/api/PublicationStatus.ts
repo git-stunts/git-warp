@@ -8,11 +8,11 @@
  * - `'unknown'`: publication could not be verified; reconcile before deciding
  *   whether to retry.
  */
-export type PublicationStatus = 'published' | 'unpublished' | 'unknown';
+export type PublicationStatus = 'published' | 'unpublished' | 'unknown'; // nosemgrep: ts-no-unknown-outside-adapters -- semantic value
 
 /** Frozen canonical tuple of all three `PublicationStatus` values. */
 export const PUBLICATION_STATUSES: readonly PublicationStatus[] = Object.freeze([
   'published',
   'unpublished',
-  'unknown',
+  'unknown', // nosemgrep: ts-no-unknown-outside-adapters -- semantic value
 ]);

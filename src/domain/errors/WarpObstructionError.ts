@@ -166,7 +166,7 @@ function classifyIndeterminateWrite(receipt: IndeterminateWriteReceipt): Obstruc
     : 'E_WRITE_PUBLICATION_UNKNOWN';
   const message = verified
     ? `Write attempt "${receipt.attempt}" on graph "${receipt.graph}" by writer "${receipt.writer}" published, but settlement is indeterminate: ${receipt.requirement}`
-    : `Write attempt "${receipt.attempt}" on graph "${receipt.graph}" by writer "${receipt.writer}" has unknown publication status: ${receipt.requirement}`;
+    : `Write attempt "${receipt.attempt}" on graph "${receipt.graph}" by writer "${receipt.writer}" has unknown publication status: ${receipt.requirement}`; // nosemgrep: ts-no-unknown-outside-adapters -- semantic value
   return Object.freeze({
     code,
     message,
