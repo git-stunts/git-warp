@@ -68,7 +68,7 @@ function validateSha(sha: unknown, paramName: string): void { // nosemgrep: ts-n
   if (sha === null || sha === undefined || typeof sha !== 'string') {
     throw new WormholeError(`${paramName} is required and must be a string`, {
       code: 'E_WORMHOLE_SHA_NOT_FOUND',
-      context: { [paramName]: sha },
+      context: { [paramName]: sha === null || sha === undefined ? sha : typeof sha },
     });
   }
 }

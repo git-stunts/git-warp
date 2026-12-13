@@ -6,6 +6,7 @@ import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
 import PropSet from '../../types/ops/PropSet.ts';
+import PropertyClear from '../../types/ops/PropertyClear.ts';
 import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
 import OwnedReferenceAttachment from '../../graph/reference/OwnedReferenceAttachment.ts';
 import type { PatchOp } from '../../types/ops/unions.ts';
@@ -88,6 +89,8 @@ export default class ConeConcurrencyFold {
       this.#nodes.remove(op.node, { event, observedDots: op.observedDots });
     } else if (isNodeProperty(op)) {
       this.#nodes.write(op.node, { op, event });
+    } else if (op instanceof PropertyClear) {
+      this.#nodes.clear(op.node, { key: op.key, event });
     } else {
       return false;
     }

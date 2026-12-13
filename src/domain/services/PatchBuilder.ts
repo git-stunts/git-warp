@@ -27,9 +27,12 @@ import {
 } from './PatchBuilderValidation.ts';
 import type { ContentInput, ContentMetadataInput } from './PatchBuilderContent.ts';
 import { allocateEntityCapture, planEntityCapturePayload } from './PatchBuilderEntity.ts';
+import PatchBuilderCanonicalNodeRuntime from './PatchBuilderCanonicalNodeRuntime.ts';
 import PatchBuilderPropertyRuntime from './PatchBuilderPropertyRuntime.ts';
 import PatchBuilderRemovalRuntime from './PatchBuilderRemovalRuntime.ts';
 import PatchBuilderReferenceRuntime from './PatchBuilderReferenceRuntime.ts';
+import type { PropValue } from '../types/PropValue.ts';
+import type { UnsetMarker } from '../api/UnsetMarker.ts';
 import OwnedReferenceActivation from '../graph/reference/OwnedReferenceActivation.ts';
 import type GraphReference from '../graph/reference/GraphReference.ts';
 import type { ReferenceOwner } from '../graph/reference/OwnershipFact.ts';
@@ -97,6 +100,7 @@ export class PatchBuilder {
   private readonly _commitMessageCodec: CommitMessageCodecPort | null;
   private readonly _logger: LoggerPort;
   private readonly _properties: PatchBuilderPropertyRuntime;
+  private readonly _canonicalNodes: PatchBuilderCanonicalNodeRuntime;
   private readonly _references: PatchBuilderReferenceRuntime;
   private readonly _ops: PatchOp[] = [];
   private readonly _nodesAdded = new Set<string>();
@@ -134,6 +138,14 @@ export class PatchBuilder {
       getSnapshotState: () => this._getSnapshotState(), getWriteBasis: () => this._removalBasis,
       graphName: this._graphName, nodesAdded: this._nodesAdded, observedOperands: this._observedOperands,
       ops: this._ops, writes: this._writes,
+    });
+    this._canonicalNodes = new PatchBuilderCanonicalNodeRuntime({
+      getSnapshotState: () => this._getSnapshotState(), getWriteBasis: () => this._removalBasis,
+      ops: this._ops, nodesAdded: this._nodesAdded, nodesRemoved: this._nodesRemoved,
+      observedOperands: this._observedOperands, writes: this._writes,
+      addNode: (id) => { this.addNode(id); },
+      setProperty: (id, key, value) => { this.setProperty(id, key, value); },
+      clearProperty: (id, key) => { this.clearProperty(id, key); },
     });
     this._references = new PatchBuilderReferenceRuntime({
       graphName: this._graphName, activation: options.referenceActivation ?? OwnedReferenceActivation.CURRENT,
@@ -175,7 +187,6 @@ export class PatchBuilder {
     }
   }
 
-  // ── Graph operations ───────────────────────────────────────────────
   addNode(nodeId: string): PatchBuilder {
     this._assertNotCommitted();
     assertNoReservedBytes(nodeId, 'nodeId');
@@ -188,58 +199,48 @@ export class PatchBuilder {
     return this;
   }
 
+  createNode(nodeId: string, props?: Readonly<Record<string, PropValue>>): PatchBuilder {
+    this._assertNotCommitted(); this._canonicalNodes.createNode(nodeId, props); return this;
+  }
+  putNode(nodeId: string, props: Readonly<Record<string, PropValue>>): PatchBuilder {
+    this._assertNotCommitted(); this._canonicalNodes.putNode(nodeId, props); return this;
+  }
+  patchNode(nodeId: string, props: Readonly<Record<string, PropValue | UnsetMarker>>): PatchBuilder {
+    this._assertNotCommitted(); this._canonicalNodes.patchNode(nodeId, props); return this;
+  }
+  clearProperty(nodeId: string, key: string): PatchBuilder {
+    this._assertNotCommitted(); this._properties.clearNodeProperty(nodeId, key); return this;
+  }
+
   /** Creates one entity and its initial payload in a single-subject patch. */
   addEntity(nodeId: string, properties: EntityCapturePayload): PatchBuilder {
-    return this.addRetainedEntity(
-      nodeId,
-      properties,
-      EntityAdmissionOrigin.suppliedSubject(),
-    );
+    return this.addRetainedEntity(nodeId, properties, EntityAdmissionOrigin.suppliedSubject());
   }
 
   /** Replays one trusted retained entity without discarding its birth origin. */
-  addRetainedEntity(
-    nodeId: string,
-    properties: EntityCapturePayload,
-    origin: EntityAdmissionOrigin,
-  ): PatchBuilder {
+  addRetainedEntity(nodeId: string, properties: EntityCapturePayload, origin: EntityAdmissionOrigin): PatchBuilder {
     this._assertNotCommitted();
     if (!(origin instanceof EntityAdmissionOrigin)) {
-      throw new PatchError('Retained entity requires an admission origin', {
-        code: 'E_PATCH_ENTITY_ADMISSION_ORIGIN',
-      });
+      throw new PatchError('Retained entity requires an admission origin', { code: 'E_PATCH_ENTITY_ADMISSION_ORIGIN' });
     }
     const scope = { added: this._nodesAdded, state: this._getSnapshotState() };
     const payload = planEntityCapturePayload(nodeId, properties, scope);
     const operationIndex = this._ops.length;
     this.addNode(nodeId);
     this._ops.push(...payload);
-    this._entityAdmissions.push(new EntityAdmissionBoundary({
-      operationCount: 1 + payload.length,
-      operationIndex,
-      origin,
-    }));
+    this._entityAdmissions.push(new EntityAdmissionBoundary({ operationCount: 1 + payload.length, operationIndex, origin }));
     return this;
   }
   addEntityAuto(namespace: string, properties: EntityCapturePayload): PatchBuilder {
     this._assertNotCommitted();
-    const capture = allocateEntityCapture({
-      namespace,
-      properties,
-      scope: { added: this._nodesAdded, state: this._getSnapshotState() },
-      mint: this._dotMint,
-    });
+    const capture = allocateEntityCapture({ namespace, properties, scope: { added: this._nodesAdded, state: this._getSnapshotState() }, mint: this._dotMint });
     this._vv.include(capture.dot);
     const operationIndex = this._ops.length;
     this._ops.push(new NodeAdd(capture.nodeId, capture.dot), ...capture.payload);
     this._nodesAdded.add(capture.nodeId);
     this._nodeAddDots.record(capture.nodeId, capture.dot);
     this._writes.add(capture.nodeId);
-    this._entityAdmissions.push(new EntityAdmissionBoundary({
-      operationCount: 1 + capture.payload.length,
-      operationIndex,
-      origin: EntityAdmissionOrigin.allocated(namespace, capture.dot),
-    }));
+    this._entityAdmissions.push(new EntityAdmissionBoundary({ operationCount: 1 + capture.payload.length, operationIndex, origin: EntityAdmissionOrigin.allocated(namespace, capture.dot) }));
     return this;
   }
   /** Captures one bounded membership observation before any operations are lowered. */

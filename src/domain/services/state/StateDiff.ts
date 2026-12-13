@@ -140,7 +140,7 @@ function diffProps(
 function unhiddenNodePropEntries(state: WarpState): Map<string, LWWRegister<PropValue>> {
   const entries = new Map<string, LWWRegister<PropValue>>();
   for (const [key, register] of WarpStateClass.allPropEntriesFromState(state)) {
-    if (!isEdgePropKey(key) && !isStaleNodeRegisterIn(state, decodePropKey(key).nodeId, register.eventId)) {
+    if (!isEdgePropKey(key) && !register.cleared && !isStaleNodeRegisterIn(state, decodePropKey(key).nodeId, register.eventId)) {
       entries.set(key, register);
     }
   }

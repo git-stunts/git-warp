@@ -1,5 +1,6 @@
 import WarpError from '../errors/WarpError.ts';
 import { assertTimelineNameIdentity, assertWriterIdentity } from './assertIdentity.ts';
+import { hasCanonicalSchemaField } from './CanonicalIntentDescriptor.ts';
 import Intent from './Intent.ts';
 import IntentSequence, { type WriteIntentInput } from './IntentSequence.ts';
 import type TimelineWriteReceipt from './TimelineWriteReceipt.ts';
@@ -56,7 +57,7 @@ export default class DraftTimeline {
   write(intents: readonly Intent[]): Promise<TimelineWriteReceipt<readonly Intent[]>>;
   write(intent: WriteIntentInput): Promise<TimelineWriteReceipt<WriteIntentInput>>;
   async write(intent: WriteIntentInput): Promise<TimelineWriteReceipt<WriteIntentInput>> {
-    if (!(intent instanceof Intent) && !Array.isArray(intent)) {
+    if (!(intent instanceof Intent) && !Array.isArray(intent) && !hasCanonicalSchemaField(intent)) {
       throw new WarpError('DraftTimeline.write requires an Intent', 'E_DRAFT_WRITE_INTENT');
     }
     if (this.#writeDraft === null) {

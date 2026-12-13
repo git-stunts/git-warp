@@ -4,7 +4,7 @@ import { intent } from '../../../advanced.ts';
 import { CompleteCoverage, ContinuedCoverage, PageSize, ObserverIdentity, Optic, Purpose, ReadBudget, TraversalAperture, TraversalDirection, WarpAccessDenied, WarpReadGrant, WarpTraversalReadGrant, type OpticAnswer } from '../../../index.ts';
 import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
 import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
-import { disposeWarpFixtures, git, open, repository, retained, storedStrand, TestAccess } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, git, open, repository, retained, storedStrand, TestAccess, withStrandHost } from '../../helpers/WarpWriteFixture.ts';
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -142,4 +142,46 @@ it('uses one descriptor revision for seed and tips and resolves it again on the 
   const next = await inventory.read();
   expect(await next.receipt).toMatchObject({ status: 'failed', cause: 'E_STRAND_NOT_FOUND' });
   expect(reads).toHaveBeenCalledTimes(2);
+});
+
+it('drops removed braid data after unbraiding or re-braiding a strand with or without own overlay writes', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.node.add({ subject: 'base' })));
+  const braidA = await storedStrand(path, 'braid-a');
+  const braidB = await storedStrand(path, 'braid-b');
+  const cleanTarget = await storedStrand(path, 'clean-target');
+  const ownedTarget = await storedStrand(path, 'owned-target');
+  await withStrandHost(path, async host => {
+    await host.patchStrand(braidA, patch => { patch.addNode('from-braid-a'); });
+    await host.patchStrand(braidB, patch => { patch.addNode('from-braid-b'); });
+    await host.patchStrand(ownedTarget, patch => { patch.addNode('own-node'); });
+    await host.braidStrand(cleanTarget, { braidedStrandIds: [braidA], writable: false });
+    await host.braidStrand(ownedTarget, { braidedStrandIds: [braidA], writable: false });
+  });
+  const readNode = async (strandId: string, subject: string) => {
+    const view = issuedStrand(warp, strandId).forObserver(ObserverIdentity.of('person', 'reader'));
+    const observation = await Optic(view).forPurpose(Purpose.of('strand', 'display', 1)).node(subject).read();
+    const answers = await Array.fromAsync(observation);
+    expect(await observation.receipt).toMatchObject({ status: 'completed' });
+    return answers;
+  };
+  expect(await readNode(cleanTarget, 'from-braid-a')).toMatchObject([{ subject: 'from-braid-a', present: true }]);
+  expect(await readNode(ownedTarget, 'from-braid-a')).toMatchObject([{ subject: 'from-braid-a', present: true }]);
+  expect(await readNode(ownedTarget, 'own-node')).toMatchObject([{ subject: 'own-node', present: true }]);
+  const beforeUnbraid = git(path, ['rev-parse', `refs/warp/todos/cone/strands/${cleanTarget}/head`]);
+  await withStrandHost(path, async host => {
+    await host.braidStrand(cleanTarget, { braidedStrandIds: [], writable: false });
+    await host.braidStrand(ownedTarget, { braidedStrandIds: [], writable: false });
+  });
+  expect(await readNode(cleanTarget, 'from-braid-a')).toMatchObject([{ subject: 'from-braid-a', present: false }]);
+  expect(await readNode(cleanTarget, 'base')).toMatchObject([{ subject: 'base', present: true }]);
+  expect(git(path, ['rev-parse', `refs/warp/todos/cone/strands/${cleanTarget}/head`])).not.toBe(beforeUnbraid);
+  expect(await readNode(ownedTarget, 'from-braid-a')).toMatchObject([{ subject: 'from-braid-a', present: false }]);
+  expect(await readNode(ownedTarget, 'own-node')).toMatchObject([{ subject: 'own-node', present: true }]);
+  await withStrandHost(path, async host => {
+    await host.braidStrand(cleanTarget, { braidedStrandIds: [braidB], writable: false });
+  });
+  expect(await readNode(cleanTarget, 'from-braid-a')).toMatchObject([{ subject: 'from-braid-a', present: false }]);
+  expect(await readNode(cleanTarget, 'from-braid-b')).toMatchObject([{ subject: 'from-braid-b', present: true }]);
 });

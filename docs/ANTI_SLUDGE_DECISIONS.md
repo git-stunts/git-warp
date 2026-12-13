@@ -182,9 +182,14 @@ existing stricter gates.
 ## 5. Enforcement chain (after rollout is complete)
 
 1. **Author time — ESLint** flags ERRORs immediately in the editor.
-2. **Pre-commit hook** runs `npm run lint`, `npm run typecheck:policy`.
-3. **Pre-push hook** runs the full test suite and `npm run lint`, which
-   chains `npm run lint:determinism` (`scripts/ban-nondeterminism.ts`).
+2. **Pre-commit hook** runs `check-machine-local-paths.ts --staged`,
+   ESLint on staged JS files, and `ts-policy-check.ts`.
+3. **Pre-push hook** runs Gate P (`check-machine-local-paths.ts --pre-push`)
+   on every push to block machine-local path leaks before remote
+   publication. Setting `WARP_FULL_PUSH=1` runs the full local static
+   firewall (including `npm run lint`, which chains
+   `npm run lint:determinism`) and the Docker unit suite
+   (`npm run test:local`).
 4. **CI (`ci.yml`) gates:**
    - `lint` (ESLint, then the gates `npm run lint` chains, including
      `lint:determinism`)
@@ -194,7 +199,8 @@ existing stricter gates.
      narrow its quarantine entry)
    - `typecheck:src` (tsc strict)
    - `typecheck:policy` (IRONCLAD M9 any/wildcard/ts-ignore gate)
-5. **Branch protection** requires all gates to pass. No bypass.
+5. **Branch protection and merge queue** require all CI gates to pass.
+   No bypass.
 
 ## 6. What this document is NOT
 
@@ -214,3 +220,4 @@ existing stricter gates.
 | 2026-04-23 | Activated `consistent-type-imports` and `restrict-template-expressions` as quarantine-backed hygiene rules. |
 | 2026-06-06 | Locked Runtime Truth standard into SSTS and anti-sludge policy as Decision 6. |
 | 2026-11-16 | Section 5: the determinism gate scans every `src/domain` file and runs through `npm run lint` ([#1084](https://github.com/git-stunts/git-warp/issues/1084)). |
+| 2026-12-12 | Section 5: default `pre-push` runs Gate P only while CI and the merge queue enforce the full static and test firewall; `WARP_FULL_PUSH=1` runs the full local pre-push sweep ([#1225](https://github.com/git-stunts/git-warp/issues/1225)). |

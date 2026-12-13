@@ -279,7 +279,7 @@ function visibleEdgeRegister(
   edgeKey: string,
   register: LWWRegister<PropValue>,
 ): LWWRegister<PropValue> | null {
-  return state.isStaleEdgeRegister(edgeKey, register) ? null : register;
+  return register.cleared || state.isStaleEdgeRegister(edgeKey, register) ? null : register;
 }
 
 /** Compares edge property records by owner and key. */

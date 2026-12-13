@@ -58,6 +58,7 @@ const BINDING_MISMATCH = 'continuation-binding-mismatch';
 const TRAVERSAL_GRANT_REQUIRED = 'access-denied: traversal requires an explicit valid aperture grant';
 const LABEL_RESTRICTED_GRANT = 'access-denied: traversal grants restricted by edge label are unavailable';
 const APERTURE_NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
+const RESTRICTED_STRUCTURAL_FOLD = 'access-denied: restricted structural folds are unavailable';
 
 export type ConeReadRequest = {
   readonly retention?: 'coordinate';
@@ -171,6 +172,7 @@ export default class ConeReadExecutor {
       // eslint-disable-next-line require-yield, @typescript-eslint/require-await
       async *readings() { return receipt.completed(0); },
       cancelled: () => receipt.cancelled(0), failed: (cause: string) => receipt.failed(cause),
+      reportDefect: (error: Error) => { reportUnseenReadDefect(this.#logger, run.request, error); },
     } : await this.#firstPage(run, { cone, basis: stored.basis }, stored.revision);
     if (execution instanceof OpticReceipt) { return new OpticObservation(execution, onSettled); }
     return new OpticObservation(retention.execution({ ...run, execution, basis: stored.revision }), onSettled);
@@ -376,9 +378,6 @@ export default class ConeReadExecutor {
       return cone;
     }
     const basis = await this.#advance(cone, run);
-    if (basis instanceof ConeCapturedBasisObstruction) {
-      return new OpticObservation(receipt.failed(CAPTURE_UNAVAILABLE), onSettled);
-    }
     if (basis instanceof ConeObstruction) {
       return new OpticObservation(obstructedRead(receipt, basis), onSettled);
     }
@@ -439,11 +438,22 @@ function authorizedGrant(read: AdmissionRead, decision: ReadGrant | WarpAccessDe
   if (decision instanceof WarpAccessDenied) {
     return read.receipt.refused(`access-denied: ${decision.cause}`, spent);
   }
-  if (read.question instanceof TraversalQuestion) {
-    const refusal = traversalRefusal(read.question, decision);
-    return refusal === null ? decision : read.receipt.refused(refusal, spent);
+  const refusal = questionGrantRefusal(read.question, decision);
+  return refusal === null ? decision : read.receipt.refused(refusal, spent);
+}
+
+function questionGrantRefusal(question: AnswerableQuestion, decision: ReadGrant): string | null {
+  if (question instanceof TraversalQuestion) {
+    return traversalRefusal(question, decision);
   }
-  return decision instanceof WarpReadGrant ? decision : read.receipt.refused('access-denied: the access boundary gave no grant', spent);
+  if (!(decision instanceof WarpReadGrant)) {
+    return 'access-denied: the access boundary gave no grant';
+  }
+  return isRestrictedFold(question) ? RESTRICTED_STRUCTURAL_FOLD : null;
+}
+
+function isRestrictedFold(question: AnswerableQuestion): boolean {
+  return question instanceof StructuralObserver && !question.plan.matchesAllSubjects();
 }
 
 function traversalRefusal(question: TraversalQuestion, grant: ReadGrant): string | null {
@@ -472,6 +482,7 @@ async function resolveTraversalCapture(capture: TraversalCapture | null): Promis
 }
 
 function obstructedRead(receipts: ObservationReceipts, obstruction: ConeObstruction): OpticReceipt {
+  if (obstruction instanceof ConeCapturedBasisObstruction) { return receipts.failed(CAPTURE_UNAVAILABLE); }
   return receipts.failed(coneObstructionFailure(obstruction).reason, { repairHints: readObstructionHints(obstruction) });
 }
 

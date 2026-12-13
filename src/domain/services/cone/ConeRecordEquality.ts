@@ -26,6 +26,15 @@ export function sameMembers(left: ReadonlySet<string>, right: ReadonlySet<string
   return left.size === right.size && [...left].every((member) => right.has(member));
 }
 
+function sameRegister(
+  left: LWWRegister<PropValue>,
+  right: LWWRegister<PropValue> | undefined,
+): boolean {
+  return right !== undefined
+    && left.cleared === right.cleared
+    && compareEventIds(left.eventId, right.eventId) === 0;
+}
+
 /** True when both register maps hold the same keys written by the same operations. */
 export function sameRegisters(
   left: ReadonlyMap<string, LWWRegister<PropValue>>,
@@ -35,8 +44,7 @@ export function sameRegisters(
     return false;
   }
   for (const [key, register] of left) {
-    const other = right.get(key);
-    if (other === undefined || compareEventIds(register.eventId, other.eventId) !== 0) {
+    if (!sameRegister(register, right.get(key))) {
       return false;
     }
   }

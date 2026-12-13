@@ -5,6 +5,9 @@ import type WriteAttemptListing from '../domain/services/write/WriteAttemptListi
 import type WriteAttemptRecord from '../domain/services/write/WriteAttemptRecord.ts';
 import type WriteJournalUsage from '../domain/services/write/WriteJournalUsage.ts';
 
+/** Matches one exact writer ID or a predicate across writer IDs (e.g. an actor's rotated replicas). */
+export type WriteAttemptOwnerFilter = string | ((writerId: string) => boolean);
+
 /**
  * Persisted, clone-local records of a graph's write attempts (#1051). It holds two logical sets
  * (#1074 decision A): pending attempts, which are recovery obligations that retention never
@@ -62,7 +65,7 @@ export default abstract class WriteAttemptJournalPort {
    * One writer's attempts: its readable pending attempts in attempt-id order, then its retained
    * finalized outcomes in finalization order. Records it cannot read are left out.
    */
-  abstract attemptsOf(_writer: string): Promise<readonly string[]>;
+  abstract attemptsOf(_writer: WriteAttemptOwnerFilter): Promise<readonly string[]>;
 
   /** Pending and finalized counts, retained bytes, evictions and the last sequence, for diagnostics. */
   abstract usage(): Promise<WriteJournalUsage>;

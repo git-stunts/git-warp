@@ -1,4 +1,5 @@
 import EncryptionError from '../../domain/errors/EncryptionError.ts';
+import type LogFields from '../../domain/types/log/LogFields.ts';
 
 export type CasContentEncryptionScheme = 'whole' | 'framed' | 'convergent';
 
@@ -449,7 +450,7 @@ function hasStringCode(error: unknown): error is { readonly code: string } {
 function encryptionPolicyError(
   message: string,
   code: string,
-  context: Record<string, unknown> = {},
+  context: LogFields = {},
 ): EncryptionError {
   return new EncryptionError(message, { code, context });
 }

@@ -64,6 +64,27 @@ describe('StructuralObserver', () => {
     expect(() => new FoldReading(() => null)).toThrow('Invalid structural observer emission');
   });
 
+  it('distinguishes unrestricted subject wildcards from narrower patterns', () => {
+    const allSingle = StructuralObserver.fold({ ...fields, match: '*', distinctions: [] });
+    const allList = StructuralObserver.fold({ ...fields, match: ['task:*', '*'], distinctions: [] });
+    const doubleStar = StructuralObserver.fold({ ...fields, match: '**', distinctions: [] });
+    const prefix = StructuralObserver.fold({ ...fields, match: 'task:*', distinctions: [] });
+    const pair = StructuralObserver.fold({ ...fields, match: ['task:*', 'note:*'], distinctions: [] });
+    const empty = StructuralObserver.fold({ ...fields, match: '', distinctions: [] });
+    expect(allSingle.plan.matchesAllSubjects()).toBe(true);
+    expect(allList.plan.matchesAllSubjects()).toBe(true);
+    expect(doubleStar.plan.matchesAllSubjects()).toBe(false);
+    expect(prefix.plan.matchesAllSubjects()).toBe(false);
+    expect(pair.plan.matchesAllSubjects()).toBe(false);
+    expect(empty.plan.matchesAllSubjects()).toBe(false);
+  });
+
+  it('orders projected property keys canonically regardless of insertion order', () => {
+    const observer = StructuralObserver.fold({ ...fields, match: '*', redact: ['secret'], distinctions: [] });
+    const projected = observer.projection({ z: 1, secret: 'hide', a: 2, m: 3 });
+    expect(Object.keys(projected.properties)).toEqual(['a', 'm', 'z']);
+  });
+
   it('rejects an empty disclosure key at construction', () => {
     expect(() => StructuralObserver.fold({ ...fields, expose: [''] })).toThrow('entries must be non-empty strings');
   });

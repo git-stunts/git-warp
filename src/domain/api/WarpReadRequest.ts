@@ -140,8 +140,12 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
  * (`edge.presence/v1`) discloses whether both endpoints are alive. A traversal question
  * (`node.traverse/v1`) names its origin as `subject` and its whole `aperture`: the origin,
  * `maxDepth`, direction and labels. Its `revision` identifies the exact writer tips captured from ref
- * metadata. Resumed pages present the same revision for authorization. A port decides on
- * `question` as well as on the target.
+ * metadata. Resumed pages present the same revision for authorization. A witness sequence
+ * (`witnessScope: 'sequence'`) is authorized once at admission and again for each exact
+ * `(subject, key)` target before storage access. A structural fold (`witnessScope: 'fold'`)
+ * presents its `projection` at admission and currently requires an unrestricted subject match
+ * (`match` equal to `'*'` or containing `'*'`); structurally restricted folds fail closed before
+ * storage access (#1442, #1468). A port decides on `question` as well as on the target.
  */
 export default class WarpReadRequest {
   readonly projection: ObserverProjection | null;

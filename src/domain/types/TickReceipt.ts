@@ -29,6 +29,7 @@ export const OP_TYPES: readonly string[] = Object.freeze([
   'PropSet',
   'NodePropSet',
   'EdgePropSet',
+  'PropertyClear',
   'BlobValue',
   'ReferenceAttach',
 ]);

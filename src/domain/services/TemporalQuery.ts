@@ -105,13 +105,23 @@ function extractNodeSnapshot(state: WarpState, nodeId: string): NodeSnapshot {
 
   if (exists) {
     for (const entry of WarpState.nodePropertiesFromState(state)) {
-      if (entry.nodeId === nodeId && !state.isStaleNodeRegister(nodeId, entry.register)) {
+      if (isVisibleSnapshotProperty(state, nodeId, entry)) {
         props[entry.key] = unwrapValue(entry.register.value);
       }
     }
   }
 
   return { id: nodeId, exists, props };
+}
+
+function isVisibleSnapshotProperty(
+  state: WarpState,
+  nodeId: string,
+  entry: { readonly nodeId: string; readonly register: Parameters<WarpState['isStaleNodeRegister']>[1] },
+): boolean {
+  return entry.nodeId === nodeId
+    && !entry.register.cleared
+    && !state.isStaleNodeRegister(nodeId, entry.register);
 }
 
 /**

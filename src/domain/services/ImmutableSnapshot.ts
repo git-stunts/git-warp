@@ -167,7 +167,7 @@ export function createSnapshotPropertyValues(
 function createLwwRegisterSnapshot(
   source: LWWRegister<PropValue>,
 ): LWWRegister<SnapshotPropValue> {
-  return new LWWRegister(source.eventId, createSnapshotPropValue(source.value));
+  return new LWWRegister(source.eventId, createSnapshotPropValue(source.value), source.cleared);
 }
 
 export function createSnapshotORSet(value: ORSet): SnapshotORSet {

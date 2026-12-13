@@ -16,6 +16,7 @@ import type EdgeRemove from './EdgeRemove.ts';
 import type PropSet from './PropSet.ts';
 import type NodePropSet from './NodePropSet.ts';
 import type EdgePropSet from './EdgePropSet.ts';
+import type PropertyClear from './PropertyClear.ts';
 import type BlobValue from './BlobValue.ts';
 import type ReferenceAttach from './ReferenceAttach.ts';
 
@@ -25,13 +26,13 @@ export type NodeId = string;
 /**
  * Union of all raw persisted operation types.
  */
-export type RawPatchOp = NodeAdd | NodeRemove | EdgeAdd | EdgeRemove | PropSet | BlobValue | ReferenceAttach;
+export type RawPatchOp = NodeAdd | NodeRemove | EdgeAdd | EdgeRemove | PropSet | PropertyClear | BlobValue | ReferenceAttach;
 
 /**
  * Union of all canonical internal operation types.
  * Reducers, provenance, receipts, and queries operate on canonical ops only.
  */
-export type CanonicalPatchOp = NodeAdd | NodeRemove | EdgeAdd | EdgeRemove | NodePropSet | EdgePropSet | BlobValue | ReferenceAttach;
+export type CanonicalPatchOp = NodeAdd | NodeRemove | EdgeAdd | EdgeRemove | NodePropSet | EdgePropSet | PropertyClear | BlobValue | ReferenceAttach;
 
 /**
  * Union of all operation types (raw + canonical).

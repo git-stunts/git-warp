@@ -60,8 +60,16 @@ export default class InlineBinaryBudget {
   }
 }
 
-function requirePlainPropertyObject(value: PropValue): void {
-  if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
+function requirePlainPropertyObject(value: object): void {
+  if (!hasPlainPropertyPrototype(value)) {
     throw new WarpError('Inline snapshot requires plain property objects', 'E_INLINE_PROPERTY_VALUE');
   }
+}
+
+function hasPlainPropertyPrototype(value: object): boolean {
+  if (Object.prototype.toString.call(value) !== '[object Object]') {
+    return false;
+  }
+  const prototype = Reflect.getPrototypeOf(value);
+  return prototype === null || Reflect.getPrototypeOf(prototype) === null;
 }

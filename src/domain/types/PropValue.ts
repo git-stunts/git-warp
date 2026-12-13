@@ -83,10 +83,14 @@ function propValueObjectEntriesAreValid(value: object, seen: WeakSet<object>): b
 }
 
 function isNonArrayPlainObject(value: object): boolean {
-  if (Array.isArray(value) || value instanceof Uint8Array) {
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) {
     return false;
   }
-  return Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;
+  if (Object.prototype.toString.call(value) !== '[object Object]') {
+    return false;
+  }
+  const prototype = Reflect.getPrototypeOf(value);
+  return prototype === null || Reflect.getPrototypeOf(prototype) === null;
 }
 
 export function isPropValue<T>(value: T): value is T & PropValue {

@@ -11,6 +11,7 @@ import EdgeRemove from '../../types/ops/EdgeRemove.ts';
 import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
+import PropertyClear from '../../types/ops/PropertyClear.ts';
 import type { CanonicalOpBlob } from './CanonicalConflictOp.ts';
 import ConflictOpAnchor from './ConflictOpAnchor.ts';
 import {
@@ -33,7 +34,7 @@ export default class ConflictTargetResolver {
     return EdgeConflictTargetIdentity.fromParts(canonOp.from, canonOp.to, canonOp.label);
   }
 
-  static nodePropertyFrom(canonOp: NodePropSet): NodePropertyConflictTargetIdentity {
+  static nodePropertyFrom(canonOp: NodePropSet | PropertyClear): NodePropertyConflictTargetIdentity {
     return new NodePropertyConflictTargetIdentity(canonOp.node, canonOp.key);
   }
 
@@ -63,7 +64,7 @@ export default class ConflictTargetResolver {
   }
 
   private static runtimeProperty(canonOp: CanonicalOpBlob): ConflictTargetIdentity | null {
-    if (canonOp instanceof NodePropSet) {
+    if (canonOp instanceof NodePropSet || canonOp instanceof PropertyClear) {
       return ConflictTargetResolver.nodePropertyFrom(canonOp);
     }
     if (canonOp instanceof EdgePropSet) {
@@ -102,7 +103,7 @@ export default class ConflictTargetResolver {
   }
 
   private static nodePropertyAnchor(anchor: ConflictOpAnchor): NodePropertyConflictTargetIdentity | null {
-    return anchor.type === 'NodePropSet' && anchor.node !== null && anchor.key !== null
+    return (anchor.type === 'NodePropSet' || anchor.type === 'PropertyClear') && anchor.node !== null && anchor.key !== null
       ? new NodePropertyConflictTargetIdentity(anchor.node, anchor.key)
       : null;
   }

@@ -92,6 +92,23 @@ access. Shared adjacency can affect record charges even when the observer
 receives the same edges. The traversal implementation must satisfy the trace
 rule before it can expose those modes. [Traversal decision](https://github.com/git-stunts/git-warp/issues/1052#issuecomment-7423771833)
 
+The same rule governs structural witnesses
+([PR #1442](https://github.com/git-stunts/git-warp/pull/1442),
+[restoration issue #1468](https://github.com/git-stunts/git-warp/issues/1468)).
+A `StructuralObserver.fold` with a subject pattern narrower than `'*'` is
+refused before cone access, custody reservation, or callback execution
+(`access-denied: restricted structural folds are unavailable`) because shared
+family walks and endpoint lookups charge records before subject filtering.
+Unrestricted structural folds (`match: '*'`, or a match list containing `'*'`)
+authorize graph-wide cone record cardinality, including tombstoned records in
+the cone, while property-only restrictions (`expose` and `redact`) project
+hidden properties out in canonical key order before byte metering and fold
+callbacks. Multi-target property witnesses (`witnessScope: 'sequence'`) never
+walk cone families: each requested `(subject, key)` is re-authorized before
+storage access and charges only the requested target records and projected
+bytes, keeping traces independent of hidden nodes, trie bucket splits, hidden
+edges, and hidden sibling properties.
+
 ## Support rules
 
 The support rule is the runtime's description of how much graph history a read
@@ -122,8 +139,6 @@ It gives no evidence about whether the node exists.
 ## See also
 
 - [Getting started](getting-started.md)
-- [Querying](querying.md)
-- [Observers](observers.md)
 - [Continuum boundary](continuum-boundary.md)
 
 ## Reading a content attachment
@@ -194,8 +209,8 @@ alongside the original writer identities.
 
 ## Counting with a structural witness
 
-A structural fold emits a running answer as it visits each matching trace.
-This example counts both task nodes and edges between matching task nodes.
+A structural fold emits a running answer as it visits each live trace.
+This example counts all live nodes and live edges in the graph.
 It uses the purpose declared by the witness, `tasks/count` version 1.
 
 ```typescript
@@ -203,7 +218,7 @@ import { FoldReading, Optic, Purpose, StructuralObserver } from '@git-stunts/git
 
 const witness = StructuralObserver.fold({
   id: 'tasks.count', version: 1, purpose: Purpose.of('tasks', 'count', 1),
-  match: 'task:*', expose: [], distinctions: [],
+  match: '*', expose: [], distinctions: [],
   initial: () => 0, update: count => count + 1, emit: count => count,
 });
 const observation = await Optic(warp.forObserver(observer)).witness(witness).read();

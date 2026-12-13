@@ -62,6 +62,7 @@ describe('OP_STRATEGIES registry', () => {
       'NodePropSet',
       'NodeRemove',
       'PropSet',
+      'PropertyClear',
       'ReferenceAttach',
     ]);
   });
@@ -79,7 +80,7 @@ describe('OP_STRATEGIES registry', () => {
     // @ts-expect-error mutators are removed from the sealed registry's type
     expect(() => registry.clear()).toThrow(/immutable/u);
 
-    expect(OP_STRATEGIES.size).toBe(9);
+    expect(OP_STRATEGIES.size).toBe(10);
     expect(OP_STRATEGIES.has('NodeAdd')).toBe(true);
   });
 });

@@ -214,17 +214,17 @@ describe('ConeReadExecutor', () => {
       new NodeRemove('task:deleted', [Dot.encode(new Dot('alice', 3))]),
     ]);
     const question = StructuralObserver.fold({
-      id: 'tasks.count', version: 1, purpose, match: 'task:*', expose: [], distinctions: [],
+      id: 'tasks.count', version: 1, purpose, match: '*', expose: [], distinctions: [],
       initial: () => 0, update: (count: number) => count + 1, emit: count => count,
     });
     const result = await executor.read({ observer, purpose, budget: null, question });
     const answers: OpticAnswer[] = [];
     for await (const answer of result) { answers.push(answer); }
-    expect(answers).toMatchObject([{ value: 1 }]);
+    expect(answers).toMatchObject([{ value: 1 }, { value: 2 }]);
     expect(await result.receipt).toMatchObject({ status: 'completed' });
   });
 
-  it('emits only edges with two matching visible endpoints', async () => {
+  it('emits only edges with two visible endpoints', async () => {
     const ample = new WarpReadGrant({ authority: 'graph', budget: ReadBudget.of({ records: 128, bytes: 8192, work: 128 }) });
     const { executor, feed } = createFixture(ample);
     feed.append('alice', [
@@ -236,7 +236,7 @@ describe('ConeReadExecutor', () => {
       new EdgeAdd({ from: 'task:a', to: 'private', label: 'outside', dot: new Dot('alice', 5) }),
     ]);
     const question = StructuralObserver.fold({
-      id: 'tasks.edges', version: 1, purpose, match: 'task:*', expose: [], distinctions: [],
+      id: 'tasks.edges', version: 1, purpose, match: '*', expose: [], distinctions: [],
       initial: () => '', update: (_previous: string, trace) => trace.kind === 'edge' ? trace.label : trace.subject,
       emit: value => value,
     });
@@ -260,7 +260,7 @@ describe('ConeReadExecutor', () => {
     feed.append('alice', [new NodeAdd('task:a', new Dot('alice', 1))]);
     const update = vi.fn((count: number) => count + 1);
     const question = StructuralObserver.fold({
-      id: 'tasks.digest', version: 1, purpose, match: 'task:*', distinctions: [], expose: [],
+      id: 'tasks.digest', version: 1, purpose, match: '*', distinctions: [], expose: [],
       initial: () => 0, update, emit: () => 'x'.repeat(1024),
     });
     const result = await executor.read({ observer, purpose, question, budget: null });

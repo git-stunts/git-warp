@@ -745,5 +745,3 @@ a small smoke operation rather than the full `npm run test:deno` matrix.
 - [Git substrate](../topics/git-substrate.md)
 - [Troubleshooting](../topics/troubleshooting.md)
 - [v18-to-v19 migration](../migrations/v19/README.md)
-
-See also: [Session-event consumer conformance](session-event-conformance.md).

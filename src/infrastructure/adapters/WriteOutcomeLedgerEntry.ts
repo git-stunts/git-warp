@@ -1,5 +1,5 @@
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
-import { hexEncode, textEncode } from '../../domain/utils/bytes.ts';
+import { hexDecode, hexEncode, textDecode, textEncode } from '../../domain/utils/bytes.ts';
 
 const SEQUENCE_DIGITS = 16;
 /** `<sequence>.<attempt>.<record bytes>.<writer>`, all hexadecimal, so no writer id can make an invalid name. */
@@ -38,6 +38,11 @@ export default class WriteOutcomeLedgerEntry {
   /** A writer as an entry name holds it. */
   static writerHexOf(writer: string): string {
     return hexEncode(textEncode(writer));
+  }
+
+  /** Decodes a ledger entry's hexadecimal writer segment back to its writer ID. */
+  static writerOfHex(writerHex: string): string {
+    return textDecode(hexDecode(writerHex));
   }
 
   get name(): string {

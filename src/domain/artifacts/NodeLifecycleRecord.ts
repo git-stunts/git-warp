@@ -29,6 +29,7 @@ export class NodeLifecycleRecord {
   readonly tombstonedDots: readonly string[];
   /** Property key to register EventId, in ascending key order. */
   readonly #registers: ReadonlyMap<string, EventId | LegacyEventId>;
+  readonly #clearedRegisters: ReadonlySet<string>;
 
   constructor(fields: {
     readonly nodeId: string;
@@ -36,6 +37,7 @@ export class NodeLifecycleRecord {
     readonly clear: EventId | null;
     readonly pendingRemoves: readonly EventId[];
     readonly registers: readonly (readonly [string, EventId | LegacyEventId])[];
+    readonly clearedRegisters?: readonly string[];
     readonly tombstonedDots: readonly string[];
   }) {
     requireNodeId(fields.nodeId);
@@ -44,6 +46,7 @@ export class NodeLifecycleRecord {
     this.clear = requireOptionalEvent(fields.clear, 'clear');
     this.pendingRemoves = requirePendingRemoves(fields.pendingRemoves);
     this.#registers = requireRegisters(fields.registers);
+    this.#clearedRegisters = requireClearedRegisters(fields.clearedRegisters ?? [], this.#registers);
     this.tombstonedDots = requireTombstonedDots(fields.tombstonedDots);
     Object.freeze(this);
   }
@@ -56,6 +59,11 @@ export class NodeLifecycleRecord {
   /** The EventId of the node's register for `key`, or null when it has none that is not stale. */
   registerEvent(key: string): EventId | LegacyEventId | null {
     return this.#registers.get(key) ?? null;
+  }
+
+  /** Whether the recorded checkpoint register for `key` is a `PropertyClear` tombstone. */
+  isRegisterCleared(key: string): boolean {
+    return this.#clearedRegisters.has(key);
   }
 }
 
@@ -115,6 +123,23 @@ function requireRegisterKey(key: string, previous: string): void {
   if (previous >= key) {
     throw recordError('register keys must be unique and ascending');
   }
+}
+
+function requireClearedRegisters(
+  keys: readonly string[],
+  registers: ReadonlyMap<string, EventId | LegacyEventId>,
+): ReadonlySet<string> {
+  const cleared = new Set<string>();
+  let previous = '';
+  for (const key of keys) {
+    requireRegisterKey(key, previous);
+    if (!registers.has(key)) {
+      throw recordError('cleared register keys must exist in registers');
+    }
+    cleared.add(key);
+    previous = key;
+  }
+  return cleared;
 }
 
 function recordError(message: string): WarpError {

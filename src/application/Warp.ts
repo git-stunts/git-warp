@@ -6,6 +6,7 @@ import type { WriteIntentInput } from '../domain/api/IntentSequence.ts';
 import ObserverIdentity from '../domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../domain/api/OpticObservation.ts';
 import { OPEN_WARP_IDENTITY_FAILURE } from '../domain/api/OpenWarpIdentityFailure.ts';
+import ReplicaIdentity from '../domain/api/ReplicaIdentity.ts';
 import type StagedContent from '../domain/api/StagedContent.ts';
 import type WarpAccessDenied from '../domain/api/WarpAccessDenied.ts';
 import WarpError from '../domain/errors/WarpError.ts';
@@ -17,7 +18,9 @@ import AuthoredWarp from './AuthoredWarp.ts';
 import ObservedWarp from './ObservedWarp.ts';
 import { bindObservedRead } from './ObservedReadRuntime.ts';
 import WarpAddress from './WarpAddress.ts';
-import { readWarpOpenLogger, type WarpOpenOptions } from './WarpOpenOptions.ts';
+import type { WarpLocalOptions } from './WarpLocalOptions.ts';
+import { openLocalWarp } from './openLocalWarp.ts';
+import { readWarpOpenOptions, type WarpOpenOptions } from './WarpOpenOptions.ts';
 import { composeWarpWrites, type WarpWrites } from './WarpWriteComposition.ts';
 
 /**
@@ -69,11 +72,24 @@ export default class Warp {
     if (!(access instanceof WarpAccessPort)) {
       throw new WarpError('Warp.open requires a WarpAccessPort; there is no implicit access', 'E_WARP_OPEN_ACCESS');
     }
-    return new Warp(await composeWarpWrites({ address, access, logger: readWarpOpenLogger(options) }));
+    const parsed = readWarpOpenOptions(options);
+    return new Warp(await composeWarpWrites({ address, access, logger: parsed.logger, replicaIsolation: parsed.replicaIsolation }));
+  }
+
+  /**
+   * Opens a local Git graph with explicit local OS-process authority (#1454).
+   * Never use this as a server-side or multi-tenant trust boundary; use `Warp.open` with
+   * an explicit `WarpAccessPort` there.
+   */
+  static async openLocal(graph: string, options: WarpLocalOptions = {}): Promise<Warp> {
+    return new Warp(await openLocalWarp(graph, options));
   }
 
   /** This Warp as one observer sees it. Each read asks the access boundary, which is what authenticates. */
   forObserver(observer: ObserverIdentity): ObservedWarp {
+    if (this.#closing !== null) {
+      throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
+    }
     if (!(observer instanceof ObserverIdentity)) {
       throw new WarpError('forObserver requires an ObserverIdentity', 'E_WARP_OBSERVER');
     }
@@ -83,7 +99,14 @@ export default class Warp {
   }
 
   as(writer: string): AuthoredWarp {
-    assertWriterIdentity(writer, 'writer', OPEN_WARP_IDENTITY_FAILURE);
+    if (this.#closing !== null) {
+      throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
+    }
+    if (this.#writes.replicaIsolation) {
+      ReplicaIdentity.validateActor(writer);
+    } else {
+      assertWriterIdentity(writer, 'writer', OPEN_WARP_IDENTITY_FAILURE);
+    }
     return new AuthoredWarp(writer, {
       execute: async (name: string, input: WriteIntentInput) => await this.#queued(async () => await this.#writes.executor.execute(name, input)),
       reconcile: async (name: string, attempt: string) => await this.#queued(async () => await this.#writes.executor.reconcile(name, attempt)),
@@ -92,10 +115,23 @@ export default class Warp {
     });
   }
 
+  /** Mints a unique opaque node identifier from this Warp's injected RandomPort, optionally prefixed as `<prefix>:<token>` (#1450). */
+  id(prefix?: string): string {
+    if (this.#closing !== null) {
+      throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
+    }
+    return this.#writes.mintId(prefix);
+  }
+
   /** Stops admitting operations, waits for those underway, and releases local resources. Published history and retained evidence stay. */
   close(): Promise<void> {
     this.#closing ??= this.#stopAll();
     return this.#closing;
+  }
+
+  /** Async-disposable alias for `close()`. */
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.close();
   }
 
   async #stopAll(): Promise<void> {
