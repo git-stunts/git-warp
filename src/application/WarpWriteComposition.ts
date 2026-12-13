@@ -13,6 +13,7 @@ import CapturedConeBasis from '../domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../domain/services/cone/ConeBasisHead.ts';
 import ConeLaneBasis from '../domain/services/cone/ConeLaneBasis.ts';
 import ContentStagingAuthority from '../domain/services/ContentStagingAuthority.ts';
+import NodeIdMint from '../domain/services/NodeIdMint.ts';
 import ObservationCustodyService from '../domain/services/custody/ObservationCustodyService.ts';
 import ObservationSupportLimits from '../domain/services/custody/ObservationSupportLimits.ts';
 import ConeReadExecutor from '../domain/services/read/ConeReadExecutor.ts';
@@ -84,6 +85,7 @@ export type WarpWrites = {
    * the retention policy and sweeps unfinished attempts, then returns its custody.
    */
   openCustody(): Promise<ObservationCustodyService>;
+  mintId(prefix?: string): string;
   stage(writer: string, staged: { readonly content: string; readonly metadata: ContentMetadataInput | undefined }): Promise<StagedContent>;
   closeStreams(): Promise<void>;
   close(): Promise<void>;
@@ -124,6 +126,7 @@ function composeOverStorage(run: WarpStorageComposition): WarpWrites {
   const { address, access, overrides, logger, storage } = run;
   const graph = address.name;
   const ports = getDefaultRuntimeHostNodePorts();
+  const ids = new NodeIdMint(overrides.random ?? ports.random);
   const git = resolveConeWrites(storage);
   const hosts = writerHosts({ graph, storage, ports, logger });
   const content = new ContentStagingAuthority();
@@ -136,6 +139,7 @@ function composeOverStorage(run: WarpStorageComposition): WarpWrites {
     openCustody: async () => (await opened()).custody,
     executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
     ...composeReaders({ graph, git, crypto: ports.crypto, readCone, access, streams, logger, retention }),
+    mintId: (prefix?: string) => ids.mint(prefix),
     stage: async (writer, staged) => await content.stage({ assetStorage: (await hosts(writer))._assetStorage, content: staged.content, metadata: staged.metadata, slug: `${graph}/${writer}` }),
     closeStreams: async () => await streams.close(),
     close: async () => await storage.close(),
