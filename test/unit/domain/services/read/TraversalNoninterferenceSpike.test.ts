@@ -612,7 +612,7 @@ class ModelCExecutor {
       return { readings, receipt: await observation.receipt };
     } catch (error) {
       if (error instanceof PhysicalGuardExceededError) {
-        return { readings, receipt: receipts.failed(error.message, { records: 0, aggregate: session.spent.withPage({ records: 0, bytes: 0 }) }) };
+        return { readings, receipt: execution.failed(error.message) };
       }
       throw error;
     }
@@ -761,14 +761,18 @@ describe('#1436 traversal noninterference design spike', () => {
     const operationalFailure = await tightGuard.read(asked);
     expect(operationalFailure.readings).toEqual([]);
     expect(operationalFailure.receipt.status).toBe('failed');
-    expect(operationalFailure.receipt.records).toBe(0);
+    expect(operationalFailure.receipt.records).toBe(1);
+    expect(operationalFailure.receipt.bytes).toBe(0);
+    expect(operationalFailure.receipt.aggregate).toEqual(ReadAccounting.NONE.withPage({ records: 1, bytes: 0 }));
 
     const midPageLane = forkLane(depth2Fixture);
     const midPageGuard = new ModelCExecutor({ lane: midPageLane.lane, basis: depth2Fixture.basis, capture: depth2Fixture.capture, access: new FixedGrantAccess([depth2Aperture], 10), maxPhysicalRecords: 9 });
     const midPageFailure = await midPageGuard.read(new TraversalQuestion(depth2Aperture, PageSize.of(10)));
     expect(midPageFailure.readings.map((r) => `${r.from}>${r.to}@${String(r.depth)}`)).toEqual(['a>b@1', 'a>c@1']);
     expect(midPageFailure.receipt.status).toBe('failed');
-    expect(midPageFailure.receipt.records).toBe(0);
+    expect(midPageFailure.receipt.records).toBe(5);
+    expect(midPageFailure.receipt.bytes).toBe(124);
+    expect(midPageFailure.receipt.aggregate).toEqual(ReadAccounting.NONE.withPage({ records: 5, bytes: 124 }));
     expect(midPageGuard.guard.total).toBe(midPageLane.store.recordReads);
   });
 });

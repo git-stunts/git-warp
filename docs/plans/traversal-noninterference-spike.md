@@ -44,7 +44,7 @@ The decisive experimental result is that bitmap alignment alone (Model B) cannot
 
 ## Experimental method and controlled variables
 
-This spike fixes the observer, purpose, question, authorized view, page sizes, and grant structure while varying only hidden adjacency outside the authorized aperture. The executable suite lives in [`test/unit/domain/services/read/TraversalNoninterferenceSpike.test.ts`](../../test/unit/domain/services/read/TraversalNoninterferenceSpike.test.ts) (760 LOC) and runs hermetically inside Docker against the real `InMemoryConeRecordStore`, `ConeLaneBasis`, `ConeSelectionIndexer`, `ConeSelectionDirectory`, `CapturedConeBasis`, `PagerSession`, `PageExecution`, and `ConeReadExecutor`.
+This spike fixes the observer, purpose, question, authorized view, page sizes, and grant structure while varying only hidden adjacency outside the authorized aperture. The executable suite lives in [`test/unit/domain/services/read/TraversalNoninterferenceSpike.test.ts`](../../test/unit/domain/services/read/TraversalNoninterferenceSpike.test.ts) (778 LOC) and runs hermetically inside Docker against the real `InMemoryConeRecordStore`, `ConeLaneBasis`, `ConeSelectionIndexer`, `ConeSelectionDirectory`, `CapturedConeBasis`, `PagerSession`, `PageExecution`, and `ConeReadExecutor`.
 
 ### Controlled variables and hidden-adjacency matrix
 
@@ -105,7 +105,7 @@ flowchart LR
     C -->|"authorized"| P["DualMeterTraversalPager"]
     P -->|"exact physical keys"| G["PhysicalReadGuard (internal DoS ceiling)"]
     G -->|"within ceiling"| S["Authorization-aligned index + ConeRecordStore"]
-    G -->|"ceiling exceeded"| FAIL["FailedObservationReceipt (opaque cause, records=0)"]
+    G -->|"ceiling exceeded"| FAIL["FailedObservationReceipt (opaque cause, logical spend only)"]
     S -->|"canonical edgeKey order"| V["Authorized Visible Stream"]
     V -->|"logical records + canonical bytes"| M["Observer ReadMeter (ReadBudget + ReadAccounting)"]
     M -->|"budget ok"| R["CompletedObservationReceipt + CanonicalCursor"]
@@ -143,7 +143,7 @@ Under Listing 1, the two-edge `maxDepth = 1` fixture has an exact logical comple
 
 ### Internal physical guard meter and exact internal accounting
 
-Model C does not suppress, approximate, or discount physical work. Every call to `ConeRecordStorePort` passes through `PhysicalReadGuard`, which records exact counts by record kind (`node`, `directoryHead`, `directoryLeaf`, `bitmapBlock`, `addressPage`, `edge`) and checks `guard.total + amount <= maxPhysicalRecords` before issuing storage I/O. In the spike suite, `expect(executor.guard.total).toBe(store.recordReads)` passes on every single Model C run. If an adversarial graph ever exceeds the operator-configured internal `maxPhysicalRecords` DoS ceiling, execution fails closed with a `FailedObservationReceipt` (`cause: 'traversal-physical-guard-exceeded'`, `records: 0`, preserving prior `aggregate` pages) and never exposes physical record counts or impersonates a `BudgetExhaustedObservationReceipt`; here `records: 0` reflects that the failed page reports no physical or partial-page meter total rather than implying zero readings were streamed prior to the failure.
+Model C does not suppress, approximate, or discount physical work. Every call to `ConeRecordStorePort` passes through `PhysicalReadGuard`, which records exact counts by record kind (`node`, `directoryHead`, `directoryLeaf`, `bitmapBlock`, `addressPage`, `edge`) and checks `guard.total + amount <= maxPhysicalRecords` before issuing storage I/O. In the spike suite, `expect(executor.guard.total).toBe(store.recordReads)` passes on every single Model C run. If an adversarial graph ever exceeds the operator-configured internal `maxPhysicalRecords` DoS ceiling, execution fails closed via `PageExecution.failed` with a `FailedObservationReceipt` (`cause: 'traversal-physical-guard-exceeded'`, reporting only the observer-visible logical `records` and `bytes` already charged on the meter before the failure and including them in `aggregate`) and never exposes physical record counts or impersonates a `BudgetExhaustedObservationReceipt`.
 
 > [!WARNING]
 > **Physical-guard terminal-outcome qualification:** The 240-run spike matrix used a generous default ceiling (`maxPhysicalRecords = 100,000`), while the separate tight-guard test (`maxPhysicalRecords = 3`) demonstrated guard enforcement at a single `N` without sweeping paired-graph hidden variation across the physical exhaustion boundary. **A hidden physical budget can still become a visible disclosure through its terminal outcome** whenever hidden adjacency causes `PhysicalReadGuard` to trip at a lower threshold in one paired graph than another (for example on Layout-7 shared directories or ordinal blocks). Closing that channel requires authorization-aligned Layout-8 postings (zero extra physical reads from hidden variation) verified by paired-graph physical exhaustion threshold sweeps (`G*-1`, `G*`, `G*+1`) in `#1437` and `#1468`.
