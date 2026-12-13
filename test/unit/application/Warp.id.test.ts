@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { GitStorage, Warp, WarpAddress, WarpError } from '../../../index.ts';
+import { GitStorage, Warp, WarpAddress } from '../../../index.ts';
 import { overrideWarpComposition } from '../../../testing.ts';
 import EntropyError from '../../../src/domain/errors/EntropyError.ts';
+import WarpError from '../../../src/domain/errors/WarpError.ts';
 import NodeIdMint, { NODE_ID_ENTROPY_BYTES } from '../../../src/domain/services/NodeIdMint.ts';
 import type RandomPort from '../../../src/ports/RandomPort.ts';
 import SeededRandomPort from '../../helpers/SeededRandomPort.ts';

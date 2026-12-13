@@ -92,6 +92,14 @@ export default class Warp {
     });
   }
 
+  /** Mints a unique opaque node identifier from this Warp's injected RandomPort, optionally prefixed as `<prefix>:<token>` (#1450). */
+  id(prefix?: string): string {
+    if (this.#closing !== null) {
+      throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
+    }
+    return this.#writes.mintId(prefix);
+  }
+
   /** Stops admitting operations, waits for those underway, and releases local resources. Published history and retained evidence stay. */
   close(): Promise<void> {
     this.#closing ??= this.#stopAll();
