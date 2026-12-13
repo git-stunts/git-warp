@@ -20,20 +20,27 @@ export const UNSET_MARKER: UnsetMarker = Object.freeze({
 function isDataDescriptor(descriptor: PropertyDescriptor | undefined): boolean {
   return descriptor !== undefined
     && Object.hasOwn(descriptor, 'value')
+    && descriptor.enumerable === true
     && descriptor.get === undefined
     && descriptor.set === undefined;
 }
 
 function hasPlainPrototype(value: object): boolean {
   const prototype = Reflect.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+  return prototype === null || Reflect.getPrototypeOf(prototype) === null;
+}
+
+function isPlainObjectTag(value: object): boolean {
+  return !Array.isArray(value)
+    && !ArrayBuffer.isView(value)
+    && Object.prototype.toString.call(value) === '[object Object]';
 }
 
 function isPlainRecordObject<T>(value: T): value is T & object {
   if (value === null || typeof value !== 'object') {
     return false;
   }
-  return !Array.isArray(value) && !(value instanceof Uint8Array) && hasPlainPrototype(value);
+  return isPlainObjectTag(value) && hasPlainPrototype(value);
 }
 
 function hasExactDataField(value: object, key: string, expected: string): boolean {

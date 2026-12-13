@@ -177,16 +177,20 @@ export function normalizeCanonicalDescriptor(raw: object): CanonicalIntentDescri
   return parseCanonicalByKind(raw, Reflect.get(raw, 'kind'));
 }
 
+function describeToken<T>(value: T): string {
+  return typeof value === 'string' ? value : typeof value;
+}
+
 function assertCanonicalSchema<T>(schema: T): void {
   if (schema !== CANONICAL_INTENT_SCHEMA) {
-    throw new WarpError(`Unsupported intent schema '${String(schema)}'`, 'E_INTENT_SCHEMA');
+    throw new WarpError(`Unsupported intent schema '${describeToken(schema)}'`, 'E_INTENT_SCHEMA');
   }
 }
 
 function parseCanonicalByKind<T>(raw: object, kind: T): CanonicalIntentDescriptor {
   const parser = typeof kind === 'string' ? CANONICAL_PARSERS.get(kind) : undefined;
   if (parser === undefined) {
-    throw new WarpError(`Unsupported canonical intent kind '${String(kind)}'`, 'E_INTENT_KIND');
+    throw new WarpError(`Unsupported canonical intent kind '${describeToken(kind)}'`, 'E_INTENT_KIND');
   }
   return parser(raw);
 }
@@ -277,16 +281,22 @@ function assertAllowedKeys(raw: object, allowed: ReadonlySet<string>): void {
   }
 }
 
+function isPlainObjectTag(value: object): boolean {
+  return !Array.isArray(value)
+    && !ArrayBuffer.isView(value)
+    && Object.prototype.toString.call(value) === '[object Object]';
+}
+
 function isPlainObjectCandidate<T>(value: T): value is T & object {
   if (value === null || typeof value !== 'object') {
     return false;
   }
-  return !Array.isArray(value) && !(value instanceof Uint8Array);
+  return isPlainObjectTag(value);
 }
 
 function hasPlainPrototype(value: object): boolean {
   const prototype = Reflect.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+  return prototype === null || Reflect.getPrototypeOf(prototype) === null;
 }
 
 function hasOnlyOwnDataDescriptors(value: object): boolean {
@@ -298,6 +308,7 @@ function hasOnlyOwnDataDescriptors(value: object): boolean {
 
 function isOwnDataDescriptor(descriptor: PropertyDescriptor): boolean {
   return Object.hasOwn(descriptor, 'value')
+    && descriptor.enumerable === true
     && descriptor.get === undefined
     && descriptor.set === undefined;
 }

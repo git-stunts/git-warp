@@ -6,7 +6,10 @@ import {
 } from '../../api/CanonicalIntentDescriptor.ts';
 import { isContentIntentDescriptor, type default as Intent } from '../../api/Intent.ts';
 import type IntentSequence from '../../api/IntentSequence.ts';
-import { applyIntentSequenceToPatch } from '../../api/IntentSequenceRuntime.ts';
+import {
+  applyIntentSequenceToPatch,
+  type IntentOperationSpan,
+} from '../../api/IntentSequenceRuntime.ts';
 import { inspectPublishedIntentSequence } from '../../api/PublishedIntentSequence.ts';
 import { isReferenceIntentDescriptor } from '../../api/ReferenceIntentDescriptor.ts';
 import { referenceWriteTargets } from '../../api/ReferenceIntentRuntime.ts';
@@ -144,7 +147,7 @@ export default class ConeWriteLowering {
     if (unread !== null) {
       return unread;
     }
-    applyIntentSequenceToPatch(request.sequence, builder, this.#content);
+    const spans = applyIntentSequenceToPatch(request.sequence, builder, this.#content);
     const rejected = this.#rejectInvalidLoweredPatch(request, builder);
     if (rejected !== null) {
       return rejected;
@@ -155,7 +158,7 @@ export default class ConeWriteLowering {
       writer: request.writer, builder, races: races.plurality.map(writeRaceOf),
       admission: races.isEmpty() ? 'derived' : 'plural',
       bindings: await this.#bindings({ request, basis: premise.stored.revision, predecessor, observed }),
-      occurrences: occurrencesOf(request.sequence, builder),
+      occurrences: occurrencesOf(request.sequence, builder, spans),
       fold: new PatchEntryFold(this.#cone, predecessor),
     });
   }
@@ -280,9 +283,13 @@ function descriptorBytes(sequence: IntentSequence): Uint8Array {
 }
 
 /** An intent may appear twice, so each occurrence claims the next position its intent holds. */
-function occurrencesOf(sequence: IntentSequence, builder: PatchBuilder): readonly WriteOccurrence[] {
+function occurrencesOf(
+  sequence: IntentSequence,
+  builder: PatchBuilder,
+  spans: readonly IntentOperationSpan[],
+): readonly WriteOccurrence[] {
   let position = -1;
-  return inspectPublishedIntentSequence(sequence, builder.build()).map(({ intent, subject }) => {
+  return inspectPublishedIntentSequence(sequence, builder.build(), spans).map(({ intent, subject }) => {
     position = sequence.intents.indexOf(intent, position + 1);
     return new WriteOccurrence(position, subject);
   });

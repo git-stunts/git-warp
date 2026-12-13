@@ -42,7 +42,7 @@ import {
 type SerializedLWWRegister = {
   eventId?: CheckpointEventIdWire | null;
   value: PropValue;
-  cleared?: true;
+  cleared?: boolean;
 };
 
 // ============================================================================
@@ -422,12 +422,18 @@ function deserializeLWWRegister(obj: SerializedLWWRegister | null, format: strin
   if (typeof obj !== 'object' || !isPropValue(obj.value)) {
     throw new CrdtError('Checkpoint property register value is invalid');
   }
-  const eventId = readCheckpointEventId(obj.eventId, format);
-  if (obj.cleared === true) {
-    return LWWRegister.clear<PropValue>(eventId);
+  return buildCheckpointRegister(obj, readCheckpointEventId(obj.eventId, format));
+}
+
+function buildCheckpointRegister(
+  obj: SerializedLWWRegister,
+  eventId: EventId | LegacyEventId,
+): LWWRegister<PropValue> {
+  if (obj.cleared === undefined) {
+    return new LWWRegister(eventId, obj.value);
   }
-  if (obj.cleared !== undefined) {
+  if (typeof obj.cleared !== 'boolean' || !obj.cleared || obj.value !== null) {
     throw new CrdtError('Checkpoint property register cleared flag is invalid');
   }
-  return new LWWRegister(eventId, obj.value);
+  return LWWRegister.clear<PropValue>(eventId);
 }

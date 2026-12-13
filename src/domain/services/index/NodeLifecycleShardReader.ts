@@ -138,21 +138,40 @@ function decodeRecord(entry: CodecValue, path: string, schemaVersion: number): N
     ? RECORD_FIELDS
     : RECORD_FIELDS_WITHOUT_TOMBSTONED_DOTS;
   const [birth, clear, pending, registers, dots] = requireTuple(fields, fieldCount, path);
+  const decodedRegisters = requireArray(registers, path).map((register) => decodeRegister(register, path));
   return validated(path, () => new NodeLifecycleRecord({
     nodeId: requireString(nodeId, path),
     birth: birth === null ? null : decodeEvent(birth, path),
     clear: clear === null ? null : decodeEvent(clear, path),
     pendingRemoves: requireArray(pending, path).map((removal) => decodeEvent(removal, path)),
-    registers: requireArray(registers, path).map((register) => decodeRegister(register, path)),
+    registers: decodedRegisters.map(({ key, event }) => [key, event]),
+    clearedRegisters: decodedRegisters.filter(({ cleared }) => cleared).map(({ key }) => key),
     tombstonedDots: fieldCount === RECORD_FIELDS
       ? requireArray(dots, path).map((dot) => requireString(dot, path))
       : [],
   }));
 }
 
-function decodeRegister(value: CodecValue, path: string): readonly [string, EventId | LegacyEventId] {
-  const [key, event] = requireTuple(value, PAIR_FIELDS, path);
-  return [requireString(key, path), decodeRegisterEvent(event, path)];
+function decodeRegister(
+  value: CodecValue,
+  path: string,
+): Readonly<{ readonly key: string; readonly event: EventId | LegacyEventId; readonly cleared: boolean }> {
+  const tuple = requireArray(value, path);
+  if (tuple.length !== PAIR_FIELDS && tuple.length !== 3) {
+    throw malformed(path, 'expected register tuple of 2 or 3 fields');
+  }
+  const cleared = decodeRegisterCleared(tuple, path);
+  return { key: requireString(tuple[0], path), event: decodeRegisterEvent(tuple[1], path), cleared };
+}
+
+function decodeRegisterCleared(tuple: readonly CodecValue[], path: string): boolean {
+  if (tuple.length === PAIR_FIELDS) {
+    return false;
+  }
+  if (tuple[2] !== true) {
+    throw malformed(path, 'expected cleared register marker to be true');
+  }
+  return true;
 }
 
 /** Register tuples share the complete checkpoint identity form; lifecycle events stay modern. */

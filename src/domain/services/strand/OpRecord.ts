@@ -100,9 +100,9 @@ export default class OpRecord {
   }
 
   /**
-   * Checks whether this record is a property-set type (NodePropSet or EdgePropSet).
+   * Checks whether this record is a property mutation type (NodePropSet, EdgePropSet, or PropertyClear).
    */
   isPropertySet(): boolean {
-    return this.opType === 'NodePropSet' || this.opType === 'EdgePropSet';
+    return this.opType === 'NodePropSet' || this.opType === 'EdgePropSet' || this.opType === 'PropertyClear';
   }
 }

@@ -141,8 +141,8 @@ async function publishIntentWrite(
       attempt.basis = readPatchBuilderCausalBasis(patch);
       attempt.evaluation = await prepareWriteAdmission({ ...fields, basis: attempt.basis });
     }
-    applyIntentSequenceToPatch(fields.sequence, patch, fields.context.content);
-    attempt.publishedEntities = inspectPublishedIntentSequence(fields.sequence, patch.build());
+    const spans = applyIntentSequenceToPatch(fields.sequence, patch, fields.context.content);
+    attempt.publishedEntities = inspectPublishedIntentSequence(fields.sequence, patch.build(), spans);
   });
 }
 

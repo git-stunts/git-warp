@@ -30,6 +30,7 @@ export type WitnessedCheckpointNodeLifecycle = {
   readonly kind: 'witnessed';
   readonly lifecycle: NodeLifecycleSource;
   readonly baseRegisterEvent: EventId | LegacyEventId | null;
+  readonly baseRegisterCleared?: boolean;
   readonly baseAlive: boolean;
   readonly floatingTombstones: ReadonlySet<string>;
 };
@@ -139,14 +140,18 @@ export default class CheckpointTailFactReducer {
     const winner = winningRegister(checkpointLifecycle.baseRegisterEvent, tailRegister);
     return winner === null || isStaleNodeRegisterIn(lifecycle, options.nodeId, winner.eventId)
       ? undefined
-      : this._visibleValue(winner, options.baseValue);
+      : this._visibleValue(winner, options.baseValue, checkpointLifecycle.baseRegisterCleared === true);
   }
 
-  private _visibleValue(winner: WinningRegister, baseValue: PropValue | undefined): PropValue | undefined {
+  private _visibleValue(
+    winner: WinningRegister,
+    baseValue: PropValue | undefined,
+    baseRegisterCleared: boolean,
+  ): PropValue | undefined {
     if (winner.kind === 'tail') {
       return winner.cleared ? undefined : winner.value;
     }
-    return this._checkpointValue(baseValue);
+    return baseRegisterCleared ? undefined : this._checkpointValue(baseValue);
   }
 
   /**

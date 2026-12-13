@@ -226,6 +226,34 @@ describe('Canonical IntentDescriptor integration (#1451)', () => {
     }
   });
 
+  it('publishes atomic [putNode, patchNode(unset)] batches across arbitrary key orderings (#1451, F-1)', async () => {
+    const repo = await makeGitRepo('warp-1451-f1-');
+    const warp = await Warp.openLocal('tasks', { at: repo });
+    try {
+      const zeroPutClear = await warp.as('alice').execute([
+        Intent.putNode('task:a', { x: 1, z: 'initial' }),
+        Intent.patchNode('task:a', { z: Intent.unset() }),
+      ]);
+      expect(zeroPutClear).toBeInstanceOf(RetainedWriteReceipt);
+      expect((await readNodeProp(warp, 'task:a', 'z')).present).toBe(false);
+
+      expect(await warp.as('alice').execute(
+        Intent.putNode('task:b', { a: 'temp', k: 'clear-by-put', x: 1 }),
+      )).toBeInstanceOf(RetainedWriteReceipt);
+
+      const putClearThenEarlierUnset = await warp.as('alice').execute([
+        Intent.putNode('task:b', { a: 'temp', x: 2 }),
+        Intent.patchNode('task:b', { a: Intent.unset() }),
+      ]);
+      expect(putClearThenEarlierUnset).toBeInstanceOf(RetainedWriteReceipt);
+      expect((await readNodeProp(warp, 'task:b', 'k')).present).toBe(false);
+      expect((await readNodeProp(warp, 'task:b', 'a')).present).toBe(false);
+      expect((await readNodeProp(warp, 'task:b', 'x')).value).toBe(2);
+    } finally {
+      await warp.close();
+    }
+  });
+
   it('converges multi-writer putNode so observed omitted keys clear while concurrent unseen keys survive', async () => {
     const repoA = await makeGitRepo('warp-1451-conv-a-');
     const repoB = await makeGitRepo('warp-1451-conv-b-');

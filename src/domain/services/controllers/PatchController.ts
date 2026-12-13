@@ -454,11 +454,11 @@ export default class PatchController {
     let propsChanged = 0;
     for (const entry of mergedState.nodeProperties()) {
       const oldReg = h._cachedState.getEncodedProp(entry.encodedKey);
-      if (!oldReg || oldReg.value !== entry.register.value) { propsChanged++; }
+      if (!oldReg || oldReg.cleared !== entry.register.cleared || oldReg.value !== entry.register.value) { propsChanged++; }
     }
     for (const entry of mergedState.edgeProperties()) {
       const oldReg = h._cachedState.getEncodedProp(entry.encodedKey);
-      if (!oldReg || oldReg.value !== entry.register.value) { propsChanged++; }
+      if (!oldReg || oldReg.cleared !== entry.register.cleared || oldReg.value !== entry.register.value) { propsChanged++; }
     }
 
     const receipt: JoinReceipt = {
