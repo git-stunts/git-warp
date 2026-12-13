@@ -275,7 +275,7 @@ function validatedMemberStorage(value: unknown): 'asset' | 'page' {
   }
   throw new IndexError('Index shard memberStorage must be asset or page', {
     code: 'E_INDEX_INVALID_STORAGE',
-    context: { value },
+    context: { value: typeof value === 'string' ? value : typeof value },
   });
 }
 

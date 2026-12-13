@@ -10,6 +10,7 @@ import type WritePublication from './WritePublication.ts';
  */
 export default class RetainedWriteReceipt {
   readonly operation: 'write' = 'write';
+  readonly publicationStatus: 'published' = 'published';
   readonly graph: string;
   readonly writer: string;
   readonly outcome: WriteAdmission;
