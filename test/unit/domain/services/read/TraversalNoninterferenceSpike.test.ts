@@ -603,11 +603,16 @@ class ModelCExecutor {
       pager: new DualMeterTraversalPager({ cone: this.#lane, basis: this.#basis, aperture: asked.aperture, guard: this.guard }),
     });
     const execution = session.execution({ pageSize: asked.pageSize, grant: decision.budget, sessions: this.#sessions, receipt: receipts, reportDefect: () => undefined });
+    const readings: OpticEdgeReading[] = [];
+    const observation = new OpticObservation(execution);
     try {
-      return await drainObservation(new OpticObservation(execution));
+      for await (const reading of observation) {
+        if (reading instanceof OpticEdgeReading) { readings.push(reading); }
+      }
+      return { readings, receipt: await observation.receipt };
     } catch (error) {
       if (error instanceof PhysicalGuardExceededError) {
-        return { readings: [], receipt: receipts.failed(error.message, { records: 0, aggregate: session.spent.withPage({ records: 0, bytes: 0 }) }) };
+        return { readings, receipt: receipts.failed(error.message, { records: 0, aggregate: session.spent.withPage({ records: 0, bytes: 0 }) }) };
       }
       throw error;
     }
@@ -754,7 +759,16 @@ describe('#1436 traversal noninterference design spike', () => {
     const guardedLane = forkLane(baseFixture);
     const tightGuard = new ModelCExecutor({ lane: guardedLane.lane, basis: baseFixture.basis, capture: baseFixture.capture, access: new FixedGrantAccess([fullAperture], 100), maxPhysicalRecords: 3 });
     const operationalFailure = await tightGuard.read(asked);
+    expect(operationalFailure.readings).toEqual([]);
     expect(operationalFailure.receipt.status).toBe('failed');
     expect(operationalFailure.receipt.records).toBe(0);
+
+    const midPageLane = forkLane(depth2Fixture);
+    const midPageGuard = new ModelCExecutor({ lane: midPageLane.lane, basis: depth2Fixture.basis, capture: depth2Fixture.capture, access: new FixedGrantAccess([depth2Aperture], 10), maxPhysicalRecords: 9 });
+    const midPageFailure = await midPageGuard.read(new TraversalQuestion(depth2Aperture, PageSize.of(10)));
+    expect(midPageFailure.readings.map((r) => `${r.from}>${r.to}@${String(r.depth)}`)).toEqual(['a>b@1', 'a>c@1']);
+    expect(midPageFailure.receipt.status).toBe('failed');
+    expect(midPageFailure.receipt.records).toBe(0);
+    expect(midPageGuard.guard.total).toBe(midPageLane.store.recordReads);
   });
 });
