@@ -17,10 +17,12 @@ export type AuthoredWarpBackend = {
  * holding this handle authorizes nothing.
  */
 export default class AuthoredWarp {
+  readonly actor: string;
   readonly writer: string;
   readonly #backend: AuthoredWarpBackend;
 
   constructor(writer: string, backend: AuthoredWarpBackend) {
+    this.actor = writer;
     this.writer = writer;
     this.#backend = backend;
     Object.freeze(this);

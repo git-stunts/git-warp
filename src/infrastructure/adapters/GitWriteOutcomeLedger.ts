@@ -6,6 +6,7 @@ import FinalizedWriteAttempt, { type FinalWriteOutcome } from '../../domain/serv
 import type WriteAttemptRecord from '../../domain/services/write/WriteAttemptRecord.ts';
 import type WriteOutcomeRetention from '../../domain/services/write/WriteOutcomeRetention.ts';
 import type WriteAttemptRecordCodec from './WriteAttemptRecordCodec.ts';
+import type { WriteAttemptOwnerFilter } from '../../ports/WriteAttemptJournalPort.ts';
 import WriteOutcomeLedgerEntry from './WriteOutcomeLedgerEntry.ts';
 import WriteOutcomeLedgerTree, { type LedgerCounters, type LedgerTreeHistory } from './WriteOutcomeLedgerTree.ts';
 
@@ -69,10 +70,16 @@ export default class GitWriteOutcomeLedger {
     ));
   }
 
-  /** One writer's retained attempts, in finalization order, read from entry names alone. */
-  async attemptsOf(writer: string): Promise<readonly string[]> {
-    const writerHex = WriteOutcomeLedgerEntry.writerHexOf(writer);
-    return (await this.#revision()).tree.entries().filter((entry) => entry.writerHex === writerHex).map((entry) => entry.attempt);
+  /** One writer's (or actor predicate's) retained attempts, in finalization order, read from entry names alone. */
+  async attemptsOf(owner: WriteAttemptOwnerFilter): Promise<readonly string[]> {
+    const entries = (await this.#revision()).tree.entries();
+    if (typeof owner === 'string') {
+      const writerHex = WriteOutcomeLedgerEntry.writerHexOf(owner);
+      return entries.filter((entry) => entry.writerHex === writerHex).map((entry) => entry.attempt);
+    }
+    return entries
+      .filter((entry) => owner(WriteOutcomeLedgerEntry.writerOfHex(entry.writerHex)))
+      .map((entry) => entry.attempt);
   }
 
   async counters(): Promise<LedgerCounters> {
