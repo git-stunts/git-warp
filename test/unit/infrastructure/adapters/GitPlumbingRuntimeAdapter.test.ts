@@ -19,17 +19,19 @@ describe('GitPlumbingRuntimeAdapter', () => {
 
   it('wraps Error and non-Error createDefault failures in AdapterValidationError (#1454)', async () => {
     vi.spyOn(GitPlumbingRuntime, 'createDefault').mockRejectedValueOnce(new Error('Invalid working directory: /bad/dir'));
-    await expect(openDefaultGitPlumbing('/bad/dir')).rejects.toSatisfy(
-      (error: unknown) => error instanceof AdapterValidationError
-        && error.message === 'Invalid working directory: /bad/dir'
-        && error.context['cwd'] === '/bad/dir',
-    );
+    const badOpening = openDefaultGitPlumbing('/bad/dir');
+    await expect(badOpening).rejects.toBeInstanceOf(AdapterValidationError);
+    await expect(badOpening).rejects.toMatchObject({
+      message: 'Invalid working directory: /bad/dir',
+      context: { cwd: '/bad/dir' },
+    });
 
     vi.spyOn(GitPlumbingRuntime, 'createDefault').mockRejectedValueOnce('raw-failure');
-    await expect(openDefaultGitPlumbing('/raw/dir')).rejects.toSatisfy(
-      (error: unknown) => error instanceof AdapterValidationError
-        && error.message === 'Invalid working directory: /raw/dir'
-        && error.context['cwd'] === '/raw/dir',
-    );
+    const rawOpening = openDefaultGitPlumbing('/raw/dir');
+    await expect(rawOpening).rejects.toBeInstanceOf(AdapterValidationError);
+    await expect(rawOpening).rejects.toMatchObject({
+      message: 'Invalid working directory: /raw/dir',
+      context: { cwd: '/raw/dir' },
+    });
   });
 });

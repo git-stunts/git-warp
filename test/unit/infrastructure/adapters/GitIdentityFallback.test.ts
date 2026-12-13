@@ -51,10 +51,10 @@ async function withoutProcessIdentityEnv<T>(run: () => Promise<T>): Promise<T> {
 
 describe('GitIdentityFallback (#1454)', () => {
   it('overrides whitespace-only callerEnv identity entries with deterministic fallbacks', async () => {
-    const emptyConfig = async (): Promise<string | null> => null;
+    const readConfig = vi.fn(async (_key: string): Promise<string | null> => await Promise.resolve(null));
 
     const env = await resolveCommitIdentityEnv(
-      emptyConfig,
+      readConfig,
       {
         GIT_AUTHOR_NAME: '  ',
         GIT_COMMITTER_EMAIL: '',
@@ -69,6 +69,47 @@ describe('GitIdentityFallback (#1454)', () => {
       GIT_AUTHOR_EMAIL: 'caller@example.test',
       GIT_COMMITTER_EMAIL: FALLBACK_GIT_EMAIL,
     });
+    // user.name is queried once even though both author and committer name fall back.
+    expect(readConfig.mock.calls.filter(([key]) => key === 'user.name')).toHaveLength(1);
+  });
+
+  it('preserves role-specific author.* and committer.* Git config without overriding them', async () => {
+    const configValues = new Map<string, string>([
+      ['author.name', 'Role Author'],
+      ['committer.email', 'committer-role@example.test'],
+    ]);
+    const readConfig = vi.fn(async (key: string): Promise<string | null> => (
+      await Promise.resolve(configValues.get(key) ?? null)
+    ));
+
+    const env = await resolveCommitIdentityEnv(readConfig, undefined, {});
+
+    expect(env).toEqual({
+      GIT_COMMITTER_NAME: FALLBACK_GIT_NAME,
+      GIT_AUTHOR_EMAIL: FALLBACK_GIT_EMAIL,
+    });
+    expect(readConfig).toHaveBeenCalledWith('author.name');
+    expect(readConfig).toHaveBeenCalledWith('committer.name');
+    expect(readConfig).toHaveBeenCalledWith('author.email');
+    expect(readConfig).toHaveBeenCalledWith('committer.email');
+  });
+
+  it('returns callerEnv unchanged when all four role-specific config keys are present', async () => {
+    const configValues = new Map<string, string>([
+      ['author.name', 'Role Author'],
+      ['committer.name', 'Role Committer'],
+      ['author.email', 'author@example.test'],
+      ['committer.email', 'committer@example.test'],
+    ]);
+    const readConfig = vi.fn(async (key: string): Promise<string | null> => (
+      await Promise.resolve(configValues.get(key) ?? null)
+    ));
+
+    const env = await resolveCommitIdentityEnv(readConfig, undefined, {});
+
+    expect(env).toBeUndefined();
+    expect(readConfig).not.toHaveBeenCalledWith('user.name');
+    expect(readConfig).not.toHaveBeenCalledWith('user.email');
   });
 
   it('reads Git config on commit-tree and injects fallback only for missing keys', async () => {
@@ -104,11 +145,15 @@ describe('GitIdentityFallback (#1454)', () => {
         },
       });
 
-      execute.mockImplementation(async (options: GitPlumbingExecuteOptions): Promise<string> => (
-        options.args[2] === 'user.name'
-          ? await Promise.resolve('Alice\n')
-          : await Promise.resolve('alice@example.test\n')
-      ));
+      execute.mockImplementation(async (options: GitPlumbingExecuteOptions): Promise<string> => {
+        if (options.args[2] === 'user.name') {
+          return await Promise.resolve('Alice\n');
+        }
+        if (options.args[2] === 'user.email') {
+          return await Promise.resolve('alice@example.test\n');
+        }
+        return await Promise.reject(new Error('exit 1'));
+      });
       const configuredCommit: GitPlumbingStreamOptions = { args: ['commit-tree', plumbing.emptyTree] };
       await plumbing.executeStream(configuredCommit);
       expect(executeStream).toHaveBeenLastCalledWith(configuredCommit);

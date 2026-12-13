@@ -11,44 +11,45 @@ export const FALLBACK_GIT_EMAIL = 'warp@git-warp.local';
 export type GitConfigReader = (key: string) => Promise<string | null>;
 export type GitEnv = Readonly<Record<string, string | undefined>>;
 
-type IdentityPairSpec = {
-  readonly configKey: string;
-  readonly authorKey: string;
-  readonly committerKey: string;
+type IdentityFieldSpec = {
+  readonly envKey: string;
+  readonly roleConfigKey: string;
+  readonly userConfigKey: string;
   readonly fallbackValue: string;
+};
+
+type IdentityLookupContext = {
   readonly readConfig: GitConfigReader;
   readonly callerEnv: GitEnv | undefined;
   readonly processEnv: GitEnv;
 };
 
+const IDENTITY_FIELDS: readonly IdentityFieldSpec[] = Object.freeze([
+  { envKey: 'GIT_AUTHOR_NAME', roleConfigKey: 'author.name', userConfigKey: 'user.name', fallbackValue: FALLBACK_GIT_NAME },
+  { envKey: 'GIT_COMMITTER_NAME', roleConfigKey: 'committer.name', userConfigKey: 'user.name', fallbackValue: FALLBACK_GIT_NAME },
+  { envKey: 'GIT_AUTHOR_EMAIL', roleConfigKey: 'author.email', userConfigKey: 'user.email', fallbackValue: FALLBACK_GIT_EMAIL },
+  { envKey: 'GIT_COMMITTER_EMAIL', roleConfigKey: 'committer.email', userConfigKey: 'user.email', fallbackValue: FALLBACK_GIT_EMAIL },
+]);
+
 /**
  * Resolves fallback `GIT_AUTHOR_*` and `GIT_COMMITTER_*` environment variables for
- * `commit-tree` without mutating `.git/config` or overriding any configured identity.
+ * `commit-tree` without mutating `.git/config` or overriding any configured identity
+ * (`author.*`, `committer.*`, `user.*`, or environment variables).
  */
 export async function resolveCommitIdentityEnv(
   readConfig: GitConfigReader,
   callerEnv: Readonly<Record<string, string>> | undefined,
   processEnv: GitEnv = process.env,
 ): Promise<Readonly<Record<string, string>> | undefined> {
-  const nameFallback = await resolveIdentityPair({
-    configKey: 'user.name',
-    authorKey: 'GIT_AUTHOR_NAME',
-    committerKey: 'GIT_COMMITTER_NAME',
-    fallbackValue: FALLBACK_GIT_NAME,
-    readConfig,
-    callerEnv,
-    processEnv,
-  });
-  const emailFallback = await resolveIdentityPair({
-    configKey: 'user.email',
-    authorKey: 'GIT_AUTHOR_EMAIL',
-    committerKey: 'GIT_COMMITTER_EMAIL',
-    fallbackValue: FALLBACK_GIT_EMAIL,
-    readConfig,
-    callerEnv,
-    processEnv,
-  });
-  return mergeFallbackEnv(callerEnv, nameFallback, emailFallback);
+  const cachedRead = memoizedConfigReader(readConfig);
+  const context: IdentityLookupContext = { readConfig: cachedRead, callerEnv, processEnv };
+  const fallback: Record<string, string> = {};
+  for (const spec of IDENTITY_FIELDS) {
+    if (await needsFallback(spec, context)) {
+      fallback[spec.envKey] = spec.fallbackValue;
+    }
+  }
+  return mergeFallbackEnv(callerEnv, fallback);
 }
 
 /**
@@ -73,43 +74,37 @@ export function attachGitIdentityFallback(plumbing: GitPlumbing): GitPlumbing {
   return plumbing;
 }
 
-async function resolveIdentityPair(spec: IdentityPairSpec): Promise<Record<string, string>> {
-  const needAuthor = !hasIdentityValue(spec.authorKey, spec.callerEnv, spec.processEnv);
-  const needCommitter = !hasIdentityValue(spec.committerKey, spec.callerEnv, spec.processEnv);
-  if (!needAuthor && !needCommitter) {
-    return {};
-  }
-  if (isNonEmpty(await spec.readConfig(spec.configKey))) {
-    return {};
-  }
-  return buildFallbackEntries(needAuthor, needCommitter, spec);
+function memoizedConfigReader(readConfig: GitConfigReader): GitConfigReader {
+  const cache = new Map<string, Promise<string | null>>();
+  return async (key: string): Promise<string | null> => {
+    const cached = cache.get(key);
+    if (cached !== undefined) {
+      return await cached;
+    }
+    const pending = readConfig(key);
+    cache.set(key, pending);
+    return await pending;
+  };
 }
 
-function buildFallbackEntries(
-  needAuthor: boolean,
-  needCommitter: boolean,
-  spec: Pick<IdentityPairSpec, 'authorKey' | 'committerKey' | 'fallbackValue'>,
-): Record<string, string> {
-  const entries: Record<string, string> = {};
-  if (needAuthor) {
-    entries[spec.authorKey] = spec.fallbackValue;
+async function needsFallback(
+  spec: IdentityFieldSpec,
+  context: IdentityLookupContext,
+): Promise<boolean> {
+  if (hasIdentityValue(spec.envKey, context.callerEnv, context.processEnv)) {
+    return false;
   }
-  if (needCommitter) {
-    entries[spec.committerKey] = spec.fallbackValue;
+  if (isNonEmpty(await context.readConfig(spec.roleConfigKey))) {
+    return false;
   }
-  return entries;
+  return !isNonEmpty(await context.readConfig(spec.userConfigKey));
 }
 
 function mergeFallbackEnv(
   callerEnv: Readonly<Record<string, string>> | undefined,
-  nameFallback: Readonly<Record<string, string>>,
-  emailFallback: Readonly<Record<string, string>>,
+  fallback: Readonly<Record<string, string>>,
 ): Readonly<Record<string, string>> | undefined {
-  const hasFallback = Object.keys(nameFallback).length > 0 || Object.keys(emailFallback).length > 0;
-  if (!hasFallback) {
-    return callerEnv;
-  }
-  return { ...callerEnv, ...nameFallback, ...emailFallback };
+  return Object.keys(fallback).length === 0 ? callerEnv : { ...callerEnv, ...fallback };
 }
 
 function hasIdentityValue(key: string, callerEnv: GitEnv | undefined, processEnv: GitEnv): boolean {

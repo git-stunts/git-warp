@@ -67,10 +67,11 @@ async function tempDirectory(prefix: string): Promise<string> {
 
 describe('WarpLocalOptions validation (#1454)', () => {
   it('accepts omitted, empty, null-prototype, and fully populated local options', () => {
-    const bare = Object.assign(Object.create(null), {
+    const bare: WarpLocalOptions = {
       at: '.',
       retention: { maxTransitions: 4 },
-    }) as WarpLocalOptions;
+    };
+    Object.setPrototypeOf(bare, null);
 
     const defaults = parseWarpLocalOptions('tasks');
     expect(defaults.address.name).toBe('tasks');
@@ -139,7 +140,7 @@ describe('WarpLocalOptions validation (#1454)', () => {
   });
 
   it('rejects non-plain options objects and unknown option keys', async () => {
-    const invalid: unknown[] = [
+    const invalid = [
       null,
       42,
       [],
@@ -156,7 +157,7 @@ describe('WarpLocalOptions validation (#1454)', () => {
   });
 
   it('rejects invalid `at` values', async () => {
-    const invalid: unknown[] = ['', null, 123, {}];
+    const invalid = ['', null, 123, {}];
     for (const at of invalid) {
       await expect(
         Reflect.apply(Warp.openLocal, Warp, ['tasks', { at }]),
@@ -165,7 +166,7 @@ describe('WarpLocalOptions validation (#1454)', () => {
   });
 
   it('rejects invalid `readBudget` values', async () => {
-    const invalid: unknown[] = [
+    const invalid = [
       null,
       123,
       [],
@@ -185,7 +186,7 @@ describe('WarpLocalOptions validation (#1454)', () => {
   });
 
   it('rejects invalid `writeBudget` values', async () => {
-    const invalid: unknown[] = [
+    const invalid = [
       null,
       123,
       [],
@@ -205,7 +206,7 @@ describe('WarpLocalOptions validation (#1454)', () => {
   });
 
   it('rejects invalid `retention` values', async () => {
-    const invalid: unknown[] = [
+    const invalid = [
       null,
       123,
       [],

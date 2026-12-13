@@ -1,7 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { intent } from '../../../advanced.ts';
 import {
@@ -91,6 +93,16 @@ function assertHeadUnborn(repo: string): void {
   expect(() => git(repo, ['rev-parse', '--verify', 'HEAD'])).toThrow();
 }
 
+function activeProcessWraps(): number {
+  return process.getActiveResourcesInfo().filter((resource) => resource === 'ProcessWrap').length;
+}
+
+/** Drains libuv's close-callbacks phase (which runs after the first `setImmediate` check turn). */
+async function drainCloseCallbacks(): Promise<void> {
+  await setImmediate();
+  await setImmediate();
+}
+
 describe('Warp.openLocal integration (#1454)', () => {
   it('opens a fresh unborn-HEAD repo with no Git identity, writes, reads, leaves worktree clean, and closes', async () => {
     const repo = await makeTempDir('warp-open-local-fresh-');
@@ -169,6 +181,24 @@ describe('Warp.openLocal integration (#1454)', () => {
     expect(git(repo, ['config', '--get', 'user.email'])).toBe('ada@example.test');
     expect(git(repo, ['show', '-s', '--format=%an <%ae>|%cn <%ce>', commitSha]))
       .toBe('Ada Lovelace <ada@example.test>|Ada Lovelace <ada@example.test>');
+
+    const roleRepo = await makeTempDir('warp-open-local-role-identity-');
+    git(roleRepo, ['init', '--quiet']);
+    git(roleRepo, ['config', 'author.name', 'Grace Hopper']);
+    git(roleRepo, ['config', 'author.email', 'grace@example.test']);
+    git(roleRepo, ['config', 'committer.name', 'Margaret Hamilton']);
+    git(roleRepo, ['config', 'committer.email', 'margaret@example.test']);
+
+    const roleCommitSha = await withUnsetIdentityEnv(async () => {
+      const history = new GitTimelineHistoryAdapter({ plumbing: await openDefaultGitPlumbing(roleRepo) });
+      try {
+        return await history.commitNode({ message: 'role-identity-check' });
+      } finally {
+        await history.close();
+      }
+    });
+    expect(git(roleRepo, ['show', '-s', '--format=%an <%ae>|%cn <%ce>', roleCommitSha]))
+      .toBe('Grace Hopper <grace@example.test>|Margaret Hamilton <margaret@example.test>');
   });
 
   it('supports a nested subdirectory inside a Git repository and a bare repository', async () => {
@@ -263,6 +293,18 @@ describe('Warp.openLocal integration (#1454)', () => {
   });
 
   it('opens and closes 50 local handles sequentially without leaking child processes', async () => {
+    const baseline = activeProcessWraps();
+    const probe = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    try {
+      expect(activeProcessWraps()).toBe(baseline + 1);
+    } finally {
+      const closed = once(probe, 'close');
+      probe.kill('SIGKILL');
+      await closed;
+      await drainCloseCallbacks();
+    }
+    expect(activeProcessWraps()).toBe(baseline);
+
     const repo = await makeTempDir('warp-open-local-stress-');
     git(repo, ['init', '--quiet']);
 
@@ -290,9 +332,7 @@ describe('Warp.openLocal integration (#1454)', () => {
       }
     });
 
-    const activeChildProcesses = process.getActiveResourcesInfo().filter(
-      (resource) => resource === 'ChildProcess',
-    );
-    expect(activeChildProcesses).toEqual([]);
+    await drainCloseCallbacks();
+    expect(activeProcessWraps()).toBe(baseline);
   }, 60_000);
 });
