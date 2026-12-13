@@ -45,6 +45,13 @@ describe('public capability surface', () => {
     const overriddenCause = fixture();
     overriddenCause.write('index.d.ts', 'export declare class OverriddenCauseError extends Error { override cause?: unknown; }');
     expect(keys(overriddenCause).some((key) => key.includes('OverriddenCauseError.cause') && key.includes('uninspectable-type'))).toBe(true);
+
+    const mappedLibProperty = fixture();
+    mappedLibProperty.write('index.d.ts', [
+      "declare function g<T>(x: T): { [K in keyof Error as K extends 'message' ? K : never]: T };",
+      'export declare const v: ReturnType<typeof g>;',
+    ].join('\n'));
+    expect(keys(mappedLibProperty).some((key) => key.includes('v.message') && key.includes('uninspectable-type'))).toBe(true);
   });
 
   it('does not let a no-default-lib directive in local or dependency declarations hide direct or inherited findings', () => {

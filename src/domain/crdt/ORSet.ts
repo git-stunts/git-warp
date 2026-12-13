@@ -42,7 +42,9 @@ function describeInvalidDot(dot: Dot): string {
   if (dot === null || dot === undefined) {
     return String(dot);
   }
-  return `${String(dot.writerId)}:${String(dot.counter)}`;
+  const writer = typeof dot.writerId === 'string' ? dot.writerId : typeof dot.writerId;
+  const counter = typeof dot.counter === 'number' ? String(dot.counter) : typeof dot.counter;
+  return `${writer}:${counter}`;
 }
 
 /**

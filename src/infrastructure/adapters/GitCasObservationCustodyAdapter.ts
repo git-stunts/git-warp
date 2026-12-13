@@ -154,11 +154,22 @@ function storeFailure(thrown: unknown): Error {
   if (thrown instanceof Error) {
     return thrown;
   }
-  const detail: LogFieldValue = typeof thrown === 'string' || thrown === undefined ? thrown : typeof thrown;
   return new ObservationCustodyError(
     `The reservation store failed with a value that is not an Error: ${typeof thrown === 'string' ? thrown : typeof thrown}`,
-    { context: { thrown: detail } },
+    { context: { thrown: describeNonErrorThrown(thrown) } },
   );
+}
+
+function describeNonErrorThrown(thrown: unknown): LogFieldValue {
+  if (typeof thrown === 'string' || thrown === undefined) {
+    return thrown;
+  }
+  try {
+    const serialized = JSON.stringify(thrown);
+    return typeof serialized === 'string' ? serialized.slice(0, 256) : typeof thrown;
+  } catch {
+    return typeof thrown;
+  }
 }
 
 function identityOf(record: ReservationIdentity): ObservationCustodyIdentity {

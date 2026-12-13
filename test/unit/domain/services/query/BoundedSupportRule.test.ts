@@ -120,5 +120,22 @@ describe('BoundedSupportRule', () => {
         context: { direction: 'sideways' },
       })
     );
+
+    expect(
+      () =>
+        new BoundedSupportRule({
+          surface: 'query',
+          kind: 'neighborhood',
+          reason: 'null-proto direction',
+          rootNodeIds: ['node:a'],
+          maxDepth: 1,
+          directions: [Object.create(null)],
+        })
+    ).toThrow(
+      expect.objectContaining({
+        code: 'E_QUERY_SUPPORT_RULE',
+        context: { direction: 'object' },
+      })
+    );
   });
 });

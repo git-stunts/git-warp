@@ -76,5 +76,20 @@ describe('CausalIndexPlan', () => {
         context: { family: 'unknown-family' },
       })
     );
+
+    expect(
+      () =>
+        new CausalIndexPlan({
+          supportRule,
+          posture: 'available',
+          families: [Object.create(null)],
+          reason: 'null-proto family',
+        })
+    ).toThrow(
+      expect.objectContaining({
+        code: 'E_QUERY_CAUSAL_INDEX_PLAN',
+        context: { family: 'object' },
+      })
+    );
   });
 });

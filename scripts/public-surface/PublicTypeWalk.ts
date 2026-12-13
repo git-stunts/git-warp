@@ -138,13 +138,23 @@ export default class PublicTypeWalk {
 
   private walkMembers(type: ts.Type, path: string): void {
     for (const property of publicMembers(type)) {
-      if (this.defaultLibrarySymbol(property)) continue;
       const declaration = property.valueDeclaration ?? firstDeclaration(property);
       if (declaration === undefined) continue;
+      const memberType = this.checker.getTypeOfSymbolAtLocation(property, declaration);
+      if (this.isUnchangedDefaultLibraryMember(property, declaration, memberType)) continue;
       const route = `${path}.${property.getName()}`;
       this.checkName(property.getName(), route, declaration);
-      this.walk(this.checker.getTypeOfSymbolAtLocation(property, declaration), route);
+      this.walk(memberType, route);
     }
+  }
+
+  private isUnchangedDefaultLibraryMember(
+    property: ts.Symbol,
+    declaration: ts.Declaration,
+    memberType: ts.Type,
+  ): boolean {
+    return this.defaultLibrarySymbol(property)
+      && memberType === this.checker.getTypeAtLocation(declaration);
   }
 
   private walkSignatures(type: ts.Type, path: string): void {

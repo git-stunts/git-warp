@@ -185,10 +185,15 @@ describe('GitCasObservationCustodyAdapter', () => {
       .toEqual(new CustodyIndeterminate(cause));
   });
 
+  const circularThrown: { self?: object } = {};
+  circularThrown.self = circularThrown;
+
   it.each([
     ['a string', 'ledger offline', 'ledger offline', 'ledger offline'],
     ['nothing', undefined, 'undefined', undefined],
-    ['a plain object', { detail: 'offline' }, 'object', 'object'],
+    ['a plain object', { code: 'E_DISK' }, 'object', '{"code":"E_DISK"}'],
+    ['a symbol', Symbol('offline'), 'symbol', 'symbol'],
+    ['a circular object', circularThrown, 'object', 'object'],
   ])('keeps a store failure that is %s inside an Error, so the retention rejection can be built', async (_, thrown, described, recorded) => {
     // git-cas never gives this; the fake breaks the declared type on purpose.
     const held: object = { thrown };

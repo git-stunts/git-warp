@@ -622,7 +622,13 @@ describe('ORSet', () => {
       const set = ORSet.empty();
       // @ts-expect-error Untyped caller passed null as a Dot.
       expect(() => set.add('element1', null)).toThrow('ORSet.add: invalid dot');
-      expect(() => set.add('element1', { writerId: 'w1', counter: 1.5 })).toThrow('ORSet.add: invalid dot');
+      expect(() => set.add('element1', { writerId: 'w1', counter: 1.5 })).toThrow(
+        expect.objectContaining({ code: 'E_CRDT_MALFORMED', context: { dot: 'w1:1.5' } }),
+      );
+      const nullProtoDot = { writerId: Object.create(null), counter: Object.create(null) };
+      expect(() => set.add('element1', nullProtoDot)).toThrow(
+        expect.objectContaining({ code: 'E_CRDT_MALFORMED', context: { dot: 'object:object' } }),
+      );
     });
   });
 });

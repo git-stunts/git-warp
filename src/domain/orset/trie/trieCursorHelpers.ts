@@ -42,12 +42,13 @@ export function validateElement(element: string): void {
 
 export function validateDot(dot: Dot): void {
   if (!isWellFormedDot(dot)) {
-    const label = dot === null || dot === undefined ? String(dot) : `${String(dot.writerId)}:${String(dot.counter)}`;
-    throw new TrieCursorError(
-      "TrieCursor dot must be {writerId: non-empty string, counter: positive integer}",
-      { code: "E_TRIE_CURSOR_INPUT", context: { dot: label } },
-    );
+    throw new TrieCursorError("TrieCursor dot must be {writerId: non-empty string, counter: positive integer}", { code: "E_TRIE_CURSOR_INPUT", context: { dot: describeInvalidDot(dot) } });
   }
+}
+
+function describeInvalidDot(dot: Dot): string {
+  if (dot === null || dot === undefined) { return String(dot); }
+  return `${typeof dot.writerId === "string" ? dot.writerId : typeof dot.writerId}:${typeof dot.counter === "number" ? String(dot.counter) : typeof dot.counter}`;
 }
 
 function isWellFormedDot(dot: Dot): boolean {
