@@ -6,6 +6,7 @@ import type { WriteIntentInput } from '../domain/api/IntentSequence.ts';
 import ObserverIdentity from '../domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../domain/api/OpticObservation.ts';
 import { OPEN_WARP_IDENTITY_FAILURE } from '../domain/api/OpenWarpIdentityFailure.ts';
+import ReplicaIdentity from '../domain/api/ReplicaIdentity.ts';
 import type StagedContent from '../domain/api/StagedContent.ts';
 import type WarpAccessDenied from '../domain/api/WarpAccessDenied.ts';
 import WarpError from '../domain/errors/WarpError.ts';
@@ -19,7 +20,7 @@ import { bindObservedRead } from './ObservedReadRuntime.ts';
 import WarpAddress from './WarpAddress.ts';
 import type { WarpLocalOptions } from './WarpLocalOptions.ts';
 import { openLocalWarp } from './openLocalWarp.ts';
-import { readWarpOpenLogger, type WarpOpenOptions } from './WarpOpenOptions.ts';
+import { readWarpOpenOptions, type WarpOpenOptions } from './WarpOpenOptions.ts';
 import { composeWarpWrites, type WarpWrites } from './WarpWriteComposition.ts';
 
 /**
@@ -71,7 +72,8 @@ export default class Warp {
     if (!(access instanceof WarpAccessPort)) {
       throw new WarpError('Warp.open requires a WarpAccessPort; there is no implicit access', 'E_WARP_OPEN_ACCESS');
     }
-    return new Warp(await composeWarpWrites({ address, access, logger: readWarpOpenLogger(options) }));
+    const parsed = readWarpOpenOptions(options);
+    return new Warp(await composeWarpWrites({ address, access, logger: parsed.logger, replicaIsolation: parsed.replicaIsolation }));
   }
 
   /**
@@ -100,7 +102,11 @@ export default class Warp {
     if (this.#closing !== null) {
       throw new WarpError('This Warp is closed', 'E_WARP_CLOSED');
     }
-    assertWriterIdentity(writer, 'writer', OPEN_WARP_IDENTITY_FAILURE);
+    if (this.#writes.replicaIsolation) {
+      ReplicaIdentity.validateActor(writer);
+    } else {
+      assertWriterIdentity(writer, 'writer', OPEN_WARP_IDENTITY_FAILURE);
+    }
     return new AuthoredWarp(writer, {
       execute: async (name: string, input: WriteIntentInput) => await this.#queued(async () => await this.#writes.executor.execute(name, input)),
       reconcile: async (name: string, attempt: string) => await this.#queued(async () => await this.#writes.executor.reconcile(name, attempt)),

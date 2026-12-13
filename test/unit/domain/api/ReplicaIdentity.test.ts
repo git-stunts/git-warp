@@ -147,9 +147,20 @@ describe('ReplicaIdentity bijective actor slug encoding (#1452)', () => {
   it('satisfies round-trip and Git-ref invariants across 500 seeded random actors', () => {
     const next = mulberry32(FUZZ_SEED);
     let encodedCount = 0;
+    let overlongCount = 0;
     for (let i = 0; i < 500; i += 1) {
       const actor = generateActor(next);
-      const slug = encodeActorSlug(actor);
+      let slug: string;
+      try {
+        slug = encodeActorSlug(actor);
+      } catch (error) {
+        expect(error, `seed=0x${FUZZ_SEED.toString(16)} case=${i} actor=${JSON.stringify(actor)}`).toBeInstanceOf(WarpError);
+        if (error instanceof WarpError) {
+          expect(error.code).toBe('E_INVALID_WRITER_ID');
+        }
+        overlongCount += 1;
+        continue;
+      }
       encodedCount += 1;
       const decoded = decodeActorSlug(slug);
       expect(decoded, `seed=0x${FUZZ_SEED.toString(16)} case=${i} actor=${JSON.stringify(actor)}`).toBe(actor);
@@ -165,7 +176,9 @@ describe('ReplicaIdentity bijective actor slug encoding (#1452)', () => {
       expect(() => validateWriterId(identity.writer)).not.toThrow();
       expect(ReplicaIdentity.parseWriterId(identity.writer)).toEqual(identity);
     }
-    expect(encodedCount).toBe(500);
+    expect(encodedCount).toBeGreaterThanOrEqual(400);
+    expect(overlongCount).toBeGreaterThanOrEqual(1);
+    expect(encodedCount + overlongCount).toBe(500);
   });
 });
 

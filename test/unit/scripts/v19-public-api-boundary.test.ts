@@ -35,6 +35,7 @@ const ROOT_VALUE_EXPORTS = [
   'ReadBudget',
   'ReferenceSlotPlurality',
   'RefusedObservationReceipt',
+  'ReplicaIdentity',
   'RetainedWriteReceipt',
   'Runtime',
   'TraversalAperture',

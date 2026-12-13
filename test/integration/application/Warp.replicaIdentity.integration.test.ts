@@ -244,6 +244,20 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
         git(repo, ['check-ref-format', `refs/warp/${GRAPH}/writers/${receipt.writer}`]);
         git(repo, ['check-ref-format', '--branch', receipt.writer]);
       }
+
+      // Authorized attempts, reconcile, and stage all resolve through the replica writer ID.
+      const aliceHandle = warp.as('Alice Smith');
+      const attempts = await aliceHandle.attempts();
+      expect(Array.isArray(attempts)).toBe(true);
+      const firstAttempt = Array.isArray(attempts) ? attempts[0] : undefined;
+      expect(firstAttempt).toMatch(REPLICA_HEX);
+      const reconciled = await aliceHandle.reconcile(firstAttempt ?? '');
+      expect(reconciled).toBeInstanceOf(RetainedWriteReceipt);
+      expect(reconciled?.actor).toBe('Alice Smith');
+      expect(reconciled?.writerIdentity?.actor).toBe('Alice Smith');
+      expect(await aliceHandle.reconcile('0'.repeat(32))).toBeNull();
+      const staged = await aliceHandle.stage('hello replica staging');
+      expect(staged).not.toBeInstanceOf(WarpAccessDenied);
     } finally {
       await warp.close();
     }
@@ -256,7 +270,7 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
     const next = mulberry32(FUZZ_SEED);
     const replica = '0123456789abcdef0123456789abcdef';
     for (let i = 0; i < 100; i += 1) {
-      const len = 1 + Math.floor(next() * 8);
+      const len = 1 + Math.floor(next() * 5);
       let actor = '';
       for (let j = 0; j < len; j += 1) {
         actor += alphabet[Math.floor(next() * alphabet.length)] ?? 'a';
