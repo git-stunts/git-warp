@@ -1,6 +1,7 @@
 import VersionVector from '../crdt/VersionVector.ts';
 import { Dot } from '../crdt/Dot.ts';
 import PatchError from '../errors/PatchError.ts';
+import type LogFields from '../types/log/LogFields.ts';
 import Patch from '../types/Patch.ts';
 import type { PatchOp } from '../types/ops/unions.ts';
 import type EntityAdmissionBoundary from '../types/EntityAdmissionBoundary.ts';
@@ -29,7 +30,7 @@ const OP_NORMALIZERS = Object.freeze({
 
 type DecodedOpType = keyof typeof OP_NORMALIZERS;
 
-function failPatch(message: string, context?: DecodedRecord): never {
+function failPatch(message: string, context?: LogFields): never {
   throw new PatchError(message, context === undefined ? undefined : { context });
 }
 

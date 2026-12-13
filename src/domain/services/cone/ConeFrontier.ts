@@ -19,7 +19,7 @@ export default class ConeFrontier {
     for (const [writerId, position] of positions) {
       MintId.decode(writerId);
       if (!(position instanceof ConeWriterPosition)) {
-        throw new ConeRecordError('Cone frontier entries must be writer positions', { context: { writerId } });
+        throw new ConeRecordError('Cone frontier entries must be writer positions', { context: { writerId: String(writerId) } });
       }
     }
     this.#positions = new Map([...positions].sort(([left], [right]) => compareStrings(left, right)));

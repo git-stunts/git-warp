@@ -59,6 +59,8 @@ export { default as RetainedWriteReceipt } from './src/domain/api/RetainedWriteR
 export { default as UnretainedWriteReceipt } from './src/domain/api/UnretainedWriteReceipt.ts';
 export { default as UnpublishedWriteReceipt } from './src/domain/api/UnpublishedWriteReceipt.ts';
 export { default as IndeterminateWriteReceipt } from './src/domain/api/IndeterminateWriteReceipt.ts';
+export type { PublicationStatus } from './src/domain/api/PublicationStatus.ts';
+export { default as WarpObstructionError } from './src/domain/errors/WarpObstructionError.ts';
 export { default as LoggerPort } from './src/ports/LoggerPort.ts';
 export type { WarpOpenOptions } from './src/application/WarpOpenOptions.ts';
 export type { WarpLocalOptions } from './src/application/WarpLocalOptions.ts';
