@@ -53,6 +53,7 @@ const ROOT_VALUE_EXPORTS = [
 
 const ROOT_TYPE_EXPORTS = [
   'AuthoredWarp',
+  'CanonicalIntentDescriptor',
   'ContentMetadataInput',
   'Evidence',
   'EvidenceHandle',
@@ -92,6 +93,7 @@ const ROOT_TYPE_EXPORTS = [
   'PublicationStatus',
   'ReadAccounting',
   'TraversalBounds',
+  'UnsetMarker',
   'WarpLocalOptions',
   'WarpOpenOptions',
   'WarpReadRequest',

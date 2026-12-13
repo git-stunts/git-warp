@@ -82,7 +82,7 @@ function loadShard(
 /** True when the node's current register for `key` is hidden by the lifecycle rule. */
 function isHiddenProperty(state: WarpState, nodeId: string, key: string): boolean {
   const register = state.getNodeProp(nodeId, key);
-  return register !== undefined && state.isStaleNodeRegister(nodeId, register);
+  return register !== undefined && (register.cleared || state.isStaleNodeRegister(nodeId, register));
 }
 
 function applyChangedProperty(shard: WorkingPropertyShard, prop: PropDiffEntry, state: WarpState): void {

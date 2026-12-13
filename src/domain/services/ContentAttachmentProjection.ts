@@ -105,7 +105,7 @@ function contentRecordForNode(state: WarpState, owner: NodeRecord): ContentAttac
 /** Reads a node register unless it predates the retained node-wide removal clear. */
 function visibleNodeRegister(state: WarpState, nodeId: string, key: string): Register | null {
   const register = state.getNodeProp(nodeId, key);
-  if (register === undefined || state.isStaleNodeRegister(nodeId, register)) {
+  if (register === undefined || register.cleared || state.isStaleNodeRegister(nodeId, register)) {
     return null;
   }
   return register;
@@ -160,7 +160,7 @@ function visibleEdgeRegister(
   edgeKey: string,
   register: Register | undefined,
 ): Register | null {
-  if (register === undefined || state.isStaleEdgeRegister(edgeKey, register)) {
+  if (register === undefined || register.cleared || state.isStaleEdgeRegister(edgeKey, register)) {
     return null;
   }
   return register;

@@ -14,7 +14,7 @@ import {
   Warp,
 } from '../../../index.ts';
 import Intent, { type IntentDescriptor } from '../../../src/domain/api/Intent.ts';
-import { INTENT_SCHEMA_V1 } from '../../../src/domain/api/UnsetMarker.ts';
+import { CANONICAL_INTENT_SCHEMA } from '../../../src/domain/api/UnsetMarker.ts';
 import WarpError from '../../../src/domain/errors/WarpError.ts';
 
 const READER = ObserverIdentity.of('person', 'local');
@@ -115,13 +115,13 @@ describe('Canonical IntentDescriptor integration (#1451)', () => {
       expect(listWarpRefs(repo)).toEqual([]);
 
       const plainCreate: IntentDescriptor = JSON.parse(JSON.stringify({
-        schema: INTENT_SCHEMA_V1,
+        schema: CANONICAL_INTENT_SCHEMA,
         kind: 'node.create',
         id: 'task:wesley',
         props: { title: 'Generate contracts', status: 'todo' },
       }));
-      const plainPatch: IntentDescriptor = structuredClone({
-        schema: INTENT_SCHEMA_V1,
+      const plainPatch: IntentDescriptor = globalThis.structuredClone({
+        schema: CANONICAL_INTENT_SCHEMA,
         kind: 'node.patch',
         id: 'task:wesley',
         props: { owner: 'james', status: 'active' },
@@ -158,7 +158,7 @@ describe('Canonical IntentDescriptor integration (#1451)', () => {
       expect(duplicate).toBeInstanceOf(UnpublishedWriteReceipt);
       expect(duplicate.publicationStatus).toBe('unpublished');
       if (duplicate instanceof UnpublishedWriteReceipt) {
-        expect(duplicate.cause).toBe('node-already-exists');
+        expect(duplicate.cause).toBe('git-warp.write.node-already-exists');
       }
       expect(listWarpRefs(repo)).toEqual(refsBefore);
       expect((await readNodeProp(warp, 'task:1', 'title')).value).toBe('Original');
@@ -191,8 +191,20 @@ describe('Canonical IntentDescriptor integration (#1451)', () => {
       expect(note.present).toBe(true);
       expect(note.value).toBeNull();
 
-      // Empty patchNode succeeds on live node and refuses on absent node
-      expect(await warp.as('alice').execute(Intent.patchNode('task:api', {}))).toBeInstanceOf(RetainedWriteReceipt);
+      // Empty patchNode standalone produces an explicit unpublished empty-patch outcome without touching Git,
+      // succeeds in an atomic batch with other ops, and refuses on an absent node.
+      const standaloneEmptyPatch = await warp.as('alice').execute(Intent.patchNode('task:api', {}));
+      expect(standaloneEmptyPatch).toBeInstanceOf(UnpublishedWriteReceipt);
+      expect(standaloneEmptyPatch.publicationStatus).toBe('unpublished');
+      if (standaloneEmptyPatch instanceof UnpublishedWriteReceipt) {
+        expect(standaloneEmptyPatch.cause).toBe('git-warp.write.empty-patch');
+      }
+      expect(await warp.as('alice').execute([
+        Intent.patchNode('task:api', {}),
+        Intent.patchNode('task:api', { status: 'verified' }),
+      ])).toBeInstanceOf(RetainedWriteReceipt);
+      expect((await readNodeProp(warp, 'task:api', 'status')).value).toBe('verified');
+
       const absentPatch = await warp.as('alice').execute(Intent.patchNode('task:missing', { a: 1 }));
       expect(absentPatch).toBeInstanceOf(UnpublishedWriteReceipt);
       expect(absentPatch.publicationStatus).toBe('unpublished');
@@ -229,8 +241,17 @@ describe('Canonical IntentDescriptor integration (#1451)', () => {
       await warpA1.close();
     }
 
-    // Sync Writer A's initial chain into repoB so Writer B observes { title: 'A', observed: 'drop-me' }
-    execFileSync('git', ['fetch', repoA, '+refs/warp/tasks/writers/*:refs/warp/tasks/writers/*'], { cwd: repoB });
+    // Sync Writer A's initial chain and substrate marker into repoB so Writer B observes { title: 'A', observed: 'drop-me' }
+    execFileSync(
+      'git',
+      [
+        'fetch',
+        repoA,
+        '+refs/warp/tasks/writers/*:refs/warp/tasks/writers/*',
+        '+refs/warp/tasks/substrate-version:refs/warp/tasks/substrate-version',
+      ],
+      { cwd: repoB },
+    );
 
     // Offline divergence:
     // - Writer A adds a new concurrent key `unseen: 'keep-me'` in repoA

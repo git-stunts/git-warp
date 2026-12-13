@@ -189,6 +189,12 @@ function toBtrCanonicalOperation(op: PatchOp): BtrWireOperation {
         key: op.key,
         value: op.value,
       };
+    case 'PropertyClear':
+      return {
+        type: op.type,
+        node: op.node,
+        key: op.key,
+      };
     case 'BlobValue':
       return {
         type: op.type,

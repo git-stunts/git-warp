@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
+import { LWWRegister } from '../../../../src/domain/crdt/LWW.ts';
 import WarpState from '../../../../src/domain/services/state/WarpState.ts';
 import { EventId } from '../../../../src/domain/utils/EventId.ts';
 import {
@@ -28,10 +29,7 @@ describe('WarpStateCborCodec', () => {
     expect([...encodeWarpFullState(decoded, defaultCodec)]).toEqual([...encoded]);
     expect(decoded.nodeAlive.elements()).toEqual(['node:a', 'node:b']);
     expect(decoded.edgeAlive.elements()).toEqual(['edge:b']);
-    expect(decoded.getEncodedProp('prop:a')).toEqual({
-      eventId: older,
-      value: 'older',
-    });
+    expect(decoded.getEncodedProp('prop:a')).toEqual(LWWRegister.set(older, 'older'));
     expect(decoded.edgeBirthEvent).toEqual(new Map([
       ['edge:a', older],
       ['edge:b', newer],

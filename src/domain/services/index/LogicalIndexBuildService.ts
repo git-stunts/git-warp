@@ -192,6 +192,7 @@ export default class LogicalIndexBuildService {
     this._populateLogicalIndex(args);
     for (const entry of WarpState.nodePropertiesFromMap(args.prop)) {
       if (args.aliveNodeSet.has(entry.nodeId)
+        && !entry.register.cleared
         && !isStaleNodeRegisterIn(args.lifecycle, entry.nodeId, entry.register.eventId)) {
         args.propBuilder.addProperty(entry.nodeId, entry.key, entry.register.value);
       }

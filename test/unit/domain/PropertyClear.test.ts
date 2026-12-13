@@ -21,6 +21,13 @@ import { hydrateKnownDecodedOp, normalizeRawOp } from '../../../src/domain/servi
 import { hydrateDecodedPatch } from '../../../src/domain/services/PatchHydrator.ts';
 import { readSyncIngressPatch } from '../../../src/domain/services/sync/SyncIngressAdmission.ts';
 import SchemaUnsupportedError from '../../../src/domain/errors/SchemaUnsupportedError.ts';
+import { applyWithDiff, applyWithReceipt } from '../../../src/domain/services/JoinReducer.ts';
+import VersionVector from '../../../src/domain/crdt/VersionVector.ts';
+import { UNSET_MARKER } from '../../../src/domain/api/UnsetMarker.ts';
+import {
+  createPatchBuilder,
+  createPatchBuilderMockPersistence,
+} from './services/PatchBuilderTestHarness.ts';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -195,5 +202,76 @@ describe('PropertyClear and LWWRegister clear semilattice (#1451)', () => {
       sha: SHA_B,
       patch: unknownPatch,
     })).toThrow(SchemaUnsupportedError);
+  });
+
+  it('produces receipts and diffs when PropertyClear runs through JoinReducer', () => {
+    const state = WarpState.empty();
+    const setupPatch = {
+      schema: 2 as const,
+      writer: 'alice',
+      lamport: 1,
+      context: VersionVector.empty(),
+      ops: [
+        new NodeAdd('task:1', new Dot('alice', 1)),
+        new NodePropSet('task:1', 'assignee', 'alice'),
+      ],
+    };
+    applyWithReceipt(state, setupPatch, SHA_A);
+
+    const clearPatch = {
+      schema: 2 as const,
+      writer: 'alice',
+      lamport: 2,
+      context: VersionVector.from({ alice: 1 }),
+      ops: [new PropertyClear('task:1', 'assignee')],
+    };
+    const { receipt } = applyWithReceipt(state.clone(), clearPatch, SHA_B);
+    expect(receipt.ops).toEqual([
+      expect.objectContaining({ op: 'PropertyClear', target: 'task:1\0assignee', result: 'applied' }),
+    ]);
+
+    const { diff } = applyWithDiff(state.clone(), clearPatch, SHA_B);
+    expect(diff.propsChanged).toEqual([
+      expect.objectContaining({ nodeId: 'task:1', key: 'assignee', prevValue: 'alice', value: undefined }),
+    ]);
+  });
+
+  it('tracks snapshot state and in-batch node lifecycles in PatchBuilderCanonicalNodeRuntime', () => {
+    const persistence = createPatchBuilderMockPersistence();
+    const state = WarpState.empty();
+    const e1 = new EventId(1, 'alice', SHA_A, 0);
+    new NodeAdd('task:live', new Dot('alice', 1)).mutate(state, e1);
+    new NodePropSet('task:live', 'oldKey', 'oldVal').mutate(state, e1);
+    new NodePropSet('task:live', 'keepKey', 'keepVal').mutate(state, e1);
+
+    const builder = createPatchBuilder({
+      persistence,
+      graphName: 'tasks',
+      writerId: 'alice',
+      lamport: 2,
+      versionVector: VersionVector.from({ alice: 1 }),
+      getCurrentState: () => state,
+    });
+
+    // Absent node in snapshot: putNode clears nothing, createNode + patchNode + putNode
+    builder.putNode('task:absent', { a: 1 });
+    builder.patchNode('task:absent', { a: UNSET_MARKER, b: 2 });
+    builder.putNode('task:absent', { c: 3 });
+
+    // Live node in snapshot: putNode clears observed oldKey while keeping keepKey,
+    // then removeNode -> createNode -> putNode exercises in-batch lifecycle scanning
+    builder.putNode('task:live', { keepKey: 'updated' });
+    builder.removeNode('task:live');
+    builder.createNode('task:live', { fresh: true });
+    builder.putNode('task:live', { final: true });
+
+    const ops = builder.build().ops;
+    const clearedKeys = ops
+      .filter((op): op is PropertyClear => op instanceof PropertyClear)
+      .map((op) => `${op.node}:${op.key}`);
+    expect(clearedKeys).toContain('task:absent:a');
+    expect(clearedKeys).toContain('task:absent:b');
+    expect(clearedKeys).toContain('task:live:oldKey');
+    expect(clearedKeys).toContain('task:live:fresh');
   });
 });

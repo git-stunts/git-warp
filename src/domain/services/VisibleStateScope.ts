@@ -311,7 +311,7 @@ function edgeOpAffectsScope(op: Record<string, unknown>, scope: VisibleStateScop
     );
 }
 
-const NODE_SCOPED_OP_TYPES = new Set(['NodeAdd', 'NodeRemove', 'NodePropSet']);
+const NODE_SCOPED_OP_TYPES = new Set(['NodeAdd', 'NodeRemove', 'NodePropSet', 'PropertyClear']);
 const EDGE_SCOPED_OP_TYPES = new Set(['EdgeAdd', 'EdgeRemove', 'EdgePropSet']);
 
 /**

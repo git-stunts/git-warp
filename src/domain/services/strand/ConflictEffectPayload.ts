@@ -14,6 +14,7 @@ import EdgeRemove from '../../types/ops/EdgeRemove.ts';
 import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
+import PropertyClear from '../../types/ops/PropertyClear.ts';
 import { receiptNameForOp, type CanonicalOpBlob } from './CanonicalConflictOp.ts';
 import ConflictOpAnchor from './ConflictOpAnchor.ts';
 import { normalizeHashableEffectValue } from './conflictHashableEffectValue.ts';
@@ -27,7 +28,7 @@ type ConflictEffectPayloadFields = {
 
 const ADD_RECEIPT_NAMES: ReadonlySet<string> = new Set(['NodeAdd', 'EdgeAdd']);
 const REMOVE_RECEIPT_NAMES: ReadonlySet<string> = new Set(['NodeTombstone', 'EdgeTombstone']);
-const PROPERTY_RECEIPT_NAMES: ReadonlySet<string> = new Set(['PropSet', 'NodePropSet', 'EdgePropSet']);
+const PROPERTY_RECEIPT_NAMES: ReadonlySet<string> = new Set(['PropSet', 'NodePropSet', 'EdgePropSet', 'PropertyClear']);
 
 export function normalizeNoteCodes(noteCodes: string[]): string[] {
   return [...new Set(noteCodes)].sort(compareStrings);
@@ -110,10 +111,7 @@ export default class ConflictEffectPayload {
     if (!PROPERTY_RECEIPT_NAMES.has(receiptOpType)) {
       return null;
     }
-    if (canonOp instanceof NodePropSet || canonOp instanceof EdgePropSet) {
-      return new ConflictEffectPayload({ value: normalizeHashableEffectValue(canonOp.value) });
-    }
-    return canonOp instanceof ConflictOpAnchor ? new ConflictEffectPayload({ value: canonOp.value }) : null;
+    return propertyPayloadForOp(canonOp);
   }
 
   private static forBlobReceipt(canonOp: CanonicalOpBlob, receiptOpType: string): ConflictEffectPayload | null {
@@ -125,6 +123,16 @@ export default class ConflictEffectPayload {
     }
     return canonOp instanceof ConflictOpAnchor ? new ConflictEffectPayload({ oid: canonOp.oid }) : null;
   }
+}
+
+function propertyPayloadForOp(canonOp: CanonicalOpBlob): ConflictEffectPayload | null {
+  if (canonOp instanceof PropertyClear) {
+    return new ConflictEffectPayload({});
+  }
+  if (canonOp instanceof NodePropSet || canonOp instanceof EdgePropSet) {
+    return new ConflictEffectPayload({ value: normalizeHashableEffectValue(canonOp.value) });
+  }
+  return canonOp instanceof ConflictOpAnchor ? new ConflictEffectPayload({ value: canonOp.value }) : null;
 }
 
 export class ConflictEffectEnvelope {

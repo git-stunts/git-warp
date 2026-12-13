@@ -101,8 +101,8 @@ export class LWWRegister<T> {
   /**
    * Creates a cleared LWW register tombstone with the given EventId.
    */
-  static clear<V = null>(_eventId: EventId | LegacyEventId): LWWRegister<V | null> {
-    throw new CrdtError('LWWRegister.clear is not implemented yet');
+  static clear<V = null>(eventId: EventId | LegacyEventId): LWWRegister<V | null> {
+    return new LWWRegister<V | null>(eventId, null, true);
   }
 
   /**
@@ -135,10 +135,10 @@ export class LWWRegister<T> {
   }
 
   /**
-   * Extracts just the value from an LWW register.
+   * Extracts just the value from an LWW register, or undefined when absent or cleared.
    */
   static value<V>(reg: LWWRegister<V> | null | undefined): V | undefined {
-    return reg?.value;
+    return reg === null || reg === undefined || reg.cleared ? undefined : reg.value;
   }
 }
 

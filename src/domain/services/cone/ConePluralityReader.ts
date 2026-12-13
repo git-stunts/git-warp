@@ -96,7 +96,7 @@ function visibleSiblings(
 function racingWinner(record: ConeNodeRecord | ConeEdgeRecord, key: string): LWWRegister<PropValue> | null {
   const winner = record.props.get(key);
   const holdsRace = record.concurrency.hint().racedKeys.includes(key);
-  return winner !== undefined && holdsRace && record.isAlive() ? winner : null;
+  return winner !== undefined && !winner.cleared && holdsRace && record.isAlive() ? winner : null;
 }
 
 function lifecycle(element: LifecycleElement, concurrency: ConeConcurrency): LifecyclePlurality | null {

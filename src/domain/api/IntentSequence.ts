@@ -2,6 +2,7 @@ import WarpError from '../errors/WarpError.ts';
 import AtomicDescriptorByteBudgetReader from './AtomicDescriptorByteBudgetReader.ts';
 export { MAX_ATOMIC_WRITE_DESCRIPTOR_BYTES } from './AtomicDescriptorByteBudgetReader.ts';
 import Intent, { type IntentDescriptor, type IntentKind } from './Intent.ts';
+import { hasCanonicalSchemaField } from './CanonicalIntentDescriptor.ts';
 
 export const MAX_ATOMIC_WRITE_INTENTS = 50_000;
 
@@ -44,9 +45,11 @@ export default class IntentSequence {
   }
 
   static from(input: WriteIntentInput): IntentSequence {
-    const known = normalizedSequences.get(input);
-    if (known !== undefined) {
-      return known;
+    if (typeof input === 'object' && input !== null) {
+      const known = normalizedSequences.get(input);
+      if (known !== undefined) {
+        return known;
+      }
     }
     const sequence = new IntentSequence(input);
     normalizedSequences.set(sequence.input, sequence);
@@ -82,23 +85,28 @@ export default class IntentSequence {
   }
 }
 
+function isWriteIntentArray(input: WriteIntentInput): input is readonly WriteIntentMember[] {
+  return Array.isArray(input);
+}
+
 function normalizeIntentSequence(input: WriteIntentInput): NormalizedIntentSequence {
-  if (input instanceof Intent) {
-    const intents = freezeIntentArray(input, []);
+  if (isWriteIntentArray(input)) {
+    return normalizeAtomicIntentArray(input);
+  }
+  if (input instanceof Intent || hasCanonicalSchemaField(input)) {
+    const admitted = Intent.from(input);
+    const intents = freezeIntentArray(admitted, []);
     return Object.freeze({
       atomic: false,
-      descriptor: input.descriptor,
-      input,
+      descriptor: admitted.descriptor,
+      input: admitted,
       intents,
     });
   }
-  if (!Array.isArray(input)) {
-    throw new WarpError(
-      'Intent sequence requires an Intent or a non-empty Intent array',
-      'E_INTENT_SEQUENCE_INPUT',
-    );
-  }
-  return normalizeAtomicIntentArray(input);
+  throw new WarpError(
+    'Intent sequence requires an Intent or a non-empty Intent array',
+    'E_INTENT_SEQUENCE_INPUT',
+  );
 }
 
 function normalizeAtomicIntentArray(input: readonly WriteIntentMember[]): NormalizedIntentSequence {
@@ -133,13 +141,16 @@ function freezeIntentArray(first: Intent, remaining: readonly WriteIntentMember[
 }
 
 function requireIntent(candidate: WriteIntentMember | undefined, index: number): Intent {
-  if (!(candidate instanceof Intent)) {
-    throw new WarpError(
-      `Atomic intent array member ${String(index)} is not an Intent`,
-      'E_INTENT_SEQUENCE_MEMBER',
-    );
+  if (candidate instanceof Intent) {
+    return candidate;
   }
-  return candidate;
+  if (candidate !== undefined && hasCanonicalSchemaField(candidate)) {
+    return Intent.from(candidate);
+  }
+  throw new WarpError(
+    `Atomic intent array member ${String(index)} is not an Intent`,
+    'E_INTENT_SEQUENCE_MEMBER',
+  );
 }
 
 function atomicDescriptor(intents: AtomicIntentArray): AtomicIntentDescriptor {

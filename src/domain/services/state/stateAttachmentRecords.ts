@@ -35,7 +35,7 @@ function nodeAttachmentRecordForProperty(
   register: LWWRegister<PropValue>,
 ): AttachmentRecord | null {
   const decoded = decodePropKey(propKey);
-  if (state.isStaleNodeRegister(decoded.nodeId, register)) {
+  if (register.cleared || state.isStaleNodeRegister(decoded.nodeId, register)) {
     return null;
   }
   const owner = state.getNodeRecord(decoded.nodeId);
@@ -57,26 +57,27 @@ function edgeAttachmentRecordForProperty(
   register: LWWRegister<PropValue>,
 ): AttachmentRecord | null {
   const decoded = tryDecodeEdgePropKey(propKey);
-  if (decoded === null) {
+  if (decoded === null || !isEdgeAttachmentVisible(state, decoded, register)) {
     return null;
   }
-  const edgeKey = encodeEdgeKey(decoded.from, decoded.to, decoded.label);
-  if (state.isStaleEdgeRegister(edgeKey, register)) {
-    return null;
-  }
-  if (!state.edgeAlive.contains(edgeKey)) {
-    return null;
-  }
-  if (!endpointsVisible(state, decoded.from, decoded.to)) {
-    return null;
-  }
-  const owner = EdgeRecord.fromLegacyEdge(decoded);
   return new AttachmentRecord({
-    owner,
+    owner: EdgeRecord.fromLegacyEdge(decoded),
     key: new AttachmentKey(decoded.propKey),
     value: register.value,
     schemaVersion: AttachmentSchemaVersion.current(),
   });
+}
+
+function isEdgeAttachmentVisible(
+  state: WarpState,
+  decoded: NonNullable<ReturnType<typeof tryDecodeEdgePropKey>>,
+  register: LWWRegister<PropValue>,
+): boolean {
+  const edgeKey = encodeEdgeKey(decoded.from, decoded.to, decoded.label);
+  if (register.cleared || state.isStaleEdgeRegister(edgeKey, register)) {
+    return false;
+  }
+  return state.edgeAlive.contains(edgeKey) && endpointsVisible(state, decoded.from, decoded.to);
 }
 
 /** Both endpoints must be visible before an edge-owned attachment can be read. */

@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import Intent, { type IntentDescriptor } from '../../../../src/domain/api/Intent.ts';
 import type { CanonicalIntentDescriptor } from '../../../../src/domain/api/CanonicalIntentDescriptor.ts';
 import IntentSequence from '../../../../src/domain/api/IntentSequence.ts';
-import { INTENT_SCHEMA_V1, UNSET_MARKER, isUnsetMarker } from '../../../../src/domain/api/UnsetMarker.ts';
+import { CANONICAL_INTENT_SCHEMA, UNSET_MARKER, isUnsetMarker } from '../../../../src/domain/api/UnsetMarker.ts';
+import { normalizeCanonicalDescriptor } from '../../../../src/domain/api/CanonicalIntentDescriptor.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 
 function nullPrototypeCopy<T extends object>(source: T): T {
@@ -30,7 +31,7 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
     const unlinked = Intent.unlink('task:2', 'depends-on', 'task:1');
 
     expect(created.toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.create',
       id: 'task:1',
       props: { a: 1, z: 2 },
@@ -44,36 +45,36 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
     expect(Object.isFrozen(created.toDescriptor())).toBe(true);
 
     expect(createdEmpty.toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.create',
       id: 'task:empty',
     });
     expect(put.toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.put',
       id: 'task:1',
       props: { note: null, title: 'Spec' },
     });
     expect(patched.toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.patch',
       id: 'task:1',
       props: { assignee: UNSET_MARKER, note: null, status: 'active' },
     });
     expect(removed.toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.remove',
       id: 'task:1',
     });
     expect(linked.toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'edge.link',
       from: 'task:2',
       label: 'depends-on',
       to: 'task:1',
     });
     expect(unlinked.toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'edge.unlink',
       from: 'task:2',
       label: 'depends-on',
@@ -95,7 +96,7 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
 
     for (const sample of samples) {
       const jsonCloned: IntentDescriptor = JSON.parse(JSON.stringify(sample));
-      const structured = structuredClone(sample.toDescriptor());
+      const structured = globalThis.structuredClone(sample.toDescriptor());
       const nullProto = nullPrototypeCopy(structured);
 
       expect(jsonCloned instanceof Intent).toBe(false);
@@ -121,12 +122,12 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
 
   it('recognizes UnsetMarker structurally across clones and rejects extra keys', () => {
     const cloned = JSON.parse(JSON.stringify(Intent.unset()));
-    const nullProto = nullPrototypeCopy(structuredClone(Intent.unset()));
+    const nullProto = nullPrototypeCopy(globalThis.structuredClone(Intent.unset()));
 
     expect(isUnsetMarker(Intent.unset())).toBe(true);
     expect(isUnsetMarker(cloned)).toBe(true);
     expect(isUnsetMarker(nullProto)).toBe(true);
-    expect(isUnsetMarker({ schema: INTENT_SCHEMA_V1, kind: 'property.unset', extra: true })).toBe(false);
+    expect(isUnsetMarker({ schema: CANONICAL_INTENT_SCHEMA, kind: 'property.unset', extra: true })).toBe(false);
     expect(isUnsetMarker(null)).toBe(false);
     expect(isUnsetMarker(undefined)).toBe(false);
     expect(isUnsetMarker({ schema: 'git-warp.intent/v2', kind: 'property.unset' })).toBe(false);
@@ -140,19 +141,19 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
     expect(desc.props?.['raw']).toEqual(new Uint8Array([1, 2, 3]));
 
     expect(Intent.createNode('task:empty-props', {}).toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.create',
       id: 'task:empty-props',
       props: {},
     });
     expect(Intent.putNode('task:empty-put', {}).toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.put',
       id: 'task:empty-put',
       props: {},
     });
     expect(Intent.patchNode('task:empty-patch', {}).toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.patch',
       id: 'task:empty-patch',
       props: {},
@@ -169,10 +170,10 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
     })).toThrowError(expect.objectContaining({ code: 'E_INTENT_VALUE' }));
 
     const clonedCreateWithUnset = {
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.create',
       id: 'task:1',
-      props: { bad: { schema: INTENT_SCHEMA_V1, kind: 'property.unset' } },
+      props: { bad: { schema: CANONICAL_INTENT_SCHEMA, kind: 'property.unset' } },
     };
     expect(() => Intent.from(
       // @ts-expect-error Exercise runtime guard on plain descriptor
@@ -180,19 +181,19 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
     )).toThrowError(expect.objectContaining({ code: 'E_INTENT_VALUE' }));
 
     expect(Intent.createNode('task:null', { note: null }).toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.create',
       id: 'task:null',
       props: { note: null },
     });
     expect(Intent.putNode('task:null', { note: null }).toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.put',
       id: 'task:null',
       props: { note: null },
     });
     expect(Intent.patchNode('task:null', { note: null }).toDescriptor()).toEqual({
-      schema: INTENT_SCHEMA_V1,
+      schema: CANONICAL_INTENT_SCHEMA,
       kind: 'node.patch',
       id: 'task:null',
       props: { note: null },
@@ -213,50 +214,68 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
       },
       {
         name: 'unknown canonical kind',
-        input: { schema: INTENT_SCHEMA_V1, kind: 'node.explode', id: 'task:1' },
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.explode', id: 'task:1' },
         expectedCode: 'E_INTENT_KIND',
       },
       {
         name: 'extra top-level key on node.remove',
-        input: { schema: INTENT_SCHEMA_V1, kind: 'node.remove', id: 'task:1', extra: 1 },
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.remove', id: 'task:1', extra: 1 },
         expectedCode: 'E_INTENT_DESCRIPTOR',
       },
       {
         name: 'extra top-level key on edge.link',
-        input: { schema: INTENT_SCHEMA_V1, kind: 'edge.link', from: 'a', label: 'l', to: 'b', weight: 2 },
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'edge.link', from: 'a', label: 'l', to: 'b', weight: 2 },
         expectedCode: 'E_INTENT_DESCRIPTOR',
       },
       {
         name: 'missing props on node.put',
-        input: { schema: INTENT_SCHEMA_V1, kind: 'node.put', id: 'task:1' },
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.put', id: 'task:1' },
         expectedCode: 'E_INTENT_FIELDS',
       },
       {
         name: 'missing props on node.patch',
-        input: { schema: INTENT_SCHEMA_V1, kind: 'node.patch', id: 'task:1' },
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.patch', id: 'task:1' },
         expectedCode: 'E_INTENT_FIELDS',
       },
       {
         name: 'empty node id',
-        input: { schema: INTENT_SCHEMA_V1, kind: 'node.create', id: '' },
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.create', id: '' },
         expectedCode: 'E_INTENT_FIELDS',
       },
       {
         name: 'empty edge label',
-        input: { schema: INTENT_SCHEMA_V1, kind: 'edge.link', from: 'a', label: '', to: 'b' },
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'edge.link', from: 'a', label: '', to: 'b' },
         expectedCode: 'E_INTENT_FIELDS',
       },
       {
         name: 'empty property key',
-        input: { schema: INTENT_SCHEMA_V1, kind: 'node.put', id: 'a', props: { '': 'bad' } },
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.put', id: 'a', props: { '': 'bad' } },
         expectedCode: 'E_INTENT_FIELDS',
       },
       {
         name: 'array props instead of object',
-        input: { schema: INTENT_SCHEMA_V1, kind: 'node.put', id: 'a', props: [] },
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.put', id: 'a', props: [] },
         expectedCode: 'E_INTENT_FIELDS',
       },
+      {
+        name: 'non-PropValue function in node.put',
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.put', id: 'a', props: { bad: () => 'nope' } },
+        expectedCode: 'E_INTENT_VALUE',
+      },
+      {
+        name: 'non-PropValue function in node.patch',
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.patch', id: 'a', props: { bad: () => 'nope' } },
+        expectedCode: 'E_INTENT_VALUE',
+      },
+      {
+        name: 'symbol property key on descriptor',
+        input: { schema: CANONICAL_INTENT_SCHEMA, kind: 'node.remove', id: 'a', [Symbol('s')]: 1 },
+        expectedCode: 'E_INTENT_DESCRIPTOR',
+      },
     ];
+
+    // @ts-expect-error Exercise runtime null check on raw descriptor boundary
+    expect(() => normalizeCanonicalDescriptor(null)).toThrow(expect.objectContaining({ code: 'E_INTENT_DESCRIPTOR' }));
 
     for (const testCase of cases) {
       let caught: WarpError | null = null;
@@ -311,17 +330,17 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
     const patchPropBag = fc.dictionary(nonEmptyStr, maybeUnset, { maxKeys: 3 });
 
     const validCanonical = fc.oneof(
-      fc.record({ schema: fc.constant(INTENT_SCHEMA_V1), kind: fc.constant('node.create'), id: nonEmptyStr }),
-      fc.record({ schema: fc.constant(INTENT_SCHEMA_V1), kind: fc.constant('node.create'), id: nonEmptyStr, props: cleanPropBag }),
-      fc.record({ schema: fc.constant(INTENT_SCHEMA_V1), kind: fc.constant('node.put'), id: nonEmptyStr, props: cleanPropBag }),
-      fc.record({ schema: fc.constant(INTENT_SCHEMA_V1), kind: fc.constant('node.patch'), id: nonEmptyStr, props: patchPropBag }),
-      fc.record({ schema: fc.constant(INTENT_SCHEMA_V1), kind: fc.constant('node.remove'), id: nonEmptyStr }),
-      fc.record({ schema: fc.constant(INTENT_SCHEMA_V1), kind: fc.constant('edge.link'), from: nonEmptyStr, label: nonEmptyStr, to: nonEmptyStr }),
-      fc.record({ schema: fc.constant(INTENT_SCHEMA_V1), kind: fc.constant('edge.unlink'), from: nonEmptyStr, label: nonEmptyStr, to: nonEmptyStr }),
+      fc.record({ schema: fc.constant(CANONICAL_INTENT_SCHEMA), kind: fc.constant('node.create'), id: nonEmptyStr }),
+      fc.record({ schema: fc.constant(CANONICAL_INTENT_SCHEMA), kind: fc.constant('node.create'), id: nonEmptyStr, props: cleanPropBag }),
+      fc.record({ schema: fc.constant(CANONICAL_INTENT_SCHEMA), kind: fc.constant('node.put'), id: nonEmptyStr, props: cleanPropBag }),
+      fc.record({ schema: fc.constant(CANONICAL_INTENT_SCHEMA), kind: fc.constant('node.patch'), id: nonEmptyStr, props: patchPropBag }),
+      fc.record({ schema: fc.constant(CANONICAL_INTENT_SCHEMA), kind: fc.constant('node.remove'), id: nonEmptyStr }),
+      fc.record({ schema: fc.constant(CANONICAL_INTENT_SCHEMA), kind: fc.constant('edge.link'), from: nonEmptyStr, label: nonEmptyStr, to: nonEmptyStr }),
+      fc.record({ schema: fc.constant(CANONICAL_INTENT_SCHEMA), kind: fc.constant('edge.unlink'), from: nonEmptyStr, label: nonEmptyStr, to: nonEmptyStr }),
     );
     const arbitraryMalformed = fc.record(
       {
-        schema: fc.oneof(fc.constant(INTENT_SCHEMA_V1), fc.constant('git-warp.intent/v2'), fc.string(), fc.integer()),
+        schema: fc.oneof(fc.constant(CANONICAL_INTENT_SCHEMA), fc.constant('git-warp.intent/v2'), fc.string(), fc.integer()),
         kind: fc.oneof(
           fc.constant('node.create'),
           fc.constant('node.put'),
@@ -344,7 +363,7 @@ describe('CanonicalIntentDescriptor (#1451)', () => {
     const arbitraryPayload: fc.Arbitrary<Record<string, unknown>> = fc.oneof(validCanonical, arbitraryMalformed);
 
     const expectedValid = (payload: Record<string, unknown>): boolean => {
-      if (payload['schema'] !== INTENT_SCHEMA_V1) { return false; }
+      if (payload['schema'] !== CANONICAL_INTENT_SCHEMA) { return false; }
       const kind = payload['kind'];
       if (typeof kind !== 'string' || !VALID_KINDS.has(kind)) { return false; }
       const keys = Object.keys(payload);

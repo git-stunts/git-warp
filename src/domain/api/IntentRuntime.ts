@@ -11,15 +11,21 @@ import type EntityAdmissionOrigin from '../types/EntityAdmissionOrigin.ts';
 import { findRetainedEntityIntentOrigin } from './RetainedEntityIntentRuntime.ts';
 import { isReferenceIntentDescriptor } from './ReferenceIntentDescriptor.ts';
 import { applyReferenceIntentToPatch, referenceIntentFromOperation } from './ReferenceIntentRuntime.ts';
+import { isCanonicalIntentDescriptor } from './CanonicalIntentDescriptor.ts';
 import { intentFromEntityAdmissionBoundary } from '../entity/EntityAdmissionBoundaryIntent.ts';
 
 type IntentLowerer = (descriptor: IntentDescriptor, patch: PatchBuilder) => void;
 
 const lowerers: ReadonlyMap<IntentKind, IntentLowerer> = new Map([
   ['node.add', lowerNodeAdd],
+  ['node.create', lowerNodeCreate],
+  ['node.put', lowerNodePut],
+  ['node.patch', lowerNodePatch],
   ['node.remove', lowerNodeRemove],
   ['edge.add', lowerEdgeAdd],
   ['edge.remove', lowerEdgeRemove],
+  ['edge.link', lowerEdgeLink],
+  ['edge.unlink', lowerEdgeUnlink],
   ['property.set', lowerPropertySet],
   ['entity.add', lowerEntityAdd],
 ]);
@@ -243,6 +249,9 @@ function edgeIntent(operation: PatchOp): Intent | null {
 }
 
 function propertyIntent(operation: PatchOp): Intent | null {
+  if (operation.type === 'PropertyClear') {
+    return Intent.patchNode(operation.node, { [operation.key]: Intent.unset() });
+  }
   if (operation.type !== 'NodePropSet' && operation.type !== 'PropSet') {
     return null;
   }
@@ -265,6 +274,27 @@ function lowerNodeAdd(descriptor: IntentDescriptor, patch: PatchBuilder): void {
   patch.addNode(descriptor.subject);
 }
 
+function lowerNodeCreate(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'node.create') {
+    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
+  }
+  patch.createNode(descriptor.id, descriptor.props);
+}
+
+function lowerNodePut(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'node.put') {
+    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
+  }
+  patch.putNode(descriptor.id, descriptor.props);
+}
+
+function lowerNodePatch(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'node.patch') {
+    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
+  }
+  patch.patchNode(descriptor.id, descriptor.props);
+}
+
 function lowerNodeRemove(descriptor: IntentDescriptor, patch: PatchBuilder): void {
   assertDescriptorKind(descriptor, 'node.remove');
   patch.removeNode('id' in descriptor ? descriptor.id : descriptor.subject);
@@ -277,6 +307,20 @@ function lowerEdgeAdd(descriptor: IntentDescriptor, patch: PatchBuilder): void {
 
 function lowerEdgeRemove(descriptor: IntentDescriptor, patch: PatchBuilder): void {
   assertDescriptorKind(descriptor, 'edge.remove');
+  patch.removeEdge(descriptor.from, descriptor.to, descriptor.label);
+}
+
+function lowerEdgeLink(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'edge.link') {
+    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
+  }
+  patch.addEdge(descriptor.from, descriptor.to, descriptor.label);
+}
+
+function lowerEdgeUnlink(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  if (!isCanonicalIntentDescriptor(descriptor) || descriptor.kind !== 'edge.unlink') {
+    throw new WarpError('Intent lowerer received a mismatched descriptor', 'E_INTENT_KIND');
+  }
   patch.removeEdge(descriptor.from, descriptor.to, descriptor.label);
 }
 

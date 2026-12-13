@@ -16,7 +16,18 @@ import {
   type NodeReferenceIntentFields,
   type ReferenceIntentDescriptor,
 } from './ReferenceIntentDescriptor.ts';
-import type { CanonicalIntentDescriptor } from './CanonicalIntentDescriptor.ts';
+import {
+  canonicalEdgeLinkDescriptor,
+  canonicalEdgeUnlinkDescriptor,
+  canonicalNodeCreateDescriptor,
+  canonicalNodePatchDescriptor,
+  canonicalNodePutDescriptor,
+  canonicalNodeRemoveDescriptor,
+  hasCanonicalSchemaField,
+  isCanonicalIntentDescriptor,
+  normalizeCanonicalDescriptor,
+  type CanonicalIntentDescriptor,
+} from './CanonicalIntentDescriptor.ts';
 import { UNSET_MARKER, type UnsetMarker } from './UnsetMarker.ts';
 
 export type IntentKind =
@@ -120,32 +131,35 @@ export default class Intent {
     Object.freeze(this);
   }
 
-  static from(_input: Intent | IntentDescriptor): Intent {
-    throw new WarpError('Intent.from is not implemented yet', 'E_NOT_IMPLEMENTED');
+  static from(input: Intent | IntentDescriptor): Intent {
+    if (input instanceof Intent) {
+      return input;
+    }
+    return new Intent(input);
   }
 
-  static createNode(_id: string, _props?: Readonly<Record<string, PropValue>>): Intent {
-    throw new WarpError('Intent.createNode is not implemented yet', 'E_NOT_IMPLEMENTED');
+  static createNode(id: string, props?: Readonly<Record<string, PropValue>>): Intent {
+    return new Intent(canonicalNodeCreateDescriptor(id, props));
   }
 
-  static putNode(_id: string, _props: Readonly<Record<string, PropValue>>): Intent {
-    throw new WarpError('Intent.putNode is not implemented yet', 'E_NOT_IMPLEMENTED');
+  static putNode(id: string, props: Readonly<Record<string, PropValue>>): Intent {
+    return new Intent(canonicalNodePutDescriptor(id, props));
   }
 
-  static patchNode(_id: string, _props: Readonly<Record<string, PropValue | UnsetMarker>>): Intent {
-    throw new WarpError('Intent.patchNode is not implemented yet', 'E_NOT_IMPLEMENTED');
+  static patchNode(id: string, props: Readonly<Record<string, PropValue | UnsetMarker>>): Intent {
+    return new Intent(canonicalNodePatchDescriptor(id, props));
   }
 
   static unset(): UnsetMarker {
     return UNSET_MARKER;
   }
 
-  static link(_from: string, _label: string, _to: string): Intent {
-    throw new WarpError('Intent.link is not implemented yet', 'E_NOT_IMPLEMENTED');
+  static link(from: string, label: string, to: string): Intent {
+    return new Intent(canonicalEdgeLinkDescriptor(from, label, to));
   }
 
-  static unlink(_from: string, _label: string, _to: string): Intent {
-    throw new WarpError('Intent.unlink is not implemented yet', 'E_NOT_IMPLEMENTED');
+  static unlink(from: string, label: string, to: string): Intent {
+    return new Intent(canonicalEdgeUnlinkDescriptor(from, label, to));
   }
 
   static addNode(fields: NodeIntentFields): Intent {
@@ -156,7 +170,7 @@ export default class Intent {
   static removeNode(fields: NodeIntentFields): Intent;
   static removeNode(target: string | NodeIntentFields): Intent {
     if (typeof target === 'string') {
-      throw new WarpError('Canonical Intent.removeNode(id) is not implemented yet', 'E_NOT_IMPLEMENTED');
+      return new Intent(canonicalNodeRemoveDescriptor(target));
     }
     return new Intent(nodeDescriptor(NODE_REMOVE, target));
   }
@@ -216,11 +230,11 @@ export default class Intent {
   }
 
   toDescriptor(): IntentDescriptor {
-    throw new WarpError('Intent.toDescriptor is not implemented yet', 'E_NOT_IMPLEMENTED');
+    return this.descriptor;
   }
 
   toJSON(): IntentDescriptor {
-    throw new WarpError('Intent.toJSON is not implemented yet', 'E_NOT_IMPLEMENTED');
+    return this.descriptor;
   }
 
   /** Checks the validated private snapshot before allocating its normalized copy. */
@@ -235,13 +249,16 @@ function normalizeDescriptor(descriptor: IntentDescriptor | null | undefined): I
 }
 
 function requireDescriptor(descriptor: IntentDescriptor | null | undefined): IntentDescriptor {
-  if (descriptor === null || descriptor === undefined) {
+  if (descriptor === null || descriptor === undefined || typeof descriptor !== 'object' || Array.isArray(descriptor)) {
     throw new WarpError('Intent descriptor is required', 'E_INTENT_DESCRIPTOR');
   }
   return descriptor;
 }
 
 function normalizeKnownDescriptor(descriptor: IntentDescriptor): IntentDescriptor {
+  if (hasCanonicalSchemaField(descriptor) || isCanonicalIntentDescriptor(descriptor)) {
+    return normalizeCanonicalDescriptor(descriptor);
+  }
   if (isNodeDescriptor(descriptor)) {
     return nodeDescriptor(descriptor.kind, descriptor);
   }

@@ -25,6 +25,7 @@ const OP_NORMALIZERS = Object.freeze({
   NodePropSet: normalizeDecodedNodePropSet,
   NodeRemove: normalizeDecodedNodeRemove,
   PropSet: normalizeDecodedPropSet,
+  PropertyClear: normalizeDecodedPropertyClear,
   ReferenceAttach: normalizeDecodedReferenceAttach,
 });
 
@@ -275,6 +276,16 @@ function normalizeDecodedPropSet(record: DecodedRecord): OpLike { // nosemgrep: 
     ...(node !== undefined ? { node } : {}),
     ...(key !== undefined ? { key } : {}),
     value: record['value'],
+  };
+}
+
+function normalizeDecodedPropertyClear(record: DecodedRecord): OpLike { // nosemgrep: ts-no-like-types -- 0025C
+  const node = readOptionalString(record, 'node');
+  const key = readOptionalString(record, 'key');
+  return {
+    type: 'PropertyClear',
+    ...(node !== undefined ? { node } : {}),
+    ...(key !== undefined ? { key } : {}),
   };
 }
 

@@ -1,12 +1,21 @@
+/**
+ * PropertyClear — explicit node property clear operation (raw and canonical).
+ *
+ * Emits an LWW cleared register tombstone so `Intent.unset()` and `putNode`
+ * clear properties without overloading `null` or `undefined`.
+ */
+
 import Op from './Op.ts';
 import { OP_SCOPE_BOTH } from './OpScope.ts';
 import { assertNonEmptyString, assertNoReservedBytes } from './validate.ts';
-import PatchError from '../../errors/PatchError.ts';
+import { encodePropKey } from '../../services/KeyCodec.ts';
+import { snapshotNodeProp, accumulatePropDiff } from './propHelpers.ts';
 import type WarpState from '../../services/state/WarpState.ts';
 import type { EventId } from '../../utils/EventId.ts';
 import type OpOutcomeResult from './OpOutcomeResult.ts';
 import type { MutablePatchDiff } from '../PatchDiff.ts';
 import type { SnapshotBeforeOp } from './SnapshotBeforeOp.ts';
+import ReceiptBuilder from '../../services/ReceiptBuilder.ts';
 
 export default class PropertyClear extends Op<'PropertyClear'> {
   readonly receiptName = 'PropertyClear' as const;
@@ -26,19 +35,19 @@ export default class PropertyClear extends Op<'PropertyClear'> {
 
   validate(): void { /* validated in constructor */ }
 
-  mutate(_state: WarpState, _eventId: EventId): void {
-    throw new PatchError('PropertyClear is not implemented yet', { code: 'E_NOT_IMPLEMENTED' });
+  mutate(state: WarpState, eventId: EventId): void {
+    state.clearPropLWW(encodePropKey(this.node, this.key), eventId);
   }
 
-  outcome(_state: WarpState, _eventId: EventId): OpOutcomeResult {
-    throw new PatchError('PropertyClear is not implemented yet', { code: 'E_NOT_IMPLEMENTED' });
+  outcome(state: WarpState, eventId: EventId): OpOutcomeResult {
+    return ReceiptBuilder.propSetOutcome(state, { node: this.node, key: this.key }, eventId);
   }
 
-  snapshot(_state: WarpState): SnapshotBeforeOp {
-    throw new PatchError('PropertyClear is not implemented yet', { code: 'E_NOT_IMPLEMENTED' });
+  snapshot(state: WarpState): SnapshotBeforeOp {
+    return snapshotNodeProp(state, this.node, encodePropKey(this.node, this.key));
   }
 
-  accumulate(_diff: MutablePatchDiff, _state: WarpState, _before: SnapshotBeforeOp): void {
-    throw new PatchError('PropertyClear is not implemented yet', { code: 'E_NOT_IMPLEMENTED' });
+  accumulate(diff: MutablePatchDiff, state: WarpState, before: SnapshotBeforeOp): void {
+    accumulatePropDiff(diff, state, this.node, this.key, before);
   }
 }

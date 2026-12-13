@@ -1,5 +1,9 @@
 import type CryptoPort from '../../../ports/CryptoPort.ts';
 import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
+import {
+  isCanonicalIntentDescriptor,
+  type CanonicalIntentDescriptor,
+} from '../../api/CanonicalIntentDescriptor.ts';
 import { isContentIntentDescriptor, type default as Intent } from '../../api/Intent.ts';
 import type IntentSequence from '../../api/IntentSequence.ts';
 import { applyIntentSequenceToPatch } from '../../api/IntentSequenceRuntime.ts';
@@ -141,8 +145,9 @@ export default class ConeWriteLowering {
       return unread;
     }
     applyIntentSequenceToPatch(request.sequence, builder, this.#content);
-    if (builder.ops.length > request.grant.budget.work) {
-      return new UnpublishedWriteReceipt({ graph: this.#graph, writer: request.writer, cause: 'budget-exhausted' });
+    const rejected = this.#rejectInvalidLoweredPatch(request, builder);
+    if (rejected !== null) {
+      return rejected;
     }
     const races = builder.coneWriteRaces();
     const predecessor = readPatchBuilderCausalBasis(builder).expectedParentSha;
@@ -153,6 +158,16 @@ export default class ConeWriteLowering {
       occurrences: occurrencesOf(request.sequence, builder),
       fold: new PatchEntryFold(this.#cone, predecessor),
     });
+  }
+
+  #rejectInvalidLoweredPatch(request: LoweringRequest, builder: PatchBuilder): UnpublishedWriteReceipt | null {
+    if (builder.ops.length === 0) {
+      return new UnpublishedWriteReceipt({ graph: this.#graph, writer: request.writer, cause: 'git-warp.write.empty-patch' });
+    }
+    if (builder.ops.length > request.grant.budget.work) {
+      return new UnpublishedWriteReceipt({ graph: this.#graph, writer: request.writer, cause: 'budget-exhausted' });
+    }
+    return null;
   }
 
   /**
@@ -284,15 +299,43 @@ function coneWriteTargets(sequence: IntentSequence): ConeWriteTargets {
   });
 }
 
-/** The node whose registers one intent sets by name: a property set, or an entity admission with a supplied subject. */
+const CANONICAL_REGISTER_KINDS: ReadonlySet<string> = new Set(['node.create', 'node.put', 'node.patch']);
+const CANONICAL_NODE_TARGET_KINDS: ReadonlySet<string> = new Set(['node.create', 'node.put', 'node.patch', 'node.remove']);
+
+/** The node whose registers one intent sets or clears by name. */
 function registerTarget({ descriptor }: Intent): string | null {
+  if (isCanonicalIntentDescriptor(descriptor)) {
+    return CANONICAL_REGISTER_KINDS.has(descriptor.kind) && 'id' in descriptor ? descriptor.id : null;
+  }
+  return legacyRegisterTarget(descriptor);
+}
+
+function legacyRegisterTarget(descriptor: Exclude<Intent['descriptor'], CanonicalIntentDescriptor>): string | null {
   if (descriptor.kind === 'property.set') { return descriptor.subject; }
   return descriptor.kind === 'entity.add' && 'subject' in descriptor ? descriptor.subject : null;
 }
 
 /** The node or edge one intent must observe, or null for a blind intent. */
 function coneWriteTarget({ descriptor }: Intent): string | ConeWriteEdgeTarget | null {
-  if (descriptor.kind === 'node.remove') { return 'id' in descriptor ? descriptor.id : descriptor.subject; }
+  if (isCanonicalIntentDescriptor(descriptor)) {
+    return canonicalConeWriteTarget(descriptor);
+  }
+  return legacyConeWriteTarget(descriptor);
+}
+
+function canonicalConeWriteTarget(descriptor: CanonicalIntentDescriptor): string | ConeWriteEdgeTarget | null {
+  if (CANONICAL_NODE_TARGET_KINDS.has(descriptor.kind) && 'id' in descriptor) {
+    return descriptor.id;
+  }
+  return descriptor.kind === 'edge.unlink'
+    ? { from: descriptor.from, to: descriptor.to, label: descriptor.label }
+    : null;
+}
+
+function legacyConeWriteTarget(
+  descriptor: Exclude<Intent['descriptor'], CanonicalIntentDescriptor>,
+): string | ConeWriteEdgeTarget | null {
+  if (descriptor.kind === 'node.remove') { return descriptor.subject; }
   if (descriptor.kind === 'edge.remove') { return descriptor; }
   if (!isContentIntentDescriptor(descriptor)) { return null; }
   return 'subject' in descriptor ? descriptor.subject : descriptor;
