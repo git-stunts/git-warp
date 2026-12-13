@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Warp.openLocal(graph, options?)` for opening local Git graphs with explicit local OS-process authority (`LocalWarpAccessAdapter`), bounded default read/write budgets, configurable write-outcome `retention` (`maxTransitions`, `maxBytes`), fallback commit identity for fresh repositories without Git `user.name`/`user.email`, `Warp.prototype[Symbol.asyncDispose]()`, and post-close `E_WARP_CLOSED` guards on `as()` and `forObserver()` ([#1454](https://github.com/git-stunts/git-warp/issues/1454)).
 - Observed strands (`strand.forObserver(observer)`), retained Optic read Coordinates (`withCoordinate()`), Wesley property witnesses, and `StructuralObserver.fold` ([#1052](https://github.com/git-stunts/git-warp/issues/1052), [PR #1440](https://github.com/git-stunts/git-warp/pull/1440), [PR #1441](https://github.com/git-stunts/git-warp/pull/1441), [PR #1442](https://github.com/git-stunts/git-warp/pull/1442)). Structurally restricted `StructuralObserver.fold` patterns narrower than `'*'` fail closed before storage access until observer-relative noninterference is proven ([#1468](https://github.com/git-stunts/git-warp/issues/1468)); unrestricted `match: '*'` folds with property-only `expose`/`redact` restrictions and `witnessScope: 'sequence'` property witnesses remain supported.
 
 ### Content reads

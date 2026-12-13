@@ -320,7 +320,6 @@ describe('LocalWarpAccessAdapter (#1454)', () => {
   it('rejects invalid constructor budgets', () => {
     expect(
       () => new LocalWarpAccessAdapter({
-        // @ts-expect-error runtime guard for non-ReadBudget input
         readBudget: { records: 1, bytes: 1, work: 1 },
       }),
     ).toThrow(WarpError);

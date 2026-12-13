@@ -50,7 +50,8 @@ describe('Warp write repository seeds', () => {
       expect(seed.copy()).rejects.toBe(failure),
     ]);
     expect(await readdir(scratch)).toEqual([]);
-    await expect((await failedWarp.promise).as('alice').attempts()).rejects.toMatchObject({ code: 'E_WARP_CLOSED' });
+    const closedWarp = await failedWarp.promise;
+    expect(() => closedWarp.as('alice')).toThrow(expect.objectContaining({ code: 'E_WARP_CLOSED' }));
     ready = true;
 
     try {

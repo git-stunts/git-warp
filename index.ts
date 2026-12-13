@@ -61,6 +61,7 @@ export { default as UnpublishedWriteReceipt } from './src/domain/api/Unpublished
 export { default as IndeterminateWriteReceipt } from './src/domain/api/IndeterminateWriteReceipt.ts';
 export { default as LoggerPort } from './src/ports/LoggerPort.ts';
 export type { WarpOpenOptions } from './src/application/WarpOpenOptions.ts';
+export type { WarpLocalOptions } from './src/application/WarpLocalOptions.ts';
 export type { default as LogFields } from './src/domain/types/log/LogFields.ts';
 export type { default as LogFieldValue } from './src/domain/types/log/LogFieldValue.ts';
 export type { WriteReceipt } from './src/domain/api/WriteReceipt.ts';

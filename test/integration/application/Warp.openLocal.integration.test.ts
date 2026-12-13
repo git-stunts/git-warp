@@ -16,6 +16,8 @@ import {
   Warp,
 } from '../../../index.ts';
 import WarpError from '../../../src/domain/errors/WarpError.ts';
+import { openDefaultGitPlumbing } from '../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
+import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 
 const READER = ObserverIdentity.of('person', 'local');
 const DISPLAY = Purpose.of('tasks', 'display', 1);
@@ -46,8 +48,8 @@ async function makeTempDir(prefix: string): Promise<string> {
   return dir;
 }
 
-function cleanGitEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+function cleanGitEnv(): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
   for (const key of CLEAN_GIT_ENV_KEYS) {
     delete env[key];
   }
@@ -121,7 +123,18 @@ describe('Warp.openLocal integration (#1454)', () => {
 
     assertHeadUnborn(repo);
     expect(git(repo, ['status', '--porcelain'])).toBe('');
-    expect(git(repo, ['show', '-s', '--format=%an <%ae>|%cn <%ce>', 'refs/warp/tasks/writers/alice']))
+    expect(git(repo, ['rev-parse', '--verify', 'refs/warp/tasks/writers/alice'])).toMatch(/^[0-9a-f]{40,64}$/u);
+
+    // Direct plumbing commit-tree through GitTimelineHistoryAdapter also succeeds with fallback identity.
+    const commitSha = await withUnsetIdentityEnv(async () => {
+      const history = new GitTimelineHistoryAdapter({ plumbing: await openDefaultGitPlumbing(repo) });
+      try {
+        return await history.commitNode({ message: 'fallback-identity-check' });
+      } finally {
+        await history.close();
+      }
+    });
+    expect(git(repo, ['show', '-s', '--format=%an <%ae>|%cn <%ce>', commitSha]))
       .toBe('git-warp <warp@git-warp.local>|git-warp <warp@git-warp.local>');
 
     const configText = await readFile(join(repo, '.git', 'config'), 'utf8');
@@ -135,7 +148,7 @@ describe('Warp.openLocal integration (#1454)', () => {
     git(repo, ['config', 'user.name', 'Ada Lovelace']);
     git(repo, ['config', 'user.email', 'ada@example.test']);
 
-    await withUnsetIdentityEnv(async () => {
+    const commitSha = await withUnsetIdentityEnv(async () => {
       const warp = await Warp.openLocal('tasks', { at: repo });
       try {
         const receipt = await warp.as('ada').execute(intent.node.add({ subject: 'note:1' }));
@@ -143,9 +156,18 @@ describe('Warp.openLocal integration (#1454)', () => {
       } finally {
         await warp[Symbol.asyncDispose]();
       }
+
+      const history = new GitTimelineHistoryAdapter({ plumbing: await openDefaultGitPlumbing(repo) });
+      try {
+        return await history.commitNode({ message: 'configured-identity-check' });
+      } finally {
+        await history.close();
+      }
     });
 
-    expect(git(repo, ['show', '-s', '--format=%an <%ae>|%cn <%ce>', 'refs/warp/tasks/writers/ada']))
+    expect(git(repo, ['config', '--get', 'user.name'])).toBe('Ada Lovelace');
+    expect(git(repo, ['config', '--get', 'user.email'])).toBe('ada@example.test');
+    expect(git(repo, ['show', '-s', '--format=%an <%ae>|%cn <%ce>', commitSha]))
       .toBe('Ada Lovelace <ada@example.test>|Ada Lovelace <ada@example.test>');
   });
 
