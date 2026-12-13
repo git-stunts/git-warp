@@ -109,7 +109,7 @@ function mergeFallbackEnv(
   if (!hasFallback) {
     return callerEnv;
   }
-  return { ...nameFallback, ...emailFallback, ...callerEnv };
+  return { ...callerEnv, ...nameFallback, ...emailFallback };
 }
 
 function hasIdentityValue(key: string, callerEnv: GitEnv | undefined, processEnv: GitEnv): boolean {

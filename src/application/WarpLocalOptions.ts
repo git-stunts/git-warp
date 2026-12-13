@@ -131,9 +131,9 @@ function mergeBudgetLimits(
   defaults: WarpWriteBudget,
 ): WarpWriteBudget {
   return {
-    records: input.records ?? defaults.records,
-    bytes: input.bytes ?? defaults.bytes,
-    work: input.work ?? defaults.work,
+    records: input.records === undefined ? defaults.records : input.records,
+    bytes: input.bytes === undefined ? defaults.bytes : input.bytes,
+    work: input.work === undefined ? defaults.work : input.work,
   };
 }
 
