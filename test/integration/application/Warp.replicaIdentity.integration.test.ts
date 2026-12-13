@@ -125,6 +125,7 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
     const cloneB = join(root, 'clone-b');
     const worktreeA = join(root, 'worktree-a');
     const bare = join(root, 'bare.git');
+    const bareSpace = join(root, 'bare-space ');
 
     git(root, ['init', '--bare', '--quiet', hub]);
     git(root, ['clone', '--quiet', hub, cloneA]);
@@ -133,24 +134,28 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
     git(root, ['clone', '--quiet', hub, cloneB]);
     git(cloneA, ['worktree', 'add', '--quiet', '-b', 'wt-branch', worktreeA]);
     git(root, ['init', '--bare', '--quiet', bare]);
+    git(root, ['init', '--bare', '--quiet', bareSpace]);
 
     const warpA = await Warp.openLocal(GRAPH, { at: cloneA });
     const warpB = await Warp.openLocal(GRAPH, { at: cloneB });
     const warpWT = await Warp.openLocal(GRAPH, { at: worktreeA });
     const warpBare = await Warp.openLocal(GRAPH, { at: bare });
+    const warpBareSpace = await Warp.openLocal(GRAPH, { at: bareSpace });
 
     let replicaA = '';
     let replicaB = '';
     let replicaWT = '';
     let replicaBare = '';
+    let replicaBareSpace = '';
 
     try {
       const rA = await warpA.as('james').execute(intent.entity.add({ subject: 'task:a', properties: { title: 'From A' } }));
       const rB = await warpB.as('james').execute(intent.entity.add({ subject: 'task:b', properties: { title: 'From B' } }));
       const rWT = await warpWT.as('james').execute(intent.entity.add({ subject: 'task:wt', properties: { title: 'From WT' } }));
       const rBare = await warpBare.as('james').execute(intent.entity.add({ subject: 'task:bare', properties: { title: 'From Bare' } }));
+      const rBareSpace = await warpBareSpace.as('james').execute(intent.entity.add({ subject: 'task:space', properties: { title: 'From Bare Space' } }));
 
-      for (const receipt of [rA, rB, rWT, rBare]) {
+      for (const receipt of [rA, rB, rWT, rBare, rBareSpace]) {
         expect(receipt).toBeInstanceOf(RetainedWriteReceipt);
         expect(receipt.actor).toBe('james');
         expect(receipt.replica).toMatch(REPLICA_HEX);
@@ -161,18 +166,20 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
       replicaB = rB.replica ?? '';
       replicaWT = rWT.replica ?? '';
       replicaBare = rBare.replica ?? '';
+      replicaBareSpace = rBareSpace.replica ?? '';
     } finally {
-      await Promise.all([warpA.close(), warpB.close(), warpWT.close(), warpBare.close()]);
+      await Promise.all([warpA.close(), warpB.close(), warpWT.close(), warpBare.close(), warpBareSpace.close()]);
     }
 
-    expect(new Set([replicaA, replicaB, replicaWT, replicaBare]).size).toBe(4);
+    expect(new Set([replicaA, replicaB, replicaWT, replicaBare, replicaBareSpace]).size).toBe(5);
 
-    // Verify independent $GIT_DIR/warp/replica-id files (worktree uses its own $GIT_DIR, not $GIT_COMMON_DIR).
+    // Verify independent $GIT_DIR/warp/replica-id files, including trailing-space bare directory name.
     const wtGitDir = git(worktreeA, ['rev-parse', '--git-dir']);
     expect((await readFile(join(cloneA, '.git', 'warp', 'replica-id'), 'utf8')).trim()).toBe(replicaA);
     expect((await readFile(join(cloneB, '.git', 'warp', 'replica-id'), 'utf8')).trim()).toBe(replicaB);
     expect((await readFile(join(wtGitDir, 'warp', 'replica-id'), 'utf8')).trim()).toBe(replicaWT);
     expect((await readFile(join(bare, 'warp', 'replica-id'), 'utf8')).trim()).toBe(replicaBare);
+    expect((await readFile(join(bareSpace, 'warp', 'replica-id'), 'utf8')).trim()).toBe(replicaBareSpace);
 
     // Reopening cloneA reuses the persisted replica ID.
     const reopenedA = await Warp.openLocal(GRAPH, { at: cloneA });
@@ -384,6 +391,36 @@ describe('Warp persistent clone-local replica identity (#1452)', () => {
       expect((await readFile(join(copyRemote, '.git', 'warp', 'replica-id'), 'utf8')).trim()).toBe(rotated.replica);
     } finally {
       await warpRemote2.close();
+    }
+
+    // Signal B with a slash-containing remote name (`team/origin`) also detects divergence!
+    const copySlashRemote = join(root, 'copy-slash-remote');
+    await cp(cloneA, copySlashRemote, { recursive: true });
+    git(copySlashRemote, ['remote', 'add', 'team/origin', hub]);
+    const warpSlash1 = await Warp.openLocal(GRAPH, { at: copySlashRemote });
+    try {
+      expect(await warpSlash1.as('james').execute(intent.node.add({ subject: 'task:slash-offline' })))
+        .toBeInstanceOf(RetainedWriteReceipt);
+    } finally {
+      await warpSlash1.close();
+    }
+    const warpASlash = await Warp.openLocal(GRAPH, { at: cloneA });
+    try {
+      expect(await warpASlash.as('james').execute(intent.node.add({ subject: 'task:slash-upstream' })))
+        .toBeInstanceOf(RetainedWriteReceipt);
+    } finally {
+      await warpASlash.close();
+    }
+    git(cloneA, ['push', '--quiet', 'origin', `refs/warp/${GRAPH}/writers/*:refs/warp/${GRAPH}/writers/*`]);
+    git(copySlashRemote, ['fetch', '--quiet', 'team/origin', `+refs/warp/${GRAPH}/writers/*:refs/remotes/team/origin/warp/${GRAPH}/writers/*`]);
+    const warpSlash2 = await Warp.openLocal(GRAPH, { at: copySlashRemote });
+    try {
+      const slashRotated = await warpSlash2.as('james').execute(intent.node.add({ subject: 'task:slash-rotated' }));
+      expect(slashRotated).toBeInstanceOf(RetainedWriteReceipt);
+      expect(slashRotated.replica).toMatch(REPLICA_HEX);
+      expect(slashRotated.replica).not.toBe(initialReplica);
+    } finally {
+      await warpSlash2.close();
     }
 
     // Non-diverged cloneA fetching its own remote-tracking ref MUST NOT rotate its replica ID.

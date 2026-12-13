@@ -97,28 +97,31 @@ export default class ConeWriteExecutor {
     readonly request: WarpWriteRequest;
     readonly grant: WarpWriteGrant;
   }): Promise<WriteReceipt> {
-    const identity = await this.#resolveWriteIdentity(run.actor);
-    const writer = identity === null ? run.actor : identity.writer;
-    const { lowering, publisher } = await this.#path();
-    const lowered = await lowering.lower({ writer, sequence: run.sequence, grant: run.grant });
-    const receipt = lowered instanceof UnpublishedWriteReceipt
-      ? lowered
-      : await publisher.publish(lowered, async () => await this.#revocation(run.request, run.grant));
-    return identity === null ? receipt : await this.#finalizeReplicaReceipt(receipt, identity);
+    if (this.#replicaIdentity === undefined) {
+      return await this.#publishForWriter(run, run.actor);
+    }
+    const identity = await this.#replicaIdentity.resolveForWrite({ graph: this.#graph, actor: run.actor, fenceDivergence: true });
+    const receipt = await this.#publishForWriter(run, identity.writer);
+    return await this.#finalizeReplicaReceipt(this.#replicaIdentity, receipt, identity);
   }
 
-  async #resolveWriteIdentity(actor: string): Promise<ReplicaIdentity | null> {
-    if (this.#replicaIdentity === undefined) {
-      return null;
-    }
-    return await this.#replicaIdentity.resolveForWrite({ graph: this.#graph, actor, fenceDivergence: true });
+  async #publishForWriter(run: {
+    readonly sequence: IntentSequence;
+    readonly request: WarpWriteRequest;
+    readonly grant: WarpWriteGrant;
+  }, writer: string): Promise<WriteReceipt> {
+    const { lowering, publisher } = await this.#path();
+    const lowered = await lowering.lower({ writer, sequence: run.sequence, grant: run.grant });
+    return lowered instanceof UnpublishedWriteReceipt
+      ? lowered
+      : await publisher.publish(lowered, async () => await this.#revocation(run.request, run.grant));
   }
 
   #ownerFilter(actor: string): WriteAttemptOwnerFilter {
     if (this.#replicaIdentity === undefined) {
       return actor;
     }
-    return (writerId: string): boolean => ReplicaIdentity.parseWriterId(writerId)?.actor === actor;
+    return (writerId: string): boolean => writerId === actor || ReplicaIdentity.parseWriterId(writerId)?.actor === actor;
   }
 
   #attachRecoveredIdentity(receipt: WriteReceipt): WriteReceipt {
@@ -129,18 +132,22 @@ export default class ConeWriteExecutor {
     return ownIdentity === null ? receipt : attachReplicaIdentityToReceipt(receipt, ownIdentity);
   }
 
-  async #finalizeReplicaReceipt(receipt: WriteReceipt, identity: ReplicaIdentity): Promise<WriteReceipt> {
+  async #finalizeReplicaReceipt(
+    replicaPort: ReplicaIdentityPort,
+    receipt: WriteReceipt,
+    identity: ReplicaIdentity,
+  ): Promise<WriteReceipt> {
     const tipSha = publishedTipOfReceipt(receipt);
     if (tipSha !== null) {
-      await this.#recordTipBestEffort(identity.writer, tipSha);
+      await this.#recordTipBestEffort(replicaPort, identity.writer, tipSha);
     }
     return attachReplicaIdentityToReceipt(receipt, identity);
   }
 
   /** Post-publication tip recording is best-effort: a failure must never discard a published receipt. */
-  async #recordTipBestEffort(writer: string, tipSha: string): Promise<void> {
+  async #recordTipBestEffort(replicaPort: ReplicaIdentityPort, writer: string, tipSha: string): Promise<void> {
     try {
-      await this.#replicaIdentity?.recordPublishedTip({ graph: this.#graph, writer, tipSha });
+      await replicaPort.recordPublishedTip({ graph: this.#graph, writer, tipSha });
     } catch (error) {
       const code = error instanceof WarpError ? error.code : 'E_REPLICA_ID_STORAGE';
       this.#logger.warn('Published write succeeded, but recording clone-local tip fence failed', {

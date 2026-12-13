@@ -18,7 +18,7 @@ const INVALID_WRITER_ID_CODE = 'E_INVALID_WRITER_ID';
 const REPLICA_ID_PATTERN = /^[0-9a-f]{32}$/u;
 const SLUG_CHAR_PATTERN = /^[a-z0-9._-]+$/u;
 const LOWER_HEX_BYTE_PATTERN = /^[0-9a-f]{2}$/u;
-const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const ASCII_ZERO = 0x30;
 const ASCII_NINE = 0x39;
@@ -62,8 +62,7 @@ function isInteriorSafePunctuation(bytes: Uint8Array, index: number, byte: numbe
   return interior && bytes[index - 1] !== byte;
 }
 
-function encodeActorByte(bytes: Uint8Array, index: number): string {
-  const byte = bytes[index] ?? 0;
+function encodeActorByte(bytes: Uint8Array, index: number, byte: number): string {
   assertNotControlByte(byte);
   if (isLowerAlnum(byte) || isInteriorSafePunctuation(bytes, index, byte)) {
     return String.fromCharCode(byte);
@@ -76,8 +75,8 @@ export function encodeActorSlug(actor: string): string {
   assertValidActorString(actor);
   const bytes = textEncode(actor);
   let slug = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    slug += encodeActorByte(bytes, i);
+  for (const [index, byte] of bytes.entries()) {
+    slug += encodeActorByte(bytes, index, byte);
   }
   if (slug.length > MAX_ACTOR_SLUG_LENGTH) {
     throw invalidWriterId(

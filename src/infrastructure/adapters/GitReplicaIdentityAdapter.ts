@@ -1,18 +1,19 @@
 import { createHash } from 'node:crypto';
 import { link, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import ReplicaIdentity, { REPLICA_ID_ENTROPY_BYTES } from '../../domain/api/ReplicaIdentity.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import { drawEntropy } from '../../domain/utils/EntropyDraw.ts';
 import { buildWritersPrefix, parseWriterIdFromRef } from '../../domain/utils/RefLayout.ts';
-import { hexEncode } from '../../domain/utils/bytes.ts';
+import { hexEncode, textDecode } from '../../domain/utils/bytes.ts';
 import type RandomPort from '../../ports/RandomPort.ts';
 import type ReplicaIdentityPort from '../../ports/ReplicaIdentityPort.ts';
 import type {
   RecordPublishedTipOptions,
   ResolveReplicaIdentityOptions,
 } from '../../ports/ReplicaIdentityPort.ts';
-import type { GitPlumbing } from './gitErrorClassification.ts';
+import type { CollectableStream, GitPlumbing } from './gitErrorClassification.ts';
 
 /** Error code raised when clone-local replica storage under `$GIT_DIR/warp/` cannot be read or written. */
 export const REPLICA_ID_STORAGE_ERROR_CODE = 'E_REPLICA_ID_STORAGE';
@@ -25,6 +26,7 @@ const REPLICA_ID_PATTERN = /^[0-9a-f]{32}$/u;
 const COMMIT_OID_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 const TEMP_SUFFIX_BYTES = 8;
 const MAX_ROTATION_DRAWS = 4;
+const TIP_LOCK_ATTEMPTS = 20;
 
 let tempFileCounter = 0;
 
@@ -74,7 +76,7 @@ export type GitReplicaIdentityAdapterOptions = {
  * Stores a 128-bit lowercase hexadecimal identifier in `$GIT_DIR/warp/replica-id`
  * (per linked worktree or bare repo, never `$GIT_COMMON_DIR`), initialized lazily
  * via temp-file write + atomic `fs.link`, and fenced against byte-copied directories
- * (`cp -r`) across all actors sharing that replica via disjoint per-`(graph, writer)`
+ * (`cp -r`) across all actors sharing that replica via disjoint locked per-`(graph, writer)`
  * tip files under `$GIT_DIR/warp/published-tips/` and remote-tracking ancestry checks.
  */
 export default class GitReplicaIdentityAdapter implements ReplicaIdentityPort {
@@ -111,6 +113,21 @@ export default class GitReplicaIdentityAdapter implements ReplicaIdentityPort {
 
   async recordPublishedTip(options: RecordPublishedTipOptions): Promise<void> {
     const warpDir = await this.#warpDir();
+    const tipsDir = path.join(warpDir, PUBLISHED_TIPS_SUBDIR);
+    await this.#ensureDir(tipsDir);
+    const targetPath = tipFilePath(warpDir, options.graph, options.writer);
+    await this.#withTipLock(`${targetPath}.lock`, async () => {
+      await this.#updatePublishedTipLocked({ warpDir, tipsDir, targetPath, options });
+    });
+  }
+
+  async #updatePublishedTipLocked(args: {
+    readonly warpDir: string;
+    readonly tipsDir: string;
+    readonly targetPath: string;
+    readonly options: RecordPublishedTipOptions;
+  }): Promise<void> {
+    const { warpDir, tipsDir, targetPath, options } = args;
     const existing = await this.#readPublishedTip(warpDir, options.graph, options.writer);
     if (existing === options.tipSha) {
       return;
@@ -118,8 +135,38 @@ export default class GitReplicaIdentityAdapter implements ReplicaIdentityPort {
     if (existing !== null && await this.#history.isAncestor(options.tipSha, existing)) {
       return;
     }
-    const tipsDir = path.join(warpDir, PUBLISHED_TIPS_SUBDIR);
-    await this.#writeFileAtomic(tipsDir, tipFilePath(warpDir, options.graph, options.writer), `${options.tipSha}\n`);
+    await this.#writeFileAtomic(tipsDir, targetPath, `${options.tipSha}\n`);
+  }
+
+  async #withTipLock(lockPath: string, run: () => Promise<void>): Promise<void> {
+    await this.#acquireTipLock(lockPath);
+    try {
+      await run();
+    } finally {
+      await removeQuietly(this.#fs, lockPath);
+    }
+  }
+
+  async #acquireTipLock(lockPath: string): Promise<void> {
+    for (let attempt = 0; attempt < TIP_LOCK_ATTEMPTS; attempt += 1) {
+      if (await this.#tryAcquireTipLock(lockPath)) {
+        return;
+      }
+      await setImmediate();
+    }
+    throw storageError('Timed out waiting for published tip lock');
+  }
+
+  async #tryAcquireTipLock(lockPath: string): Promise<boolean> {
+    try {
+      await writeExclusiveFile(this.#fs, lockPath, `${process.pid}\n`);
+      return true;
+    } catch (error) {
+      if (nodeErrorCode(error) === 'EEXIST') {
+        return false;
+      }
+      throw storageError('Failed to acquire published tip lock', error);
+    }
   }
 
   async #warpDir(): Promise<string> {
@@ -139,10 +186,15 @@ export default class GitReplicaIdentityAdapter implements ReplicaIdentityPort {
     return this.#gitDir;
   }
 
+  /** Reads `git rev-parse --absolute-git-dir` via `executeStream` so trailing spaces in directory names survive. */
   async #queryGitDir(): Promise<string> {
     try {
-      return (await this.#plumbing.execute({ args: ['rev-parse', '--absolute-git-dir'] })).trim();
+      const stream = await this.#plumbing.executeStream({ args: ['rev-parse', '--absolute-git-dir'] });
+      return await collectSingleLineStdout(stream);
     } catch (error) {
+      if (error instanceof WarpError) {
+        throw error;
+      }
       throw storageError('Failed to resolve per-worktree Git directory for replica identity', error);
     }
   }
@@ -317,6 +369,23 @@ export default class GitReplicaIdentityAdapter implements ReplicaIdentityPort {
   }
 }
 
+async function collectSingleLineStdout(stream: CollectableStream): Promise<string> {
+  const collected = await stream.collect({ asString: true });
+  await assertStreamSucceeded(stream);
+  const raw = typeof collected === 'string' ? collected : textDecode(collected);
+  return raw.replace(/\r?\n$/u, '');
+}
+
+async function assertStreamSucceeded(stream: CollectableStream): Promise<void> {
+  if (stream.finished === undefined) {
+    return;
+  }
+  const exit = await stream.finished;
+  if ((exit.code ?? 0) !== 0) {
+    throw storageError(`Git rev-parse exited with status ${String(exit.code)}`);
+  }
+}
+
 async function writeExclusiveFile(fsApi: ReplicaStorageFs, filePath: string, content: string): Promise<void> {
   const handle = await fsApi.open(filePath, 'wx');
   try {
@@ -330,7 +399,7 @@ async function removeQuietly(fsApi: ReplicaStorageFs, filePath: string): Promise
   try {
     await fsApi.unlink(filePath);
   } catch {
-    // Best-effort temp cleanup after atomic link or failed rename.
+    // Best-effort temp or lockfile cleanup.
   }
 }
 
@@ -359,22 +428,20 @@ function extractRemoteWriterId(refName: string, graph: string): string | null {
     return null;
   }
   const withoutPrefix = refName.slice(REMOTE_REFS_PREFIX.length);
-  const slash = withoutPrefix.indexOf('/');
-  if (slash <= 0) {
-    return null;
+  const warpMatch = extractAfterMarker(withoutPrefix, `/warp/${graph}/writers/`);
+  if (warpMatch !== null) {
+    return warpMatch;
   }
-  return writerFromRemotePath(withoutPrefix.slice(slash + 1), graph);
+  return withoutPrefix.includes('/warp/') ? null : extractAfterMarker(withoutPrefix, `/${graph}/writers/`);
 }
 
-function writerFromRemotePath(remotePath: string, graph: string): string | null {
-  const prefixes = [`warp/${graph}/writers/`, `${graph}/writers/`];
-  for (const prefix of prefixes) {
-    if (remotePath.startsWith(prefix)) {
-      const candidate = remotePath.slice(prefix.length);
-      return candidate.length > 0 && !candidate.includes('/') ? candidate : null;
-    }
+function extractAfterMarker(withoutPrefix: string, marker: string): string | null {
+  const idx = withoutPrefix.lastIndexOf(marker);
+  if (idx <= 0) {
+    return null;
   }
-  return null;
+  const candidate = withoutPrefix.slice(idx + marker.length);
+  return candidate.length > 0 && !candidate.includes('/') ? candidate : null;
 }
 
 function nodeErrorCode(error: unknown): string | null {

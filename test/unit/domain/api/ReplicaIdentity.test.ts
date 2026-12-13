@@ -74,6 +74,7 @@ describe('ReplicaIdentity bijective actor slug encoding (#1452)', () => {
     ['lock suffix', 'a.lock', 'a.lock'],
     ['special ref chars', ':?*[^\\', '_3a_3f_2a_5b_5e_5c'],
     ['utf-8 multi-byte', 'é', '_c3_a9'],
+    ['leading UTF-8 BOM', '\uFEFFa', '_ef_bb_bfa'],
   ])('encodes and round-trips %s (%s -> %s)', (_label, actor, expectedSlug) => {
     const slug = encodeActorSlug(actor);
     expect(slug).toBe(expectedSlug);
