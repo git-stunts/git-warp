@@ -46,6 +46,7 @@ describe('NodeIdMint domain service (#1450)', () => {
     'pr',
     'team/task',
     'v1.2_item-a',
+    'task]1',
     '@scope/item',
     'tâche',
     'タスク',

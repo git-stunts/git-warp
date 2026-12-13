@@ -13,7 +13,7 @@ const PREFIX_CODE = 'E_WARP_ID_PREFIX';
 const FORBIDDEN_WHITESPACE_OR_CONTROL = /[\s\p{Cc}]/u;
 
 /** Delimiter `:` and Git ref-format forbidden characters (`~`, `^`, `?`, `*`, `[`, `\`). */
-const FORBIDDEN_REF_CHARS = /[:~^?*[\]\\]/u;
+const FORBIDDEN_REF_CHARS = /[:~^?*[\\]/u;
 
 /** Git ref-format forbidden sequences (`..`, `@{`, `//`). */
 const FORBIDDEN_REF_SEQUENCES = /\.\.|@\{|\/\//u;

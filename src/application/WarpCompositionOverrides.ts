@@ -11,7 +11,7 @@ export type WarpCompositionOverrideOptions = {
   readonly attempts?: () => string;
   readonly clock?: () => number;
   readonly wrapCustody?: (custody: ObservationCustodyPort) => ObservationCustodyPort;
-  /** Returns `length` entropy bytes in place of the production RandomPort (#1450). */
+  /** Returns `length` entropy bytes for `warp.id()` in place of the production RandomPort (#1450). */
   readonly random?: (length: number) => Uint8Array;
   readonly limit?: number;
   /** The most writers a graph admits, in place of the production writer limit (#1329). */
