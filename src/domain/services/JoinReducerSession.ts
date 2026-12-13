@@ -17,6 +17,7 @@ import OpApplied from "../types/ops/OpApplied.ts";
 import OpRedundant from "../types/ops/OpRedundant.ts";
 import OpSuperseded from "../types/ops/OpSuperseded.ts";
 import type PropSet from "../types/ops/PropSet.ts";
+import PropertyClear from "../types/ops/PropertyClear.ts";
 import ReferenceAttach from "../types/ops/ReferenceAttach.ts";
 import {
   PatchDiff,
@@ -262,6 +263,9 @@ async function computeOutcome(
   if (op instanceof NodePropSet) {
     return propertyOutcome(frame.prop, encodePropKey(op.node, op.key), eventId);
   }
+  if (op instanceof PropertyClear) {
+    return propertyOutcome(frame.prop, encodePropKey(op.node, op.key), eventId);
+  }
   if (op instanceof EdgePropSet) {
     return propertyOutcome(
       frame.prop,
@@ -306,6 +310,10 @@ async function mutateInSession(
     setProperty(frame.prop, encodePropKey(op.node, op.key), eventId, op.value);
     return;
   }
+  if (op instanceof PropertyClear) {
+    clearProperty(frame.prop, encodePropKey(op.node, op.key), eventId);
+    return;
+  }
   if (op instanceof EdgePropSet) {
     setProperty(
       frame.prop,
@@ -348,6 +356,16 @@ function setProperty(
 ): void {
   const current = prop.get(storageKey);
   const next = LWWRegister.max(current, LWWRegister.set(eventId, normalizePropValue(value)));
+  prop.set(storageKey, next);
+}
+
+function clearProperty(
+  prop: Map<string, LWWRegister<ReducerPropValue>>,
+  storageKey: string,
+  eventId: EventId,
+): void {
+  const current = prop.get(storageKey);
+  const next = LWWRegister.max(current, LWWRegister.clear<ReducerPropValue>(eventId));
   prop.set(storageKey, next);
 }
 

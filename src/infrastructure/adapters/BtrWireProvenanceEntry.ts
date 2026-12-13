@@ -55,6 +55,11 @@ type BtrWireOperation =
     readonly value: unknown;
   }
   | {
+    readonly type: 'PropertyClear';
+    readonly node: string;
+    readonly key: string;
+  }
+  | {
     readonly type: 'BlobValue';
     readonly node: string;
     readonly oid: string;

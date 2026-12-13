@@ -16,12 +16,29 @@ import {
   type NodeReferenceIntentFields,
   type ReferenceIntentDescriptor,
 } from './ReferenceIntentDescriptor.ts';
+import {
+  canonicalEdgeLinkDescriptor,
+  canonicalEdgeUnlinkDescriptor,
+  canonicalNodeCreateDescriptor,
+  canonicalNodePatchDescriptor,
+  canonicalNodePutDescriptor,
+  canonicalNodeRemoveDescriptor,
+  hasCanonicalSchemaField,
+  normalizeCanonicalDescriptor,
+  type CanonicalIntentDescriptor,
+} from './CanonicalIntentDescriptor.ts';
+import { UNSET_MARKER, type UnsetMarker } from './UnsetMarker.ts';
 
 export type IntentKind =
   | 'node.add'
+  | 'node.create'
+  | 'node.put'
+  | 'node.patch'
   | 'node.remove'
   | 'edge.add'
   | 'edge.remove'
+  | 'edge.link'
+  | 'edge.unlink'
   | 'property.set'
   | 'entity.add'
   | 'node.content.attach'
@@ -87,6 +104,7 @@ export type PropertyIntentFields = {
 };
 
 export type IntentDescriptor =
+  | CanonicalIntentDescriptor
   | ContentIntentDescriptor
   | ReferenceIntentDescriptor
   | (NodeIntentFields & { readonly kind: 'node.add' })
@@ -112,12 +130,48 @@ export default class Intent {
     Object.freeze(this);
   }
 
+  static from(input: Intent | IntentDescriptor): Intent {
+    if (input instanceof Intent) {
+      return input;
+    }
+    return new Intent(input);
+  }
+
+  static createNode(id: string, props?: Readonly<Record<string, PropValue>>): Intent {
+    return new Intent(canonicalNodeCreateDescriptor(id, props));
+  }
+
+  static putNode(id: string, props: Readonly<Record<string, PropValue>>): Intent {
+    return new Intent(canonicalNodePutDescriptor(id, props));
+  }
+
+  static patchNode(id: string, props: Readonly<Record<string, PropValue | UnsetMarker>>): Intent {
+    return new Intent(canonicalNodePatchDescriptor(id, props));
+  }
+
+  static unset(): UnsetMarker {
+    return UNSET_MARKER;
+  }
+
+  static link(from: string, label: string, to: string): Intent {
+    return new Intent(canonicalEdgeLinkDescriptor(from, label, to));
+  }
+
+  static unlink(from: string, label: string, to: string): Intent {
+    return new Intent(canonicalEdgeUnlinkDescriptor(from, label, to));
+  }
+
   static addNode(fields: NodeIntentFields): Intent {
     return new Intent(nodeDescriptor(NODE_ADD, fields));
   }
 
-  static removeNode(fields: NodeIntentFields): Intent {
-    return new Intent(nodeDescriptor(NODE_REMOVE, fields));
+  static removeNode(id: string): Intent;
+  static removeNode(fields: NodeIntentFields): Intent;
+  static removeNode(target: string | NodeIntentFields): Intent {
+    if (typeof target === 'string') {
+      return new Intent(canonicalNodeRemoveDescriptor(target));
+    }
+    return new Intent(nodeDescriptor(NODE_REMOVE, target));
   }
 
   static addEdge(fields: EdgeIntentFields): Intent {
@@ -174,6 +228,14 @@ export default class Intent {
     return normalizeKnownDescriptor(this.#descriptor);
   }
 
+  toDescriptor(): IntentDescriptor {
+    return this.descriptor;
+  }
+
+  toJSON(): IntentDescriptor {
+    return this.descriptor;
+  }
+
   /** Checks the validated private snapshot before allocating its normalized copy. */
   descriptorWithinAtomicBudget(budget: AtomicDescriptorByteBudgetReader): IntentDescriptor {
     if (usesBaseDescriptorGetter(this)) { budget.preview(this.#descriptor); }
@@ -186,13 +248,16 @@ function normalizeDescriptor(descriptor: IntentDescriptor | null | undefined): I
 }
 
 function requireDescriptor(descriptor: IntentDescriptor | null | undefined): IntentDescriptor {
-  if (descriptor === null || descriptor === undefined) {
+  if (descriptor === null || descriptor === undefined || typeof descriptor !== 'object' || Array.isArray(descriptor)) {
     throw new WarpError('Intent descriptor is required', 'E_INTENT_DESCRIPTOR');
   }
   return descriptor;
 }
 
 function normalizeKnownDescriptor(descriptor: IntentDescriptor): IntentDescriptor {
+  if (hasCanonicalSchemaField(descriptor)) {
+    return normalizeCanonicalDescriptor(descriptor);
+  }
   if (isNodeDescriptor(descriptor)) {
     return nodeDescriptor(descriptor.kind, descriptor);
   }
@@ -214,10 +279,14 @@ function normalizePayloadDescriptor(descriptor: IntentDescriptor): IntentDescrip
   throw new WarpError('Intent kind is unsupported', 'E_INTENT_KIND');
 }
 
+type LegacyNodeIntentDescriptor =
+  | (NodeIntentFields & { readonly kind: 'node.add' })
+  | (NodeIntentFields & { readonly kind: 'node.remove' });
+
 function isNodeDescriptor(
   descriptor: IntentDescriptor
-): descriptor is NodeIntentFields & { readonly kind: 'node.add' | 'node.remove' } {
-  return descriptor.kind === NODE_ADD || descriptor.kind === NODE_REMOVE;
+): descriptor is LegacyNodeIntentDescriptor {
+  return !('schema' in descriptor) && (descriptor.kind === NODE_ADD || descriptor.kind === NODE_REMOVE);
 }
 
 function isEdgeDescriptor(
@@ -229,10 +298,12 @@ function isEdgeDescriptor(
 function nodeDescriptor(
   kind: 'node.add' | 'node.remove',
   fields: NodeIntentFields
-): IntentDescriptor {
+): LegacyNodeIntentDescriptor {
   const checkedFields = requireIntentFields(fields);
   requireNonEmptyString(checkedFields.subject, 'intent.subject');
-  return Object.freeze({ kind, subject: checkedFields.subject });
+  return kind === NODE_ADD
+    ? Object.freeze({ kind: NODE_ADD, subject: checkedFields.subject })
+    : Object.freeze({ kind: NODE_REMOVE, subject: checkedFields.subject });
 }
 
 function edgeDescriptor(

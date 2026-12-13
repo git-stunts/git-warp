@@ -42,6 +42,7 @@ import {
 type SerializedLWWRegister = {
   eventId?: CheckpointEventIdWire | null;
   value: PropValue;
+  cleared?: boolean;
 };
 
 // ============================================================================
@@ -404,15 +405,16 @@ function deserializeSingleBirthEvent(val: CheckpointEventIdWire | number, format
 }
 
 function serializeLWWRegister(register: LWWRegister<PropValue>): SerializedLWWRegister {
-  return {
-    eventId: {
-      lamport: register.eventId.lamport,
-      opIndex: register.eventId.opIndex,
-      patchSha: register.eventId.patchSha,
-      writerId: register.eventId.writerId,
-    },
-    value: register.value,
+  const eventId = {
+    lamport: register.eventId.lamport,
+    opIndex: register.eventId.opIndex,
+    patchSha: register.eventId.patchSha,
+    writerId: register.eventId.writerId,
   };
+  if (register.cleared) {
+    return { eventId, value: null, cleared: true };
+  }
+  return { eventId, value: register.value };
 }
 
 function deserializeLWWRegister(obj: SerializedLWWRegister | null, format: string | undefined): LWWRegister<PropValue> | null {
@@ -420,5 +422,18 @@ function deserializeLWWRegister(obj: SerializedLWWRegister | null, format: strin
   if (typeof obj !== 'object' || !isPropValue(obj.value)) {
     throw new CrdtError('Checkpoint property register value is invalid');
   }
-  return new LWWRegister(readCheckpointEventId(obj.eventId, format), obj.value);
+  return buildCheckpointRegister(obj, readCheckpointEventId(obj.eventId, format));
+}
+
+function buildCheckpointRegister(
+  obj: SerializedLWWRegister,
+  eventId: EventId | LegacyEventId,
+): LWWRegister<PropValue> {
+  if (obj.cleared === undefined) {
+    return new LWWRegister(eventId, obj.value);
+  }
+  if (typeof obj.cleared !== 'boolean' || !obj.cleared || obj.value !== null) {
+    throw new CrdtError('Checkpoint property register cleared flag is invalid');
+  }
+  return LWWRegister.clear<PropValue>(eventId);
 }

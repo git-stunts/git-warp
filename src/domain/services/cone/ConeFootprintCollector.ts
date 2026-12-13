@@ -7,6 +7,7 @@ import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
 import PropSet from '../../types/ops/PropSet.ts';
+import PropertyClear from '../../types/ops/PropertyClear.ts';
 import ReferenceAttach from '../../types/ops/ReferenceAttach.ts';
 import NodeRecord from '../../graph/NodeRecord.ts';
 import OwnedReferenceAttachment from '../../graph/reference/OwnedReferenceAttachment.ts';
@@ -114,7 +115,11 @@ export default class ConeFootprintCollector {
       this.#removal({ set: 'node', element: op.node, dots: op.observedDots, into: this.#nodeTombstones });
       return true;
     }
-    if (op instanceof NodePropSet || op instanceof BlobValue) {
+    return this.#collectNodePayloadOp(op);
+  }
+
+  #collectNodePayloadOp(op: PatchOp): boolean {
+    if (op instanceof NodePropSet || op instanceof PropertyClear || op instanceof BlobValue) {
       this.#nodes.add(op.node);
       return true;
     }

@@ -11,18 +11,27 @@ import { bindRetainedEntityIntent } from './RetainedEntityIntentRuntime.ts';
 
 export const MAX_ATOMIC_WRITE_OPERATIONS = 50_000;
 
+export type IntentOperationSpan = Readonly<{
+  readonly start: number;
+  readonly end: number;
+}>;
+
 /** Lowers one validated sequence through one PatchBuilder publication. */
 export function applyIntentSequenceToPatch(
   sequence: IntentSequence,
   patch: PatchBuilder,
   authority?: ContentStagingAuthority,
-): void {
+): readonly IntentOperationSpan[] {
+  const spans: IntentOperationSpan[] = [];
   for (const intent of sequence.intents) {
+    const start = patch.ops.length;
     applyIntentToPatch(intent, patch, authority);
+    spans.push(Object.freeze({ start, end: patch.ops.length }));
   }
   if (sequence.atomic) {
     requireAtomicOperationLimit(patch);
   }
+  return Object.freeze(spans);
 }
 
 /** Recovers one retained write while preserving its one-patch atomic boundary. */

@@ -60,16 +60,15 @@ async function witnessedProperty(
   }>,
 ): Promise<CheckpointNodePropertyWitness> {
   const { basis, nodeId, shardReader } = options;
-  const baseRegisterEvent = read.record?.registerEvent(options.propertyKey) ?? null;
-  if (read.baseValue !== undefined && baseRegisterEvent === null) {
-    throwInconsistentBasis(options.graphName, nodeId);
-  }
+  const register = readRegisterWitness(read.record, options.propertyKey);
+  assertConsistentRegisterWitness({ graphName: options.graphName, nodeId, baseValue: read.baseValue, register });
   return Object.freeze({
     baseValue: read.baseValue,
     checkpointLifecycle: Object.freeze({
       kind: 'witnessed',
       lifecycle: lifecycleSource(nodeId, read.record),
-      baseRegisterEvent,
+      baseRegisterEvent: register.event,
+      baseRegisterCleared: register.cleared,
       baseAlive: await shardReader.readNodeAlive(basis, nodeId),
       floatingTombstones: read.floatingTombstones,
     }),
@@ -79,6 +78,27 @@ async function witnessedProperty(
       ...shardReader.nodeLifecycleShardIdentities(basis, nodeId),
     ]),
   });
+}
+
+function readRegisterWitness(
+  record: NodeLifecycleRecord | null,
+  propertyKey: string,
+): Readonly<{ readonly event: ReturnType<NodeLifecycleRecord['registerEvent']>; readonly cleared: boolean }> {
+  return {
+    event: record?.registerEvent(propertyKey) ?? null,
+    cleared: record?.isRegisterCleared(propertyKey) ?? false,
+  };
+}
+
+function assertConsistentRegisterWitness(check: Readonly<{
+  readonly graphName: string;
+  readonly nodeId: string;
+  readonly baseValue: PropValue | undefined;
+  readonly register: Readonly<{ readonly event: ReturnType<NodeLifecycleRecord['registerEvent']>; readonly cleared: boolean }>;
+}>): void {
+  if (check.baseValue !== undefined && (check.register.event === null || check.register.cleared)) {
+    throwInconsistentBasis(check.graphName, check.nodeId);
+  }
 }
 
 function lifecycleSource(nodeId: string, record: NodeLifecycleRecord | null): NodeLifecycleSource {

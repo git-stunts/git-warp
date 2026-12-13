@@ -20,6 +20,7 @@ import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts'
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
+import PropertyClear from '../../../../../src/domain/types/ops/PropertyClear.ts';
 import Op from '../../../../../src/domain/types/ops/Op.ts';
 import { OP_SCOPE_BOTH } from '../../../../../src/domain/types/ops/OpScope.ts';
 import OpApplied from '../../../../../src/domain/types/ops/OpApplied.ts';
@@ -115,6 +116,29 @@ describe('CheckpointPatchFactStream', () => {
       'provenance',
     ]);
     expect(pool.snapshot()).toMatchObject({ leased: 0, peak: 1, rejected: 0 });
+  });
+
+  it('emits cleared node-property facts for PropertyClear operations (#1451)', async () => {
+    const source = new TestPatchFactStreamSource();
+    source.setChain('cccc', [
+      patchEntry({
+        sha: 'cccc',
+        writer: 'writer-c',
+        lamport: 4,
+        ops: [new PropertyClear('node:c', 'assignee')],
+      }),
+    ]);
+    const stream = new CheckpointPatchFactStream({ source });
+    const facts = await collectFacts(stream.stream({
+      previousCheckpoint: checkpoint(new Map()),
+      targetFrontier: new Map([['writer-c', 'cccc']]),
+    }));
+
+    expect(facts[0]).toBeInstanceOf(CheckpointNodePropertyFact);
+    if (facts[0] instanceof CheckpointNodePropertyFact) {
+      expect(facts[0].cleared).toBe(true);
+      expect(facts[0].value).toBeNull();
+    }
   });
 
   it('streams bounded writer facts in the same global order as the unbounded stream', async () => {

@@ -86,6 +86,18 @@ export default class ConeConcurrency {
     return new ConeConcurrency({ registers, lifecycle: this.lifecycle });
   }
 
+  /** This concurrency after folding one register clear observed as `observation`. */
+  withRegisterClear(key: string, observation: ConeObservation): ConeConcurrency {
+    const registers = new Map(this.#loaded().registers);
+    const retired = this.register(key).retire(observation);
+    if (retired.isEmpty()) {
+      registers.delete(key);
+    } else {
+      registers.set(key, retired);
+    }
+    return new ConeConcurrency({ registers, lifecycle: this.lifecycle });
+  }
+
   /** This concurrency after folding one lifecycle effect observed as `observation`. */
   withLifecycleEvent(event: ConeLifecycleEvent, observation: ConeObservation): ConeConcurrency {
     if (!(event instanceof ConeLifecycleEvent)) {

@@ -5,6 +5,7 @@ import EdgeRecord from '../../graph/EdgeRecord.ts';
 import NodeRecord from '../../graph/NodeRecord.ts';
 import { encodeEdgeKey } from '../KeyCodec.ts';
 import NodeRemovalObservation from '../NodeRemovalObservation.ts';
+import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConeBasis from './ConeBasis.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
@@ -89,6 +90,19 @@ export default class ConeWriteBasis {
   /** Whether a target node is alive; a node outside the targets is unobserved. */
   containsNode(nodeId: string): boolean {
     return this.#removals.get(nodeId)?.isObservedAlive() === true;
+  }
+
+  /** Visible property keys on a target node at this basis, in code-unit order. */
+  visibleNodeKeys(nodeId: string): readonly string[] {
+    const record = this.#registerOwners.get(nodeId);
+    if (record === undefined || !record.isAlive()) {
+      return Object.freeze([]);
+    }
+    const state = hydrateConeState([record], []);
+    const keys = [...record.props]
+      .filter(([, register]) => !register.cleared && !state.isStaleNodeRegister(nodeId, register))
+      .map(([key]) => key);
+    return Object.freeze(keys.sort(compareStrings));
   }
 
   /** Whether a target edge is a live OR-Set member; an edge outside the targets is unobserved. */

@@ -4,6 +4,7 @@ import type { Plurality } from '../../api/Plurality.ts';
 import RegisterPlurality from '../../api/RegisterPlurality.ts';
 import type ObservedWriteFrontier from '../../types/ObservedWriteFrontier.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
+import PropertyClear from '../../types/ops/PropertyClear.ts';
 import type { PatchOp } from '../../types/ops/unions.ts';
 import { isPropValue, type PropValue } from '../../types/PropValue.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
@@ -147,15 +148,31 @@ function racedPatch(member: ConeConcurrentValue | ConeEvictedMember): ConeRacedP
   return Object.freeze({ writer: member.event.writerId, coordinate: member.event.patchSha });
 }
 
+function nodeWriteMap(writes: Map<string, Map<string, PropValue>>, nodeId: string): Map<string, PropValue> {
+  const existing = writes.get(nodeId);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created = new Map<string, PropValue>();
+  writes.set(nodeId, created);
+  return created;
+}
+
+function applyPropertyWriteOp(writes: Map<string, Map<string, PropValue>>, op: PatchOp): void {
+  if (op instanceof NodePropSet && isPropValue(op.value)) {
+    nodeWriteMap(writes, op.node).set(op.key, op.value);
+    return;
+  }
+  if (op instanceof PropertyClear) {
+    nodeWriteMap(writes, op.node).delete(op.key);
+  }
+}
+
 /** Per node, the last value each lowered node property set writes. */
 function propertyWrites(input: ConeWriteRaceInput): Map<string, Map<string, PropValue>> {
   const writes = new Map<string, Map<string, PropValue>>();
   for (const op of input.ops) {
-    if (op instanceof NodePropSet && isPropValue(op.value)) {
-      const node = writes.get(op.node) ?? new Map<string, PropValue>();
-      node.set(op.key, op.value);
-      writes.set(op.node, node);
-    }
+    applyPropertyWriteOp(writes, op);
   }
   return writes;
 }

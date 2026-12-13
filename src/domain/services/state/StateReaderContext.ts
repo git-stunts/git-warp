@@ -133,7 +133,7 @@ function propMapFromSnapshot(
 ): Map<string, LWWRegister<PropValue>> {
   const props = new Map<string, LWWRegister<PropValue>>();
   for (const [key, register] of snapshot) {
-    props.set(key, new LWWRegister(register.eventId, propValueFromSnapshot(register.value)));
+    props.set(key, new LWWRegister(register.eventId, propValueFromSnapshot(register.value), register.cleared));
   }
   return props;
 }

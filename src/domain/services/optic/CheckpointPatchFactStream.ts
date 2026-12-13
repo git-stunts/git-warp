@@ -7,6 +7,7 @@ import {
   NodeAdd,
   NodePropSet,
   NodeRemove,
+  PropertyClear,
 } from '../../types/ops/index.ts';
 import { isPropValue } from '../../types/PropValue.ts';
 import { EventId } from '../../utils/EventId.ts';
@@ -286,6 +287,17 @@ function factsForNodeOperation(
   if (op instanceof NodePropSet) {
     return nodePropertyFacts(op, eventId);
   }
+  if (op instanceof PropertyClear) {
+    return factsWithProvenance([
+      new CheckpointNodePropertyFact({
+        nodeId: op.node,
+        key: op.key,
+        value: null,
+        cleared: true,
+        eventId,
+      }),
+    ], `${op.node}:${op.key}`, eventId);
+  }
   return null;
 }
 
@@ -479,10 +491,6 @@ function validateText(value: string, field: string): void {
 function throwStreamError(field: string, reason: string, cause?: string | null): never {
   throw new QueryError('Checkpoint patch fact stream is obstructed.', {
     code: 'E_CHECKPOINT_PATCH_FACT_STREAM',
-    context: {
-      field,
-      reason,
-      cause: cause ?? null,
-    },
+    context: { field, reason, cause: cause ?? null },
   });
 }

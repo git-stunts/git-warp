@@ -13,6 +13,7 @@ import EdgeRemove from "../types/ops/EdgeRemove.ts";
 import NodeAdd from "../types/ops/NodeAdd.ts";
 import NodePropSet from "../types/ops/NodePropSet.ts";
 import NodeRemove from "../types/ops/NodeRemove.ts";
+import PropertyClear from "../types/ops/PropertyClear.ts";
 import type Op from "../types/ops/Op.ts";
 import ReferenceAttach from "../types/ops/ReferenceAttach.ts";
 import { encodeEdgeKey, encodeEdgePropKey, encodePropKey, isEdgePropKey } from "./KeyCodec.ts";
@@ -65,7 +66,7 @@ export async function snapshotForDiff(
       aliveBefore: await frame.session.edgeContains(target),
     };
   }
-  if (op instanceof NodePropSet) {
+  if (op instanceof NodePropSet || op instanceof PropertyClear) {
     return propertySnapshot(frame.prop, op.node, op.key, encodePropKey(op.node, op.key), frame);
   }
   if (op instanceof EdgePropSet) {
@@ -140,7 +141,7 @@ function propertySnapshot(
   lifecycle?: NodeLifecycleSource,
 ): Extract<ReplayDiffSnapshot, { readonly kind: "prop" }> {
   const reg = prop.get(storageKey);
-  if (reg === undefined || (lifecycle !== undefined && isStaleNodeRegisterIn(lifecycle, nodeId, reg.eventId))) {
+  if (reg === undefined || reg.cleared || (lifecycle !== undefined && isStaleNodeRegisterIn(lifecycle, nodeId, reg.eventId))) {
     return {
       kind: "prop",
       nodeId,

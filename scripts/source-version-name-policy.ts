@@ -59,6 +59,7 @@ const sourceVersionNameExceptions: readonly SourceVersionNameException[] = Objec
     pattern: policyPattern([
       '(?:',
       'git-warp:',
+      '|git-warp\\.intent/v[0-9]+',
       '|git-warp\\.receipt-envelope-boundary/v[0-9]+',
       '|coordinate-(?:compare|comparison|transfer)\\S*/v[0-9]+',
       '|graph-diff/v[0-9]+',

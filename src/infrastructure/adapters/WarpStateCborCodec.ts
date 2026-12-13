@@ -297,24 +297,38 @@ function deserializeEdgeBirthValue(value: EdgeBirthWire | number, format: string
 
 function serializeLWWRegister(
   register: LWWRegister<PropValue>,
-): { eventId: { lamport: number; opIndex: number; patchSha: string; writerId: string }; value: PropValue } {
-  return {
-    eventId: {
-      lamport: register.eventId.lamport,
-      opIndex: register.eventId.opIndex,
-      patchSha: register.eventId.patchSha,
-      writerId: register.eventId.writerId,
-    },
-    value: register.value,
+): { eventId: { lamport: number; opIndex: number; patchSha: string; writerId: string }; value: PropValue; cleared?: true } {
+  const eventId = {
+    lamport: register.eventId.lamport,
+    opIndex: register.eventId.opIndex,
+    patchSha: register.eventId.patchSha,
+    writerId: register.eventId.writerId,
   };
+  if (register.cleared) {
+    return { eventId, value: null, cleared: true };
+  }
+  return { eventId, value: register.value };
 }
 
 function deserializeLWWRegister(obj: unknown, format: string | undefined): LWWRegister<PropValue> | null {
   if (obj === null || obj === undefined) { return null; }
   if (typeof obj !== 'object') { throw invalidCanonicalFullState(); }
-  return new LWWRegister(
-    eventIdFromUnknown('eventId' in obj ? obj.eventId : undefined, format), propertyValue(obj),
-  );
+  const eventId = eventIdFromUnknown('eventId' in obj ? obj.eventId : undefined, format);
+  return buildDeserializedRegister(obj, eventId, propertyValue(obj));
+}
+
+function buildDeserializedRegister(
+  obj: object,
+  eventId: EventId | LegacyEventId,
+  value: PropValue,
+): LWWRegister<PropValue> {
+  if (!('cleared' in obj) || obj.cleared === undefined) {
+    return new LWWRegister(eventId, value);
+  }
+  if (obj.cleared !== true || value !== null) {
+    throw invalidCanonicalFullState();
+  }
+  return LWWRegister.clear<PropValue>(eventId);
 }
 
 function propertyValue(obj: object): PropValue {

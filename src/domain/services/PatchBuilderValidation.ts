@@ -40,7 +40,6 @@ export function findAttachedData(
   nodeId: string
 ): { edges: string[]; props: string[]; hasData: boolean } {
   const edges: string[] = [];
-  const props: string[] = [];
 
   const srcPrefix = `${nodeId}\0`;
   const tgtInfix = `\0${nodeId}\0`;
@@ -50,14 +49,20 @@ export function findAttachedData(
     }
   }
 
+  const props = collectAttachedNodeProps(state, nodeId);
+
+  return { edges, props, hasData: edges.length > 0 || props.length > 0 };
+}
+
+function collectAttachedNodeProps(state: WarpState, nodeId: string): string[] {
+  const props: string[] = [];
   const propPrefix = `${nodeId}\0`;
-  for (const [key] of WarpStateClass.allPropEntriesFromState(state)) {
-    if (key.startsWith(propPrefix)) {
+  for (const [key, register] of WarpStateClass.allPropEntriesFromState(state)) {
+    if (key.startsWith(propPrefix) && !register.cleared && !state.isStaleNodeRegister(nodeId, register)) {
       props.push(key);
     }
   }
-
-  return { edges, props, hasData: edges.length > 0 || props.length > 0 };
+  return props;
 }
 
 /**

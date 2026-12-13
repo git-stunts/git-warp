@@ -4,7 +4,7 @@ import ORSet from '../../../../../src/domain/crdt/ORSet.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
 import ReferenceState from '../../../../../src/domain/graph/reference/ReferenceState.ts';
-import type { LWWRegister } from '../../../../../src/domain/crdt/LWW.ts';
+import { LWWRegister } from '../../../../../src/domain/crdt/LWW.ts';
 import type { QueryContentHost } from '../../../../../src/domain/services/controllers/ReadGraphHost.ts';
 import {
   getContentMetaImpl,
@@ -157,7 +157,7 @@ function buildState(spec: StateSpec): WarpState {
 }
 
 function register(value: PropValue, eventId: EventId): LWWRegister<PropValue> {
-  return { value, eventId };
+  return LWWRegister.set(eventId, value);
 }
 
 function orsetWith(values: readonly string[]): ORSet {

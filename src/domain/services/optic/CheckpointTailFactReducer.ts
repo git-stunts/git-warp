@@ -7,6 +7,7 @@ import EdgeAdd from '../../types/ops/EdgeAdd.ts';
 import EdgeRemove from '../../types/ops/EdgeRemove.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
+import PropertyClear from '../../types/ops/PropertyClear.ts';
 import type { PropValue } from '../../types/PropValue.ts';
 import { compareEventIds, EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
@@ -29,6 +30,7 @@ export type WitnessedCheckpointNodeLifecycle = {
   readonly kind: 'witnessed';
   readonly lifecycle: NodeLifecycleSource;
   readonly baseRegisterEvent: EventId | LegacyEventId | null;
+  readonly baseRegisterCleared?: boolean;
   readonly baseAlive: boolean;
   readonly floatingTombstones: ReadonlySet<string>;
 };
@@ -43,7 +45,7 @@ export type CheckpointNodeLifecycle =
 
 type WinningRegister =
   | { readonly kind: 'checkpoint'; readonly eventId: EventId | LegacyEventId }
-  | { readonly kind: 'tail'; readonly eventId: EventId | LegacyEventId; readonly value: PropValue };
+  | { readonly kind: 'tail'; readonly eventId: EventId | LegacyEventId; readonly value: PropValue; readonly cleared: boolean };
 
 type NormalizedTailOperation = ReturnType<typeof normalizeRawOp>;
 type NeighborhoodTailScope = {
@@ -138,11 +140,18 @@ export default class CheckpointTailFactReducer {
     const winner = winningRegister(checkpointLifecycle.baseRegisterEvent, tailRegister);
     return winner === null || isStaleNodeRegisterIn(lifecycle, options.nodeId, winner.eventId)
       ? undefined
-      : this._visibleValue(winner, options.baseValue);
+      : this._visibleValue(winner, options.baseValue, checkpointLifecycle.baseRegisterCleared === true);
   }
 
-  private _visibleValue(winner: WinningRegister, baseValue: PropValue | undefined): PropValue {
-    return winner.kind === 'tail' ? winner.value : this._checkpointValue(baseValue);
+  private _visibleValue(
+    winner: WinningRegister,
+    baseValue: PropValue | undefined,
+    baseRegisterCleared: boolean,
+  ): PropValue | undefined {
+    if (winner.kind === 'tail') {
+      return winner.cleared ? undefined : winner.value;
+    }
+    return baseRegisterCleared ? undefined : this._checkpointValue(baseValue);
   }
 
   /**
@@ -252,18 +261,16 @@ export default class CheckpointTailFactReducer {
     if (!isTargetPropertyOp(options.op, options.nodeId, options.propertyKey)) {
       return options.current;
     }
-    return LWWRegister.max(
-      options.current,
-      new LWWRegister(
-        new EventId(
-          options.entry.patch.lamport,
-          options.entry.patch.writer,
-          options.entry.sha,
-          options.opIndex,
-        ),
-        readScalarTailPropertyValue(options.op, this._graphName),
-      ),
+    const eventId = new EventId(
+      options.entry.patch.lamport,
+      options.entry.patch.writer,
+      options.entry.sha,
+      options.opIndex,
     );
+    const incoming = options.op instanceof PropertyClear
+      ? LWWRegister.clear<PropValue>(eventId)
+      : new LWWRegister(eventId, readScalarTailPropertyValue(options.op, this._graphName));
+    return LWWRegister.max(options.current, incoming);
   }
 }
 
@@ -271,8 +278,10 @@ function isTargetPropertyOp(
   op: NormalizedTailOperation,
   nodeId: string,
   propertyKey: string,
-): op is NodePropSet {
-  return op instanceof NodePropSet && op.node === nodeId && op.key === propertyKey;
+): op is NodePropSet | PropertyClear {
+  return (op instanceof NodePropSet || op instanceof PropertyClear)
+    && op.node === nodeId
+    && op.key === propertyKey;
 }
 
 /** An add of the node, or a remove that observed at least one of its dots. */
@@ -292,7 +301,7 @@ function winningRegister(
   }
   return tailRegister === null
     ? null
-    : { kind: 'tail', eventId: tailRegister.eventId, value: tailRegister.value };
+    : { kind: 'tail', eventId: tailRegister.eventId, value: tailRegister.value, cleared: tailRegister.cleared };
 }
 
 function isTargetNodeAdd(
