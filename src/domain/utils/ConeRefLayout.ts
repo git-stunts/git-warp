@@ -1,5 +1,8 @@
 import { requireStrandId } from '../crdt/StrandId.ts';
+import ConeRecordError from '../errors/ConeRecordError.ts';
 import { REF_PREFIX, validateGraphName } from './RefLayout.ts';
+
+const DERIVATION_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
 
 /**
  * Ref layout of a lane's clone-local cone bases (#1039). Every ref here is
@@ -40,10 +43,45 @@ export function buildConeRetainedRef(graphName: string): string {
   return `${REF_PREFIX}/${graphName}/cone/retained`;
 }
 
+/** Builds the prefix of all clone-local strand cones for a lane. */
+export function buildConeStrandsPrefix(graphName: string): string {
+  validateGraphName(graphName);
+  return `${REF_PREFIX}/${graphName}/cone/strands/`;
+}
+
 /** Builds the prefix of one strand's clone-local cone basis refs (#1039). */
 export function buildConeStrandPrefix(graphName: string, strandId: string): string {
+  return `${buildConeStrandsPrefix(graphName)}${requireStrandId(strandId)}/`;
+}
+
+/** Validates a Git-safe derivation identifier for isolated derivation refs (#1479). */
+export function validateDerivationId(derivationId: string): string {
+  if (!isValidDerivationId(derivationId)) {
+    throw new ConeRecordError('Derivation id must be a Git-safe single ref segment', {
+      code: 'E_CONE_RECORD_CORRUPT',
+      context: { derivationId },
+    });
+  }
+  return derivationId;
+}
+
+function isValidDerivationId(value: string): boolean {
+  return DERIVATION_ID_PATTERN.test(value)
+    && !value.startsWith('.')
+    && !value.endsWith('.')
+    && !value.includes('..')
+    && !value.endsWith('.lock');
+}
+
+/** Builds the prefix of all immutable frontier-relative derivation refs for a lane (#1479). */
+export function buildConeDerivationsPrefix(graphName: string): string {
   validateGraphName(graphName);
-  return `${REF_PREFIX}/${graphName}/cone/strands/${requireStrandId(strandId)}/`;
+  return `${REF_PREFIX}/${graphName}/cone/derivations/`;
+}
+
+/** Builds the immutable derivation ref for a lane and derivation identifier (#1479). */
+export function buildConeDerivationRef(graphName: string, derivationId: string): string {
+  return `${buildConeDerivationsPrefix(graphName)}${validateDerivationId(derivationId)}`;
 }
 
 /** Builds the ref pinning the cone basis a strand was forked from (#1039). */

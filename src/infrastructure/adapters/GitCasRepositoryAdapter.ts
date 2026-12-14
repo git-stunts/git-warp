@@ -10,6 +10,7 @@ import type AssetStoragePort from '../../ports/AssetStoragePort.ts';
 import type ClockPort from '../../ports/ClockPort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
 import type LoggerPort from '../../ports/LoggerPort.ts';
+import type RandomPort from '../../ports/RandomPort.ts';
 import type RuntimeStorageProviderPort from '../../ports/RuntimeStorageProviderPort.ts';
 import type {
   RuntimeStorageRequest,
@@ -43,6 +44,11 @@ import GitAllocationFloorStoreAdapter from './GitAllocationFloorStoreAdapter.ts'
 import GitMigrationProvenanceAdapter from './GitMigrationProvenanceAdapter.ts';
 import GitDotRepairStoreAdapter from './GitDotRepairStoreAdapter.ts';
 import SubstrateVersionGate from './SubstrateVersionGate.ts';
+import FrontierDerivationService from '../../domain/services/cone/recovery/FrontierDerivationService.ts';
+import GitBasisRefPublication from './GitBasisRefPublication.ts';
+import GitConeDerivationPromoter from './GitConeDerivationPromoter.ts';
+import GitConePatchFeedAdapter from './GitConePatchFeedAdapter.ts';
+import GitConeRecordStoreAdapter from './GitConeRecordStoreAdapter.ts';
 import { LOCAL_REF_PREFIX } from '../../domain/utils/LocalRefLayout.ts';
 import { REF_PREFIX } from '../../domain/utils/RefLayout.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from './TrailerCommitMessageCodecAdapter.ts';
@@ -174,6 +180,33 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
     this._assertOpen();
     await this._substrateVersionGate.ensure(request.timelineName);
     return this._createServices(request);
+  }
+
+  /** Opens frontier-relative derivation and strict dominance promotion services for a lane (#1479). */
+  async createConeDerivationServices(
+    request: RuntimeStorageRequest & { readonly random: RandomPort },
+  ): Promise<Readonly<{
+    readonly derivation: FrontierDerivationService;
+    readonly promoter: GitConeDerivationPromoter;
+    readonly store: GitConeRecordStoreAdapter;
+    readonly feed: GitConePatchFeedAdapter;
+  }>> {
+    this._assertOpen();
+    await this._substrateVersionGate.ensure(request.timelineName);
+    const services = this._createServices(request);
+    const store = new GitConeRecordStoreAdapter({ history: this._history, codec: request.codec, random: request.random });
+    const feed = new GitConePatchFeedAdapter({
+      history: this._history, journal: services.patchJournal, commitMessageCodec: request.commitMessageCodec,
+    });
+    const derivation = new FrontierDerivationService({
+      lane: request.timelineName, store, feed,
+      anchorDerivation: async (id, stored) => await store.anchorDerivation(request.timelineName, id, stored),
+    });
+    const promoter = new GitConeDerivationPromoter({
+      history: this._history, store, checkpoints: services.checkpoints,
+      publication: new GitBasisRefPublication(this._history),
+    });
+    return Object.freeze({ derivation, promoter, store, feed });
   }
 
   /** The git-cas capabilities observation custody composes directly. */
