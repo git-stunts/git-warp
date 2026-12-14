@@ -198,12 +198,24 @@ async function inspectOneBaseWriter(
   if (needsBaseHistoryWalk(target, pageClock, tipEntry.patch.lamport)) {
     return await walkBaseWriterHistory(ctx, target, { baseClock: pageClock, lamports });
   }
-  return { clock: pageClock, lamports, exactUpperBound: tipClock > 0 && tipEntry.patch.lamport <= tipClock };
+  return { clock: pageClock, lamports, exactUpperBound: false };
 }
 
 function needsBaseHistoryWalk(target: NeededBaseWriter, pageClock: number, tipLamport: number): boolean {
-  for (const counter of target.contextCounters) {
-    if (counter > pageClock && counter < tipLamport && !target.coveredLamports.has(counter)) {
+  return hasCounterAbove(target.claimCounters, pageClock)
+    || hasUnsatisfiedContextCounter(target.contextCounters, pageClock, {
+      tipLamport,
+      coveredLamports: target.coveredLamports,
+    });
+}
+
+function hasUnsatisfiedContextCounter(
+  counters: ReadonlySet<number>,
+  pageClock: number,
+  known: Readonly<{ readonly tipLamport: number; readonly coveredLamports: ReadonlySet<number> }>,
+): boolean {
+  for (const counter of counters) {
+    if (counter > pageClock && counter !== known.tipLamport && !known.coveredLamports.has(counter)) {
       return true;
     }
   }
@@ -379,17 +391,17 @@ function collectDeltaSelfClocks(entries: readonly PatchEntry[]): Map<string, num
 function selfClockOfPatch(entry: PatchEntry, writer: string): number {
   let maxClock = VersionVector.from(entry.patch.context).get(writer) ?? 0;
   for (const op of entry.patch.ops) {
-    maxClock = Math.max(maxClock, maxOpMintedCounter(op));
+    maxClock = Math.max(maxClock, maxOpMintedCounter(op, writer));
   }
   return maxClock;
 }
 
-function maxOpMintedCounter(op: PatchOp): number {
+function maxOpMintedCounter(op: PatchOp, writer: string): number {
   if (op instanceof NodeAdd || op instanceof EdgeAdd) {
-    return op.dot.counter;
+    return op.dot.writerId === writer ? op.dot.counter : 0;
   }
   if (op instanceof ReferenceAttach) {
-    return op.dots.reduce((best, dot) => Math.max(best, dot.counter), 0);
+    return op.dots.reduce((best, dot) => (dot.writerId === writer ? Math.max(best, dot.counter) : best), 0);
   }
   return 0;
 }
