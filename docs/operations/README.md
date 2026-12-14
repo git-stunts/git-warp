@@ -433,31 +433,33 @@ bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=1000 npx vitest
 | Write latency, writes 101 to 1,000 | mean 818.9 ms, p50 680.4 ms, p99 3,019.7 ms |
 | Custody transitions in that mean | 267.2 ms (`reserve` 31.6, `prepare` 72.3, `arm` 62.3, `settle` 101.0) |
 
-#### 100,000-write measurement with periodic repacking ([#1320](https://github.com/git-stunts/git-warp/issues/1320))
+#### 100,000-write measurement with periodic `git gc --prune=now` ([#1320](https://github.com/git-stunts/git-warp/issues/1320))
 
 Measured on 2026-12-13 in Docker (`git-warp-deps:1abf875d2e7f58db`, linux arm64,
 revision `9563ccb61`, Apple M5 16 GiB host under exclusive `host/heavy-work`
-lock): one writer, one node per write, `git repack -ad` every 1,000 writes. The
-command was:
+lock): one sequential writer, one node per write. Setting
+`WARP_WRITE_GROWTH_REPACK_EVERY=1000` runs `git gc --prune=now --quiet` every
+1,000 writes (which also packs refs; safe in the benchmark only because a
+single sequential process writes with no write in flight). The command was:
 
 ```bash
 bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=100000 WARP_WRITE_GROWTH_REPACK_EVERY=1000 WARP_WRITE_GROWTH_TIMEOUT_MS=172800000 npx vitest run test/benchmark/WarpWriteRefGrowth.benchmark.ts'
 ```
 
-| Measured at 100,000 writes (repack every 1,000) | Value |
+| Measured at 100,000 writes (`git gc --prune=now` every 1,000) | Value |
 | --- | --- |
-| Total duration | 39,680.6 s (11 h 01 m 20 s) |
+| Total duration | 39,680.6 s (11 h 01 m 21 s) |
 | Refs under `refs/cas/reservation-custody/warp` | 100,000: exactly 1 permanent ref for each write |
 | Other refs | 6 (`reservations/warp`, `write-outcomes`, `allocation`, `cone`, `substrate-version`, `writers`), constant |
-| Packed objects and packs | 3,703,766 packed objects in 1 pack (`0` loose objects after repack), about 37.0 objects and 6.15 KiB packed per write |
+| Packed objects and packs | 3,703,766 packed objects in 1 pack (`0` loose objects after GC), about 37.0 objects and 6.15 KiB packed per write |
 | Peak repository object bytes (`peakKiB`) | 614,754 KiB (600.3 MiB), inside the 4 GiB project budget |
 | Write latency, writes 10,001 to 90,000 (10k windows) | mean 234.1 to 265.6 ms, p50 227.8 to 261.1 ms, p99 322.1 to 590.7 ms |
 | Write latency, writes 90,001 to 100,000 | mean 302.8 ms, p50 263.9 ms, p99 838.7 ms |
 | Custody transitions in writes 90,001 to 100,000 mean | 104.9 ms (`reserve` 12.0, `prepare` 28.9, `arm` 24.9, `settle` 39.1); `rest` 197.9 ms |
 
-Across all 10,000-write windows from 1,000 to 100,000 writes, phase shares
-remained stable (`rest` 65.4% to 66.4%, `settle` 12.7% to 12.9%, `prepare` 9.1%
-to 9.5%, `arm` 8.0% to 8.2%, `reserve` 3.5% to 4.0%). All 14 measured sample
+Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares
+remained stable (`rest` 65.4% to 66.1%, `settle` 12.7% to 12.9%, `prepare` 9.2%
+to 9.5%, `arm` 8.1% to 8.2%, `reserve` 3.8% to 4.0%). All 14 measured sample
 lines are recorded on [#1320](https://github.com/git-stunts/git-warp/issues/1320),
 and deeper latency diagnosis is tracked in
 [#1321](https://github.com/git-stunts/git-warp/issues/1321). PR #1071 measured
