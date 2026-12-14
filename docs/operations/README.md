@@ -712,6 +712,16 @@ Reads of that lane refuse with the same code, not only writes. v20.0.0 has no
 cone store, so only a clone that ran unreleased v21 code holds one. See
 [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
 
+### Frontier-relative cone recovery, `E_DERIVED_BASIS_REBUILD_REQUIRED`, and current/historical read costs
+
+Derived bases that predate the `add-dot-ownership/1` admission epoch (`cone/head`, `cone/retained`, strand cone heads, checkpoints, materializations, and snapshot-cache entries) fail closed with `E_DERIVED_BASIS_REBUILD_REQUIRED` before reading protected derived records ([#1132](https://github.com/git-stunts/git-warp/issues/1132), [#1478](https://github.com/git-stunts/git-warp/issues/1478)–[#1484](https://github.com/git-stunts/git-warp/issues/1484)). Rebuild them from authoritative writer history through frontier-relative derivation rather than trusting unverified derived state:
+
+- **Immutable frontier-relative derivation (`refs/warp/<graph>/cone/derivations/<id>`):** `FrontierDerivationService` validates `[0..H]` from genesis (ignoring unverified checkpoints), anchors the derived tree under `refs/warp/<graph>/cone/derivations/<id>`, and extends `H -> H'` boundedly over uncovered writer deltas without holding native OS writer locks.
+- **Archive-first single-ref CAS promotion:** `GitConeDerivationPromoter` archives the prior `cone/head` under `refs/warp-local/<graph>/basis-archive/*` (while `refs/warp/<graph>/cone/retained` keeps bounded captured bases) before updating `cone/head` in one atomic compare-and-swap. Dominated (`H < H_current`) and incomparable (`H || H_current`) candidates are refused without regressing `cone/head`; resolve incomparable frontiers by extending from `H_current ⊔ H`.
+- **Current-read bracketing and noninterfering retry budgets:** Current Optic reads enumerate `refs/warp/<graph>/writers/*` strictly (refusing nested or malformed refs with `E_INVALID_WRITER_REF_NAMESPACE`), enforce two-pass monotone bracketing (`T_1 === T_2`), and refuse vanished writer refs with `E_WRITER_REF_DELETED`. Retries and incremental extensions share one cumulative `AcquisitionAndExtensionGuard` budget that stays completely isolated from `OpticReceipt.records` and `OpticReceipt.bytes`, preserving observer-relative noninterference.
+- **Declared `O(1)` retained historical reads:** Historical reads by Coordinate, derivation ref, or verified lane revision resolve directly from retained cone objects in `O(1)` without running `for-each-ref` or falling back to `[0..H]` replay. Missing, evicted, or unproven historical bases fail closed with `E_HISTORICAL_BASIS_UNAVAILABLE` and zero charges.
+- **GC envelope and Layout-8 cutover readiness:** Keep all derivation, archive, and retained refs inside the [Git GC maintenance envelope](#git-gc-maintenance-envelope). Future Layout-8 cutover ([#1347](https://github.com/git-stunts/git-warp/issues/1347), [#1501](https://github.com/git-stunts/git-warp/issues/1501)) rebuilds unsupported older cone layouts in a single deterministic genesis derivation pass without mutating writer refs.
+
 ### A cone write or read reports `cone_directory_capacity`
 
 One selection directory of the lane has reached the capacity of one stored
