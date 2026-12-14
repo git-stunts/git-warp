@@ -97,17 +97,30 @@ describe('LawCompatibility', () => {
 
     expect(Object.isFrozen(new LawCompatibility(valid))).toBe(true);
     expect(() => new LawCompatibility({ ...valid, recordedAdmissionLaw: '' })).toThrow(ConeRecordError);
+    expect(() => new LawCompatibility({ ...valid, recordedAdmissionLaw: '   ' })).toThrow(ConeRecordError);
+    expect(() => new LawCompatibility({ ...valid, recordedAdmissionLaw: ` ${DERIVED_BASIS_ADMISSION_EPOCH} ` })).toThrow(ConeRecordError);
     expect(() => new LawCompatibility({ ...valid, requiredAdmissionLaw: '' })).toThrow(ConeRecordError);
+    expect(() => new LawCompatibility({ ...valid, requiredAdmissionLaw: ` ${DERIVED_BASIS_ADMISSION_EPOCH}` })).toThrow(ConeRecordError);
     expect(() => new LawCompatibility({ ...valid, recordedDerivationLaw: '' })).toThrow(ConeRecordError);
+    expect(() => new LawCompatibility({ ...valid, recordedDerivationLaw: `${DERIVATION_LAW_V7} ` })).toThrow(ConeRecordError);
     expect(() => new LawCompatibility({ ...valid, requiredDerivationLaw: '' })).toThrow(ConeRecordError);
+    expect(() => new LawCompatibility({ ...valid, requiredDerivationLaw: '   ' })).toThrow(ConeRecordError);
 
     expect(() => LawCompatibility.evaluate({
       admissionLaw: '',
       derivationLaw: DERIVATION_LAW_V7,
     })).toThrow(ConeRecordError);
     expect(() => LawCompatibility.evaluate({
+      admissionLaw: ` ${DERIVED_BASIS_ADMISSION_EPOCH} `,
+      derivationLaw: DERIVATION_LAW_V7,
+    })).toThrow(ConeRecordError);
+    expect(() => LawCompatibility.evaluate({
       admissionLaw: DERIVED_BASIS_ADMISSION_EPOCH,
       derivationLaw: '',
+    })).toThrow(ConeRecordError);
+    expect(() => LawCompatibility.evaluate({
+      admissionLaw: DERIVED_BASIS_ADMISSION_EPOCH,
+      derivationLaw: '   ',
     })).toThrow(ConeRecordError);
     expect(() => LawCompatibility.evaluate(
       { admissionLaw: DERIVED_BASIS_ADMISSION_EPOCH, derivationLaw: DERIVATION_LAW_V7 },
@@ -115,8 +128,18 @@ describe('LawCompatibility', () => {
     )).toThrow(ConeRecordError);
     expect(() => LawCompatibility.evaluate(
       { admissionLaw: DERIVED_BASIS_ADMISSION_EPOCH, derivationLaw: DERIVATION_LAW_V7 },
+      { requiredAdmissionLaw: ` ${DERIVED_BASIS_ADMISSION_EPOCH} ` },
+    )).toThrow(ConeRecordError);
+    expect(() => LawCompatibility.evaluate(
+      { admissionLaw: DERIVED_BASIS_ADMISSION_EPOCH, derivationLaw: DERIVATION_LAW_V7 },
       { requiredDerivationLaw: '' },
     )).toThrow(ConeRecordError);
+    expect(() => LawCompatibility.evaluate(
+      { admissionLaw: DERIVED_BASIS_ADMISSION_EPOCH, derivationLaw: DERIVATION_LAW_V7 },
+      { requiredDerivationLaw: ` ${DERIVATION_LAW_V7} ` },
+    )).toThrow(ConeRecordError);
+    expect(() => buildRecord(DERIVED_BASIS_ADMISSION_EPOCH, '   ')).toThrow(ConeRecordError);
+    expect(() => buildRecord(DERIVED_BASIS_ADMISSION_EPOCH, ` ${DERIVATION_LAW_V7} `)).toThrow(ConeRecordError);
   });
 
   it('evaluates structural equality across all four law fields and runtime type', () => {
@@ -258,17 +281,19 @@ describe('LawCompatibility', () => {
     });
   });
 
-  it('rejects non-instance arguments to evaluateSupport', () => {
+  it('rejects non-instance arguments and cross-derivation recordedAdmissionLaw splicing in evaluateSupport', () => {
     const verification = HistoricalVerificationStatus.verified(DERIVED_BASIS_ADMISSION_EPOCH);
     const compatibility = LawCompatibility.evaluate({
       admissionLaw: DERIVED_BASIS_ADMISSION_EPOCH,
       derivationLaw: DERIVATION_LAW_V7,
     });
+    const olderVerification = HistoricalVerificationStatus.verified(OLDER_ADMISSION_EPOCH);
 
     // @ts-expect-error runtime guard for non-HistoricalVerificationStatus argument
     expect(() => LawCompatibility.evaluateSupport({ isVerified: true }, compatibility)).toThrow(ConeRecordError);
     // @ts-expect-error runtime guard for non-LawCompatibility argument
     expect(() => LawCompatibility.evaluateSupport(verification, { isCompatible: true })).toThrow(ConeRecordError);
+    expect(() => LawCompatibility.evaluateSupport(olderVerification, compatibility)).toThrow(ConeRecordError);
   });
 
   it('keeps older-epoch historical verification true while refusing stricter requested-law support on VerifiedDerivationRecord', () => {

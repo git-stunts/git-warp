@@ -1,9 +1,18 @@
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import DerivedBasisRebuildRequiredError from '../../../errors/DerivedBasisRebuildRequiredError.ts';
-import { requireIdentity } from '../ConeRecordValidation.ts';
 
 /** Intrinsic historical verification status of a derivation under its recorded admission epoch (#1480). */
 export type HistoricalVerificationState = 'verified' | 'unverified';
+
+/** Requires a trimmed, non-empty law identifier string (#1480). */
+export function requireLawIdentity(value: string, field: string): string {
+  if (typeof value !== 'string' || value.trim().length === 0 || value !== value.trim()) {
+    throw new ConeRecordError(`Cone recovery ${field} must be a trimmed non-empty string`, {
+      context: { field },
+    });
+  }
+  return value;
+}
 
 /**
  * Frozen domain value recording whether a derivation satisfied its recorded
@@ -18,7 +27,7 @@ export default class HistoricalVerificationStatus {
   /** Constructs and validates a frozen historical verification status (#1480). */
   constructor(status: HistoricalVerificationState, recordedAdmissionLaw: string) {
     requireVerificationState(status);
-    const validatedLaw = requireIdentity(recordedAdmissionLaw, 'recordedAdmissionLaw');
+    const validatedLaw = requireLawIdentity(recordedAdmissionLaw, 'recordedAdmissionLaw');
     if (status === 'verified' && validatedLaw === HistoricalVerificationStatus.LEGACY_UNVERIFIED_ADMISSION_LAW) {
       throw new ConeRecordError('Legacy unverified admission law cannot produce a verified status', {
         context: { recordedAdmissionLaw: validatedLaw },

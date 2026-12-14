@@ -1,8 +1,7 @@
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import DerivedBasisRebuildRequiredError from '../../../errors/DerivedBasisRebuildRequiredError.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../state/DerivedBasisAdmissionEpoch.ts';
-import { requireIdentity } from '../ConeRecordValidation.ts';
-import HistoricalVerificationStatus from './HistoricalVerificationStatus.ts';
+import HistoricalVerificationStatus, { requireLawIdentity } from './HistoricalVerificationStatus.ts';
 
 /** Obstruction code when a derivation's admission or derivation law mismatches the requested law (#1480). */
 export const E_DERIVATION_INCOMPATIBLE_LAW = 'E_DERIVATION_INCOMPATIBLE_LAW';
@@ -52,10 +51,10 @@ export default class LawCompatibility {
 
   /** Constructs and validates a frozen law compatibility evaluation (#1480). */
   constructor(fields: LawCompatibilityFields) {
-    this.recordedAdmissionLaw = requireIdentity(fields.recordedAdmissionLaw, 'recordedAdmissionLaw');
-    this.requiredAdmissionLaw = requireIdentity(fields.requiredAdmissionLaw, 'requiredAdmissionLaw');
-    this.recordedDerivationLaw = requireIdentity(fields.recordedDerivationLaw, 'recordedDerivationLaw');
-    this.requiredDerivationLaw = requireIdentity(fields.requiredDerivationLaw, 'requiredDerivationLaw');
+    this.recordedAdmissionLaw = requireLawIdentity(fields.recordedAdmissionLaw, 'recordedAdmissionLaw');
+    this.requiredAdmissionLaw = requireLawIdentity(fields.requiredAdmissionLaw, 'requiredAdmissionLaw');
+    this.recordedDerivationLaw = requireLawIdentity(fields.recordedDerivationLaw, 'recordedDerivationLaw');
+    this.requiredDerivationLaw = requireLawIdentity(fields.requiredDerivationLaw, 'requiredDerivationLaw');
     this.verdict = classifyLawVerdict(this);
     Object.freeze(this);
   }
@@ -65,8 +64,8 @@ export default class LawCompatibility {
     subject: LawCompatibilitySubject,
     requirements: LawCompatibilityRequirements = {},
   ): LawCompatibility {
-    const recordedAdmissionLaw = requireIdentity(subject.admissionLaw, 'admissionLaw');
-    const recordedDerivationLaw = requireIdentity(subject.derivationLaw, 'derivationLaw');
+    const recordedAdmissionLaw = requireLawIdentity(subject.admissionLaw, 'admissionLaw');
+    const recordedDerivationLaw = requireLawIdentity(subject.derivationLaw, 'derivationLaw');
     return new LawCompatibility({
       recordedAdmissionLaw,
       requiredAdmissionLaw: requirements.requiredAdmissionLaw ?? DERIVED_BASIS_ADMISSION_EPOCH,
@@ -85,6 +84,7 @@ export default class LawCompatibility {
   ): LawSupportEvaluation {
     requireVerificationStatus(verification);
     requireLawCompatibility(compatibility);
+    requireMatchingAdmissionLaw(verification, compatibility);
     if (!compatibility.isCompatible) {
       return Object.freeze({ supported: false, obstructionCode: E_DERIVATION_INCOMPATIBLE_LAW });
     }
@@ -140,5 +140,22 @@ function requireVerificationStatus(verification: HistoricalVerificationStatus): 
 function requireLawCompatibility(compatibility: LawCompatibility): void {
   if (!(compatibility instanceof LawCompatibility)) {
     throw new ConeRecordError('Law support evaluation requires a LawCompatibility');
+  }
+}
+
+function requireMatchingAdmissionLaw(
+  verification: HistoricalVerificationStatus,
+  compatibility: LawCompatibility,
+): void {
+  if (verification.recordedAdmissionLaw !== compatibility.recordedAdmissionLaw) {
+    throw new ConeRecordError(
+      'Law support evaluation requires matching recordedAdmissionLaw across verification and compatibility',
+      {
+        context: {
+          verificationAdmissionLaw: verification.recordedAdmissionLaw,
+          compatibilityAdmissionLaw: compatibility.recordedAdmissionLaw,
+        },
+      },
+    );
   }
 }

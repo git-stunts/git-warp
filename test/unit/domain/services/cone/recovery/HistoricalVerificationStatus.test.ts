@@ -3,7 +3,9 @@ import ConeRecordError from '../../../../../../src/domain/errors/ConeRecordError
 import DerivedBasisRebuildRequiredError from '../../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import ConeBasis from '../../../../../../src/domain/services/cone/ConeBasis.ts';
 import StoredConeBasis from '../../../../../../src/domain/services/cone/StoredConeBasis.ts';
-import HistoricalVerificationStatus from '../../../../../../src/domain/services/cone/recovery/HistoricalVerificationStatus.ts';
+import HistoricalVerificationStatus, {
+  requireLawIdentity,
+} from '../../../../../../src/domain/services/cone/recovery/HistoricalVerificationStatus.ts';
 import VerifiedDerivationRecord from '../../../../../../src/domain/services/cone/recovery/VerifiedDerivationRecord.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import { buildConeDerivationRef } from '../../../../../../src/domain/utils/ConeRefLayout.ts';
@@ -78,7 +80,7 @@ describe('HistoricalVerificationStatus', () => {
     expect(legacy.obstructionCode).toBe(DerivedBasisRebuildRequiredError.CODE);
   });
 
-  it('refuses invalid status values, empty admission laws, and verified legacy admission laws', () => {
+  it('refuses invalid status values, blank or untrimmed admission laws, and verified legacy admission laws', () => {
     expect(() => HistoricalVerificationStatus.verified(
       HistoricalVerificationStatus.LEGACY_UNVERIFIED_ADMISSION_LAW,
     )).toThrow(ConeRecordError);
@@ -87,13 +89,24 @@ describe('HistoricalVerificationStatus', () => {
       HistoricalVerificationStatus.LEGACY_UNVERIFIED_ADMISSION_LAW,
     )).toThrow(ConeRecordError);
     expect(() => HistoricalVerificationStatus.verified('')).toThrow(ConeRecordError);
+    expect(() => HistoricalVerificationStatus.verified('   ')).toThrow(ConeRecordError);
+    expect(() => HistoricalVerificationStatus.verified(` ${DERIVED_BASIS_ADMISSION_EPOCH} `)).toThrow(ConeRecordError);
     expect(() => HistoricalVerificationStatus.unverified('')).toThrow(ConeRecordError);
+    expect(() => HistoricalVerificationStatus.unverified('   ')).toThrow(ConeRecordError);
+    expect(() => HistoricalVerificationStatus.unverified(` ${HistoricalVerificationStatus.LEGACY_UNVERIFIED_ADMISSION_LAW} `)).toThrow(ConeRecordError);
     expect(() => HistoricalVerificationStatus.forRecordedAdmissionLaw('')).toThrow(ConeRecordError);
+    expect(() => HistoricalVerificationStatus.forRecordedAdmissionLaw('   ')).toThrow(ConeRecordError);
+    expect(() => HistoricalVerificationStatus.forRecordedAdmissionLaw(` ${HistoricalVerificationStatus.LEGACY_UNVERIFIED_ADMISSION_LAW} `)).toThrow(ConeRecordError);
     expect(() => new HistoricalVerificationStatus('unverified', '')).toThrow(ConeRecordError);
+    expect(() => buildRecord('   ')).toThrow(ConeRecordError);
+    expect(() => buildRecord(` ${DERIVED_BASIS_ADMISSION_EPOCH} `)).toThrow(ConeRecordError);
+    expect(requireLawIdentity(DERIVED_BASIS_ADMISSION_EPOCH, 'admissionLaw')).toBe(DERIVED_BASIS_ADMISSION_EPOCH);
     // @ts-expect-error runtime guard for invalid historical verification state
     expect(() => new HistoricalVerificationStatus('refused', DERIVED_BASIS_ADMISSION_EPOCH)).toThrow(ConeRecordError);
     // @ts-expect-error runtime guard for non-string recordedAdmissionLaw
     expect(() => HistoricalVerificationStatus.verified(123)).toThrow(ConeRecordError);
+    // @ts-expect-error runtime guard for non-string law identity
+    expect(() => requireLawIdentity(123, 'admissionLaw')).toThrow(ConeRecordError);
   });
 
   it('evaluates structural equality across status, recordedAdmissionLaw, and runtime type', () => {

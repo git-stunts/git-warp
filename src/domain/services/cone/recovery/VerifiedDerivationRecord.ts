@@ -4,10 +4,10 @@ import { validateGraphName } from '../../../utils/RefLayout.ts';
 import type ConeBasis from '../ConeBasis.ts';
 import type ConeFrontier from '../ConeFrontier.ts';
 import type ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
-import { requireCount, requireIdentity } from '../ConeRecordValidation.ts';
+import { requireCount } from '../ConeRecordValidation.ts';
 import type ConeRoot from '../ConeRoot.ts';
 import StoredConeBasis from '../StoredConeBasis.ts';
-import HistoricalVerificationStatus from './HistoricalVerificationStatus.ts';
+import HistoricalVerificationStatus, { requireLawIdentity } from './HistoricalVerificationStatus.ts';
 import LawCompatibility, {
   type LawCompatibilityRequirements,
   type LawSupportEvaluation,
@@ -41,8 +41,8 @@ export default class VerifiedDerivationRecord {
   constructor(fields: VerifiedDerivationRecordFields) {
     validateGraphName(fields.lane);
     requireStoredBasis(fields.stored);
-    requireIdentity(fields.admissionLaw, 'admissionLaw');
-    requireIdentity(fields.derivationLaw, 'derivationLaw');
+    requireLawIdentity(fields.admissionLaw, 'admissionLaw');
+    requireLawIdentity(fields.derivationLaw, 'derivationLaw');
     requireOptionalRevision(fields.predecessorRevision);
     requireDerivationBinding(fields.lane, fields.derivationId, fields.derivationRef);
     this.lane = fields.lane;
