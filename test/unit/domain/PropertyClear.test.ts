@@ -186,6 +186,7 @@ describe('PropertyClear and LWWRegister clear semilattice (#1451)', () => {
       ops: [rawClear],
     }));
     const ingress = readSyncIngressPatch({
+      writerId: 'alice',
       sha: SHA_A,
       patch: ingressPatch,
     });
@@ -199,6 +200,7 @@ describe('PropertyClear and LWWRegister clear semilattice (#1451)', () => {
       ops: [{ type: 'FutureUnknownOp', node: 'task:1' }],
     }));
     expect(() => readSyncIngressPatch({
+      writerId: 'alice',
       sha: SHA_B,
       patch: unknownPatch,
     })).toThrow(SchemaUnsupportedError);
