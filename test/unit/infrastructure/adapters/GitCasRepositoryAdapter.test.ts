@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { E_HISTORICAL_BASIS_UNAVAILABLE } from '../../../../src/domain/errors/HistoricalBasisUnavailableError.ts';
+import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
+import StoredConeBasis from '../../../../src/domain/services/cone/StoredConeBasis.ts';
 import { TrustRecord } from '../../../../src/domain/trust/TrustRecord.ts';
+import { buildConeHeadRef, buildConeRetainedRef } from '../../../../src/domain/utils/ConeRefLayout.ts';
 import GitCasRepositoryAdapter from '../../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import GitCasMaterializationCacheDiagnosticsAdapter
   from '../../../../src/infrastructure/adapters/GitCasMaterializationCacheDiagnosticsAdapter.ts';
@@ -13,6 +17,7 @@ import CryptoPort from '../../../../src/ports/CryptoPort.ts';
 import InMemoryBlobStorageAdapter from '../../../helpers/InMemoryBlobStorageAdapter.ts';
 import InMemoryGitCasFacade from '../../../helpers/InMemoryGitCasFacade.ts';
 import ManualClock from '../../../helpers/ManualClock.ts';
+import SeededRandomPort from '../../../helpers/SeededRandomPort.ts';
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
@@ -162,6 +167,71 @@ describe('GitCasRepositoryAdapter', () => {
     })).rejects.toThrow('Git CAS repository storage is closed');
     expect(() => repository.createTrustChain(new TestCrypto()))
       .toThrow('Git CAS repository storage is closed');
+  });
+
+  it('wires verifyLaneRevision on createConeDerivationServices for direct cone refs, retained bases, and cross-lane refusal (#1484 R-32)', async () => {
+    const plumbing = createPlumbing();
+    const history = new GitTimelineHistoryAdapter({ plumbing });
+    vi.spyOn(history, 'readRef').mockResolvedValue(null);
+    vi.spyOn(history, 'updateRef').mockResolvedValue(undefined);
+    vi.spyOn(history, 'compareAndSwapRef').mockResolvedValue(undefined);
+    vi.spyOn(history, 'nodeExists').mockResolvedValue(true);
+    vi.spyOn(history, 'readObjectType').mockResolvedValue('tree');
+    const assetStorage = new InMemoryBlobStorageAdapter();
+    const highLevelCas = new InMemoryGitCasFacade({ history, storage: assetStorage });
+    const cas = {
+      assets: highLevelCas.assets,
+      bundles: highLevelCas.bundles,
+      caches: highLevelCas.caches,
+      pages: highLevelCas.pages,
+      workspaces: highLevelCas.workspaces,
+      expiringSets: { open: () => Promise.reject(new Error('unused')) },
+      publications: highLevelCas.publications,
+      readManifest: vi.fn(),
+      restore: vi.fn(),
+      restoreStream: vi.fn(),
+      store: vi.fn(),
+      createTree: vi.fn(),
+      close: vi.fn(async () => {}),
+    };
+    const repository = new GitCasRepositoryAdapter({ plumbing, history, cas, clock: new ManualClock() });
+    const revHead = '1'.repeat(40);
+    const revRetained = '2'.repeat(40);
+    const revUnknown = '3'.repeat(40);
+    const storedHead = new StoredConeBasis(ConeBasis.empty(), revHead);
+    const storedRetained = new StoredConeBasis(ConeBasis.empty(), revRetained);
+
+    const coneServices = await repository.createConeDerivationServices({
+      timelineName: 'events',
+      codec: defaultCodec,
+      crypto: new TestCrypto(),
+      commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC,
+      random: new SeededRandomPort(),
+    });
+    vi.spyOn(coneServices.store, 'readBasisAt').mockImplementation(async (_head, revision) => (
+      revision === revHead ? storedHead : storedRetained
+    ));
+    vi.spyOn(coneServices.store, 'readRetainedBases').mockResolvedValue([storedRetained]);
+    const refTargets = vi.spyOn(history, 'readRefTargets');
+
+    // 1. Direct cone ref target match (cone/head) succeeds.
+    refTargets.mockResolvedValueOnce(new Map([[buildConeHeadRef('events'), revHead]]));
+    expect(await coneServices.historicalBasis.fromRevision(revHead)).toBe(storedHead);
+
+    // 2. Retained basis match when cone/retained ref exists succeeds.
+    refTargets.mockResolvedValueOnce(new Map([[buildConeRetainedRef('events'), '9'.repeat(40)]]));
+    expect(await coneServices.historicalBasis.fromRevision(revRetained)).toBe(storedRetained);
+
+    // 3. Unproven revision without retained ref or absent from retained list fails closed with unproven-lane-revision.
+    refTargets.mockResolvedValueOnce(new Map([[buildConeHeadRef('events'), revHead]]));
+    await expect(coneServices.historicalBasis.fromRevision(revUnknown)).rejects.toMatchObject({
+      code: E_HISTORICAL_BASIS_UNAVAILABLE, lane: 'events', revision: revUnknown, reason: 'unproven-lane-revision',
+    });
+    refTargets.mockResolvedValueOnce(new Map([[buildConeRetainedRef('events'), '9'.repeat(40)]]));
+    await expect(coneServices.historicalBasis.fromRevision(revUnknown)).rejects.toMatchObject({
+      code: E_HISTORICAL_BASIS_UNAVAILABLE, lane: 'events', revision: revUnknown, reason: 'unproven-lane-revision',
+    });
+    await repository.close();
   });
 });
 

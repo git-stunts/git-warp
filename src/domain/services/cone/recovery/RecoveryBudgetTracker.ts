@@ -5,6 +5,9 @@ import RecoveryBudgetError, {
 } from '../../../errors/RecoveryBudgetError.ts';
 import { requireCount } from '../ConeRecordValidation.ts';
 
+/** Default finite ceiling on total commits traversed during ancestry verification (#1484). */
+export const DEFAULT_MAX_ANCESTRY_WALK_ENTRIES = 65_536;
+
 /** Options configuring budget enforcement, optionally sharing a cumulative tracker across steps (#1483). */
 export type RecoveryBudgetOptions = RecoveryBudgetLimits & Readonly<{
   readonly tracker?: RecoveryBudgetTracker;
@@ -15,10 +18,12 @@ export function validateRecoveryBudgetLimits(limits: RecoveryBudgetLimits): Reco
   requireOptionalLimit(limits.maxPatchDecodes, 'maxPatchDecodes');
   requireOptionalLimit(limits.maxResurrectionReads, 'maxResurrectionReads');
   requireOptionalLimit(limits.maxTotalPatchReads, 'maxTotalPatchReads');
+  requireOptionalLimit(limits.maxAncestryWalkEntries, 'maxAncestryWalkEntries');
   return Object.freeze({
     ...(limits.maxPatchDecodes === undefined ? {} : { maxPatchDecodes: limits.maxPatchDecodes }),
     ...(limits.maxResurrectionReads === undefined ? {} : { maxResurrectionReads: limits.maxResurrectionReads }),
     ...(limits.maxTotalPatchReads === undefined ? {} : { maxTotalPatchReads: limits.maxTotalPatchReads }),
+    ...(limits.maxAncestryWalkEntries === undefined ? {} : { maxAncestryWalkEntries: limits.maxAncestryWalkEntries }),
   });
 }
 
@@ -26,13 +31,15 @@ export function validateRecoveryBudgetLimits(limits: RecoveryBudgetLimits): Reco
 export default class RecoveryBudgetTracker {
   #patchDecodes = 0;
   #resurrectionReads = 0;
+  #ancestryWalkEntries = 0;
 
-  /** Frozen snapshot of all patch decodes and resurrection reads consumed so far. */
+  /** Frozen snapshot of all patch decodes, resurrection reads, and ancestry walk entries consumed so far. */
   snapshot(): RecoveryBudgetUsage {
     return Object.freeze({
       patchDecodes: this.#patchDecodes,
       resurrectionReads: this.#resurrectionReads,
       totalPatchReads: this.#patchDecodes + this.#resurrectionReads,
+      ...(this.#ancestryWalkEntries > 0 ? { ancestryWalkEntries: this.#ancestryWalkEntries } : {}),
     });
   }
 
@@ -44,6 +51,7 @@ export default class RecoveryBudgetTracker {
       patchDecodes: this.#patchDecodes + validatedCount,
       resurrectionReads: this.#resurrectionReads,
       totalPatchReads: this.#patchDecodes + this.#resurrectionReads + validatedCount,
+      ...(this.#ancestryWalkEntries > 0 ? { ancestryWalkEntries: this.#ancestryWalkEntries } : {}),
     });
     enforceLimits(prospective, validatedLimits);
   }
@@ -61,6 +69,17 @@ export default class RecoveryBudgetTracker {
     const validatedLimits = validateRecoveryBudgetLimits(limits);
     this.#resurrectionReads += 1;
     enforceLimits(this.snapshot(), validatedLimits);
+  }
+
+  /** Charges `count` traversed ancestry-walk commits and throws `RecoveryBudgetError` if exceeded (#1484). */
+  chargeAncestryWalk(count: number, limits: RecoveryBudgetLimits): void {
+    const validatedCount = requireCount(count, 'count');
+    const validatedLimits = validateRecoveryBudgetLimits(limits);
+    this.#ancestryWalkEntries += validatedCount;
+    const effectiveLimit = validatedLimits.maxAncestryWalkEntries ?? DEFAULT_MAX_ANCESTRY_WALK_ENTRIES;
+    if (this.#ancestryWalkEntries > effectiveLimit) {
+      throw new RecoveryBudgetError(this.snapshot(), { ...validatedLimits, maxAncestryWalkEntries: effectiveLimit });
+    }
   }
 }
 

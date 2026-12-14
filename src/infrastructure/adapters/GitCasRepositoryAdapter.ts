@@ -6,6 +6,7 @@ import ContentAddressableStore, {
   type PublicationCapability,
   type ReservationCapability,
 } from '@git-stunts/git-cas';
+import { buildConeRetainedRef, buildLaneConePrefix } from '../../domain/utils/ConeRefLayout.ts';
 import type AssetStoragePort from '../../ports/AssetStoragePort.ts';
 import type ClockPort from '../../ports/ClockPort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
@@ -234,6 +235,7 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
       lane, store,
       ...(custody === undefined ? {} : { custody }),
       readDerivationRef: async (ref) => await this._history.readRef(ref),
+      verifyLaneRevision: async (targetLane, revision) => await this._verifyLaneRevision(store, targetLane, revision),
     });
     const openHistoricalReader = (
       access: Pick<WarpAccessPort, 'authorizeRead'>,
@@ -242,6 +244,20 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
       graph: lane, store, access, resolver: historicalBasis, ...optionalHistoricalReaderFields(options),
     });
     return { historicalBasis, openHistoricalReader };
+  }
+
+  private async _verifyLaneRevision(
+    store: GitConeRecordStoreAdapter,
+    targetLane: string,
+    revision: string,
+  ): Promise<boolean> {
+    const targets = await this._history.readRefTargets(buildLaneConePrefix(targetLane));
+    for (const oid of targets.values()) {
+      if (oid === revision) { return true; }
+    }
+    if (!targets.has(buildConeRetainedRef(targetLane))) { return false; }
+    const retained = await store.readRetainedBases(targetLane);
+    return retained.some((entry) => entry.revision === revision);
   }
 
   /** The git-cas capabilities observation custody composes directly. */

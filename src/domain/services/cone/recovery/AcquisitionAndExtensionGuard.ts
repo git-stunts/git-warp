@@ -79,6 +79,11 @@ export default class AcquisitionAndExtensionGuard {
     return true;
   }
 
+  /** Remaining writer-ref scan allowance before `maxRefEntriesScanned` is exceeded (#1484). */
+  remainingRefScanAllowance(): number {
+    return Math.max(0, this.maxRefEntriesScanned - this.#refEntriesScanned);
+  }
+
   /** Charges `entryCount` scanned writer-ref entries and fails closed once `maxRefEntriesScanned` is exceeded. */
   chargeRefScan(entryCount: number): void {
     const count = requireCount(entryCount, 'entryCount');

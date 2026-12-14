@@ -1,4 +1,3 @@
-import type Coordinate from '../../api/Coordinate.ts';
 import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
 import type { CreateOpaqueId } from '../../api/createOpaqueId.ts';
 import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
@@ -21,25 +20,26 @@ import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRe
 import HistoricalBasisUnavailableError from '../../errors/HistoricalBasisUnavailableError.ts';
 import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import nullLogger from '../../utils/nullLogger.ts';
-import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
-import ConeFrontier from '../cone/ConeFrontier.ts';
 import ConeOwnedReferenceObstruction from '../cone/ConeOwnedReferenceObstruction.ts';
 import ConeReader from '../cone/ConeReader.ts';
 import type StoredConeBasis from '../cone/StoredConeBasis.ts';
 import type HistoricalBasisResolver from '../cone/recovery/HistoricalBasisResolver.ts';
-import type VerifiedDerivationRecord from '../cone/recovery/VerifiedDerivationRecord.ts';
-import WitnessedFrontierDerivation from '../cone/recovery/WitnessedFrontierDerivation.ts';
 import type { OpenCapturedContent } from './ConeContentReader.ts';
 import ConeExactReader, { type ExactQuestion } from './ConeExactReader.ts';
 import ConeInventoryPager from './ConeInventoryPager.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ConeNeighbourhoodPager from './ConeNeighbourhoodPager.ts';
 import EdgesAroundRule from './EdgesAroundRule.ts';
+import {
+  canonicalHistoricalTargetKey,
+  type HistoricalReadTarget,
+  snapshotHistoricalTarget,
+} from './HistoricalTargetBinding.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
 import PagerSession from './PagerSession.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
@@ -49,16 +49,7 @@ import ReadPageSessions from './ReadPageSessions.ts';
 import readQuestionTarget from './ReadQuestionTarget.ts';
 import reportUnseenReadDefect from './reportUnseenReadDefect.ts';
 
-/** Discriminated target locating a pinned historical basis without fallback replay (#1484). */
-export type HistoricalReadTarget =
-  | Readonly<{ readonly kind: 'coordinate'; readonly coordinate: Coordinate | string }>
-  | Readonly<{ readonly kind: 'revision'; readonly revision: string }>
-  | Readonly<{ readonly kind: 'derivation'; readonly derivationId: string }>
-  | Readonly<{
-    readonly kind: 'verified';
-    readonly derivation: VerifiedDerivationRecord | WitnessedFrontierDerivation;
-    readonly expectedFrontier?: ConeFrontier | ReadonlyMap<string, string>;
-  }>;
+export type { HistoricalReadTarget };
 
 /** Request to execute one bounded `OpticQuestion` against a pinned historical basis (#1484). */
 export type HistoricalConeReadRequest = Readonly<{
@@ -120,11 +111,12 @@ export default class HistoricalConeReadExecutor {
     if (!isHistoricalQuestion(question)) {
       throw new OpticQuestionError('A historical cone read answers an exact, edges-around, or entity-inventory question');
     }
+    const target = snapshotHistoricalTarget(asked.target);
     const request = this.#buildRequest(asked, question);
-    const targetKey = canonicalHistoricalTargetKey(asked.target);
+    const targetKey = canonicalHistoricalTargetKey(target);
     this.#requestTargets.set(request, targetKey);
     const receipt = new ObservationReceipts(request);
-    const resumed = await this.#resumed(asked.continuation ?? null, { request, target: asked.target, targetKey });
+    const resumed = await this.#resumed(asked.continuation ?? null, { request, target, targetKey });
     if (resumed instanceof ReadPageRefusal) {
       return new OpticObservation(receipt.refused(resumed.cause, resumed.spent), onSettled);
     }
@@ -132,31 +124,32 @@ export default class HistoricalConeReadExecutor {
     if (grant instanceof OpticReceipt) {
       return new OpticObservation(grant, onSettled);
     }
-    return await this.#runGranted({ asked, question, request, receipt, grant, resumed });
+    return await this.#runGranted({ target, onSettled, question, request, receipt, grant, resumed });
   }
 
   async #runGranted(run: Readonly<{
-    readonly asked: HistoricalConeReadRequest;
+    readonly target: HistoricalReadTarget;
+    readonly onSettled: (() => void) | undefined;
     readonly question: HistoricalQuestion;
     readonly request: WarpReadRequest;
     readonly receipt: ObservationReceipts;
     readonly grant: WarpReadGrant;
     readonly resumed: ReadPageSession | null;
   }>): Promise<OpticObservation> {
-    const { asked, question, request, receipt, grant, resumed } = run;
+    const { target, onSettled, question, request, receipt, grant, resumed } = run;
     if (resumed !== null && question instanceof PagedOpticQuestion) {
       const reportDefect = (error: Error) => { reportUnseenReadDefect(this.#logger, resumed.request, error); };
       const execution = resumed.execution({
         pageSize: question.pageSize, grant: grant.budget, sessions: this.#sessions, receipt, reportDefect,
       });
-      return new OpticObservation(execution, asked.onSettled);
+      return new OpticObservation(execution, onSettled);
     }
-    const basis = await this.#resolveBasis(asked.target, receipt);
+    const basis = await this.#resolveBasis(target, receipt);
     if (basis instanceof OpticReceipt) {
-      return new OpticObservation(basis, asked.onSettled);
+      return new OpticObservation(basis, onSettled);
     }
     const execution = await this.#execute({ question, request, grant, receipt, basis });
-    return new OpticObservation(execution, asked.onSettled);
+    return new OpticObservation(execution, onSettled);
   }
 
   async #resumed(
@@ -164,7 +157,7 @@ export default class HistoricalConeReadExecutor {
     binding: Readonly<{ readonly request: WarpReadRequest; readonly target: HistoricalReadTarget; readonly targetKey: string }>,
   ): Promise<ReadPageSession | ReadPageRefusal | null> {
     if (continuation === null) {
-      return null;
+      return this.#sessions.isClosed ? new ReadPageRefusal('continuation-session-closed', null) : null;
     }
     const session = this.#sessions.take(continuation);
     if (session instanceof ReadPageRefusal) {
@@ -308,11 +301,33 @@ export default class HistoricalConeReadExecutor {
       return await this.#inventoryExecution({ question, request, grant, receipt, basis, reportDefect });
     }
     if (question instanceof EdgesAroundQuestion) {
-      const pager = new ConeNeighbourhoodPager({ cone, basis, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
-      const session = new PagerSession({ request, budget: grant.budget, spent: ReadAccounting.NONE, cursor: ConeNeighbourhoodCursor.START, pager });
-      return session.execution({ pageSize: question.pageSize, grant: grant.budget, sessions: this.#sessions, receipt, reportDefect });
+      return await this.#edgesAroundExecution({ question, request, grant, receipt, basis, cone, reportDefect });
     }
     return this.#exactExecution({ cone, basis, receipt, request, grant, question, reportDefect });
+  }
+
+  async #edgesAroundExecution(run: Readonly<{
+    readonly question: EdgesAroundQuestion;
+    readonly request: WarpReadRequest;
+    readonly grant: WarpReadGrant;
+    readonly receipt: ObservationReceipts;
+    readonly basis: ConeBasis;
+    readonly cone: Readonly<{ readonly reader: ConeReader }>;
+    readonly reportDefect: (error: Error) => void;
+  }>): Promise<OpticExecution | OpticReceipt> {
+    const pager = new ConeNeighbourhoodPager({
+      cone: run.cone, basis: run.basis, subject: run.question.subject, rule: EdgesAroundRule.INSTANCE,
+    });
+    const failure = await this.#pinRoot(pager, run.basis);
+    if (failure !== null) {
+      return run.receipt.failed(failure);
+    }
+    const session = new PagerSession({
+      request: run.request, budget: run.grant.budget, spent: ReadAccounting.NONE, cursor: ConeNeighbourhoodCursor.START, pager,
+    });
+    return session.execution({
+      pageSize: run.question.pageSize, grant: run.grant.budget, sessions: this.#sessions, receipt: run.receipt, reportDefect: run.reportDefect,
+    });
   }
 
   #exactExecution(run: Readonly<{
@@ -372,7 +387,7 @@ export default class HistoricalConeReadExecutor {
       return null;
     }
     try {
-      this.#sessions.holdPin(owner, await this.#reader.pinReadRoot(basis.root));
+      await this.#sessions.acquirePin(owner, () => this.#reader.pinReadRoot(basis.root));
       return null;
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
@@ -406,65 +421,8 @@ async function resolveTarget(
   return resolver.fromVerifiedDerivation(target.derivation, target.expectedFrontier);
 }
 
-function canonicalHistoricalTargetKey(target: HistoricalReadTarget): string {
-  if (target.kind === 'coordinate') {
-    const raw = typeof target.coordinate === 'string' ? target.coordinate : target.coordinate.toString();
-    return `coordinate:${raw}`;
-  }
-  if (target.kind === 'revision') {
-    return `revision:${target.revision}`;
-  }
-  if (target.kind === 'derivation') {
-    return `derivation:${target.derivationId}`;
-  }
-  return canonicalVerifiedTargetKey(target.derivation, target.expectedFrontier);
-}
-
-function canonicalVerifiedTargetKey(
-  derivation: VerifiedDerivationRecord | WitnessedFrontierDerivation,
-  expectedFrontier?: ConeFrontier | ReadonlyMap<string, string>,
-): string {
-  const record = derivation instanceof WitnessedFrontierDerivation ? derivation.derivation : derivation;
-  const derivationId = record.derivationId ?? '';
-  return [
-    'verified',
-    framePart(record.lane),
-    framePart(record.revision),
-    framePart(derivationId),
-    framePart(record.admissionLaw),
-    framePart(record.derivationLaw),
-    framePart(record.root.isEmpty() ? '' : record.root.revision()),
-    canonicalRecordFrontierKey(record.frontier),
-    framePart(record.ownedReferences.holdsOwnedFacts ? 'held' : 'none'),
-    canonicalFrontierKey(expectedFrontier),
-  ].join(':');
-}
-
-function canonicalRecordFrontierKey(frontier: ConeFrontier): string {
-  const entries = frontier.entries().map(
-    ([writer, pos]) => `${framePart(writer)}=${framePart(pos.sha)}@${framePart(String(pos.lamport))}`,
-  );
-  return `frontier:${entries.join(',')}`;
-}
-
-function canonicalFrontierKey(expected?: ConeFrontier | ReadonlyMap<string, string>): string {
-  if (expected === undefined) {
-    return 'none';
-  }
-  const pairs = expected instanceof ConeFrontier
-    ? expected.entries().map(([writer, pos]) => `${framePart(writer)}=${framePart(pos.sha)}`)
-    : [...expected.entries()]
-      .sort(([left], [right]) => compareStrings(left, right))
-      .map(([writer, sha]) => `${framePart(writer)}=${framePart(sha)}`);
-  return `set:${pairs.join(',')}`;
-}
-
 function isVerifiedTargetMismatchError(error: Error): boolean {
   return error instanceof ConeRecordError
     || error instanceof DerivedBasisRebuildRequiredError
     || error instanceof HistoricalBasisUnavailableError;
-}
-
-function framePart(value: string): string {
-  return `${value.length}:${value}`;
 }

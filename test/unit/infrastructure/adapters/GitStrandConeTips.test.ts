@@ -28,6 +28,12 @@ describe('GitStrandConeTips', () => {
     });
     expect(await tips.tips()).toEqual(new Map([...frontier, [pinned, '2'.repeat(40)], [own, '3'.repeat(40)]]));
     expect(readRefTargets).toHaveBeenCalledExactlyOnceWith(buildStrandWritersPrefix('events', strandId));
+
+    // R-32: sampleTips forwards maxEntries option to readRefTargets.
+    readRefTargets.mockClear();
+    const bounded = await tips.sampleTips({ maxEntries: 1 });
+    expect(bounded.scannedRefs).toBe(1);
+    expect(readRefTargets).toHaveBeenCalledExactlyOnceWith(buildStrandWritersPrefix('events', strandId), { maxEntries: 1 });
   });
 
   it.each([

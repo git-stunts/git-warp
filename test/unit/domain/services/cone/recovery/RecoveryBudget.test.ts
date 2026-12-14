@@ -167,5 +167,28 @@ describe('RecoveryBudgetError, RecoveryBudgetTracker, and MeteredConePatchFeed',
       usage: { patchDecodes: 2, resurrectionReads: 0, totalPatchReads: 2 },
     });
     expect(decodedWhenExhausted).toBe(1);
+
+    // 3. R-32: maxAncestryWalkEntries validates non-negative integers and bounds verifyAncestry before retaining history even at maxPatchDecodes: 0.
+    expect(validateRecoveryBudgetLimits({ maxAncestryWalkEntries: 0 })).toEqual({ maxAncestryWalkEntries: 0 });
+    expect(() => validateRecoveryBudgetLimits({ maxAncestryWalkEntries: -1 })).toThrow(ConeRecordError);
+    const ancTracker = new RecoveryBudgetTracker();
+    ancTracker.chargeAncestryWalk(1, {});
+    expect(ancTracker.snapshot()).toEqual({ patchDecodes: 0, resurrectionReads: 0, totalPatchReads: 0, ancestryWalkEntries: 1 });
+    ancTracker.assertCanDecode(0, {});
+
+    let ancTraversed = 0;
+    const boundedAncestry = new MeteredConePatchFeed(inner, { maxPatchDecodes: 0, maxAncestryWalkEntries: 1 });
+    await expect(boundedAncestry.verifyAncestry(LANE, 'alice', {
+      fromSha: a1.sha,
+      toSha: a3.sha,
+      onBeforeTraverse: () => { ancTraversed += 1; },
+    })).rejects.toMatchObject({
+      code: E_RECOVERY_BUDGET_EXHAUSTED,
+      usage: { patchDecodes: 0, resurrectionReads: 0, totalPatchReads: 0, ancestryWalkEntries: 2 },
+      limits: { maxPatchDecodes: 0, maxAncestryWalkEntries: 1 },
+    });
+    expect(ancTraversed).toBe(2);
+    expect(await new MeteredConePatchFeed(inner, { maxPatchDecodes: 0, maxAncestryWalkEntries: 2 })
+      .verifyAncestry(LANE, 'alice', { fromSha: a1.sha, toSha: a3.sha })).toBeNull();
   });
 });

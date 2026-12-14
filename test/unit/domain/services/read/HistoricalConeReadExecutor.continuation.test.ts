@@ -149,6 +149,8 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
     const releasePin = vi.fn<() => Promise<void>>(async () => {});
     vi.spyOn(store, 'pinReadRoot').mockImplementation(async () => releasePin);
 
+    store.recordLaneRevision(LANE, h1.derivation.revision);
+    store.recordLaneRevision(LANE, h2.derivation.revision);
     const resolver = new HistoricalBasisResolver({
       lane: LANE,
       store,
@@ -160,6 +162,7 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
         ),
       },
       readDerivationRef: async (ref) => (ref.endsWith('/drv-1') ? h1.derivation.revision : h2.derivation.revision),
+      verifyLaneRevision: async (lane, rev) => store.hasLaneRevision(lane, rev),
     });
     let idSeq = 0;
     const executor = new HistoricalConeReadExecutor({
@@ -170,13 +173,16 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
       createId: async (ns, parts) => `${ns}:${parts.join(':')}:${String(++idSeq)}`,
     });
 
-    // 1. Multi-page EdgesAroundQuestion: Page 1 -> Page 2 -> Page 3 with matching revision target succeeds.
+    // 1. Multi-page EdgesAroundQuestion: Page 1 -> Page 2 -> Page 3 pins root and releases on completion!
     const edgesQ = new EdgesAroundQuestion('n1', PageSize.of(1));
     const p1 = await drain(await executor.read({ target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ }));
+    expect(releasePin).toHaveBeenCalledTimes(0);
     const p2 = await drain(await executor.read({ target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(p1.receipt) }));
+    expect(releasePin).toHaveBeenCalledTimes(0);
     const p3 = await drain(await executor.read({ target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(p2.receipt) }));
     expect(p3.receipt).toMatchObject({ status: 'completed' });
     expect(p3.receipt instanceof CompletedObservationReceipt && p3.receipt.coverage instanceof ContinuedCoverage).toBe(false);
+    expect(releasePin).toHaveBeenCalledTimes(1);
 
     // 2. Revision mismatch refuses with continuation-binding-mismatch and releases inventory pin!
     const invQ = new EntityInventoryQuestion(PageSize.of(1));
@@ -186,7 +192,7 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ, continuation: nextContinuation(inv1.receipt),
     }));
     expect(invMismatch.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
-    expect(releasePin).toHaveBeenCalledTimes(1);
+    expect(releasePin).toHaveBeenCalledTimes(2);
 
     // 3. Coordinate target: Coordinate object <-> equivalent string continues cleanly, different coordinate refuses.
     const c1 = await drain(await executor.read({ target: { kind: 'coordinate', coordinate: coordA }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ }));
@@ -230,7 +236,7 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ, continuation: nextContinuation(lamInv1.receipt),
     }));
     expect(lamBad1.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
-    expect(releasePin).toHaveBeenCalledTimes(2);
+    expect(releasePin).toHaveBeenCalledTimes(7);
 
     const lamEdge1 = await drain(await executor.read({
       target: { kind: 'verified', derivation: h1.derivation, expectedFrontier: h1.derivation.frontier },
@@ -282,7 +288,7 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
       }));
       expect(refused.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
     }
-    expect(releasePin).toHaveBeenCalledTimes(6);
+    expect(releasePin).toHaveBeenCalledTimes(12);
 
     // Direct resolver errors during #validVerifiedTarget: ConeRecordError & DerivedBasisRebuildRequiredError refuse; unexpected error rethrows.
     const resolverSpy = vi.spyOn(HistoricalBasisResolver.prototype, 'fromVerifiedDerivation');
@@ -436,5 +442,78 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
     }
     await openExecutor.releasePins();
     openExecutor.close();
+  });
+
+  it('snapshots targets against mid-await mutation, handles EdgesAround pin failure, refuses fresh reads after close(), and drains in-flight pinReadRoot on close/releasePins (#1484 R-32)', async () => {
+    const { store, a1, h1, h2 } = await buildTwoBasesFixture();
+    store.recordLaneRevision(LANE, h1.derivation.revision);
+    store.recordLaneRevision(LANE, h2.derivation.revision);
+    const resolver = new HistoricalBasisResolver({
+      lane: LANE, store, verifyLaneRevision: async (lane, rev) => store.hasLaneRevision(lane, rev),
+    });
+    const edgesQ = new EdgesAroundQuestion('n1', PageSize.of(1));
+
+    // 1. Mid-await mutation of both asked.target and expectedFrontier Map during authorizeRead cannot retarget the read!
+    const mutableFrontier = new Map([['alice', a1.sha]]);
+    const mutableTarget = { kind: 'verified' as const, derivation: h1, expectedFrontier: mutableFrontier };
+    const mutatingAccess: Pick<WarpAccessPort, 'authorizeRead'> = {
+      authorizeRead: async () => {
+        mutableFrontier.set('alice', '0'.repeat(40));
+        mutableTarget.derivation = h2;
+        return GRANT;
+      },
+    };
+    const mutExec = new HistoricalConeReadExecutor({ graph: LANE, store, access: mutatingAccess, resolver });
+    const mutPage1 = await drain(await mutExec.read({
+      target: mutableTarget, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+    }));
+    expect(mutPage1.receipt).toMatchObject({ status: 'completed' });
+    expect(mutPage1.answers).toHaveLength(1);
+    await mutExec.releasePins();
+    mutExec.close();
+
+    // 2. EdgesAroundQuestion fails cleanly when pinReadRoot hits an operational failure.
+    const failPinExec = new HistoricalConeReadExecutor({ graph: LANE, store, access: accessOf(GRANT), resolver });
+    const pinFailSpy = vi.spyOn(store, 'pinReadRoot').mockRejectedValueOnce(new ConeStoreUnavailableError('pin', new Error('gone')));
+    try {
+      expect((await drain(await failPinExec.read({
+        target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+      }))).receipt).toMatchObject({ status: 'failed', cause: 'E_CONE_STORE_UNAVAILABLE' });
+    } finally {
+      pinFailSpy.mockRestore();
+    }
+
+    // 3. Fresh read after close() refuses immediately with continuation-session-closed without calling authorizeRead.
+    const authSpy = vi.fn(async () => GRANT);
+    const closedExec = new HistoricalConeReadExecutor({ graph: LANE, store, access: { authorizeRead: authSpy }, resolver });
+    closedExec.close();
+    expect((await drain(await closedExec.read({
+      target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+    }))).receipt).toMatchObject({ status: 'refused', cause: 'continuation-session-closed' });
+    expect(authSpy).not.toHaveBeenCalled();
+
+    // 4. close() + releasePins() racing an in-flight pinReadRoot() waits for it and immediately releases the resolved pin!
+    let signalPinEntered!: () => void;
+    const pinEntered = new Promise<void>((resolve) => { signalPinEntered = resolve; });
+    let resolvePin!: (release: () => Promise<void>) => void;
+    const inFlightRelease = vi.fn<() => Promise<void>>(async () => {});
+    const raceSpy = vi.spyOn(store, 'pinReadRoot').mockImplementationOnce(async () => {
+      signalPinEntered();
+      return await new Promise<() => Promise<void>>((resolve) => { resolvePin = resolve; });
+    });
+    const raceExec = new HistoricalConeReadExecutor({ graph: LANE, store, access: accessOf(GRANT), resolver });
+    try {
+      const readPromise = raceExec.read({
+        target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+      });
+      await pinEntered;
+      raceExec.close();
+      const releaseAllPromise = raceExec.releasePins();
+      resolvePin(inFlightRelease);
+      await Promise.all([readPromise, releaseAllPromise]);
+      expect(inFlightRelease).toHaveBeenCalledTimes(1);
+    } finally {
+      raceSpy.mockRestore();
+    }
   });
 });

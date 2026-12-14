@@ -5,9 +5,14 @@ const REF_TARGET_LINE = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/u;
 /** `for-each-ref` printed a line that is not an object id and a ref name. */
 export const E_REF_LISTING_MALFORMED = 'E_REF_LISTING_MALFORMED';
 
-/** The `for-each-ref` arguments that list every ref under `prefix` with its target. */
-export function refTargetListingArgs(prefix: string): string[] {
-  return ['for-each-ref', '--format=%(objectname) %(refname)', prefix];
+/** The `for-each-ref` arguments that list refs under `prefix` with their targets, optionally bounded (#1484). */
+export function refTargetListingArgs(prefix: string, maxEntries?: number): string[] {
+  const args = ['for-each-ref', '--format=%(objectname) %(refname)'];
+  if (maxEntries !== undefined && maxEntries > 0) {
+    args.push(`--count=${String(maxEntries)}`);
+  }
+  args.push(prefix);
+  return args;
 }
 
 /** Parses that listing into ref name → object id, refusing any line it cannot read. */

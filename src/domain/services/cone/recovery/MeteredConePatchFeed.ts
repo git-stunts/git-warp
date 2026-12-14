@@ -5,7 +5,11 @@ import type {
   RecoveryBudgetUsage,
 } from '../../../errors/RecoveryBudgetError.ts';
 import type { EventId } from '../../../utils/EventId.ts';
-import ConePatchFeedPort, { type ConePatchRange } from '../../../../ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, {
+  type ConeAncestryRange,
+  type ConePatchRange,
+  type WriterTipsOptions,
+} from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
 import type ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import type ConeWriterPatches from '../ConeWriterPatches.ts';
@@ -35,8 +39,8 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
     return this.#tracker.snapshot();
   }
 
-  override async writerTips(lane: string): Promise<ReadonlyMap<string, string>> {
-    return await this.#inner.writerTips(lane);
+  override async writerTips(lane: string, options?: WriterTipsOptions): Promise<ReadonlyMap<string, string>> {
+    return options === undefined ? await this.#inner.writerTips(lane) : await this.#inner.writerTips(lane, options);
   }
 
   override async patchAt(lane: string, event: EventId): Promise<PatchEntry | ConeRecoveryObstruction> {
@@ -75,9 +79,16 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
   override async verifyAncestry(
     lane: string,
     writerId: string,
-    range: { readonly fromSha: string; readonly toSha: string },
+    range: ConeAncestryRange,
   ): Promise<ConeWriterDivergedObstruction | null> {
-    return await this.#inner.verifyAncestry(lane, writerId, range);
+    return await this.#inner.verifyAncestry(lane, writerId, {
+      fromSha: range.fromSha,
+      toSha: range.toSha,
+      onBeforeTraverse: () => {
+        range.onBeforeTraverse?.();
+        this.#tracker.chargeAncestryWalk(1, this.#limits);
+      },
+    });
   }
 }
 

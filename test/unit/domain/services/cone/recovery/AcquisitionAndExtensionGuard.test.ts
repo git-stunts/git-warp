@@ -32,11 +32,14 @@ describe('AcquisitionAndExtensionGuard', () => {
       totalPatchReads: 0,
     });
 
+    expect(guard.remainingRefScanAllowance()).toBe(5);
     expect(guard.beginAttempt()).toBe(true);
     guard.chargeRefScan(2);
+    expect(guard.remainingRefScanAllowance()).toBe(3);
     guard.chargeBaseHistoryWalk(2);
     expect(guard.beginAttempt()).toBe(true);
     guard.chargeRefScan(3);
+    expect(guard.remainingRefScanAllowance()).toBe(0);
     guard.chargeBaseHistoryWalk(1);
     expect(guard.beginAttempt()).toBe(false);
     expect(guard.snapshot()).toMatchObject({ attempts: 2, refEntriesScanned: 5, baseHistoryWalkEntries: 3 });
@@ -47,6 +50,7 @@ describe('AcquisitionAndExtensionGuard', () => {
       usage: expect.objectContaining({ refEntriesScanned: 6 }),
       limits: expect.objectContaining({ maxRefEntriesScanned: 5 }),
     }));
+    expect(guard.remainingRefScanAllowance()).toBe(0);
     expect(() => guard.chargeBaseHistoryWalk(1)).toThrowError(expect.objectContaining({
       code: E_RECOVERY_BUDGET_EXHAUSTED,
       usage: expect.objectContaining({ baseHistoryWalkEntries: 4 }),

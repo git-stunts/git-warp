@@ -164,7 +164,7 @@ export default class CurrentObservationAcquirer {
     if (stored instanceof ConeObstruction) {
       return stored;
     }
-    const beforeSample = await this.#scope.sampleTips(meteredFeed);
+    const beforeSample = await this.#scope.sampleTips(meteredFeed, { maxEntries: guard.remainingRefScanAllowance() + 1 });
     guard.chargeRefScan(beforeSample.scannedRefs);
     const deletedBefore = this.#deletedBeforeTips({ state, cachedSeed: cachedBefore, stored }, beforeSample);
     if (deletedBefore !== null) {
@@ -232,7 +232,9 @@ export default class CurrentObservationAcquirer {
     readonly tipsBefore: ReadonlyMap<string, string>;
     readonly candidate: DeltaFoldResult;
   }>): Promise<AcquiredCurrentObservation | ConeObstruction | null> {
-    const afterSample = await this.#scope.sampleTips(args.meteredFeed);
+    const afterSample = await this.#scope.sampleTips(args.meteredFeed, {
+      maxEntries: args.guard.remainingRefScanAllowance() + 1,
+    });
     args.guard.chargeRefScan(afterSample.scannedRefs);
     const vanished = firstMissingTipWriter(args.tipsBefore, afterSample.tips);
     if (vanished !== null) {

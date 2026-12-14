@@ -111,7 +111,7 @@ export default class CapturedWorldlineAcquirer {
     const currentHead = await this.#readValidatedHead();
     if (currentHead instanceof ConeObstruction) { return currentHead; }
     const tips = capture.writerTips();
-    const liveTips = await meteredFeed.writerTips(this.#lane);
+    const liveTips = await meteredFeed.writerTips(this.#lane, { maxEntries: guard.remainingRefScanAllowance() + 1 });
     guard.chargeRefScan(liveTips.size);
     const seed = await this.#readValidatedSeed(capture.seedRevision, currentHead);
     if (seed instanceof ConeObstruction) { return seed; }
@@ -171,7 +171,7 @@ export default class CapturedWorldlineAcquirer {
   async #deriveFromSeed(ctx: DeltaFoldContext, seed: StoredConeBasis, tips: ReadonlyMap<string, string>): Promise<DerivedCapturedBasis | ConeObstruction> {
     const folded = await foldAndWitnessStoredDelta(ctx, seed, tips);
     if (folded instanceof ConeObstruction) { return folded; }
-    return { basis: folded.basis, stored: folded.stored, witness: folded.seed?.witness ?? null };
+    return { basis: folded.basis, stored: folded.stored, witness: folded.seed.witness };
   }
 
   async #deriveFromEmpty(guard: AcquisitionAndExtensionGuard, tips: ReadonlyMap<string, string>): Promise<DerivedCapturedBasis | ConeObstruction> {

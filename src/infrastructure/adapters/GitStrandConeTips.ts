@@ -2,6 +2,7 @@ import MintId from '../../domain/crdt/MintId.ts';
 import InvalidWriterRefNamespaceError from '../../domain/errors/InvalidWriterRefNamespaceError.ts';
 import ConeTipSource, { type ConeTipSample } from '../../domain/services/cone/ConeTipSource.ts';
 import { buildStrandWritersPrefix, validateWriterId } from '../../domain/utils/RefLayout.ts';
+import type { WriterTipsOptions } from '../../ports/ConePatchFeedPort.ts';
 import type { ConeFeedHistory } from './GitConePatchFeedAdapter.ts';
 
 /** The captured parent and braid tips plus this strand's current writer heads. */
@@ -27,10 +28,12 @@ export default class GitStrandConeTips extends ConeTipSource {
     Object.freeze(this);
   }
 
-  override async sampleTips(): Promise<ConeTipSample> {
+  override async sampleTips(options?: WriterTipsOptions): Promise<ConeTipSample> {
     const tips = new Map(await this.#readPinnedTips());
     const ownedTips = new Map<string, string>();
-    const scanned = await this.#history.readRefTargets(this.#writers);
+    const scanned = options === undefined
+      ? await this.#history.readRefTargets(this.#writers)
+      : await this.#history.readRefTargets(this.#writers, options);
     for (const [ref, head] of scanned) {
       const writer = requireStrandWriterId({ graph: this.#graph, prefix: this.#writers, ref, head });
       const mint = MintId.strand(writer, this.#strandId).encode();

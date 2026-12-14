@@ -26,6 +26,7 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
   readonly #heads = new Map<string, StoredConeBasis>();
   readonly #history = new Map<string, StoredConeBasis>();
   readonly #retained = new Map<string, StoredConeBasis[]>();
+  readonly #laneRevisions = new Map<string, Set<string>>();
   #revisions = 0;
   recordReads = 0;
   recordWrites = 0;
@@ -118,6 +119,7 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     }
     const stored = this.#storeBasis(basis);
     this.#heads.set(head.ref(), stored);
+    this.recordLaneRevision(head.lane, stored.revision);
     return stored;
   }
 
@@ -127,6 +129,7 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
       retained.push(stored);
     }
     this.#retained.set(lane, retained);
+    this.recordLaneRevision(lane, stored.revision);
   }
 
   override async readRetainedBases(lane: string): Promise<readonly StoredConeBasis[]> {
@@ -135,6 +138,21 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
 
   override async dropBasis(head: ConeBasisHead): Promise<void> {
     this.#heads.delete(head.ref());
+  }
+
+  /** Records a basis revision as proven to belong to `lane` (published, retained, or anchored). */
+  recordLaneRevision(lane: string, revision: string): void {
+    let revisions = this.#laneRevisions.get(lane);
+    if (revisions === undefined) {
+      revisions = new Set<string>();
+      this.#laneRevisions.set(lane, revisions);
+    }
+    revisions.add(revision);
+  }
+
+  /** True iff `revision` was published, retained, or anchored under `lane`. */
+  hasLaneRevision(lane: string, revision: string): boolean {
+    return this.#laneRevisions.get(lane)?.has(revision) ?? false;
   }
 
   /** The bases retained for `lane`, in capture order. */
@@ -159,6 +177,7 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
     for (const [ref, stored] of this.#heads) copy.#heads.set(ref, stored);
     for (const [revision, stored] of this.#history) copy.#history.set(revision, stored);
     for (const [lane, stored] of this.#retained) copy.#retained.set(lane, [...stored]);
+    for (const [lane, revisions] of this.#laneRevisions) copy.#laneRevisions.set(lane, new Set(revisions));
     copy.#revisions = this.#revisions;
     copy.recordReads = this.recordReads;
     copy.recordWrites = this.recordWrites;
@@ -169,6 +188,7 @@ export default class InMemoryConeRecordStore extends ConeRecordStorePort {
   forceHead(head: ConeBasisHead, basis: ConeBasis = ConeBasis.empty()): StoredConeBasis {
     const stored = this.#storeBasis(basis);
     this.#heads.set(head.ref(), stored);
+    this.recordLaneRevision(head.lane, stored.revision);
     return stored;
   }
 

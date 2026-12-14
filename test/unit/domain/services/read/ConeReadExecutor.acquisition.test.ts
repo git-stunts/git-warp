@@ -270,19 +270,27 @@ describe('ConeReadExecutor current-read acquisition and noninterference (#1484)'
       takeSpy.mockRestore();
     }
 
-    // 7. M-A-5a: Traversal capture throwing InvalidWriterRefNamespaceError settles E_INVALID_WRITER_REF_NAMESPACE (not captured-traversal-basis-unavailable).
-    const nsTravGrant = new WarpTraversalReadGrant({
-      authority: 'reader', budget: GRANT.budget, aperture,
-    });
+    // 7. M-A-5a & R-32: Denied traversal refuses with access-denied (zero namespace disclosure); granted settles E_INVALID_WRITER_REF_NAMESPACE without opening cone.
+    const nsCone = vi.fn(async () => ConeLaneBasis.ofLane({ lane: LANE, store: new InMemoryConeRecordStore(), feed: new MemoryConeFeed(LANE) }));
+    const nsCapture = async () => { throw new InvalidWriterRefNamespaceError(LANE, `refs/warp/${LANE}/writers/nested/bad`); };
+    for (const badRef of [`refs/warp/${LANE}/writers/nested/bad`, `refs/warp/${LANE}/strands/${'b'.repeat(64)}/writers/nested/bad`]) {
+      const deniedNsExec = new ConeReadExecutor({
+        graph: LANE, access: accessPort(new WarpAccessDenied('no')), cone: nsCone,
+        captureTraversal: async () => { throw new InvalidWriterRefNamespaceError(LANE, badRef); },
+      });
+      expect((await drain(await deniedNsExec.read({
+        observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(1)),
+      }))).receipt).toMatchObject({ status: 'refused', cause: 'access-denied: no', records: 0, bytes: 0 });
+    }
+    const nsTravGrant = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture });
     const nsTravExec = new ConeReadExecutor({
-      graph: LANE,
-      access: accessPort(nsTravGrant),
-      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: new InMemoryConeRecordStore(), feed: new MemoryConeFeed(LANE) }),
-      captureTraversal: async () => { throw new InvalidWriterRefNamespaceError(LANE, `refs/warp/${LANE}/writers/nested/bad`); },
+      graph: LANE, access: accessPort(nsTravGrant),
+      cone: nsCone, captureTraversal: nsCapture,
     });
     expect((await drain(await nsTravExec.read({
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(1)),
     }))).receipt).toMatchObject({ status: 'failed', cause: E_INVALID_WRITER_REF_NAMESPACE, records: 0, bytes: 0 });
+    expect(nsCone).not.toHaveBeenCalled();
 
     // 8. M-A-5b & Probe 2 (M-A-8): Worldline traversal advanceCaptured refuses genuine writer deletion
     // (seedRevision -> tips AND tips -> liveTips), while allowing a concurrent new writer advancing cone/head
@@ -387,11 +395,13 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
     });
     const resolveMock = vi.fn(async () => resolved);
     const refs = new Map([[buildConeDerivationRef(LANE, 'h1'), h1.derivation.revision]]);
+    store.recordLaneRevision(LANE, h1.derivation.revision);
     const resolver = new HistoricalBasisResolver({
       lane: LANE,
       store,
       custody: { resolve: resolveMock },
       readDerivationRef: async (ref) => refs.get(ref) ?? null,
+      verifyLaneRevision: async (lane, rev) => store.hasLaneRevision(lane, rev),
     });
 
     // Denied request touches neither custody nor store.
@@ -592,7 +602,7 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
       graph: LANE,
       store: preEpochStore,
       access: accessPort(GRANT),
-      resolver: new HistoricalBasisResolver({ lane: LANE, store: preEpochStore }),
+      resolver: new HistoricalBasisResolver({ lane: LANE, store: preEpochStore, verifyLaneRevision: async () => true }),
     });
     expect((await drain(await preEpochExec.read({
       target: { kind: 'revision', revision: 'f'.repeat(40) },
@@ -607,7 +617,7 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
       graph: LANE,
       store: defectStore,
       access: accessPort(GRANT),
-      resolver: new HistoricalBasisResolver({ lane: LANE, store: defectStore }),
+      resolver: new HistoricalBasisResolver({ lane: LANE, store: defectStore, verifyLaneRevision: async () => true }),
     });
     await expect(defectExec.read({
       target: { kind: 'revision', revision: 'f'.repeat(40) },

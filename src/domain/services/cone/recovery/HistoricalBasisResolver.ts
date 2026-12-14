@@ -26,12 +26,16 @@ export type HistoricalBasisCustody = Readonly<{
 /** Direct ref reader resolving `refs/warp/<lane>/cone/derivations/<id>` in O(1) (#1484). */
 export type ReadDerivationRef = (ref: string) => Promise<string | null>;
 
+/** Provenance predicate verifying that `revision` belongs to `lane` before direct revision reads (#1484). */
+export type VerifyLaneRevision = (lane: string, revision: string) => Promise<boolean>;
+
 /** Constructor options for `HistoricalBasisResolver` (#1484). */
 export type HistoricalBasisResolverOptions = Readonly<{
   readonly lane: string;
   readonly store: Pick<ConeRecordStorePort, 'readBasisAt'>;
   readonly custody?: HistoricalBasisCustody;
   readonly readDerivationRef?: ReadDerivationRef;
+  readonly verifyLaneRevision?: VerifyLaneRevision;
 }>;
 
 /**
@@ -46,6 +50,7 @@ export default class HistoricalBasisResolver {
   readonly #store: Pick<ConeRecordStorePort, 'readBasisAt'>;
   readonly #custody: HistoricalBasisCustody | null;
   readonly #readDerivationRef: ReadDerivationRef | null;
+  readonly #verifyLaneRevision: VerifyLaneRevision | null;
 
   constructor(options: HistoricalBasisResolverOptions) {
     validateGraphName(options.lane);
@@ -53,6 +58,7 @@ export default class HistoricalBasisResolver {
     this.#store = options.store;
     this.#custody = options.custody ?? null;
     this.#readDerivationRef = options.readDerivationRef ?? null;
+    this.#verifyLaneRevision = options.verifyLaneRevision ?? null;
     Object.freeze(this);
   }
 
@@ -73,10 +79,13 @@ export default class HistoricalBasisResolver {
     return await this.#readBasisAt(resolved.preparation.bindings.basis, { coordinate: text });
   }
 
-  /** Loads an exact pinned basis revision directly from storage without scanning writer refs. */
+  /** Loads an exact pinned basis revision directly from storage after verifying lane provenance. */
   async fromRevision(revision: string): Promise<StoredConeBasis> {
     if (typeof revision !== 'string' || !REVISION_PATTERN.test(revision)) {
       throw new HistoricalBasisUnavailableError({ lane: this.#lane, revision: String(revision), reason: 'invalid-revision' });
+    }
+    if (this.#verifyLaneRevision === null || !(await this.#verifyLaneRevision(this.#lane, revision))) {
+      throw new HistoricalBasisUnavailableError({ lane: this.#lane, revision, reason: 'unproven-lane-revision' });
     }
     return await this.#readBasisAt(revision, {});
   }
@@ -182,13 +191,26 @@ function verifyWitnessedHistoricalTarget(
   expectedFrontier: ConeFrontier | ReadonlyMap<string, string> | undefined,
 ): void {
   const assessment = DerivationSupportAssessment.for(subject, null);
-  if (!assessment.supportsHistoricalReadAt(expectedFrontier ?? subject.derivation.frontier)) {
+  const normalized = normalizeExpectedFrontier(expectedFrontier, subject.derivation.frontier);
+  if (!assessment.supportsHistoricalReadAt(normalized)) {
     throw new HistoricalBasisUnavailableError({
       lane,
       revision: subject.derivation.revision,
       reason: assessment.obstructionCode ?? 'frontier-mismatch',
     });
   }
+}
+
+function normalizeExpectedFrontier(
+  expectedFrontier: ConeFrontier | ReadonlyMap<string, string> | undefined,
+  fallback: ConeFrontier,
+): ConeFrontier | Map<string, string> {
+  if (expectedFrontier === undefined) {
+    return fallback;
+  }
+  return expectedFrontier instanceof ConeFrontier
+    ? expectedFrontier
+    : new Map(expectedFrontier.entries());
 }
 
 function matchesFrontier(actual: ConeFrontier, expected: ConeFrontier | ReadonlyMap<string, string>): boolean {

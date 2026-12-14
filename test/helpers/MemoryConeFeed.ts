@@ -6,7 +6,11 @@ import ConeRecoveryObstruction from '../../src/domain/services/cone/ConeRecovery
 import type { EventId } from '../../src/domain/utils/EventId.ts';
 import type { PatchOp } from '../../src/domain/types/ops/unions.ts';
 import Patch from '../../src/domain/types/Patch.ts';
-import ConePatchFeedPort, { type ConePatchRange } from '../../src/ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, {
+  type ConeAncestryRange,
+  type ConePatchRange,
+  type WriterTipsOptions,
+} from '../../src/ports/ConePatchFeedPort.ts';
 
 /** Writer chains held in memory for cone tests; ranges are served from the chain after `fromSha`. */
 export default class MemoryConeFeed extends ConePatchFeedPort {
@@ -31,9 +35,11 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
     return patchEntry;
   }
 
-  override async writerTips(lane: string): Promise<ReadonlyMap<string, string>> {
+  override async writerTips(lane: string, options?: WriterTipsOptions): Promise<ReadonlyMap<string, string>> {
     expect(lane).toBe(this.#lane);
-    return new Map([...this.chains].map(([writer, chain]) => [writer, chain[chain.length - 1]?.sha ?? '']));
+    const entries = [...this.chains].map(([writer, chain]): [string, string] => [writer, chain[chain.length - 1]?.sha ?? '']);
+    const limited = options?.maxEntries === undefined ? entries : entries.slice(0, options.maxEntries);
+    return new Map(limited);
   }
 
   override async patchAt(lane: string, event: EventId): Promise<PatchEntry | ConeRecoveryObstruction> {
@@ -81,7 +87,7 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
   override async verifyAncestry(
     _lane: string,
     writerId: string,
-    range: { readonly fromSha: string; readonly toSha: string },
+    range: ConeAncestryRange,
   ): Promise<ConeWriterDivergedObstruction | null> {
     if (this.diverged.has(writerId)) {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
@@ -92,6 +98,11 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
     const chain = this.chains.get(writerId) ?? [];
     const fromIdx = chain.findIndex((entry) => entry.sha === range.fromSha);
     const toIdx = chain.findIndex((entry) => entry.sha === range.toSha);
+    const walkStart = fromIdx >= 0 ? fromIdx + 1 : 0;
+    const walkCount = toIdx >= walkStart ? toIdx - walkStart + 1 : 0;
+    for (let i = 0; i < walkCount; i += 1) {
+      range.onBeforeTraverse?.();
+    }
     return fromIdx >= 0 && toIdx >= fromIdx
       ? null
       : new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });

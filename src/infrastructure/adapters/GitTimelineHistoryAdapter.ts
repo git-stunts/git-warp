@@ -413,12 +413,18 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
     return output.split('\n').filter((line) => line.trim() !== '');
   }
 
-  /** Every ref under `prefix` with the object it points at, from one `for-each-ref`. */
-  async readRefTargets(prefix: string): Promise<ReadonlyMap<string, string>> {
+  /** Every ref under `prefix` with the object it points at, from one `for-each-ref`, optionally bounded (#1484). */
+  async readRefTargets(
+    prefix: string,
+    options?: Readonly<{ readonly maxEntries?: number }>,
+  ): Promise<ReadonlyMap<string, string>> {
     validateRef(prefix);
+    if (options?.maxEntries === 0) {
+      return new Map();
+    }
     let output: string;
     try {
-      output = await this._executeWithRetry({ args: refTargetListingArgs(prefix) });
+      output = await this._executeWithRetry({ args: refTargetListingArgs(prefix, options?.maxEntries) });
     } catch (raw) {
       throw wrapGitError(toGitError(raw), { ref: prefix });
     }

@@ -74,6 +74,10 @@ describe('GitTimelineHistoryAdapter object session reads', () => {
       ['refs/warp/l/writers/a', commit], ['refs/warp/l/writers/b', commit],
     ]));
     expect(execute).toHaveBeenCalledTimes(1);
+    expect((await history.readRefTargets('refs/warp/l/writers/', { maxEntries: 1 })).size).toBe(1);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(await history.readRefTargets('refs/warp/l/writers/', { maxEntries: 0 })).toEqual(new Map());
+    expect(execute).toHaveBeenCalledTimes(2);
     execute.mockRejectedValueOnce(new Error('fatal: broken repository'));
     await expect(history.readRefTargets('refs/warp/l/writers/')).rejects.toThrow('fatal: broken repository');
     execute.mockRestore();

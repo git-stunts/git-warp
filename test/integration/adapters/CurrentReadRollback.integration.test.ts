@@ -1,21 +1,13 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import ContentAddressableStore from '@git-stunts/git-cas';
-import Plumbing from '@git-stunts/plumbing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import NodeQuestion from '../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
-import type OpticObservation from '../../../src/domain/api/OpticObservation.ts';
 import PageSize from '../../../src/domain/api/PageSize.ts';
 import Purpose from '../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../src/domain/api/ReadBudget.ts';
 import TraversalAperture from '../../../src/domain/api/TraversalAperture.ts';
 import TraversalQuestion from '../../../src/domain/api/TraversalQuestion.ts';
-import WarpAccessDenied from '../../../src/domain/api/WarpAccessDenied.ts';
 import WarpReadGrant from '../../../src/domain/api/WarpReadGrant.ts';
 import WarpTraversalReadGrant from '../../../src/domain/api/WarpTraversalReadGrant.ts';
-import PatchEntry from '../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import { E_INVALID_WRITER_REF_NAMESPACE } from '../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
 import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../src/domain/errors/RecoveryBudgetError.ts';
@@ -35,20 +27,18 @@ import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
 import { buildStrandRef, buildStrandWritersPrefix, buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import captureGitStrandTraversal from '../../../src/infrastructure/adapters/captureGitStrandTraversal.ts';
-import { CborPatchJournalAdapter } from '../../../src/infrastructure/adapters/CborPatchJournalAdapter.ts';
-import GitCasAssetStorageAdapter from '../../../src/infrastructure/adapters/GitCasAssetStorageAdapter.ts';
-import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
-import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import GitStrandConeTips from '../../../src/infrastructure/adapters/GitStrandConeTips.ts';
 import openGitStrandReadBasis from '../../../src/infrastructure/adapters/GitStrandReadBasis.ts';
-import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import StrandStorePort from '../../../src/ports/StrandStorePort.ts';
 import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
-import SubstrateVersionGate from '../../../src/infrastructure/adapters/SubstrateVersionGate.ts';
-import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
-import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
-import WarpAccessPort from '../../../src/ports/WarpAccessPort.ts';
-import SeededRandomPort from '../../helpers/SeededRandomPort.ts';
+import {
+  accessOfGrant as accessOf,
+  appendCurrentReadPatch,
+  createCurrentReadRepo,
+  type CurrentReadTestRepo,
+  disposeCurrentReadRepos,
+  drainObservation as drain,
+} from '../../helpers/CurrentReadGitFixture.ts';
 
 const LANE = 'events';
 const CASE_TIMEOUT_MS = 120_000;
@@ -56,77 +46,18 @@ const OBSERVER = ObserverIdentity.of('person', 'reader');
 const PURPOSE = Purpose.of('tasks', 'display', 1);
 const GRANT = new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 16, bytes: 8192, work: 16 }) });
 
-type RepoFixture = Readonly<{
-  readonly history: GitTimelineHistoryAdapter;
-  readonly store: GitConeRecordStoreAdapter;
-  readonly feed: GitConePatchFeedAdapter;
-  readonly journal: CborPatchJournalAdapter;
-  readonly close: () => Promise<void>;
-}>;
-
-const openRepos: RepoFixture[] = [];
+const openRepos: CurrentReadTestRepo[] = [];
 
 afterEach(async () => {
-  for (const repo of openRepos.splice(0)) {
-    await repo.close();
-  }
+  await disposeCurrentReadRepos(openRepos);
 });
 
-async function createRepo(): Promise<RepoFixture> {
-  const directory = await mkdtemp(join(tmpdir(), 'git-warp-slice6-r5-'));
-  const plumbing = await Plumbing.createDefault({ cwd: directory });
-  await plumbing.execute({ args: ['init', '--quiet'] });
-  await plumbing.execute({ args: ['config', 'user.email', 'slice6@example.invalid'] });
-  await plumbing.execute({ args: ['config', 'user.name', 'Slice 6'] });
-  const history = new GitTimelineHistoryAdapter({ plumbing });
-  await new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC).ensure(LANE);
-  const cas = ContentAddressableStore.createCbor({ plumbing, applicationRefPrefixes: ['refs/warp/'] });
-  const journal = new CborPatchJournalAdapter({
-    assetStorage: new GitCasAssetStorageAdapter({ cas }),
-    cas,
-    codec,
-    commitReader: history,
-    graph: LANE,
-  });
-  const store = new GitConeRecordStoreAdapter({ history, codec, random: new SeededRandomPort() });
-  const feed = new GitConePatchFeedAdapter({ history, journal, commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC });
-  let closed = false;
-  const close = async (): Promise<void> => {
-    if (closed) { return; }
-    closed = true;
-    try { await history.close(); } finally { await rm(directory, { recursive: true, force: true }); }
-  };
-  const repo: RepoFixture = Object.freeze({ history, store, feed, journal, close });
-  openRepos.push(repo);
-  return repo;
+async function createRepo(): Promise<CurrentReadTestRepo> {
+  return await createCurrentReadRepo(openRepos, LANE, 'git-warp-slice6-r5-');
 }
 
-async function appendPatch(repo: RepoFixture, patch: Patch): Promise<PatchEntry> {
-  const targetRef = buildWriterRef(LANE, patch.writer);
-  const head = await repo.history.readRef(targetRef);
-  const published = await repo.journal.appendPatch({
-    patch,
-    graph: LANE,
-    writer: patch.writer,
-    targetRef,
-    expectedHead: head,
-    parent: head,
-    attachments: [],
-  });
-  return new PatchEntry({ sha: published.sha, patch });
-}
-
-function accessOf(decision: WarpReadGrant | WarpTraversalReadGrant): WarpAccessPort {
-  return new (class extends WarpAccessPort {
-    override authorizeRead() { return Promise.resolve(decision); }
-    override authorizeWrite() { return Promise.resolve(new WarpAccessDenied('read-only')); }
-  })();
-}
-
-async function drain(observation: OpticObservation) {
-  const answers = await Array.fromAsync(observation);
-  const receipt = await observation.receipt;
-  return { answers, receipt };
+async function appendPatch(repo: CurrentReadTestRepo, patch: Patch) {
+  return await appendCurrentReadPatch(repo, LANE, patch);
 }
 
 describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 R-14 / R-15)', () => {

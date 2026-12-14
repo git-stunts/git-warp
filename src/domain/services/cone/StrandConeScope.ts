@@ -1,4 +1,5 @@
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
+import type { WriterTipsOptions } from '../../../ports/ConePatchFeedPort.ts';
 import type ConeBasis from './ConeBasis.ts';
 import ConeBasisHead from './ConeBasisHead.ts';
 import ConeBasisScope from './ConeBasisScope.ts';
@@ -39,8 +40,8 @@ export default class StrandConeScope extends ConeBasisScope {
     return await this.#tips.tips();
   }
 
-  override async sampleTips(): Promise<ConeTipSample> {
-    return await this.#tips.sampleTips();
+  override async sampleTips(_feed?: ConePatchFeedPort, options?: WriterTipsOptions): Promise<ConeTipSample> {
+    return await this.#tips.sampleTips(options);
   }
 
   override async seed(feed?: ConePatchFeedPort): Promise<ConeBasis | ConeObstruction> {

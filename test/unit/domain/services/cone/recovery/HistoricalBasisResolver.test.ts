@@ -69,6 +69,7 @@ describe('HistoricalBasisResolver', () => {
     const witnessed = await service.verifyWitnessedFrontier({ frontier: new Map([['alice', a1.sha]]) });
     if (!(witnessed instanceof WitnessedFrontierDerivation)) { throw new Error('expected WitnessedFrontierDerivation'); }
     const stored = witnessed.derivation.stored;
+    store.recordLaneRevision(LANE, stored.revision);
     const refs = new Map([[buildConeDerivationRef(LANE, 'd1'), stored.revision]]);
 
     const tipsSpy = vi.spyOn(feed, 'writerTips');
@@ -79,7 +80,21 @@ describe('HistoricalBasisResolver', () => {
       store,
       custody: { resolve: async () => resolvedFor(stored.revision) },
       readDerivationRef: async (ref) => refs.get(ref) ?? null,
+      verifyLaneRevision: async (lane, rev) => store.hasLaneRevision(lane, rev),
     });
+
+    // R-32: Custom non-Map ReadonlyMap wrapper works on witnessed historical targets.
+    const backing = new Map([['alice', a1.sha]]);
+    const customMap: ReadonlyMap<string, string> = {
+      get size() { return backing.size; },
+      entries: () => backing.entries(),
+      forEach: (cb) => { backing.forEach(cb); },
+      get: (k) => backing.get(k),
+      has: (k) => backing.has(k),
+      keys: () => backing.keys(),
+      values: () => backing.values(),
+      [Symbol.iterator]: () => backing[Symbol.iterator](),
+    };
 
     expect(await resolver.fromCoordinate(Coordinate.parse(COORD_TEXT))).toBe(stored);
     expect(await resolver.fromCoordinate(COORD_TEXT)).toBe(stored);
@@ -87,9 +102,21 @@ describe('HistoricalBasisResolver', () => {
     expect(await resolver.fromDerivationId('d1')).toBe(stored);
     expect(resolver.fromVerifiedDerivation(witnessed)).toBe(stored);
     expect(resolver.fromVerifiedDerivation(witnessed, new Map([['alice', a1.sha]]))).toBe(stored);
+    expect(resolver.fromVerifiedDerivation(witnessed, customMap)).toBe(stored);
     expect(resolver.fromVerifiedDerivation(witnessed.derivation)).toBe(stored);
     expect(resolver.fromVerifiedDerivation(witnessed.derivation, witnessed.derivation.frontier)).toBe(stored);
     expect(resolver.fromVerifiedDerivation(witnessed.derivation, new Map([['alice', a1.sha]]))).toBe(stored);
+
+    // R-32: Cross-lane direct fromRevision fails closed with unproven-lane-revision.
+    const otherLaneResolver = new HistoricalBasisResolver({
+      lane: 'other-lane', store, verifyLaneRevision: async (lane, rev) => store.hasLaneRevision(lane, rev),
+    });
+    await expect(otherLaneResolver.fromRevision(stored.revision)).rejects.toMatchObject({
+      code: E_HISTORICAL_BASIS_UNAVAILABLE, lane: 'other-lane', revision: stored.revision, reason: 'unproven-lane-revision',
+    });
+    await expect(new HistoricalBasisResolver({ lane: LANE, store }).fromRevision(stored.revision)).rejects.toMatchObject({
+      code: E_HISTORICAL_BASIS_UNAVAILABLE, lane: LANE, revision: stored.revision, reason: 'unproven-lane-revision',
+    });
 
     expect(tipsSpy).not.toHaveBeenCalled();
     expect(patchesSpy).not.toHaveBeenCalled();
@@ -155,13 +182,14 @@ describe('HistoricalBasisResolver', () => {
     const preEpochStore = {
       readBasisAt: async () => { throw new DerivedBasisRebuildRequiredError(ConeBasisHead.forLane(LANE).ref()); },
     };
-    await expect(new HistoricalBasisResolver({ lane: LANE, store: missingObjectStore }).fromRevision('a'.repeat(40)))
+    const allowLane = async () => true;
+    await expect(new HistoricalBasisResolver({ lane: LANE, store: missingObjectStore, verifyLaneRevision: allowLane }).fromRevision('a'.repeat(40)))
       .rejects.toThrow(HistoricalBasisUnavailableError);
-    await expect(new HistoricalBasisResolver({ lane: LANE, store: missingRefStore }).fromRevision('a'.repeat(40)))
+    await expect(new HistoricalBasisResolver({ lane: LANE, store: missingRefStore, verifyLaneRevision: allowLane }).fromRevision('a'.repeat(40)))
       .rejects.toMatchObject({ code: E_HISTORICAL_BASIS_UNAVAILABLE, reason: PersistenceError.E_REF_NOT_FOUND });
-    await expect(new HistoricalBasisResolver({ lane: LANE, store: ioErrorStore }).fromRevision('a'.repeat(40)))
+    await expect(new HistoricalBasisResolver({ lane: LANE, store: ioErrorStore, verifyLaneRevision: allowLane }).fromRevision('a'.repeat(40)))
       .rejects.toMatchObject({ code: PersistenceError.E_REF_IO });
-    await expect(new HistoricalBasisResolver({ lane: LANE, store: preEpochStore }).fromRevision('a'.repeat(40)))
+    await expect(new HistoricalBasisResolver({ lane: LANE, store: preEpochStore, verifyLaneRevision: allowLane }).fromRevision('a'.repeat(40)))
       .rejects.toThrow(DerivedBasisRebuildRequiredError);
 
     // VerifiedDerivationRecord / WitnessedFrontierDerivation checks.

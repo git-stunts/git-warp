@@ -379,5 +379,20 @@ describe('GitConePatchFeedAdapter direct recovery', () => {
     vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce('raw non-error');
     await expect(feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second })).rejects.toBe('raw non-error');
     expect(readPatchSpy).not.toHaveBeenCalled();
+
+    // R-32: writerTips forwards maxEntries option and MeteredConePatchFeed.verifyAncestry bounds traversal before buffering commits.
+    const third = await append('w1', 3, second);
+    const listSpy = vi.spyOn(history, 'readRefTargets');
+    const limitedTips = await feed.writerTips(LANE, { maxEntries: 1 });
+    expect(limitedTips.size).toBe(1);
+    expect(listSpy).toHaveBeenCalledWith(`refs/warp/${LANE}/writers/`, { maxEntries: 1 });
+    listSpy.mockRestore();
+
+    let ancSteps = 0;
+    const boundedAncestry = new MeteredConePatchFeed(feed, { maxPatchDecodes: 0, maxAncestryWalkEntries: 1 });
+    await expect(boundedAncestry.verifyAncestry(LANE, 'w1', {
+      fromSha: first, toSha: third, onBeforeTraverse: () => { ancSteps += 1; },
+    })).rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED, usage: { ancestryWalkEntries: 2 } });
+    expect(ancSteps).toBe(2);
   });
 });

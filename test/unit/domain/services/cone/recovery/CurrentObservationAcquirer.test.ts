@@ -696,5 +696,24 @@ describe('CurrentObservationAcquirer', () => {
       store, feed, scope: new StrandConeScope({ lane: LANE, strandId: '1'.repeat(64), tips: directRbSource, base: baseCone }),
     });
     expect(await directRbAcq.acquire()).toBeInstanceOf(ConeWriterDivergedObstruction);
+
+    // R-32: CurrentObservationAcquirer passes { maxEntries: remaining + 1 } on T_1 and T_2 so T_2 throws RecoveryBudgetError instead of certifying a truncated tip set.
+    const capStore = new InMemoryConeRecordStore();
+    const capFeed = new MemoryConeFeed(LANE);
+    capFeed.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
+    capFeed.append('bob', [new NodeAdd('n2', new Dot('bob', 1))]);
+    const capOptions: Array<number | undefined> = [];
+    const origTips = capFeed.writerTips.bind(capFeed);
+    vi.spyOn(capFeed, 'writerTips').mockImplementation(async (lane, options) => {
+      capOptions.push(options?.maxEntries);
+      return await origTips(lane, options);
+    });
+    const capAcq = new CurrentObservationAcquirer({ store: capStore, feed: capFeed, scope: new LaneConeScope(LANE) });
+    await expect(capAcq.acquire({ maxRefEntriesScanned: 2 })).rejects.toMatchObject({
+      code: E_RECOVERY_BUDGET_EXHAUSTED,
+      usage: expect.objectContaining({ refEntriesScanned: 3 }),
+      limits: expect.objectContaining({ maxRefEntriesScanned: 2 }),
+    });
+    expect(capOptions).toEqual([3, 1]);
   });
 });

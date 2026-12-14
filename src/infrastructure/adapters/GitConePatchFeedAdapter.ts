@@ -14,7 +14,11 @@ import { buildWritersPrefix, parseWriterIdFromRef } from '../../domain/utils/Ref
 import type CommitMessageCodecPort from '../../ports/CommitMessageCodecPort.ts';
 import type { PatchCommitMessage } from '../../ports/CommitMessageCodecPort.ts';
 import type { CommitLogChunk, LogNodesOptions, NodeInfo } from '../../ports/CommitPort.ts';
-import ConePatchFeedPort, { type ConePatchRange } from '../../ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, {
+  type ConeAncestryRange,
+  type ConePatchRange,
+  type WriterTipsOptions,
+} from '../../ports/ConePatchFeedPort.ts';
 import { toGitError, wrapGitError } from './gitErrorClassification.ts';
 
 /** Log format matching GitLogParser's record contract: sha, author, date, parents, message. */
@@ -23,7 +27,7 @@ const CHAIN_LOG_FORMAT = '%H%n%an <%ae>%n%aI%n%P%n%B';
 /** The history surface the feed reads: every writer tip in one listing and one bulk log per range. */
 export type ConeFeedHistory = {
   getNodeInfo(sha: string): Promise<NodeInfo>;
-  readRefTargets(prefix: string): Promise<ReadonlyMap<string, string>>;
+  readRefTargets(prefix: string, options?: WriterTipsOptions): Promise<ReadonlyMap<string, string>>;
   logNodesStream(options: LogNodesOptions): Promise<WarpStream<CommitLogChunk>>;
 };
 
@@ -61,15 +65,20 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     this.#messages = options.commitMessageCodec;
   }
 
-  override async writerTips(lane: string): Promise<ReadonlyMap<string, string>> {
-    return await GitConePatchFeedAdapter.writerTips(this.#history, lane);
+  override async writerTips(lane: string, options?: WriterTipsOptions): Promise<ReadonlyMap<string, string>> {
+    return await GitConePatchFeedAdapter.writerTips(this.#history, lane, options);
   }
 
   /** Lists writer references without opening their patch metadata or payloads; refuses malformed/foreign refs (#1484). */
-  static async writerTips(history: Pick<ConeFeedHistory, 'readRefTargets'>, lane: string): Promise<ReadonlyMap<string, string>> {
+  static async writerTips(
+    history: Pick<ConeFeedHistory, 'readRefTargets'>,
+    lane: string,
+    options?: WriterTipsOptions,
+  ): Promise<ReadonlyMap<string, string>> {
     const prefix = buildWritersPrefix(lane);
     const tips = new Map<string, string>();
-    for (const [ref, tip] of await history.readRefTargets(prefix)) {
+    const targets = options === undefined ? await history.readRefTargets(prefix) : await history.readRefTargets(prefix, options);
+    for (const [ref, tip] of targets) {
       tips.set(requireLaneWriterId({ lane, prefix, ref, tip }), tip);
     }
     return tips;
@@ -179,7 +188,7 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
   override async verifyAncestry(
     lane: string,
     writerId: string,
-    range: { readonly fromSha: string; readonly toSha: string },
+    range: ConeAncestryRange,
   ): Promise<ConeWriterDivergedObstruction | null> {
     if (range.fromSha === range.toSha) {
       return null;
@@ -194,9 +203,7 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
       : new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
   }
 
-  async #chainOrNullOnMissingRevision(
-    range: { readonly fromSha: string; readonly toSha: string },
-  ): Promise<Map<string, GraphNode> | null> {
+  async #chainOrNullOnMissingRevision(range: ConeAncestryRange): Promise<Map<string, GraphNode> | null> {
     try {
       return await this.#chain(range);
     } catch (raw) {

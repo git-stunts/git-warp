@@ -1,3 +1,5 @@
+import type { WriterTipsOptions } from '../../../ports/ConePatchFeedPort.ts';
+
 /** Result of sampling writer tips along with mutable owned tips and actual ref entries scanned (#1484). */
 export type ConeTipSample = Readonly<{
   readonly tips: ReadonlyMap<string, string>;
@@ -14,7 +16,7 @@ export default abstract class ConeTipSource {
   abstract tips(): Promise<ReadonlyMap<string, string>>;
 
   /** Samples tips together with owned mutable tips and ref-scan count (#1484). */
-  async sampleTips(): Promise<ConeTipSample> {
+  async sampleTips(_options?: WriterTipsOptions): Promise<ConeTipSample> {
     const tips = await this.tips();
     return { tips, ownedTips: tips, scannedRefs: tips.size };
   }

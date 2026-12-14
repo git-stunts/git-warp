@@ -367,4 +367,79 @@ describe('Cold-start cone/head witnessed delta fold & BaseClockInspector (#1484 
       readSpy.mockRestore();
     }
   });
+
+  it('witnesses unwitnessed cold-start cone/head when behind.length === 0 across empty, healthy, gapped, refuted, and obstructed bases (#1484 R-32)', async () => {
+    // 1. Empty stored head: 0 patchAt / 0 patchesAfter, returns closed/verified seed.
+    const emptyStore = new InMemoryConeRecordStore();
+    const emptyFeed = new MemoryConeFeed(LANE);
+    const emptyStored = emptyStore.forceHead(ConeBasisHead.forLane(LANE));
+    const emptyPatchAt = vi.spyOn(emptyFeed, 'patchAt');
+    const emptyRes = await foldAndWitnessStoredDelta(
+      { lane: LANE, store: emptyStore, meteredFeed: emptyFeed, admission: ReferenceAdmissionPolicy.CURRENT },
+      emptyStored, new Map(),
+    );
+    expect(emptyRes).not.toBeInstanceOf(ConeObstruction);
+    if (!(emptyRes instanceof ConeObstruction)) {
+      expect(emptyRes.seed?.witness.causalClosure.isClosed).toBe(true);
+      expect(emptyRes.stored).toBe(emptyStored);
+    }
+    expect(emptyPatchAt).not.toHaveBeenCalled();
+
+    // 2. Healthy cold-start cone/head: 1st read witnesses tips via patchAt (0 patchesAfter) and caches seed; 2nd read does 0 patchAt calls.
+    const okStore = new InMemoryConeRecordStore();
+    const okFeed = new MemoryConeFeed(LANE);
+    pushPatch(okFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await seedStoredHead(okStore, okFeed);
+    okFeed.ranges.length = 0;
+    const okPatchAt = vi.spyOn(okFeed, 'patchAt');
+    const okAcquirer = new CurrentObservationAcquirer({ store: okStore, feed: okFeed, scope: new LaneConeScope(LANE) });
+    const firstRead = await okAcquirer.acquire();
+    expect(firstRead).not.toBeInstanceOf(ConeObstruction);
+    expect(okFeed.ranges).toEqual([]);
+    expect(okPatchAt).toHaveBeenCalledTimes(1);
+    okPatchAt.mockClear();
+    const secondRead = await okAcquirer.acquire();
+    expect(secondRead).not.toBeInstanceOf(ConeObstruction);
+    expect(okPatchAt).not.toHaveBeenCalled();
+
+    // 3. Cold-start cone/head already containing a torn causal gap (populated by ConeIngest) -> E_DERIVATION_CAUSAL_GAP on both acquirers.
+    const gapStore = new InMemoryConeRecordStore();
+    const gapFeed = new MemoryConeFeed(LANE);
+    const ga1 = pushPatch(gapFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const gb1 = pushPatch(gapFeed, new Patch({ writer: 'bob', lamport: 2, context: { alice: 2, bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    const gapHead = await seedStoredHead(gapStore, gapFeed);
+    await expect(new CurrentObservationAcquirer({ store: gapStore, feed: gapFeed, scope: new LaneConeScope(LANE) }).acquire({ maxAttempts: 2 }))
+      .rejects.toMatchObject({ code: E_DERIVATION_CAUSAL_GAP });
+    const gapCap = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: gapHead.revision, tips: new Map([['alice', ga1.sha], ['bob', gb1.sha]]) });
+    await expect(new CapturedWorldlineAcquirer({ lane: LANE, store: gapStore, feed: gapFeed }).acquire(gapCap))
+      .rejects.toMatchObject({ code: E_DERIVATION_CAUSAL_GAP });
+
+    // 4. Cold-start cone/head already containing a positively refuted dot -> E_DERIVATION_DOT_REFUTED on both acquirers.
+    const refStore = new InMemoryConeRecordStore();
+    const refFeed = new MemoryConeFeed(LANE);
+    const ra1 = pushPatch(refFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 2 }, ops: [new NodeAdd('n1', new Dot('alice', 2))] }));
+    const rb1 = pushPatch(refFeed, new Patch({ writer: 'bob', lamport: 2, context: { alice: 2 }, ops: [new NodeRemove('n1', ['alice:1'])] }));
+    const refHead = await seedStoredHead(refStore, refFeed);
+    await expect(new CurrentObservationAcquirer({ store: refStore, feed: refFeed, scope: new LaneConeScope(LANE) }).acquire({ maxAttempts: 2 }))
+      .rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
+    const refCap = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: refHead.revision, tips: new Map([['alice', ra1.sha], ['bob', rb1.sha]]) });
+    await expect(new CapturedWorldlineAcquirer({ lane: LANE, store: refStore, feed: refFeed }).acquire(refCap))
+      .rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
+
+    // 5. Cold-start cone/head with unavailable tip patchAt -> HistoricalPatchUnavailableObstruction.
+    const unavailSpy = vi.spyOn(okFeed, 'patchAt').mockResolvedValueOnce(
+      new ConeRecoveryObstruction(new EventId(1, 'alice', okFeed.chains.get('alice')?.[0]?.sha ?? 'a'.repeat(40), 0), 'unavailable'),
+    );
+    try {
+      const head = await okStore.readBasis(ConeBasisHead.forLane(LANE));
+      if (head === null) { throw new Error('expected head'); }
+      const obstructed = await foldAndWitnessStoredDelta(
+        { lane: LANE, store: okStore, meteredFeed: okFeed, admission: ReferenceAdmissionPolicy.CURRENT },
+        head, await okFeed.writerTips(LANE),
+      );
+      expect(obstructed).toBeInstanceOf(HistoricalPatchUnavailableObstruction);
+    } finally {
+      unavailSpy.mockRestore();
+    }
+  });
 });
