@@ -98,6 +98,7 @@ async function deriveWitnessed(
 function cloneRecord(
   base: VerifiedDerivationRecord,
   overrides: Readonly<{
+    readonly lane?: string;
     readonly root?: ConeRoot;
     readonly ownedReferences?: ConeOwnedReferenceMark;
     readonly admissionLaw?: string;
@@ -111,7 +112,7 @@ function cloneRecord(
     overrides.ownedReferences ?? base.ownedReferences,
   );
   return new VerifiedDerivationRecord({
-    lane: base.lane,
+    lane: overrides.lane ?? base.lane,
     derivationId: null,
     derivationRef: null,
     stored: new StoredConeBasis(basis, PEER_STORED_REV),
@@ -284,6 +285,28 @@ describe('DerivationSupportAssessment', () => {
     expect(divergent.obstructionCode).toBeNull();
     expect(divergent.supportsHistoricalReadAt(tips)).toBe(true);
     expect(divergent.supportsCurrentRead).toBe(false);
+
+    // Cross-lane peer comparison throws ConeRecordError (E_CONE_RECORD_CORRUPT) even at empty frontier.
+    const otherLaneRecord = cloneRecord(witnessed.derivation, { lane: 'other-lane', frontier: ConeFrontier.empty() });
+    const otherLaneWitnessed = new WitnessedFrontierDerivation({
+      derivation: otherLaneRecord,
+      causalClosure: witnessed.causalClosure,
+      dotMembership: witnessed.dotMembership,
+    });
+    const emptyEvents = await deriveWitnessed(store, feed, new Map());
+    expect(() => Support.for(emptyEvents, new Map(), { compareWith: otherLaneRecord })).toThrowError(ConeRecordError);
+    expect(() => Support.for(emptyEvents, new Map(), { compareWith: otherLaneRecord })).toThrow(
+      expect.objectContaining({
+        code: 'E_CONE_RECORD_CORRUPT',
+        context: { subjectLane: LANE, peerLane: 'other-lane' },
+      }),
+    );
+    expect(() => Support.for(witnessed, tips, { compareWith: otherLaneWitnessed })).toThrow(
+      expect.objectContaining({
+        code: 'E_CONE_RECORD_CORRUPT',
+        context: { subjectLane: LANE, peerLane: 'other-lane' },
+      }),
+    );
   });
 
   it('performs zero store reads and zero patch-feed reads during Support.for() and assessSupport()', async () => {

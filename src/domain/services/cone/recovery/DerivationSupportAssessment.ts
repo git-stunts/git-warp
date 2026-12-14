@@ -3,16 +3,10 @@ import DerivedBasisRebuildRequiredError from '../../../errors/DerivedBasisRebuil
 import { compareStrings } from '../../../utils/StringComparison.ts';
 import ConeFrontier from '../ConeFrontier.ts';
 import CausalClosureWitness, { type CausalClosureStatus, type CausalGap } from './CausalClosureWitness.ts';
-import DotMembershipAssessment, {
-  type DotMembershipDiscrepancy,
-  type DotMembershipStatus,
-} from './DotMembershipAssessment.ts';
+import DotMembershipAssessment, { type DotMembershipDiscrepancy, type DotMembershipStatus } from './DotMembershipAssessment.ts';
 import ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import HistoricalVerificationStatus from './HistoricalVerificationStatus.ts';
-import LawCompatibility, {
-  type LawCompatibilityRequirements,
-  type LawSupportEvaluation,
-} from './LawCompatibility.ts';
+import LawCompatibility, { type LawCompatibilityRequirements, type LawSupportEvaluation } from './LawCompatibility.ts';
 import VerifiedDerivationRecord from './VerifiedDerivationRecord.ts';
 import WitnessedFrontierDerivation from './WitnessedFrontierDerivation.ts';
 
@@ -31,17 +25,9 @@ export type DerivationCompleteness =
 /** Relationship of a derivation's frontier to live writer tips across sampling and delivery (#1482). */
 export type DerivationCurrency = 'current' | 'sample-stale' | 'historical' | 'unestablished';
 /** Disagreement classification against required laws, live topology, or a peer derivation (#1482). */
-export type DerivationDisagreement =
-  | 'none'
-  | 'incompatible-law'
-  | 'divergent-frontier'
-  | 'incompatible-root';
+export type DerivationDisagreement = 'none' | 'incompatible-law' | 'divergent-frontier' | 'incompatible-root';
 /** One covered writer whose target tip differs from the derivation's folded position (#1482). */
-export type StaleWriterCoverage = Readonly<{
-  readonly writer: string;
-  readonly coveredSha: string;
-  readonly observedSha: string;
-}>;
+export type StaleWriterCoverage = Readonly<{ readonly writer: string; readonly coveredSha: string; readonly observedSha: string }>;
 /** Derivation record or witnessed derivation bundle accepted by support evaluation (#1482). */
 export type SupportSubject = WitnessedFrontierDerivation | VerifiedDerivationRecord;
 /** Options controlling support evaluation against laws, frontiers, post-delivery tips, peers, or witnesses (#1482). */
@@ -182,7 +168,7 @@ function evaluateDimensions(
   liveTips: ReadonlyMap<string, string> | null,
   options: SupportAssessmentOptions,
 ): EvaluatedDimensions {
-  const peer = resolveOptionalPeer(options.compareWith);
+  const peer = resolveOptionalPeer(options.compareWith, resolved.derivation.lane);
   const targetFrontier = resolveOptionalTargetFrontier(options.targetFrontier);
   const liveTipsAfter = resolveOptionalLiveTipsAfter(options.liveTipsAfter);
   const lawCompatibility = LawCompatibility.evaluate(resolved.derivation, buildLawRequirements(options));
@@ -281,13 +267,22 @@ function extractBaseSubject(subject: SupportSubject): Readonly<{
 }
 
 function requireInstance(valid: boolean, message: string): void {
-  if (!valid) {
-    throw new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT' });
-  }
+  if (!valid) { throw new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT' }); }
 }
 
-function resolveOptionalPeer(peer: SupportSubject | undefined): VerifiedDerivationRecord | undefined {
+function resolveOptionalPeer(peer: SupportSubject | undefined, subjectLane: string): VerifiedDerivationRecord | undefined {
   if (peer === undefined) { return undefined; }
+  const record = extractPeerRecord(peer);
+  if (record.lane !== subjectLane) {
+    throw new ConeRecordError('Peer derivation belongs to a different lane', {
+      code: 'E_CONE_RECORD_CORRUPT',
+      context: { subjectLane, peerLane: record.lane },
+    });
+  }
+  return record;
+}
+
+function extractPeerRecord(peer: SupportSubject): VerifiedDerivationRecord {
   if (peer instanceof WitnessedFrontierDerivation) { return peer.derivation; }
   if (peer instanceof VerifiedDerivationRecord) { return peer; }
   throw new ConeRecordError(
@@ -299,16 +294,11 @@ function resolveOptionalPeer(peer: SupportSubject | undefined): VerifiedDerivati
 function resolveOptionalTargetFrontier(
   targetFrontier: ReadonlyMap<string, string> | ConeFrontier | undefined,
 ): ReadonlyMap<string, string> | ConeFrontier | undefined {
-  requireInstance(
-    targetFrontier === undefined || targetFrontier instanceof ConeFrontier || targetFrontier instanceof Map,
-    'Support assessment targetFrontier must be a ConeFrontier or Map',
-  );
+  requireInstance(targetFrontier === undefined || targetFrontier instanceof ConeFrontier || targetFrontier instanceof Map, 'Support assessment targetFrontier must be a ConeFrontier or Map');
   return targetFrontier;
 }
 
-function resolveOptionalLiveTipsAfter(
-  liveTipsAfter: ReadonlyMap<string, string> | undefined,
-): ReadonlyMap<string, string> | undefined {
+function resolveOptionalLiveTipsAfter(liveTipsAfter: ReadonlyMap<string, string> | undefined): ReadonlyMap<string, string> | undefined {
   requireInstance(liveTipsAfter === undefined || liveTipsAfter instanceof Map, 'Support assessment liveTipsAfter must be a Map');
   return liveTipsAfter;
 }
@@ -484,8 +474,7 @@ function coverageObstructionCode(completeness: DerivationCompleteness, currency:
 }
 
 function isRebuildCompleteness(completeness: DerivationCompleteness): boolean {
-  return completeness === 'incomplete-removed-writers'
-    || completeness === 'incomplete-uncovered-writers';
+  return completeness === 'incomplete-removed-writers' || completeness === 'incomplete-uncovered-writers';
 }
 
 function isStaleCoverage(completeness: DerivationCompleteness, currency: DerivationCurrency): boolean {
