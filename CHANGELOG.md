@@ -1171,6 +1171,13 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- The pre-commit ESLint gate (`scripts/hooks/pre-commit` Gate 1) and the
+  IRONCLAD M9 type policy checker (`scripts/ts-policy-check.ts`) now select
+  TypeScript files (`.ts`, `.mts`, `.cts`) alongside JavaScript extensions
+  (`.js`, `.mjs`, `.cjs`), so staged TypeScript lint violations and source
+  policy violations fail locally instead of passing with zero files selected
+  ([#1271](https://github.com/git-stunts/git-warp/issues/1271),
+  [PR #1487](https://github.com/git-stunts/git-warp/pull/1487)).
 - The retained-write cost witness
   (`test/integration/application/RetentionCost.integration.test.ts`) no longer
   fails at random ([#1332](https://github.com/git-stunts/git-warp/issues/1332)).
