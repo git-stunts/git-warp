@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import ContentAddressableStore from '@git-stunts/git-cas';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { intent } from '../../../advanced.ts';
 import GitStorage from '../../../src/application/GitStorage.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
@@ -81,6 +82,9 @@ function requireGitCas(storage: GitStorage): GitCasRepositoryAdapter {
   if (!(rt instanceof GitCasRepositoryAdapter)) { throw new Error('expected GitCasRepositoryAdapter'); }
   return rt;
 }
+const V20_MANIFEST_SCHEMA = z.object({
+  graph: z.string(), bundlePath: z.string(), bundleSha256: z.string(), outcome: z.object({ lateLaneCommit: z.string() }),
+});
 function requireWitnessed(value: object): WitnessedFrontierDerivation {
   if (!(value instanceof WitnessedFrontierDerivation)) { throw new Error('expected WitnessedFrontierDerivation'); }
   return value;
@@ -140,6 +144,8 @@ describe('Integration acceptance gate for add-dot ownership and frontier recover
       expect(protectedRefs()).toBe(refsBefore);
       await core.materialize();
       const refsAfterMaterialize = protectedRefs();
+      await expect(core.syncWith({ processSyncRequest: () => Promise.resolve(foreignResp) }, { materialize: true })).rejects.toMatchObject({ code: 'E_PATCH_FOREIGN_ADD_DOT' });
+      expect(protectedRefs()).toBe(refsAfterMaterialize);
       await expect(core.syncWith({ processSyncRequest: () => Promise.resolve(mismatchResp) }, { materialize: true })).rejects.toMatchObject({ code: 'E_PATCH_WRITER_MISMATCH' });
       expect(protectedRefs()).toBe(refsAfterMaterialize);
     } finally { await storage.close(); }
@@ -272,7 +278,7 @@ describe('Integration acceptance gate for add-dot ownership and frontier recover
     const v19Repo = await restoreV19PreWorldlineFixture(await readV19PreWorldlineManifest());
     scratchDirs.push(v19Repo);
     await expect(withFixtureHost(v19Repo, 'golden', 'reader', async (host) => await host.materialize())).rejects.toMatchObject({ code: 'E_SUBSTRATE_MIGRATION_REQUIRED' });
-    const targets = ['golden', 'counter-reset', 'collision-remove', 'dot-reuse'] as const;
+    const targets: readonly string[] = ['golden', 'counter-reset', 'collision-remove', 'dot-reuse'];
     const laneShas = new Map<string, string>();
     for (const g of targets) {
       for (const line of git(v19Repo, ['for-each-ref', '--format=%(refname) %(objectname)', `refs/warp/${g}/writers/`]).split('\n')) {
@@ -308,7 +314,7 @@ describe('Integration acceptance gate for add-dot ownership and frontier recover
         .toMatchObject({ value: 'carol-edit', plurality: [expect.objectContaining({ causality: 'underdetermined' })] });
     } finally { await storage.close(); }
 
-    const v20Manifest = JSON.parse(await readFile(join(V20_DIR, 'manifest.json'), 'utf8')) as { graph: string; bundlePath: string; bundleSha256: string; outcome: { lateLaneCommit: string } };
+    const v20Manifest = V20_MANIFEST_SCHEMA.parse(JSON.parse(await readFile(join(V20_DIR, 'manifest.json'), 'utf8')));
     const v20Bundle = join(V20_DIR, v20Manifest.bundlePath);
     expect(createHash('sha256').update(await readFile(v20Bundle)).digest('hex')).toBe(v20Manifest.bundleSha256);
     const v20Repo = await mkdtemp(join(tmpdir(), 'warp-1132-v20-'));

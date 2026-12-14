@@ -65,7 +65,8 @@ describe('API: Add-dot admission and v19 migration gate (#1132)', () => {
     await expect(withFixtureHost(repository, 'golden', 'reader', async (host) => await host.materialize())).rejects.toMatchObject({ code: 'E_SUBSTRATE_MIGRATION_REQUIRED' });
 
     const beforeShas = new Map<string, string>();
-    for (const graph of ['golden', 'counter-reset'] as const) {
+    const graphs: readonly string[] = ['golden', 'counter-reset'];
+    for (const graph of graphs) {
       for (const line of git(repository, ['for-each-ref', '--format=%(refname) %(objectname)', `refs/warp/${graph}/writers/`]).split('\n')) {
         const [ref, sha] = line.split(' ');
         if (ref !== undefined && sha !== undefined) { beforeShas.set(ref, sha); }
@@ -84,10 +85,11 @@ describe('API: Add-dot admission and v19 migration gate (#1132)', () => {
       const ports = getDefaultRuntimeHostNodePorts();
       const rt = resolveWarpStorage(storage).runtimeStorage;
       if (!(rt instanceof GitCasRepositoryAdapter)) { throw new Error('expected GitCasRepositoryAdapter'); }
-      for (const [lane, question, expected] of [
+      const cases: readonly (readonly [string, NodePropertyQuestion | NodeQuestion, { readonly value?: string; readonly present?: boolean }])[] = [
         ['golden', new NodePropertyQuestion('doc:readme', 'title'), { value: 'Read me' }],
         ['counter-reset', new NodeQuestion('item:001'), { present: true }],
-      ] as const) {
+      ];
+      for (const [lane, question, expected] of cases) {
         const svcs = await rt.createConeDerivationServices({ timelineName: lane, codec: ports.codec, crypto: ports.crypto, commitMessageCodec: ports.commitMessageCodec, random: ports.random });
         const exec = new ConeReadExecutor({ graph: lane, access: accessOfGrant(GRANT), cone: () => Promise.resolve(ConeLaneBasis.ofLane({ lane, store: svcs.store, feed: svcs.feed })) });
         const res = await drainObservation(await exec.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question }));

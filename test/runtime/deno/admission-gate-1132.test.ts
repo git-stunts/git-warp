@@ -12,17 +12,32 @@ import NodeRemove from "../../../src/domain/types/ops/NodeRemove.ts";
 import V21MigrationSession from "../../../scripts/v20-to-v21/V21MigrationSession.ts";
 import { readV19PreWorldlineManifest, restoreV19PreWorldlineFixture, withFixtureHost } from "../../helpers/V19PreWorldlineFixture.ts";
 
+type RawForeignSyncResponse = {
+  readonly type: "sync-response";
+  readonly frontier: { readonly bob: string };
+  readonly patches: readonly [{
+    readonly writerId: string;
+    readonly sha: string;
+    readonly patch: {
+      readonly schema: number;
+      readonly writer: string;
+      readonly lamport: number;
+      readonly context: Record<string, number>;
+      readonly ops: readonly [{ readonly type: "NodeAdd"; readonly node: string; readonly dot: { readonly writerId: string; readonly counter: number } }];
+    };
+  }];
+};
+
 const git = (cwd: string, args: readonly string[]): string => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
-const codeOf = (error: unknown): string | null =>
-  typeof error === "object" && error !== null && "code" in error && typeof Reflect.get(error, "code") === "string"
-    ? String(Reflect.get(error, "code")) : null;
+const errorCodeOf = (error: Error): string | null =>
+  "code" in error && typeof Reflect.get(error, "code") === "string" ? String(Reflect.get(error, "code")) : null;
 
 denoRuntimeTest("admission-gate-1132: refuses E_PATCH_FOREIGN_ADD_DOT and admits gapped counters + cross-writer removes", async () => {
   const repo = await createTestRepo("gate-1132");
   try {
     const alice = await repo.openGraph("admission", "alice");
-    const foreign = {
-      type: "sync-response" as const,
+    const foreign: RawForeignSyncResponse = {
+      type: "sync-response",
       frontier: { bob: "a".repeat(40) },
       patches: [{
         writerId: "bob", sha: "a".repeat(40),
@@ -33,11 +48,11 @@ denoRuntimeTest("admission-gate-1132: refuses E_PATCH_FOREIGN_ADD_DOT and admits
     try {
       // @ts-expect-error raw wire fixture for sync ingress verification
       applySyncResponse(foreign, createEmptyState(), createFrontier());
-    } catch (error) { syncCode = codeOf(error); }
+    } catch (error) { syncCode = error instanceof Error ? errorCodeOf(error) : null; }
     assertEquals(syncCode, "E_PATCH_FOREIGN_ADD_DOT");
 
     let syncWithCode: string | null = null;
-    try { await alice.syncWith({ processSyncRequest: () => Promise.resolve(foreign) }); } catch (error) { syncWithCode = codeOf(error); }
+    try { await alice.syncWith({ processSyncRequest: () => Promise.resolve(foreign) }); } catch (error) { syncWithCode = error instanceof Error ? errorCodeOf(error) : null; }
     assertEquals(syncWithCode, "E_PATCH_FOREIGN_ADD_DOT");
 
     const p1 = new Patch({ writer: "alice", lamport: 1, context: { alice: 19 }, ops: [new NodeAdd("gapped", new Dot("alice", 3)), new NodeAdd("kept", new Dot("alice", 19))] });
@@ -50,7 +65,7 @@ denoRuntimeTest("admission-gate-1132: refuses unmigrated v19 fixture and preserv
   const repository = await restoreV19PreWorldlineFixture(await readV19PreWorldlineManifest());
   try {
     let refusalCode: string | null = null;
-    try { await withFixtureHost(repository, "golden", "reader", async (host) => await host.materialize()); } catch (error) { refusalCode = codeOf(error); }
+    try { await withFixtureHost(repository, "golden", "reader", async (host) => await host.materialize()); } catch (error) { refusalCode = error instanceof Error ? errorCodeOf(error) : null; }
     assertEquals(refusalCode, "E_SUBSTRATE_MIGRATION_REQUIRED");
 
     const beforeShas = new Map<string, string>();
