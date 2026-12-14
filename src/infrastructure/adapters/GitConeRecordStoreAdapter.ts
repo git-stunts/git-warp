@@ -303,14 +303,14 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
 
   /** The retained bases under a retained-ref tree, oldest first. */
   async #retainedEntries(treeOid: string): Promise<RetainedEntry[]> {
-    const top = await this.#history.readTreeObjectEntries(treeOid);
+    const top = await trieTreeEntries(this.#history, treeOid);
     const directory = top.length === 1 ? top[0] : undefined;
     if (directory?.name !== RETAINED_DIRECTORY || directory.type !== 'tree') {
       throw new ConeRecordError('Retained cone bases tree must hold exactly the r directory', {
         code: 'E_CONE_RECORD_CORRUPT', context: { tree: treeOid },
       });
     }
-    return (await this.#history.readTreeObjectEntries(directory.oid))
+    return (await trieTreeEntries(this.#history, directory.oid))
       .map(retainedEntry)
       .sort((left, right) => left.sequence - right.sequence);
   }

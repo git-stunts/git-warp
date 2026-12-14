@@ -536,5 +536,50 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
     } finally {
       pinSkipSpy.mockRestore();
     }
+
+    // 6. BP-F-2 (R-34): When an in-flight acquirePin's release rejects under concurrent close()+releasePins(),
+    // pager stays tracked in #pins so releasePins() retries cleanly on transient failure and throws AggregateError on persistent failure.
+    const runRaceWithRelease = async (releaseImpl: () => Promise<void>) => {
+      let entered!: () => void;
+      const enteredReady = new Promise<void>((resolve) => { entered = resolve; });
+      let finishAcquire!: (release: () => Promise<void>) => void;
+      const releaseFn = vi.fn<() => Promise<void>>(releaseImpl);
+      const spy = vi.spyOn(store, 'pinReadRoot').mockImplementationOnce(async () => {
+        entered();
+        return await new Promise<() => Promise<void>>((resolve) => { finishAcquire = resolve; });
+      });
+      const exec = new HistoricalConeReadExecutor({ graph: LANE, store, access: accessOf(GRANT), resolver });
+      try {
+        const readP = exec.read({
+          target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+        });
+        await enteredReady;
+        exec.close();
+        const releaseP = exec.releasePins();
+        finishAcquire(releaseFn);
+        const [readRes, releaseRes] = await Promise.allSettled([readP, releaseP]);
+        return { readRes, releaseRes, releaseFn };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    let transientCalls = 0;
+    const transient = await runRaceWithRelease(async () => {
+      transientCalls += 1;
+      if (transientCalls === 1) { throw new Error('transient pin release error'); }
+    });
+    expect(transient.readRes.status).toBe('rejected');
+    expect(transient.releaseRes.status).toBe('fulfilled');
+    expect(transient.releaseFn).toHaveBeenCalledTimes(2);
+
+    const persistent = await runRaceWithRelease(async () => { throw new Error('persistent pin release error'); });
+    expect(persistent.readRes.status).toBe('rejected');
+    expect(persistent.releaseRes.status).toBe('rejected');
+    if (persistent.releaseRes.status === 'rejected') {
+      expect(persistent.releaseRes.reason).toBeInstanceOf(Error);
+      expect(persistent.releaseRes.reason).toMatchObject({ message: 'persistent pin release error' });
+    }
+    expect(persistent.releaseFn).toHaveBeenCalledTimes(2);
   });
 });

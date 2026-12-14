@@ -49,11 +49,11 @@ export default class ReadPageSessions {
 
   async #trackPin(pager: object, acquire: () => Promise<() => Promise<void>>): Promise<boolean> {
     const release = await acquire();
+    this.#pins.set(pager, release);
     if (this.#closed) {
-      await release();
+      await this.release(pager);
       return false;
     }
-    this.#pins.set(pager, release);
     return true;
   }
 
