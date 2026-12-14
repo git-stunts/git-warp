@@ -157,7 +157,7 @@ describe('Cold-start cone/head witnessed delta fold & BaseClockInspector (#1484 
     if (acquired instanceof ConeObstruction) { throw new Error('expected observation'); }
     expect(acquired.witness?.causalClosure.isClosed).toBe(true);
 
-    // 2. Base writer with zero clock (dave only had property patch, no dots, context {}) referenced by eve -> torn causal gap.
+    // 2. Base writer with zero clock (dave only had property patch at L1, no dots, context {}) referenced beyond L1 by eve -> torn causal gap.
     const zeroStore = new InMemoryConeRecordStore();
     const zeroFeed = new MemoryConeFeed(LANE);
     pushPatch(zeroFeed, new Patch({
@@ -166,8 +166,8 @@ describe('Cold-start cone/head witnessed delta fold & BaseClockInspector (#1484 
     }));
     await seedStoredHead(zeroStore, zeroFeed);
     pushPatch(zeroFeed, new Patch({
-      writer: 'eve', lamport: 2, context: { dave: 1 },
-      ops: [new NodePropSet('n1', 'e', 'needs-dave')],
+      writer: 'eve', lamport: 2, context: { dave: 2 },
+      ops: [new NodePropSet('n1', 'e', 'needs-dave-2')],
     }));
     await expect(new CurrentObservationAcquirer({ store: zeroStore, feed: zeroFeed, scope: new LaneConeScope(LANE) }).acquire({ maxAttempts: 1 }))
       .rejects.toMatchObject({ code: E_DERIVATION_CAUSAL_GAP });

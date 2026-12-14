@@ -16,6 +16,7 @@ import ConeObstruction from '../ConeObstruction.ts';
 import ConeRecordKey from '../ConeRecordKey.ts';
 import ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
 import type ConeRoot from '../ConeRoot.ts';
+import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import type ConeWriterPosition from '../ConeWriterPosition.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
@@ -40,23 +41,35 @@ export type BaseClockInspectionInput = Readonly<{
   readonly entries: readonly PatchEntry[];
   readonly dotMembership: ExactDotMembershipWitness;
   readonly knownClockCounters?: ReadonlyMap<string, number>;
+  readonly knownWitnessedLamports?: ReadonlyMap<string, ReadonlySet<number>>;
 }>;
 
-/** Inspected base writer clocks together with the exact set of base writers whose tip clock is an exact upper bound (#1484). */
+/** Inspected base writer clocks, witnessed Lamports, and the exact set of fully-inspected base writers (#1484). */
 export type BaseClockInspectionResult = Readonly<{
   readonly clocks: ReadonlyMap<string, number>;
+  readonly witnessedLamports: ReadonlyMap<string, ReadonlySet<number>>;
   readonly inspectedWriters: ReadonlySet<string>;
 }>;
 
 type BaseWriterInspection = Readonly<{
   readonly clock: number;
+  readonly lamports: ReadonlySet<number>;
   readonly exactUpperBound: boolean;
 }>;
 
 type ReferencedBaseWriter = Readonly<{
   readonly writer: string;
   readonly position: ConeWriterPosition;
-  readonly counters: Set<number>;
+  readonly contextCounters: Set<number>;
+  readonly claimCounters: Set<number>;
+}>;
+
+type NeededBaseWriter = Readonly<{
+  readonly writer: string;
+  readonly position: ConeWriterPosition;
+  readonly contextCounters: ReadonlySet<number>;
+  readonly claimCounters: ReadonlySet<number>;
+  readonly coveredLamports: ReadonlySet<number>;
 }>;
 
 type DotPageSpec = Readonly<{
@@ -76,21 +89,26 @@ export async function inspectReferencedBaseClocks(
 ): Promise<BaseClockInspectionResult | ConeObstruction> {
   const targets = collectNeededBaseWriters(input);
   const clocks = new Map<string, number>();
+  const witnessedLamports = new Map<string, ReadonlySet<number>>();
   const inspectedWriters = new Set<string>();
   for (const target of targets) {
     const outcome = await inspectOneBaseWriter(ctx, input.root, target);
     if (outcome instanceof ConeObstruction) {
       return outcome;
     }
-    recordBaseInspection(target.writer, outcome, { clocks, inspectedWriters });
+    recordBaseInspection(target.writer, outcome, { clocks, witnessedLamports, inspectedWriters });
   }
-  return Object.freeze({ clocks, inspectedWriters });
+  return Object.freeze({ clocks, witnessedLamports, inspectedWriters });
 }
 
 function recordBaseInspection(
   writer: string,
   outcome: BaseWriterInspection,
-  acc: Readonly<{ readonly clocks: Map<string, number>; readonly inspectedWriters: Set<string> }>,
+  acc: Readonly<{
+    readonly clocks: Map<string, number>;
+    readonly witnessedLamports: Map<string, ReadonlySet<number>>;
+    readonly inspectedWriters: Set<string>;
+  }>,
 ): void {
   if (outcome.exactUpperBound) {
     acc.inspectedWriters.add(writer);
@@ -98,6 +116,7 @@ function recordBaseInspection(
   if (outcome.clock > 0) {
     acc.clocks.set(writer, outcome.clock);
   }
+  acc.witnessedLamports.set(writer, outcome.lamports);
 }
 
 /** Classifies a non-inconsistent `ConeRecoveryObstruction` as `HistoricalPatchUnavailableObstruction`. */
@@ -105,12 +124,50 @@ export function classifyRecoveryObstruction(outcome: ConeRecoveryObstruction): C
   return outcome.reason !== 'inconsistent' ? new HistoricalPatchUnavailableObstruction(outcome) : outcome;
 }
 
-function collectNeededBaseWriters(input: BaseClockInspectionInput): readonly ReferencedBaseWriter[] {
+function collectNeededBaseWriters(input: BaseClockInspectionInput): readonly NeededBaseWriter[] {
   const refs = collectReferencedBaseCounters(input.baseFrontier, input.entries, input.dotMembership);
   const deltaSelfClocks = collectDeltaSelfClocks(input.entries);
-  return [...refs.values()]
-    .filter((target) => coveredClock(target.writer, deltaSelfClocks, input.knownClockCounters) < maxNumber(target.counters))
-    .sort((left, right) => compareStrings(left.writer, right.writer));
+  const deltaLamports = collectDeltaSelfLamports(input.entries);
+  const needed: NeededBaseWriter[] = [];
+  for (const target of refs.values()) {
+    const clock = coveredClock(target.writer, deltaSelfClocks, input.knownClockCounters);
+    const lamports = unionNumberSets(deltaLamports.get(target.writer), input.knownWitnessedLamports?.get(target.writer));
+    if (needsBaseInspection(target, clock, lamports)) {
+      needed.push({ ...target, coveredLamports: lamports });
+    }
+  }
+  return needed.sort((left, right) => compareStrings(left.writer, right.writer));
+}
+
+function needsBaseInspection(
+  target: ReferencedBaseWriter,
+  clock: number,
+  coveredLamports: ReadonlySet<number>,
+): boolean {
+  return hasCounterAbove(target.claimCounters, clock)
+    || hasUncoveredContextCounter(target.contextCounters, clock, coveredLamports);
+}
+
+function hasCounterAbove(counters: ReadonlySet<number>, clock: number): boolean {
+  for (const counter of counters) {
+    if (counter > clock) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasUncoveredContextCounter(
+  counters: ReadonlySet<number>,
+  clock: number,
+  coveredLamports: ReadonlySet<number>,
+): boolean {
+  for (const counter of counters) {
+    if (counter > clock && !coveredLamports.has(counter)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function coveredClock(
@@ -124,7 +181,7 @@ function coveredClock(
 async function inspectOneBaseWriter(
   ctx: BaseClockInspectionContext,
   root: ConeRoot,
-  target: ReferencedBaseWriter,
+  target: NeededBaseWriter,
 ): Promise<BaseWriterInspection | ConeObstruction> {
   const event = new EventId(target.position.lamport, target.writer, target.position.sha, 0);
   const tipEntry = await ctx.meteredFeed.patchAt(ctx.lane, event);
@@ -132,23 +189,60 @@ async function inspectOneBaseWriter(
     return classifyRecoveryObstruction(tipEntry);
   }
   const tipClock = selfClockOfPatch(tipEntry, target.writer);
-  const clock = await resolveBasePageClock(ctx.store, root, { target, tipClock });
-  return clock instanceof ConeObstruction ? clock : { clock, exactUpperBound: tipClock > 0 };
+  const allCounters = unionNumberSets(target.contextCounters, target.claimCounters);
+  const pageClock = await resolveBasePageClock(ctx.store, root, { writer: target.writer, counters: allCounters, tipClock });
+  if (pageClock instanceof ConeObstruction) {
+    return pageClock;
+  }
+  const lamports = new Set<number>([tipEntry.patch.lamport]);
+  if (needsBaseHistoryWalk(target, pageClock, tipEntry.patch.lamport)) {
+    return await walkBaseWriterHistory(ctx, target, { baseClock: pageClock, lamports });
+  }
+  return { clock: pageClock, lamports, exactUpperBound: tipClock > 0 && tipEntry.patch.lamport <= tipClock };
+}
+
+function needsBaseHistoryWalk(target: NeededBaseWriter, pageClock: number, tipLamport: number): boolean {
+  for (const counter of target.contextCounters) {
+    if (counter > pageClock && counter < tipLamport && !target.coveredLamports.has(counter)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function walkBaseWriterHistory(
+  ctx: BaseClockInspectionContext,
+  target: NeededBaseWriter,
+  seed: Readonly<{ readonly baseClock: number; readonly lamports: Set<number> }>,
+): Promise<BaseWriterInspection | ConeObstruction> {
+  const range = await ctx.meteredFeed.patchesAfter(ctx.lane, target.writer, {
+    fromSha: null,
+    toSha: target.position.sha,
+  });
+  if (range instanceof ConeWriterDivergedObstruction) {
+    return range;
+  }
+  let clock = seed.baseClock;
+  for (const entry of range.entries) {
+    seed.lamports.add(entry.patch.lamport);
+    clock = Math.max(clock, selfClockOfPatch(entry, target.writer));
+  }
+  return { clock, lamports: seed.lamports, exactUpperBound: true };
 }
 
 async function resolveBasePageClock(
   store: ConeRecordStorePort,
   root: ConeRoot,
-  state: Readonly<{ readonly target: ReferencedBaseWriter; readonly tipClock: number }>,
+  state: Readonly<{ readonly writer: string; readonly counters: ReadonlySet<number>; readonly tipClock: number }>,
 ): Promise<number | ConeDotPageUnavailableObstruction> {
-  const { target, tipClock } = state;
-  const pageIndices = uniquePageIndices(target.counters);
-  const pageClock = await readMaxOwnedCounter(store, root, { writer: target.writer, pageIndices });
+  const { writer, counters, tipClock } = state;
+  const pageIndices = uniquePageIndices(counters);
+  const pageClock = await readMaxOwnedCounter(store, root, { writer, pageIndices });
   if (pageClock instanceof ConeObstruction) {
     return pageClock;
   }
-  if (tipClock === 0 && pageClock < maxNumber(target.counters)) {
-    const lookahead = await readLookaheadCounter(store, root, { writer: target.writer, afterPage: maxNumber(pageIndices) });
+  if (tipClock === 0 && pageClock < maxNumber(counters)) {
+    const lookahead = await readLookaheadCounter(store, root, { writer, afterPage: maxNumber(pageIndices) });
     return lookahead instanceof ConeObstruction ? lookahead : Math.max(pageClock, lookahead);
   }
   return Math.max(tipClock, pageClock);
@@ -223,11 +317,11 @@ function collectReferencedBaseCounters(
   const refs = new Map<string, ReferencedBaseWriter>();
   for (const entry of entries) {
     for (const [writer, counter] of VersionVector.from(entry.patch.context).entries()) {
-      recordBaseCounter(refs, baseFrontier, { writer, counter });
+      recordBaseCounter(refs, baseFrontier, { writer, counter, kind: 'context' });
     }
   }
   for (const claim of dotMembership.unresolvedClaims) {
-    recordBaseCounter(refs, baseFrontier, { writer: claim.writer, counter: claim.counter });
+    recordBaseCounter(refs, baseFrontier, { writer: claim.writer, counter: claim.counter, kind: 'claim' });
   }
   return refs;
 }
@@ -235,15 +329,40 @@ function collectReferencedBaseCounters(
 function recordBaseCounter(
   refs: Map<string, ReferencedBaseWriter>,
   baseFrontier: ConeFrontier,
-  item: Readonly<{ readonly writer: string; readonly counter: number }>,
+  item: Readonly<{ readonly writer: string; readonly counter: number; readonly kind: 'context' | 'claim' }>,
 ): void {
   const position = baseFrontier.position(item.writer);
   if (position === null) {
     return;
   }
-  const existing = refs.get(item.writer) ?? { writer: item.writer, position, counters: new Set<number>() };
-  existing.counters.add(item.counter);
+  const existing = refs.get(item.writer) ?? {
+    writer: item.writer, position, contextCounters: new Set<number>(), claimCounters: new Set<number>(),
+  };
+  (item.kind === 'context' ? existing.contextCounters : existing.claimCounters).add(item.counter);
   refs.set(item.writer, existing);
+}
+
+function collectDeltaSelfLamports(entries: readonly PatchEntry[]): Map<string, Set<number>> {
+  const lamports = new Map<string, Set<number>>();
+  for (const entry of entries) {
+    const existing = lamports.get(entry.patch.writer);
+    if (existing !== undefined) {
+      existing.add(entry.patch.lamport);
+    } else {
+      lamports.set(entry.patch.writer, new Set([entry.patch.lamport]));
+    }
+  }
+  return lamports;
+}
+
+function unionNumberSets(left: ReadonlySet<number> | undefined, right: ReadonlySet<number> | undefined): Set<number> {
+  const merged = new Set<number>(left);
+  if (right !== undefined) {
+    for (const value of right) {
+      merged.add(value);
+    }
+  }
+  return merged;
 }
 
 function collectDeltaSelfClocks(entries: readonly PatchEntry[]): Map<string, number> {

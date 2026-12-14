@@ -167,18 +167,16 @@ async function attachExtendedDeltaWitnesses(
   const dotMembership = await extendDeltaDotMembership(seed.witness.dotMembership, folded.entries, {
     store: ctx.store, root: folded.basis.root,
   });
-  if (dotMembership instanceof ConeObstruction) {
-    return dotMembership;
-  }
+  if (dotMembership instanceof ConeObstruction) { return dotMembership; }
+  const prevClosure = seed.witness.causalClosure;
   const inspected = await inspectReferencedBaseClocks(ctx, {
-    baseFrontier: seed.uninspectedBaseFrontier, root: folded.basis.root, entries: folded.entries,
-    dotMembership, knownClockCounters: seed.witness.causalClosure.witnessedClockCounters,
+    baseFrontier: seed.uninspectedBaseFrontier, root: folded.basis.root, entries: folded.entries, dotMembership,
+    knownClockCounters: prevClosure.witnessedClockCounters, knownWitnessedLamports: prevClosure.witnessedLamports,
   });
-  if (inspected instanceof ConeObstruction) {
-    return inspected;
-  }
-  const causalClosure = seed.witness.causalClosure.extendedWithBaseClocks({
-    baseClockCounters: inspected.clocks, entries: folded.entries, frontier: folded.basis.frontier,
+  if (inspected instanceof ConeObstruction) { return inspected; }
+  const causalClosure = prevClosure.extendedWithBaseClocks({
+    baseClockCounters: inspected.clocks, baseWitnessedLamports: inspected.witnessedLamports,
+    entries: folded.entries, frontier: folded.basis.frontier,
   });
   return await finalizeWitnessedDelta(ctx, {
     predecessorRevision: seed.witness.derivation.revision,

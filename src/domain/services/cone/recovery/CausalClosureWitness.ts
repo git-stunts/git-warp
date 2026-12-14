@@ -37,18 +37,23 @@ export type CausalRequirement = Readonly<{
   readonly required: number;
 }>;
 
+type DotRequirementBuckets = Map<string, Map<number, CausalRequirement>>;
+type ReadonlyDotRequirementBuckets = ReadonlyMap<string, ReadonlyMap<number, CausalRequirement>>;
+
 type EnvelopeAccumulator = {
   readonly witnessedClockCounters: Map<string, number>;
+  readonly witnessedLamports: Map<string, Set<number>>;
   readonly mintedMaxDots: Map<string, number>;
-  readonly dotRequirements: Map<string, CausalRequirement>;
+  readonly dotRequirements: DotRequirementBuckets;
   readonly lamportRequirements: Map<string, CausalRequirement>;
 };
 
 type WitnessFields = Readonly<{
   readonly status: CausalClosureStatus;
   readonly witnessedClockCounters: ReadonlyMap<string, number>;
+  readonly witnessedLamports: ReadonlyMap<string, ReadonlySet<number>>;
   readonly mintedMaxDots: ReadonlyMap<string, number>;
-  readonly dotRequirements: ReadonlyMap<string, CausalRequirement>;
+  readonly dotRequirements: ReadonlyDotRequirementBuckets;
   readonly lamportRequirements: ReadonlyMap<string, CausalRequirement>;
   readonly gaps: readonly CausalGap[];
 }>;
@@ -72,20 +77,22 @@ const OBSTRUCTION_CODES: Readonly<Record<CausalClosureStatus, string | null>> = 
 export default class CausalClosureWitness {
   readonly status: CausalClosureStatus;
   readonly witnessedClockCounters: ReadonlyMap<string, number>;
+  readonly witnessedLamports: ReadonlyMap<string, ReadonlySet<number>>;
   readonly mintedMaxDots: ReadonlyMap<string, number>;
   readonly requiredMaxDots: ReadonlyMap<string, number>;
   readonly requiredLamports: ReadonlyMap<string, number>;
   readonly gaps: readonly CausalGap[];
-  readonly #dotRequirements: ReadonlyMap<string, CausalRequirement>;
+  readonly #dotRequirements: ReadonlyDotRequirementBuckets;
   readonly #lamportRequirements: ReadonlyMap<string, CausalRequirement>;
 
   private constructor(fields: WitnessFields) {
     this.status = fields.status;
     this.witnessedClockCounters = fields.witnessedClockCounters;
+    this.witnessedLamports = fields.witnessedLamports;
     this.mintedMaxDots = fields.mintedMaxDots;
     this.#dotRequirements = fields.dotRequirements;
     this.#lamportRequirements = fields.lamportRequirements;
-    this.requiredMaxDots = projectRequirements(fields.dotRequirements);
+    this.requiredMaxDots = projectDotRequirements(fields.dotRequirements);
     this.requiredLamports = projectRequirements(fields.lamportRequirements);
     this.gaps = fields.gaps;
     Object.freeze(this);
@@ -106,6 +113,7 @@ export default class CausalClosureWitness {
     return new CausalClosureWitness({
       status: 'unwitnessed',
       witnessedClockCounters: new Map(),
+      witnessedLamports: new Map(),
       mintedMaxDots: new Map(),
       dotRequirements: new Map(),
       lamportRequirements: new Map(),
@@ -124,14 +132,14 @@ export default class CausalClosureWitness {
   /** Computes a causal closure witness over delta `entries` seeded with O(1)-inspected base writer clocks (#1484). */
   static fromBaseAndDelta(args: Readonly<{
     readonly baseClockCounters: ReadonlyMap<string, number>;
+    readonly baseWitnessedLamports?: ReadonlyMap<string, Iterable<number>>;
     readonly entries: readonly PatchEntry[];
     readonly frontier: ConeFrontier;
   }>): CausalClosureWitness {
     requireFrontier(args.frontier);
     const envelope = emptyEnvelope();
-    for (const [writer, counter] of args.baseClockCounters) {
-      recordMax(envelope.witnessedClockCounters, writer, counter);
-    }
+    mergeBaseClocks(envelope.witnessedClockCounters, args.baseClockCounters);
+    mergeBaseLamports(envelope.witnessedLamports, args.baseWitnessedLamports);
     ingestEntries(envelope, args.entries);
     return CausalClosureWitness.#evaluate(envelope, args.frontier);
   }
@@ -144,6 +152,7 @@ export default class CausalClosureWitness {
   /** Extends a witnessed envelope with additional O(1)-inspected base clocks and delta `entries` (#1484). */
   extendedWithBaseClocks(args: Readonly<{
     readonly baseClockCounters: ReadonlyMap<string, number>;
+    readonly baseWitnessedLamports?: ReadonlyMap<string, Iterable<number>>;
     readonly entries: readonly PatchEntry[];
     readonly frontier: ConeFrontier;
   }>): CausalClosureWitness {
@@ -155,13 +164,13 @@ export default class CausalClosureWitness {
     requireFrontier(args.frontier);
     const envelope: EnvelopeAccumulator = {
       witnessedClockCounters: new Map(this.witnessedClockCounters),
+      witnessedLamports: cloneLamports(this.witnessedLamports),
       mintedMaxDots: new Map(this.mintedMaxDots),
-      dotRequirements: new Map(this.#dotRequirements),
+      dotRequirements: cloneDotRequirements(this.#dotRequirements),
       lamportRequirements: new Map(this.#lamportRequirements),
     };
-    for (const [writer, counter] of args.baseClockCounters) {
-      recordMax(envelope.witnessedClockCounters, writer, counter);
-    }
+    mergeBaseClocks(envelope.witnessedClockCounters, args.baseClockCounters);
+    mergeBaseLamports(envelope.witnessedLamports, args.baseWitnessedLamports);
     ingestEntries(envelope, args.entries);
     return CausalClosureWitness.#evaluate(envelope, args.frontier);
   }
@@ -174,6 +183,7 @@ export default class CausalClosureWitness {
     return new CausalClosureWitness({
       status: gaps.length === 0 ? 'closed' : 'torn-causal-gap',
       witnessedClockCounters: sortedMap(envelope.witnessedClockCounters),
+      witnessedLamports: sortedLamports(envelope.witnessedLamports),
       mintedMaxDots: sortedMap(envelope.mintedMaxDots),
       dotRequirements: sortedMap(envelope.dotRequirements),
       lamportRequirements: sortedMap(envelope.lamportRequirements),
@@ -193,14 +203,44 @@ function requireFrontier(frontier: ConeFrontier): void {
 function emptyEnvelope(): EnvelopeAccumulator {
   return {
     witnessedClockCounters: new Map(),
+    witnessedLamports: new Map(),
     mintedMaxDots: new Map(),
     dotRequirements: new Map(),
     lamportRequirements: new Map(),
   };
 }
 
+function mergeBaseClocks(target: Map<string, number>, source: ReadonlyMap<string, number>): void {
+  for (const [writer, counter] of source) {
+    recordMax(target, writer, counter);
+  }
+}
+
+function mergeBaseLamports(
+  target: Map<string, Set<number>>,
+  source: ReadonlyMap<string, Iterable<number>> | undefined,
+): void {
+  if (source === undefined) {
+    return;
+  }
+  for (const [writer, lamports] of source) {
+    for (const lamport of lamports) {
+      recordLamport(target, writer, lamport);
+    }
+  }
+}
+
+function cloneLamports(source: ReadonlyMap<string, ReadonlySet<number>>): Map<string, Set<number>> {
+  return new Map([...source].map(([writer, lamports]) => [writer, new Set(lamports)]));
+}
+
+function cloneDotRequirements(source: ReadonlyDotRequirementBuckets): DotRequirementBuckets {
+  return new Map([...source].map(([writer, bucket]) => [writer, new Map(bucket)]));
+}
+
 function ingestEntries(envelope: EnvelopeAccumulator, entries: readonly PatchEntry[]): void {
   for (const entry of entries) {
+    recordLamport(envelope.witnessedLamports, entry.patch.writer, entry.patch.lamport);
     ingestContextDots(envelope, entry);
     ingestObservedLamports(envelope.lamportRequirements, entry);
     ingestMintedOps(envelope, entry);
@@ -212,7 +252,7 @@ function ingestContextDots(envelope: EnvelopeAccumulator, entry: PatchEntry): vo
     if (writer === entry.patch.writer) {
       recordMax(envelope.witnessedClockCounters, writer, counter);
     }
-    recordRequirement(envelope.dotRequirements, writer, {
+    recordDotRequirement(envelope.dotRequirements, writer, {
       patchSha: entry.sha,
       patchWriter: entry.patch.writer,
       required: counter,
@@ -254,9 +294,10 @@ function recordMintedDot(envelope: EnvelopeAccumulator, writer: string, counter:
 }
 
 function collectDotGaps(envelope: EnvelopeAccumulator, gaps: CausalGap[]): void {
-  for (const [writer, req] of envelope.dotRequirements) {
+  for (const [writer, bucket] of envelope.dotRequirements) {
     const covered = envelope.witnessedClockCounters.get(writer) ?? 0;
-    if (covered < req.required) {
+    const req = highestUnsatisfiedDotRequirement(bucket, covered, envelope.witnessedLamports.get(writer));
+    if (req !== null) {
       gaps.push(Object.freeze({
         patchSha: req.patchSha,
         patchWriter: req.patchWriter,
@@ -267,6 +308,28 @@ function collectDotGaps(envelope: EnvelopeAccumulator, gaps: CausalGap[]): void 
       }));
     }
   }
+}
+
+function highestUnsatisfiedDotRequirement(
+  bucket: ReadonlyMap<number, CausalRequirement>,
+  covered: number,
+  lamports: ReadonlySet<number> | undefined,
+): CausalRequirement | null {
+  let highest: CausalRequirement | null = null;
+  for (const req of bucket.values()) {
+    if (!isDotRequirementSatisfied(req.required, covered, lamports) && isHigherThan(req, highest)) {
+      highest = req;
+    }
+  }
+  return highest;
+}
+
+function isDotRequirementSatisfied(required: number, covered: number, lamports: ReadonlySet<number> | undefined): boolean {
+  return covered >= required || lamports?.has(required) === true;
+}
+
+function isHigherThan(candidate: CausalRequirement, current: CausalRequirement | null): boolean {
+  return current === null || candidate.required > current.required;
 }
 
 function collectLamportGaps(
@@ -295,6 +358,24 @@ function recordMax(target: Map<string, number>, writer: string, value: number): 
   }
 }
 
+function recordLamport(target: Map<string, Set<number>>, writer: string, lamport: number): void {
+  const existing = target.get(writer);
+  if (existing !== undefined) {
+    existing.add(lamport);
+  } else {
+    target.set(writer, new Set([lamport]));
+  }
+}
+
+function recordDotRequirement(target: DotRequirementBuckets, writer: string, candidate: CausalRequirement): void {
+  const bucket = target.get(writer) ?? new Map<number, CausalRequirement>();
+  const existing = bucket.get(candidate.required);
+  if (existing === undefined || isPreferredRequirement(candidate, existing)) {
+    bucket.set(candidate.required, Object.freeze(candidate));
+  }
+  target.set(writer, bucket);
+}
+
 function recordRequirement(
   target: Map<string, CausalRequirement>,
   writer: string,
@@ -314,8 +395,30 @@ function isPreferredRequirement(candidate: CausalRequirement, existing: CausalRe
     || compareStrings(candidate.patchSha, existing.patchSha)) < 0;
 }
 
+function projectDotRequirements(buckets: ReadonlyDotRequirementBuckets): ReadonlyMap<string, number> {
+  return new Map([...buckets].map(([writer, bucket]) => [writer, maxRequiredInBucket(bucket)]));
+}
+
+function maxRequiredInBucket(bucket: ReadonlyMap<number, CausalRequirement>): number {
+  let max = 0;
+  for (const required of bucket.keys()) {
+    if (required > max) {
+      max = required;
+    }
+  }
+  return max;
+}
+
 function projectRequirements(requirements: ReadonlyMap<string, CausalRequirement>): ReadonlyMap<string, number> {
   return new Map([...requirements].map(([writer, req]) => [writer, req.required]));
+}
+
+function sortedLamports(source: ReadonlyMap<string, ReadonlySet<number>>): ReadonlyMap<string, ReadonlySet<number>> {
+  return new Map(
+    [...source]
+      .sort(([left], [right]) => compareStrings(left, right))
+      .map(([writer, lamports]) => [writer, new Set([...lamports].sort((left, right) => left - right))]),
+  );
 }
 
 function sortedMap<V>(source: ReadonlyMap<string, V>): ReadonlyMap<string, V> {

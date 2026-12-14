@@ -235,7 +235,10 @@ async function attachStoredDeltaWitnesses(
     return inspected;
   }
   const causalClosure = CausalClosureWitness.fromBaseAndDelta({
-    baseClockCounters: inspected.clocks, entries: folded.entries, frontier: folded.basis.frontier,
+    baseClockCounters: inspected.clocks,
+    baseWitnessedLamports: inspected.witnessedLamports,
+    entries: folded.entries,
+    frontier: folded.basis.frontier,
   });
   return await finalizeWitnessedDelta(ctx, {
     predecessorRevision: stored.revision, patchesValidated: folded.entries.length, folded, tipsBefore,
