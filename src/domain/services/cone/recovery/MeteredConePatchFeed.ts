@@ -5,10 +5,10 @@ import type {
   RecoveryBudgetUsage,
 } from '../../../errors/RecoveryBudgetError.ts';
 import type { EventId } from '../../../utils/EventId.ts';
-import ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, { type ConePatchRange } from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
 import type ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
-import ConeWriterPatches from '../ConeWriterPatches.ts';
+import type ConeWriterPatches from '../ConeWriterPatches.ts';
 import RecoveryBudgetTracker, {
   type RecoveryBudgetOptions,
   validateRecoveryBudgetLimits,
@@ -47,13 +47,16 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
   override async patchesAfter(
     lane: string,
     writerId: string,
-    range: { readonly fromSha: string | null; readonly toSha: string },
+    range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
-    const result = await this.#inner.patchesAfter(lane, writerId, range);
-    if (result instanceof ConeWriterPatches) {
-      this.#tracker.chargeDecodes(result.entries.length, this.#limits);
-    }
-    return result;
+    return await this.#inner.patchesAfter(lane, writerId, {
+      fromSha: range.fromSha,
+      toSha: range.toSha,
+      onBeforeDecode: () => {
+        range.onBeforeDecode?.();
+        this.#tracker.chargeDecodes(1, this.#limits);
+      },
+    });
   }
 }
 
