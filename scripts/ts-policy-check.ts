@@ -96,7 +96,7 @@ async function loadFence(root: string): Promise<{ wildcardCount: number } | null
   }
 }
 
-export async function checkSourceFiles(root = ROOT): Promise<SourceScanResult> {
+export async function checkSourceFiles(root: string): Promise<SourceScanResult> {
   const hard: string[] = [];
   const ratcheted: string[] = [];
   let scannedFiles = 0;
@@ -199,7 +199,7 @@ async function checkDeclarations(root: string): Promise<string[]> {
   return findDeclarationAnyViolations(await readFile(dtsPath, 'utf8'), 'index.d.ts');
 }
 
-export async function runPolicyCheck(root = ROOT): Promise<PolicyCheckRun> {
+export async function runPolicyCheck(root: string): Promise<PolicyCheckRun> {
   const [sourceScan, dtsViolations, fence] =
     await Promise.all([checkSourceFiles(root), checkDeclarations(root), loadFence(root)]);
   const stdout: string[] = [
@@ -252,7 +252,7 @@ export type PolicyCliIo = Readonly<{
   readonly error: (line: string) => void;
 }>;
 
-export function isMainModule(invokedPath: string | undefined = undefined): boolean {
+export function isMainModule(invokedPath: string | undefined): boolean {
   if (invokedPath === undefined) {
     return false;
   }
@@ -264,10 +264,7 @@ export function isMainModule(invokedPath: string | undefined = undefined): boole
   }
 }
 
-export async function runPolicyCli(
-  root: string = ROOT,
-  io: PolicyCliIo = { log: console.log, error: console.error },
-): Promise<number> {
+export async function runPolicyCli(root: string, io: PolicyCliIo): Promise<number> {
   const result = await runPolicyCheck(root);
   for (const line of result.stdout) {
     io.log(line);
@@ -278,6 +275,7 @@ export async function runPolicyCli(
   return result.exitCode;
 }
 
+/* v8 ignore next 3 -- CLI entrypoint exercised by subprocess tests */
 if (isMainModule(process.argv[1])) {
-  process.exitCode = await runPolicyCli();
+  process.exitCode = await runPolicyCli(ROOT, { log: console.log, error: console.error });
 }
