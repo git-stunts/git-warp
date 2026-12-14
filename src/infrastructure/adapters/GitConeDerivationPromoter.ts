@@ -26,7 +26,7 @@ export type CheckpointPromotionCandidate = Readonly<{
 }>;
 
 export type GitConeDerivationPromoterOptions = Readonly<{
-  readonly history: Pick<GitTimelineHistoryAdapter, 'readRef' | 'isAncestor'>;
+  readonly history: Pick<GitTimelineHistoryAdapter, 'readRef' | 'isAncestor' | 'getNodeInfo'>;
   readonly store: Pick<ConeRecordStorePort, 'readBasisAt'>;
   readonly checkpoints: Pick<CheckpointStorePort, 'loadBasis'>;
   readonly publication: Pick<GitBasisRefPublication, 'publish'>;
@@ -34,7 +34,7 @@ export type GitConeDerivationPromoterOptions = Readonly<{
 
 /** Archive-first single-ref CAS promoter enforcing strict partial-order frontier dominance (#1479). */
 export default class GitConeDerivationPromoter {
-  readonly #history: Pick<GitTimelineHistoryAdapter, 'readRef' | 'isAncestor'>;
+  readonly #history: Pick<GitTimelineHistoryAdapter, 'readRef' | 'isAncestor' | 'getNodeInfo'>;
   readonly #store: Pick<ConeRecordStorePort, 'readBasisAt'>;
   readonly #checkpoints: Pick<CheckpointStorePort, 'loadBasis'>;
   readonly #publication: Pick<GitBasisRefPublication, 'publish'>;
@@ -67,16 +67,17 @@ export default class GitConeDerivationPromoter {
 
   /** Promotes a verified checkpoint commit onto `checkpoints/head` under strict frontier dominance. */
   async promoteCheckpoint(candidate: CheckpointPromotionCandidate): Promise<DerivationPromotionResult> {
-    const verified = await this.#checkpoints.loadBasis(candidate.checkpointSha, candidate.graph);
+    const resolvedSha = (await this.#history.getNodeInfo(candidate.checkpointSha)).sha;
+    const verified = await this.#checkpoints.loadBasis(resolvedSha, candidate.graph);
     const ref = buildCheckpointRef(candidate.graph);
     const previous = await this.#history.readRef(ref);
     const archive = `${LOCAL_REF_PREFIX}/${candidate.graph}/basis-archive/checkpoint/${previous ?? 'none'}`;
     if (previous === null) {
-      return await this.#publishHead({ ref, previous: null, verified: verified.checkpointSha, archive });
+      return await this.#publishHead({ ref, previous: null, verified: resolvedSha, archive });
     }
     const current = await this.#readExistingCheckpointBasis(candidate.graph, previous);
     if (current === null) {
-      return await this.#publishHead({ ref, previous, verified: verified.checkpointSha, archive });
+      return await this.#publishHead({ ref, previous, verified: resolvedSha, archive });
     }
     return await this.#promoteOverVerifiedCheckpoint({
       graph: candidate.graph,
@@ -85,6 +86,7 @@ export default class GitConeDerivationPromoter {
       archive,
       current,
       verified,
+      resolvedSha,
     });
   }
 
@@ -122,6 +124,7 @@ export default class GitConeDerivationPromoter {
     readonly archive: string;
     readonly current: CheckpointBasis;
     readonly verified: CheckpointBasis;
+    readonly resolvedSha: string;
   }>): Promise<DerivationPromotionResult> {
     const relation = await compareFrontiers(
       args.verified.frontier,
@@ -138,7 +141,7 @@ export default class GitConeDerivationPromoter {
     return await this.#publishHead({
       ref: args.ref,
       previous: args.previous,
-      verified: args.verified.checkpointSha,
+      verified: args.resolvedSha,
       archive: args.archive,
     });
   }
