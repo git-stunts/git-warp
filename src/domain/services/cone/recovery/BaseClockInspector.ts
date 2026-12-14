@@ -1,0 +1,207 @@
+import type PatchEntry from '../../../artifacts/PatchEntry.ts';
+import VersionVector from '../../../crdt/VersionVector.ts';
+import PersistenceError from '../../../errors/PersistenceError.ts';
+import EdgeAdd from '../../../types/ops/EdgeAdd.ts';
+import NodeAdd from '../../../types/ops/NodeAdd.ts';
+import ReferenceAttach from '../../../types/ops/ReferenceAttach.ts';
+import type { PatchOp } from '../../../types/ops/unions.ts';
+import { EventId } from '../../../utils/EventId.ts';
+import { compareStrings } from '../../../utils/StringComparison.ts';
+import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
+import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
+import ConeDotPage from '../ConeDotPage.ts';
+import type ConeFrontier from '../ConeFrontier.ts';
+import ConeObstruction from '../ConeObstruction.ts';
+import ConeRecordKey from '../ConeRecordKey.ts';
+import ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
+import type ConeRoot from '../ConeRoot.ts';
+import type ConeWriterPosition from '../ConeWriterPosition.ts';
+import ConeDotPageUnavailableObstruction from './ConeDotPageUnavailableObstruction.ts';
+import type ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
+import HistoricalPatchUnavailableObstruction from './HistoricalPatchUnavailableObstruction.ts';
+
+/** Storage and feed context for O(1) base writer clock inspection (#1484). */
+export type BaseClockInspectionContext = Readonly<{
+  readonly lane: string;
+  readonly store: ConeRecordStorePort;
+  readonly meteredFeed: ConePatchFeedPort;
+}>;
+
+/** Target base frontier, folded root, delta entries, and dot witness to inspect (#1484). */
+export type BaseClockInspectionInput = Readonly<{
+  readonly baseFrontier: ConeFrontier;
+  readonly root: ConeRoot;
+  readonly entries: readonly PatchEntry[];
+  readonly dotMembership: ExactDotMembershipWitness;
+}>;
+
+type ReferencedBaseWriter = Readonly<{
+  readonly writer: string;
+  readonly position: ConeWriterPosition;
+  readonly counters: Set<number>;
+}>;
+
+/**
+ * Inspects O(1) writer clocks in `baseFrontier` for only the writers referenced by
+ * `entries` or `dotMembership.unresolvedClaims` whose self-clock is not already covered
+ * by `entries`, reading each writer's tip patch and referenced `ConeDotPage` records (#1484).
+ */
+export async function inspectReferencedBaseClocks(
+  ctx: BaseClockInspectionContext,
+  input: BaseClockInspectionInput,
+): Promise<ReadonlyMap<string, number> | ConeObstruction> {
+  const targets = collectNeededBaseWriters(input);
+  const clocks = new Map<string, number>();
+  for (const target of targets) {
+    const clock = await inspectOneBaseWriter(ctx, input.root, target);
+    if (clock instanceof ConeObstruction) {
+      return clock;
+    }
+    if (clock > 0) {
+      clocks.set(target.writer, clock);
+    }
+  }
+  return clocks;
+}
+
+/** Classifies a non-inconsistent `ConeRecoveryObstruction` as `HistoricalPatchUnavailableObstruction`. */
+export function classifyRecoveryObstruction(outcome: ConeRecoveryObstruction): ConeObstruction {
+  return outcome.reason !== 'inconsistent' ? new HistoricalPatchUnavailableObstruction(outcome) : outcome;
+}
+
+function collectNeededBaseWriters(input: BaseClockInspectionInput): readonly ReferencedBaseWriter[] {
+  const refs = collectReferencedBaseCounters(input.baseFrontier, input.entries, input.dotMembership);
+  const deltaSelfClocks = collectDeltaSelfClocks(input.entries);
+  return [...refs.values()]
+    .filter((target) => (deltaSelfClocks.get(target.writer) ?? 0) < maxNumber(target.counters))
+    .sort((left, right) => compareStrings(left.writer, right.writer));
+}
+
+async function inspectOneBaseWriter(
+  ctx: BaseClockInspectionContext,
+  root: ConeRoot,
+  target: ReferencedBaseWriter,
+): Promise<number | ConeObstruction> {
+  const event = new EventId(target.position.lamport, target.writer, target.position.sha, 0);
+  const tipEntry = await ctx.meteredFeed.patchAt(ctx.lane, event);
+  if (tipEntry instanceof ConeRecoveryObstruction) {
+    return classifyRecoveryObstruction(tipEntry);
+  }
+  const tipClock = selfClockOfPatch(tipEntry, target.writer);
+  const pageClock = await maxOwnedDotCounterOnPages(ctx.store, root, target);
+  return pageClock instanceof ConeObstruction ? pageClock : Math.max(tipClock, pageClock);
+}
+
+async function maxOwnedDotCounterOnPages(
+  store: ConeRecordStorePort,
+  root: ConeRoot,
+  target: ReferencedBaseWriter,
+): Promise<number | ConeDotPageUnavailableObstruction> {
+  const specs = uniqueDotPageSpecs(target.writer, target.counters);
+  const keys = specs.map((spec) => spec.key);
+  try {
+    const snapshot = await store.readRecords(root, keys);
+    return specs.reduce(
+      (best, spec) => Math.max(best, maxOwnedCounterOfPage(snapshot.dotPage(spec.set, target.writer, spec.pageIndex))),
+      0,
+    );
+  } catch (error) {
+    if (error instanceof PersistenceError && error.code === PersistenceError.E_MISSING_OBJECT) {
+      return new ConeDotPageUnavailableObstruction({ root, detail: error.message });
+    }
+    throw error;
+  }
+}
+
+function uniqueDotPageSpecs(
+  writer: string,
+  counters: ReadonlySet<number>,
+): ReadonlyArray<Readonly<{ readonly set: 'node' | 'edge'; readonly pageIndex: number; readonly key: ConeRecordKey }>> {
+  const pages = new Set([...counters].map((counter) => ConeDotPage.pageOf(Math.max(1, counter))));
+  const specs: Array<Readonly<{ readonly set: 'node' | 'edge'; readonly pageIndex: number; readonly key: ConeRecordKey }>> = [];
+  for (const pageIndex of pages) {
+    specs.push({ set: 'node', pageIndex, key: ConeRecordKey.forDotPage('node', writer, pageIndex) });
+    specs.push({ set: 'edge', pageIndex, key: ConeRecordKey.forDotPage('edge', writer, pageIndex) });
+  }
+  return specs;
+}
+
+function maxOwnedCounterOfPage(page: ConeDotPage): number {
+  let maxCounter = 0;
+  for (const [counter, claim] of page.claims) {
+    if (claim.owners.size > 0 && counter > maxCounter) {
+      maxCounter = counter;
+    }
+  }
+  return maxCounter;
+}
+
+function collectReferencedBaseCounters(
+  baseFrontier: ConeFrontier,
+  entries: readonly PatchEntry[],
+  dotMembership: ExactDotMembershipWitness,
+): Map<string, ReferencedBaseWriter> {
+  const refs = new Map<string, ReferencedBaseWriter>();
+  for (const entry of entries) {
+    for (const [writer, counter] of VersionVector.from(entry.patch.context).entries()) {
+      recordBaseCounter(refs, baseFrontier, { writer, counter });
+    }
+  }
+  for (const claim of dotMembership.unresolvedClaims) {
+    recordBaseCounter(refs, baseFrontier, { writer: claim.writer, counter: claim.counter });
+  }
+  return refs;
+}
+
+function recordBaseCounter(
+  refs: Map<string, ReferencedBaseWriter>,
+  baseFrontier: ConeFrontier,
+  item: Readonly<{ readonly writer: string; readonly counter: number }>,
+): void {
+  const position = baseFrontier.position(item.writer);
+  if (position === null) {
+    return;
+  }
+  const existing = refs.get(item.writer) ?? { writer: item.writer, position, counters: new Set<number>() };
+  existing.counters.add(item.counter);
+  refs.set(item.writer, existing);
+}
+
+function collectDeltaSelfClocks(entries: readonly PatchEntry[]): Map<string, number> {
+  const clocks = new Map<string, number>();
+  for (const entry of entries) {
+    const current = selfClockOfPatch(entry, entry.patch.writer);
+    if (current > (clocks.get(entry.patch.writer) ?? 0)) {
+      clocks.set(entry.patch.writer, current);
+    }
+  }
+  return clocks;
+}
+
+function selfClockOfPatch(entry: PatchEntry, writer: string): number {
+  let maxClock = VersionVector.from(entry.patch.context).get(writer) ?? 0;
+  for (const op of entry.patch.ops) {
+    maxClock = Math.max(maxClock, maxOpMintedCounter(op));
+  }
+  return maxClock;
+}
+
+function maxOpMintedCounter(op: PatchOp): number {
+  if (op instanceof NodeAdd || op instanceof EdgeAdd) {
+    return op.dot.counter;
+  }
+  if (op instanceof ReferenceAttach) {
+    return op.dots.reduce((best, dot) => Math.max(best, dot.counter), 0);
+  }
+  return 0;
+}
+
+function maxNumber(values: ReadonlySet<number>): number {
+  let best = 0;
+  for (const value of values) {
+    if (value > best) {
+      best = value;
+    }
+  }
+  return best;
+}

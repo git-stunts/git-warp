@@ -119,6 +119,21 @@ export default class CausalClosureWitness {
     return CausalClosureWitness.#evaluate(envelope, frontier);
   }
 
+  /** Computes a causal closure witness over delta `entries` seeded with O(1)-inspected base writer clocks (#1484). */
+  static fromBaseAndDelta(args: Readonly<{
+    readonly baseClockCounters: ReadonlyMap<string, number>;
+    readonly entries: readonly PatchEntry[];
+    readonly frontier: ConeFrontier;
+  }>): CausalClosureWitness {
+    requireFrontier(args.frontier);
+    const envelope = emptyEnvelope();
+    for (const [writer, counter] of args.baseClockCounters) {
+      recordMax(envelope.witnessedClockCounters, writer, counter);
+    }
+    ingestEntries(envelope, args.entries);
+    return CausalClosureWitness.#evaluate(envelope, args.frontier);
+  }
+
   /** Extends a witnessed envelope with incremental delta `entries` and re-evaluates against `frontier`. */
   extended(entries: readonly PatchEntry[], frontier: ConeFrontier): CausalClosureWitness {
     if (this.status === 'unwitnessed') {

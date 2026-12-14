@@ -18,8 +18,10 @@ import { E_DERIVATION_CAUSAL_GAP } from './CausalClosureWitness.ts';
 import {
   type DeltaFoldStart,
   firstMissingFrontierWriter,
+  firstMissingObservedWriter,
   firstMissingTipWriter,
   foldAcquisitionDelta,
+  foldAndWitnessStoredDelta,
   frontierMatchesTips,
   sameTips,
 } from './CurrentObservationDeltaFold.ts';
@@ -50,6 +52,7 @@ type AcquisitionState = {
   workingWitness: WitnessedFrontierDerivation | null;
   workingBasis: ConeBasis | null;
   workingStored: StoredConeBasis | null;
+  readonly observedWriters: Set<string>;
   exhaustionCode: string | null;
 };
 
@@ -98,6 +101,7 @@ export default class CurrentObservationAcquirer {
       workingWitness: this.#cachedWitness,
       workingBasis: null,
       workingStored: null,
+      observedWriters: new Set<string>(),
       exhaustionCode: null,
     };
     while (guard.beginAttempt()) {
@@ -147,6 +151,7 @@ export default class CurrentObservationAcquirer {
     if (deletedBefore !== null) {
       return deletedBefore;
     }
+    this.#recordObservedWriters(state, tipsBefore);
     const candidate = await this.#advanceCandidate({ guard, meteredFeed, state, stored, tipsBefore });
     if (candidate instanceof ConeObstruction) {
       return candidate;
@@ -182,6 +187,15 @@ export default class CurrentObservationAcquirer {
     return deleted === null ? null : new ConeWriterDeletedObstruction(this.#lane(), deleted);
   }
 
+  #recordObservedWriters(state: AcquisitionState, tips: ReadonlyMap<string, string>): void {
+    if (this.#derivation === null) {
+      return;
+    }
+    for (const writerId of tips.keys()) {
+      state.observedWriters.add(writerId);
+    }
+  }
+
   async #bracketAndCertify(args: Readonly<{
     readonly guard: AcquisitionAndExtensionGuard;
     readonly meteredFeed: ConePatchFeedPort;
@@ -196,6 +210,7 @@ export default class CurrentObservationAcquirer {
     if (vanished !== null) {
       return new ConeWriterDeletedObstruction(this.#lane(), vanished);
     }
+    this.#recordObservedWriters(args.state, tipsAfter);
     return args.candidate.witness !== null
       ? await this.#certifyWitnessed({ ...args, witness: args.candidate.witness, tipsAfter })
       : await this.#certifyUnwitnessed({ ...args, tipsAfter });
@@ -218,7 +233,7 @@ export default class CurrentObservationAcquirer {
       });
     }
     if (assessment.supportsCurrentRead) {
-      this.#cachedWitness = args.witness;
+      this.#updateCachedWitness(args.witness);
       await this.#publishBestEffort(args.witness.derivation.basis, args.stored);
       return Object.freeze({
         basis: args.witness.derivation.basis,
@@ -231,6 +246,12 @@ export default class CurrentObservationAcquirer {
     return null;
   }
 
+  #updateCachedWitness(candidate: WitnessedFrontierDerivation): void {
+    if (isMonotoneWitnessAdvance(this.#cachedWitness, candidate)) {
+      this.#cachedWitness = candidate;
+    }
+  }
+
   async #certifyUnwitnessed(args: Readonly<{
     readonly state: AcquisitionState;
     readonly stored: StoredConeBasis | null;
@@ -239,8 +260,10 @@ export default class CurrentObservationAcquirer {
     readonly candidate: CandidateBasis;
   }>): Promise<AcquiredCurrentObservation | null> {
     if (!sameTips(args.tipsBefore, args.tipsAfter)) {
-      args.state.workingBasis = args.candidate.basis;
-      args.state.workingStored = args.candidate.stored;
+      if (this.#derivation === null) {
+        args.state.workingBasis = args.candidate.basis;
+        args.state.workingStored = args.candidate.stored;
+      }
       args.state.exhaustionCode = null;
       return null;
     }
@@ -267,7 +290,7 @@ export default class CurrentObservationAcquirer {
       return await this.#advanceWorldline(this.#derivation, args);
     }
     const start = await this.#resolveScopeStart(args.state, args.stored, args.tipsBefore);
-    return start instanceof ConeObstruction ? start : await this.#foldDelta(args.meteredFeed, start, args.tipsBefore);
+    return start instanceof ConeObstruction ? start : await this.#foldScopeDelta(args.meteredFeed, start, args.tipsBefore);
   }
 
   async #advanceWorldline(
@@ -287,10 +310,14 @@ export default class CurrentObservationAcquirer {
         guard: args.guard,
       });
     }
-    const existing = existingDeltaStart(args.state, args.stored);
-    return existing === null
-      ? await verifyEmptyWorldline(derivation, args.tipsBefore, args.guard)
-      : await this.#foldDelta(args.meteredFeed, existing, args.tipsBefore);
+    if (args.stored === null) {
+      return await verifyEmptyWorldline(derivation, args.tipsBefore, args.guard);
+    }
+    return await foldAndWitnessStoredDelta(
+      { lane: this.#lane(), store: this.#store, meteredFeed: args.meteredFeed, admission: this.#admission },
+      args.stored,
+      args.tipsBefore,
+    );
   }
 
   async #resolveScopeStart(
@@ -308,17 +335,16 @@ export default class CurrentObservationAcquirer {
       : { baseBasis: seed, baseStored: null, reseeded: existing !== null };
   }
 
-  async #foldDelta(
+  async #foldScopeDelta(
     meteredFeed: ConePatchFeedPort,
     start: DeltaFoldStart,
     tipsBefore: ReadonlyMap<string, string>,
   ): Promise<CandidateBasis | ConeObstruction> {
-    const result = await foldAcquisitionDelta(
+    return await foldAcquisitionDelta(
       { lane: this.#lane(), store: this.#store, meteredFeed, admission: this.#admission },
       start,
       tipsBefore,
     );
-    return result instanceof ConeObstruction ? result : { ...result, witness: null };
   }
 }
 
@@ -384,6 +410,10 @@ function deletedWorldlineWriter(
   stored: StoredConeBasis | null,
   tipsBefore: ReadonlyMap<string, string>,
 ): string | null {
+  const fromObserved = firstMissingObservedWriter(state.observedWriters, tipsBefore);
+  if (fromObserved !== null) {
+    return fromObserved;
+  }
   for (const frontier of candidateFrontiers(state, stored)) {
     const missing = firstMissingFrontierWriter(frontier, tipsBefore);
     if (missing !== null) {
@@ -397,5 +427,19 @@ function candidateFrontiers(
   state: AcquisitionState,
   stored: StoredConeBasis | null,
 ): readonly (ConeFrontier | undefined)[] {
-  return [state.workingWitness?.derivation.frontier, state.workingBasis?.frontier, stored?.basis.frontier];
+  return [state.workingWitness?.derivation.frontier, stored?.basis.frontier];
+}
+
+function isMonotoneWitnessAdvance(
+  current: WitnessedFrontierDerivation | null,
+  candidate: WitnessedFrontierDerivation,
+): boolean {
+  if (current === null) {
+    return true;
+  }
+  const nextFrontier = candidate.derivation.frontier;
+  return current.derivation.frontier.entries().every(([writer, position]) => {
+    const next = nextFrontier.position(writer);
+    return next !== null && next.lamport >= position.lamport;
+  });
 }

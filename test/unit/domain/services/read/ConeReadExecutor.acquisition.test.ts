@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
 import ContentQuestion from '../../../../../src/domain/api/ContentQuestion.ts';
+import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
 import Coordinate from '../../../../../src/domain/api/Coordinate.ts';
 import EdgesAroundQuestion from '../../../../../src/domain/api/EdgesAroundQuestion.ts';
 import EntityInventoryQuestion from '../../../../../src/domain/api/EntityInventoryQuestion.ts';
@@ -28,9 +30,13 @@ import InvalidWriterRefNamespaceError, {
 import OpticQuestionError from '../../../../../src/domain/errors/OpticQuestionError.ts';
 import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
 import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../../src/domain/errors/RecoveryBudgetError.ts';
+import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
+import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeReader from '../../../../../src/domain/services/cone/ConeReader.ts';
+import ConeTipSource from '../../../../../src/domain/services/cone/ConeTipSource.ts';
 import { E_WRITER_REF_DELETED } from '../../../../../src/domain/services/cone/ConeWriterDeletedObstruction.ts';
+import nodeCrypto from '../../../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
 import { E_DERIVATION_CAUSAL_GAP } from '../../../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
 import { E_DERIVATION_DOT_REFUTED } from '../../../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
 import FrontierDerivationService from '../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
@@ -261,6 +267,56 @@ describe('ConeReadExecutor current-read acquisition and noninterference (#1484)'
     } finally {
       takeSpy.mockRestore();
     }
+
+    // 7. M-A-5a: Traversal capture throwing InvalidWriterRefNamespaceError settles E_INVALID_WRITER_REF_NAMESPACE (not captured-traversal-basis-unavailable).
+    const nsTravGrant = new WarpTraversalReadGrant({
+      authority: 'reader', budget: GRANT.budget, aperture,
+    });
+    const nsTravExec = new ConeReadExecutor({
+      graph: LANE,
+      access: accessPort(nsTravGrant),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: new InMemoryConeRecordStore(), feed: new MemoryConeFeed(LANE) }),
+      captureTraversal: async () => { throw new InvalidWriterRefNamespaceError(LANE, `refs/warp/${LANE}/writers/nested/bad`); },
+    });
+    expect((await drain(await nsTravExec.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(1)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_INVALID_WRITER_REF_NAMESPACE, records: 0, bytes: 0 });
+
+    // 8. M-A-5b: Worldline traversal advanceCaptured refuses deleted writer (both via seedRevision and via live cone/head), while strand advanceCaptured keeps re-seeding.
+    const tStore = new InMemoryConeRecordStore();
+    const tFeed = new MemoryConeFeed(LANE);
+    const ta1 = pushPatch(tFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const tb1 = pushPatch(tFeed, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    const tCone = ConeLaneBasis.ofLane({ lane: LANE, store: tStore, feed: tFeed });
+    await tCone.advance();
+    const seededHead = await tStore.readBasis(ConeBasisHead.forLane(LANE));
+    if (seededHead === null) { throw new Error('expected head'); }
+    // Capture after bob deleted: with seedRevision pointing to seededHead, AND with seedRevision null (checked against live cone/head).
+    const capWithSeed = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: seededHead.revision, tips: new Map([['alice', ta1.sha]]) });
+    const capNoSeed = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: new Map([['alice', ta1.sha]]) });
+    const capOk = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: seededHead.revision, tips: new Map([['alice', ta1.sha], ['bob', tb1.sha]]) });
+    expect(await tCone.advanceCaptured(capWithSeed)).toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 'bob' });
+    expect(await tCone.advanceCaptured(capNoSeed)).toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 'bob' });
+    expect(await tCone.storedCapture(capWithSeed)).toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 'bob' });
+    expect(await tCone.advanceCaptured(capOk)).not.toMatchObject({ code: E_WRITER_REF_DELETED });
+
+    const travExec = new ConeReadExecutor({
+      graph: LANE, access: accessPort(nsTravGrant), cone: async () => tCone,
+      captureTraversal: async () => capNoSeed,
+    });
+    expect((await drain(await travExec.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(1)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_WRITER_REF_DELETED, records: 0, bytes: 0 });
+
+    // Non-worldline strand advanceCaptured still allows braid drop re-seeding without E_WRITER_REF_DELETED.
+    const strandId = 'a'.repeat(64);
+    const strandBase = ConeLaneBasis.ofStrandBase({ store: tStore, feed: tFeed, lane: LANE, strandId, baseFrontier: new Map([['alice', ta1.sha]]) });
+    const strandCone = ConeLaneBasis.ofStrand({
+      store: tStore, feed: tFeed, strandId, base: strandBase,
+      tips: new (class extends ConeTipSource { override async tips() { return new Map([['alice', ta1.sha]]); } })(),
+    });
+    const strandCap = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: new Map([['alice', ta1.sha]]) });
+    expect(await strandCone.advanceCaptured(strandCap)).not.toMatchObject({ code: E_WRITER_REF_DELETED });
   });
 });
 
@@ -391,10 +447,84 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
     });
     const invRes = await drain(await invExec.read({
       target: { kind: 'verified', derivation: invDeriv },
-      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new EntityInventoryQuestion(PageSize.of(5)),
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new EntityInventoryQuestion(PageSize.of(1)),
     }));
-    expect(invRes.answers).toHaveLength(2);
-    expect(invRes.receipt).toMatchObject({ status: 'completed' });
+    expect(invRes.answers).toHaveLength(1);
+    expect(invRes.receipt).toBeInstanceOf(CompletedObservationReceipt);
+    if (!(invRes.receipt instanceof CompletedObservationReceipt) || !(invRes.receipt.coverage instanceof ContinuedCoverage)) {
+      throw new Error('expected continued inventory page');
+    }
+
+    // R-5: Resume page 2 using continuation without re-resolving target!
+    const invPage2 = await drain(await invExec.read({
+      target: { kind: 'verified', derivation: invDeriv },
+      observer: OBSERVER, purpose: PURPOSE, budget: null,
+      question: new EntityInventoryQuestion(PageSize.of(1)),
+      continuation: invRes.receipt.coverage.continuation,
+    }));
+    expect(invPage2.answers).toHaveLength(1);
+    expect(invPage2.receipt).toMatchObject({ status: 'completed', aggregate: { records: 3 } });
+
+    // R-5: Unknown continuation and binding-mismatch continuation refuse with spent accounting, and denied resume releases pin.
+    expect((await drain(await invExec.read({
+      target: { kind: 'verified', derivation: invDeriv },
+      observer: OBSERVER, purpose: PURPOSE, budget: null,
+      question: new EntityInventoryQuestion(PageSize.of(1)),
+      continuation: new PageContinuation(),
+    }))).receipt).toMatchObject({ status: 'refused' });
+
+    const pageForMismatch = await drain(await invExec.read({
+      target: { kind: 'verified', derivation: invDeriv },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new EntityInventoryQuestion(PageSize.of(1)),
+    }));
+    if (!(pageForMismatch.receipt instanceof CompletedObservationReceipt) || !(pageForMismatch.receipt.coverage instanceof ContinuedCoverage)) {
+      throw new Error('expected continued page');
+    }
+    expect((await drain(await invExec.read({
+      target: { kind: 'verified', derivation: invDeriv },
+      observer: ObserverIdentity.of('person', 'other'), purpose: PURPOSE, budget: null,
+      question: new EntityInventoryQuestion(PageSize.of(1)),
+      continuation: pageForMismatch.receipt.coverage.continuation,
+    }))).receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+
+    const denyAccess = accessPort(GRANT);
+    const denySpy = vi.spyOn(denyAccess, 'authorizeRead')
+      .mockResolvedValueOnce(GRANT)
+      .mockResolvedValueOnce(new WarpAccessDenied('revoked'));
+    const revokingExec = new HistoricalConeReadExecutor({
+      graph: LANE, store: invStore, access: denyAccess,
+      resolver: new HistoricalBasisResolver({ lane: LANE, store: invStore }),
+      createId: (namespace, parts) => Promise.resolve([namespace, ...parts].join(':')),
+    });
+    const firstRev = await drain(await revokingExec.read({
+      target: { kind: 'verified', derivation: invDeriv },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new EntityInventoryQuestion(PageSize.of(1)),
+    }));
+    if (!(firstRev.receipt instanceof CompletedObservationReceipt) || !(firstRev.receipt.coverage instanceof ContinuedCoverage)) {
+      throw new Error('expected continued page');
+    }
+    expect((await drain(await revokingExec.read({
+      target: { kind: 'verified', derivation: invDeriv },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new EntityInventoryQuestion(PageSize.of(1)),
+      continuation: firstRev.receipt.coverage.continuation,
+    }))).receipt).toMatchObject({ status: 'refused', cause: 'access-denied: revoked' });
+    denySpy.mockRestore();
+
+    // Unseen defect on a resumed historical page invokes reportDefect.
+    const pageForDefect = await drain(await invExec.read({
+      target: { kind: 'verified', derivation: invDeriv },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new EntityInventoryQuestion(PageSize.of(1)),
+    }));
+    if (!(pageForDefect.receipt instanceof CompletedObservationReceipt) || !(pageForDefect.receipt.coverage instanceof ContinuedCoverage)) {
+      throw new Error('expected continued page');
+    }
+    vi.spyOn(invStore, 'readRecords').mockRejectedValueOnce(new Error('resumed defect'));
+    const defectResumed = await invExec.read({
+      target: { kind: 'verified', derivation: invDeriv },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new EntityInventoryQuestion(PageSize.of(1)),
+      continuation: pageForDefect.receipt.coverage.continuation,
+    });
+    expect(await defectResumed.receipt).toMatchObject({ status: 'failed', cause: 'observation-failed' });
 
     const byVerified = await drain(await executor.read({
       target: { kind: 'verified', derivation: h1 },

@@ -22,6 +22,7 @@ import WarpReadGrant from '../../api/WarpReadGrant.ts';
 import WarpTraversalReadGrant from '../../api/WarpTraversalReadGrant.ts';
 import WarpReadRequest from '../../api/WarpReadRequest.ts';
 import WarpAccessDenied from '../../api/WarpAccessDenied.ts';
+import InvalidWriterRefNamespaceError from '../../errors/InvalidWriterRefNamespaceError.ts';
 import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import TraversalApertureError from '../../errors/TraversalApertureError.ts';
 import WarpReadGrantError from '../../errors/WarpReadGrantError.ts';
@@ -226,15 +227,13 @@ export default class ConeReadExecutor {
   }
 
   async #captureBasis(receipt: ObservationReceipts): Promise<TraversalCapture | OpticReceipt> {
-    if (this.#captureTraversal === null) {
-      return receipt.failed(CAPTURE_UNAVAILABLE);
-    }
+    if (this.#captureTraversal === null) { return receipt.failed(CAPTURE_UNAVAILABLE); }
     try {
       return await this.#captureTraversal();
     } catch (error) {
-      const cause = error instanceof Error ? readOperationalFailure(error, 'opening') : null;
+      const cause = error instanceof Error ? captureFailureCause(error) : null;
       if (cause === null) { throw error; }
-      return receipt.failed(CAPTURE_UNAVAILABLE);
+      return receipt.failed(cause);
     }
   }
 
@@ -480,6 +479,11 @@ async function retentionBasis(cone: ConeLaneBasis, capture: CapturedConeBasis | 
 
 async function resolveTraversalCapture(capture: TraversalCapture | null): Promise<CapturedConeBasis | null> {
   return capture instanceof StrandTraversalCapture ? await capture.resolve() : capture;
+}
+
+function captureFailureCause(error: Error): string | null {
+  if (readOperationalFailure(error, 'opening') === null) { return null; }
+  return error instanceof InvalidWriterRefNamespaceError ? error.code : CAPTURE_UNAVAILABLE;
 }
 
 function readingFailure(error: Error, receipts: ObservationReceipts): OpticReceipt {

@@ -7,8 +7,10 @@ import Plumbing from '@git-stunts/plumbing';
 import DerivedBasisRebuildRequiredError from '../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import SavedOwnedReferenceMark from '../../../../src/domain/services/SavedOwnedReferenceMark.ts';
+import EntityInventoryQuestion from '../../../../src/domain/api/EntityInventoryQuestion.ts';
 import NodeQuestion from '../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../src/domain/api/ObserverIdentity.ts';
+import PageSize from '../../../../src/domain/api/PageSize.ts';
 import Purpose from '../../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../../src/domain/api/ReadBudget.ts';
 import WarpReadGrant from '../../../../src/domain/api/WarpReadGrant.ts';
@@ -335,6 +337,23 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
         custody: { resolve: async () => { throw new Error('unused'); } },
       });
       expect((await withCustody.historicalBasis.fromDerivationId('d1')).revision).toBe(derived.revision);
+
+      // R-5: openHistoricalReader forwards optional createId and openContent into HistoricalConeReadExecutor.
+      const configuredReader = withCustody.openHistoricalReader(
+        { authorizeRead: async () => new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 4, bytes: 4096, work: 4 }) }) },
+        {
+          createId: (ns, parts) => Promise.resolve([ns, ...parts].join(':')),
+          openContent: () => { throw new Error('unused content'); },
+        },
+      );
+      const invObs = await configuredReader.read({
+        target: { kind: 'derivation', derivationId: 'd1' },
+        observer: ObserverIdentity.of('person', 'reader'),
+        purpose: Purpose.of('tasks', 'display', 1),
+        budget: null,
+        question: new EntityInventoryQuestion(PageSize.of(2)),
+      });
+      expect(await invObs.receipt).toMatchObject({ status: 'completed', records: 0 });
 
       // Anchoring identical revision is idempotent; anchoring a different revision fails with E_DERIVATION_REF_EXISTS.
       expect(await services.store.anchorDerivation(LANE, 'd1', derived.stored)).toBe(buildConeDerivationRef(LANE, 'd1'));

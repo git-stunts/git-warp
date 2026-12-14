@@ -10,20 +10,30 @@ import NodePropertyQuestion from '../../../src/domain/api/NodePropertyQuestion.t
 import NodeQuestion from '../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../../../src/domain/api/OpticObservation.ts';
+import PageSize from '../../../src/domain/api/PageSize.ts';
 import Purpose from '../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../src/domain/api/ReadBudget.ts';
+import TraversalAperture from '../../../src/domain/api/TraversalAperture.ts';
+import TraversalQuestion from '../../../src/domain/api/TraversalQuestion.ts';
 import WarpAccessDenied from '../../../src/domain/api/WarpAccessDenied.ts';
 import WarpReadGrant from '../../../src/domain/api/WarpReadGrant.ts';
+import WarpTraversalReadGrant from '../../../src/domain/api/WarpTraversalReadGrant.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import { E_HISTORICAL_BASIS_UNAVAILABLE } from '../../../src/domain/errors/HistoricalBasisUnavailableError.ts';
 import { E_INVALID_WRITER_REF_NAMESPACE } from '../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
 import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../src/domain/errors/RecoveryBudgetError.ts';
+import CapturedConeBasis from '../../../src/domain/services/cone/CapturedConeBasis.ts';
+import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeIngest from '../../../src/domain/services/cone/ConeIngest.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import type ConeRecoveryObstruction from '../../../src/domain/services/cone/ConeRecoveryObstruction.ts';
 import { E_WRITER_REF_DELETED } from '../../../src/domain/services/cone/ConeWriterDeletedObstruction.ts';
 import type ConeWriterDivergedObstruction from '../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../../src/domain/services/cone/ConeWriterPatches.ts';
+import LaneConeScope from '../../../src/domain/services/cone/LaneConeScope.ts';
+import { E_DERIVATION_CAUSAL_GAP } from '../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
 import { E_DERIVATION_DOT_REFUTED } from '../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
+import nodeCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
 import FrontierDerivationService from '../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import HistoricalBasisResolver from '../../../src/domain/services/cone/recovery/HistoricalBasisResolver.ts';
 import WitnessedFrontierDerivation from '../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
@@ -180,9 +190,9 @@ function observedFrom(entries: readonly PatchEntry[]): ObservedWriteFrontier {
   );
 }
 
-function accessOf(decision: WarpReadGrant | WarpAccessDenied): WarpAccessPort {
+function accessOf(decision: WarpReadGrant | WarpTraversalReadGrant | WarpAccessDenied): WarpAccessPort {
   return new (class extends WarpAccessPort {
-    override authorizeRead(): Promise<WarpReadGrant | WarpAccessDenied> { return Promise.resolve(decision); }
+    override authorizeRead(): Promise<WarpReadGrant | WarpTraversalReadGrant | WarpAccessDenied> { return Promise.resolve(decision); }
     override authorizeWrite(): Promise<WarpAccessDenied> { return Promise.resolve(new WarpAccessDenied('read-only')); }
   })();
 }
@@ -535,5 +545,105 @@ describe('Current-read acquisition and O(1) historical resolution on real Git (#
     expect(listRefsSpy).not.toHaveBeenCalled();
     expect(repo.feed.tipScans).toBe(0);
     expect(repo.feed.patchesDecoded).toBe(0);
+
+    // M-A-6: Real-Git missing revision OID on HistoricalBasisResolver fails closed with E_HISTORICAL_BASIS_UNAVAILABLE.
+    await expect(resolver.fromRevision('0'.repeat(40))).rejects.toMatchObject({ code: E_HISTORICAL_BASIS_UNAVAILABLE });
+    expect((await drain(await historicalExec.read({
+      target: { kind: 'revision', revision: '0'.repeat(40) },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:1'),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_HISTORICAL_BASIS_UNAVAILABLE, records: 0, bytes: 0 });
+  }, CASE_TIMEOUT_MS);
+
+  it('graduates real-Git adversarial probes M-A-1..M-A-5 (cold-start delta gaps/refuted dots, empty-repo race, cross-attempt deletion, traversal capture)', async () => {
+    // M-A-1: Existing cone/head + torn-causal-gap delta -> E_DERIVATION_CAUSAL_GAP, cone/head unchanged, records: 0, bytes: 0.
+    const r1 = await createRepo();
+    await appendPatch(r1, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await new ConeIngest({ store: r1.store, feed: r1.feed, scope: new LaneConeScope(LANE) }).advance();
+    const head1 = await r1.store.readBasis(ConeBasisHead.forLane(LANE));
+    await appendPatch(r1, new Patch({ writer: 'bob', lamport: 2, context: { alice: 2, bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    const exec1 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(GRANT),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: r1.store, feed: r1.feed }),
+      acquisitionGuard: { maxAttempts: 2 },
+    });
+    expect((await drain(await exec1.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: E_DERIVATION_CAUSAL_GAP, records: 0, bytes: 0 });
+    expect((await r1.store.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(head1?.revision);
+
+    // M-A-2: Existing cone/head + positively-refuted dot delta -> E_DERIVATION_DOT_REFUTED, cone/head unchanged, records: 0, bytes: 0.
+    const r2 = await createRepo();
+    await appendPatch(r2, new Patch({ writer: 'alice', lamport: 1, context: { alice: 2 }, ops: [new NodeAdd('n1', new Dot('alice', 2))] }));
+    await new ConeIngest({ store: r2.store, feed: r2.feed, scope: new LaneConeScope(LANE) }).advance();
+    const head2 = await r2.store.readBasis(ConeBasisHead.forLane(LANE));
+    await appendPatch(r2, new Patch({ writer: 'bob', lamport: 2, context: { alice: 2 }, ops: [new NodeRemove('n1', ['alice:1'])] }));
+    const exec2 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(GRANT),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: r2.store, feed: r2.feed }),
+    });
+    expect((await drain(await exec2.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: E_DERIVATION_DOT_REFUTED, records: 0, bytes: 0 });
+    expect((await r2.store.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(head2?.revision);
+
+    // M-A-3: Empty repo T_1={} races T_2={bob: torn} -> Retry Attempt 2 catches E_DERIVATION_CAUSAL_GAP, cone/head stays null.
+    const r3 = await createRepo();
+    r3.feed.onAfterTipScan = async (scan) => {
+      if (scan === 1) {
+        await appendPatch(r3, new Patch({ writer: 'bob', lamport: 2, context: { alice: 1, bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+      }
+    };
+    const exec3 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(GRANT),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: r3.store, feed: r3.feed }),
+      acquisitionGuard: { maxAttempts: 2 },
+    });
+    expect((await drain(await exec3.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n2') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: E_DERIVATION_CAUSAL_GAP, records: 0, bytes: 0 });
+    expect(await r3.store.readBasis(ConeBasisHead.forLane(LANE))).toBeNull();
+
+    // M-A-4: Attempt 1 T_2 sees dave, deleted before Attempt 2 T_1 -> E_WRITER_REF_DELETED.
+    const r4 = await createRepo();
+    await appendPatch(r4, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    r4.feed.onAfterTipScan = async (scan) => {
+      if (scan === 1) {
+        await appendPatch(r4, new Patch({ writer: 'dave', lamport: 1, context: { dave: 1 }, ops: [new NodeAdd('n2', new Dot('dave', 1))] }));
+      } else if (scan === 2) {
+        await r4.history.deleteRef(buildWriterRef(LANE, 'dave'));
+      }
+    };
+    const exec4 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(GRANT),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: r4.store, feed: r4.feed }),
+    });
+    expect((await drain(await exec4.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: E_WRITER_REF_DELETED, records: 0, bytes: 0 });
+
+    // M-A-5a & M-A-5b: Traversal with malformed writers/nested/bad -> E_INVALID_WRITER_REF_NAMESPACE;
+    // worldline traversal after deleting bob -> E_WRITER_REF_DELETED.
+    const r5 = await createRepo();
+    const a5 = await appendPatch(r5, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await appendPatch(r5, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    const cone5 = ConeLaneBasis.ofLane({ lane: LANE, store: r5.store, feed: r5.feed });
+    await cone5.advance();
+    const aperture = TraversalAperture.of({ origin: 'n1', maxDepth: 1 });
+    const travGrant = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture });
+
+    await r5.history.updateRef(`refs/warp/${LANE}/writers/nested/bad`, a5.sha);
+    const exec5a = new ConeReadExecutor({
+      graph: LANE, access: accessOf(travGrant), cone: async () => cone5,
+      captureTraversal: async () => await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: await r5.feed.writerTips(LANE) }),
+    });
+    expect((await drain(await exec5a.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_INVALID_WRITER_REF_NAMESPACE, records: 0, bytes: 0 });
+
+    await r5.history.deleteRef(`refs/warp/${LANE}/writers/nested/bad`);
+    await r5.history.deleteRef(buildWriterRef(LANE, 'bob'));
+    const exec5b = new ConeReadExecutor({
+      graph: LANE, access: accessOf(travGrant), cone: async () => cone5,
+      captureTraversal: async () => await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: await r5.feed.writerTips(LANE) }),
+    });
+    expect((await drain(await exec5b.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_WRITER_REF_DELETED, records: 0, bytes: 0 });
   }, CASE_TIMEOUT_MS);
 });

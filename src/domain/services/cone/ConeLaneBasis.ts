@@ -14,12 +14,14 @@ import type ConeIngestOutcome from './ConeIngestOutcome.ts';
 import ConeObstruction from './ConeObstruction.ts';
 import ConeReader from './ConeReader.ts';
 import type ConeTipSource from './ConeTipSource.ts';
+import ConeWriterDeletedObstruction from './ConeWriterDeletedObstruction.ts';
 import LaneConeScope from './LaneConeScope.ts';
 import StrandBaseConeScope from './StrandBaseConeScope.ts';
 import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
 import type { AcquisitionAndExtensionGuardOptions } from './recovery/AcquisitionAndExtensionGuard.ts';
 import CurrentObservationAcquirer from './recovery/CurrentObservationAcquirer.ts';
+import { firstMissingFrontierWriter } from './recovery/CurrentObservationDeltaFold.ts';
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
@@ -41,6 +43,7 @@ export default class ConeLaneBasis {
   readonly lane: string;
   readonly reader: ConeReader;
   readonly #store: ConeRecordStorePort;
+  readonly #scope: ConeBasisScope;
   readonly #ingest: ConeIngest;
   readonly #acquirer: CurrentObservationAcquirer;
   readonly #head: ConeBasisHead;
@@ -49,6 +52,7 @@ export default class ConeLaneBasis {
     this.lane = options.scope.head.lane;
     this.reader = new ConeReader(options.store);
     this.#store = options.store;
+    this.#scope = options.scope;
     this.#head = options.scope.head;
     const shared = {
       store: options.store, feed: options.feed, scope: options.scope,
@@ -111,9 +115,31 @@ export default class ConeLaneBasis {
     return basis instanceof ConeObstruction ? basis : await this.#store.storeBasis(basis);
   }
 
-  /** Advances to a traversal's captured metadata without refreshing its tips. */
+  /** Advances to a traversal's captured metadata without refreshing its tips; refuses worldline writer deletion (#1484). */
   async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
+    const deleted = await this.#capturedWorldlineWriterDeleted(capture);
+    if (deleted !== null) {
+      return deleted;
+    }
     return await this.#ingest.advanceCaptured(capture);
+  }
+
+  async #capturedWorldlineWriterDeleted(capture: CapturedConeBasis): Promise<ConeWriterDeletedObstruction | null> {
+    if (!(this.#scope instanceof LaneConeScope)) {
+      return null;
+    }
+    const tips = capture.writerTips();
+    const missing = await this.#missingCapturedSeedWriter(capture.seedRevision, tips)
+      ?? firstMissingFrontierWriter((await this.#store.readBasis(this.#head))?.basis.frontier, tips);
+    return missing === null ? null : new ConeWriterDeletedObstruction(this.lane, missing);
+  }
+
+  async #missingCapturedSeedWriter(seedRevision: string | null, tips: ReadonlyMap<string, string>): Promise<string | null> {
+    if (seedRevision === null) {
+      return null;
+    }
+    const seed = await this.#store.readBasisAt(this.#head, seedRevision);
+    return firstMissingFrontierWriter(seed.basis.frontier, tips);
   }
 
   /**

@@ -518,4 +518,94 @@ describe('CurrentObservationAcquirer', () => {
     extFeed.diverged.add('alice');
     expect(await extAcquirer.acquire()).toBeInstanceOf(ConeWriterDivergedObstruction);
   });
+
+  it('guards M-A-3 empty-repo race, M-A-4 cross-attempt writer deletion, R-4 monotone cached witness, and strand retry state', async () => {
+    // M-A-3: Empty repo where T_1 = {} races T_2 = { bob: torn } -> Attempt 2 runs witnessed genesis verification and fails with E_DERIVATION_CAUSAL_GAP.
+    const emptyStore = new InMemoryConeRecordStore();
+    const emptyFeed = new MemoryConeFeed(LANE);
+    const tornBob = pushPatch(emptyFeed, new Patch({
+      writer: 'bob', lamport: 2, context: { alice: 1, bob: 1 },
+      ops: [new NodeAdd('n2', new Dot('bob', 1))],
+    }));
+    let scanM3 = 0;
+    vi.spyOn(emptyFeed, 'writerTips').mockImplementation(async () => (++scanM3 === 1 ? new Map() : new Map([['bob', tornBob.sha]])));
+    const acquirerM3 = new CurrentObservationAcquirer({ store: emptyStore, feed: emptyFeed, scope: new LaneConeScope(LANE) });
+    await expect(acquirerM3.acquire({ maxAttempts: 2 })).rejects.toMatchObject({ code: E_DERIVATION_CAUSAL_GAP });
+    expect(await emptyStore.readBasis(ConeBasisHead.forLane(LANE))).toBeNull();
+
+    // M-A-4: Attempt 1 T_2 observes dave; dave is deleted before Attempt 2 T_1 -> immediate E_WRITER_REF_DELETED.
+    const m4Store = new InMemoryConeRecordStore();
+    const m4Feed = new MemoryConeFeed(LANE);
+    const a1 = pushPatch(m4Feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const d1 = pushPatch(m4Feed, new Patch({ writer: 'dave', lamport: 1, context: { dave: 1 }, ops: [new NodeAdd('n2', new Dot('dave', 1))] }));
+    let scanM4 = 0;
+    vi.spyOn(m4Feed, 'writerTips').mockImplementation(async () => {
+      scanM4 += 1;
+      if (scanM4 === 1) { return new Map([['alice', a1.sha]]); }
+      if (scanM4 === 2) { return new Map([['alice', a1.sha], ['dave', d1.sha]]); }
+      return new Map([['alice', a1.sha]]);
+    });
+    const m4Outcome = await new CurrentObservationAcquirer({ store: m4Store, feed: m4Feed, scope: new LaneConeScope(LANE) }).acquire();
+    expect(m4Outcome).toBeInstanceOf(ConeWriterDeletedObstruction);
+    if (m4Outcome instanceof ConeWriterDeletedObstruction) {
+      expect(m4Outcome.writerId).toBe('dave');
+    }
+
+    // R-4: Overlapping concurrent acquire() calls never regress #cachedWitness to an older lamport.
+    const r4Store = new InMemoryConeRecordStore();
+    const r4Feed = new MemoryConeFeed(LANE);
+    const r1 = pushPatch(r4Feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const r2 = pushPatch(r4Feed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    const r4Acquirer = new CurrentObservationAcquirer({ store: r4Store, feed: r4Feed, scope: new LaneConeScope(LANE) });
+    let notifyParked!: () => void;
+    const parked = new Promise<void>((resolve) => { notifyParked = resolve; });
+    let releaseSlow!: () => void;
+    const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve; });
+    let r4Call = 0;
+    vi.spyOn(r4Feed, 'writerTips').mockImplementation(async () => {
+      r4Call += 1;
+      if (r4Call === 1) { return new Map([['alice', r1.sha]]); }
+      if (r4Call === 2) { notifyParked(); await slowGate; return new Map([['alice', r1.sha]]); }
+      return new Map([['alice', r2.sha]]);
+    });
+    const slowAcquire = r4Acquirer.acquire();
+    await parked;
+    const fast = await r4Acquirer.acquire();
+    releaseSlow();
+    await slowAcquire;
+    expect(fast).not.toBeInstanceOf(ConeObstruction);
+    // Subsequent acquire sees cached witness stayed at r2 (zero patchesAfter calls!).
+    r4Feed.ranges.length = 0;
+    const afterRace = await r4Acquirer.acquire();
+    expect(afterRace).not.toBeInstanceOf(ConeObstruction);
+    expect(r4Feed.ranges).toEqual([]);
+
+    // Non-worldline StrandConeScope retries sample-stale keeping workingBasis in state.
+    const sStore = new InMemoryConeRecordStore();
+    const sFeed = new MemoryConeFeed(LANE);
+    const s1 = pushPatch(sFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const s2 = pushPatch(sFeed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    const strandId = 'c'.repeat(64);
+    const baseCone = ConeLaneBasis.ofStrandBase({ store: sStore, feed: sFeed, lane: LANE, strandId, baseFrontier: new Map([['alice', s1.sha]]) });
+    let sPass = 0;
+    const tipSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> {
+        sPass += 1;
+        return sPass === 1 ? new Map([['alice', s1.sha]]) : new Map([['alice', s2.sha]]);
+      }
+    })();
+    const strandScope = new StrandConeScope({ lane: LANE, strandId, tips: tipSource, base: baseCone });
+    const strandAcquired = await new CurrentObservationAcquirer({ store: sStore, feed: sFeed, scope: strandScope }).acquire();
+    expect(strandAcquired).not.toBeInstanceOf(ConeObstruction);
+
+    // Diverged writer on strand scope returns ConeWriterDivergedObstruction via foldAcquisitionDelta.
+    const s3 = pushPatch(sFeed, new Patch({ writer: 'alice', lamport: 3, context: { alice: 3 }, ops: [new NodeAdd('n3', new Dot('alice', 3))] }));
+    sFeed.diverged.add('alice');
+    const divergedStrand = new StrandConeScope({
+      lane: LANE, strandId, base: baseCone,
+      tips: new (class extends ConeTipSource { override async tips() { return new Map([['alice', s3.sha]]); } })(),
+    });
+    expect(await new CurrentObservationAcquirer({ store: sStore, feed: sFeed, scope: divergedStrand }).acquire())
+      .toBeInstanceOf(ConeWriterDivergedObstruction);
+  });
 });

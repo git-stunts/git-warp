@@ -7,6 +7,8 @@ import type ObserverIdentity from '../../api/ObserverIdentity.ts';
 import OpticObservation, { type OpticExecution } from '../../api/OpticObservation.ts';
 import OpticReceipt from '../../api/OpticReceipt.ts';
 import type OpticQuestion from '../../api/OpticQuestion.ts';
+import type PageContinuation from '../../api/PageContinuation.ts';
+import PagedOpticQuestion from '../../api/PagedOpticQuestion.ts';
 import type Purpose from '../../api/Purpose.ts';
 import ReadAccounting from '../../api/ReadAccounting.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
@@ -37,6 +39,8 @@ import EdgesAroundRule from './EdgesAroundRule.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
 import PagerSession from './PagerSession.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
+import ReadPageRefusal from './ReadPageRefusal.ts';
+import type ReadPageSession from './ReadPageSession.ts';
 import ReadPageSessions from './ReadPageSessions.ts';
 import readQuestionTarget from './ReadQuestionTarget.ts';
 import reportUnseenReadDefect from './reportUnseenReadDefect.ts';
@@ -59,6 +63,7 @@ export type HistoricalConeReadRequest = Readonly<{
   readonly purpose: Purpose;
   readonly budget: ReadBudget | null;
   readonly question: OpticQuestion;
+  readonly continuation?: PageContinuation | null;
   readonly onSettled?: () => void;
 }>;
 
@@ -112,16 +117,68 @@ export default class HistoricalConeReadExecutor {
     }
     const request = this.#buildRequest(asked, question);
     const receipt = new ObservationReceipts(request);
-    const grant = await this.#authorize(request, receipt);
+    const resumed = await this.#resumed(asked.continuation ?? null, request);
+    if (resumed instanceof ReadPageRefusal) {
+      return new OpticObservation(receipt.refused(resumed.cause, resumed.spent), onSettled);
+    }
+    const grant = await this.#grantPage(request, receipt, resumed);
     if (grant instanceof OpticReceipt) {
       return new OpticObservation(grant, onSettled);
     }
+    return await this.#runGranted({ asked, question, request, receipt, grant, resumed });
+  }
+
+  async #runGranted(run: Readonly<{
+    readonly asked: HistoricalConeReadRequest;
+    readonly question: HistoricalQuestion;
+    readonly request: WarpReadRequest;
+    readonly receipt: ObservationReceipts;
+    readonly grant: WarpReadGrant;
+    readonly resumed: ReadPageSession | null;
+  }>): Promise<OpticObservation> {
+    const { asked, question, request, receipt, grant, resumed } = run;
+    if (resumed !== null && question instanceof PagedOpticQuestion) {
+      const reportDefect = (error: Error) => { reportUnseenReadDefect(this.#logger, resumed.request, error); };
+      const execution = resumed.execution({
+        pageSize: question.pageSize, grant: grant.budget, sessions: this.#sessions, receipt, reportDefect,
+      });
+      return new OpticObservation(execution, asked.onSettled);
+    }
     const basis = await this.#resolveBasis(asked.target, receipt);
     if (basis instanceof OpticReceipt) {
-      return new OpticObservation(basis, onSettled);
+      return new OpticObservation(basis, asked.onSettled);
     }
     const execution = await this.#execute({ question, request, grant, receipt, basis });
-    return new OpticObservation(execution, onSettled);
+    return new OpticObservation(execution, asked.onSettled);
+  }
+
+  async #resumed(continuation: PageContinuation | null, request: WarpReadRequest): Promise<ReadPageSession | ReadPageRefusal | null> {
+    if (continuation === null) {
+      return null;
+    }
+    const session = this.#sessions.take(continuation);
+    if (session instanceof ReadPageRefusal || session.binds(request)) {
+      return session;
+    }
+    await session.releasePin(this.#sessions);
+    return new ReadPageRefusal('continuation-binding-mismatch', session.spent);
+  }
+
+  async #grantPage(
+    request: WarpReadRequest,
+    receipt: ObservationReceipts,
+    resumed: ReadPageSession | null,
+  ): Promise<WarpReadGrant | OpticReceipt> {
+    let granted = false;
+    try {
+      const grant = await this.#authorize(request, receipt, resumed?.spent);
+      granted = !(grant instanceof OpticReceipt);
+      return grant;
+    } finally {
+      if (!granted) {
+        await resumed?.releasePin(this.#sessions);
+      }
+    }
   }
 
   close(): void {
@@ -144,14 +201,18 @@ export default class HistoricalConeReadExecutor {
     });
   }
 
-  async #authorize(request: WarpReadRequest, receipt: ObservationReceipts): Promise<WarpReadGrant | OpticReceipt> {
+  async #authorize(
+    request: WarpReadRequest,
+    receipt: ObservationReceipts,
+    spent?: ReadAccounting,
+  ): Promise<WarpReadGrant | OpticReceipt> {
     const decision = await this.#access.authorizeRead(request);
     if (decision instanceof WarpAccessDenied) {
-      return receipt.refused(`access-denied: ${decision.cause}`);
+      return receipt.refused(`access-denied: ${decision.cause}`, spent);
     }
     return decision instanceof WarpReadGrant
       ? decision
-      : receipt.refused('access-denied: the access boundary gave no grant');
+      : receipt.refused('access-denied: the access boundary gave no grant', spent);
   }
 
   async #resolveBasis(target: HistoricalReadTarget, receipt: ObservationReceipts): Promise<ConeBasis | OpticReceipt> {
