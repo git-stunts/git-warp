@@ -232,7 +232,9 @@ describe('ConeReadExecutor authorizes the whole traversal aperture', () => {
 
   it('reports an unavailable basis when a fold cannot reach the authorized tip', async () => {
     const store = new InMemoryConeRecordStore();
-    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: new MemoryConeFeed('graph') });
+    const feed = new MemoryConeFeed('graph');
+    feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    const basis = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
     const access = new Access();
     const capture = await CapturedConeBasis.of(new NodeCryptoAdapter(), 'graph', {
       seedRevision: null, tips: new Map([['w1', 'f'.repeat(40)]]),

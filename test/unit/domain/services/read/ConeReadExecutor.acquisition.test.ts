@@ -282,7 +282,9 @@ describe('ConeReadExecutor current-read acquisition and noninterference (#1484)'
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(1)),
     }))).receipt).toMatchObject({ status: 'failed', cause: E_INVALID_WRITER_REF_NAMESPACE, records: 0, bytes: 0 });
 
-    // 8. M-A-5b: Worldline traversal advanceCaptured refuses deleted writer (both via seedRevision and via live cone/head), while strand advanceCaptured keeps re-seeding.
+    // 8. M-A-5b & Probe 2 (M-A-8): Worldline traversal advanceCaptured refuses genuine writer deletion
+    // (seedRevision -> tips AND tips -> liveTips), while allowing a concurrent new writer advancing cone/head
+    // between captureTraversal and advanceCaptured, and strand advanceCaptured keeps re-seeding.
     const tStore = new InMemoryConeRecordStore();
     const tFeed = new MemoryConeFeed(LANE);
     const ta1 = pushPatch(tFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
@@ -291,18 +293,37 @@ describe('ConeReadExecutor current-read acquisition and noninterference (#1484)'
     await tCone.advance();
     const seededHead = await tStore.readBasis(ConeBasisHead.forLane(LANE));
     if (seededHead === null) { throw new Error('expected head'); }
-    // Capture after bob deleted: with seedRevision pointing to seededHead, AND with seedRevision null (checked against live cone/head).
+    // (a) seedRevision -> tips deletion (bob present in seedRevision, absent from captured tips).
     const capWithSeed = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: seededHead.revision, tips: new Map([['alice', ta1.sha]]) });
-    const capNoSeed = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: new Map([['alice', ta1.sha]]) });
     const capOk = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: seededHead.revision, tips: new Map([['alice', ta1.sha], ['bob', tb1.sha]]) });
     expect(await tCone.advanceCaptured(capWithSeed)).toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 'bob' });
-    expect(await tCone.advanceCaptured(capNoSeed)).toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 'bob' });
     expect(await tCone.storedCapture(capWithSeed)).toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 'bob' });
     expect(await tCone.advanceCaptured(capOk)).not.toMatchObject({ code: E_WRITER_REF_DELETED });
 
+    // (b) Probe 2 (M-A-8): concurrent new writer bob commits & advances cone/head after capture of {alice} -> MUST SUCCEED!
+    const m8Store = new InMemoryConeRecordStore();
+    const m8Feed = new MemoryConeFeed(LANE);
+    const m8a = pushPatch(m8Feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const m8Cone = ConeLaneBasis.ofLane({ lane: LANE, store: m8Store, feed: m8Feed });
+    const capBeforeBob = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: new Map([['alice', m8a.sha]]) });
+    pushPatch(m8Feed, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    await m8Cone.advance();
+    expect(await m8Cone.advanceCaptured(capBeforeBob)).not.toMatchObject({ code: E_WRITER_REF_DELETED });
+    const m8Exec = new ConeReadExecutor({
+      graph: LANE, access: accessPort(nsTravGrant), cone: async () => m8Cone,
+      captureTraversal: async () => capBeforeBob,
+    });
+    expect((await drain(await m8Exec.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(1)),
+    }))).receipt).toMatchObject({ status: 'completed' });
+
+    // (c) tips -> liveTips deletion with seedRevision: null (bob in captured tips deleted before advanceCaptured).
+    const capDeletedLive = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: new Map([['alice', ta1.sha], ['bob', tb1.sha]]) });
+    tFeed.chains.delete('bob');
+    expect(await tCone.advanceCaptured(capDeletedLive)).toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 'bob' });
     const travExec = new ConeReadExecutor({
       graph: LANE, access: accessPort(nsTravGrant), cone: async () => tCone,
-      captureTraversal: async () => capNoSeed,
+      captureTraversal: async () => capDeletedLive,
     });
     expect((await drain(await travExec.read({
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(1)),

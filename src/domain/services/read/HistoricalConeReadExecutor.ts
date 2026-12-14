@@ -18,18 +18,19 @@ import WarpReadRequest from '../../api/WarpReadRequest.ts';
 import MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
 import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import nullLogger from '../../utils/nullLogger.ts';
+import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
-import type ConeFrontier from '../cone/ConeFrontier.ts';
+import ConeFrontier from '../cone/ConeFrontier.ts';
 import ConeOwnedReferenceObstruction from '../cone/ConeOwnedReferenceObstruction.ts';
 import ConeReader from '../cone/ConeReader.ts';
 import type StoredConeBasis from '../cone/StoredConeBasis.ts';
 import type HistoricalBasisResolver from '../cone/recovery/HistoricalBasisResolver.ts';
 import type VerifiedDerivationRecord from '../cone/recovery/VerifiedDerivationRecord.ts';
-import type WitnessedFrontierDerivation from '../cone/recovery/WitnessedFrontierDerivation.ts';
+import WitnessedFrontierDerivation from '../cone/recovery/WitnessedFrontierDerivation.ts';
 import type { OpenCapturedContent } from './ConeContentReader.ts';
 import ConeExactReader, { type ExactQuestion } from './ConeExactReader.ts';
 import ConeInventoryPager from './ConeInventoryPager.ts';
@@ -97,6 +98,7 @@ export default class HistoricalConeReadExecutor {
   readonly #openContent: ((request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>) | undefined;
   readonly #logger: LoggerPort;
   readonly #sessions = new ReadPageSessions();
+  readonly #requestTargets = new WeakMap<WarpReadRequest, string>();
 
   constructor(options: HistoricalConeReadExecutorOptions) {
     this.#graph = options.graph;
@@ -116,8 +118,10 @@ export default class HistoricalConeReadExecutor {
       throw new OpticQuestionError('A historical cone read answers an exact, edges-around, or entity-inventory question');
     }
     const request = this.#buildRequest(asked, question);
+    const targetKey = canonicalHistoricalTargetKey(asked.target);
+    this.#requestTargets.set(request, targetKey);
     const receipt = new ObservationReceipts(request);
-    const resumed = await this.#resumed(asked.continuation ?? null, request);
+    const resumed = await this.#resumed(asked.continuation ?? null, request, targetKey);
     if (resumed instanceof ReadPageRefusal) {
       return new OpticObservation(receipt.refused(resumed.cause, resumed.spent), onSettled);
     }
@@ -152,12 +156,19 @@ export default class HistoricalConeReadExecutor {
     return new OpticObservation(execution, asked.onSettled);
   }
 
-  async #resumed(continuation: PageContinuation | null, request: WarpReadRequest): Promise<ReadPageSession | ReadPageRefusal | null> {
+  async #resumed(
+    continuation: PageContinuation | null,
+    request: WarpReadRequest,
+    targetKey: string,
+  ): Promise<ReadPageSession | ReadPageRefusal | null> {
     if (continuation === null) {
       return null;
     }
     const session = this.#sessions.take(continuation);
-    if (session instanceof ReadPageRefusal || session.binds(request)) {
+    if (session instanceof ReadPageRefusal) {
+      return session;
+    }
+    if (session.binds(request) && this.#requestTargets.get(session.request) === targetKey) {
       return session;
     }
     await session.releasePin(this.#sessions);
@@ -350,4 +361,43 @@ async function resolveTarget(
     return await resolver.fromDerivationId(target.derivationId);
   }
   return resolver.fromVerifiedDerivation(target.derivation, target.expectedFrontier);
+}
+
+function canonicalHistoricalTargetKey(target: HistoricalReadTarget): string {
+  if (target.kind === 'coordinate') {
+    const raw = typeof target.coordinate === 'string' ? target.coordinate : target.coordinate.toString();
+    return `coordinate:${raw}`;
+  }
+  if (target.kind === 'revision') {
+    return `revision:${target.revision}`;
+  }
+  if (target.kind === 'derivation') {
+    return `derivation:${target.derivationId}`;
+  }
+  return canonicalVerifiedTargetKey(target.derivation, target.expectedFrontier);
+}
+
+function canonicalVerifiedTargetKey(
+  derivation: VerifiedDerivationRecord | WitnessedFrontierDerivation,
+  expectedFrontier?: ConeFrontier | ReadonlyMap<string, string>,
+): string {
+  const record = derivation instanceof WitnessedFrontierDerivation ? derivation.derivation : derivation;
+  const derivationId = record.derivationId ?? '';
+  return `verified:${framePart(record.revision)}:${framePart(derivationId)}:${canonicalFrontierKey(expectedFrontier)}`;
+}
+
+function canonicalFrontierKey(expected?: ConeFrontier | ReadonlyMap<string, string>): string {
+  if (expected === undefined) {
+    return 'none';
+  }
+  const pairs = expected instanceof ConeFrontier
+    ? expected.entries().map(([writer, pos]) => `${framePart(writer)}=${framePart(pos.sha)}`)
+    : [...expected.entries()]
+      .sort(([left], [right]) => compareStrings(left, right))
+      .map(([writer, sha]) => `${framePart(writer)}=${framePart(sha)}`);
+  return `set:${pairs.join(',')}`;
+}
+
+function framePart(value: string): string {
+  return `${value.length}:${value}`;
 }

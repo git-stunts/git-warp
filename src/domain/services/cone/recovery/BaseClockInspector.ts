@@ -20,6 +20,9 @@ import ConeDotPageUnavailableObstruction from './ConeDotPageUnavailableObstructi
 import type ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import HistoricalPatchUnavailableObstruction from './HistoricalPatchUnavailableObstruction.ts';
 
+/** Bounded extra dot-page lookahead when an empty-context property-only tip hides higher minted pages (#1484). */
+const EMPTY_CONTEXT_DOT_PAGE_LOOKAHEAD = 4;
+
 /** Storage and feed context for O(1) base writer clock inspection (#1484). */
 export type BaseClockInspectionContext = Readonly<{
   readonly lane: string;
@@ -35,10 +38,22 @@ export type BaseClockInspectionInput = Readonly<{
   readonly dotMembership: ExactDotMembershipWitness;
 }>;
 
+/** Inspected base writer clocks together with the exact set of base writers inspected (#1484). */
+export type BaseClockInspectionResult = Readonly<{
+  readonly clocks: ReadonlyMap<string, number>;
+  readonly inspectedWriters: ReadonlySet<string>;
+}>;
+
 type ReferencedBaseWriter = Readonly<{
   readonly writer: string;
   readonly position: ConeWriterPosition;
   readonly counters: Set<number>;
+}>;
+
+type DotPageSpec = Readonly<{
+  readonly set: 'node' | 'edge';
+  readonly pageIndex: number;
+  readonly key: ConeRecordKey;
 }>;
 
 /**
@@ -49,19 +64,21 @@ type ReferencedBaseWriter = Readonly<{
 export async function inspectReferencedBaseClocks(
   ctx: BaseClockInspectionContext,
   input: BaseClockInspectionInput,
-): Promise<ReadonlyMap<string, number> | ConeObstruction> {
+): Promise<BaseClockInspectionResult | ConeObstruction> {
   const targets = collectNeededBaseWriters(input);
   const clocks = new Map<string, number>();
+  const inspectedWriters = new Set<string>();
   for (const target of targets) {
     const clock = await inspectOneBaseWriter(ctx, input.root, target);
     if (clock instanceof ConeObstruction) {
       return clock;
     }
+    inspectedWriters.add(target.writer);
     if (clock > 0) {
       clocks.set(target.writer, clock);
     }
   }
-  return clocks;
+  return Object.freeze({ clocks, inspectedWriters });
 }
 
 /** Classifies a non-inconsistent `ConeRecoveryObstruction` as `HistoricalPatchUnavailableObstruction`. */
@@ -88,21 +105,50 @@ async function inspectOneBaseWriter(
     return classifyRecoveryObstruction(tipEntry);
   }
   const tipClock = selfClockOfPatch(tipEntry, target.writer);
-  const pageClock = await maxOwnedDotCounterOnPages(ctx.store, root, target);
-  return pageClock instanceof ConeObstruction ? pageClock : Math.max(tipClock, pageClock);
+  return await resolveBasePageClock(ctx.store, root, { target, tipClock });
 }
 
-async function maxOwnedDotCounterOnPages(
+async function resolveBasePageClock(
   store: ConeRecordStorePort,
   root: ConeRoot,
-  target: ReferencedBaseWriter,
+  state: Readonly<{ readonly target: ReferencedBaseWriter; readonly tipClock: number }>,
 ): Promise<number | ConeDotPageUnavailableObstruction> {
-  const specs = uniqueDotPageSpecs(target.writer, target.counters);
+  const { target, tipClock } = state;
+  const pageIndices = uniquePageIndices(target.counters);
+  const pageClock = await readMaxOwnedCounter(store, root, { writer: target.writer, pageIndices });
+  if (pageClock instanceof ConeObstruction) {
+    return pageClock;
+  }
+  if (tipClock === 0 && pageClock < maxNumber(target.counters)) {
+    const lookahead = await readLookaheadCounter(store, root, { writer: target.writer, afterPage: maxNumber(pageIndices) });
+    return lookahead instanceof ConeObstruction ? lookahead : Math.max(pageClock, lookahead);
+  }
+  return Math.max(tipClock, pageClock);
+}
+
+async function readLookaheadCounter(
+  store: ConeRecordStorePort,
+  root: ConeRoot,
+  range: Readonly<{ readonly writer: string; readonly afterPage: number }>,
+): Promise<number | ConeDotPageUnavailableObstruction> {
+  const pageIndices = new Set<number>();
+  for (let offset = 1; offset <= EMPTY_CONTEXT_DOT_PAGE_LOOKAHEAD; offset += 1) {
+    pageIndices.add(range.afterPage + offset);
+  }
+  return await readMaxOwnedCounter(store, root, { writer: range.writer, pageIndices });
+}
+
+async function readMaxOwnedCounter(
+  store: ConeRecordStorePort,
+  root: ConeRoot,
+  query: Readonly<{ readonly writer: string; readonly pageIndices: ReadonlySet<number> }>,
+): Promise<number | ConeDotPageUnavailableObstruction> {
+  const specs = buildDotPageSpecs(query.writer, query.pageIndices);
   const keys = specs.map((spec) => spec.key);
   try {
     const snapshot = await store.readRecords(root, keys);
     return specs.reduce(
-      (best, spec) => Math.max(best, maxOwnedCounterOfPage(snapshot.dotPage(spec.set, target.writer, spec.pageIndex))),
+      (best, spec) => Math.max(best, maxOwnedCounterOfPage(snapshot.dotPage(spec.set, query.writer, spec.pageIndex))),
       0,
     );
   } catch (error) {
@@ -113,12 +159,12 @@ async function maxOwnedDotCounterOnPages(
   }
 }
 
-function uniqueDotPageSpecs(
-  writer: string,
-  counters: ReadonlySet<number>,
-): ReadonlyArray<Readonly<{ readonly set: 'node' | 'edge'; readonly pageIndex: number; readonly key: ConeRecordKey }>> {
-  const pages = new Set([...counters].map((counter) => ConeDotPage.pageOf(Math.max(1, counter))));
-  const specs: Array<Readonly<{ readonly set: 'node' | 'edge'; readonly pageIndex: number; readonly key: ConeRecordKey }>> = [];
+function uniquePageIndices(counters: ReadonlySet<number>): Set<number> {
+  return new Set([...counters].map((counter) => ConeDotPage.pageOf(Math.max(1, counter))));
+}
+
+function buildDotPageSpecs(writer: string, pages: ReadonlySet<number>): readonly DotPageSpec[] {
+  const specs: DotPageSpec[] = [];
   for (const pageIndex of pages) {
     specs.push({ set: 'node', pageIndex, key: ConeRecordKey.forDotPage('node', writer, pageIndex) });
     specs.push({ set: 'edge', pageIndex, key: ConeRecordKey.forDotPage('edge', writer, pageIndex) });

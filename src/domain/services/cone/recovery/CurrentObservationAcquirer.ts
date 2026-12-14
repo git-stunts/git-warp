@@ -5,7 +5,7 @@ import ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
 import ConeBasis from '../ConeBasis.ts';
 import type ConeBasisScope from '../ConeBasisScope.ts';
 import ConeContendedObstruction from '../ConeContendedObstruction.ts';
-import type ConeFrontier from '../ConeFrontier.ts';
+import ConeFrontier from '../ConeFrontier.ts';
 import ConeObstruction from '../ConeObstruction.ts';
 import ConeOwnedReferenceObstruction from '../ConeOwnedReferenceObstruction.ts';
 import ConeWriterDeletedObstruction from '../ConeWriterDeletedObstruction.ts';
@@ -16,6 +16,8 @@ import AcquisitionAndExtensionGuard, {
 } from './AcquisitionAndExtensionGuard.ts';
 import { E_DERIVATION_CAUSAL_GAP } from './CausalClosureWitness.ts';
 import {
+  type DeltaFoldContext,
+  type DeltaFoldResult,
   type DeltaFoldStart,
   firstMissingFrontierWriter,
   firstMissingObservedWriter,
@@ -31,6 +33,11 @@ import {
   E_DERIVATION_DOT_REFUTED,
 } from './DotMembershipAssessment.ts';
 import FrontierDerivationService from './FrontierDerivationService.ts';
+import {
+  extendSeededStoredDelta,
+  frontierDominatesAndAdvances,
+  type SeededWitnessState,
+} from './SeededStoredDeltaWitness.ts';
 import type WitnessedFrontierDerivation from './WitnessedFrontierDerivation.ts';
 
 /** Constructor fields for `CurrentObservationAcquirer` (#1484). */
@@ -49,19 +56,12 @@ export type AcquiredCurrentObservation = Readonly<{
 }>;
 
 type AcquisitionState = {
-  workingWitness: WitnessedFrontierDerivation | null;
+  workingSeed: SeededWitnessState | null;
   workingBasis: ConeBasis | null;
   workingStored: StoredConeBasis | null;
   readonly observedWriters: Set<string>;
   exhaustionCode: string | null;
 };
-
-type CandidateBasis = Readonly<{
-  readonly basis: ConeBasis;
-  readonly stored: StoredConeBasis | null;
-  readonly witness: WitnessedFrontierDerivation | null;
-  readonly dirty: boolean;
-}>;
 
 /**
  * Acquires a certified current-read basis via two-pass monotone bracketing
@@ -75,7 +75,7 @@ export default class CurrentObservationAcquirer {
   readonly #scope: ConeBasisScope;
   readonly #admission: ReferenceAdmissionPolicy;
   readonly #derivation: FrontierDerivationService | null;
-  #cachedWitness: WitnessedFrontierDerivation | null = null;
+  #cachedSeed: SeededWitnessState | null = null;
 
   constructor(options: CurrentObservationAcquirerOptions) {
     this.#store = options.store;
@@ -98,7 +98,7 @@ export default class CurrentObservationAcquirer {
     const guard = new AcquisitionAndExtensionGuard(options);
     const meteredFeed = guard.meterFeed(this.#feed);
     const state: AcquisitionState = {
-      workingWitness: this.#cachedWitness,
+      workingSeed: this.#cachedSeed,
       workingBasis: null,
       workingStored: null,
       observedWriters: new Set<string>(),
@@ -124,6 +124,10 @@ export default class CurrentObservationAcquirer {
 
   #lane(): string {
     return this.#scope.head.lane;
+  }
+
+  #deltaContext(meteredFeed: ConePatchFeedPort): DeltaFoldContext {
+    return { lane: this.#lane(), store: this.#store, meteredFeed, admission: this.#admission };
   }
 
   #exhaustedOutcome(attempts: number, exhaustionCode: string | null): ConeObstruction {
@@ -183,7 +187,7 @@ export default class CurrentObservationAcquirer {
     if (this.#derivation === null) {
       return null;
     }
-    const deleted = deletedWorldlineWriter(state, stored, tipsBefore);
+    const deleted = deletedWorldlineWriter({ state, cachedSeed: this.#cachedSeed, stored }, tipsBefore);
     return deleted === null ? null : new ConeWriterDeletedObstruction(this.#lane(), deleted);
   }
 
@@ -202,7 +206,7 @@ export default class CurrentObservationAcquirer {
     readonly state: AcquisitionState;
     readonly stored: StoredConeBasis | null;
     readonly tipsBefore: ReadonlyMap<string, string>;
-    readonly candidate: CandidateBasis;
+    readonly candidate: DeltaFoldResult;
   }>): Promise<AcquiredCurrentObservation | ConeObstruction | null> {
     const tipsAfter = await this.#scope.tips(args.meteredFeed);
     args.guard.chargeRefScan(tipsAfter.size);
@@ -211,8 +215,8 @@ export default class CurrentObservationAcquirer {
       return new ConeWriterDeletedObstruction(this.#lane(), vanished);
     }
     this.#recordObservedWriters(args.state, tipsAfter);
-    return args.candidate.witness !== null
-      ? await this.#certifyWitnessed({ ...args, witness: args.candidate.witness, tipsAfter })
+    return args.candidate.seed !== null
+      ? await this.#certifyWitnessed({ ...args, seed: args.candidate.seed, tipsAfter })
       : await this.#certifyUnwitnessed({ ...args, tipsAfter });
   }
 
@@ -221,9 +225,10 @@ export default class CurrentObservationAcquirer {
     readonly stored: StoredConeBasis | null;
     readonly tipsBefore: ReadonlyMap<string, string>;
     readonly tipsAfter: ReadonlyMap<string, string>;
-    readonly witness: WitnessedFrontierDerivation;
+    readonly seed: SeededWitnessState;
   }>): Promise<AcquiredCurrentObservation | null> {
-    const assessment = DerivationSupportAssessment.for(args.witness, args.tipsBefore, {
+    const { witness } = args.seed;
+    const assessment = DerivationSupportAssessment.for(witness, args.tipsBefore, {
       liveTipsAfter: args.tipsAfter,
     });
     if (assessment.dotMembership === 'positively-refuted') {
@@ -233,22 +238,18 @@ export default class CurrentObservationAcquirer {
       });
     }
     if (assessment.supportsCurrentRead) {
-      this.#updateCachedWitness(args.witness);
-      await this.#publishBestEffort(args.witness.derivation.basis, args.stored);
-      return Object.freeze({
-        basis: args.witness.derivation.basis,
-        stored: args.witness.derivation.stored,
-        witness: args.witness,
-      });
+      this.#updateCachedSeed(args.seed);
+      await this.#publishBestEffort(witness.derivation.basis, args.stored);
+      return Object.freeze({ basis: witness.derivation.basis, stored: witness.derivation.stored, witness });
     }
-    args.state.workingWitness = args.witness;
+    args.state.workingSeed = args.seed;
     args.state.exhaustionCode = witnessRetryCode(assessment);
     return null;
   }
 
-  #updateCachedWitness(candidate: WitnessedFrontierDerivation): void {
-    if (isMonotoneWitnessAdvance(this.#cachedWitness, candidate)) {
-      this.#cachedWitness = candidate;
+  #updateCachedSeed(candidate: SeededWitnessState): void {
+    if (isMonotoneWitnessAdvance(this.#cachedSeed?.witness ?? null, candidate.witness)) {
+      this.#cachedSeed = candidate;
     }
   }
 
@@ -257,7 +258,7 @@ export default class CurrentObservationAcquirer {
     readonly stored: StoredConeBasis | null;
     readonly tipsBefore: ReadonlyMap<string, string>;
     readonly tipsAfter: ReadonlyMap<string, string>;
-    readonly candidate: CandidateBasis;
+    readonly candidate: DeltaFoldResult;
   }>): Promise<AcquiredCurrentObservation | null> {
     if (!sameTips(args.tipsBefore, args.tipsAfter)) {
       if (this.#derivation === null) {
@@ -285,12 +286,12 @@ export default class CurrentObservationAcquirer {
     readonly state: AcquisitionState;
     readonly stored: StoredConeBasis | null;
     readonly tipsBefore: ReadonlyMap<string, string>;
-  }>): Promise<CandidateBasis | ConeObstruction> {
+  }>): Promise<DeltaFoldResult | ConeObstruction> {
     if (this.#derivation !== null) {
       return await this.#advanceWorldline(this.#derivation, args);
     }
     const start = await this.#resolveScopeStart(args.state, args.stored, args.tipsBefore);
-    return start instanceof ConeObstruction ? start : await this.#foldScopeDelta(args.meteredFeed, start, args.tipsBefore);
+    return start instanceof ConeObstruction ? start : await foldAcquisitionDelta(this.#deltaContext(args.meteredFeed), start, args.tipsBefore);
   }
 
   async #advanceWorldline(
@@ -302,22 +303,18 @@ export default class CurrentObservationAcquirer {
       readonly stored: StoredConeBasis | null;
       readonly tipsBefore: ReadonlyMap<string, string>;
     }>,
-  ): Promise<CandidateBasis | ConeObstruction> {
-    if (args.state.workingWitness !== null) {
-      return await extendWitnessCandidate(derivation, {
-        predecessor: args.state.workingWitness,
+  ): Promise<DeltaFoldResult | ConeObstruction> {
+    const ctx = this.#deltaContext(args.meteredFeed);
+    if (args.state.workingSeed !== null && !shouldAdoptStoredHead(args.stored, args.state.workingSeed)) {
+      return await extendSeedCandidate(derivation, ctx, {
+        seed: args.state.workingSeed,
         tipsBefore: args.tipsBefore,
         guard: args.guard,
       });
     }
-    if (args.stored === null) {
-      return await verifyEmptyWorldline(derivation, args.tipsBefore, args.guard);
-    }
-    return await foldAndWitnessStoredDelta(
-      { lane: this.#lane(), store: this.#store, meteredFeed: args.meteredFeed, admission: this.#admission },
-      args.stored,
-      args.tipsBefore,
-    );
+    return args.stored === null
+      ? await verifyEmptyWorldline(derivation, args.tipsBefore, args.guard)
+      : await foldAndWitnessStoredDelta(ctx, args.stored, args.tipsBefore);
   }
 
   async #resolveScopeStart(
@@ -334,59 +331,59 @@ export default class CurrentObservationAcquirer {
       ? seed
       : { baseBasis: seed, baseStored: null, reseeded: existing !== null };
   }
-
-  async #foldScopeDelta(
-    meteredFeed: ConePatchFeedPort,
-    start: DeltaFoldStart,
-    tipsBefore: ReadonlyMap<string, string>,
-  ): Promise<CandidateBasis | ConeObstruction> {
-    return await foldAcquisitionDelta(
-      { lane: this.#lane(), store: this.#store, meteredFeed, admission: this.#admission },
-      start,
-      tipsBefore,
-    );
-  }
 }
 
-async function extendWitnessCandidate(
+function shouldAdoptStoredHead(stored: StoredConeBasis | null, workingSeed: SeededWitnessState): boolean {
+  return stored !== null && frontierDominatesAndAdvances(stored.basis.frontier, workingSeed.witness.derivation.frontier);
+}
+
+async function extendSeedCandidate(
   derivation: FrontierDerivationService,
+  ctx: DeltaFoldContext,
   args: Readonly<{
-    readonly predecessor: WitnessedFrontierDerivation;
+    readonly seed: SeededWitnessState;
     readonly tipsBefore: ReadonlyMap<string, string>;
     readonly guard: AcquisitionAndExtensionGuard;
   }>,
-): Promise<CandidateBasis | ConeObstruction> {
-  if (frontierMatchesTips(args.predecessor.derivation.frontier, args.tipsBefore)) {
-    return witnessedCandidate(args.predecessor);
+): Promise<DeltaFoldResult | ConeObstruction> {
+  if (frontierMatchesTips(args.seed.witness.derivation.frontier, args.tipsBefore)) {
+    return witnessedCandidate(args.seed);
+  }
+  if (args.seed.uninspectedBaseFrontier.writerCount > 0) {
+    return await extendSeededStoredDelta(ctx, args.seed, args.tipsBefore);
   }
   const extended = await derivation.extendCoverage({
-    predecessor: args.predecessor,
+    predecessor: args.seed.witness,
     frontier: args.tipsBefore,
     budget: args.guard.recoveryBudgetOptions(),
   });
-  return extended instanceof ConeObstruction ? extended : witnessedCandidate(extended);
+  return extended instanceof ConeObstruction ? extended : witnessedCandidate(genesisSeed(extended));
 }
 
 async function verifyEmptyWorldline(
   derivation: FrontierDerivationService,
   tipsBefore: ReadonlyMap<string, string>,
   guard: AcquisitionAndExtensionGuard,
-): Promise<CandidateBasis | ConeObstruction> {
+): Promise<DeltaFoldResult | ConeObstruction> {
   if (tipsBefore.size === 0) {
-    return { basis: ConeBasis.empty(), stored: null, witness: null, dirty: false };
+    return { basis: ConeBasis.empty(), stored: null, seed: null, dirty: false };
   }
   const verified = await derivation.verifyWitnessedFrontier({
     frontier: tipsBefore,
     budget: guard.recoveryBudgetOptions(),
   });
-  return verified instanceof ConeObstruction ? verified : witnessedCandidate(verified);
+  return verified instanceof ConeObstruction ? verified : witnessedCandidate(genesisSeed(verified));
 }
 
-function witnessedCandidate(witness: WitnessedFrontierDerivation): CandidateBasis {
+function genesisSeed(witness: WitnessedFrontierDerivation): SeededWitnessState {
+  return Object.freeze({ witness, uninspectedBaseFrontier: ConeFrontier.empty() });
+}
+
+function witnessedCandidate(seed: SeededWitnessState): DeltaFoldResult {
   return {
-    basis: witness.derivation.basis,
-    stored: witness.derivation.stored,
-    witness,
+    basis: seed.witness.derivation.basis,
+    stored: seed.witness.derivation.stored,
+    seed,
     dirty: false,
   };
 }
@@ -406,15 +403,18 @@ function witnessRetryCode(assessment: DerivationSupportAssessment): string | nul
 }
 
 function deletedWorldlineWriter(
-  state: AcquisitionState,
-  stored: StoredConeBasis | null,
+  sources: Readonly<{
+    readonly state: AcquisitionState;
+    readonly cachedSeed: SeededWitnessState | null;
+    readonly stored: StoredConeBasis | null;
+  }>,
   tipsBefore: ReadonlyMap<string, string>,
 ): string | null {
-  const fromObserved = firstMissingObservedWriter(state.observedWriters, tipsBefore);
+  const fromObserved = firstMissingObservedWriter(sources.state.observedWriters, tipsBefore);
   if (fromObserved !== null) {
     return fromObserved;
   }
-  for (const frontier of candidateFrontiers(state, stored)) {
+  for (const frontier of candidateFrontiers(sources)) {
     const missing = firstMissingFrontierWriter(frontier, tipsBefore);
     if (missing !== null) {
       return missing;
@@ -424,10 +424,17 @@ function deletedWorldlineWriter(
 }
 
 function candidateFrontiers(
-  state: AcquisitionState,
-  stored: StoredConeBasis | null,
+  sources: Readonly<{
+    readonly state: AcquisitionState;
+    readonly cachedSeed: SeededWitnessState | null;
+    readonly stored: StoredConeBasis | null;
+  }>,
 ): readonly (ConeFrontier | undefined)[] {
-  return [state.workingWitness?.derivation.frontier, stored?.basis.frontier];
+  return [
+    sources.state.workingSeed?.witness.derivation.frontier,
+    sources.cachedSeed?.witness.derivation.frontier,
+    sources.stored?.basis.frontier,
+  ];
 }
 
 function isMonotoneWitnessAdvance(

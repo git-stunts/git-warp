@@ -53,6 +53,8 @@ type WitnessFields = Readonly<{
   readonly gaps: readonly CausalGap[];
 }>;
 
+const EMPTY_CLOCKS: ReadonlyMap<string, number> = new Map();
+
 const OBSTRUCTION_CODES: Readonly<Record<CausalClosureStatus, string | null>> = Object.freeze({
   closed: null,
   'torn-causal-gap': E_DERIVATION_CAUSAL_GAP,
@@ -136,20 +138,32 @@ export default class CausalClosureWitness {
 
   /** Extends a witnessed envelope with incremental delta `entries` and re-evaluates against `frontier`. */
   extended(entries: readonly PatchEntry[], frontier: ConeFrontier): CausalClosureWitness {
+    return this.extendedWithBaseClocks({ baseClockCounters: EMPTY_CLOCKS, entries, frontier });
+  }
+
+  /** Extends a witnessed envelope with additional O(1)-inspected base clocks and delta `entries` (#1484). */
+  extendedWithBaseClocks(args: Readonly<{
+    readonly baseClockCounters: ReadonlyMap<string, number>;
+    readonly entries: readonly PatchEntry[];
+    readonly frontier: ConeFrontier;
+  }>): CausalClosureWitness {
     if (this.status === 'unwitnessed') {
       throw new ConeRecordError('Cannot extend an unwitnessed causal closure without verifying from genesis', {
         code: E_DERIVATION_CAUSAL_UNWITNESSED,
       });
     }
-    requireFrontier(frontier);
+    requireFrontier(args.frontier);
     const envelope: EnvelopeAccumulator = {
       witnessedClockCounters: new Map(this.witnessedClockCounters),
       mintedMaxDots: new Map(this.mintedMaxDots),
       dotRequirements: new Map(this.#dotRequirements),
       lamportRequirements: new Map(this.#lamportRequirements),
     };
-    ingestEntries(envelope, entries);
-    return CausalClosureWitness.#evaluate(envelope, frontier);
+    for (const [writer, counter] of args.baseClockCounters) {
+      recordMax(envelope.witnessedClockCounters, writer, counter);
+    }
+    ingestEntries(envelope, args.entries);
+    return CausalClosureWitness.#evaluate(envelope, args.frontier);
   }
 
   static #evaluate(envelope: EnvelopeAccumulator, frontier: ConeFrontier): CausalClosureWitness {

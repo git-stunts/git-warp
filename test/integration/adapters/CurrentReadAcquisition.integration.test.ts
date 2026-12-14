@@ -5,7 +5,10 @@ import ContentAddressableStore from '@git-stunts/git-cas';
 import Plumbing from '@git-stunts/plumbing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../src/domain/artifacts/PatchEntry.ts';
+import CompletedObservationReceipt from '../../../src/domain/api/CompletedObservationReceipt.ts';
+import ContinuedCoverage from '../../../src/domain/api/ContinuedCoverage.ts';
 import Coordinate from '../../../src/domain/api/Coordinate.ts';
+import EdgesAroundQuestion from '../../../src/domain/api/EdgesAroundQuestion.ts';
 import NodePropertyQuestion from '../../../src/domain/api/NodePropertyQuestion.ts';
 import NodeQuestion from '../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
@@ -53,6 +56,7 @@ import HistoricalConeReadExecutor from '../../../src/domain/services/read/Histor
 import ObservedWriteFrontier from '../../../src/domain/types/ObservedWriteFrontier.ts';
 import ObservedWriterHead from '../../../src/domain/types/ObservedWriterHead.ts';
 import Patch from '../../../src/domain/types/Patch.ts';
+import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
@@ -637,13 +641,141 @@ describe('Current-read acquisition and O(1) historical resolution on real Git (#
     }))).receipt).toMatchObject({ status: 'failed', cause: E_INVALID_WRITER_REF_NAMESPACE, records: 0, bytes: 0 });
 
     await r5.history.deleteRef(`refs/warp/${LANE}/writers/nested/bad`);
+    const head5 = await r5.store.readBasis(ConeBasisHead.forLane(LANE));
     await r5.history.deleteRef(buildWriterRef(LANE, 'bob'));
     const exec5b = new ConeReadExecutor({
       graph: LANE, access: accessOf(travGrant), cone: async () => cone5,
-      captureTraversal: async () => await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: await r5.feed.writerTips(LANE) }),
+      captureTraversal: async () => await CapturedConeBasis.of(nodeCrypto, LANE, {
+        seedRevision: head5?.revision ?? null, tips: await r5.feed.writerTips(LANE),
+      }),
     });
     expect((await drain(await exec5b.read({
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
     }))).receipt).toMatchObject({ status: 'failed', cause: E_WRITER_REF_DELETED, records: 0, bytes: 0 });
+  }, CASE_TIMEOUT_MS);
+
+  it('graduates real-Git Round 3 probes (1A, 1B, 1C, 2/M-A-8, 3/F-8, 4/F-9, 5/F-10)', async () => {
+    // Probes 1A & 1B: warm cone/head {alice, dave} -> bob -> carol observing previously unreferenced dave:1
+    // succeeds both across sample-stale retry (1A) and across sequential reads (1B).
+    const r1a = await createRepo();
+    await appendPatch(r1a, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    await appendPatch(r1a, new Patch({ writer: 'dave', lamport: 1, context: { dave: 1 }, ops: [new NodeAdd('d1', new Dot('dave', 1))] }));
+    await new ConeIngest({ store: r1a.store, feed: r1a.feed, scope: new LaneConeScope(LANE) }).advance();
+    await appendPatch(r1a, new Patch({ writer: 'bob', lamport: 2, context: { alice: 1, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    r1a.feed.onAfterTipScan = async (scan) => {
+      if (scan === 1) {
+        await appendPatch(r1a, new Patch({ writer: 'carol', lamport: 3, context: { dave: 1, carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
+      }
+    };
+    const cone1a = ConeLaneBasis.ofLane({ lane: LANE, store: r1a.store, feed: r1a.feed });
+    const exec1a = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone1a });
+    expect((await drain(await exec1a.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('c1') }))).receipt)
+      .toMatchObject({ status: 'completed' });
+
+    const r1b = await createRepo();
+    await appendPatch(r1b, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    await appendPatch(r1b, new Patch({ writer: 'dave', lamport: 1, context: { dave: 1 }, ops: [new NodeAdd('d1', new Dot('dave', 1))] }));
+    await new ConeIngest({ store: r1b.store, feed: r1b.feed, scope: new LaneConeScope(LANE) }).advance();
+    await appendPatch(r1b, new Patch({ writer: 'bob', lamport: 2, context: { alice: 1, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const cone1b = ConeLaneBasis.ofLane({ lane: LANE, store: r1b.store, feed: r1b.feed });
+    const exec1b = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone1b });
+    expect((await drain(await exec1b.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('b1') }))).receipt)
+      .toMatchObject({ status: 'completed' });
+    await appendPatch(r1b, new Patch({ writer: 'carol', lamport: 3, context: { dave: 1, carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
+    expect((await drain(await exec1b.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('c1') }))).receipt)
+      .toMatchObject({ status: 'completed' });
+
+    // Probe 1C: warm cone/head with dave:2 (skipping dave:1) -> bob -> Read 1 -> carol fabricates remove of dave:1 -> E_DERIVATION_DOT_REFUTED.
+    const r1c = await createRepo();
+    await appendPatch(r1c, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    await appendPatch(r1c, new Patch({ writer: 'dave', lamport: 1, context: { dave: 2 }, ops: [new NodeAdd('d2', new Dot('dave', 2))] }));
+    await new ConeIngest({ store: r1c.store, feed: r1c.feed, scope: new LaneConeScope(LANE) }).advance();
+    await appendPatch(r1c, new Patch({ writer: 'bob', lamport: 2, context: { alice: 1, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const cone1c = ConeLaneBasis.ofLane({ lane: LANE, store: r1c.store, feed: r1c.feed });
+    const exec1c = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone1c });
+    expect((await drain(await exec1c.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('b1') }))).receipt)
+      .toMatchObject({ status: 'completed' });
+    await appendPatch(r1c, new Patch({ writer: 'carol', lamport: 3, context: { dave: 2, carol: 1 }, ops: [new NodeRemove('d2', ['dave:1'])] }));
+    expect((await drain(await exec1c.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('d2') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: E_DERIVATION_DOT_REFUTED, records: 0, bytes: 0 });
+
+    // Probe 2 (M-A-8): concurrent new writer bob advances cone/head between captureTraversal and advanceCaptured -> succeeds!
+    const r2 = await createRepo();
+    const a2 = await appendPatch(r2, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const cone2 = ConeLaneBasis.ofLane({ lane: LANE, store: r2.store, feed: r2.feed });
+    const cap2 = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: new Map([['alice', a2.sha]]) });
+    await appendPatch(r2, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    await cone2.advance();
+    const aperture2 = TraversalAperture.of({ origin: 'n1', maxDepth: 1 });
+    const travGrant2 = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture: aperture2 });
+    const exec2 = new ConeReadExecutor({ graph: LANE, access: accessOf(travGrant2), cone: async () => cone2, captureTraversal: async () => cap2 });
+    expect((await drain(await exec2.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture2, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'completed' });
+
+    // Probe 3 (F-8): foldCommitted advances cone/head ahead of cached seed -> next read adopts cone/head with 0 patch decodes.
+    const r3 = await createRepo();
+    let prevSha: string | null = (await appendPatch(r3, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))],
+    }))).sha;
+    const cone3 = ConeLaneBasis.ofLane({ lane: LANE, store: r3.store, feed: r3.feed });
+    const exec3 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(GRANT), cone: async () => cone3, acquisitionGuard: { maxPatchDecodes: 2 },
+    });
+    expect((await drain(await exec3.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
+      .toMatchObject({ status: 'completed' });
+    for (let i = 2; i <= 6; i += 1) {
+      const e = await appendPatch(r3, new Patch({
+        writer: 'alice', lamport: i, context: { alice: i }, ops: [new NodeAdd(`n${String(i)}`, new Dot('alice', i))],
+      }));
+      await cone3.foldCommitted(e, prevSha);
+      prevSha = e.sha;
+    }
+    r3.feed.patchesDecoded = 0;
+    expect((await drain(await exec3.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n6') }))).receipt)
+      .toMatchObject({ status: 'completed' });
+    expect(r3.feed.patchesDecoded).toBe(0);
+
+    // Probe 4 (F-9): HistoricalConeReadExecutor binds asked.target across pages and refuses mismatched target.
+    const r4 = await createRepo();
+    const ha1 = await appendPatch(r4, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [
+        new NodeAdd('n1', new Dot('alice', 1)), new NodeAdd('n2', new Dot('alice', 2)), new NodeAdd('n3', new Dot('alice', 3)),
+        new EdgeAdd({ from: 'n1', to: 'n2', label: 'e1', dot: new Dot('alice', 4) }),
+        new EdgeAdd({ from: 'n1', to: 'n3', label: 'e2', dot: new Dot('alice', 5) }),
+      ],
+    }));
+    const dSvc = new FrontierDerivationService({ lane: LANE, store: r4.store, feed: r4.feed });
+    const rev1 = await dSvc.verifyWitnessedFrontier({ frontier: new Map([['alice', ha1.sha]]) });
+    if (!(rev1 instanceof WitnessedFrontierDerivation)) { throw new Error('expected rev1'); }
+    const hb1 = await appendPatch(r4, new Patch({ writer: 'bob', lamport: 2, context: { alice: 5, bob: 1 }, ops: [new NodeAdd('n4', new Dot('bob', 1))] }));
+    const rev2 = await dSvc.verifyWitnessedFrontier({ frontier: new Map([['alice', ha1.sha], ['bob', hb1.sha]]) });
+    if (!(rev2 instanceof WitnessedFrontierDerivation)) { throw new Error('expected rev2'); }
+    const histExec = new HistoricalConeReadExecutor({
+      graph: LANE, store: r4.store, access: accessOf(GRANT), resolver: new HistoricalBasisResolver({ lane: LANE, store: r4.store }),
+    });
+    const eq = new EdgesAroundQuestion('n1', PageSize.of(1));
+    const hp1 = await drain(await histExec.read({ target: { kind: 'revision', revision: rev1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: eq }));
+    if (!(hp1.receipt instanceof CompletedObservationReceipt) || !(hp1.receipt.coverage instanceof ContinuedCoverage)) {
+      throw new Error('expected continued page');
+    }
+    const hpBad = await drain(await histExec.read({
+      target: { kind: 'revision', revision: rev2.derivation.revision },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: eq, continuation: hp1.receipt.coverage.continuation,
+    }));
+    expect(hpBad.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+
+    // Probe 5 (F-10): alice mints alice:300 (page 1), commits empty-context property-only tip, bob references alice:200 (page 0).
+    const r5p = await createRepo();
+    await appendPatch(r5p, new Patch({ writer: 'alice', lamport: 1, context: {}, ops: [new NodeAdd('n1', new Dot('alice', 300))] }));
+    await appendPatch(r5p, new Patch({ writer: 'alice', lamport: 2, context: {}, ops: [new NodePropSet('n1', 'k', 'prop')] }));
+    await new ConeIngest({ store: r5p.store, feed: r5p.feed, scope: new LaneConeScope(LANE) }).advance();
+    await appendPatch(r5p, new Patch({ writer: 'bob', lamport: 3, context: { alice: 200, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const exec5p = new ConeReadExecutor({
+      graph: LANE, access: accessOf(GRANT), cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: r5p.store, feed: r5p.feed }),
+    });
+    expect((await drain(await exec5p.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('b1') }))).receipt)
+      .toMatchObject({ status: 'completed' });
   }, CASE_TIMEOUT_MS);
 });

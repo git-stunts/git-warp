@@ -1,0 +1,215 @@
+import { describe, expect, it, vi } from 'vitest';
+import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
+import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
+import Coordinate from '../../../../../src/domain/api/Coordinate.ts';
+import EdgesAroundQuestion from '../../../../../src/domain/api/EdgesAroundQuestion.ts';
+import EntityInventoryQuestion from '../../../../../src/domain/api/EntityInventoryQuestion.ts';
+import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
+import type OpticObservation from '../../../../../src/domain/api/OpticObservation.ts';
+import PageContinuation from '../../../../../src/domain/api/PageContinuation.ts';
+import PageSize from '../../../../../src/domain/api/PageSize.ts';
+import Purpose from '../../../../../src/domain/api/Purpose.ts';
+import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
+import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
+import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
+import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import FrontierDerivationService from '../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
+import HistoricalBasisResolver from '../../../../../src/domain/services/cone/recovery/HistoricalBasisResolver.ts';
+import WitnessedFrontierDerivation from '../../../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
+import ObservationAttemptId from '../../../../../src/domain/services/custody/ObservationAttemptId.ts';
+import ObservationBindings from '../../../../../src/domain/services/custody/ObservationBindings.ts';
+import ObservationBudget from '../../../../../src/domain/services/custody/ObservationBudget.ts';
+import ObservationCoordinate from '../../../../../src/domain/services/custody/ObservationCoordinate.ts';
+import ObservationDependencyClaim from '../../../../../src/domain/services/custody/ObservationDependencyClaim.ts';
+import ObservationDigest from '../../../../../src/domain/services/custody/ObservationDigest.ts';
+import ObservationPreparation from '../../../../../src/domain/services/custody/ObservationPreparation.ts';
+import ObservationQuestion from '../../../../../src/domain/services/custody/ObservationQuestion.ts';
+import ObservationRecord from '../../../../../src/domain/services/custody/ObservationRecord.ts';
+import ResolvedObservation from '../../../../../src/domain/services/custody/ResolvedObservation.ts';
+import HistoricalConeReadExecutor, {
+  type HistoricalReadTarget,
+} from '../../../../../src/domain/services/read/HistoricalConeReadExecutor.ts';
+import Patch from '../../../../../src/domain/types/Patch.ts';
+import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
+import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
+import { buildConeDerivationRef } from '../../../../../src/domain/utils/ConeRefLayout.ts';
+import type WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
+import { admissionPatch } from '../../../../helpers/entityAdmissionPatches.ts';
+import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
+import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
+
+const LANE = 'events';
+const OBSERVER = ObserverIdentity.of('person', 'reader');
+const PURPOSE = Purpose.of('tasks', 'display', 1);
+const GRANT = new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 100, bytes: 100_000, work: 100_000 }) });
+
+function pushPatch(feed: MemoryConeFeed, patch: Patch): PatchEntry {
+  const chain = feed.chains.get(patch.writer) ?? [];
+  const seq = chain.length + 1 + feed.chains.size * 100;
+  const sha = `${patch.writer.charCodeAt(0).toString(16)}${seq.toString(16).padStart(38, '0')}`;
+  const entry = new PatchEntry({ patch, sha });
+  chain.push(entry);
+  feed.chains.set(patch.writer, chain);
+  return entry;
+}
+
+async function drain(obs: OpticObservation) {
+  const answers = await Array.fromAsync(obs);
+  return { answers, receipt: await obs.receipt };
+}
+
+function nextContinuation(receipt: Awaited<OpticObservation['receipt']>): PageContinuation {
+  if (!(receipt instanceof CompletedObservationReceipt) || !(receipt.coverage instanceof ContinuedCoverage)) {
+    throw new Error('expected continued page');
+  }
+  return receipt.coverage.continuation;
+}
+
+function accessOf(grant: WarpReadGrant): Pick<WarpAccessPort, 'authorizeRead'> {
+  return { authorizeRead: async () => grant };
+}
+
+function makeResolved(attempt: ObservationAttemptId, digest: ObservationDigest, basisRevision: string): ResolvedObservation {
+  return new ResolvedObservation({
+    preparation: new ObservationPreparation(attempt, new ObservationBindings({
+      basis: basisRevision,
+      observer: OBSERVER.toString(),
+      question: new ObservationQuestion('edges.around/v1', 1),
+      purpose: PURPOSE.toString(),
+      budget: new ObservationBudget(GRANT.budget),
+      evidence: [],
+      dependencies: ObservationDependencyClaim.NONE,
+      writePremise: null,
+    })),
+    record: new ObservationRecord({ preparation: digest, support: digest, core: digest, publication: null }),
+    core: new Uint8Array([1]),
+  });
+}
+
+async function buildTwoBasesFixture() {
+  const store = new InMemoryConeRecordStore();
+  const feed = new MemoryConeFeed(LANE);
+  pushPatch(feed, new Patch({
+    writer: 'alice', lamport: 1, context: { alice: 1 },
+    ops: [
+      new NodeAdd('n1', new Dot('alice', 1)),
+      new NodeAdd('n2', new Dot('alice', 2)),
+      new NodeAdd('n3', new Dot('alice', 3)),
+      new NodeAdd('n4', new Dot('alice', 4)),
+      new EdgeAdd({ from: 'n1', to: 'n2', label: 'e1', dot: new Dot('alice', 5) }),
+      new EdgeAdd({ from: 'n1', to: 'n3', label: 'e2', dot: new Dot('alice', 6) }),
+      new EdgeAdd({ from: 'n1', to: 'n4', label: 'e3', dot: new Dot('alice', 7) }),
+    ],
+  }));
+  const a1 = admissionPatch({
+    writer: 'alice', lamport: 2, sha: 'e'.repeat(40), firstCounter: 8,
+    entities: [{ subject: 'first' }, { subject: 'second' }],
+  });
+  feed.chains.get('alice')?.push(a1);
+  const service = new FrontierDerivationService({
+    lane: LANE, store, feed, anchorDerivation: async (id) => buildConeDerivationRef(LANE, id),
+  });
+  const h1 = await service.verifyWitnessedFrontier({ frontier: new Map([['alice', a1.sha]]), derivationId: 'drv-1' });
+  if (!(h1 instanceof WitnessedFrontierDerivation)) { throw new Error('expected h1'); }
+  const b1 = pushPatch(feed, new Patch({
+    writer: 'bob', lamport: 3, context: { alice: 7, bob: 1 },
+    ops: [new NodeAdd('n5', new Dot('bob', 1)), new EdgeAdd({ from: 'n1', to: 'n5', label: 'e4', dot: new Dot('bob', 2) })],
+  }));
+  const h2 = await service.verifyWitnessedFrontier({ frontier: new Map([['alice', a1.sha], ['bob', b1.sha]]) });
+  if (!(h2 instanceof WitnessedFrontierDerivation)) { throw new Error('expected h2'); }
+  return { store, feed, a1, b1, h1, h2 };
+}
+
+describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Probe 4)', () => {
+  it('binds asked.target across multi-page continuations for revision, coordinate, derivation, and verified targets and releases pins on mismatch', async () => {
+    const { store, a1, b1, h1, h2 } = await buildTwoBasesFixture();
+    const attemptA = new ObservationAttemptId('a'.repeat(32));
+    const attemptB = new ObservationAttemptId('b'.repeat(32));
+    const digestA = new ObservationDigest('1'.repeat(64));
+    const digestB = new ObservationDigest('2'.repeat(64));
+    const obsCoordA = new ObservationCoordinate({ attemptId: attemptA, binding: digestA, record: digestA });
+    const obsCoordB = new ObservationCoordinate({ attemptId: attemptB, binding: digestB, record: digestB });
+    const coordA = Coordinate.parse(obsCoordA.toString());
+    const coordB = Coordinate.parse(obsCoordB.toString());
+    const releasePin = vi.fn<() => Promise<void>>(async () => {});
+    vi.spyOn(store, 'pinReadRoot').mockImplementation(async () => releasePin);
+
+    const resolver = new HistoricalBasisResolver({
+      lane: LANE,
+      store,
+      custody: {
+        resolve: async (parsed) => (
+          parsed.toString() === obsCoordA.toString()
+            ? makeResolved(attemptA, digestA, h1.derivation.revision)
+            : makeResolved(attemptB, digestB, h2.derivation.revision)
+        ),
+      },
+      readDerivationRef: async (ref) => (ref.endsWith('/drv-1') ? h1.derivation.revision : h2.derivation.revision),
+    });
+    let idSeq = 0;
+    const executor = new HistoricalConeReadExecutor({
+      graph: LANE,
+      store,
+      access: accessOf(GRANT),
+      resolver,
+      createId: async (ns, parts) => `${ns}:${parts.join(':')}:${String(++idSeq)}`,
+    });
+
+    // 1. Multi-page EdgesAroundQuestion: Page 1 -> Page 2 -> Page 3 with matching revision target succeeds.
+    const edgesQ = new EdgesAroundQuestion('n1', PageSize.of(1));
+    const p1 = await drain(await executor.read({ target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ }));
+    const p2 = await drain(await executor.read({ target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(p1.receipt) }));
+    const p3 = await drain(await executor.read({ target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(p2.receipt) }));
+    expect(p3.receipt).toMatchObject({ status: 'completed' });
+    expect(p3.receipt instanceof CompletedObservationReceipt && p3.receipt.coverage instanceof ContinuedCoverage).toBe(false);
+
+    // 2. Revision mismatch refuses with continuation-binding-mismatch and releases inventory pin!
+    const invQ = new EntityInventoryQuestion(PageSize.of(1));
+    const inv1 = await drain(await executor.read({ target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ }));
+    const invMismatch = await drain(await executor.read({
+      target: { kind: 'revision', revision: h2.derivation.revision },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ, continuation: nextContinuation(inv1.receipt),
+    }));
+    expect(invMismatch.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+    expect(releasePin).toHaveBeenCalledTimes(1);
+
+    // 3. Coordinate target: Coordinate object <-> equivalent string continues cleanly, different coordinate refuses.
+    const c1 = await drain(await executor.read({ target: { kind: 'coordinate', coordinate: coordA }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ }));
+    const c2 = await drain(await executor.read({ target: { kind: 'coordinate', coordinate: coordA.toString() }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(c1.receipt) }));
+    expect(c2.receipt).toMatchObject({ status: 'completed' });
+    const cBad = await drain(await executor.read({ target: { kind: 'coordinate', coordinate: coordB }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(c2.receipt) }));
+    expect(cBad.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+
+    // 4. Derivation target: different derivationId refuses.
+    const d1 = await drain(await executor.read({ target: { kind: 'derivation', derivationId: 'drv-1' }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ }));
+    const dBad = await drain(await executor.read({ target: { kind: 'derivation', derivationId: 'drv-2' }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(d1.receipt) }));
+    expect(dBad.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+
+    // 5. Verified target: matches WitnessedFrontierDerivation / VerifiedDerivationRecord and ConeFrontier / unsorted Map; rejects mismatched frontier or record.
+    const vTargets: readonly [HistoricalReadTarget, HistoricalReadTarget, HistoricalReadTarget] = [
+      { kind: 'verified', derivation: h1, expectedFrontier: h1.derivation.frontier },
+      { kind: 'verified', derivation: h1.derivation, expectedFrontier: new Map([['alice', a1.sha]]) },
+      { kind: 'verified', derivation: h2, expectedFrontier: new Map([['bob', b1.sha], ['alice', a1.sha]]) },
+    ];
+    const v1 = await drain(await executor.read({ target: vTargets[0], observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ }));
+    const v2 = await drain(await executor.read({ target: vTargets[1], observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(v1.receipt) }));
+    expect(v2.receipt).toMatchObject({ status: 'completed' });
+    const vBad = await drain(await executor.read({ target: vTargets[2], observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(v2.receipt) }));
+    expect(vBad.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+
+    // Verified target without expectedFrontier (canonicalFrontierKey -> 'none') & h2 with derivationId === null.
+    const vn1 = await drain(await executor.read({ target: { kind: 'verified', derivation: h2 }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ }));
+    const vnBad = await drain(await executor.read({ target: vTargets[2], observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(vn1.receipt) }));
+    expect(vnBad.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+
+    // 6. Unknown/expired continuation returns ReadPageRefusal directly from sessions.take.
+    const unknownRes = await drain(await executor.read({
+      target: { kind: 'revision', revision: h1.derivation.revision },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: new PageContinuation(),
+    }));
+    expect(unknownRes.receipt).toMatchObject({ status: 'refused', cause: 'continuation-unrecognized' });
+
+    await executor.releasePins();
+    executor.close();
+  });
+});

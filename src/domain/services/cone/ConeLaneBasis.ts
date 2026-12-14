@@ -21,7 +21,10 @@ import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
 import type { AcquisitionAndExtensionGuardOptions } from './recovery/AcquisitionAndExtensionGuard.ts';
 import CurrentObservationAcquirer from './recovery/CurrentObservationAcquirer.ts';
-import { firstMissingFrontierWriter } from './recovery/CurrentObservationDeltaFold.ts';
+import {
+  firstMissingFrontierWriter,
+  firstMissingTipWriter,
+} from './recovery/CurrentObservationDeltaFold.ts';
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
@@ -43,6 +46,7 @@ export default class ConeLaneBasis {
   readonly lane: string;
   readonly reader: ConeReader;
   readonly #store: ConeRecordStorePort;
+  readonly #feed: ConePatchFeedPort;
   readonly #scope: ConeBasisScope;
   readonly #ingest: ConeIngest;
   readonly #acquirer: CurrentObservationAcquirer;
@@ -52,6 +56,7 @@ export default class ConeLaneBasis {
     this.lane = options.scope.head.lane;
     this.reader = new ConeReader(options.store);
     this.#store = options.store;
+    this.#feed = options.feed;
     this.#scope = options.scope;
     this.#head = options.scope.head;
     const shared = {
@@ -130,7 +135,7 @@ export default class ConeLaneBasis {
     }
     const tips = capture.writerTips();
     const missing = await this.#missingCapturedSeedWriter(capture.seedRevision, tips)
-      ?? firstMissingFrontierWriter((await this.#store.readBasis(this.#head))?.basis.frontier, tips);
+      ?? firstMissingTipWriter(tips, await this.#feed.writerTips(this.lane));
     return missing === null ? null : new ConeWriterDeletedObstruction(this.lane, missing);
   }
 
