@@ -12,6 +12,7 @@
  * "a capability is not disabled if another ingress path can activate it").
  */
 
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import { describe, expect, it } from 'vitest';
 import MaterializePatchStreamReducer from '../../../../src/domain/services/controllers/MaterializePatchStreamReducer.ts';
 import { snapshotToMaterializeResult, type UsableSnapshotRecord } from '../../../../src/domain/services/controllers/MaterializeSnapshotCacheResult.ts';
@@ -38,6 +39,7 @@ function liveBase(): WarpState {
 function snapshot(state: WarpState): UsableSnapshotRecord {
   return {
     snapshotId: 'snapshot:owned', coordinate: { frontier: new Map([['bob', 'b'.repeat(40)]]), ceiling: null },
+    basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     retention: 'evictable', provenancePosture: 'degraded', stateHash: 'owned-hash', payloadRef: 'snapshot:owned',
     createdAt: 'test', state,
   };

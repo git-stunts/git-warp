@@ -1,3 +1,4 @@
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import { describe, it, expect, vi } from 'vitest';
 import CheckpointController from '../../../../../src/domain/services/controllers/CheckpointController.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
@@ -25,6 +26,7 @@ type Coordinate = {
 
 type SnapshotRecord = {
   snapshotId: string;
+  basisAdmissionEpoch?: string;
   coordinate: Coordinate;
   state: WarpState;
   retention: 'evictable' | 'pinned';
@@ -88,6 +90,7 @@ type HostFixture = {
 function snapshotRecord(snapshotId: string, retention: 'evictable' | 'pinned'): SnapshotRecord {
   return {
     snapshotId,
+    basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     coordinate: {
       frontier: new Map([['alice', 'sha-alice']]),
       ceiling: null,

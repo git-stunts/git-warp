@@ -17,6 +17,7 @@ import { assertOpsCompatible, EDGE_PROPERTY_PATCH_SCHEMA_VERSION } from '../code
 import { isKnownRawOp } from '../JoinReducer.ts';
 import requireAddDotOwnership from '../requireAddDotOwnership.ts';
 import SchemaUnsupportedError from '../../errors/SchemaUnsupportedError.ts';
+import PatchError from '../../errors/PatchError.ts';
 import type Patch from '../../types/Patch.ts';
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import { normalizePatch, type DecodedPatch } from './syncPatchLoader.ts';
@@ -28,6 +29,15 @@ type ReceivedPatch = {
   readonly sha: string;
   readonly patch: DecodedPatch;
 };
+
+function requireEnvelopeWriter(patch: Patch, received: ReceivedPatch): void {
+  if (patch.writer !== received.writerId) {
+    throw new PatchError('A sync patch and its envelope must name the same writer', {
+      code: 'E_PATCH_WRITER_MISMATCH',
+      context: { patchSha: received.sha, patchWriter: patch.writer, writer: received.writerId },
+    });
+  }
+}
 
 /** Validates one received patch and returns it with runtime op classes; its ops stay as the peer sent them. */
 export function readSyncIngressPatch(received: ReceivedPatch): Patch {
@@ -44,6 +54,7 @@ export function readSyncIngressPatch(received: ReceivedPatch): Patch {
   // Hydrate only after the op-type guard, so a malformed op cannot hide that refusal.
   const patch = hydrateSyncIngressPatch(wirePatch);
   assertOpsCompatible(patch.ops, EDGE_PROPERTY_PATCH_SCHEMA_VERSION);
+  requireEnvelopeWriter(patch, received);
   requireAddDotOwnership(patch);
   return patch;
 }

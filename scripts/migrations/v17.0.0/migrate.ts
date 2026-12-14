@@ -11,12 +11,12 @@
  */
 
 import process from 'node:process';
-import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import { createPersistence, resolveGraphName } from '../../../bin/cli/shared.ts';
 import {
   upgradeCheckpointSchema,
   type CheckpointSchemaUpgradeResult,
 } from './checkpoint-schema-upgrade.ts';
+import openVerifiedCheckpointUpgrade from './openVerifiedCheckpointUpgrade.ts';
 import { openCheckpointMigrationStore } from './openCheckpointMigrationStore.ts';
 
 class MigrationCliArgumentError extends Error {
@@ -136,7 +136,7 @@ async function run(): Promise<void> {
     persistence,
     graphName,
     dryRun: args.dryRun,
-    crypto: new NodeCryptoAdapter(),
+    rebuildCheckpoint: openVerifiedCheckpointUpgrade({ persistence, runtimeStorage, graphName }),
     ...migrationStorage,
   });
 

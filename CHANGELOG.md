@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Warp.openLocal()` (and `Warp.open(..., { replicaIsolation: true })`) now isolates writer refs with a persistent clone-local 128-bit replica identifier stored at `$GIT_DIR/warp/replica-id`, encoding writer refs as `refs/warp/<graph>/writers/<encodedActor>--<replica>` (Git-safe `[a-z0-9._-]`, zero `~`), fencing byte-copied repository divergence, and exposing `{ actor, replica, writerIdentity }` metadata via `ReplicaIdentity` on write receipts ([#1452](https://github.com/git-stunts/git-warp/issues/1452)).
 
+### Fixed
+
+- Enforced stateless add-dot writer ownership (`E_PATCH_FOREIGN_ADD_DOT`) across persisted-patch hydration and both sync ingress modes (including envelope/payload writer equality `E_PATCH_WRITER_MISMATCH`), while preserving valid gapped counters and cross-writer removes ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Gated live cone, retained-ring, strand, checkpoint, materialization, and snapshot-cache restoration on `DERIVED_BASIS_ADMISSION_EPOCH = 'add-dot-ownership/1'` (`E_DERIVED_BASIS_REBUILD_REQUIRED`) and added portable archive-first single-ref CAS checkpoint rebuild publication without writer-namespace locks ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+
 ### Content reads
 
 Optic reads node and edge content metadata. Each attachment stream checks current permission for the captured content identity before accessing storage.

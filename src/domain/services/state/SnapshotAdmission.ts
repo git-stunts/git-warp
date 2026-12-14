@@ -1,14 +1,14 @@
+import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import type { WarpStateSnapshotRecord } from '../../../ports/WarpStateCachePort.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from './DerivedBasisAdmissionEpoch.ts';
 
 export function requireCurrentSnapshotAdmission(snapshot: WarpStateSnapshotRecord): void {
-  if (snapshot.basisAdmissionEpoch === DERIVED_BASIS_ADMISSION_EPOCH) {
-    return;
+  if (snapshot.basisAdmissionEpoch !== DERIVED_BASIS_ADMISSION_EPOCH) {
+    throw new DerivedBasisRebuildRequiredError(snapshot.snapshotId);
   }
-  // RED stub: refusal implemented in the GREEN commit.
 }
 
 /** The cache identity keeps earlier snapshot objects addressable across admission changes. */
 export function currentSnapshotId(stateHash: string): string {
-  return `snapshot:${stateHash}`;
+  return `snapshot:${DERIVED_BASIS_ADMISSION_EPOCH}:${stateHash}`;
 }

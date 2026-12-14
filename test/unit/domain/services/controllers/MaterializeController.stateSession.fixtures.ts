@@ -1,3 +1,4 @@
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import { vi } from "vitest";
 
 import { Dot } from "../../../../../src/domain/crdt/Dot.ts";
@@ -32,6 +33,7 @@ export function snapshotRecord(coordinate: Coordinate) {
   state.edgeAlive.remove(new Set([Dot.encode(removedEdgeDot)]));
   return {
     snapshotId: "snapshot-base",
+    basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     coordinate,
     state,
     retention: "evictable" as const,

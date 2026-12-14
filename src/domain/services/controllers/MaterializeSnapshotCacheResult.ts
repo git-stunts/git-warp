@@ -37,6 +37,7 @@ export function canUseSnapshot(
   if (!snapshotHasState(snapshot)) {
     return false;
   }
+  requireCurrentSnapshotAdmission(snapshot);
   return receiptsAllowSnapshot(snapshot, options);
 }
 
