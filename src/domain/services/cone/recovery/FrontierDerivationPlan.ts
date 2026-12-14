@@ -8,10 +8,10 @@ import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../state/DerivedBasisAdmissionEpoch.ts';
 import ConeBasis from '../ConeBasis.ts';
 import ConeFrontier from '../ConeFrontier.ts';
-import { requireIdentity } from '../ConeRecordValidation.ts';
 import type StoredConeBasis from '../StoredConeBasis.ts';
 import { E_DERIVATION_CAUSAL_UNWITNESSED } from './CausalClosureWitness.ts';
 import { E_DERIVATION_DOT_UNWITNESSED } from './ExactDotMembershipWitness.ts';
+import { requireLawIdentity } from './HistoricalVerificationStatus.ts';
 import MeteredConePatchFeed from './MeteredConePatchFeed.ts';
 import type { RecoveryBudgetOptions } from './RecoveryBudgetTracker.ts';
 import WitnessedFrontierDerivation from './WitnessedFrontierDerivation.ts';
@@ -96,7 +96,7 @@ export default class FrontierDerivationPlan {
   /** Validates and snapshots a genesis-to-frontier derivation plan before any I/O. */
   static forVerify(ctx: DerivationPlanContext, request: VerifyFrontierRequest): FrontierDerivationPlan {
     const admissionLaw = requireSupportedAdmissionLaw(ctx.lane, request.admissionLaw);
-    const derivationLaw = requireIdentity(request.derivationLaw ?? ctx.store.recordLayout().trim(), 'derivationLaw');
+    const derivationLaw = requireLawIdentity(request.derivationLaw ?? ctx.store.recordLayout().trim(), 'derivationLaw');
     const frontier = new Map(request.frontier);
     const baseBasis = ConeBasis.empty();
     const strandBase = resolveStrandBase(ctx.lane, {
@@ -111,7 +111,7 @@ export default class FrontierDerivationPlan {
       admissionLaw,
       derivationLaw,
       strandBase,
-      writerOrder: request.writerOrder,
+      writerOrder: snapshotWriterOrder(request.writerOrder),
       feed: feedForBudget(ctx.feed, request.budget),
       predecessor: null,
     });
@@ -121,9 +121,10 @@ export default class FrontierDerivationPlan {
   static forExtend(ctx: DerivationPlanContext, request: ExtendCoverageRequest): FrontierDerivationPlan {
     const predecessor = requireExtendablePredecessor(ctx.lane, request.predecessor);
     const frontier = new Map(request.frontier);
+    const writerOrder = snapshotWriterOrder(request.writerOrder);
     requireNoRemovedWriter(predecessor, frontier);
     const baseBasis = predecessor.derivation.basis;
-    const behindWriters = orderedBehind(baseBasis.frontier, frontier, request.writerOrder).map(([writer]) => writer);
+    const behindWriters = orderedBehind(baseBasis.frontier, frontier, writerOrder).map(([writer]) => writer);
     const strandBase = resolveStrandBase(ctx.lane, {
       writerIds: behindWriters,
       strandBase: request.strandBase,
@@ -136,7 +137,7 @@ export default class FrontierDerivationPlan {
       admissionLaw: predecessor.derivation.admissionLaw,
       derivationLaw: predecessor.derivation.derivationLaw,
       strandBase,
-      writerOrder: request.writerOrder,
+      writerOrder,
       feed: feedForBudget(ctx.feed, request.budget),
       predecessor,
     });
@@ -244,6 +245,10 @@ function resolveAnchorTarget(ctx: DerivationPlanContext, derivationId: string | 
 
 function feedForBudget(feed: ConePatchFeedPort, budget: RecoveryBudgetOptions | undefined): ConePatchFeedPort {
   return budget === undefined ? feed : new MeteredConePatchFeed(feed, budget);
+}
+
+function snapshotWriterOrder(writerOrder: readonly string[] | undefined): readonly string[] | undefined {
+  return writerOrder === undefined ? undefined : Object.freeze([...writerOrder]);
 }
 
 function foldedSha(frontier: ConeFrontier, writerId: string): string | null {

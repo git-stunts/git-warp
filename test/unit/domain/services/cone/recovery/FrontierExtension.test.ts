@@ -21,6 +21,7 @@ import ConeDotPageUnavailableObstruction, {
 import ExactDotMembershipWitness, {
   E_DERIVATION_DOT_UNWITNESSED,
 } from '../../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
+import FrontierDerivationPlan from '../../../../../../src/domain/services/cone/recovery/FrontierDerivationPlan.ts';
 import FrontierDerivationService from '../../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import HistoricalPatchUnavailableObstruction, {
   E_HISTORICAL_PATCH_UNAVAILABLE,
@@ -156,6 +157,15 @@ describe('FrontierDerivationService.extendCoverage and bounded fail-closed recov
 
     feed.ranges.length = 0;
     const f1 = new Map([['alice', a2.sha], ['bob', b1.sha], ['dave', d1.sha]]);
+    const callerOrder = ['dave', 'alice'];
+    const snapshottedPlan = FrontierDerivationPlan.forExtend(
+      { lane: LANE, store, feed, anchorDerivation: null },
+      { predecessor: h0, frontier: f1, writerOrder: callerOrder },
+    );
+    callerOrder.reverse();
+    expect(snapshottedPlan.writerOrder).toEqual(['dave', 'alice']);
+    expect(snapshottedPlan.writersToFold().map(([writer]) => writer)).toEqual(['dave', 'alice']);
+
     const h1 = await service.extendCoverage({
       predecessor: h0,
       frontier: f1,
