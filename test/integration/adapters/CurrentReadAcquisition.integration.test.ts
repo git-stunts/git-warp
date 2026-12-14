@@ -51,7 +51,14 @@ import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
-import { buildConeRetainedRef, buildLaneConePrefix } from '../../../src/domain/utils/ConeRefLayout.ts';
+import {
+  buildConeDerivationsPrefix,
+  buildConeHeadRef,
+  buildConeRetainedRef,
+  buildConeStrandBaseRef,
+  buildConeStrandHeadRef,
+  buildLaneConePrefix,
+} from '../../../src/domain/utils/ConeRefLayout.ts';
 import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import {
   accessOfGrant as accessOf,
@@ -84,11 +91,13 @@ async function appendPatch(repo: CurrentReadTestRepo, patch: Patch): Promise<Pat
 
 async function verifyGitLaneRevision(repo: CurrentReadTestRepo, targetLane: string, revision: string): Promise<boolean> {
   const targets = await repo.history.readRefTargets(buildLaneConePrefix(targetLane));
-  for (const oid of targets.values()) {
-    if (oid === revision) { return true; }
+  const headRef = buildConeHeadRef(targetLane);
+  const derivationsPrefix = buildConeDerivationsPrefix(targetLane);
+  for (const [ref, oid] of targets) {
+    if (oid === revision && (ref === headRef || ref.startsWith(derivationsPrefix))) { return true; }
   }
   if (!targets.has(buildConeRetainedRef(targetLane))) { return false; }
-  return (await repo.store.readRetainedBases(targetLane)).some((entry) => entry.revision === revision);
+  return await repo.store.hasRetainedRevision(targetLane, revision);
 }
 
 function observedFrom(entries: readonly PatchEntry[]): ObservedWriteFrontier {
@@ -676,11 +685,23 @@ describe('Current-read acquisition and O(1) historical resolution on real Git (#
     }));
     expect(hpBad.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
 
-    // Cross-lane direct fromRevision in real Git fails closed with unproven-lane-revision.
+    // Cross-lane, strand overlay head/base, and cone/retained container OIDs all fail closed with unproven-lane-revision (BP-F-1/BP-F-2).
     const crossLaneResolver = new HistoricalBasisResolver({ lane: 'lane-b', store: r4.store, verifyLaneRevision: verifyLane });
     await expect(crossLaneResolver.fromRevision(rev1.derivation.revision)).rejects.toMatchObject({
       code: E_HISTORICAL_BASIS_UNAVAILABLE, lane: 'lane-b', revision: rev1.derivation.revision, reason: 'unproven-lane-revision',
     });
+    const strandId = 'a'.repeat(64);
+    const strandTree = await r4.history.writeTree([]);
+    await r4.history.updateRef(buildConeStrandHeadRef(LANE, strandId), strandTree);
+    await r4.history.updateRef(buildConeStrandBaseRef(LANE, strandId), strandTree);
+    const retainedContainerOid = await r4.history.readRef(buildConeRetainedRef(LANE));
+    if (retainedContainerOid === null) { throw new Error('expected retained ref'); }
+    const laneResolver = new HistoricalBasisResolver({ lane: LANE, store: r4.store, verifyLaneRevision: verifyLane });
+    for (const forbidden of [strandTree, retainedContainerOid]) {
+      await expect(laneResolver.fromRevision(forbidden)).rejects.toMatchObject({
+        code: E_HISTORICAL_BASIS_UNAVAILABLE, lane: LANE, revision: forbidden, reason: 'unproven-lane-revision',
+      });
+    }
 
     // Probe 5 (F-10): alice mints alice:300 (page 1), commits empty-context property-only tip, bob references alice:200 (page 0).
     const r5p = await createRepo();

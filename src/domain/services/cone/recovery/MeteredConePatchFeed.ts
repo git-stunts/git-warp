@@ -64,6 +64,8 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
         if (guardTraverse) {
           pendingTraversals += 1;
           this.#tracker.assertCanDecode(pendingTraversals, this.#limits);
+        } else {
+          this.#tracker.chargeAncestryWalk(1, this.#limits);
         }
       },
       onBeforeDecode: () => {

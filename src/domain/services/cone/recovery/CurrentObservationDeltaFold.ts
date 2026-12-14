@@ -102,8 +102,10 @@ export async function foldAcquisitionDelta(
 
 /**
  * Cold-start worldline delta fold over an epoch-verified on-disk `StoredConeBasis` (`#1484`):
- * reuses `stored` with zero patch reads when current, or folds only `(H, T_1]` and attaches
- * `ExactDotMembershipWitness` + O(1)-base-inspected `CausalClosureWitness` without `[0..H]` replay.
+ * when current (`behind.length === 0`), witnesses each writer's tip patch via `patchAt`
+ * (or returns an empty closed witness when `writerCount === 0`) without `patchesAfter` or
+ * `[0..H]` replay; otherwise folds only `(H, T_1]` and attaches `ExactDotMembershipWitness`
+ * and O(1)-base-inspected `CausalClosureWitness`.
  */
 export async function foldAndWitnessStoredDelta(
   ctx: DeltaFoldContext,

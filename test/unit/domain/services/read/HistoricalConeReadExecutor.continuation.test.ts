@@ -492,7 +492,7 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
     }))).receipt).toMatchObject({ status: 'refused', cause: 'continuation-session-closed' });
     expect(authSpy).not.toHaveBeenCalled();
 
-    // 4. close() + releasePins() racing an in-flight pinReadRoot() waits for it and immediately releases the resolved pin!
+    // 4. BP-F-4 (R-33): close() + releasePins() racing an in-flight pinReadRoot() releases the pin AND refuses the read with continuation-session-closed!
     let signalPinEntered!: () => void;
     const pinEntered = new Promise<void>((resolve) => { signalPinEntered = resolve; });
     let resolvePin!: (release: () => Promise<void>) => void;
@@ -510,10 +510,31 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
       raceExec.close();
       const releaseAllPromise = raceExec.releasePins();
       resolvePin(inFlightRelease);
-      await Promise.all([readPromise, releaseAllPromise]);
+      const [obs] = await Promise.all([readPromise, releaseAllPromise]);
+      expect((await drain(obs)).receipt).toMatchObject({ status: 'refused', cause: 'continuation-session-closed' });
       expect(inFlightRelease).toHaveBeenCalledTimes(1);
     } finally {
       raceSpy.mockRestore();
+    }
+
+    // 5. BP-F-4: close() occurring after read() starts (during authorizeRead) causes acquirePin() to return false WITHOUT calling pinReadRoot().
+    const pinSkipSpy = vi.spyOn(store, 'pinReadRoot');
+    let execToClose!: HistoricalConeReadExecutor;
+    const closingAccess: Pick<WarpAccessPort, 'authorizeRead'> = {
+      authorizeRead: async () => {
+        execToClose.close();
+        return GRANT;
+      },
+    };
+    execToClose = new HistoricalConeReadExecutor({ graph: LANE, store, access: closingAccess, resolver });
+    try {
+      const midClose = await drain(await execToClose.read({
+        target: { kind: 'revision', revision: h1.derivation.revision }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+      }));
+      expect(midClose.receipt).toMatchObject({ status: 'refused', cause: 'continuation-session-closed' });
+      expect(pinSkipSpy).not.toHaveBeenCalled();
+    } finally {
+      pinSkipSpy.mockRestore();
     }
   });
 });

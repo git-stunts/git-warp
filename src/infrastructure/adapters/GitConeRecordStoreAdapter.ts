@@ -247,6 +247,12 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     return bases;
   }
 
+  /** True iff `revision` is listed in `refs/warp/<lane>/cone/retained` without decoding basis trees (#1484). */
+  async hasRetainedRevision(lane: string, revision: string): Promise<boolean> {
+    const current = await this.#history.readRef(buildConeRetainedRef(lane));
+    return current !== null && (await this.#retainedEntries(current)).some((entry) => entry.revision === revision);
+  }
+
   override async dropBasis(head: ConeBasisHead): Promise<void> {
     if (await this.#history.readRef(head.ref()) !== null) {
       await this.#history.deleteRef(head.ref());

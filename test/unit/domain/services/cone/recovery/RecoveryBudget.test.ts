@@ -190,5 +190,27 @@ describe('RecoveryBudgetError, RecoveryBudgetTracker, and MeteredConePatchFeed',
     expect(ancTraversed).toBe(2);
     expect(await new MeteredConePatchFeed(inner, { maxPatchDecodes: 0, maxAncestryWalkEntries: 2 })
       .verifyAncestry(LANE, 'alice', { fromSha: a1.sha, toSha: a3.sha })).toBeNull();
+
+    // 4. R-33 (BP-F-3): patchesAfter with fromSha !== null halts at maxAncestryWalkEntries + 1 before decoding, while small diverged ranges return ConeWriterDivergedObstruction.
+    let boundedTraversed = 0;
+    let boundedDecoded = 0;
+    const boundedPatches = new MeteredConePatchFeed(inner, { maxAncestryWalkEntries: 1 });
+    await expect(boundedPatches.patchesAfter(LANE, 'alice', {
+      fromSha: a1.sha,
+      toSha: a3.sha,
+      onBeforeTraverse: () => { boundedTraversed += 1; },
+      onBeforeDecode: () => { boundedDecoded += 1; },
+    })).rejects.toMatchObject({
+      code: E_RECOVERY_BUDGET_EXHAUSTED,
+      usage: { patchDecodes: 0, resurrectionReads: 0, totalPatchReads: 0, ancestryWalkEntries: 2 },
+      limits: { maxAncestryWalkEntries: 1 },
+    });
+    expect(boundedTraversed).toBe(2);
+    expect(boundedDecoded).toBe(0);
+
+    inner.diverged.add('alice');
+    expect(await new MeteredConePatchFeed(inner, { maxPatchDecodes: 0, maxAncestryWalkEntries: 5 })
+      .patchesAfter(LANE, 'alice', { fromSha: a1.sha, toSha: a3.sha })).toBeInstanceOf(ConeWriterDivergedObstruction);
+    inner.diverged.delete('alice');
   });
 });

@@ -3,10 +3,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Plumbing from '@git-stunts/plumbing';
+import AdapterValidationError from '../../../../src/domain/errors/AdapterValidationError.ts';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import { createGitCasRetryPolicy } from '../../../../src/infrastructure/adapters/GitCasRetryPolicy.ts';
 import { assertBlobExistsForEmptyRead } from '../../../../src/infrastructure/adapters/GitEmptyBlobProbe.ts';
-import { E_REF_LISTING_MALFORMED, parseRefTargetListing } from '../../../../src/infrastructure/adapters/GitRefTargetListing.ts';
+import {
+  E_REF_LISTING_MALFORMED,
+  parseRefTargetListing,
+  refTargetListingArgs,
+} from '../../../../src/infrastructure/adapters/GitRefTargetListing.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import OperationPolicyPort, { type OperationPolicyExecuteOptions } from '../../../../src/ports/OperationPolicyPort.ts';
 
@@ -78,6 +83,10 @@ describe('GitTimelineHistoryAdapter object session reads', () => {
     expect(execute).toHaveBeenCalledTimes(2);
     expect(await history.readRefTargets('refs/warp/l/writers/', { maxEntries: 0 })).toEqual(new Map());
     expect(execute).toHaveBeenCalledTimes(2);
+    for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(history.readRefTargets('refs/warp/l/writers/', { maxEntries: invalid })).rejects.toThrow(AdapterValidationError);
+      expect(() => refTargetListingArgs('refs/warp/l/writers/', invalid)).toThrow(AdapterValidationError);
+    }
     execute.mockRejectedValueOnce(new Error('fatal: broken repository'));
     await expect(history.readRefTargets('refs/warp/l/writers/')).rejects.toThrow('fatal: broken repository');
     execute.mockRestore();

@@ -318,9 +318,9 @@ export default class HistoricalConeReadExecutor {
     const pager = new ConeNeighbourhoodPager({
       cone: run.cone, basis: run.basis, subject: run.question.subject, rule: EdgesAroundRule.INSTANCE,
     });
-    const failure = await this.#pinRoot(pager, run.basis);
+    const failure = await this.#pinRoot(pager, run.basis, run.receipt);
     if (failure !== null) {
-      return run.receipt.failed(failure);
+      return failure;
     }
     const session = new PagerSession({
       request: run.request, budget: run.grant.budget, spent: ReadAccounting.NONE, cursor: ConeNeighbourhoodCursor.START, pager,
@@ -368,9 +368,9 @@ export default class HistoricalConeReadExecutor {
     }
     const cursor = new MeteredAdmissionInventory(this.#reader, run.basis);
     const pager = new ConeInventoryPager(cursor, run.request.graph, this.#createId);
-    const failure = await this.#pinRoot(pager, run.basis);
+    const failure = await this.#pinRoot(pager, run.basis, run.receipt);
     if (failure !== null) {
-      return run.receipt.failed(failure);
+      return failure;
     }
     const session = new PagerSession({ request: run.request, budget: run.grant.budget, spent: ReadAccounting.NONE, cursor: 0, pager });
     return session.execution({
@@ -382,21 +382,28 @@ export default class HistoricalConeReadExecutor {
     });
   }
 
-  async #pinRoot(owner: object, basis: ConeBasis): Promise<string | null> {
+  async #pinRoot(owner: object, basis: ConeBasis, receipt: ObservationReceipts): Promise<OpticReceipt | null> {
     if (basis.root.isEmpty()) {
       return null;
     }
     try {
-      await this.#sessions.acquirePin(owner, () => this.#reader.pinReadRoot(basis.root));
-      return null;
+      const pinned = await this.#sessions.acquirePin(owner, () => this.#reader.pinReadRoot(basis.root));
+      return pinned ? null : receipt.refused('continuation-session-closed');
     } catch (error) {
-      const cause = error instanceof Error ? readOperationalFailure(error, 'reading') : null;
-      if (cause === null) {
+      if (!(error instanceof Error)) {
         throw error;
       }
-      return cause;
+      return pinFailureReceipt(error, receipt);
     }
   }
+}
+
+function pinFailureReceipt(error: Error, receipt: ObservationReceipts): OpticReceipt {
+  const cause = readOperationalFailure(error, 'reading');
+  if (cause === null) {
+    throw error;
+  }
+  return receipt.failed(cause);
 }
 
 function isHistoricalQuestion(question: OpticQuestion): question is HistoricalQuestion {

@@ -41,7 +41,11 @@ import type OperationPolicyPort from '../../ports/OperationPolicyPort.ts';
 import type { OperationPolicyExecuteOptions } from '../../ports/OperationPolicyPort.ts';
 import { createGitCasRetryPolicy } from './GitCasRetryPolicy.ts';
 import { assertBlobExistsForEmptyRead } from './GitEmptyBlobProbe.ts';
-import { parseRefTargetListing, refTargetListingArgs } from './GitRefTargetListing.ts';
+import {
+  parseRefTargetListing,
+  refTargetListingArgs,
+  validateRefListingMaxEntries,
+} from './GitRefTargetListing.ts';
 import type { GitTreeObjectEntry } from './GitTreeObjectEntry.ts';
 export type { GitPlumbing, GitError, CollectableStream } from './gitErrorClassification.ts';
 
@@ -419,12 +423,11 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
     options?: Readonly<{ readonly maxEntries?: number }>,
   ): Promise<ReadonlyMap<string, string>> {
     validateRef(prefix);
-    if (options?.maxEntries === 0) {
-      return new Map();
-    }
+    const maxEntries = validateRefListingMaxEntries(options?.maxEntries);
+    if (maxEntries === 0) { return new Map(); }
     let output: string;
     try {
-      output = await this._executeWithRetry({ args: refTargetListingArgs(prefix, options?.maxEntries) });
+      output = await this._executeWithRetry({ args: refTargetListingArgs(prefix, maxEntries) });
     } catch (raw) {
       throw wrapGitError(toGitError(raw), { ref: prefix });
     }

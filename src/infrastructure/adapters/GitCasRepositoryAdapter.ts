@@ -6,7 +6,12 @@ import ContentAddressableStore, {
   type PublicationCapability,
   type ReservationCapability,
 } from '@git-stunts/git-cas';
-import { buildConeRetainedRef, buildLaneConePrefix } from '../../domain/utils/ConeRefLayout.ts';
+import {
+  buildConeDerivationsPrefix,
+  buildConeHeadRef,
+  buildConeRetainedRef,
+  buildLaneConePrefix,
+} from '../../domain/utils/ConeRefLayout.ts';
 import type AssetStoragePort from '../../ports/AssetStoragePort.ts';
 import type ClockPort from '../../ports/ClockPort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
@@ -252,12 +257,15 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
     revision: string,
   ): Promise<boolean> {
     const targets = await this._history.readRefTargets(buildLaneConePrefix(targetLane));
-    for (const oid of targets.values()) {
-      if (oid === revision) { return true; }
+    const headRef = buildConeHeadRef(targetLane);
+    const derivationsPrefix = buildConeDerivationsPrefix(targetLane);
+    for (const [ref, oid] of targets) {
+      if (oid === revision && isWorldlineBasisRef(ref, headRef, derivationsPrefix)) {
+        return true;
+      }
     }
     if (!targets.has(buildConeRetainedRef(targetLane))) { return false; }
-    const retained = await store.readRetainedBases(targetLane);
-    return retained.some((entry) => entry.revision === revision);
+    return await store.hasRetainedRevision(targetLane, revision);
   }
 
   /** The git-cas capabilities observation custody composes directly. */
@@ -468,6 +476,10 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
       throw new AdapterValidationError('Git CAS repository storage is closed');
     }
   }
+}
+
+function isWorldlineBasisRef(ref: string, headRef: string, derivationsPrefix: string): boolean {
+  return ref === headRef || ref.startsWith(derivationsPrefix);
 }
 
 function optionalHistoricalReaderFields(

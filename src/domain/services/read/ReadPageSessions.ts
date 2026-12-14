@@ -20,7 +20,7 @@ export default class ReadPageSessions {
   /** What each consumed continuation's session had spent when it was taken. */
   readonly #consumed = new WeakMap<PageContinuation, ReadAccounting>();
   readonly #pins = new Map<object, () => Promise<void>>();
-  readonly #pendingPins = new Set<Promise<void>>();
+  readonly #pendingPins = new Set<Promise<boolean>>();
   #closed = false;
 
   /** True once `close()` has ended this session registry (#1484). */
@@ -33,24 +33,28 @@ export default class ReadPageSessions {
     this.#pins.set(pager, release);
   }
 
-  /** Acquires a root pin while tracking in-flight acquisition against `close()` and `releasePins()` (#1484). */
-  async acquirePin(pager: object, acquire: () => Promise<() => Promise<void>>): Promise<void> {
+  /** Acquires a root pin while tracking in-flight acquisition against `close()` and `releasePins()`; returns false if closed (#1484). */
+  async acquirePin(pager: object, acquire: () => Promise<() => Promise<void>>): Promise<boolean> {
+    if (this.#closed) {
+      return false;
+    }
     const pending = this.#trackPin(pager, acquire);
     this.#pendingPins.add(pending);
     try {
-      await pending;
+      return await pending;
     } finally {
       this.#pendingPins.delete(pending);
     }
   }
 
-  async #trackPin(pager: object, acquire: () => Promise<() => Promise<void>>): Promise<void> {
+  async #trackPin(pager: object, acquire: () => Promise<() => Promise<void>>): Promise<boolean> {
     const release = await acquire();
     if (this.#closed) {
       await release();
-      return;
+      return false;
     }
     this.#pins.set(pager, release);
+    return true;
   }
 
   async release(pager: object): Promise<void> {
