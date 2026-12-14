@@ -1,6 +1,5 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
-import PersistenceError from '../../../errors/PersistenceError.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
@@ -10,11 +9,9 @@ import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../state/DerivedBasisAdmission
 import ConeBasis from '../ConeBasis.ts';
 import ConeFold from '../ConeFold.ts';
 import ConeFoldSession from '../ConeFoldSession.ts';
-import ConeFootprint from '../ConeFootprint.ts';
 import type ConeFrontier from '../ConeFrontier.ts';
 import ConeObstruction from '../ConeObstruction.ts';
 import ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
-import ConeRecordKey from '../ConeRecordKey.ts';
 import ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
 import type ConeRoot from '../ConeRoot.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
@@ -29,6 +26,7 @@ import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
 import DotMembershipAssessment, { E_DERIVATION_DOT_REFUTED } from './DotMembershipAssessment.ts';
+import DotPageAwareRecordStore from './DotPageAwareRecordStore.ts';
 import ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import {
   type SeededWitnessState,
@@ -123,7 +121,7 @@ export async function runDeltaFold(
   }>,
 ): Promise<FoldedDelta | ConeObstruction> {
   const session = new ConeFoldSession({
-    store: ctx.store,
+    store: new DotPageAwareRecordStore(ctx.store),
     root: args.baseBasis.root,
     from: args.baseBasis.frontier,
     source: { feed: ctx.meteredFeed, lane: ctx.lane },
@@ -345,18 +343,17 @@ async function foldWriter(
   if (range instanceof ConeWriterDivergedObstruction) {
     return range;
   }
-  return await foldEntries(ctx.store, run.session, { start: run.progress, entries: range.entries, baseRoot: run.baseRoot });
+  return await foldEntries(run.session, { start: run.progress, entries: range.entries, baseRoot: run.baseRoot });
 }
 
 async function foldEntries(
-  store: ConeRecordStorePort,
   session: ConeFoldSession,
   batch: Readonly<{ readonly start: DeltaProgress; readonly entries: readonly PatchEntry[]; readonly baseRoot: ConeRoot }>,
 ): Promise<DeltaProgress | ConeObstruction> {
   let progress = batch.start;
   for (const entry of batch.entries) {
     requireAddDotOwnership(entry.patch);
-    const outcome = await foldOneEntry(store, session, { entry, baseRoot: batch.baseRoot });
+    const outcome = await foldOneEntry(session, { entry, baseRoot: batch.baseRoot });
     if (outcome instanceof ConeObstruction) {
       return outcome;
     }
@@ -367,7 +364,6 @@ async function foldEntries(
 }
 
 async function foldOneEntry(
-  store: ConeRecordStorePort,
   session: ConeFoldSession,
   step: Readonly<{ readonly entry: PatchEntry; readonly baseRoot: ConeRoot }>,
 ): Promise<ConeObstruction | null> {
@@ -375,46 +371,10 @@ async function foldOneEntry(
     const outcome = await ConeFold.fold(session, step.entry);
     return outcome instanceof ConeObstruction ? classifyFoldObstruction(outcome) : null;
   } catch (error) {
-    if (error instanceof PersistenceError) {
-      const missing = await detectMissingDotPage(store, step, error);
-      if (missing !== null) {
-        return missing;
-      }
+    if (error instanceof ConeRecordError && error.code === E_CONE_DOT_PAGE_UNAVAILABLE) {
+      return new ConeDotPageUnavailableObstruction({ root: step.baseRoot, detail: error.message });
     }
     throw error;
-  }
-}
-
-async function detectMissingDotPage(
-  store: ConeRecordStorePort,
-  step: Readonly<{ readonly entry: PatchEntry; readonly baseRoot: ConeRoot }>,
-  error: PersistenceError,
-): Promise<ConeDotPageUnavailableObstruction | null> {
-  if (error.code !== PersistenceError.E_MISSING_OBJECT) {
-    return null;
-  }
-  return await probeMissingDotPages(store, step.entry, { baseRoot: step.baseRoot, detail: error.message });
-}
-
-async function probeMissingDotPages(
-  store: ConeRecordStorePort,
-  entry: PatchEntry,
-  info: Readonly<{ readonly baseRoot: ConeRoot; readonly detail: string }>,
-): Promise<ConeDotPageUnavailableObstruction | null> {
-  const dotKeys = ConeFootprint.of(entry.patch)
-    .dotPages()
-    .map((page) => ConeRecordKey.forDotPage(page.set, page.writerId, page.pageIndex));
-  if (dotKeys.length === 0) {
-    return null;
-  }
-  try {
-    await store.readRecords(info.baseRoot, dotKeys);
-    return null;
-  } catch (probeError) {
-    if (probeError instanceof PersistenceError && probeError.code === PersistenceError.E_MISSING_OBJECT) {
-      return new ConeDotPageUnavailableObstruction({ root: info.baseRoot, detail: info.detail });
-    }
-    throw probeError;
   }
 }
 

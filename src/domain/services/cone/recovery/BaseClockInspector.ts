@@ -1,5 +1,6 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
 import VersionVector from '../../../crdt/VersionVector.ts';
+import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import PersistenceError from '../../../errors/PersistenceError.ts';
 import EdgeAdd from '../../../types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../types/ops/NodeAdd.ts';
@@ -16,7 +17,9 @@ import ConeRecordKey from '../ConeRecordKey.ts';
 import ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
 import type ConeRoot from '../ConeRoot.ts';
 import type ConeWriterPosition from '../ConeWriterPosition.ts';
-import ConeDotPageUnavailableObstruction from './ConeDotPageUnavailableObstruction.ts';
+import ConeDotPageUnavailableObstruction, {
+  E_CONE_DOT_PAGE_UNAVAILABLE,
+} from './ConeDotPageUnavailableObstruction.ts';
 import type ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import HistoricalPatchUnavailableObstruction from './HistoricalPatchUnavailableObstruction.ts';
 
@@ -177,11 +180,16 @@ async function readMaxOwnedCounter(
       0,
     );
   } catch (error) {
-    if (error instanceof PersistenceError && error.code === PersistenceError.E_MISSING_OBJECT) {
+    if ((error instanceof PersistenceError || error instanceof ConeRecordError) && isMissingDotPageError(error)) {
       return new ConeDotPageUnavailableObstruction({ root, detail: error.message });
     }
     throw error;
   }
+}
+
+function isMissingDotPageError(error: PersistenceError | ConeRecordError): boolean {
+  return (error instanceof PersistenceError && error.code === PersistenceError.E_MISSING_OBJECT)
+    || (error instanceof ConeRecordError && error.code === E_CONE_DOT_PAGE_UNAVAILABLE);
 }
 
 function uniquePageIndices(counters: ReadonlySet<number>): Set<number> {

@@ -7,11 +7,15 @@ import AttachmentKey from '../../../../../../src/domain/graph/AttachmentKey.ts';
 import NodeRecord from '../../../../../../src/domain/graph/NodeRecord.ts';
 import GraphIdentity from '../../../../../../src/domain/graph/reference/GraphIdentity.ts';
 import OwnedReferenceActivation from '../../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
+import CapturedConeBasis from '../../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
+import ConeRecordKey from '../../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRecoveryObstruction from '../../../../../../src/domain/services/cone/ConeRecoveryObstruction.ts';
 import LaneConeScope from '../../../../../../src/domain/services/cone/LaneConeScope.ts';
+import { inspectReferencedBaseClocks } from '../../../../../../src/domain/services/cone/recovery/BaseClockInspector.ts';
+import CapturedWorldlineAcquirer from '../../../../../../src/domain/services/cone/recovery/CapturedWorldlineAcquirer.ts';
 import { E_DERIVATION_CAUSAL_GAP } from '../../../../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
@@ -19,8 +23,10 @@ import ConeDotPageUnavailableObstruction, {
 import CurrentObservationAcquirer from '../../../../../../src/domain/services/cone/recovery/CurrentObservationAcquirer.ts';
 import { foldAndWitnessStoredDelta } from '../../../../../../src/domain/services/cone/recovery/CurrentObservationDeltaFold.ts';
 import { E_DERIVATION_DOT_REFUTED } from '../../../../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
+import DotPageAwareRecordStore from '../../../../../../src/domain/services/cone/recovery/DotPageAwareRecordStore.ts';
 import ExactDotMembershipWitness from '../../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import HistoricalPatchUnavailableObstruction from '../../../../../../src/domain/services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
+import nodeCrypto from '../../../../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
 import ReferenceAdmissionPolicy from '../../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import Patch from '../../../../../../src/domain/types/Patch.ts';
 import EdgeAdd from '../../../../../../src/domain/types/ops/EdgeAdd.ts';
@@ -263,5 +269,102 @@ describe('Cold-start cone/head witnessed delta fold & BaseClockInspector (#1484 
     const foldModule = await import('../../../../../../src/domain/services/cone/ConeFold.ts');
     vi.spyOn(foldModule.default, 'fold').mockResolvedValueOnce(new ConeRecoveryObstruction(unavailableEvt, 'unavailable'));
     expect(await foldAndWitnessStoredDelta(foldCtx, foldStored, foldTips)).toBeInstanceOf(HistoricalPatchUnavailableObstruction);
+  });
+
+  it('catches dynamic cross-page missing ConeDotPage across delta fold, CurrentObservationAcquirer, CapturedWorldlineAcquirer, and DotPageAwareRecordStore composition (#1484 R-26/R-27)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    // Base cone/head has edge e1 with alice:300 on dot page 1 (> 256).
+    const a1 = new PatchEntry({
+      sha: '1'.repeat(40),
+      patch: new Patch({
+        writer: 'alice', lamport: 1, context: { alice: 300 },
+        ops: [
+          new NodeAdd('n1', new Dot('alice', 298)),
+          new NodeAdd('n2', new Dot('alice', 299)),
+          new EdgeAdd({ from: 'n1', to: 'n2', label: 'rel', dot: new Dot('alice', 300) }),
+        ],
+      }),
+    });
+    // Delta a2 adds the same edge with alice:1 (dot page 0), so ConeSelectionIndexer.otherHolders dynamically reads missing page 1.
+    const a2 = new PatchEntry({
+      sha: '2'.repeat(40),
+      patch: new Patch({
+        writer: 'alice', lamport: 2, context: { alice: 300 },
+        ops: [new EdgeAdd({ from: 'n1', to: 'n2', label: 'rel', dot: new Dot('alice', 1) })],
+      }),
+    });
+    feed.chains.set('alice', [a1]);
+    const h0 = await seedStoredHead(store, feed);
+    feed.chains.set('alice', [a1, a2]);
+
+    const page1EdgeKey = ConeRecordKey.forDotPage('edge', 'alice', 1).toString();
+    const origRead = store.readRecords.bind(store);
+    const readSpy = vi.spyOn(store, 'readRecords').mockImplementation(async (root, keys) => {
+      if (keys.some((key) => key.toString() === page1EdgeKey)) {
+        throw new PersistenceError('missing dynamic page-1 dot blob', PersistenceError.E_MISSING_OBJECT);
+      }
+      return await origRead(root, keys);
+    });
+    try {
+      const tips = new Map([['alice', a2.sha]]);
+      const ctx = { lane: LANE, store, meteredFeed: feed, admission: ReferenceAdmissionPolicy.CURRENT };
+
+      // 1a. CurrentObservationDeltaFold returns ConeDotPageUnavailableObstruction instead of leaking PersistenceError.
+      const deltaOutcome = await foldAndWitnessStoredDelta(ctx, h0, tips);
+      expect(deltaOutcome).toBeInstanceOf(ConeDotPageUnavailableObstruction);
+      if (deltaOutcome instanceof ConeDotPageUnavailableObstruction) {
+        expect(deltaOutcome.code).toBe(E_CONE_DOT_PAGE_UNAVAILABLE);
+        expect(deltaOutcome.detail).toContain('missing dynamic page-1 dot blob');
+      }
+
+      // 1b. CurrentObservationAcquirer returns ConeDotPageUnavailableObstruction without advancing cone/head.
+      const obsOutcome = await new CurrentObservationAcquirer({ store, feed, scope: new LaneConeScope(LANE) }).acquire();
+      expect(obsOutcome).toBeInstanceOf(ConeDotPageUnavailableObstruction);
+      expect((await store.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(h0.revision);
+
+      // 1c. CapturedWorldlineAcquirer returns ConeDotPageUnavailableObstruction without advancing cone/head.
+      const cap = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: h0.revision, tips });
+      const capOutcome = await new CapturedWorldlineAcquirer({ lane: LANE, store, feed }).acquire(cap);
+      expect(capOutcome).toBeInstanceOf(ConeDotPageUnavailableObstruction);
+      expect((await store.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(h0.revision);
+
+      // 3a. Composing DotPageAwareRecordStore directly with CurrentObservationAcquirer settles cleanly as ConeDotPageUnavailableObstruction.
+      const wrappedStore = new DotPageAwareRecordStore(store);
+      const wrappedObs = await new CurrentObservationAcquirer({
+        store: wrappedStore, feed, scope: new LaneConeScope(LANE),
+      }).acquire();
+      expect(wrappedObs).toBeInstanceOf(ConeDotPageUnavailableObstruction);
+
+      // 3b. Composing DotPageAwareRecordStore directly with BaseClockInspector settles cleanly as ConeDotPageUnavailableObstruction (R-27).
+      const bobDelta = new PatchEntry({
+        sha: '3'.repeat(40),
+        patch: new Patch({ writer: 'bob', lamport: 3, context: { alice: 300, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }),
+      });
+      const inspectOutcome = await inspectReferencedBaseClocks(
+        { lane: LANE, store: wrappedStore, meteredFeed: feed },
+        { baseFrontier: h0.basis.frontier, root: h0.basis.root, entries: [bobDelta], dotMembership: ExactDotMembershipWitness.unwitnessed() },
+      );
+      expect(inspectOutcome).toBeInstanceOf(ConeDotPageUnavailableObstruction);
+
+      // Non-E_CONE_DOT_PAGE_UNAVAILABLE ConeRecordError and unexpected plain Error in BaseClockInspector still propagate unchanged.
+      const corruptSpy = vi.spyOn(DotPageAwareRecordStore.prototype, 'readRecords')
+        .mockRejectedValueOnce(new ConeRecordError('corrupt dot page', { code: 'E_CONE_RECORD_CORRUPT' }))
+        .mockRejectedValueOnce(new Error('unexpected inspector boom'));
+      try {
+        await expect(inspectReferencedBaseClocks(
+          { lane: LANE, store: wrappedStore, meteredFeed: feed },
+          { baseFrontier: h0.basis.frontier, root: h0.basis.root, entries: [bobDelta], dotMembership: ExactDotMembershipWitness.unwitnessed() },
+        )).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
+        await expect(inspectReferencedBaseClocks(
+          { lane: LANE, store: wrappedStore, meteredFeed: feed },
+          { baseFrontier: h0.basis.frontier, root: h0.basis.root, entries: [bobDelta], dotMembership: ExactDotMembershipWitness.unwitnessed() },
+        )).rejects.toThrow('unexpected inspector boom');
+      } finally {
+        corruptSpy.mockRestore();
+      }
+    } finally {
+      readSpy.mockRestore();
+    }
   });
 });
