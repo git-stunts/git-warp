@@ -1,6 +1,7 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
 import { Dot } from '../../../crdt/Dot.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
+import PersistenceError from '../../../errors/PersistenceError.ts';
 import NodeRecord from '../../../graph/NodeRecord.ts';
 import EdgeRemove from '../../../types/ops/EdgeRemove.ts';
 import NodeRemove from '../../../types/ops/NodeRemove.ts';
@@ -12,6 +13,9 @@ import ConeDotPage from '../ConeDotPage.ts';
 import ConeRecordKey, { type ConeDotSet } from '../ConeRecordKey.ts';
 import type ConeRecordSnapshot from '../ConeRecordSnapshot.ts';
 import ConeRoot from '../ConeRoot.ts';
+import { E_CONE_DOT_PAGE_UNAVAILABLE } from './ConeDotPageUnavailableObstruction.ts';
+
+export { E_CONE_DOT_PAGE_UNAVAILABLE };
 
 /** Error code raised when extending a derivation without an exact dot-membership witness. */
 export const E_DERIVATION_DOT_UNWITNESSED = 'E_DERIVATION_DOT_UNWITNESSED';
@@ -115,7 +119,7 @@ export default class ExactDotMembershipWitness {
       return new ExactDotMembershipWitness({ status: 'verified', unresolvedClaims: Object.freeze([]), pagesRead: 0 });
     }
     const keys = requiredDotPageKeys(candidates);
-    const snapshot = await store.readRecords(root, keys);
+    const snapshot = await readDotPages(store, root, keys);
     const unresolved = candidates
       .flatMap((claim) => evaluateClaim(claim, snapshot))
       .sort(compareClaims);
@@ -132,6 +136,24 @@ function requireRoot(root: ConeRoot): void {
     throw new ConeRecordError('ExactDotMembershipWitness requires a ConeRoot', {
       code: 'E_CONE_RECORD_CORRUPT',
     });
+  }
+}
+
+async function readDotPages(
+  store: ConeRecordStorePort,
+  root: ConeRoot,
+  keys: readonly ConeRecordKey[],
+): Promise<ConeRecordSnapshot> {
+  try {
+    return await store.readRecords(root, keys);
+  } catch (error) {
+    if (error instanceof PersistenceError && error.code === PersistenceError.E_MISSING_OBJECT) {
+      throw new ConeRecordError('Required ConeDotPage record is unavailable in the cone store', {
+        code: E_CONE_DOT_PAGE_UNAVAILABLE,
+        context: { detail: error.message },
+      });
+    }
+    throw error;
   }
 }
 

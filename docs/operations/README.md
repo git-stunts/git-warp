@@ -355,6 +355,27 @@ later than it would be otherwise.
 git-maintenance(1) advises against enabling both its `loose-objects` and
 `gc` tasks; that caution is about maintenance's own tasks.
 
+### Git GC maintenance envelope
+
+Frontier-relative cone derivations and incremental coverage extension
+([#1483](https://github.com/git-stunts/git-warp/issues/1483)) define two
+supported garbage-collection modes:
+
+| Mode | Command | Concurrency | Retention mechanism |
+| --- | --- | --- | --- |
+| Grace-window GC (supported concurrently) | `git gc --cruft --prune=2.weeks.ago` (or default `gc.pruneExpire`) | Safe alongside active reads, writes, and frontier derivations/extensions. | `#1127` nonce staging commits protect newly built cone trees during fast-import; live refs (`refs/warp/<graph>/cone/head`, `refs/warp/<graph>/checkpoints/head`, `refs/warp-local/<graph>/basis-archive/*`, `refs/warp/<graph>/cone/derivations/*`, `refs/warp/<graph>/cone/retained`, and `refs/warp/<graph>/writers/*`) anchor all retained basis trees, persisted `ConeDotPage` records, and historical resurrection patches. |
+| Zero-grace GC (offline exclusive window) | `git gc --prune=now` | Requires an offline exclusive maintenance window with every writer, reader, and derivation/extension stopped. | Removes every unreachable object immediately, including in-flight unanchored staging trees or unpinned fast-import objects. |
+
+Incremental coverage extension (`extendCoverage`) over a derivation whose
+concurrent register set overflowed (`overflow > 0`) requires every historical
+patch commit referenced by `ConeEvictedMember` sets to stay reachable from the
+writer chains, and exact dot-membership verification requires every persisted
+`ConeDotPage` blob in the basis root to stay readable. If a pruned or sparse
+object store lacks either record, extension fails closed with
+`E_HISTORICAL_PATCH_UNAVAILABLE`, `E_CONE_DOT_PAGE_UNAVAILABLE`, or
+`ConeStoreUnavailableError` without mutating or corrupting the prior verified
+derivation.
+
 ### Measured cost
 
 These figures were measured in Docker on a fresh repository, with git-cas

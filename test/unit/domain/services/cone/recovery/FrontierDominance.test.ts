@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { compareFrontiers } from '../../../../../../src/domain/services/cone/recovery/FrontierDominance.ts';
+import ConeWriterDivergedObstruction from '../../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
+import { compareFrontiers, joinFrontiers } from '../../../../../../src/domain/services/cone/recovery/FrontierDominance.ts';
 
 const A1 = '1'.repeat(40);
 const A2 = '2'.repeat(40);
@@ -73,5 +74,40 @@ describe('compareFrontiers (strict partial-order dominance)', () => {
       new Map([['alice', A2]]),
       isAncestor,
     )).toBe('incomparable');
+  });
+
+  it('computes the least upper bound joinFrontiers and returns ConeWriterDivergedObstruction on forked writer chains', async () => {
+    const isAncestor = chainOracle([[A2, A1], [A_FORK, A1], [B2, B1]]);
+
+    // Incomparable frontiers (alice2, bob1) ⊔ (alice1, bob2) -> (alice2, bob2) plus disjoint carol.
+    const joined = await joinFrontiers(
+      new Map([['bob', B1], ['alice', A2]]),
+      new Map([['carol', C1], ['alice', A1], ['bob', B2]]),
+      isAncestor,
+    );
+    expect(joined).toBeInstanceOf(Map);
+    if (!(joined instanceof Map)) {
+      throw new Error('expected joined Map');
+    }
+    expect([...joined.entries()]).toEqual([['alice', A2], ['bob', B2], ['carol', C1]]);
+
+    // Equal tips avoid unnecessary ancestry queries.
+    const spyOracle = chainOracle([[A2, A1]]);
+    const same = await joinFrontiers(new Map([['alice', A1]]), new Map([['alice', A1]]), spyOracle);
+    expect(same).toEqual(new Map([['alice', A1]]));
+    expect(spyOracle).not.toHaveBeenCalled();
+
+    // Diverged writer commits return ConeWriterDivergedObstruction fail-closed.
+    const diverged = await joinFrontiers(
+      new Map([['alice', A2]]),
+      new Map([['alice', A_FORK]]),
+      isAncestor,
+    );
+    expect(diverged).toBeInstanceOf(ConeWriterDivergedObstruction);
+    if (diverged instanceof ConeWriterDivergedObstruction) {
+      expect(diverged.writerId).toBe('alice');
+      expect(diverged.foldedSha).toBe(A2);
+      expect(diverged.tipSha).toBe(A_FORK);
+    }
   });
 });
