@@ -1,6 +1,6 @@
 #!/bin/sh
 # IRONCLAD M9 — pre-commit gate.
-# Runs ESLint on staged JS files AND the full TS policy checker.
+# Runs ESLint on staged JS/TS files AND the full TS policy checker.
 # NOTHING commits if either gate fails.
 
 set -e
@@ -17,17 +17,17 @@ cd "$ROOT"
 echo "[IRONCLAD] Scanning exact staged blobs for machine-local paths..."
 node scripts/check-machine-local-paths.ts --staged
 
-# ── Gate 1: ESLint on staged JS files ──────────────────────────────────────
+# ── Gate 1: ESLint on staged JS/TS files ───────────────────────────────────
 
-# Get staged JS files using NUL-delimited output for safe filename handling
+# Get staged JS/TS files using NUL-delimited output for safe filename handling
 # This handles filenames with spaces, special characters, or starting with '-'
 # Store NUL-delimited list in a temp file to avoid running git twice
 TMPFILE=$(mktemp)
 trap 'rm -f "$TMPFILE"' EXIT
 
-git diff --cached --name-only --diff-filter=ACM -z | grep -zE '\.(js|mjs|cjs)$' > "$TMPFILE" || true
+git diff --cached --name-only --diff-filter=ACM -z | grep -zE '\.(js|mjs|cjs|ts|mts|cts)$' > "$TMPFILE" || true
 
-# Check if there are any JS files to lint (file will be empty if none)
+# Check if there are any JS/TS files to lint (file will be empty if none)
 if [ -s "$TMPFILE" ]; then
   echo "[IRONCLAD] Running ESLint on staged files..."
   xargs -0 npx eslint --no-warn-ignored -- < "$TMPFILE"

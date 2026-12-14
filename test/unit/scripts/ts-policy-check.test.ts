@@ -5,8 +5,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, it, expect } from 'vitest';
 import {
-  stripInlineComments,
+  checkSourceFiles,
   findDeclarationAnyViolations,
+  isPolicySourceFile,
+  isTypeScriptSourceFile,
+  runPolicyCheck,
+  stripInlineComments,
 } from '../../../scripts/ts-policy-check.ts';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -201,5 +205,87 @@ describe('scripts/ts-policy-check.ts source selection', () => {
     expect(run.stdout).toContain('IRONCLAD M9 — scanned 2 source file(s) (1 TypeScript).');
     expect(run.stdout).toContain('IRONCLAD M9 — ratchet: 0/0 wildcards (holding)');
     expect(run.stdout).toContain('IRONCLAD M9 — type policy gate passed.');
+  });
+
+  it('classifies TypeScript and JavaScript source extensions in-process', () => {
+    expect(isPolicySourceFile('a.ts')).toBe(true);
+    expect(isPolicySourceFile('a.mts')).toBe(true);
+    expect(isPolicySourceFile('a.cts')).toBe(true);
+    expect(isPolicySourceFile('a.js')).toBe(true);
+    expect(isPolicySourceFile('a.mjs')).toBe(true);
+    expect(isPolicySourceFile('a.cjs')).toBe(true);
+    expect(isPolicySourceFile('README.md')).toBe(false);
+    expect(isTypeScriptSourceFile('a.ts')).toBe(true);
+    expect(isTypeScriptSourceFile('a.mts')).toBe(true);
+    expect(isTypeScriptSourceFile('a.cts')).toBe(true);
+    expect(isTypeScriptSourceFile('a.mjs')).toBe(false);
+  });
+
+  it('scans nested fixtures and reports exact counts in-process', async () => {
+    const root = createPolicyFixture([
+      {
+        path: 'src/nested/violation.ts',
+        content: [
+          `${'// @ts'}${'-ignore'}`,
+          `export const s = ${'z.'}${'any()'};`,
+          `${'// TODO('}${'ts-cleanup)'}`,
+          '/** @param {any} a */',
+          '/** @param {*} b */',
+          '/** @returns {Record<string, *>} */',
+          'export function f(a: string, b: string): Record<string, string> { return { a, b }; }',
+          '',
+        ].join('\n'),
+      },
+      {
+        path: 'src/nested/ignored.md',
+        content: '/** @param {any} ignored */\n',
+      },
+    ]);
+
+    const scan = await checkSourceFiles(root);
+    expect(scan.scannedFiles).toBe(1);
+    expect(scan.tsFiles).toBe(1);
+    expect(scan.ruleCounts).toEqual({
+      tsIgnore: 1,
+      zodAny: 1,
+      todoCleanup: 1,
+      jsdocAny: 1,
+      jsdocBareStar: 1,
+      jsdocEmbeddedStar: 1,
+    });
+
+    const failingRun = await runPolicyCheck(root);
+    expect(failingRun.exitCode).toBe(1);
+    expect(failingRun.stderr.join('\n')).toContain('HARD violations');
+    expect(failingRun.stderr.join('\n')).toContain('RATCHET BREACH');
+  });
+
+  it('handles clean, reduced-ratchet, missing-fence, and declaration scans in-process', async () => {
+    const cleanRoot = createPolicyFixture([
+      { path: 'src/clean.ts', content: 'export const ok = true;\n' },
+      { path: 'index.d.ts', content: 'export declare const ok: boolean;\n' },
+    ]);
+    const cleanRun = await runPolicyCheck(cleanRoot);
+    expect(cleanRun.exitCode).toBe(0);
+    expect(cleanRun.scannedFiles).toBe(1);
+    expect(cleanRun.tsFiles).toBe(1);
+    expect(cleanRun.dtsViolations).toEqual([]);
+    expect(cleanRun.stdout.join('\n')).toContain('type policy gate passed.');
+
+    const reducedRoot = createPolicyFixture([
+      { path: 'src/clean.ts', content: 'export const ok = true;\n' },
+      { path: 'contracts/any-fence.json', content: '{"wildcardCount": 2}\n' },
+    ]);
+    const reducedRun = await runPolicyCheck(reducedRoot);
+    expect(reducedRun.exitCode).toBe(0);
+    expect(reducedRun.stdout.join('\n')).toContain('reduced by 2');
+
+    const noFenceRoot = createPolicyFixture([
+      { path: 'src/clean.ts', content: 'export const ok = true;\n' },
+    ]);
+    rmSync(join(noFenceRoot, 'contracts', 'any-fence.json'));
+    const noFenceRun = await runPolicyCheck(noFenceRoot);
+    expect(noFenceRun.exitCode).toBe(0);
+    expect(noFenceRun.stdout.join('\n')).toContain('no fence');
   });
 });

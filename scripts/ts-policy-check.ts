@@ -6,32 +6,31 @@
  * Enforces type safety rules across source files (src/, bin/, scripts/) and
  * public type declarations (index.d.ts).
  *
- * ZERO-TOLERANCE rules (must be 0, no exceptions):
- *   1. Ban @ts-ignore — use @ts-expect-error instead.
- *   2. Ban z.any() — use z.custom() or z.unknown() instead.
- *   3. Ban TODO(ts-cleanup) tags — all must be resolved.
- *   4. Ban `any` in public type declarations (index.d.ts type positions).
- *
- * RATCHETED rules (count locked by contracts/any-fence.json — can ONLY decrease):
- *   R1. `any` keyword in JSDoc type expressions.
- *   R2. Bare wildcard star in JSDoc type expressions.
- *   R3. Embedded star as type parameter in JSDoc generics.
- *
- * The ratchet prevents any NEW wildcards from being introduced. Existing count
- * is locked — if you fix one, update the fence downward. If the count INCREASES,
- * the gate blocks your push.
- *
- * Exit 0 when clean, 1 when violations found.
+ * Zero-tolerance rules: @ts-ignore, z.any(), TODO(ts-cleanup), `any` in index.d.ts.
+ * Ratcheted rules (contracts/any-fence.json): JSDoc `{any}`, `{*}`, embedded `*`.
  */
 
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const SELF_PATH = fileURLToPath(import.meta.url);
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 const DIRS = ['src', 'bin', 'scripts'];
-const SELF = relative(ROOT, new URL(import.meta.url).pathname);
+const SELF = relative(ROOT, SELF_PATH);
 
-async function* walkJs(dir: string): AsyncGenerator<string> {
+export const TS_EXTENSIONS: readonly string[] = ['.ts', '.mts', '.cts'];
+export const SOURCE_EXTENSIONS: readonly string[] = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'];
+
+export function isTypeScriptSourceFile(fileName: string): boolean {
+  return TS_EXTENSIONS.some((ext) => fileName.endsWith(ext));
+}
+
+export function isPolicySourceFile(fileName: string): boolean {
+  return SOURCE_EXTENSIONS.some((ext) => fileName.endsWith(ext));
+}
+
+async function* walkSourceFiles(dir: string): AsyncGenerator<string> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
@@ -41,8 +40,8 @@ async function* walkJs(dir: string): AsyncGenerator<string> {
   for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      yield* walkJs(full);
-    } else if (entry.name.endsWith('.js')) {
+      yield* walkSourceFiles(full);
+    } else if (isPolicySourceFile(entry.name)) {
       yield full;
     }
   }
@@ -51,26 +50,43 @@ async function* walkJs(dir: string): AsyncGenerator<string> {
 // ── Rule patterns ──────────────────────────────────────────────────────────
 
 const JSDOC_TAGS = '@(?:type|param|returns|return|property|prop|typedef|callback|template)';
-
-// Zero-tolerance rules
 const TS_IGNORE_RE = /@ts-ignore\b/;
 const ZOD_ANY_RE = /z\.any\(\)/;
 const TODO_CLEANUP_RE = /TODO\(ts-cleanup\)/;
-
-// Ratcheted rules
 const JSDOC_ANY_RE = new RegExp(`${JSDOC_TAGS}\\s+\\{[^}]*\\bany\\b`);
 const JSDOC_BARE_STAR_RE = new RegExp(`${JSDOC_TAGS}\\s+\\{\\s*\\*\\s*\\}`);
 const JSDOC_EMBEDDED_STAR_RE = new RegExp(
   `(?:${JSDOC_TAGS})\\s.*(?:<[^>]*\\*[^>]*>|\\{\\[[^\\]]+\\]:\\s*\\*\\s*\\})`
 );
 
-// ── Fence ──────────────────────────────────────────────────────────────────
+export type PolicyRuleCounts = {
+  readonly tsIgnore: number;
+  readonly zodAny: number;
+  readonly todoCleanup: number;
+  readonly jsdocAny: number;
+  readonly jsdocBareStar: number;
+  readonly jsdocEmbeddedStar: number;
+};
 
-async function loadFence() {
-  const fencePath = join(ROOT, 'contracts', 'any-fence.json');
+export type SourceScanResult = {
+  readonly scannedFiles: number;
+  readonly tsFiles: number;
+  readonly hard: string[];
+  readonly ratcheted: string[];
+  readonly ruleCounts: PolicyRuleCounts;
+};
+
+export type PolicyCheckRun = SourceScanResult & {
+  readonly dtsViolations: string[];
+  readonly exitCode: number;
+  readonly stdout: string[];
+  readonly stderr: string[];
+};
+
+async function loadFence(root: string): Promise<{ wildcardCount: number } | null> {
+  const fencePath = join(root, 'contracts', 'any-fence.json');
   try {
-    const raw = await readFile(fencePath, 'utf8');
-    return JSON.parse(raw);
+    return JSON.parse(await readFile(fencePath, 'utf8'));
   } catch (err) {
     if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
       return null;
@@ -79,75 +95,80 @@ async function loadFence() {
   }
 }
 
-// ── Scanning ───────────────────────────────────────────────────────────────
-
-async function checkSourceFiles() {
+export async function checkSourceFiles(root = ROOT): Promise<SourceScanResult> {
   const hard: string[] = [];
   const ratcheted: string[] = [];
+  let scannedFiles = 0;
+  let tsFiles = 0;
+  let tsIgnore = 0;
+  let zodAny = 0;
+  let todoCleanup = 0;
+  let jsdocAny = 0;
+  let jsdocBareStar = 0;
+  let jsdocEmbeddedStar = 0;
 
   for (const dir of DIRS) {
-    const abs = join(ROOT, dir);
-    for await (const filePath of walkJs(abs)) {
-      const rel = relative(ROOT, filePath);
+    for await (const filePath of walkSourceFiles(join(root, dir))) {
+      const rel = relative(root, filePath);
       if (rel === SELF) {
         continue;
       }
-      const content = await readFile(filePath, 'utf8');
-      const lines = content.split('\n');
-
+      scannedFiles += 1;
+      if (isTypeScriptSourceFile(rel)) {
+        tsFiles += 1;
+      }
+      const lines = (await readFile(filePath, 'utf8')).split('\n');
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i] ?? '';
         const loc = `${rel}:${i + 1}`;
-
         if (TS_IGNORE_RE.test(line)) {
+          tsIgnore += 1;
           hard.push(`${loc}: @ts-ignore (use @ts-expect-error)`);
         }
         if (ZOD_ANY_RE.test(line)) {
+          zodAny += 1;
           hard.push(`${loc}: z.any() (use z.custom() or z.unknown())`);
         }
         if (TODO_CLEANUP_RE.test(line)) {
+          todoCleanup += 1;
           hard.push(`${loc}: TODO(ts-cleanup) tag`);
         }
-
         if (JSDOC_ANY_RE.test(line)) {
+          jsdocAny += 1;
           ratcheted.push(`${loc}: 'any' in JSDoc type`);
         }
         if (JSDOC_BARE_STAR_RE.test(line)) {
+          jsdocBareStar += 1;
           ratcheted.push(`${loc}: bare {star} in JSDoc type`);
         }
         if (JSDOC_EMBEDDED_STAR_RE.test(line)) {
+          jsdocEmbeddedStar += 1;
           ratcheted.push(`${loc}: embedded star in JSDoc generic`);
         }
       }
     }
   }
 
-  return { hard, ratcheted };
+  return {
+    scannedFiles,
+    tsFiles,
+    hard,
+    ratcheted,
+    ruleCounts: { tsIgnore, zodAny, todoCleanup, jsdocAny, jsdocBareStar, jsdocEmbeddedStar },
+  };
 }
 
-/**
- * Strips inline `//` and same-line block comments before token scanning.
- *
- * @param {string} line
- * @returns {string}
- */
+/** Strips inline `//` and same-line block comments before token scanning. */
 export function stripInlineComments(line: string): string {
   return line
     .replace(/\/\*.*?\*\//g, '')
     .replace(/\/\/.*$/, '');
 }
 
-/**
- * Finds `any` violations in public declarations after removing inline comments.
- *
- * @param {string} content
- * @param {string} [fileName]
- * @returns {string[]}
- */
+/** Finds `any` violations in public declarations after removing inline comments. */
 export function findDeclarationAnyViolations(content: string, fileName = 'index.d.ts'): string[] {
   const violations: string[] = [];
   const lines = content.split('\n');
-
   for (let i = 0; i < lines.length; i++) {
     const line = stripInlineComments(lines[i] ?? '');
     const trimmed = line.trim();
@@ -164,71 +185,76 @@ export function findDeclarationAnyViolations(content: string, fileName = 'index.
       violations.push(`${fileName}:${i + 1}: 'any' in type declaration`);
     }
   }
-
   return violations;
 }
 
-async function checkDeclarations() {
-  const dtsPath = join(ROOT, 'index.d.ts');
-
+async function checkDeclarations(root: string): Promise<string[]> {
+  const dtsPath = join(root, 'index.d.ts');
   try {
     await stat(dtsPath);
   } catch {
     return [];
   }
-
-  const content = await readFile(dtsPath, 'utf8');
-  return findDeclarationAnyViolations(content, 'index.d.ts');
+  return findDeclarationAnyViolations(await readFile(dtsPath, 'utf8'), 'index.d.ts');
 }
 
-// ── Main ───────────────────────────────────────────────────────────────────
-
-async function check() {
-  const [{ hard, ratcheted }, dtsViolations, fence] =
-    await Promise.all([checkSourceFiles(), checkDeclarations(), loadFence()]);
-
+export async function runPolicyCheck(root = ROOT): Promise<PolicyCheckRun> {
+  const [sourceScan, dtsViolations, fence] =
+    await Promise.all([checkSourceFiles(root), checkDeclarations(root), loadFence(root)]);
+  const stdout: string[] = [
+    `IRONCLAD M9 — scanned ${sourceScan.scannedFiles} source file(s) (${sourceScan.tsFiles} TypeScript).`,
+  ];
+  const stderr: string[] = [];
   let failed = false;
-  const allHard = [...hard, ...dtsViolations];
+  const allHard = [...sourceScan.hard, ...dtsViolations];
 
-  // ── Zero-tolerance ────────────────────────────────────────────────────
   if (allHard.length > 0) {
-    console.error('IRONCLAD M9 — HARD violations (zero tolerance):\n');
+    stderr.push('IRONCLAD M9 — HARD violations (zero tolerance):\n');
     for (const v of allHard) {
-      console.error(`  ${v}`);
+      stderr.push(`  ${v}`);
     }
-    console.error(`\n  ${allHard.length} violation(s). Fix ALL.\n`);
+    stderr.push(`\n  ${allHard.length} violation(s). Fix ALL.\n`);
     failed = true;
   }
 
-  // ── Ratchet ───────────────────────────────────────────────────────────
-  const count = ratcheted.length;
+  const count = sourceScan.ratcheted.length;
   const ceiling = fence ? fence.wildcardCount : null;
-
   if (ceiling !== null) {
     if (count > ceiling) {
-      console.error(`IRONCLAD M9 — RATCHET BREACH: wildcard count INCREASED\n`);
-      console.error(`  Fence ceiling : ${ceiling}`);
-      console.error(`  Current count : ${count} (+${count - ceiling} new)\n`);
-      for (const v of ratcheted) {
-        console.error(`  ${v}`);
+      stderr.push('IRONCLAD M9 — RATCHET BREACH: wildcard count INCREASED\n');
+      stderr.push(`  Fence ceiling : ${ceiling}`);
+      stderr.push(`  Current count : ${count} (+${count - ceiling} new)\n`);
+      for (const v of sourceScan.ratcheted) {
+        stderr.push(`  ${v}`);
       }
-      console.error('\n  New wildcards detected. Remove them or the push is blocked.\n');
+      stderr.push('\n  New wildcards detected. Remove them or the push is blocked.\n');
       failed = true;
     } else if (count < ceiling) {
-      console.log(`IRONCLAD M9 — ratchet: ${count}/${ceiling} wildcards (reduced by ${ceiling - count})`);
-      console.log(`  Update contracts/any-fence.json → "wildcardCount": ${count}\n`);
+      stdout.push(`IRONCLAD M9 — ratchet: ${count}/${ceiling} wildcards (reduced by ${ceiling - count})`);
+      stdout.push(`  Update contracts/any-fence.json → "wildcardCount": ${count}\n`);
     } else {
-      console.log(`IRONCLAD M9 — ratchet: ${count}/${ceiling} wildcards (holding)`);
+      stdout.push(`IRONCLAD M9 — ratchet: ${count}/${ceiling} wildcards (holding)`);
     }
   } else {
-    console.log(`IRONCLAD M9 — wildcard count: ${count} (no fence — create contracts/any-fence.json to lock)`);
+    stdout.push(`IRONCLAD M9 — wildcard count: ${count} (no fence — create contracts/any-fence.json to lock)`);
   }
 
-  if (failed) {
-    process.exit(1);
+  if (!failed) {
+    stdout.push('IRONCLAD M9 — type policy gate passed.');
   }
 
-  console.log('IRONCLAD M9 — type policy gate passed.');
+  return { ...sourceScan, dtsViolations, exitCode: failed ? 1 : 0, stdout, stderr };
 }
 
-check();
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === SELF_PATH) {
+  const result = await runPolicyCheck();
+  for (const line of result.stdout) {
+    console.log(line);
+  }
+  for (const line of result.stderr) {
+    console.error(line);
+  }
+  if (result.exitCode !== 0) {
+    process.exit(result.exitCode);
+  }
+}
