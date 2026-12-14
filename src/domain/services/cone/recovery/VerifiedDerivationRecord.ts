@@ -7,6 +7,11 @@ import type ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
 import { requireCount, requireIdentity } from '../ConeRecordValidation.ts';
 import type ConeRoot from '../ConeRoot.ts';
 import StoredConeBasis from '../StoredConeBasis.ts';
+import HistoricalVerificationStatus from './HistoricalVerificationStatus.ts';
+import LawCompatibility, {
+  type LawCompatibilityRequirements,
+  type LawSupportEvaluation,
+} from './LawCompatibility.ts';
 
 const REVISION_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
@@ -69,6 +74,24 @@ export default class VerifiedDerivationRecord {
 
   get ownedReferences(): ConeOwnedReferenceMark {
     return this.stored.basis.ownedReferences;
+  }
+
+  /** Historical verification status derived from this record's recorded admission law (#1480). */
+  get historicalVerification(): HistoricalVerificationStatus {
+    return HistoricalVerificationStatus.forRecordedAdmissionLaw(this.admissionLaw);
+  }
+
+  /** Evaluates this record's recorded laws against optional caller-requested laws (#1480). */
+  evaluateLawCompatibility(requirements?: LawCompatibilityRequirements): LawCompatibility {
+    return LawCompatibility.evaluate(this, requirements);
+  }
+
+  /** Evaluates combined historical verification and requested-law support for this record (#1480). */
+  evaluateLawSupport(requirements?: LawCompatibilityRequirements): LawSupportEvaluation {
+    return LawCompatibility.evaluateSupport(
+      this.historicalVerification,
+      this.evaluateLawCompatibility(requirements),
+    );
   }
 }
 
