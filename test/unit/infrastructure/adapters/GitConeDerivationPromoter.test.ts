@@ -25,6 +25,7 @@ import GitConeDerivationPromoter from '../../../../src/infrastructure/adapters/G
 import GitConeRecordStoreAdapter from '../../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
+import { CURRENT_SUBSTRATE_MARKER } from '../../../../src/infrastructure/adapters/SubstrateVersionGate.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import defaultCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import type CheckpointStorePort from '../../../../src/ports/CheckpointStorePort.ts';
@@ -86,6 +87,7 @@ function createPromoterHarness() {
   const coneBases = new Map<string, StoredConeBasis | Error>();
   const checkpointBases = new Map<string, CheckpointBasis | Error>();
   const parents = new Map<string, string>([[A2, A1], [B2, B1]]);
+  const aliases = new Map<string, string>();
   const history = {
     readRef: vi.fn(async (ref: string) => refs.get(ref) ?? null),
     isAncestor: vi.fn(async (anc: string, desc: string) => {
@@ -96,6 +98,13 @@ function createPromoterHarness() {
       }
       return false;
     }),
+    getNodeInfo: vi.fn(async (sha: string) => ({
+      sha: aliases.get(sha) ?? sha,
+      message: '',
+      author: '',
+      date: '',
+      parents: [],
+    })),
   };
   const store: Pick<ConeRecordStorePort, 'readBasisAt'> = {
     readBasisAt: vi.fn(async (_head, rev: string) => {
@@ -124,7 +133,7 @@ function createPromoterHarness() {
     }),
   };
   const promoter = new GitConeDerivationPromoter({ history, store, checkpoints, publication });
-  return { refs, coneBases, checkpointBases, published, promoter };
+  return { refs, coneBases, checkpointBases, aliases, history, checkpoints, published, promoter };
 }
 
 describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
@@ -207,7 +216,7 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
   });
 
   it('enforces candidate verification, dominance, root divergence, pre-epoch override, and non-regression for checkpoints/head', async () => {
-    const { refs, checkpointBases, promoter } = createPromoterHarness();
+    const { refs, checkpointBases, aliases, checkpoints, published, promoter } = createPromoterHarness();
     const headRef = buildCheckpointRef(LANE);
     const REV_4 = 'd'.repeat(40);
     const REV_5 = 'e'.repeat(40);
@@ -234,10 +243,14 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
     await expect(promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_7 }))
       .rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
 
-    // Absent head -> promotes verified candidate.
+    // Absent head -> resolves candidate alias once to canonical commit OID before loadBasis & publish.
+    const BRANCH_ALIAS = 'a'.repeat(40);
+    aliases.set(BRANCH_ALIAS, REV_1);
     checkpointBases.set(REV_1, basisOf(REV_1, new Map([['alice', A1]]), HASH_1));
-    expect(await promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_1 }))
+    expect(await promoter.promoteCheckpoint({ graph: LANE, checkpointSha: BRANCH_ALIAS }))
       .toEqual({ status: 'promoted', revision: REV_1, archived: null });
+    expect(checkpoints.loadBasis).toHaveBeenCalledWith(REV_1, LANE);
+    expect(published[published.length - 1]?.verified).toBe(REV_1);
 
     // Pre-epoch existing checkpoint -> overrides and archives.
     checkpointBases.set(REV_1, new DerivedBasisRebuildRequiredError(REV_1));
@@ -284,7 +297,7 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
     const plumbing = await Plumbing.createDefault({ cwd: dir });
     const ports = getDefaultRuntimeHostNodePorts();
     const history = new GitTimelineHistoryAdapter({ plumbing });
-    const markerBlob = await history.writeBlob('21\n');
+    const markerBlob = await history.writeBlob(CURRENT_SUBSTRATE_MARKER);
     await history.updateRef(buildSubstrateVersionRef(LANE), markerBlob);
     const repo = new GitCasRepositoryAdapter({ plumbing, history, clock: ports.clock });
     try {

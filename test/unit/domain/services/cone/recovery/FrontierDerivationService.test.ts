@@ -4,10 +4,13 @@ import { Dot } from '../../../../../../src/domain/crdt/Dot.ts';
 import ReferenceAdmissionPolicy from '../../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import ConeBasis from '../../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeFrontier from '../../../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeOwnedReferenceObstruction from '../../../../../../src/domain/services/cone/ConeOwnedReferenceObstruction.ts';
+import ConeReader from '../../../../../../src/domain/services/cone/ConeReader.ts';
 import ConeWriterDivergedObstruction from '../../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../../../../../src/domain/services/cone/ConeWriterPatches.ts';
+import ConeWriterPosition from '../../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import FrontierDerivationService from '../../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import VerifiedDerivationRecord from '../../../../../../src/domain/services/cone/recovery/VerifiedDerivationRecord.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
@@ -20,9 +23,19 @@ import NodeAdd from '../../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../../src/domain/types/ops/NodePropSet.ts';
 import ReferenceAttach from '../../../../../../src/domain/types/ops/ReferenceAttach.ts';
 import { buildConeDerivationRef } from '../../../../../../src/domain/utils/ConeRefLayout.ts';
+import { CborCodec } from '../../../../../../src/infrastructure/codecs/CborCodec.ts';
+import ConeRecordCborCodec from '../../../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { owned } from '../../../../../helpers/graphReferenceFixtures.ts';
 import InMemoryConeRecordStore from '../../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../../helpers/MemoryConeFeed.ts';
+
+const RECORD_CODEC = new ConeRecordCborCodec(new CborCodec());
+
+function normalizedRecords(store: InMemoryConeRecordStore, record: VerifiedDerivationRecord): ReadonlyArray<readonly [string, Uint8Array]> {
+  return store.allRecords(record.root)
+    .map((entry) => [entry.key().toString(), RECORD_CODEC.encode(entry)] as const)
+    .sort(([left], [right]) => left.localeCompare(right));
+}
 
 const LANE = 'events';
 const HEAD = ConeBasisHead.forLane(LANE);
@@ -49,12 +62,14 @@ describe('FrontierDerivationService', () => {
     });
 
     const frontier = new Map([['alice', a1.sha], ['bob', b1.sha]]);
+    const pinnedSnapshot = new Map(frontier);
     const result = await service.verifyFrontier({
       frontier,
       derivationId: 'cut-1',
       onBeforeFinalize: async () => {
-        // Concurrent live writer advance during replay must not invalidate the derivation of `frontier`.
-        feed.append('alice', [new NodeAdd('n3', new Dot('alice', 2))]);
+        // Concurrent live writer advance and caller Map mutation must not invalidate the pinned snapshot.
+        const a2 = feed.append('alice', [new NodeAdd('n3', new Dot('alice', 2))]);
+        frontier.set('alice', a2.sha);
       },
     });
 
@@ -65,7 +80,7 @@ describe('FrontierDerivationService', () => {
     expect(result.derivationRef).toBe(buildConeDerivationRef(LANE, 'cut-1'));
     expect(result.admissionLaw).toBe(DERIVED_BASIS_ADMISSION_EPOCH);
     expect(result.patchesValidated).toBe(2);
-    expect(result.basis.writerHeads()).toEqual(frontier);
+    expect(result.basis.writerHeads()).toEqual(pinnedSnapshot);
     expect(anchored.get(buildConeDerivationRef(LANE, 'cut-1'))).toBe(result.revision);
     expect(readBasis).not.toHaveBeenCalled();
     expect(publishBasis).not.toHaveBeenCalled();
@@ -97,7 +112,8 @@ describe('FrontierDerivationService', () => {
       observedOrder.push(writerId);
       return await MemoryConeFeed.prototype.patchesAfter.call(feed, lane, writerId, range);
     });
-    const partialOrder = await new FrontierDerivationService({ lane: LANE, store: new InMemoryConeRecordStore(), feed }).verifyFrontier({
+    const storePartial = new InMemoryConeRecordStore();
+    const partialOrder = await new FrontierDerivationService({ lane: LANE, store: storePartial, feed }).verifyFrontier({
       frontier,
       writerOrder: ['carol', 'alice'],
     });
@@ -110,10 +126,9 @@ describe('FrontierDerivationService', () => {
     if (!(first instanceof VerifiedDerivationRecord) || !(second instanceof VerifiedDerivationRecord) || !(partialOrder instanceof VerifiedDerivationRecord)) {
       throw new Error('expected VerifiedDerivationRecord');
     }
-    expect(first.root.equals(second.root)).toBe(true);
-    expect(first.revision).toBe(second.revision);
+    expect(normalizedRecords(storeA, first)).toEqual(normalizedRecords(storeB, second));
+    expect(normalizedRecords(storeA, first)).toEqual(normalizedRecords(storePartial, partialOrder));
     expect(second.derivationLaw).toBe('cone-record-trie/custom');
-    expect(first.root.equals(partialOrder.root)).toBe(true);
   });
 
   it('tracks owned-reference marks under open admission, returns fold obstructions under closed admission, and fails closed on unsupported admissionLaw', async () => {
@@ -162,8 +177,68 @@ describe('FrontierDerivationService', () => {
       derivationId: 'bad-law',
       admissionLaw: 'legacy-unverified/0',
     })).rejects.toMatchObject({ code: 'E_UNSUPPORTED_ADMISSION_LAW' });
+    await expect(new FrontierDerivationService({
+      lane: LANE,
+      store: legacyStore,
+      feed,
+      anchorDerivation: anchorSpy,
+    }).verifyFrontier({
+      frontier,
+      derivationId: 'empty-derivation-law',
+      derivationLaw: '',
+    })).rejects.toMatchObject({ code: 'E_CONE_RECORD_INVALID' });
     expect(storeBasisSpy).not.toHaveBeenCalled();
     expect(anchorSpy).not.toHaveBeenCalled();
+  });
+
+  it('preserves strand pinned-base implicit observations and refuses strand frontiers without strandBase', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const baseSha = '1'.repeat(40);
+    const strandSha = '2'.repeat(40);
+    const strandWriter = `@w.alice@s.${'a'.repeat(64)}`;
+    feed.chains.set('alice', [
+      new PatchEntry({
+        sha: baseSha,
+        patch: new Patch({
+          writer: 'alice',
+          lamport: 4,
+          context: {},
+          ops: [new NodeAdd('n', new Dot('alice', 1)), new NodePropSet('n', 'title', 'base')],
+        }),
+      }),
+    ]);
+    feed.chains.set(strandWriter, [
+      new PatchEntry({
+        sha: strandSha,
+        patch: new Patch({
+          writer: strandWriter,
+          lamport: 5,
+          context: {},
+          ops: [new NodePropSet('n', 'title', 'strand')],
+        }),
+      }),
+    ]);
+
+    const storeBasisSpy = vi.spyOn(store, 'storeBasis');
+    const anchorSpy = vi.fn();
+    const service = new FrontierDerivationService({ lane: LANE, store, feed, anchorDerivation: anchorSpy });
+    const frontier = new Map([['alice', baseSha], [strandWriter, strandSha]]);
+
+    await expect(service.verifyFrontier({ frontier, derivationId: 'missing-base' }))
+      .rejects.toMatchObject({ code: 'E_STRAND_BASE_REQUIRED' });
+    const badBase = JSON.parse('{}');
+    await expect(service.verifyFrontier({ frontier, strandBase: badBase }))
+      .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
+    expect(storeBasisSpy).not.toHaveBeenCalled();
+    expect(anchorSpy).not.toHaveBeenCalled();
+
+    const strandBase = ConeFrontier.empty().advanced('alice', new ConeWriterPosition(baseSha, 4));
+    const derived = await service.verifyFrontier({ frontier, strandBase, writerOrder: ['alice', strandWriter] });
+    expect(derived).toBeInstanceOf(VerifiedDerivationRecord);
+    if (!(derived instanceof VerifiedDerivationRecord)) { throw new Error('expected VerifiedDerivationRecord'); }
+    const members = (await new ConeReader(store).node(derived.root, 'n')).concurrency.register('title').members;
+    expect(members.map((member) => [member.value, member.causal])).toEqual([['strand', true]]);
   });
 
   it('refuses foreign add dots without storing or anchoring and returns obstructions cleanly', async () => {
