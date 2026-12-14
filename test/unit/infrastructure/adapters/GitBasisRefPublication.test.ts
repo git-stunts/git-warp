@@ -128,6 +128,18 @@ describe('GitBasisRefPublication (portable single-ref CAS)', () => {
     await expect(
       publication.publish([{ ref: HEAD_REF, previous: null, verified: 'not-a-sha', archive: ARCHIVE_REF }]),
     ).rejects.toThrow(AdapterValidationError);
+    await expect(
+      publication.publish([{ ref: HEAD_REF, previous: OID_A, verified: OID_B, archive: HEAD_REF }]),
+    ).rejects.toThrow(AdapterValidationError);
+    // All entries are validated before any ref mutation runs.
+    const untouched = createPublicationHistory();
+    await expect(
+      new GitBasisRefPublication(untouched.history).publish([
+        { ref: HEAD_REF, previous: null, verified: OID_B, archive: ARCHIVE_REF },
+        { ref: 'HEAD', previous: null, verified: OID_C, archive: ARCHIVE_REF },
+      ]),
+    ).rejects.toThrow(AdapterValidationError);
+    expect(untouched.refs.size).toBe(0);
   });
 });
 
@@ -183,12 +195,18 @@ describe('GitCheckpointRebuild unit branches', () => {
 
   it('rebuilds when previous is null, reuses verified matching checkpoints, and rebuilds on epoch refusal', async () => {
     const { checkpoints, materializations, entries, publication, rebuild } = createRebuildHarness();
-    const entry = new PatchEntry({
+    const entryA = new PatchEntry({
       sha: OID_A,
       patch: new Patch({ writer: 'alice', lamport: 1, context: {}, ops: [new NodeAdd('n1', new Dot('alice', 1))] }),
     });
-    entries.set('alice', [entry]);
-    const frontier = new Map([['alice', OID_A]]);
+    const entryB = new PatchEntry({
+      sha: OID_B,
+      patch: new Patch({ writer: 'bob', lamport: 2, context: {}, ops: [new NodeAdd('n2', new Dot('bob', 1))] }),
+    });
+    entries.set('alice', [entryA]);
+    entries.set('bob', [entryB]);
+    // Insert bob before alice so multi-writer canonical sorting executes compareStrings.
+    const frontier = new Map([['bob', OID_B], ['alice', OID_A]]);
 
     const first = await rebuild.ensureCurrent({ graph: GRAPH, frontier, previous: null });
     expect(publication.publish).toHaveBeenCalledTimes(1);
@@ -198,10 +216,16 @@ describe('GitCheckpointRebuild unit branches', () => {
     expect(reused).toBe(first);
     expect(publication.publish).toHaveBeenCalledTimes(1);
 
+    // A current-epoch previous checkpoint at a stale frontier triggers a rebuild.
+    const singleFrontier = new Map([['alice', OID_A]]);
+    const advanced = await rebuild.ensureCurrent({ graph: GRAPH, frontier: singleFrontier, previous: first });
+    expect(publication.publish).toHaveBeenCalledTimes(2);
+    expect(advanced).not.toBe(first);
+
     // A pre-epoch DerivedBasisRebuildRequiredError triggers a verified rebuild.
     vi.spyOn(checkpoints, 'loadBasis').mockRejectedValueOnce(new DerivedBasisRebuildRequiredError(first));
     const rebuilt = await rebuild.ensureCurrent({ graph: GRAPH, frontier, previous: first });
-    expect(publication.publish).toHaveBeenCalledTimes(2);
+    expect(publication.publish).toHaveBeenCalledTimes(3);
     expect(rebuilt).toBeTruthy();
 
     // Non-epoch errors from loadBasis propagate unchanged.

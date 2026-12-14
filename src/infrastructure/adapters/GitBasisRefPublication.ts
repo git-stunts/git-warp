@@ -36,14 +36,15 @@ export default class GitBasisRefPublication {
 
   async publish(replacements: readonly BasisReplacement[]): Promise<void> {
     for (const replacement of replacements) {
+      validateReplacement(replacement);
+    }
+    for (const replacement of replacements) {
       await this.#publishReplacement(replacement);
     }
   }
 
   async #publishReplacement({ ref, previous, verified, archive }: BasisReplacement): Promise<void> {
-    requireStoredRef(ref, verified);
     if (previous !== null) {
-      requireStoredRef(archive, previous);
       await this.#pinArchive(archive, previous);
     }
     try {
@@ -78,6 +79,17 @@ export default class GitBasisRefPublication {
         context: { archive, previous },
       });
     }
+  }
+}
+
+function validateReplacement({ ref, previous, verified, archive }: BasisReplacement): void {
+  requireStoredRef(ref, verified);
+  if (previous === null) {
+    return;
+  }
+  requireStoredRef(archive, previous);
+  if (archive === ref) {
+    throw new AdapterValidationError('Basis archive ref must differ from the target ref');
   }
 }
 

@@ -320,7 +320,7 @@ describe('GitConeRecordStoreAdapter', () => {
     const strandHead = ConeBasisHead.forStrand(LANE, strandId);
     await history.updateRef(strandBase.ref(), legacyBasisTree);
     await history.updateRef(strandHead.ref(), legacyBasisTree);
-    const retainedEntries = await history.writeTree([`040000 tree ${legacyBasisTree}\t00000001-${legacyBasisTree}`]);
+    const retainedEntries = await history.writeTree([`040000 tree ${legacyBasisTree}\t000000000001-${legacyBasisTree}`]);
     await history.updateRef(`refs/warp/${LANE}/cone/retained`, await history.writeTree([`040000 tree ${retainedEntries}\tr`]));
 
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });

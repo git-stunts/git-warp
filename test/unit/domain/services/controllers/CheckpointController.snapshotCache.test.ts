@@ -149,6 +149,42 @@ function createHost(snapshotCache: SnapshotCacheFixture): HostFixture {
 }
 
 describe('CheckpointController — unified snapshot cache', () => {
+  it('refuses a pre-admission snapshot on exact lookup without pinning or publishing', async () => {
+    const { basisAdmissionEpoch: _currentEpoch, ...prior } = snapshotRecord('snapshot-prior', 'evictable');
+    const snapshotCache = {
+      getExact: vi.fn().mockResolvedValue(prior),
+      getBestCompatiblePredecessor: vi.fn(),
+      put: vi.fn(),
+      pin: vi.fn(),
+      publishCheckpointHead: vi.fn(),
+      resolveCheckpointHead: vi.fn().mockResolvedValue(null),
+      pruneEvictable: vi.fn(),
+    };
+    const host = createHost(snapshotCache);
+    const controller = new CheckpointController(host);
+
+    await expect(controller.createCheckpoint()).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    expect(snapshotCache.pin).not.toHaveBeenCalled();
+    expect(snapshotCache.publishCheckpointHead).not.toHaveBeenCalled();
+  });
+
+  it('refuses a pre-admission snapshot head without loading saved state', async () => {
+    const { basisAdmissionEpoch: _currentEpoch, ...prior } = snapshotRecord('snapshot-head-prior', 'pinned');
+    const snapshotCache = {
+      getExact: vi.fn(),
+      getBestCompatiblePredecessor: vi.fn(),
+      put: vi.fn(),
+      pin: vi.fn(),
+      publishCheckpointHead: vi.fn(),
+      resolveCheckpointHead: vi.fn().mockResolvedValue(prior),
+      pruneEvictable: vi.fn(),
+    };
+    const host = createHost(snapshotCache);
+    const controller = new CheckpointController(host);
+
+    await expect(controller._loadLatestCheckpoint()).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+  });
+
   it('pins an exact existing snapshot instead of creating a second checkpoint artifact', async () => {
     createCheckpointCommitMock.mockResolvedValue('checkpoint-commit-sha');
 
