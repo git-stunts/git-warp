@@ -38,6 +38,8 @@ function cleanGitEnv(): Record<string, string | undefined> {
   delete env['GIT_COMMON_DIR'];
   delete env['GIT_INDEX_FILE'];
   delete env['GIT_PREFIX'];
+  env['GIT_CONFIG_GLOBAL'] = '/dev/null';
+  env['GIT_CONFIG_NOSYSTEM'] = '1';
   env['PATH'] = env['PATH'] !== undefined
     ? `${repoNodeBin}${delimiter}${env['PATH']}`
     : repoNodeBin;
@@ -163,5 +165,30 @@ describe('scripts/hooks/pre-commit Gate 1 TypeScript selection', () => {
 
     expect(result.status).not.toBe(0);
     expect(result.output).toContain('@typescript-eslint/no-explicit-any');
+  });
+
+  it('lints a file renamed to .ts in Gate 1', () => {
+    const repository = createFixtureRepository();
+    stageFile(repository, 'src/legacy.txt', 'export const bad: any = 1;\n');
+    git(repository, 'commit', '--quiet', '-m', 'add txt file');
+    git(repository, 'mv', 'src/legacy.txt', 'src/renamed.ts');
+
+    const result = runPreCommitHook(repository);
+
+    expect(result.status).not.toBe(0);
+    expect(result.output).toContain('[IRONCLAD] Running ESLint on staged files...');
+    expect(result.output).toContain('@typescript-eslint/no-explicit-any');
+  });
+
+  it('skips Gate 1 ESLint and passes when only non-JS/TS files are staged', () => {
+    const repository = createFixtureRepository();
+    stageFile(repository, 'README.md', '# Fixture readme\n');
+
+    const result = runPreCommitHook(repository);
+
+    expect(result.status).toBe(0);
+    expect(result.output).not.toContain('[IRONCLAD] Running ESLint on staged files...');
+    expect(result.output).toContain('[IRONCLAD] Running TS policy check...');
+    expect(result.output).toContain('[IRONCLAD] All gates passed.');
   });
 });

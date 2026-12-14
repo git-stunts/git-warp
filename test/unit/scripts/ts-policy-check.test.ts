@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,9 +7,11 @@ import { afterEach, describe, it, expect } from 'vitest';
 import {
   checkSourceFiles,
   findDeclarationAnyViolations,
+  isMainModule,
   isPolicySourceFile,
   isTypeScriptSourceFile,
   runPolicyCheck,
+  runPolicyCli,
   stripInlineComments,
 } from '../../../scripts/ts-policy-check.ts';
 
@@ -240,10 +242,14 @@ describe('scripts/ts-policy-check.ts source selection', () => {
         path: 'src/nested/ignored.md',
         content: '/** @param {any} ignored */\n',
       },
+      {
+        path: 'scripts/clean.mjs',
+        content: 'export const ok = true;\n',
+      },
     ]);
 
     const scan = await checkSourceFiles(root);
-    expect(scan.scannedFiles).toBe(1);
+    expect(scan.scannedFiles).toBe(2);
     expect(scan.tsFiles).toBe(1);
     expect(scan.ruleCounts).toEqual({
       tsIgnore: 1,
@@ -287,5 +293,73 @@ describe('scripts/ts-policy-check.ts source selection', () => {
     const noFenceRun = await runPolicyCheck(noFenceRoot);
     expect(noFenceRun.exitCode).toBe(0);
     expect(noFenceRun.stdout.join('\n')).toContain('no fence');
+  });
+
+  it('executes the CLI gate even when invoked through a symlinked directory path', () => {
+    const root = createPolicyFixture([
+      {
+        path: 'src/symlink-violation.ts',
+        content: '/** @param {any} value */\nexport const v = 1;\n',
+      },
+    ]);
+    const linkParent = mkdtempSync(join(tmpdir(), 'git-warp-ts-policy-link-'));
+    tempDirs.push(linkParent);
+    const linkedRoot = join(linkParent, 'linked-repo');
+    symlinkSync(root, linkedRoot);
+
+    const run = runPolicyScript(linkedRoot);
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('RATCHET BREACH');
+    expect(run.stderr).toContain("src/symlink-violation.ts:1: 'any' in JSDoc type");
+  });
+
+  it('resolves isMainModule for direct, symlinked, unrelated, undefined, and missing paths', () => {
+    const linkDir = mkdtempSync(join(tmpdir(), 'git-warp-ts-policy-main-'));
+    tempDirs.push(linkDir);
+    const symlinkScript = join(linkDir, 'ts-policy-link.ts');
+    symlinkSync(repoPolicyScript, symlinkScript);
+
+    expect(isMainModule(repoPolicyScript)).toBe(true);
+    expect(isMainModule(symlinkScript)).toBe(true);
+    expect(isMainModule(join(repoRoot, 'package.json'))).toBe(false);
+    expect(isMainModule(undefined)).toBe(false);
+    expect(isMainModule(join(linkDir, 'does-not-exist.ts'))).toBe(false);
+  });
+
+  it('writes stdout/stderr and returns exit codes through runPolicyCli', async () => {
+    const cleanRoot = createPolicyFixture([
+      { path: 'src/clean.ts', content: 'export const ok = true;\n' },
+    ]);
+    const cleanOut: string[] = [];
+    const cleanErr: string[] = [];
+    const cleanCode = await runPolicyCli(cleanRoot, {
+      log: (line) => cleanOut.push(line),
+      error: (line) => cleanErr.push(line),
+    });
+    expect(cleanCode).toBe(0);
+    expect(cleanOut.join('\n')).toContain('type policy gate passed.');
+    expect(cleanErr).toEqual([]);
+
+    const failingRoot = createPolicyFixture([
+      { path: 'src/bad.ts', content: '/** @param {any} v */\nexport const v = 1;\n' },
+    ]);
+    const failOut: string[] = [];
+    const failErr: string[] = [];
+    const failCode = await runPolicyCli(failingRoot, {
+      log: (line) => failOut.push(line),
+      error: (line) => failErr.push(line),
+    });
+    expect(failCode).toBe(1);
+    expect(failErr.join('\n')).toContain('RATCHET BREACH');
+  });
+
+  it('throws a contextual error when contracts/any-fence.json is malformed JSON', async () => {
+    const badFenceRoot = createPolicyFixture([
+      { path: 'src/clean.ts', content: 'export const ok = true;\n' },
+      { path: 'contracts/any-fence.json', content: '{malformed-json' },
+    ]);
+
+    await expect(runPolicyCheck(badFenceRoot)).rejects.toThrow('Failed to load');
   });
 });

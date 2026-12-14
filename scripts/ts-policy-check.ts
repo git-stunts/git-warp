@@ -10,6 +10,7 @@
  * Ratcheted rules (contracts/any-fence.json): JSDoc `{any}`, `{*}`, embedded `*`.
  */
 
+import { realpathSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -246,15 +247,37 @@ export async function runPolicyCheck(root = ROOT): Promise<PolicyCheckRun> {
   return { ...sourceScan, dtsViolations, exitCode: failed ? 1 : 0, stdout, stderr };
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === SELF_PATH) {
-  const result = await runPolicyCheck();
+export type PolicyCliIo = Readonly<{
+  readonly log: (line: string) => void;
+  readonly error: (line: string) => void;
+}>;
+
+export function isMainModule(invokedPath: string | undefined = undefined): boolean {
+  if (invokedPath === undefined) {
+    return false;
+  }
+  const resolvedPath = resolve(invokedPath);
+  try {
+    return realpathSync(resolvedPath) === realpathSync(SELF_PATH);
+  } catch {
+    return resolvedPath === SELF_PATH;
+  }
+}
+
+export async function runPolicyCli(
+  root: string = ROOT,
+  io: PolicyCliIo = { log: console.log, error: console.error },
+): Promise<number> {
+  const result = await runPolicyCheck(root);
   for (const line of result.stdout) {
-    console.log(line);
+    io.log(line);
   }
   for (const line of result.stderr) {
-    console.error(line);
+    io.error(line);
   }
-  if (result.exitCode !== 0) {
-    process.exit(result.exitCode);
-  }
+  return result.exitCode;
+}
+
+if (isMainModule(process.argv[1])) {
+  process.exitCode = await runPolicyCli();
 }

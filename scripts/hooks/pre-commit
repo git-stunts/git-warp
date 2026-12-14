@@ -25,7 +25,7 @@ node scripts/check-machine-local-paths.ts --staged
 TMPFILE=$(mktemp)
 trap 'rm -f "$TMPFILE"' EXIT
 
-git diff --cached --name-only --diff-filter=ACM -z | grep -zE '\.(js|mjs|cjs|ts|mts|cts)$' > "$TMPFILE" || true
+git diff --cached --name-only --diff-filter=ACMR -z | grep -zE '\.(js|mjs|cjs|ts|mts|cts)$' > "$TMPFILE" || true
 
 # Check if there are any JS/TS files to lint (file will be empty if none)
 if [ -s "$TMPFILE" ]; then
