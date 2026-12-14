@@ -25,6 +25,7 @@ import GitConeDerivationPromoter from '../../../../src/infrastructure/adapters/G
 import GitConeRecordStoreAdapter from '../../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
+import { CURRENT_SUBSTRATE_MARKER } from '../../../../src/infrastructure/adapters/SubstrateVersionGate.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import defaultCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import type CheckpointStorePort from '../../../../src/ports/CheckpointStorePort.ts';
@@ -284,7 +285,7 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
     const plumbing = await Plumbing.createDefault({ cwd: dir });
     const ports = getDefaultRuntimeHostNodePorts();
     const history = new GitTimelineHistoryAdapter({ plumbing });
-    const markerBlob = await history.writeBlob('21\n');
+    const markerBlob = await history.writeBlob(CURRENT_SUBSTRATE_MARKER);
     await history.updateRef(buildSubstrateVersionRef(LANE), markerBlob);
     const repo = new GitCasRepositoryAdapter({ plumbing, history, clock: ports.clock });
     try {
