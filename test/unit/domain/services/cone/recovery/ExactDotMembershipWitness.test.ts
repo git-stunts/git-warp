@@ -576,6 +576,7 @@ describe('ExactDotMembershipWitness and DotMembershipAssessment', () => {
     }
     expect(withWitness.derivation.root.equals(plain.root)).toBe(true);
     expect(withWitness.dotMembership.pagesRead).toBe(2);
+    expect(witnessedStore.recordWrites).toBe(plainStore.recordWrites);
     expect(witnessedStore.recordReads).toBe(plainStore.recordReads + 2);
 
     const readsBeforeAssess = witnessedStore.recordReads;

@@ -1,9 +1,11 @@
-import type ConeFrontier from '../ConeFrontier.ts';
+import ConeRecordError from '../../../errors/ConeRecordError.ts';
+import ConeFrontier from '../ConeFrontier.ts';
 import type { ConeDotSet } from '../ConeRecordKey.ts';
-import type CausalClosureWitness from './CausalClosureWitness.ts';
+import CausalClosureWitness from './CausalClosureWitness.ts';
 import ExactDotMembershipWitness, {
   E_DERIVATION_DOT_UNWITNESSED,
   type DotObservationTarget,
+  type UnresolvedDotClaim,
 } from './ExactDotMembershipWitness.ts';
 
 /** Obstruction code when an explicit dot observation is positively refuted. */
@@ -44,6 +46,13 @@ export type DotMembershipAssessmentInput = Readonly<{
   readonly liveTips: ReadonlyMap<string, string> | null;
 }>;
 
+const OBSTRUCTION_CODES: Readonly<Record<DotMembershipStatus, string | null>> = Object.freeze({
+  verified: null,
+  'positively-refuted': E_DERIVATION_DOT_REFUTED,
+  'missing-evidence': E_DERIVATION_DOT_MISSING_EVIDENCE,
+  unwitnessed: E_DERIVATION_DOT_UNWITNESSED,
+});
+
 /**
  * Immutable epistemic assessment classifying unresolved dot observations into
  * `missing-evidence` versus `positively-refuted` (`refuted-wrong-or-set` or
@@ -66,12 +75,81 @@ export default class DotMembershipAssessment {
 
   /** Obstruction code for non-verified assessments, or null when verified. */
   get obstructionCode(): string | null {
-    return this.status === 'verified' ? null : E_DERIVATION_DOT_UNWITNESSED;
+    return OBSTRUCTION_CODES[this.status];
   }
 
   /** Evaluates `dotMembership` against `frontier`, `causalClosure`, and optional `liveTips`. */
   static evaluate(input: DotMembershipAssessmentInput): DotMembershipAssessment {
-    const unwitnessed = input.dotMembership instanceof ExactDotMembershipWitness ? 'unwitnessed' : 'unwitnessed';
-    return new DotMembershipAssessment(unwitnessed, Object.freeze([]));
+    requireAssessmentInput(input);
+    if (input.dotMembership.status === 'unwitnessed') {
+      return new DotMembershipAssessment('unwitnessed', Object.freeze([]));
+    }
+    const discrepancies = input.dotMembership.unresolvedClaims.map((claim) =>
+      classifyClaim(input, claim),
+    );
+    return new DotMembershipAssessment(summarizeStatus(discrepancies), Object.freeze(discrepancies));
   }
+}
+
+function requireAssessmentInput(input: DotMembershipAssessmentInput): void {
+  requireInstance(input.frontier instanceof ConeFrontier, 'frontier', 'ConeFrontier');
+  requireInstance(input.causalClosure instanceof CausalClosureWitness, 'causalClosure', 'CausalClosureWitness');
+  requireInstance(input.dotMembership instanceof ExactDotMembershipWitness, 'dotMembership', 'ExactDotMembershipWitness');
+}
+
+function requireInstance(valid: boolean, field: string, expected: string): void {
+  if (!valid) {
+    throw new ConeRecordError(`DotMembershipAssessment requires ${field} to be a ${expected}`, {
+      code: 'E_CONE_RECORD_CORRUPT',
+      context: { field, expected },
+    });
+  }
+}
+
+function classifyClaim(
+  input: DotMembershipAssessmentInput,
+  claim: UnresolvedDotClaim,
+): DotMembershipDiscrepancy {
+  return Object.freeze({
+    patchSha: claim.patchSha,
+    patchWriter: claim.patchWriter,
+    writer: claim.writer,
+    counter: claim.counter,
+    target: claim.target,
+    classification: classifyUnresolved(input, claim),
+    witnessedInSet: claim.witnessedInSet,
+  });
+}
+
+function classifyUnresolved(
+  input: DotMembershipAssessmentInput,
+  claim: UnresolvedDotClaim,
+): DotDiscrepancyClassification {
+  if (claim.intrinsicFinding === 'wrong-or-set') {
+    return 'refuted-wrong-or-set';
+  }
+  return isRefutedNeverMinted(input, claim)
+    ? 'refuted-never-minted'
+    : 'missing-evidence';
+}
+
+function isRefutedNeverMinted(
+  input: DotMembershipAssessmentInput,
+  claim: UnresolvedDotClaim,
+): boolean {
+  const pos = input.frontier.position(claim.writer);
+  if (pos === null || input.liveTips === null || input.liveTips.get(claim.writer) !== pos.sha) {
+    return false;
+  }
+  const coveredClock = input.causalClosure.witnessedClockCounters.get(claim.writer) ?? 0;
+  return claim.counter <= coveredClock;
+}
+
+function summarizeStatus(discrepancies: readonly DotMembershipDiscrepancy[]): DotMembershipStatus {
+  if (discrepancies.length === 0) {
+    return 'verified';
+  }
+  return discrepancies.some((item) => item.classification !== 'missing-evidence')
+    ? 'positively-refuted'
+    : 'missing-evidence';
 }
