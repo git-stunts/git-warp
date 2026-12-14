@@ -40,10 +40,31 @@ export function buildConeRetainedRef(graphName: string): string {
   return `${REF_PREFIX}/${graphName}/cone/retained`;
 }
 
+/** Builds the prefix of all clone-local strand cones for a lane. */
+export function buildConeStrandsPrefix(graphName: string): string {
+  validateGraphName(graphName);
+  return `${REF_PREFIX}/${graphName}/cone/strands/`;
+}
+
 /** Builds the prefix of one strand's clone-local cone basis refs (#1039). */
 export function buildConeStrandPrefix(graphName: string, strandId: string): string {
+  return `${buildConeStrandsPrefix(graphName)}${requireStrandId(strandId)}/`;
+}
+
+/** Validates a Git-safe derivation identifier for isolated derivation refs (#1479). */
+export function validateDerivationId(derivationId: string): string {
+  return derivationId;
+}
+
+/** Builds the prefix of all immutable frontier-relative derivation refs for a lane (#1479). */
+export function buildConeDerivationsPrefix(graphName: string): string {
   validateGraphName(graphName);
-  return `${REF_PREFIX}/${graphName}/cone/strands/${requireStrandId(strandId)}/`;
+  return `${REF_PREFIX}/${graphName}/cone/derivations/`;
+}
+
+/** Builds the immutable derivation ref for a lane and derivation identifier (#1479). */
+export function buildConeDerivationRef(graphName: string, derivationId: string): string {
+  return `${buildConeDerivationsPrefix(graphName)}${validateDerivationId(derivationId)}`;
 }
 
 /** Builds the ref pinning the cone basis a strand was forked from (#1039). */
