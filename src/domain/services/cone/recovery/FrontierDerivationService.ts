@@ -1,6 +1,5 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
-import PersistenceError from '../../../errors/PersistenceError.ts';
 import { validateGraphName } from '../../../utils/RefLayout.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
@@ -9,11 +8,9 @@ import requireAddDotOwnership from '../../requireAddDotOwnership.ts';
 import ConeBasis from '../ConeBasis.ts';
 import ConeFold from '../ConeFold.ts';
 import ConeFoldSession from '../ConeFoldSession.ts';
-import ConeFootprint from '../ConeFootprint.ts';
 import type ConeFrontier from '../ConeFrontier.ts';
 import ConeObstruction from '../ConeObstruction.ts';
 import ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
-import ConeRecordKey from '../ConeRecordKey.ts';
 import ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
 import type ConeRoot from '../ConeRoot.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
@@ -22,6 +19,7 @@ import CausalClosureWitness from './CausalClosureWitness.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
+import DotPageAwareRecordStore from './DotPageAwareRecordStore.ts';
 import ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import FrontierDerivationPlan, {
   type AnchorDerivationRef,
@@ -149,7 +147,7 @@ export default class FrontierDerivationService {
 
   #openSession(plan: FrontierDerivationPlan): ConeFoldSession {
     return new ConeFoldSession({
-      store: this.#store,
+      store: new DotPageAwareRecordStore(this.#store),
       root: plan.baseBasis.root,
       from: plan.strandBase,
       source: { feed: plan.feed, lane: this.#lane },
@@ -205,28 +203,11 @@ export default class FrontierDerivationService {
       const outcome = await ConeFold.fold(session, entry);
       return outcome instanceof ConeObstruction ? classifyFoldObstruction(outcome) : null;
     } catch (error) {
-      if (error instanceof PersistenceError) {
-        const obstruction = await this.#detectMissingDotPage(entry, baseRoot, error);
-        if (obstruction !== null) {
-          return obstruction;
-        }
+      if (error instanceof ConeRecordError && error.code === E_CONE_DOT_PAGE_UNAVAILABLE) {
+        return new ConeDotPageUnavailableObstruction({ root: baseRoot, detail: error.message });
       }
       throw error;
     }
-  }
-
-  async #detectMissingDotPage(
-    entry: PatchEntry,
-    baseRoot: ConeRoot,
-    error: PersistenceError,
-  ): Promise<ConeDotPageUnavailableObstruction | null> {
-    if (error.code !== PersistenceError.E_MISSING_OBJECT) {
-      return null;
-    }
-    const dotKeys = dotPageKeysOf(entry);
-    return dotKeys.length === 0
-      ? null
-      : await probeMissingDotPages(this.#store, { baseRoot, dotKeys, detail: error.message });
   }
 
   async #buildDotMembership(
@@ -294,32 +275,11 @@ function buildCausalClosure(
     : predecessor.causalClosure.extended(progress.entries, progress.frontier);
 }
 
-function dotPageKeysOf(entry: PatchEntry): readonly ConeRecordKey[] {
-  return ConeFootprint.of(entry.patch)
-    .dotPages()
-    .map((page) => ConeRecordKey.forDotPage(page.set, page.writerId, page.pageIndex));
-}
-
 function classifyFoldObstruction(outcome: ConeObstruction): ConeObstruction {
   if (outcome instanceof ConeRecoveryObstruction && outcome.reason !== 'inconsistent') {
     return new HistoricalPatchUnavailableObstruction(outcome);
   }
   return outcome;
-}
-
-async function probeMissingDotPages(
-  store: ConeRecordStorePort,
-  probe: Readonly<{ readonly baseRoot: ConeRoot; readonly dotKeys: readonly ConeRecordKey[]; readonly detail: string }>,
-): Promise<ConeDotPageUnavailableObstruction | null> {
-  try {
-    await store.readRecords(probe.baseRoot, probe.dotKeys);
-    return null;
-  } catch (probeError) {
-    if (probeError instanceof PersistenceError && probeError.code === PersistenceError.E_MISSING_OBJECT) {
-      return new ConeDotPageUnavailableObstruction({ root: probe.baseRoot, detail: probe.detail });
-    }
-    throw probeError;
-  }
 }
 
 function foldedSha(frontier: ConeFrontier, writerId: string): string | null {

@@ -14,7 +14,7 @@ import { buildWritersPrefix, parseWriterIdFromRef } from '../../domain/utils/Ref
 import type CommitMessageCodecPort from '../../ports/CommitMessageCodecPort.ts';
 import type { PatchCommitMessage } from '../../ports/CommitMessageCodecPort.ts';
 import type { CommitLogChunk, LogNodesOptions, NodeInfo } from '../../ports/CommitPort.ts';
-import ConePatchFeedPort from '../../ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, { type ConePatchRange } from '../../ports/ConePatchFeedPort.ts';
 import { toGitError, wrapGitError } from './gitErrorClassification.ts';
 
 /** Log format matching GitLogParser's record contract: sha, author, date, parents, message. */
@@ -103,18 +103,28 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
   override async patchesAfter(
     lane: string,
     writerId: string,
-    range: { readonly fromSha: string | null; readonly toSha: string },
+    range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
     const chain = await this.#chain(range);
     const walk = this.#walk(chain, { lane, writerId, ...range });
     if (walk.end !== range.fromSha && range.fromSha !== null) {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
     }
+    const entries = await this.#decodePending(walk.pending, writerId, range.onBeforeDecode);
+    return new ConeWriterPatches(writerId, entries);
+  }
+
+  async #decodePending(
+    pendingList: PendingPatch[],
+    writerId: string,
+    onBeforeDecode: (() => void) | undefined,
+  ): Promise<PatchEntry[]> {
     const entries: PatchEntry[] = [];
-    for (const pending of walk.pending.reverse()) {
+    for (const pending of pendingList.reverse()) {
+      onBeforeDecode?.();
       entries.push(new PatchEntry({ patch: await this.#readPatch(pending, writerId), sha: pending.sha }));
     }
-    return new ConeWriterPatches(writerId, entries);
+    return entries;
   }
 
   override async verifyAncestry(

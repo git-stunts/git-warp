@@ -117,4 +117,39 @@ describe('RecoveryBudgetError, RecoveryBudgetTracker, and MeteredConePatchFeed',
     // @ts-expect-error runtime guard for non-RecoveryBudgetTracker
     expect(() => new MeteredConePatchFeed(inner, { tracker: {} })).toThrow(ConeRecordError);
   });
+
+  it('pre-charges per decode in patchesAfter, halts before decoding past budget, charges failing reads, and forwards onBeforeDecode', async () => {
+    const inner = new MemoryConeFeed(LANE);
+    const a1 = inner.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
+    const a2 = inner.append('alice', [new NodeAdd('n2', new Dot('alice', 2))]);
+    const a3 = inner.append('alice', [new NodeAdd('n3', new Dot('alice', 3))]);
+
+    // 1. maxPatchDecodes: 1 over 3 pending patches halts before decoding patch #2 and forwards caller onBeforeDecode.
+    let beforeDecodeCalls = 0;
+    const metered = new MeteredConePatchFeed(inner, { maxPatchDecodes: 1 });
+    await expect(metered.patchesAfter(LANE, 'alice', {
+      fromSha: null,
+      toSha: a3.sha,
+      onBeforeDecode: () => { beforeDecodeCalls += 1; },
+    })).rejects.toMatchObject({
+      code: E_RECOVERY_BUDGET_EXHAUSTED,
+      usage: { patchDecodes: 2, resurrectionReads: 0, totalPatchReads: 2 },
+    });
+    expect(beforeDecodeCalls).toBe(2);
+
+    // 2. An already-exhausted tracker halts before decoding patch #1 (0 patches decoded).
+    const exhaustedTracker = new RecoveryBudgetTracker();
+    exhaustedTracker.chargeDecodes(1, { maxPatchDecodes: 1 });
+    let decodedWhenExhausted = 0;
+    const exhaustedFeed = new MeteredConePatchFeed(inner, { maxPatchDecodes: 1, tracker: exhaustedTracker });
+    await expect(exhaustedFeed.patchesAfter(LANE, 'alice', {
+      fromSha: a1.sha,
+      toSha: a2.sha,
+      onBeforeDecode: () => { decodedWhenExhausted += 1; },
+    })).rejects.toMatchObject({
+      code: E_RECOVERY_BUDGET_EXHAUSTED,
+      usage: { patchDecodes: 2, resurrectionReads: 0, totalPatchReads: 2 },
+    });
+    expect(decodedWhenExhausted).toBe(1);
+  });
 });

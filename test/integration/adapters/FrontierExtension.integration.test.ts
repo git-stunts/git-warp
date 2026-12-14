@@ -50,7 +50,7 @@ import SubstrateVersionGate from '../../../src/infrastructure/adapters/Substrate
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
 import type CheckpointStorePort from '../../../src/ports/CheckpointStorePort.ts';
-import ConePatchFeedPort from '../../../src/ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, { type ConePatchRange } from '../../../src/ports/ConePatchFeedPort.ts';
 import SeededRandomPort from '../../helpers/SeededRandomPort.ts';
 
 const LANE = 'events';
@@ -85,7 +85,7 @@ class CountingConePatchFeed extends ConePatchFeedPort {
   override async patchesAfter(
     lane: string,
     writerId: string,
-    range: { readonly fromSha: string | null; readonly toSha: string },
+    range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
     this.writersQueried.push(writerId);
     const result = await this.#inner.patchesAfter(lane, writerId, range);
@@ -115,7 +115,7 @@ class TamperedPatchAtFeed extends ConePatchFeedPort {
   }
 
   override writerTips(lane: string) { return this.#inner.writerTips(lane); }
-  override patchesAfter(lane: string, writerId: string, range: { readonly fromSha: string | null; readonly toSha: string }) {
+  override patchesAfter(lane: string, writerId: string, range: ConePatchRange) {
     return this.#inner.patchesAfter(lane, writerId, range);
   }
   override verifyAncestry(lane: string, writerId: string, range: { readonly fromSha: string; readonly toSha: string }) {
@@ -153,8 +153,15 @@ type TestRepo = Readonly<{
 const openRepos: TestRepo[] = [];
 
 async function disposeRepos(): Promise<void> {
-  for (const repo of openRepos.splice(0)) {
-    await repo.close();
+  const results = await Promise.allSettled(openRepos.splice(0).map(async (repo) => await repo.close()));
+  const rejections = results
+    .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    .map((result) => result.reason);
+  if (rejections.length === 1) {
+    throw rejections[0];
+  }
+  if (rejections.length > 1) {
+    throw new AggregateError(rejections, 'Failed to dispose one or more Slice 5 test repositories');
   }
 }
 
@@ -173,48 +180,67 @@ function copyReachableObjects(sourceDir: string, targetDir: string, oids: readon
 
 async function createRepo(): Promise<TestRepo> {
   const directory = await mkdtemp(join(tmpdir(), 'warp-slice5-'));
-  const plumbing = await Plumbing.createDefault({ cwd: directory });
-  await plumbing.execute({ args: ['init', '--quiet'] });
-  await plumbing.execute({ args: ['config', 'user.email', 'slice5@example.invalid'] });
-  await plumbing.execute({ args: ['config', 'user.name', 'Slice 5'] });
-  const history = new GitTimelineHistoryAdapter({ plumbing });
-  await new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC).ensure(LANE);
-  const cas = ContentAddressableStore.createCbor({ plumbing, applicationRefPrefixes: ['refs/warp/'] });
-  const journal = new CborPatchJournalAdapter({
-    assetStorage: new GitCasAssetStorageAdapter({ cas }),
-    cas,
-    codec,
-    commitReader: history,
-    graph: LANE,
-  });
-  const store = new GitConeRecordStoreAdapter({ history, codec, random: new SeededRandomPort() });
-  const rawFeed = new GitConePatchFeedAdapter({ history, journal, commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC });
-  const feed = new CountingConePatchFeed(rawFeed);
-  const reader = new ConeReader(store);
-  const derivation = new FrontierDerivationService({
-    lane: LANE,
-    store,
-    feed,
-    anchorDerivation: async (id, stored) => await store.anchorDerivation(LANE, id, stored),
-  });
-  const unusedCheckpoints: Pick<CheckpointStorePort, 'loadBasis'> = {
-    loadBasis: () => Promise.reject(new Error('checkpoints unused in cone extension test')),
-  };
-  const promoter = new GitConeDerivationPromoter({
-    history,
-    store,
-    checkpoints: unusedCheckpoints,
-    publication: new GitBasisRefPublication(history),
-  });
-  let closed = false;
-  const close = async (): Promise<void> => {
-    if (closed) { return; }
-    closed = true;
-    try { await history.close(); } finally { await rm(directory, { recursive: true, force: true }); }
-  };
-  const repo: TestRepo = Object.freeze({ directory, history, journal, store, feed, reader, derivation, promoter, close });
-  openRepos.push(repo);
-  return repo;
+  let history: GitTimelineHistoryAdapter | null = null;
+  let cas: ReturnType<typeof ContentAddressableStore.createCbor> | null = null;
+  try {
+    const plumbing = await Plumbing.createDefault({ cwd: directory });
+    await plumbing.execute({ args: ['init', '--quiet'] });
+    await plumbing.execute({ args: ['config', 'user.email', 'slice5@example.invalid'] });
+    await plumbing.execute({ args: ['config', 'user.name', 'Slice 5'] });
+    history = new GitTimelineHistoryAdapter({ plumbing });
+    await new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC).ensure(LANE);
+    cas = ContentAddressableStore.createCbor({ plumbing, applicationRefPrefixes: ['refs/warp/'] });
+    const createdHistory = history;
+    const createdCas = cas;
+    const journal = new CborPatchJournalAdapter({
+      assetStorage: new GitCasAssetStorageAdapter({ cas: createdCas }),
+      cas: createdCas,
+      codec,
+      commitReader: createdHistory,
+      graph: LANE,
+    });
+    const store = new GitConeRecordStoreAdapter({ history: createdHistory, codec, random: new SeededRandomPort() });
+    const rawFeed = new GitConePatchFeedAdapter({ history: createdHistory, journal, commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC });
+    const feed = new CountingConePatchFeed(rawFeed);
+    const reader = new ConeReader(store);
+    const derivation = new FrontierDerivationService({
+      lane: LANE,
+      store,
+      feed,
+      anchorDerivation: async (id, stored) => await store.anchorDerivation(LANE, id, stored),
+    });
+    const unusedCheckpoints: Pick<CheckpointStorePort, 'loadBasis'> = {
+      loadBasis: () => Promise.reject(new Error('checkpoints unused in cone extension test')),
+    };
+    const promoter = new GitConeDerivationPromoter({
+      history: createdHistory,
+      store,
+      checkpoints: unusedCheckpoints,
+      publication: new GitBasisRefPublication(createdHistory),
+    });
+    let closed = false;
+    const close = async (): Promise<void> => {
+      if (closed) { return; }
+      closed = true;
+      try {
+        await createdCas.close();
+      } finally {
+        try {
+          await createdHistory.close();
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
+      }
+    };
+    const repo: TestRepo = Object.freeze({ directory, history: createdHistory, journal, store, feed, reader, derivation, promoter, close });
+    openRepos.push(repo);
+    return repo;
+  } catch (setupError) {
+    try { await cas?.close(); } catch { /* preserve original setup error */ }
+    try { await history?.close(); } catch { /* preserve original setup error */ }
+    try { await rm(directory, { recursive: true, force: true }); } catch { /* preserve original setup error */ }
+    throw setupError;
+  }
 }
 
 async function appendPatch(repo: TestRepo, patch: Patch): Promise<PatchEntry> {
@@ -339,7 +365,8 @@ describe('Bounded incremental coverage extension and retention checks on real Gi
     const h20Ref = buildConeDerivationRef(LANE, 'exp11-h20');
     const h21FailRef = buildConeDerivationRef(LANE, 'exp11-h21-fail');
 
-    // Immediately below threshold (3 < 4 resurrection reads): aborts before anchoring, predecessor intact.
+    // Immediately below threshold (3 < 4 resurrection reads): aborts before 4th patchAt and before anchoring, predecessor intact.
+    repo.feed.reset();
     await expect(repo.derivation.extendCoverage({
       predecessor: h20,
       frontier: f21,
@@ -349,6 +376,7 @@ describe('Bounded incremental coverage extension and retention checks on real Gi
       code: E_RECOVERY_BUDGET_EXHAUSTED,
       usage: { patchDecodes: 1, resurrectionReads: 4, totalPatchReads: 5 },
     });
+    expect(repo.feed.patchAtCalls).toBe(3);
     expect(await repo.history.readRef(h21FailRef)).toBeNull();
     expect(await repo.history.readRef(h20Ref)).toBe(h20.derivation.revision);
 
@@ -491,7 +519,7 @@ describe('Bounded incremental coverage extension and retention checks on real Gi
     if (!(hDot0 instanceof WitnessedFrontierDerivation)) { throw new Error('expected WitnessedFrontierDerivation'); }
     const dotBlobLine = git(dotSrc.directory, ['ls-tree', '-r', hDot0.derivation.root.revision(), 'd']).split('\n')[0];
     const dotBlobOid = dotBlobLine?.split(/\s+/u)[2];
-    if (dotBlobOid === undefined || !/^[0-9a-f]{40}$/u.test(dotBlobOid)) {
+    if (dotBlobOid === undefined || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(dotBlobOid)) {
       throw new Error('expected real ConeDotPage blob OID');
     }
     const dotBroken = await createRepo();

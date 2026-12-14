@@ -70,7 +70,7 @@ import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitT
 import SubstrateVersionGate from '../../../src/infrastructure/adapters/SubstrateVersionGate.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
-import ConePatchFeedPort from '../../../src/ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, { type ConePatchRange } from '../../../src/ports/ConePatchFeedPort.ts';
 import WarpAccessPort from '../../../src/ports/WarpAccessPort.ts';
 import SeededRandomPort from '../../helpers/SeededRandomPort.ts';
 
@@ -114,7 +114,7 @@ class MeteredRealFeed extends ConePatchFeedPort {
   override async patchesAfter(
     lane: string,
     writerId: string,
-    range: { readonly fromSha: string | null; readonly toSha: string },
+    range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
     this.writersQueried.push(writerId);
     const result = await this.#inner.patchesAfter(lane, writerId, range);

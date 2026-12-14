@@ -4,9 +4,12 @@ import InvalidWriterRefNamespaceError, {
   E_INVALID_WRITER_REF_NAMESPACE,
 } from '../../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
+import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../src/domain/errors/RecoveryBudgetError.ts';
 import SyncError from '../../../../src/domain/errors/SyncError.ts';
 import ConeWriterDivergedObstruction from '../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../../../src/domain/services/cone/ConeWriterPatches.ts';
+import MeteredConePatchFeed from '../../../../src/domain/services/cone/recovery/MeteredConePatchFeed.ts';
+import RecoveryBudgetTracker from '../../../../src/domain/services/cone/recovery/RecoveryBudgetTracker.ts';
 import PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
 import { EventId } from '../../../../src/domain/utils/EventId.ts';
 import NodeAdd from '../../../../src/domain/types/ops/NodeAdd.ts';
@@ -154,6 +157,39 @@ describe('GitConePatchFeedAdapter', () => {
     };
     const feed = new GitConePatchFeedAdapter({ history, journal: lying, commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC });
     await expect(feed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: first })).rejects.toMatchObject({ code: 'E_SYNC_PATCH_HISTORY' });
+  });
+
+  it('invokes onBeforeDecode before each payload read so MeteredConePatchFeed halts early and charges failing reads', async () => {
+    const { journal, feed, append } = fixture();
+    const first = await append('w1', 1, null);
+    const second = await append('w1', 2, first);
+    const third = await append('w1', 3, second);
+
+    // maxPatchDecodes: 1 over 3 pending patches decodes only patch #1 before aborting.
+    const reads = vi.spyOn(journal, 'readPatch');
+    const metered = new MeteredConePatchFeed(feed, { maxPatchDecodes: 1 });
+    await expect(metered.patchesAfter(LANE, 'w1', { fromSha: null, toSha: third }))
+      .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    expect(reads).toHaveBeenCalledTimes(1);
+
+    // Already-exhausted tracker decodes 0 patches.
+    reads.mockClear();
+    const exhaustedTracker = new RecoveryBudgetTracker();
+    exhaustedTracker.chargeDecodes(1, { maxPatchDecodes: 1 });
+    const exhaustedFeed = new MeteredConePatchFeed(feed, { maxPatchDecodes: 1, tracker: exhaustedTracker });
+    await expect(exhaustedFeed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: third }))
+      .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    expect(reads).toHaveBeenCalledTimes(0);
+
+    // A failing payload read still charges its decode attempt before rejecting.
+    reads.mockClear();
+    const failingTracker = new RecoveryBudgetTracker();
+    const failingFeed = new MeteredConePatchFeed(feed, { maxPatchDecodes: 5, tracker: failingTracker });
+    reads.mockRejectedValueOnce(new Error('corrupt payload'));
+    await expect(failingFeed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: first }))
+      .rejects.toThrow('corrupt payload');
+    expect(failingTracker.snapshot()).toEqual({ patchDecodes: 1, resurrectionReads: 0, totalPatchReads: 1 });
+    reads.mockRestore();
   });
 });
 

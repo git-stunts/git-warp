@@ -87,6 +87,39 @@ describe('FrontierDerivationService', () => {
     expect(await store.readBasis(HEAD)).toBeNull();
   });
 
+  it('snapshots callerFrontier synchronously before feed.patchesAfter resolves', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const a1 = feed.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
+    const b1 = feed.append('bob', [new NodeAdd('n2', new Dot('bob', 1))]);
+    const c1 = feed.append('carol', [new NodeAdd('n3', new Dot('carol', 1))]);
+
+    const callerFrontier = new Map([['alice', a1.sha], ['bob', b1.sha]]);
+    const initialSnapshot = new Map(callerFrontier);
+    let mutated = false;
+    const patchesAfterSpy = vi.spyOn(feed, 'patchesAfter').mockImplementation(async (lane, writerId, range) => {
+      if (!mutated) {
+        mutated = true;
+        const a2 = feed.append('alice', [new NodeAdd('n4', new Dot('alice', 2))]);
+        callerFrontier.set('alice', a2.sha);
+        callerFrontier.set('carol', c1.sha);
+        callerFrontier.delete('bob');
+      }
+      return await MemoryConeFeed.prototype.patchesAfter.call(feed, lane, writerId, range);
+    });
+
+    const result = await new FrontierDerivationService({ lane: LANE, store, feed }).verifyFrontier({
+      frontier: callerFrontier,
+    });
+    patchesAfterSpy.mockRestore();
+
+    expect(mutated).toBe(true);
+    expect(result).toBeInstanceOf(VerifiedDerivationRecord);
+    if (!(result instanceof VerifiedDerivationRecord)) { throw new Error('expected VerifiedDerivationRecord'); }
+    expect(result.basis.writerHeads()).toEqual(initialSnapshot);
+    expect(result.patchesValidated).toBe(2);
+  });
+
   it('produces identical physical roots regardless of writer fold order and enforces transitive partial writerOrder', async () => {
     const storeA = new InMemoryConeRecordStore();
     const storeB = new InMemoryConeRecordStore();
@@ -177,7 +210,7 @@ describe('FrontierDerivationService', () => {
       derivationId: 'bad-law',
       admissionLaw: 'legacy-unverified/0',
     })).rejects.toMatchObject({ code: 'E_UNSUPPORTED_ADMISSION_LAW' });
-    for (const badDerivationLaw of ['', '   ', ' custom ']) {
+    for (const badDerivationLaw of ['', '   ', ' custom ', ' cone-record-trie/7 ']) {
       await expect(new FrontierDerivationService({
         lane: LANE,
         store: legacyStore,
