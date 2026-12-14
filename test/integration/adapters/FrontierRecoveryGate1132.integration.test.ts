@@ -100,7 +100,7 @@ describe('Integration acceptance gate for add-dot ownership and frontier recover
     writeFixture.retained(await warp.as('alice').execute(intent.node.add({ subject: 'kept' })));
     await warp.close();
     await writeFixture.unseen(path, 'bob', (patch) => { patch.addNode('tail'); });
-    const protectedRefs = () => git(path, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/warp/', 'refs/cas/reservation-custody/']);
+    const protectedRefs = () => git(path, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/warp/', 'refs/warp-local/', 'refs/cas/']);
     const refsBefore = protectedRefs();
     const storage = await GitStorage.open({ cwd: path });
     try {
@@ -137,8 +137,11 @@ describe('Integration acceptance gate for add-dot ownership and frontier recover
       expect(() => applySyncResponse(foreignResp, createEmptyState(), createFrontier())).toThrow(expect.objectContaining({ code: 'E_PATCH_FOREIGN_ADD_DOT' }));
       expect(() => applySyncResponse(mismatchResp, createEmptyState(), createFrontier())).toThrow(expect.objectContaining({ code: 'E_PATCH_WRITER_MISMATCH' }));
       await expect(core.syncWith({ processSyncRequest: () => Promise.resolve(foreignResp) }, { materialize: false })).rejects.toMatchObject({ code: 'E_PATCH_FOREIGN_ADD_DOT' });
-      await expect(core.syncWith({ processSyncRequest: () => Promise.resolve(mismatchResp) }, { materialize: true })).rejects.toMatchObject({ code: 'E_PATCH_WRITER_MISMATCH' });
       expect(protectedRefs()).toBe(refsBefore);
+      await core.materialize();
+      const refsAfterMaterialize = protectedRefs();
+      await expect(core.syncWith({ processSyncRequest: () => Promise.resolve(mismatchResp) }, { materialize: true })).rejects.toMatchObject({ code: 'E_PATCH_WRITER_MISMATCH' });
+      expect(protectedRefs()).toBe(refsAfterMaterialize);
     } finally { await storage.close(); }
 
     const repo = await createCurrentReadRepo(openRepos, LANE, 'warp-1132-ac1-');
@@ -277,6 +280,7 @@ describe('Integration acceptance gate for add-dot ownership and frontier recover
         if (ref !== undefined && sha !== undefined) { laneShas.set(ref, sha); }
       }
     }
+    expect(laneShas.size).toBeGreaterThan(0);
     const session = await V21MigrationSession.open(v19Repo);
     try { for (const g of targets) { expect((await session.migrate(g, new Map())).status).toBe('migrated'); } } finally { await session.close(); }
     for (const [ref, sha] of laneShas) { expect(git(v19Repo, ['rev-parse', ref]), ref).toBe(sha); }
@@ -292,7 +296,11 @@ describe('Integration acceptance gate for add-dot ownership and frontier recover
       const rtSvcs = await rt.createRuntimeStorageServices({ timelineName: 'golden', codec: ports.codec, crypto: ports.crypto, commitMessageCodec: ports.commitMessageCodec });
       try {
         await rtSvcs.patchJournal.appendPatch({
-          patch: new Patch({ writer: 'carol', lamport: 99, context: {}, ops: [new NodePropSet('doc:readme', 'title', 'carol-edit')] }),
+          patch: new Patch({
+            writer: 'carol', lamport: 99, context: {},
+            ops: [new NodePropSet('doc:readme', 'title', 'carol-edit')],
+            observedFrontier: new ObservedWriteFrontier('golden', []),
+          }),
           graph: 'golden', writer: 'carol', targetRef: buildWriterRef('golden', 'carol'), expectedHead: null, parent: null, attachments: [],
         });
       } finally { await rtSvcs.materializations.close(); }

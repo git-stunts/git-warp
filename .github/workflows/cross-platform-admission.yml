@@ -19,12 +19,16 @@ jobs:
   verify:
     name: admission (${{ matrix.os }}, ${{ matrix.runtime }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         runtime: [node, bun, deno]
     steps:
+      - name: Configure Git line endings
+        shell: bash
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
@@ -36,6 +40,8 @@ jobs:
       - name: Use Bun
         if: matrix.runtime == 'bun'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.2.23'
       - name: Use Deno
         if: matrix.runtime == 'deno'
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
@@ -43,6 +49,8 @@ jobs:
           deno-version: v2.1.9
       - name: Install dependencies
         shell: bash
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
         run: npm ci
       - name: Build compiled maintainer modules
         shell: bash

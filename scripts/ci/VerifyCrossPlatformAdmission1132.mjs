@@ -17,7 +17,7 @@ const [
   { default: NodePropertyQuestion }, { default: NodeQuestion }, { default: ObserverIdentity },
   { default: Purpose }, { default: ReadBudget }, { default: WarpAccessDenied }, { default: WarpReadGrant },
   { Dot }, { default: ConeBasis }, { default: ConeBasisHead }, { default: ConeLaneBasis },
-  { default: ConeReadExecutor }, { default: Patch }, { default: NodeAdd }, { default: NodePropSet },
+  { default: ConeReadExecutor }, { default: ObservedWriteFrontier }, { default: Patch }, { default: NodeAdd }, { default: NodePropSet },
   { default: NodeRemove }, { buildConeHeadRef }, { buildWriterRef },
   { CONE_TRIE_GEOMETRY, CONE_TRIE_LAYOUT }, { default: WarpAccessPort }, { default: V21MigrationSession },
 ] = await Promise.all([
@@ -25,7 +25,7 @@ const [
   dist('src/domain/api/NodePropertyQuestion.js'), dist('src/domain/api/NodeQuestion.js'), dist('src/domain/api/ObserverIdentity.js'),
   dist('src/domain/api/Purpose.js'), dist('src/domain/api/ReadBudget.js'), dist('src/domain/api/WarpAccessDenied.js'), dist('src/domain/api/WarpReadGrant.js'),
   dist('src/domain/crdt/Dot.js'), dist('src/domain/services/cone/ConeBasis.js'), dist('src/domain/services/cone/ConeBasisHead.js'), dist('src/domain/services/cone/ConeLaneBasis.js'),
-  dist('src/domain/services/read/ConeReadExecutor.js'), dist('src/domain/types/Patch.js'), dist('src/domain/types/ops/NodeAdd.js'), dist('src/domain/types/ops/NodePropSet.js'),
+  dist('src/domain/services/read/ConeReadExecutor.js'), dist('src/domain/types/ObservedWriteFrontier.js'), dist('src/domain/types/Patch.js'), dist('src/domain/types/ops/NodeAdd.js'), dist('src/domain/types/ops/NodePropSet.js'),
   dist('src/domain/types/ops/NodeRemove.js'), dist('src/domain/utils/ConeRefLayout.js'), dist('src/domain/utils/RefLayout.js'),
   dist('src/infrastructure/adapters/GitConeBasisTreeEntries.js'), dist('src/ports/WarpAccessPort.js'), dist('scripts/v20-to-v21/V21MigrationSession.js'),
 ]);
@@ -79,11 +79,12 @@ try {
 
   const beforeShas = new Map();
   for (const graph of ['golden', 'counter-reset']) {
-    for (const line of git(v19.dir, ['for-each-ref', '--format=%(refname) %(objectname)', `refs/warp/${graph}/writers/`]).split('\n')) {
-      const [ref, sha] = line.split(' ');
+    for (const rawLine of git(v19.dir, ['for-each-ref', '--format=%(refname) %(objectname)', `refs/warp/${graph}/writers/`]).split(/\r?\n/u)) {
+      const [ref, sha] = rawLine.trim().split(' ');
       if (ref && sha) { beforeShas.set(ref, sha); }
     }
   }
+  assertEq(beforeShas.size > 0, true, 'expected non-empty v19 lane writer refs');
   const session = await V21MigrationSession.open(v19.dir);
   try {
     assertEq((await session.migrate('golden', new Map())).status, 'migrated', 'v19 golden migrate');
@@ -104,7 +105,11 @@ try {
     const rtSvcs = await rt.createRuntimeStorageServices({ timelineName: 'golden', codec: ports.codec, crypto: ports.crypto, commitMessageCodec: ports.commitMessageCodec });
     try {
       await rtSvcs.patchJournal.appendPatch({
-        patch: new Patch({ writer: 'carol', lamport: 99, context: {}, ops: [new NodePropSet('doc:readme', 'title', 'carol-edit')] }),
+        patch: new Patch({
+          writer: 'carol', lamport: 99, context: {},
+          ops: [new NodePropSet('doc:readme', 'title', 'carol-edit')],
+          observedFrontier: new ObservedWriteFrontier('golden', []),
+        }),
         graph: 'golden', writer: 'carol', targetRef: buildWriterRef('golden', 'carol'), expectedHead: null, parent: null, attachments: [],
       });
     } finally { await rtSvcs.materializations.close(); }

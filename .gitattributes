@@ -3,3 +3,5 @@
 # it. If two branches edit the same existing bullet, both versions survive;
 # review the merged section.
 CHANGELOG.md merge=union
+patches/trailer-codec-index.d.ts.txt text eol=lf
+*.bundle binary

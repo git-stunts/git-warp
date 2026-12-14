@@ -71,6 +71,7 @@ describe('API: Add-dot admission and v19 migration gate (#1132)', () => {
         if (ref !== undefined && sha !== undefined) { beforeShas.set(ref, sha); }
       }
     }
+    expect(beforeShas.size).toBeGreaterThan(0);
     const session = await V21MigrationSession.open(repository);
     try {
       expect((await session.migrate('golden', new Map())).status).toBe('migrated');
