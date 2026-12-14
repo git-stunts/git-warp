@@ -95,5 +95,7 @@ describe('ConeRefLayout derivation refs and VerifiedDerivationRecord', () => {
     expect(() => new VerifiedDerivationRecord({ ...valid, derivationRef: 'refs/warp/events/cone/derivations/other' })).toThrow(ConeRecordError);
     expect(() => new VerifiedDerivationRecord({ ...valid, derivationId: null, derivationRef: valid.derivationRef })).toThrow(ConeRecordError);
     expect(() => new VerifiedDerivationRecord({ ...valid, derivationId: 'd1', derivationRef: null })).toThrow(ConeRecordError);
+    // @ts-expect-error runtime guard for non-StoredConeBasis callers
+    expect(() => new VerifiedDerivationRecord({ ...valid, stored: {} })).toThrow(ConeRecordError);
   });
 });

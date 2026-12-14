@@ -195,20 +195,14 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
     const services = this._createServices(request);
     const store = new GitConeRecordStoreAdapter({ history: this._history, codec: request.codec, random: request.random });
     const feed = new GitConePatchFeedAdapter({
-      history: this._history,
-      journal: services.patchJournal,
-      commitMessageCodec: request.commitMessageCodec,
+      history: this._history, journal: services.patchJournal, commitMessageCodec: request.commitMessageCodec,
     });
     const derivation = new FrontierDerivationService({
-      lane: request.timelineName,
-      store,
-      feed,
-      anchorDerivation: async (derivationId, stored) => await store.anchorDerivation(request.timelineName, derivationId, stored),
+      lane: request.timelineName, store, feed,
+      anchorDerivation: async (id, stored) => await store.anchorDerivation(request.timelineName, id, stored),
     });
     const promoter = new GitConeDerivationPromoter({
-      history: this._history,
-      store,
-      checkpoints: services.checkpoints,
+      history: this._history, store, checkpoints: services.checkpoints,
       publication: new GitBasisRefPublication(this._history),
     });
     return Object.freeze({ derivation, promoter, store, feed });

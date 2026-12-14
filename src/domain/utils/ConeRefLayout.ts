@@ -1,5 +1,8 @@
 import { requireStrandId } from '../crdt/StrandId.ts';
+import ConeRecordError from '../errors/ConeRecordError.ts';
 import { REF_PREFIX, validateGraphName } from './RefLayout.ts';
+
+const DERIVATION_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
 
 /**
  * Ref layout of a lane's clone-local cone bases (#1039). Every ref here is
@@ -53,7 +56,21 @@ export function buildConeStrandPrefix(graphName: string, strandId: string): stri
 
 /** Validates a Git-safe derivation identifier for isolated derivation refs (#1479). */
 export function validateDerivationId(derivationId: string): string {
+  if (!isValidDerivationId(derivationId)) {
+    throw new ConeRecordError('Derivation id must be a Git-safe single ref segment', {
+      code: 'E_CONE_RECORD_CORRUPT',
+      context: { derivationId },
+    });
+  }
   return derivationId;
+}
+
+function isValidDerivationId(value: string): boolean {
+  return DERIVATION_ID_PATTERN.test(value)
+    && !value.startsWith('.')
+    && !value.endsWith('.')
+    && !value.includes('..')
+    && !value.endsWith('.lock');
 }
 
 /** Builds the prefix of all immutable frontier-relative derivation refs for a lane (#1479). */

@@ -1,17 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../../src/domain/crdt/Dot.ts';
+import ReferenceAdmissionPolicy from '../../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import ConeBasis from '../../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
+import ConeOwnedReferenceObstruction from '../../../../../../src/domain/services/cone/ConeOwnedReferenceObstruction.ts';
 import ConeWriterDivergedObstruction from '../../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import FrontierDerivationService from '../../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import VerifiedDerivationRecord from '../../../../../../src/domain/services/cone/recovery/VerifiedDerivationRecord.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
+import AttachmentKey from '../../../../../../src/domain/graph/AttachmentKey.ts';
+import NodeRecord from '../../../../../../src/domain/graph/NodeRecord.ts';
+import GraphIdentity from '../../../../../../src/domain/graph/reference/GraphIdentity.ts';
+import OwnedReferenceActivation from '../../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
 import Patch from '../../../../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../../src/domain/types/ops/NodePropSet.ts';
+import ReferenceAttach from '../../../../../../src/domain/types/ops/ReferenceAttach.ts';
 import { buildConeDerivationRef } from '../../../../../../src/domain/utils/ConeRefLayout.ts';
+import { owned } from '../../../../../helpers/graphReferenceFixtures.ts';
 import InMemoryConeRecordStore from '../../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../../helpers/MemoryConeFeed.ts';
 
@@ -79,14 +87,69 @@ describe('FrontierDerivationService', () => {
       frontier,
       writerOrder: ['bob', 'alice'],
     });
+    const partialOrder = await new FrontierDerivationService({ lane: LANE, store: new InMemoryConeRecordStore(), feed }).verifyFrontier({
+      frontier,
+      writerOrder: ['bob'],
+    });
 
     expect(first).toBeInstanceOf(VerifiedDerivationRecord);
     expect(second).toBeInstanceOf(VerifiedDerivationRecord);
-    if (!(first instanceof VerifiedDerivationRecord) || !(second instanceof VerifiedDerivationRecord)) {
+    expect(partialOrder).toBeInstanceOf(VerifiedDerivationRecord);
+    if (!(first instanceof VerifiedDerivationRecord) || !(second instanceof VerifiedDerivationRecord) || !(partialOrder instanceof VerifiedDerivationRecord)) {
       throw new Error('expected VerifiedDerivationRecord');
     }
     expect(first.root.equals(second.root)).toBe(true);
     expect(first.revision).toBe(second.revision);
+    expect(first.root.equals(partialOrder.root)).toBe(true);
+  });
+
+  it('tracks owned-reference marks under open admission, returns fold obstructions under closed admission, and skips add-dot check for legacy law', async () => {
+    const feed = new MemoryConeFeed(LANE);
+    const addOp = new NodeAdd('doc:1', new Dot('alice', 1));
+    const refOp = new ReferenceAttach({
+      graph: new GraphIdentity(LANE),
+      owner: NodeRecord.fromLegacyNodeId('doc:1'),
+      slot: new AttachmentKey('child'),
+      reference: owned('team/child'),
+      observed: ['alice:1'],
+      dots: [new Dot('alice', 2)],
+    });
+    const a1 = feed.append('alice', [addOp, refOp]);
+    const frontier = new Map([['alice', a1.sha]]);
+
+    const closed = await new FrontierDerivationService({
+      lane: LANE,
+      store: new InMemoryConeRecordStore(),
+      feed,
+      admission: ReferenceAdmissionPolicy.CURRENT,
+    }).verifyFrontier({ frontier });
+    expect(closed).toBeInstanceOf(ConeOwnedReferenceObstruction);
+
+    const open = await new FrontierDerivationService({
+      lane: LANE,
+      store: new InMemoryConeRecordStore(),
+      feed,
+      admission: ReferenceAdmissionPolicy.of(OwnedReferenceActivation.forState({ open: true })),
+    }).verifyFrontier({ frontier });
+    expect(open).toBeInstanceOf(VerifiedDerivationRecord);
+    if (open instanceof VerifiedDerivationRecord) {
+      expect(open.ownedReferences.holdsOwnedFacts).toBe(true);
+    }
+
+    const legacyFeed = new MemoryConeFeed(LANE);
+    const foreignSha = 'c'.repeat(40);
+    legacyFeed.chains.set('alice', [
+      new PatchEntry({
+        sha: foreignSha,
+        patch: new Patch({ writer: 'alice', lamport: 1, context: {}, ops: [new NodeAdd('legacy', new Dot('bob', 1))] }),
+      }),
+    ]);
+    const legacy = await new FrontierDerivationService({
+      lane: LANE,
+      store: new InMemoryConeRecordStore(),
+      feed: legacyFeed,
+    }).verifyFrontier({ frontier: new Map([['alice', foreignSha]]), admissionLaw: 'legacy-unverified/0' });
+    expect(legacy).toBeInstanceOf(VerifiedDerivationRecord);
   });
 
   it('refuses foreign add dots without storing or anchoring and returns obstructions cleanly', async () => {
