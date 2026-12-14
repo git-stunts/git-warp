@@ -170,8 +170,20 @@ export default class HistoricalConeReadExecutor {
     if (session instanceof ReadPageRefusal) {
       return session;
     }
-    if (this.#bindsSession(session, binding)) {
-      return session;
+    return await this.#validateResumedSession(session, binding);
+  }
+
+  async #validateResumedSession(
+    session: ReadPageSession,
+    binding: Readonly<{ readonly request: WarpReadRequest; readonly target: HistoricalReadTarget; readonly targetKey: string }>,
+  ): Promise<ReadPageSession | ReadPageRefusal> {
+    try {
+      if (this.#bindsSession(session, binding)) {
+        return session;
+      }
+    } catch (error) {
+      await session.releasePin(this.#sessions);
+      throw error;
     }
     await session.releasePin(this.#sessions);
     return new ReadPageRefusal('continuation-binding-mismatch', session.spent);
@@ -189,14 +201,21 @@ export default class HistoricalConeReadExecutor {
 
   #validVerifiedTarget(target: Extract<HistoricalReadTarget, { readonly kind: 'verified' }>): boolean {
     try {
-      this.#resolver.fromVerifiedDerivation(target.derivation, target.expectedFrontier);
-      return true;
+      const stored = this.#resolver.fromVerifiedDerivation(target.derivation, target.expectedFrontier);
+      return this.#ownedReferencesAdmitted(stored);
     } catch (error) {
       if (error instanceof Error && isVerifiedTargetMismatchError(error)) {
         return false;
       }
       throw error;
     }
+  }
+
+  #ownedReferencesAdmitted(stored: StoredConeBasis): boolean {
+    if (!stored.basis.ownedReferences.holdsOwnedFacts) {
+      return true;
+    }
+    return this.#admission.markObstruction(`historical cone basis ${stored.revision}`) === null;
   }
 
   async #grantPage(
@@ -414,8 +433,18 @@ function canonicalVerifiedTargetKey(
     framePart(derivationId),
     framePart(record.admissionLaw),
     framePart(record.derivationLaw),
+    framePart(record.root.isEmpty() ? '' : record.root.revision()),
+    canonicalRecordFrontierKey(record.frontier),
+    framePart(record.ownedReferences.holdsOwnedFacts ? 'held' : 'none'),
     canonicalFrontierKey(expectedFrontier),
   ].join(':');
+}
+
+function canonicalRecordFrontierKey(frontier: ConeFrontier): string {
+  const entries = frontier.entries().map(
+    ([writer, pos]) => `${framePart(writer)}=${framePart(pos.sha)}@${framePart(String(pos.lamport))}`,
+  );
+  return `frontier:${entries.join(',')}`;
 }
 
 function canonicalFrontierKey(expected?: ConeFrontier | ReadonlyMap<string, string>): string {

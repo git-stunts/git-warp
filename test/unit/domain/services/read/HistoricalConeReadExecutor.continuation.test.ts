@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
 import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
 import Coordinate from '../../../../../src/domain/api/Coordinate.ts';
+import type { CreateOpaqueId } from '../../../../../src/domain/api/createOpaqueId.ts';
 import EdgesAroundQuestion from '../../../../../src/domain/api/EdgesAroundQuestion.ts';
 import EntityInventoryQuestion from '../../../../../src/domain/api/EntityInventoryQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
@@ -14,9 +15,16 @@ import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
+import ConeStoreUnavailableError from '../../../../../src/domain/errors/ConeStoreUnavailableError.ts';
 import DerivedBasisRebuildRequiredError from '../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
+import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
+import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
+import ConeOwnedReferenceMark from '../../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
+import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeWriterPosition from '../../../../../src/domain/services/cone/ConeWriterPosition.ts';
+import StoredConeBasis from '../../../../../src/domain/services/cone/StoredConeBasis.ts';
 import CausalClosureWitness from '../../../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
 import ExactDotMembershipWitness from '../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import FrontierDerivationService from '../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
@@ -321,5 +329,112 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
 
     await executor.releasePins();
     executor.close();
+  });
+
+  it('releases pins on thrown #bindsSession errors (M-A-2) and binds root/frontier/ownedReferences + admission (M-A-3)', async () => {
+    const { store, h1 } = await buildTwoBasesFixture();
+    const baseRec = h1.derivation;
+    const alicePos = baseRec.frontier.position('alice');
+    if (alicePos === null) { throw new Error('expected alice position'); }
+
+    const releasePin = vi.fn<() => Promise<void>>(async () => {});
+    vi.spyOn(store, 'pinReadRoot').mockImplementation(async () => releasePin);
+    const resolver = new HistoricalBasisResolver({ lane: LANE, store });
+    const access = accessOf(GRANT);
+    let seq = 0;
+    const createId: CreateOpaqueId = async (ns, parts) => `${ns}:${parts.join(':')}:${String(++seq)}`;
+    const invQ = new EntityInventoryQuestion(PageSize.of(1));
+    const executor = new HistoricalConeReadExecutor({ graph: LANE, store, access, resolver, createId });
+
+    // M-A-2 (R-24): Unexpected error thrown from #bindsSession / fromVerifiedDerivation MUST release the held pin before rethrowing.
+    const errPage = await drain(await executor.read({
+      target: { kind: 'verified', derivation: h1 }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ,
+    }));
+    expect(releasePin).toHaveBeenCalledTimes(0);
+    const throwSpy = vi.spyOn(HistoricalBasisResolver.prototype, 'fromVerifiedDerivation').mockImplementationOnce(() => {
+      throw new ConeStoreUnavailableError('read', new Error('disk io'));
+    });
+    try {
+      await expect(executor.read({
+        target: { kind: 'verified', derivation: h1 }, observer: OBSERVER, purpose: PURPOSE, budget: null,
+        question: invQ, continuation: nextContinuation(errPage.receipt),
+      })).rejects.toThrow(ConeStoreUnavailableError);
+    } finally {
+      throwSpy.mockRestore();
+    }
+    expect(releasePin).toHaveBeenCalledTimes(1);
+    await executor.releasePins();
+    expect(releasePin).toHaveBeenCalledTimes(1);
+
+    // M-A-3 (R-25): Forged VerifiedDerivationRecord sharing (lane, revision, derivationId, admissionLaw, derivationLaw)
+    // but altering frontier SHA, frontier Lamport, root, or ownedReferences=HELD must refuse and release pins.
+    const altSha = '9'.repeat(40);
+    const makeForged = (basis: ConeBasis): VerifiedDerivationRecord => new VerifiedDerivationRecord({
+      lane: baseRec.lane, derivationId: baseRec.derivationId, derivationRef: baseRec.derivationRef,
+      stored: new StoredConeBasis(basis, baseRec.revision), admissionLaw: baseRec.admissionLaw,
+      derivationLaw: baseRec.derivationLaw, predecessorRevision: null, patchesValidated: 1,
+    });
+    const forgedRecords: readonly VerifiedDerivationRecord[] = [
+      makeForged(new ConeBasis(baseRec.root, new ConeFrontier(new Map([['alice', new ConeWriterPosition(altSha, alicePos.lamport)]])))),
+      makeForged(new ConeBasis(baseRec.root, new ConeFrontier(new Map([['alice', new ConeWriterPosition(alicePos.sha, 999)]])))),
+      makeForged(new ConeBasis(ConeRoot.empty(), baseRec.frontier)),
+      makeForged(new ConeBasis(baseRec.root, baseRec.frontier, ConeOwnedReferenceMark.HELD)),
+    ];
+    for (const forged of forgedRecords) {
+      const p1 = await drain(await executor.read({
+        target: { kind: 'verified', derivation: h1 }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ,
+      }));
+      const p2 = await drain(await executor.read({
+        target: { kind: 'verified', derivation: forged }, observer: OBSERVER, purpose: PURPOSE, budget: null,
+        question: invQ, continuation: nextContinuation(p1.receipt),
+      }));
+      expect(p2.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+    }
+    expect(releasePin).toHaveBeenCalledTimes(5);
+
+    // Matching WitnessedFrontierDerivation <-> VerifiedDerivationRecord + ConeFrontier <-> ReadonlyMap interop still passes.
+    const interop1 = await drain(await executor.read({
+      target: { kind: 'verified', derivation: h1, expectedFrontier: baseRec.frontier },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ,
+    }));
+    const interop2 = await drain(await executor.read({
+      target: { kind: 'verified', derivation: baseRec, expectedFrontier: new Map([['alice', alicePos.sha]]) },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ, continuation: nextContinuation(interop1.receipt),
+    }));
+    expect(interop2.receipt).toMatchObject({ status: 'completed' });
+    await executor.releasePins();
+    executor.close();
+
+    // Owned-reference admission enforcement inside #validVerifiedTarget when basis holds owned facts:
+    const heldRecord = makeForged(new ConeBasis(baseRec.root, baseRec.frontier, ConeOwnedReferenceMark.HELD));
+    const openExecutor = new HistoricalConeReadExecutor({
+      graph: LANE, store, access, resolver, createId,
+      admission: ReferenceAdmissionPolicy.of(OwnedReferenceActivation.forState({ open: true })),
+    });
+    const heldPage1 = await drain(await openExecutor.read({
+      target: { kind: 'verified', derivation: heldRecord }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ,
+    }));
+    const heldPage2 = await drain(await openExecutor.read({
+      target: { kind: 'verified', derivation: heldRecord }, observer: OBSERVER, purpose: PURPOSE, budget: null,
+      question: invQ, continuation: nextContinuation(heldPage1.receipt),
+    }));
+    expect(heldPage2.receipt).toMatchObject({ status: 'completed' });
+
+    const refusal = ReferenceAdmissionPolicy.CURRENT.markObstruction('historical cone basis');
+    const heldPage3 = await drain(await openExecutor.read({
+      target: { kind: 'verified', derivation: heldRecord }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ,
+    }));
+    const markSpy = vi.spyOn(ReferenceAdmissionPolicy.prototype, 'markObstruction').mockReturnValueOnce(refusal);
+    try {
+      const refusedHeld = await drain(await openExecutor.read({
+        target: { kind: 'verified', derivation: heldRecord }, observer: OBSERVER, purpose: PURPOSE, budget: null,
+        question: invQ, continuation: nextContinuation(heldPage3.receipt),
+      }));
+      expect(refusedHeld.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+    } finally {
+      markSpy.mockRestore();
+    }
+    await openExecutor.releasePins();
+    openExecutor.close();
   });
 });
