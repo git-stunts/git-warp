@@ -115,6 +115,7 @@ export type MigrationStorageServices = RuntimeStorageServices & {
   readonly checkpoints: CborCheckpointStoreAdapter;
   readonly strands: GitCasStrandStoreAdapter;
   readonly allocationFloors: GitAllocationFloorStoreAdapter;
+  readonly patchJournal: CborPatchJournalAdapter;
 };
 
 export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPort {

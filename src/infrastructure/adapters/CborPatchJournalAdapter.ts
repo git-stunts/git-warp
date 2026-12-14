@@ -138,10 +138,14 @@ export class CborPatchJournalAdapter extends PatchJournalPort {
   }
 
   override async readPatch(message: PatchCommitMessage): Promise<Patch> {
+    return await this.#decodePatch(message, this.#graph);
+  }
+
+  async #decodePatch(message: PatchCommitMessage, graph: string): Promise<Patch> {
     const handle = message.patchHandle;
     const bytes = await collectAsyncIterable(this.#assetStorage.open(handle), MAX_BUFFERED_ARTIFACT_BYTES);
     const patch = hydratePatchAtDecodeBoundary(this.#codec.decode(bytes));
-    requireObservationGraph(patch, this.#graph);
+    requireObservationGraph(patch, graph);
     return patch;
   }
 
@@ -201,15 +205,65 @@ export class CborPatchJournalAdapter extends PatchJournalPort {
     })());
   }
 
+  /** Streams chronological history for checkpoint recovery, supporting inherited fork lineages while enforcing payload/trailer and add-dot invariants. */
+  scanRecoveryRange(
+    writerId: string,
+    toSha: string,
+  ): WarpStream<PatchEntry> {
+    const adapter = this;
+    return WarpStream.from((async function* (): AsyncGenerator<PatchEntry> {
+      const stack: Array<{ sha: string; message: PatchCommitMessage }> = [];
+      const cursor: LineageCursor = { graph: adapter.#graph, writer: writerId, exitedGraphs: new Set() };
+      let current: string | null = toSha;
+      while (current !== null) {
+        const node = await adapter.#commitReader.getNodeInfo(current);
+        requireLinearPatchNode(node, adapter.#graph, writerId);
+        if (adapter.#commitMessageCodec.detectKind(node.message) !== 'patch') {
+          break;
+        }
+        const message = adapter.#commitMessageCodec.decodePatch(node.message);
+        advanceRecoveryLineage(cursor, message);
+        stack.push({ sha: current, message });
+        current = node.parents[0] ?? null;
+      }
+      for (const entry of stack.reverse()) {
+        yield await adapter.#historyEntry(entry.sha, entry.message, entry.message.writer, entry.message.graph);
+      }
+    })());
+  }
+
   async #historyEntry(
     sha: string,
     message: PatchCommitMessage,
     writerId: string,
+    graph: string = this.#graph,
   ): Promise<PatchEntry> {
-    const patch = await this.readPatch(message);
-    requirePatchPayloadIdentity(patch, message, this.#graph, writerId);
+    const patch = await this.#decodePatch(message, graph);
+    requirePatchPayloadIdentity(patch, message, graph, writerId);
     return new PatchEntry({ patch, sha });
   }
+}
+
+type LineageCursor = {
+  graph: string;
+  writer: string;
+  readonly exitedGraphs: Set<string>;
+};
+
+function advanceRecoveryLineage(cursor: LineageCursor, message: PatchCommitMessage): void {
+  if (message.graph === cursor.graph) {
+    requirePatchMessageIdentity(message, cursor.graph, cursor.writer);
+    return;
+  }
+  if (cursor.exitedGraphs.has(message.graph)) {
+    throw new SyncError(
+      `Patch history re-entered graph ${message.graph} after fork boundary`,
+      { code: 'E_SYNC_PATCH_HISTORY', context: { graph: message.graph, writerId: message.writer } },
+    );
+  }
+  cursor.exitedGraphs.add(cursor.graph);
+  cursor.graph = message.graph;
+  cursor.writer = message.writer;
 }
 
 function requireBoundGraph(graph: string, boundGraph: string): void {

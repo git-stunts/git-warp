@@ -164,13 +164,10 @@ describe('GitCheckpointRebuild unit branches', () => {
     });
     const indexes = new CborIndexStoreAdapter({ codec: defaultCodec, assetStorage: assets, cas });
     const entries = new Map<string, PatchEntry[]>();
-    const patchJournal: PatchJournalPort = {
-      appendPatch: vi.fn(),
-      readPatch: vi.fn(),
-      scanPatchRange(writerId: string) {
+    const patchJournal = {
+      scanRecoveryRange(writerId: string) {
         return WarpStream.from(entries.get(writerId) ?? []);
       },
-      scanPatchHistory: vi.fn(),
     };
     const publication = {
       prepareCommit: vi.fn(async ({ treeOid, parentOids, message }: {
