@@ -13,10 +13,15 @@ import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
+import DerivedBasisRebuildRequiredError from '../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeWriterPosition from '../../../../../src/domain/services/cone/ConeWriterPosition.ts';
+import CausalClosureWitness from '../../../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
+import ExactDotMembershipWitness from '../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import FrontierDerivationService from '../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import HistoricalBasisResolver from '../../../../../src/domain/services/cone/recovery/HistoricalBasisResolver.ts';
+import VerifiedDerivationRecord from '../../../../../src/domain/services/cone/recovery/VerifiedDerivationRecord.ts';
 import WitnessedFrontierDerivation from '../../../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
 import ObservationAttemptId from '../../../../../src/domain/services/custody/ObservationAttemptId.ts';
 import ObservationBindings from '../../../../../src/domain/services/custody/ObservationBindings.ts';
@@ -233,6 +238,79 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(lamOk.receipt),
     }));
     expect(lamBad2.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+
+    // M-B-4 (R-23): Same revision wrapped with wrong lane, admissionLaw, derivationLaw, or unwitnessed WitnessedFrontierDerivation
+    // refuses with continuation-binding-mismatch and releases inventory pins!
+    const badLaneRecord = new VerifiedDerivationRecord({
+      lane: 'other-lane', derivationId: h1.derivation.derivationId,
+      derivationRef: buildConeDerivationRef('other-lane', h1.derivation.derivationId ?? 'drv-1'),
+      stored: h1.derivation.stored, admissionLaw: h1.derivation.admissionLaw,
+      derivationLaw: h1.derivation.derivationLaw, predecessorRevision: null, patchesValidated: 1,
+    });
+    const badAdmissionRecord = new VerifiedDerivationRecord({
+      lane: LANE, derivationId: h1.derivation.derivationId, derivationRef: h1.derivation.derivationRef,
+      stored: h1.derivation.stored, admissionLaw: 'pre-epoch/0',
+      derivationLaw: h1.derivation.derivationLaw, predecessorRevision: null, patchesValidated: 1,
+    });
+    const badLayoutRecord = new VerifiedDerivationRecord({
+      lane: LANE, derivationId: h1.derivation.derivationId, derivationRef: h1.derivation.derivationRef,
+      stored: h1.derivation.stored, admissionLaw: h1.derivation.admissionLaw,
+      derivationLaw: 'other-layout', predecessorRevision: null, patchesValidated: 1,
+    });
+    const unwitnessedTarget = new WitnessedFrontierDerivation({
+      derivation: h1.derivation,
+      causalClosure: CausalClosureWitness.unwitnessed(),
+      dotMembership: ExactDotMembershipWitness.unwitnessed(),
+    });
+
+    for (const forged of [badLaneRecord, badAdmissionRecord, badLayoutRecord, unwitnessedTarget]) {
+      const p = await drain(await executor.read({
+        target: { kind: 'verified', derivation: h1 },
+        observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ,
+      }));
+      const refused = await drain(await executor.read({
+        target: { kind: 'verified', derivation: forged },
+        observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ, continuation: nextContinuation(p.receipt),
+      }));
+      expect(refused.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+    }
+    expect(releasePin).toHaveBeenCalledTimes(6);
+
+    // Direct resolver errors during #validVerifiedTarget: ConeRecordError & DerivedBasisRebuildRequiredError refuse; unexpected error rethrows.
+    const resolverSpy = vi.spyOn(HistoricalBasisResolver.prototype, 'fromVerifiedDerivation');
+    try {
+      const errPage1 = await drain(await executor.read({
+        target: { kind: 'verified', derivation: h1 }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+      }));
+      resolverSpy.mockImplementationOnce(() => {
+        throw new Error('unexpected resolver bug');
+      });
+      await expect(executor.read({
+        target: { kind: 'verified', derivation: h1 }, observer: OBSERVER, purpose: PURPOSE, budget: null,
+        question: edgesQ, continuation: nextContinuation(errPage1.receipt),
+      })).rejects.toThrow('unexpected resolver bug');
+
+      // Also cover ConeRecordError & DerivedBasisRebuildRequiredError branches directly in isVerifiedTargetMismatchError.
+      const errPage2 = await drain(await executor.read({
+        target: { kind: 'verified', derivation: h1 }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+      }));
+      resolverSpy.mockImplementationOnce(() => { throw new ConeRecordError('bad'); });
+      expect((await drain(await executor.read({
+        target: { kind: 'verified', derivation: h1 }, observer: OBSERVER, purpose: PURPOSE, budget: null,
+        question: edgesQ, continuation: nextContinuation(errPage2.receipt),
+      }))).receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+
+      const errPage3 = await drain(await executor.read({
+        target: { kind: 'verified', derivation: h1 }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+      }));
+      resolverSpy.mockImplementationOnce(() => { throw new DerivedBasisRebuildRequiredError('old'); });
+      expect((await drain(await executor.read({
+        target: { kind: 'verified', derivation: h1 }, observer: OBSERVER, purpose: PURPOSE, budget: null,
+        question: edgesQ, continuation: nextContinuation(errPage3.receipt),
+      }))).receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+    } finally {
+      resolverSpy.mockRestore();
+    }
 
     // 6. Unknown/expired continuation returns ReadPageRefusal directly from sessions.take.
     const unknownRes = await drain(await executor.read({

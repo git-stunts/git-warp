@@ -13,6 +13,7 @@ import WarpTraversalReadGrant from '../../../../../../src/domain/api/WarpTravers
 import PatchEntry from '../../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../../src/domain/crdt/Dot.ts';
 import ConeRecordError from '../../../../../../src/domain/errors/ConeRecordError.ts';
+import DerivedBasisRebuildRequiredError from '../../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../../../src/domain/errors/RecoveryBudgetError.ts';
 import AttachmentKey from '../../../../../../src/domain/graph/AttachmentKey.ts';
 import NodeRecord from '../../../../../../src/domain/graph/NodeRecord.ts';
@@ -25,6 +26,7 @@ import ConeLaneBasis from '../../../../../../src/domain/services/cone/ConeLaneBa
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeOwnedReferenceObstruction from '../../../../../../src/domain/services/cone/ConeOwnedReferenceObstruction.ts';
 import ConeTipSource from '../../../../../../src/domain/services/cone/ConeTipSource.ts';
+import { E_WRITER_REF_DELETED } from '../../../../../../src/domain/services/cone/ConeWriterDeletedObstruction.ts';
 import ConeWriterDivergedObstruction from '../../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import LaneConeScope from '../../../../../../src/domain/services/cone/LaneConeScope.ts';
 import CapturedWorldlineAcquirer from '../../../../../../src/domain/services/cone/recovery/CapturedWorldlineAcquirer.ts';
@@ -257,5 +259,143 @@ describe('CapturedWorldlineAcquirer & Round 7 probes (M-A-1, M-A-2, M-A-3)', () 
       new ConeWriterDivergedObstruction({ writerId: 'alice', foldedSha: null, tipSha: oa1.sha }),
     );
     expect(await strandCone.storedCapture(strandCap)).toBeInstanceOf(ConeWriterDivergedObstruction);
+  });
+});
+
+describe('Round 8 Blind Pass R7 probes (R-22: M-B-1..M-B-3, pre-epoch head, concurrent advance, publish guard)', () => {
+  it('M-B-1, M-B-2, M-B-3 & pre-epoch/marked head: validates live cone/head up front and refuses force-fork, deletion, and rollback', async () => {
+    // M-B-1: cone/head at H1={alice: a2@L2}; alice force-forked from a1 to aFork@L3;
+    // traversal with seedRevision=H0 AND seedRevision=null must fail closed with ConeWriterDivergedObstruction and keep cone/head at H1.
+    const store1 = new InMemoryConeRecordStore();
+    const feed1 = new MemoryConeFeed(LANE);
+    const a1 = pushPatch(feed1, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await new ConeIngest({ store: store1, feed: feed1, scope: new LaneConeScope(LANE) }).advance();
+    const h0 = await store1.readBasis(ConeBasisHead.forLane(LANE));
+    if (h0 === null) { throw new Error('expected h0'); }
+    const a2 = pushPatch(feed1, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    await new ConeIngest({ store: store1, feed: feed1, scope: new LaneConeScope(LANE) }).advance();
+    const h1 = await store1.readBasis(ConeBasisHead.forLane(LANE));
+    if (h1 === null) { throw new Error('expected h1'); }
+    const aFork = new PatchEntry({
+      patch: new Patch({ writer: 'alice', lamport: 3, context: { alice: 1 }, ops: [new NodeAdd('nfork', new Dot('alice', 3))] }),
+      sha: 'f'.repeat(40),
+    });
+    feed1.chains.set('alice', [a1, aFork]);
+    const cone1 = ConeLaneBasis.ofLane({ lane: LANE, store: store1, feed: feed1 });
+    const capH0 = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: h0.revision, tips: new Map([['alice', aFork.sha]]) });
+    const capNull = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: null, tips: new Map([['alice', aFork.sha]]) });
+    expect(await cone1.advanceCaptured(capH0)).toMatchObject({ writerId: 'alice', foldedSha: a2.sha, tipSha: aFork.sha });
+    expect(await cone1.advanceCaptured(capNull)).toMatchObject({ writerId: 'alice', foldedSha: a2.sha, tipSha: aFork.sha });
+    expect((await store1.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(h1.revision);
+
+    // M-B-2: cone/head at {alice: a1, bob: b1}; delete bob; traversal with seedRevision: null, tips: {alice: a1} -> E_WRITER_REF_DELETED.
+    const store2 = new InMemoryConeRecordStore();
+    const feed2 = new MemoryConeFeed(LANE);
+    const b2a = pushPatch(feed2, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    pushPatch(feed2, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    await new ConeIngest({ store: store2, feed: feed2, scope: new LaneConeScope(LANE) }).advance();
+    feed2.chains.delete('bob');
+    const cap2 = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: null, tips: new Map([['alice', b2a.sha]]) });
+    expect(await ConeLaneBasis.ofLane({ lane: LANE, store: store2, feed: feed2 }).advanceCaptured(cap2))
+      .toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 'bob' });
+
+    // M-B-3: cone/head at {alice: a2}; roll back alice to a1; traversal with seedRevision: null, tips: {alice: a1} -> ConeWriterDivergedObstruction.
+    const store3 = new InMemoryConeRecordStore();
+    const feed3 = new MemoryConeFeed(LANE);
+    const b3a1 = pushPatch(feed3, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const b3a2 = pushPatch(feed3, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    await new ConeIngest({ store: store3, feed: feed3, scope: new LaneConeScope(LANE) }).advance();
+    feed3.chains.set('alice', [b3a1]);
+    const cap3 = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: null, tips: new Map([['alice', b3a1.sha]]) });
+    expect(await ConeLaneBasis.ofLane({ lane: LANE, store: store3, feed: feed3 }).advanceCaptured(cap3))
+      .toMatchObject({ writerId: 'alice', foldedSha: b3a2.sha, tipSha: b3a1.sha });
+
+    // Pre-epoch cone/head with seedRevision: null throws DerivedBasisRebuildRequiredError BEFORE any writerTips/patchesAfter!
+    const preStore = new InMemoryConeRecordStore();
+    const preFeed = new MemoryConeFeed(LANE);
+    vi.spyOn(preStore, 'readBasis').mockRejectedValueOnce(new DerivedBasisRebuildRequiredError('pre-epoch'));
+    const tipsSpy = vi.spyOn(preFeed, 'writerTips');
+    const patchesSpy = vi.spyOn(preFeed, 'patchesAfter');
+    const preCap = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: null, tips: new Map() });
+    await expect(new CapturedWorldlineAcquirer({ lane: LANE, store: preStore, feed: preFeed }).acquire(preCap))
+      .rejects.toBeInstanceOf(DerivedBasisRebuildRequiredError);
+    expect(tipsSpy).not.toHaveBeenCalled();
+    expect(patchesSpy).not.toHaveBeenCalled();
+  });
+
+  it('allows legitimate concurrent fast-forward advance (seed <= tips < currentHead <= liveTips) and guards #publishBestEffort ancestry', async () => {
+    // 1. Legitimate concurrent fast-forward advance: seed=H0(a1), tips={a2}, currentHead=H2(a3), liveTips={a3}.
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    pushPatch(feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) }).advance();
+    const h0 = await store.readBasis(ConeBasisHead.forLane(LANE));
+    if (h0 === null) { throw new Error('expected h0'); }
+    const a2 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    const a3 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 3, context: { alice: 3 }, ops: [new NodeAdd('n3', new Dot('alice', 3))] }));
+    await new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) }).advance();
+    const h2 = await store.readBasis(ConeBasisHead.forLane(LANE));
+    if (h2 === null) { throw new Error('expected h2'); }
+
+    const cap = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: h0.revision, tips: new Map([['alice', a2.sha]]) });
+    const acq = new CapturedWorldlineAcquirer({ lane: LANE, store, feed });
+    const basis = await acq.acquire(cap);
+    expect(basis).not.toBeInstanceOf(ConeObstruction);
+    if (basis instanceof ConeObstruction) { throw new Error('expected basis'); }
+    expect(basis.frontier.position('alice')?.sha).toBe(a2.sha);
+    // cone/head MUST NOT regress from a3 back to a2!
+    expect((await store.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('alice')?.sha).toBe(a3.sha);
+
+    // 2. Owned-ref mark on live cone/head with seedRevision: null fails before replay.
+    const markStore = new InMemoryConeRecordStore();
+    const markFeed = new MemoryConeFeed(LANE);
+    const ma1 = pushPatch(markFeed, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [
+        new NodeAdd('n1', new Dot('alice', 1)),
+        new ReferenceAttach({
+          graph: new GraphIdentity(LANE), owner: NodeRecord.fromLegacyNodeId('n1'),
+          slot: new AttachmentKey('child'), reference: owned('team/child'),
+          observed: ['alice:1'], dots: [new Dot('alice', 2)],
+        }),
+      ],
+    }));
+    await new ConeIngest({ store: markStore, feed: markFeed, scope: new LaneConeScope(LANE), admission: OPEN_ADMISSION }).advance();
+    const markHead = await markStore.readBasis(ConeBasisHead.forLane(LANE));
+    if (markHead === null) { throw new Error('expected markHead'); }
+    const markCap = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: null, tips: new Map([['alice', ma1.sha]]) });
+    expect(await new CapturedWorldlineAcquirer({ lane: LANE, store: markStore, feed: markFeed }).acquire(markCap))
+      .toBeInstanceOf(ConeOwnedReferenceObstruction);
+
+    // 2b. Owned-ref mark on capture.seedRevision when cone/head is absent fails via #readValidatedSeed.
+    vi.spyOn(markStore, 'readBasis').mockResolvedValueOnce(null);
+    const seedMarkCap = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: markHead.revision, tips: new Map([['alice', ma1.sha]]) });
+    expect(await new CapturedWorldlineAcquirer({ lane: LANE, store: markStore, feed: markFeed }).acquire(seedMarkCap))
+      .toBeInstanceOf(ConeOwnedReferenceObstruction);
+
+    // 3. #publishBestEffort: promotes verified descendant of currentHead, and skips publication if final ancestry check detects divergence.
+    const pubStore = new InMemoryConeRecordStore();
+    const pubFeed = new MemoryConeFeed(LANE);
+    const pa1 = pushPatch(pubFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await new ConeIngest({ store: pubStore, feed: pubFeed, scope: new LaneConeScope(LANE) }).advance();
+    const ph0 = await pubStore.readBasis(ConeBasisHead.forLane(LANE));
+    if (ph0 === null) { throw new Error('expected ph0'); }
+    const pa2 = pushPatch(pubFeed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    const pubCap = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: ph0.revision, tips: new Map([['alice', pa2.sha]]) });
+    const pubAcq = new CapturedWorldlineAcquirer({ lane: LANE, store: pubStore, feed: pubFeed });
+
+    // First verify defense-in-depth skip when #publishBestEffort ancestry check reports divergence.
+    const publishSpy = vi.spyOn(pubStore, 'publishBasis');
+    vi.spyOn(pubFeed, 'verifyAncestry')
+      .mockResolvedValueOnce(null) // seed -> tips
+      .mockResolvedValueOnce(null) // currentHead -> liveTips
+      .mockResolvedValueOnce(new ConeWriterDivergedObstruction({ writerId: 'alice', foldedSha: pa1.sha, tipSha: pa2.sha })); // #publishBestEffort
+    expect(await pubAcq.acquire(pubCap)).not.toBeInstanceOf(ConeObstruction);
+    expect(publishSpy).not.toHaveBeenCalled();
+
+    // Next verify genuine fast-forward descendant promotes cone/head from pa1 to pa2.
+    vi.restoreAllMocks();
+    expect(await pubAcq.acquire(pubCap)).not.toBeInstanceOf(ConeObstruction);
+    expect((await pubStore.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('alice')?.sha).toBe(pa2.sha);
   });
 });

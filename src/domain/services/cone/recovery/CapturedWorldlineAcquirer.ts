@@ -46,6 +46,7 @@ type DerivedCapturedBasis = Readonly<{
 }>;
 
 type CapturedTopology = Readonly<{
+  readonly currentHead: StoredConeBasis | null;
   readonly seed: StoredConeBasis | null;
   readonly tips: ReadonlyMap<string, string>;
   readonly liveTips: ReadonlyMap<string, string>;
@@ -54,15 +55,16 @@ type CapturedTopology = Readonly<{
 type CapturedDeriveArgs = Readonly<{
   readonly guard: AcquisitionAndExtensionGuard;
   readonly ctx: DeltaFoldContext;
+  readonly currentHead: StoredConeBasis | null;
   readonly seed: StoredConeBasis | null;
   readonly tips: ReadonlyMap<string, string>;
 }>;
 
 /**
  * Acquires, witnesses, and safely promotes a worldline traversal's captured
- * frontier under `AcquisitionAndExtensionGuard`, verifying writer deletion,
- * fast-forward ancestry, causal closure, and exact dot membership before any
- * `cone/head` publication (#1484).
+ * frontier under `AcquisitionAndExtensionGuard`, validating live `cone/head`
+ * up front and verifying writer deletion, first-parent ancestry, causal
+ * closure, and exact dot membership before any `cone/head` publication (#1484).
  */
 export default class CapturedWorldlineAcquirer {
   readonly #lane: string;
@@ -100,40 +102,52 @@ export default class CapturedWorldlineAcquirer {
     const guard = new AcquisitionAndExtensionGuard(options);
     const meteredFeed = guard.meterFeed(this.#feed);
     const ctx: DeltaFoldContext = { lane: this.#lane, store: this.#store, meteredFeed, admission: this.#admission };
+    const currentHead = await this.#readValidatedHead();
+    if (currentHead instanceof ConeObstruction) { return currentHead; }
     const tips = capture.writerTips();
     const liveTips = await meteredFeed.writerTips(this.#lane);
     guard.chargeRefScan(liveTips.size);
-    const seed = await this.#readValidatedSeed(capture.seedRevision);
+    const seed = await this.#readValidatedSeed(capture.seedRevision, currentHead);
     if (seed instanceof ConeObstruction) { return seed; }
-    const obstructed = await this.#checkTopology(ctx, { seed, tips, liveTips });
+    const obstructed = await this.#checkTopology(ctx, { currentHead, seed, tips, liveTips });
     if (obstructed !== null) { return obstructed; }
-    return await this.#deriveAndPromote({ guard, ctx, seed, tips });
+    return await this.#deriveAndPromote({ guard, ctx, currentHead, seed, tips });
   }
 
-  async #readValidatedSeed(seedRevision: string | null): Promise<StoredConeBasis | null | ConeObstruction> {
+  async #readValidatedHead(): Promise<StoredConeBasis | null | ConeObstruction> {
+    const currentHead = await this.#store.readBasis(this.#head);
+    return currentHead === null ? null : this.#checkMark(currentHead);
+  }
+
+  async #readValidatedSeed(
+    seedRevision: string | null,
+    currentHead: StoredConeBasis | null,
+  ): Promise<StoredConeBasis | null | ConeObstruction> {
     if (seedRevision === null) { return null; }
-    const seed = await this.#store.readBasisAt(this.#head, seedRevision);
-    if (!seed.basis.ownedReferences.holdsOwnedFacts) { return seed; }
+    if (currentHead !== null && currentHead.revision === seedRevision) { return currentHead; }
+    return this.#checkMark(await this.#store.readBasisAt(this.#head, seedRevision));
+  }
+
+  #checkMark(stored: StoredConeBasis): StoredConeBasis | ConeOwnedReferenceObstruction {
+    if (!stored.basis.ownedReferences.holdsOwnedFacts) { return stored; }
     const refusal = this.#admission.markObstruction(`cone basis ${this.#head.ref()}`);
-    return refusal === null ? seed : new ConeOwnedReferenceObstruction(refusal);
+    return refusal === null ? stored : new ConeOwnedReferenceObstruction(refusal);
   }
 
   async #checkTopology(ctx: DeltaFoldContext, state: CapturedTopology): Promise<ConeObstruction | null> {
     const missing = missingCapturedWriter(state);
     if (missing !== null) { return new ConeWriterDeletedObstruction(this.#lane, missing); }
-    const fromSeed = state.seed === null
-      ? null
-      : await verifyKnownFrontierAncestry(ctx, {
-        activeFrontier: ConeFrontier.empty(), knownFrontiers: [state.seed.basis.frontier], tipsBefore: state.tips,
-      });
-    return fromSeed ?? await verifyTipAdvanceAncestry(ctx, state.tips, state.liveTips);
+    const fromSeed = await verifyFrontierAncestry(ctx, state.seed, state.tips);
+    if (fromSeed !== null) { return fromSeed; }
+    const fromTips = await verifyTipAdvanceAncestry(ctx, state.tips, state.liveTips);
+    return fromTips ?? await verifyFrontierAncestry(ctx, state.currentHead, state.liveTips);
   }
 
   async #deriveAndPromote(args: CapturedDeriveArgs): Promise<DerivedCapturedBasis | ConeObstruction> {
     const derived = await this.#deriveCaptured(args);
     if (derived instanceof ConeObstruction) { return derived; }
     if (derived.witness !== null) { assertCapturedWitnessSupported(this.#lane, derived.witness, args.tips); }
-    await this.#publishBestEffort(derived.basis);
+    await this.#publishBestEffort(args.ctx, derived.basis, args.currentHead);
     return derived;
   }
 
@@ -162,18 +176,49 @@ export default class CapturedWorldlineAcquirer {
       : { basis: verified.derivation.basis, stored: verified.derivation.stored, witness: verified };
   }
 
-  async #publishBestEffort(basis: ConeBasis): Promise<void> {
+  async #publishBestEffort(
+    ctx: DeltaFoldContext,
+    basis: ConeBasis,
+    currentHead: StoredConeBasis | null,
+  ): Promise<void> {
     if (basis.frontier.writerCount === 0) { return; }
-    const currentHead = await this.#store.readBasis(this.#head);
-    if (currentHead === null || frontierDominatesAndAdvances(basis.frontier, currentHead.basis.frontier)) {
+    if (currentHead === null) {
+      await this.#store.publishBasis(this.#head, basis, null);
+      return;
+    }
+    if (!frontierDominatesAndAdvances(basis.frontier, currentHead.basis.frontier)) { return; }
+    const diverged = await verifyFrontierAncestry(ctx, currentHead, frontierTipMap(basis.frontier));
+    if (diverged === null) {
       await this.#store.publishBasis(this.#head, basis, currentHead);
     }
   }
 }
 
+async function verifyFrontierAncestry(
+  ctx: DeltaFoldContext,
+  stored: StoredConeBasis | null,
+  tipsBefore: ReadonlyMap<string, string>,
+): Promise<ConeObstruction | null> {
+  if (stored === null) { return null; }
+  return await verifyKnownFrontierAncestry(ctx, {
+    activeFrontier: ConeFrontier.empty(),
+    knownFrontiers: [stored.basis.frontier],
+    tipsBefore,
+  });
+}
+
+function frontierOf(stored: StoredConeBasis | null): ConeFrontier | undefined {
+  return stored === null ? undefined : stored.basis.frontier;
+}
+
+function frontierTipMap(frontier: ConeFrontier): ReadonlyMap<string, string> {
+  return new Map(frontier.entries().map(([writerId, pos]) => [writerId, pos.sha]));
+}
+
 function missingCapturedWriter(state: CapturedTopology): string | null {
-  return firstMissingFrontierWriter(state.seed?.basis.frontier, state.tips)
-    ?? firstMissingTipWriter(state.tips, state.liveTips);
+  return firstMissingFrontierWriter(frontierOf(state.seed), state.tips)
+    ?? firstMissingTipWriter(state.tips, state.liveTips)
+    ?? firstMissingFrontierWriter(frontierOf(state.currentHead), state.liveTips);
 }
 
 function assertCapturedWitnessSupported(lane: string, witness: WitnessedFrontierDerivation, tips: ReadonlyMap<string, string>): void {

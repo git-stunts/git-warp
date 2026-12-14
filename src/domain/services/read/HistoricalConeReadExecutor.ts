@@ -16,6 +16,9 @@ import WarpAccessDenied from '../../api/WarpAccessDenied.ts';
 import WarpReadGrant from '../../api/WarpReadGrant.ts';
 import WarpReadRequest from '../../api/WarpReadRequest.ts';
 import MeteredAdmissionInventory from '../../entity/MeteredAdmissionInventory.ts';
+import ConeRecordError from '../../errors/ConeRecordError.ts';
+import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
+import HistoricalBasisUnavailableError from '../../errors/HistoricalBasisUnavailableError.ts';
 import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import nullLogger from '../../utils/nullLogger.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
@@ -178,9 +181,22 @@ export default class HistoricalConeReadExecutor {
     session: ReadPageSession,
     binding: Readonly<{ readonly request: WarpReadRequest; readonly target: HistoricalReadTarget; readonly targetKey: string }>,
   ): boolean {
-    return session.binds(binding.request)
-      && this.#requestTargets.get(session.request) === binding.targetKey
-      && verifiedTargetFrontierMatches(binding.target);
+    if (!session.binds(binding.request) || this.#requestTargets.get(session.request) !== binding.targetKey) {
+      return false;
+    }
+    return binding.target.kind !== 'verified' || this.#validVerifiedTarget(binding.target);
+  }
+
+  #validVerifiedTarget(target: Extract<HistoricalReadTarget, { readonly kind: 'verified' }>): boolean {
+    try {
+      this.#resolver.fromVerifiedDerivation(target.derivation, target.expectedFrontier);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && isVerifiedTargetMismatchError(error)) {
+        return false;
+      }
+      throw error;
+    }
   }
 
   async #grantPage(
@@ -391,7 +407,15 @@ function canonicalVerifiedTargetKey(
 ): string {
   const record = derivation instanceof WitnessedFrontierDerivation ? derivation.derivation : derivation;
   const derivationId = record.derivationId ?? '';
-  return `verified:${framePart(record.revision)}:${framePart(derivationId)}:${canonicalFrontierKey(expectedFrontier)}`;
+  return [
+    'verified',
+    framePart(record.lane),
+    framePart(record.revision),
+    framePart(derivationId),
+    framePart(record.admissionLaw),
+    framePart(record.derivationLaw),
+    canonicalFrontierKey(expectedFrontier),
+  ].join(':');
 }
 
 function canonicalFrontierKey(expected?: ConeFrontier | ReadonlyMap<string, string>): string {
@@ -406,14 +430,10 @@ function canonicalFrontierKey(expected?: ConeFrontier | ReadonlyMap<string, stri
   return `set:${pairs.join(',')}`;
 }
 
-function verifiedTargetFrontierMatches(target: HistoricalReadTarget): boolean {
-  if (target.kind !== 'verified' || !(target.expectedFrontier instanceof ConeFrontier)) {
-    return true;
-  }
-  const record = target.derivation instanceof WitnessedFrontierDerivation
-    ? target.derivation.derivation
-    : target.derivation;
-  return target.expectedFrontier.equals(record.frontier);
+function isVerifiedTargetMismatchError(error: Error): boolean {
+  return error instanceof ConeRecordError
+    || error instanceof DerivedBasisRebuildRequiredError
+    || error instanceof HistoricalBasisUnavailableError;
 }
 
 function framePart(value: string): string {

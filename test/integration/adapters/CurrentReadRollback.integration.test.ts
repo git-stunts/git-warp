@@ -22,7 +22,10 @@ import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../src/domain/errors/Recovery
 import SyncError from '../../../src/domain/errors/SyncError.ts';
 import CapturedConeBasis from '../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeIngest from '../../../src/domain/services/cone/ConeIngest.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
+import { E_WRITER_REF_DELETED } from '../../../src/domain/services/cone/ConeWriterDeletedObstruction.ts';
+import LaneConeScope from '../../../src/domain/services/cone/LaneConeScope.ts';
 import { E_DERIVATION_CAUSAL_GAP } from '../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
 import { E_DERIVATION_DOT_REFUTED } from '../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
 import ConeReadExecutor from '../../../src/domain/services/read/ConeReadExecutor.ts';
@@ -315,5 +318,97 @@ describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
     }))).receipt).toMatchObject({ status: 'failed', cause: E_RECOVERY_BUDGET_EXHAUSTED, records: 0, bytes: 0 });
     expect(await r3.store.readBasis(ConeBasisHead.forLane(LANE))).toBeNull();
+  }, CASE_TIMEOUT_MS);
+
+  it('graduates real-Git Round 8 probes (M-B-1 force-fork head guard, M-B-2 deletion, M-B-3 rollback, concurrent advance)', async () => {
+    const crypto = new NodeCryptoAdapter();
+    const aperture = TraversalAperture.of({ origin: 'n1', maxDepth: 1 });
+    const travGrant = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture });
+
+    // M-B-1: cone/head at H1={alice: a2@L2}; alice force-forked from a1 to aFork@L3;
+    // worldline TraversalQuestion with seedRevision=H0 AND seedRevision=null must fail closed (cone_writer_diverged),
+    // must NOT overwrite cone/head, and subsequent NodeQuestion must still fail closed (cone_writer_diverged).
+    const r1 = await createRepo();
+    const a1 = await appendPatch(r1, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await new ConeIngest({ store: r1.store, feed: r1.feed, scope: new LaneConeScope(LANE) }).advance();
+    const h0 = await r1.store.readBasis(ConeBasisHead.forLane(LANE));
+    if (h0 === null) { throw new Error('expected h0'); }
+    await appendPatch(r1, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    await new ConeIngest({ store: r1.store, feed: r1.feed, scope: new LaneConeScope(LANE) }).advance();
+    const h1 = await r1.store.readBasis(ConeBasisHead.forLane(LANE));
+    if (h1 === null) { throw new Error('expected h1'); }
+    await r1.history.updateRef(buildWriterRef(LANE, 'alice'), a1.sha);
+    const aFork = await appendPatch(r1, new Patch({ writer: 'alice', lamport: 3, context: { alice: 1 }, ops: [new NodeAdd('nfork', new Dot('alice', 3))] }));
+    const cone1 = ConeLaneBasis.ofLane({ lane: LANE, store: r1.store, feed: r1.feed });
+    const capH0 = await CapturedConeBasis.of(crypto, LANE, { seedRevision: h0.revision, tips: new Map([['alice', aFork.sha]]) });
+    const capNull = await CapturedConeBasis.of(crypto, LANE, { seedRevision: null, tips: new Map([['alice', aFork.sha]]) });
+    for (const cap of [capH0, capNull]) {
+      const trav = new ConeReadExecutor({
+        graph: LANE, access: accessOf(travGrant), cone: async () => cone1, captureTraversal: async () => cap,
+      });
+      expect((await drain(await trav.read({
+        observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+      }))).receipt).toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+    }
+    expect((await r1.store.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(h1.revision);
+    const node1 = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone1 });
+    expect((await drain(await node1.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+
+    // Legitimate concurrent fast-forward advance: seed(a1) <= tips(a2) < currentHead(a3) <= liveTips(a3) succeeds without regressing cone/head.
+    const rFf = await createRepo();
+    await appendPatch(rFf, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await new ConeIngest({ store: rFf.store, feed: rFf.feed, scope: new LaneConeScope(LANE) }).advance();
+    const ffH0 = await rFf.store.readBasis(ConeBasisHead.forLane(LANE));
+    if (ffH0 === null) { throw new Error('expected ffH0'); }
+    const ffA2 = await appendPatch(rFf, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    const ffA3 = await appendPatch(rFf, new Patch({ writer: 'alice', lamport: 3, context: { alice: 3 }, ops: [new NodeAdd('n3', new Dot('alice', 3))] }));
+    await new ConeIngest({ store: rFf.store, feed: rFf.feed, scope: new LaneConeScope(LANE) }).advance();
+    const ffCap = await CapturedConeBasis.of(crypto, LANE, { seedRevision: ffH0.revision, tips: new Map([['alice', ffA2.sha]]) });
+    const ffTrav = new ConeReadExecutor({
+      graph: LANE, access: accessOf(travGrant),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: rFf.store, feed: rFf.feed }),
+      captureTraversal: async () => ffCap,
+    });
+    expect((await drain(await ffTrav.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'completed' });
+    expect((await rFf.store.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('alice')?.sha).toBe(ffA3.sha);
+
+    // M-B-2: cone/head at {alice, bob}; delete bob; worldline TraversalQuestion with seedRevision: null, tips: {alice} -> E_WRITER_REF_DELETED.
+    const r2 = await createRepo();
+    const b2a = await appendPatch(r2, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await appendPatch(r2, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    await new ConeIngest({ store: r2.store, feed: r2.feed, scope: new LaneConeScope(LANE) }).advance();
+    await r2.history.deleteRef(buildWriterRef(LANE, 'bob'));
+    const cone2 = ConeLaneBasis.ofLane({ lane: LANE, store: r2.store, feed: r2.feed });
+    const trav2 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(travGrant), cone: async () => cone2,
+      captureTraversal: async () => await CapturedConeBasis.of(crypto, LANE, { seedRevision: null, tips: new Map([['alice', b2a.sha]]) }),
+    });
+    expect((await drain(await trav2.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_WRITER_REF_DELETED, records: 0, bytes: 0 });
+    const node2 = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone2 });
+    expect((await drain(await node2.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: E_WRITER_REF_DELETED, records: 0, bytes: 0 });
+
+    // M-B-3: cone/head at {alice: a2}; roll back alice to a1; worldline TraversalQuestion with seedRevision: null, tips: {alice: a1} -> cone_writer_diverged.
+    const r3 = await createRepo();
+    const b3a1 = await appendPatch(r3, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await appendPatch(r3, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    await new ConeIngest({ store: r3.store, feed: r3.feed, scope: new LaneConeScope(LANE) }).advance();
+    await r3.history.updateRef(buildWriterRef(LANE, 'alice'), b3a1.sha);
+    const cone3 = ConeLaneBasis.ofLane({ lane: LANE, store: r3.store, feed: r3.feed });
+    const trav3 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(travGrant), cone: async () => cone3,
+      captureTraversal: async () => await CapturedConeBasis.of(crypto, LANE, { seedRevision: null, tips: new Map([['alice', b3a1.sha]]) }),
+    });
+    expect((await drain(await trav3.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+    const node3 = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone3 });
+    expect((await drain(await node3.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
   }, CASE_TIMEOUT_MS);
 });
