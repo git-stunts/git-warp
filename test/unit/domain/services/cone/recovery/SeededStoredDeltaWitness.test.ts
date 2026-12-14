@@ -14,6 +14,7 @@ import ConeRecoveryObstruction from '../../../../../../src/domain/services/cone/
 import ConeWriterPosition from '../../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import LaneConeScope from '../../../../../../src/domain/services/cone/LaneConeScope.ts';
 import CausalClosureWitness, {
+  E_DERIVATION_CAUSAL_GAP,
   E_DERIVATION_CAUSAL_UNWITNESSED,
 } from '../../../../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
 import ConeDotPageUnavailableObstruction, {
@@ -21,7 +22,10 @@ import ConeDotPageUnavailableObstruction, {
 } from '../../../../../../src/domain/services/cone/recovery/ConeDotPageUnavailableObstruction.ts';
 import CurrentObservationAcquirer from '../../../../../../src/domain/services/cone/recovery/CurrentObservationAcquirer.ts';
 import { foldAndWitnessStoredDelta } from '../../../../../../src/domain/services/cone/recovery/CurrentObservationDeltaFold.ts';
-import { E_DERIVATION_DOT_REFUTED } from '../../../../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
+import {
+  E_DERIVATION_DOT_MISSING_EVIDENCE,
+  E_DERIVATION_DOT_REFUTED,
+} from '../../../../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
 import ExactDotMembershipWitness from '../../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import HistoricalPatchUnavailableObstruction from '../../../../../../src/domain/services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
 import {
@@ -257,5 +261,182 @@ describe('SeededStoredDeltaWitness & Round 3 probes (1A, 1B, 1C, 3/F-8, 5/F-10)'
     const a2 = await acquirer.acquire();
     expect(a2).not.toBeInstanceOf(ConeObstruction);
     expect(feed.ranges).toEqual([]);
+  });
+});
+
+describe('Round 4 Baker Street probes (M-A-9, A, B, C, D, E)', () => {
+  it('M-A-9 (R-11): preserves obstructed in-flight retry seed (torn-causal-gap AND missing-evidence) when ConeIngest advances cone/head between attempts', async () => {
+    // 1. torn-causal-gap retry seed must NOT be replaced by unverified cone/head published before Attempt 2.
+    const gapStore = new InMemoryConeRecordStore();
+    const gapFeed = new MemoryConeFeed(LANE);
+    pushPatch(gapFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    pushPatch(gapFeed, new Patch({ writer: 'bob', lamport: 2, context: { alice: 2, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    let gapScans = 0;
+    const origGapTips = gapFeed.writerTips.bind(gapFeed);
+    vi.spyOn(gapFeed, 'writerTips').mockImplementation(async (lane) => {
+      gapScans += 1;
+      const tips = await origGapTips(lane);
+      if (gapScans === 2) {
+        // After Attempt 1's T_2 (before Attempt 2), carol commits and ConeIngest publishes {alice, bob, carol} to cone/head.
+        pushPatch(gapFeed, new Patch({ writer: 'carol', lamport: 3, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
+        await new ConeIngest({ store: gapStore, feed: gapFeed, scope: new LaneConeScope(LANE) }).advance();
+      }
+      return tips;
+    });
+    const gapAcquirer = new CurrentObservationAcquirer({ store: gapStore, feed: gapFeed, scope: new LaneConeScope(LANE) });
+    await expect(gapAcquirer.acquire({ maxAttempts: 2 })).rejects.toMatchObject({ code: E_DERIVATION_CAUSAL_GAP });
+
+    // 2. missing-evidence retry seed (causalClosure.isClosed === true, dotMembership.status === 'unresolved')
+    // must ALSO NOT be replaced by unverified cone/head published before Attempt 2.
+    const missStore = new InMemoryConeRecordStore();
+    const missFeed = new MemoryConeFeed(LANE);
+    pushPatch(missFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    pushPatch(missFeed, new Patch({ writer: 'bob', lamport: 2, context: { alice: 1, bob: 1 }, ops: [new NodeRemove('n1', ['alice:2'])] }));
+    let missScans = 0;
+    const origMissTips = missFeed.writerTips.bind(missFeed);
+    vi.spyOn(missFeed, 'writerTips').mockImplementation(async (lane) => {
+      missScans += 1;
+      const tips = await origMissTips(lane);
+      if (missScans === 2) {
+        pushPatch(missFeed, new Patch({ writer: 'carol', lamport: 3, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
+        await new ConeIngest({ store: missStore, feed: missFeed, scope: new LaneConeScope(LANE) }).advance();
+      }
+      return tips;
+    });
+    const missAcquirer = new CurrentObservationAcquirer({ store: missStore, feed: missFeed, scope: new LaneConeScope(LANE) });
+    await expect(missAcquirer.acquire({ maxAttempts: 2 })).rejects.toMatchObject({ code: E_DERIVATION_DOT_MISSING_EVIDENCE });
+  });
+
+  it('Probes A, B, C (R-12): reads stored and cachedSeed before T_1 so concurrent writes and concurrent acquire() retry sample-stale cleanly', async () => {
+    // Probe A: Concurrent new writer bob commits & advances cone/head during T_1 -> retries sample-stale instead of E_WRITER_REF_DELETED.
+    const storeA = new InMemoryConeRecordStore();
+    const feedA = new MemoryConeFeed(LANE);
+    pushPatch(feedA, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    await seedStoredHead(storeA, feedA);
+    let scansA = 0;
+    const origTipsA = feedA.writerTips.bind(feedA);
+    vi.spyOn(feedA, 'writerTips').mockImplementation(async (lane) => {
+      scansA += 1;
+      const snapshot = await origTipsA(lane);
+      if (scansA === 1) {
+        pushPatch(feedA, new Patch({ writer: 'bob', lamport: 2, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+        await new ConeIngest({ store: storeA, feed: feedA, scope: new LaneConeScope(LANE) }).advance();
+      }
+      return snapshot;
+    });
+    const resA = await new CurrentObservationAcquirer({ store: storeA, feed: feedA, scope: new LaneConeScope(LANE) }).acquire();
+    expect(resA).not.toBeInstanceOf(ConeObstruction);
+    if (resA instanceof ConeObstruction) { throw new Error('expected resA'); }
+    expect(resA.basis.frontier.writerCount).toBe(2);
+
+    // Probe B: Concurrent existing writer alice advances a1 -> a2 & folds into cone/head during T_1 -> retries sample-stale instead of cone_writer_diverged.
+    const storeB = new InMemoryConeRecordStore();
+    const feedB = new MemoryConeFeed(LANE);
+    pushPatch(feedB, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    await seedStoredHead(storeB, feedB);
+    let scansB = 0;
+    const origTipsB = feedB.writerTips.bind(feedB);
+    vi.spyOn(feedB, 'writerTips').mockImplementation(async (lane) => {
+      scansB += 1;
+      const snapshot = await origTipsB(lane);
+      if (scansB === 1) {
+        pushPatch(feedB, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+        await new ConeIngest({ store: storeB, feed: feedB, scope: new LaneConeScope(LANE) }).advance();
+      }
+      return snapshot;
+    });
+    const resB = await new CurrentObservationAcquirer({ store: storeB, feed: feedB, scope: new LaneConeScope(LANE) }).acquire();
+    expect(resB).not.toBeInstanceOf(ConeObstruction);
+    if (resB instanceof ConeObstruction) { throw new Error('expected resB'); }
+    expect(resB.basis.frontier.position('alice')?.lamport).toBe(2);
+
+    // Probe C: Concurrent acquire() Call 2 updates #cachedSeed with new writer bob while Call 1 awaits T_1 (stored === null) -> both succeed!
+    const storeC = new InMemoryConeRecordStore();
+    const feedC = new MemoryConeFeed(LANE);
+    pushPatch(feedC, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const acquirerC = new CurrentObservationAcquirer({ store: storeC, feed: feedC, scope: new LaneConeScope(LANE) });
+    let releaseCall1!: () => void;
+    const call1Gate = new Promise<void>((resolve) => { releaseCall1 = resolve; });
+    let markCall1Parked!: () => void;
+    const call1Parked = new Promise<void>((resolve) => { markCall1Parked = resolve; });
+    let scansC = 0;
+    const origTipsC = feedC.writerTips.bind(feedC);
+    vi.spyOn(feedC, 'writerTips').mockImplementation(async (lane) => {
+      scansC += 1;
+      const snapshot = await origTipsC(lane);
+      if (scansC === 1) {
+        markCall1Parked();
+        await call1Gate;
+      }
+      return snapshot;
+    });
+    const call1Promise = acquirerC.acquire();
+    await call1Parked;
+    pushPatch(feedC, new Patch({ writer: 'bob', lamport: 2, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const resC2 = await acquirerC.acquire();
+    releaseCall1();
+    const resC1 = await call1Promise;
+    expect(resC2).not.toBeInstanceOf(ConeObstruction);
+    expect(resC1).not.toBeInstanceOf(ConeObstruction);
+    if (resC1 instanceof ConeObstruction) { throw new Error('expected resC1'); }
+    expect(resC1.basis.frontier.writerCount).toBe(2);
+  });
+
+  it('Probes D & E (R-13): retains empty-context base writer for higher-page checks, skips redundant patchAt on covered clocks, and refutes fabricated dots', async () => {
+    // Probe D: alice mints dots across page 0 (1, 100) and page 1 (300) then commits empty-context property-only tip.
+    const storeD = new InMemoryConeRecordStore();
+    const feedD = new MemoryConeFeed(LANE);
+    pushPatch(feedD, new Patch({
+      writer: 'alice', lamport: 1, context: {},
+      ops: [
+        new NodeAdd('n1', new Dot('alice', 1)),
+        new NodeAdd('n100', new Dot('alice', 100)),
+        new NodeAdd('n300', new Dot('alice', 300)),
+      ],
+    }));
+    pushPatch(feedD, new Patch({ writer: 'alice', lamport: 2, context: {}, ops: [new NodePropSet('n1', 'k', 'prop')] }));
+    await seedStoredHead(storeD, feedD);
+
+    const acquirerD = new CurrentObservationAcquirer({ store: storeD, feed: feedD, scope: new LaneConeScope(LANE) });
+    // Read 1: bob references alice:100 (page 0) -> succeeds; alice retained in uninspectedBaseFrontier (tipClock === 0).
+    pushPatch(feedD, new Patch({ writer: 'bob', lamport: 3, context: { alice: 100, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const readD1 = await acquirerD.acquire();
+    expect(readD1).not.toBeInstanceOf(ConeObstruction);
+
+    // Read 2: carol references alice:50 (already covered <= 100) -> ZERO patchAt calls for alice!
+    const patchAtSpy = vi.spyOn(feedD, 'patchAt');
+    pushPatch(feedD, new Patch({ writer: 'carol', lamport: 4, context: { alice: 50, carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
+    const readD2 = await acquirerD.acquire();
+    expect(readD2).not.toBeInstanceOf(ConeObstruction);
+    expect(patchAtSpy).not.toHaveBeenCalled();
+
+    // Read 3: dave references alice:300 (page 1 > 100) -> inspects alice on page 1 and succeeds!
+    pushPatch(feedD, new Patch({ writer: 'dave', lamport: 5, context: { alice: 300, dave: 1 }, ops: [new NodeAdd('d1', new Dot('dave', 1))] }));
+    const readD3 = await acquirerD.acquire();
+    expect(readD3).not.toBeInstanceOf(ConeObstruction);
+    if (readD3 instanceof ConeObstruction) { throw new Error('expected readD3'); }
+    expect(readD3.witness?.causalClosure.isClosed).toBe(true);
+    expect(patchAtSpy).toHaveBeenCalledTimes(1);
+
+    // Probe E: alice mints 1 and 300 (skipping 280), empty-context property-only tip;
+    // Read 1 checks alice:1; Read 2 has fabricated NodeRemove for alice:280 -> E_DERIVATION_DOT_REFUTED!
+    const storeE = new InMemoryConeRecordStore();
+    const feedE = new MemoryConeFeed(LANE);
+    pushPatch(feedE, new Patch({
+      writer: 'alice', lamport: 1, context: {},
+      ops: [new NodeAdd('n1', new Dot('alice', 1)), new NodeAdd('n300', new Dot('alice', 300))],
+    }));
+    pushPatch(feedE, new Patch({ writer: 'alice', lamport: 2, context: {}, ops: [new NodePropSet('n1', 'k', 'prop')] }));
+    await seedStoredHead(storeE, feedE);
+
+    const acquirerE = new CurrentObservationAcquirer({ store: storeE, feed: feedE, scope: new LaneConeScope(LANE) });
+    pushPatch(feedE, new Patch({ writer: 'bob', lamport: 3, context: { alice: 1, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    expect(await acquirerE.acquire()).not.toBeInstanceOf(ConeObstruction);
+
+    pushPatch(feedE, new Patch({
+      writer: 'carol', lamport: 4, context: { alice: 300, carol: 1 },
+      ops: [new NodeRemove('n1', ['alice:280'])],
+    }));
+    await expect(acquirerE.acquire({ maxAttempts: 3 })).rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
   });
 });

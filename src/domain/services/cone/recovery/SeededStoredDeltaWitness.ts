@@ -92,7 +92,8 @@ async function attachExtendedDeltaWitnesses(
     return dotMembership;
   }
   const inspected = await inspectReferencedBaseClocks(ctx, {
-    baseFrontier: seed.uninspectedBaseFrontier, root: folded.basis.root, entries: folded.entries, dotMembership,
+    baseFrontier: seed.uninspectedBaseFrontier, root: folded.basis.root, entries: folded.entries,
+    dotMembership, knownClockCounters: seed.witness.causalClosure.witnessedClockCounters,
   });
   if (inspected instanceof ConeObstruction) {
     return inspected;

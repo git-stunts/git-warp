@@ -145,13 +145,14 @@ export default class CurrentObservationAcquirer {
     meteredFeed: ConePatchFeedPort,
     state: AcquisitionState,
   ): Promise<AcquiredCurrentObservation | ConeObstruction | null> {
-    const tipsBefore = await this.#scope.tips(meteredFeed);
-    guard.chargeRefScan(tipsBefore.size);
+    const cachedBefore = this.#cachedSeed;
     const stored = await this.#readValidatedStoredBasis();
     if (stored instanceof ConeObstruction) {
       return stored;
     }
-    const deletedBefore = this.#deletedBeforeTips(state, stored, tipsBefore);
+    const tipsBefore = await this.#scope.tips(meteredFeed);
+    guard.chargeRefScan(tipsBefore.size);
+    const deletedBefore = this.#deletedBeforeTips({ state, cachedSeed: cachedBefore, stored }, tipsBefore);
     if (deletedBefore !== null) {
       return deletedBefore;
     }
@@ -180,14 +181,17 @@ export default class CurrentObservationAcquirer {
   }
 
   #deletedBeforeTips(
-    state: AcquisitionState,
-    stored: StoredConeBasis | null,
+    sources: Readonly<{
+      readonly state: AcquisitionState;
+      readonly cachedSeed: SeededWitnessState | null;
+      readonly stored: StoredConeBasis | null;
+    }>,
     tipsBefore: ReadonlyMap<string, string>,
   ): ConeWriterDeletedObstruction | null {
     if (this.#derivation === null) {
       return null;
     }
-    const deleted = deletedWorldlineWriter({ state, cachedSeed: this.#cachedSeed, stored }, tipsBefore);
+    const deleted = deletedWorldlineWriter(sources, tipsBefore);
     return deleted === null ? null : new ConeWriterDeletedObstruction(this.#lane(), deleted);
   }
 
@@ -334,7 +338,10 @@ export default class CurrentObservationAcquirer {
 }
 
 function shouldAdoptStoredHead(stored: StoredConeBasis | null, workingSeed: SeededWitnessState): boolean {
-  return stored !== null && frontierDominatesAndAdvances(stored.basis.frontier, workingSeed.witness.derivation.frontier);
+  return stored !== null
+    && workingSeed.witness.causalClosure.isClosed
+    && workingSeed.witness.dotMembership.status === 'verified'
+    && frontierDominatesAndAdvances(stored.basis.frontier, workingSeed.witness.derivation.frontier);
 }
 
 async function extendSeedCandidate(
