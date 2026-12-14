@@ -18,8 +18,11 @@ import ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../ConeWriterPosition.ts';
 import type StoredConeBasis from '../StoredConeBasis.ts';
+import CausalClosureWitness from './CausalClosureWitness.ts';
+import ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import { requireLawIdentity } from './HistoricalVerificationStatus.ts';
 import VerifiedDerivationRecord from './VerifiedDerivationRecord.ts';
+import WitnessedFrontierDerivation from './WitnessedFrontierDerivation.ts';
 
 /** Callback that anchors a stored basis under `refs/warp/<lane>/cone/derivations/<id>`. */
 export type AnchorDerivationRef = (derivationId: string, stored: StoredConeBasis) => Promise<string>;
@@ -60,6 +63,12 @@ type FoldProgress = Readonly<{
   readonly frontier: ConeFrontier;
   readonly ownedReferences: ConeOwnedReferenceMark;
   readonly validated: number;
+  readonly entries: PatchEntry[];
+}>;
+
+type DerivedFrontier = Readonly<{
+  readonly derivation: VerifiedDerivationRecord;
+  readonly entries: readonly PatchEntry[];
 }>;
 
 /** Replays a pinned frontier from genesis into an immutable verified derivation record (#1479). */
@@ -82,6 +91,26 @@ export default class FrontierDerivationService {
 
   /** Replays `[0..request.frontier]` from genesis without reading or mutating `cone/head`. */
   async verifyFrontier(request: VerifyFrontierRequest): Promise<VerifiedDerivationRecord | ConeObstruction> {
+    const derived = await this.#derive(request);
+    return derived instanceof ConeObstruction ? derived : derived.derivation;
+  }
+
+  /** Replays `[0..request.frontier]` from genesis and attaches causal-closure and exact dot-membership witnesses (#1481). */
+  async verifyWitnessedFrontier(request: VerifyFrontierRequest): Promise<WitnessedFrontierDerivation | ConeObstruction> {
+    const derived = await this.#derive(request);
+    if (derived instanceof ConeObstruction) {
+      return derived;
+    }
+    const causalClosure = CausalClosureWitness.fromGenesis(derived.entries, derived.derivation.frontier);
+    const dotMembership = await ExactDotMembershipWitness.fromGenesis(derived.entries, this.#store, derived.derivation.root);
+    return new WitnessedFrontierDerivation({
+      derivation: derived.derivation,
+      causalClosure,
+      dotMembership,
+    });
+  }
+
+  async #derive(request: VerifyFrontierRequest): Promise<DerivedFrontier | ConeObstruction> {
     const plan = this.#preparePlan(request);
     const session = this.#openSession(plan.strandBase);
     const progress = await this.#foldFrontier(session, plan);
@@ -90,7 +119,8 @@ export default class FrontierDerivationService {
     }
     requireExactFrontier(this.#lane, progress.frontier, plan.frontier);
     await request.onBeforeFinalize?.();
-    return await this.#persistRecord({ session, progress, ...plan });
+    const derivation = await this.#persistRecord({ session, progress, ...plan });
+    return { derivation, entries: progress.entries };
   }
 
   #preparePlan(request: VerifyFrontierRequest): DerivationPlan {
@@ -169,6 +199,7 @@ export default class FrontierDerivationService {
       if (outcome instanceof ConeObstruction) {
         return outcome;
       }
+      current.entries.push(entry);
       current = advanceProgress(session, current, entry);
     }
     return current;
@@ -202,7 +233,7 @@ export default class FrontierDerivationService {
 
 function initialProgress(): FoldProgress {
   const empty = ConeBasis.empty();
-  return { frontier: empty.frontier, ownedReferences: empty.ownedReferences, validated: 0 };
+  return { frontier: empty.frontier, ownedReferences: empty.ownedReferences, validated: 0, entries: [] };
 }
 
 function requireSupportedAdmissionLaw(lane: string, explicit: string | undefined): string {
@@ -248,6 +279,7 @@ function advanceProgress(session: ConeFoldSession, progress: FoldProgress, entry
     frontier: progress.frontier.advanced(entry.patch.writer, position),
     ownedReferences,
     validated: progress.validated + 1,
+    entries: progress.entries,
   };
 }
 
