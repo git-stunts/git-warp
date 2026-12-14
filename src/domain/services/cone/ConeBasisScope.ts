@@ -2,6 +2,7 @@ import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
 import type ConeBasis from './ConeBasis.ts';
 import type ConeBasisHead from './ConeBasisHead.ts';
 import type ConeObstruction from './ConeObstruction.ts';
+import type { ConeTipSample } from './ConeTipSource.ts';
 
 /**
  * What one cone ingest advances (#1039): the head its basis is published
@@ -14,6 +15,12 @@ export default abstract class ConeBasisScope {
   /** Per writer, the patch the basis must fold up to. */
   abstract tips(feed: ConePatchFeedPort): Promise<ReadonlyMap<string, string>>;
 
+  /** Samples tips with owned mutable writer tips and exact ref-entries-scanned count (#1484). */
+  async sampleTips(feed: ConePatchFeedPort): Promise<ConeTipSample> {
+    const tips = await this.tips(feed);
+    return { tips, ownedTips: tips, scannedRefs: tips.size };
+  }
+
   /** The basis to start from when nothing is published under the head yet. */
-  abstract seed(): Promise<ConeBasis | ConeObstruction>;
+  abstract seed(feed?: ConePatchFeedPort): Promise<ConeBasis | ConeObstruction>;
 }

@@ -416,12 +416,13 @@ describe('Current-read acquisition and O(1) historical resolution on real Git (#
       writer: 'alice', lamport: 1, context: { alice: 1 },
       ops: [new NodeAdd('visible', new Dot('alice', 1)), new NodePropSet('visible', 'label', 'stable')],
     }));
+    let hiddenSha = '';
     pairedRepo.feed.onAfterTipScan = async (scan) => {
       if (scan === 1) {
-        await appendPatch(pairedRepo, new Patch({
+        hiddenSha = (await appendPatch(pairedRepo, new Patch({
           writer: 'hidden', lamport: 1, context: { hidden: 1 },
           ops: [new NodeAdd('secret', new Dot('hidden', 1)), new NodePropSet('secret', 'blob', 'z'.repeat(4096))],
-        }));
+        }))).sha;
       }
     };
     const pairedExec = new ConeReadExecutor({
@@ -432,6 +433,7 @@ describe('Current-read acquisition and O(1) historical resolution on real Git (#
     const pairedRes = await drain(await pairedExec.read({
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodePropertyQuestion('visible', 'label'),
     }));
+    expect((await pairedRepo.store.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('hidden')?.sha).toBe(hiddenSha);
     expect(pairedRes.answers).toEqual(baseRes.answers);
     expect(pairedRes.receipt).toMatchObject({
       status: 'completed',
@@ -707,19 +709,26 @@ describe('Current-read acquisition and O(1) historical resolution on real Git (#
     expect((await drain(await exec1c.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('d2') }))).receipt)
       .toMatchObject({ status: 'failed', cause: E_DERIVATION_DOT_REFUTED, records: 0, bytes: 0 });
 
-    // Probe 2 (M-A-8): concurrent new writer bob advances cone/head between captureTraversal and advanceCaptured -> succeeds!
+    // Probe 2 (M-A-8): concurrent new writer bob advances cone/head between captureTraversal and advanceCaptured -> succeeds on captured cut!
     const r2 = await createRepo();
-    const a2 = await appendPatch(r2, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const a2 = await appendPatch(r2, new Patch({ writer: 'alice', lamport: 1, context: { alice: 3 },
+      ops: [new NodeAdd('n1', new Dot('alice', 1)), new NodeAdd('n0', new Dot('alice', 2)), new EdgeAdd({ from: 'n1', to: 'n0', label: 'early', dot: new Dot('alice', 3) })] }));
     const cone2 = ConeLaneBasis.ofLane({ lane: LANE, store: r2.store, feed: r2.feed });
     const cap2 = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: null, tips: new Map([['alice', a2.sha]]) });
-    await appendPatch(r2, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    const b2 = await appendPatch(r2, new Patch({
+      writer: 'bob', lamport: 1, context: { bob: 2 },
+      ops: [new NodeAdd('n2', new Dot('bob', 1)), new EdgeAdd({ from: 'n1', to: 'n2', label: 'late', dot: new Dot('bob', 2) })],
+    }));
     await cone2.advance();
     const aperture2 = TraversalAperture.of({ origin: 'n1', maxDepth: 1 });
     const travGrant2 = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture: aperture2 });
     const exec2 = new ConeReadExecutor({ graph: LANE, access: accessOf(travGrant2), cone: async () => cone2, captureTraversal: async () => cap2 });
-    expect((await drain(await exec2.read({
-      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture2, PageSize.of(2)),
-    }))).receipt).toMatchObject({ status: 'completed' });
+    const trav2Res = await drain(await exec2.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture2, PageSize.of(4)),
+    }));
+    expect(trav2Res.receipt).toMatchObject({ status: 'completed' });
+    expect(trav2Res.answers.map((ans) => ('to' in ans ? `${ans.from}>${ans.to}` : null))).toEqual(['n1>n0']);
+    expect((await r2.store.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('bob')?.sha).toBe(b2.sha);
 
     // Probe 3 (F-8): foldCommitted advances cone/head ahead of cached seed -> next read adopts cone/head with 0 patch decodes.
     const r3 = await createRepo();

@@ -36,6 +36,18 @@ export default class RecoveryBudgetTracker {
     });
   }
 
+  /** Verifies that `count` additional patch decodes would stay within `limits` without mutating usage (#1484). */
+  assertCanDecode(count: number, limits: RecoveryBudgetLimits): void {
+    const validatedCount = requireCount(count, 'count');
+    const validatedLimits = validateRecoveryBudgetLimits(limits);
+    const prospective = Object.freeze({
+      patchDecodes: this.#patchDecodes + validatedCount,
+      resurrectionReads: this.#resurrectionReads,
+      totalPatchReads: this.#patchDecodes + this.#resurrectionReads + validatedCount,
+    });
+    enforceLimits(prospective, validatedLimits);
+  }
+
   /** Charges `count` decoded patches and throws `RecoveryBudgetError` if any limit is exceeded. */
   chargeDecodes(count: number, limits: RecoveryBudgetLimits): void {
     const validatedCount = requireCount(count, 'count');

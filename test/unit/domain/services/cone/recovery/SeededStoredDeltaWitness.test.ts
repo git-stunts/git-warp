@@ -217,12 +217,10 @@ describe('SeededStoredDeltaWitness & Round 3 probes (1A, 1B, 1C, 3/F-8, 5/F-10)'
     const unwitnessed = CausalClosureWitness.unwitnessed();
     expect(() => unwitnessed.extendedWithBaseClocks({
       baseClockCounters: new Map([['alice', 1]]), entries: [], frontier: ConeFrontier.empty(),
-    })).toThrow(ConeRecordError);
-    try {
-      unwitnessed.extendedWithBaseClocks({ baseClockCounters: new Map(), entries: [], frontier: ConeFrontier.empty() });
-    } catch (error) {
-      expect(error).toMatchObject({ code: E_DERIVATION_CAUSAL_UNWITNESSED });
-    }
+    })).toThrowError(expect.objectContaining({ code: E_DERIVATION_CAUSAL_UNWITNESSED }));
+    expect(() => unwitnessed.extendedWithBaseClocks({
+      baseClockCounters: new Map(), entries: [], frontier: ConeFrontier.empty(),
+    })).toThrowError(expect.objectContaining({ code: E_DERIVATION_CAUSAL_UNWITNESSED }));
 
     // extendSeededStoredDelta obstruction branches: fold obstruction, dot-page unavailable, other ConeRecordError, base clock obstruction.
     const store = new InMemoryConeRecordStore();
@@ -284,8 +282,10 @@ describe('Round 4 Baker Street probes (M-A-9, A, B, C, D, E)', () => {
       const tips = await origGapTips(lane);
       if (gapScans === 2) {
         // After Attempt 1's T_2 (before Attempt 2), carol commits and ConeIngest publishes {alice, bob, carol} to cone/head.
-        pushPatch(gapFeed, new Patch({ writer: 'carol', lamport: 3, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
-        await new ConeIngest({ store: gapStore, feed: gapFeed, scope: new LaneConeScope(LANE) }).advance();
+        const c1 = pushPatch(gapFeed, new Patch({ writer: 'carol', lamport: 3, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
+        const adv = await new ConeIngest({ store: gapStore, feed: gapFeed, scope: new LaneConeScope(LANE) }).advance();
+        expect(adv.settled()).not.toBeInstanceOf(ConeObstruction);
+        expect((await gapStore.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('carol')?.sha).toBe(c1.sha);
       }
       return tips;
     });
@@ -304,8 +304,10 @@ describe('Round 4 Baker Street probes (M-A-9, A, B, C, D, E)', () => {
       missScans += 1;
       const tips = await origMissTips(lane);
       if (missScans === 2) {
-        pushPatch(missFeed, new Patch({ writer: 'carol', lamport: 3, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
-        await new ConeIngest({ store: missStore, feed: missFeed, scope: new LaneConeScope(LANE) }).advance();
+        const c1 = pushPatch(missFeed, new Patch({ writer: 'carol', lamport: 3, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
+        const adv = await new ConeIngest({ store: missStore, feed: missFeed, scope: new LaneConeScope(LANE) }).advance();
+        expect(adv.settled()).not.toBeInstanceOf(ConeObstruction);
+        expect((await missStore.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('carol')?.sha).toBe(c1.sha);
       }
       return tips;
     });
@@ -325,8 +327,10 @@ describe('Round 4 Baker Street probes (M-A-9, A, B, C, D, E)', () => {
       scansA += 1;
       const snapshot = await origTipsA(lane);
       if (scansA === 1) {
-        pushPatch(feedA, new Patch({ writer: 'bob', lamport: 2, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
-        await new ConeIngest({ store: storeA, feed: feedA, scope: new LaneConeScope(LANE) }).advance();
+        const b1 = pushPatch(feedA, new Patch({ writer: 'bob', lamport: 2, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+        const adv = await new ConeIngest({ store: storeA, feed: feedA, scope: new LaneConeScope(LANE) }).advance();
+        expect(adv.settled()).not.toBeInstanceOf(ConeObstruction);
+        expect((await storeA.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('bob')?.sha).toBe(b1.sha);
       }
       return snapshot;
     });
@@ -346,8 +350,10 @@ describe('Round 4 Baker Street probes (M-A-9, A, B, C, D, E)', () => {
       scansB += 1;
       const snapshot = await origTipsB(lane);
       if (scansB === 1) {
-        pushPatch(feedB, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
-        await new ConeIngest({ store: storeB, feed: feedB, scope: new LaneConeScope(LANE) }).advance();
+        const a2 = pushPatch(feedB, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+        const adv = await new ConeIngest({ store: storeB, feed: feedB, scope: new LaneConeScope(LANE) }).advance();
+        expect(adv.settled()).not.toBeInstanceOf(ConeObstruction);
+        expect((await storeB.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('alice')?.sha).toBe(a2.sha);
       }
       return snapshot;
     });

@@ -54,8 +54,24 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
     const chain = this.chains.get(writerId) ?? [];
     const start = range.fromSha === null ? 0 : chain.findIndex((patchEntry) => patchEntry.sha === range.fromSha) + 1;
     const end = chain.findIndex((entry) => entry.sha === range.toSha);
+    const slice = chain.slice(start, end + 1);
+    if (range.newestFirstUntil !== undefined) {
+      const entries: PatchEntry[] = [];
+      for (const entry of [...slice].reverse()) {
+        range.onBeforeTraverse?.();
+        range.onBeforeDecode?.();
+        entries.push(entry);
+        if (range.newestFirstUntil(entry)) {
+          break;
+        }
+      }
+      return new ConeWriterPatches(writerId, entries.reverse());
+    }
+    for (let i = 0; i < slice.length; i += 1) {
+      range.onBeforeTraverse?.();
+    }
     const entries: PatchEntry[] = [];
-    for (const entry of chain.slice(start, end + 1)) {
+    for (const entry of slice) {
       range.onBeforeDecode?.();
       entries.push(entry);
     }

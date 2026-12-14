@@ -1,6 +1,6 @@
 import MintId from '../../domain/crdt/MintId.ts';
 import InvalidWriterRefNamespaceError from '../../domain/errors/InvalidWriterRefNamespaceError.ts';
-import ConeTipSource from '../../domain/services/cone/ConeTipSource.ts';
+import ConeTipSource, { type ConeTipSample } from '../../domain/services/cone/ConeTipSource.ts';
 import { buildStrandWritersPrefix, validateWriterId } from '../../domain/utils/RefLayout.ts';
 import type { ConeFeedHistory } from './GitConePatchFeedAdapter.ts';
 
@@ -27,13 +27,21 @@ export default class GitStrandConeTips extends ConeTipSource {
     Object.freeze(this);
   }
 
-  override async tips(): Promise<ReadonlyMap<string, string>> {
+  override async sampleTips(): Promise<ConeTipSample> {
     const tips = new Map(await this.#readPinnedTips());
-    for (const [ref, head] of await this.#history.readRefTargets(this.#writers)) {
+    const ownedTips = new Map<string, string>();
+    const scanned = await this.#history.readRefTargets(this.#writers);
+    for (const [ref, head] of scanned) {
       const writer = requireStrandWriterId({ graph: this.#graph, prefix: this.#writers, ref, head });
-      tips.set(MintId.strand(writer, this.#strandId).encode(), head);
+      const mint = MintId.strand(writer, this.#strandId).encode();
+      tips.set(mint, head);
+      ownedTips.set(mint, head);
     }
-    return tips;
+    return { tips, ownedTips, scannedRefs: scanned.size };
+  }
+
+  override async tips(): Promise<ReadonlyMap<string, string>> {
+    return (await this.sampleTips()).tips;
   }
 }
 

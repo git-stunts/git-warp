@@ -15,16 +15,21 @@ import RecoveryBudgetTracker, {
 /** Default finite ceiling on total writer-ref entries scanned across all attempts of one current read (#1484). */
 export const DEFAULT_MAX_REF_ENTRIES_SCANNED = 65_536;
 
+/** Default finite ceiling on total base-history entries traversed during older-watermark lookup (#1484). */
+export const DEFAULT_MAX_BASE_HISTORY_WALK_ENTRIES = 256;
+
 /** Optional bounds configuring one cumulative `AcquisitionAndExtensionGuard` (#1484). */
 export type AcquisitionAndExtensionGuardOptions = RecoveryBudgetLimits & Readonly<{
   readonly maxAttempts?: number;
   readonly maxRefEntriesScanned?: number;
+  readonly maxBaseHistoryWalkEntries?: number;
 }>;
 
 /** Cumulative internal usage tracked across all attempts of one current-read acquisition (#1484). */
 export type AcquisitionAndExtensionUsage = RecoveryBudgetUsage & Readonly<{
   readonly attempts: number;
   readonly refEntriesScanned: number;
+  readonly baseHistoryWalkEntries: number;
 }>;
 
 /**
@@ -36,24 +41,32 @@ export type AcquisitionAndExtensionUsage = RecoveryBudgetUsage & Readonly<{
 export default class AcquisitionAndExtensionGuard {
   readonly maxAttempts: number;
   readonly maxRefEntriesScanned: number;
+  readonly maxBaseHistoryWalkEntries: number;
   readonly #recoveryLimits: RecoveryBudgetLimits;
   readonly #tracker = new RecoveryBudgetTracker();
   #attempts = 0;
   #refEntriesScanned = 0;
+  #baseHistoryWalkEntries = 0;
 
   constructor(options: AcquisitionAndExtensionGuardOptions = {}) {
     this.maxAttempts = requireAttempts(options.maxAttempts);
-    this.maxRefEntriesScanned = requireRefScanLimit(options.maxRefEntriesScanned);
+    this.maxRefEntriesScanned = requireGuardLimit(
+      options.maxRefEntriesScanned, DEFAULT_MAX_REF_ENTRIES_SCANNED, 'maxRefEntriesScanned',
+    );
+    this.maxBaseHistoryWalkEntries = requireGuardLimit(
+      options.maxBaseHistoryWalkEntries, DEFAULT_MAX_BASE_HISTORY_WALK_ENTRIES, 'maxBaseHistoryWalkEntries',
+    );
     this.#recoveryLimits = validateRecoveryBudgetLimits(options);
     Object.freeze(this);
   }
 
-  /** Frozen snapshot of all cumulative attempts, ref scans, and patch reads consumed so far. */
+  /** Frozen snapshot of all cumulative attempts, ref scans, history walks, and patch reads consumed so far. */
   snapshot(): AcquisitionAndExtensionUsage {
     return Object.freeze({
       ...this.#tracker.snapshot(),
       attempts: this.#attempts,
       refEntriesScanned: this.#refEntriesScanned,
+      baseHistoryWalkEntries: this.#baseHistoryWalkEntries,
     });
   }
 
@@ -78,6 +91,18 @@ export default class AcquisitionAndExtensionGuard {
     }
   }
 
+  /** Charges `entryCount` base-history walk entries and fails closed once `maxBaseHistoryWalkEntries` is exceeded. */
+  chargeBaseHistoryWalk(entryCount: number): void {
+    const count = requireCount(entryCount, 'entryCount');
+    this.#baseHistoryWalkEntries += count;
+    if (this.#baseHistoryWalkEntries > this.maxBaseHistoryWalkEntries) {
+      throw new RecoveryBudgetError(
+        { ...this.#tracker.snapshot(), baseHistoryWalkEntries: this.#baseHistoryWalkEntries },
+        { ...this.#recoveryLimits, maxBaseHistoryWalkEntries: this.maxBaseHistoryWalkEntries },
+      );
+    }
+  }
+
   /** Returns `RecoveryBudgetOptions` binding every derivation and extension step to this guard's shared tracker. */
   recoveryBudgetOptions(): RecoveryBudgetOptions {
     return Object.freeze({
@@ -94,19 +119,20 @@ export default class AcquisitionAndExtensionGuard {
 
 function requireAttempts(value: number | undefined): number {
   const attempts = value ?? CONE_INGEST_ATTEMPTS;
-  if (!Number.isSafeInteger(attempts) || attempts < 1) {
-    throw new ConeRecordError('Acquisition guard maxAttempts must be a positive integer', {
-      context: { field: 'maxAttempts', value: attempts },
-    });
+  if (!Number.isSafeInteger(attempts) || attempts < 1 || attempts > CONE_INGEST_ATTEMPTS) {
+    throw new ConeRecordError(
+      `Acquisition guard maxAttempts must be an integer between 1 and ${String(CONE_INGEST_ATTEMPTS)}`,
+      { context: { field: 'maxAttempts', value: attempts } },
+    );
   }
   return attempts;
 }
 
-function requireRefScanLimit(value: number | undefined): number {
-  const limit = value ?? DEFAULT_MAX_REF_ENTRIES_SCANNED;
+function requireGuardLimit(value: number | undefined, fallback: number, field: string): number {
+  const limit = value ?? fallback;
   if (!Number.isSafeInteger(limit) || limit < 0) {
-    throw new ConeRecordError('Acquisition guard maxRefEntriesScanned must be a non-negative integer', {
-      context: { field: 'maxRefEntriesScanned', value: limit },
+    throw new ConeRecordError(`Acquisition guard ${field} must be a non-negative integer`, {
+      context: { field, value: limit },
     });
   }
   return limit;

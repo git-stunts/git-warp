@@ -461,5 +461,32 @@ describe('CausalClosureWitness', () => {
     expect(unmasked.gaps).toEqual([
       { patchSha: zaneAt3.sha, patchWriter: 'zane', writer: 'alice', dimension: 'dot', required: 3, covered: 1 },
     ]);
+
+    // Thread #5 (R-30): Modern observedFrontier patch requires exact dot counter (Lamport 11 does NOT satisfy modern dot requirement!),
+    // and modern 'dot' takes precedence over legacy 'legacy-watermark' on equal required regardless of order.
+    const modernAt11 = makeEntry({
+      writer: 'mira', lamport: 12, context: { alice: 11 }, ops: [], observed: [aliceSkew],
+    });
+    const modernOnly = CausalClosureWitness.fromGenesis(
+      [aliceSkew, modernAt11],
+      frontierOf([aliceSkew, modernAt11]),
+    );
+    expect(modernOnly.status).toBe('torn-causal-gap');
+    expect(modernOnly.gaps).toEqual([
+      { patchSha: modernAt11.sha, patchWriter: 'mira', writer: 'alice', dimension: 'dot', required: 11, covered: 1 },
+    ]);
+    const legacyThenModern = CausalClosureWitness.fromGenesis(
+      [aliceSkew, carolAt11, modernAt11],
+      frontierOf([aliceSkew, carolAt11, modernAt11]),
+    );
+    const modernThenLegacy = CausalClosureWitness.fromGenesis(
+      [aliceSkew, modernAt11, carolAt11],
+      frontierOf([aliceSkew, carolAt11, modernAt11]),
+    );
+    expect(legacyThenModern.status).toBe('torn-causal-gap');
+    expect(legacyThenModern.gaps).toEqual([
+      { patchSha: modernAt11.sha, patchWriter: 'mira', writer: 'alice', dimension: 'dot', required: 11, covered: 1 },
+    ]);
+    expect(modernThenLegacy.gaps).toEqual(legacyThenModern.gaps);
   });
 });

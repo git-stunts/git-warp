@@ -39,6 +39,7 @@ import ReferenceAdmissionPolicy from '../../../../../../src/domain/services/Refe
 import ConeReadExecutor from '../../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import Patch from '../../../../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../../../../src/domain/types/ops/NodeAdd.ts';
+import NodePropSet from '../../../../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../../../../src/domain/types/ops/NodeRemove.ts';
 import ReferenceAttach from '../../../../../../src/domain/types/ops/ReferenceAttach.ts';
 import NodeCryptoAdapter from '../../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
@@ -397,5 +398,22 @@ describe('Round 8 Blind Pass R7 probes (R-22: M-B-1..M-B-3, pre-epoch head, conc
     vi.restoreAllMocks();
     expect(await pubAcq.acquire(pubCap)).not.toBeInstanceOf(ConeObstruction);
     expect((await pubStore.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('alice')?.sha).toBe(pa2.sha);
+
+    // 4. Thread #4: CapturedWorldlineAcquirer threads guard.chargeBaseHistoryWalk into base-history walk.
+    const wStore = new InMemoryConeRecordStore();
+    const wFeed = new MemoryConeFeed(LANE);
+    pushPatch(wFeed, new Patch({ writer: 'bob', lamport: 1, context: { bob: 5 }, ops: [new NodeAdd('n1', new Dot('bob', 1))] }));
+    pushPatch(wFeed, new Patch({ writer: 'bob', lamport: 2, context: {}, ops: [new NodePropSet('n1', 'k', 'v')] }));
+    await new ConeIngest({ store: wStore, feed: wFeed, scope: new LaneConeScope(LANE) }).advance();
+    const wh0 = await wStore.readBasis(ConeBasisHead.forLane(LANE));
+    if (wh0 === null) { throw new Error('expected wh0'); }
+    const wc1 = pushPatch(wFeed, new Patch({ writer: 'carol', lamport: 3, context: { bob: 5 }, ops: [new NodePropSet('n1', 'c', '1')] }));
+    const wBobSha = wh0.basis.frontier.position('bob')?.sha ?? '';
+    const wCap = await CapturedConeBasis.of(CRYPTO, LANE, {
+      seedRevision: wh0.revision, tips: new Map([['bob', wBobSha], ['carol', wc1.sha]]),
+    });
+    await expect(new CapturedWorldlineAcquirer({ lane: LANE, store: wStore, feed: wFeed })
+      .acquire(wCap, { maxBaseHistoryWalkEntries: 1 }))
+      .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
   });
 });

@@ -23,9 +23,11 @@ export default function openGitStrandReadBasis(fields: {
   const { graph, strandId, descriptors, history, store, feed } = fields;
   const snapshot = descriptorSnapshot(descriptors, graph, strandId);
   const base = {
-    advance: async () => {
+    advance: async (meteredFeed?: ConePatchFeedPort) => {
       const baseFrontier = baseFrontierOf(await snapshot());
-      return await ConeLaneBasis.ofStrandBase({ lane: graph, strandId, baseFrontier, store, feed }).advance();
+      return await ConeLaneBasis.ofStrandBase({
+        lane: graph, strandId, baseFrontier, store, feed,
+      }).advance(meteredFeed);
     },
   };
   const tips = new GitStrandConeTips({

@@ -30,6 +30,7 @@ import { E_DERIVATION_CAUSAL_GAP } from '../../../src/domain/services/cone/recov
 import { E_DERIVATION_DOT_REFUTED } from '../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
 import ConeReadExecutor from '../../../src/domain/services/read/ConeReadExecutor.ts';
 import Patch from '../../../src/domain/types/Patch.ts';
+import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
 import { buildStrandRef, buildStrandWritersPrefix, buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
@@ -38,7 +39,10 @@ import { CborPatchJournalAdapter } from '../../../src/infrastructure/adapters/Cb
 import GitCasAssetStorageAdapter from '../../../src/infrastructure/adapters/GitCasAssetStorageAdapter.ts';
 import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
+import GitStrandConeTips from '../../../src/infrastructure/adapters/GitStrandConeTips.ts';
+import openGitStrandReadBasis from '../../../src/infrastructure/adapters/GitStrandReadBasis.ts';
 import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import StrandStorePort from '../../../src/ports/StrandStorePort.ts';
 import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import SubstrateVersionGate from '../../../src/infrastructure/adapters/SubstrateVersionGate.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
@@ -355,14 +359,20 @@ describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 
     expect((await drain(await node1.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
       .toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
 
-    // Legitimate concurrent fast-forward advance: seed(a1) <= tips(a2) < currentHead(a3) <= liveTips(a3) succeeds without regressing cone/head.
+    // Legitimate concurrent fast-forward advance: seed(a1) <= tips(a2) < currentHead(a3) <= liveTips(a3) traverses ONLY a2 without regressing cone/head.
     const rFf = await createRepo();
     await appendPatch(rFf, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
     await new ConeIngest({ store: rFf.store, feed: rFf.feed, scope: new LaneConeScope(LANE) }).advance();
     const ffH0 = await rFf.store.readBasis(ConeBasisHead.forLane(LANE));
     if (ffH0 === null) { throw new Error('expected ffH0'); }
-    const ffA2 = await appendPatch(rFf, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
-    const ffA3 = await appendPatch(rFf, new Patch({ writer: 'alice', lamport: 3, context: { alice: 3 }, ops: [new NodeAdd('n3', new Dot('alice', 3))] }));
+    const ffA2 = await appendPatch(rFf, new Patch({
+      writer: 'alice', lamport: 2, context: { alice: 3 },
+      ops: [new NodeAdd('n2', new Dot('alice', 2)), new EdgeAdd({ from: 'n1', to: 'n2', label: 'edge', dot: new Dot('alice', 3) })],
+    }));
+    const ffA3 = await appendPatch(rFf, new Patch({
+      writer: 'alice', lamport: 3, context: { alice: 5 },
+      ops: [new NodeAdd('n3', new Dot('alice', 4)), new EdgeAdd({ from: 'n1', to: 'n3', label: 'edge', dot: new Dot('alice', 5) })],
+    }));
     await new ConeIngest({ store: rFf.store, feed: rFf.feed, scope: new LaneConeScope(LANE) }).advance();
     const ffCap = await CapturedConeBasis.of(crypto, LANE, { seedRevision: ffH0.revision, tips: new Map([['alice', ffA2.sha]]) });
     const ffTrav = new ConeReadExecutor({
@@ -370,9 +380,11 @@ describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 
       cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: rFf.store, feed: rFf.feed }),
       captureTraversal: async () => ffCap,
     });
-    expect((await drain(await ffTrav.read({
-      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
-    }))).receipt).toMatchObject({ status: 'completed' });
+    const ffRes = await drain(await ffTrav.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(4)),
+    }));
+    expect(ffRes.receipt).toMatchObject({ status: 'completed' });
+    expect(ffRes.answers.map((ans) => ('to' in ans ? `${ans.from}>${ans.to}` : null))).toEqual(['n1>n2']);
     expect((await rFf.store.readBasis(ConeBasisHead.forLane(LANE)))?.basis.frontier.position('alice')?.sha).toBe(ffA3.sha);
 
     // M-B-2: cone/head at {alice, bob}; delete bob; worldline TraversalQuestion with seedRevision: null, tips: {alice} -> E_WRITER_REF_DELETED.
@@ -410,5 +422,64 @@ describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 
     const node3 = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone3 });
     expect((await drain(await node3.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
       .toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+  }, CASE_TIMEOUT_MS);
+
+  it('graduates real-Git Round 14 strand metering, pin-excluded ref scan, and newest-first early-stop walk (#1484 R-30)', async () => {
+    const repo = await createRepo();
+    const a1 = await appendPatch(repo, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const b1 = await appendPatch(repo, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    await appendPatch(repo, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n3', new Dot('alice', 2))] }));
+    const a3 = await appendPatch(repo, new Patch({ writer: 'alice', lamport: 3, context: { alice: 3 }, ops: [new NodeAdd('n4', new Dot('alice', 3))] }));
+
+    // 1. GitConePatchFeedAdapter newestFirstUntil stops early without scanning full chain.
+    const traversed: string[] = [];
+    const stopped = await repo.feed.patchesAfter(LANE, 'alice', {
+      fromSha: null, toSha: a3.sha,
+      onBeforeTraverse: () => { traversed.push('hit'); },
+      newestFirstUntil: (entry) => entry.patch.lamport === 2,
+    });
+    expect(traversed).toHaveLength(2);
+    expect('entries' in stopped ? stopped.entries.map((e) => e.patch.lamport) : []).toEqual([2, 3]);
+
+    // 2. GitStrandConeTips.sampleTips excludes pinned parent writers from scannedRefs.
+    const strandId = 'e'.repeat(64);
+    const tipSource = new GitStrandConeTips({
+      graph: LANE, strandId, history: repo.history,
+      readPinnedTips: async () => new Map([['alice', a1.sha], ['bob', b1.sha]]),
+    });
+    const sample = await tipSource.sampleTips();
+    expect(sample.scannedRefs).toBe(0);
+    expect(sample.ownedTips.size).toBe(0);
+    expect(sample.tips.size).toBe(2);
+
+    // 3. openGitStrandReadBasis meters cold strand seed construction under maxPatchDecodes and reuses warm seed with 0 decodes.
+    const descriptorBytes = new TextEncoder().encode(JSON.stringify({
+      schemaVersion: 2, strandId, name: 's1', graphName: LANE,
+      createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', owner: null, scope: null,
+      genesis: { lane: LANE, creator: 'alice', name: 's1', base: '0'.repeat(64), occurrence: 1 },
+      lease: { expiresAt: null },
+      baseObservation: { coordinateVersion: 'frontier/v1', frontier: { alice: a1.sha, bob: b1.sha }, frontierDigest: '0'.repeat(64), checkpointSha: null, lamportCeiling: null },
+      overlay: { overlayId: `@w.s1@s.${strandId}`, kind: 'patch-log', headPatchSha: null, patchCount: 0, writable: true },
+      materialization: { cacheAuthority: 'derived' },
+      braid: { readOverlays: [] },
+    }));
+    const descriptors = new (class extends StrandStorePort {
+      override async readDescriptor(): Promise<Uint8Array | null> { return descriptorBytes; }
+      override async readDescriptorRevision(): Promise<Uint8Array> { return descriptorBytes; }
+      override async publishDescriptor(): Promise<never> { throw new Error('unused'); }
+      override async listStrandIds(): Promise<string[]> { return []; }
+      override async hasDescriptor(): Promise<boolean> { return true; }
+      override async deleteDescriptor(): Promise<boolean> { return false; }
+    })();
+    const strandCone = openGitStrandReadBasis({
+      graph: LANE, strandId, descriptors, history: repo.history, store: repo.store, feed: repo.feed,
+    });
+    await expect(strandCone.acquireCurrentObservation({ maxPatchDecodes: 1, maxRefEntriesScanned: 0 }))
+      .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    expect(await strandCone.acquireCurrentObservation({ maxPatchDecodes: 2, maxRefEntriesScanned: 0 }))
+      .not.toMatchObject({ code: expect.any(String) });
+    // Warm strand basis reuses stored basis with 0 patch decodes and 0 scanned refs.
+    expect(await strandCone.acquireCurrentObservation({ maxPatchDecodes: 0, maxRefEntriesScanned: 0 }))
+      .not.toMatchObject({ code: expect.any(String) });
   }, CASE_TIMEOUT_MS);
 });

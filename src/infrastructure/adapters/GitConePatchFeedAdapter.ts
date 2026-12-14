@@ -105,6 +105,10 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     writerId: string,
     range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
+    if (range.newestFirstUntil !== undefined && range.fromSha === null) {
+      const entries = await this.#streamNewestFirst(range, { lane, writerId, stopWhen: range.newestFirstUntil });
+      return new ConeWriterPatches(writerId, entries);
+    }
     const chain = await this.#chain(range);
     const walk = this.#walk(chain, { lane, writerId, ...range });
     if (walk.end !== range.fromSha && range.fromSha !== null) {
@@ -112,6 +116,51 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     }
     const entries = await this.#decodePending(walk.pending, writerId, range.onBeforeDecode);
     return new ConeWriterPatches(writerId, entries);
+  }
+
+  async #streamNewestFirst(
+    range: ConePatchRange,
+    target: Readonly<{ readonly lane: string; readonly writerId: string; readonly stopWhen: (entry: PatchEntry) => boolean }>,
+  ): Promise<PatchEntry[]> {
+    const stream = await this.#history.logNodesStream({
+      ref: range.toSha,
+      format: CHAIN_LOG_FORMAT,
+      firstParent: true,
+    });
+    const entries: PatchEntry[] = [];
+    let expectedSha = range.toSha;
+    for await (const node of new GitLogParser().parse(stream)) {
+      const entry = await this.#consumeStreamedNode(node, { ...target, expectedSha, range });
+      if (entry === null) {
+        break;
+      }
+      entries.push(entry);
+      const parent = node.parents[0];
+      if (target.stopWhen(entry) || parent === undefined) {
+        break;
+      }
+      expectedSha = parent;
+    }
+    return entries.reverse();
+  }
+
+  async #consumeStreamedNode(
+    node: GraphNode,
+    step: Readonly<{
+      readonly lane: string;
+      readonly writerId: string;
+      readonly expectedSha: string;
+      readonly range: ConePatchRange;
+    }>,
+  ): Promise<PatchEntry | null> {
+    if (node.sha !== step.expectedSha || this.#messages.detectKind(node.message) !== 'patch') {
+      return null;
+    }
+    step.range.onBeforeTraverse?.();
+    const message = this.#patchMessage(node, step);
+    step.range.onBeforeDecode?.();
+    const patch = await this.#readPatch({ sha: node.sha, message }, step.writerId);
+    return new PatchEntry({ patch, sha: node.sha });
   }
 
   async #decodePending(
@@ -158,7 +207,7 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     }
   }
 
-  async #chain(range: { readonly fromSha: string | null; readonly toSha: string }): Promise<Map<string, GraphNode>> {
+  async #chain(range: ConePatchRange): Promise<Map<string, GraphNode>> {
     const stream = await this.#history.logNodesStream({
       ref: range.toSha,
       format: CHAIN_LOG_FORMAT,
@@ -167,6 +216,7 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     });
     const chain = new Map<string, GraphNode>();
     for await (const node of new GitLogParser().parse(stream)) {
+      range.onBeforeTraverse?.();
       chain.set(node.sha, node);
     }
     return chain;

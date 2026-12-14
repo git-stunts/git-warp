@@ -49,9 +49,17 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
     writerId: string,
     range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
+    const guardTraverse = range.fromSha === null || range.newestFirstUntil !== undefined;
     return await this.#inner.patchesAfter(lane, writerId, {
       fromSha: range.fromSha,
       toSha: range.toSha,
+      ...(range.newestFirstUntil === undefined ? {} : { newestFirstUntil: range.newestFirstUntil }),
+      onBeforeTraverse: () => {
+        range.onBeforeTraverse?.();
+        if (guardTraverse) {
+          this.#tracker.assertCanDecode(1, this.#limits);
+        }
+      },
       onBeforeDecode: () => {
         range.onBeforeDecode?.();
         this.#tracker.chargeDecodes(1, this.#limits);

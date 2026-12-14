@@ -101,7 +101,13 @@ export default class CapturedWorldlineAcquirer {
   async #acquireInternal(capture: CapturedConeBasis, options?: AcquisitionAndExtensionGuardOptions): Promise<DerivedCapturedBasis | ConeObstruction> {
     const guard = new AcquisitionAndExtensionGuard(options);
     const meteredFeed = guard.meterFeed(this.#feed);
-    const ctx: DeltaFoldContext = { lane: this.#lane, store: this.#store, meteredFeed, admission: this.#admission };
+    const ctx: DeltaFoldContext = {
+      lane: this.#lane,
+      store: this.#store,
+      meteredFeed,
+      admission: this.#admission,
+      chargeBaseHistoryWalk: (count) => { guard.chargeBaseHistoryWalk(count); },
+    };
     const currentHead = await this.#readValidatedHead();
     if (currentHead instanceof ConeObstruction) { return currentHead; }
     const tips = capture.writerTips();

@@ -15,6 +15,7 @@ import ConeWritePremise from '../../../../../src/domain/services/cone/ConeWriteP
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import ConeObstruction from '../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import ConeTipSource from '../../../../../src/domain/services/cone/ConeTipSource.ts';
 import ConeWriterDivergedObstruction from '../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import LiveConeReadBasis from '../../../../../src/domain/services/cone/LiveConeReadBasis.ts';
 import PinnedConeReadBasis from '../../../../../src/domain/services/cone/PinnedConeReadBasis.ts';
@@ -169,7 +170,9 @@ describe('ConeLaneBasis', () => {
       tips: new Map([['bob', b1.sha], ['alice', a2.sha]]),
     });
     const ffBasis = await cone.advanceCaptured(capBeforeAdvance);
-    expect(ffBasis).not.toBeInstanceOf(ConeWriterDivergedObstruction);
+    expect(ffBasis).toBeInstanceOf(ConeBasis);
+    if (!(ffBasis instanceof ConeBasis)) { throw new Error('expected ConeBasis'); }
+    expect(ffBasis.writerHeads()).toEqual(new Map([['alice', a2.sha], ['bob', b1.sha]]));
     expect(a3.sha).toBeDefined();
 
     // 3. tips -> liveTips rollback: captured at {alice: a2, bob: b2}, live rolled alice back to a1 -> ConeWriterDivergedObstruction!
@@ -180,6 +183,38 @@ describe('ConeLaneBasis', () => {
     feed.chains.set('alice', [a1]);
     expect(await cone.advanceCaptured(capBeforeRollback))
       .toMatchObject({ writerId: 'alice', foldedSha: a2.sha, tipSha: a1.sha });
+  });
+
+  it('honors acquisition guard bounds on strand advanceCaptured and storedCapture while allowing already-matching captures (#1484)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const crypto = new NodeCryptoAdapter();
+    const a1 = feed.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
+    const strandId = 'f'.repeat(64);
+    const base = ConeLaneBasis.ofStrandBase({
+      store, feed, lane: LANE, strandId, baseFrontier: new Map([['alice', a1.sha]]),
+    });
+    const tipSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> {
+        return new Map([['alice', a1.sha]]);
+      }
+    })();
+    const strand = ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base });
+    const cap = await CapturedConeBasis.of(crypto, LANE, { seedRevision: null, tips: new Map([['alice', a1.sha]]) });
+
+    await expect(strand.advanceCaptured(cap, { maxPatchDecodes: 0 }))
+      .rejects.toMatchObject({ code: 'E_RECOVERY_BUDGET_EXHAUSTED' });
+    await expect(strand.storedCapture(cap, { maxPatchDecodes: 0 }))
+      .rejects.toMatchObject({ code: 'E_RECOVERY_BUDGET_EXHAUSTED' });
+
+    const stored = await strand.storedCapture(cap, { maxPatchDecodes: 1 });
+    expect(stored).not.toBeInstanceOf(ConeWriterDivergedObstruction);
+    if (!('revision' in stored)) { throw new Error('expected StoredConeBasis'); }
+    const matchingCap = await CapturedConeBasis.of(crypto, LANE, {
+      seedRevision: stored.revision, tips: new Map([['alice', a1.sha]]),
+    });
+    const reused = await strand.advanceCaptured(matchingCap, { maxPatchDecodes: 0 });
+    expect(reused).toBeInstanceOf(ConeBasis);
   });
 });
 

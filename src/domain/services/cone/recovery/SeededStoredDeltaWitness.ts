@@ -7,7 +7,9 @@ import ConeObstruction from '../ConeObstruction.ts';
 import type ConeRoot from '../ConeRoot.ts';
 import type ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import type ConeWriterPosition from '../ConeWriterPosition.ts';
+import type StoredConeBasis from '../StoredConeBasis.ts';
 import { inspectReferencedBaseClocks } from './BaseClockInspector.ts';
+import { E_DERIVATION_CAUSAL_GAP } from './CausalClosureWitness.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
@@ -16,9 +18,13 @@ import {
   type DeltaFoldResult,
   type FoldedDelta,
   finalizeWitnessedDelta,
+  firstMissingFrontierWriter,
+  firstMissingObservedWriter,
   runDeltaFold,
   writersBehind,
 } from './CurrentObservationDeltaFold.ts';
+import type DerivationSupportAssessment from './DerivationSupportAssessment.ts';
+import { E_DERIVATION_DOT_MISSING_EVIDENCE } from './DotMembershipAssessment.ts';
 import type ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import type WitnessedFrontierDerivation from './WitnessedFrontierDerivation.ts';
 
@@ -184,6 +190,79 @@ async function attachExtendedDeltaWitnesses(
     folded, tipsBefore, causalClosure, dotMembership,
     uninspectedBaseFrontier: withoutInspectedWriters(seed.uninspectedBaseFrontier, inspected.inspectedWriters),
   });
+}
+
+/** Selects `workingSeed` unless an already-closed `stored` head strictly advances it (#1484). */
+export function selectedWorkingSeed(
+  workingSeed: SeededWitnessState | null,
+  stored: StoredConeBasis | null,
+): SeededWitnessState | null {
+  return workingSeed !== null && !shouldAdoptStoredHead(stored, workingSeed) ? workingSeed : null;
+}
+
+/** Frontier currently active for delta-fold ancestry checks (#1484). */
+export function activeWorldlineFrontier(seed: SeededWitnessState | null, stored: StoredConeBasis | null): ConeFrontier {
+  if (seed !== null) {
+    return seed.witness.derivation.frontier;
+  }
+  return stored === null ? ConeFrontier.empty() : stored.basis.frontier;
+}
+
+/** True iff `stored` can safely replace `workingSeed` without discarding a proven causal/dot obstruction (#1484). */
+export function shouldAdoptStoredHead(stored: StoredConeBasis | null, workingSeed: SeededWitnessState): boolean {
+  return stored !== null
+    && workingSeed.witness.causalClosure.isClosed
+    && workingSeed.witness.dotMembership.status === 'verified'
+    && frontierDominatesAndAdvances(stored.basis.frontier, workingSeed.witness.derivation.frontier);
+}
+
+/** Retry exhaustion code for a non-certifiable witnessed assessment (#1484). */
+export function witnessRetryCode(assessment: DerivationSupportAssessment): string | null {
+  if (assessment.causalClosure === 'torn-causal-gap') {
+    return E_DERIVATION_CAUSAL_GAP;
+  }
+  return assessment.dotMembership === 'missing-evidence' ? E_DERIVATION_DOT_MISSING_EVIDENCE : null;
+}
+
+/** Sources consulted for worldline writer-deletion and ancestry checks (#1484). */
+export type WorldlineCandidateSources = Readonly<{
+  readonly workingSeed: SeededWitnessState | null;
+  readonly observedWriters: ReadonlySet<string>;
+  readonly cachedSeed: SeededWitnessState | null;
+  readonly stored: StoredConeBasis | null;
+}>;
+
+/** First writer observed or present in candidate worldline frontiers that vanished from `tipsBefore` (#1484). */
+export function deletedWorldlineWriter(
+  sources: WorldlineCandidateSources,
+  tipsBefore: ReadonlyMap<string, string>,
+): string | null {
+  const fromObserved = firstMissingObservedWriter(sources.observedWriters, tipsBefore);
+  if (fromObserved !== null) {
+    return fromObserved;
+  }
+  for (const frontier of candidateFrontiers(sources)) {
+    const missing = firstMissingFrontierWriter(frontier, tipsBefore);
+    if (missing !== null) {
+      return missing;
+    }
+  }
+  return null;
+}
+
+/** Known candidate frontiers for worldline ancestry and deletion checks (#1484). */
+export function candidateFrontiers(
+  sources: Readonly<{
+    readonly workingSeed: SeededWitnessState | null;
+    readonly cachedSeed: SeededWitnessState | null;
+    readonly stored: StoredConeBasis | null;
+  }>,
+): readonly (ConeFrontier | undefined)[] {
+  return [
+    sources.workingSeed?.witness.derivation.frontier,
+    sources.cachedSeed?.witness.derivation.frontier,
+    sources.stored?.basis.frontier,
+  ];
 }
 
 function positionDominates(next: ConeWriterPosition, baseline: ConeWriterPosition): boolean {

@@ -56,6 +56,7 @@ export type DeltaFoldContext = Readonly<{
   readonly store: ConeRecordStorePort;
   readonly meteredFeed: ConePatchFeedPort;
   readonly admission: ReferenceAdmissionPolicy;
+  readonly chargeBaseHistoryWalk?: (count: number) => void;
 }>;
 
 /** Committed delta basis and the exact delta entries folded to produce it (#1484). */

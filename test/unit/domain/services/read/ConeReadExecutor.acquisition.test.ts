@@ -8,6 +8,7 @@ import EntityInventoryQuestion from '../../../../../src/domain/api/EntityInvento
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
 import NodeQuestion from '../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
+import OpticContentReading from '../../../../../src/domain/api/OpticContentReading.ts';
 import type OpticObservation from '../../../../../src/domain/api/OpticObservation.ts';
 import PageContinuation from '../../../../../src/domain/api/PageContinuation.ts';
 import PageSize from '../../../../../src/domain/api/PageSize.ts';
@@ -72,6 +73,7 @@ import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
 import ReferenceAttach from '../../../../../src/domain/types/ops/ReferenceAttach.ts';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { buildConeDerivationRef } from '../../../../../src/domain/utils/ConeRefLayout.ts';
+import type LoggerPort from '../../../../../src/ports/LoggerPort.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { admissionPatch } from '../../../../helpers/entityAdmissionPatches.ts';
 import { owned } from '../../../../helpers/graphReferenceFixtures.ts';
@@ -459,12 +461,14 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
     const invDeriv = await new FrontierDerivationService({ lane: LANE, store: invStore, feed: invFeed })
       .verifyWitnessedFrontier({ frontier: new Map([['alice', admittedPatch.sha]]) });
     if (!(invDeriv instanceof WitnessedFrontierDerivation)) { throw new Error('expected WitnessedFrontierDerivation'); }
+    const invLogger: LoggerPort = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => invLogger };
     const invExec = new HistoricalConeReadExecutor({
       graph: LANE,
       store: invStore,
       access: accessPort(GRANT),
       resolver: new HistoricalBasisResolver({ lane: LANE, store: invStore }),
       createId: (namespace, parts) => Promise.resolve([namespace, ...parts].join(':')),
+      logger: invLogger,
     });
     const invRes = await drain(await invExec.read({
       target: { kind: 'verified', derivation: invDeriv },
@@ -546,6 +550,7 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
       continuation: pageForDefect.receipt.coverage.continuation,
     });
     expect(await defectResumed.receipt).toMatchObject({ status: 'failed', cause: 'observation-failed' });
+    expect(invLogger.error).toHaveBeenCalledTimes(1);
 
     const byVerified = await drain(await executor.read({
       target: { kind: 'verified', derivation: h1 },
@@ -680,10 +685,13 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new ContentQuestion(new NodeQuestion('doc')),
     }));
     const attachment = noContentRes.answers[0];
-    expect(attachment).toBeDefined();
-    if (attachment && 'attachment' in attachment && attachment.attachment !== null) {
-      expect(() => attachment.attachment?.open()).toThrow(OpticQuestionError);
-    }
+    expect(attachment).toBeInstanceOf(OpticContentReading);
+    if (!(attachment instanceof OpticContentReading)) { throw new Error('expected content reading'); }
+    expect(attachment.attachment).not.toBeNull();
+    if (attachment.attachment === null) { throw new Error('expected attachment'); }
+    expect(attachment.attachment.id).toBe('blob-handle');
+    const att1 = attachment.attachment;
+    expect(() => att1.open()).toThrow(OpticQuestionError);
     const withContent = new HistoricalConeReadExecutor({
       graph: LANE, store: cStore, access: accessPort(GRANT), resolver: cResolver, openContent,
     });
@@ -692,10 +700,12 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new ContentQuestion(new NodeQuestion('doc')),
     }));
     const attachment2 = withContentRes.answers[0];
-    if (attachment2 && 'attachment' in attachment2 && attachment2.attachment !== null) {
-      expect(() => attachment2.attachment?.open()).toThrow(ConeStoreUnavailableError);
-      expect(openContent).toHaveBeenCalledOnce();
-    }
+    expect(attachment2).toBeInstanceOf(OpticContentReading);
+    if (!(attachment2 instanceof OpticContentReading) || attachment2.attachment === null) { throw new Error('expected content reading'); }
+    expect(attachment2.attachment.id).toBe('blob-handle');
+    const att2 = attachment2.attachment;
+    expect(() => att2.open()).toThrow(ConeStoreUnavailableError);
+    expect(openContent).toHaveBeenCalledOnce();
 
     // Live ConeReadExecutor also forwards openContent when configured.
     const liveOpenContent = vi.fn(() => { throw new ConeStoreUnavailableError('live-open', new Error('offline')); });
@@ -709,10 +719,12 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new ContentQuestion(new NodeQuestion('doc')),
     }));
     const liveAttachment = liveContentRes.answers[0];
-    if (liveAttachment && 'attachment' in liveAttachment && liveAttachment.attachment !== null) {
-      expect(() => liveAttachment.attachment?.open()).toThrow(ConeStoreUnavailableError);
-      expect(liveOpenContent).toHaveBeenCalledOnce();
-    }
+    expect(liveAttachment).toBeInstanceOf(OpticContentReading);
+    if (!(liveAttachment instanceof OpticContentReading) || liveAttachment.attachment === null) { throw new Error('expected content reading'); }
+    expect(liveAttachment.attachment.id).toBe('blob-handle');
+    const att3 = liveAttachment.attachment;
+    expect(() => att3.open()).toThrow(ConeStoreUnavailableError);
+    expect(liveOpenContent).toHaveBeenCalledOnce();
 
     // Owned-reference admission closed vs open on historical basis.
     const openAdmission = ReferenceAdmissionPolicy.of(OwnedReferenceActivation.forState({ open: true }));
@@ -756,14 +768,18 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
       .verifyWitnessedFrontier({ frontier: new Map([['alice', a1.sha]]) });
     if (!(dReadDeriv instanceof WitnessedFrontierDerivation)) { throw new Error('expected WitnessedFrontierDerivation'); }
     vi.spyOn(defectReadStore, 'readRecords').mockRejectedValueOnce(new Error('unseen read defect'));
+    const unseenLogger: LoggerPort = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => unseenLogger };
     const unseenExec = new HistoricalConeReadExecutor({
-      graph: LANE, store: defectReadStore, access: accessPort(GRANT), resolver: new HistoricalBasisResolver({ lane: LANE, store: defectReadStore }),
+      graph: LANE, store: defectReadStore, access: accessPort(GRANT),
+      resolver: new HistoricalBasisResolver({ lane: LANE, store: defectReadStore }),
+      logger: unseenLogger,
     });
     const unseenObs = await unseenExec.read({
       target: { kind: 'verified', derivation: dReadDeriv },
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:1'),
     });
     expect(await unseenObs.receipt).toMatchObject({ status: 'failed', cause: 'observation-failed' });
+    expect(unseenLogger.error).toHaveBeenCalledTimes(1);
 
     executor.close();
     await executor.releasePins();

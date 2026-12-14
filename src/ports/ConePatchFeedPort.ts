@@ -4,11 +4,13 @@ import type ConeRecoveryObstruction from '../domain/services/cone/ConeRecoveryOb
 import type PatchEntry from '../domain/artifacts/PatchEntry.ts';
 import type { EventId } from '../domain/utils/EventId.ts';
 
-/** Range arguments for reading a writer's patch suffix, with optional pre-decode hook (#1039, #1483). */
+/** Range arguments for reading a writer's patch suffix, with optional pre-traverse/decode hooks (#1039, #1483, #1484). */
 export type ConePatchRange = Readonly<{
   readonly fromSha: string | null;
   readonly toSha: string;
+  readonly onBeforeTraverse?: () => void;
   readonly onBeforeDecode?: () => void;
+  readonly newestFirstUntil?: (entry: PatchEntry) => boolean;
 }>;
 
 /**

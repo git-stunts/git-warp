@@ -12,7 +12,7 @@ import ConeLaneBasis from '../../../../../../src/domain/services/cone/ConeLaneBa
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeOwnedReferenceObstruction from '../../../../../../src/domain/services/cone/ConeOwnedReferenceObstruction.ts';
 import ConeSharedDotObstruction from '../../../../../../src/domain/services/cone/ConeSharedDotObstruction.ts';
-import ConeTipSource from '../../../../../../src/domain/services/cone/ConeTipSource.ts';
+import ConeTipSource, { type ConeTipSample } from '../../../../../../src/domain/services/cone/ConeTipSource.ts';
 import ConeWriterDeletedObstruction, {
   E_WRITER_REF_DELETED,
 } from '../../../../../../src/domain/services/cone/ConeWriterDeletedObstruction.ts';
@@ -486,6 +486,19 @@ describe('CurrentObservationAcquirer', () => {
       expect(reseeded.basis.writerHeads()).toEqual(new Map([['alice', a1.sha]]));
     }
 
+    // Thread #12: Strand between-pass writer deletion (bob present in T_1, absent in T_2) fails closed with E_WRITER_REF_DELETED.
+    let delPass = 0;
+    const delTipSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> {
+        delPass += 1;
+        return delPass === 1 ? new Map([['alice', a1.sha], ['bob', b1.sha]]) : new Map([['alice', a1.sha]]);
+      }
+    })();
+    const delStrand = new CurrentObservationAcquirer({
+      store, feed, scope: new StrandConeScope({ lane: LANE, strandId, tips: delTipSource, base: baseCone }),
+    });
+    expect(await delStrand.acquire()).toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 'bob' });
+
     // Seed obstruction propagates fail-closed.
     const failingBase = { advance: async () => new ConeWriterDivergedObstruction({ writerId: 'alice', foldedSha: null, tipSha: a1.sha }) };
     const failingScope = new StrandConeScope({ lane: LANE, strandId: 'b'.repeat(64), tips: tipSource, base: failingBase });
@@ -574,10 +587,13 @@ describe('CurrentObservationAcquirer', () => {
     releaseSlow();
     await slowAcquire;
     expect(fast).not.toBeInstanceOf(ConeObstruction);
-    // Subsequent acquire sees cached witness stayed at r2 (zero patchesAfter calls!).
+    // Subsequent acquire sees cached witness stayed at r2 (zero patchesAfter calls!) and reuses fast.witness verbatim.
     r4Feed.ranges.length = 0;
     const afterRace = await r4Acquirer.acquire();
     expect(afterRace).not.toBeInstanceOf(ConeObstruction);
+    if (!(fast instanceof ConeObstruction) && !(afterRace instanceof ConeObstruction)) {
+      expect(afterRace.witness).toBe(fast.witness);
+    }
     expect(r4Feed.ranges).toEqual([]);
 
     // Non-worldline StrandConeScope retries sample-stale keeping workingBasis in state.
@@ -607,5 +623,78 @@ describe('CurrentObservationAcquirer', () => {
     });
     expect(await new CurrentObservationAcquirer({ store: sStore, feed: sFeed, scope: divergedStrand }).acquire())
       .toBeInstanceOf(ConeWriterDivergedObstruction);
+  });
+
+  it('excludes strand descriptor pins from ref-scan charges (#6), enforces strand owned-tip monotonicity/deletion (#7), and meters cold strand seeding (#8)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const p1 = pushPatch(feed, new Patch({ writer: 'p1', lamport: 1, context: { p1: 1 }, ops: [new NodeAdd('p1', new Dot('p1', 1))] }));
+    const p2 = pushPatch(feed, new Patch({ writer: 'p2', lamport: 1, context: { p2: 1 }, ops: [new NodeAdd('p2', new Dot('p2', 1))] }));
+    const s1 = pushPatch(feed, new Patch({ writer: 's1', lamport: 1, context: { s1: 1 }, ops: [new NodeAdd('s1', new Dot('s1', 1))] }));
+    const s2 = pushPatch(feed, new Patch({ writer: 's1', lamport: 2, context: { s1: 2 }, ops: [new NodeAdd('s2', new Dot('s1', 2))] }));
+    const strandId = 'd'.repeat(64);
+    const pinned = new Map([['p1', p1.sha], ['p2', p2.sha]]);
+    const baseCone = ConeLaneBasis.ofStrandBase({ store, feed, lane: LANE, strandId, baseFrontier: pinned });
+
+    // Thread #8: cold strand seed construction is metered under guard's maxPatchDecodes.
+    const pinnedOnlySource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> { return new Map([...pinned, ['s1', s1.sha]]); }
+      override async sampleTips(): Promise<ConeTipSample> {
+        return { tips: new Map([...pinned, ['s1', s1.sha]]), ownedTips: new Map([['s1', s1.sha]]), scannedRefs: 1 };
+      }
+    })();
+    const coldAcquirer = new CurrentObservationAcquirer({
+      store, feed, scope: new StrandConeScope({ lane: LANE, strandId, tips: pinnedOnlySource, base: baseCone }),
+    });
+    await expect(coldAcquirer.acquire({ maxPatchDecodes: 1, maxRefEntriesScanned: 2 }))
+      .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    // Thread #6: 2 pinned + 1 owned (scannedRefs=1 per pass -> 2 total) succeeds under maxRefEntriesScanned: 2 and maxPatchDecodes: 3!
+    expect(await coldAcquirer.acquire({ maxPatchDecodes: 3, maxRefEntriesScanned: 2 }))
+      .not.toBeInstanceOf(ConeObstruction);
+
+    // Thread #7a: owned strand writer seen in Attempt 1 T_2 and deleted before Attempt 2 T_1 -> E_WRITER_REF_DELETED.
+    let delAttempt = 0;
+    const crossDelSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> { return (await this.sampleTips()).tips; }
+      override async sampleTips(): Promise<ConeTipSample> {
+        delAttempt += 1;
+        const owned = delAttempt === 2 ? new Map([['s1', s1.sha]]) : new Map<string, string>();
+        return { tips: new Map([...pinned, ...owned]), ownedTips: owned, scannedRefs: owned.size };
+      }
+    })();
+    const crossDelAcq = new CurrentObservationAcquirer({
+      store, feed, scope: new StrandConeScope({ lane: LANE, strandId: 'e'.repeat(64), tips: crossDelSource, base: baseCone }),
+    });
+    expect(await crossDelAcq.acquire()).toMatchObject({ code: E_WRITER_REF_DELETED, writerId: 's1' });
+
+    // Thread #7b: owned strand writer rolls back between Attempt 1 T_2 (s2) and Attempt 2 T_1 (s1) -> ConeWriterDivergedObstruction.
+    let rbAttempt = 0;
+    const crossRbSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> { return (await this.sampleTips()).tips; }
+      override async sampleTips(): Promise<ConeTipSample> {
+        rbAttempt += 1;
+        const sha = rbAttempt === 2 ? s2.sha : s1.sha;
+        return { tips: new Map([...pinned, ['s1', sha]]), ownedTips: new Map([['s1', sha]]), scannedRefs: 1 };
+      }
+    })();
+    const crossRbAcq = new CurrentObservationAcquirer({
+      store, feed, scope: new StrandConeScope({ lane: LANE, strandId: 'f'.repeat(64), tips: crossRbSource, base: baseCone }),
+    });
+    expect(await crossRbAcq.acquire()).toBeInstanceOf(ConeWriterDivergedObstruction);
+
+    // Thread #7c: owned strand writer rolls back directly between T_1 (s2) and T_2 (s1) -> ConeWriterDivergedObstruction.
+    let directRb = 0;
+    const directRbSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> { return (await this.sampleTips()).tips; }
+      override async sampleTips(): Promise<ConeTipSample> {
+        directRb += 1;
+        const sha = directRb === 1 ? s2.sha : s1.sha;
+        return { tips: new Map([...pinned, ['s1', sha]]), ownedTips: new Map([['s1', sha]]), scannedRefs: 1 };
+      }
+    })();
+    const directRbAcq = new CurrentObservationAcquirer({
+      store, feed, scope: new StrandConeScope({ lane: LANE, strandId: '1'.repeat(64), tips: directRbSource, base: baseCone }),
+    });
+    expect(await directRbAcq.acquire()).toBeInstanceOf(ConeWriterDivergedObstruction);
   });
 });

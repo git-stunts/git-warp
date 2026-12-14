@@ -37,8 +37,14 @@ export type CausalRequirement = Readonly<{
   readonly required: number;
 }>;
 
-type DotRequirementBuckets = Map<string, Map<number, CausalRequirement>>;
-type ReadonlyDotRequirementBuckets = ReadonlyMap<string, ReadonlyMap<number, CausalRequirement>>;
+type DotRequirementClockKind = 'dot' | 'legacy-watermark';
+
+type DotRequirement = CausalRequirement & Readonly<{
+  readonly clockKind: DotRequirementClockKind;
+}>;
+
+type DotRequirementBuckets = Map<string, Map<number, DotRequirement>>;
+type ReadonlyDotRequirementBuckets = ReadonlyMap<string, ReadonlyMap<number, DotRequirement>>;
 
 type EnvelopeAccumulator = {
   readonly witnessedClockCounters: Map<string, number>;
@@ -248,6 +254,7 @@ function ingestEntries(envelope: EnvelopeAccumulator, entries: readonly PatchEnt
 }
 
 function ingestContextDots(envelope: EnvelopeAccumulator, entry: PatchEntry): void {
+  const clockKind: DotRequirementClockKind = entry.patch.observedFrontier === undefined ? 'legacy-watermark' : 'dot';
   for (const [writer, counter] of VersionVector.from(entry.patch.context).entries()) {
     if (writer === entry.patch.writer) {
       recordMax(envelope.witnessedClockCounters, writer, counter);
@@ -256,6 +263,7 @@ function ingestContextDots(envelope: EnvelopeAccumulator, entry: PatchEntry): vo
       patchSha: entry.sha,
       patchWriter: entry.patch.writer,
       required: counter,
+      clockKind,
     });
   }
 }
@@ -311,24 +319,29 @@ function collectDotGaps(envelope: EnvelopeAccumulator, gaps: CausalGap[]): void 
 }
 
 function highestUnsatisfiedDotRequirement(
-  bucket: ReadonlyMap<number, CausalRequirement>,
+  bucket: ReadonlyMap<number, DotRequirement>,
   covered: number,
   lamports: ReadonlySet<number> | undefined,
-): CausalRequirement | null {
-  let highest: CausalRequirement | null = null;
+): DotRequirement | null {
+  let highest: DotRequirement | null = null;
   for (const req of bucket.values()) {
-    if (!isDotRequirementSatisfied(req.required, covered, lamports) && isHigherThan(req, highest)) {
+    if (!isDotRequirementSatisfied(req, covered, lamports) && isHigherThan(req, highest)) {
       highest = req;
     }
   }
   return highest;
 }
 
-function isDotRequirementSatisfied(required: number, covered: number, lamports: ReadonlySet<number> | undefined): boolean {
-  return covered >= required || lamports?.has(required) === true;
+function isDotRequirementSatisfied(
+  req: DotRequirement,
+  covered: number,
+  lamports: ReadonlySet<number> | undefined,
+): boolean {
+  return covered >= req.required
+    || (req.clockKind === 'legacy-watermark' && lamports?.has(req.required) === true);
 }
 
-function isHigherThan(candidate: CausalRequirement, current: CausalRequirement | null): boolean {
+function isHigherThan(candidate: DotRequirement, current: DotRequirement | null): boolean {
   return current === null || candidate.required > current.required;
 }
 
@@ -367,13 +380,20 @@ function recordLamport(target: Map<string, Set<number>>, writer: string, lamport
   }
 }
 
-function recordDotRequirement(target: DotRequirementBuckets, writer: string, candidate: CausalRequirement): void {
-  const bucket = target.get(writer) ?? new Map<number, CausalRequirement>();
+function recordDotRequirement(target: DotRequirementBuckets, writer: string, candidate: DotRequirement): void {
+  const bucket = target.get(writer) ?? new Map<number, DotRequirement>();
   const existing = bucket.get(candidate.required);
-  if (existing === undefined || isPreferredRequirement(candidate, existing)) {
+  if (existing === undefined || isPreferredDotRequirement(candidate, existing)) {
     bucket.set(candidate.required, Object.freeze(candidate));
   }
   target.set(writer, bucket);
+}
+
+function isPreferredDotRequirement(candidate: DotRequirement, existing: DotRequirement): boolean {
+  if (candidate.clockKind !== existing.clockKind) {
+    return candidate.clockKind === 'dot';
+  }
+  return isPreferredRequirement(candidate, existing);
 }
 
 function recordRequirement(

@@ -18,7 +18,9 @@ import LaneConeScope from './LaneConeScope.ts';
 import StrandBaseConeScope from './StrandBaseConeScope.ts';
 import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
-import type { AcquisitionAndExtensionGuardOptions } from './recovery/AcquisitionAndExtensionGuard.ts';
+import AcquisitionAndExtensionGuard, {
+  type AcquisitionAndExtensionGuardOptions,
+} from './recovery/AcquisitionAndExtensionGuard.ts';
 import CapturedWorldlineAcquirer from './recovery/CapturedWorldlineAcquirer.ts';
 import CurrentObservationAcquirer from './recovery/CurrentObservationAcquirer.ts';
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
@@ -42,6 +44,7 @@ export default class ConeLaneBasis {
   readonly lane: string;
   readonly reader: ConeReader;
   readonly #store: ConeRecordStorePort;
+  readonly #feed: ConePatchFeedPort;
   readonly #ingest: ConeIngest;
   readonly #acquirer: CurrentObservationAcquirer;
   readonly #captured: CapturedWorldlineAcquirer | null;
@@ -51,6 +54,7 @@ export default class ConeLaneBasis {
     this.lane = options.scope.head.lane;
     this.reader = new ConeReader(options.store);
     this.#store = options.store;
+    this.#feed = options.feed;
     this.#head = options.scope.head;
     const shared = {
       store: options.store, feed: options.feed, scope: options.scope,
@@ -96,8 +100,8 @@ export default class ConeLaneBasis {
   }
 
   /** Advances to the writers' tips and answers the resulting basis. */
-  async advance(): Promise<ConeBasis | ConeObstruction> {
-    return (await this.refresh()).settled();
+  async advance(feed?: ConePatchFeedPort): Promise<ConeBasis | ConeObstruction> {
+    return (await this.refresh(feed)).settled();
   }
 
   /** Acquires a certified current-read basis bracketed by two matching monotone passes (`T_1 === T_2`, #1484). */
@@ -121,18 +125,21 @@ export default class ConeLaneBasis {
     if (this.#captured !== null) {
       return await this.#captured.acquireStored(capture, options);
     }
-    const basis = await this.#ingest.advanceCaptured(capture);
+    const guard = new AcquisitionAndExtensionGuard(options);
+    const basis = await this.#ingest.advanceCaptured(capture, guard.meterFeed(this.#feed));
     return basis instanceof ConeObstruction ? basis : await this.#store.storeBasis(basis);
   }
 
-  /** Advances to a traversal's captured metadata without refreshing its tips; witnesses and guards worldline captures (#1484). */
+  /** Advances to a traversal's captured metadata without refreshing its tips; witnesses and guards captures (#1484). */
   async advanceCaptured(
     capture: CapturedConeBasis,
     options?: AcquisitionAndExtensionGuardOptions,
   ): Promise<ConeBasis | ConeObstruction> {
-    return this.#captured !== null
-      ? await this.#captured.acquire(capture, options)
-      : await this.#ingest.advanceCaptured(capture);
+    if (this.#captured !== null) {
+      return await this.#captured.acquire(capture, options);
+    }
+    const guard = new AcquisitionAndExtensionGuard(options);
+    return await this.#ingest.advanceCaptured(capture, guard.meterFeed(this.#feed));
   }
 
   /**
@@ -140,8 +147,8 @@ export default class ConeLaneBasis {
    * patches it folded, that the basis was already current, or the
    * obstruction that stopped it. The bounded basis repair reports it.
    */
-  async refresh(): Promise<ConeIngestOutcome> {
-    return await this.#ingest.advance();
+  async refresh(feed?: ConePatchFeedPort): Promise<ConeIngestOutcome> {
+    return await this.#ingest.advance(feed);
   }
 
   /**

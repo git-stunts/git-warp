@@ -191,6 +191,60 @@ describe('GitConePatchFeedAdapter', () => {
     expect(failingTracker.snapshot()).toEqual({ patchDecodes: 1, resurrectionReads: 0, totalPatchReads: 1 });
     reads.mockRestore();
   });
+
+  it('streams newestFirstUntil without Map buffering, stops on non-patch anchor, and enforces onBeforeTraverse before retaining commits (#1484 R-30)', async () => {
+    const { history, journal, feed, append } = fixture();
+    const anchor = await history.commitNode({ message: 'anchor', parents: [] });
+    await history.updateRef(ref('w1'), anchor);
+    const first = await append('w1', 1, anchor);
+    const second = await append('w1', 2, first);
+    const third = await append('w1', 3, second);
+    const fourth = await append('w1', 4, third);
+    const reads = vi.spyOn(journal, 'readPatch');
+
+    // Early stop at lamport 3 reads only 2 commits (4 and 3) and returns them oldest-first.
+    const traversed: number[] = [];
+    const early = await feed.patchesAfter(LANE, 'w1', {
+      fromSha: null, toSha: fourth,
+      onBeforeTraverse: () => { traversed.push(1); },
+      newestFirstUntil: (entry) => entry.patch.lamport === 3,
+    });
+    expect(traversed).toHaveLength(2);
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(early).toBeInstanceOf(ConeWriterPatches);
+    if (early instanceof ConeWriterPatches) {
+      expect(early.entries.map((entry) => entry.patch.lamport)).toEqual([3, 4]);
+    }
+
+    // Walking past genesis stops cleanly at non-patch anchor commit (null entry) and at root patch commit.
+    reads.mockClear();
+    const toAnchor = await feed.patchesAfter(LANE, 'w1', {
+      fromSha: null, toSha: second, newestFirstUntil: () => false,
+    });
+    expect(toAnchor).toBeInstanceOf(ConeWriterPatches);
+    if (toAnchor instanceof ConeWriterPatches) {
+      expect(toAnchor.entries.map((entry) => entry.patch.lamport)).toEqual([1, 2]);
+    }
+
+    const rootFirst = await append('w2', 1, null);
+    const toRoot = await feed.patchesAfter(LANE, 'w2', {
+      fromSha: null, toSha: rootFirst, newestFirstUntil: () => false,
+    });
+    expect(toRoot).toBeInstanceOf(ConeWriterPatches);
+    if (toRoot instanceof ConeWriterPatches) {
+      expect(toRoot.entries.map((entry) => entry.patch.lamport)).toEqual([1]);
+    }
+
+    // MeteredConePatchFeed with maxPatchDecodes: 0 aborts via onBeforeTraverse before retaining commit #1 or calling readPatch.
+    reads.mockClear();
+    const zeroTracker = new RecoveryBudgetTracker();
+    const zeroFeed = new MeteredConePatchFeed(feed, { maxPatchDecodes: 0, tracker: zeroTracker });
+    await expect(zeroFeed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: fourth }))
+      .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    expect(reads).not.toHaveBeenCalled();
+    expect(zeroTracker.snapshot()).toEqual({ patchDecodes: 0, resurrectionReads: 0, totalPatchReads: 0 });
+    reads.mockRestore();
+  });
 });
 
 describe('GitConePatchFeedAdapter direct recovery', () => {

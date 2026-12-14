@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../../src/domain/crdt/Dot.ts';
+import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../../../src/domain/errors/RecoveryBudgetError.ts';
 import AttachmentKey from '../../../../../../src/domain/graph/AttachmentKey.ts';
 import NodeRecord from '../../../../../../src/domain/graph/NodeRecord.ts';
 import GraphIdentity from '../../../../../../src/domain/graph/reference/GraphIdentity.ts';
@@ -9,13 +10,17 @@ import ConeIngest from '../../../../../../src/domain/services/cone/ConeIngest.ts
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeWriterDivergedObstruction from '../../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import LaneConeScope from '../../../../../../src/domain/services/cone/LaneConeScope.ts';
+import { DEFAULT_MAX_BASE_HISTORY_WALK_ENTRIES } from '../../../../../../src/domain/services/cone/recovery/AcquisitionAndExtensionGuard.ts';
 import { inspectReferencedBaseClocks } from '../../../../../../src/domain/services/cone/recovery/BaseClockInspector.ts';
+import { E_DERIVATION_CAUSAL_GAP } from '../../../../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
 import CurrentObservationAcquirer from '../../../../../../src/domain/services/cone/recovery/CurrentObservationAcquirer.ts';
 import { foldAndWitnessStoredDelta } from '../../../../../../src/domain/services/cone/recovery/CurrentObservationDeltaFold.ts';
 import { E_DERIVATION_DOT_REFUTED } from '../../../../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
 import ExactDotMembershipWitness from '../../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import { extendSeededStoredDelta } from '../../../../../../src/domain/services/cone/recovery/SeededStoredDeltaWitness.ts';
 import ReferenceAdmissionPolicy from '../../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
+import ObservedWriteFrontier from '../../../../../../src/domain/types/ObservedWriteFrontier.ts';
+import ObservedWriterHead from '../../../../../../src/domain/types/ObservedWriterHead.ts';
 import Patch from '../../../../../../src/domain/types/Patch.ts';
 import EdgeAdd from '../../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../../src/domain/types/ops/NodeAdd.ts';
@@ -110,13 +115,12 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
     expect(r1.seed.uninspectedBaseFrontier.position('bob')).not.toBeNull();
     expect(patchesAfterSpy.mock.calls.filter(([, w]) => w === 'bob')).toHaveLength(0);
 
-    // Read 2: dave references bob: 2 (1 < 2 < 5) -> walks patchesAfter(null..b2), discovers L2, marks bob inspected!
+    // Read 2: dave references bob: 2 (1 < 2 < 5) -> walks newest-first, stops early on L2, closes witness!
     pushPatch(feed, new Patch({ writer: 'dave', lamport: 7, context: { alice: 1, bob: 2 }, ops: [new NodePropSet('n2', 'd', '1')] }));
     const r2 = await extendSeededStoredDelta(ctx, r1.seed, await feed.writerTips(LANE));
     expect(r2).not.toBeInstanceOf(ConeObstruction);
     if (r2 instanceof ConeObstruction || r2.seed === null) { throw new Error('expected seed'); }
     expect(r2.seed.witness.causalClosure.isClosed).toBe(true);
-    expect(r2.seed.uninspectedBaseFrontier.position('bob')).toBeNull();
     expect([...(r2.seed.witness.causalClosure.witnessedLamports.get('bob') ?? [])]).toEqual([2, 5]);
     expect(patchesAfterSpy.mock.calls.filter(([, w]) => w === 'bob')).toHaveLength(1);
 
@@ -218,7 +222,6 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
     expect(r2).not.toBeInstanceOf(ConeObstruction);
     if (r2 instanceof ConeObstruction || r2.seed === null) { throw new Error('expected seed r2'); }
     expect(r2.seed.witness.causalClosure.isClosed).toBe(true);
-    expect(r2.seed.uninspectedBaseFrontier.position('bob')).toBeNull();
     expect(r2.seed.witness.causalClosure.witnessedClockCounters.get('bob')).toBe(10);
     expect(walkSpyC.mock.calls.filter(([, w]) => w === 'bob')).toHaveLength(1);
 
@@ -270,5 +273,79 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
     expect(foreignInspected).not.toBeInstanceOf(ConeObstruction);
     if (foreignInspected instanceof ConeObstruction) { throw new Error('expected result'); }
     expect(foreignInspected.clocks.get('bob')).toBe(3);
+    // Unsatisfied walk to genesis sets exactUpperBound: true (inspectedWriters includes 'bob').
+    expect(foreignInspected.inspectedWriters.has('bob')).toBe(true);
+  });
+
+  it('keeps known counter clock in replay decision (#3), bounds newest-first walk (#4), and enforces modern dot requirements (#5)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    pushPatch(feed, new Patch({ writer: 'bob', lamport: 1, context: { bob: 9 }, ops: [new NodeAdd('n1', new Dot('bob', 1))] }));
+    pushPatch(feed, new Patch({ writer: 'bob', lamport: 4, context: {}, ops: [new NodePropSet('n1', 'k', '4')] }));
+    const bTip = pushPatch(feed, new Patch({ writer: 'bob', lamport: 20, context: { bob: 1 }, ops: [new NodePropSet('n1', 'k', '20')] }));
+    const stored = await seedStoredHead(store, feed);
+    const patchesAfterSpy = vi.spyOn(feed, 'patchesAfter');
+
+    // Thread #3: knownClockCounters covers bob:9 while tipLamport covers bob:20 -> 0 patchesAfter calls!
+    const delta3 = [
+      new PatchEntry({ sha: 'a'.repeat(40), patch: new Patch({ writer: 'c1', lamport: 21, context: { bob: 9 }, ops: [] }) }),
+      new PatchEntry({ sha: 'b'.repeat(40), patch: new Patch({ writer: 'c2', lamport: 22, context: { bob: 20 }, ops: [] }) }),
+    ];
+    const res3 = await inspectReferencedBaseClocks(
+      { lane: LANE, store, meteredFeed: feed },
+      {
+        baseFrontier: stored.basis.frontier, root: stored.basis.root, entries: delta3,
+        dotMembership: ExactDotMembershipWitness.unwitnessed(),
+        knownClockCounters: new Map([['bob', 9]]),
+      },
+    );
+    expect(res3).not.toBeInstanceOf(ConeObstruction);
+    expect(patchesAfterSpy).not.toHaveBeenCalled();
+
+    // Thread #4a: newest-first walk stops early after 2 entries on a 3-entry chain (does not read genesis).
+    const needL4 = new PatchEntry({ sha: 'c'.repeat(40), patch: new Patch({ writer: 'c3', lamport: 23, context: { bob: 4 }, ops: [] }) });
+    let walked = 0;
+    const res4 = await inspectReferencedBaseClocks(
+      { lane: LANE, store, meteredFeed: feed, chargeBaseHistoryWalk: (n) => { walked += n; } },
+      { baseFrontier: stored.basis.frontier, root: stored.basis.root, entries: [needL4], dotMembership: ExactDotMembershipWitness.unwitnessed() },
+    );
+    expect(res4).not.toBeInstanceOf(ConeObstruction);
+    expect(walked).toBe(2);
+    if (!(res4 instanceof ConeObstruction)) {
+      expect(res4.inspectedWriters.has('bob')).toBe(false);
+    }
+
+    // Thread #4b: guard maxBaseHistoryWalkEntries ceiling fails closed with E_RECOVERY_BUDGET_EXHAUSTED.
+    pushPatch(feed, new Patch({ writer: 'c3', lamport: 23, context: { bob: 4 }, ops: [new NodePropSet('n1', 'v', '4')] }));
+    await expect(new CurrentObservationAcquirer({ store, feed, scope: new LaneConeScope(LANE) })
+      .acquire({ maxBaseHistoryWalkEntries: 1 }))
+      .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+
+    // Thread #4c: local default walk ceiling (256) enforced when inspectReferencedBaseClocks is called without a guard.
+    const bigStore = new InMemoryConeRecordStore();
+    const bigFeed = new MemoryConeFeed(LANE);
+    for (let i = 1; i <= DEFAULT_MAX_BASE_HISTORY_WALK_ENTRIES + 1; i += 1) {
+      pushPatch(bigFeed, new Patch({ writer: 'bob', lamport: i, context: {}, ops: [new NodePropSet('n1', 'i', i)] }));
+    }
+    const bigHead = await seedStoredHead(bigStore, bigFeed);
+    const needMissing = new PatchEntry({ sha: 'd'.repeat(40), patch: new Patch({ writer: 'c4', lamport: 999, context: { bob: 999 }, ops: [] }) });
+    await expect(inspectReferencedBaseClocks(
+      { lane: LANE, store: bigStore, meteredFeed: bigFeed },
+      { baseFrontier: bigHead.basis.frontier, root: bigHead.basis.root, entries: [needMissing], dotMembership: ExactDotMembershipWitness.unwitnessed() },
+    )).rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+
+    // Thread #5: modern observedFrontier patch referencing bob:20 (when bob only has dot 9, L20) fails closed with E_DERIVATION_CAUSAL_GAP!
+    const modStore = new InMemoryConeRecordStore();
+    const modFeed = new MemoryConeFeed(LANE);
+    pushPatch(modFeed, new Patch({ writer: 'bob', lamport: 20, context: { bob: 1 }, ops: [new NodeAdd('n1', new Dot('bob', 1))] }));
+    await seedStoredHead(modStore, modFeed);
+    const bobHead = modFeed.chains.get('bob')?.[0] ?? bTip;
+    pushPatch(modFeed, new Patch({
+      writer: 'carol', lamport: 21, context: { bob: 20 }, ops: [new NodePropSet('n1', 'm', 'bad')],
+      observedFrontier: new ObservedWriteFrontier(LANE, [ObservedWriterHead.fromEntry('bob', bobHead.sha, bobHead)]),
+    }));
+    await expect(new CurrentObservationAcquirer({ store: modStore, feed: modFeed, scope: new LaneConeScope(LANE) })
+      .acquire({ maxAttempts: 1 }))
+      .rejects.toMatchObject({ code: E_DERIVATION_CAUSAL_GAP });
   });
 });
