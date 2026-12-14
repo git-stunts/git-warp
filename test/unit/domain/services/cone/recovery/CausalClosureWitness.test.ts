@@ -74,6 +74,7 @@ describe('CausalClosureWitness', () => {
     expect(unwitnessed.isClosed).toBe(false);
     expect(unwitnessed.obstructionCode).toBe(E_DERIVATION_CAUSAL_UNWITNESSED);
     expect(unwitnessed.witnessedClockCounters.size).toBe(0);
+    expect(unwitnessed.witnessedLamports.size).toBe(0);
     expect(unwitnessed.mintedMaxDots.size).toBe(0);
     expect(unwitnessed.requiredMaxDots.size).toBe(0);
     expect(unwitnessed.requiredLamports.size).toBe(0);
@@ -388,5 +389,104 @@ describe('CausalClosureWitness', () => {
       { patchSha: bobShaLow.sha, patchWriter: 'bob', writer: 'alice', dimension: 'lamport', required: 5, covered: 0 },
     ]);
     expect(highThenLow.gaps).toEqual(lowThenHigh.gaps);
+  });
+
+  it('satisfies legacy Lamport context watermarks without inflating witnessedClockCounters and prevents higher-Lamport masking (#1484 R-28)', () => {
+    const alice1 = makeEntry({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('n1', new Dot('alice', 1))],
+    });
+    const bobRemove = makeEntry({
+      writer: 'bob', lamport: 2, context: { alice: 1 },
+      ops: [new NodeRemove('n1', ['alice:1'])],
+    });
+    const carolEdit = makeEntry({
+      writer: 'carol', lamport: 3, context: { alice: 1, bob: 2 },
+      ops: [new NodePropSet('n1', 'v', 'after-remove')],
+    });
+    const daveModern = makeEntry({
+      writer: 'dave', lamport: 4, context: { alice: 1, bob: 2, carol: 3 },
+      ops: [new NodeAdd('n2', new Dot('dave', 1))],
+    });
+
+    const closed = CausalClosureWitness.fromGenesis(
+      [alice1, bobRemove, carolEdit, daveModern],
+      frontierOf([alice1, bobRemove, carolEdit, daveModern]),
+    );
+    expect(closed.status).toBe('closed');
+    expect(closed.witnessedClockCounters.get('bob')).toBeUndefined();
+    expect([...(closed.witnessedLamports.get('bob') ?? [])]).toEqual([2]);
+
+    // fromBaseAndDelta + extended / extendedWithBaseClocks preserve and sort witnessedLamports without inflating witnessedClockCounters.
+    const seeded = CausalClosureWitness.fromBaseAndDelta({
+      baseClockCounters: new Map([['alice', 1]]),
+      baseWitnessedLamports: new Map([['bob', [5, 2]]]),
+      entries: [carolEdit],
+      frontier: frontierOf([alice1, bobRemove, carolEdit]),
+    });
+    expect(seeded.status).toBe('closed');
+    expect(seeded.witnessedClockCounters.get('bob')).toBeUndefined();
+    expect([...(seeded.witnessedLamports.get('bob') ?? [])]).toEqual([2, 5]);
+    const extended = seeded.extended([daveModern], frontierOf([alice1, bobRemove, carolEdit, daveModern]));
+    expect(extended.status).toBe('closed');
+    expect([...(extended.witnessedLamports.get('bob') ?? [])]).toEqual([2, 5]);
+
+    // Torn legacy Lamport watermark (bob only witnessed at L2; carol requires bob:5) -> torn-causal-gap.
+    const carolTorn = makeEntry({
+      writer: 'carol', lamport: 6, context: { bob: 5 }, ops: [],
+    });
+    const tornLegacy = CausalClosureWitness.fromGenesis(
+      [alice1, bobRemove, carolTorn],
+      frontierOf([alice1, bobRemove, carolTorn]),
+    );
+    expect(tornLegacy.status).toBe('torn-causal-gap');
+    expect(tornLegacy.gaps).toEqual([
+      { patchSha: carolTorn.sha, patchWriter: 'carol', writer: 'bob', dimension: 'dot', required: 5, covered: 0 },
+    ]);
+
+    // Multi-requirement non-masking: alice@L11,dot:1 + carol(alice:11, Lamport-satisfied) + zane(alice:2 & alice:3, unsatisfied).
+    const aliceSkew = makeEntry({
+      writer: 'alice', lamport: 11, context: { alice: 1 },
+      ops: [new NodeAdd('a1', new Dot('alice', 1))],
+    });
+    const carolAt11 = makeEntry({ writer: 'carol', lamport: 12, context: { alice: 11 }, ops: [] });
+    const zaneAt3 = makeEntry({ writer: 'zane', lamport: 13, context: { alice: 3 }, ops: [] });
+    const zaneAt2 = makeEntry({ writer: 'zane', lamport: 14, context: { alice: 2 }, ops: [] });
+    const unmasked = CausalClosureWitness.fromGenesis(
+      [aliceSkew, carolAt11, zaneAt3, zaneAt2],
+      frontierOf([aliceSkew, carolAt11, zaneAt2]),
+    );
+    expect(unmasked.status).toBe('torn-causal-gap');
+    expect(unmasked.requiredMaxDots.get('alice')).toBe(11);
+    expect(unmasked.gaps).toEqual([
+      { patchSha: zaneAt3.sha, patchWriter: 'zane', writer: 'alice', dimension: 'dot', required: 3, covered: 1 },
+    ]);
+
+    // Thread #5 (R-30): Modern observedFrontier patch requires exact dot counter (Lamport 11 does NOT satisfy modern dot requirement!),
+    // and modern 'dot' takes precedence over legacy 'legacy-watermark' on equal required regardless of order.
+    const modernAt11 = makeEntry({
+      writer: 'mira', lamport: 12, context: { alice: 11 }, ops: [], observed: [aliceSkew],
+    });
+    const modernOnly = CausalClosureWitness.fromGenesis(
+      [aliceSkew, modernAt11],
+      frontierOf([aliceSkew, modernAt11]),
+    );
+    expect(modernOnly.status).toBe('torn-causal-gap');
+    expect(modernOnly.gaps).toEqual([
+      { patchSha: modernAt11.sha, patchWriter: 'mira', writer: 'alice', dimension: 'dot', required: 11, covered: 1 },
+    ]);
+    const legacyThenModern = CausalClosureWitness.fromGenesis(
+      [aliceSkew, carolAt11, modernAt11],
+      frontierOf([aliceSkew, carolAt11, modernAt11]),
+    );
+    const modernThenLegacy = CausalClosureWitness.fromGenesis(
+      [aliceSkew, modernAt11, carolAt11],
+      frontierOf([aliceSkew, carolAt11, modernAt11]),
+    );
+    expect(legacyThenModern.status).toBe('torn-causal-gap');
+    expect(legacyThenModern.gaps).toEqual([
+      { patchSha: modernAt11.sha, patchWriter: 'mira', writer: 'alice', dimension: 'dot', required: 11, covered: 1 },
+    ]);
+    expect(modernThenLegacy.gaps).toEqual(legacyThenModern.gaps);
   });
 });

@@ -94,6 +94,14 @@ class CountingConePatchFeed extends ConePatchFeedPort {
     }
     return result;
   }
+
+  override async verifyAncestry(
+    lane: string,
+    writerId: string,
+    range: { readonly fromSha: string; readonly toSha: string },
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    return await this.#inner.verifyAncestry(lane, writerId, range);
+  }
 }
 
 class TamperedPatchAtFeed extends ConePatchFeedPort {
@@ -109,6 +117,9 @@ class TamperedPatchAtFeed extends ConePatchFeedPort {
   override writerTips(lane: string) { return this.#inner.writerTips(lane); }
   override patchesAfter(lane: string, writerId: string, range: ConePatchRange) {
     return this.#inner.patchesAfter(lane, writerId, range);
+  }
+  override verifyAncestry(lane: string, writerId: string, range: { readonly fromSha: string; readonly toSha: string }) {
+    return this.#inner.verifyAncestry(lane, writerId, range);
   }
 
   override async patchAt(lane: string, event: EventId): Promise<PatchEntry | ConeRecoveryObstruction> {

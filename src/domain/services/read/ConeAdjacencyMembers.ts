@@ -49,7 +49,7 @@ const HEAD_RECORDS = 2;
  * share between walks of one page.
  */
 export default class ConeAdjacencyMembers {
-  readonly #cone: ConeLaneBasis;
+  readonly #cone: Pick<ConeLaneBasis, 'reader'>;
   readonly #basis: ConeBasis;
   readonly #index: SelectionIndex;
   readonly #meter: ReadMeter;
@@ -57,7 +57,7 @@ export default class ConeAdjacencyMembers {
   readonly #geometry = OrdinalGeometry.dotPages();
 
   constructor(scope: {
-    readonly cone: ConeLaneBasis;
+    readonly cone: Pick<ConeLaneBasis, 'reader'>;
     readonly basis: ConeBasis;
     readonly index: SelectionIndex;
     readonly meter: ReadMeter;

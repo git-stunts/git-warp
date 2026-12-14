@@ -327,6 +327,19 @@ describe('GitConeRecordStoreAdapter', () => {
     await expect(store.readBasis(strandBase)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
     await expect(store.readBasis(strandHead)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
     await expect(store.readRetainedBases(LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+
+    // BP-F-2 (#1484 R-33): hasRetainedRevision checks retained entry OIDs without decoding pre-epoch basis trees.
+    if (current === null) { throw new Error('expected published basis'); }
+    await store.retainBasis(LANE, current);
+    expect(await store.hasRetainedRevision(LANE, current.revision)).toBe(true);
+    expect(await store.hasRetainedRevision(LANE, '0'.repeat(40))).toBe(false);
+    expect(await store.hasRetainedRevision('other-lane', current.revision)).toBe(false);
+    await expect(store.readRetainedBases(LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+
+    // BP-F-1 (R-34): Non-tree OID (blob) at cone/retained throws ConeRecordError(E_CONE_RECORD_CORRUPT), not CasError(TREE_PARSE_ERROR).
+    const blobOid = await history.writeBlob('not-a-tree');
+    await history.updateRef(`refs/warp/${LANE}/cone/retained`, blobOid);
+    await expect(store.hasRetainedRevision(LANE, current.revision)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
   });
 
   it('refuses heads of an unknown layout or without a frontier, and surfaces ref failures', async () => {

@@ -7,6 +7,7 @@ import { buildStrandPrefix, buildStrandRef, buildStrandWritersPrefix } from '../
 import type StrandStorePort from '../../ports/StrandStorePort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
 import type { ConeFeedHistory } from './GitConePatchFeedAdapter.ts';
+import { requireStrandWriterId } from './GitStrandConeTips.ts';
 import { pinnedStrandTips, readStrandBasisDescriptor } from './GitStrandReadBasis.ts';
 
 /** Captures ref metadata before authorization. The grant unlocks only the captured descriptor revision. */
@@ -23,11 +24,7 @@ export default async function captureGitStrandTraversal(fields: {
   const descriptorRef = buildStrandRef(graph, strandId);
   const revision = refs.get(descriptorRef);
   if (revision === undefined) { throw new StrandError('The issued strand is unavailable', { code: 'E_STRAND_NOT_FOUND' }); }
-  const writers = buildStrandWritersPrefix(graph, strandId);
-  const owned = new Map<string, string>();
-  for (const [ref, tip] of refs) {
-    if (ref.startsWith(writers)) { owned.set(MintId.strand(ref.slice(writers.length), strandId).encode(), tip); }
-  }
+  const owned = collectOwnedStrandWriters({ graph, strandId, refs });
   const metadata = await CapturedConeBasis.of(crypto, graph, {
     seedRevision, tips: new Map([...owned, [descriptorRef, revision]]),
   });
@@ -38,4 +35,20 @@ export default async function captureGitStrandTraversal(fields: {
     const tips = new Map([...pinnedStrandTips(descriptor), ...owned]);
     return await CapturedConeBasis.of(crypto, graph, { seedRevision, tips });
   });
+}
+
+function collectOwnedStrandWriters(args: Readonly<{
+  readonly graph: string;
+  readonly strandId: string;
+  readonly refs: ReadonlyMap<string, string>;
+}>): Map<string, string> {
+  const writers = buildStrandWritersPrefix(args.graph, args.strandId);
+  const owned = new Map<string, string>();
+  for (const [ref, tip] of args.refs) {
+    if (ref.startsWith(writers)) {
+      const writer = requireStrandWriterId({ graph: args.graph, prefix: writers, ref, head: tip });
+      owned.set(MintId.strand(writer, args.strandId).encode(), tip);
+    }
+  }
+  return owned;
 }

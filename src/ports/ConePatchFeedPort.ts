@@ -4,11 +4,25 @@ import type ConeRecoveryObstruction from '../domain/services/cone/ConeRecoveryOb
 import type PatchEntry from '../domain/artifacts/PatchEntry.ts';
 import type { EventId } from '../domain/utils/EventId.ts';
 
-/** Range arguments for reading a writer's patch suffix, with optional pre-decode hook (#1039, #1483). */
+/** Optional enumeration cap for `writerTips` ref-target listings (#1484). */
+export type WriterTipsOptions = Readonly<{
+  readonly maxEntries?: number;
+}>;
+
+/** Range arguments for reading a writer's patch suffix, with optional pre-traverse/decode hooks (#1039, #1483, #1484). */
 export type ConePatchRange = Readonly<{
   readonly fromSha: string | null;
   readonly toSha: string;
+  readonly onBeforeTraverse?: () => void;
   readonly onBeforeDecode?: () => void;
+  readonly newestFirstUntil?: (entry: PatchEntry) => boolean;
+}>;
+
+/** Range arguments for first-parent writer-chain ancestry verification (#1484). */
+export type ConeAncestryRange = Readonly<{
+  readonly fromSha: string;
+  readonly toSha: string;
+  readonly onBeforeTraverse?: () => void;
 }>;
 
 /**
@@ -23,7 +37,7 @@ export default abstract class ConePatchFeedPort {
   abstract patchAt(_lane: string, _event: EventId): Promise<PatchEntry | ConeRecoveryObstruction>;
 
   /** Every writer chain tip of the lane, by writer id. */
-  abstract writerTips(_lane: string): Promise<ReadonlyMap<string, string>>;
+  abstract writerTips(_lane: string, _options?: WriterTipsOptions): Promise<ReadonlyMap<string, string>>;
 
   /**
    * The patches of `writerId` after `fromSha` (null: from the chain start)
@@ -35,4 +49,14 @@ export default abstract class ConePatchFeedPort {
     _writerId: string,
     _range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction>;
+
+  /**
+   * Verifies that `toSha` descends from `fromSha` along `writerId`'s first-parent chain
+   * without decoding patch payloads; returns `ConeWriterDivergedObstruction` otherwise (#1484).
+   */
+  abstract verifyAncestry(
+    _lane: string,
+    _writerId: string,
+    _range: ConeAncestryRange,
+  ): Promise<ConeWriterDivergedObstruction | null>;
 }

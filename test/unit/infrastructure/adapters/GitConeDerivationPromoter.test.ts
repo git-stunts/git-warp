@@ -7,6 +7,14 @@ import Plumbing from '@git-stunts/plumbing';
 import DerivedBasisRebuildRequiredError from '../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import SavedOwnedReferenceMark from '../../../../src/domain/services/SavedOwnedReferenceMark.ts';
+import EntityInventoryQuestion from '../../../../src/domain/api/EntityInventoryQuestion.ts';
+import NodeQuestion from '../../../../src/domain/api/NodeQuestion.ts';
+import ObserverIdentity from '../../../../src/domain/api/ObserverIdentity.ts';
+import PageSize from '../../../../src/domain/api/PageSize.ts';
+import Purpose from '../../../../src/domain/api/Purpose.ts';
+import ReadBudget from '../../../../src/domain/api/ReadBudget.ts';
+import WarpReadGrant from '../../../../src/domain/api/WarpReadGrant.ts';
+import HistoricalConeReadExecutor from '../../../../src/domain/services/read/HistoricalConeReadExecutor.ts';
 import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeFrontier from '../../../../src/domain/services/cone/ConeFrontier.ts';
@@ -316,6 +324,48 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
 
       const readBack = await services.store.readDerivation(LANE, 'd1');
       expect(readBack?.revision).toBe(derived.revision);
+
+      // Historical resolver and reader wired by createConeDerivationServices resolve d1 in O(1).
+      expect((await services.historicalBasis.fromDerivationId('d1')).revision).toBe(derived.revision);
+      const historicalReader = services.openHistoricalReader({
+        authorizeRead: async () => new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 4, bytes: 4096, work: 4 }) }),
+      });
+      expect(historicalReader).toBeInstanceOf(HistoricalConeReadExecutor);
+      const histObs = await historicalReader.read({
+        target: { kind: 'derivation', derivationId: 'd1' },
+        observer: ObserverIdentity.of('person', 'reader'),
+        purpose: Purpose.of('tasks', 'display', 1),
+        budget: null,
+        question: new NodeQuestion('absent'),
+      });
+      expect(await histObs.receipt).toMatchObject({ status: 'completed', records: 1 });
+
+      const withCustody = await repo.createConeDerivationServices({
+        timelineName: LANE,
+        codec: defaultCodec,
+        crypto: new NodeCryptoAdapter(),
+        commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC,
+        random: ports.random,
+        custody: { resolve: async () => { throw new Error('unused'); } },
+      });
+      expect((await withCustody.historicalBasis.fromDerivationId('d1')).revision).toBe(derived.revision);
+
+      // R-5: openHistoricalReader forwards optional createId and openContent into HistoricalConeReadExecutor.
+      const configuredReader = withCustody.openHistoricalReader(
+        { authorizeRead: async () => new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 4, bytes: 4096, work: 4 }) }) },
+        {
+          createId: (ns, parts) => Promise.resolve([ns, ...parts].join(':')),
+          openContent: () => { throw new Error('unused content'); },
+        },
+      );
+      const invObs = await configuredReader.read({
+        target: { kind: 'derivation', derivationId: 'd1' },
+        observer: ObserverIdentity.of('person', 'reader'),
+        purpose: Purpose.of('tasks', 'display', 1),
+        budget: null,
+        question: new EntityInventoryQuestion(PageSize.of(2)),
+      });
+      expect(await invObs.receipt).toMatchObject({ status: 'completed', records: 0 });
 
       // Anchoring identical revision is idempotent; anchoring a different revision fails with E_DERIVATION_REF_EXISTS.
       expect(await services.store.anchorDerivation(LANE, 'd1', derived.stored)).toBe(buildConeDerivationRef(LANE, 'd1'));

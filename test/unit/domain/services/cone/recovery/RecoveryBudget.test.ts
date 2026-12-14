@@ -124,11 +124,11 @@ describe('RecoveryBudgetError, RecoveryBudgetTracker, and MeteredConePatchFeed',
     const a2 = inner.append('alice', [new NodeAdd('n2', new Dot('alice', 2))]);
     const a3 = inner.append('alice', [new NodeAdd('n3', new Dot('alice', 3))]);
 
-    // 1. maxPatchDecodes: 1 over 3 pending patches halts before decoding patch #2 and forwards caller onBeforeDecode.
+    // 1a. Bounded fromSha !== null: maxPatchDecodes: 1 over 2 pending patches decodes #1 and halts before #2 via onBeforeDecode.
     let beforeDecodeCalls = 0;
     const metered = new MeteredConePatchFeed(inner, { maxPatchDecodes: 1 });
     await expect(metered.patchesAfter(LANE, 'alice', {
-      fromSha: null,
+      fromSha: a1.sha,
       toSha: a3.sha,
       onBeforeDecode: () => { beforeDecodeCalls += 1; },
     })).rejects.toMatchObject({
@@ -136,6 +136,22 @@ describe('RecoveryBudgetError, RecoveryBudgetTracker, and MeteredConePatchFeed',
       usage: { patchDecodes: 2, resurrectionReads: 0, totalPatchReads: 2 },
     });
     expect(beforeDecodeCalls).toBe(2);
+
+    // 1b. Unbounded fromSha === null: maxPatchDecodes: 1 aborts at commit K+1 during traversal before any decode runs.
+    let nullTraversed = 0;
+    let nullDecoded = 0;
+    const nullMetered = new MeteredConePatchFeed(inner, { maxPatchDecodes: 1 });
+    await expect(nullMetered.patchesAfter(LANE, 'alice', {
+      fromSha: null,
+      toSha: a3.sha,
+      onBeforeTraverse: () => { nullTraversed += 1; },
+      onBeforeDecode: () => { nullDecoded += 1; },
+    })).rejects.toMatchObject({
+      code: E_RECOVERY_BUDGET_EXHAUSTED,
+      usage: { patchDecodes: 2, resurrectionReads: 0, totalPatchReads: 2 },
+    });
+    expect(nullTraversed).toBe(2);
+    expect(nullDecoded).toBe(0);
 
     // 2. An already-exhausted tracker halts before decoding patch #1 (0 patches decoded).
     const exhaustedTracker = new RecoveryBudgetTracker();
@@ -151,5 +167,50 @@ describe('RecoveryBudgetError, RecoveryBudgetTracker, and MeteredConePatchFeed',
       usage: { patchDecodes: 2, resurrectionReads: 0, totalPatchReads: 2 },
     });
     expect(decodedWhenExhausted).toBe(1);
+
+    // 3. R-32: maxAncestryWalkEntries validates non-negative integers and bounds verifyAncestry before retaining history even at maxPatchDecodes: 0.
+    expect(validateRecoveryBudgetLimits({ maxAncestryWalkEntries: 0 })).toEqual({ maxAncestryWalkEntries: 0 });
+    expect(() => validateRecoveryBudgetLimits({ maxAncestryWalkEntries: -1 })).toThrow(ConeRecordError);
+    const ancTracker = new RecoveryBudgetTracker();
+    ancTracker.chargeAncestryWalk(1, {});
+    expect(ancTracker.snapshot()).toEqual({ patchDecodes: 0, resurrectionReads: 0, totalPatchReads: 0, ancestryWalkEntries: 1 });
+    ancTracker.assertCanDecode(0, {});
+
+    let ancTraversed = 0;
+    const boundedAncestry = new MeteredConePatchFeed(inner, { maxPatchDecodes: 0, maxAncestryWalkEntries: 1 });
+    await expect(boundedAncestry.verifyAncestry(LANE, 'alice', {
+      fromSha: a1.sha,
+      toSha: a3.sha,
+      onBeforeTraverse: () => { ancTraversed += 1; },
+    })).rejects.toMatchObject({
+      code: E_RECOVERY_BUDGET_EXHAUSTED,
+      usage: { patchDecodes: 0, resurrectionReads: 0, totalPatchReads: 0, ancestryWalkEntries: 2 },
+      limits: { maxPatchDecodes: 0, maxAncestryWalkEntries: 1 },
+    });
+    expect(ancTraversed).toBe(2);
+    expect(await new MeteredConePatchFeed(inner, { maxPatchDecodes: 0, maxAncestryWalkEntries: 2 })
+      .verifyAncestry(LANE, 'alice', { fromSha: a1.sha, toSha: a3.sha })).toBeNull();
+
+    // 4. R-33 (BP-F-3): patchesAfter with fromSha !== null halts at maxAncestryWalkEntries + 1 before decoding, while small diverged ranges return ConeWriterDivergedObstruction.
+    let boundedTraversed = 0;
+    let boundedDecoded = 0;
+    const boundedPatches = new MeteredConePatchFeed(inner, { maxAncestryWalkEntries: 1 });
+    await expect(boundedPatches.patchesAfter(LANE, 'alice', {
+      fromSha: a1.sha,
+      toSha: a3.sha,
+      onBeforeTraverse: () => { boundedTraversed += 1; },
+      onBeforeDecode: () => { boundedDecoded += 1; },
+    })).rejects.toMatchObject({
+      code: E_RECOVERY_BUDGET_EXHAUSTED,
+      usage: { patchDecodes: 0, resurrectionReads: 0, totalPatchReads: 0, ancestryWalkEntries: 2 },
+      limits: { maxAncestryWalkEntries: 1 },
+    });
+    expect(boundedTraversed).toBe(2);
+    expect(boundedDecoded).toBe(0);
+
+    inner.diverged.add('alice');
+    expect(await new MeteredConePatchFeed(inner, { maxPatchDecodes: 0, maxAncestryWalkEntries: 5 })
+      .patchesAfter(LANE, 'alice', { fromSha: a1.sha, toSha: a3.sha })).toBeInstanceOf(ConeWriterDivergedObstruction);
+    inner.diverged.delete('alice');
   });
 });

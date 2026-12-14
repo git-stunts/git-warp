@@ -1,5 +1,7 @@
 import PatchEntry from '../../domain/artifacts/PatchEntry.ts';
 import type GraphNode from '../../domain/entities/GraphNode.ts';
+import InvalidWriterRefNamespaceError from '../../domain/errors/InvalidWriterRefNamespaceError.ts';
+import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import SyncError from '../../domain/errors/SyncError.ts';
 import ConeWriterDivergedObstruction from '../../domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../domain/services/cone/ConeWriterPatches.ts';
@@ -12,7 +14,12 @@ import { buildWritersPrefix, parseWriterIdFromRef } from '../../domain/utils/Ref
 import type CommitMessageCodecPort from '../../ports/CommitMessageCodecPort.ts';
 import type { PatchCommitMessage } from '../../ports/CommitMessageCodecPort.ts';
 import type { CommitLogChunk, LogNodesOptions, NodeInfo } from '../../ports/CommitPort.ts';
-import ConePatchFeedPort, { type ConePatchRange } from '../../ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, {
+  type ConeAncestryRange,
+  type ConePatchRange,
+  type WriterTipsOptions,
+} from '../../ports/ConePatchFeedPort.ts';
+import { toGitError, wrapGitError } from './gitErrorClassification.ts';
 
 /** Log format matching GitLogParser's record contract: sha, author, date, parents, message. */
 const CHAIN_LOG_FORMAT = '%H%n%an <%ae>%n%aI%n%P%n%B';
@@ -20,7 +27,7 @@ const CHAIN_LOG_FORMAT = '%H%n%an <%ae>%n%aI%n%P%n%B';
 /** The history surface the feed reads: every writer tip in one listing and one bulk log per range. */
 export type ConeFeedHistory = {
   getNodeInfo(sha: string): Promise<NodeInfo>;
-  readRefTargets(prefix: string): Promise<ReadonlyMap<string, string>>;
+  readRefTargets(prefix: string, options?: WriterTipsOptions): Promise<ReadonlyMap<string, string>>;
   logNodesStream(options: LogNodesOptions): Promise<WarpStream<CommitLogChunk>>;
 };
 
@@ -58,18 +65,21 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     this.#messages = options.commitMessageCodec;
   }
 
-  override async writerTips(lane: string): Promise<ReadonlyMap<string, string>> {
-    return await GitConePatchFeedAdapter.writerTips(this.#history, lane);
+  override async writerTips(lane: string, options?: WriterTipsOptions): Promise<ReadonlyMap<string, string>> {
+    return await GitConePatchFeedAdapter.writerTips(this.#history, lane, options);
   }
 
-  /** Lists writer references without opening their patch metadata or payloads. */
-  static async writerTips(history: Pick<ConeFeedHistory, 'readRefTargets'>, lane: string): Promise<ReadonlyMap<string, string>> {
+  /** Lists writer references without opening their patch metadata or payloads; refuses malformed/foreign refs (#1484). */
+  static async writerTips(
+    history: Pick<ConeFeedHistory, 'readRefTargets'>,
+    lane: string,
+    options?: WriterTipsOptions,
+  ): Promise<ReadonlyMap<string, string>> {
+    const prefix = buildWritersPrefix(lane);
     const tips = new Map<string, string>();
-    for (const [ref, tip] of await history.readRefTargets(buildWritersPrefix(lane))) {
-      const writerId = parseWriterIdFromRef(ref);
-      if (writerId !== null) {
-        tips.set(writerId, tip);
-      }
+    const targets = options === undefined ? await history.readRefTargets(prefix) : await history.readRefTargets(prefix, options);
+    for (const [ref, tip] of targets) {
+      tips.set(requireLaneWriterId({ lane, prefix, ref, tip }), tip);
     }
     return tips;
   }
@@ -104,6 +114,10 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     writerId: string,
     range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
+    if (range.newestFirstUntil !== undefined && range.fromSha === null) {
+      const entries = await this.#streamNewestFirst(range, { lane, writerId, stopWhen: range.newestFirstUntil });
+      return new ConeWriterPatches(writerId, entries);
+    }
     const chain = await this.#chain(range);
     const walk = this.#walk(chain, { lane, writerId, ...range });
     if (walk.end !== range.fromSha && range.fromSha !== null) {
@@ -111,6 +125,51 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     }
     const entries = await this.#decodePending(walk.pending, writerId, range.onBeforeDecode);
     return new ConeWriterPatches(writerId, entries);
+  }
+
+  async #streamNewestFirst(
+    range: ConePatchRange,
+    target: Readonly<{ readonly lane: string; readonly writerId: string; readonly stopWhen: (entry: PatchEntry) => boolean }>,
+  ): Promise<PatchEntry[]> {
+    const stream = await this.#history.logNodesStream({
+      ref: range.toSha,
+      format: CHAIN_LOG_FORMAT,
+      firstParent: true,
+    });
+    const entries: PatchEntry[] = [];
+    let expectedSha = range.toSha;
+    for await (const node of new GitLogParser().parse(stream)) {
+      const entry = await this.#consumeStreamedNode(node, { ...target, expectedSha, range });
+      if (entry === null) {
+        break;
+      }
+      entries.push(entry);
+      const parent = node.parents[0];
+      if (target.stopWhen(entry) || parent === undefined) {
+        break;
+      }
+      expectedSha = parent;
+    }
+    return entries.reverse();
+  }
+
+  async #consumeStreamedNode(
+    node: GraphNode,
+    step: Readonly<{
+      readonly lane: string;
+      readonly writerId: string;
+      readonly expectedSha: string;
+      readonly range: ConePatchRange;
+    }>,
+  ): Promise<PatchEntry | null> {
+    if (node.sha !== step.expectedSha || this.#messages.detectKind(node.message) !== 'patch') {
+      return null;
+    }
+    step.range.onBeforeTraverse?.();
+    const message = this.#patchMessage(node, step);
+    step.range.onBeforeDecode?.();
+    const patch = await this.#readPatch({ sha: node.sha, message }, step.writerId);
+    return new PatchEntry({ patch, sha: node.sha });
   }
 
   async #decodePending(
@@ -126,7 +185,36 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     return entries;
   }
 
-  async #chain(range: { readonly fromSha: string | null; readonly toSha: string }): Promise<Map<string, GraphNode>> {
+  override async verifyAncestry(
+    lane: string,
+    writerId: string,
+    range: ConeAncestryRange,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    if (range.fromSha === range.toSha) {
+      return null;
+    }
+    const chain = await this.#chainOrNullOnMissingRevision(range);
+    if (chain === null) {
+      return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+    }
+    const walk = this.#walk(chain, { lane, writerId, ...range });
+    return walk.end === range.fromSha
+      ? null
+      : new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+  }
+
+  async #chainOrNullOnMissingRevision(range: ConeAncestryRange): Promise<Map<string, GraphNode> | null> {
+    try {
+      return await this.#chain(range);
+    } catch (raw) {
+      if (isMissingRevisionError(raw)) {
+        return null;
+      }
+      throw raw;
+    }
+  }
+
+  async #chain(range: ConePatchRange): Promise<Map<string, GraphNode>> {
     const stream = await this.#history.logNodesStream({
       ref: range.toSha,
       format: CHAIN_LOG_FORMAT,
@@ -135,9 +223,17 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     });
     const chain = new Map<string, GraphNode>();
     for await (const node of new GitLogParser().parse(stream)) {
+      if (this.#endsNullRange(range, node)) {
+        break;
+      }
+      range.onBeforeTraverse?.();
       chain.set(node.sha, node);
     }
     return chain;
+  }
+
+  #endsNullRange(range: ConePatchRange, node: GraphNode): boolean {
+    return range.fromSha === null && this.#messages.detectKind(node.message) !== 'patch';
   }
 
   /** Walks first parents from the tip; `end` is where the walk stopped. */
@@ -187,6 +283,26 @@ function matchesNode(node: NodeInfo, event: EventId, messages: CommitMessageCode
 
 function matchesMessage(message: PatchCommitMessage, lane: string, event: EventId): boolean {
   return message.graph === lane && message.writer === event.writerId && message.lamport === event.lamport;
+}
+
+function requireLaneWriterId(entry: Readonly<{ readonly lane: string; readonly prefix: string; readonly ref: string; readonly tip: string }>): string {
+  const writerId = entry.ref.startsWith(entry.prefix) ? parseWriterIdFromRef(entry.ref) : null;
+  if (writerId === null || entry.tip.length === 0) {
+    throw new InvalidWriterRefNamespaceError(entry.lane, entry.ref);
+  }
+  return writerId;
+}
+
+function isMissingRevisionError(raw: unknown): boolean {
+  if (!(raw instanceof Error)) {
+    return false;
+  }
+  const classified = raw instanceof PersistenceError ? raw : wrapGitError(toGitError(raw));
+  return classified instanceof PersistenceError && isMissingRevisionCode(classified.code);
+}
+
+function isMissingRevisionCode(code: string): boolean {
+  return code === PersistenceError.E_MISSING_OBJECT || code === PersistenceError.E_REF_NOT_FOUND;
 }
 
 function historyError(message: string, context: { readonly writerId: string }): SyncError {

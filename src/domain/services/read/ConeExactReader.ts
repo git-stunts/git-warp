@@ -34,7 +34,7 @@ type ExactRun = {
   readonly reportDefect: (error: Error) => void;
   readonly question: ExactQuestion;
   readonly budget: ReadBudget;
-  readonly cone: ConeLaneBasis;
+  readonly cone: Pick<ConeLaneBasis, 'reader'>;
   readonly basis: ConeBasis;
   readonly receipt: ObservationReceipts;
 };
@@ -106,7 +106,7 @@ export default class ConeExactReader {
     return readingByteSize(trace) > availableBytes ? null : question.project(trace);
   }
 
-  static async answer(question: ExactQuestion, scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis; readonly openContent: OpenCapturedContent }): Promise<OpticAnswer> {
+  static async answer(question: ExactQuestion, scope: { readonly cone: Pick<ConeLaneBasis, 'reader'>; readonly basis: ConeBasis; readonly openContent: OpenCapturedContent }): Promise<OpticAnswer> {
     if (question instanceof ContentQuestion) { return await readConeContent(question, scope); }
     if (question instanceof EdgeQuestion) {
       return await edgeReading(question, scope);
@@ -127,7 +127,7 @@ function endpointIds(question: EdgeQuestion): string[] {
   return question.from === question.to ? [question.from] : [question.from, question.to];
 }
 
-async function edgeReading(question: EdgeQuestion, scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<OpticEdgeReading> {
+async function edgeReading(question: EdgeQuestion, scope: { readonly cone: Pick<ConeLaneBasis, 'reader'>; readonly basis: ConeBasis }): Promise<OpticEdgeReading> {
   const { from, to, label } = question;
   const edgeKey = encodeEdgeKey(from, to, label);
   const endpoints = endpointIds(question);
@@ -139,7 +139,7 @@ async function edgeReading(question: EdgeQuestion, scope: { readonly cone: ConeL
   return new OpticEdgeReading({ from, to, label, present: edgeVisible(state, edgeKey), plurality: raced([ConePluralityReader.edge(edge)]) });
 }
 
-export async function nodeReading(subject: string, key: string | null, scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis }): Promise<OpticReading> {
+export async function nodeReading(subject: string, key: string | null, scope: { readonly cone: Pick<ConeLaneBasis, 'reader'>; readonly basis: ConeBasis }): Promise<OpticReading> {
   const record = await scope.cone.reader.node(scope.basis.root, subject);
   const state = createStateReader(hydrateConeState([record], []));
   const alive = state.hasNode(subject);

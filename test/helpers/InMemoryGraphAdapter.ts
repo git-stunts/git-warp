@@ -367,10 +367,17 @@ export default class InMemoryGraphAdapter extends GraphPersistencePort {
   }
 
   /** Every ref under `prefix` with its target, as one listing (the cone feed reads tips this way). */
-  async readRefTargets(prefix: string): Promise<ReadonlyMap<string, string>> {
+  async readRefTargets(
+    prefix: string,
+    options?: Readonly<{ readonly maxEntries?: number }>,
+  ): Promise<ReadonlyMap<string, string>> {
     validateRef(prefix);
     const targets = new Map<string, string>();
+    const limit = options?.maxEntries;
     for (const ref of this._filterRefsByPrefix(prefix)) {
+      if (limit !== undefined && targets.size >= limit) {
+        break;
+      }
       targets.set(ref, this._refs.get(ref) ?? '');
     }
     return targets;

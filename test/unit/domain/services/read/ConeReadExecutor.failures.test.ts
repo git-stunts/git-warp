@@ -372,7 +372,7 @@ it('preserves capture-unavailable and obstruction repairHints on retained basis 
 
   const diverged = new ConeWriterDivergedObstruction({ writerId: 'alice', foldedSha: '1'.repeat(40), tipSha: '2'.repeat(40) });
   const expected = coneObstructionFailure(diverged);
-  using writePremise = vi.spyOn(ConeLaneBasis.prototype, 'writePremise').mockResolvedValueOnce(diverged);
+  using retainedObservation = vi.spyOn(ConeLaneBasis.prototype, 'acquireRetainedCurrentObservation').mockResolvedValueOnce(diverged);
   const premiseExecutor = new ConeReadExecutor({
     graph: 'graph', access: access(GRANT), cone: () => Promise.resolve(basisCone), retention,
   });
@@ -380,7 +380,7 @@ it('preserves capture-unavailable and obstruction repairHints on retained basis 
   expect(await premiseFailure.receipt).toMatchObject({
     status: 'failed', cause: expected.reason, repairHints: expected.repairHints,
   });
-  expect(writePremise).toHaveBeenCalledOnce();
+  expect(retainedObservation).toHaveBeenCalledOnce();
 });
 
 it('reports an unseen defect on a receipt-only retained zero-depth traversal', async () => {

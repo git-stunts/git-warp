@@ -16,6 +16,12 @@ const DERIVATION_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
  * @module domain/utils/ConeRefLayout
  */
 
+/** Builds the prefix of all clone-local cone refs belonging to a lane (#1484). */
+export function buildLaneConePrefix(graphName: string): string {
+  validateGraphName(graphName);
+  return `${REF_PREFIX}/${graphName}/cone/`;
+}
+
 /**
  * Builds the cone basis head ref path for the given graph (#1039). Like the
  * checkpoint head it is derived, clone-local and never transferred.
@@ -25,8 +31,7 @@ const DERIVATION_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/u;
  * // => 'refs/warp/events/cone/head'
  */
 export function buildConeHeadRef(graphName: string): string {
-  validateGraphName(graphName);
-  return `${REF_PREFIX}/${graphName}/cone/head`;
+  return `${buildLaneConePrefix(graphName)}head`;
 }
 
 /**

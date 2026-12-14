@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
+import InvalidWriterRefNamespaceError, {
+  E_INVALID_WRITER_REF_NAMESPACE,
+} from '../../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
+import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../src/domain/errors/RecoveryBudgetError.ts';
+import SyncError from '../../../../src/domain/errors/SyncError.ts';
 import ConeWriterDivergedObstruction from '../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../../../src/domain/services/cone/ConeWriterPatches.ts';
 import MeteredConePatchFeed from '../../../../src/domain/services/cone/recovery/MeteredConePatchFeed.ts';
@@ -45,18 +50,41 @@ async function patchesOf(result: Promise<ConeWriterPatches | ConeWriterDivergedO
 }
 
 describe('GitConePatchFeedAdapter', () => {
-  it('lists every writer tip of the lane', async () => {
+  it('lists every writer tip of the lane and fails closed on malformed, foreign, or empty-tip refs', async () => {
     const { history, feed, append } = fixture();
     const tip1 = await append('w1', 1, null);
     const tip2 = await append('w2', 1, null);
-    await history.updateRef(`refs/warp/${LANE}/writers/nested/name`, tip1);
     const listings = vi.spyOn(history, 'readRefTargets');
     const reads = vi.spyOn(history, 'readRef');
     expect(await feed.writerTips(LANE)).toEqual(new Map([['w1', tip1], ['w2', tip2]]));
     expect(listings).toHaveBeenCalledTimes(1);
     expect(reads).not.toHaveBeenCalled();
+
+    // Malformed nested ref under writers/ rejects with E_INVALID_WRITER_REF_NAMESPACE.
+    await history.updateRef(`refs/warp/${LANE}/writers/nested/name`, tip1);
+    await expect(feed.writerTips(LANE)).rejects.toThrow(InvalidWriterRefNamespaceError);
+    await expect(feed.writerTips(LANE)).rejects.toMatchObject({
+      code: E_INVALID_WRITER_REF_NAMESPACE,
+      lane: LANE,
+      ref: `refs/warp/${LANE}/writers/nested/name`,
+    });
+
+    // Foreign ref outside the lane's writers/ prefix rejects with E_INVALID_WRITER_REF_NAMESPACE.
     listings.mockResolvedValueOnce(new Map([[`refs/warp/${LANE}/writers/w2`, tip2], ['refs/warp/elsewhere', tip1]]));
-    expect(await feed.writerTips(LANE)).toEqual(new Map([['w2', tip2]]));
+    await expect(feed.writerTips(LANE)).rejects.toMatchObject({
+      code: E_INVALID_WRITER_REF_NAMESPACE,
+      lane: LANE,
+      ref: 'refs/warp/elsewhere',
+    });
+
+    // Empty tip target rejects with E_INVALID_WRITER_REF_NAMESPACE.
+    listings.mockResolvedValueOnce(new Map([[`refs/warp/${LANE}/writers/w2`, '']]));
+    await expect(feed.writerTips(LANE)).rejects.toMatchObject({
+      code: E_INVALID_WRITER_REF_NAMESPACE,
+      lane: LANE,
+      ref: `refs/warp/${LANE}/writers/w2`,
+    });
+
     listings.mockRestore();
     reads.mockRestore();
   });
@@ -137,12 +165,22 @@ describe('GitConePatchFeedAdapter', () => {
     const second = await append('w1', 2, first);
     const third = await append('w1', 3, second);
 
-    // maxPatchDecodes: 1 over 3 pending patches decodes only patch #1 before aborting.
+    // Bounded fromSha !== null: maxPatchDecodes: 1 over 2 pending patches decodes only patch #1 before aborting.
     const reads = vi.spyOn(journal, 'readPatch');
     const metered = new MeteredConePatchFeed(feed, { maxPatchDecodes: 1 });
-    await expect(metered.patchesAfter(LANE, 'w1', { fromSha: null, toSha: third }))
+    await expect(metered.patchesAfter(LANE, 'w1', { fromSha: first, toSha: third }))
       .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
     expect(reads).toHaveBeenCalledTimes(1);
+
+    // Unbounded fromSha === null: maxPatchDecodes: 1 aborts traversal at commit K+1 (2) with 0 wasted payload decodes (#1484 R-31).
+    reads.mockClear();
+    let traversedForNull = 0;
+    const nullMetered = new MeteredConePatchFeed(feed, { maxPatchDecodes: 1 });
+    await expect(nullMetered.patchesAfter(LANE, 'w1', {
+      fromSha: null, toSha: third, onBeforeTraverse: () => { traversedForNull += 1; },
+    })).rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    expect(traversedForNull).toBe(2);
+    expect(reads).toHaveBeenCalledTimes(0);
 
     // Already-exhausted tracker decodes 0 patches.
     reads.mockClear();
@@ -161,6 +199,79 @@ describe('GitConePatchFeedAdapter', () => {
     await expect(failingFeed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: first }))
       .rejects.toThrow('corrupt payload');
     expect(failingTracker.snapshot()).toEqual({ patchDecodes: 1, resurrectionReads: 0, totalPatchReads: 1 });
+    reads.mockRestore();
+  });
+
+  it('streams newestFirstUntil without Map buffering, stops on non-patch anchor, and enforces onBeforeTraverse before retaining commits (#1484 R-30)', async () => {
+    const { history, journal, feed, append } = fixture();
+    const anchor = await history.commitNode({ message: 'anchor', parents: [] });
+    await history.updateRef(ref('w1'), anchor);
+    const first = await append('w1', 1, anchor);
+    const second = await append('w1', 2, first);
+    const third = await append('w1', 3, second);
+    const fourth = await append('w1', 4, third);
+    const reads = vi.spyOn(journal, 'readPatch');
+
+    // Early stop at lamport 3 reads only 2 commits (4 and 3) and returns them oldest-first.
+    const traversed: number[] = [];
+    const early = await feed.patchesAfter(LANE, 'w1', {
+      fromSha: null, toSha: fourth,
+      onBeforeTraverse: () => { traversed.push(1); },
+      newestFirstUntil: (entry) => entry.patch.lamport === 3,
+    });
+    expect(traversed).toHaveLength(2);
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(early).toBeInstanceOf(ConeWriterPatches);
+    if (early instanceof ConeWriterPatches) {
+      expect(early.entries.map((entry) => entry.patch.lamport)).toEqual([3, 4]);
+    }
+
+    // Walking past genesis stops cleanly at non-patch anchor commit (null entry) and at root patch commit.
+    reads.mockClear();
+    const toAnchor = await feed.patchesAfter(LANE, 'w1', {
+      fromSha: null, toSha: second, newestFirstUntil: () => false,
+    });
+    expect(toAnchor).toBeInstanceOf(ConeWriterPatches);
+    if (toAnchor instanceof ConeWriterPatches) {
+      expect(toAnchor.entries.map((entry) => entry.patch.lamport)).toEqual([1, 2]);
+    }
+
+    const rootFirst = await append('w2', 1, null);
+    const toRoot = await feed.patchesAfter(LANE, 'w2', {
+      fromSha: null, toSha: rootFirst, newestFirstUntil: () => false,
+    });
+    expect(toRoot).toBeInstanceOf(ConeWriterPatches);
+    if (toRoot instanceof ConeWriterPatches) {
+      expect(toRoot.entries.map((entry) => entry.patch.lamport)).toEqual([1]);
+    }
+
+    // MeteredConePatchFeed with maxPatchDecodes: 0 aborts via onBeforeTraverse before retaining commit #1 or calling readPatch.
+    reads.mockClear();
+    const zeroTracker = new RecoveryBudgetTracker();
+    const zeroFeed = new MeteredConePatchFeed(feed, { maxPatchDecodes: 0, tracker: zeroTracker });
+    await expect(zeroFeed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: fourth }))
+      .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    expect(reads).not.toHaveBeenCalled();
+    expect(zeroTracker.snapshot()).toEqual({ patchDecodes: 0, resurrectionReads: 0, totalPatchReads: 0 });
+
+    // R-31: #chain stops on non-patch anchor before onBeforeTraverse, so K patches atop anchor fit maxPatchDecodes: K and 0-patch anchor fits 0.
+    reads.mockClear();
+    const exactAnchorFeed = new MeteredConePatchFeed(feed, { maxPatchDecodes: 2 });
+    const exactResult = await exactAnchorFeed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: second });
+    expect(exactResult).toBeInstanceOf(ConeWriterPatches);
+    if (exactResult instanceof ConeWriterPatches) {
+      expect(exactResult.entries.map((entry) => entry.patch.lamport)).toEqual([1, 2]);
+    }
+    expect(reads).toHaveBeenCalledTimes(2);
+
+    reads.mockClear();
+    const zeroAnchorFeed = new MeteredConePatchFeed(feed, { maxPatchDecodes: 0 });
+    const anchorOnly = await zeroAnchorFeed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: anchor });
+    expect(anchorOnly).toBeInstanceOf(ConeWriterPatches);
+    if (anchorOnly instanceof ConeWriterPatches) {
+      expect(anchorOnly.entries).toEqual([]);
+    }
+    expect(reads).not.toHaveBeenCalled();
     reads.mockRestore();
   });
 });
@@ -216,5 +327,72 @@ describe('GitConePatchFeedAdapter direct recovery', () => {
     if (source === 'commit') vi.spyOn(history, 'getNodeInfo').mockRejectedValueOnce(new Error('Missing commit'));
     else vi.spyOn(journal, 'readPatch').mockRejectedValueOnce(new Error('Missing payload'));
     expect(await feed.patchAt(LANE, new EventId(1, 'w1', first, 0))).toMatchObject({ reason: 'unavailable' });
+  });
+
+  it('verifies first-parent writer-chain ancestry without decoding patch payloads and fails closed on divergence or unreadable history', async () => {
+    const { history, journal, feed, append } = fixture();
+    const first = await append('w1', 1, null);
+    const second = await append('w1', 2, first);
+    const forked = await append('w1', 2, null);
+    const readPatchSpy = vi.spyOn(journal, 'readPatch');
+
+    // Equal SHAs return null with 0 history or payload calls.
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: first })).toBeNull();
+    // Valid ancestry returns null with 0 patch payload decodes.
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second })).toBeNull();
+    expect(readPatchSpy).not.toHaveBeenCalled();
+
+    // Rollback (second -> first) and force-fork (first -> forked) return ConeWriterDivergedObstruction.
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: second, toSha: first }))
+      .toMatchObject({ writerId: 'w1', foldedSha: second, tipSha: first });
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: forked }))
+      .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: forked });
+
+    // Missing object / ref-not-found errors (typed PersistenceError or raw Git plumbing exitCode 128 stderr) fail closed as ConeWriterDivergedObstruction.
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(
+      Object.assign(new Error(`fatal: bad object ${first}`), { exitCode: 128 }),
+    );
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second }))
+      .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: second });
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new PersistenceError('missing', PersistenceError.E_MISSING_OBJECT));
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second }))
+      .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: second });
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new PersistenceError('ref gone', PersistenceError.E_REF_NOT_FOUND));
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second }))
+      .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: second });
+
+    // M-A-2 (R-17): SyncError (2-parent merge commit), PersistenceError.E_REF_IO, unexpected errors, and non-Error throwables propagate unchanged!
+    const mergeMessage = (await history.getNodeInfo(first)).message;
+    const merged = await history.commitNode({ message: mergeMessage, parents: [first, forked] });
+    await expect(feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: merged }))
+      .rejects.toSatisfy((err) => err instanceof SyncError && err.code === 'E_SYNC_PATCH_HISTORY');
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new PersistenceError('lock busy', PersistenceError.E_REF_IO));
+    await expect(feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second }))
+      .rejects.toMatchObject({ code: PersistenceError.E_REF_IO });
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new Error('disk full'));
+    await expect(feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second })).rejects.toThrow('disk full');
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce('raw non-error');
+    await expect(feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second })).rejects.toBe('raw non-error');
+    expect(readPatchSpy).not.toHaveBeenCalled();
+
+    // R-32: writerTips forwards maxEntries option and MeteredConePatchFeed.verifyAncestry bounds traversal before buffering commits.
+    const third = await append('w1', 3, second);
+    const listSpy = vi.spyOn(history, 'readRefTargets');
+    const limitedTips = await feed.writerTips(LANE, { maxEntries: 1 });
+    expect(limitedTips.size).toBe(1);
+    expect(listSpy).toHaveBeenCalledWith(`refs/warp/${LANE}/writers/`, { maxEntries: 1 });
+    listSpy.mockRestore();
+
+    let ancSteps = 0;
+    const boundedAncestry = new MeteredConePatchFeed(feed, { maxPatchDecodes: 0, maxAncestryWalkEntries: 1 });
+    await expect(boundedAncestry.verifyAncestry(LANE, 'w1', {
+      fromSha: first, toSha: third, onBeforeTraverse: () => { ancSteps += 1; },
+    })).rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED, usage: { ancestryWalkEntries: 2 } });
+    expect(ancSteps).toBe(2);
   });
 });

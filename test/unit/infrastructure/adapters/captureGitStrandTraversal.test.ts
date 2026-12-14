@@ -1,9 +1,23 @@
 import { expect, it, vi } from 'vitest';
-import { buildStrandRef, buildStrandWriterRef } from '../../../../src/domain/utils/RefLayout.ts';
+import ObserverIdentity from '../../../../src/domain/api/ObserverIdentity.ts';
+import PageSize from '../../../../src/domain/api/PageSize.ts';
+import Purpose from '../../../../src/domain/api/Purpose.ts';
+import ReadBudget from '../../../../src/domain/api/ReadBudget.ts';
+import TraversalAperture from '../../../../src/domain/api/TraversalAperture.ts';
+import TraversalQuestion from '../../../../src/domain/api/TraversalQuestion.ts';
+import WarpTraversalReadGrant from '../../../../src/domain/api/WarpTraversalReadGrant.ts';
+import { E_INVALID_WRITER_REF_NAMESPACE } from '../../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
+import ConeLaneBasis from '../../../../src/domain/services/cone/ConeLaneBasis.ts';
+import ConeReadExecutor from '../../../../src/domain/services/read/ConeReadExecutor.ts';
+import { buildStrandRef, buildStrandWriterRef, buildStrandWritersPrefix } from '../../../../src/domain/utils/RefLayout.ts';
 import MintId from '../../../../src/domain/crdt/MintId.ts';
 import captureGitStrandTraversal from '../../../../src/infrastructure/adapters/captureGitStrandTraversal.ts';
 import { pinnedStrandTips, readStrandBasisDescriptor } from '../../../../src/infrastructure/adapters/GitStrandReadBasis.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
+import WarpAccessPort from '../../../../src/ports/WarpAccessPort.ts';
+import WarpAccessDenied from '../../../../src/domain/api/WarpAccessDenied.ts';
+import InMemoryConeRecordStore from '../../../helpers/InMemoryConeRecordStore.ts';
+import MemoryConeFeed from '../../../helpers/MemoryConeFeed.ts';
 
 it('resolves the captured descriptor and writer heads after both live refs move', async () => {
   const graph = 'events';
@@ -113,4 +127,61 @@ it('refuses a missing descriptor before reading revision payloads', async () => 
     history: { readRef: async () => null, readRefTargets: async () => new Map() },
   })).rejects.toMatchObject({ code: 'E_STRAND_NOT_FOUND' });
   expect(openCone).not.toHaveBeenCalled();
+});
+
+it('M-A-2 (R-15): rejects malformed or empty-tip strand writer refs with E_INVALID_WRITER_REF_NAMESPACE and settles failed TraversalQuestion', async () => {
+  const graph = 'events';
+  const strandId = 'b'.repeat(64);
+  const descriptorRef = buildStrandRef(graph, strandId);
+  const writers = buildStrandWritersPrefix(graph, strandId);
+  const revision = '1'.repeat(40);
+  const openCone = vi.fn();
+
+  await expect(captureGitStrandTraversal({
+    graph, strandId, openCone, crypto: new NodeCryptoAdapter(),
+    history: {
+      readRef: async () => null,
+      readRefTargets: async () => new Map([[descriptorRef, revision], [`${writers}nested/bad`, '2'.repeat(40)]]),
+    },
+  })).rejects.toMatchObject({ code: E_INVALID_WRITER_REF_NAMESPACE });
+
+  await expect(captureGitStrandTraversal({
+    graph, strandId, openCone, crypto: new NodeCryptoAdapter(),
+    history: {
+      readRef: async () => null,
+      readRefTargets: async () => new Map([[descriptorRef, revision], [buildStrandWriterRef(graph, strandId, 'alice'), '']]),
+    },
+  })).rejects.toMatchObject({ code: E_INVALID_WRITER_REF_NAMESPACE });
+  expect(openCone).not.toHaveBeenCalled();
+
+  // ConeReadExecutor settles a strand TraversalQuestion as FailedObservationReceipt with E_INVALID_WRITER_REF_NAMESPACE and zero charges.
+  const aperture = TraversalAperture.of({ origin: 'n1', maxDepth: 1 });
+  const grant = new WarpTraversalReadGrant({
+    authority: 'reader', budget: ReadBudget.of({ records: 16, bytes: 4096, work: 16 }), aperture,
+  });
+  const access = new (class extends WarpAccessPort {
+    override authorizeRead() { return Promise.resolve(grant); }
+    override authorizeWrite() { return Promise.resolve(new WarpAccessDenied('read-only')); }
+  })();
+  const executor = new ConeReadExecutor({
+    graph,
+    strandId,
+    access,
+    cone: async () => ConeLaneBasis.ofLane({ lane: graph, store: new InMemoryConeRecordStore(), feed: new MemoryConeFeed(graph) }),
+    captureTraversal: () => captureGitStrandTraversal({
+      graph, strandId, openCone, crypto: new NodeCryptoAdapter(),
+      history: {
+        readRef: async () => null,
+        readRefTargets: async () => new Map([[descriptorRef, revision], [`${writers}nested/bad`, '2'.repeat(40)]]),
+      },
+    }),
+  });
+  const obs = await executor.read({
+    observer: ObserverIdentity.of('person', 'reader'),
+    purpose: Purpose.of('tasks', 'display', 1),
+    budget: null,
+    question: new TraversalQuestion(aperture, PageSize.of(1)),
+  });
+  await Array.fromAsync(obs);
+  expect(await obs.receipt).toMatchObject({ status: 'failed', cause: E_INVALID_WRITER_REF_NAMESPACE, records: 0, bytes: 0 });
 });
