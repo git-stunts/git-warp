@@ -1,0 +1,179 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ContentAddressableStore from '@git-stunts/git-cas';
+import Plumbing from '@git-stunts/plumbing';
+import { afterEach, describe, expect, it } from 'vitest';
+import NodeQuestion from '../../../src/domain/api/NodeQuestion.ts';
+import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
+import type OpticObservation from '../../../src/domain/api/OpticObservation.ts';
+import PageSize from '../../../src/domain/api/PageSize.ts';
+import Purpose from '../../../src/domain/api/Purpose.ts';
+import ReadBudget from '../../../src/domain/api/ReadBudget.ts';
+import TraversalAperture from '../../../src/domain/api/TraversalAperture.ts';
+import TraversalQuestion from '../../../src/domain/api/TraversalQuestion.ts';
+import WarpAccessDenied from '../../../src/domain/api/WarpAccessDenied.ts';
+import WarpReadGrant from '../../../src/domain/api/WarpReadGrant.ts';
+import WarpTraversalReadGrant from '../../../src/domain/api/WarpTraversalReadGrant.ts';
+import PatchEntry from '../../../src/domain/artifacts/PatchEntry.ts';
+import { Dot } from '../../../src/domain/crdt/Dot.ts';
+import { E_INVALID_WRITER_REF_NAMESPACE } from '../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
+import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
+import ConeReadExecutor from '../../../src/domain/services/read/ConeReadExecutor.ts';
+import Patch from '../../../src/domain/types/Patch.ts';
+import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
+import { buildStrandRef, buildStrandWritersPrefix, buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
+import captureGitStrandTraversal from '../../../src/infrastructure/adapters/captureGitStrandTraversal.ts';
+import { CborPatchJournalAdapter } from '../../../src/infrastructure/adapters/CborPatchJournalAdapter.ts';
+import GitCasAssetStorageAdapter from '../../../src/infrastructure/adapters/GitCasAssetStorageAdapter.ts';
+import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
+import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
+import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
+import SubstrateVersionGate from '../../../src/infrastructure/adapters/SubstrateVersionGate.ts';
+import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
+import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
+import WarpAccessPort from '../../../src/ports/WarpAccessPort.ts';
+import SeededRandomPort from '../../helpers/SeededRandomPort.ts';
+
+const LANE = 'events';
+const CASE_TIMEOUT_MS = 120_000;
+const OBSERVER = ObserverIdentity.of('person', 'reader');
+const PURPOSE = Purpose.of('tasks', 'display', 1);
+const GRANT = new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 16, bytes: 8192, work: 16 }) });
+
+type RepoFixture = Readonly<{
+  readonly history: GitTimelineHistoryAdapter;
+  readonly store: GitConeRecordStoreAdapter;
+  readonly feed: GitConePatchFeedAdapter;
+  readonly journal: CborPatchJournalAdapter;
+  readonly close: () => Promise<void>;
+}>;
+
+const openRepos: RepoFixture[] = [];
+
+afterEach(async () => {
+  for (const repo of openRepos.splice(0)) {
+    await repo.close();
+  }
+});
+
+async function createRepo(): Promise<RepoFixture> {
+  const directory = await mkdtemp(join(tmpdir(), 'git-warp-slice6-r5-'));
+  const plumbing = await Plumbing.createDefault({ cwd: directory });
+  await plumbing.execute({ args: ['init', '--quiet'] });
+  await plumbing.execute({ args: ['config', 'user.email', 'slice6@example.invalid'] });
+  await plumbing.execute({ args: ['config', 'user.name', 'Slice 6'] });
+  const history = new GitTimelineHistoryAdapter({ plumbing });
+  await new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC).ensure(LANE);
+  const cas = ContentAddressableStore.createCbor({ plumbing, applicationRefPrefixes: ['refs/warp/'] });
+  const journal = new CborPatchJournalAdapter({
+    assetStorage: new GitCasAssetStorageAdapter({ cas }),
+    cas,
+    codec,
+    commitReader: history,
+    graph: LANE,
+  });
+  const store = new GitConeRecordStoreAdapter({ history, codec, random: new SeededRandomPort() });
+  const feed = new GitConePatchFeedAdapter({ history, journal, commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC });
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) { return; }
+    closed = true;
+    try { await history.close(); } finally { await rm(directory, { recursive: true, force: true }); }
+  };
+  const repo: RepoFixture = Object.freeze({ history, store, feed, journal, close });
+  openRepos.push(repo);
+  return repo;
+}
+
+async function appendPatch(repo: RepoFixture, patch: Patch): Promise<PatchEntry> {
+  const targetRef = buildWriterRef(LANE, patch.writer);
+  const head = await repo.history.readRef(targetRef);
+  const published = await repo.journal.appendPatch({
+    patch,
+    graph: LANE,
+    writer: patch.writer,
+    targetRef,
+    expectedHead: head,
+    parent: head,
+    attachments: [],
+  });
+  return new PatchEntry({ sha: published.sha, patch });
+}
+
+function accessOf(decision: WarpReadGrant | WarpTraversalReadGrant): WarpAccessPort {
+  return new (class extends WarpAccessPort {
+    override authorizeRead() { return Promise.resolve(decision); }
+    override authorizeWrite() { return Promise.resolve(new WarpAccessDenied('read-only')); }
+  })();
+}
+
+async function drain(observation: OpticObservation) {
+  const answers = await Array.fromAsync(observation);
+  const receipt = await observation.receipt;
+  return { answers, receipt };
+}
+
+describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 R-14 / R-15)', () => {
+  it('M-A-1c: refuses real git update-ref rollback on non-adopted cone/head produced by incomparable cachedSeed vs cone/head', async () => {
+    const repo = await createRepo();
+    const a1 = await appendPatch(repo, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const a2 = await appendPatch(repo, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+    const coneA = ConeLaneBasis.ofLane({ lane: LANE, store: repo.store, feed: repo.feed });
+    const execA = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => coneA });
+
+    // Read 1 caches #cachedSeed = {alice: a2} on coneA.
+    expect((await drain(await execA.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('a2') }))).receipt)
+      .toMatchObject({ status: 'completed' });
+
+    // Second clone advances cone/head to incomparable {alice: a1, bob: b2}.
+    const b1 = await appendPatch(repo, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const b2 = await appendPatch(repo, new Patch({ writer: 'bob', lamport: 2, context: { bob: 2 }, ops: [new NodeAdd('b2', new Dot('bob', 2))] }));
+    await repo.history.updateRef(buildWriterRef(LANE, 'alice'), a1.sha);
+    await repo.history.deleteRef(ConeBasisHead.forLane(LANE).ref());
+    const conePeer = ConeLaneBasis.ofLane({ lane: LANE, store: repo.store, feed: repo.feed });
+    await conePeer.advance();
+    const peerHead = await repo.store.readBasis(ConeBasisHead.forLane(LANE));
+    expect(peerHead?.basis.frontier.position('alice')?.sha).toBe(a1.sha);
+    expect(peerHead?.basis.frontier.position('bob')?.sha).toBe(b2.sha);
+
+    // Restore alice to a2 and roll bob back b2 -> b1 via real git update-ref!
+    await repo.history.updateRef(buildWriterRef(LANE, 'alice'), a2.sha);
+    await repo.history.updateRef(buildWriterRef(LANE, 'bob'), b1.sha);
+
+    // coneA holds #cachedSeed = {alice: a2}; disk cone/head holds {alice: a1, bob: b2}; live refs hold {alice: a2, bob: b1}.
+    const failed = await drain(await execA.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('a2') }));
+    expect(failed.receipt).toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+    expect((await repo.store.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(peerHead?.revision);
+  }, CASE_TIMEOUT_MS);
+
+  it('M-A-2: real-Git strand traversal capture rejects malformed strand writer ref with E_INVALID_WRITER_REF_NAMESPACE', async () => {
+    const repo = await createRepo();
+    const a1 = await appendPatch(repo, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const strandId = 'b'.repeat(64);
+    await repo.history.updateRef(buildStrandRef(LANE, strandId), a1.sha);
+    await repo.history.updateRef(`${buildStrandWritersPrefix(LANE, strandId)}nested/bad`, a1.sha);
+
+    const aperture = TraversalAperture.of({ origin: 'a1', maxDepth: 1 });
+    const travGrant = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture });
+    const executor = new ConeReadExecutor({
+      graph: LANE,
+      strandId,
+      access: accessOf(travGrant),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: repo.store, feed: repo.feed }),
+      captureTraversal: () => captureGitStrandTraversal({
+        graph: LANE,
+        strandId,
+        history: repo.history,
+        crypto: new NodeCryptoAdapter(),
+        openCone: async () => { throw new Error('must not open cone on malformed ref'); },
+      }),
+    });
+    const res = await drain(await executor.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+    }));
+    expect(res.receipt).toMatchObject({ status: 'failed', cause: E_INVALID_WRITER_REF_NAMESPACE, records: 0, bytes: 0 });
+  }, CASE_TIMEOUT_MS);
+});

@@ -11,6 +11,7 @@ import ConeLaneBasis from '../../../../../../src/domain/services/cone/ConeLaneBa
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeRecordKey from '../../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRecoveryObstruction from '../../../../../../src/domain/services/cone/ConeRecoveryObstruction.ts';
+import ConeWriterDivergedObstruction from '../../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import LaneConeScope from '../../../../../../src/domain/services/cone/LaneConeScope.ts';
 import CausalClosureWitness, {
@@ -28,9 +29,12 @@ import {
 } from '../../../../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
 import ExactDotMembershipWitness from '../../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import HistoricalPatchUnavailableObstruction from '../../../../../../src/domain/services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
+import MeteredConePatchFeed from '../../../../../../src/domain/services/cone/recovery/MeteredConePatchFeed.ts';
 import {
   extendSeededStoredDelta,
   frontierDominatesAndAdvances,
+  frontierDominatesOrEquals,
+  verifyKnownFrontierAncestry,
 } from '../../../../../../src/domain/services/cone/recovery/SeededStoredDeltaWitness.ts';
 import ReferenceAdmissionPolicy from '../../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import Patch from '../../../../../../src/domain/types/Patch.ts';
@@ -438,5 +442,161 @@ describe('Round 4 Baker Street probes (M-A-9, A, B, C, D, E)', () => {
       ops: [new NodeRemove('n1', ['alice:280'])],
     }));
     await expect(acquirerE.acquire({ maxAttempts: 3 })).rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
+  });
+});
+
+describe('Round 5 Baker Street probes (R-14: M-A-1a, M-A-1b, force-fork, incomparable merge, dominance guards)', () => {
+  it('M-A-1a & M-A-1b: detects writer rollback on non-adopted cone/head and leaves cone/head unchanged', async () => {
+    // M-A-1a: #cachedSeed = {alice: a2}, cone/head = {alice: a1, bob: b2}, bob rolls back b2 -> b1.
+    const storeA = new InMemoryConeRecordStore();
+    const feedA = new MemoryConeFeed(LANE);
+    pushPatch(feedA, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const a2 = pushPatch(feedA, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+    const acqA = new CurrentObservationAcquirer({ store: storeA, feed: feedA, scope: new LaneConeScope(LANE) });
+    expect(await acqA.acquire()).not.toBeInstanceOf(ConeObstruction);
+
+    // Seed an incomparable cone/head = {alice: a1, bob: b2} (alice behind a2, bob at b2).
+    const peerFeedA = new MemoryConeFeed(LANE);
+    peerFeedA.chains.set('alice', [feedA.chains.get('alice')![0]!]);
+    const b1 = pushPatch(peerFeedA, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const b2 = pushPatch(peerFeedA, new Patch({ writer: 'bob', lamport: 2, context: { bob: 2 }, ops: [new NodeAdd('b2', new Dot('bob', 2))] }));
+    await new ConeIngest({ store: storeA, feed: peerFeedA, scope: new LaneConeScope(LANE) }).advance();
+    const headBeforeA = await storeA.readBasis(ConeBasisHead.forLane(LANE));
+    // Live feed rolls bob back to b1 while alice stays at a2.
+    feedA.chains.set('bob', [b1]);
+    const resA = await acqA.acquire();
+    expect(resA).toBeInstanceOf(ConeWriterDivergedObstruction);
+    if (!(resA instanceof ConeWriterDivergedObstruction)) { throw new Error('expected diverged'); }
+    expect(resA).toMatchObject({ writerId: 'bob', foldedSha: b2.sha, tipSha: b1.sha });
+    expect((await storeA.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(headBeforeA?.revision);
+    expect(a2.sha).toBeDefined();
+
+    // M-A-1b: #cachedSeed = {alice: a1, bob: b2}, cone/head = {alice: a2, bob: b1}, alice rolls back a2 -> a1.
+    const storeB = new InMemoryConeRecordStore();
+    const feedB = new MemoryConeFeed(LANE);
+    const ba1 = pushPatch(feedB, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const bb1 = pushPatch(feedB, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const bb2 = pushPatch(feedB, new Patch({ writer: 'bob', lamport: 2, context: { bob: 2 }, ops: [new NodeAdd('b2', new Dot('bob', 2))] }));
+    const acqB = new CurrentObservationAcquirer({ store: storeB, feed: feedB, scope: new LaneConeScope(LANE) });
+    expect(await acqB.acquire()).not.toBeInstanceOf(ConeObstruction);
+
+    // Seed incomparable cone/head = {alice: a2, bob: b1}.
+    const peerFeedB = new MemoryConeFeed(LANE);
+    peerFeedB.chains.set('alice', [ba1]);
+    const ba2 = pushPatch(peerFeedB, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+    peerFeedB.chains.set('bob', [bb1]);
+    await new ConeIngest({ store: storeB, feed: peerFeedB, scope: new LaneConeScope(LANE) }).advance();
+    const headBeforeB = await storeB.readBasis(ConeBasisHead.forLane(LANE));
+    // Live feed has alice rolled back to a1 and bob at b2 (matching #cachedSeed!).
+    feedB.chains.set('alice', [ba1]);
+    feedB.chains.set('bob', [bb1, bb2]);
+    const resB = await acqB.acquire();
+    expect(resB).toBeInstanceOf(ConeWriterDivergedObstruction);
+    if (!(resB instanceof ConeWriterDivergedObstruction)) { throw new Error('expected diverged'); }
+    expect(resB).toMatchObject({ writerId: 'alice', foldedSha: ba2.sha, tipSha: ba1.sha });
+    expect((await storeB.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(headBeforeB?.revision);
+  });
+
+  it('detects higher-Lamport force-fork when adopting fresher cone/head and allows legitimate incomparable merge without rollback', async () => {
+    // 1. Higher-Lamport force-fork: #cachedSeed = {alice: a2 (lamport 2)}, cone/head = {alice: a2_fork (lamport 3)} not descending from a2.
+    const forkStore = new InMemoryConeRecordStore();
+    const forkFeed = new MemoryConeFeed(LANE);
+    const fa1 = pushPatch(forkFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const fa2 = pushPatch(forkFeed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+    const forkAcq = new CurrentObservationAcquirer({ store: forkStore, feed: forkFeed, scope: new LaneConeScope(LANE) });
+    expect(await forkAcq.acquire()).not.toBeInstanceOf(ConeObstruction);
+
+    // Replace alice chain with forked commit at higher lamport 3 (not containing fa2) and advance cone/head to it.
+    const forkAltFeed = new MemoryConeFeed(LANE);
+    forkAltFeed.chains.set('alice', [fa1]);
+    const fa2Fork = new PatchEntry({
+      patch: new Patch({ writer: 'alice', lamport: 3, context: { alice: 1 }, ops: [new NodeAdd('afork', new Dot('alice', 3))] }),
+      sha: 'f'.repeat(40),
+    });
+    forkAltFeed.chains.get('alice')!.push(fa2Fork);
+    const forkAltStore = new InMemoryConeRecordStore();
+    await new ConeIngest({ store: forkAltStore, feed: forkAltFeed, scope: new LaneConeScope(LANE) }).advance();
+    const forkHead = await forkAltStore.readBasis(ConeBasisHead.forLane(LANE));
+    if (forkHead === null) { throw new Error('expected forkHead'); }
+    const currentHead = await forkStore.readBasis(ConeBasisHead.forLane(LANE));
+    await forkStore.publishBasis(ConeBasisHead.forLane(LANE), forkHead.basis, currentHead);
+    forkFeed.chains.set('alice', [fa1, fa2Fork]);
+
+    const forkRes = await forkAcq.acquire();
+    expect(forkRes).toBeInstanceOf(ConeWriterDivergedObstruction);
+    if (!(forkRes instanceof ConeWriterDivergedObstruction)) { throw new Error('expected diverged'); }
+    expect(forkRes).toMatchObject({ writerId: 'alice', foldedSha: fa2.sha, tipSha: fa2Fork.sha });
+
+    // 2. Legitimate incomparable merge without rollback: #cachedSeed = {alice: a2}, cone/head = {alice: a1, bob: b2}, tips = {alice: a2, bob: b2}.
+    const mergeStore = new InMemoryConeRecordStore();
+    const mergeFeed = new MemoryConeFeed(LANE);
+    const ma1 = pushPatch(mergeFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const ma2 = pushPatch(mergeFeed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+    const mergeAcq = new CurrentObservationAcquirer({ store: mergeStore, feed: mergeFeed, scope: new LaneConeScope(LANE) });
+    expect(await mergeAcq.acquire()).not.toBeInstanceOf(ConeObstruction);
+
+    const peerMergeFeed = new MemoryConeFeed(LANE);
+    peerMergeFeed.chains.set('alice', [ma1]);
+    const mb1 = pushPatch(peerMergeFeed, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const mb2 = pushPatch(peerMergeFeed, new Patch({ writer: 'bob', lamport: 2, context: { bob: 2 }, ops: [new NodeAdd('b2', new Dot('bob', 2))] }));
+    await new ConeIngest({ store: mergeStore, feed: peerMergeFeed, scope: new LaneConeScope(LANE) }).advance();
+    mergeFeed.chains.set('bob', [mb1, mb2]);
+
+    const merged = await mergeAcq.acquire();
+    expect(merged).not.toBeInstanceOf(ConeObstruction);
+    if (merged instanceof ConeObstruction) { throw new Error('expected merged'); }
+    expect(merged.basis.frontier.position('alice')?.sha).toBe(ma2.sha);
+    expect(merged.basis.frontier.position('bob')?.sha).toBe(mb2.sha);
+    const promoted = await mergeStore.readBasis(ConeBasisHead.forLane(LANE));
+    expect(promoted?.basis.frontier.position('alice')?.sha).toBe(ma2.sha);
+    expect(promoted?.basis.frontier.position('bob')?.sha).toBe(mb2.sha);
+  });
+
+  it('covers frontierDominatesOrEquals, MeteredConePatchFeed.verifyAncestry, and verifyKnownFrontierAncestry helper branches', async () => {
+    const p1 = new ConeWriterPosition('a'.repeat(40), 1);
+    const p1b = new ConeWriterPosition('b'.repeat(40), 1);
+    const p2 = new ConeWriterPosition('c'.repeat(40), 2);
+    const f1 = new ConeFrontier(new Map([['alice', p1]]));
+    const f1b = new ConeFrontier(new Map([['alice', p1b]]));
+    const f2 = new ConeFrontier(new Map([['alice', p2]]));
+    expect(frontierDominatesOrEquals(f1, f1)).toBe(true);
+    expect(frontierDominatesOrEquals(f2, f1)).toBe(true);
+    expect(frontierDominatesOrEquals(ConeFrontier.empty(), f1)).toBe(false);
+    expect(frontierDominatesOrEquals(f1b, f1)).toBe(false);
+    expect(frontierDominatesOrEquals(f1, f2)).toBe(false);
+
+    // Direct verifyKnownFrontierAncestry via MeteredConePatchFeed: 0 patch decodes, deterministic sorting & deduplication.
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const a1 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const a2 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+    const a3 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 3, context: { alice: 3 }, ops: [new NodeAdd('a3', new Dot('alice', 3))] }));
+    const b1 = pushPatch(feed, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const b2 = pushPatch(feed, new Patch({ writer: 'bob', lamport: 2, context: { bob: 2 }, ops: [new NodeAdd('b2', new Dot('bob', 2))] }));
+    const meteredFeed = new MeteredConePatchFeed(feed, { maxPatchDecodes: 0 });
+    const verifySpy = vi.spyOn(feed, 'verifyAncestry');
+    const known1 = new ConeFrontier(new Map([
+      ['bob', new ConeWriterPosition(b1.sha, 1)],
+      ['alice', new ConeWriterPosition(a2.sha, 2)],
+      ['ghost', new ConeWriterPosition('9'.repeat(40), 1)],
+    ]));
+    const known2 = new ConeFrontier(new Map([
+      ['alice', new ConeWriterPosition(a1.sha, 1)],
+      ['bob', new ConeWriterPosition(b1.sha, 1)],
+    ]));
+    const ctx = { lane: LANE, store, meteredFeed, admission: ReferenceAdmissionPolicy.CURRENT };
+    const result = await verifyKnownFrontierAncestry(ctx, {
+      activeFrontier: ConeFrontier.empty(),
+      knownFrontiers: [undefined, known1, known2],
+      tipsBefore: new Map([['alice', a3.sha], ['bob', b2.sha]]),
+    });
+    expect(result).toBeNull();
+    expect(meteredFeed.usage().patchDecodes).toBe(0);
+    expect(feed.ranges).toEqual([]);
+    expect(verifySpy.mock.calls.map(([, writerId, range]) => `${writerId}:${range.fromSha}`)).toEqual([
+      `alice:${a1.sha}`,
+      `alice:${a2.sha}`,
+      `bob:${b1.sha}`,
+    ]);
   });
 });

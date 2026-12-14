@@ -123,6 +123,14 @@ class MeteredRealFeed extends ConePatchFeedPort {
     }
     return result;
   }
+
+  override async verifyAncestry(
+    lane: string,
+    writerId: string,
+    range: { readonly fromSha: string; readonly toSha: string },
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    return await this.#inner.verifyAncestry(lane, writerId, range);
+  }
 }
 
 type TestRepo = Readonly<{

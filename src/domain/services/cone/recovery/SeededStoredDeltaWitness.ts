@@ -1,9 +1,11 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
+import { compareStrings } from '../../../utils/StringComparison.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import ConeFrontier from '../ConeFrontier.ts';
 import ConeObstruction from '../ConeObstruction.ts';
 import type ConeRoot from '../ConeRoot.ts';
+import type ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import type ConeWriterPosition from '../ConeWriterPosition.ts';
 import { inspectReferencedBaseClocks } from './BaseClockInspector.ts';
 import ConeDotPageUnavailableObstruction, {
@@ -40,6 +42,20 @@ export function withoutInspectedWriters(
 
 /**
  * True iff `candidate` covers every writer in `baseline` at a non-regressing
+ * position (strictly higher lamport, or identical lamport and SHA) (#1484).
+ */
+export function frontierDominatesOrEquals(candidate: ConeFrontier, baseline: ConeFrontier): boolean {
+  for (const [writer, pos] of baseline.entries()) {
+    const next = candidate.position(writer);
+    if (next === null || !positionDominates(next, pos)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * True iff `candidate` covers every writer in `baseline` at a non-regressing
  * position (strictly higher lamport, or identical lamport and SHA) and strictly
  * advances at least one writer or adds at least one new writer (#1484).
  */
@@ -53,6 +69,35 @@ export function frontierDominatesAndAdvances(candidate: ConeFrontier, baseline: 
     advanced = advanced || next.sha !== pos.sha;
   }
   return advanced;
+}
+
+/** Input for verifying fast-forward ancestry of non-adopted known frontiers against `tipsBefore` (#1484). */
+export type KnownFrontierAncestryArgs = Readonly<{
+  readonly activeFrontier: ConeFrontier;
+  readonly knownFrontiers: readonly (ConeFrontier | undefined)[];
+  readonly tipsBefore: ReadonlyMap<string, string>;
+}>;
+
+/**
+ * Verifies that every writer position in `args.knownFrontiers` not already equal
+ * to `tipsBefore` or checked by the active fold (`args.activeFrontier`) is a
+ * fast-forward ancestor of `tipsBefore`, failing closed with `ConeWriterDivergedObstruction`
+ * on rollback or non-FF force-fork (#1484).
+ */
+export async function verifyKnownFrontierAncestry(
+  ctx: DeltaFoldContext,
+  args: KnownFrontierAncestryArgs,
+): Promise<ConeWriterDivergedObstruction | null> {
+  for (const check of collectUncoveredKnownPositions(args)) {
+    const diverged = await ctx.meteredFeed.verifyAncestry(ctx.lane, check.writerId, {
+      fromSha: check.knownSha,
+      toSha: check.liveSha,
+    });
+    if (diverged !== null) {
+      return diverged;
+    }
+  }
+  return null;
 }
 
 /**
@@ -111,6 +156,58 @@ async function attachExtendedDeltaWitnesses(
 
 function positionDominates(next: ConeWriterPosition, baseline: ConeWriterPosition): boolean {
   return next.lamport > baseline.lamport || (next.lamport === baseline.lamport && next.sha === baseline.sha);
+}
+
+type AncestryCheck = Readonly<{
+  readonly writerId: string;
+  readonly knownSha: string;
+  readonly liveSha: string;
+}>;
+
+function collectUncoveredKnownPositions(args: KnownFrontierAncestryArgs): readonly AncestryCheck[] {
+  const checks = new Map<string, AncestryCheck>();
+  for (const frontier of args.knownFrontiers) {
+    addFrontierAncestryChecks(checks, frontier, args);
+  }
+  return [...checks.values()].sort(compareAncestryChecks);
+}
+
+function addFrontierAncestryChecks(
+  checks: Map<string, AncestryCheck>,
+  frontier: ConeFrontier | undefined,
+  args: KnownFrontierAncestryArgs,
+): void {
+  if (frontier === undefined) {
+    return;
+  }
+  for (const [writerId, pos] of frontier.entries()) {
+    const check = ancestryCheckFor(writerId, pos.sha, args);
+    if (check !== null) {
+      checks.set(`${writerId}\0${pos.sha}`, check);
+    }
+  }
+}
+
+function ancestryCheckFor(
+  writerId: string,
+  knownSha: string,
+  args: KnownFrontierAncestryArgs,
+): AncestryCheck | null {
+  const liveSha = args.tipsBefore.get(writerId);
+  if (liveSha === undefined || liveSha === knownSha) {
+    return null;
+  }
+  return matchesActivePosition(args.activeFrontier, writerId, knownSha)
+    ? null
+    : { writerId, knownSha, liveSha };
+}
+
+function matchesActivePosition(frontier: ConeFrontier, writerId: string, sha: string): boolean {
+  return frontier.position(writerId)?.sha === sha;
+}
+
+function compareAncestryChecks(left: AncestryCheck, right: AncestryCheck): number {
+  return compareStrings(left.writerId, right.writerId) || compareStrings(left.knownSha, right.knownSha);
 }
 
 async function extendDeltaDotMembership(

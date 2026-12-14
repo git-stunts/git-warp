@@ -37,7 +37,8 @@ export default class GitStrandConeTips extends ConeTipSource {
   }
 }
 
-function requireStrandWriterId(
+/** Validates a strand writer ref entry under `prefix` and returns its writer ID (#1484). */
+export function requireStrandWriterId(
   entry: Readonly<{ readonly graph: string; readonly prefix: string; readonly ref: string; readonly head: string }>,
 ): string {
   if (!entry.ref.startsWith(entry.prefix) || entry.head.length === 0) {

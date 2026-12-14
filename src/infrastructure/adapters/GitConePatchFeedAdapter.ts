@@ -115,6 +115,25 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     return new ConeWriterPatches(writerId, entries);
   }
 
+  override async verifyAncestry(
+    lane: string,
+    writerId: string,
+    range: { readonly fromSha: string; readonly toSha: string },
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    if (range.fromSha === range.toSha) {
+      return null;
+    }
+    try {
+      const chain = await this.#chain(range);
+      const walk = this.#walk(chain, { lane, writerId, ...range });
+      return walk.end === range.fromSha
+        ? null
+        : new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+    } catch {
+      return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+    }
+  }
+
   async #chain(range: { readonly fromSha: string | null; readonly toSha: string }): Promise<Map<string, GraphNode>> {
     const stream = await this.#history.logNodesStream({
       ref: range.toSha,

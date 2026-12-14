@@ -207,4 +207,30 @@ describe('GitConePatchFeedAdapter direct recovery', () => {
     else vi.spyOn(journal, 'readPatch').mockRejectedValueOnce(new Error('Missing payload'));
     expect(await feed.patchAt(LANE, new EventId(1, 'w1', first, 0))).toMatchObject({ reason: 'unavailable' });
   });
+
+  it('verifies first-parent writer-chain ancestry without decoding patch payloads and fails closed on divergence or unreadable history', async () => {
+    const { history, journal, feed, append } = fixture();
+    const first = await append('w1', 1, null);
+    const second = await append('w1', 2, first);
+    const forked = await append('w1', 2, null);
+    const readPatchSpy = vi.spyOn(journal, 'readPatch');
+
+    // Equal SHAs return null with 0 history or payload calls.
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: first })).toBeNull();
+    // Valid ancestry returns null with 0 patch payload decodes.
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second })).toBeNull();
+    expect(readPatchSpy).not.toHaveBeenCalled();
+
+    // Rollback (second -> first) and force-fork (first -> forked) return ConeWriterDivergedObstruction.
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: second, toSha: first }))
+      .toMatchObject({ writerId: 'w1', foldedSha: second, tipSha: first });
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: forked }))
+      .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: forked });
+
+    // Unreadable/pruned commit throwing from logNodesStream fails closed as ConeWriterDivergedObstruction.
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new Error('missing object'));
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second }))
+      .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: second });
+    expect(readPatchSpy).not.toHaveBeenCalled();
+  });
 });

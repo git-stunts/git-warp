@@ -28,4 +28,14 @@ export default abstract class ConePatchFeedPort {
     _writerId: string,
     _range: { readonly fromSha: string | null; readonly toSha: string },
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction>;
+
+  /**
+   * Verifies that `toSha` descends from `fromSha` along `writerId`'s first-parent chain
+   * without decoding patch payloads; returns `ConeWriterDivergedObstruction` otherwise (#1484).
+   */
+  abstract verifyAncestry(
+    _lane: string,
+    _writerId: string,
+    _range: { readonly fromSha: string; readonly toSha: string },
+  ): Promise<ConeWriterDivergedObstruction | null>;
 }

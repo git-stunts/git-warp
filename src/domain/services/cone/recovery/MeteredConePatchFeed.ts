@@ -55,6 +55,14 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
     }
     return result;
   }
+
+  override async verifyAncestry(
+    lane: string,
+    writerId: string,
+    range: { readonly fromSha: string; readonly toSha: string },
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    return await this.#inner.verifyAncestry(lane, writerId, range);
+  }
 }
 
 function requireFeed(inner: ConePatchFeedPort): void {

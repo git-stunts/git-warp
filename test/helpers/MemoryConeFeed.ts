@@ -56,4 +56,23 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
     const end = chain.findIndex((entry) => entry.sha === range.toSha);
     return new ConeWriterPatches(writerId, chain.slice(start, end + 1));
   }
+
+  override async verifyAncestry(
+    _lane: string,
+    writerId: string,
+    range: { readonly fromSha: string; readonly toSha: string },
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    if (this.diverged.has(writerId)) {
+      return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+    }
+    if (range.fromSha === range.toSha) {
+      return null;
+    }
+    const chain = this.chains.get(writerId) ?? [];
+    const fromIdx = chain.findIndex((entry) => entry.sha === range.fromSha);
+    const toIdx = chain.findIndex((entry) => entry.sha === range.toSha);
+    return fromIdx >= 0 && toIdx >= fromIdx
+      ? null
+      : new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+  }
 }

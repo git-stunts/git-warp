@@ -36,7 +36,9 @@ import FrontierDerivationService from './FrontierDerivationService.ts';
 import {
   extendSeededStoredDelta,
   frontierDominatesAndAdvances,
+  frontierDominatesOrEquals,
   type SeededWitnessState,
+  verifyKnownFrontierAncestry,
 } from './SeededStoredDeltaWitness.ts';
 import type WitnessedFrontierDerivation from './WitnessedFrontierDerivation.ts';
 
@@ -157,7 +159,7 @@ export default class CurrentObservationAcquirer {
       return deletedBefore;
     }
     this.#recordObservedWriters(state, tipsBefore);
-    const candidate = await this.#advanceCandidate({ guard, meteredFeed, state, stored, tipsBefore });
+    const candidate = await this.#advanceCandidate({ guard, meteredFeed, state, cachedBefore, stored, tipsBefore });
     if (candidate instanceof ConeObstruction) {
       return candidate;
     }
@@ -252,7 +254,8 @@ export default class CurrentObservationAcquirer {
   }
 
   #updateCachedSeed(candidate: SeededWitnessState): void {
-    if (isMonotoneWitnessAdvance(this.#cachedSeed?.witness ?? null, candidate.witness)) {
+    if (this.#cachedSeed === null
+      || frontierDominatesOrEquals(candidate.witness.derivation.frontier, this.#cachedSeed.witness.derivation.frontier)) {
       this.#cachedSeed = candidate;
     }
   }
@@ -279,7 +282,7 @@ export default class CurrentObservationAcquirer {
   }
 
   async #publishBestEffort(basis: ConeBasis, expected: StoredConeBasis | null): Promise<void> {
-    if (expected === null || !expected.basis.frontier.equals(basis.frontier)) {
+    if (expected === null || frontierDominatesAndAdvances(basis.frontier, expected.basis.frontier)) {
       await this.#store.publishBasis(this.#scope.head, basis, expected);
     }
   }
@@ -288,6 +291,7 @@ export default class CurrentObservationAcquirer {
     readonly guard: AcquisitionAndExtensionGuard;
     readonly meteredFeed: ConePatchFeedPort;
     readonly state: AcquisitionState;
+    readonly cachedBefore: SeededWitnessState | null;
     readonly stored: StoredConeBasis | null;
     readonly tipsBefore: ReadonlyMap<string, string>;
   }>): Promise<DeltaFoldResult | ConeObstruction> {
@@ -304,17 +308,23 @@ export default class CurrentObservationAcquirer {
       readonly guard: AcquisitionAndExtensionGuard;
       readonly meteredFeed: ConePatchFeedPort;
       readonly state: AcquisitionState;
+      readonly cachedBefore: SeededWitnessState | null;
       readonly stored: StoredConeBasis | null;
       readonly tipsBefore: ReadonlyMap<string, string>;
     }>,
   ): Promise<DeltaFoldResult | ConeObstruction> {
     const ctx = this.#deltaContext(args.meteredFeed);
-    if (args.state.workingSeed !== null && !shouldAdoptStoredHead(args.stored, args.state.workingSeed)) {
-      return await extendSeedCandidate(derivation, ctx, {
-        seed: args.state.workingSeed,
-        tipsBefore: args.tipsBefore,
-        guard: args.guard,
-      });
+    const seed = selectedWorkingSeed(args.state.workingSeed, args.stored);
+    const diverged = await verifyKnownFrontierAncestry(ctx, {
+      activeFrontier: activeWorldlineFrontier(seed, args.stored),
+      knownFrontiers: candidateFrontiers({ state: args.state, cachedSeed: args.cachedBefore, stored: args.stored }),
+      tipsBefore: args.tipsBefore,
+    });
+    if (diverged !== null) {
+      return diverged;
+    }
+    if (seed !== null) {
+      return await extendSeedCandidate(derivation, ctx, { seed, tipsBefore: args.tipsBefore, guard: args.guard });
     }
     return args.stored === null
       ? await verifyEmptyWorldline(derivation, args.tipsBefore, args.guard)
@@ -335,6 +345,20 @@ export default class CurrentObservationAcquirer {
       ? seed
       : { baseBasis: seed, baseStored: null, reseeded: existing !== null };
   }
+}
+
+function selectedWorkingSeed(
+  workingSeed: SeededWitnessState | null,
+  stored: StoredConeBasis | null,
+): SeededWitnessState | null {
+  return workingSeed !== null && !shouldAdoptStoredHead(stored, workingSeed) ? workingSeed : null;
+}
+
+function activeWorldlineFrontier(seed: SeededWitnessState | null, stored: StoredConeBasis | null): ConeFrontier {
+  if (seed !== null) {
+    return seed.witness.derivation.frontier;
+  }
+  return stored === null ? ConeFrontier.empty() : stored.basis.frontier;
 }
 
 function shouldAdoptStoredHead(stored: StoredConeBasis | null, workingSeed: SeededWitnessState): boolean {
@@ -442,18 +466,4 @@ function candidateFrontiers(
     sources.cachedSeed?.witness.derivation.frontier,
     sources.stored?.basis.frontier,
   ];
-}
-
-function isMonotoneWitnessAdvance(
-  current: WitnessedFrontierDerivation | null,
-  candidate: WitnessedFrontierDerivation,
-): boolean {
-  if (current === null) {
-    return true;
-  }
-  const nextFrontier = candidate.derivation.frontier;
-  return current.derivation.frontier.entries().every(([writer, position]) => {
-    const next = nextFrontier.position(writer);
-    return next !== null && next.lamport >= position.lamport;
-  });
 }
