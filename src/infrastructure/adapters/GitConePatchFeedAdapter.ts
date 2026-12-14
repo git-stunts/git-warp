@@ -1,6 +1,7 @@
 import PatchEntry from '../../domain/artifacts/PatchEntry.ts';
 import type GraphNode from '../../domain/entities/GraphNode.ts';
 import InvalidWriterRefNamespaceError from '../../domain/errors/InvalidWriterRefNamespaceError.ts';
+import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import SyncError from '../../domain/errors/SyncError.ts';
 import ConeWriterDivergedObstruction from '../../domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../domain/services/cone/ConeWriterPatches.ts';
@@ -14,6 +15,7 @@ import type CommitMessageCodecPort from '../../ports/CommitMessageCodecPort.ts';
 import type { PatchCommitMessage } from '../../ports/CommitMessageCodecPort.ts';
 import type { CommitLogChunk, LogNodesOptions, NodeInfo } from '../../ports/CommitPort.ts';
 import ConePatchFeedPort from '../../ports/ConePatchFeedPort.ts';
+import { toGitError, wrapGitError } from './gitErrorClassification.ts';
 
 /** Log format matching GitLogParser's record contract: sha, author, date, parents, message. */
 const CHAIN_LOG_FORMAT = '%H%n%an <%ae>%n%aI%n%P%n%B';
@@ -123,14 +125,26 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     if (range.fromSha === range.toSha) {
       return null;
     }
-    try {
-      const chain = await this.#chain(range);
-      const walk = this.#walk(chain, { lane, writerId, ...range });
-      return walk.end === range.fromSha
-        ? null
-        : new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
-    } catch {
+    const chain = await this.#chainOrNullOnMissingRevision(range);
+    if (chain === null) {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+    }
+    const walk = this.#walk(chain, { lane, writerId, ...range });
+    return walk.end === range.fromSha
+      ? null
+      : new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+  }
+
+  async #chainOrNullOnMissingRevision(
+    range: { readonly fromSha: string; readonly toSha: string },
+  ): Promise<Map<string, GraphNode> | null> {
+    try {
+      return await this.#chain(range);
+    } catch (raw) {
+      if (isMissingRevisionError(raw)) {
+        return null;
+      }
+      throw raw;
     }
   }
 
@@ -203,6 +217,18 @@ function requireLaneWriterId(entry: Readonly<{ readonly lane: string; readonly p
     throw new InvalidWriterRefNamespaceError(entry.lane, entry.ref);
   }
   return writerId;
+}
+
+function isMissingRevisionError(raw: unknown): boolean {
+  if (!(raw instanceof Error)) {
+    return false;
+  }
+  const classified = raw instanceof PersistenceError ? raw : wrapGitError(toGitError(raw));
+  return classified instanceof PersistenceError && isMissingRevisionCode(classified.code);
+}
+
+function isMissingRevisionCode(code: string): boolean {
+  return code === PersistenceError.E_MISSING_OBJECT || code === PersistenceError.E_REF_NOT_FOUND;
 }
 
 function historyError(message: string, context: { readonly writerId: string }): SyncError {

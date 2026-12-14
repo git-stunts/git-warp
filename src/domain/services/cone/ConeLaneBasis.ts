@@ -1,4 +1,5 @@
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
+import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import type CapturedConeBasis from './CapturedConeBasis.ts';
@@ -120,31 +121,55 @@ export default class ConeLaneBasis {
     return basis instanceof ConeObstruction ? basis : await this.#store.storeBasis(basis);
   }
 
-  /** Advances to a traversal's captured metadata without refreshing its tips; refuses worldline writer deletion (#1484). */
+  /** Advances to a traversal's captured metadata without refreshing its tips; refuses worldline writer deletion or rollback (#1484). */
   async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
-    const deleted = await this.#capturedWorldlineWriterDeleted(capture);
-    if (deleted !== null) {
-      return deleted;
+    const obstructed = await this.#capturedWorldlineObstruction(capture);
+    if (obstructed !== null) {
+      return obstructed;
     }
     return await this.#ingest.advanceCaptured(capture);
   }
 
-  async #capturedWorldlineWriterDeleted(capture: CapturedConeBasis): Promise<ConeWriterDeletedObstruction | null> {
+  async #capturedWorldlineObstruction(capture: CapturedConeBasis): Promise<ConeObstruction | null> {
     if (!(this.#scope instanceof LaneConeScope)) {
       return null;
     }
     const tips = capture.writerTips();
-    const missing = await this.#missingCapturedSeedWriter(capture.seedRevision, tips)
-      ?? firstMissingTipWriter(tips, await this.#feed.writerTips(this.lane));
-    return missing === null ? null : new ConeWriterDeletedObstruction(this.lane, missing);
+    const liveTips = await this.#feed.writerTips(this.lane);
+    const seed = await this.#readCapturedSeed(capture.seedRevision);
+    const missing = missingCapturedWriter(seed, tips, liveTips);
+    if (missing !== null) {
+      return new ConeWriterDeletedObstruction(this.lane, missing);
+    }
+    return await this.#capturedWorldlineDiverged(seed, tips, liveTips);
   }
 
-  async #missingCapturedSeedWriter(seedRevision: string | null, tips: ReadonlyMap<string, string>): Promise<string | null> {
-    if (seedRevision === null) {
-      return null;
+  async #readCapturedSeed(seedRevision: string | null): Promise<StoredConeBasis | null> {
+    return seedRevision === null ? null : await this.#store.readBasisAt(this.#head, seedRevision);
+  }
+
+  async #capturedWorldlineDiverged(
+    seed: StoredConeBasis | null,
+    tips: ReadonlyMap<string, string>,
+    liveTips: ReadonlyMap<string, string>,
+  ): Promise<ConeObstruction | null> {
+    const fromSeed = seed === null ? null : await this.#verifyTipRanges(seedAdvanceRanges(seed, tips));
+    return fromSeed ?? await this.#verifyTipRanges(tipAdvanceRanges(tips, liveTips));
+  }
+
+  async #verifyTipRanges(
+    ranges: readonly { readonly writerId: string; readonly fromSha: string; readonly toSha: string }[],
+  ): Promise<ConeObstruction | null> {
+    for (const range of ranges) {
+      const diverged = await this.#feed.verifyAncestry(this.lane, range.writerId, {
+        fromSha: range.fromSha,
+        toSha: range.toSha,
+      });
+      if (diverged !== null) {
+        return diverged;
+      }
     }
-    const seed = await this.#store.readBasisAt(this.#head, seedRevision);
-    return firstMissingFrontierWriter(seed.basis.frontier, tips);
+    return null;
   }
 
   /**
@@ -256,4 +281,43 @@ function publishedBasis(outcome: ConeIngestOutcome): StoredConeBasis | null {
 /** Only the ports and admission of `options`, without the caller's scope fields. */
 function portsOf(options: ConePorts): ConePorts {
   return { store: options.store, feed: options.feed, ...(options.admission === undefined ? {} : { admission: options.admission }) };
+}
+
+function missingCapturedWriter(
+  seed: StoredConeBasis | null,
+  tips: ReadonlyMap<string, string>,
+  liveTips: ReadonlyMap<string, string>,
+): string | null {
+  return firstMissingFrontierWriter(seed?.basis.frontier, tips) ?? firstMissingTipWriter(tips, liveTips);
+}
+
+type CapturedAncestryRange = Readonly<{
+  readonly writerId: string;
+  readonly fromSha: string;
+  readonly toSha: string;
+}>;
+
+function seedAdvanceRanges(seed: StoredConeBasis, tips: ReadonlyMap<string, string>): readonly CapturedAncestryRange[] {
+  const ranges: CapturedAncestryRange[] = [];
+  for (const [writerId, pos] of seed.basis.frontier.entries()) {
+    const capturedSha = tips.get(writerId);
+    if (capturedSha !== undefined && capturedSha !== pos.sha) {
+      ranges.push({ writerId, fromSha: pos.sha, toSha: capturedSha });
+    }
+  }
+  return ranges;
+}
+
+function tipAdvanceRanges(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+): readonly CapturedAncestryRange[] {
+  const ranges: CapturedAncestryRange[] = [];
+  for (const [writerId, beforeSha] of before) {
+    const afterSha = after.get(writerId);
+    if (afterSha !== undefined && afterSha !== beforeSha) {
+      ranges.push({ writerId, fromSha: beforeSha, toSha: afterSha });
+    }
+  }
+  return ranges.sort((left, right) => compareStrings(left.writerId, right.writerId));
 }

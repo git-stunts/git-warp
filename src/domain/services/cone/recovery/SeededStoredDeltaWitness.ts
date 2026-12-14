@@ -75,8 +75,42 @@ export function frontierDominatesAndAdvances(candidate: ConeFrontier, baseline: 
 export type KnownFrontierAncestryArgs = Readonly<{
   readonly activeFrontier: ConeFrontier;
   readonly knownFrontiers: readonly (ConeFrontier | undefined)[];
+  readonly observedTips?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly tipsBefore: ReadonlyMap<string, string>;
 }>;
+
+/** Records every writer SHA observed in `tips` into `target` for cross-attempt monotonicity checks (#1484). */
+export function recordObservedTips(target: Map<string, Set<string>>, tips: ReadonlyMap<string, string>): void {
+  for (const [writerId, sha] of tips) {
+    const seen = target.get(writerId);
+    if (seen !== undefined) {
+      seen.add(sha);
+    } else {
+      target.set(writerId, new Set([sha]));
+    }
+  }
+}
+
+/**
+ * Verifies that every writer SHA present in both `before` and `after` advanced
+ * along its first-parent chain without rollback or force-fork (#1484).
+ */
+export async function verifyTipAdvanceAncestry(
+  ctx: DeltaFoldContext,
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+): Promise<ConeWriterDivergedObstruction | null> {
+  for (const check of collectTipAdvanceChecks(before, after)) {
+    const diverged = await ctx.meteredFeed.verifyAncestry(ctx.lane, check.writerId, {
+      fromSha: check.knownSha,
+      toSha: check.liveSha,
+    });
+    if (diverged !== null) {
+      return diverged;
+    }
+  }
+  return null;
+}
 
 /**
  * Verifies that every writer position in `args.knownFrontiers` not already equal
@@ -169,7 +203,48 @@ function collectUncoveredKnownPositions(args: KnownFrontierAncestryArgs): readon
   for (const frontier of args.knownFrontiers) {
     addFrontierAncestryChecks(checks, frontier, args);
   }
+  addObservedTipAncestryChecks(checks, args.observedTips, args);
   return [...checks.values()].sort(compareAncestryChecks);
+}
+
+function addObservedTipAncestryChecks(
+  checks: Map<string, AncestryCheck>,
+  observedTips: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+  args: KnownFrontierAncestryArgs,
+): void {
+  if (observedTips === undefined) {
+    return;
+  }
+  for (const [writerId, shas] of observedTips) {
+    addWriterShaChecks(checks, { writerId, shas }, args);
+  }
+}
+
+function addWriterShaChecks(
+  checks: Map<string, AncestryCheck>,
+  entry: Readonly<{ readonly writerId: string; readonly shas: ReadonlySet<string> }>,
+  args: KnownFrontierAncestryArgs,
+): void {
+  for (const sha of entry.shas) {
+    const check = ancestryCheckFor(entry.writerId, sha, args);
+    if (check !== null) {
+      checks.set(`${entry.writerId}\0${sha}`, check);
+    }
+  }
+}
+
+function collectTipAdvanceChecks(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+): readonly AncestryCheck[] {
+  const checks: AncestryCheck[] = [];
+  for (const [writerId, beforeSha] of before) {
+    const afterSha = after.get(writerId);
+    if (afterSha !== undefined && afterSha !== beforeSha) {
+      checks.push({ writerId, knownSha: beforeSha, liveSha: afterSha });
+    }
+  }
+  return checks.sort(compareAncestryChecks);
 }
 
 function addFrontierAncestryChecks(

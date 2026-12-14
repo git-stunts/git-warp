@@ -8,6 +8,7 @@ import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmap
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeContendedObstruction from '../../../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeWritePremise from '../../../../../src/domain/services/cone/ConeWritePremise.ts';
@@ -21,6 +22,7 @@ import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
+import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 
@@ -139,6 +141,45 @@ describe('ConeLaneBasis', () => {
       admission: ReferenceAdmissionPolicy.CURRENT,
     });
     expect(strandBase.lane).toBe(LANE);
+  });
+
+  it('M-A-3 (R-18): advanceCaptured refuses rollback across seedRevision->tips and tips->liveTips while allowing fast-forward advance', async () => {
+    const { store, feed, cone } = fixture();
+    const crypto = new NodeCryptoAdapter();
+    const a1 = feed.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
+    const a2 = feed.append('alice', [new NodeAdd('n2', new Dot('alice', 2))]);
+    const b1 = feed.append('bob', [new NodeAdd('m1', new Dot('bob', 1))]);
+    const b2 = feed.append('bob', [new NodeAdd('m2', new Dot('bob', 2))]);
+    await cone.advance();
+    const head = await store.readBasis(ConeBasisHead.forLane(LANE));
+    if (head === null) { throw new Error('expected head'); }
+
+    // 1. seedRevision -> tips rollback: seed has alice=a2, captured tips regressed to alice=a1 -> ConeWriterDivergedObstruction.
+    const capSeedRollback = await CapturedConeBasis.of(crypto, LANE, {
+      seedRevision: head.revision,
+      tips: new Map([['alice', a1.sha], ['bob', b2.sha]]),
+    });
+    expect(await cone.advanceCaptured(capSeedRollback))
+      .toMatchObject({ writerId: 'alice', foldedSha: a2.sha, tipSha: a1.sha });
+
+    // 2. tips -> liveTips fast-forward advance: captured at {alice: a2, bob: b1}, live advances to {alice: a3, bob: b2} -> succeeds!
+    const a3 = feed.append('alice', [new NodeAdd('n3', new Dot('alice', 3))]);
+    const capBeforeAdvance = await CapturedConeBasis.of(crypto, LANE, {
+      seedRevision: null,
+      tips: new Map([['bob', b1.sha], ['alice', a2.sha]]),
+    });
+    const ffBasis = await cone.advanceCaptured(capBeforeAdvance);
+    expect(ffBasis).not.toBeInstanceOf(ConeWriterDivergedObstruction);
+    expect(a3.sha).toBeDefined();
+
+    // 3. tips -> liveTips rollback: captured at {alice: a2, bob: b2}, live rolled alice back to a1 -> ConeWriterDivergedObstruction!
+    const capBeforeRollback = await CapturedConeBasis.of(crypto, LANE, {
+      seedRevision: null,
+      tips: new Map([['alice', a2.sha], ['bob', b2.sha]]),
+    });
+    feed.chains.set('alice', [a1]);
+    expect(await cone.advanceCaptured(capBeforeRollback))
+      .toMatchObject({ writerId: 'alice', foldedSha: a2.sha, tipSha: a1.sha });
   });
 });
 

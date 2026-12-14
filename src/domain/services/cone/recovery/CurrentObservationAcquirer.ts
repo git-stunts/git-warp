@@ -37,8 +37,10 @@ import {
   extendSeededStoredDelta,
   frontierDominatesAndAdvances,
   frontierDominatesOrEquals,
+  recordObservedTips,
   type SeededWitnessState,
   verifyKnownFrontierAncestry,
+  verifyTipAdvanceAncestry,
 } from './SeededStoredDeltaWitness.ts';
 import type WitnessedFrontierDerivation from './WitnessedFrontierDerivation.ts';
 
@@ -62,6 +64,7 @@ type AcquisitionState = {
   workingBasis: ConeBasis | null;
   workingStored: StoredConeBasis | null;
   readonly observedWriters: Set<string>;
+  readonly observedTips: Map<string, Set<string>>;
   exhaustionCode: string | null;
 };
 
@@ -104,6 +107,7 @@ export default class CurrentObservationAcquirer {
       workingBasis: null,
       workingStored: null,
       observedWriters: new Set<string>(),
+      observedTips: new Map<string, Set<string>>(),
       exhaustionCode: null,
     };
     while (guard.beginAttempt()) {
@@ -204,6 +208,7 @@ export default class CurrentObservationAcquirer {
     for (const writerId of tips.keys()) {
       state.observedWriters.add(writerId);
     }
+    recordObservedTips(state.observedTips, tips);
   }
 
   async #bracketAndCertify(args: Readonly<{
@@ -221,9 +226,24 @@ export default class CurrentObservationAcquirer {
       return new ConeWriterDeletedObstruction(this.#lane(), vanished);
     }
     this.#recordObservedWriters(args.state, tipsAfter);
+    const diverged = await this.#divergedBetweenTips(args.meteredFeed, args.tipsBefore, tipsAfter);
+    if (diverged !== null) {
+      return diverged;
+    }
     return args.candidate.seed !== null
       ? await this.#certifyWitnessed({ ...args, seed: args.candidate.seed, tipsAfter })
       : await this.#certifyUnwitnessed({ ...args, tipsAfter });
+  }
+
+  async #divergedBetweenTips(
+    meteredFeed: ConePatchFeedPort,
+    tipsBefore: ReadonlyMap<string, string>,
+    tipsAfter: ReadonlyMap<string, string>,
+  ): Promise<ConeObstruction | null> {
+    if (this.#derivation === null || sameTips(tipsBefore, tipsAfter)) {
+      return null;
+    }
+    return await verifyTipAdvanceAncestry(this.#deltaContext(meteredFeed), tipsBefore, tipsAfter);
   }
 
   async #certifyWitnessed(args: Readonly<{
@@ -318,6 +338,7 @@ export default class CurrentObservationAcquirer {
     const diverged = await verifyKnownFrontierAncestry(ctx, {
       activeFrontier: activeWorldlineFrontier(seed, args.stored),
       knownFrontiers: candidateFrontiers({ state: args.state, cachedSeed: args.cachedBefore, stored: args.stored }),
+      observedTips: args.state.observedTips,
       tipsBefore: args.tipsBefore,
     });
     if (diverged !== null) {

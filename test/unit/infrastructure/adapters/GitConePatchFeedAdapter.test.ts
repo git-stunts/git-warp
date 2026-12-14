@@ -3,6 +3,8 @@ import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import InvalidWriterRefNamespaceError, {
   E_INVALID_WRITER_REF_NAMESPACE,
 } from '../../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
+import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
+import SyncError from '../../../../src/domain/errors/SyncError.ts';
 import ConeWriterDivergedObstruction from '../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../../../src/domain/services/cone/ConeWriterPatches.ts';
 import PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
@@ -227,10 +229,36 @@ describe('GitConePatchFeedAdapter direct recovery', () => {
     expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: forked }))
       .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: forked });
 
-    // Unreadable/pruned commit throwing from logNodesStream fails closed as ConeWriterDivergedObstruction.
-    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new Error('missing object'));
+    // Missing object / ref-not-found errors (typed PersistenceError or raw Git plumbing exitCode 128 stderr) fail closed as ConeWriterDivergedObstruction.
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(
+      Object.assign(new Error(`fatal: bad object ${first}`), { exitCode: 128 }),
+    );
     expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second }))
       .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: second });
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new PersistenceError('missing', PersistenceError.E_MISSING_OBJECT));
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second }))
+      .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: second });
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new PersistenceError('ref gone', PersistenceError.E_REF_NOT_FOUND));
+    expect(await feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second }))
+      .toMatchObject({ writerId: 'w1', foldedSha: first, tipSha: second });
+
+    // M-A-2 (R-17): SyncError (2-parent merge commit), PersistenceError.E_REF_IO, unexpected errors, and non-Error throwables propagate unchanged!
+    const mergeMessage = (await history.getNodeInfo(first)).message;
+    const merged = await history.commitNode({ message: mergeMessage, parents: [first, forked] });
+    await expect(feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: merged }))
+      .rejects.toSatisfy((err) => err instanceof SyncError && err.code === 'E_SYNC_PATCH_HISTORY');
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new PersistenceError('lock busy', PersistenceError.E_REF_IO));
+    await expect(feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second }))
+      .rejects.toMatchObject({ code: PersistenceError.E_REF_IO });
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce(new Error('disk full'));
+    await expect(feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second })).rejects.toThrow('disk full');
+
+    vi.spyOn(history, 'logNodesStream').mockRejectedValueOnce('raw non-error');
+    await expect(feed.verifyAncestry(LANE, 'w1', { fromSha: first, toSha: second })).rejects.toBe('raw non-error');
     expect(readPatchSpy).not.toHaveBeenCalled();
   });
 });

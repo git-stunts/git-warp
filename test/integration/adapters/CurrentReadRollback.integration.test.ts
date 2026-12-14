@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ContentAddressableStore from '@git-stunts/git-cas';
 import Plumbing from '@git-stunts/plumbing';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import NodeQuestion from '../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
 import type OpticObservation from '../../../src/domain/api/OpticObservation.ts';
@@ -18,6 +18,8 @@ import WarpTraversalReadGrant from '../../../src/domain/api/WarpTraversalReadGra
 import PatchEntry from '../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import { E_INVALID_WRITER_REF_NAMESPACE } from '../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
+import SyncError from '../../../src/domain/errors/SyncError.ts';
+import CapturedConeBasis from '../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeReadExecutor from '../../../src/domain/services/read/ConeReadExecutor.ts';
@@ -175,5 +177,82 @@ describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
     }));
     expect(res.receipt).toMatchObject({ status: 'failed', cause: E_INVALID_WRITER_REF_NAMESPACE, records: 0, bytes: 0 });
+  }, CASE_TIMEOUT_MS);
+
+  it('graduates real-Git Round 6 probes (M-A-1a/1b cross-attempt rollback & fork, M-A-2 merge SyncError, M-A-3 traversal rollback)', async () => {
+    // M-A-1a: T_2^(1) observes a2, then real git update-ref rolls alice back a2 -> a1 before T_1^(2) -> cone_writer_diverged.
+    const r1a = await createRepo();
+    const a1 = await appendPatch(r1a, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const origTips1a = r1a.feed.writerTips.bind(r1a.feed);
+    let scans1a = 0;
+    vi.spyOn(r1a.feed, 'writerTips').mockImplementation(async (lane) => {
+      scans1a += 1;
+      if (scans1a === 2) {
+        await appendPatch(r1a, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+      } else if (scans1a === 3) {
+        await r1a.history.updateRef(buildWriterRef(LANE, 'alice'), a1.sha);
+      }
+      return await origTips1a(lane);
+    });
+    const exec1a = new ConeReadExecutor({
+      graph: LANE, access: accessOf(GRANT),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: r1a.store, feed: r1a.feed }),
+    });
+    expect((await drain(await exec1a.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('a1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+
+    // M-A-1b: T_2^(1) observes a2, then real git update-ref force-forks alice to a2_fork before T_1^(2) -> cone_writer_diverged.
+    const r1b = await createRepo();
+    const ba1 = await appendPatch(r1b, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const origTips1b = r1b.feed.writerTips.bind(r1b.feed);
+    let scans1b = 0;
+    vi.spyOn(r1b.feed, 'writerTips').mockImplementation(async (lane) => {
+      scans1b += 1;
+      if (scans1b === 2) {
+        await appendPatch(r1b, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+      } else if (scans1b === 3) {
+        await r1b.history.updateRef(buildWriterRef(LANE, 'alice'), ba1.sha);
+        await appendPatch(r1b, new Patch({ writer: 'alice', lamport: 3, context: { alice: 1 }, ops: [new NodeAdd('afork', new Dot('alice', 3))] }));
+      }
+      return await origTips1b(lane);
+    });
+    const exec1b = new ConeReadExecutor({
+      graph: LANE, access: accessOf(GRANT),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: r1b.store, feed: r1b.feed }),
+    });
+    expect((await drain(await exec1b.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('a1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+
+    // M-A-2: real-Git 2-parent merge commit in writer chain throws SyncError('E_SYNC_PATCH_HISTORY') from verifyAncestry identically to patchesAfter.
+    const r2 = await createRepo();
+    const ma1 = await appendPatch(r2, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const mb1 = await appendPatch(r2, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const mergeMessage = (await r2.history.getNodeInfo(ma1.sha)).message;
+    const mergeSha = await r2.history.commitNode({ message: mergeMessage, parents: [ma1.sha, mb1.sha] });
+    await expect(r2.feed.verifyAncestry(LANE, 'alice', { fromSha: ma1.sha, toSha: mergeSha }))
+      .rejects.toSatisfy((err) => err instanceof SyncError && err.code === 'E_SYNC_PATCH_HISTORY');
+    await expect(r2.feed.patchesAfter(LANE, 'alice', { fromSha: ma1.sha, toSha: mergeSha }))
+      .rejects.toSatisfy((err) => err instanceof SyncError && err.code === 'E_SYNC_PATCH_HISTORY');
+
+    // M-A-3: worldline traversal rollback (a2 -> a1) between captureTraversal and advanceCaptured fails with cone_writer_diverged and does NOT publish a2 to cone/head.
+    const r3 = await createRepo();
+    const ta1 = await appendPatch(r3, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const ta2 = await appendPatch(r3, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+    const capture3 = await CapturedConeBasis.of(new NodeCryptoAdapter(), LANE, {
+      seedRevision: null,
+      tips: new Map([['alice', ta2.sha]]),
+    });
+    await r3.history.updateRef(buildWriterRef(LANE, 'alice'), ta1.sha);
+    const aperture3 = TraversalAperture.of({ origin: 'a1', maxDepth: 1 });
+    const travGrant3 = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture: aperture3 });
+    const exec3 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(travGrant3),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: r3.store, feed: r3.feed }),
+      captureTraversal: async () => capture3,
+    });
+    expect((await drain(await exec3.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture3, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+    expect(await r3.store.readBasis(ConeBasisHead.forLane(LANE))).toBeNull();
   }, CASE_TIMEOUT_MS);
 });

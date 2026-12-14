@@ -34,7 +34,9 @@ import {
   extendSeededStoredDelta,
   frontierDominatesAndAdvances,
   frontierDominatesOrEquals,
+  recordObservedTips,
   verifyKnownFrontierAncestry,
+  verifyTipAdvanceAncestry,
 } from '../../../../../../src/domain/services/cone/recovery/SeededStoredDeltaWitness.ts';
 import ReferenceAdmissionPolicy from '../../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import Patch from '../../../../../../src/domain/types/Patch.ts';
@@ -598,5 +600,98 @@ describe('Round 5 Baker Street probes (R-14: M-A-1a, M-A-1b, force-fork, incompa
       `alice:${a2.sha}`,
       `bob:${b1.sha}`,
     ]);
+  });
+});
+
+describe('Round 6 Baker Street probes (R-16: M-A-1a, M-A-1b, final-attempt T_1->T_2 rollback)', () => {
+  it('M-A-1a & M-A-1b: detects T_2^(1) -> T_1^(2) rollback and force-fork across retry attempts', async () => {
+    // M-A-1a: Attempt 1 sees T_1={alice:a1}, T_2={alice:a2}; before Attempt 2 T_1, alice rolls back a2 -> a1.
+    const storeA = new InMemoryConeRecordStore();
+    const feedA = new MemoryConeFeed(LANE);
+    const a1 = pushPatch(feedA, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    let scansA = 0;
+    let a2Sha = '';
+    const origTipsA = feedA.writerTips.bind(feedA);
+    vi.spyOn(feedA, 'writerTips').mockImplementation(async (lane) => {
+      scansA += 1;
+      if (scansA === 2) {
+        const a2 = pushPatch(feedA, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+        a2Sha = a2.sha;
+      } else if (scansA === 3) {
+        // Roll alice back to a1 before Attempt 2's T_1!
+        feedA.chains.set('alice', [a1]);
+      }
+      return await origTipsA(lane);
+    });
+    const resA = await new CurrentObservationAcquirer({ store: storeA, feed: feedA, scope: new LaneConeScope(LANE) }).acquire();
+    expect(resA).toBeInstanceOf(ConeWriterDivergedObstruction);
+    if (!(resA instanceof ConeWriterDivergedObstruction)) { throw new Error('expected diverged'); }
+    expect(resA).toMatchObject({ writerId: 'alice', foldedSha: a2Sha, tipSha: a1.sha });
+
+    // M-A-1b: Attempt 1 sees T_1={alice:a1}, T_2={alice:a2}; before Attempt 2 T_1, alice force-forks a2 -> a2_fork.
+    const storeB = new InMemoryConeRecordStore();
+    const feedB = new MemoryConeFeed(LANE);
+    const ba1 = pushPatch(feedB, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const ba2Fork = new PatchEntry({
+      patch: new Patch({ writer: 'alice', lamport: 3, context: { alice: 1 }, ops: [new NodeAdd('afork', new Dot('alice', 3))] }),
+      sha: 'e'.repeat(40),
+    });
+    let scansB = 0;
+    let ba2Sha = '';
+    const origTipsB = feedB.writerTips.bind(feedB);
+    vi.spyOn(feedB, 'writerTips').mockImplementation(async (lane) => {
+      scansB += 1;
+      if (scansB === 2) {
+        const ba2 = pushPatch(feedB, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+        ba2Sha = ba2.sha;
+      } else if (scansB === 3) {
+        feedB.chains.set('alice', [ba1, ba2Fork]);
+      }
+      return await origTipsB(lane);
+    });
+    const resB = await new CurrentObservationAcquirer({ store: storeB, feed: feedB, scope: new LaneConeScope(LANE) }).acquire();
+    expect(resB).toBeInstanceOf(ConeWriterDivergedObstruction);
+    if (!(resB instanceof ConeWriterDivergedObstruction)) { throw new Error('expected diverged'); }
+    expect(resB).toMatchObject({ writerId: 'alice', foldedSha: ba2Sha, tipSha: ba2Fork.sha });
+  });
+
+  it('fails closed immediately with ConeWriterDivergedObstruction on final-attempt T_1 -> T_2 rollback and covers observed-tip helpers', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const a1 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const a2 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+    let scans = 0;
+    const origTips = feed.writerTips.bind(feed);
+    vi.spyOn(feed, 'writerTips').mockImplementation(async (lane) => {
+      scans += 1;
+      if (scans === 2) {
+        // Roll alice back a2 -> a1 between T_1 and T_2 on the sole/final attempt!
+        feed.chains.set('alice', [a1]);
+      }
+      return await origTips(lane);
+    });
+    const res = await new CurrentObservationAcquirer({ store, feed, scope: new LaneConeScope(LANE) }).acquire({ maxAttempts: 1 });
+    expect(res).toBeInstanceOf(ConeWriterDivergedObstruction);
+    if (!(res instanceof ConeWriterDivergedObstruction)) { throw new Error('expected diverged'); }
+    expect(res).toMatchObject({ writerId: 'alice', foldedSha: a2.sha, tipSha: a1.sha });
+
+    // Direct helper coverage: recordObservedTips & verifyTipAdvanceAncestry (sorted multi-writer valid advance + unchanged/absent skip).
+    const observed = new Map<string, Set<string>>();
+    recordObservedTips(observed, new Map([['alice', a1.sha]]));
+    recordObservedTips(observed, new Map([['alice', a2.sha]]));
+    expect([...(observed.get('alice') ?? [])]).toEqual([a1.sha, a2.sha]);
+
+    const helperFeed = new MemoryConeFeed(LANE);
+    const ha1 = pushPatch(helperFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
+    const ha2 = pushPatch(helperFeed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('a2', new Dot('alice', 2))] }));
+    const hb1 = pushPatch(helperFeed, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    const hb2 = pushPatch(helperFeed, new Patch({ writer: 'bob', lamport: 2, context: { bob: 2 }, ops: [new NodeAdd('b2', new Dot('bob', 2))] }));
+    const hc1 = pushPatch(helperFeed, new Patch({ writer: 'carol', lamport: 1, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
+    const ctx = { lane: LANE, store, meteredFeed: helperFeed, admission: ReferenceAdmissionPolicy.CURRENT };
+    expect(await verifyTipAdvanceAncestry(
+      ctx,
+      new Map([['bob', hb1.sha], ['alice', ha1.sha], ['carol', hc1.sha], ['gone', '0'.repeat(40)]]),
+      new Map([['bob', hb2.sha], ['alice', ha2.sha], ['carol', hc1.sha]]),
+    )).toBeNull();
   });
 });
