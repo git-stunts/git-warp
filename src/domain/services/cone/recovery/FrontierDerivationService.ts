@@ -132,7 +132,7 @@ export default class FrontierDerivationService {
       frontier: request.frontier,
       anchorTarget: this.#resolveAnchorTarget(derivationId),
       admissionLaw,
-      derivationLaw: request.derivationLaw ?? this.#store.recordLayout(),
+      derivationLaw: request.derivationLaw ?? this.#store.recordLayout().trim(),
       writerOrder: request.writerOrder,
     };
   }
