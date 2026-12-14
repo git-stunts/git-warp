@@ -95,7 +95,7 @@ export default class FrontierDerivationService {
 
   #preparePlan(request: VerifyFrontierRequest): DerivationPlan {
     const admissionLaw = requireSupportedAdmissionLaw(this.#lane, request.admissionLaw);
-    const derivationLaw = requireIdentity(request.derivationLaw ?? this.#store.recordLayout(), 'derivationLaw');
+    const derivationLaw = requireIdentity(request.derivationLaw ?? this.#store.recordLayout().trim(), 'derivationLaw');
     const frontier = new Map(request.frontier);
     const strandBase = resolveStrandBase(this.#lane, frontier, request.strandBase);
     const derivationId = request.derivationId === undefined ? null : validateDerivationId(request.derivationId);
