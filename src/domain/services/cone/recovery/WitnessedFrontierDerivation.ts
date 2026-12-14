@@ -1,5 +1,8 @@
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import CausalClosureWitness from './CausalClosureWitness.ts';
+import DerivationSupportAssessment, {
+  type SupportAssessmentOptions,
+} from './DerivationSupportAssessment.ts';
 import DotMembershipAssessment from './DotMembershipAssessment.ts';
 import ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import VerifiedDerivationRecord from './VerifiedDerivationRecord.ts';
@@ -38,6 +41,14 @@ export default class WitnessedFrontierDerivation {
       dotMembership: this.dotMembership,
       liveTips,
     });
+  }
+
+  /** Computes a zero-I/O multi-dimensional support assessment for this witnessed derivation (#1482). */
+  assessSupport(
+    liveTips: ReadonlyMap<string, string> | null,
+    options?: SupportAssessmentOptions,
+  ): DerivationSupportAssessment {
+    return DerivationSupportAssessment.for(this, liveTips, options);
   }
 }
 
