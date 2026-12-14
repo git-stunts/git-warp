@@ -15,10 +15,10 @@ import ConeFoldSession from '../ConeFoldSession.ts';
 import ConeFrontier from '../ConeFrontier.ts';
 import ConeObstruction from '../ConeObstruction.ts';
 import ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
-import { requireIdentity } from '../ConeRecordValidation.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../ConeWriterPosition.ts';
 import type StoredConeBasis from '../StoredConeBasis.ts';
+import { requireLawIdentity } from './HistoricalVerificationStatus.ts';
 import VerifiedDerivationRecord from './VerifiedDerivationRecord.ts';
 
 /** Callback that anchors a stored basis under `refs/warp/<lane>/cone/derivations/<id>`. */
@@ -95,7 +95,7 @@ export default class FrontierDerivationService {
 
   #preparePlan(request: VerifyFrontierRequest): DerivationPlan {
     const admissionLaw = requireSupportedAdmissionLaw(this.#lane, request.admissionLaw);
-    const derivationLaw = requireIdentity(request.derivationLaw ?? this.#store.recordLayout().trim(), 'derivationLaw');
+    const derivationLaw = requireLawIdentity(request.derivationLaw ?? this.#store.recordLayout().trim(), 'derivationLaw');
     const frontier = new Map(request.frontier);
     const strandBase = resolveStrandBase(this.#lane, frontier, request.strandBase);
     const derivationId = request.derivationId === undefined ? null : validateDerivationId(request.derivationId);
