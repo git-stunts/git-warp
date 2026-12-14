@@ -400,7 +400,7 @@ export default class ConeReadExecutor {
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {
     try {
       const capture = await resolveTraversalCapture(run.capture);
-      return capture === null ? await cone.acquireCurrentObservation(this.#acquisitionGuard) : await cone.advanceCaptured(capture);
+      return capture === null ? await cone.acquireCurrentObservation(this.#acquisitionGuard) : await cone.advanceCaptured(capture, this.#acquisitionGuard);
     } catch (error) {
       if (!(error instanceof Error)) { throw error; }
       return readingFailure(error, run.receipt);
@@ -474,7 +474,7 @@ function isZeroDepthTraversal(question: AnswerableQuestion): boolean {
 }
 
 async function retentionBasis(cone: ConeLaneBasis, capture: CapturedConeBasis | null, guard?: AcquisitionAndExtensionGuardOptions) {
-  return capture !== null ? await cone.storedCapture(capture) : await cone.acquireRetainedCurrentObservation(guard);
+  return capture !== null ? await cone.storedCapture(capture, guard) : await cone.acquireRetainedCurrentObservation(guard);
 }
 
 async function resolveTraversalCapture(capture: TraversalCapture | null): Promise<CapturedConeBasis | null> {

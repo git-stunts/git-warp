@@ -13,6 +13,8 @@ import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
+import ConeWriterPosition from '../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import FrontierDerivationService from '../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import HistoricalBasisResolver from '../../../../../src/domain/services/cone/recovery/HistoricalBasisResolver.ts';
 import WitnessedFrontierDerivation from '../../../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
@@ -201,6 +203,36 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
     const vn1 = await drain(await executor.read({ target: { kind: 'verified', derivation: h2 }, observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ }));
     const vnBad = await drain(await executor.read({ target: vTargets[2], observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(vn1.receipt) }));
     expect(vnBad.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+
+    // M-A-4 (R-21): Verified target with ConeFrontier carrying a mismatched ConeWriterPosition.lamport refuses
+    // with continuation-binding-mismatch (both WitnessedFrontierDerivation & VerifiedDerivationRecord) and releases pins,
+    // while matching lamport ConeFrontier continues cleanly!
+    const badLamportFrontier = new ConeFrontier(new Map([['alice', new ConeWriterPosition(a1.sha, 999)]]));
+    const lamInv1 = await drain(await executor.read({
+      target: { kind: 'verified', derivation: h1, expectedFrontier: h1.derivation.frontier },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ,
+    }));
+    const lamBad1 = await drain(await executor.read({
+      target: { kind: 'verified', derivation: h1, expectedFrontier: badLamportFrontier },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: invQ, continuation: nextContinuation(lamInv1.receipt),
+    }));
+    expect(lamBad1.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
+    expect(releasePin).toHaveBeenCalledTimes(2);
+
+    const lamEdge1 = await drain(await executor.read({
+      target: { kind: 'verified', derivation: h1.derivation, expectedFrontier: h1.derivation.frontier },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ,
+    }));
+    const lamOk = await drain(await executor.read({
+      target: { kind: 'verified', derivation: h1.derivation, expectedFrontier: h1.derivation.frontier },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(lamEdge1.receipt),
+    }));
+    expect(lamOk.receipt).toMatchObject({ status: 'completed' });
+    const lamBad2 = await drain(await executor.read({
+      target: { kind: 'verified', derivation: h1.derivation, expectedFrontier: badLamportFrontier },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: edgesQ, continuation: nextContinuation(lamOk.receipt),
+    }));
+    expect(lamBad2.receipt).toMatchObject({ status: 'refused', cause: 'continuation-binding-mismatch' });
 
     // 6. Unknown/expired continuation returns ReadPageRefusal directly from sessions.take.
     const unknownRes = await drain(await executor.read({

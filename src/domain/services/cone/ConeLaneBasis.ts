@@ -1,5 +1,4 @@
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
-import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import type CapturedConeBasis from './CapturedConeBasis.ts';
@@ -15,17 +14,13 @@ import type ConeIngestOutcome from './ConeIngestOutcome.ts';
 import ConeObstruction from './ConeObstruction.ts';
 import ConeReader from './ConeReader.ts';
 import type ConeTipSource from './ConeTipSource.ts';
-import ConeWriterDeletedObstruction from './ConeWriterDeletedObstruction.ts';
 import LaneConeScope from './LaneConeScope.ts';
 import StrandBaseConeScope from './StrandBaseConeScope.ts';
 import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
 import type { AcquisitionAndExtensionGuardOptions } from './recovery/AcquisitionAndExtensionGuard.ts';
+import CapturedWorldlineAcquirer from './recovery/CapturedWorldlineAcquirer.ts';
 import CurrentObservationAcquirer from './recovery/CurrentObservationAcquirer.ts';
-import {
-  firstMissingFrontierWriter,
-  firstMissingTipWriter,
-} from './recovery/CurrentObservationDeltaFold.ts';
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
@@ -47,18 +42,15 @@ export default class ConeLaneBasis {
   readonly lane: string;
   readonly reader: ConeReader;
   readonly #store: ConeRecordStorePort;
-  readonly #feed: ConePatchFeedPort;
-  readonly #scope: ConeBasisScope;
   readonly #ingest: ConeIngest;
   readonly #acquirer: CurrentObservationAcquirer;
+  readonly #captured: CapturedWorldlineAcquirer | null;
   readonly #head: ConeBasisHead;
 
   constructor(options: ConePorts & { readonly scope: ConeBasisScope }) {
     this.lane = options.scope.head.lane;
     this.reader = new ConeReader(options.store);
     this.#store = options.store;
-    this.#feed = options.feed;
-    this.#scope = options.scope;
     this.#head = options.scope.head;
     const shared = {
       store: options.store, feed: options.feed, scope: options.scope,
@@ -66,6 +58,12 @@ export default class ConeLaneBasis {
     };
     this.#ingest = new ConeIngest(shared);
     this.#acquirer = new CurrentObservationAcquirer(shared);
+    this.#captured = options.scope instanceof LaneConeScope
+      ? new CapturedWorldlineAcquirer({
+        lane: this.lane, store: options.store, feed: options.feed,
+        ...(options.admission === undefined ? {} : { admission: options.admission }),
+      })
+      : null;
     Object.freeze(this);
   }
 
@@ -116,60 +114,25 @@ export default class ConeLaneBasis {
   }
 
   /** Stores the exact authorized basis for custody even if its publication lost a race. */
-  async storedCapture(capture: CapturedConeBasis): Promise<StoredConeBasis | ConeObstruction> {
-    const basis = await this.advanceCaptured(capture);
+  async storedCapture(
+    capture: CapturedConeBasis,
+    options?: AcquisitionAndExtensionGuardOptions,
+  ): Promise<StoredConeBasis | ConeObstruction> {
+    if (this.#captured !== null) {
+      return await this.#captured.acquireStored(capture, options);
+    }
+    const basis = await this.#ingest.advanceCaptured(capture);
     return basis instanceof ConeObstruction ? basis : await this.#store.storeBasis(basis);
   }
 
-  /** Advances to a traversal's captured metadata without refreshing its tips; refuses worldline writer deletion or rollback (#1484). */
-  async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
-    const obstructed = await this.#capturedWorldlineObstruction(capture);
-    if (obstructed !== null) {
-      return obstructed;
-    }
-    return await this.#ingest.advanceCaptured(capture);
-  }
-
-  async #capturedWorldlineObstruction(capture: CapturedConeBasis): Promise<ConeObstruction | null> {
-    if (!(this.#scope instanceof LaneConeScope)) {
-      return null;
-    }
-    const tips = capture.writerTips();
-    const liveTips = await this.#feed.writerTips(this.lane);
-    const seed = await this.#readCapturedSeed(capture.seedRevision);
-    const missing = missingCapturedWriter(seed, tips, liveTips);
-    if (missing !== null) {
-      return new ConeWriterDeletedObstruction(this.lane, missing);
-    }
-    return await this.#capturedWorldlineDiverged(seed, tips, liveTips);
-  }
-
-  async #readCapturedSeed(seedRevision: string | null): Promise<StoredConeBasis | null> {
-    return seedRevision === null ? null : await this.#store.readBasisAt(this.#head, seedRevision);
-  }
-
-  async #capturedWorldlineDiverged(
-    seed: StoredConeBasis | null,
-    tips: ReadonlyMap<string, string>,
-    liveTips: ReadonlyMap<string, string>,
-  ): Promise<ConeObstruction | null> {
-    const fromSeed = seed === null ? null : await this.#verifyTipRanges(seedAdvanceRanges(seed, tips));
-    return fromSeed ?? await this.#verifyTipRanges(tipAdvanceRanges(tips, liveTips));
-  }
-
-  async #verifyTipRanges(
-    ranges: readonly { readonly writerId: string; readonly fromSha: string; readonly toSha: string }[],
-  ): Promise<ConeObstruction | null> {
-    for (const range of ranges) {
-      const diverged = await this.#feed.verifyAncestry(this.lane, range.writerId, {
-        fromSha: range.fromSha,
-        toSha: range.toSha,
-      });
-      if (diverged !== null) {
-        return diverged;
-      }
-    }
-    return null;
+  /** Advances to a traversal's captured metadata without refreshing its tips; witnesses and guards worldline captures (#1484). */
+  async advanceCaptured(
+    capture: CapturedConeBasis,
+    options?: AcquisitionAndExtensionGuardOptions,
+  ): Promise<ConeBasis | ConeObstruction> {
+    return this.#captured !== null
+      ? await this.#captured.acquire(capture, options)
+      : await this.#ingest.advanceCaptured(capture);
   }
 
   /**
@@ -281,43 +244,4 @@ function publishedBasis(outcome: ConeIngestOutcome): StoredConeBasis | null {
 /** Only the ports and admission of `options`, without the caller's scope fields. */
 function portsOf(options: ConePorts): ConePorts {
   return { store: options.store, feed: options.feed, ...(options.admission === undefined ? {} : { admission: options.admission }) };
-}
-
-function missingCapturedWriter(
-  seed: StoredConeBasis | null,
-  tips: ReadonlyMap<string, string>,
-  liveTips: ReadonlyMap<string, string>,
-): string | null {
-  return firstMissingFrontierWriter(seed?.basis.frontier, tips) ?? firstMissingTipWriter(tips, liveTips);
-}
-
-type CapturedAncestryRange = Readonly<{
-  readonly writerId: string;
-  readonly fromSha: string;
-  readonly toSha: string;
-}>;
-
-function seedAdvanceRanges(seed: StoredConeBasis, tips: ReadonlyMap<string, string>): readonly CapturedAncestryRange[] {
-  const ranges: CapturedAncestryRange[] = [];
-  for (const [writerId, pos] of seed.basis.frontier.entries()) {
-    const capturedSha = tips.get(writerId);
-    if (capturedSha !== undefined && capturedSha !== pos.sha) {
-      ranges.push({ writerId, fromSha: pos.sha, toSha: capturedSha });
-    }
-  }
-  return ranges;
-}
-
-function tipAdvanceRanges(
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
-): readonly CapturedAncestryRange[] {
-  const ranges: CapturedAncestryRange[] = [];
-  for (const [writerId, beforeSha] of before) {
-    const afterSha = after.get(writerId);
-    if (afterSha !== undefined && afterSha !== beforeSha) {
-      ranges.push({ writerId, fromSha: beforeSha, toSha: afterSha });
-    }
-  }
-  return ranges.sort((left, right) => compareStrings(left.writerId, right.writerId));
 }

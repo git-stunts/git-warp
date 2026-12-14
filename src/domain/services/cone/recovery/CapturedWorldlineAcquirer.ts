@@ -1,0 +1,190 @@
+import ConeRecordError from '../../../errors/ConeRecordError.ts';
+import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
+import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
+import ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
+import type CapturedConeBasis from '../CapturedConeBasis.ts';
+import ConeBasis from '../ConeBasis.ts';
+import ConeBasisHead from '../ConeBasisHead.ts';
+import ConeCapturedBasisObstruction from '../ConeCapturedBasisObstruction.ts';
+import ConeFrontier from '../ConeFrontier.ts';
+import ConeObstruction from '../ConeObstruction.ts';
+import ConeOwnedReferenceObstruction from '../ConeOwnedReferenceObstruction.ts';
+import ConeWriterDeletedObstruction from '../ConeWriterDeletedObstruction.ts';
+import type StoredConeBasis from '../StoredConeBasis.ts';
+import AcquisitionAndExtensionGuard, { type AcquisitionAndExtensionGuardOptions } from './AcquisitionAndExtensionGuard.ts';
+import { E_DERIVATION_CAUSAL_GAP } from './CausalClosureWitness.ts';
+import {
+  type DeltaFoldContext,
+  firstMissingFrontierWriter,
+  firstMissingTipWriter,
+  foldAndWitnessStoredDelta,
+} from './CurrentObservationDeltaFold.ts';
+import DerivationSupportAssessment from './DerivationSupportAssessment.ts';
+import { E_DERIVATION_DOT_MISSING_EVIDENCE, E_DERIVATION_DOT_REFUTED } from './DotMembershipAssessment.ts';
+import FrontierDerivationService from './FrontierDerivationService.ts';
+import {
+  frontierDominatesAndAdvances,
+  verifyKnownFrontierAncestry,
+  verifyTipAdvanceAncestry,
+} from './SeededStoredDeltaWitness.ts';
+import type WitnessedFrontierDerivation from './WitnessedFrontierDerivation.ts';
+
+const E_CONE_REBUILD_FRONTIER = 'E_CONE_REBUILD_FRONTIER';
+
+/** Constructor fields for `CapturedWorldlineAcquirer` (#1484). */
+export type CapturedWorldlineAcquirerOptions = Readonly<{
+  readonly lane: string;
+  readonly store: ConeRecordStorePort;
+  readonly feed: ConePatchFeedPort;
+  readonly admission?: ReferenceAdmissionPolicy;
+}>;
+
+type DerivedCapturedBasis = Readonly<{
+  readonly basis: ConeBasis;
+  readonly stored: StoredConeBasis | null;
+  readonly witness: WitnessedFrontierDerivation | null;
+}>;
+
+type CapturedTopology = Readonly<{
+  readonly seed: StoredConeBasis | null;
+  readonly tips: ReadonlyMap<string, string>;
+  readonly liveTips: ReadonlyMap<string, string>;
+}>;
+
+type CapturedDeriveArgs = Readonly<{
+  readonly guard: AcquisitionAndExtensionGuard;
+  readonly ctx: DeltaFoldContext;
+  readonly seed: StoredConeBasis | null;
+  readonly tips: ReadonlyMap<string, string>;
+}>;
+
+/**
+ * Acquires, witnesses, and safely promotes a worldline traversal's captured
+ * frontier under `AcquisitionAndExtensionGuard`, verifying writer deletion,
+ * fast-forward ancestry, causal closure, and exact dot membership before any
+ * `cone/head` publication (#1484).
+ */
+export default class CapturedWorldlineAcquirer {
+  readonly #lane: string;
+  readonly #head: ConeBasisHead;
+  readonly #store: ConeRecordStorePort;
+  readonly #feed: ConePatchFeedPort;
+  readonly #admission: ReferenceAdmissionPolicy;
+  readonly #derivation: FrontierDerivationService;
+
+  constructor(options: CapturedWorldlineAcquirerOptions) {
+    this.#lane = options.lane;
+    this.#head = ConeBasisHead.forLane(options.lane);
+    this.#store = options.store;
+    this.#feed = options.feed;
+    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#derivation = new FrontierDerivationService({
+      lane: options.lane, store: options.store, feed: options.feed, admission: this.#admission,
+    });
+    Object.freeze(this);
+  }
+
+  /** Acquires and certifies the captured worldline basis under `options` guard bounds. */
+  async acquire(capture: CapturedConeBasis, options?: AcquisitionAndExtensionGuardOptions): Promise<ConeBasis | ConeObstruction> {
+    const acquired = await this.#acquireInternal(capture, options);
+    return acquired instanceof ConeObstruction ? acquired : acquired.basis;
+  }
+
+  /** Acquires, certifies, and ensures immutable storage of the captured worldline basis. */
+  async acquireStored(capture: CapturedConeBasis, options?: AcquisitionAndExtensionGuardOptions): Promise<StoredConeBasis | ConeObstruction> {
+    const acquired = await this.#acquireInternal(capture, options);
+    return acquired instanceof ConeObstruction ? acquired : (acquired.stored ?? await this.#store.storeBasis(acquired.basis));
+  }
+
+  async #acquireInternal(capture: CapturedConeBasis, options?: AcquisitionAndExtensionGuardOptions): Promise<DerivedCapturedBasis | ConeObstruction> {
+    const guard = new AcquisitionAndExtensionGuard(options);
+    const meteredFeed = guard.meterFeed(this.#feed);
+    const ctx: DeltaFoldContext = { lane: this.#lane, store: this.#store, meteredFeed, admission: this.#admission };
+    const tips = capture.writerTips();
+    const liveTips = await meteredFeed.writerTips(this.#lane);
+    guard.chargeRefScan(liveTips.size);
+    const seed = await this.#readValidatedSeed(capture.seedRevision);
+    if (seed instanceof ConeObstruction) { return seed; }
+    const obstructed = await this.#checkTopology(ctx, { seed, tips, liveTips });
+    if (obstructed !== null) { return obstructed; }
+    return await this.#deriveAndPromote({ guard, ctx, seed, tips });
+  }
+
+  async #readValidatedSeed(seedRevision: string | null): Promise<StoredConeBasis | null | ConeObstruction> {
+    if (seedRevision === null) { return null; }
+    const seed = await this.#store.readBasisAt(this.#head, seedRevision);
+    if (!seed.basis.ownedReferences.holdsOwnedFacts) { return seed; }
+    const refusal = this.#admission.markObstruction(`cone basis ${this.#head.ref()}`);
+    return refusal === null ? seed : new ConeOwnedReferenceObstruction(refusal);
+  }
+
+  async #checkTopology(ctx: DeltaFoldContext, state: CapturedTopology): Promise<ConeObstruction | null> {
+    const missing = missingCapturedWriter(state);
+    if (missing !== null) { return new ConeWriterDeletedObstruction(this.#lane, missing); }
+    const fromSeed = state.seed === null
+      ? null
+      : await verifyKnownFrontierAncestry(ctx, {
+        activeFrontier: ConeFrontier.empty(), knownFrontiers: [state.seed.basis.frontier], tipsBefore: state.tips,
+      });
+    return fromSeed ?? await verifyTipAdvanceAncestry(ctx, state.tips, state.liveTips);
+  }
+
+  async #deriveAndPromote(args: CapturedDeriveArgs): Promise<DerivedCapturedBasis | ConeObstruction> {
+    const derived = await this.#deriveCaptured(args);
+    if (derived instanceof ConeObstruction) { return derived; }
+    if (derived.witness !== null) { assertCapturedWitnessSupported(this.#lane, derived.witness, args.tips); }
+    await this.#publishBestEffort(derived.basis);
+    return derived;
+  }
+
+  async #deriveCaptured(args: CapturedDeriveArgs): Promise<DerivedCapturedBasis | ConeObstruction> {
+    try {
+      return args.seed !== null
+        ? await this.#deriveFromSeed(args.ctx, args.seed, args.tips)
+        : await this.#deriveFromEmpty(args.guard, args.tips);
+    } catch (error) {
+      if (error instanceof ConeRecordError && error.code === E_CONE_REBUILD_FRONTIER) { return new ConeCapturedBasisObstruction(); }
+      throw error;
+    }
+  }
+
+  async #deriveFromSeed(ctx: DeltaFoldContext, seed: StoredConeBasis, tips: ReadonlyMap<string, string>): Promise<DerivedCapturedBasis | ConeObstruction> {
+    const folded = await foldAndWitnessStoredDelta(ctx, seed, tips);
+    if (folded instanceof ConeObstruction) { return folded; }
+    return { basis: folded.basis, stored: folded.stored, witness: folded.seed?.witness ?? null };
+  }
+
+  async #deriveFromEmpty(guard: AcquisitionAndExtensionGuard, tips: ReadonlyMap<string, string>): Promise<DerivedCapturedBasis | ConeObstruction> {
+    if (tips.size === 0) { return { basis: ConeBasis.empty(), stored: null, witness: null }; }
+    const verified = await this.#derivation.verifyWitnessedFrontier({ frontier: tips, budget: guard.recoveryBudgetOptions() });
+    return verified instanceof ConeObstruction
+      ? verified
+      : { basis: verified.derivation.basis, stored: verified.derivation.stored, witness: verified };
+  }
+
+  async #publishBestEffort(basis: ConeBasis): Promise<void> {
+    if (basis.frontier.writerCount === 0) { return; }
+    const currentHead = await this.#store.readBasis(this.#head);
+    if (currentHead === null || frontierDominatesAndAdvances(basis.frontier, currentHead.basis.frontier)) {
+      await this.#store.publishBasis(this.#head, basis, currentHead);
+    }
+  }
+}
+
+function missingCapturedWriter(state: CapturedTopology): string | null {
+  return firstMissingFrontierWriter(state.seed?.basis.frontier, state.tips)
+    ?? firstMissingTipWriter(state.tips, state.liveTips);
+}
+
+function assertCapturedWitnessSupported(lane: string, witness: WitnessedFrontierDerivation, tips: ReadonlyMap<string, string>): void {
+  const assessment = DerivationSupportAssessment.for(witness, tips);
+  if (assessment.dotMembership === 'positively-refuted') {
+    throw new ConeRecordError('Captured worldline derivation has a positively refuted dot observation', { code: E_DERIVATION_DOT_REFUTED, context: { lane } });
+  }
+  if (assessment.causalClosure === 'torn-causal-gap') {
+    throw new ConeRecordError('Captured worldline derivation has a torn causal gap', { code: E_DERIVATION_CAUSAL_GAP, context: { lane } });
+  }
+  if (assessment.dotMembership === 'missing-evidence') {
+    throw new ConeRecordError('Captured worldline derivation lacks historical dot evidence', { code: E_DERIVATION_DOT_MISSING_EVIDENCE, context: { lane } });
+  }
+}

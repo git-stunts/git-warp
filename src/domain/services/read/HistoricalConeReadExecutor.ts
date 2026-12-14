@@ -121,7 +121,7 @@ export default class HistoricalConeReadExecutor {
     const targetKey = canonicalHistoricalTargetKey(asked.target);
     this.#requestTargets.set(request, targetKey);
     const receipt = new ObservationReceipts(request);
-    const resumed = await this.#resumed(asked.continuation ?? null, request, targetKey);
+    const resumed = await this.#resumed(asked.continuation ?? null, { request, target: asked.target, targetKey });
     if (resumed instanceof ReadPageRefusal) {
       return new OpticObservation(receipt.refused(resumed.cause, resumed.spent), onSettled);
     }
@@ -158,8 +158,7 @@ export default class HistoricalConeReadExecutor {
 
   async #resumed(
     continuation: PageContinuation | null,
-    request: WarpReadRequest,
-    targetKey: string,
+    binding: Readonly<{ readonly request: WarpReadRequest; readonly target: HistoricalReadTarget; readonly targetKey: string }>,
   ): Promise<ReadPageSession | ReadPageRefusal | null> {
     if (continuation === null) {
       return null;
@@ -168,11 +167,20 @@ export default class HistoricalConeReadExecutor {
     if (session instanceof ReadPageRefusal) {
       return session;
     }
-    if (session.binds(request) && this.#requestTargets.get(session.request) === targetKey) {
+    if (this.#bindsSession(session, binding)) {
       return session;
     }
     await session.releasePin(this.#sessions);
     return new ReadPageRefusal('continuation-binding-mismatch', session.spent);
+  }
+
+  #bindsSession(
+    session: ReadPageSession,
+    binding: Readonly<{ readonly request: WarpReadRequest; readonly target: HistoricalReadTarget; readonly targetKey: string }>,
+  ): boolean {
+    return session.binds(binding.request)
+      && this.#requestTargets.get(session.request) === binding.targetKey
+      && verifiedTargetFrontierMatches(binding.target);
   }
 
   async #grantPage(
@@ -396,6 +404,16 @@ function canonicalFrontierKey(expected?: ConeFrontier | ReadonlyMap<string, stri
       .sort(([left], [right]) => compareStrings(left, right))
       .map(([writer, sha]) => `${framePart(writer)}=${framePart(sha)}`);
   return `set:${pairs.join(',')}`;
+}
+
+function verifiedTargetFrontierMatches(target: HistoricalReadTarget): boolean {
+  if (target.kind !== 'verified' || !(target.expectedFrontier instanceof ConeFrontier)) {
+    return true;
+  }
+  const record = target.derivation instanceof WitnessedFrontierDerivation
+    ? target.derivation.derivation
+    : target.derivation;
+  return target.expectedFrontier.equals(record.frontier);
 }
 
 function framePart(value: string): string {

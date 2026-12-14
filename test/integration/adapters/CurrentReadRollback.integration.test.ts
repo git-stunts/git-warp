@@ -18,13 +18,17 @@ import WarpTraversalReadGrant from '../../../src/domain/api/WarpTraversalReadGra
 import PatchEntry from '../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import { E_INVALID_WRITER_REF_NAMESPACE } from '../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
+import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../src/domain/errors/RecoveryBudgetError.ts';
 import SyncError from '../../../src/domain/errors/SyncError.ts';
 import CapturedConeBasis from '../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
+import { E_DERIVATION_CAUSAL_GAP } from '../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
+import { E_DERIVATION_DOT_REFUTED } from '../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
 import ConeReadExecutor from '../../../src/domain/services/read/ConeReadExecutor.ts';
 import Patch from '../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
+import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
 import { buildStrandRef, buildStrandWritersPrefix, buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import captureGitStrandTraversal from '../../../src/infrastructure/adapters/captureGitStrandTraversal.ts';
 import { CborPatchJournalAdapter } from '../../../src/infrastructure/adapters/CborPatchJournalAdapter.ts';
@@ -253,6 +257,63 @@ describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 
     expect((await drain(await exec3.read({
       observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture3, PageSize.of(2)),
     }))).receipt).toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+    expect(await r3.store.readBasis(ConeBasisHead.forLane(LANE))).toBeNull();
+  }, CASE_TIMEOUT_MS);
+
+  it('graduates real-Git Round 7 probes (M-A-1 causal gap, M-A-2 refuted dot, M-A-3 guard budget on worldline TraversalQuestion)', async () => {
+    const crypto = new NodeCryptoAdapter();
+    const aperture = TraversalAperture.of({ origin: 'n1', maxDepth: 1 });
+    const travGrant = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture });
+
+    // M-A-1: Worldline TraversalQuestion over causally gapped history fails closed without publishing cone/head or poisoning NodeQuestion.
+    const r1 = await createRepo();
+    await appendPatch(r1, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await appendPatch(r1, new Patch({ writer: 'bob', lamport: 2, context: { alice: 2, bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
+    const cone1 = ConeLaneBasis.ofLane({ lane: LANE, store: r1.store, feed: r1.feed });
+    const trav1 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(travGrant), cone: async () => cone1,
+      captureTraversal: async () => await CapturedConeBasis.of(crypto, LANE, { seedRevision: null, tips: await r1.feed.writerTips(LANE) }),
+    });
+    expect((await drain(await trav1.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_DERIVATION_CAUSAL_GAP, records: 0, bytes: 0 });
+    expect(await r1.store.readBasis(ConeBasisHead.forLane(LANE))).toBeNull();
+    const node1 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(GRANT), cone: async () => cone1, acquisitionGuard: { maxAttempts: 2 },
+    });
+    expect((await drain(await node1.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: E_DERIVATION_CAUSAL_GAP, records: 0, bytes: 0 });
+
+    // M-A-2: Worldline TraversalQuestion over positively refuted dot fails closed without publishing cone/head or poisoning NodeQuestion.
+    const r2 = await createRepo();
+    await appendPatch(r2, new Patch({ writer: 'alice', lamport: 1, context: { alice: 2 }, ops: [new NodeAdd('n1', new Dot('alice', 2))] }));
+    await appendPatch(r2, new Patch({ writer: 'bob', lamport: 2, context: { alice: 2, bob: 1 }, ops: [new NodeRemove('n1', ['alice:1'])] }));
+    const cone2 = ConeLaneBasis.ofLane({ lane: LANE, store: r2.store, feed: r2.feed });
+    const trav2 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(travGrant), cone: async () => cone2,
+      captureTraversal: async () => await CapturedConeBasis.of(crypto, LANE, { seedRevision: null, tips: await r2.feed.writerTips(LANE) }),
+    });
+    expect((await drain(await trav2.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_DERIVATION_DOT_REFUTED, records: 0, bytes: 0 });
+    expect(await r2.store.readBasis(ConeBasisHead.forLane(LANE))).toBeNull();
+    const node2 = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone2 });
+    expect((await drain(await node2.read({ observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('n1') }))).receipt)
+      .toMatchObject({ status: 'failed', cause: E_DERIVATION_DOT_REFUTED, records: 0, bytes: 0 });
+
+    // M-A-3: Worldline TraversalQuestion enforces AcquisitionAndExtensionGuard maxPatchDecodes and leaves cone/head null.
+    const r3 = await createRepo();
+    await appendPatch(r3, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    await appendPatch(r3, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    const cone3 = ConeLaneBasis.ofLane({ lane: LANE, store: r3.store, feed: r3.feed });
+    const trav3 = new ConeReadExecutor({
+      graph: LANE, access: accessOf(travGrant), cone: async () => cone3,
+      captureTraversal: async () => await CapturedConeBasis.of(crypto, LANE, { seedRevision: null, tips: await r3.feed.writerTips(LANE) }),
+      acquisitionGuard: { maxPatchDecodes: 1 },
+    });
+    expect((await drain(await trav3.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new TraversalQuestion(aperture, PageSize.of(2)),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_RECOVERY_BUDGET_EXHAUSTED, records: 0, bytes: 0 });
     expect(await r3.store.readBasis(ConeBasisHead.forLane(LANE))).toBeNull();
   }, CASE_TIMEOUT_MS);
 });
