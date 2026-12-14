@@ -216,10 +216,17 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     });
     const chain = new Map<string, GraphNode>();
     for await (const node of new GitLogParser().parse(stream)) {
+      if (this.#endsNullRange(range, node)) {
+        break;
+      }
       range.onBeforeTraverse?.();
       chain.set(node.sha, node);
     }
     return chain;
+  }
+
+  #endsNullRange(range: ConePatchRange, node: GraphNode): boolean {
+    return range.fromSha === null && this.#messages.detectKind(node.message) !== 'patch';
   }
 
   /** Walks first parents from the tip; `end` is where the walk stopped. */

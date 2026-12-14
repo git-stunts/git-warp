@@ -165,12 +165,22 @@ describe('GitConePatchFeedAdapter', () => {
     const second = await append('w1', 2, first);
     const third = await append('w1', 3, second);
 
-    // maxPatchDecodes: 1 over 3 pending patches decodes only patch #1 before aborting.
+    // Bounded fromSha !== null: maxPatchDecodes: 1 over 2 pending patches decodes only patch #1 before aborting.
     const reads = vi.spyOn(journal, 'readPatch');
     const metered = new MeteredConePatchFeed(feed, { maxPatchDecodes: 1 });
-    await expect(metered.patchesAfter(LANE, 'w1', { fromSha: null, toSha: third }))
+    await expect(metered.patchesAfter(LANE, 'w1', { fromSha: first, toSha: third }))
       .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
     expect(reads).toHaveBeenCalledTimes(1);
+
+    // Unbounded fromSha === null: maxPatchDecodes: 1 aborts traversal at commit K+1 (2) with 0 wasted payload decodes (#1484 R-31).
+    reads.mockClear();
+    let traversedForNull = 0;
+    const nullMetered = new MeteredConePatchFeed(feed, { maxPatchDecodes: 1 });
+    await expect(nullMetered.patchesAfter(LANE, 'w1', {
+      fromSha: null, toSha: third, onBeforeTraverse: () => { traversedForNull += 1; },
+    })).rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    expect(traversedForNull).toBe(2);
+    expect(reads).toHaveBeenCalledTimes(0);
 
     // Already-exhausted tracker decodes 0 patches.
     reads.mockClear();
@@ -243,6 +253,25 @@ describe('GitConePatchFeedAdapter', () => {
       .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
     expect(reads).not.toHaveBeenCalled();
     expect(zeroTracker.snapshot()).toEqual({ patchDecodes: 0, resurrectionReads: 0, totalPatchReads: 0 });
+
+    // R-31: #chain stops on non-patch anchor before onBeforeTraverse, so K patches atop anchor fit maxPatchDecodes: K and 0-patch anchor fits 0.
+    reads.mockClear();
+    const exactAnchorFeed = new MeteredConePatchFeed(feed, { maxPatchDecodes: 2 });
+    const exactResult = await exactAnchorFeed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: second });
+    expect(exactResult).toBeInstanceOf(ConeWriterPatches);
+    if (exactResult instanceof ConeWriterPatches) {
+      expect(exactResult.entries.map((entry) => entry.patch.lamport)).toEqual([1, 2]);
+    }
+    expect(reads).toHaveBeenCalledTimes(2);
+
+    reads.mockClear();
+    const zeroAnchorFeed = new MeteredConePatchFeed(feed, { maxPatchDecodes: 0 });
+    const anchorOnly = await zeroAnchorFeed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: anchor });
+    expect(anchorOnly).toBeInstanceOf(ConeWriterPatches);
+    if (anchorOnly instanceof ConeWriterPatches) {
+      expect(anchorOnly.entries).toEqual([]);
+    }
+    expect(reads).not.toHaveBeenCalled();
     reads.mockRestore();
   });
 });

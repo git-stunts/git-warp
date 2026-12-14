@@ -50,6 +50,7 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
     range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
     const guardTraverse = range.fromSha === null || range.newestFirstUntil !== undefined;
+    let pendingTraversals = 0;
     return await this.#inner.patchesAfter(lane, writerId, {
       fromSha: range.fromSha,
       toSha: range.toSha,
@@ -57,10 +58,14 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
       onBeforeTraverse: () => {
         range.onBeforeTraverse?.();
         if (guardTraverse) {
-          this.#tracker.assertCanDecode(1, this.#limits);
+          pendingTraversals += 1;
+          this.#tracker.assertCanDecode(pendingTraversals, this.#limits);
         }
       },
       onBeforeDecode: () => {
+        if (pendingTraversals > 0) {
+          pendingTraversals -= 1;
+        }
         range.onBeforeDecode?.();
         this.#tracker.chargeDecodes(1, this.#limits);
       },
