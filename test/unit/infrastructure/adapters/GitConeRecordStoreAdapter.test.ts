@@ -302,6 +302,33 @@ describe('GitConeRecordStoreAdapter', () => {
     expect(blobs).toHaveBeenCalledTimes(3);
   });
 
+  it('refuses a pre-admission layout on live, retained, and strand cone bases before reading records', async () => {
+    const { history, store } = await fixture();
+    const current = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    const entries = await history.readTreeObjectEntries(current?.revision ?? '');
+    const frontierEntry = entries.find((entry) => entry.name === 'frontier');
+    const preAdmissionLayout = CONE_TRIE_LAYOUT.replace(/admission [^\n]+\n$/u, '');
+    expect(preAdmissionLayout).not.toBe(CONE_TRIE_LAYOUT);
+    const legacyLayoutBlob = await history.writeBlob(preAdmissionLayout);
+    const legacyBasisTree = await history.writeTree([
+      `100644 blob ${frontierEntry?.oid ?? ''}\tfrontier`,
+      `100644 blob ${legacyLayoutBlob}\tlayout`,
+    ]);
+    await history.updateRef(HEAD, legacyBasisTree);
+    const strandId = 'a'.repeat(64);
+    const strandBase = ConeBasisHead.forStrandBase(LANE, strandId);
+    const strandHead = ConeBasisHead.forStrand(LANE, strandId);
+    await history.updateRef(strandBase.ref(), legacyBasisTree);
+    await history.updateRef(strandHead.ref(), legacyBasisTree);
+    const retainedEntries = await history.writeTree([`040000 tree ${legacyBasisTree}\t000000000001-${legacyBasisTree}`]);
+    await history.updateRef(`refs/warp/${LANE}/cone/retained`, await history.writeTree([`040000 tree ${retainedEntries}\tr`]));
+
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    await expect(store.readBasis(strandBase)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    await expect(store.readBasis(strandHead)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    await expect(store.readRetainedBases(LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+  });
+
   it('refuses heads of an unknown layout or without a frontier, and surfaces ref failures', async () => {
     const { history, store } = await fixture();
     const failure = vi.spyOn(history, 'compareAndSwapRef').mockRejectedValueOnce(locked());

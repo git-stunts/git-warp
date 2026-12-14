@@ -22,8 +22,9 @@ function fixture() {
   let now = 0;
   const history = new InMemoryGraphAdapter({ clock: { now: () => { now += 1000; return now; } } });
   const assets = new InMemoryBlobStorageAdapter();
+  const codec = new CborCodec();
   const journal = new CborPatchJournalAdapter({
-    assetStorage: assets, cas: new InMemoryGitCasFacade({ history, storage: assets }), codec: new CborCodec(),
+    assetStorage: assets, cas: new InMemoryGitCasFacade({ history, storage: assets }), codec,
     commitReader: history, commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC, graph: LANE,
   });
   const feed = new GitConePatchFeedAdapter({ history, journal, commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC });
@@ -31,7 +32,7 @@ function fixture() {
     patch: new Patch({ writer, lamport, context: {}, ops: [new NodeAdd(`n${lamport}`, new Dot(writer, lamport))] }),
     graph: LANE, writer, targetRef: ref(writer), expectedHead: await history.readRef(ref(writer)), parent, attachments: [],
   })).sha;
-  return { history, journal, feed, append };
+  return { history, journal, feed, append, codec };
 }
 
 async function patchesOf(result: Promise<ConeWriterPatches | ConeWriterDivergedObstruction>): Promise<number[]> {
@@ -100,6 +101,21 @@ describe('GitConePatchFeedAdapter', () => {
     const message = (await history.getNodeInfo(first)).message;
     const merge = await history.commitNode({ message, parents: [first, other] });
     await expect(feed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: merge })).rejects.toMatchObject({ code: 'E_SYNC_PATCH_HISTORY' });
+  });
+
+  it.each([
+    { type: 'NodeAdd', node: 'n1' },
+    { type: 'EdgeAdd', from: 'n1', to: 'n2', label: 'relates' },
+  ])('refuses a decoded $type with a foreign dot', async (op) => {
+    const { codec, feed, append } = fixture();
+    const tip = await append('w1', 1, null);
+    vi.spyOn(codec, 'decode').mockReturnValueOnce({
+      schema: 2, writer: 'w1', lamport: 1, context: {},
+      ops: [{ ...op, dot: { writerId: 'w2', counter: 11 } }],
+    });
+
+    await expect(feed.patchesAfter(LANE, 'w1', { fromSha: null, toSha: tip }))
+      .rejects.toMatchObject({ code: 'E_PATCH_FOREIGN_ADD_DOT' });
   });
 
   it('refuses a payload that contradicts its history trailer', async () => {

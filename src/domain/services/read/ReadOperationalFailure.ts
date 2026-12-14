@@ -1,6 +1,7 @@
 import UnprovenAdmissionError from '../../errors/UnprovenAdmissionError.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../errors/ConeStoreUnavailableError.ts';
+import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../errors/PersistenceError.ts';
 import StrandError from '../../errors/StrandError.ts';
 import SyncError from '../../errors/SyncError.ts';
@@ -28,11 +29,17 @@ const HISTORY_FAILURES: ReadonlySet<string> = new Set(['E_SYNC_PATCH_HISTORY']);
  */
 export default function readOperationalFailure(error: Error, phase: 'opening' | 'reading'): string | null {
   if (!(error instanceof WarpError)) { return null; }
-  if (error instanceof ConeStoreUnavailableError || error instanceof UnprovenAdmissionError) {
+  if (isDirectOperationalFailure(error)) {
     return error.code;
   }
   const codes = failureCodes(error);
   return codes === null ? substrateFailure(error, phase) : codeIn(error, codes);
+}
+
+function isDirectOperationalFailure(error: WarpError): boolean {
+  return error instanceof ConeStoreUnavailableError
+    || error instanceof UnprovenAdmissionError
+    || error instanceof DerivedBasisRebuildRequiredError;
 }
 
 function failureCodes(error: WarpError): ReadonlySet<string> | null {

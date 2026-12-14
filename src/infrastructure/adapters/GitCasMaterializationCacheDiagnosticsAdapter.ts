@@ -166,6 +166,7 @@ implements MaterializationCacheDiagnosticsPort {
         handle: members.descriptor,
         maxBytes: MATERIALIZATION_DESCRIPTOR_MAX_BYTES,
       })),
+      bundle.toString(),
     );
     const expectedKey = await this.#cacheKeys.forCoordinate(descriptor.coordinate);
     if (descriptor.laneName !== this.#laneName || expectedKey !== entry.key) {

@@ -13,7 +13,6 @@ import {
 } from '../../../src/domain/services/state/CheckpointSerializer.ts';
 import { computeStateHash } from '../../../src/domain/services/state/StateSerializer.ts';
 import { createCheckpointEnvelope } from '../../../src/domain/services/state/checkpointCreate.ts';
-import { loadCheckpoint } from '../../../src/domain/services/state/checkpointLoad.ts';
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../../src/domain/services/state/checkpointHelpers.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import defaultCodec from '../../../src/infrastructure/codecs/CborCodec.ts';
@@ -115,7 +114,6 @@ describe('checkpoint schema upgrade script boundary', () => {
       persistence,
       graphName,
       dryRun: true,
-      crypto,
       ...migrationStorage,
     });
 
@@ -125,37 +123,16 @@ describe('checkpoint schema upgrade script boundary', () => {
     expect(await persistence.readRef(checkpointRef)).toBe(retiredCheckpointSha);
   });
 
-  it('writes a current checkpoint and updates the checkpoint ref after verification', async () => {
+  it('refuses to publish retired checkpoint contents without verified authoritative replay', async () => {
     const persistence = new InMemoryGraphAdapter();
     const migrationStorage = createCheckpointMigrationStorage(persistence);
     const retiredCheckpointSha = await writeRetiredCheckpoint({
-      persistence,
-      state: buildState(),
-      includeIndex: true,
+      persistence, state: buildState(), includeIndex: true,
     });
 
-    const result = await upgradeCheckpointSchema({
-      persistence,
-      graphName,
-      crypto,
-      ...migrationStorage,
-    });
-
-    expect(result.status).toBe('upgraded');
-    expect(result.previousCheckpointSha).toBe(retiredCheckpointSha);
-    expect(result.upgradedCheckpointSha).not.toBe(retiredCheckpointSha);
-    expect(await persistence.readRef(checkpointRef)).toBe(result.upgradedCheckpointSha);
-
-    const upgradedSha = result.upgradedCheckpointSha;
-    expect(upgradedSha).not.toBeNull();
-    if (upgradedSha === null) {
-      throw new Error('Expected upgraded checkpoint SHA');
-    }
-    const loaded = await loadCheckpoint(migrationStorage.checkpointStore, upgradedSha);
-    expect(loaded.schema).toBe(CURRENT_CHECKPOINT_SCHEMA);
-    expect(loaded.state.nodeAlive.contains('node:a')).toBe(true);
-    expect(loaded.indexShardHandles).toBeNull();
-    expect(loaded.indexRoot).toBeNull();
+    await expect(upgradeCheckpointSchema({ persistence, graphName, ...migrationStorage }))
+      .rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    expect(await persistence.readRef(checkpointRef)).toBe(retiredCheckpointSha);
   });
 
   it('does not move the checkpoint ref when the retired payload is incomplete', async () => {
@@ -170,58 +147,34 @@ describe('checkpoint schema upgrade script boundary', () => {
     await expect(upgradeCheckpointSchema({
       persistence,
       graphName,
-      crypto,
       ...migrationStorage,
     })).rejects.toThrow(CheckpointSchemaUpgradeError);
     expect(await persistence.readRef(checkpointRef)).toBe(retiredCheckpointSha);
   });
 
-  it('republishes schema-5 state without copying its derived pointer-backed index', async () => {
+  it('sends the covered frontier to verified replay instead of copying the legacy index or state', async () => {
     const persistence = new InMemoryGraphAdapter();
     const migrationStorage = createCheckpointMigrationStorage(persistence);
-    const indexBytes = new Uint8Array([9, 8, 7, 6]);
-    const supportSha = await persistence.commitNode({ message: 'support', parents: [] });
     const legacyCheckpointSha = await writeLegacyCurrentCheckpoint({
-      persistence,
-      assetStorage: migrationStorage.assetStorage,
-      state: buildState(),
-      indexBytes,
-      pointerBackedIndex: true,
-      parents: [supportSha],
+      persistence, assetStorage: migrationStorage.assetStorage,
+      state: buildState(), indexBytes: new Uint8Array([9, 8, 7, 6]), pointerBackedIndex: true,
     });
+    const frontier = new Map([['writer-a', makeOid('patch-a')]]);
+    const rebuildCheckpoint = vi.fn(async () => await createCurrentCheckpoint({
+      storage: migrationStorage, graphName, state: createEmptyState(), frontier,
+    }));
 
-    const result = await upgradeCheckpointSchema({
-      persistence,
-      graphName,
-      crypto,
-      ...migrationStorage,
-    });
+    const result = await upgradeCheckpointSchema({ persistence, graphName, rebuildCheckpoint, ...migrationStorage });
 
+    expect(rebuildCheckpoint).toHaveBeenCalledExactlyOnceWith(legacyCheckpointSha, frontier);
     expect(result.status).toBe('upgraded');
-    expect(result.previousCheckpointSha).toBe(legacyCheckpointSha);
-    expect(result.previousSchema).toBe(CURRENT_CHECKPOINT_SCHEMA);
     expect(result.previousStorageVersion).toBe(LEGACY_CHECKPOINT_STORAGE_FORMAT);
     expect(result.currentStorageVersion).toBe(CHECKPOINT_STORAGE_FORMAT);
-
     const upgradedSha = result.upgradedCheckpointSha;
-    if (upgradedSha === null) {
-      throw new Error('Expected upgraded checkpoint SHA');
-    }
-    const metadata = DEFAULT_COMMIT_MESSAGE_CODEC.decodeCheckpoint(
-      await persistence.showNode(upgradedSha),
-    );
-    expect(metadata.checkpointVersion).toBe(CHECKPOINT_STORAGE_FORMAT);
-    expect(metadata.bundleHandle).not.toBeNull();
-    expect((await persistence.getNodeInfo(upgradedSha)).parents).toEqual([supportSha]);
-    expect((await persistence.getNodeInfo(upgradedSha)).parents)
-      .not.toContain(legacyCheckpointSha);
-
+    if (upgradedSha === null) { throw new Error('Expected upgraded checkpoint SHA'); }
     const loaded = await migrationStorage.checkpointStore.loadCheckpoint(upgradedSha);
-    expect(loaded.state.nodeAlive.contains('node:a')).toBe(true);
-    expect(loaded.state.nodeAlive.contains('node:a')).toBe(true);
-    expect(loaded.indexShardHandles).toBeNull();
+    expect(loaded.state.nodeAlive.contains('node:a')).toBe(false);
     expect(loaded.indexRoot).toBeNull();
-    expect(loaded.propertyRoot).toBeNull();
   });
 
   it('dry-runs schema-5 storage migration without moving the checkpoint ref', async () => {
@@ -239,7 +192,6 @@ describe('checkpoint schema upgrade script boundary', () => {
       persistence,
       graphName,
       dryRun: true,
-      crypto,
       ...migrationStorage,
     });
 
@@ -249,38 +201,18 @@ describe('checkpoint schema upgrade script boundary', () => {
     expect(await persistence.readRef(checkpointRef)).toBe(legacyCheckpointSha);
   });
 
-  it('does not overwrite a checkpoint ref advanced during migration', async () => {
+  it('preserves the original checkpoint when verified replay refuses the legacy frontier', async () => {
     const persistence = new InMemoryGraphAdapter();
     const migrationStorage = createCheckpointMigrationStorage(persistence);
     const legacyCheckpointSha = await writeLegacyCurrentCheckpoint({
-      persistence,
-      assetStorage: migrationStorage.assetStorage,
-      state: buildState(),
-      indexBytes: new Uint8Array([2, 4, 6]),
-      pointerBackedIndex: false,
+      persistence, assetStorage: migrationStorage.assetStorage,
+      state: buildState(), indexBytes: new Uint8Array([2, 4, 6]), pointerBackedIndex: false,
     });
-    const readNodeInfo = persistence.getNodeInfo.bind(persistence);
-    let concurrentCheckpointSha: string | null = null;
-    vi.spyOn(persistence, 'getNodeInfo').mockImplementation(async (sha) => {
-      const info = await readNodeInfo(sha);
-      if (sha === legacyCheckpointSha && concurrentCheckpointSha === null) {
-        concurrentCheckpointSha = await persistence.commitNode({
-          message: 'concurrent checkpoint',
-          parents: [],
-        });
-        await persistence.updateRef(checkpointRef, concurrentCheckpointSha);
-      }
-      return info;
-    });
+    const refusal = new Error('Verified replay refused the frontier');
+    const rebuildCheckpoint = vi.fn(async () => { throw refusal; });
 
-    await expect(upgradeCheckpointSchema({
-      persistence,
-      graphName,
-      crypto,
-      ...migrationStorage,
-    })).rejects.toThrow();
-    expect(concurrentCheckpointSha).not.toBeNull();
-    expect(await persistence.readRef(checkpointRef)).toBe(concurrentCheckpointSha);
+    await expect(upgradeCheckpointSchema({ persistence, graphName, rebuildCheckpoint, ...migrationStorage })).rejects.toBe(refusal);
+    expect(await persistence.readRef(checkpointRef)).toBe(legacyCheckpointSha);
   });
 
   it('rejects a checkpoint that declares v19 storage without a bundle handle', async () => {
@@ -295,7 +227,6 @@ describe('checkpoint schema upgrade script boundary', () => {
     await expect(upgradeCheckpointSchema({
       persistence,
       graphName,
-      crypto,
       ...migrationStorage,
     })).rejects.toThrow('has no bundle handle');
     expect(await persistence.readRef(checkpointRef)).toBe(malformedCheckpointSha);
@@ -316,7 +247,6 @@ describe('checkpoint schema upgrade script boundary', () => {
     await expect(upgradeCheckpointSchema({
       persistence,
       graphName,
-      crypto,
       ...migrationStorage,
     })).rejects.toThrow('unsupported storage v999');
     expect(await persistence.readRef(checkpointRef)).toBe(malformedCheckpointSha);
@@ -338,7 +268,6 @@ describe('checkpoint schema upgrade script boundary', () => {
     const result = await upgradeCheckpointSchema({
       persistence,
       graphName,
-      crypto,
       ...migrationStorage,
     });
 
@@ -361,7 +290,6 @@ describe('checkpoint schema upgrade script boundary', () => {
     await expect(upgradeCheckpointSchema({
       persistence,
       graphName,
-      crypto,
       ...migrationStorage,
     })).rejects.toMatchObject({ code: 'E_CHECKPOINT_GRAPH_MISMATCH' });
     expect(await persistence.readRef(checkpointRef)).toBe(foreignCheckpointSha);
