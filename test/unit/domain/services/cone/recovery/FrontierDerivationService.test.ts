@@ -210,16 +210,18 @@ describe('FrontierDerivationService', () => {
       derivationId: 'bad-law',
       admissionLaw: 'legacy-unverified/0',
     })).rejects.toMatchObject({ code: 'E_UNSUPPORTED_ADMISSION_LAW' });
-    await expect(new FrontierDerivationService({
-      lane: LANE,
-      store: legacyStore,
-      feed,
-      anchorDerivation: anchorSpy,
-    }).verifyFrontier({
-      frontier,
-      derivationId: 'empty-derivation-law',
-      derivationLaw: '',
-    })).rejects.toMatchObject({ code: 'E_CONE_RECORD_INVALID' });
+    for (const badDerivationLaw of ['', '   ', ' cone-record-trie/7 ']) {
+      await expect(new FrontierDerivationService({
+        lane: LANE,
+        store: legacyStore,
+        feed,
+        anchorDerivation: anchorSpy,
+      }).verifyFrontier({
+        frontier,
+        derivationId: 'invalid-derivation-law',
+        derivationLaw: badDerivationLaw,
+      })).rejects.toMatchObject({ code: 'E_CONE_RECORD_INVALID' });
+    }
     expect(storeBasisSpy).not.toHaveBeenCalled();
     expect(anchorSpy).not.toHaveBeenCalled();
   });

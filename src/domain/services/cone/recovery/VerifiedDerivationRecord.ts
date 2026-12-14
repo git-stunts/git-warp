@@ -4,9 +4,14 @@ import { validateGraphName } from '../../../utils/RefLayout.ts';
 import type ConeBasis from '../ConeBasis.ts';
 import type ConeFrontier from '../ConeFrontier.ts';
 import type ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
-import { requireCount, requireIdentity } from '../ConeRecordValidation.ts';
+import { requireCount } from '../ConeRecordValidation.ts';
 import type ConeRoot from '../ConeRoot.ts';
 import StoredConeBasis from '../StoredConeBasis.ts';
+import HistoricalVerificationStatus, { requireLawIdentity } from './HistoricalVerificationStatus.ts';
+import LawCompatibility, {
+  type LawCompatibilityRequirements,
+  type LawSupportEvaluation,
+} from './LawCompatibility.ts';
 
 const REVISION_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
 
@@ -36,8 +41,8 @@ export default class VerifiedDerivationRecord {
   constructor(fields: VerifiedDerivationRecordFields) {
     validateGraphName(fields.lane);
     requireStoredBasis(fields.stored);
-    requireIdentity(fields.admissionLaw, 'admissionLaw');
-    requireIdentity(fields.derivationLaw, 'derivationLaw');
+    requireLawIdentity(fields.admissionLaw, 'admissionLaw');
+    requireLawIdentity(fields.derivationLaw, 'derivationLaw');
     requireOptionalRevision(fields.predecessorRevision);
     requireDerivationBinding(fields.lane, fields.derivationId, fields.derivationRef);
     this.lane = fields.lane;
@@ -69,6 +74,24 @@ export default class VerifiedDerivationRecord {
 
   get ownedReferences(): ConeOwnedReferenceMark {
     return this.stored.basis.ownedReferences;
+  }
+
+  /** Historical verification status derived from this record's recorded admission law (#1480). */
+  get historicalVerification(): HistoricalVerificationStatus {
+    return HistoricalVerificationStatus.forRecordedAdmissionLaw(this.admissionLaw);
+  }
+
+  /** Evaluates this record's recorded laws against optional caller-requested laws (#1480). */
+  evaluateLawCompatibility(requirements?: LawCompatibilityRequirements): LawCompatibility {
+    return LawCompatibility.evaluate(this, requirements);
+  }
+
+  /** Evaluates combined historical verification and requested-law support for this record (#1480). */
+  evaluateLawSupport(requirements?: LawCompatibilityRequirements): LawSupportEvaluation {
+    return LawCompatibility.evaluateSupport(
+      this.historicalVerification,
+      this.evaluateLawCompatibility(requirements),
+    );
   }
 }
 
