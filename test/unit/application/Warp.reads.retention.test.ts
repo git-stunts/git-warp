@@ -60,7 +60,7 @@ it('keeps the charged property bytes when custody refuses settlement after deliv
 it('ends a retained read before delivery when its captured basis cannot be stored', async () => {
   const read = await query(await repository(), 2);
   const failure = new ConeStoreUnavailableError('store basis', new Error('unavailable'));
-  const basis = vi.spyOn(ConeLaneBasis.prototype, 'writePremise').mockRejectedValueOnce(failure);
+  const basis = vi.spyOn(ConeLaneBasis.prototype, 'acquireRetainedCurrentObservation').mockRejectedValueOnce(failure);
   expect(await (await read.read()).receipt).toMatchObject({ status: 'failed', cause: failure.code, records: 0 });
   basis.mockResolvedValueOnce(new ConeContendedObstruction('todos', 3));
   expect(await (await read.read()).receipt).toMatchObject({ status: 'failed', records: 0 });

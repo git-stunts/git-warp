@@ -18,6 +18,8 @@ import LaneConeScope from './LaneConeScope.ts';
 import StrandBaseConeScope from './StrandBaseConeScope.ts';
 import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
+import type { AcquisitionAndExtensionGuardOptions } from './recovery/AcquisitionAndExtensionGuard.ts';
+import CurrentObservationAcquirer from './recovery/CurrentObservationAcquirer.ts';
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
@@ -40,6 +42,7 @@ export default class ConeLaneBasis {
   readonly reader: ConeReader;
   readonly #store: ConeRecordStorePort;
   readonly #ingest: ConeIngest;
+  readonly #acquirer: CurrentObservationAcquirer;
   readonly #head: ConeBasisHead;
 
   constructor(options: ConePorts & { readonly scope: ConeBasisScope }) {
@@ -47,10 +50,12 @@ export default class ConeLaneBasis {
     this.reader = new ConeReader(options.store);
     this.#store = options.store;
     this.#head = options.scope.head;
-    this.#ingest = new ConeIngest({
+    const shared = {
       store: options.store, feed: options.feed, scope: options.scope,
       ...(options.admission === undefined ? {} : { admission: options.admission }),
-    });
+    };
+    this.#ingest = new ConeIngest(shared);
+    this.#acquirer = new CurrentObservationAcquirer(shared);
     Object.freeze(this);
   }
 
@@ -85,6 +90,19 @@ export default class ConeLaneBasis {
   /** Advances to the writers' tips and answers the resulting basis. */
   async advance(): Promise<ConeBasis | ConeObstruction> {
     return (await this.refresh()).settled();
+  }
+
+  /** Acquires a certified current-read basis bracketed by two matching monotone passes (`T_1 === T_2`, #1484). */
+  async acquireCurrentObservation(options?: AcquisitionAndExtensionGuardOptions): Promise<ConeBasis | ConeObstruction> {
+    const acquired = await this.#acquirer.acquire(options);
+    return acquired instanceof ConeObstruction ? acquired : acquired.basis;
+  }
+
+  /** Acquires and stores a certified current-read basis for Coordinate retention (#1484). */
+  async acquireRetainedCurrentObservation(
+    options?: AcquisitionAndExtensionGuardOptions,
+  ): Promise<StoredConeBasis | ConeObstruction> {
+    return await this.#acquirer.acquireRetained(options);
   }
 
   /** Stores the exact authorized basis for custody even if its publication lost a race. */

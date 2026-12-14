@@ -1,5 +1,6 @@
 import PatchEntry from '../../domain/artifacts/PatchEntry.ts';
 import type GraphNode from '../../domain/entities/GraphNode.ts';
+import InvalidWriterRefNamespaceError from '../../domain/errors/InvalidWriterRefNamespaceError.ts';
 import SyncError from '../../domain/errors/SyncError.ts';
 import ConeWriterDivergedObstruction from '../../domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../domain/services/cone/ConeWriterPatches.ts';
@@ -62,14 +63,12 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     return await GitConePatchFeedAdapter.writerTips(this.#history, lane);
   }
 
-  /** Lists writer references without opening their patch metadata or payloads. */
+  /** Lists writer references without opening their patch metadata or payloads; refuses malformed/foreign refs (#1484). */
   static async writerTips(history: Pick<ConeFeedHistory, 'readRefTargets'>, lane: string): Promise<ReadonlyMap<string, string>> {
+    const prefix = buildWritersPrefix(lane);
     const tips = new Map<string, string>();
-    for (const [ref, tip] of await history.readRefTargets(buildWritersPrefix(lane))) {
-      const writerId = parseWriterIdFromRef(ref);
-      if (writerId !== null) {
-        tips.set(writerId, tip);
-      }
+    for (const [ref, tip] of await history.readRefTargets(prefix)) {
+      tips.set(requireLaneWriterId({ lane, prefix, ref, tip }), tip);
     }
     return tips;
   }
@@ -177,6 +176,14 @@ function matchesNode(node: NodeInfo, event: EventId, messages: CommitMessageCode
 
 function matchesMessage(message: PatchCommitMessage, lane: string, event: EventId): boolean {
   return message.graph === lane && message.writer === event.writerId && message.lamport === event.lamport;
+}
+
+function requireLaneWriterId(entry: Readonly<{ readonly lane: string; readonly prefix: string; readonly ref: string; readonly tip: string }>): string {
+  const writerId = entry.ref.startsWith(entry.prefix) ? parseWriterIdFromRef(entry.ref) : null;
+  if (writerId === null || entry.tip.length === 0) {
+    throw new InvalidWriterRefNamespaceError(entry.lane, entry.ref);
+  }
+  return writerId;
 }
 
 function historyError(message: string, context: { readonly writerId: string }): SyncError {

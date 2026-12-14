@@ -1,6 +1,6 @@
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
-import { assert, describe, expect, it } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeObstructedError from '../../../../../src/domain/errors/ConeObstructedError.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
@@ -8,7 +8,10 @@ import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmap
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import ConeContendedObstruction from '../../../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
+import ConeWritePremise from '../../../../../src/domain/services/cone/ConeWritePremise.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import ConeObstruction from '../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeWriterDivergedObstruction from '../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
@@ -114,6 +117,28 @@ describe('ConeLaneBasis', () => {
     feed.append('w1', [new NodeAdd('b', new Dot('w1', 2))]);
     feed.diverged.add('w1');
     expect(await cone.advanceObserved()).toBeInstanceOf(ConeWriterDivergedObstruction);
+  });
+
+  it('returns obstructions and contention from writePremise when publication fails, and forwards admission on strand bases', async () => {
+    const { store, feed, cone } = fixture();
+    vi.spyOn(store, 'publishBasis').mockResolvedValue(null);
+    expect(await cone.writePremise()).toBeInstanceOf(ConeContendedObstruction);
+
+    const { feed: f2, cone: c2 } = fixture();
+    f2.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    f2.diverged.add('w1');
+    expect(await c2.writePremise()).toBeInstanceOf(ConeWriterDivergedObstruction);
+
+    const { store: s3, feed: f3, cone: c3 } = fixture();
+    f3.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    expect(await c3.writePremise()).toBeInstanceOf(ConeWritePremise);
+    expect(await c3.writePremise()).toBeInstanceOf(ConeWritePremise);
+
+    const strandBase = ConeLaneBasis.ofStrandBase({
+      store: s3, feed: f3, lane: LANE, strandId: 'a'.repeat(64), baseFrontier: new Map(),
+      admission: ReferenceAdmissionPolicy.CURRENT,
+    });
+    expect(strandBase.lane).toBe(LANE);
   });
 });
 

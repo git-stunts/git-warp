@@ -52,12 +52,12 @@ const ONE_RECORD = 1;
  * its first member. Each present edge is one `OpticEdgeReading`.
  */
 export default class ConeNeighbourhoodPager extends ReadPager<ConeNeighbourhoodCursor> {
-  readonly #cone: ConeLaneBasis;
+  readonly #cone: Pick<ConeLaneBasis, 'reader'>;
   readonly #basis: ConeBasis;
   readonly #subject: string;
   readonly #rule: NeighbourhoodRule;
 
-  constructor(scope: { readonly cone: ConeLaneBasis; readonly basis: ConeBasis; readonly subject: string; readonly rule: NeighbourhoodRule }) {
+  constructor(scope: { readonly cone: Pick<ConeLaneBasis, 'reader'>; readonly basis: ConeBasis; readonly subject: string; readonly rule: NeighbourhoodRule }) {
     super();
     this.#cone = scope.cone;
     this.#basis = scope.basis;

@@ -1,0 +1,539 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ContentAddressableStore from '@git-stunts/git-cas';
+import Plumbing from '@git-stunts/plumbing';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import PatchEntry from '../../../src/domain/artifacts/PatchEntry.ts';
+import Coordinate from '../../../src/domain/api/Coordinate.ts';
+import NodePropertyQuestion from '../../../src/domain/api/NodePropertyQuestion.ts';
+import NodeQuestion from '../../../src/domain/api/NodeQuestion.ts';
+import ObserverIdentity from '../../../src/domain/api/ObserverIdentity.ts';
+import type OpticObservation from '../../../src/domain/api/OpticObservation.ts';
+import Purpose from '../../../src/domain/api/Purpose.ts';
+import ReadBudget from '../../../src/domain/api/ReadBudget.ts';
+import WarpAccessDenied from '../../../src/domain/api/WarpAccessDenied.ts';
+import WarpReadGrant from '../../../src/domain/api/WarpReadGrant.ts';
+import { Dot } from '../../../src/domain/crdt/Dot.ts';
+import { E_HISTORICAL_BASIS_UNAVAILABLE } from '../../../src/domain/errors/HistoricalBasisUnavailableError.ts';
+import { E_INVALID_WRITER_REF_NAMESPACE } from '../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
+import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../src/domain/errors/RecoveryBudgetError.ts';
+import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
+import type ConeRecoveryObstruction from '../../../src/domain/services/cone/ConeRecoveryObstruction.ts';
+import { E_WRITER_REF_DELETED } from '../../../src/domain/services/cone/ConeWriterDeletedObstruction.ts';
+import type ConeWriterDivergedObstruction from '../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
+import ConeWriterPatches from '../../../src/domain/services/cone/ConeWriterPatches.ts';
+import { E_DERIVATION_DOT_REFUTED } from '../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
+import FrontierDerivationService from '../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
+import HistoricalBasisResolver from '../../../src/domain/services/cone/recovery/HistoricalBasisResolver.ts';
+import WitnessedFrontierDerivation from '../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
+import ObservationAttemptId from '../../../src/domain/services/custody/ObservationAttemptId.ts';
+import ObservationBindings from '../../../src/domain/services/custody/ObservationBindings.ts';
+import ObservationBudget from '../../../src/domain/services/custody/ObservationBudget.ts';
+import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
+import ObservationDependencyClaim from '../../../src/domain/services/custody/ObservationDependencyClaim.ts';
+import ObservationDigest from '../../../src/domain/services/custody/ObservationDigest.ts';
+import ObservationPreparation from '../../../src/domain/services/custody/ObservationPreparation.ts';
+import ObservationQuestion from '../../../src/domain/services/custody/ObservationQuestion.ts';
+import ObservationRecord from '../../../src/domain/services/custody/ObservationRecord.ts';
+import ObservationUnavailable from '../../../src/domain/services/custody/ObservationUnavailable.ts';
+import ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
+import ConeReadExecutor from '../../../src/domain/services/read/ConeReadExecutor.ts';
+import HistoricalConeReadExecutor from '../../../src/domain/services/read/HistoricalConeReadExecutor.ts';
+import ObservedWriteFrontier from '../../../src/domain/types/ObservedWriteFrontier.ts';
+import ObservedWriterHead from '../../../src/domain/types/ObservedWriterHead.ts';
+import Patch from '../../../src/domain/types/Patch.ts';
+import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
+import NodePropSet from '../../../src/domain/types/ops/NodePropSet.ts';
+import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
+import type { EventId } from '../../../src/domain/utils/EventId.ts';
+import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
+import { CborPatchJournalAdapter } from '../../../src/infrastructure/adapters/CborPatchJournalAdapter.ts';
+import GitCasAssetStorageAdapter from '../../../src/infrastructure/adapters/GitCasAssetStorageAdapter.ts';
+import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
+import GitConeRecordStoreAdapter from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
+import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import SubstrateVersionGate from '../../../src/infrastructure/adapters/SubstrateVersionGate.ts';
+import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
+import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
+import ConePatchFeedPort from '../../../src/ports/ConePatchFeedPort.ts';
+import WarpAccessPort from '../../../src/ports/WarpAccessPort.ts';
+import SeededRandomPort from '../../helpers/SeededRandomPort.ts';
+
+const LANE = 'events';
+const CASE_TIMEOUT_MS = 120_000;
+const OBSERVER = ObserverIdentity.of('person', 'reader');
+const PURPOSE = Purpose.of('tasks', 'display', 1);
+const GRANT = new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 16, bytes: 8192, work: 16 }) });
+
+class MeteredRealFeed extends ConePatchFeedPort {
+  readonly #inner: ConePatchFeedPort;
+  tipScans = 0;
+  patchesDecoded = 0;
+  readonly writersQueried: string[] = [];
+  onAfterTipScan: ((scanIndex: number) => Promise<void>) | null = null;
+
+  constructor(inner: ConePatchFeedPort) {
+    super();
+    this.#inner = inner;
+  }
+
+  reset(): void {
+    this.tipScans = 0;
+    this.patchesDecoded = 0;
+    this.writersQueried.length = 0;
+  }
+
+  override async writerTips(lane: string): Promise<ReadonlyMap<string, string>> {
+    this.tipScans += 1;
+    const tips = await this.#inner.writerTips(lane);
+    if (this.onAfterTipScan !== null) {
+      await this.onAfterTipScan(this.tipScans);
+    }
+    return tips;
+  }
+
+  override async patchAt(lane: string, event: EventId): Promise<PatchEntry | ConeRecoveryObstruction> {
+    return await this.#inner.patchAt(lane, event);
+  }
+
+  override async patchesAfter(
+    lane: string,
+    writerId: string,
+    range: { readonly fromSha: string | null; readonly toSha: string },
+  ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
+    this.writersQueried.push(writerId);
+    const result = await this.#inner.patchesAfter(lane, writerId, range);
+    if (result instanceof ConeWriterPatches) {
+      this.patchesDecoded += result.entries.length;
+    }
+    return result;
+  }
+}
+
+type TestRepo = Readonly<{
+  readonly directory: string;
+  readonly history: GitTimelineHistoryAdapter;
+  readonly journal: CborPatchJournalAdapter;
+  readonly store: GitConeRecordStoreAdapter;
+  readonly feed: MeteredRealFeed;
+  readonly close: () => Promise<void>;
+}>;
+
+const openRepos: TestRepo[] = [];
+
+async function disposeRepos(): Promise<void> {
+  for (const repo of openRepos.splice(0)) {
+    await repo.close();
+  }
+}
+
+async function createRepo(): Promise<TestRepo> {
+  const directory = await mkdtemp(join(tmpdir(), 'warp-slice6-'));
+  const plumbing = await Plumbing.createDefault({ cwd: directory });
+  await plumbing.execute({ args: ['init', '--quiet'] });
+  await plumbing.execute({ args: ['config', 'user.email', 'slice6@example.invalid'] });
+  await plumbing.execute({ args: ['config', 'user.name', 'Slice 6'] });
+  const history = new GitTimelineHistoryAdapter({ plumbing });
+  await new SubstrateVersionGate(history, DEFAULT_COMMIT_MESSAGE_CODEC).ensure(LANE);
+  const cas = ContentAddressableStore.createCbor({ plumbing, applicationRefPrefixes: ['refs/warp/'] });
+  const journal = new CborPatchJournalAdapter({
+    assetStorage: new GitCasAssetStorageAdapter({ cas }),
+    cas,
+    codec,
+    commitReader: history,
+    graph: LANE,
+  });
+  const store = new GitConeRecordStoreAdapter({ history, codec, random: new SeededRandomPort() });
+  const rawFeed = new GitConePatchFeedAdapter({ history, journal, commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC });
+  const feed = new MeteredRealFeed(rawFeed);
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) { return; }
+    closed = true;
+    try { await history.close(); } finally { await rm(directory, { recursive: true, force: true }); }
+  };
+  const repo: TestRepo = Object.freeze({ directory, history, journal, store, feed, close });
+  openRepos.push(repo);
+  return repo;
+}
+
+async function appendPatch(repo: TestRepo, patch: Patch): Promise<PatchEntry> {
+  const targetRef = buildWriterRef(LANE, patch.writer);
+  const head = await repo.history.readRef(targetRef);
+  const published = await repo.journal.appendPatch({
+    patch,
+    graph: LANE,
+    writer: patch.writer,
+    targetRef,
+    expectedHead: head,
+    parent: head,
+    attachments: [],
+  });
+  return new PatchEntry({ sha: published.sha, patch });
+}
+
+function observedFrom(entries: readonly PatchEntry[]): ObservedWriteFrontier {
+  return new ObservedWriteFrontier(
+    LANE,
+    entries.map((entry) => new ObservedWriterHead(entry.patch.writer, entry.sha, entry.patch.lamport)),
+  );
+}
+
+function accessOf(decision: WarpReadGrant | WarpAccessDenied): WarpAccessPort {
+  return new (class extends WarpAccessPort {
+    override authorizeRead(): Promise<WarpReadGrant | WarpAccessDenied> { return Promise.resolve(decision); }
+    override authorizeWrite(): Promise<WarpAccessDenied> { return Promise.resolve(new WarpAccessDenied('read-only')); }
+  })();
+}
+
+async function drain(observation: OpticObservation) {
+  const answers = await Array.fromAsync(observation);
+  const receipt = await observation.receipt;
+  return { answers, receipt };
+}
+
+describe('Current-read acquisition and O(1) historical resolution on real Git (#1484)', () => {
+  afterEach(disposeRepos);
+
+  it('refuses malformed writer-namespace refs with E_INVALID_WRITER_REF_NAMESPACE and zero charges', async () => {
+    const repo = await createRepo();
+    const a1 = await appendPatch(repo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('task:1', new Dot('alice', 1))],
+    }));
+    await repo.history.updateRef(`refs/warp/${LANE}/writers/nested/bad`, a1.sha);
+
+    const cone = ConeLaneBasis.ofLane({ lane: LANE, store: repo.store, feed: repo.feed });
+    const executor = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone });
+    const { answers, receipt } = await drain(await executor.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:1'),
+    }));
+    expect(answers).toEqual([]);
+    expect(receipt).toMatchObject({ status: 'failed', cause: E_INVALID_WRITER_REF_NAMESPACE, records: 0, bytes: 0 });
+  }, CASE_TIMEOUT_MS);
+
+  it('refuses writer-ref deletion both before T_1 and between T_1 and T_2 with E_WRITER_REF_DELETED', async () => {
+    const repo = await createRepo();
+    await appendPatch(repo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('task:a', new Dot('alice', 1))],
+    }));
+    await appendPatch(repo, new Patch({
+      writer: 'bob', lamport: 1, context: { bob: 1 },
+      ops: [new NodeAdd('task:b', new Dot('bob', 1))],
+    }));
+
+    const cone = ConeLaneBasis.ofLane({ lane: LANE, store: repo.store, feed: repo.feed });
+    const executor = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone });
+    expect((await drain(await executor.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:a'),
+    }))).receipt).toMatchObject({ status: 'completed', records: 1 });
+
+    // 1. Delete bob before T_1 -> E_WRITER_REF_DELETED.
+    await repo.history.deleteRef(buildWriterRef(LANE, 'bob'));
+    expect((await drain(await executor.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:a'),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_WRITER_REF_DELETED, records: 0, bytes: 0 });
+
+    // 2. Delete alice between T_1 and T_2 on a fresh repo/cone -> E_WRITER_REF_DELETED.
+    const repo2 = await createRepo();
+    await appendPatch(repo2, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('task:a', new Dot('alice', 1))],
+    }));
+    repo2.feed.onAfterTipScan = async (scan) => {
+      if (scan === 1) {
+        await repo2.history.deleteRef(buildWriterRef(LANE, 'alice'));
+      }
+    };
+    const cone2 = ConeLaneBasis.ofLane({ lane: LANE, store: repo2.store, feed: repo2.feed });
+    const exec2 = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone2 });
+    expect((await drain(await exec2.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:a'),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_WRITER_REF_DELETED, records: 0, bytes: 0 });
+  }, CASE_TIMEOUT_MS);
+
+  it('refuses writer rollback/non-FF rewrite, duplicate-dot ref recreation, and positively refuted dots', async () => {
+    // 1. Writer rollback / non-FF rewrite -> cone_writer_diverged.
+    const repo = await createRepo();
+    const a1 = await appendPatch(repo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('task:1', new Dot('alice', 1))],
+    }));
+    await appendPatch(repo, new Patch({
+      writer: 'alice', lamport: 2, context: { alice: 2 },
+      ops: [new NodeAdd('task:2', new Dot('alice', 2))],
+    }));
+    const cone = ConeLaneBasis.ofLane({ lane: LANE, store: repo.store, feed: repo.feed });
+    const executor = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => cone });
+    expect((await drain(await executor.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:1'),
+    }))).receipt).toMatchObject({ status: 'completed' });
+
+    // Force-reset alice back to a1 (non-FF rollback).
+    await repo.history.updateRef(buildWriterRef(LANE, 'alice'), a1.sha);
+    expect((await drain(await executor.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:1'),
+    }))).receipt).toMatchObject({ status: 'failed', cause: 'cone_writer_diverged', records: 0, bytes: 0 });
+
+    // 2. Duplicate dot reuse -> cone_shared_dot.
+    const dupRepo = await createRepo();
+    await appendPatch(dupRepo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('task:1', new Dot('alice', 1))],
+    }));
+    await appendPatch(dupRepo, new Patch({
+      writer: 'alice', lamport: 2, context: { alice: 1 },
+      ops: [new NodeAdd('task:2', new Dot('alice', 1))],
+    }));
+    await appendPatch(dupRepo, new Patch({
+      writer: 'alice', lamport: 3, context: { alice: 1 },
+      ops: [new NodeRemove('task:1', ['alice:1'])],
+    }));
+    const dupCone = ConeLaneBasis.ofLane({ lane: LANE, store: dupRepo.store, feed: dupRepo.feed });
+    const dupExec = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => dupCone });
+    expect((await drain(await dupExec.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:1'),
+    }))).receipt).toMatchObject({ status: 'failed', cause: 'cone_shared_dot', records: 0, bytes: 0 });
+
+    // 3. Positively refuted dot (never minted by alice) -> E_DERIVATION_DOT_REFUTED.
+    const refRepo = await createRepo();
+    const r1 = await appendPatch(refRepo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 2 },
+      ops: [new NodeAdd('task:1', new Dot('alice', 2))],
+    }));
+    await appendPatch(refRepo, new Patch({
+      writer: 'bob', lamport: 2, context: { alice: 2 },
+      ops: [new NodeRemove('task:1', ['alice:1'])],
+      observedFrontier: observedFrom([r1]),
+    }));
+    const refCone = ConeLaneBasis.ofLane({ lane: LANE, store: refRepo.store, feed: refRepo.feed });
+    const refExec = new ConeReadExecutor({ graph: LANE, access: accessOf(GRANT), cone: async () => refCone });
+    expect((await drain(await refExec.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:1'),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_DERIVATION_DOT_REFUTED, records: 0, bytes: 0 });
+  }, CASE_TIMEOUT_MS);
+
+  it('retries concurrent new-writer registration delta-only within one cumulative guard and fails closed on exhaustion', async () => {
+    const repo = await createRepo();
+    const a1 = await appendPatch(repo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('task:a', new Dot('alice', 1)), new NodePropSet('task:a', 'v', 'a1')],
+    }));
+    repo.feed.onAfterTipScan = async (scan) => {
+      if (scan === 1) {
+        await appendPatch(repo, new Patch({
+          writer: 'dave', lamport: 2, context: { alice: 1, dave: 1 },
+          ops: [new NodeAdd('task:d', new Dot('dave', 1)), new NodePropSet('task:d', 'v', 'd1')],
+          observedFrontier: observedFrom([a1]),
+        }));
+      }
+    };
+
+    const cone = ConeLaneBasis.ofLane({ lane: LANE, store: repo.store, feed: repo.feed });
+    const executor = new ConeReadExecutor({
+      graph: LANE,
+      access: accessOf(GRANT),
+      cone: async () => cone,
+      acquisitionGuard: { maxAttempts: 4, maxPatchDecodes: 2 },
+    });
+    const res = await drain(await executor.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodePropertyQuestion('task:d', 'v'),
+    }));
+    expect(res.answers).toMatchObject([{ subject: 'task:d', key: 'v', present: true, value: 'd1' }]);
+    expect(res.receipt).toMatchObject({ status: 'completed', records: 1 });
+    // Attempt 1 decoded alice; Attempt 2 decoded ONLY dave (delta-only, never re-reading alice).
+    expect(repo.feed.writersQueried).toEqual(['alice', 'dave']);
+    expect(repo.feed.patchesDecoded).toBe(2);
+
+    // Exhausting cumulative guard across attempts fails closed with E_RECOVERY_BUDGET_EXHAUSTED and records: 0, bytes: 0.
+    const tightRepo = await createRepo();
+    const ta1 = await appendPatch(tightRepo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('task:a', new Dot('alice', 1))],
+    }));
+    tightRepo.feed.onAfterTipScan = async (scan) => {
+      if (scan === 1) {
+        await appendPatch(tightRepo, new Patch({
+          writer: 'dave', lamport: 2, context: { alice: 1, dave: 1 },
+          ops: [new NodeAdd('task:d', new Dot('dave', 1))],
+          observedFrontier: observedFrom([ta1]),
+        }));
+      }
+    };
+    const tightCone = ConeLaneBasis.ofLane({ lane: LANE, store: tightRepo.store, feed: tightRepo.feed });
+    const tightExec = new ConeReadExecutor({
+      graph: LANE,
+      access: accessOf(GRANT),
+      cone: async () => tightCone,
+      acquisitionGuard: { maxAttempts: 4, maxPatchDecodes: 1 },
+    });
+    expect((await drain(await tightExec.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:a'),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_RECOVERY_BUDGET_EXHAUSTED, records: 0, bytes: 0 });
+  }, CASE_TIMEOUT_MS);
+
+  it('enforces paired-graph observer-relative noninterference and zero ref/store reads on denied requests', async () => {
+    const baseRepo = await createRepo();
+    await appendPatch(baseRepo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('visible', new Dot('alice', 1)), new NodePropSet('visible', 'label', 'stable')],
+    }));
+    const baseExec = new ConeReadExecutor({
+      graph: LANE,
+      access: accessOf(GRANT),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: baseRepo.store, feed: baseRepo.feed }),
+    });
+    const baseRes = await drain(await baseExec.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodePropertyQuestion('visible', 'label'),
+    }));
+
+    const pairedRepo = await createRepo();
+    await appendPatch(pairedRepo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('visible', new Dot('alice', 1)), new NodePropSet('visible', 'label', 'stable')],
+    }));
+    pairedRepo.feed.onAfterTipScan = async (scan) => {
+      if (scan === 1) {
+        await appendPatch(pairedRepo, new Patch({
+          writer: 'hidden', lamport: 1, context: { hidden: 1 },
+          ops: [new NodeAdd('secret', new Dot('hidden', 1)), new NodePropSet('secret', 'blob', 'z'.repeat(4096))],
+        }));
+      }
+    };
+    const pairedExec = new ConeReadExecutor({
+      graph: LANE,
+      access: accessOf(GRANT),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: pairedRepo.store, feed: pairedRepo.feed }),
+    });
+    const pairedRes = await drain(await pairedExec.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodePropertyQuestion('visible', 'label'),
+    }));
+    expect(pairedRes.answers).toEqual(baseRes.answers);
+    expect(pairedRes.receipt).toMatchObject({
+      status: 'completed',
+      records: baseRes.receipt.records,
+      bytes: baseRes.receipt.bytes,
+    });
+
+    // Denied request performs zero writerTips and zero store reads.
+    baseRepo.feed.reset();
+    const readBasisSpy = vi.spyOn(baseRepo.store, 'readBasis');
+    const deniedExec = new ConeReadExecutor({
+      graph: LANE,
+      access: accessOf(new WarpAccessDenied('unauthorized')),
+      cone: async () => ConeLaneBasis.ofLane({ lane: LANE, store: baseRepo.store, feed: baseRepo.feed }),
+    });
+    expect((await drain(await deniedExec.read({
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('visible'),
+    }))).receipt).toMatchObject({ status: 'refused', records: 0, bytes: 0 });
+    expect(baseRepo.feed.tipScans).toBe(0);
+    expect(readBasisSpy).not.toHaveBeenCalled();
+  }, CASE_TIMEOUT_MS);
+
+  it('resolves historical Coordinate reads in O(1) without writerTips or patchesAfter, enforces ReadBudget, and fails closed when unmaterialized', async () => {
+    const repo = await createRepo();
+    const a1 = await appendPatch(repo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 },
+      ops: [new NodeAdd('task:1', new Dot('alice', 1)), new NodePropSet('task:1', 'phase', 'v1')],
+    }));
+    const derivationService = new FrontierDerivationService({
+      lane: LANE,
+      store: repo.store,
+      feed: repo.feed,
+      anchorDerivation: async (id, stored) => await repo.store.anchorDerivation(LANE, id, stored),
+    });
+    const h1 = await derivationService.verifyWitnessedFrontier({
+      frontier: new Map([['alice', a1.sha]]),
+      derivationId: 'hist-v1',
+    });
+    if (!(h1 instanceof WitnessedFrontierDerivation)) { throw new Error('expected WitnessedFrontierDerivation'); }
+
+    // Advance live history to v2 — historical read at Coordinate for H1 must still return v1.
+    await appendPatch(repo, new Patch({
+      writer: 'alice', lamport: 2, context: { alice: 1 },
+      ops: [new NodePropSet('task:1', 'phase', 'v2')],
+      observedFrontier: observedFrom([a1]),
+    }));
+
+    const digest = new ObservationDigest('e'.repeat(64));
+    const attempt = new ObservationAttemptId('f'.repeat(32));
+    const coord = Coordinate.parse(new ObservationCoordinate({ attemptId: attempt, binding: digest, record: digest }).toString());
+    const resolved = new ResolvedObservation({
+      preparation: new ObservationPreparation(attempt, new ObservationBindings({
+        basis: h1.derivation.revision,
+        observer: OBSERVER.toString(),
+        question: new ObservationQuestion('node.property/v1', 1),
+        purpose: PURPOSE.toString(),
+        budget: new ObservationBudget(GRANT.budget),
+        evidence: [],
+        dependencies: ObservationDependencyClaim.NONE,
+        writePremise: null,
+      })),
+      record: new ObservationRecord({ preparation: digest, support: digest, core: digest, publication: null }),
+      core: new Uint8Array([1]),
+    });
+
+    repo.feed.reset();
+    const listRefsSpy = vi.spyOn(repo.history, 'readRefTargets');
+    const resolver = new HistoricalBasisResolver({
+      lane: LANE,
+      store: repo.store,
+      custody: { resolve: async () => resolved },
+      readDerivationRef: async (ref) => await repo.history.readRef(ref),
+    });
+    const historicalExec = new HistoricalConeReadExecutor({
+      graph: LANE, store: repo.store, access: accessOf(GRANT), resolver,
+    });
+
+    const histRes = await drain(await historicalExec.read({
+      target: { kind: 'coordinate', coordinate: coord },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodePropertyQuestion('task:1', 'phase'),
+    }));
+    expect(histRes.answers).toMatchObject([{ subject: 'task:1', key: 'phase', present: true, value: 'v1' }]);
+    expect(histRes.receipt).toMatchObject({ status: 'completed', records: 1 });
+    expect(repo.feed.tipScans).toBe(0);
+    expect(repo.feed.patchesDecoded).toBe(0);
+    expect(listRefsSpy).not.toHaveBeenCalled();
+
+    // Derivation ref O(1) read also succeeds with 0 for-each-ref / 0 patchesAfter.
+    const derivRes = await drain(await historicalExec.read({
+      target: { kind: 'derivation', derivationId: 'hist-v1' },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodePropertyQuestion('task:1', 'phase'),
+    }));
+    expect(derivRes.answers).toMatchObject([{ value: 'v1' }]);
+    expect(listRefsSpy).not.toHaveBeenCalled();
+
+    // ReadBudget enforcement on historical read (1 byte limit exhausts before yielding the property reading).
+    const tightHist = new HistoricalConeReadExecutor({
+      graph: LANE,
+      store: repo.store,
+      access: accessOf(new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 1, bytes: 1, work: 1 }) })),
+      resolver,
+    });
+    expect((await drain(await tightHist.read({
+      target: { kind: 'coordinate', coordinate: coord },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodePropertyQuestion('task:1', 'phase'),
+    }))).receipt).toMatchObject({ status: 'budget-exhausted', records: 1, bytes: 0 });
+
+    // Unmaterialized historical basis fails closed with E_HISTORICAL_BASIS_UNAVAILABLE, records: 0, bytes: 0, and 0 fallback scans.
+    const unavailExec = new HistoricalConeReadExecutor({
+      graph: LANE,
+      store: repo.store,
+      access: accessOf(GRANT),
+      resolver: new HistoricalBasisResolver({
+        lane: LANE,
+        store: repo.store,
+        custody: { resolve: async () => new ObservationUnavailable('not-retained') },
+      }),
+    });
+    expect((await drain(await unavailExec.read({
+      target: { kind: 'coordinate', coordinate: coord },
+      observer: OBSERVER, purpose: PURPOSE, budget: null, question: new NodeQuestion('task:1'),
+    }))).receipt).toMatchObject({ status: 'failed', cause: E_HISTORICAL_BASIS_UNAVAILABLE, records: 0, bytes: 0 });
+    expect(listRefsSpy).not.toHaveBeenCalled();
+    expect(repo.feed.tipScans).toBe(0);
+    expect(repo.feed.patchesDecoded).toBe(0);
+  }, CASE_TIMEOUT_MS);
+});

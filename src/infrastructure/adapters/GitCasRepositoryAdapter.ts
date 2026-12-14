@@ -45,6 +45,11 @@ import GitMigrationProvenanceAdapter from './GitMigrationProvenanceAdapter.ts';
 import GitDotRepairStoreAdapter from './GitDotRepairStoreAdapter.ts';
 import SubstrateVersionGate from './SubstrateVersionGate.ts';
 import FrontierDerivationService from '../../domain/services/cone/recovery/FrontierDerivationService.ts';
+import HistoricalBasisResolver, {
+  type HistoricalBasisCustody,
+} from '../../domain/services/cone/recovery/HistoricalBasisResolver.ts';
+import HistoricalConeReadExecutor from '../../domain/services/read/HistoricalConeReadExecutor.ts';
+import type WarpAccessPort from '../../ports/WarpAccessPort.ts';
 import GitBasisRefPublication from './GitBasisRefPublication.ts';
 import GitConeDerivationPromoter from './GitConeDerivationPromoter.ts';
 import GitConePatchFeedAdapter from './GitConePatchFeedAdapter.ts';
@@ -182,14 +187,16 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
     return this._createServices(request);
   }
 
-  /** Opens frontier-relative derivation and strict dominance promotion services for a lane (#1479). */
+  /** Opens frontier-relative derivation, strict dominance promotion, and O(1) historical read services for a lane (#1479, #1484). */
   async createConeDerivationServices(
-    request: RuntimeStorageRequest & { readonly random: RandomPort },
+    request: RuntimeStorageRequest & { readonly random: RandomPort; readonly custody?: HistoricalBasisCustody },
   ): Promise<Readonly<{
     readonly derivation: FrontierDerivationService;
     readonly promoter: GitConeDerivationPromoter;
     readonly store: GitConeRecordStoreAdapter;
     readonly feed: GitConePatchFeedAdapter;
+    readonly historicalBasis: HistoricalBasisResolver;
+    readonly openHistoricalReader: (access: Pick<WarpAccessPort, 'authorizeRead'>) => HistoricalConeReadExecutor;
   }>> {
     this._assertOpen();
     await this._substrateVersionGate.ensure(request.timelineName);
@@ -206,7 +213,26 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
       history: this._history, store, checkpoints: services.checkpoints,
       publication: new GitBasisRefPublication(this._history),
     });
-    return Object.freeze({ derivation, promoter, store, feed });
+    const historical = this._historicalConeServices(request.timelineName, store, request.custody);
+    return Object.freeze({ derivation, promoter, store, feed, ...historical });
+  }
+
+  private _historicalConeServices(
+    lane: string,
+    store: GitConeRecordStoreAdapter,
+    custody?: HistoricalBasisCustody,
+  ): Readonly<{
+    readonly historicalBasis: HistoricalBasisResolver;
+    readonly openHistoricalReader: (access: Pick<WarpAccessPort, 'authorizeRead'>) => HistoricalConeReadExecutor;
+  }> {
+    const historicalBasis = new HistoricalBasisResolver({
+      lane, store,
+      ...(custody === undefined ? {} : { custody }),
+      readDerivationRef: async (ref) => await this._history.readRef(ref),
+    });
+    const openHistoricalReader = (access: Pick<WarpAccessPort, 'authorizeRead'>): HistoricalConeReadExecutor =>
+      new HistoricalConeReadExecutor({ graph: lane, store, access, resolver: historicalBasis });
+    return { historicalBasis, openHistoricalReader };
   }
 
   /** The git-cas capabilities observation custody composes directly. */

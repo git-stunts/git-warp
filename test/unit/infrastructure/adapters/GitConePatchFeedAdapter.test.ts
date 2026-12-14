@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
+import InvalidWriterRefNamespaceError, {
+  E_INVALID_WRITER_REF_NAMESPACE,
+} from '../../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
 import ConeWriterDivergedObstruction from '../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../../../src/domain/services/cone/ConeWriterPatches.ts';
 import PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
@@ -42,18 +45,41 @@ async function patchesOf(result: Promise<ConeWriterPatches | ConeWriterDivergedO
 }
 
 describe('GitConePatchFeedAdapter', () => {
-  it('lists every writer tip of the lane', async () => {
+  it('lists every writer tip of the lane and fails closed on malformed, foreign, or empty-tip refs', async () => {
     const { history, feed, append } = fixture();
     const tip1 = await append('w1', 1, null);
     const tip2 = await append('w2', 1, null);
-    await history.updateRef(`refs/warp/${LANE}/writers/nested/name`, tip1);
     const listings = vi.spyOn(history, 'readRefTargets');
     const reads = vi.spyOn(history, 'readRef');
     expect(await feed.writerTips(LANE)).toEqual(new Map([['w1', tip1], ['w2', tip2]]));
     expect(listings).toHaveBeenCalledTimes(1);
     expect(reads).not.toHaveBeenCalled();
+
+    // Malformed nested ref under writers/ rejects with E_INVALID_WRITER_REF_NAMESPACE.
+    await history.updateRef(`refs/warp/${LANE}/writers/nested/name`, tip1);
+    await expect(feed.writerTips(LANE)).rejects.toThrow(InvalidWriterRefNamespaceError);
+    await expect(feed.writerTips(LANE)).rejects.toMatchObject({
+      code: E_INVALID_WRITER_REF_NAMESPACE,
+      lane: LANE,
+      ref: `refs/warp/${LANE}/writers/nested/name`,
+    });
+
+    // Foreign ref outside the lane's writers/ prefix rejects with E_INVALID_WRITER_REF_NAMESPACE.
     listings.mockResolvedValueOnce(new Map([[`refs/warp/${LANE}/writers/w2`, tip2], ['refs/warp/elsewhere', tip1]]));
-    expect(await feed.writerTips(LANE)).toEqual(new Map([['w2', tip2]]));
+    await expect(feed.writerTips(LANE)).rejects.toMatchObject({
+      code: E_INVALID_WRITER_REF_NAMESPACE,
+      lane: LANE,
+      ref: 'refs/warp/elsewhere',
+    });
+
+    // Empty tip target rejects with E_INVALID_WRITER_REF_NAMESPACE.
+    listings.mockResolvedValueOnce(new Map([[`refs/warp/${LANE}/writers/w2`, '']]));
+    await expect(feed.writerTips(LANE)).rejects.toMatchObject({
+      code: E_INVALID_WRITER_REF_NAMESPACE,
+      lane: LANE,
+      ref: `refs/warp/${LANE}/writers/w2`,
+    });
+
     listings.mockRestore();
     reads.mockRestore();
   });

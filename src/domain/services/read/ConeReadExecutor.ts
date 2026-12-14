@@ -30,9 +30,9 @@ import StrandTraversalCapture from '../cone/StrandTraversalCapture.ts';
 import type CapturedConeBasis from '../cone/CapturedConeBasis.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import ConeCapturedBasisObstruction from '../cone/ConeCapturedBasisObstruction.ts';
-import ConeWritePremise from '../cone/ConeWritePremise.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeObstruction from '../cone/ConeObstruction.ts';
+import type { AcquisitionAndExtensionGuardOptions } from '../cone/recovery/AcquisitionAndExtensionGuard.ts';
 import ConeExactReader from './ConeExactReader.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
@@ -101,6 +101,7 @@ export default class ConeReadExecutor {
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #cone: () => Promise<ConeLaneBasis>;
   readonly #captureTraversal: (() => Promise<TraversalCapture>) | null;
+  readonly #acquisitionGuard: AcquisitionAndExtensionGuardOptions | undefined;
   readonly #logger: LoggerPort;
   readonly #sessions = new ReadPageSessions();
 
@@ -114,6 +115,7 @@ export default class ConeReadExecutor {
     readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
     readonly cone: () => Promise<ConeLaneBasis>;
     readonly captureTraversal?: () => Promise<TraversalCapture>;
+    readonly acquisitionGuard?: AcquisitionAndExtensionGuardOptions;
     readonly logger?: LoggerPort;
   }) {
     this.#retention = fields.retention;
@@ -124,6 +126,7 @@ export default class ConeReadExecutor {
     this.#access = fields.access;
     this.#cone = fields.cone;
     this.#captureTraversal = fields.captureTraversal ?? null;
+    this.#acquisitionGuard = fields.acquisitionGuard;
     this.#logger = fields.logger ?? nullLogger;
     Object.freeze(this);
   }
@@ -181,7 +184,7 @@ export default class ConeReadExecutor {
   async #storedBasis(cone: ConeLaneBasis, run: GrantedRead) {
     try {
       const capture = await resolveTraversalCapture(run.capture);
-      const result = await retentionBasis(cone, capture);
+      const result = await retentionBasis(cone, capture, this.#acquisitionGuard);
       return result instanceof ConeObstruction ? coneObstructionReceipt(result, run.receipt) : result;
     } catch (error) {
       if (!(error instanceof Error)) { throw error; }
@@ -398,7 +401,7 @@ export default class ConeReadExecutor {
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {
     try {
       const capture = await resolveTraversalCapture(run.capture);
-      return capture === null ? await cone.advance() : await cone.advanceCaptured(capture);
+      return capture === null ? await cone.acquireCurrentObservation(this.#acquisitionGuard) : await cone.advanceCaptured(capture);
     } catch (error) {
       if (!(error instanceof Error)) { throw error; }
       return readingFailure(error, run.receipt);
@@ -471,10 +474,8 @@ function isZeroDepthTraversal(question: AnswerableQuestion): boolean {
   return question instanceof TraversalQuestion && question.aperture.maxDepth === 0;
 }
 
-async function retentionBasis(cone: ConeLaneBasis, capture: CapturedConeBasis | null) {
-  if (capture !== null) { return await cone.storedCapture(capture); }
-  const premise = await cone.writePremise();
-  return premise instanceof ConeWritePremise ? premise.stored : premise;
+async function retentionBasis(cone: ConeLaneBasis, capture: CapturedConeBasis | null, guard?: AcquisitionAndExtensionGuardOptions) {
+  return capture !== null ? await cone.storedCapture(capture) : await cone.acquireRetainedCurrentObservation(guard);
 }
 
 async function resolveTraversalCapture(capture: TraversalCapture | null): Promise<CapturedConeBasis | null> {
