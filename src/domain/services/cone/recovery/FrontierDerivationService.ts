@@ -1,4 +1,5 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
+import MintId from '../../../crdt/MintId.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import { validateDerivationId } from '../../../utils/ConeRefLayout.ts';
 import { validateGraphName } from '../../../utils/RefLayout.ts';
@@ -11,9 +12,10 @@ import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../state/DerivedBasisAdmission
 import ConeBasis from '../ConeBasis.ts';
 import ConeFold from '../ConeFold.ts';
 import ConeFoldSession from '../ConeFoldSession.ts';
-import type ConeFrontier from '../ConeFrontier.ts';
+import ConeFrontier from '../ConeFrontier.ts';
 import ConeObstruction from '../ConeObstruction.ts';
 import ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
+import { requireIdentity } from '../ConeRecordValidation.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../ConeWriterPosition.ts';
 import type StoredConeBasis from '../StoredConeBasis.ts';
@@ -35,6 +37,7 @@ export type VerifyFrontierRequest = Readonly<{
   readonly derivationId?: string;
   readonly admissionLaw?: string;
   readonly derivationLaw?: string;
+  readonly strandBase?: ConeFrontier;
   readonly writerOrder?: readonly string[];
   readonly onBeforeFinalize?: () => Promise<void>;
 }>;
@@ -49,6 +52,7 @@ type DerivationPlan = Readonly<{
   readonly anchorTarget: AnchorTarget | null;
   readonly admissionLaw: string;
   readonly derivationLaw: string;
+  readonly strandBase: ConeFrontier;
   readonly writerOrder: readonly string[] | undefined;
 }>;
 
@@ -79,30 +83,28 @@ export default class FrontierDerivationService {
   /** Replays `[0..request.frontier]` from genesis without reading or mutating `cone/head`. */
   async verifyFrontier(request: VerifyFrontierRequest): Promise<VerifiedDerivationRecord | ConeObstruction> {
     const plan = this.#preparePlan(request);
-    const session = this.#openSession();
+    const session = this.#openSession(plan.strandBase);
     const progress = await this.#foldFrontier(session, plan);
     if (progress instanceof ConeObstruction) {
       return progress;
     }
-    requireExactFrontier(this.#lane, progress.frontier, request.frontier);
+    requireExactFrontier(this.#lane, progress.frontier, plan.frontier);
     await request.onBeforeFinalize?.();
     return await this.#persistRecord({ session, progress, ...plan });
   }
 
   #preparePlan(request: VerifyFrontierRequest): DerivationPlan {
-    const admissionLaw = request.admissionLaw ?? DERIVED_BASIS_ADMISSION_EPOCH;
-    if (admissionLaw !== DERIVED_BASIS_ADMISSION_EPOCH) {
-      throw new ConeRecordError(`Unsupported admission law for frontier derivation: ${admissionLaw}`, {
-        code: 'E_UNSUPPORTED_ADMISSION_LAW',
-        context: { lane: this.#lane, admissionLaw, required: DERIVED_BASIS_ADMISSION_EPOCH },
-      });
-    }
+    const admissionLaw = requireSupportedAdmissionLaw(this.#lane, request.admissionLaw);
+    const derivationLaw = requireIdentity(request.derivationLaw ?? this.#store.recordLayout(), 'derivationLaw');
+    const frontier = new Map(request.frontier);
+    const strandBase = resolveStrandBase(this.#lane, frontier, request.strandBase);
     const derivationId = request.derivationId === undefined ? null : validateDerivationId(request.derivationId);
     return {
-      frontier: request.frontier,
+      frontier,
       anchorTarget: this.#resolveAnchorTarget(derivationId),
       admissionLaw,
-      derivationLaw: request.derivationLaw ?? this.#store.recordLayout(),
+      derivationLaw,
+      strandBase,
       writerOrder: request.writerOrder,
     };
   }
@@ -120,12 +122,12 @@ export default class FrontierDerivationService {
     return { id: derivationId, anchor: this.#anchorDerivation };
   }
 
-  #openSession(): ConeFoldSession {
+  #openSession(strandBase: ConeFrontier): ConeFoldSession {
     const empty = ConeBasis.empty();
     return new ConeFoldSession({
       store: this.#store,
       root: empty.root,
-      from: empty.frontier,
+      from: strandBase,
       source: { feed: this.#feed, lane: this.#lane },
       admission: this.#admission,
     });
@@ -201,6 +203,40 @@ export default class FrontierDerivationService {
 function initialProgress(): FoldProgress {
   const empty = ConeBasis.empty();
   return { frontier: empty.frontier, ownedReferences: empty.ownedReferences, validated: 0 };
+}
+
+function requireSupportedAdmissionLaw(lane: string, explicit: string | undefined): string {
+  const admissionLaw = explicit ?? DERIVED_BASIS_ADMISSION_EPOCH;
+  if (admissionLaw !== DERIVED_BASIS_ADMISSION_EPOCH) {
+    throw new ConeRecordError(`Unsupported admission law for frontier derivation: ${admissionLaw}`, {
+      code: 'E_UNSUPPORTED_ADMISSION_LAW',
+      context: { lane, admissionLaw, required: DERIVED_BASIS_ADMISSION_EPOCH },
+    });
+  }
+  return admissionLaw;
+}
+
+function resolveStrandBase(
+  lane: string,
+  frontier: ReadonlyMap<string, string>,
+  strandBase: ConeFrontier | undefined,
+): ConeFrontier {
+  if (strandBase !== undefined) {
+    if (!(strandBase instanceof ConeFrontier)) {
+      throw new ConeRecordError('strandBase must be a ConeFrontier', {
+        code: 'E_CONE_RECORD_CORRUPT',
+        context: { lane },
+      });
+    }
+    return strandBase;
+  }
+  if ([...frontier.keys()].some((writerId) => MintId.decode(writerId).strandId !== null)) {
+    throw new ConeRecordError('Deriving a frontier containing strand writers requires an explicit strandBase ConeFrontier', {
+      code: 'E_STRAND_BASE_REQUIRED',
+      context: { lane },
+    });
+  }
+  return ConeBasis.empty().frontier;
 }
 
 function advanceProgress(session: ConeFoldSession, progress: FoldProgress, entry: PatchEntry): FoldProgress {
