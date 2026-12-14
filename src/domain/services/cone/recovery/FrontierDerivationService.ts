@@ -39,6 +39,19 @@ export type VerifyFrontierRequest = Readonly<{
   readonly onBeforeFinalize?: () => Promise<void>;
 }>;
 
+type AnchorTarget = Readonly<{
+  readonly id: string;
+  readonly anchor: AnchorDerivationRef;
+}>;
+
+type DerivationPlan = Readonly<{
+  readonly frontier: ReadonlyMap<string, string>;
+  readonly anchorTarget: AnchorTarget | null;
+  readonly admissionLaw: string;
+  readonly derivationLaw: string;
+  readonly writerOrder: readonly string[] | undefined;
+}>;
+
 type FoldProgress = Readonly<{
   readonly frontier: ConeFrontier;
   readonly ownedReferences: ConeOwnedReferenceMark;
@@ -76,31 +89,35 @@ export default class FrontierDerivationService {
     return await this.#persistRecord({ session, progress, ...plan });
   }
 
-  #preparePlan(request: VerifyFrontierRequest): Readonly<{
-    readonly frontier: ReadonlyMap<string, string>;
-    readonly derivationId: string | null;
-    readonly admissionLaw: string;
-    readonly derivationLaw: string;
-    readonly writerOrder: readonly string[] | undefined;
-  }> {
+  #preparePlan(request: VerifyFrontierRequest): DerivationPlan {
+    const admissionLaw = request.admissionLaw ?? DERIVED_BASIS_ADMISSION_EPOCH;
+    if (admissionLaw !== DERIVED_BASIS_ADMISSION_EPOCH) {
+      throw new ConeRecordError(`Unsupported admission law for frontier derivation: ${admissionLaw}`, {
+        code: 'E_UNSUPPORTED_ADMISSION_LAW',
+        context: { lane: this.#lane, admissionLaw, required: DERIVED_BASIS_ADMISSION_EPOCH },
+      });
+    }
     const derivationId = request.derivationId === undefined ? null : validateDerivationId(request.derivationId);
-    this.#requireAnchorIfNamed(derivationId);
     return {
       frontier: request.frontier,
-      derivationId,
-      admissionLaw: request.admissionLaw ?? DERIVED_BASIS_ADMISSION_EPOCH,
+      anchorTarget: this.#resolveAnchorTarget(derivationId),
+      admissionLaw,
       derivationLaw: request.derivationLaw ?? this.#store.recordLayout(),
       writerOrder: request.writerOrder,
     };
   }
 
-  #requireAnchorIfNamed(derivationId: string | null): void {
-    if (derivationId !== null && this.#anchorDerivation === null) {
+  #resolveAnchorTarget(derivationId: string | null): AnchorTarget | null {
+    if (derivationId === null) {
+      return null;
+    }
+    if (this.#anchorDerivation === null) {
       throw new ConeRecordError('Anchoring a named derivation requires an anchorDerivation boundary', {
         code: 'E_CONE_RECORD_CORRUPT',
         context: { lane: this.#lane, derivationId },
       });
     }
+    return { id: derivationId, anchor: this.#anchorDerivation };
   }
 
   #openSession(): ConeFoldSession {
@@ -114,17 +131,10 @@ export default class FrontierDerivationService {
     });
   }
 
-  async #foldFrontier(
-    session: ConeFoldSession,
-    plan: Readonly<{
-      readonly frontier: ReadonlyMap<string, string>;
-      readonly admissionLaw: string;
-      readonly writerOrder: readonly string[] | undefined;
-    }>,
-  ): Promise<FoldProgress | ConeObstruction> {
+  async #foldFrontier(session: ConeFoldSession, plan: DerivationPlan): Promise<FoldProgress | ConeObstruction> {
     let progress = initialProgress();
     for (const [writerId, tipSha] of orderedWriters(plan.frontier, plan.writerOrder)) {
-      const next = await this.#foldWriter(session, progress, { writerId, tipSha, admissionLaw: plan.admissionLaw });
+      const next = await this.#foldWriter(session, progress, { writerId, tipSha });
       if (next instanceof ConeObstruction) {
         return next;
       }
@@ -136,23 +146,23 @@ export default class FrontierDerivationService {
   async #foldWriter(
     session: ConeFoldSession,
     progress: FoldProgress,
-    writer: Readonly<{ readonly writerId: string; readonly tipSha: string; readonly admissionLaw: string }>,
+    writer: Readonly<{ readonly writerId: string; readonly tipSha: string }>,
   ): Promise<FoldProgress | ConeObstruction> {
     const range = await this.#feed.patchesAfter(this.#lane, writer.writerId, { fromSha: null, toSha: writer.tipSha });
     if (range instanceof ConeWriterDivergedObstruction) {
       return range;
     }
-    return await this.#foldEntries(session, progress, { entries: range.entries, admissionLaw: writer.admissionLaw });
+    return await this.#foldEntries(session, progress, range.entries);
   }
 
   async #foldEntries(
     session: ConeFoldSession,
     progress: FoldProgress,
-    batch: Readonly<{ readonly entries: readonly PatchEntry[]; readonly admissionLaw: string }>,
+    entries: readonly PatchEntry[],
   ): Promise<FoldProgress | ConeObstruction> {
     let current = progress;
-    for (const entry of batch.entries) {
-      enforceAdmissionLaw(batch.admissionLaw, entry);
+    for (const entry of entries) {
+      requireAddDotOwnership(entry.patch);
       const outcome = await ConeFold.fold(session, entry);
       if (outcome instanceof ConeObstruction) {
         return outcome;
@@ -165,19 +175,19 @@ export default class FrontierDerivationService {
   async #persistRecord(args: Readonly<{
     readonly session: ConeFoldSession;
     readonly progress: FoldProgress;
-    readonly derivationId: string | null;
+    readonly anchorTarget: AnchorTarget | null;
     readonly admissionLaw: string;
     readonly derivationLaw: string;
   }>): Promise<VerifiedDerivationRecord> {
     const root = await args.session.commit();
     const basis = new ConeBasis(root, args.progress.frontier, args.progress.ownedReferences);
     const stored = await this.#store.storeBasis(basis);
-    const derivationRef = args.derivationId === null || this.#anchorDerivation === null
+    const derivationRef = args.anchorTarget === null
       ? null
-      : await this.#anchorDerivation(args.derivationId, stored);
+      : await args.anchorTarget.anchor(args.anchorTarget.id, stored);
     return new VerifiedDerivationRecord({
       lane: this.#lane,
-      derivationId: args.derivationId,
+      derivationId: args.anchorTarget?.id ?? null,
       derivationRef,
       stored,
       admissionLaw: args.admissionLaw,
@@ -191,12 +201,6 @@ export default class FrontierDerivationService {
 function initialProgress(): FoldProgress {
   const empty = ConeBasis.empty();
   return { frontier: empty.frontier, ownedReferences: empty.ownedReferences, validated: 0 };
-}
-
-function enforceAdmissionLaw(admissionLaw: string, entry: PatchEntry): void {
-  if (admissionLaw === DERIVED_BASIS_ADMISSION_EPOCH) {
-    requireAddDotOwnership(entry.patch);
-  }
 }
 
 function advanceProgress(session: ConeFoldSession, progress: FoldProgress, entry: PatchEntry): FoldProgress {
@@ -224,12 +228,9 @@ function orderedWriters(
 }
 
 function compareByRank(rank: ReadonlyMap<string, number>, left: string, right: string): number {
-  const leftRank = rank.get(left);
-  const rightRank = rank.get(right);
-  if (leftRank !== undefined && rightRank !== undefined && leftRank !== rightRank) {
-    return leftRank - rightRank;
-  }
-  return compareStrings(left, right);
+  const leftRank = rank.get(left) ?? Number.POSITIVE_INFINITY;
+  const rightRank = rank.get(right) ?? Number.POSITIVE_INFINITY;
+  return leftRank === rightRank ? compareStrings(left, right) : leftRank - rightRank;
 }
 
 function requireExactFrontier(

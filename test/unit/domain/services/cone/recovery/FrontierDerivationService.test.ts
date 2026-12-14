@@ -7,6 +7,7 @@ import ConeBasisHead from '../../../../../../src/domain/services/cone/ConeBasisH
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeOwnedReferenceObstruction from '../../../../../../src/domain/services/cone/ConeOwnedReferenceObstruction.ts';
 import ConeWriterDivergedObstruction from '../../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
+import ConeWriterPatches from '../../../../../../src/domain/services/cone/ConeWriterPatches.ts';
 import FrontierDerivationService from '../../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import VerifiedDerivationRecord from '../../../../../../src/domain/services/cone/recovery/VerifiedDerivationRecord.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../../../src/domain/services/state/DerivedBasisAdmissionEpoch.ts';
@@ -71,27 +72,38 @@ describe('FrontierDerivationService', () => {
     expect(await store.readBasis(HEAD)).toBeNull();
   });
 
-  it('produces identical physical roots regardless of writer fold order', async () => {
+  it('produces identical physical roots regardless of writer fold order and enforces transitive partial writerOrder', async () => {
     const storeA = new InMemoryConeRecordStore();
     const storeB = new InMemoryConeRecordStore();
     const feed = new MemoryConeFeed(LANE);
     const a1 = feed.append('alice', [new NodeAdd('shared', new Dot('alice', 1)), new NodePropSet('shared', 'k', 'from-a')]);
     const b1 = feed.append('bob', [new NodeAdd('shared', new Dot('bob', 1)), new NodePropSet('shared', 'k', 'from-b')]);
-    const frontier = new Map([['alice', a1.sha], ['bob', b1.sha]]);
+    const c1 = feed.append('carol', [new NodeAdd('c', new Dot('carol', 1))]);
+    const d1 = feed.append('dave', [new NodeAdd('d', new Dot('dave', 1))]);
+    const frontier = new Map([['alice', a1.sha], ['bob', b1.sha], ['carol', c1.sha], ['dave', d1.sha]]);
 
     const first = await new FrontierDerivationService({ lane: LANE, store: storeA, feed }).verifyFrontier({
       frontier,
-      writerOrder: ['alice', 'bob'],
+      writerOrder: ['alice', 'bob', 'carol', 'dave'],
     });
     const second = await new FrontierDerivationService({ lane: LANE, store: storeB, feed }).verifyFrontier({
       frontier,
-      writerOrder: ['bob', 'alice'],
+      writerOrder: ['dave', 'carol', 'bob', 'alice'],
+      derivationLaw: 'cone-record-trie/custom',
+    });
+
+    const observedOrder: string[] = [];
+    const patchesAfterSpy = vi.spyOn(feed, 'patchesAfter').mockImplementation(async (lane, writerId, range) => {
+      observedOrder.push(writerId);
+      return await MemoryConeFeed.prototype.patchesAfter.call(feed, lane, writerId, range);
     });
     const partialOrder = await new FrontierDerivationService({ lane: LANE, store: new InMemoryConeRecordStore(), feed }).verifyFrontier({
       frontier,
-      writerOrder: ['bob'],
+      writerOrder: ['carol', 'alice'],
     });
+    patchesAfterSpy.mockRestore();
 
+    expect(observedOrder).toEqual(['carol', 'alice', 'bob', 'dave']);
     expect(first).toBeInstanceOf(VerifiedDerivationRecord);
     expect(second).toBeInstanceOf(VerifiedDerivationRecord);
     expect(partialOrder).toBeInstanceOf(VerifiedDerivationRecord);
@@ -100,10 +112,11 @@ describe('FrontierDerivationService', () => {
     }
     expect(first.root.equals(second.root)).toBe(true);
     expect(first.revision).toBe(second.revision);
+    expect(second.derivationLaw).toBe('cone-record-trie/custom');
     expect(first.root.equals(partialOrder.root)).toBe(true);
   });
 
-  it('tracks owned-reference marks under open admission, returns fold obstructions under closed admission, and skips add-dot check for legacy law', async () => {
+  it('tracks owned-reference marks under open admission, returns fold obstructions under closed admission, and fails closed on unsupported admissionLaw', async () => {
     const feed = new MemoryConeFeed(LANE);
     const addOp = new NodeAdd('doc:1', new Dot('alice', 1));
     const refOp = new ReferenceAttach({
@@ -136,20 +149,21 @@ describe('FrontierDerivationService', () => {
       expect(open.ownedReferences.holdsOwnedFacts).toBe(true);
     }
 
-    const legacyFeed = new MemoryConeFeed(LANE);
-    const foreignSha = 'c'.repeat(40);
-    legacyFeed.chains.set('alice', [
-      new PatchEntry({
-        sha: foreignSha,
-        patch: new Patch({ writer: 'alice', lamport: 1, context: {}, ops: [new NodeAdd('legacy', new Dot('bob', 1))] }),
-      }),
-    ]);
-    const legacy = await new FrontierDerivationService({
+    const legacyStore = new InMemoryConeRecordStore();
+    const storeBasisSpy = vi.spyOn(legacyStore, 'storeBasis');
+    const anchorSpy = vi.fn();
+    await expect(new FrontierDerivationService({
       lane: LANE,
-      store: new InMemoryConeRecordStore(),
-      feed: legacyFeed,
-    }).verifyFrontier({ frontier: new Map([['alice', foreignSha]]), admissionLaw: 'legacy-unverified/0' });
-    expect(legacy).toBeInstanceOf(VerifiedDerivationRecord);
+      store: legacyStore,
+      feed,
+      anchorDerivation: anchorSpy,
+    }).verifyFrontier({
+      frontier,
+      derivationId: 'bad-law',
+      admissionLaw: 'legacy-unverified/0',
+    })).rejects.toMatchObject({ code: 'E_UNSUPPORTED_ADMISSION_LAW' });
+    expect(storeBasisSpy).not.toHaveBeenCalled();
+    expect(anchorSpy).not.toHaveBeenCalled();
   });
 
   it('refuses foreign add dots without storing or anchoring and returns obstructions cleanly', async () => {
@@ -193,6 +207,18 @@ describe('FrontierDerivationService', () => {
 
     await expect(service.verifyFrontier({
       frontier: new Map([['alice', 'e'.repeat(40)]]),
+    })).rejects.toMatchObject({ code: 'E_CONE_REBUILD_FRONTIER' });
+
+    // Same writer cardinality with mismatched replayed tip SHA also fails with E_CONE_REBUILD_FRONTIER.
+    const mismatchedFeed = new MemoryConeFeed(LANE);
+    const actualEntry = mismatchedFeed.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
+    vi.spyOn(mismatchedFeed, 'patchesAfter').mockResolvedValueOnce(new ConeWriterPatches('alice', [actualEntry]));
+    await expect(new FrontierDerivationService({
+      lane: LANE,
+      store: new InMemoryConeRecordStore(),
+      feed: mismatchedFeed,
+    }).verifyFrontier({
+      frontier: new Map([['alice', 'd'.repeat(40)]]),
     })).rejects.toMatchObject({ code: 'E_CONE_REBUILD_FRONTIER' });
 
     await expect(service.verifyFrontier({

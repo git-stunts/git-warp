@@ -10,6 +10,7 @@ import SavedOwnedReferenceMark from '../../../../src/domain/services/SavedOwnedR
 import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeFrontier from '../../../../src/domain/services/cone/ConeFrontier.ts';
+import ConeOwnedReferenceMark from '../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
 import ConeRoot from '../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeWriterPosition from '../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import StoredConeBasis from '../../../../src/domain/services/cone/StoredConeBasis.ts';
@@ -49,6 +50,7 @@ function makeRecord(opts: {
   readonly lane?: string;
   readonly frontier: readonly (readonly [string, string, number])[];
   readonly root?: string;
+  readonly ownedReferences?: ConeOwnedReferenceMark;
   readonly revision: string;
   readonly admissionLaw?: string;
   readonly derivationId?: string | null;
@@ -60,7 +62,11 @@ function makeRecord(opts: {
   const lane = opts.lane ?? LANE;
   const derivationId = opts.derivationId ?? null;
   const stored = new StoredConeBasis(
-    new ConeBasis(opts.root === undefined ? ConeRoot.empty() : ConeRoot.at(opts.root), frontier),
+    new ConeBasis(
+      opts.root === undefined ? ConeRoot.empty() : ConeRoot.at(opts.root),
+      frontier,
+      opts.ownedReferences ?? ConeOwnedReferenceMark.NONE,
+    ),
     opts.revision,
   );
   return new VerifiedDerivationRecord({
@@ -157,9 +163,18 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
     expect(await promoter.promoteConeHead(laneHead, d1)).toEqual({ status: 'already-current', revision: REV_1 });
     expect(published).toHaveLength(1);
 
-    // 3. Identical frontier with mismatched root -> E_DERIVATION_ROOT_DIVERGENCE.
+    // 3. Identical frontier with mismatched root (non-empty vs non-empty, empty vs non-empty) or ownedReferences -> E_DERIVATION_ROOT_DIVERGENCE.
     const divergedRoot = makeRecord({ frontier: [['alice', A1, 1]], root: ROOT_2, revision: REV_2 });
     await expect(promoter.promoteConeHead(laneHead, divergedRoot)).rejects.toMatchObject({ code: 'E_DERIVATION_ROOT_DIVERGENCE' });
+    const emptyDivergedRoot = makeRecord({ frontier: [['alice', A1, 1]], revision: REV_2 });
+    await expect(promoter.promoteConeHead(laneHead, emptyDivergedRoot)).rejects.toMatchObject({ code: 'E_DERIVATION_ROOT_DIVERGENCE' });
+    const ownedDiverged = makeRecord({
+      frontier: [['alice', A1, 1]],
+      root: ROOT_1,
+      ownedReferences: ConeOwnedReferenceMark.HELD,
+      revision: REV_2,
+    });
+    await expect(promoter.promoteConeHead(laneHead, ownedDiverged)).rejects.toMatchObject({ code: 'E_DERIVATION_ROOT_DIVERGENCE' });
 
     // 4. Strictly dominating candidate (H > H_current) -> archives previous and promotes.
     const d2 = makeRecord({ frontier: [['alice', A2, 2], ['bob', B1, 1]], root: ROOT_2, revision: REV_2 });
@@ -191,60 +206,75 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
     await expect(promoter.promoteConeHead(strandHead, d2)).rejects.toBe(ioError);
   });
 
-  it('enforces dominance, root divergence, pre-epoch override, and non-regression for checkpoints/head', async () => {
+  it('enforces candidate verification, dominance, root divergence, pre-epoch override, and non-regression for checkpoints/head', async () => {
     const { refs, checkpointBases, promoter } = createPromoterHarness();
     const headRef = buildCheckpointRef(LANE);
-    const basisOf = (frontier: Map<string, string>, stateHash: string): CheckpointBasis => ({
-      checkpointSha: REV_2,
+    const REV_4 = 'd'.repeat(40);
+    const REV_5 = 'e'.repeat(40);
+    const REV_6 = 'f'.repeat(40);
+    const REV_7 = '0'.repeat(40);
+    const basisOf = (
+      checkpointSha: string,
+      frontier: Map<string, string>,
+      stateHash: string,
+      ownedReferences: SavedOwnedReferenceMark = SavedOwnedReferenceMark.NONE,
+    ): CheckpointBasis => ({
+      checkpointSha,
       schema: 5,
       stateHash,
       frontier,
       indexShardHandles: {},
       indexRoot: null,
       propertyRoot: null,
-      ownedReferences: SavedOwnedReferenceMark.NONE,
+      ownedReferences,
     });
 
-    // Absent head -> promotes.
-    expect(await promoter.promoteCheckpoint({
-      graph: LANE, checkpointSha: REV_1, frontier: new Map([['alice', A1]]), stateHash: HASH_1,
-    })).toEqual({ status: 'promoted', revision: REV_1, archived: null });
+    // Unverified pre-epoch candidate checkpoint is refused before reading or mutating checkpoints/head.
+    checkpointBases.set(REV_7, new DerivedBasisRebuildRequiredError(REV_7));
+    await expect(promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_7 }))
+      .rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
 
-    // Pre-epoch checkpoint -> overrides and archives.
+    // Absent head -> promotes verified candidate.
+    checkpointBases.set(REV_1, basisOf(REV_1, new Map([['alice', A1]]), HASH_1));
+    expect(await promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_1 }))
+      .toEqual({ status: 'promoted', revision: REV_1, archived: null });
+
+    // Pre-epoch existing checkpoint -> overrides and archives.
     checkpointBases.set(REV_1, new DerivedBasisRebuildRequiredError(REV_1));
-    expect(await promoter.promoteCheckpoint({
-      graph: LANE, checkpointSha: REV_2, frontier: new Map([['alice', A1]]), stateHash: HASH_1,
-    })).toEqual({ status: 'promoted', revision: REV_2, archived: REV_1 });
+    checkpointBases.set(REV_2, basisOf(REV_2, new Map([['alice', A1], ['bob', B1]]), HASH_1));
+    expect(await promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_2 }))
+      .toEqual({ status: 'promoted', revision: REV_2, archived: REV_1 });
 
-    // Identical frontier matching hash -> already-current; mismatched hash -> E_DERIVATION_ROOT_DIVERGENCE.
-    checkpointBases.set(REV_2, basisOf(new Map([['alice', A1], ['bob', B1]]), HASH_1));
-    expect(await promoter.promoteCheckpoint({
-      graph: LANE, checkpointSha: REV_3, frontier: new Map([['alice', A1], ['bob', B1]]), stateHash: HASH_1,
-    })).toEqual({ status: 'already-current', revision: REV_2 });
-    await expect(promoter.promoteCheckpoint({
-      graph: LANE, checkpointSha: REV_3, frontier: new Map([['alice', A1], ['bob', B1]]), stateHash: HASH_2,
-    })).rejects.toMatchObject({ code: 'E_DERIVATION_ROOT_DIVERGENCE' });
+    // Identical frontier matching hash & ownedReferences -> already-current; mismatched hash or ownedReferences -> E_DERIVATION_ROOT_DIVERGENCE.
+    checkpointBases.set(REV_3, basisOf(REV_3, new Map([['alice', A1], ['bob', B1]]), HASH_1));
+    expect(await promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_3 }))
+      .toEqual({ status: 'already-current', revision: REV_2 });
+    checkpointBases.set(REV_4, basisOf(REV_4, new Map([['alice', A1], ['bob', B1]]), HASH_2));
+    await expect(promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_4 }))
+      .rejects.toMatchObject({ code: 'E_DERIVATION_ROOT_DIVERGENCE' });
+    checkpointBases.set(REV_5, basisOf(REV_5, new Map([['alice', A1], ['bob', B1]]), HASH_1, SavedOwnedReferenceMark.HELD));
+    await expect(promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_5 }))
+      .rejects.toMatchObject({ code: 'E_DERIVATION_ROOT_DIVERGENCE' });
 
     // Dominated and incomparable checkpoints -> refused without moving head.
-    expect(await promoter.promoteCheckpoint({
-      graph: LANE, checkpointSha: REV_3, frontier: new Map([['alice', A1]]), stateHash: HASH_1,
-    })).toEqual({ status: 'refused-dominated', currentRevision: REV_2, relation: 'strictly-dominated' });
-    expect(await promoter.promoteCheckpoint({
-      graph: LANE, checkpointSha: REV_3, frontier: new Map([['alice', A2]]), stateHash: HASH_2,
-    })).toEqual({ status: 'refused-incomparable', currentRevision: REV_2, relation: 'incomparable' });
+    checkpointBases.set(REV_3, basisOf(REV_3, new Map([['alice', A1]]), HASH_1));
+    expect(await promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_3 }))
+      .toEqual({ status: 'refused-dominated', currentRevision: REV_2, relation: 'strictly-dominated' });
+    checkpointBases.set(REV_4, basisOf(REV_4, new Map([['alice', A2]]), HASH_2));
+    expect(await promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_4 }))
+      .toEqual({ status: 'refused-incomparable', currentRevision: REV_2, relation: 'incomparable' });
 
     // Strictly dominating checkpoint -> archives and promotes.
-    expect(await promoter.promoteCheckpoint({
-      graph: LANE, checkpointSha: REV_3, frontier: new Map([['alice', A2], ['bob', B1]]), stateHash: HASH_2,
-    })).toEqual({ status: 'promoted', revision: REV_3, archived: REV_2 });
-    expect(refs.get(headRef)).toBe(REV_3);
+    checkpointBases.set(REV_6, basisOf(REV_6, new Map([['alice', A2], ['bob', B1]]), HASH_2));
+    expect(await promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_6 }))
+      .toEqual({ status: 'promoted', revision: REV_6, archived: REV_2 });
+    expect(refs.get(headRef)).toBe(REV_6);
 
-    // Non-epoch loadBasis errors propagate.
+    // Non-epoch loadBasis errors on existing head propagate.
     const ioError = new PersistenceError('io fail', PersistenceError.E_REF_IO);
-    checkpointBases.set(REV_3, ioError);
-    await expect(promoter.promoteCheckpoint({
-      graph: LANE, checkpointSha: REV_1, frontier: new Map([['alice', A2], ['bob', B1]]), stateHash: HASH_2,
-    })).rejects.toBe(ioError);
+    checkpointBases.set(REV_6, ioError);
+    await expect(promoter.promoteCheckpoint({ graph: LANE, checkpointSha: REV_2 }))
+      .rejects.toBe(ioError);
   });
 
   it('anchors and reads immutable derivations on GitConeRecordStoreAdapter and wires createConeDerivationServices', async () => {
@@ -285,19 +315,28 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
         code: 'E_DERIVATION_REF_EXISTS',
       });
 
-      // Concurrent CAS race losing to a different revision also throws E_DERIVATION_REF_EXISTS.
+      // Concurrent CAS race losing to a different revision throws E_DERIVATION_REF_EXISTS;
+      // losing to the identical revision succeeds idempotently.
       const racedRef = buildConeDerivationRef(LANE, 'd2');
+      const racedSameRef = buildConeDerivationRef(LANE, 'd3');
       const memHistory = new InMemoryGraphAdapter();
       const origReadRef = memHistory.readRef.bind(memHistory);
-      let reads = 0;
+      let diffReads = 0;
+      let sameReads = 0;
       vi.spyOn(memHistory, 'readRef').mockImplementation(async (ref) => {
         if (ref === racedRef) {
-          reads += 1;
-          return reads === 1 ? null : REV_2;
+          diffReads += 1;
+          return diffReads === 1 ? null : REV_2;
+        }
+        if (ref === racedSameRef) {
+          sameReads += 1;
+          return sameReads === 1 ? null : derived.stored.revision;
         }
         return await origReadRef(ref);
       });
-      vi.spyOn(memHistory, 'compareAndSwapRef').mockRejectedValueOnce(new Error('race'));
+      vi.spyOn(memHistory, 'compareAndSwapRef')
+        .mockRejectedValueOnce(new Error('race-diff'))
+        .mockRejectedValueOnce(new Error('race-same'));
       const raceStore = new GitConeRecordStoreAdapter({
         history: {
           plumbing,
@@ -313,6 +352,7 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
       await expect(raceStore.anchorDerivation(LANE, 'd2', derived.stored)).rejects.toMatchObject({
         code: 'E_DERIVATION_REF_EXISTS',
       });
+      expect(await raceStore.anchorDerivation(LANE, 'd3', derived.stored)).toBe(racedSameRef);
     } finally {
       await repo.close();
       await history.close();

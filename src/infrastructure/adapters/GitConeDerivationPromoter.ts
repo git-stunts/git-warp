@@ -23,8 +23,6 @@ export type DerivationPromotionResult =
 export type CheckpointPromotionCandidate = Readonly<{
   readonly graph: string;
   readonly checkpointSha: string;
-  readonly frontier: ReadonlyMap<string, string>;
-  readonly stateHash: string;
 }>;
 
 export type GitConeDerivationPromoterOptions = Readonly<{
@@ -69,17 +67,25 @@ export default class GitConeDerivationPromoter {
 
   /** Promotes a verified checkpoint commit onto `checkpoints/head` under strict frontier dominance. */
   async promoteCheckpoint(candidate: CheckpointPromotionCandidate): Promise<DerivationPromotionResult> {
+    const verified = await this.#checkpoints.loadBasis(candidate.checkpointSha, candidate.graph);
     const ref = buildCheckpointRef(candidate.graph);
     const previous = await this.#history.readRef(ref);
     const archive = `${LOCAL_REF_PREFIX}/${candidate.graph}/basis-archive/checkpoint/${previous ?? 'none'}`;
     if (previous === null) {
-      return await this.#publishHead({ ref, previous: null, verified: candidate.checkpointSha, archive });
+      return await this.#publishHead({ ref, previous: null, verified: verified.checkpointSha, archive });
     }
     const current = await this.#readExistingCheckpointBasis(candidate.graph, previous);
     if (current === null) {
-      return await this.#publishHead({ ref, previous, verified: candidate.checkpointSha, archive });
+      return await this.#publishHead({ ref, previous, verified: verified.checkpointSha, archive });
     }
-    return await this.#promoteOverVerifiedCheckpoint({ ref, previous, archive, current, candidate });
+    return await this.#promoteOverVerifiedCheckpoint({
+      graph: candidate.graph,
+      ref,
+      previous,
+      archive,
+      current,
+      verified,
+    });
   }
 
   async #promoteOverVerifiedCone(args: Readonly<{
@@ -110,19 +116,20 @@ export default class GitConeDerivationPromoter {
   }
 
   async #promoteOverVerifiedCheckpoint(args: Readonly<{
+    readonly graph: string;
     readonly ref: string;
     readonly previous: string;
     readonly archive: string;
     readonly current: CheckpointBasis;
-    readonly candidate: CheckpointPromotionCandidate;
+    readonly verified: CheckpointBasis;
   }>): Promise<DerivationPromotionResult> {
     const relation = await compareFrontiers(
-      args.candidate.frontier,
+      args.verified.frontier,
       args.current.frontier,
       async (anc, desc) => await this.#history.isAncestor(anc, desc),
     );
     if (relation === 'identical') {
-      requireMatchingCheckpointHash(args.candidate, args.current);
+      requireMatchingCheckpointBasis(args.graph, args.verified, args.current);
       return Object.freeze({ status: 'already-current', revision: args.previous });
     }
     if (relation !== 'strictly-dominates') {
@@ -131,7 +138,7 @@ export default class GitConeDerivationPromoter {
     return await this.#publishHead({
       ref: args.ref,
       previous: args.previous,
-      verified: args.candidate.checkpointSha,
+      verified: args.verified.checkpointSha,
       archive: args.archive,
     });
   }
@@ -186,18 +193,34 @@ function requireMatchingConeRoot(
   candidate: VerifiedDerivationRecord,
   current: StoredConeBasis,
 ): void {
-  if (!candidate.root.equals(current.basis.root)) {
+  const sameRoot = candidate.root.equals(current.basis.root);
+  const sameOwned = candidate.ownedReferences === current.basis.ownedReferences;
+  if (!sameRoot || !sameOwned) {
     throw new ConeRecordError('Identical frontier derivations produced incompatible cone roots', {
       code: 'E_DERIVATION_ROOT_DIVERGENCE',
-      context: { ref: head.ref(), candidateRoot: candidate.root.revision(), currentRoot: current.basis.root.revision() },
+      context: {
+        ref: head.ref(),
+        candidateRoot: candidate.root.toString(),
+        currentRoot: current.basis.root.toString(),
+        candidateOwnedReferences: candidate.ownedReferences.holdsOwnedFacts,
+        currentOwnedReferences: current.basis.ownedReferences.holdsOwnedFacts,
+      },
     });
   }
 }
 
-function requireMatchingCheckpointHash(candidate: CheckpointPromotionCandidate, current: CheckpointBasis): void {
-  if (candidate.stateHash !== current.stateHash) {
+function requireMatchingCheckpointBasis(graph: string, verified: CheckpointBasis, current: CheckpointBasis): void {
+  const sameHash = verified.stateHash === current.stateHash;
+  const sameOwned = verified.ownedReferences === current.ownedReferences;
+  if (!sameHash || !sameOwned) {
     throw new PersistenceError('Identical frontier checkpoints produced incompatible state hashes', 'E_DERIVATION_ROOT_DIVERGENCE', {
-      context: { graph: candidate.graph, candidateStateHash: candidate.stateHash, currentStateHash: current.stateHash },
+      context: {
+        graph,
+        candidateStateHash: verified.stateHash,
+        currentStateHash: current.stateHash,
+        candidateOwnedReferences: verified.ownedReferences.holdsOwnedFacts,
+        currentOwnedReferences: current.ownedReferences.holdsOwnedFacts,
+      },
     });
   }
 }
