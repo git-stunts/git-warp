@@ -14,7 +14,7 @@ import { buildCheckpointRef } from '../../domain/utils/RefLayout.ts';
 import { compareStrings } from '../../domain/utils/StringComparison.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
-import type PatchJournalPort from '../../ports/PatchJournalPort.ts';
+import type { CborPatchJournalAdapter } from './CborPatchJournalAdapter.ts';
 import { retainIndexedCheckpointMaterialization } from './CheckpointMaterializationRebuild.ts';
 import type GitBasisRefPublication from './GitBasisRefPublication.ts';
 import type { MigrationStorageServices } from './GitCasRepositoryAdapter.ts';
@@ -26,15 +26,20 @@ export type CheckpointRebuildRequest = Readonly<{
   previous: string | null;
 }>;
 
+export type CheckpointRebuildStorage =
+  Pick<MigrationStorageServices, 'checkpoints' | 'indexes' | 'materializations'> & {
+    readonly patchJournal: Pick<CborPatchJournalAdapter, 'scanRecoveryRange'>;
+  };
+
 /** Rebuilds a checkpoint from authoritative patches and publishes it beside its archived prior ref. */
 export default class GitCheckpointRebuild {
-  readonly #storage: Pick<MigrationStorageServices, 'checkpoints' | 'indexes' | 'materializations' | 'patchJournal'>;
+  readonly #storage: CheckpointRebuildStorage;
   readonly #codec: CodecPort;
   readonly #crypto: CryptoPort;
   readonly #publication: Pick<GitBasisRefPublication, 'prepareCommit' | 'publish'>;
 
   constructor(options: {
-    readonly storage: Pick<MigrationStorageServices, 'checkpoints' | 'indexes' | 'materializations' | 'patchJournal'>;
+    readonly storage: CheckpointRebuildStorage;
     readonly codec: CodecPort;
     readonly crypto: CryptoPort;
     readonly publication: Pick<GitBasisRefPublication, 'prepareCommit' | 'publish'>;
@@ -132,12 +137,12 @@ export default class GitCheckpointRebuild {
 }
 
 async function* authorityPatches(
-  journal: PatchJournalPort,
+  journal: Pick<CborPatchJournalAdapter, 'scanRecoveryRange'>,
   frontier: ReadonlyMap<string, string>,
 ): AsyncGenerator<PatchEntry> {
   for (const [writer, tip] of [...frontier].sort(([left], [right]) => compareStrings(left, right))) {
     let last: string | null = null;
-    for await (const entry of journal.scanPatchRange(writer, null, tip)) {
+    for await (const entry of journal.scanRecoveryRange(writer, tip)) {
       last = entry.sha;
       yield entry;
     }

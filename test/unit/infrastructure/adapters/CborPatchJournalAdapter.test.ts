@@ -420,3 +420,133 @@ it('refuses observation metadata for another graph before publication or retaine
   await expect(journal.readPatch(DEFAULT_COMMIT_MESSAGE_CODEC.decodePatch(message)))
     .rejects.toMatchObject({ code: 'E_PATCH_NO_STATE' });
 });
+
+describe('CborPatchJournalAdapter.scanRecoveryRange (fork-compatible checkpoint recovery)', () => {
+  it('traverses inherited fork history while preserving sync ingress strictness, non-patch stops, lineage boundaries, and add-dot ownership', async () => {
+    const { history, assets, cas } = createFixture();
+    const codec = new CborCodec();
+    const originalJournal = new CborPatchJournalAdapter({
+      assetStorage: assets,
+      cas,
+      codec,
+      commitReader: history,
+      commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC,
+      graph: 'original',
+    });
+    const forkedJournal = new CborPatchJournalAdapter({
+      assetStorage: assets,
+      cas,
+      codec,
+      commitReader: history,
+      commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC,
+      graph: 'forked',
+    });
+
+    // Non-patch anchor commit at root to cover the detectKind !== 'patch' break branch.
+    const anchorSha = await history.commitNode({ message: 'non-patch anchor', parents: [] });
+    const inheritedPatch = new Patch({
+      schema: 3,
+      writer: 'alice',
+      lamport: 1,
+      context: {},
+      ops: [new NodeAdd('shared', Dot.create('alice', 1))],
+      writes: ['shared'],
+      observedFrontier: new ObservedWriteFrontier('original', []),
+    });
+    const inherited = await originalJournal.appendPatch({
+      patch: inheritedPatch,
+      graph: 'original',
+      writer: 'alice',
+      targetRef: 'refs/warp/original/writers/alice',
+      expectedHead: null,
+      parent: anchorSha,
+      attachments: [],
+    });
+    // Also test a root commit without parent (parents[0] ?? null -> null branch).
+    const rootInherited = await originalJournal.appendPatch({
+      patch: createPatch(1, 'root-only', 'alice'),
+      graph: 'original',
+      writer: 'alice',
+      targetRef: 'refs/warp/original/writers/root-alice',
+      expectedHead: null,
+      parent: null,
+      attachments: [],
+    });
+    const rootEntries = await forkedJournal.scanRecoveryRange('fork-writer', rootInherited.sha).collect();
+    expect(rootEntries.map((entry) => entry.sha)).toEqual([rootInherited.sha]);
+
+    // Fork-local patch built atop inherited commit.
+    const forkLocal = await forkedJournal.appendPatch({
+      patch: createPatch(2, 'fork-only', 'fork-writer'),
+      graph: 'forked',
+      writer: 'fork-writer',
+      targetRef: 'refs/warp/forked/writers/fork-writer',
+      expectedHead: null,
+      parent: inherited.sha,
+      attachments: [],
+    });
+
+    // Recovery scan accepts inherited fork lineage chronologically; sync ingress scanPatchRange remains strict.
+    const recovered = await forkedJournal.scanRecoveryRange('fork-writer', forkLocal.sha).collect();
+    expect(recovered.map((entry) => entry.sha)).toEqual([inherited.sha, forkLocal.sha]);
+    expect(recovered[0]?.patch.writer).toBe('alice');
+    expect(recovered[1]?.patch.writer).toBe('fork-writer');
+    await expect(forkedJournal.scanPatchRange('fork-writer', null, forkLocal.sha).collect())
+      .rejects.toMatchObject({ code: 'E_SYNC_PATCH_HISTORY' });
+
+    // Same-graph writer impersonation (forked/bob under forked/fork-writer) is rejected.
+    const bobFork = await forkedJournal.appendPatch({
+      patch: createPatch(1, 'bob-node', 'bob'),
+      graph: 'forked',
+      writer: 'bob',
+      targetRef: 'refs/warp/forked/writers/bob',
+      expectedHead: null,
+      parent: null,
+      attachments: [],
+    });
+    await expect(forkedJournal.scanRecoveryRange('fork-writer', bobFork.sha).collect())
+      .rejects.toMatchObject({ code: 'E_SYNC_PATCH_HISTORY' });
+
+    // Graph re-entry cycle (forked -> original -> forked) is rejected.
+    const inheritedNode = await history.getNodeInfo(inherited.sha);
+    const reenteredOriginal = await history.commitNode({
+      message: inheritedNode.message,
+      parents: [bobFork.sha],
+    });
+    const forkNode = await history.getNodeInfo(forkLocal.sha);
+    const cyclicFork = await history.commitNode({
+      message: forkNode.message,
+      parents: [reenteredOriginal],
+    });
+    await expect(forkedJournal.scanRecoveryRange('fork-writer', cyclicFork).collect())
+      .rejects.toMatchObject({ code: 'E_SYNC_PATCH_HISTORY' });
+
+    // Foreign add-dot in an inherited commit is still rejected at hydration boundary.
+    const forgedPatch = new Patch({
+      schema: 3,
+      writer: 'alice',
+      lamport: 3,
+      context: {},
+      ops: [new NodeAdd('forged', Dot.create('mallory', 1))],
+      writes: ['forged'],
+    });
+    const forgedAsset = await assets.stage(WarpStream.from([codec.encode(forgedPatch)]), {
+      slug: 'forged-inherited',
+      filename: 'patch.cbor',
+    });
+    const forgedCommit = await history.commitNode({
+      message: DEFAULT_COMMIT_MESSAGE_CODEC.encodePatch({
+        kind: 'patch',
+        graph: 'original',
+        writer: 'alice',
+        lamport: 3,
+        schema: 3,
+        patchHandle: forgedAsset.handle,
+        storage: createGitCasPatchStorage({ encrypted: false }),
+      }),
+      parents: [],
+    });
+    await expect(forkedJournal.scanRecoveryRange('fork-writer', forgedCommit).collect())
+      .rejects.toMatchObject({ code: 'E_PATCH_FOREIGN_ADD_DOT' });
+  });
+});
