@@ -4,6 +4,13 @@ import type ConeRecoveryObstruction from '../domain/services/cone/ConeRecoveryOb
 import type PatchEntry from '../domain/artifacts/PatchEntry.ts';
 import type { EventId } from '../domain/utils/EventId.ts';
 
+/** Range arguments for reading a writer's patch suffix, with optional pre-decode hook (#1039, #1483). */
+export type ConePatchRange = Readonly<{
+  readonly fromSha: string | null;
+  readonly toSha: string;
+  readonly onBeforeDecode?: () => void;
+}>;
+
 /**
  * Supplies the patches a cone basis has not folded yet (#1039).
  *
@@ -26,6 +33,6 @@ export default abstract class ConePatchFeedPort {
   abstract patchesAfter(
     _lane: string,
     _writerId: string,
-    _range: { readonly fromSha: string | null; readonly toSha: string },
+    _range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction>;
 }

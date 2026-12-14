@@ -210,7 +210,7 @@ describe('FrontierDerivationService', () => {
       derivationId: 'bad-law',
       admissionLaw: 'legacy-unverified/0',
     })).rejects.toMatchObject({ code: 'E_UNSUPPORTED_ADMISSION_LAW' });
-    for (const badDerivationLaw of ['', '   ', ' cone-record-trie/7 ']) {
+    for (const badDerivationLaw of ['', '   ', ' custom ', ' cone-record-trie/7 ']) {
       await expect(new FrontierDerivationService({
         lane: LANE,
         store: legacyStore,

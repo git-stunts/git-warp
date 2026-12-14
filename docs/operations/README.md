@@ -355,6 +355,27 @@ later than it would be otherwise.
 git-maintenance(1) advises against enabling both its `loose-objects` and
 `gc` tasks; that caution is about maintenance's own tasks.
 
+### Git GC maintenance envelope
+
+Frontier-relative cone derivations and incremental coverage extension
+([#1483](https://github.com/git-stunts/git-warp/issues/1483)) define two
+supported garbage-collection modes:
+
+| Mode | Command | Concurrency | Retention mechanism |
+| --- | --- | --- | --- |
+| Grace-window GC (supported with positive cutoff) | `git gc --cruft --prune=2.weeks.ago` (explicit positive grace cutoff; any configured `gc.pruneExpire` must be positive, never `now`) | Disable automatic GC (`git config gc.auto 0` and `git config maintenance.auto false`), pause or unregister scheduled Git maintenance for the repository (`git maintenance unregister` or `git config maintenance.gc.enabled false`), pause any external scheduled GC/repack jobs for the repository, and wait for any already-running collector (`git gc`, `git repack`, or `git maintenance`) to finish before starting a cone head rebuild, frontier derivation, or coverage extension. Schedule manual GC only when no `git-warp` process is writing and no cone head rebuild, frontier derivation, or coverage extension is running (concurrent GC is unsupported because pruning an unreachable child of a grafted tree can leave a dangling ref without failing `update-ref`); safe alongside reads. | `#1127` nonce staging commits protect newly built cone trees after `fast-import` completes until a ref anchors them (if a ref update fails because the target top-level object is missing, it surfaces as retryable `ConeStoreUnavailableError`); live refs (`refs/warp/<graph>/cone/head`, `refs/warp/<graph>/checkpoints/head`, `refs/warp-local/<graph>/basis-archive/*`, `refs/warp/<graph>/cone/derivations/*`, `refs/warp/<graph>/cone/retained`, and `refs/warp/<graph>/writers/*`) anchor all retained basis trees, persisted `ConeDotPage` records, and historical resurrection patches. |
+| Zero-grace GC (offline exclusive window) | `git gc --prune=now` | Requires an offline exclusive maintenance window with every writer, reader, and derivation/extension stopped. | Removes every unreachable object immediately, including in-flight unanchored staging trees or unpinned fast-import objects. |
+
+Incremental coverage extension (`extendCoverage`) over a derivation whose
+concurrent register set overflowed (`overflow > 0`) requires every historical
+patch commit referenced by `ConeEvictedMember` sets to stay reachable from the
+writer chains, and exact dot-membership verification requires every persisted
+`ConeDotPage` blob in the basis root to stay readable. If a pruned or sparse
+object store lacks either record, extension fails closed with
+`E_HISTORICAL_PATCH_UNAVAILABLE`, `E_CONE_DOT_PAGE_UNAVAILABLE`, or
+`ConeStoreUnavailableError` without mutating or corrupting the prior verified
+derivation.
+
 ### Measured cost
 
 These figures were measured in Docker on a fresh repository, with git-cas

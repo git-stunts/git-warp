@@ -6,7 +6,7 @@ import ConeRecoveryObstruction from '../../src/domain/services/cone/ConeRecovery
 import type { EventId } from '../../src/domain/utils/EventId.ts';
 import type { PatchOp } from '../../src/domain/types/ops/unions.ts';
 import Patch from '../../src/domain/types/Patch.ts';
-import ConePatchFeedPort from '../../src/ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, { type ConePatchRange } from '../../src/ports/ConePatchFeedPort.ts';
 
 /** Writer chains held in memory for cone tests; ranges are served from the chain after `fromSha`. */
 export default class MemoryConeFeed extends ConePatchFeedPort {
@@ -45,15 +45,20 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
   override async patchesAfter(
     _lane: string,
     writerId: string,
-    range: { readonly fromSha: string | null; readonly toSha: string },
+    range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
-    this.ranges.push({ writerId, ...range });
+    this.ranges.push({ writerId, fromSha: range.fromSha, toSha: range.toSha });
     if (this.diverged.has(writerId)) {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
     }
     const chain = this.chains.get(writerId) ?? [];
     const start = range.fromSha === null ? 0 : chain.findIndex((patchEntry) => patchEntry.sha === range.fromSha) + 1;
     const end = chain.findIndex((entry) => entry.sha === range.toSha);
-    return new ConeWriterPatches(writerId, chain.slice(start, end + 1));
+    const entries: PatchEntry[] = [];
+    for (const entry of chain.slice(start, end + 1)) {
+      range.onBeforeDecode?.();
+      entries.push(entry);
+    }
+    return new ConeWriterPatches(writerId, entries);
   }
 }
