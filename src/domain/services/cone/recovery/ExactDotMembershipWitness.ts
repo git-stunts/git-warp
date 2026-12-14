@@ -52,7 +52,6 @@ type WitnessFields = Readonly<{
   readonly pagesRead: number;
 }>;
 
-const NODE_ONLY_SETS: readonly ConeDotSet[] = Object.freeze(['node']);
 const BOTH_SETS: readonly ConeDotSet[] = Object.freeze(['node', 'edge']);
 
 /**
@@ -173,8 +172,10 @@ function opObservedDots(
     return { dots: op.observedDots, target: Object.freeze({ kind: 'set', set: 'edge' }) };
   }
   if (op instanceof ReferenceAttach) {
-    const sets = op.parts.owner instanceof NodeRecord ? NODE_ONLY_SETS : BOTH_SETS;
-    return { dots: op.observed, target: Object.freeze({ kind: 'owner-closure', sets }) };
+    const target: DotObservationTarget = op.parts.owner instanceof NodeRecord
+      ? Object.freeze({ kind: 'set', set: 'node' })
+      : Object.freeze({ kind: 'owner-closure', sets: BOTH_SETS });
+    return { dots: op.observed, target };
   }
   return null;
 }

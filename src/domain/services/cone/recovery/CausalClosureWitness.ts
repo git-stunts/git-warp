@@ -272,9 +272,17 @@ function recordRequirement(
   candidate: CausalRequirement,
 ): void {
   const existing = target.get(writer);
-  if (existing === undefined || candidate.required > existing.required) {
+  if (existing === undefined || isPreferredRequirement(candidate, existing)) {
     target.set(writer, Object.freeze(candidate));
   }
+}
+
+function isPreferredRequirement(candidate: CausalRequirement, existing: CausalRequirement): boolean {
+  if (candidate.required !== existing.required) {
+    return candidate.required > existing.required;
+  }
+  return (compareStrings(candidate.patchWriter, existing.patchWriter)
+    || compareStrings(candidate.patchSha, existing.patchSha)) < 0;
 }
 
 function projectRequirements(requirements: ReadonlyMap<string, CausalRequirement>): ReadonlyMap<string, number> {

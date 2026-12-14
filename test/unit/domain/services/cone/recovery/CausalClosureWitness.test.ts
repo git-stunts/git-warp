@@ -335,4 +335,58 @@ describe('CausalClosureWitness', () => {
       { patchSha: zaneLow.sha, patchWriter: 'zane', writer: 'carol', dimension: 'lamport', required: 4, covered: 0 },
     ]);
   });
+
+  it('breaks equal-required ties deterministically across writer permutations and patchShas', () => {
+    const missing = makeEntry({ writer: 'alice', lamport: 5, context: {}, ops: [] });
+    const bobReq = makeEntry({
+      writer: 'bob',
+      lamport: 6,
+      context: { alice: 4 },
+      ops: [],
+      observed: [missing],
+      sha: '2'.repeat(40),
+    });
+    const carolReq = makeEntry({
+      writer: 'carol',
+      lamport: 6,
+      context: { alice: 4 },
+      ops: [],
+      observed: [missing],
+      sha: '1'.repeat(40),
+    });
+    const writerFrontier = frontierOf([bobReq, carolReq]);
+
+    const bobThenCarol = CausalClosureWitness.fromGenesis([bobReq, carolReq], writerFrontier);
+    const carolThenBob = CausalClosureWitness.fromGenesis([carolReq, bobReq], writerFrontier);
+    expect(bobThenCarol.gaps).toEqual([
+      { patchSha: bobReq.sha, patchWriter: 'bob', writer: 'alice', dimension: 'dot', required: 4, covered: 0 },
+      { patchSha: bobReq.sha, patchWriter: 'bob', writer: 'alice', dimension: 'lamport', required: 5, covered: 0 },
+    ]);
+    expect(carolThenBob.gaps).toEqual(bobThenCarol.gaps);
+
+    // Same patchWriter and equal required: lexicographically smaller patchSha wins regardless of order.
+    const bobShaLow = makeEntry({
+      writer: 'bob',
+      lamport: 6,
+      context: { alice: 4 },
+      ops: [],
+      observed: [missing],
+      sha: '1'.repeat(40),
+    });
+    const bobShaHigh = makeEntry({
+      writer: 'bob',
+      lamport: 7,
+      context: { alice: 4 },
+      ops: [],
+      observed: [missing],
+      sha: '9'.repeat(40),
+    });
+    const lowThenHigh = CausalClosureWitness.fromGenesis([bobShaLow, bobShaHigh], frontierOf([bobShaHigh]));
+    const highThenLow = CausalClosureWitness.fromGenesis([bobShaHigh, bobShaLow], frontierOf([bobShaHigh]));
+    expect(lowThenHigh.gaps).toEqual([
+      { patchSha: bobShaLow.sha, patchWriter: 'bob', writer: 'alice', dimension: 'dot', required: 4, covered: 0 },
+      { patchSha: bobShaLow.sha, patchWriter: 'bob', writer: 'alice', dimension: 'lamport', required: 5, covered: 0 },
+    ]);
+    expect(highThenLow.gaps).toEqual(lowThenHigh.gaps);
+  });
 });

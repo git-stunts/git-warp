@@ -418,10 +418,10 @@ describe('ExactDotMembershipWitness and DotMembershipAssessment', () => {
       observed: [a1],
     });
 
-    // Node-owner closure reads only the node page (pagesRead === 1) and accepts node dots.
+    // Node-owner ReferenceAttach targets the node set (reading node + edge pages for cross-OR-Set detection).
     const nodeVerified = await deriveWitnessed(store, feed, new Map([['alice', a1.sha], ['bob', nodeAttachOk.sha]]));
     expect(nodeVerified.dotMembership.status).toBe('verified');
-    expect(nodeVerified.dotMembership.pagesRead).toBe(1);
+    expect(nodeVerified.dotMembership.pagesRead).toBe(2);
 
     // Edge-owner closure queries both node and edge pages (pagesRead === 2) and accepts dots from either set.
     const edgeVerified = await deriveWitnessed(store, feed, new Map([['alice', a1.sha], ['carol', edgeAttachOk.sha]]));
@@ -478,6 +478,53 @@ describe('ExactDotMembershipWitness and DotMembershipAssessment', () => {
       edgeVerified.derivation.root,
     );
     expect(multi.status).toBe('unresolved');
+    expect(multi.unresolvedClaims[0]).toEqual({
+      patchSha: bobUnresolved.sha,
+      patchWriter: 'bob',
+      writer: 'alice',
+      counter: 3,
+      target: { kind: 'set', set: 'node' },
+      intrinsicFinding: 'wrong-or-set',
+      witnessedInSet: 'edge',
+    });
+
+    // Node-owner ReferenceAttach observing an edge dot is positively refuted both offline and online.
+    const bobOnlyWitness = await ExactDotMembershipWitness.fromGenesis(
+      [bobUnresolved],
+      store,
+      edgeVerified.derivation.root,
+    );
+    const bobOnlyFrontier = new ConeFrontier(new Map([
+      ['alice', new ConeWriterPosition(a1.sha, 1)],
+      ['bob', new ConeWriterPosition(bobUnresolved.sha, 3)],
+    ]));
+    const bobOnlyClosure = CausalClosureWitness.fromGenesis([a1, bobUnresolved], bobOnlyFrontier);
+    const bobOffline = DotMembershipAssessment.evaluate({
+      frontier: bobOnlyFrontier,
+      causalClosure: bobOnlyClosure,
+      dotMembership: bobOnlyWitness,
+      liveTips: null,
+    });
+    const bobOnline = DotMembershipAssessment.evaluate({
+      frontier: bobOnlyFrontier,
+      causalClosure: bobOnlyClosure,
+      dotMembership: bobOnlyWitness,
+      liveTips: new Map([['alice', a1.sha], ['bob', bobUnresolved.sha]]),
+    });
+    for (const assessment of [bobOffline, bobOnline]) {
+      expect(assessment.status).toBe('positively-refuted');
+      expect(assessment.obstructionCode).toBe(E_DERIVATION_DOT_REFUTED);
+      expect(assessment.discrepancies).toEqual([{
+        patchSha: bobUnresolved.sha,
+        patchWriter: 'bob',
+        writer: 'alice',
+        counter: 3,
+        target: { kind: 'set', set: 'node' },
+        classification: 'refuted-wrong-or-set',
+        witnessedInSet: 'edge',
+      }]);
+    }
+
     expect(multi.unresolvedClaims.map((c) => `${c.patchWriter}|${c.writer}|${String(c.counter)}|${c.target.kind === 'set' ? c.target.set : c.target.sets.join(',')}|${c.patchSha}`)).toEqual([
       `bob|alice|3|node|${bobUnresolved.sha}`,
       `zane|alice|5|node|${dupSha1}`,
