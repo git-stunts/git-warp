@@ -48,7 +48,7 @@ How to read this file: the executive summary above is hand-written. The section 
 
 <!-- BEGIN GENERATED ISSUE DAG (taskalisk --emit-roadmap; do not edit by hand) -->
 
-Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roots `all open home issues`. Artifact hash `e727d44f97bd5ec5`. Regenerate with `taskalisk plan [--root <ref>] --emit-roadmap`.
+Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roots `all open home issues`. Artifact hash `a9077efe810cb6b0`. Regenerate with `taskalisk plan [--root <ref>] --emit-roadmap`.
 
 ## DAG Structural Health
 
@@ -66,7 +66,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 
 | Rank | Score | Issue | Title | Status | Unblocks | Depth | Resources | Directly unlocks |
 | ---: | ---: | --- | --- | --- | ---: | ---: | --- | --- |
-| 1 | 6881 | [git-stunts/git-warp#1478](https://github.com/git-stunts/git-warp/issues/1478) | fix(admission): enforce stateless add-dot writer ownership and derived-basis admission epoch gate | open | 67 | 18 | — | git-stunts/git-warp#1479 |
+| 1 | 7881 | [git-stunts/git-warp#1478](https://github.com/git-stunts/git-warp/issues/1478) | fix(admission): enforce stateless add-dot writer ownership and derived-basis admission epoch gate | wip | 67 | 18 | — | git-stunts/git-warp#1479 |
 | 2 | 1552 | [git-stunts/plumbing#70](https://github.com/git-stunts/plumbing/issues/70) | plumbing errors carry a stable code that is recognised across package copies | wip | 5 | 5 | — | git-stunts/plumbing#64, git-stunts/plumbing#73 |
 | 3 | 1231 | [git-stunts/plumbing#46](https://github.com/git-stunts/plumbing/issues/46) | GitTree.toMktreeFormat() labels a mode-160000 gitlink entry commit, not blob | in-review | 2 | 3 | — | git-stunts/plumbing#75 |
 | 4 | 1231 | [git-stunts/plumbing#48](https://github.com/git-stunts/plumbing/issues/48) | prependListener('data') and prependOnceListener('data') resume a view paused for nobody | wip | 2 | 3 | — | git-stunts/plumbing#75 |
@@ -625,7 +625,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 
 ### Wave 0
 
-- [ ] [git-stunts/git-warp#1478](https://github.com/git-stunts/git-warp/issues/1478) fix(admission): enforce stateless add-dot writer ownership and derived-basis admission epoch gate (open)
+- [ ] [git-stunts/git-warp#1478](https://github.com/git-stunts/git-warp/issues/1478) fix(admission): enforce stateless add-dot writer ownership and derived-basis admission epoch gate (wip)
 - [ ] [git-stunts/plumbing#70](https://github.com/git-stunts/plumbing/issues/70) plumbing errors carry a stable code that is recognised across package copies (wip)
 - [ ] [git-stunts/plumbing#46](https://github.com/git-stunts/plumbing/issues/46) GitTree.toMktreeFormat() labels a mode-160000 gitlink entry commit, not blob (in-review)
 - [ ] [git-stunts/plumbing#48](https://github.com/git-stunts/plumbing/issues/48) prependListener('data') and prependOnceListener('data') resume a view paused for nobody (wip)
@@ -907,7 +907,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 
 ### Wave 1
 
-- [ ] [git-stunts/git-warp#1479](https://github.com/git-stunts/git-warp/issues/1479) feat(cone): add immutable frontier-relative derivation records and frontier-dominance CAS promotion (open)
+- [ ] [git-stunts/git-warp#1479](https://github.com/git-stunts/git-warp/issues/1479) feat(cone): add immutable frontier-relative derivation records and frontier-dominance CAS promotion (in-progress)
 - [ ] [git-stunts/git-warp#569](https://github.com/git-stunts/git-warp/issues/569) Merge runtime noun family (open)
 - [ ] [git-stunts/plumbing#73](https://github.com/git-stunts/plumbing/issues/73) scripts/check-upgrade-4.js reports a consumer project's 4.0.0 upgrade hazards (open)
 - [ ] [git-stunts/git-warp#1336](https://github.com/git-stunts/git-warp/issues/1336) Answer past-basis reads and TemporalQuery always/eventually by walking value versions (open)
