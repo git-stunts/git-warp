@@ -1,4 +1,4 @@
-| Retention evicted the final outcome, because the later final outcomes of this graph in this clone reached 4,096, or needed more than the 256 MiB byte budget. Or# Operations
+# Operations
 
 Use this page when maintaining or diagnosing a Runtime repository. For
 application code, start with [Getting started](../topics/getting-started.md).
