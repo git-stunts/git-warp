@@ -48,17 +48,17 @@ How to read this file: the executive summary above is hand-written. The section 
 
 <!-- BEGIN GENERATED ISSUE DAG (taskalisk --emit-roadmap; do not edit by hand) -->
 
-Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roots `all open home issues`. Artifact hash `e02309495c75134f`. Regenerate with `taskalisk plan [--root <ref>] --emit-roadmap`.
+Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roots `all open home issues`. Artifact hash `e727d44f97bd5ec5`. Regenerate with `taskalisk plan [--root <ref>] --emit-roadmap`.
 
 ## DAG Structural Health
 
 | Metric | Value |
 | --- | --- |
-| Open nodes | 362 |
-| Reduced edges (raw) | 117 (142) |
+| Open nodes | 369 |
+| Reduced edges (raw) | 125 (150) |
 | Edge density | 0.0018 (outside band 0.01–0.50) |
 | Max parallel width | 279 |
-| Critical path (12) | git-stunts/git-warp#1132 → git-stunts/git-warp#1347 → git-stunts/git-warp#1293 → git-stunts/git-warp#816 → git-stunts/git-warp#817 → git-stunts/git-warp#1052 → git-stunts/git-warp#1053 → git-stunts/git-warp#1458 → git-stunts/git-warp#1459 → git-stunts/git-warp#1462 → git-stunts/git-warp#1463 → git-stunts/git-warp#1253 |
+| Critical path (18) | git-stunts/git-warp#1478 → git-stunts/git-warp#1479 → git-stunts/git-warp#1481 → git-stunts/git-warp#1482 → git-stunts/git-warp#1483 → git-stunts/git-warp#1484 → git-stunts/git-warp#1132 → git-stunts/git-warp#1347 → git-stunts/git-warp#1293 → git-stunts/git-warp#816 → git-stunts/git-warp#817 → git-stunts/git-warp#1052 → git-stunts/git-warp#1053 → git-stunts/git-warp#1458 → git-stunts/git-warp#1459 → git-stunts/git-warp#1462 → git-stunts/git-warp#1463 → git-stunts/git-warp#1253 |
 | Isolated nodes | 249 |
 | Containers excluded | git-stunts/git-warp#1466, git-stunts/git-warp#1194, git-stunts/git-warp#1048, git-stunts/git-warp#1044, git-stunts/git-warp#1039, git-stunts/git-warp#905, git-stunts/git-warp#824, git-stunts/git-warp#565, git-stunts/git-warp#523, git-stunts/git-warp#364, git-stunts/git-warp#261, git-stunts/git-warp#232, git-stunts/git-warp#224, git-stunts/git-warp#123 |
 
@@ -66,7 +66,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 
 | Rank | Score | Issue | Title | Status | Unblocks | Depth | Resources | Directly unlocks |
 | ---: | ---: | --- | --- | --- | ---: | ---: | --- | --- |
-| 1 | 7121 | [git-stunts/git-warp#1132](https://github.com/git-stunts/git-warp/issues/1132) | fix(crdt): refuse an add whose dot names a writer other than the patch writer | wip | 60 | 12 | — | git-stunts/git-warp#1347 |
+| 1 | 6881 | [git-stunts/git-warp#1478](https://github.com/git-stunts/git-warp/issues/1478) | fix(admission): enforce stateless add-dot writer ownership and derived-basis admission epoch gate | open | 67 | 18 | — | git-stunts/git-warp#1479 |
 | 2 | 1552 | [git-stunts/plumbing#70](https://github.com/git-stunts/plumbing/issues/70) | plumbing errors carry a stable code that is recognised across package copies | wip | 5 | 5 | — | git-stunts/plumbing#64, git-stunts/plumbing#73 |
 | 3 | 1231 | [git-stunts/plumbing#46](https://github.com/git-stunts/plumbing/issues/46) | GitTree.toMktreeFormat() labels a mode-160000 gitlink entry commit, not blob | in-review | 2 | 3 | — | git-stunts/plumbing#75 |
 | 4 | 1231 | [git-stunts/plumbing#48](https://github.com/git-stunts/plumbing/issues/48) | prependListener('data') and prependOnceListener('data') resume a view paused for nobody | wip | 2 | 3 | — | git-stunts/plumbing#75 |
@@ -348,7 +348,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 
 ### Conflict-Free git-locks Batch
 
-- [git-stunts/git-warp#1132](https://github.com/git-stunts/git-warp/issues/1132) fix(crdt): refuse an add whose dot names a writer other than the patch writer — no resources
+- [git-stunts/git-warp#1478](https://github.com/git-stunts/git-warp/issues/1478) fix(admission): enforce stateless add-dot writer ownership and derived-basis admission epoch gate — no resources
 - [git-stunts/plumbing#70](https://github.com/git-stunts/plumbing/issues/70) plumbing errors carry a stable code that is recognised across package copies — no resources
 - [git-stunts/plumbing#46](https://github.com/git-stunts/plumbing/issues/46) GitTree.toMktreeFormat() labels a mode-160000 gitlink entry commit, not blob — no resources
 - [git-stunts/plumbing#48](https://github.com/git-stunts/plumbing/issues/48) prependListener('data') and prependOnceListener('data') resume a view paused for nobody — no resources
@@ -625,7 +625,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 
 ### Wave 0
 
-- [ ] [git-stunts/git-warp#1132](https://github.com/git-stunts/git-warp/issues/1132) fix(crdt): refuse an add whose dot names a writer other than the patch writer (wip)
+- [ ] [git-stunts/git-warp#1478](https://github.com/git-stunts/git-warp/issues/1478) fix(admission): enforce stateless add-dot writer ownership and derived-basis admission epoch gate (open)
 - [ ] [git-stunts/plumbing#70](https://github.com/git-stunts/plumbing/issues/70) plumbing errors carry a stable code that is recognised across package copies (wip)
 - [ ] [git-stunts/plumbing#46](https://github.com/git-stunts/plumbing/issues/46) GitTree.toMktreeFormat() labels a mode-160000 gitlink entry commit, not blob (in-review)
 - [ ] [git-stunts/plumbing#48](https://github.com/git-stunts/plumbing/issues/48) prependListener('data') and prependOnceListener('data') resume a view paused for nobody (wip)
@@ -907,7 +907,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 
 ### Wave 1
 
-- [ ] [git-stunts/git-warp#1347](https://github.com/git-stunts/git-warp/issues/1347) Recursively bounded selection directory: no record past the codec limits at any cardinality (wip)
+- [ ] [git-stunts/git-warp#1479](https://github.com/git-stunts/git-warp/issues/1479) feat(cone): add immutable frontier-relative derivation records and frontier-dominance CAS promotion (open)
 - [ ] [git-stunts/git-warp#569](https://github.com/git-stunts/git-warp/issues/569) Merge runtime noun family (open)
 - [ ] [git-stunts/plumbing#73](https://github.com/git-stunts/plumbing/issues/73) scripts/check-upgrade-4.js reports a consumer project's 4.0.0 upgrade hazards (open)
 - [ ] [git-stunts/git-warp#1336](https://github.com/git-stunts/git-warp/issues/1336) Answer past-basis reads and TemporalQuery always/eventually by walking value versions (open)
@@ -928,7 +928,8 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 
 ### Wave 2
 
-- [ ] [git-stunts/git-warp#1293](https://github.com/git-stunts/git-warp/issues/1293) S3: index property and attachment presence in one shared presence directory (#816 S3, #1281 C3c) (open)
+- [ ] [git-stunts/git-warp#1480](https://github.com/git-stunts/git-warp/issues/1480) feat(cone): separate historical verification from requested-law compatibility (open)
+- [ ] [git-stunts/git-warp#1481](https://github.com/git-stunts/git-warp/issues/1481) feat(cone): split CausalClosureWitness from ExactDotMembershipWitness backed by ConeDotPage.owners (open)
 - [ ] [git-stunts/plumbing#74](https://github.com/git-stunts/plumbing/issues/74) UPGRADING.md guides a 3.x consumer to 4.0.0 (open)
 - [ ] [git-stunts/git-warp#462](https://github.com/git-stunts/git-warp/issues/462) Canonicalization optics (open)
 - [ ] [git-stunts/git-warp#438](https://github.com/git-stunts/git-warp/issues/438) Systems-Style Scorecard as pre-commit hook (open)
@@ -937,16 +938,40 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 
 ### Wave 3
 
-- [ ] [git-stunts/git-warp#816](https://github.com/git-stunts/git-warp/issues/816) Remix Roaring indexes as the retained-state selection plane (in-progress)
+- [ ] [git-stunts/git-warp#1482](https://github.com/git-stunts/git-warp/issues/1482) feat(cone): add DerivationSupportAssessment separating historical cuts from physical snapshots (open)
 - [ ] [git-stunts/plumbing#75](https://github.com/git-stunts/plumbing/issues/75) publish @​git-stunts/plumbing 4.0.0 as latest (open)
 
 ### Wave 4
+
+- [ ] [git-stunts/git-warp#1483](https://github.com/git-stunts/git-warp/issues/1483) feat(cone): add bounded incremental coverage extension and maintenance-envelope retention checks (open)
+
+### Wave 5
+
+- [ ] [git-stunts/git-warp#1484](https://github.com/git-stunts/git-warp/issues/1484) feat(read): integrate frontier-relative derivation selection and two-pass monotone current-read acquisition (open)
+
+### Wave 6
+
+- [ ] [git-stunts/git-warp#1132](https://github.com/git-stunts/git-warp/issues/1132) fix(crdt): refuse an add whose dot names a writer other than the patch writer (wip)
+
+### Wave 7
+
+- [ ] [git-stunts/git-warp#1347](https://github.com/git-stunts/git-warp/issues/1347) Recursively bounded selection directory: no record past the codec limits at any cardinality (wip)
+
+### Wave 8
+
+- [ ] [git-stunts/git-warp#1293](https://github.com/git-stunts/git-warp/issues/1293) S3: index property and attachment presence in one shared presence directory (#816 S3, #1281 C3c) (open)
+
+### Wave 9
+
+- [ ] [git-stunts/git-warp#816](https://github.com/git-stunts/git-warp/issues/816) Remix Roaring indexes as the retained-state selection plane (in-progress)
+
+### Wave 10
 
 - [ ] [git-stunts/git-warp#817](https://github.com/git-stunts/git-warp/issues/817) Stream causal reduction and replace state hashes with root commitments (open)
 - [ ] [git-stunts/git-warp#820](https://github.com/git-stunts/git-warp/issues/820) Traverse recursive WARP graphs with cycle-safe bounded receipts (open)
 - [ ] [git-stunts/git-warp#1286](https://github.com/git-stunts/git-warp/issues/1286) feat(index): declared property values as value-equality bitmaps in the selection plane (v21.x) (open)
 
-### Wave 5
+### Wave 11
 
 - [ ] [git-stunts/git-warp#1052](https://github.com/git-stunts/git-warp/issues/1052) feat(api): observer-bound Optic reads establish their own cone support (in-progress)
 - [ ] [git-stunts/git-warp#822](https://github.com/git-stunts/git-warp/issues/822) Migrate retained substrates directly into indexed graph roots (open)
@@ -955,7 +980,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 - [ ] [git-stunts/git-warp#454](https://github.com/git-stunts/git-warp/issues/454) Materialization budget — O(P) with a ceiling (open)
 - [ ] [git-stunts/git-warp#458](https://github.com/git-stunts/git-warp/issues/458) Streaming materialization with progressive state (open)
 
-### Wave 6
+### Wave 12
 
 - [ ] [git-stunts/git-warp#1053](https://github.com/git-stunts/git-warp/issues/1053) feat(api): receipt-derived observation Coordinate (basis, observer, question, purpose, budget) for replay, re-ask and fork (open)
 - [ ] [git-stunts/git-warp#1455](https://github.com/git-stunts/git-warp/issues/1455) Return complete bounded NodeSnapshot values from warp.node(id) (open)
@@ -975,7 +1000,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 - [ ] [git-stunts/git-warp#976](https://github.com/git-stunts/git-warp/issues/976) Preserve typed obstruction causes through public Observation diagnostics (open)
 - [ ] [git-stunts/git-warp#980](https://github.com/git-stunts/git-warp/issues/980) Allow validated domain decoder results in public Observers (open)
 
-### Wave 7
+### Wave 13
 
 - [ ] [git-stunts/git-warp#1458](https://github.com/git-stunts/git-warp/issues/1458) Expose race-free transition Coordinates on RetainedWriteReceipt (open)
 - [ ] [git-stunts/git-warp#1456](https://github.com/git-stunts/git-warp/issues/1456) Expose property Plurality evidence on node snapshots (open)
@@ -992,7 +1017,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 - [ ] [git-stunts/git-warp#970](https://github.com/git-stunts/git-warp/issues/970) Prepare lawful Strand settlement after the target advances (open)
 - [ ] [git-stunts/git-warp#973](https://github.com/git-stunts/git-warp/issues/973) Read entity support slices without prior whole-graph materialization (open)
 
-### Wave 8
+### Wave 14
 
 - [ ] [git-stunts/git-warp#814](https://github.com/git-stunts/git-warp/issues/814) Eliminate production full-state materialization contracts (parked)
 - [ ] [git-stunts/git-warp#1459](https://github.com/git-stunts/git-warp/issues/1459) Pin historical Coordinates across retention-ring eviction (open)
@@ -1001,7 +1026,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 - [ ] [git-stunts/git-warp#1464](https://github.com/git-stunts/git-warp/issues/1464) Compute bounded node property diffs between two Coordinates through warp.diff() (open)
 - [ ] [git-stunts/git-warp#1465](https://github.com/git-stunts/git-warp/issues/1465) Explain causal property provenance through .prop(key).explain() (open)
 
-### Wave 9
+### Wave 15
 
 - [ ] [git-stunts/git-warp#1461](https://github.com/git-stunts/git-warp/issues/1461) Narrow the package root to five runtime nouns with a /policy subpath (open)
 - [ ] [git-stunts/git-warp#1462](https://github.com/git-stunts/git-warp/issues/1462) Verify 100,000-commit retention-ring turnover under git gc (open)
@@ -1010,13 +1035,13 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 - [ ] [git-stunts/git-warp#459](https://github.com/git-stunts/git-warp/issues/459) Agent-first merge surfaces (open)
 - [ ] [git-stunts/git-warp#823](https://github.com/git-stunts/git-warp/issues/823) Prove bounded memory across global jobs, attachments, migration, and recursion (open)
 
-### Wave 10
+### Wave 16
 
 - [ ] [git-stunts/git-warp#1463](https://github.com/git-stunts/git-warp/issues/1463) Enforce packed-artifact execution of all ten First-Use examples in CI (open)
 - [ ] [git-stunts/git-warp#402](https://github.com/git-stunts/git-warp/issues/402) Advanced multi-writer workflow documentation (open)
 - [ ] [git-stunts/git-warp#481](https://github.com/git-stunts/git-warp/issues/481) Unmerge as first-class (open)
 
-### Wave 11
+### Wave 17
 
 - [ ] [git-stunts/git-warp#1055](https://github.com/git-stunts/git-warp/issues/1055) docs: optic-only newcomer path, Rust-free scaffold and witness migration (open)
 - [ ] [git-stunts/git-warp#1253](https://github.com/git-stunts/git-warp/issues/1253) Release v21.0.0: tracking issue and release checklist (open)
@@ -1389,6 +1414,13 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 - [ ] [git-stunts/git-warp#1463](https://github.com/git-stunts/git-warp/issues/1463) Enforce packed-artifact execution of all ten First-Use examples in CI
 - [ ] [git-stunts/git-warp#1467](https://github.com/git-stunts/git-warp/issues/1467) Harden OpticObservation dual-failure cleanup and pinReadRoot timeout reconciliation
 - [ ] [git-stunts/git-warp#1469](https://github.com/git-stunts/git-warp/issues/1469) Reclaim or recover indeterminate retained-read custody reservations
+- [ ] [git-stunts/git-warp#1478](https://github.com/git-stunts/git-warp/issues/1478) fix(admission): enforce stateless add-dot writer ownership and derived-basis admission epoch gate
+- [ ] [git-stunts/git-warp#1479](https://github.com/git-stunts/git-warp/issues/1479) feat(cone): add immutable frontier-relative derivation records and frontier-dominance CAS promotion
+- [ ] [git-stunts/git-warp#1480](https://github.com/git-stunts/git-warp/issues/1480) feat(cone): separate historical verification from requested-law compatibility
+- [ ] [git-stunts/git-warp#1481](https://github.com/git-stunts/git-warp/issues/1481) feat(cone): split CausalClosureWitness from ExactDotMembershipWitness backed by ConeDotPage.owners
+- [ ] [git-stunts/git-warp#1482](https://github.com/git-stunts/git-warp/issues/1482) feat(cone): add DerivationSupportAssessment separating historical cuts from physical snapshots
+- [ ] [git-stunts/git-warp#1483](https://github.com/git-stunts/git-warp/issues/1483) feat(cone): add bounded incremental coverage extension and maintenance-envelope retention checks
+- [ ] [git-stunts/git-warp#1484](https://github.com/git-stunts/git-warp/issues/1484) feat(read): integrate frontier-relative derivation selection and two-pass monotone current-read acquisition
 - [ ] [git-stunts/plumbing#46](https://github.com/git-stunts/plumbing/issues/46) GitTree.toMktreeFormat() labels a mode-160000 gitlink entry commit, not blob
 - [ ] [git-stunts/plumbing#48](https://github.com/git-stunts/plumbing/issues/48) prependListener('data') and prependOnceListener('data') resume a view paused for nobody
 - [ ] [git-stunts/plumbing#64](https://github.com/git-stunts/plumbing/issues/64) Document every exported error class in docs/ERROR_CATALOG.md
@@ -1414,7 +1446,7 @@ Compiled from issue frontmatter (`issue-dag/2`), home `git-stunts/git-warp`, roo
 ```mermaid
 flowchart TD
   subgraph Wave0["Wave 0: Open Frontier (Zero Incomplete Parents)"]
-    N_git_stunts_git_warp_1132["git-stunts/git-warp#1132: fix(crdt): refuse an add whose dot names a wr..."]
+    N_git_stunts_git_warp_1478["git-stunts/git-warp#1478: fix(admission): enforce stateless add-dot wri..."]
     N_git_stunts_plumbing_70["git-stunts/plumbing#70: plumbing errors carry a stable code that is r..."]
     N_git_stunts_plumbing_46["git-stunts/plumbing#46: GitTree.toMktreeFormat() labels a mode-160000..."]
     N_git_stunts_plumbing_48["git-stunts/plumbing#48: prependListener('data') and prependOnceListen..."]
@@ -1695,7 +1727,7 @@ flowchart TD
     N_git_stunts_git_warp_999["git-stunts/git-warp#999: Define safe Git transfer for strand, intent, ..."]
   end
   subgraph Wave1["Wave 1"]
-    N_git_stunts_git_warp_1347["git-stunts/git-warp#1347: Recursively bounded selection directory: no r..."]
+    N_git_stunts_git_warp_1479["git-stunts/git-warp#1479: feat(cone): add immutable frontier-relative d..."]
     N_git_stunts_git_warp_569["git-stunts/git-warp#569: Merge runtime noun family"]
     N_git_stunts_plumbing_73["git-stunts/plumbing#73: scripts/check-upgrade-4.js reports a consumer..."]
     N_git_stunts_git_warp_1336["git-stunts/git-warp#1336: Answer past-basis reads and TemporalQuery alw..."]
@@ -1715,7 +1747,8 @@ flowchart TD
     N_git_stunts_git_warp_445["git-stunts/git-warp#445: Error code registry as importable constants"]
   end
   subgraph Wave2["Wave 2"]
-    N_git_stunts_git_warp_1293["git-stunts/git-warp#1293: S3: index property and attachment presence in..."]
+    N_git_stunts_git_warp_1480["git-stunts/git-warp#1480: feat(cone): separate historical verification ..."]
+    N_git_stunts_git_warp_1481["git-stunts/git-warp#1481: feat(cone): split CausalClosureWitness from E..."]
     N_git_stunts_plumbing_74["git-stunts/plumbing#74: UPGRADING.md guides a 3.x consumer to 4.0.0"]
     N_git_stunts_git_warp_462["git-stunts/git-warp#462: Canonicalization optics"]
     N_git_stunts_git_warp_438["git-stunts/git-warp#438: Systems-Style Scorecard as pre-commit hook"]
@@ -1723,15 +1756,33 @@ flowchart TD
     N_git_stunts_git_warp_571["git-stunts/git-warp#571: Wesley merge contracts"]
   end
   subgraph Wave3["Wave 3"]
-    N_git_stunts_git_warp_816["git-stunts/git-warp#816: Remix Roaring indexes as the retained-state s..."]
+    N_git_stunts_git_warp_1482["git-stunts/git-warp#1482: feat(cone): add DerivationSupportAssessment s..."]
     N_git_stunts_plumbing_75["git-stunts/plumbing#75: publish @git-stunts/plumbing 4.0.0 as latest"]
   end
   subgraph Wave4["Wave 4"]
+    N_git_stunts_git_warp_1483["git-stunts/git-warp#1483: feat(cone): add bounded incremental coverage ..."]
+  end
+  subgraph Wave5["Wave 5"]
+    N_git_stunts_git_warp_1484["git-stunts/git-warp#1484: feat(read): integrate frontier-relative deriv..."]
+  end
+  subgraph Wave6["Wave 6"]
+    N_git_stunts_git_warp_1132["git-stunts/git-warp#1132: fix(crdt): refuse an add whose dot names a wr..."]
+  end
+  subgraph Wave7["Wave 7"]
+    N_git_stunts_git_warp_1347["git-stunts/git-warp#1347: Recursively bounded selection directory: no r..."]
+  end
+  subgraph Wave8["Wave 8"]
+    N_git_stunts_git_warp_1293["git-stunts/git-warp#1293: S3: index property and attachment presence in..."]
+  end
+  subgraph Wave9["Wave 9"]
+    N_git_stunts_git_warp_816["git-stunts/git-warp#816: Remix Roaring indexes as the retained-state s..."]
+  end
+  subgraph Wave10["Wave 10"]
     N_git_stunts_git_warp_817["git-stunts/git-warp#817: Stream causal reduction and replace state has..."]
     N_git_stunts_git_warp_820["git-stunts/git-warp#820: Traverse recursive WARP graphs with cycle-saf..."]
     N_git_stunts_git_warp_1286["git-stunts/git-warp#1286: feat(index): declared property values as valu..."]
   end
-  subgraph Wave5["Wave 5"]
+  subgraph Wave11["Wave 11"]
     N_git_stunts_git_warp_1052["git-stunts/git-warp#1052: feat(api): observer-bound Optic reads establi..."]
     N_git_stunts_git_warp_822["git-stunts/git-warp#822: Migrate retained substrates directly into ind..."]
     N_git_stunts_git_warp_917["git-stunts/git-warp#917: Stream public bulk intents through bounded at..."]
@@ -1739,7 +1790,7 @@ flowchart TD
     N_git_stunts_git_warp_454["git-stunts/git-warp#454: Materialization budget — O(P) with a ceiling"]
     N_git_stunts_git_warp_458["git-stunts/git-warp#458: Streaming materialization with progressive state"]
   end
-  subgraph Wave6["Wave 6"]
+  subgraph Wave12["Wave 12"]
     N_git_stunts_git_warp_1053["git-stunts/git-warp#1053: feat(api): receipt-derived observation Coordi..."]
     N_git_stunts_git_warp_1455["git-stunts/git-warp#1455: Return complete bounded NodeSnapshot values f..."]
     N_git_stunts_git_warp_1057["git-stunts/git-warp#1057: feat(cli): rewrite doctor and repair as opera..."]
@@ -1758,7 +1809,7 @@ flowchart TD
     N_git_stunts_git_warp_976["git-stunts/git-warp#976: Preserve typed obstruction causes through pub..."]
     N_git_stunts_git_warp_980["git-stunts/git-warp#980: Allow validated domain decoder results in pub..."]
   end
-  subgraph Wave7["Wave 7"]
+  subgraph Wave13["Wave 13"]
     N_git_stunts_git_warp_1458["git-stunts/git-warp#1458: Expose race-free transition Coordinates on Re..."]
     N_git_stunts_git_warp_1456["git-stunts/git-warp#1456: Expose property Plurality evidence on node sn..."]
     N_git_stunts_git_warp_567["git-stunts/git-warp#567: Strand Collapse Optic For Causal Slicing"]
@@ -1774,7 +1825,7 @@ flowchart TD
     N_git_stunts_git_warp_970["git-stunts/git-warp#970: Prepare lawful Strand settlement after the ta..."]
     N_git_stunts_git_warp_973["git-stunts/git-warp#973: Read entity support slices without prior whol..."]
   end
-  subgraph Wave8["Wave 8"]
+  subgraph Wave14["Wave 14"]
     N_git_stunts_git_warp_814["git-stunts/git-warp#814: Eliminate production full-state materializati..."]
     N_git_stunts_git_warp_1459["git-stunts/git-warp#1459: Pin historical Coordinates across retention-r..."]
     N_git_stunts_git_warp_1460["git-stunts/git-warp#1460: Commit declarative Intent batches through war..."]
@@ -1782,7 +1833,7 @@ flowchart TD
     N_git_stunts_git_warp_1464["git-stunts/git-warp#1464: Compute bounded node property diffs between t..."]
     N_git_stunts_git_warp_1465["git-stunts/git-warp#1465: Explain causal property provenance through .p..."]
   end
-  subgraph Wave9["Wave 9"]
+  subgraph Wave15["Wave 15"]
     N_git_stunts_git_warp_1461["git-stunts/git-warp#1461: Narrow the package root to five runtime nouns..."]
     N_git_stunts_git_warp_1462["git-stunts/git-warp#1462: Verify 100,000-commit retention-ring turnover..."]
     N_git_stunts_git_warp_570["git-stunts/git-warp#570: Implement collapseBraid() per runtime spec"]
@@ -1790,16 +1841,16 @@ flowchart TD
     N_git_stunts_git_warp_459["git-stunts/git-warp#459: Agent-first merge surfaces"]
     N_git_stunts_git_warp_823["git-stunts/git-warp#823: Prove bounded memory across global jobs, atta..."]
   end
-  subgraph Wave10["Wave 10"]
+  subgraph Wave16["Wave 16"]
     N_git_stunts_git_warp_1463["git-stunts/git-warp#1463: Enforce packed-artifact execution of all ten ..."]
     N_git_stunts_git_warp_402["git-stunts/git-warp#402: Advanced multi-writer workflow documentation"]
     N_git_stunts_git_warp_481["git-stunts/git-warp#481: Unmerge as first-class"]
   end
-  subgraph Wave11["Wave 11"]
+  subgraph Wave17["Wave 17"]
     N_git_stunts_git_warp_1055["git-stunts/git-warp#1055: docs: optic-only newcomer path, Rust-free sca..."]
     N_git_stunts_git_warp_1253["git-stunts/git-warp#1253: Release v21.0.0: tracking issue and release c..."]
   end
-  N_git_stunts_git_warp_1132 --> N_git_stunts_git_warp_1347
+  N_git_stunts_git_warp_1478 --> N_git_stunts_git_warp_1479
   N_git_stunts_plumbing_70 --> N_git_stunts_plumbing_64
   N_git_stunts_plumbing_70 --> N_git_stunts_plumbing_73
   N_git_stunts_plumbing_46 --> N_git_stunts_plumbing_75
@@ -1835,7 +1886,8 @@ flowchart TD
   N_git_stunts_git_warp_392 --> N_git_stunts_git_warp_395
   N_git_stunts_git_warp_414 --> N_git_stunts_git_warp_363
   N_git_stunts_git_warp_684 --> N_git_stunts_git_warp_415
-  N_git_stunts_git_warp_1347 --> N_git_stunts_git_warp_1293
+  N_git_stunts_git_warp_1479 --> N_git_stunts_git_warp_1480
+  N_git_stunts_git_warp_1479 --> N_git_stunts_git_warp_1481
   N_git_stunts_git_warp_569 --> N_git_stunts_git_warp_462
   N_git_stunts_git_warp_569 --> N_git_stunts_git_warp_570
   N_git_stunts_git_warp_569 --> N_git_stunts_git_warp_571
@@ -1844,13 +1896,20 @@ flowchart TD
   N_git_stunts_plumbing_64 --> N_git_stunts_plumbing_75
   N_git_stunts_git_warp_405 --> N_git_stunts_git_warp_438
   N_git_stunts_git_warp_516 --> N_git_stunts_git_warp_515
-  N_git_stunts_git_warp_1293 --> N_git_stunts_git_warp_816
+  N_git_stunts_git_warp_1480 --> N_git_stunts_git_warp_1482
+  N_git_stunts_git_warp_1481 --> N_git_stunts_git_warp_1482
   N_git_stunts_plumbing_74 --> N_git_stunts_plumbing_75
   N_git_stunts_git_warp_462 --> N_git_stunts_git_warp_459
+  N_git_stunts_git_warp_1482 --> N_git_stunts_git_warp_1483
+  N_git_stunts_plumbing_75 --> N_git_stunts_git_warp_1253
+  N_git_stunts_git_warp_1483 --> N_git_stunts_git_warp_1484
+  N_git_stunts_git_warp_1484 --> N_git_stunts_git_warp_1132
+  N_git_stunts_git_warp_1132 --> N_git_stunts_git_warp_1347
+  N_git_stunts_git_warp_1347 --> N_git_stunts_git_warp_1293
+  N_git_stunts_git_warp_1293 --> N_git_stunts_git_warp_816
   N_git_stunts_git_warp_816 --> N_git_stunts_git_warp_1286
   N_git_stunts_git_warp_816 --> N_git_stunts_git_warp_817
   N_git_stunts_git_warp_816 --> N_git_stunts_git_warp_820
-  N_git_stunts_plumbing_75 --> N_git_stunts_git_warp_1253
   N_git_stunts_git_warp_817 --> N_git_stunts_git_warp_1052
   N_git_stunts_git_warp_817 --> N_git_stunts_git_warp_186
   N_git_stunts_git_warp_817 --> N_git_stunts_git_warp_454
@@ -1982,6 +2041,14 @@ flowchart TD
 | git-stunts/git-warp#1462 | git-stunts/git-warp#1463 | frontmatter: git-stunts/git-warp#1463 .blocked_by git-stunts/git-warp#1462 |
 | git-stunts/git-warp#1463 | git-stunts/git-warp#1055 | frontmatter: git-stunts/git-warp#1055 .blocked_by git-stunts/git-warp#1463 |
 | git-stunts/git-warp#1463 | git-stunts/git-warp#1253 | frontmatter: git-stunts/git-warp#1253 .blocked_by git-stunts/git-warp#1463 |
+| git-stunts/git-warp#1478 | git-stunts/git-warp#1479 | frontmatter: git-stunts/git-warp#1479 .blocked_by git-stunts/git-warp#1478 |
+| git-stunts/git-warp#1479 | git-stunts/git-warp#1480 | frontmatter: git-stunts/git-warp#1480 .blocked_by git-stunts/git-warp#1479 |
+| git-stunts/git-warp#1479 | git-stunts/git-warp#1481 | frontmatter: git-stunts/git-warp#1481 .blocked_by git-stunts/git-warp#1479 |
+| git-stunts/git-warp#1480 | git-stunts/git-warp#1482 | frontmatter: git-stunts/git-warp#1482 .blocked_by git-stunts/git-warp#1480 |
+| git-stunts/git-warp#1481 | git-stunts/git-warp#1482 | frontmatter: git-stunts/git-warp#1482 .blocked_by git-stunts/git-warp#1481 |
+| git-stunts/git-warp#1482 | git-stunts/git-warp#1483 | frontmatter: git-stunts/git-warp#1483 .blocked_by git-stunts/git-warp#1482 |
+| git-stunts/git-warp#1483 | git-stunts/git-warp#1484 | frontmatter: git-stunts/git-warp#1484 .blocked_by git-stunts/git-warp#1483 |
+| git-stunts/git-warp#1484 | git-stunts/git-warp#1132 | frontmatter: git-stunts/git-warp#1132 .blocked_by git-stunts/git-warp#1484 |
 | git-stunts/git-warp#248 | git-stunts/git-warp#1337 | frontmatter: git-stunts/git-warp#1337 .blocked_by git-stunts/git-warp#248 |
 | git-stunts/git-warp#265 | git-stunts/git-warp#445 | frontmatter: git-stunts/git-warp#445 .blocked_by git-stunts/git-warp#265 |
 | git-stunts/git-warp#391 | git-stunts/git-warp#397 | frontmatter: git-stunts/git-warp#397 .blocked_by git-stunts/git-warp#391 |
