@@ -36,7 +36,8 @@ export type ConeAdjacencyMember = {
 type Resume = { readonly cursor: ConeNeighbourhoodCursor; readonly member: GraphOrdinal };
 
 type Directory = { readonly ordered: ConeSelectionDirectoryRecord; readonly hash: ConeSelectionDirectoryRecord };
-type Walk = { readonly hash: ConeSelectionDirectoryRecord; readonly resume: Resume | null; readonly start: string };
+type ResumeState = { pending: Resume | null };
+type Walk = { readonly hash: ConeSelectionDirectoryRecord; readonly resume: Resume | null; readonly start: string; readonly state: ResumeState };
 
 type MemberGenerator = AsyncGenerator<ConeAdjacencyMember, ReadBudgetExhausted | null, undefined>;
 
@@ -78,7 +79,9 @@ export default class ConeAdjacencyMembers {
       return directory;
     }
     const start = resume === null ? '' : SelectionDirectoryRoute.of(OrdinalChunk.of(resume.member, SelectionGeometry.chunks()), 'ordinal');
-    return yield* this.#walk(directory.ordered, { hash: directory.hash, resume, start });
+    const state: ResumeState = { pending: resume };
+    const end = yield* this.#walk(directory.ordered, { hash: directory.hash, resume, start, state });
+    return finishWalk(end, state, from.path);
   }
 
   async #directory(resume: Resume | null): Promise<Directory | ReadBudgetExhausted | null> {
@@ -114,13 +117,13 @@ export default class ConeAdjacencyMembers {
 
   async *#entries(path: string, ordered: readonly SelectionDirectoryEntry[], walk: Walk): MemberGenerator {
     const entries = ordered.filter((entry) => SelectionDirectoryRoute.of(entry.chunk, 'ordinal') >= walk.start);
+    verifyResumeChunk(entries[0], path, walk);
     for (const entry of entries) {
-      verifyResume(entry, path, walk);
       const current = await this.#mask(walk.hash, entry);
       if (current instanceof ReadBudgetExhausted) {
         return current;
       }
-      const end = yield* this.#blocks(path, current, walk.resume);
+      const end = yield* this.#blocks(path, current, walk);
       if (end !== null) {
         return end;
       }
@@ -128,10 +131,11 @@ export default class ConeAdjacencyMembers {
     return null;
   }
 
-  async *#blocks(path: string, current: SelectionDirectoryEntry, resume: Resume | null): MemberGenerator {
+  async *#blocks(path: string, current: SelectionDirectoryEntry, walk: Walk): MemberGenerator {
+    verifyResumeBlock({ path, index: this.#index, current }, walk.state);
     const blocks = current.blocks().map((index) => OrdinalBitmapBlock.empty(this.#index, current.chunk, index));
-    for (const block of blocks.filter((record) => !before(record, resume))) {
-      const end = yield* this.#block(path, block, resume);
+    for (const block of blocks.filter((record) => !before(record, walk.resume))) {
+      const end = yield* this.#block(path, block, walk);
       if (end !== null) {
         return end;
       }
@@ -178,18 +182,19 @@ export default class ConeAdjacencyMembers {
     return requireNode(await this.#records([address.key()]), address, count);
   }
 
-  async *#block(path: string, empty: OrdinalBitmapBlock, resume: Resume | null): MemberGenerator {
+  async *#block(path: string, empty: OrdinalBitmapBlock, walk: Walk): MemberGenerator {
     if (!this.#meter.charge(ONE_RECORD)) {
       return ReadBudgetExhausted.INSTANCE;
     }
     const members = ConeSelectionMembership.members(await this.#records([empty.key()]), empty);
-    for (const ordinal of members.filter((member) => !precedes(member, resume))) {
+    verifyResumeMember({ path, empty, members }, walk.state);
+    for (const ordinal of members.filter((member) => !precedes(member, walk.resume))) {
       const page = await this.#addressPage(ordinal);
       if (page instanceof ReadBudgetExhausted) {
         return page;
       }
       const owners = ConeSelectionMembership.incidentOwners(page, ordinal, this.#index);
-      yield { path, ordinal, owners, first: firstOwner(ordinal, resume) };
+      yield { path, ordinal, owners, first: firstOwner(ordinal, walk.resume) };
     }
     return null;
   }
@@ -232,10 +237,52 @@ function advances(prefix: string, start: string): boolean {
   return prefix >= start || start.startsWith(prefix);
 }
 
-function verifyResume(entry: SelectionDirectoryEntry, path: string, { resume, start }: Walk): void {
-  if (resume !== null && resume.cursor.path !== path && SelectionDirectoryRoute.of(entry.chunk, 'ordinal') === start) {
-    throw corrupt('Neighbourhood cursor names a different directory bucket', { path, chunk: entry.chunk.toString() });
+function verifyResumeChunk(first: SelectionDirectoryEntry | undefined, path: string, { start, state }: Walk): void {
+  const { pending } = state;
+  if (pending === null) {
+    return;
   }
+  if (first === undefined || SelectionDirectoryRoute.of(first.chunk, 'ordinal') !== start) {
+    throw corrupt('Neighbourhood cursor names a missing directory chunk', { path });
+  }
+  if (pending.cursor.path !== path) {
+    throw corrupt('Neighbourhood cursor names a different directory bucket', { path, chunk: first.chunk.toString() });
+  }
+}
+
+function finishWalk(end: ReadBudgetExhausted | null, state: ResumeState, path: string): ReadBudgetExhausted | null {
+  if (end === null && state.pending !== null) {
+    throw corrupt('Neighbourhood cursor names a missing directory member', { path });
+  }
+  return end;
+}
+
+function verifyResumeBlock(
+  target: Readonly<{ readonly path: string; readonly index: SelectionIndex; readonly current: SelectionDirectoryEntry }>,
+  state: ResumeState,
+): void {
+  const { pending } = state;
+  if (pending === null) {
+    return;
+  }
+  const expected = OrdinalBitmapBlock.emptyOfOrdinal(target.index, pending.member, target.current.chunk.geometry);
+  if (!target.current.blocks().includes(expected.block)) {
+    throw corrupt('Neighbourhood cursor names an absent selection block', { path: target.path, chunk: target.current.chunk.toString() });
+  }
+}
+
+function verifyResumeMember(
+  target: Readonly<{ readonly path: string; readonly empty: OrdinalBitmapBlock; readonly members: readonly GraphOrdinal[] }>,
+  state: ResumeState,
+): void {
+  const { pending } = state;
+  if (pending === null) {
+    return;
+  }
+  if (!target.members.some((member) => member.equals(pending.member))) {
+    throw corrupt('Neighbourhood cursor names an absent selection member', { path: target.path, chunk: target.empty.chunk.toString() });
+  }
+  state.pending = null;
 }
 
 function maskChild(branch: SelectionDirectoryBranch, route: string): SelectionDirectoryAddress {

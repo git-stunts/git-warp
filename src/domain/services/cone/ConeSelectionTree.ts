@@ -155,6 +155,14 @@ export function requireMatchingRootCounts(hash: ConeSelectionDirectoryRecord, or
   if (hash.chunkCount !== ordered.chunkCount) {
     throw corrupt('Selection directory roots disagree on chunk count', hash.address);
   }
+  if (hash instanceof SelectionDirectoryBucket && ordered instanceof SelectionDirectoryBucket && !sameBucketChunks(hash, ordered)) {
+    throw corrupt('Selection directory root buckets disagree on chunks', hash.address);
+  }
+}
+
+function sameBucketChunks(hash: SelectionDirectoryBucket, ordered: SelectionDirectoryBucket): boolean {
+  return hash.entries.map((entry) => entry.chunk.toString()).join('\0')
+    === ordered.entries.map((entry) => entry.chunk.toString()).join('\0');
 }
 
 /** Builds a new subtree. The first differing digit gives its canonical compressed fork. */

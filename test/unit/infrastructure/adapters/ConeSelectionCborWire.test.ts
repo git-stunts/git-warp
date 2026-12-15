@@ -110,6 +110,7 @@ describe('ConeRecordCborCodec bounded selection directories (#1347)', () => {
     const decoded = codec.decode(codec.encode(branch));
     expect(decoded).toBeInstanceOf(SelectionDirectoryBranch);
     expect(decoded instanceof SelectionDirectoryBranch && decoded.children().map((child) => child.path)).toEqual(['2011', '2013']);
+    expect(decoded instanceof SelectionDirectoryBranch ? decoded.counts : null).toEqual([0, 2, 0, 3]);
     expect(wireOf(branch)).toEqual({ kind: 'selection-directory-branch', address: address(), fork: [3, Uint8Array.of(0x84)], counts: [0, 2, 0, 3] });
   });
 
