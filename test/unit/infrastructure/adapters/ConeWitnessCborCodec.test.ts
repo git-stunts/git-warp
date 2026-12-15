@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import ConeBasisWitness from '../../../../src/domain/services/cone/ConeBasisWitness.ts';
 import ConeWitnessCborCodec from '../../../../src/infrastructure/adapters/ConeWitnessCborCodec.ts';
 import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
+import type { CodecDecodeBound } from '../../../../src/ports/CodecPort.ts';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -96,5 +97,43 @@ describe('ConeWitnessCborCodec (#1501)', () => {
       const encoded = cbor.encode(payload);
       expect(() => codec.decode(encoded)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
     }
+
+    // Underlying codec decodeWithin failure surfaces as E_CONE_RECORD_CORRUPT.
+    const validBytes = codec.encode(ConeBasisWitness.empty());
+    const decodeSpy = vi.spyOn(cbor, 'decodeWithin').mockImplementationOnce(() => {
+      throw new Error('underlying codec failure');
+    });
+    try {
+      expect(() => codec.decode(validBytes)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
+    } finally {
+      decodeSpy.mockRestore();
+    }
+  });
+
+  it('enforces byte and structure decode bounds on both encode and decode with E_CONE_RECORD_OVER_BOUND (#1501)', () => {
+    const emptyBytes = codec.encode(ConeBasisWitness.empty());
+    const byteBound: CodecDecodeBound = {
+      maxBytes: 64,
+      structureLimits: { maxContainerEntries: 1_000, maxDepth: 16, maxItems: 1_000 },
+    };
+    const byteBoundedCodec = new ConeWitnessCborCodec(cbor, byteBound);
+    expect(() => byteBoundedCodec.encode(ConeBasisWitness.empty()))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_OVER_BOUND' }));
+    expect(() => byteBoundedCodec.decode(emptyBytes))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_OVER_BOUND' }));
+
+    const structureBound: CodecDecodeBound = {
+      maxBytes: 4096,
+      structureLimits: { maxContainerEntries: 4, maxDepth: 16, maxItems: 1_000 },
+    };
+    const structureBoundedCodec = new ConeWitnessCborCodec(cbor, structureBound);
+    expect(() => structureBoundedCodec.encode(ConeBasisWitness.empty()))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_OVER_BOUND' }));
+    expect(() => structureBoundedCodec.decode(emptyBytes))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_OVER_BOUND' }));
+
+    // Malformed CBOR within byte limits still fails as E_CONE_RECORD_CORRUPT rather than E_CONE_RECORD_OVER_BOUND.
+    expect(() => byteBoundedCodec.decode(new Uint8Array([0xff, 0xff, 0xff])))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
   });
 });

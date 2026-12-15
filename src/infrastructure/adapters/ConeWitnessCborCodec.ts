@@ -8,9 +8,17 @@ import type {
   UnresolvedDotClaim,
 } from '../../domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
+import type { CodecDecodeBound } from '../../ports/CodecPort.ts';
+import { DEFAULT_DECODE_BOUND, requireBoundedCbor } from '../codecs/CborCodec.ts';
 
 const WITNESS_KIND = 'cone-basis-witness';
 const WITNESS_VERSION = 1;
+const E_CONE_RECORD_OVER_BOUND = 'E_CONE_RECORD_OVER_BOUND';
+const STRUCTURE_BOUND_REASONS: ReadonlySet<string> = new Set([
+  'nesting depth exceeds the configured maximum',
+  'decoded item count exceeds the configured maximum',
+  'container entry count exceeds the configured maximum',
+]);
 
 const NON_EMPTY_STRING = z.string().min(1);
 const POSITIVE_INT = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -65,9 +73,11 @@ type LamportReqWire = z.infer<typeof LAMPORT_REQ_WIRE>;
 /** Canonical CBOR codec for persisted whole-basis witness metadata (#1501). */
 export default class ConeWitnessCborCodec {
   readonly #codec: CodecPort;
+  readonly #bound: CodecDecodeBound;
 
-  constructor(codec: CodecPort) {
+  constructor(codec: CodecPort, bound: CodecDecodeBound = DEFAULT_DECODE_BOUND) {
     this.#codec = codec;
+    this.#bound = bound;
     Object.freeze(this);
   }
 
@@ -77,7 +87,7 @@ export default class ConeWitnessCborCodec {
         code: 'E_CONE_RECORD_CORRUPT',
       });
     }
-    return this.#codec.encode({
+    const bytes = this.#codec.encode({
       kind: WITNESS_KIND,
       version: WITNESS_VERSION,
       witnessedClockCounters: [...witness.witnessedClockCounters.entries()],
@@ -86,10 +96,19 @@ export default class ConeWitnessCborCodec {
       unsatisfiedDotRequirements: witness.unsatisfiedDotRequirements.map(encodeDotRequirement),
       unsatisfiedLamportRequirements: witness.unsatisfiedLamportRequirements.map(encodeLamportRequirement),
     });
+    requireBoundedCbor(bytes, (reason) => overBoundError(bytes.byteLength, reason), this.#bound);
+    return bytes;
   }
 
   decode(bytes: Uint8Array): ConeBasisWitness {
-    const raw = decodeRawCbor(this.#codec, bytes);
+    if (bytes.byteLength > this.#bound.maxBytes) {
+      throw overBoundError(
+        bytes.byteLength,
+        `encoded byte length ${String(bytes.byteLength)} exceeds ${String(this.#bound.maxBytes)}`,
+      );
+    }
+    requireBoundedCbor(bytes, (reason) => decodeBoundError(bytes.byteLength, reason), this.#bound);
+    const raw = decodeRawCbor(this.#codec, bytes, this.#bound);
     const parsed = WITNESS_WIRE.safeParse(raw);
     if (!parsed.success) {
       throw new ConeRecordError('Stored cone basis witness does not match wire schema', {
@@ -106,9 +125,26 @@ export default class ConeWitnessCborCodec {
   }
 }
 
-function decodeRawCbor(codec: CodecPort, bytes: Uint8Array): unknown {
+function overBoundError(encodedBytes: number, reason: string): ConeRecordError {
+  return new ConeRecordError(`Cone basis witness exceeds decode bound: ${reason}`, {
+    code: E_CONE_RECORD_OVER_BOUND,
+    context: { encodedBytes, reason },
+  });
+}
+
+function decodeBoundError(encodedBytes: number, reason: string): ConeRecordError {
+  if (STRUCTURE_BOUND_REASONS.has(reason)) {
+    return overBoundError(encodedBytes, reason);
+  }
+  return new ConeRecordError(`Stored cone basis witness does not decode: ${reason}`, {
+    code: 'E_CONE_RECORD_CORRUPT',
+    context: { encodedBytes, reason },
+  });
+}
+
+function decodeRawCbor(codec: CodecPort, bytes: Uint8Array, bound: CodecDecodeBound): unknown {
   try {
-    return codec.decode<unknown>(bytes);
+    return codec.decodeWithin<unknown>(bytes, bound);
   } catch {
     throw new ConeRecordError('Stored cone basis witness does not decode', {
       code: 'E_CONE_RECORD_CORRUPT',
