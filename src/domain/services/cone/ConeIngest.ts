@@ -1,3 +1,4 @@
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
@@ -49,8 +50,10 @@ export default class ConeIngest {
   readonly #scope: ConeBasisScope;
   readonly #attempts: number;
   readonly #admission: ReferenceAdmissionPolicy;
+  readonly #directory: SelectionDirectoryLayout;
 
   constructor(options: {
+    readonly directory?: SelectionDirectoryLayout;
     readonly store: ConeRecordStorePort;
     readonly feed: ConePatchFeedPort;
     readonly scope: ConeBasisScope;
@@ -63,6 +66,7 @@ export default class ConeIngest {
     this.#scope = options.scope;
     this.#attempts = options.attempts ?? CONE_INGEST_ATTEMPTS;
     this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#directory = resolveDirectoryLayout(options.directory);
     if (!Number.isSafeInteger(this.#attempts) || this.#attempts < 1) {
       throw new ConeRecordError('Cone ingest needs at least one attempt');
     }
@@ -283,7 +287,7 @@ export default class ConeIngest {
 
   #session(basis: ConeBasis, feed: ConePatchFeedPort): ConeFoldSession {
     return new ConeFoldSession({ store: this.#store, root: basis.root, from: basis.frontier,
-      source: { feed, lane: this.#scope.head.lane }, admission: this.#admission });
+      source: { feed, lane: this.#scope.head.lane }, admission: this.#admission, directory: this.#directory });
   }
 
   async #publish(run: {
@@ -314,6 +318,10 @@ function writersBehind(frontier: ConeFrontier, tips: ReadonlyMap<string, string>
   return [...tips]
     .filter(([writerId, tipSha]) => foldedSha(frontier, writerId) !== tipSha)
     .sort(([left], [right]) => compareStrings(left, right));
+}
+
+function resolveDirectoryLayout(layout: SelectionDirectoryLayout | undefined): SelectionDirectoryLayout {
+  return layout ?? SelectionDirectoryLayout.CURRENT;
 }
 
 /** True when `frontier` folded a writer chain no longer present in `tips`. */

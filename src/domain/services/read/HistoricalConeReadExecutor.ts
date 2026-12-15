@@ -24,6 +24,7 @@ import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import ConeOwnedReferenceObstruction from '../cone/ConeOwnedReferenceObstruction.ts';
 import ConeReader from '../cone/ConeReader.ts';
@@ -69,6 +70,7 @@ export type HistoricalConeReadExecutorOptions = Readonly<{
   readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly resolver: HistoricalBasisResolver;
   readonly admission?: ReferenceAdmissionPolicy;
+  readonly directory?: SelectionDirectoryLayout;
   readonly createId?: CreateOpaqueId;
   readonly openContent?: (request: WarpReadRequest, handle: string) => ReturnType<OpenCapturedContent>;
   readonly logger?: LoggerPort;
@@ -84,6 +86,7 @@ type HistoricalQuestion = ExactQuestion | EdgesAroundQuestion | EntityInventoryQ
  */
 export default class HistoricalConeReadExecutor {
   readonly #graph: string;
+  readonly #directory: SelectionDirectoryLayout;
   readonly #reader: ConeReader;
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #resolver: HistoricalBasisResolver;
@@ -96,7 +99,8 @@ export default class HistoricalConeReadExecutor {
 
   constructor(options: HistoricalConeReadExecutorOptions) {
     this.#graph = options.graph;
-    this.#reader = new ConeReader(options.store);
+    this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
+    this.#reader = new ConeReader(options.store, this.#directory);
     this.#access = options.access;
     this.#resolver = options.resolver;
     this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
@@ -296,7 +300,7 @@ export default class HistoricalConeReadExecutor {
   }>): Promise<OpticExecution | OpticReceipt> {
     const { question, request, grant, receipt, basis } = run;
     const reportDefect = (error: Error) => { reportUnseenReadDefect(this.#logger, request, error); };
-    const cone = Object.freeze({ reader: this.#reader });
+    const cone = Object.freeze({ reader: this.#reader, directory: this.#directory });
     if (question instanceof EntityInventoryQuestion) {
       return await this.#inventoryExecution({ question, request, grant, receipt, basis, reportDefect });
     }
@@ -312,7 +316,7 @@ export default class HistoricalConeReadExecutor {
     readonly grant: WarpReadGrant;
     readonly receipt: ObservationReceipts;
     readonly basis: ConeBasis;
-    readonly cone: Readonly<{ readonly reader: ConeReader }>;
+    readonly cone: Readonly<{ readonly reader: ConeReader; readonly directory: SelectionDirectoryLayout }>;
     readonly reportDefect: (error: Error) => void;
   }>): Promise<OpticExecution | OpticReceipt> {
     const pager = new ConeNeighbourhoodPager({

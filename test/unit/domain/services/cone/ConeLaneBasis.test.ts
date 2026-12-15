@@ -1,10 +1,13 @@
+import { directoryRoots } from '../../../../helpers/selectionDirectoryFixtures.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
 import { assert, describe, expect, it, vi } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeObstructedError from '../../../../../src/domain/errors/ConeObstructedError.ts';
+import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
@@ -216,6 +219,46 @@ describe('ConeLaneBasis', () => {
     const reused = await strand.advanceCaptured(matchingCap, { maxPatchDecodes: 0 });
     expect(reused).toBeInstanceOf(ConeBasis);
   });
+
+  it('inherits base directory layout in ofStrand and refuses mismatched layouts', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const a1 = feed.append('alice', [
+      new NodeAdd('hub', new Dot('alice', 1)),
+      new NodeAdd('leaf', new Dot('alice', 2)),
+      new EdgeAdd({ from: 'hub', to: 'leaf', label: 'has', dot: new Dot('alice', 3) }),
+    ]);
+    const directory = new SelectionDirectoryLayout(2);
+    const strandId = 'b'.repeat(64);
+    const base = ConeLaneBasis.ofStrandBase({
+      store, feed, lane: LANE, strandId, baseFrontier: new Map([['alice', a1.sha]]), directory,
+    });
+    const tipSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> {
+        return new Map();
+      }
+    })();
+
+    const inherited = ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base });
+    expect(inherited.directory.bucketCapacity).toBe(2);
+    const basis = requireBasis(await inherited.advance());
+    const neighbourhood = await inherited.reader.neighbourhoodRecords(basis.root, 'hub');
+    expect(neighbourhood.edges.map((edge) => edge.edgeKey)).toEqual([encodeEdgeKey('hub', 'leaf', 'has')]);
+
+    const matched = ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base, directory: new SelectionDirectoryLayout(2) });
+    expect(matched.directory.bucketCapacity).toBe(2);
+
+    expect(() => ConeLaneBasis.ofStrand({
+      store, feed, strandId, tips: tipSource, base, directory: new SelectionDirectoryLayout(4),
+    })).toThrowError(ConeRecordError);
+    try {
+      ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base, directory: new SelectionDirectoryLayout(4) });
+      assert.fail('expected mismatched strand directory layout to throw');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ConeRecordError);
+      expect(err).toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', context: { strandCapacity: 4, baseCapacity: 2 } });
+    }
+  });
 });
 
 describe('cone read basis sources', () => {
@@ -259,13 +302,11 @@ describe('ConeReader.neighbourhoodRecords', () => {
     expect(neighbourhood.neighbours.map((node) => node.nodeId).sort()).toEqual(['m', 'n']);
     const out = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('out', 'hub'), new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 4 }), SelectionGeometry.chunks());
     const into = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('in', 'hub'), new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 5 }), SelectionGeometry.chunks());
-    // Per direction: the directory's absent root and its tail (#1292), the marked block, the address page and each named edge's record (#1288).
+    // Per direction: both directory roots (#1347), the marked block, the address page and each named edge's record (#1288).
     expect(neighbourhood.selectionKeys.map((key) => key.toString())).toEqual([
-      ConeRecordKey.forSelectionDirectoryRoot({ index: out.index, set: 'edge' }),
-      ConeRecordKey.forSelectionDirectoryLeaf({ index: out.index, set: 'edge', end: null }),
+      ...directoryRoots({ index: out.index, set: 'edge' }).map((address) => address.key()),
       out.key(), ConeRecordKey.forDotPage('edge', 'w1', 0), ConeRecordKey.forEdge(encodeEdgeKey('hub', 'n', 'has')),
-      ConeRecordKey.forSelectionDirectoryRoot({ index: into.index, set: 'edge' }),
-      ConeRecordKey.forSelectionDirectoryLeaf({ index: into.index, set: 'edge', end: null }),
+      ...directoryRoots({ index: into.index, set: 'edge' }).map((address) => address.key()),
       into.key(), ConeRecordKey.forDotPage('edge', 'w1', 0), ConeRecordKey.forEdge(encodeEdgeKey('m', 'hub', 'has')),
     ].map((key) => key.toString()));
     const keys = neighbourhood.recordKeys().map((key) => key.toString());

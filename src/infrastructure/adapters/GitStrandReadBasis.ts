@@ -1,4 +1,5 @@
 import MintId from '../../domain/crdt/MintId.ts';
+import SelectionDirectoryLayout from '../../domain/retained/SelectionDirectoryLayout.ts';
 import StrandError from '../../domain/errors/StrandError.ts';
 import StrandConeScope from '../../domain/services/cone/StrandConeScope.ts';
 import ConeLaneBasis from '../../domain/services/cone/ConeLaneBasis.ts';
@@ -19,14 +20,16 @@ export default function openGitStrandReadBasis(fields: {
   readonly history: Pick<ConeFeedHistory, 'readRefTargets'>;
   readonly store: ConeRecordStorePort;
   readonly feed: ConePatchFeedPort;
+  readonly directory?: SelectionDirectoryLayout;
 }): ConeLaneBasis {
   const { graph, strandId, descriptors, history, store, feed } = fields;
+  const directory = fields.directory ?? SelectionDirectoryLayout.CURRENT;
   const snapshot = descriptorSnapshot(descriptors, graph, strandId);
   const base = {
     advance: async (meteredFeed?: ConePatchFeedPort) => {
       const baseFrontier = baseFrontierOf(await snapshot());
       return await ConeLaneBasis.ofStrandBase({
-        lane: graph, strandId, baseFrontier, store, feed,
+        lane: graph, strandId, baseFrontier, store, feed, directory,
       }).advance(meteredFeed);
     },
   };
@@ -34,7 +37,7 @@ export default function openGitStrandReadBasis(fields: {
     graph, strandId, history,
     readPinnedTips: async () => pinnedStrandTips(await snapshot()),
   });
-  return new ConeLaneBasis({ store, feed, scope: new StrandConeScope({ lane: graph, strandId, tips, base }) });
+  return new ConeLaneBasis({ store, feed, directory, scope: new StrandConeScope({ lane: graph, strandId, tips, base }) });
 }
 
 function descriptorSnapshot(descriptors: StrandStorePort, graph: string, strandId: string) {

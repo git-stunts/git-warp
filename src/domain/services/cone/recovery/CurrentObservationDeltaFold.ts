@@ -1,4 +1,5 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
+import SelectionDirectoryLayout from '../../../retained/SelectionDirectoryLayout.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import { EventId } from '../../../utils/EventId.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
@@ -65,6 +66,7 @@ export type DeltaFoldContext = Readonly<{
   readonly store: ConeRecordStorePort;
   readonly meteredFeed: ConePatchFeedPort;
   readonly admission: ReferenceAdmissionPolicy;
+  readonly directory?: SelectionDirectoryLayout;
   readonly chargeBaseHistoryWalk?: (count: number) => void;
 }>;
 
@@ -138,6 +140,7 @@ export async function runDeltaFold(
     from: args.baseBasis.frontier,
     source: { feed: ctx.meteredFeed, lane: ctx.lane },
     admission: ctx.admission,
+    directory: ctx.directory ?? SelectionDirectoryLayout.CURRENT,
   });
   const progress = await foldWriters(ctx, { session, baseBasis: args.baseBasis, behind: args.behind });
   if (progress instanceof ConeObstruction) {

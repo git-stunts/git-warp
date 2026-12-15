@@ -3,8 +3,7 @@ import RouteKey from '../../../../src/domain/orset/route/RouteKey.ts';
 import GraphOrdinal from '../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../../../src/domain/retained/OrdinalChunk.ts';
-import SelectionDirectoryEntry from '../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryLeaf from '../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
+import { directoryRoots } from '../../../helpers/selectionDirectoryFixtures.ts';
 import SelectionGeometry from '../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../src/domain/retained/SelectionIndex.ts';
 import type { ConeDirection } from '../../../../src/domain/services/cone/ConeRecordKey.ts';
@@ -94,7 +93,7 @@ describe('OrdinalBitmapBlock membership (#816 S2)', () => {
     expect(() => block.sharedOrdinals(other)).toThrow('same ordinals');
     const nodeChunk = OrdinalChunk.of(new GraphOrdinal({ kind: 'node', writerId: 'w1', counter: 5 }), V1);
     expect(() => OrdinalBitmapBlock.empty(out, nodeChunk, 0)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
-    expect(() => new SelectionDirectoryLeaf({ index: out, set: 'node', end: null, rooted: false, entries: [new SelectionDirectoryEntry({ chunk: nodeChunk, liveBlocks: 1n })] }))
-      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    expect(() => directoryRoots({ index: out, set: 'node' }))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
   });
 });

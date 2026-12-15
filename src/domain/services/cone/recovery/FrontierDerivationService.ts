@@ -1,5 +1,6 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
+import SelectionDirectoryLayout from '../../../retained/SelectionDirectoryLayout.ts';
 import { validateGraphName } from '../../../utils/RefLayout.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
@@ -38,6 +39,7 @@ export type FrontierDerivationServiceOptions = Readonly<{
   readonly store: ConeRecordStorePort;
   readonly feed: ConePatchFeedPort;
   readonly admission?: ReferenceAdmissionPolicy;
+  readonly directory?: SelectionDirectoryLayout;
   readonly anchorDerivation?: AnchorDerivationRef;
 }>;
 
@@ -63,6 +65,7 @@ export default class FrontierDerivationService {
   readonly #store: ConeRecordStorePort;
   readonly #feed: ConePatchFeedPort;
   readonly #admission: ReferenceAdmissionPolicy;
+  readonly #directory: SelectionDirectoryLayout;
   readonly #anchorDerivation: AnchorDerivationRef | null;
 
   constructor(options: FrontierDerivationServiceOptions) {
@@ -71,6 +74,7 @@ export default class FrontierDerivationService {
     this.#store = options.store;
     this.#feed = options.feed;
     this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     this.#anchorDerivation = options.anchorDerivation ?? null;
     Object.freeze(this);
   }
@@ -152,6 +156,7 @@ export default class FrontierDerivationService {
       from: plan.strandBase,
       source: { feed: plan.feed, lane: this.#lane },
       admission: this.#admission,
+      directory: this.#directory,
     });
   }
 
