@@ -1,7 +1,7 @@
+import type SelectionDirectoryLayout from '../../domain/retained/SelectionDirectoryLayout.ts';
 import { retainedEntry, retainedName, type RetainedEntry } from './GitRetainedConeEntry.ts';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../domain/errors/ConeStoreUnavailableError.ts';
-import DerivedBasisRebuildRequiredError from '../../domain/errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import ConeBasis from '../../domain/services/cone/ConeBasis.ts';
@@ -21,11 +21,13 @@ import type RandomPort from '../../ports/RandomPort.ts';
 import ConeFrontierCborCodec from './ConeFrontierCborCodec.ts';
 import ConeRecordCborCodec from './ConeRecordCborCodec.ts';
 import {
-  CONE_TRIE_GEOMETRY,
+  checkBasisLayoutMarker,
   CONE_TRIE_LAYOUT,
   layoutUnsupported,
   ownedReferenceMark,
   recordsRoot,
+  resolveBasisLayouts,
+  type BasisLayoutMarkers,
   type BasisLocation,
 } from './GitConeBasisTreeEntries.ts';
 export { CONE_TRIE_LAYOUT };
@@ -89,7 +91,7 @@ const RETAIN_ATTEMPTS = 4;
 const ABSENT_OBJECT_EXIT_CODE = 1;
 
 /**
- * Stores cone records as a Git tree trie (layout 7). The records root holds
+ * Stores cone records as a Git tree trie (layout 8). The records root holds
  * one directory per family (`n`, `e`, `d`, `i`, `s`, `g`); each is an adaptive 16-way
  * trie on the record key's BLAKE3 route (`GitConeRecordTrie`), with record
  * blobs named by their full route.
@@ -123,12 +125,14 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   readonly #frontiers: ConeFrontierCborCodec;
   readonly #trie: GitConeRecordTrie;
   readonly #writer: GitFastImportTreeWriter;
+  readonly #layouts: BasisLayoutMarkers;
   readonly #random: RandomPort;
   /** Layout blobs already read and found to be this adapter's layout. */
   readonly #knownLayouts = new Set<string>();
 
-  constructor(options: { readonly history: ConeTrieHistory; readonly codec: CodecPort; readonly random: RandomPort }) {
+  constructor(options: { readonly history: ConeTrieHistory; readonly codec: CodecPort; readonly random: RandomPort; readonly directory?: SelectionDirectoryLayout }) {
     super();
+    this.#layouts = resolveBasisLayouts(options.directory);
     this.#random = options.random;
     this.#history = new GitConeStoreHost(options.history);
     this.#records = new ConeRecordCborCodec(options.codec);
@@ -159,7 +163,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   }
 
   override recordLayout(): string {
-    return CONE_TRIE_LAYOUT;
+    return this.#layouts.layout;
   }
 
   override async *walkFamily(root: ConeRoot, family: ConeWitnessFamily, charge: () => boolean): ConeRecordWalk {
@@ -426,19 +430,14 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
       return;
     }
     const marker = textDecode(await this.#history.readBlob(layout.oid));
-    if (marker === CONE_TRIE_GEOMETRY) {
-      throw new DerivedBasisRebuildRequiredError(head.ref);
-    }
-    if (marker !== CONE_TRIE_LAYOUT) {
-      throw layoutUnsupported(head, marker);
-    }
+    checkBasisLayoutMarker(head, marker, this.#layouts);
     this.#knownLayouts.add(layout.oid);
   }
 
   async #writeBasisTree(basis: ConeBasis): Promise<string> {
     const script = new GitFastImportTreeScript();
     script.write(FRONTIER_ENTRY, this.#frontiers.encode(basis.frontier));
-    script.write(LAYOUT_ENTRY, textEncode(CONE_TRIE_LAYOUT));
+    script.write(LAYOUT_ENTRY, textEncode(this.#layouts.layout));
     if (basis.ownedReferences.holdsOwnedFacts) {
       script.write(OWNED_REFERENCES_ENTRY, textEncode(OWNED_REFERENCES_MARK));
     }

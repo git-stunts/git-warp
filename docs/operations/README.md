@@ -359,23 +359,62 @@ Do not move an authoritative writer ref backward without an isolated rehearsal, 
 
 ### A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`
 
-A clone that ran unreleased v21 code can hold a cone head in a record-trie layout that this build does not read. A write to that lane then throws `E_CONE_LAYOUT_UNSUPPORTED` and stores nothing, and nothing rebuilds the head automatically. To recover, delete all three sets of the lane's clone-local cone refs: `refs/warp/<graph>/cone/head`, every ref under `refs/warp/<graph>/cone/strands/`, and `refs/warp/<graph>/cone/retained`. Deleting only `cone/head` is not enough; the strand and retained refs refuse too. git-warp then folds the lane again from the writer chains, which are not changed. Then submit the write again. A pin made under the older layout refuses with `E_RETAINED_MANIFEST_MISMATCH`; pin it again, ordinals do not change. A revert to older code needs the same deletion. No published release wrote such a layout. Layout 7 ([#1292](https://github.com/git-stunts/git-warp/issues/1292)) stores each selection directory in content-defined leaves under a root, so a layout-6 head, which stores dense directory pages, refuses this way and needs this deletion. Reads of that lane refuse with the same code, not only writes. v20.0.0 has no cone store, so only a clone that ran unreleased v21 code holds one. See [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
+A clone that ran unreleased v21 code can hold a cone head in a record-trie layout that this build does not read. A write to that lane then throws `E_CONE_LAYOUT_UNSUPPORTED` and stores nothing. Reads through that head also refuse. Layout 8 replaces the unreleased layout 7 without a compatibility reader.
+
+Preserve the ref named in the error. A refusal during retained enumeration can name the whole retained ring. This archive-first procedure rebuilds the layout-7 **lane head**. Use it on an independent offline copy of the repository. Keep the original repository and its refs available. The procedure archives the live lane head and pins verbatim copies of the retained and strand basis refs. It can rebuild the lane head while those bases still point to layout 7. Reads of those old bases still give `E_CONE_LAYOUT_UNSUPPORTED`.
+
+Set `REHEARSAL` to the copy's repository path and `LANE` to the lane name. Move the old head to a recovery ref and pin the retained and strand basis trees in one Git transaction. The transaction verifies the original ref values before it writes the recovery refs.
+
+<!-- cone-layout-8-archive-head -->
+```bash
+set -euo pipefail
+
+cone_prefix="refs/warp/${LANE}/cone"
+recovery_prefix="refs/warp-recovery/${LANE}"
+head_ref="${cone_prefix}/head"
+archive_ref="${recovery_prefix}/cone-head"
+old_head=$(git -C "$REHEARSAL" rev-parse --verify "$head_ref")
+layout=$(git -C "$REHEARSAL" cat-file blob "${old_head}:layout")
+if ! grep -Eq '^layout [67]: ' <<<"$layout" \
+  && ! { grep -q '^layout 8: ' <<<"$layout" && ! grep -q '^admission ' <<<"$layout"; }; then
+  printf 'Refusing to archive %s: layout marker is neither layout 6/7 nor pre-epoch layout 8\n' "$head_ref" >&2
+  exit 1
+fi
+evidence=$(git -C "$REHEARSAL" for-each-ref \
+  --format='%(refname) %(objectname)' "${cone_prefix}/retained" "${cone_prefix}/strands/")
+
+{
+  printf '%s\n' start
+  printf 'create %s %s\n' "$archive_ref" "$old_head"
+  while read -r ref oid; do
+    [[ -n "$ref" ]] || continue
+    printf 'verify %s %s\n' "$ref" "$oid"
+    printf 'create %s %s\n' "${recovery_prefix}/cone-${ref#"${cone_prefix}/"}" "$oid"
+  done <<< "$evidence"
+  printf 'delete %s %s\n' "$head_ref" "$old_head"
+  printf '%s\n' prepare commit
+} | git -C "$REHEARSAL" update-ref --stdin
+```
+
+Open the copy with the layout-8 build and run an existing live bounded read on the lane. The ordinary lane advance rebuilds the cone from the writer chains and publishes the new derived head after the fold completes. If the lane has no writer tips, the read can serve the empty basis without publishing a head. Check the result and confirm that writer refs and custody evidence still resolve. Compare the retained and strand refs to their recovery copies. If interrupted after the transaction, keep the recovery refs and repeat the live read. The writer chains are still available for the next fold. Keep the original repository and the recovery refs until the recovered copy is verified.
+
+A manifest pin made in layout 7 stays bound to that layout. Resolving it against the layout-8 manifest gives `E_RETAINED_MANIFEST_MISMATCH`. After checking the replayed history, make a new pin to the same ordinal under the layout-8 manifest. See [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
 
 ### Frontier-relative cone recovery, `E_DERIVED_BASIS_REBUILD_REQUIRED`, and current/historical read costs
 
-Pre-epoch Layout-7 cone bases (`cone/head`, `cone/retained`, strand cone heads), checkpoints, materializations, and snapshot-cache entries that predate `add-dot-ownership/1` fail closed with `E_DERIVED_BASIS_REBUILD_REQUIRED` before reading protected derived records ([#1132](https://github.com/git-stunts/git-warp/issues/1132), [#1478](https://github.com/git-stunts/git-warp/issues/1478)–[#1484](https://github.com/git-stunts/git-warp/issues/1484)). Unsupported older cone layouts (such as Layout 6) fail closed with `E_CONE_LAYOUT_UNSUPPORTED` (see [A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`](#a-cone-write-refuses-with-e_cone_layout_unsupported)). Rebuild obsolete pre-epoch checkpoints via `git warp repair --repo <repo> --lane <graph> --action materialization` ([Prepare a bounded basis](#prepare-a-bounded-basis), `GitCheckpointRebuild`). No CLI command or public package-entrypoint API exposes internal cone-derivation services yet (pending [#1052](https://github.com/git-stunts/git-warp/issues/1052)); to recover a clone holding unreleased pre-epoch cone refs today, delete `refs/warp/<graph>/cone/head`, every ref under `refs/warp/<graph>/cone/strands/`, and `refs/warp/<graph>/cone/retained` (leaving `refs/warp/<graph>/writers/*` untouched, as in [A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`](#a-cone-write-refuses-with-e_cone_layout_unsupported), and re-pinning any pre-epoch pins that refuse with `E_RETAINED_MANIFEST_MISMATCH`) so the next cone fold rebuilds from authoritative writer history. Internally, the recovery substrate enforces five invariants:
+Pre-epoch Layout-8 cone bases (`cone/head`, `cone/retained`, strand cone heads), checkpoints, materializations, and snapshot-cache entries that predate `add-dot-ownership/1` fail closed with `E_DERIVED_BASIS_REBUILD_REQUIRED` before reading protected derived records ([#1132](https://github.com/git-stunts/git-warp/issues/1132), [#1478](https://github.com/git-stunts/git-warp/issues/1478)–[#1484](https://github.com/git-stunts/git-warp/issues/1484)). Unsupported older cone layouts (such as Layout 6 and Layout 7) fail closed with `E_CONE_LAYOUT_UNSUPPORTED` (see [A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`](#a-cone-write-refuses-with-e_cone_layout_unsupported) for the archive-first Layout-7 lane-head recovery transaction). Rebuild obsolete pre-epoch checkpoints via `git warp repair --repo <repo> --lane <graph> --action materialization` ([Prepare a bounded basis](#prepare-a-bounded-basis), `GitCheckpointRebuild`). No CLI command or public package-entrypoint API exposes internal cone-derivation services yet (pending [#1052](https://github.com/git-stunts/git-warp/issues/1052)); to recover a clone holding unreleased pre-epoch cone refs today, archive the prior derived refs and rebuild the lane head from authoritative writer history (as in [A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`](#a-cone-write-refuses-with-e_cone_layout_unsupported), re-pinning any pins that refuse with `E_RETAINED_MANIFEST_MISMATCH`). Internally, the recovery substrate enforces five invariants:
 
 - **Immutable frontier-relative derivation (`refs/warp/<graph>/cone/derivations/<id>`):** `FrontierDerivationService` validates `[0..H]` from genesis (ignoring unverified checkpoints), anchors the derived tree under `refs/warp/<graph>/cone/derivations/<id>`, and extends `H -> H'` boundedly over uncovered writer deltas without holding native OS writer locks.
 - **Archive-first single-ref CAS promotion:** `GitConeDerivationPromoter` archives the prior `cone/head` under `refs/warp-local/<graph>/basis-archive/*` (while `refs/warp/<graph>/cone/retained` keeps bounded captured bases) before updating `cone/head` in one atomic compare-and-swap. Over a verified existing `cone/head`, dominated (`H < H_current`) and incomparable (`H || H_current`) candidates are refused without regressing `cone/head` (resolve incomparable frontiers by extending a witnessed derivation at `H_current` to the join target `H_current ⊔ H`); when the existing head is pre-epoch (`E_DERIVED_BASIS_REBUILD_REQUIRED`), the promoter treats that admission failure as an absent verified basis, archives the pre-epoch ref, and publishes the verified candidate via CAS without frontier comparison against the unverified head.
 - **Current-read bracketing and noninterfering retry budgets:** Current Optic reads enumerate `refs/warp/<graph>/writers/*` strictly (refusing nested or malformed refs with `E_INVALID_WRITER_REF_NAMESPACE`), enforce two-pass monotone bracketing (`T_1 === T_2`), and refuse vanished writer refs with `E_WRITER_REF_DELETED`. Retries and incremental extensions share one cumulative `AcquisitionAndExtensionGuard` budget that stays completely isolated from `OpticReceipt.records` and `OpticReceipt.bytes`, preserving observer-relative noninterference.
 - **Declared `O(1)` retained historical reads:** Historical reads by retained `Coordinate` or `derivationId` resolve directly from retained cone objects in `O(1)` without running `for-each-ref` or falling back to `[0..H]` replay. Raw lane-revision lookups (`target.kind === 'revision'`) verify lane provenance by scanning `refs/warp/<graph>/cone/` (`O(|cone refs|)` via `for-each-ref`) without falling back to `[0..H]` replay. Missing, evicted, or unproven historical bases fail closed with `E_HISTORICAL_BASIS_UNAVAILABLE` and zero charges.
-- **GC envelope and Layout-8 cutover readiness:** Keep all derivation, archive, and retained refs inside the [Git GC maintenance envelope](#git-gc-maintenance-envelope). Future Layout-8 cutover ([#1347](https://github.com/git-stunts/git-warp/issues/1347), [#1501](https://github.com/git-stunts/git-warp/issues/1501)) rebuilds unsupported older cone layouts in a single deterministic genesis derivation pass without mutating writer refs.
+- **GC envelope and Layout-8 cutover:** Keep all derivation, archive, and retained refs inside the [Git GC maintenance envelope](#git-gc-maintenance-envelope). Layout 8 ([#1347](https://github.com/git-stunts/git-warp/issues/1347), with whole-basis witness persistence tracked in [#1501](https://github.com/git-stunts/git-warp/issues/1501)) rebuilds unsupported older cone layouts in a single deterministic genesis derivation pass without mutating writer refs.
 
 ### A cone write or read reports `cone_directory_capacity`
 
-One selection directory of the lane has reached the capacity of one stored record: a root of about 73,800 leaf ends with 64-character writer IDs, or a leaf of about 65,500 entries with 64-character writer IDs ([#1292](https://github.com/git-stunts/git-warp/issues/1292)). The fold returns `E_CONE_DIRECTORY_CAPACITY` and publishes nothing. The lane cone stays at its last basis, and the patch that would pass the limit stays in its writer chain. The obstruction names that patch.
+The fold found a selection-directory record that would exceed a codec limit. It returns `E_CONE_DIRECTORY_CAPACITY` and publishes nothing. The lane cone stays at its last basis. The writer chain keeps the patch named in the obstruction.
 
-Do not delete the cone refs to repair it. A rebuild folds the same history to the same record and refuses again. No supported repair exists in this version. Ordinary workloads do not reach the limit, because a directory entry is a chunk of 65,536 counters of one writer. A writer chain whose dot counters have large gaps can reach it; the named patch identifies that writer. A directory of more than one level ([#1344](https://github.com/git-stunts/git-warp/issues/1344)) removes the limit. See [Directory capacity](../topics/retained-manifests.md#selection-blocks).
+Layout 8 splits the directory into bounded buckets and branches. Gaps in writer counters and growth in the total number of entries do not bring a supported history to the single-record ceiling from layout 7. If this guard fires on layout 8, keep the writer history and the last published lane head. Report the lane, basis, and patch named by the obstruction so the fold can be diagnosed. Repeating the same fold against the same input can produce the same refusal. See [Directory capacity](../topics/retained-manifests.md#selection-blocks).
 
 ### A removed element is alive again after sync
 

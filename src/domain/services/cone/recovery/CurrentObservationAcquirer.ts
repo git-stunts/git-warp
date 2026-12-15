@@ -1,4 +1,5 @@
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
+import SelectionDirectoryLayout from '../../../retained/SelectionDirectoryLayout.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
@@ -52,6 +53,7 @@ export type CurrentObservationAcquirerOptions = Readonly<{
   readonly feed: ConePatchFeedPort;
   readonly scope: ConeBasisScope;
   readonly admission?: ReferenceAdmissionPolicy;
+  readonly directory?: SelectionDirectoryLayout;
 }>;
 
 /** Certified current-read basis bracketed by two matching monotone tip passes (`T_1 === T_2`, #1484). */
@@ -81,6 +83,7 @@ export default class CurrentObservationAcquirer {
   readonly #feed: ConePatchFeedPort;
   readonly #scope: ConeBasisScope;
   readonly #admission: ReferenceAdmissionPolicy;
+  readonly #directory: SelectionDirectoryLayout;
   readonly #derivation: FrontierDerivationService | null;
   #cachedSeed: SeededWitnessState | null = null;
 
@@ -89,12 +92,14 @@ export default class CurrentObservationAcquirer {
     this.#feed = options.feed;
     this.#scope = options.scope;
     this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     this.#derivation = options.scope instanceof LaneConeScope
       ? new FrontierDerivationService({
         lane: options.scope.head.lane,
         store: options.store,
         feed: options.feed,
         admission: this.#admission,
+        directory: this.#directory,
       })
       : null;
     Object.freeze(this);
@@ -140,6 +145,7 @@ export default class CurrentObservationAcquirer {
       store: this.#store,
       meteredFeed,
       admission: this.#admission,
+      directory: this.#directory,
       chargeBaseHistoryWalk: (count) => { guard.chargeBaseHistoryWalk(count); },
     };
   }

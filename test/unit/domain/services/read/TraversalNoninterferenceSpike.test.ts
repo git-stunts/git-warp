@@ -26,9 +26,12 @@ import type GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.t
 import OrdinalAddressPage from '../../../../../src/domain/retained/OrdinalAddressPage.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalGeometry from '../../../../../src/domain/retained/OrdinalGeometry.ts';
+import SelectionDirectoryAddress from '../../../../../src/domain/retained/SelectionDirectoryAddress.ts';
+import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import type SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
-import type SelectionDirectoryLeaf from '../../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
-import SelectionDirectoryRoot from '../../../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
+import SelectionDirectoryRoute from '../../../../../src/domain/retained/SelectionDirectoryRoute.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import { decodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import type CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
@@ -37,7 +40,7 @@ import type ConeEdgeRecord from '../../../../../src/domain/services/cone/ConeEdg
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConePluralityReader from '../../../../../src/domain/services/cone/ConePluralityReader.ts';
 import ConeRecordKey, { type ConeDirection } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
-import ConeSelectionDirectory, { type ConeSelectionDirectoryHead } from '../../../../../src/domain/services/cone/ConeSelectionDirectory.ts';
+import { readNode, requireMatchingRootCounts, requireNode, type ConeSelectionDirectoryRecord } from '../../../../../src/domain/services/cone/ConeSelectionTree.ts';
 import ConeSelectionMembership from '../../../../../src/domain/services/cone/ConeSelectionMembership.ts';
 import { hydrateConeState } from '../../../../../src/domain/services/cone/ConeStateHydration.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
@@ -149,8 +152,8 @@ async function buildFoldedFixture(scope: HiddenScope, schedule: WriterSchedule, 
   const basis = await lane.advance();
   if (!('root' in basis)) { throw new TypeError('Expected a folded ConeBasis'); }
   const capture = await captureMemoryConeBasis('graph', store, feed);
-  const outA = SelectionIndex.adjacency('out', 'a');
-  const hasOutADirectoryRoot = store.allRecords(basis.root).some((record) => record instanceof SelectionDirectoryRoot && record.set === 'edge' && record.index.equals(outA));
+  const outARootKey = SelectionDirectoryAddress.root({ index: SelectionIndex.adjacency('out', 'a'), set: 'edge' }, SelectionDirectoryLayout.CURRENT, 'hash').key();
+  const hasOutADirectoryRoot = store.allRecords(basis.root).some((record) => record instanceof SelectionDirectoryBranch && record.key().equals(outARootKey));
   return { store, feed, basis, capture, hasOutADirectoryRoot };
 }
 
@@ -240,31 +243,50 @@ function edgeReadingByteSize(reading: OpticEdgeReading): number {
   return valueByteLength({ from: reading.from, to: reading.to, label: reading.label, depth: reading.depth ?? 0, present: reading.present });
 }
 
-// ─── Shared metered Layout-7 directory/block/page reader for Models B and C ───
+// ─── Shared metered Layout-8 directory/block/page reader for Models B and C ───
 
-async function readDirectoryEntries(cone: ConeLaneBasis, basis: ConeBasis, head: ConeSelectionDirectoryHead, charge: PhysicalCharge): Promise<readonly SelectionDirectoryEntry[] | ReadBudgetExhausted> {
-  if (head.root === null) { return head.tail?.entries ?? []; }
-  const entries: SelectionDirectoryEntry[] = [];
-  for (const end of head.root.ends) {
-    if (!charge('directoryLeaf', 1)) { return ReadBudgetExhausted.INSTANCE; }
-    const leaf = await ConeSelectionDirectory.listedLeaf((keys) => cone.reader.records(basis.root, keys), head.root, end);
-    entries.push(...leaf.entries);
-  }
-  entries.push(...head.tail.entries);
-  return entries;
+async function readDirectoryHead(cone: ConeLaneBasis, basis: ConeBasis, index: SelectionIndex): Promise<ConeSelectionDirectoryRecord | null> {
+  const [hash, ordered] = [SelectionDirectoryAddress.root({ index, set: 'edge' }, SelectionDirectoryLayout.CURRENT, 'hash'), SelectionDirectoryAddress.root({ index, set: 'edge' }, SelectionDirectoryLayout.CURRENT, 'ordinal')];
+  const snap = await cone.reader.records(basis.root, [hash.key(), ordered.key()]);
+  const [hashRoot, orderedRoot] = [readNode(snap, hash), readNode(snap, ordered)];
+  if (hashRoot === null || orderedRoot === null) { return null; }
+  requireMatchingRootCounts(hashRoot, orderedRoot);
+  return hashRoot;
 }
 
-async function lookupDirectoryEntry(cone: ConeLaneBasis, basis: ConeBasis, head: ConeSelectionDirectoryHead, cache: Map<string, SelectionDirectoryLeaf>, target: SelectionDirectoryEntry, charge: PhysicalCharge): Promise<SelectionDirectoryEntry | ReadBudgetExhausted | null> {
-  if (head.root === null) { return head.tail?.entries.find((e) => e.chunk.equals(target.chunk)) ?? null; }
-  const end = head.root.leafOf(target.chunk);
-  if (end === null) { return head.tail.entries.find((e) => e.chunk.equals(target.chunk)) ?? null; }
-  let leaf = cache.get(end.toString());
-  if (leaf === undefined) {
-    if (!charge('directoryLeaf', 1)) { return ReadBudgetExhausted.INSTANCE; }
-    leaf = await ConeSelectionDirectory.listedLeaf((keys) => cone.reader.records(basis.root, keys), head.root, end);
-    cache.set(end.toString(), leaf);
+async function readDirectoryEntries(cone: ConeLaneBasis, basis: ConeBasis, root: ConeSelectionDirectoryRecord, charge: PhysicalCharge): Promise<readonly SelectionDirectoryEntry[] | ReadBudgetExhausted> {
+  if (root instanceof SelectionDirectoryBucket) { return root.entries; }
+  const entries: SelectionDirectoryEntry[] = [];
+  for (const stack: SelectionDirectoryBranch[] = [root]; stack.length > 0;) {
+    const branch = stack.pop();
+    if (branch === undefined) { break; }
+    const children = branch.children();
+    if (!charge('directoryLeaf', children.length)) { return ReadBudgetExhausted.INSTANCE; }
+    const snap = await cone.reader.records(basis.root, children.map((child) => child.key()));
+    for (const child of children) {
+      const node = requireNode(snap, child, branch.countFor(child));
+      if (node instanceof SelectionDirectoryBucket) { entries.push(...node.entries); } else { stack.push(node); }
+    }
   }
-  return leaf.entries.find((e) => e.chunk.equals(target.chunk)) ?? null;
+  return entries.sort((left, right) => left.chunk.compare(right.chunk));
+}
+
+async function lookupDirectoryEntry(cone: ConeLaneBasis, basis: ConeBasis, root: ConeSelectionDirectoryRecord, cache: Map<string, ConeSelectionDirectoryRecord>, target: SelectionDirectoryEntry, charge: PhysicalCharge): Promise<SelectionDirectoryEntry | ReadBudgetExhausted | null> {
+  const route = SelectionDirectoryRoute.of(target.chunk, 'hash');
+  let node: ConeSelectionDirectoryRecord = root;
+  while (node instanceof SelectionDirectoryBranch) {
+    const digit = route.startsWith(node.fork.path) ? Number(route[node.fork.path.length]) : -1;
+    if (digit < 0 || !node.has(digit)) { return null; }
+    const childAddr = node.fork.child(digit);
+    let child = cache.get(childAddr.key().toString());
+    if (child === undefined) {
+      if (!charge('directoryLeaf', 1)) { return ReadBudgetExhausted.INSTANCE; }
+      child = requireNode(await cone.reader.records(basis.root, [childAddr.key()]), childAddr, node.countAt(digit));
+      cache.set(childAddr.key().toString(), child);
+    }
+    node = child;
+  }
+  return node.entries.find((e) => e.chunk.equals(target.chunk)) ?? null;
 }
 
 async function readAddressPage(cone: ConeLaneBasis, basis: ConeBasis, ordinal: GraphOrdinal, addresses: Map<string, OrdinalAddressPage>, charge: PhysicalCharge): Promise<OrdinalAddressPage | ReadBudgetExhausted> {
@@ -339,23 +361,23 @@ class BitmapIntersectionTraversalPager extends ReadPager<IntersectionCursor> {
     for (const direction of rule.walks.slice(rule.walks.indexOf(startDir))) {
       const adjIndex = SelectionIndex.adjacency(direction, subject);
       if (!charge('directoryHead', 2)) { return { emitted, end: new ReadBudgetStop(resume) }; }
-      const adjHead = await ConeSelectionDirectory.head((keys) => this.#cone.reader.records(this.#basis.root, keys), { index: adjIndex, set: 'edge' });
-      if (adjHead.tail === null) { continue; }
-      const adjLeaves = new Map<string, SelectionDirectoryLeaf>();
+      const adjHead = await readDirectoryHead(this.#cone, this.#basis, adjIndex);
+      if (adjHead === null) { continue; }
+      const adjNodes = new Map<string, ConeSelectionDirectoryRecord>();
       const startLabel = direction === from.direction ? from.labelPos : 0;
       for (let labelPos = startLabel; labelPos < labels.length; labelPos += 1) {
         const label = labels[labelPos];
         if (label === undefined) { continue; }
         const labelIndex = SelectionIndex.label(label);
         if (!charge('directoryHead', 2)) { return { emitted, end: new ReadBudgetStop(resume) }; }
-        const labelHead = await ConeSelectionDirectory.head((keys) => this.#cone.reader.records(this.#basis.root, keys), { index: labelIndex, set: 'edge' });
-        if (labelHead.tail === null) { continue; }
+        const labelHead = await readDirectoryHead(this.#cone, this.#basis, labelIndex);
+        if (labelHead === null) { continue; }
         const labelEntries = await readDirectoryEntries(this.#cone, this.#basis, labelHead, charge);
         if (labelEntries instanceof ReadBudgetExhausted) { return { emitted, end: new ReadBudgetStop(resume) }; }
         const curOrd = direction === from.direction && labelPos === from.labelPos ? from.ordinal : null;
         const curOwner = direction === from.direction && labelPos === from.labelPos ? from.owner : 0;
         for (const labelEntry of labelEntries) {
-          const adjEntry = await lookupDirectoryEntry(this.#cone, this.#basis, adjHead, adjLeaves, labelEntry, charge);
+          const adjEntry = await lookupDirectoryEntry(this.#cone, this.#basis, adjHead, adjNodes, labelEntry, charge);
           if (adjEntry instanceof ReadBudgetExhausted) { return { emitted, end: new ReadBudgetStop(resume) }; }
           if (adjEntry === null) { continue; }
           for (const blockNum of bitsOfMask(adjEntry.liveBlocks & labelEntry.liveBlocks)) {
@@ -498,8 +520,8 @@ class DualMeterTraversalPager extends ReadPager<CanonicalCursor> {
     if (!node.isAlive()) { return []; }
     const adjIndex = SelectionIndex.adjacency(direction, subject);
     charge('directoryHead', 2);
-    const adjHead = await ConeSelectionDirectory.head((keys) => this.#cone.reader.records(this.#basis.root, keys), { index: adjIndex, set: 'edge' });
-    if (adjHead.tail === null) { return []; }
+    const adjHead = await readDirectoryHead(this.#cone, this.#basis, adjIndex);
+    if (adjHead === null) { return []; }
     const candidates = await this.#collectCandidates(adjHead, adjIndex, new Map(), charge);
     const seen = new Set<string>();
     const results: { readonly edgeKey: string; readonly reading: OpticEdgeReading }[] = [];
@@ -521,7 +543,7 @@ class DualMeterTraversalPager extends ReadPager<CanonicalCursor> {
     return results.sort((left, right) => compareStrings(left.edgeKey, right.edgeKey));
   }
 
-  async #collectCandidates(adjHead: ConeSelectionDirectoryHead, adjIndex: SelectionIndex, addresses: Map<string, OrdinalAddressPage>, charge: PhysicalCharge): Promise<readonly { readonly ordinal: GraphOrdinal; readonly edgeKey: string }[]> {
+  async #collectCandidates(adjHead: ConeSelectionDirectoryRecord, adjIndex: SelectionIndex, addresses: Map<string, OrdinalAddressPage>, charge: PhysicalCharge): Promise<readonly { readonly ordinal: GraphOrdinal; readonly edgeKey: string }[]> {
     const out: { readonly ordinal: GraphOrdinal; readonly edgeKey: string }[] = [];
     const labels = this.#aperture.labels.labels;
     if (labels === null) {
@@ -541,32 +563,31 @@ class DualMeterTraversalPager extends ReadPager<CanonicalCursor> {
       }
       return out;
     }
-    const adjLeaves = new Map<string, SelectionDirectoryLeaf>();
+    const adjNodes = new Map<string, ConeSelectionDirectoryRecord>();
     for (const label of labels) {
       const labelIndex = SelectionIndex.label(label);
       charge('directoryHead', 2);
-      const labelHead = await ConeSelectionDirectory.head((keys) => this.#cone.reader.records(this.#basis.root, keys), { index: labelIndex, set: 'edge' });
-      if (labelHead.tail === null) { continue; }
+      const labelHead = await readDirectoryHead(this.#cone, this.#basis, labelIndex);
+      if (labelHead === null) { continue; }
       const labelEntries = await readDirectoryEntries(this.#cone, this.#basis, labelHead, charge);
       if (labelEntries instanceof ReadBudgetExhausted) { return out; }
       for (const labelEntry of labelEntries) {
-        const adjEntry = await lookupDirectoryEntry(this.#cone, this.#basis, adjHead, adjLeaves, labelEntry, charge);
+        const adjEntry = await lookupDirectoryEntry(this.#cone, this.#basis, adjHead, adjNodes, labelEntry, charge);
         if (adjEntry === null || adjEntry instanceof ReadBudgetExhausted) { continue; }
         for (const blockNum of bitsOfMask(adjEntry.liveBlocks & labelEntry.liveBlocks)) {
-          const adjEmpty = OrdinalBitmapBlock.empty(adjIndex, labelEntry.chunk, blockNum);
-          const labelEmpty = OrdinalBitmapBlock.empty(labelIndex, labelEntry.chunk, blockNum);
-          charge('bitmapBlock', 2);
-          const pair = await this.#cone.reader.records(this.#basis.root, [adjEmpty.key(), labelEmpty.key()]);
-          const adjBlock = pair.selectionBlock(adjIndex, labelEntry.chunk, blockNum);
-          const labelBlock = pair.selectionBlock(labelIndex, labelEntry.chunk, blockNum);
-          if (adjBlock === null || labelBlock === null) { continue; }
-          for (const ordinal of adjBlock.sharedOrdinals(labelBlock)) {
-            const page = await readAddressPage(this.#cone, this.#basis, ordinal, addresses, charge);
-            if (page instanceof ReadBudgetExhausted) { return out; }
-            for (const edgeKey of ConeSelectionMembership.incidentOwners(page, ordinal, adjIndex)) {
-              if (decodeEdgeKey(edgeKey).label === label) { out.push({ ordinal, edgeKey }); }
-            }
+        const adjEmpty = OrdinalBitmapBlock.empty(adjIndex, labelEntry.chunk, blockNum);
+        const labelEmpty = OrdinalBitmapBlock.empty(labelIndex, labelEntry.chunk, blockNum);
+        charge('bitmapBlock', 2);
+        const pair = await this.#cone.reader.records(this.#basis.root, [adjEmpty.key(), labelEmpty.key()]);
+        const [adjBlock, labelBlock] = [pair.selectionBlock(adjIndex, labelEntry.chunk, blockNum), pair.selectionBlock(labelIndex, labelEntry.chunk, blockNum)];
+        if (adjBlock === null || labelBlock === null) { continue; }
+        for (const ordinal of adjBlock.sharedOrdinals(labelBlock)) {
+          const page = await readAddressPage(this.#cone, this.#basis, ordinal, addresses, charge);
+          if (page instanceof ReadBudgetExhausted) { return out; }
+          for (const edgeKey of ConeSelectionMembership.incidentOwners(page, ordinal, adjIndex)) {
+            if (decodeEdgeKey(edgeKey).label === label) { out.push({ ordinal, edgeKey }); }
           }
+        }
         }
       }
     }

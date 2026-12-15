@@ -1,4 +1,5 @@
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
+import SelectionDirectoryLayout from '../../../retained/SelectionDirectoryLayout.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
@@ -37,6 +38,7 @@ export type CapturedWorldlineAcquirerOptions = Readonly<{
   readonly store: ConeRecordStorePort;
   readonly feed: ConePatchFeedPort;
   readonly admission?: ReferenceAdmissionPolicy;
+  readonly directory?: SelectionDirectoryLayout;
 }>;
 
 type DerivedCapturedBasis = Readonly<{
@@ -72,6 +74,7 @@ export default class CapturedWorldlineAcquirer {
   readonly #store: ConeRecordStorePort;
   readonly #feed: ConePatchFeedPort;
   readonly #admission: ReferenceAdmissionPolicy;
+  readonly #directory: SelectionDirectoryLayout;
   readonly #derivation: FrontierDerivationService;
 
   constructor(options: CapturedWorldlineAcquirerOptions) {
@@ -80,8 +83,9 @@ export default class CapturedWorldlineAcquirer {
     this.#store = options.store;
     this.#feed = options.feed;
     this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     this.#derivation = new FrontierDerivationService({
-      lane: options.lane, store: options.store, feed: options.feed, admission: this.#admission,
+      lane: options.lane, store: options.store, feed: options.feed, admission: this.#admission, directory: this.#directory,
     });
     Object.freeze(this);
   }
@@ -106,6 +110,7 @@ export default class CapturedWorldlineAcquirer {
       store: this.#store,
       meteredFeed,
       admission: this.#admission,
+      directory: this.#directory,
       chargeBaseHistoryWalk: (count) => { guard.chargeBaseHistoryWalk(count); },
     };
     const currentHead = await this.#readValidatedHead();

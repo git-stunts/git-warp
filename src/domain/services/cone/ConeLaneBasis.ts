@@ -12,12 +12,14 @@ import ConeIngestAdvanced from './ConeIngestAdvanced.ts';
 import ConeIngestCurrent from './ConeIngestCurrent.ts';
 import type ConeIngestOutcome from './ConeIngestOutcome.ts';
 import ConeObstruction from './ConeObstruction.ts';
+import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeReader from './ConeReader.ts';
 import type ConeTipSource from './ConeTipSource.ts';
 import LaneConeScope from './LaneConeScope.ts';
 import StrandBaseConeScope from './StrandBaseConeScope.ts';
 import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import AcquisitionAndExtensionGuard, {
   type AcquisitionAndExtensionGuardOptions,
 } from './recovery/AcquisitionAndExtensionGuard.ts';
@@ -26,7 +28,7 @@ import CurrentObservationAcquirer from './recovery/CurrentObservationAcquirer.ts
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
-type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort; readonly admission?: ReferenceAdmissionPolicy };
+type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort; readonly admission?: ReferenceAdmissionPolicy; readonly directory?: SelectionDirectoryLayout };
 
 /**
  * One Lane's internal cone basis for read and write integration (#1039):
@@ -43,6 +45,7 @@ type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatch
 export default class ConeLaneBasis {
   readonly lane: string;
   readonly reader: ConeReader;
+  readonly directory: SelectionDirectoryLayout;
   readonly #store: ConeRecordStorePort;
   readonly #feed: ConePatchFeedPort;
   readonly #ingest: ConeIngest;
@@ -52,19 +55,20 @@ export default class ConeLaneBasis {
 
   constructor(options: ConePorts & { readonly scope: ConeBasisScope }) {
     this.lane = options.scope.head.lane;
-    this.reader = new ConeReader(options.store);
+    this.directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
+    this.reader = new ConeReader(options.store, this.directory);
     this.#store = options.store;
     this.#feed = options.feed;
     this.#head = options.scope.head;
     const shared = {
-      store: options.store, feed: options.feed, scope: options.scope,
+      store: options.store, feed: options.feed, scope: options.scope, directory: this.directory,
       ...(options.admission === undefined ? {} : { admission: options.admission }),
     };
     this.#ingest = new ConeIngest(shared);
     this.#acquirer = new CurrentObservationAcquirer(shared);
     this.#captured = options.scope instanceof LaneConeScope
       ? new CapturedWorldlineAcquirer({
-        lane: this.lane, store: options.store, feed: options.feed,
+        lane: this.lane, store: options.store, feed: options.feed, directory: this.directory,
         ...(options.admission === undefined ? {} : { admission: options.admission }),
       })
       : null;
@@ -96,7 +100,14 @@ export default class ConeLaneBasis {
     readonly base: ConeLaneBasis;
   }): ConeLaneBasis {
     const { strandId, tips, base } = options;
-    return new ConeLaneBasis({ ...portsOf(options), scope: new StrandConeScope({ lane: base.lane, strandId, tips, base }) });
+    const directory = options.directory ?? base.directory;
+    if (directory.bucketCapacity !== base.directory.bucketCapacity) {
+      throw new ConeRecordError('Strand selection directory layout does not match its base lane', {
+        code: 'E_CONE_RECORD_CORRUPT',
+        context: { strandCapacity: directory.bucketCapacity, baseCapacity: base.directory.bucketCapacity },
+      });
+    }
+    return new ConeLaneBasis({ ...portsOf(options), directory, scope: new StrandConeScope({ lane: base.lane, strandId, tips, base }) });
   }
 
   /** Advances to the writers' tips and answers the resulting basis. */
@@ -250,5 +261,7 @@ function publishedBasis(outcome: ConeIngestOutcome): StoredConeBasis | null {
 
 /** Only the ports and admission of `options`, without the caller's scope fields. */
 function portsOf(options: ConePorts): ConePorts {
-  return { store: options.store, feed: options.feed, ...(options.admission === undefined ? {} : { admission: options.admission }) };
+  return { store: options.store, feed: options.feed,
+    ...(options.directory === undefined ? {} : { directory: options.directory }),
+    ...(options.admission === undefined ? {} : { admission: options.admission }) };
 }

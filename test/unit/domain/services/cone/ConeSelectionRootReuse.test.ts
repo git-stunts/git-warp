@@ -1,75 +1,61 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
-import { SELECTION_BLOCK_SPAN } from '../../../../../src/domain/retained/SelectionGeometry.ts';
-import SelectionDirectoryLeaf from '../../../../../src/domain/retained/SelectionDirectoryLeaf.ts';
-import SelectionDirectoryRoot from '../../../../../src/domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
+import { SELECTION_BLOCK_SPAN, SELECTION_CHUNK_SPAN } from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeIngestAdvanced from '../../../../../src/domain/services/cone/ConeIngestAdvanced.ts';
-import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import LaneConeScope from '../../../../../src/domain/services/cone/LaneConeScope.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
-import { leafChunks } from '../../../../helpers/selectionLeafChunks.ts';
+import { directoryRoots } from '../../../../helpers/selectionDirectoryFixtures.ts';
 
 const LANE = 'events';
-/** The first chunk of a generated writer that ends a leaf: one entry of it gives the liveness directory a root. */
-const BOUNDARY = leafChunks(1, 'boundary')[0];
-const ROOT_KEY = ConeRecordKey.forSelectionDirectoryRoot({ index: LIVENESS_INDEX, set: 'node' });
+const WRITER = 'writer';
+const [HASH, ORDERED] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
 
-afterEach(() => {
-  vi.restoreAllMocks();
-});
-
-/** The liveness root and the leaf of the boundary chunk under the lane's published basis. */
-async function directory(store: InMemoryConeRecordStore): Promise<{ root: unknown; leaf: unknown }> {
+async function roots(store: InMemoryConeRecordStore): Promise<{ hash: SelectionDirectoryBucket; ordered: SelectionDirectoryBucket }> {
   const basis = (await store.readBasis(ConeBasisHead.forLane(LANE)))?.basis.root ?? ConeRoot.empty();
-  const leafKey = ConeRecordKey.forSelectionDirectoryLeaf({ index: LIVENESS_INDEX, set: 'node', end: BOUNDARY ?? null });
-  const records = await store.readRecords(basis, [ROOT_KEY, leafKey]);
-  return { root: records.get(ROOT_KEY), leaf: records.get(leafKey) };
+  const records = await store.readRecords(basis, [HASH.key(), ORDERED.key()]);
+  const hash = records.get(HASH.key());
+  const ordered = records.get(ORDERED.key());
+  if (!(hash instanceof SelectionDirectoryBucket) || !(ordered instanceof SelectionDirectoryBucket)) {
+    throw new Error('the fixture must have two root buckets');
+  }
+  return { hash, ordered };
 }
 
-describe('selection directory root on a mask-only change (#1292, CodeRabbit 4807013564)', () => {
-  it('keeps the stored root, and neither rebuilds nor compares it, when a fold adds no leaf end', async () => {
-    expect(BOUNDARY).toBeDefined();
-    const writer = BOUNDARY?.segment.writerId ?? '';
+describe('selection directory root on a mask-only change (#1347)', () => {
+  it('keeps the ordered root shared when a fold only changes an existing mask', async () => {
     const store = new InMemoryConeRecordStore();
     const feed = new MemoryConeFeed(LANE);
     const ingest = new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) });
-    // The first node opens the boundary chunk: an entry, its leaf and a root that lists it.
-    feed.append(writer, [new NodeAdd('a', new Dot(writer, 1))]);
+    feed.append(WRITER, [new NodeAdd('a', new Dot(WRITER, 1))]);
     expect(await ingest.advance()).toBeInstanceOf(ConeIngestAdvanced);
-    const before = await directory(store);
-    expect(before.root).toBeInstanceOf(SelectionDirectoryRoot);
+    const before = await roots(store);
 
-    // The second node lands in another block of the same chunk: only the entry's mask changes.
-    const withEnds = vi.spyOn(SelectionDirectoryRoot.prototype, 'withEnds');
-    const equals = vi.spyOn(SelectionDirectoryRoot.prototype, 'equals');
-    feed.append(writer, [new NodeAdd('b', new Dot(writer, 1 + 2 * SELECTION_BLOCK_SPAN))]);
+    feed.append(WRITER, [new NodeAdd('b', new Dot(WRITER, 1 + 2 * SELECTION_BLOCK_SPAN))]);
     expect(await ingest.advance()).toBeInstanceOf(ConeIngestAdvanced);
-    const after = await directory(store);
+    const after = await roots(store);
 
-    expect(withEnds).not.toHaveBeenCalled();
-    expect(equals).not.toHaveBeenCalled();
-    expect(after.root).toBe(before.root);
-    // The leaf did change: its entry marks a second live block.
-    expect(after.leaf instanceof SelectionDirectoryLeaf && before.leaf instanceof SelectionDirectoryLeaf && after.leaf.equals(before.leaf)).toBe(false);
+    expect(after.ordered).toBe(before.ordered);
+    expect(after.hash.entries.flatMap((entry) => entry.blocks())).toEqual([0, 2]);
+    expect(before.hash.entries.flatMap((entry) => entry.blocks())).toEqual([0]);
   });
 
-  it('still adds the end to the root when a fold opens a new boundary chunk', async () => {
-    const [first, second] = leafChunks(2, 'boundary');
+  it('updates both views when a fold opens a new chunk', async () => {
     const store = new InMemoryConeRecordStore();
     const feed = new MemoryConeFeed(LANE);
     const ingest = new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) });
-    for (const chunk of [first, second]) {
-      const writer = chunk?.segment.writerId ?? '';
-      feed.append(writer, [new NodeAdd(`n-${writer}`, new Dot(writer, 1))]);
+    for (const counter of [1, SELECTION_CHUNK_SPAN + 1]) {
+      feed.append(WRITER, [new NodeAdd(`n-${String(counter)}`, new Dot(WRITER, counter))]);
       expect(await ingest.advance()).toBeInstanceOf(ConeIngestAdvanced);
     }
-    const { root } = await directory(store);
-    expect(root instanceof SelectionDirectoryRoot ? root.ends.map((end) => end.toString()) : null).toEqual([first, second].map((chunk) => chunk?.toString()));
+    const { hash, ordered } = await roots(store);
+    expect(hash.entries.map((entry) => entry.chunk.index)).toEqual([0, 1]);
+    expect(ordered.entries.map((entry) => entry.chunk.index)).toEqual([0, 1]);
   });
 });
