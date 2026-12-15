@@ -105,20 +105,29 @@ describe('ConeAdjacencyMembers over a selection directory (#1347)', () => {
 
     // 5. Multi-level branch roots (capacity 1): missing branch slot or off-prefix cursor rejected BEFORE charging child reads.
     const narrow = new SelectionDirectoryLayout(1);
+    const branchFeed = new MemoryConeFeed('graph');
+    branchFeed.append('alice', [new NodeAdd('h', new Dot('alice', 1)), new NodeAdd('a', new Dot('alice', 2)), new EdgeAdd({ from: 'h', to: 'a', label: 'links', dot: new Dot('alice', 3) })]);
+    branchFeed.append('dave', [new NodeAdd('d', new Dot('dave', 1)), new EdgeAdd({ from: 'h', to: 'd', label: 'links', dot: new Dot('dave', 2) })]);
+    const branchStore = new InMemoryConeRecordStore();
+    const branchCone = ConeLaneBasis.ofLane({ lane: 'graph', store: branchStore, feed: branchFeed, directory: narrow });
+    const branchBasis = await branchCone.advance();
+    if (!(branchBasis instanceof ConeBasis)) { throw new RangeError('expected branch basis'); }
+    // alice (0x61 -> '1201...') and dave (0x64 -> '1210...') fork at prefix '12' (slots 0 and 1 occupied).
+    // Off-prefix cursor ('Alpha', 0x41 -> '1001...') hits !start.startsWith('12') before charging child reads.
+    const offPrefix = new ConeNeighbourhoodCursor({ direction: 'out', path: '0', member: GraphOrdinal.fromDot('edge', new Dot('Alpha', 1)), owner: 0 });
+    await expect(new ConeAdjacencyMembers({
+      cone: branchCone, basis: branchBasis, index, meter: new ReadMeter(2), addresses: new Map(),
+    }).from(offPrefix).next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names a missing directory chunk' });
+    // On-prefix but absent digit slot ('oscar', 0x6f -> '1233...') hits start.startsWith('12') && !branch.has(3) before charging child reads.
+    const missingSlot = new ConeNeighbourhoodCursor({ direction: 'out', path: '123', member: GraphOrdinal.fromDot('edge', new Dot('oscar', 1)), owner: 0 });
+    await expect(new ConeAdjacencyMembers({
+      cone: branchCone, basis: branchBasis, index, meter: new ReadMeter(2), addresses: new Map(),
+    }).from(missingSlot).next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names a missing directory chunk' });
+
     const narrowStore = new InMemoryConeRecordStore();
     const narrowCone = ConeLaneBasis.ofLane({ lane: 'graph', store: narrowStore, feed, directory: narrow });
     const narrowBasis = await narrowCone.advance();
     if (!(narrowBasis instanceof ConeBasis)) { throw new RangeError('expected narrow basis'); }
-    // Off-prefix cursor (writer starting with 'A' has first byte 0x41, while alice/bob/carol share '0110' = '12' prefix).
-    const offPrefix = new ConeNeighbourhoodCursor({ direction: 'out', path: '0', member: GraphOrdinal.fromDot('edge', new Dot('Alpha', 1)), owner: 0 });
-    await expect(new ConeAdjacencyMembers({
-      cone: narrowCone, basis: narrowBasis, index, meter: new ReadMeter(2), addresses: new Map(),
-    }).from(offPrefix).next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names a missing directory chunk' });
-    // On-prefix but absent digit slot (writer 'o' has 0x6f -> '1233', while alice/bob/carol start '1200' / '1200' / '1200').
-    const missingSlot = new ConeNeighbourhoodCursor({ direction: 'out', path: '123', member: GraphOrdinal.fromDot('edge', new Dot('oscar', 1)), owner: 0 });
-    await expect(new ConeAdjacencyMembers({
-      cone: narrowCone, basis: narrowBasis, index, meter: new ReadMeter(2), addresses: new Map(),
-    }).from(missingSlot).next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names a missing directory chunk' });
 
     // 6. Chunk present, but hash mask omits bob's block bit -> absent selection block rejected.
     const bobChunk = OrdinalChunk.of(bob, SelectionGeometry.chunks());
