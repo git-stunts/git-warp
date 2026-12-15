@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,8 +9,10 @@ import {
   checkMarkdownStandards,
   checkShellPrompts,
   checkUnwrappedProse,
+  checkWithWideMd,
   isExemptPath,
   isMaintainedDoc,
+  parseCliArgs,
   requiresFrontmatter,
   validateFrontmatter,
 } from '../../../scripts/check-markdown-standards.ts';
@@ -42,6 +44,31 @@ function writeFixture(root: string, relPath: string, content: string): void {
   const full = join(root, relPath);
   mkdirSync(dirname(full), { recursive: true });
   writeFileSync(full, content, 'utf8');
+}
+
+function runGit(dir: string, args: readonly string[]): void {
+  const res = spawnSync('git', args, {
+    cwd: dir,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  });
+  expect(res.status, `${args.join(' ')}: ${res.stderr}`).toBe(0);
+}
+
+function initGitRepo(dir: string, files: readonly (readonly [string, string])[]): void {
+  runGit(dir, ['init', '-q']);
+  for (const [relPath, content] of files) {
+    writeFixture(dir, relPath, content);
+  }
+  runGit(dir, ['add', '.']);
+  runGit(dir, ['commit', '-q', '-m', 'base']);
+  runGit(dir, ['branch', '-M', 'main']);
 }
 
 describe('markdown standards path classification', () => {
@@ -83,7 +110,7 @@ describe('validateFrontmatter', () => {
       'status: accepted',
       'version: 1.0.0',
       'authors: [James Ross]',
-      'created: 2026-12-13T07:10:00Z',
+      'created: 2024-02-29T07:10:00Z',
       'updated: 2026-12-15T09:00:00-08:00',
       'related: [git-stunts/git-warp#1504]',
       'generated_by: node scripts/check-source-backed-reference.ts --write',
@@ -95,23 +122,18 @@ describe('validateFrontmatter', () => {
     expect(validateFrontmatter('docs/topics/example.md', content)).toEqual([]);
   });
 
-  it('rejects missing frontmatter', () => {
-    const issues = validateFrontmatter('docs/topics/example.md', '# Heading only\n');
-    expect(issues.map((item) => item.rule)).toEqual(['frontmatter-missing']);
+  it('rejects missing frontmatter and malformed YAML', () => {
+    expect(validateFrontmatter('docs/topics/example.md', '# Heading only\n').map((i) => i.rule)).toEqual(['frontmatter-missing']);
+    expect(validateFrontmatter('docs/topics/example.md', '---\ntitle: [unterminated\n---\n').map((i) => i.rule)).toEqual(['frontmatter-invalid']);
   });
 
-  it('rejects malformed YAML frontmatter', () => {
-    const issues = validateFrontmatter('docs/topics/example.md', '---\ntitle: [unterminated\n---\n');
-    expect(issues.map((item) => item.rule)).toEqual(['frontmatter-invalid']);
-  });
-
-  it('rejects disallowed keys, missing required fields, invalid type, and invalid timestamps', () => {
+  it('rejects disallowed keys, missing required fields, invalid type, and impossible calendar timestamps', () => {
     const content = [
       '---',
       'title: ""',
       'type: guide',
-      'created: 2026-12-15',
-      'updated: not-a-date',
+      'created: 2026-99-99T99:99:99Z',
+      'updated: 2026-02-30T00:00:00Z',
       'visibility: secret',
       'status: archived',
       'tags: [bad]',
@@ -128,22 +150,45 @@ describe('validateFrontmatter', () => {
     expect(rules).toContain('frontmatter-visibility');
     expect(rules).toContain('frontmatter-status');
   });
+
+  it('rejects impossible non-leap Feb 29 dates', () => {
+    const content = [
+      '---',
+      'title: Bad date',
+      'summary: Uses impossible Feb 29 on a non-leap year.',
+      'type: reference',
+      'created: 2025-02-29T00:00:00Z',
+      '---',
+      '',
+    ].join('\n');
+    expect(validateFrontmatter('docs/topics/example.md', content).map((i) => i.rule)).toEqual(['frontmatter-created']);
+  });
 });
 
 describe('checkUnwrappedProse', () => {
-  it('accepts unwrapped paragraphs, lists, tables, blockquotes, HTML blocks, and code fences', () => {
+  it('accepts unwrapped paragraphs, GFM alerts, block HTML, inline code spans, and code fences', () => {
     const content = [
       VALID_FRONTMATTER,
       '# Heading',
       '',
       'This is a single unwrapped paragraph that stays on one line.',
       '',
-      '> Blockquote line one',
-      '> Blockquote line two',
+      '> [!NOTE]',
+      '> Single-line note body.',
+      '>',
+      '> Second single-line paragraph in quote.',
       '',
-      '| A | B |',
-      '| --- | --- |',
-      '| 1 | 2 |',
+      '```foo``` is an inline code span on its own line.',
+      '',
+      'Another unwrapped paragraph that must still be checked.',
+      '',
+      '<div align="center">',
+      '<p>Block HTML line.</p>',
+      '</div>',
+      '',
+      '- First item',
+      '  - Nested item',
+      '  > Nested quote',
       '',
       '<!-- multi-line',
       'comment -->',
@@ -158,32 +203,67 @@ describe('checkUnwrappedProse', () => {
     expect(checkUnwrappedProse('docs/topics/example.md', content)).toEqual([]);
   });
 
-  it('detects multi-line wrapped paragraphs outside code fences', () => {
+  it('does not invert fence state on inline triple-backtick code spans', () => {
     const content = [
       VALID_FRONTMATTER,
       '# Heading',
       '',
-      'This paragraph was wrapped',
-      'onto a second line.',
+      '```foo``` is an inline code span.',
+      '',
+      'This paragraph is wrapped',
+      'onto a second line after the inline code span.',
       '',
     ].join('\n');
     const issues = checkUnwrappedProse('docs/topics/example.md', content);
     expect(issues).toHaveLength(1);
     expect(issues[0]?.rule).toBe('unwrapped-prose');
-    expect(issues[0]?.line).toBe(12);
+  });
+
+  it('detects wrapped indented list items, lazy list continuations, wrapped blockquotes, and inline-HTML paragraphs', () => {
+    const content = [
+      VALID_FRONTMATTER,
+      '# Heading',
+      '',
+      '- Indented bullet line one',
+      '  indented bullet line two',
+      '',
+      '1. Numbered step one',
+      '   continued on line two',
+      '',
+      '- Lazy list item',
+      'lazy continuation line',
+      '',
+      '> Quoted paragraph line one',
+      '> quoted paragraph line two',
+      '',
+      '<kbd>Ctrl+C</kbd> stops the process',
+      'when pressed in the terminal.',
+      '',
+    ].join('\n');
+    const issues = checkUnwrappedProse('docs/topics/example.md', content);
+    expect(issues).toHaveLength(5);
+    expect(issues.every((item) => item.rule === 'unwrapped-prose')).toBe(true);
   });
 });
 
 describe('checkShellPrompts', () => {
-  it('rejects $ prompts inside copyable bash and sh code blocks', () => {
+  it('rejects $ prompts in top-level, blockquoted, and 4+-space indented bash/sh blocks while ignoring inline spans', () => {
     const content = [
+      '```foo``` is an inline code span, not a fence.',
+      '',
       '```bash',
       '$ npm test',
       '```',
       '',
-      '```sh',
-      '  $ git status',
-      '```',
+      '> ```sh',
+      '>   $ git status',
+      '> ```',
+      '',
+      '- Step 1:',
+      '',
+      '    ```bash',
+      '    $ npm run lint:md',
+      '    ```',
       '',
       '```console',
       '$ npm test',
@@ -195,46 +275,46 @@ describe('checkShellPrompts', () => {
       '```',
     ].join('\n');
     const issues = checkShellPrompts('docs/topics/example.md', content);
-    expect(issues).toHaveLength(2);
-    expect(issues.map((item) => item.line)).toEqual([2, 6]);
+    expect(issues).toHaveLength(3);
+    expect(issues.map((item) => item.line)).toEqual([4, 8, 14]);
     expect(issues.every((item) => item.rule === 'shell-prompt')).toBe(true);
   });
 });
 
 describe('checkCaptions', () => {
-  it('accepts italicized captions after tables, code blocks, and Mermaid figures', () => {
+  it('accepts italicized captions after tables, code blocks, Mermaid figures, comments, and indented/blockquoted fences', () => {
     const content = [
       VALID_FRONTMATTER,
       '# Captioned doc',
-      '',
-      'Intro paragraph.',
       '',
       '| Key | Value |',
       '| --- | --- |',
       '| a | b |',
       '',
+      '<!-- multi-line',
+      'comment before caption -->',
       '_Table 1. Example values._',
       '',
-      '```bash',
-      'npm run lint:md',
-      '```',
+      '> ```bash',
+      '> npm run lint:md',
+      '> ```',
+      '>',
+      '> _Listing 1. Blockquoted command._',
       '',
-      '_Listing 1. Run Markdown lint._',
+      '- Step:',
       '',
-      '```mermaid',
-      'flowchart LR',
-      '  A --> B',
-      '```',
+      '    ```mermaid',
+      '    flowchart LR',
+      '      A --> B',
+      '    ```',
       '',
-      '_Figure 1. Simple flow._',
-      '',
-      'Closing sentence.',
+      '    _Figure 1. Indented flow._',
       '',
     ].join('\n');
     expect(checkCaptions('docs/topics/new.md', content)).toEqual([]);
   });
 
-  it('rejects missing or mismatched captions on tables, code blocks, and Mermaid blocks', () => {
+  it('rejects missing or mismatched captions including blockquoted and 4+-space indented fences', () => {
     const content = [
       VALID_FRONTMATTER,
       '# Uncaptioned doc',
@@ -245,18 +325,18 @@ describe('checkCaptions', () => {
       '',
       'Plain prose instead of table caption.',
       '',
-      '```bash',
-      'echo ok',
-      '```',
+      '> ```bash',
+      '> echo ok',
+      '> ```',
       '',
-      'Plain prose instead of listing caption.',
+      '- Step:',
       '',
-      '```mermaid',
-      'flowchart LR',
-      '  A --> B',
-      '```',
+      '    ```mermaid',
+      '    flowchart LR',
+      '      A --> B',
+      '    ```',
       '',
-      '_Listing 1. Wrong caption kind for a diagram._',
+      '    _Listing 1. Wrong caption kind._',
       '',
     ].join('\n');
     const issues = checkCaptions('docs/topics/new.md', content);
@@ -265,71 +345,116 @@ describe('checkCaptions', () => {
   });
 });
 
-describe('checkMarkdownStandards integration', () => {
-  it('enforces prompt rules on modified docs and caption rules only on newly added docs', () => {
-    withTempDir((dir) => {
-      writeFixture(
-        dir,
-        'docs/topics/modified.md',
-        `${VALID_FRONTMATTER}# Modified\n\n\`\`\`bash\n$ echo bad\n\`\`\`\n`,
-      );
-      writeFixture(
-        dir,
-        'docs/topics/added.md',
-        `${VALID_FRONTMATTER}# Added\n\n\`\`\`bash\necho ok\n\`\`\`\n`,
-      );
-      const issues = checkMarkdownStandards({
-        root: dir,
-        runWideMd: false,
-        changedDocs: {
-          added: ['docs/topics/added.md'],
-          modified: ['docs/topics/modified.md'],
-        },
-      });
-      expect(issues).toHaveLength(2);
-      expect(issues.map((item) => `${item.filePath}:${item.rule}`).sort()).toEqual([
-        'docs/topics/added.md:missing-caption',
-        'docs/topics/modified.md:shell-prompt',
-      ]);
-    });
+describe('CLI parsing and wide-md spawn handling', () => {
+  it('fails closed when --changed-base has a missing or flag-like value', () => {
+    expect(parseCliArgs(['--changed-base']).kind).toBe('error');
+    expect(parseCliArgs(['--changed-base', '--other']).kind).toBe('error');
+    expect(parseCliArgs(['--changed-base=']).kind).toBe('error');
+    expect(parseCliArgs(['--changed-base', 'origin/main'])).toEqual({ kind: 'ok', changedBase: 'origin/main' });
   });
 
-  it('detects added and modified docs from git history when --changed-base is passed', () => {
-    withTempDir((dir) => {
-      const git = (args: readonly string[]): void => {
-        const res = spawnSync('git', args, {
-          cwd: dir,
-          encoding: 'utf8',
-          env: {
-            ...process.env,
-            GIT_AUTHOR_NAME: 'Test',
-            GIT_AUTHOR_EMAIL: 'test@example.com',
-            GIT_COMMITTER_NAME: 'Test',
-            GIT_COMMITTER_EMAIL: 'test@example.com',
-          },
-        });
-        expect(res.status, `${args.join(' ')}: ${res.stderr}`).toBe(0);
-      };
-      git(['init', '-q']);
-      writeFixture(dir, 'docs/topics/existing.md', `${VALID_FRONTMATTER}# Existing\n\nClean prose.\n`);
-      git(['add', '.']);
-      git(['commit', '-q', '-m', 'base']);
-      git(['branch', '-M', 'main']);
+  it('exits non-zero when --changed-base has no value on CLI', () => {
+    const result = spawnSync(process.execPath, [CHECKER_SCRIPT, '--changed-base'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('--changed-base requires a non-empty git ref value');
+  });
 
-      writeFixture(
-        dir,
-        'docs/topics/new-page.md',
-        `${VALID_FRONTMATTER}# New\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n`,
-      );
-      git(['add', 'docs/topics/new-page.md']);
+  it('fails closed on non-ENOENT wide-md spawn errors while tolerating ENOENT', () => {
+    withTempDir((dir) => {
+      writeFixture(dir, 'docs/topics/ok.md', `${VALID_FRONTMATTER}# Ok\n\nClean.\n`);
+      const nonExec = join(dir, 'not-executable');
+      writeFileSync(nonExec, '#!/bin/sh\necho hi\n', 'utf8');
+      chmodSync(nonExec, 0o644);
+
+      const enoentIssues = checkWithWideMd(dir, ['docs/topics/ok.md'], join(dir, 'missing-wide-md'));
+      expect(enoentIssues).toEqual([]);
+
+      const eaccesIssues = checkWithWideMd(dir, ['docs/topics/ok.md'], nonExec);
+      expect(eaccesIssues).toHaveLength(1);
+      expect(eaccesIssues[0]?.rule).toBe('wide-md-error');
+    });
+  });
+});
+
+describe('checkMarkdownStandards git integration', () => {
+  it('detects both added (captions) and modified (shell prompts) docs against --changed-base', () => {
+    withTempDir((dir) => {
+      initGitRepo(dir, [
+        ['docs/topics/existing.md', `${VALID_FRONTMATTER}# Existing\n\nClean prose.\n`],
+      ]);
+      writeFixture(dir, 'docs/topics/existing.md', `${VALID_FRONTMATTER}# Existing\n\n\`\`\`bash\n$ echo bad\n\`\`\`\n`);
+      writeFixture(dir, 'docs/topics/new-page.md', `${VALID_FRONTMATTER}# New\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n`);
+      runGit(dir, ['add', '.']);
 
       const result = spawnSync(process.execPath, [CHECKER_SCRIPT, '--changed-base', 'main'], {
         cwd: dir,
         encoding: 'utf8',
       });
       expect(result.status).toBe(1);
+      expect(result.stderr).toContain('docs/topics/existing.md');
+      expect(result.stderr).toContain('shell-prompt');
       expect(result.stderr).toContain('docs/topics/new-page.md');
       expect(result.stderr).toContain('missing-caption');
+    });
+  });
+
+  it('detects renamed docs as modified and copied docs as added', () => {
+    withTempDir((dir) => {
+      const longBody = `${VALID_FRONTMATTER}# Source\n\n${'Unique shared sentence for rename and copy detection. '.repeat(8)}\n`;
+      initGitRepo(dir, [
+        ['docs/topics/orig.md', longBody],
+        ['docs/topics/copy-src.md', longBody],
+      ]);
+      runGit(dir, ['mv', 'docs/topics/orig.md', 'docs/topics/renamed.md']);
+      writeFixture(dir, 'docs/topics/renamed.md', `${longBody}\n\`\`\`bash\n$ echo bad\n\`\`\`\n`);
+      writeFixture(dir, 'docs/topics/copied.md', `${longBody}\n\`\`\`bash\necho ok\n\`\`\`\n`);
+      runGit(dir, ['add', '.']);
+
+      const issues = checkMarkdownStandards({ root: dir, changedBase: 'main', runWideMd: false });
+      expect(issues.map((i) => `${i.filePath}:${i.rule}`).sort()).toEqual([
+        'docs/topics/copied.md:missing-caption',
+        'docs/topics/renamed.md:shell-prompt',
+      ]);
+    });
+  });
+
+  it('fails closed on invalid --changed-base and unresolved GITHUB_BASE_REF, and resolves valid GITHUB_BASE_REF', () => {
+    withTempDir((dir) => {
+      initGitRepo(dir, [['docs/topics/existing.md', `${VALID_FRONTMATTER}# Existing\n\nClean.\n`]]);
+      const invalidExplicit = checkMarkdownStandards({ root: dir, changedBase: 'does-not-exist', runWideMd: false });
+      expect(invalidExplicit.map((i) => i.rule)).toEqual(['changed-base-invalid']);
+
+      const unresolvedEnv = spawnSync(process.execPath, [CHECKER_SCRIPT], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { ...process.env, GITHUB_BASE_REF: 'main' },
+      });
+      expect(unresolvedEnv.status).toBe(1);
+      expect(unresolvedEnv.stderr).toContain('changed-base-invalid');
+
+      runGit(dir, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+      writeFixture(dir, 'docs/topics/existing.md', `${VALID_FRONTMATTER}# Existing\n\n\`\`\`bash\n$ echo bad\n\`\`\`\n`);
+      const resolvedEnv = spawnSync(process.execPath, [CHECKER_SCRIPT], {
+        cwd: dir,
+        encoding: 'utf8',
+        env: { ...process.env, GITHUB_BASE_REF: 'main' },
+      });
+      expect(resolvedEnv.status).toBe(1);
+      expect(resolvedEnv.stderr).toContain('shell-prompt');
+    });
+  });
+
+  it('handles unstaged working-tree deletions without crashing', () => {
+    withTempDir((dir) => {
+      initGitRepo(dir, [
+        ['docs/topics/keep.md', `${VALID_FRONTMATTER}# Keep\n\nClean.\n`],
+        ['docs/topics/deleted.md', `${VALID_FRONTMATTER}# Deleted\n\nClean.\n`],
+      ]);
+      unlinkSync(join(dir, 'docs/topics/deleted.md'));
+      expect(checkMarkdownStandards({ root: dir, runWideMd: false })).toEqual([]);
     });
   });
 

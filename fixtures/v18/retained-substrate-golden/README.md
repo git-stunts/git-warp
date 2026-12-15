@@ -22,8 +22,7 @@ Generation used a disposable project created with `mktemp -d`, `npm init -y`, an
 - one independent Bob patch;
 - one full public query, which materialized and retained the v18 state cache.
 
-Git author and committer identity were fixed to `Git Warp Fixture
-<fixture@git-warp.local>` and Git dates to `2026-01-01T00:00:00Z`. The retained cache records its real runtime creation timestamp because v18 did not expose a clock port on this public path.
+Git author and committer identity were fixed to `Git Warp Fixture <fixture@git-warp.local>` and Git dates to `2026-01-01T00:00:00Z`. The retained cache records its real runtime creation timestamp because v18 did not expose a clock port on this public path.
 
 The bundle command included the three advertised refs plus the payload root `369ada79ceb9bf744f3d6fc94184490d6e888bda`. Without that final raw tree OID, Git would not discover the payload referenced only by JSON text.
 

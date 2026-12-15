@@ -142,8 +142,7 @@ git-warp stores its graph in the repository that `GitStorage.root()` names, whic
 Other Git commands in the same repository can collect git-warp's objects:
 
 - **Your own porcelain commands.** `git commit`, `git merge` and `git fetch` run `git gc --auto` when the repository is over Git's `gc.auto` threshold, which is 6,700 loose objects by default. By default that GC runs in the background, at the same time as git-warp writes.
-- **When this does not happen.** If `gc.auto` is `0`, `git gc --auto` does nothing, and the scheduled `git gc --cruft` below is the only collector. `git maintenance register` and `git maintenance start` set `maintenance.auto=false`. That setting stays after `git maintenance
-  unregister`, so porcelain no longer starts automatic GC in that repository.
+- **When this does not happen.** If `gc.auto` is `0`, `git gc --auto` does nothing, and the scheduled `git gc --cruft` below is the only collector. `git maintenance register` and `git maintenance start` set `maintenance.auto=false`. That setting stays after `git maintenance unregister`, so porcelain no longer starts automatic GC in that repository.
 
 The risk of a GC that runs alongside git-warp writes is low, but not zero. GC removes only unreachable objects older than `gc.pruneExpire`, two weeks by default, and it keeps every object that a newer object reaches (git-gc(1), NOTES). A write's objects become reachable from the writer ref and the custody refs under `refs/cas/` as the write completes; the write's attempt ref holds only a small journal blob.
 

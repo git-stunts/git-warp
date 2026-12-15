@@ -60,8 +60,7 @@ Root exports provide these application constructors and type contracts. `/advanc
 **Location, graph, and writer layers.** The handles above sit on three causal layers. None of them is a public capability.
 
 1. **Location.** `GitStorage` names one repository's object store and refs. Warp data lives only under `refs/warp/<graph>/…` (`REF_PREFIX` in `src/domain/utils/RefLayout.ts`), never under `refs/heads/`. The checked-out Git branch has no effect on a Warp, and all worktrees of one repository see the same graphs. A worktree is only a path that `GitStorage` resolves.
-2. **Graph.** One repository holds many named graphs. `WarpAddress.of(storage,
-   name)` selects one. It has exactly these two fields and never gains a writer or an observer. A graph has a mainline and Strands; an Optic binds to one of them and does not switch (section 8).
+2. **Graph.** One repository holds many named graphs. `WarpAddress.of(storage, name)` selects one. It has exactly these two fields and never gains a writer or an observer. A graph has a mainline and Strands; an Optic binds to one of them and does not switch (section 8).
 3. **Writer chain.** Each writer appends patches only to its own `refs/warp/<graph>/writers/<writer_id>`. Each patch carries its writer, Lamport tick, and version-vector context. The graph's state at a basis is the deterministic CRDT join of all writer chains.
 
 This is why authorship attaches only at `as(writer)`. A write extends one writer chain, so it needs location, graph, and writer. A read observes the join of all chains, so it never names a writer and never appends a patch (section 3). A read does name an observer: `forObserver(identity)` binds the standpoint to which authorization, purpose, and budget apply (section 5). Writer and observer are separate identities. The writer says whose chain a patch extends; the observer says who may see which answer. `open` takes neither.
