@@ -131,7 +131,7 @@ describe('fail-closed selection reads (#816 S2)', () => {
       await expect(foldSelection(damaged, [late], damagedRoot)).rejects.toMatchObject(refusal);
     });
 
-    it('refuses paired root buckets that list different chunks with equal counts, and accepts branch/bucket shape checks', async () => {
+    it('refuses paired root buckets with different chunks, mixed bucket/branch roots, and undersized root branches', async () => {
       const store = new InMemoryConeRecordStore();
       const first = await foldSelection(store, [
         selectionEntry('w00', [nodeAdd('a', 'w00', 1), nodeAdd('b', 'w00', 2), edgeAdd('a', 'b', 'k', new Dot('w00', 3))]),
@@ -155,23 +155,35 @@ describe('fail-closed selection reads (#816 S2)', () => {
       const late = selectionEntry('w02', [nodeAdd('d', 'w02', 1), edgeAdd('a', 'd', 'k', new Dot('w02', 2))]);
       await expect(foldSelection(mismatched, [late], mismatchedRoot)).rejects.toMatchObject(refusal);
 
-      // Cover hash=Bucket, ordered=Branch (equal chunkCount=2) non-bucket-pair branch in requireMatchingRootCounts.
       const twoStore = new InMemoryConeRecordStore();
       const twoRoot = await foldSelection(twoStore, [
         selectionEntry('w00', [nodeAdd('a', 'w00', 1), nodeAdd('b', 'w00', 2), edgeAdd('a', 'b', 'k', new Dot('w00', 3))]),
         selectionEntry('w01', [nodeAdd('c', 'w01', 1), edgeAdd('a', 'c', 'k', new Dot('w01', 2))]),
       ]);
-      const hashBucket = (await twoStore.readRecords(twoRoot, [hash.key()])).get(hash.key());
-      if (!(hashBucket instanceof SelectionDirectoryBucket)) {
-        throw new Error('expected 2-entry hash bucket');
-      }
+      const shapeRefusal = { code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory roots have inconsistent shape' };
+      const hashBranch = new SelectionDirectoryBranch(hash, '', [1, 1, 0, 0]);
       const ordBranch = new SelectionDirectoryBranch(ordered, '', [1, 1, 0, 0]);
-      const mixedStore = new InMemoryConeRecordStore();
-      const mixedRoot = await mixedStore.writeRecords(ConeRoot.empty(), [
+      // 1. hash=Bucket, ordered=Branch (equal count 2) -> refused.
+      const mixedOrd = new InMemoryConeRecordStore();
+      const mixedOrdRoot = await mixedOrd.writeRecords(ConeRoot.empty(), [
         ...twoStore.allRecords(twoRoot).filter((record) => !record.key().equals(ordered.key())),
         ordBranch,
       ]);
-      await expect(new ConeSelectionReader(mixedStore).liveEdges(mixedRoot, out('a'))).resolves.toMatchObject({ edgeKeys: expect.any(Array) });
+      await expect(new ConeSelectionReader(mixedOrd).liveEdges(mixedOrdRoot, out('a'))).rejects.toMatchObject(shapeRefusal);
+      // 2. hash=Branch, ordered=Bucket (equal count 2) -> refused.
+      const mixedHash = new InMemoryConeRecordStore();
+      const mixedHashRoot = await mixedHash.writeRecords(ConeRoot.empty(), [
+        ...twoStore.allRecords(twoRoot).filter((record) => !record.key().equals(hash.key())),
+        hashBranch,
+      ]);
+      await expect(new ConeSelectionReader(mixedHash).liveEdges(mixedHashRoot, out('a'))).rejects.toMatchObject(shapeRefusal);
+      // 3. hash=Branch, ordered=Branch with chunkCount <= capacity (2 <= 32) -> refused.
+      const undersized = new InMemoryConeRecordStore();
+      const undersizedRoot = await undersized.writeRecords(ConeRoot.empty(), [
+        ...twoStore.allRecords(twoRoot).filter((record) => !record.key().equals(hash.key()) && !record.key().equals(ordered.key())),
+        hashBranch, ordBranch,
+      ]);
+      await expect(new ConeSelectionReader(undersized).liveEdges(undersizedRoot, out('a'))).rejects.toMatchObject(shapeRefusal);
     });
   });
 });

@@ -80,8 +80,7 @@ export default class ConeAdjacencyMembers {
     }
     const start = resume === null ? '' : SelectionDirectoryRoute.of(OrdinalChunk.of(resume.member, SelectionGeometry.chunks()), 'ordinal');
     const state: ResumeState = { pending: resume };
-    const end = yield* this.#walk(directory.ordered, { hash: directory.hash, resume, start, state });
-    return finishWalk(end, state, from.path);
+    return yield* this.#walk(directory.ordered, { hash: directory.hash, resume, start, state });
   }
 
   async #directory(resume: Resume | null): Promise<Directory | ReadBudgetExhausted | null> {
@@ -101,6 +100,7 @@ export default class ConeAdjacencyMembers {
     if (!(node instanceof SelectionDirectoryBranch)) {
       return yield* this.#entries(node.address.path, node.entries, walk);
     }
+    verifyResumeBranch(node, walk);
     const children = node.children().filter((child) => advances(child.path, walk.start));
     for (const child of children) {
       const next = await this.#readChild(child, node.countFor(child));
@@ -194,7 +194,7 @@ export default class ConeAdjacencyMembers {
         return page;
       }
       const owners = ConeSelectionMembership.incidentOwners(page, ordinal, this.#index);
-      yield { path, ordinal, owners, first: firstOwner(ordinal, walk.resume) };
+      yield { path, ordinal, owners, first: firstOwner(ordinal, owners.length, walk.resume) };
     }
     return null;
   }
@@ -250,11 +250,13 @@ function verifyResumeChunk(first: SelectionDirectoryEntry | undefined, path: str
   }
 }
 
-function finishWalk(end: ReadBudgetExhausted | null, state: ResumeState, path: string): ReadBudgetExhausted | null {
-  if (end === null && state.pending !== null) {
-    throw corrupt('Neighbourhood cursor names a missing directory member', { path });
+function verifyResumeBranch(branch: SelectionDirectoryBranch, { start, state }: Walk): void {
+  if (state.pending === null) {
+    return;
   }
-  return end;
+  if (!start.startsWith(branch.fork.path) || !branch.has(Number(start[branch.fork.path.length]))) {
+    throw corrupt('Neighbourhood cursor names a missing directory chunk', { path: branch.address.path });
+  }
 }
 
 function verifyResumeBlock(
@@ -314,8 +316,14 @@ function precedes(member: GraphOrdinal, resume: Resume | null): boolean {
   return (compareStrings(member.writerId, resume.member.writerId) || member.counter - resume.member.counter) < 0;
 }
 
-function firstOwner(ordinal: GraphOrdinal, resume: Resume | null): number {
-  return resume !== null && ordinal.equals(resume.member) ? resume.cursor.owner : 0;
+function firstOwner(ordinal: GraphOrdinal, ownerCount: number, resume: Resume | null): number {
+  if (resume === null || !ordinal.equals(resume.member)) {
+    return 0;
+  }
+  if (resume.cursor.owner > ownerCount) {
+    throw corrupt('Neighbourhood cursor names an absent owner position', { path: resume.cursor.path, ordinal: ordinal.toString() });
+  }
+  return resume.cursor.owner;
 }
 
 function corrupt(message: string, context: Readonly<Record<string, string | number>>): ConeRecordError {

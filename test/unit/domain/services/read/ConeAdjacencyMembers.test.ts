@@ -8,6 +8,7 @@ import SelectionDirectoryBranch from '../../../../../src/domain/retained/Selecti
 import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryEntry from '../../../../../src/domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
+import SelectionDirectoryRoute from '../../../../../src/domain/retained/SelectionDirectoryRoute.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
@@ -102,18 +103,22 @@ describe('ConeAdjacencyMembers over a selection directory (#1347)', () => {
     await expect(new ConeAdjacencyMembers({ cone, basis, index, meter: new ReadMeter(1_000), addresses: new Map() }).from(zedCursor).next())
       .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names a missing directory chunk' });
 
-    // 5. Ordered branch whose children precede start (walk finishes without visiting start) -> missing member rejected.
-    const branchOrd = new SelectionDirectoryBranch(ordAddr, '1', [2, 1, 0, 0]);
-    const branchStore = new InMemoryConeRecordStore();
-    const branchRoot = await branchStore.writeRecords(ConeRoot.empty(), [
-      ...store.allRecords(basis.root).filter((r) => !r.key().equals(ordAddr.key())),
-      branchOrd,
-    ]);
-    const skippedWalk = new ConeAdjacencyMembers({
-      cone: ConeLaneBasis.ofLane({ lane: 'graph', store: branchStore, feed }),
-      basis: new ConeBasis(branchRoot, basis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
-    }).from(new ConeNeighbourhoodCursor({ direction: 'out', path: '3', member: GraphOrdinal.fromDot('edge', new Dot('zzz', 1)), owner: 0 }));
-    await expect(skippedWalk.next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names a missing directory member' });
+    // 5. Multi-level branch roots (capacity 1): missing branch slot or off-prefix cursor rejected BEFORE charging child reads.
+    const narrow = new SelectionDirectoryLayout(1);
+    const narrowStore = new InMemoryConeRecordStore();
+    const narrowCone = ConeLaneBasis.ofLane({ lane: 'graph', store: narrowStore, feed, directory: narrow });
+    const narrowBasis = await narrowCone.advance();
+    if (!(narrowBasis instanceof ConeBasis)) { throw new RangeError('expected narrow basis'); }
+    // Off-prefix cursor (writer starting with 'A' has first byte 0x41, while alice/bob/carol share '0110' = '12' prefix).
+    const offPrefix = new ConeNeighbourhoodCursor({ direction: 'out', path: '0', member: GraphOrdinal.fromDot('edge', new Dot('Alpha', 1)), owner: 0 });
+    await expect(new ConeAdjacencyMembers({
+      cone: narrowCone, basis: narrowBasis, index, meter: new ReadMeter(2), addresses: new Map(),
+    }).from(offPrefix).next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names a missing directory chunk' });
+    // On-prefix but absent digit slot (writer 'o' has 0x6f -> '1233', while alice/bob/carol start '1200' / '1200' / '1200').
+    const missingSlot = new ConeNeighbourhoodCursor({ direction: 'out', path: '123', member: GraphOrdinal.fromDot('edge', new Dot('oscar', 1)), owner: 0 });
+    await expect(new ConeAdjacencyMembers({
+      cone: narrowCone, basis: narrowBasis, index, meter: new ReadMeter(2), addresses: new Map(),
+    }).from(missingSlot).next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names a missing directory chunk' });
 
     // 6. Chunk present, but hash mask omits bob's block bit -> absent selection block rejected.
     const bobChunk = OrdinalChunk.of(bob, SelectionGeometry.chunks());
@@ -145,5 +150,59 @@ describe('ConeAdjacencyMembers over a selection directory (#1347)', () => {
       basis: new ConeBasis(badBitRoot, basis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
     }).from(bobCursor);
     await expect(badBitWalk.next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names an absent selection member' });
+
+    // 8. Resumed cursor with owner > owners.length -> absent owner position rejected.
+    const overOwner = new ConeNeighbourhoodCursor({ direction: 'out', path: '', member: bob, owner: 2 });
+    await expect(new ConeAdjacencyMembers({ cone, basis, index, meter: new ReadMeter(1_000), addresses: new Map() }).from(overOwner).next())
+      .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names an absent owner position' });
+
+    // 9. Multi-level hash directory whose child hash bucket substitutes another chunk on the same prefix -> #mask rejects missing mask.
+    const narrowHashRoot = SelectionDirectoryAddress.root({ index, set: 'edge' }, narrow, 'hash');
+    const aliceHashBucket = narrowStore.allRecords(narrowBasis.root).find(
+      (record): record is SelectionDirectoryBucket =>
+        record instanceof SelectionDirectoryBucket && record.address.order === 'hash'
+        && record.address.directory === narrowHashRoot.directory
+        && record.entries.some((entry) => entry.chunk.equals(aliceChunk)),
+    );
+    if (aliceHashBucket === undefined) { throw new Error('expected alice hash child bucket'); }
+    let substitute: OrdinalChunk | null = null;
+    for (let probe = 1; probe < 10_000; probe += 1) {
+      const candidate = OrdinalChunk.of(GraphOrdinal.fromDot('edge', new Dot(`sub${String(probe)}`, 2)), SelectionGeometry.chunks());
+      if (SelectionDirectoryRoute.of(candidate, 'hash').startsWith(aliceHashBucket.address.path)) {
+        substitute = candidate;
+        break;
+      }
+    }
+    if (substitute === null) { throw new Error('expected hash-prefix substitute chunk'); }
+    const swappedHashStore = new InMemoryConeRecordStore();
+    const swappedHashRoot = await swappedHashStore.writeRecords(ConeRoot.empty(), [
+      ...narrowStore.allRecords(narrowBasis.root).filter((record) => !record.key().equals(aliceHashBucket.key())),
+      new SelectionDirectoryBucket(aliceHashBucket.address, [new SelectionDirectoryEntry({ chunk: substitute, liveBlocks: 1n })]),
+    ]);
+    const swappedWalk = new ConeAdjacencyMembers({
+      cone: ConeLaneBasis.ofLane({ lane: 'graph', store: swappedHashStore, feed, directory: narrow }),
+      basis: new ConeBasis(swappedHashRoot, narrowBasis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
+    }).from(ConeNeighbourhoodCursor.START);
+    await expect(swappedWalk.next()).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory is missing the mask for an ordered chunk',
+    });
+
+    // 10. Multi-level hash branch whose counts omit alice's hash route digit -> maskChild rejects missing mask.
+    const aliceHashDigit = Number(SelectionDirectoryRoute.of(aliceChunk, 'hash')[0]);
+    const omittedHashBranch = new SelectionDirectoryBranch(
+      narrowHashRoot, '', Array.from({ length: 4 }, (_unused, slot) => slot === (aliceHashDigit + 1) % 4 ? 2 : (slot === (aliceHashDigit + 2) % 4 ? 1 : 0)),
+    );
+    const missingMaskBranchStore = new InMemoryConeRecordStore();
+    const missingMaskBranchRoot = await missingMaskBranchStore.writeRecords(ConeRoot.empty(), [
+      ...narrowStore.allRecords(narrowBasis.root).filter((record) => !record.key().equals(narrowHashRoot.key())),
+      omittedHashBranch,
+    ]);
+    const missingMaskBranchWalk = new ConeAdjacencyMembers({
+      cone: ConeLaneBasis.ofLane({ lane: 'graph', store: missingMaskBranchStore, feed, directory: narrow }),
+      basis: new ConeBasis(missingMaskBranchRoot, narrowBasis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
+    }).from(ConeNeighbourhoodCursor.START);
+    await expect(missingMaskBranchWalk.next()).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory is missing the mask for an ordered chunk',
+    });
   });
 });

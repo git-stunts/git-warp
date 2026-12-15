@@ -47,7 +47,7 @@ const chunkOf = (counter: number, writerId = 'w1', geometry = V1): OrdinalChunk 
 
 type Folded = { readonly root: ConeRoot; readonly outcomes: readonly ConeFolded[] };
 
-async function foldAll(store: InMemoryConeRecordStore, entries: readonly PatchEntry[], options: { root?: ConeRoot; selection?: SelectionGeometry; flushRecords?: number } = {}): Promise<Folded> {
+async function foldAll(store: InMemoryConeRecordStore, entries: readonly PatchEntry[], options: { root?: ConeRoot; selection?: SelectionGeometry; flushRecords?: number; directory?: SelectionDirectoryLayout } = {}): Promise<Folded> {
   const session = new ConeFoldSession({ store, root: options.root ?? ConeRoot.empty(), ...options });
   const outcomes: ConeFolded[] = [];
   for (const patchEntry of entries) {
@@ -218,13 +218,19 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
   });
 
   it('refuses to register a chunk already present only in the ordered view', async () => {
+    const layout = new SelectionDirectoryLayout(1);
+    const hashStore = new InMemoryConeRecordStore();
+    const hashFolded = await foldAll(hashStore, [entry('old', [add('o', 'old', 1)]), entry('other', [add('t', 'other', 1)])], { directory: layout });
+    const ordStore = new InMemoryConeRecordStore();
+    const ordFolded = await foldAll(ordStore, [entry('old', [add('o', 'old', 1)]), entry('w1', [add('w', 'w1', 1)])], { directory: layout });
     const store = new InMemoryConeRecordStore();
-    const [hash, ordered] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
+    const isOrderedDir = (record: ConeRecord): boolean =>
+      (record instanceof SelectionDirectoryBucket || record instanceof SelectionDirectoryBranch) && record.address.order === 'ordinal';
     const root = await store.writeRecords(ConeRoot.empty(), [
-      new SelectionDirectoryBucket(hash, [entryOf(chunkOf(1, 'old'), 1n), entryOf(chunkOf(1, 'other'), 1n)]),
-      new SelectionDirectoryBucket(ordered, [entryOf(chunkOf(1, 'old'), 0n), entryOf(chunkOf(1, 'w1'), 0n)]),
+      ...hashStore.allRecords(hashFolded.root).filter((record) => !isOrderedDir(record)),
+      ...ordStore.allRecords(ordFolded.root).filter(isOrderedDir),
     ]);
-    await expect(foldAll(store, [entry('w1', [add('a', 'w1', 1)])], { root })).rejects.toMatchObject({
+    await expect(foldAll(store, [entry('w1', [add('a', 'w1', 1)])], { root, directory: layout })).rejects.toMatchObject({
       code: 'E_CONE_RECORD_CORRUPT', message: 'Ordered selection directory already lists a newly registered chunk',
     });
   });
@@ -259,14 +265,16 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
   });
 
   it('refuses to fold through a directory branch that advertises an absent child', async () => {
+    const layout = new SelectionDirectoryLayout(1);
     const store = new InMemoryConeRecordStore();
-    const [hash, ordered] = directoryRoots({ index: LIVENESS_INDEX, set: 'node' });
+    const hash = SelectionDirectoryAddress.root({ index: LIVENESS_INDEX, set: 'node' }, layout, 'hash');
+    const ordered = SelectionDirectoryAddress.root({ index: LIVENESS_INDEX, set: 'node' }, layout, 'ordinal');
     const chunk = chunkOf(1, 'zz');
     const digit = Number(SelectionDirectoryRoute.of(chunk, 'hash')[0]);
     const counts = Array.from({ length: 4 }, (_unused, slot) => slot === digit || slot === (digit + 1) % 4 ? 1 : 0);
-    const forged = [new SelectionDirectoryBranch(hash, '', counts), new SelectionDirectoryBucket(ordered, [entryOf(chunkOf(1, 'xx'), 0n), entryOf(chunk, 0n)])];
+    const forged = [new SelectionDirectoryBranch(hash, '', counts), new SelectionDirectoryBranch(ordered, '', [1, 1, 0, 0])];
     const root = await store.writeRecords(ConeRoot.empty(), forged);
-    await expect(foldAll(store, [entry('zz', [add('late', 'zz', 1)])], { root }))
+    await expect(foldAll(store, [entry('zz', [add('late', 'zz', 1)])], { root, directory: layout }))
       .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory branch names a child whose record is absent' });
   });
 });
