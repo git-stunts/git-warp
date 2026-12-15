@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import ConeBasisWitness from '../../../../../src/domain/services/cone/ConeBasisWitness.ts';
 import ConeContendedObstruction from '../../../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
+import ConeOwnedReferenceMark from '../../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeSharedDotObstruction from '../../../../../src/domain/services/cone/ConeSharedDotObstruction.ts';
 import ConeWriterDivergedObstruction from '../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
@@ -74,6 +76,18 @@ describe('ConeBasis and StoredConeBasis', () => {
     expect(basis.equals(ConeBasis.empty())).toBe(false);
     expect(basis.equals(new ConeBasis(ConeRoot.at(SHA_A), ConeFrontier.empty()))).toBe(false);
     expect(ConeBasis.empty().root.isEmpty()).toBe(true);
+    expect(ConeBasis.empty().witness?.equals(ConeBasisWitness.empty())).toBe(true);
+    const witnessedA = new ConeBasis(ConeRoot.at(SHA_A), basis.frontier, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty());
+    const witnessedB = new ConeBasis(ConeRoot.at(SHA_A), basis.frontier, ConeOwnedReferenceMark.NONE, new ConeBasisWitness({
+      witnessedClockCounters: new Map([['w1', 1]]), mintedMaxDots: new Map([['w1', 1]]),
+      unresolvedDotClaims: [], unsatisfiedDotRequirements: [], unsatisfiedLamportRequirements: [],
+    }));
+    expect(witnessedA.equals(new ConeBasis(ConeRoot.at(SHA_A), basis.frontier, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty()))).toBe(true);
+    expect(witnessedA.equals(basis)).toBe(false);
+    expect(basis.equals(witnessedA)).toBe(false);
+    expect(witnessedA.equals(witnessedB)).toBe(false);
+    // @ts-expect-error Exercise a structural impostor in place of a witness.
+    expect(() => new ConeBasis(ConeRoot.empty(), ConeFrontier.empty(), ConeOwnedReferenceMark.NONE, {})).toThrow('ConeBasisWitness or null');
     // @ts-expect-error Exercise a structural impostor in place of a root.
     expect(() => new ConeBasis({}, ConeFrontier.empty())).toThrow('needs a root and a frontier');
     // @ts-expect-error Exercise a structural impostor in place of a frontier.

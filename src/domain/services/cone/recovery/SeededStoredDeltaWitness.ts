@@ -2,6 +2,7 @@ import type PatchEntry from '../../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
+import ConeBasis from '../ConeBasis.ts';
 import ConeFrontier from '../ConeFrontier.ts';
 import ConeObstruction from '../ConeObstruction.ts';
 import type ConeRoot from '../ConeRoot.ts';
@@ -10,6 +11,7 @@ import type ConeWriterPosition from '../ConeWriterPosition.ts';
 import type StoredConeBasis from '../StoredConeBasis.ts';
 import { inspectReferencedBaseClocks } from './BaseClockInspector.ts';
 import { E_DERIVATION_CAUSAL_GAP } from './CausalClosureWitness.ts';
+import { projectBasisWitness } from './ConeBasisWitnessExtension.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
@@ -184,10 +186,14 @@ async function attachExtendedDeltaWitnesses(
     baseClockCounters: inspected.clocks, baseWitnessedLamports: inspected.witnessedLamports,
     entries: folded.entries, frontier: folded.basis.frontier,
   });
+  const witness = projectBasisWitness(causalClosure, dotMembership, folded.basis.frontier);
+  const witnessedBasis = new ConeBasis(
+    folded.basis.root, folded.basis.frontier, folded.basis.ownedReferences, witness,
+  );
   return await finalizeWitnessedDelta(ctx, {
     predecessorRevision: seed.witness.derivation.revision,
     patchesValidated: seed.witness.derivation.patchesValidated + folded.entries.length,
-    folded, tipsBefore, causalClosure, dotMembership,
+    folded: { basis: witnessedBasis, entries: folded.entries }, tipsBefore, causalClosure, dotMembership,
     uninspectedBaseFrontier: withoutInspectedWriters(seed.uninspectedBaseFrontier, inspected.inspectedWriters),
   });
 }

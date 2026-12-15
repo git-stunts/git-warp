@@ -9,6 +9,7 @@ import type ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
 import requireAddDotOwnership from '../../requireAddDotOwnership.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../state/DerivedBasisAdmissionEpoch.ts';
 import ConeBasis from '../ConeBasis.ts';
+import type ConeBasisWitness from '../ConeBasisWitness.ts';
 import ConeFold from '../ConeFold.ts';
 import ConeFoldSession from '../ConeFoldSession.ts';
 import ConeFrontier from '../ConeFrontier.ts';
@@ -24,6 +25,11 @@ import {
   inspectReferencedBaseClocks,
 } from './BaseClockInspector.ts';
 import CausalClosureWitness from './CausalClosureWitness.ts';
+import {
+  extendBasisWitness,
+  reconstructCausalClosure,
+  reconstructExactDotMembership,
+} from './ConeBasisWitnessExtension.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
@@ -115,13 +121,14 @@ export async function foldAndWitnessStoredDelta(
   tipsBefore: ReadonlyMap<string, string>,
 ): Promise<WitnessedDeltaFoldResult | ConeObstruction> {
   const behind = writersBehind(stored.basis.frontier, tipsBefore);
+  if (stored.basis.witness !== null) {
+    return await witnessWithPersistedMetadata(ctx, { stored, witness: stored.basis.witness, behind, tipsBefore });
+  }
   if (behind.length === 0) {
     return await witnessCurrentStoredBasis(ctx, stored, tipsBefore);
   }
   const folded = await runDeltaFold(ctx, { baseBasis: stored.basis, behind, tipsBefore });
-  if (folded instanceof ConeObstruction) {
-    return folded;
-  }
+  if (folded instanceof ConeObstruction) { return folded; }
   return await attachStoredDeltaWitnesses(ctx, { stored, folded, tipsBefore, storeNext: true });
 }
 
@@ -187,45 +194,28 @@ export function frontierMatchesTips(frontier: ConeFrontier, tips: ReadonlyMap<st
 
 /** True iff two writer-tip maps contain the exact same writers and tip SHAs. */
 export function sameTips(left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean {
-  if (left.size !== right.size) {
-    return false;
-  }
+  if (left.size !== right.size) { return false; }
   for (const [writer, sha] of left) {
-    if (right.get(writer) !== sha) {
-      return false;
-    }
+    if (right.get(writer) !== sha) { return false; }
   }
   return true;
 }
 
 /** First writer in sorted order present in `frontier` yet absent from `tips`, or null. */
-export function firstMissingFrontierWriter(
-  frontier: ConeFrontier | undefined,
-  tips: ReadonlyMap<string, string>,
-): string | null {
-  if (frontier === undefined) {
-    return null;
-  }
+export function firstMissingFrontierWriter(frontier: ConeFrontier | undefined, tips: ReadonlyMap<string, string>): string | null {
+  if (frontier === undefined) { return null; }
   const missing = frontier.entries().find(([writerId]) => !tips.has(writerId));
   return missing === undefined ? null : missing[0];
 }
 
 /** First writer in sorted order present in `before` yet absent from `after`, or null. */
-export function firstMissingTipWriter(
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
-): string | null {
-  const missing = [...before.keys()].filter((writerId) => !after.has(writerId)).sort(compareStrings);
-  return missing[0] ?? null;
+export function firstMissingTipWriter(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): string | null {
+  return [...before.keys()].filter((writerId) => !after.has(writerId)).sort(compareStrings)[0] ?? null;
 }
 
 /** First writer in sorted order present in `observed` yet absent from `tips`, or null. */
-export function firstMissingObservedWriter(
-  observed: ReadonlySet<string>,
-  tips: ReadonlyMap<string, string>,
-): string | null {
-  const missing = [...observed].filter((writerId) => !tips.has(writerId)).sort(compareStrings);
-  return missing[0] ?? null;
+export function firstMissingObservedWriter(observed: ReadonlySet<string>, tips: ReadonlyMap<string, string>): string | null {
+  return [...observed].filter((writerId) => !tips.has(writerId)).sort(compareStrings)[0] ?? null;
 }
 
 type StoredDeltaWitnessArgs = Readonly<{
@@ -235,21 +225,55 @@ type StoredDeltaWitnessArgs = Readonly<{
   readonly storeNext: boolean;
 }>;
 
-async function witnessCurrentStoredBasis(
-  ctx: DeltaFoldContext,
-  stored: StoredConeBasis,
-  tipsBefore: ReadonlyMap<string, string>,
+type PersistedMetadataArgs = Readonly<{
+  readonly stored: StoredConeBasis;
+  readonly witness: ConeBasisWitness;
+  readonly behind: ReadonlyArray<readonly [string, string]>;
+  readonly tipsBefore: ReadonlyMap<string, string>;
+}>;
+
+async function witnessWithPersistedMetadata(
+  ctx: DeltaFoldContext, args: PersistedMetadataArgs,
 ): Promise<WitnessedDeltaFoldResult | ConeObstruction> {
-  if (stored.basis.frontier.writerCount === 0) {
-    return await emptyWitnessedStoredResult(ctx, stored);
-  }
-  const tipEntries = await readFrontierTipEntries(ctx, stored.basis.frontier);
-  if (tipEntries instanceof ConeObstruction) {
-    return tipEntries;
-  }
-  return await attachStoredDeltaWitnesses(ctx, {
-    stored, folded: { basis: stored.basis, entries: tipEntries }, tipsBefore, storeNext: false,
+  return args.behind.length === 0
+    ? witnessCurrentPersistedBasis(ctx, args)
+    : await witnessExtendedPersistedBasis(ctx, args);
+}
+
+function witnessCurrentPersistedBasis(ctx: DeltaFoldContext, args: PersistedMetadataArgs): WitnessedDeltaFoldResult {
+  return finalizeExistingStoredWitness(ctx, {
+    stored: args.stored, folded: { basis: args.stored.basis, entries: [] }, tipsBefore: args.tipsBefore,
+    causalClosure: reconstructCausalClosure(args.witness, args.stored.basis.frontier),
+    dotMembership: reconstructExactDotMembership(args.witness), uninspectedBaseFrontier: ConeFrontier.empty(),
   });
+}
+
+async function witnessExtendedPersistedBasis(
+  ctx: DeltaFoldContext, args: PersistedMetadataArgs,
+): Promise<WitnessedDeltaFoldResult | ConeObstruction> {
+  const folded = await runDeltaFold(ctx, { baseBasis: args.stored.basis, behind: args.behind, tipsBefore: args.tipsBefore });
+  if (folded instanceof ConeObstruction) { return folded; }
+  const extended = await extendBasisWitness(args.witness, {
+    entries: folded.entries, frontier: folded.basis.frontier, root: folded.basis.root,
+    store: ctx.store, baseFrontier: args.stored.basis.frontier, legacyClockContext: ctx,
+  });
+  if (extended instanceof ConeObstruction) { return extended; }
+  const basis = new ConeBasis(folded.basis.root, folded.basis.frontier, folded.basis.ownedReferences, extended.witness);
+  return await finalizeWitnessedDelta(ctx, {
+    predecessorRevision: args.stored.revision, patchesValidated: folded.entries.length,
+    folded: { basis, entries: folded.entries }, tipsBefore: args.tipsBefore,
+    causalClosure: extended.causalClosure, dotMembership: extended.dotMembership,
+    uninspectedBaseFrontier: ConeFrontier.empty(),
+  });
+}
+
+async function witnessCurrentStoredBasis(
+  ctx: DeltaFoldContext, stored: StoredConeBasis, tipsBefore: ReadonlyMap<string, string>,
+): Promise<WitnessedDeltaFoldResult | ConeObstruction> {
+  if (stored.basis.frontier.writerCount === 0) { return await emptyWitnessedStoredResult(ctx, stored); }
+  const tipEntries = await readFrontierTipEntries(ctx, stored.basis.frontier);
+  if (tipEntries instanceof ConeObstruction) { return tipEntries; }
+  return await attachStoredDeltaWitnesses(ctx, { stored, folded: { basis: stored.basis, entries: tipEntries }, tipsBefore, storeNext: false });
 }
 
 async function emptyWitnessedStoredResult(ctx: DeltaFoldContext, stored: StoredConeBasis): Promise<WitnessedDeltaFoldResult> {
@@ -260,20 +284,14 @@ async function emptyWitnessedStoredResult(ctx: DeltaFoldContext, stored: StoredC
   const witness = buildWitnessedDeltaRecord(ctx, {
     predecessorRevision: stored.revision, patchesValidated: 0, storedNext: stored, causalClosure, dotMembership,
   });
-  const seed: SeededWitnessState = Object.freeze({ witness, uninspectedBaseFrontier: ConeFrontier.empty() });
-  return { basis: stored.basis, stored, seed, dirty: false };
+  return { basis: stored.basis, stored, seed: Object.freeze({ witness, uninspectedBaseFrontier: ConeFrontier.empty() }), dirty: false };
 }
 
-async function readFrontierTipEntries(
-  ctx: DeltaFoldContext,
-  frontier: ConeFrontier,
-): Promise<readonly PatchEntry[] | ConeObstruction> {
+async function readFrontierTipEntries(ctx: DeltaFoldContext, frontier: ConeFrontier): Promise<readonly PatchEntry[] | ConeObstruction> {
   const entries: PatchEntry[] = [];
   for (const [writerId, position] of frontier.entries()) {
     const entry = await ctx.meteredFeed.patchAt(ctx.lane, new EventId(position.lamport, writerId, position.sha, 0));
-    if (entry instanceof ConeRecoveryObstruction) {
-      return classifyRecoveryObstruction(entry);
-    }
+    if (entry instanceof ConeRecoveryObstruction) { return classifyRecoveryObstruction(entry); }
     entries.push(entry);
   }
   return entries;
@@ -394,18 +412,12 @@ async function buildDeltaDotMembership(
 
 async function foldWriters(
   ctx: DeltaFoldContext,
-  run: Readonly<{
-    readonly session: ConeFoldSession;
-    readonly baseBasis: ConeBasis;
-    readonly behind: ReadonlyArray<readonly [string, string]>;
-  }>,
+  run: Readonly<{ readonly session: ConeFoldSession; readonly baseBasis: ConeBasis; readonly behind: ReadonlyArray<readonly [string, string]> }>,
 ): Promise<DeltaProgress | ConeObstruction> {
   let progress: DeltaProgress = { frontier: run.baseBasis.frontier, ownedReferences: run.baseBasis.ownedReferences, entries: [] };
   for (const [writerId, tipSha] of run.behind) {
     const next = await foldWriter(ctx, { session: run.session, baseRoot: run.baseBasis.root, progress, writerId, tipSha });
-    if (next instanceof ConeObstruction) {
-      return next;
-    }
+    if (next instanceof ConeObstruction) { return next; }
     progress = next;
   }
   return progress;
@@ -413,19 +425,11 @@ async function foldWriters(
 
 async function foldWriter(
   ctx: DeltaFoldContext,
-  run: Readonly<{
-    readonly session: ConeFoldSession;
-    readonly baseRoot: ConeRoot;
-    readonly progress: DeltaProgress;
-    readonly writerId: string;
-    readonly tipSha: string;
-  }>,
+  run: Readonly<{ readonly session: ConeFoldSession; readonly baseRoot: ConeRoot; readonly progress: DeltaProgress; readonly writerId: string; readonly tipSha: string }>,
 ): Promise<DeltaProgress | ConeObstruction> {
   const fromSha = foldedSha(run.progress.frontier, run.writerId);
   const range = await ctx.meteredFeed.patchesAfter(ctx.lane, run.writerId, { fromSha, toSha: run.tipSha });
-  if (range instanceof ConeWriterDivergedObstruction) {
-    return range;
-  }
+  if (range instanceof ConeWriterDivergedObstruction) { return range; }
   return await foldEntries(run.session, { start: run.progress, entries: range.entries, baseRoot: run.baseRoot });
 }
 
@@ -437,9 +441,7 @@ async function foldEntries(
   for (const entry of batch.entries) {
     requireAddDotOwnership(entry.patch);
     const outcome = await foldOneEntry(session, { entry, baseRoot: batch.baseRoot });
-    if (outcome instanceof ConeObstruction) {
-      return outcome;
-    }
+    if (outcome instanceof ConeObstruction) { return outcome; }
     progress.entries.push(entry);
     progress = advanceDeltaProgress(session, progress, entry);
   }
@@ -470,11 +472,7 @@ function advanceDeltaProgress(session: ConeFoldSession, progress: DeltaProgress,
   const ownedReferences = session.admission.attachesOwnedReference(entry.patch)
     ? ConeOwnedReferenceMark.HELD
     : progress.ownedReferences;
-  return {
-    frontier: progress.frontier.advanced(entry.patch.writer, position),
-    ownedReferences,
-    entries: progress.entries,
-  };
+  return { frontier: progress.frontier.advanced(entry.patch.writer, position), ownedReferences, entries: progress.entries };
 }
 
 function foldedSha(frontier: ConeFrontier, writerId: string): string | null {
@@ -485,8 +483,7 @@ function foldedSha(frontier: ConeFrontier, writerId: string): string | null {
 function requireExactFrontier(lane: string, actual: ConeFrontier, expected: ReadonlyMap<string, string>): void {
   if (!frontierMatchesTips(actual, expected)) {
     throw new ConeRecordError('Current read delta fold did not match the sampled frontier', {
-      code: 'E_CONE_REBUILD_FRONTIER',
-      context: { lane },
+      code: 'E_CONE_REBUILD_FRONTIER', context: { lane },
     });
   }
 }

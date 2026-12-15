@@ -611,7 +611,8 @@ describe('ExactDotMembershipWitness and DotMembershipAssessment', () => {
     // @ts-expect-error runtime guard for non-ExactDotMembershipWitness
     expect(() => new WitnessedFrontierDerivation({ derivation: witnessed.derivation, causalClosure: witnessed.causalClosure, dotMembership: {} })).toThrow(ConeRecordError);
 
-    // Zero extra dot-page reads on verifyFrontier vs verifyWitnessedFrontier, and zero extra trie records written.
+    // Persisted Layout-8 witness metadata (#1501): verifyFrontier and verifyWitnessedFrontier perform the same
+    // record reads and writes, persist identical whole-basis witnesses, and assessDotMembership reads zero extra records.
     const plainStore = new InMemoryConeRecordStore();
     const witnessedStore = new InMemoryConeRecordStore();
     const plain = await new FrontierDerivationService({ lane: LANE, store: plainStore, feed }).verifyFrontier({ frontier: tips });
@@ -622,9 +623,11 @@ describe('ExactDotMembershipWitness and DotMembershipAssessment', () => {
       throw new Error('Expected VerifiedDerivationRecord');
     }
     expect(withWitness.derivation.root.equals(plain.root)).toBe(true);
+    expect(plain.basis.witness).not.toBeNull();
+    expect(withWitness.derivation.basis.equals(plain.basis)).toBe(true);
     expect(withWitness.dotMembership.pagesRead).toBe(2);
     expect(witnessedStore.recordWrites).toBe(plainStore.recordWrites);
-    expect(witnessedStore.recordReads).toBe(plainStore.recordReads + 2);
+    expect(witnessedStore.recordReads).toBe(plainStore.recordReads);
 
     const readsBeforeAssess = witnessedStore.recordReads;
     withWitness.assessDotMembership(tips);

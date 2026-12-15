@@ -6,6 +6,10 @@ import NodeAdd from '../../../types/ops/NodeAdd.ts';
 import ReferenceAttach from '../../../types/ops/ReferenceAttach.ts';
 import type { PatchOp } from '../../../types/ops/unions.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
+import {
+  comparePersistedDotRequirements,
+  comparePersistedLamportRequirements,
+} from '../ConeBasisWitness.ts';
 import ConeFrontier from '../ConeFrontier.ts';
 
 /** Obstruction code raised when a derivation's causal envelope has an unsatisfied dependency. */
@@ -37,11 +41,34 @@ export type CausalRequirement = Readonly<{
   readonly required: number;
 }>;
 
-type DotRequirementClockKind = 'dot' | 'legacy-watermark';
+export type DotRequirementClockKind = 'dot' | 'legacy-watermark';
 
-type DotRequirement = CausalRequirement & Readonly<{
+/** Unsatisfied dot-clock requirement retained in persisted basis witness metadata (#1501). */
+export type PersistedDotRequirement = Readonly<{
+  readonly writer: string;
+  readonly required: number;
   readonly clockKind: DotRequirementClockKind;
+  readonly patchSha: string;
+  readonly patchWriter: string;
 }>;
+
+/** Unsatisfied Lamport requirement retained in persisted basis witness metadata (#1501). */
+export type PersistedLamportRequirement = Readonly<{
+  readonly writer: string;
+  readonly required: number;
+  readonly patchSha: string;
+  readonly patchWriter: string;
+}>;
+
+/** Persisted whole-basis causal-closure summary used to reconstruct a witness in O(1) (#1501). */
+export type PersistedCausalClosureSummary = Readonly<{
+  readonly witnessedClockCounters: ReadonlyMap<string, number>;
+  readonly mintedMaxDots: ReadonlyMap<string, number>;
+  readonly unsatisfiedDotRequirements: readonly PersistedDotRequirement[];
+  readonly unsatisfiedLamportRequirements: readonly PersistedLamportRequirement[];
+}>;
+
+type DotRequirement = CausalRequirement & Readonly<{ readonly clockKind: DotRequirementClockKind }>;
 
 type DotRequirementBuckets = Map<string, Map<number, DotRequirement>>;
 type ReadonlyDotRequirementBuckets = ReadonlyMap<string, ReadonlyMap<number, DotRequirement>>;
@@ -150,6 +177,56 @@ export default class CausalClosureWitness {
     return CausalClosureWitness.#evaluate(envelope, args.frontier);
   }
 
+  /** Reconstructs a causal closure witness from a persisted whole-basis summary (#1501). */
+  static fromPersistedSummary(summary: PersistedCausalClosureSummary, frontier: ConeFrontier): CausalClosureWitness {
+    requireFrontier(frontier);
+    const envelope = emptyEnvelope();
+    mergeBaseClocks(envelope.witnessedClockCounters, summary.witnessedClockCounters);
+    mergeBaseClocks(envelope.mintedMaxDots, summary.mintedMaxDots);
+    for (const req of summary.unsatisfiedDotRequirements) {
+      recordDotRequirement(envelope.dotRequirements, req.writer, {
+        patchSha: req.patchSha, patchWriter: req.patchWriter, required: req.required, clockKind: req.clockKind,
+      });
+    }
+    for (const req of summary.unsatisfiedLamportRequirements) {
+      recordRequirement(envelope.lamportRequirements, req.writer, {
+        patchSha: req.patchSha, patchWriter: req.patchWriter, required: req.required,
+      });
+    }
+    return CausalClosureWitness.#evaluate(envelope, frontier);
+  }
+
+  /** Canonically sorted dot-clock requirements that remain unsatisfied in this witness (#1501). */
+  unsatisfiedDotRequirements(): readonly PersistedDotRequirement[] {
+    const unsatisfied: PersistedDotRequirement[] = [];
+    for (const [writer, bucket] of this.#dotRequirements) {
+      const covered = this.witnessedClockCounters.get(writer) ?? 0;
+      const lamports = this.witnessedLamports.get(writer);
+      for (const req of bucket.values()) {
+        if (!isDotRequirementSatisfied(req, covered, lamports)) {
+          unsatisfied.push(Object.freeze({
+            writer, required: req.required, clockKind: req.clockKind, patchSha: req.patchSha, patchWriter: req.patchWriter,
+          }));
+        }
+      }
+    }
+    return Object.freeze(unsatisfied.sort(comparePersistedDotRequirements));
+  }
+
+  /** Canonically sorted Lamport requirements unsatisfied against `frontier` (#1501). */
+  unsatisfiedLamportRequirements(frontier: ConeFrontier): readonly PersistedLamportRequirement[] {
+    requireFrontier(frontier);
+    const unsatisfied: PersistedLamportRequirement[] = [];
+    for (const [writer, req] of this.#lamportRequirements) {
+      if ((frontier.position(writer)?.lamport ?? 0) < req.required) {
+        unsatisfied.push(Object.freeze({
+          writer, required: req.required, patchSha: req.patchSha, patchWriter: req.patchWriter,
+        }));
+      }
+    }
+    return Object.freeze(unsatisfied.sort(comparePersistedLamportRequirements));
+  }
+
   /** Extends a witnessed envelope with incremental delta `entries` and re-evaluates against `frontier`. */
   extended(entries: readonly PatchEntry[], frontier: ConeFrontier): CausalClosureWitness {
     return this.extendedWithBaseClocks({ baseClockCounters: EMPTY_CLOCKS, entries, frontier });
@@ -200,39 +277,25 @@ export default class CausalClosureWitness {
 
 function requireFrontier(frontier: ConeFrontier): void {
   if (!(frontier instanceof ConeFrontier)) {
-    throw new ConeRecordError('CausalClosureWitness requires a ConeFrontier', {
-      code: 'E_CONE_RECORD_CORRUPT',
-    });
+    throw new ConeRecordError('CausalClosureWitness requires a ConeFrontier', { code: 'E_CONE_RECORD_CORRUPT' });
   }
 }
 
 function emptyEnvelope(): EnvelopeAccumulator {
   return {
-    witnessedClockCounters: new Map(),
-    witnessedLamports: new Map(),
-    mintedMaxDots: new Map(),
-    dotRequirements: new Map(),
-    lamportRequirements: new Map(),
+    witnessedClockCounters: new Map(), witnessedLamports: new Map(), mintedMaxDots: new Map(),
+    dotRequirements: new Map(), lamportRequirements: new Map(),
   };
 }
 
 function mergeBaseClocks(target: Map<string, number>, source: ReadonlyMap<string, number>): void {
-  for (const [writer, counter] of source) {
-    recordMax(target, writer, counter);
-  }
+  for (const [writer, counter] of source) { recordMax(target, writer, counter); }
 }
 
-function mergeBaseLamports(
-  target: Map<string, Set<number>>,
-  source: ReadonlyMap<string, Iterable<number>> | undefined,
-): void {
-  if (source === undefined) {
-    return;
-  }
+function mergeBaseLamports(target: Map<string, Set<number>>, source: ReadonlyMap<string, Iterable<number>> | undefined): void {
+  if (source === undefined) { return; }
   for (const [writer, lamports] of source) {
-    for (const lamport of lamports) {
-      recordLamport(target, writer, lamport);
-    }
+    for (const lamport of lamports) { recordLamport(target, writer, lamport); }
   }
 }
 
@@ -256,14 +319,9 @@ function ingestEntries(envelope: EnvelopeAccumulator, entries: readonly PatchEnt
 function ingestContextDots(envelope: EnvelopeAccumulator, entry: PatchEntry): void {
   const clockKind: DotRequirementClockKind = entry.patch.observedFrontier === undefined ? 'legacy-watermark' : 'dot';
   for (const [writer, counter] of VersionVector.from(entry.patch.context).entries()) {
-    if (writer === entry.patch.writer) {
-      recordMax(envelope.witnessedClockCounters, writer, counter);
-    }
+    if (writer === entry.patch.writer) { recordMax(envelope.witnessedClockCounters, writer, counter); }
     recordDotRequirement(envelope.dotRequirements, writer, {
-      patchSha: entry.sha,
-      patchWriter: entry.patch.writer,
-      required: counter,
-      clockKind,
+      patchSha: entry.sha, patchWriter: entry.patch.writer, required: counter, clockKind,
     });
   }
 }
@@ -271,17 +329,13 @@ function ingestContextDots(envelope: EnvelopeAccumulator, entry: PatchEntry): vo
 function ingestObservedLamports(requirements: Map<string, CausalRequirement>, entry: PatchEntry): void {
   for (const head of entry.patch.observedFrontier?.heads ?? []) {
     recordRequirement(requirements, head.writerId, {
-      patchSha: entry.sha,
-      patchWriter: entry.patch.writer,
-      required: head.lamport,
+      patchSha: entry.sha, patchWriter: entry.patch.writer, required: head.lamport,
     });
   }
 }
 
 function ingestMintedOps(envelope: EnvelopeAccumulator, entry: PatchEntry): void {
-  for (const op of entry.patch.ops) {
-    recordOpMintedDots(envelope, op);
-  }
+  for (const op of entry.patch.ops) { recordOpMintedDots(envelope, op); }
 }
 
 function recordOpMintedDots(envelope: EnvelopeAccumulator, op: PatchOp): void {
@@ -290,9 +344,7 @@ function recordOpMintedDots(envelope: EnvelopeAccumulator, op: PatchOp): void {
     return;
   }
   if (op instanceof ReferenceAttach) {
-    for (const dot of op.dots) {
-      recordMintedDot(envelope, dot.writerId, dot.counter);
-    }
+    for (const dot of op.dots) { recordMintedDot(envelope, dot.writerId, dot.counter); }
   }
 }
 
@@ -307,77 +359,48 @@ function collectDotGaps(envelope: EnvelopeAccumulator, gaps: CausalGap[]): void 
     const req = highestUnsatisfiedDotRequirement(bucket, covered, envelope.witnessedLamports.get(writer));
     if (req !== null) {
       gaps.push(Object.freeze({
-        patchSha: req.patchSha,
-        patchWriter: req.patchWriter,
-        writer,
-        dimension: 'dot',
-        required: req.required,
-        covered,
+        patchSha: req.patchSha, patchWriter: req.patchWriter, writer, dimension: 'dot', required: req.required, covered,
       }));
     }
   }
 }
 
 function highestUnsatisfiedDotRequirement(
-  bucket: ReadonlyMap<number, DotRequirement>,
-  covered: number,
-  lamports: ReadonlySet<number> | undefined,
+  bucket: ReadonlyMap<number, DotRequirement>, covered: number, lamports: ReadonlySet<number> | undefined,
 ): DotRequirement | null {
   let highest: DotRequirement | null = null;
   for (const req of bucket.values()) {
-    if (!isDotRequirementSatisfied(req, covered, lamports) && isHigherThan(req, highest)) {
-      highest = req;
-    }
+    if (!isDotRequirementSatisfied(req, covered, lamports) && isHigherThan(req, highest)) { highest = req; }
   }
   return highest;
 }
 
-function isDotRequirementSatisfied(
-  req: DotRequirement,
-  covered: number,
-  lamports: ReadonlySet<number> | undefined,
-): boolean {
-  return covered >= req.required
-    || (req.clockKind === 'legacy-watermark' && lamports?.has(req.required) === true);
+function isDotRequirementSatisfied(req: DotRequirement, covered: number, lamports: ReadonlySet<number> | undefined): boolean {
+  return covered >= req.required || (req.clockKind === 'legacy-watermark' && lamports?.has(req.required) === true);
 }
 
 function isHigherThan(candidate: DotRequirement, current: DotRequirement | null): boolean {
   return current === null || candidate.required > current.required;
 }
 
-function collectLamportGaps(
-  requirements: ReadonlyMap<string, CausalRequirement>,
-  frontier: ConeFrontier,
-  gaps: CausalGap[],
-): void {
+function collectLamportGaps(requirements: ReadonlyMap<string, CausalRequirement>, frontier: ConeFrontier, gaps: CausalGap[]): void {
   for (const [writer, req] of requirements) {
     const covered = frontier.position(writer)?.lamport ?? 0;
     if (covered < req.required) {
       gaps.push(Object.freeze({
-        patchSha: req.patchSha,
-        patchWriter: req.patchWriter,
-        writer,
-        dimension: 'lamport',
-        required: req.required,
-        covered,
+        patchSha: req.patchSha, patchWriter: req.patchWriter, writer, dimension: 'lamport', required: req.required, covered,
       }));
     }
   }
 }
 
 function recordMax(target: Map<string, number>, writer: string, value: number): void {
-  if (value > (target.get(writer) ?? 0)) {
-    target.set(writer, value);
-  }
+  if (value > (target.get(writer) ?? 0)) { target.set(writer, value); }
 }
 
 function recordLamport(target: Map<string, Set<number>>, writer: string, lamport: number): void {
   const existing = target.get(writer);
-  if (existing !== undefined) {
-    existing.add(lamport);
-  } else {
-    target.set(writer, new Set([lamport]));
-  }
+  if (existing !== undefined) { existing.add(lamport); } else { target.set(writer, new Set([lamport])); }
 }
 
 function recordDotRequirement(target: DotRequirementBuckets, writer: string, candidate: DotRequirement): void {
@@ -390,29 +413,17 @@ function recordDotRequirement(target: DotRequirementBuckets, writer: string, can
 }
 
 function isPreferredDotRequirement(candidate: DotRequirement, existing: DotRequirement): boolean {
-  if (candidate.clockKind !== existing.clockKind) {
-    return candidate.clockKind === 'dot';
-  }
-  return isPreferredRequirement(candidate, existing);
+  return candidate.clockKind !== existing.clockKind ? candidate.clockKind === 'dot' : isPreferredRequirement(candidate, existing);
 }
 
-function recordRequirement(
-  target: Map<string, CausalRequirement>,
-  writer: string,
-  candidate: CausalRequirement,
-): void {
+function recordRequirement(target: Map<string, CausalRequirement>, writer: string, candidate: CausalRequirement): void {
   const existing = target.get(writer);
-  if (existing === undefined || isPreferredRequirement(candidate, existing)) {
-    target.set(writer, Object.freeze(candidate));
-  }
+  if (existing === undefined || isPreferredRequirement(candidate, existing)) { target.set(writer, Object.freeze(candidate)); }
 }
 
 function isPreferredRequirement(candidate: CausalRequirement, existing: CausalRequirement): boolean {
-  if (candidate.required !== existing.required) {
-    return candidate.required > existing.required;
-  }
-  return (compareStrings(candidate.patchWriter, existing.patchWriter)
-    || compareStrings(candidate.patchSha, existing.patchSha)) < 0;
+  if (candidate.required !== existing.required) { return candidate.required > existing.required; }
+  return (compareStrings(candidate.patchWriter, existing.patchWriter) || compareStrings(candidate.patchSha, existing.patchSha)) < 0;
 }
 
 function projectDotRequirements(buckets: ReadonlyDotRequirementBuckets): ReadonlyMap<string, number> {
@@ -421,11 +432,7 @@ function projectDotRequirements(buckets: ReadonlyDotRequirementBuckets): Readonl
 
 function maxRequiredInBucket(bucket: ReadonlyMap<number, CausalRequirement>): number {
   let max = 0;
-  for (const required of bucket.keys()) {
-    if (required > max) {
-      max = required;
-    }
-  }
+  for (const required of bucket.keys()) { if (required > max) { max = required; } }
   return max;
 }
 
@@ -434,11 +441,7 @@ function projectRequirements(requirements: ReadonlyMap<string, CausalRequirement
 }
 
 function sortedLamports(source: ReadonlyMap<string, ReadonlySet<number>>): ReadonlyMap<string, ReadonlySet<number>> {
-  return new Map(
-    [...source]
-      .sort(([left], [right]) => compareStrings(left, right))
-      .map(([writer, lamports]) => [writer, new Set([...lamports].sort((left, right) => left - right))]),
-  );
+  return new Map([...source].sort(([l], [r]) => compareStrings(l, r)).map(([w, s]) => [w, new Set([...s].sort((a, b) => a - b))]));
 }
 
 function sortedMap<V>(source: ReadonlyMap<string, V>): ReadonlyMap<string, V> {
@@ -446,7 +449,5 @@ function sortedMap<V>(source: ReadonlyMap<string, V>): ReadonlyMap<string, V> {
 }
 
 function compareGaps(left: CausalGap, right: CausalGap): number {
-  return compareStrings(left.patchWriter, right.patchWriter)
-    || compareStrings(left.writer, right.writer)
-    || compareStrings(left.dimension, right.dimension);
+  return compareStrings(left.patchWriter, right.patchWriter) || compareStrings(left.writer, right.writer) || compareStrings(left.dimension, right.dimension);
 }

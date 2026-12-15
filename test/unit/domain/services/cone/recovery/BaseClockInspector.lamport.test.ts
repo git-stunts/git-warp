@@ -5,6 +5,7 @@ import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../../../src/domain/errors
 import AttachmentKey from '../../../../../../src/domain/graph/AttachmentKey.ts';
 import NodeRecord from '../../../../../../src/domain/graph/NodeRecord.ts';
 import GraphIdentity from '../../../../../../src/domain/graph/reference/GraphIdentity.ts';
+import ConeBasis from '../../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
@@ -47,7 +48,9 @@ async function seedStoredHead(store: InMemoryConeRecordStore, feed: MemoryConeFe
   await new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) }).advance();
   const stored = await store.readBasis(ConeBasisHead.forLane(LANE));
   if (stored === null) { throw new Error('expected stored head'); }
-  return stored;
+  // Strip witness to exercise the #1484 BaseClockInspector fallback path on unwitnessed in-memory bases.
+  const unwitnessed = new ConeBasis(stored.basis.root, stored.basis.frontier, stored.basis.ownedReferences, null);
+  return store.forceHead(ConeBasisHead.forLane(LANE), unwitnessed);
 }
 
 describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {

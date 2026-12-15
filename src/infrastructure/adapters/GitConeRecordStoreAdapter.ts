@@ -13,20 +13,29 @@ import ConeRecordSnapshot from '../../domain/services/cone/ConeRecordSnapshot.ts
 import ConeRoot from '../../domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../domain/services/cone/StoredConeBasis.ts';
 import { drawEntropy } from '../../domain/utils/EntropyDraw.ts';
-import { hexEncode, textDecode, textEncode } from '../../domain/utils/bytes.ts';
+import { hexEncode, textDecode } from '../../domain/utils/bytes.ts';
 import { buildConeDerivationRef, buildConeRetainedRef } from '../../domain/utils/ConeRefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import ConeRecordStorePort, { type ConeRecordWalk, type ConeWitnessFamily } from '../../ports/ConeRecordStorePort.ts';
 import type RandomPort from '../../ports/RandomPort.ts';
 import ConeFrontierCborCodec from './ConeFrontierCborCodec.ts';
 import ConeRecordCborCodec from './ConeRecordCborCodec.ts';
+import ConeWitnessCborCodec from './ConeWitnessCborCodec.ts';
 import {
+  buildBasisTreeScript,
   checkBasisLayoutMarker,
   CONE_TRIE_LAYOUT,
+  FRONTIER_ENTRY,
+  frontierBlobOid,
+  LAYOUT_ENTRY,
   layoutUnsupported,
+  OWNED_REFERENCES_ENTRY,
   ownedReferenceMark,
+  RECORDS_ENTRY,
   recordsRoot,
   resolveBasisLayouts,
+  WITNESS_ENTRY,
+  witnessBlobOid,
   type BasisLayoutMarkers,
   type BasisLocation,
 } from './GitConeBasisTreeEntries.ts';
@@ -51,16 +60,6 @@ export type ConeTrieHistory = {
 
 const FAMILY_DIRECTORIES = Object.freeze({ node: 'n', edge: 'e', dot: 'd', admission: 'i', selection: 's', reference: 'g' });
 const ROOT_DIRECTORIES: ReadonlySet<string> = new Set(Object.values(FAMILY_DIRECTORIES));
-const FRONTIER_ENTRY = 'frontier';
-const LAYOUT_ENTRY = 'layout';
-const RECORDS_ENTRY = 'records';
-/**
- * The basis-tree entry that marks a basis whose records hold an owned graph
- * reference fact (#1310). Only its presence is read, so the mark costs no
- * blob read; a basis without owned facts has no such entry.
- */
-const OWNED_REFERENCES_ENTRY = 'owned-references';
-const OWNED_REFERENCES_MARK = 'git-warp cone basis\nholds owned graph reference facts\n';
 /** The git-cas code for an object read as a tree that is not one. */
 const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
 /**
@@ -123,6 +122,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   readonly #history: ConeTrieHistory;
   readonly #records: ConeRecordCborCodec;
   readonly #frontiers: ConeFrontierCborCodec;
+  readonly #witnesses: ConeWitnessCborCodec;
   readonly #trie: GitConeRecordTrie;
   readonly #writer: GitFastImportTreeWriter;
   readonly #layouts: BasisLayoutMarkers;
@@ -137,6 +137,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     this.#history = new GitConeStoreHost(options.history);
     this.#records = new ConeRecordCborCodec(options.codec);
     this.#frontiers = new ConeFrontierCborCodec(options.codec);
+    this.#witnesses = new ConeWitnessCborCodec(options.codec);
     this.#trie = new GitConeRecordTrie(async (treeOid) => await trieTreeEntries(this.#history, treeOid));
     this.#writer = new GitFastImportTreeWriter({ plumbing: this.#history.plumbing, random: options.random });
   }
@@ -408,18 +409,16 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
 
   /** The basis a basis tree names; `ref` and `lane` name where it was found, for refusals. */
   async #readBasisTree(revision: string, ref: string, lane: string): Promise<StoredConeBasis> {
+    const at: BasisLocation = { ref, lane };
     const entries = new Map((await this.#history.readTreeObjectEntries(revision)).map((entry) => [entry.name, entry]));
-    await this.#requireLayout({ ref, lane }, entries.get(LAYOUT_ENTRY));
-    const frontier = entries.get(FRONTIER_ENTRY);
-    if (frontier === undefined) {
-      throw new ConeRecordError('Cone basis head has no frontier', { code: 'E_CONE_RECORD_CORRUPT', context: { ref } });
-    }
-    const basis = new ConeBasis(
-      recordsRoot(entries.get(RECORDS_ENTRY), { ref, lane }),
-      this.#frontiers.decode(await this.#history.readBlob(frontier.oid)),
-      ownedReferenceMark(entries.get(OWNED_REFERENCES_ENTRY), { ref, lane }),
-    );
-    return new StoredConeBasis(basis, revision);
+    await this.#requireLayout(at, entries.get(LAYOUT_ENTRY));
+    const frontierOid = frontierBlobOid(entries.get(FRONTIER_ENTRY), at);
+    const root = recordsRoot(entries.get(RECORDS_ENTRY), at);
+    const mark = ownedReferenceMark(entries.get(OWNED_REFERENCES_ENTRY), at);
+    const witnessOid = witnessBlobOid(entries.get(WITNESS_ENTRY), at);
+    const frontier = this.#frontiers.decode(await this.#history.readBlob(frontierOid));
+    const witness = this.#witnesses.decode(await this.#history.readBlob(witnessOid));
+    return new StoredConeBasis(new ConeBasis(root, frontier, mark, witness), revision);
   }
 
   async #requireLayout(head: BasisLocation, layout: GitTreeObjectEntry | undefined): Promise<void> {
@@ -435,15 +434,9 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   }
 
   async #writeBasisTree(basis: ConeBasis): Promise<string> {
-    const script = new GitFastImportTreeScript();
-    script.write(FRONTIER_ENTRY, this.#frontiers.encode(basis.frontier));
-    script.write(LAYOUT_ENTRY, textEncode(this.#layouts.layout));
-    if (basis.ownedReferences.holdsOwnedFacts) {
-      script.write(OWNED_REFERENCES_ENTRY, textEncode(OWNED_REFERENCES_MARK));
-    }
-    if (!basis.root.isEmpty()) {
-      script.graft(RECORDS_ENTRY, basis.root.revision());
-    }
+    const script = buildBasisTreeScript(basis, {
+      layout: this.#layouts.layout, frontiers: this.#frontiers, witnesses: this.#witnesses,
+    });
     return await this.#writer.write(script);
   }
 }

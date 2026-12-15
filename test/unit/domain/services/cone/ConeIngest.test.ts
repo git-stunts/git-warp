@@ -1,12 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
+import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeCapturedBasisObstruction from '../../../../../src/domain/services/cone/ConeCapturedBasisObstruction.ts';
 import ConeContendedObstruction from '../../../../../src/domain/services/cone/ConeContendedObstruction.ts';
+import ConeDotPageUnavailableObstruction, {
+  E_CONE_DOT_PAGE_UNAVAILABLE,
+} from '../../../../../src/domain/services/cone/recovery/ConeDotPageUnavailableObstruction.ts';
+import ExactDotMembershipWitness from '../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import ConeIngest from '../../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeIngestAdvanced from '../../../../../src/domain/services/cone/ConeIngestAdvanced.ts';
 import ConeIngestCurrent from '../../../../../src/domain/services/cone/ConeIngestCurrent.ts';
@@ -304,5 +309,36 @@ describe('ConeIngest.foldCommitted', () => {
     const remove = feed.append('w1', [new NodeRemove('a', ['w1:1'])]);
     const outcome = await ingest.foldCommitted(remove, first.sha);
     expect(outcome instanceof ConeIngestObstructed ? outcome.obstruction : null).toBeInstanceOf(ConeSharedDotObstruction);
+  });
+
+  it('persists whole-basis witness metadata, admits floating tombstones, and propagates witness obstructions (#1501)', async () => {
+    // Floating tombstone is admitted by ConeIngest and recorded in ConeBasisWitness.unresolvedDotClaims.
+    const { store, feed, ingest } = fixture();
+    const floating = feed.append('bob', [new NodeRemove('n1', ['alice:1'])]);
+    const adv = await ingest.advance();
+    expect(adv).toBeInstanceOf(ConeIngestAdvanced);
+    const stored = await store.readBasis(HEAD_OF_LANE);
+    expect(stored?.basis.witness?.unresolvedDotClaims).toHaveLength(1);
+    expect(stored?.basis.witness?.unresolvedDotClaims[0]).toMatchObject({
+      patchSha: floating.sha, writer: 'alice', counter: 1, intrinsicFinding: 'absent-in-cut',
+    });
+
+    // When witness extension encounters ConeDotPageUnavailableObstruction, advance, foldCommitted, and advanceCaptured propagate it without publishing.
+    const next = feed.append('bob', [new NodeAdd('n2', new Dot('bob', 1))]);
+    const spy = vi.spyOn(ExactDotMembershipWitness.prototype, 'extended').mockRejectedValue(
+      new ConeRecordError('missing dot page', { code: E_CONE_DOT_PAGE_UNAVAILABLE }),
+    );
+    try {
+      const advObs = await ingest.advance();
+      expect(advObs instanceof ConeIngestObstructed ? advObs.obstruction : null).toBeInstanceOf(ConeDotPageUnavailableObstruction);
+      const foldObs = await ingest.foldCommitted(next, floating.sha);
+      expect(foldObs instanceof ConeIngestObstructed ? foldObs.obstruction : null).toBeInstanceOf(ConeDotPageUnavailableObstruction);
+      const cap = await captureMemoryConeBasis(LANE, store, feed);
+      const capObs = await ingest.advanceCaptured(cap);
+      expect(capObs).toBeInstanceOf(ConeDotPageUnavailableObstruction);
+      expect((await store.readBasis(HEAD_OF_LANE))?.revision).toBe(stored?.revision);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -3,6 +3,7 @@ import PatchEntry from '../../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../../src/domain/crdt/Dot.ts';
 import ConeRecordError from '../../../../../../src/domain/errors/ConeRecordError.ts';
 import PersistenceError from '../../../../../../src/domain/errors/PersistenceError.ts';
+import ConeBasis from '../../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeFrontier from '../../../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeFold from '../../../../../../src/domain/services/cone/ConeFold.ts';
@@ -64,6 +65,12 @@ async function seedStoredHead(store: InMemoryConeRecordStore, feed: MemoryConeFe
   const stored = await store.readBasis(ConeBasisHead.forLane(LANE));
   if (stored === null) { throw new Error('expected stored head'); }
   return stored;
+}
+
+async function seedUnwitnessedHead(store: InMemoryConeRecordStore, feed: MemoryConeFeed) {
+  const stored = await seedStoredHead(store, feed);
+  const unwitnessed = new ConeBasis(stored.basis.root, stored.basis.frontier, stored.basis.ownedReferences, null);
+  return store.forceHead(ConeBasisHead.forLane(LANE), unwitnessed);
 }
 
 describe('SeededStoredDeltaWitness & Round 3 probes (1A, 1B, 1C, 3/F-8, 5/F-10)', () => {
@@ -167,7 +174,7 @@ describe('SeededStoredDeltaWitness & Round 3 probes (1A, 1B, 1C, 3/F-8, 5/F-10)'
     // Alice mints dot alice:300 (page 1, since CONE_DOT_PAGE_SPAN = 256), then commits empty-context property-only tip.
     pushPatch(feed, new Patch({ writer: 'alice', lamport: 1, context: {}, ops: [new NodeAdd('n1', new Dot('alice', 300))] }));
     pushPatch(feed, new Patch({ writer: 'alice', lamport: 2, context: {}, ops: [new NodePropSet('n1', 'k', 'prop-tip')] }));
-    const stored = await seedStoredHead(store, feed);
+    const stored = await seedUnwitnessedHead(store, feed);
 
     // Bob references alice:200 (page 0, where alice has no dots; alice:300 lives on lookahead page 1).
     pushPatch(feed, new Patch({ writer: 'bob', lamport: 3, context: { alice: 200, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
@@ -222,12 +229,12 @@ describe('SeededStoredDeltaWitness & Round 3 probes (1A, 1B, 1C, 3/F-8, 5/F-10)'
       baseClockCounters: new Map(), entries: [], frontier: ConeFrontier.empty(),
     })).toThrowError(expect.objectContaining({ code: E_DERIVATION_CAUSAL_UNWITNESSED }));
 
-    // extendSeededStoredDelta obstruction branches: fold obstruction, dot-page unavailable, other ConeRecordError, base clock obstruction.
+    // extendSeededStoredDelta obstruction branches (unwitnessed fallback seed with uninspectedBaseFrontier): fold obstruction, dot-page unavailable, other ConeRecordError, base clock obstruction.
     const store = new InMemoryConeRecordStore();
     const feed = new MemoryConeFeed(LANE);
     pushPatch(feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('a1', new Dot('alice', 1))] }));
     pushPatch(feed, new Patch({ writer: 'dave', lamport: 1, context: { dave: 1 }, ops: [new NodeAdd('d1', new Dot('dave', 1))] }));
-    const stored = await seedStoredHead(store, feed);
+    const stored = await seedUnwitnessedHead(store, feed);
     pushPatch(feed, new Patch({ writer: 'bob', lamport: 2, context: { alice: 1, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
     const ctx = { lane: LANE, store, meteredFeed: feed, admission: ReferenceAdmissionPolicy.CURRENT };
     const first = await foldAndWitnessStoredDelta(ctx, stored, await feed.writerTips(LANE));
@@ -407,7 +414,7 @@ describe('Round 4 Baker Street probes (M-A-9, A, B, C, D, E)', () => {
       ],
     }));
     pushPatch(feedD, new Patch({ writer: 'alice', lamport: 2, context: {}, ops: [new NodePropSet('n1', 'k', 'prop')] }));
-    await seedStoredHead(storeD, feedD);
+    await seedUnwitnessedHead(storeD, feedD);
 
     const acquirerD = new CurrentObservationAcquirer({ store: storeD, feed: feedD, scope: new LaneConeScope(LANE) });
     // Read 1: bob references alice:100 (page 0) -> succeeds; alice retained in uninspectedBaseFrontier (tipClock === 0).

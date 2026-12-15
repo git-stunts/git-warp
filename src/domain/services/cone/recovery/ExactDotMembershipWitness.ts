@@ -84,6 +84,16 @@ export default class ExactDotMembershipWitness {
     });
   }
 
+  /** Reconstructs an exact dot-membership witness from persisted unresolved claims (#1501). */
+  static fromPersistedClaims(unresolvedClaims: readonly UnresolvedDotClaim[]): ExactDotMembershipWitness {
+    const sorted = [...unresolvedClaims].sort(compareUnresolvedClaims);
+    return new ExactDotMembershipWitness({
+      status: sorted.length === 0 ? 'verified' : 'unresolved',
+      unresolvedClaims: Object.freeze(sorted),
+      pagesRead: 0,
+    });
+  }
+
   /** Verifies all explicit dot observations in `entries` against `ConeDotPage.owners` at `root`. */
   static async fromGenesis(
     entries: readonly PatchEntry[],
@@ -122,7 +132,7 @@ export default class ExactDotMembershipWitness {
     const snapshot = await readDotPages(store, root, keys);
     const unresolved = candidates
       .flatMap((claim) => evaluateClaim(claim, snapshot))
-      .sort(compareClaims);
+      .sort(compareUnresolvedClaims);
     return new ExactDotMembershipWitness({
       status: unresolved.length === 0 ? 'verified' : 'unresolved',
       unresolvedClaims: Object.freeze(unresolved),
@@ -291,7 +301,8 @@ function hasHistoricalOwner(
   return snapshot.dotPage(set, claim.writer, pageIndex).claim(claim.counter).owners.size > 0;
 }
 
-function compareClaims(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
+/** Canonical total ordering over unresolved dot claims for deterministic persistence (#1501). */
+export function compareUnresolvedClaims(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
   return compareClaimIdentity(left, right)
     || compareStrings(targetKey(left.target), targetKey(right.target))
     || compareStrings(left.patchSha, right.patchSha);
