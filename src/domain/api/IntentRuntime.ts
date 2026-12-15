@@ -17,9 +17,14 @@ type IntentLowerer = (descriptor: IntentDescriptor, patch: PatchBuilder) => void
 
 const lowerers: ReadonlyMap<IntentKind, IntentLowerer> = new Map([
   ['node.add', lowerNodeAdd],
+  ['node.create', lowerNodeCreate],
+  ['node.put', lowerNodePut],
+  ['node.patch', lowerNodePatch],
   ['node.remove', lowerNodeRemove],
   ['edge.add', lowerEdgeAdd],
   ['edge.remove', lowerEdgeRemove],
+  ['edge.link', lowerEdgeLink],
+  ['edge.unlink', lowerEdgeUnlink],
   ['property.set', lowerPropertySet],
   ['entity.add', lowerEntityAdd],
 ]);
@@ -243,6 +248,9 @@ function edgeIntent(operation: PatchOp): Intent | null {
 }
 
 function propertyIntent(operation: PatchOp): Intent | null {
+  if (operation.type === 'PropertyClear') {
+    return Intent.patchNode(operation.node, { [operation.key]: Intent.unset() });
+  }
   if (operation.type !== 'NodePropSet' && operation.type !== 'PropSet') {
     return null;
   }
@@ -265,9 +273,24 @@ function lowerNodeAdd(descriptor: IntentDescriptor, patch: PatchBuilder): void {
   patch.addNode(descriptor.subject);
 }
 
+function lowerNodeCreate(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  assertDescriptorKind(descriptor, 'node.create');
+  patch.createNode(descriptor.id, descriptor.props);
+}
+
+function lowerNodePut(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  assertDescriptorKind(descriptor, 'node.put');
+  patch.putNode(descriptor.id, descriptor.props);
+}
+
+function lowerNodePatch(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  assertDescriptorKind(descriptor, 'node.patch');
+  patch.patchNode(descriptor.id, descriptor.props);
+}
+
 function lowerNodeRemove(descriptor: IntentDescriptor, patch: PatchBuilder): void {
   assertDescriptorKind(descriptor, 'node.remove');
-  patch.removeNode(descriptor.subject);
+  patch.removeNode('id' in descriptor ? descriptor.id : descriptor.subject);
 }
 
 function lowerEdgeAdd(descriptor: IntentDescriptor, patch: PatchBuilder): void {
@@ -277,6 +300,16 @@ function lowerEdgeAdd(descriptor: IntentDescriptor, patch: PatchBuilder): void {
 
 function lowerEdgeRemove(descriptor: IntentDescriptor, patch: PatchBuilder): void {
   assertDescriptorKind(descriptor, 'edge.remove');
+  patch.removeEdge(descriptor.from, descriptor.to, descriptor.label);
+}
+
+function lowerEdgeLink(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  assertDescriptorKind(descriptor, 'edge.link');
+  patch.addEdge(descriptor.from, descriptor.to, descriptor.label);
+}
+
+function lowerEdgeUnlink(descriptor: IntentDescriptor, patch: PatchBuilder): void {
+  assertDescriptorKind(descriptor, 'edge.unlink');
   patch.removeEdge(descriptor.from, descriptor.to, descriptor.label);
 }
 

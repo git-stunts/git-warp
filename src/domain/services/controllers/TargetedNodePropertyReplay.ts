@@ -6,6 +6,7 @@ import type MaterializationCoordinate from '../../materialization/Materializatio
 import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
+import PropertyClear from '../../types/ops/PropertyClear.ts';
 import {
   emptyNodeLifecycle,
   isStaleNodeRegisterIn,
@@ -89,18 +90,30 @@ function applyTargetedOp(
       op.key,
       LWWRegister.max(replay.registers.get(op.key), new LWWRegister(target.eventId, requirePropValue(op))),
     );
+  } else if (op instanceof PropertyClear) {
+    replay.registers.set(
+      op.key,
+      LWWRegister.max(replay.registers.get(op.key), LWWRegister.clear<PropValue>(target.eventId)),
+    );
   }
 }
 
-/** Returns the op when it adds, removes or sets a property on the target node. */
+/** Returns the op when it adds, removes, sets, or clears a property on the target node. */
 function targetedNodeOp(
   op: ReturnType<typeof normalizeRawOp>,
   nodeId: string,
-): NodeAdd | NodeRemove | NodePropSet | null {
-  if (op instanceof NodeAdd || op instanceof NodeRemove || op instanceof NodePropSet) {
-    return op.node === nodeId ? op : null;
-  }
-  return null;
+): NodeAdd | NodeRemove | NodePropSet | PropertyClear | null {
+  const targeted = isTargetedNodeOp(op) ? op : null;
+  return targeted !== null && targeted.node === nodeId ? targeted : null;
+}
+
+function isTargetedNodeOp(
+  op: ReturnType<typeof normalizeRawOp>,
+): op is NodeAdd | NodeRemove | NodePropSet | PropertyClear {
+  return op instanceof NodeAdd
+    || op instanceof NodeRemove
+    || op instanceof NodePropSet
+    || op instanceof PropertyClear;
 }
 
 /** A removal that observed no dots removed nothing and hides nothing. */
@@ -125,7 +138,7 @@ function freezePropertyBag(
   nodeId: string,
 ): Readonly<Record<string, PropValue>> {
   const entries = [...replay.registers.entries()]
-    .filter(([, register]) => !isStaleNodeRegisterIn(replay, nodeId, register.eventId))
+    .filter(([, register]) => !register.cleared && !isStaleNodeRegisterIn(replay, nodeId, register.eventId))
     .sort(([left], [right]) => compareStrings(left, right))
     .map(([key, register]) => [key, register.value] as const);
   return Object.freeze(Object.fromEntries(entries));

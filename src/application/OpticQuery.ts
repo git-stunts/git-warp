@@ -1,4 +1,10 @@
+import StructuralObserver from '../domain/api/StructuralObserver.ts';
+import WitnessSequenceQuestion from '../domain/api/WitnessSequenceQuestion.ts';
+import Observer from '../domain/api/Observer.ts';
+import type { OpticValue } from '../domain/api/OpticValue.ts';
+import WitnessPropertyQuestion from '../domain/api/WitnessPropertyQuestion.ts';
 import ContentQuestion from '../domain/api/ContentQuestion.ts';
+import EntityInventoryQuestion from '../domain/api/EntityInventoryQuestion.ts';
 import EdgeQuestion from '../domain/api/EdgeQuestion.ts';
 import EdgesAroundQuestion from '../domain/api/EdgesAroundQuestion.ts';
 import PageContinuation from '../domain/api/PageContinuation.ts';
@@ -15,11 +21,11 @@ import Purpose from '../domain/api/Purpose.ts';
 import ReadBudget from '../domain/api/ReadBudget.ts';
 import OpticError from '../domain/errors/OpticError.ts';
 import OpticQuestionError from '../domain/errors/OpticQuestionError.ts';
-import type ObservedWarp from './ObservedWarp.ts';
-import { askObservedWarp } from './ObservedWarpRuntime.ts';
+import { askObservedRead, type ObservedView } from './ObservedReadRuntime.ts';
 
 type QueryFields = {
-  readonly view: ObservedWarp;
+  readonly retention?: 'coordinate';
+  readonly view: ObservedView;
   readonly purpose: Purpose | null;
   readonly budget: ReadBudget | null;
   readonly question: OpticQuestion | null;
@@ -53,6 +59,21 @@ export default class OpticQuery {
       });
     }
     return new OpticQuery({ ...this.#fields, budget });
+  }
+
+  /** Asks custody to retain the evidence and issue a Coordinate on completion. */
+  withCoordinate(): OpticQuery {
+    return new OpticQuery({ ...this.#fields, retention: 'coordinate' });
+  }
+
+  witness(observer: Observer<OpticValue> | StructuralObserver): OpticQuery {
+    const question = witnessQuestion(observer);
+    const purpose = this.#fields.purpose ?? question.purpose;
+    return new OpticQuery({ ...this.#fields, purpose, question });
+  }
+
+  entities(): OpticQuery {
+    return new OpticQuery({ ...this.#fields, question: new EntityInventoryQuestion() });
   }
 
   node(subject: string): OpticQuery {
@@ -138,6 +159,21 @@ export default class OpticQuery {
     if (question === null) {
       throw new OpticQuestionError('A read needs a question');
     }
-    return await askObservedWarp(view, { purpose, budget, question, continuation: continuation ?? null });
+    requireWitnessPurpose(question, purpose);
+    return await askObservedRead(view, { purpose, budget, question, continuation: continuation ?? null, ...(this.#fields.retention && { retention: this.#fields.retention }) });
+  }
+}
+
+function witnessQuestion(observer: Observer<OpticValue> | StructuralObserver) {
+  if (observer instanceof StructuralObserver) { return observer; }
+  if (!(observer instanceof Observer)) { throw new OpticQuestionError('A witness requires an observer'); }
+  return observer.cardinality === 'many' ? new WitnessSequenceQuestion(observer) : new WitnessPropertyQuestion(observer);
+}
+
+function requireWitnessPurpose(question: OpticQuestion, purpose: Purpose): void {
+  if (question instanceof StructuralObserver || question instanceof WitnessSequenceQuestion || question instanceof WitnessPropertyQuestion) {
+    if (purpose.toString() !== question.purpose.toString()) {
+      throw new OpticQuestionError('A witness requires its declared purpose');
+    }
   }
 }

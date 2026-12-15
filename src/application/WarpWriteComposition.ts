@@ -1,3 +1,9 @@
+import RetainedReadingCodec from '../infrastructure/adapters/RetainedReadingCodec.ts';
+import RetainedConeRead from '../domain/services/read/RetainedConeRead.ts';
+import type StrandStorePort from '../ports/StrandStorePort.ts';
+import captureGitStrandTraversal from '../infrastructure/adapters/captureGitStrandTraversal.ts';
+import type WarpReadRequest from '../domain/api/WarpReadRequest.ts';
+import createOpaqueId, { type CreateOpaqueId } from '../domain/api/createOpaqueId.ts';
 import GitCasAssetStorageAdapter from '../infrastructure/adapters/GitCasAssetStorageAdapter.ts';
 import ObservedContentStreams from './ObservedContentStreams.ts';
 import type { ContentMetadataInput } from '../domain/api/ContentMetadataInput.ts';
@@ -7,6 +13,7 @@ import CapturedConeBasis from '../domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../domain/services/cone/ConeBasisHead.ts';
 import ConeLaneBasis from '../domain/services/cone/ConeLaneBasis.ts';
 import ContentStagingAuthority from '../domain/services/ContentStagingAuthority.ts';
+import NodeIdMint from '../domain/services/NodeIdMint.ts';
 import ObservationCustodyService from '../domain/services/custody/ObservationCustodyService.ts';
 import ObservationSupportLimits from '../domain/services/custody/ObservationSupportLimits.ts';
 import ConeReadExecutor from '../domain/services/read/ConeReadExecutor.ts';
@@ -17,13 +24,16 @@ import ConeWriteRecovery from '../domain/services/write/ConeWriteRecovery.ts';
 import ConeWritePath from '../domain/services/write/ConeWritePath.ts';
 import ConeWriteSettlement from '../domain/services/write/ConeWriteSettlement.ts';
 import WritePublicationProbe from '../domain/services/write/WritePublicationProbe.ts';
+import type WriteOutcomeRetention from '../domain/services/write/WriteOutcomeRetention.ts';
 import WriterFrontierLimit from '../domain/services/write/WriterFrontierLimit.ts';
 import { openRuntimeHostProduct, type RuntimeHostProduct } from '../domain/warp/RuntimeHostProduct.ts';
 import EntropyObservationAttemptSource from '../infrastructure/adapters/EntropyObservationAttemptSource.ts';
 import GitCasObservationCustodyAdapter from '../infrastructure/adapters/GitCasObservationCustodyAdapter.ts';
 import GitCasObservationSupportAdapter from '../infrastructure/adapters/GitCasObservationSupportAdapter.ts';
+import openGitStrandReadBasis from '../infrastructure/adapters/GitStrandReadBasis.ts';
 import GitConePatchFeedAdapter from '../infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import GitConeRecordStoreAdapter from '../infrastructure/adapters/GitConeRecordStoreAdapter.ts';
+import GitReplicaIdentityAdapter from '../infrastructure/adapters/GitReplicaIdentityAdapter.ts';
 import GitWriteAttemptJournalAdapter from '../infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import GitWritePublicationHistoryAdapter from '../infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import ObservationCustodyCborCodec from '../infrastructure/adapters/ObservationCustodyCborCodec.ts';
@@ -72,11 +82,14 @@ export const WARP_SUPPORT_LIMITS = new ObservationSupportLimits({
 export type WarpWrites = {
   readonly executor: ConeWriteExecutor;
   readonly reads: ConeReadExecutor;
+  readonly replicaIsolation: boolean;
+  strandReads(strandId: string): ConeReadExecutor;
   /**
    * Opens the write path if no granted operation has yet, which marks the substrate, installs
    * the retention policy and sweeps unfinished attempts, then returns its custody.
    */
   openCustody(): Promise<ObservationCustodyService>;
+  mintId(prefix?: string): string;
   stage(writer: string, staged: { readonly content: string; readonly metadata: ContentMetadataInput | undefined }): Promise<StagedContent>;
   closeStreams(): Promise<void>;
   close(): Promise<void>;
@@ -87,7 +100,7 @@ type WriterHosts = (writer: string) => Promise<RuntimeHostProduct>;
 type OpenedPath = { readonly custody: ObservationCustodyService; readonly path: ConeWritePath };
 
 /** A lane's cone basis, and the release of the storage services opened to read it. */
-type OpenedCone = { readonly basis: ConeLaneBasis; release(): Promise<void> };
+type OpenedCone = { readonly basis: ConeLaneBasis; strand(strandId: string): ConeLaneBasis; readonly descriptors: StrandStorePort; release(): Promise<void> };
 
 /**
  * Composes one graph's write path over one opened Git repository. Composing changes nothing
@@ -98,41 +111,96 @@ export async function composeWarpWrites(opening: {
   readonly address: WarpAddress;
   readonly access: WarpAccessPort;
   readonly logger: LoggerPort | undefined;
+  readonly retention?: WriteOutcomeRetention;
+  readonly replicaIsolation?: boolean;
 }): Promise<WarpWrites> {
-  const { address, access } = opening;
+  const { address, access, retention } = opening;
+  const replicaIsolation = opening.replicaIsolation ?? false;
   const overrides = WarpCompositionOverrides.for(access);
   const logger = opening.logger === undefined ? undefined : new GuardedLogger(opening.logger);
-  return composeOverStorage({ address, access, overrides, logger, storage: await GitStorage.open({ cwd: gitStorageLocation(address.storage) }) });
+  const cwd = gitStorageLocation(address.storage);
+  return composeOverStorage({ address, access, overrides, logger, retention, replicaIsolation, cwd, storage: await GitStorage.open({ cwd }) });
 }
 
-function composeOverStorage(run: {
+type WarpStorageComposition = {
   readonly address: WarpAddress;
   readonly access: WarpAccessPort;
   readonly overrides: WarpCompositionOverrides;
   readonly logger: LoggerPort | undefined;
+  readonly retention: WriteOutcomeRetention | undefined;
+  readonly replicaIsolation: boolean;
+  readonly cwd: string;
   readonly storage: GitStorage;
-}): WarpWrites {
-  const { address, access, overrides, logger, storage } = run;
+};
+
+function composeOverStorage(run: WarpStorageComposition): WarpWrites {
+  const { address, access, overrides, logger, retention: outcomeRetention, replicaIsolation, cwd, storage } = run;
   const graph = address.name;
   const ports = getDefaultRuntimeHostNodePorts();
+  const random = overrides.random ?? ports.random;
+  const ids = new NodeIdMint(random);
   const git = resolveConeWrites(storage);
+  const replicaIdentity = replicaIsolation ? new GitReplicaIdentityAdapter({ plumbing: git.history.plumbing, cwd, history: git.history, random }) : undefined;
   const hosts = writerHosts({ graph, storage, ports, logger });
   const content = new ContentStagingAuthority();
-  const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts, logger }));
+  const openCustody = onFirstUse(async () => await openCustodyService({ graph, git, ports, overrides }));
+  const opened = onFirstUse(async () => await openPath({ graph, git, ports, overrides, storage, content, hosts, logger, retention: outcomeRetention, openCustody }));
   const streams = new ObservedContentStreams(new GitCasAssetStorageAdapter({ cas: git }), access, logger);
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage, directory: overrides.selectionDirectory }));
+  const retention = new RetainedConeRead({ open: openCustody, crypto: ports.crypto, record: new RetainedReadingCodec(ports.codec), logger });
+  const executor = new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path, ...(replicaIdentity === undefined ? {} : { replicaIdentity }), ...(logger === undefined ? {} : { logger }) });
   return {
     openCustody: async () => (await opened()).custody,
-    executor: new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path }),
-    reads: new ConeReadExecutor({
-      graph, access: { authorizeRead: (request) => authorizeWarpRead(access, request) }, cone: async () => (await readCone()).basis,
-      openContent: (request, handle) => streams.open(request, handle),
-      captureTraversal: async () => await captureTraversal(graph, git.history, ports.crypto),
-      ...(logger === undefined ? {} : { logger }),
-    }),
-    stage: async (writer, staged) => await content.stage({ assetStorage: (await hosts(writer))._assetStorage, content: staged.content, metadata: staged.metadata, slug: `${graph}/${writer}` }),
+    replicaIsolation,
+    executor,
+    ...composeReaders({ graph, git, crypto: ports.crypto, readCone, access, streams, logger, retention }),
+    mintId: (prefix?: string) => ids.mint(prefix),
+    stage: composeStage({ graph, content, hosts, replicaIdentity }),
     closeStreams: async () => await streams.close(),
     close: async () => await storage.close(),
+  };
+}
+
+function composeStage(fields: {
+  readonly graph: string;
+  readonly content: ContentStagingAuthority;
+  readonly hosts: WriterHosts;
+  readonly replicaIdentity: GitReplicaIdentityAdapter | undefined;
+}): WarpWrites['stage'] {
+  const { graph, content, hosts, replicaIdentity } = fields;
+  return async (actor, staged) => {
+    const writer = replicaIdentity === undefined
+      ? actor
+      : (await replicaIdentity.resolveForWrite({ graph, actor, fenceDivergence: false })).writer;
+    return await content.stage({ assetStorage: (await hosts(writer))._assetStorage, content: staged.content, metadata: staged.metadata, slug: `${graph}/${writer}` });
+  };
+}
+
+function composeReaders(fields: {
+  retention: RetainedConeRead;
+  graph: string; git: WarpConeWriteStorage; crypto: CryptoPort; readCone: () => Promise<OpenedCone>;
+  access: WarpAccessPort; streams: ObservedContentStreams; logger: LoggerPort | undefined;
+}): Pick<WarpWrites, 'reads' | 'strandReads'> {
+  const { graph, git, crypto, readCone, access, streams, logger } = fields;
+  const createId: CreateOpaqueId = (namespace, parts) => createOpaqueId(crypto, namespace, parts);
+  const sharedRead = {
+    retention: fields.retention,
+    graph, access: { authorizeRead: (request: WarpReadRequest) => authorizeWarpRead(access, request) },
+    createId,
+    openContent: streams.open.bind(streams),
+    ...(logger === undefined ? {} : { logger }),
+  };
+  return {
+    reads: new ConeReadExecutor({
+      ...sharedRead, cone: async () => (await readCone()).basis,
+      captureTraversal: async () => await captureTraversal(graph, git.history, crypto),
+    }),
+    strandReads: strandId => new ConeReadExecutor({
+      ...sharedRead, strandId, cone: async () => (await readCone()).strand(strandId),
+      captureTraversal: async () => await captureGitStrandTraversal({
+        graph, strandId, crypto, history: git.history, openCone: readCone,
+      }),
+    }),
   };
 }
 
@@ -160,6 +228,7 @@ function onFirstUse<T>(open: () => Promise<T>): () => Promise<T> {
 
 /** Opens the cone and custody, which marks the substrate and installs or verifies the retention policy, then sweeps what earlier processes left. */
 async function openPath(fields: {
+  readonly openCustody: () => Promise<ObservationCustodyService>;
   readonly graph: string;
   readonly git: WarpConeWriteStorage;
   readonly ports: RuntimeHostNodePorts;
@@ -168,12 +237,13 @@ async function openPath(fields: {
   readonly content: ContentStagingAuthority;
   readonly hosts: WriterHosts;
   readonly logger: LoggerPort | undefined;
+  readonly retention: WriteOutcomeRetention | undefined;
 }): Promise<OpenedPath> {
-  const { graph, git, ports, overrides, storage, content, hosts, logger } = fields;
+  const { graph, git, ports, overrides, storage, content, hosts, logger, retention } = fields;
   const cone = await openCone({ graph, git, ports, storage, directory: overrides.selectionDirectory });
   const lowering = new ConeWriteLowering({ graph, cone: cone.basis, content, crypto: ports.crypto, writers: new WriterFrontierLimit(overrides.writers ?? WARP_WRITER_LIMIT), openPatch: async (writer) => await (await hosts(writer)).createPatch() });
-  const custody = await custodyOrRelease(cone, async () => await openCustodyService({ graph, git, ports, overrides }));
-  const journal = new GitWriteAttemptJournalAdapter({ graph, history: git.history, codec: ports.codec, custodyCodec: new ObservationCustodyCborCodec(ports.codec) });
+  const custody = await custodyOrRelease(cone, fields.openCustody);
+  const journal = createAttemptJournal({ graph, git, ports, retention });
   const probe = new WritePublicationProbe({ graph, history: new GitWritePublicationHistoryAdapter(git.history), messages: ports.commitMessageCodec });
   const settlement = new ConeWriteSettlement({ graph, custody, journal, ...(logger === undefined ? {} : { logger }) });
   const clock = overrides.clock ?? (() => Date.now());
@@ -181,6 +251,19 @@ async function openPath(fields: {
   const publisher = new ConeWritePublisher({ graph, custody, journal, probe, settlement, clock, attempts: overrides.attempts ?? new EntropyObservationAttemptSource() });
   await recovery.sweep();
   return { custody, path: new ConeWritePath({ lowering, publisher, recovery }) };
+}
+
+function createAttemptJournal(fields: {
+  readonly graph: string;
+  readonly git: WarpConeWriteStorage;
+  readonly ports: RuntimeHostNodePorts;
+  readonly retention: WriteOutcomeRetention | undefined;
+}): GitWriteAttemptJournalAdapter {
+  const { graph, git, ports, retention } = fields;
+  return new GitWriteAttemptJournalAdapter({
+    graph, history: git.history, codec: ports.codec, custodyCodec: new ObservationCustodyCborCodec(ports.codec),
+    ...(retention === undefined ? {} : { retention }),
+  });
 }
 
 function writerHosts(fields: {
@@ -219,12 +302,14 @@ async function openCone(fields: {
   const services = await resolveWarpStorage(storage).runtimeStorage.createRuntimeStorageServices({
     timelineName: graph, codec: ports.codec, crypto: ports.crypto, commitMessageCodec: ports.commitMessageCodec,
   });
-  const basis = ConeLaneBasis.ofLane({
-    lane: graph, directory,
-    store: new GitConeRecordStoreAdapter({ history: git.history, codec: ports.codec, random: ports.random, directory }),
-    feed: new GitConePatchFeedAdapter({ history: git.history, journal: services.patchJournal, commitMessageCodec: ports.commitMessageCodec }),
-  });
-  return { basis, release: async () => await services.materializations.close() };
+  const store = new GitConeRecordStoreAdapter({ history: git.history, codec: ports.codec, random: ports.random, directory });
+  const feed = new GitConePatchFeedAdapter({ history: git.history, journal: services.patchJournal, commitMessageCodec: ports.commitMessageCodec });
+  return {
+    basis: ConeLaneBasis.ofLane({ lane: graph, directory, store, feed }),
+    strand: strandId => openGitStrandReadBasis({ graph, strandId, history: git.history, descriptors: services.strands, store, feed, directory }),
+    descriptors: services.strands,
+    release: async () => await services.materializations.close(),
+  };
 }
 
 /**

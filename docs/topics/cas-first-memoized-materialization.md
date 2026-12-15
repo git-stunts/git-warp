@@ -32,7 +32,7 @@ transaction and not a license to treat all contained roots as one object. A
 malformed result, missing handle, wrong generation, non-terminal retention set,
 or breached admission limit fails closed before promotion.
 
-The [v19.1.0 release witness](v19-1-performance-architecture-witness.md) traces
+The [v19.1.0 release witness](https://github.com/git-stunts/git-warp/blob/7b43e330cefd1c15584e2262c4fac571e5893709/docs/topics/v19-1-performance-architecture-witness.md) traces
 the exact trie bytes, split cascade, dirty structural sharing, write-wave plan,
 compound artifact DAG, and terminal-retention proof.
 

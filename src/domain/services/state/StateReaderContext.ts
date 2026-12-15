@@ -133,13 +133,13 @@ function propMapFromSnapshot(
 ): Map<string, LWWRegister<PropValue>> {
   const props = new Map<string, LWWRegister<PropValue>>();
   for (const [key, register] of snapshot) {
-    props.set(key, new LWWRegister(register.eventId, propValueFromSnapshot(register.value)));
+    props.set(key, new LWWRegister(register.eventId, propValueFromSnapshot(register.value), register.cleared));
   }
   return props;
 }
 
 /** Converts immutable snapshot values back into projection-local values. */
-function propValueFromSnapshot(value: SnapshotPropValue): PropValue {
+export function propValueFromSnapshot(value: SnapshotPropValue): PropValue {
   return propValueFromSnapshotWithSeen(value, new WeakSet<object>());
 }
 

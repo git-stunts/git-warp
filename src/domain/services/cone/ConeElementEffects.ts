@@ -52,6 +52,12 @@ export default class ConeElementEffects {
     this.#effects.set(element, next);
   }
 
+  /** A property clear: retires observed register concurrency and counts as an edit of the element. */
+  clear(element: string, effect: { readonly key: string; readonly event: EventId }): void {
+    const edited = this.#effect(element, { event: effect.event, role: 'edit' });
+    this.#effects.set(element, edited.withClear(effect.key));
+  }
+
   #effect(element: string, effect: { readonly event: EventId; readonly role: ConeLifecycleRole }): ConeElementEffect {
     const lifecycle = new ConeLifecycleEvent({ ...effect, causal: this.#observation.causal });
     const existing = this.#effects.get(element);

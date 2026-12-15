@@ -51,7 +51,7 @@ export default abstract class OpStrategy {
   /** Shared pre-op snapshot for property strategies. */
   protected static _snapshotProp(state: WarpState, propKey: string): SnapshotBeforeOp {
     const reg = state.getEncodedProp(propKey);
-    return { prevPropValue: reg !== undefined ? reg.value : undefined, propKey };
+    return { prevPropValue: reg !== undefined && !reg.cleared ? reg.value : undefined, propKey };
   }
 
   /** Shared diff accumulator for property strategies. */
@@ -65,7 +65,7 @@ export default abstract class OpStrategy {
     },
   ): void {
     const reg = change.before.propKey !== undefined ? state.getEncodedProp(change.before.propKey) : undefined;
-    const newVal = reg !== undefined ? reg.value : undefined;
+    const newVal = reg !== undefined && !reg.cleared ? reg.value : undefined;
     if (newVal !== change.before.prevPropValue) {
       diff.propsChanged.push({
         nodeId: change.nodeId,

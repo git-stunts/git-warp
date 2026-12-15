@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import { LWWRegister } from '../../../../../src/domain/crdt/LWW.ts';
 import AttachmentRecord from '../../../../../src/domain/graph/AttachmentRecord.ts';
 import EdgeRecord from '../../../../../src/domain/graph/EdgeRecord.ts';
 import NodeRecord from '../../../../../src/domain/graph/NodeRecord.ts';
@@ -16,8 +17,8 @@ describe('WarpState attachment records', () => {
     state.nodeAlive.add('node:a', Dot.create('writer-a', 1));
     state.nodeAlive.add('node:b', Dot.create('writer-a', 2));
     state.edgeAlive.add(encodeEdgeKey('node:a', 'node:b', 'knows'), Dot.create('writer-a', 3));
-    state.mutatePropRegisterLWW(encodePropKey('node:a', 'title'), { eventId: event(4), value: 'A' });
-    state.mutatePropRegisterLWW(encodeEdgePropKey('node:a', 'node:b', 'knows', 'weight'), { eventId: event(5), value: 7 });
+    state.mutatePropRegisterLWW(encodePropKey('node:a', 'title'), LWWRegister.set(event(4), 'A'));
+    state.mutatePropRegisterLWW(encodeEdgePropKey('node:a', 'node:b', 'knows', 'weight'), LWWRegister.set(event(5), 7));
 
     const records = state.attachmentRecords();
 
@@ -33,13 +34,13 @@ describe('WarpState attachment records', () => {
   it('filters attachments whose skeleton owner is not visible', () => {
     const state = WarpState.empty();
     state.nodeAlive.add('node:a', Dot.create('writer-a', 1));
-    state.mutatePropRegisterLWW(encodePropKey('node:missing', 'title'), { eventId: event(2), value: 'missing' });
-    state.mutatePropRegisterLWW(encodePropKey('node:a', 'title'), { eventId: event(3), value: 'A' });
+    state.mutatePropRegisterLWW(encodePropKey('node:missing', 'title'), LWWRegister.set(event(2), 'missing'));
+    state.mutatePropRegisterLWW(encodePropKey('node:a', 'title'), LWWRegister.set(event(3), 'A'));
     state.edgeAlive.add(encodeEdgeKey('node:a', 'node:missing', 'mentions'), Dot.create('writer-a', 2));
-    state.mutatePropRegisterLWW(encodeEdgePropKey('node:a', 'node:missing', 'mentions', 'weight'), {
-      eventId: event(4),
-      value: 9,
-    });
+    state.mutatePropRegisterLWW(
+      encodeEdgePropKey('node:a', 'node:missing', 'mentions', 'weight'),
+      LWWRegister.set(event(4), 9),
+    );
 
     expect(state.attachmentRecords().map(describeAttachment)).toEqual(['node:node:a:title:A']);
   });
@@ -51,14 +52,14 @@ describe('WarpState attachment records', () => {
     const edgeKey = encodeEdgeKey('node:a', 'node:b', 'knows');
     state.edgeAlive.add(edgeKey, Dot.create('writer-a', 3));
     state.edgeBirthEvent.set(edgeKey, new EventId(2, 'writer-a', PATCH_SHA, 0));
-    state.mutatePropRegisterLWW(encodeEdgePropKey('node:a', 'node:b', 'knows', 'stale'), {
-      eventId: new EventId(1, 'writer-a', PATCH_SHA, 0),
-      value: 'old',
-    });
-    state.mutatePropRegisterLWW(encodeEdgePropKey('node:a', 'node:b', 'knows', 'fresh'), {
-      eventId: new EventId(3, 'writer-a', PATCH_SHA, 0),
-      value: 'new',
-    });
+    state.mutatePropRegisterLWW(
+      encodeEdgePropKey('node:a', 'node:b', 'knows', 'stale'),
+      LWWRegister.set(new EventId(1, 'writer-a', PATCH_SHA, 0), 'old'),
+    );
+    state.mutatePropRegisterLWW(
+      encodeEdgePropKey('node:a', 'node:b', 'knows', 'fresh'),
+      LWWRegister.set(new EventId(3, 'writer-a', PATCH_SHA, 0), 'new'),
+    );
 
     expect(state.attachmentRecords().map(describeAttachment)).toEqual([
       'edge:legacy-edge:6:node:a:6:node:b:5:knows:fresh:new',

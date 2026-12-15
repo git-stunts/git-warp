@@ -1,3 +1,4 @@
+import { isCanonicalIntentDescriptor, type CanonicalIntentDescriptor } from './CanonicalIntentDescriptor.ts';
 import { isContentIntentDescriptor, type default as Intent } from './Intent.ts';
 import type { default as WarpWorldline, WarpWorldlinePatchBuild } from '../WarpWorldline.ts';
 import WarpError from '../errors/WarpError.ts';
@@ -140,8 +141,8 @@ async function publishIntentWrite(
       attempt.basis = readPatchBuilderCausalBasis(patch);
       attempt.evaluation = await prepareWriteAdmission({ ...fields, basis: attempt.basis });
     }
-    applyIntentSequenceToPatch(fields.sequence, patch, fields.context.content);
-    attempt.publishedEntities = inspectPublishedIntentSequence(fields.sequence, patch.build());
+    const spans = applyIntentSequenceToPatch(fields.sequence, patch, fields.context.content);
+    attempt.publishedEntities = inspectPublishedIntentSequence(fields.sequence, patch.build(), spans);
   });
 }
 
@@ -266,17 +267,22 @@ async function committedWriteEvidence(fields: PublishedWriteFields): Promise<Evi
   }
 }
 
+const DIRECT_WRITE_FAILURE_FACTORIES: ReadonlyMap<string, () => OperationalWriteFailure> = new Map([
+  ['E_PATCH_NO_STATE', missingWriteBasisFailure],
+  ['E_PATCH_DELETE_WITH_DATA', attachedDataFailure],
+  ['E_PATCH_NODE_ALREADY_EXISTS', nodeAlreadyExistsFailure],
+  ['E_PATCH_EMPTY', emptyPatchFailure],
+]);
+
 export function operationalWriteFailure(error: WarpError): OperationalWriteFailure | null {
-  if (error.code === 'E_PATCH_NO_STATE' || invalidObservationMetadata(error)) {
+  const direct = DIRECT_WRITE_FAILURE_FACTORIES.get(error.code);
+  if (direct !== undefined) {
+    return direct();
+  }
+  if (invalidObservationMetadata(error)) {
     return missingWriteBasisFailure();
   }
-  if (error.code === 'E_PATCH_DELETE_WITH_DATA') {
-    return attachedDataFailure();
-  }
-  if (isMissingOwner(error)) {
-    return missingEntityFailure();
-  }
-  return writerCasFailure(error);
+  return isMissingOwner(error) ? missingEntityFailure() : writerCasFailure(error);
 }
 
 function missingWriteBasisFailure(): OperationalWriteFailure {
@@ -295,6 +301,26 @@ function attachedDataFailure(): OperationalWriteFailure {
     retry: AdmissionRetryDisposition.afterChange(),
     condition: 'delete-target-has-attached-data',
     requiredEvidence: 'detached-write-target',
+    repairHints: [],
+  };
+}
+
+function nodeAlreadyExistsFailure(): OperationalWriteFailure {
+  return {
+    reason: AdmissionObstructionReason.lawViolation('git-warp.write.node-already-exists'),
+    retry: AdmissionRetryDisposition.afterChange(),
+    condition: 'node-already-exists',
+    requiredEvidence: 'absent-write-target',
+    repairHints: [],
+  };
+}
+
+function emptyPatchFailure(): OperationalWriteFailure {
+  return {
+    reason: AdmissionObstructionReason.lawViolation('git-warp.write.empty-patch'),
+    retry: AdmissionRetryDisposition.afterChange(),
+    condition: 'empty-patch',
+    requiredEvidence: 'non-empty-write-operations',
     repairHints: [],
   };
 }
@@ -326,12 +352,29 @@ function writerCasFailure(error: WarpError): OperationalWriteFailure | null {
   };
 }
 
+function canonicalWriteOwnerTargets(descriptor: CanonicalIntentDescriptor): readonly string[] {
+  if ('id' in descriptor) {
+    return [descriptor.id];
+  }
+  return descriptor.kind === 'edge.unlink' ? [descriptor.from, descriptor.to] : [];
+}
+
 function writeOwnerTargets(intent: Intent): readonly string[] {
   const { descriptor } = intent;
+  if (isCanonicalIntentDescriptor(descriptor)) {
+    return canonicalWriteOwnerTargets(descriptor);
+  }
+  return legacyWriteOwnerTargets(descriptor);
+}
+
+function legacyWriteOwnerTargets(
+  descriptor: Exclude<Intent['descriptor'], CanonicalIntentDescriptor>,
+): readonly string[] {
   if (descriptor.kind === 'node.remove') { return [descriptor.subject]; }
   if (isReferenceIntentDescriptor(descriptor)) { return referenceWriteTargets(descriptor).nodes; }
-  if (!isContentIntentDescriptor(descriptor)) { return []; }
-  return 'subject' in descriptor ? [descriptor.subject] : [descriptor.from, descriptor.to];
+  return isContentIntentDescriptor(descriptor)
+    ? ('subject' in descriptor ? [descriptor.subject] : [descriptor.from, descriptor.to])
+    : [];
 }
 
 function isMissingOwner(error: WarpError): boolean {

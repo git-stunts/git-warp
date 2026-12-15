@@ -5,7 +5,7 @@ import WriteAttemptListing from '../../src/domain/services/write/WriteAttemptLis
 import type WriteAttemptRecord from '../../src/domain/services/write/WriteAttemptRecord.ts';
 import WriteJournalUsage from '../../src/domain/services/write/WriteJournalUsage.ts';
 import { WRITE_OUTCOME_RECORDS } from '../../src/domain/services/write/WriteOutcomeRetention.ts';
-import WriteAttemptJournalPort from '../../src/ports/WriteAttemptJournalPort.ts';
+import WriteAttemptJournalPort, { type WriteAttemptOwnerFilter } from '../../src/ports/WriteAttemptJournalPort.ts';
 
 /**
  * Records kept the way the Git journal keeps them: one pending record per attempt, replaced by a
@@ -86,9 +86,10 @@ export default class MemoryWriteAttemptJournal extends WriteAttemptJournalPort {
     return Promise.resolve(new WriteAttemptListing({ records: [...this.records.values()].slice(0, limit), unsupportedRefs: [] }));
   }
 
-  override attemptsOf(writer: string): Promise<readonly string[]> {
-    const pending = [...this.records.values()].filter((record) => record.premise.writerId === writer).map((record) => record.attemptId.value).sort();
-    const finalized = [...this.finalized.values()].filter((entry) => entry.writer === writer).sort((left, right) => left.sequence - right.sequence);
+  override attemptsOf(owner: WriteAttemptOwnerFilter): Promise<readonly string[]> {
+    const matches = typeof owner === 'string' ? (writerId: string): boolean => writerId === owner : owner;
+    const pending = [...this.records.values()].filter((record) => matches(record.premise.writerId)).map((record) => record.attemptId.value).sort();
+    const finalized = [...this.finalized.values()].filter((entry) => matches(entry.writer)).sort((left, right) => left.sequence - right.sequence);
     return Promise.resolve([...pending, ...finalized.map((entry) => entry.record.attemptId.value)]);
   }
 

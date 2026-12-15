@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import CheckpointTailBasisVerifier from '../../../../../src/domain/services/optic/CheckpointTailBasisVerifier.ts';
 import CheckpointTailReadFailure from '../../../../../src/domain/services/optic/CheckpointTailReadFailure.ts';
 import QueryError from '../../../../../src/domain/errors/QueryError.ts';
+import DerivedBasisRebuildRequiredError from '../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
@@ -113,6 +114,15 @@ describe('CheckpointTailBasisVerifier', () => {
       context: { graphName: GRAPH_NAME, reason: 'missing-checkpoint' },
     });
     expect(source._checkpointStore.loadBasisCalls).toEqual([]);
+  });
+
+  it('preserves the explicit rebuild obstruction without trying replay', async () => {
+    const refusal = new DerivedBasisRebuildRequiredError(CHECKPOINT_SHA);
+    const source = new TestCheckpointTailOpticSource({ result: refusal });
+
+    await expect(new CheckpointTailBasisVerifier({ source }).verify()).rejects.toBe(refusal);
+    expect(source._checkpointStore.loadCheckpointCalls).toEqual([]);
+    expect(source._indexStore.openedShardHandles).toEqual([]);
   });
 
   it('fails closed for a checkpoint from an obsolete schema', async () => {

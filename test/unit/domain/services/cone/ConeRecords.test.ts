@@ -180,7 +180,17 @@ describe('ConeDotPage', () => {
     expect(() => ConeDotPage.empty(untyped<ConeDotSet>('"prop"'), 'w1', 0)).toThrow('Unknown cone dot set');
     expect(() => ConeDotPage.empty('node', 'w1', 0).withClaim(CONE_DOT_PAGE_SPAN, ConeDotClaim.none())).toThrow('outside its page');
     expect(() => new ConeDotPage({ set: 'node', writerId: 'w1', pageIndex: 0, claims: untyped('{}') })).toThrow('must be a Map');
-    expect(() => new ConeDotPage({ set: 'node', writerId: 'w1', pageIndex: 0, claims: new Map([[1, untyped<ConeDotClaim>('{}')]]) })).toThrow('outside its page');
+    expect(() => new ConeDotPage({ set: 'node', writerId: 'w1', pageIndex: 0, claims: new Map([[1, untyped<ConeDotClaim>('{}')]]) })).toThrow(
+      expect.objectContaining({ message: 'Cone dot page claim lies outside its page', context: { counter: 1, pageIndex: 0 } }),
+    );
+    expect(() => new ConeDotPage({
+      set: 'node',
+      writerId: 'w1',
+      pageIndex: 0,
+      claims: new Map([[Object.create(null), ConeDotClaim.none()]]),
+    })).toThrow(
+      expect.objectContaining({ message: 'Cone dot page claim lies outside its page', context: { counter: 'object', pageIndex: 0 } }),
+    );
   });
 });
 

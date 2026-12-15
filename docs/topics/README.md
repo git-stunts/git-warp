@@ -21,7 +21,6 @@ Membership compaction preserves evidence, and property reclamation does not boun
 total metadata. See [Property reclamation](property-reclamation.md),
 [Membership compaction](membership-compaction.md), [Content and CAS](content-and-cas.md),
 [Operations](../operations/) and the root [CHANGELOG](../../CHANGELOG.md).
-The named v19.1.0 performance witness below is historical evidence.
 
 ## Start here
 
@@ -31,15 +30,10 @@ The named v19.1.0 performance witness below is historical evidence.
   Intent, Observer, Observation, Reading, and Receipt contract.
 - [Generated v19 public vocabulary](vocabulary.generated.md): use the canonical
   noun summaries lowered from the Wesley/GraphQL registry.
-- [Querying](querying.md): choose between worldlines, observers, optic reads,
-  query builders, and strand sources.
 
 ## Read and observe
 
 - [Optic reads](optic-reads.md): ask bounded questions of causal history.
-- [Observers](observers.md): expose a filtered read surface through an aperture.
-- [Entity admission inventory](entity-admission-inventory.md): stream every
-  retained entity birth at one exact Lane basis and certify completeness.
 - [Strands](strands.md): keep speculative work persisted and separate from live
   truth.
 
@@ -51,9 +45,6 @@ The named v19.1.0 performance witness below is historical evidence.
   checkpoints, replay, and provenance.
 - [Git performance](git-perf.md): understand the measured persistent Git
   session design, bounded-memory policy, and rejected native backends.
-- [v19.1.0 release witness](v19-1-performance-architecture-witness.md): trace
-  Corpus 19C0FFEE from route-key bytes through trie splits, bounded write waves,
-  compound retention, hosted performance, compatibility, and publication.
 - [Content and CAS](content-and-cas.md): handle content attachments,
   content-addressed storage, and encrypted CAS payloads.
 - [Retained graph manifests](retained-manifests.md): the cone basis as one

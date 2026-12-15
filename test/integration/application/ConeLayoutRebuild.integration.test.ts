@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { GitStorage } from '../../../index.ts';
+import { GitStorage, ObserverIdentity, Optic, Purpose } from '../../../index.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
 import { resolveConeWrites, resolveWarpStorage } from '../../../src/application/WarpStorageRegistry.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
@@ -11,12 +11,22 @@ import OrdinalAddressResolver from '../../../src/domain/retained/OrdinalAddressR
 import OrdinalGeometry from '../../../src/domain/retained/OrdinalGeometry.ts';
 import RetainedGraphManifest from '../../../src/domain/retained/RetainedGraphManifest.ts';
 import SelectionDirectoryBranch from '../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryLayout from '../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeFold from '../../../src/domain/services/cone/ConeFold.ts';
+import ConeFolded from '../../../src/domain/services/cone/ConeFolded.ts';
+import ConeFoldSession from '../../../src/domain/services/cone/ConeFoldSession.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
+import ConeRoot from '../../../src/domain/services/cone/ConeRoot.ts';
+import FrontierDerivationService from '../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
+import WitnessedFrontierDerivation from '../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
 import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
 import ResolvedObservation from '../../../src/domain/services/custody/ResolvedObservation.ts';
+import Patch from '../../../src/domain/types/Patch.ts';
+import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
+import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import { buildConeRetainedRef } from '../../../src/domain/utils/ConeRefLayout.ts';
 import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
@@ -223,4 +233,188 @@ it('publishes the same Git records tree after opposite join orders cross a direc
   }
 
   expect(new Set(roots).size).toBe(1);
+}, 60_000);
+
+const OBSERVER = ObserverIdentity.of('person', 'reader');
+const PURPOSE = Purpose.of('todos', 'display', 1);
+
+async function appendRawPatch(path: string, patch: Patch): Promise<string> {
+  const storage = await GitStorage.open({ cwd: path });
+  try {
+    const ports = getDefaultRuntimeHostNodePorts();
+    const services = await resolveWarpStorage(storage).runtimeStorage.createRuntimeStorageServices({
+      timelineName: GRAPH, codec: ports.codec, crypto: ports.crypto, commitMessageCodec: ports.commitMessageCodec,
+    });
+    try {
+      const targetRef = buildWriterRef(GRAPH, patch.writer);
+      const expectedHead = await resolveConeWrites(storage).history.readRef(targetRef);
+      return (await services.patchJournal.appendPatch({
+        patch, graph: GRAPH, writer: patch.writer, targetRef, expectedHead, parent: expectedHead, attachments: [],
+      })).sha;
+    } finally {
+      await services.materializations.close();
+    }
+  } finally {
+    await storage.close();
+  }
+}
+
+it('recovers a layout-7 head through the public Optic bounded read and keeps gapped-counter layout-8 roots byte-identical across join, flush, and rebuild schedules (#1347 I-1, #1132)', async () => {
+  const source = await repository();
+  const writerWarp = await open(source);
+  retained(await writerWarp.as('alice').execute([
+    intent.node.add({ subject: 'source' }),
+    intent.node.add({ subject: 'target' }),
+    intent.edge.add({ from: 'source', to: 'target', label: 'links' }),
+  ]));
+  await writerWarp.close();
+  await replaceLayoutMarker(source);
+
+  const recovery = await copyOf(source);
+  const blockedWarp = await open(recovery);
+  const blockedObs = await Optic(blockedWarp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('source').edgesAround().read();
+  expect(await Array.fromAsync(blockedObs)).toEqual([]);
+  const blockedReceipt = await blockedObs.receipt;
+  expect(blockedReceipt.status).toBe('failed');
+  expect(blockedReceipt.records).toBe(0);
+  await blockedWarp.close();
+
+  await archiveDerivedHead(recovery);
+  const recoveredWarp = await open(recovery);
+  const recoveredObs = await Optic(recoveredWarp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('source').edgesAround().read();
+  expect(await Array.fromAsync(recoveredObs)).toMatchObject([{ from: 'source', to: 'target', label: 'links', present: true }]);
+  expect((await recoveredObs.receipt).status).toBe('completed');
+  expect(git(recovery, ['cat-file', 'blob', `${HEAD.ref()}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+  await recoveredWarp.close();
+
+  const gappedSource = await repository();
+  const gapWriters: ReadonlyArray<readonly [string, readonly number[]]> = [
+    ['alice', [1, 70_000, 140_000]],
+    ['bob', [5, 135_000, 270_000]],
+    ['carol', [11, 200_000]],
+    ['dave', [17, 265_000]],
+  ];
+  const tips = new Map<string, string>();
+  for (const [writer, counters] of gapWriters) {
+    let lamport = 0;
+    for (const counter of counters) {
+      lamport += 1;
+      const node = `gap:${writer}:${String(counter)}`;
+      const sha = await appendRawPatch(gappedSource, new Patch({
+        writer, lamport, context: { [writer]: lamport },
+        ops: [
+          new NodeAdd(node, new Dot(writer, counter)),
+          new EdgeAdd({ from: node, to: node, label: 'self', dot: new Dot(writer, counter + 1) }),
+        ],
+      }));
+      tips.set(writer, sha);
+    }
+  }
+
+  const narrow = new SelectionDirectoryLayout(2);
+  const roots: string[] = [];
+  for (const order of [[['alice', 'bob'], ['carol', 'dave']], [['carol', 'dave'], ['alice', 'bob']]]) {
+    const replica = await copyOf(gappedSource);
+    for (const group of order) {
+      for (const writer of group) {
+        const ref = buildWriterRef(GRAPH, writer);
+        git(replica, ['update-ref', '-d', ref]);
+      }
+    }
+    for (const group of order) {
+      const refs = group.map((writer) => buildWriterRef(GRAPH, writer));
+      git(replica, ['fetch', '--quiet', '--no-tags', gappedSource, ...refs.map((ref) => `${ref}:${ref}`)]);
+      const warp = await open(replica, { selectionDirectoryBucketCapacity: 2 });
+      const obs = await Optic(warp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('gap:alice:1').edgesAround().read();
+      await Array.fromAsync(obs);
+      await warp.close();
+    }
+    roots.push(git(replica, ['rev-parse', `${HEAD.ref()}:records`]));
+  }
+
+  const storage = await GitStorage.open({ cwd: gappedSource });
+  try {
+    const ports = getDefaultRuntimeHostNodePorts();
+    const gitPorts = resolveConeWrites(storage);
+    const services = await resolveWarpStorage(storage).runtimeStorage.createRuntimeStorageServices({
+      timelineName: GRAPH, codec: ports.codec, crypto: ports.crypto, commitMessageCodec: ports.commitMessageCodec,
+    });
+    try {
+      const store = new GitConeRecordStoreAdapter({ history: gitPorts.history, codec: ports.codec, random: ports.random, directory: narrow });
+      const feed = new GitConePatchFeedAdapter({ history: gitPorts.history, journal: services.patchJournal, commitMessageCodec: ports.commitMessageCodec });
+      for (const flushRecords of [1, 3]) {
+        const session = new ConeFoldSession({ store, root: ConeRoot.empty(), flushRecords, source: { feed, lane: GRAPH }, directory: narrow });
+        for (const [writer, toSha] of [...tips].sort()) {
+          const range = await feed.patchesAfter(GRAPH, writer, { fromSha: null, toSha });
+          assert('entries' in range, 'expected writer chain entries');
+          for (const entry of range.entries) {
+            expect(await ConeFold.fold(session, entry)).toBeInstanceOf(ConeFolded);
+          }
+        }
+        roots.push((await session.commit()).revision());
+      }
+      const derived = await new FrontierDerivationService({ lane: GRAPH, store, feed, directory: narrow })
+        .verifyWitnessedFrontier({ frontier: tips });
+      assert(derived instanceof WitnessedFrontierDerivation, 'expected witnessed layout-8 genesis derivation');
+      roots.push(derived.derivation.root.revision());
+    } finally {
+      await services.materializations.close();
+    }
+  } finally {
+    await storage.close();
+  }
+
+  expect(new Set(roots).size).toBe(1);
+}, 60_000);
+
+it('refuses a foreign-writer add dot over an existing materialized layout-8 basis without mutating refs or custody (#1347, #1132)', async () => {
+  const repo = await repository();
+  const warp = await open(repo);
+  const written = retained(await warp.as('alice').execute([
+    intent.node.add({ subject: 'keep' }),
+    intent.node.add({ subject: 'peer' }),
+    intent.edge.add({ from: 'keep', to: 'peer', label: 'links' }),
+  ]));
+  const coordinate = ObservationCoordinate.parse(written.coordinate.toString());
+  assert(coordinate !== null, 'expected retained write coordinate');
+  await warp.close();
+
+  await withCone(repo, async (lane) => { await lane.capture(); });
+  const headBefore = target(repo, HEAD.ref());
+  const retainedBefore = target(repo, buildConeRetainedRef(GRAPH));
+  const coreBefore = await resolveReceiptCore(repo, coordinate);
+  const forgedSha = await appendRawPatch(repo, new Patch({
+    writer: 'bob', lamport: 1, context: { bob: 1 },
+    ops: [new NodeAdd('forged:node', new Dot('alice', 99))],
+  }));
+  const evidenceWithForged = evidenceRefs(repo);
+
+  await expect(withCone(repo, (lane) => lane.advance())).rejects.toMatchObject({ code: 'E_PATCH_FOREIGN_ADD_DOT' });
+  await expect(withCone(repo, (lane) => lane.acquireCurrentObservation())).rejects.toMatchObject({ code: 'E_PATCH_FOREIGN_ADD_DOT' });
+  await withCone(repo, async (_lane, store) => {
+    const storage = await GitStorage.open({ cwd: repo });
+    try {
+      const ports = getDefaultRuntimeHostNodePorts();
+      const gitPorts = resolveConeWrites(storage);
+      const services = await resolveWarpStorage(storage).runtimeStorage.createRuntimeStorageServices({
+        timelineName: GRAPH, codec: ports.codec, crypto: ports.crypto, commitMessageCodec: ports.commitMessageCodec,
+      });
+      try {
+        const feed = new GitConePatchFeedAdapter({ history: gitPorts.history, journal: services.patchJournal, commitMessageCodec: ports.commitMessageCodec });
+        const aliceTip = git(repo, ['rev-parse', buildWriterRef(GRAPH, 'alice')]);
+        await expect(new FrontierDerivationService({ lane: GRAPH, store, feed })
+          .verifyWitnessedFrontier({ frontier: new Map([['alice', aliceTip], ['bob', forgedSha]]) }))
+          .rejects.toMatchObject({ code: 'E_PATCH_FOREIGN_ADD_DOT' });
+      } finally {
+        await services.materializations.close();
+      }
+    } finally {
+      await storage.close();
+    }
+  });
+
+  expect(target(repo, HEAD.ref())).toBe(headBefore);
+  expect(target(repo, buildConeRetainedRef(GRAPH))).toBe(retainedBefore);
+  expect(evidenceRefs(repo)).toEqual(evidenceWithForged);
+  expect(await resolveReceiptCore(repo, coordinate)).toEqual(coreBefore);
 }, 60_000);

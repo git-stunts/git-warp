@@ -1,3 +1,5 @@
+import FoldReading from '../../api/FoldReading.ts';
+import EntityAdmission from '../../api/EntityAdmission.ts';
 import OpticContentReading from '../../api/OpticContentReading.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import OpticReading from '../../api/OpticReading.ts';
@@ -12,9 +14,15 @@ import ImmutableBytes from '../snapshot/ImmutableBytes.ts';
  * The bytes a reading emits, which a read charges to its `ReadBudget` `bytes` limit: the
  * canonical size of a present property's value, plus the winner and sibling values of each
  * `RegisterPlurality` it carries. A presence answer about a node or an edge emits no value, and a
- * `LifecyclePlurality` names writers only, so neither costs bytes.
+ * `LifecyclePlurality` names writers only, so neither costs bytes. Inventory charges the complete admission envelope, including
+ * occurrence and subject identifiers, ordering metadata and initial properties.
  */
 export default function readingByteSize(reading: OpticAnswer): number {
+  if (reading instanceof FoldReading) { return valueByteLength(reading.value); }
+  if (reading instanceof EntityAdmission) {
+    const { occurrence, representation, initialProperties, origin, ordering } = reading;
+    return valueByteLength({ occurrence, representation, initialProperties, origin, ordering });
+  }
   return reading.plurality.reduce((total, plurality) => total + pluralityByteLength(plurality), presentValueByteLength(reading));
 }
 
@@ -39,7 +47,7 @@ function isOpticValueArray(value: OpticValue | null): value is readonly OpticVal
   return Array.isArray(value);
 }
 
-function valueByteLength(value: OpticValue | null): number {
+export function valueByteLength(value: OpticValue | null): number {
   if (value instanceof ImmutableBytes) {
     return value.length;
   }

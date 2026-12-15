@@ -1,3 +1,4 @@
+import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import type { OpticReadFailureCauseValue } from './OpticReadFailureCause.ts';
 import QueryError from '../../errors/QueryError.ts';
 import { isCurrentCheckpointSchema } from '../state/checkpointHelpers.ts';
@@ -57,6 +58,9 @@ async function loadAvailableBasis(
     requireIndexShards(source.graphName, basis);
     return basis;
   } catch (error) {
+    if (error instanceof DerivedBasisRebuildRequiredError) {
+      throw error;
+    }
     return throwUnavailableBasis(source.graphName, error instanceof Error ? error : null);
   }
 }

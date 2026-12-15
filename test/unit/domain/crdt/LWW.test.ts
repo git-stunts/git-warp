@@ -11,6 +11,7 @@ describe('LWW Register', () => {
       expect(register).toEqual({
         eventId,
         value: 'hello',
+        cleared: false,
       });
     });
 
@@ -21,6 +22,7 @@ describe('LWW Register', () => {
       expect(register).toEqual({
         eventId,
         value: null,
+        cleared: false,
       });
     });
 
@@ -31,6 +33,7 @@ describe('LWW Register', () => {
       expect(register).toEqual({
         eventId,
         value: undefined,
+        cleared: false,
       });
     });
   });

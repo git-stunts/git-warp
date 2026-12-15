@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- End-to-end integration acceptance witnesses (`test/integration/adapters/FrontierRecoveryGate1132.integration.test.ts`, `test/integration/api/admission-gate-1132.test.ts`, `test/runtime/deno/admission-gate-1132.test.ts`), a 9-cell OS × runtime cross-platform admission verification workflow (`scripts/ci/VerifyCrossPlatformAdmission1132.mjs`, `.github/workflows/cross-platform-admission.yml`), and living operational/migration documentation closing [#1132](https://github.com/git-stunts/git-warp/issues/1132) across Slices [#1478](https://github.com/git-stunts/git-warp/issues/1478)–[#1484](https://github.com/git-stunts/git-warp/issues/1484) and Decision [#1499](https://github.com/git-stunts/git-warp/issues/1499) Option 1 ([Layout-8 whole-basis witness metadata tracked in #1501](https://github.com/git-stunts/git-warp/issues/1501); Layout-8 cutover tracked in [#1347](https://github.com/git-stunts/git-warp/issues/1347)).
+- Frontier-relative current-read acquisition and historical basis resolution (`CurrentObservationAcquirer`, `AcquisitionAndExtensionGuard`, `HistoricalBasisResolver`, `HistoricalConeReadExecutor`, `ConeLaneBasis.acquireCurrentObservation`, `ConeLaneBasis.acquireRetainedCurrentObservation`, `E_INVALID_WRITER_REF_NAMESPACE`, `E_WRITER_REF_DELETED`, and `E_HISTORICAL_BASIS_UNAVAILABLE`) enforcing strict writer-namespace enumeration, two-pass monotone current-read bracketing (`T_1 === T_2`), writer-deletion refusal, cumulative retry/extension bounds isolated from `OpticReceipt` charges, and `O(1)` pinned historical reads without `for-each-ref` or `[0..H]` fallback replay ([#1484](https://github.com/git-stunts/git-warp/issues/1484), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Bounded incremental coverage extension (`FrontierDerivationService.extendCoverage`), join-frontier computation (`joinFrontiers`), deterministic cumulative read budgeting (`RecoveryBudgetError`, `RecoveryBudgetTracker`, `MeteredConePatchFeed`), fail-closed historical-patch and dot-page unavailability obstructions (`E_HISTORICAL_PATCH_UNAVAILABLE`, `E_CONE_DOT_PAGE_UNAVAILABLE`, `ConeStoreUnavailableError`), and Git GC maintenance-envelope documentation and retention tests ([#1483](https://github.com/git-stunts/git-warp/issues/1483), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Zero-I/O multi-dimensional `DerivationSupportAssessment` (`Support.for`, `WitnessedFrontierDerivation.assessSupport`, `E_DERIVATION_FRONTIER_STALE`, and `E_DERIVATION_ROOT_DIVERGENCE`) separating causally valid historical cuts (`supportsHistoricalReadAt`) from stabilized physically linearizable current snapshots (`supportsCurrentRead`, `blocksAbsenceProof`, `blocksEntityScan`) across historical verification, law compatibility, causal closure, exact dot membership, coverage/currency, and peer root/owned-reference agreement ([#1482](https://github.com/git-stunts/git-warp/issues/1482), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Independent genesis-to-frontier causal closure (`CausalClosureWitness`), exact per-OR-Set historical dot membership (`ExactDotMembershipWitness` backed by persisted `ConeDotPage.owners`), epistemic dot discrepancy classification (`DotMembershipAssessment`), and `WitnessedFrontierDerivation` via `FrontierDerivationService.verifyWitnessedFrontier` without altering live reducer admission or ordinary read latency ([#1481](https://github.com/git-stunts/git-warp/issues/1481), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Independent `HistoricalVerificationStatus` and `LawCompatibility` frozen domain primitives (plus `E_DERIVATION_INCOMPATIBLE_LAW` and `VerifiedDerivationRecord` accessors `historicalVerification`, `evaluateLawCompatibility`, and `evaluateLawSupport`) separating historical admission verification from caller-requested admission and derivation law compatibility ([#1480](https://github.com/git-stunts/git-warp/issues/1480), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Immutable frontier-relative cone derivation records (`VerifiedDerivationRecord`, `FrontierDerivationService`), isolated derivation refs (`refs/warp/<graph>/cone/derivations/<derivationId>`), strict partial-order frontier dominance (`compareFrontiers`), and archive-first single-ref CAS promotion (`GitConeDerivationPromoter`) refusing regression on dominated or incomparable candidates ([#1479](https://github.com/git-stunts/git-warp/issues/1479), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Canonical versioned `git-warp.intent/v1` `CanonicalIntentDescriptor` values and structural `UnsetMarker` (`property.unset`) admitted across write frontends without `instanceof` checks, `Intent.from`, `Intent.createNode`, `Intent.putNode`, `Intent.patchNode`, `Intent.unset()`, overloaded `Intent.removeNode(id)`, `Intent.link`, `Intent.unlink`, `toDescriptor()`/`toJSON()`, and the `PropertyClear` patch op with LWW register clear tombstones ([#1451](https://github.com/git-stunts/git-warp/issues/1451)).
+- `Warp.openLocal(graph, options?)` for opening local Git graphs with explicit local OS-process authority (`LocalWarpAccessAdapter`), bounded default read/write budgets, configurable write-outcome `retention` (`maxTransitions`, `maxBytes`), fallback commit identity for fresh repositories without Git `user.name`/`user.email`, `Warp.prototype[Symbol.asyncDispose]()`, and post-close `E_WARP_CLOSED` guards on `as()` and `forObserver()` ([#1454](https://github.com/git-stunts/git-warp/issues/1454)).
+- Three-state `PublicationStatus` (`'published' | 'unpublished' | 'unknown'`) on `RetainedWriteReceipt`, `UnretainedWriteReceipt`, `UnpublishedWriteReceipt`, and `IndeterminateWriteReceipt`, plus `WarpObstructionError` carrying the complete underlying read obstruction or non-retained write receipt ([#1453](https://github.com/git-stunts/git-warp/issues/1453)).
+- Instance-scoped `warp.id(prefix?)` for minting 128-bit opaque node identifiers through the injected `RandomPort`, with prefix validation refusing empty strings, `:`, whitespace, control characters, and Git-ref-breaking characters or segments ([#1450](https://github.com/git-stunts/git-warp/issues/1450), [PR #1471](https://github.com/git-stunts/git-warp/pull/1471)).
+- Observed strands (`strand.forObserver(observer)`), retained Optic read Coordinates (`withCoordinate()`), Wesley property witnesses, and `StructuralObserver.fold` ([#1052](https://github.com/git-stunts/git-warp/issues/1052), [PR #1440](https://github.com/git-stunts/git-warp/pull/1440), [PR #1441](https://github.com/git-stunts/git-warp/pull/1441), [PR #1442](https://github.com/git-stunts/git-warp/pull/1442)). Structurally restricted `StructuralObserver.fold` patterns narrower than `'*'` fail closed before storage access until observer-relative noninterference is proven ([#1468](https://github.com/git-stunts/git-warp/issues/1468)); unrestricted `match: '*'` folds with property-only `expose`/`redact` restrictions and `witnessScope: 'sequence'` property witnesses remain supported.
+
+### Changed
+
+- `Warp.openLocal()` (and `Warp.open(..., { replicaIsolation: true })`) now isolates writer refs with a persistent clone-local 128-bit replica identifier stored at `$GIT_DIR/warp/replica-id`, encoding writer refs as `refs/warp/<graph>/writers/<encodedActor>--<replica>` (Git-safe `[a-z0-9._-]`, zero `~`), fencing byte-copied repository divergence, and exposing `{ actor, replica, writerIdentity }` metadata via `ReplicaIdentity` on write receipts ([#1452](https://github.com/git-stunts/git-warp/issues/1452)).
+
+### Fixed
+
+- Enforced stateless add-dot writer ownership (`E_PATCH_FOREIGN_ADD_DOT`) across persisted-patch hydration and both sync ingress modes (including envelope/payload writer equality `E_PATCH_WRITER_MISMATCH`), while preserving valid gapped counters and cross-writer removes ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Gated live cone, retained-ring, strand, checkpoint, materialization, and snapshot-cache restoration on `DERIVED_BASIS_ADMISSION_EPOCH = 'add-dot-ownership/1'` (`E_DERIVED_BASIS_REBUILD_REQUIRED`) and added portable archive-first single-ref CAS checkpoint rebuild publication without writer-namespace locks ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+
 ### Content reads
 
 Optic reads node and edge content metadata. Each attachment stream checks current permission for the captured content identity before accessing storage.
@@ -232,6 +256,14 @@ that the maintainer accepted for this release
   counters no longer fill a single directory root. The runtime refuses layout 7.
   Maintainers with a layout-7 development store can rehearse a rebuild from
   writer history using the [operator procedure](docs/operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported).
+
+- The default `pre-push` hook now runs only `Gate P`
+  (`scripts/check-machine-local-paths.ts --pre-push`), scanning outgoing Git
+  objects for machine-local paths before remote publication while CI and the
+  merge queue enforce the full static and test firewall. Setting
+  `WARP_FULL_PUSH=1` (or `true`) runs the full local pre-push sweep, and
+  `WARP_QUICK_PUSH=1` continues to skip Gate 9 unit tests within
+  `WARP_FULL_PUSH=1` ([#1225](https://github.com/git-stunts/git-warp/issues/1225)).
 
 - The full-scale test witnesses now run in a scale-verification lane
   (`npm run test:scale`, `.github/workflows/scale.yml`, every day and on demand), not
@@ -1145,6 +1177,13 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- The pre-commit ESLint gate (`scripts/hooks/pre-commit` Gate 1) and the
+  IRONCLAD M9 type policy checker (`scripts/ts-policy-check.ts`) now select
+  TypeScript files (`.ts`, `.mts`, `.cts`) alongside JavaScript extensions
+  (`.js`, `.mjs`, `.cjs`), so staged TypeScript lint violations and source
+  policy violations fail locally instead of passing with zero files selected
+  ([#1271](https://github.com/git-stunts/git-warp/issues/1271),
+  [PR #1487](https://github.com/git-stunts/git-warp/pull/1487)).
 - The retained-write cost witness
   (`test/integration/application/RetentionCost.integration.test.ts`) no longer
   fails at random ([#1332](https://github.com/git-stunts/git-warp/issues/1332)).
@@ -2351,7 +2390,7 @@ Two compatibility notes are explicit:
 
 The deeply source-anchored architecture, trie-byte topology, benchmark method,
 Code Lawyer audit, compatibility matrix, and reproduction commands live in the
-[v19.1.0 release witness](docs/topics/v19-1-performance-architecture-witness.md).
+[v19.1.0 release witness](https://github.com/git-stunts/git-warp/blob/7b43e330cefd1c15584e2262c4fac571e5893709/docs/topics/v19-1-performance-architecture-witness.md).
 
 ### Performance
 

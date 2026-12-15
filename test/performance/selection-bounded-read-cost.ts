@@ -102,6 +102,7 @@ const pinnedFeed: ConePatchFeedPort = {
   patchAt: rejectFeedRead,
   writerTips: rejectFeedRead,
   patchesAfter: rejectFeedRead,
+  verifyAncestry: rejectFeedRead,
 };
 
 /** Each writer adds one live neighbor and an edge to the hub in its own chunk. */

@@ -3,11 +3,14 @@ import type { EventId } from '../../domain/utils/EventId.ts';
 import type LegacyEventId from '../../domain/utils/LegacyEventId.ts';
 
 type EncodedEventId = readonly [number, string, string, number];
+type EncodedRegisterEntry =
+  | readonly [string, EncodedEventId]
+  | readonly [string, EncodedEventId, true];
 type EncodedNodeLifecycleRecord = readonly [
   EncodedEventId | null,
   EncodedEventId | null,
   readonly EncodedEventId[],
-  readonly (readonly [string, EncodedEventId])[],
+  readonly EncodedRegisterEntry[],
   readonly string[],
 ];
 
@@ -27,10 +30,14 @@ export function nodeLifecycleShardPayload(shard: NodeLifecycleShard): {
       optionalEvent(record.birth),
       optionalEvent(record.clear),
       record.pendingRemoves.map(encodeEvent),
-      [...record.registers].map(([key, event]) => [key, encodeEvent(event)]),
+      [...record.registers].map(([key, event]) => encodeRegister(key, event, record.isRegisterCleared(key))),
       [...record.tombstonedDots],
     ]]),
   };
+}
+
+function encodeRegister(key: string, event: EventId | LegacyEventId, cleared: boolean): EncodedRegisterEntry {
+  return cleared ? [key, encodeEvent(event), true] : [key, encodeEvent(event)];
 }
 
 function optionalEvent(event: EventId | null): EncodedEventId | null {

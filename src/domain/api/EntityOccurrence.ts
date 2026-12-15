@@ -215,7 +215,7 @@ function distinctRelation(
 }
 
 /** Stable opaque encoding of git-warp's worldline-scoped event coordinate. */
-function entityOccurrenceId(
+export function entityOccurrenceId(
   worldline: string,
   eventOrder: readonly [number, string, string, number]
 ): string {

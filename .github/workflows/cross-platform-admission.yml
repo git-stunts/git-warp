@@ -1,0 +1,69 @@
+name: Cross-Platform Admission Gate (#1132)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cross-platform-admission-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: admission (${{ matrix.os }}, ${{ matrix.runtime }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        runtime: [node, bun, deno]
+    steps:
+      - name: Configure Git line endings
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Use Node.js 22
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Use Bun
+        if: matrix.runtime == 'bun'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.2.23'
+      - name: Use Deno
+        if: matrix.runtime == 'deno'
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: v2.1.9
+      - name: Install dependencies
+        shell: bash
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: npm ci
+      - name: Build compiled maintainer modules
+        shell: bash
+        run: npm run build:maintainer
+      - name: Run cross-platform admission verifier (Node)
+        if: matrix.runtime == 'node'
+        shell: bash
+        run: node scripts/ci/VerifyCrossPlatformAdmission1132.mjs
+      - name: Run cross-platform admission verifier (Bun)
+        if: matrix.runtime == 'bun'
+        shell: bash
+        run: bun scripts/ci/VerifyCrossPlatformAdmission1132.mjs
+      - name: Run cross-platform admission verifier (Deno)
+        if: matrix.runtime == 'deno'
+        shell: bash
+        run: deno run --allow-all --unstable-node-globals --allow-scripts=npm:roaring,npm:cbor-extract --node-modules-dir=manual scripts/ci/VerifyCrossPlatformAdmission1132.mjs

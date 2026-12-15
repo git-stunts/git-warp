@@ -1,19 +1,12 @@
-/**
- * A checkpoint written by a runtime that predates descriptor schema 6 is a
- * miss, not an error.
- *
- * 19.1.0 wrote checkpoints whose materialization descriptor carries schema 5
- * and whose replay basis is full-v5: state built without the node lifecycle
- * rule. The current runtime must not throw on such a checkpoint, and must not
- * resume from it either. It replays from patches instead, so the new
- * visibility applies to history before the checkpoint.
- */
+/** A pre-admission checkpoint requires an explicit replay before use. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import ContentAddressableStore, { type AssetHandle } from '@git-stunts/git-cas';
-import { buildCheckpointRef } from '../../../src/domain/utils/RefLayout.ts';
+import { buildCheckpointRef, buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import { computeStateHash, projectState } from '../../../src/domain/services/state/StateSerializer.ts';
 import { decodeCanonicalWarpFullState } from '../../../src/infrastructure/adapters/WarpStateCborCodec.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
+import GitBasisRefPublication from '../../../src/infrastructure/adapters/GitBasisRefPublication.ts';
+import GitCheckpointRebuild from '../../../src/infrastructure/adapters/GitCheckpointRebuild.ts';
 import BundleHandle from '../../../src/domain/storage/BundleHandle.ts';
 import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
@@ -109,9 +102,10 @@ async function forgeOlderCheckpoint(repo: TestRepo, checkpointSha: string): Prom
     const legacyReplayBundle = await cas.bundles.putOrdered({
       members: [[REPLAY_BASIS_ASSET, asset.handle]],
     });
-    const descriptor = repo.codec.decode<Readonly<{ stateHash: string }>>(
+    const { basisAdmissionEpoch, ...descriptor } = repo.codec.decode<Readonly<{ stateHash: string; basisAdmissionEpoch: string }>>(
       await cas.pages.get({ handle: requireMember(members, DESCRIPTOR_PATH) }),
     );
+    expect(basisAdmissionEpoch).toBeDefined();
     const legacyDescriptor = await cas.pages.put({
       source: repo.codec.encode({
         ...descriptor,
@@ -130,12 +124,14 @@ async function forgeOlderCheckpoint(repo: TestRepo, checkpointSha: string): Prom
         return [path, handle];
       }),
     });
+    const { basisAdmissionEpoch: currentEpoch, ...legacyMessage } = message;
+    expect(currentEpoch).toBeDefined();
     const published = await cas.publications.commit({
       root: legacyRoot.handle,
       commit: {
         parents: [checkpointSha],
         message: DEFAULT_COMMIT_MESSAGE_CODEC.encodeCheckpoint({
-          ...message,
+          ...legacyMessage,
           stateHash: legacyHash,
           bundleHandle: new BundleHandle(legacyRoot.handle.toString()),
         }),
@@ -174,7 +170,7 @@ describe('API: checkpoint written before descriptor schema 6', () => {
     await repo?.cleanup();
   });
 
-  it('replays from patches and applies lifecycle visibility to history before the checkpoint', async () => {
+  it('refuses old state until explicit repair replays the lifecycle history', async () => {
     if (repo === null) {
       throw new Error('Test repository is not initialized');
     }
@@ -190,19 +186,24 @@ describe('API: checkpoint written before descriptor schema 6', () => {
     // The forged checkpoint shows what resuming from it would show.
     expect(forged.visibleProps).toEqual([{ node: 'n', key: 'color', value: 'red' }]);
 
+    await expect((async () => {
+      const stale = await repo.openGraph(GRAPH, 'w1');
+      return await stale.materialize();
+    })()).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    await repairCheckpoint(repo);
     const upgraded = await repo.openGraph(GRAPH, 'w1');
     await expect(upgraded.materialize()).resolves.toBeDefined();
     expect(await upgraded.getNodes()).toEqual(['n']);
     expect(await upgraded.getNodeProps('n')).toEqual({});
 
-    const rewritten = await upgraded.createCheckpoint();
-    expect(rewritten).not.toBe(forged.checkpointSha);
+    expect(await repo.persistence.readRef(buildCheckpointRef(GRAPH))).not.toBe(forged.checkpointSha);
+    expect(await repo.persistence.readRef(`refs/warp-local/${GRAPH}/basis-archive/checkpoint/${forged.checkpointSha}`)).toBe(forged.checkpointSha);
     const reopened = await repo.openGraph(GRAPH, 'w1');
     await reopened.materialize();
     expect(await reopened.getNodeProps('n')).toEqual({});
   });
 
-  it('rebuilds an explicit materializeAt of the checkpoint from patches', async () => {
+  it('keeps the retired checkpoint unavailable after the live checkpoint is rebuilt', async () => {
     if (repo === null) {
       throw new Error('Test repository is not initialized');
     }
@@ -213,8 +214,10 @@ describe('API: checkpoint written before descriptor schema 6', () => {
     await writer.materialize();
     await (await writer.createPatch()).addNode('n').commit();
     await writer.materialize();
-    const forged = await forgeOlderCheckpoint(repo, await writer.createCheckpoint());
+    const currentCheckpoint = await writer.createCheckpoint();
     await (await writer.createPatch()).setProperty('n', 'size', 'large').commit();
+    const forged = await forgeOlderCheckpoint(repo, currentCheckpoint);
+    await repairCheckpoint(repo);
 
     // materializeAt() runs only on a runtime without a trie store; the
     // session-backed line refuses it before reading any checkpoint.
@@ -225,14 +228,31 @@ describe('API: checkpoint written before descriptor schema 6', () => {
     });
     try {
       const reader = await repo.openGraph(GRAPH, 'w1', { runtimeStorage: withoutTrieStore(storage) });
-      const state = await reader.materializeAt(forged.checkpointSha);
-      expect([...state.nodeAlive.elements()]).toEqual(['n']);
+      await expect(reader.materializeAt(forged.checkpointSha)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+      await reader.materialize();
       expect(await reader.getNodeProps('n')).toEqual({ size: 'large' });
     } finally {
       await storage.close();
     }
   });
 });
+
+async function repairCheckpoint(repo: TestRepo): Promise<void> {
+  const { codec, crypto, commitMessageCodec, clock } = getDefaultRuntimeHostNodePorts();
+  const runtime = new GitCasRepositoryAdapter({ plumbing: repo.plumbing, history: repo.persistence, clock });
+  try {
+    const services = await runtime.createBasisRebuildServices({ timelineName: GRAPH, codec, crypto, commitMessageCodec });
+    const tip = await repo.persistence.readRef(buildWriterRef(GRAPH, 'w1'));
+    if (tip === null) { throw new Error('expected the fixture writer tip'); }
+    const frontier = new Map([['w1', tip]]);
+    const publication = new GitBasisRefPublication(repo.persistence);
+    await new GitCheckpointRebuild({ storage: services, codec, crypto, publication }).run({
+      graph: GRAPH, frontier, previous: await services.checkpoints.resolveHead(GRAPH),
+    });
+  } finally {
+    await runtime.close();
+  }
+}
 
 /** Supplies the repository's storage services without the trie store. */
 function withoutTrieStore(storage: RuntimeStorageProviderPort): RuntimeStorageProviderPort {

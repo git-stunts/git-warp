@@ -12,7 +12,8 @@ export const V19_PUBLIC_VOCABULARY = {
     "WitnessReference",
     "WitnessReferences",
     "witnessRef",
-    "witnessRefs"
+    "witnessRefs",
+    "git-warp.intent/v1"
   ],
   "exceptionPaths": [
     "docs/migrations/",

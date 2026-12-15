@@ -93,7 +93,9 @@ export default class CheckpointFactResolver {
         lease.release();
       }
     }
-    return latest === null ? Object.freeze({ found: false, value: null }) : Object.freeze({ found: true, value: latest.value });
+    return latest === null || latest.cleared
+      ? Object.freeze({ found: false, value: null })
+      : Object.freeze({ found: true, value: latest.value });
   }
 
   async resolveContentHandle(

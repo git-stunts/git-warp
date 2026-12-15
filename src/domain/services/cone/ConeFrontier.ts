@@ -19,7 +19,7 @@ export default class ConeFrontier {
     for (const [writerId, position] of positions) {
       MintId.decode(writerId);
       if (!(position instanceof ConeWriterPosition)) {
-        throw new ConeRecordError('Cone frontier entries must be writer positions', { context: { writerId } });
+        throw new ConeRecordError('Cone frontier entries must be writer positions', { context: { writerId: String(writerId) } });
       }
     }
     this.#positions = new Map([...positions].sort(([left], [right]) => compareStrings(left, right)));
@@ -39,6 +39,8 @@ export default class ConeFrontier {
   advanced(writerId: string, position: ConeWriterPosition): ConeFrontier {
     return new ConeFrontier(new Map([...this.#positions, [writerId, position]]));
   }
+
+  get writerCount(): number { return this.#positions.size; }
 
   /** Writer positions in writer-id order. */
   entries(): ReadonlyArray<readonly [string, ConeWriterPosition]> {

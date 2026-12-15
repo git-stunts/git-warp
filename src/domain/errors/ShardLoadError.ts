@@ -1,10 +1,11 @@
+import type LogFields from '../types/log/LogFields.ts';
 import IndexError from './IndexError.ts';
 
 interface ShardLoadErrorOptions {
   readonly shardPath?: string;
   readonly oid?: string;
   readonly cause?: Error;
-  readonly context?: Record<string, unknown>; // nosemgrep: ts-no-record-string-unknown-outside-adapters -- 0025B; nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+  readonly context?: LogFields;
 }
 
 /**

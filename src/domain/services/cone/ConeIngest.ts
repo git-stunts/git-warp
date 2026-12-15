@@ -74,9 +74,10 @@ export default class ConeIngest {
   }
 
   /** Folds every patch new since the published frontier. */
-  async advance(): Promise<ConeIngestOutcome> {
+  async advance(feedOverride?: ConePatchFeedPort): Promise<ConeIngestOutcome> {
+    const feed = feedOverride ?? this.#feed;
     for (let attempt = 0; attempt < this.#attempts; attempt += 1) {
-      const outcome = await this.#attemptAdvance();
+      const outcome = await this.#attemptAdvance(feed);
       if (outcome !== null) {
         return outcome;
       }
@@ -85,30 +86,52 @@ export default class ConeIngest {
   }
 
   /** Folds exactly the authorized tips and leaves any competing live publication in place. */
-  async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
+  async advanceCaptured(capture: CapturedConeBasis, feedOverride?: ConePatchFeedPort): Promise<ConeBasis | ConeObstruction> {
     const stored = capture.seedRevision === null ? null : await this.#store.readBasisAt(this.#scope.head, capture.seedRevision);
-    const basis = stored === null ? ConeBasis.empty() : stored.basis;
-    const obstruction = this.#markObstruction(basis);
+    const start = this.#capturedStart(stored, capture.writerTips());
+    if (start instanceof ConeObstruction) {
+      return start;
+    }
+    if (!start.staleWriter && capture.matches(start.basis.frontier)) {
+      return start.basis;
+    }
+    return await this.#foldCaptured({ capture, basis: start.basis, stored, feedOverride });
+  }
+
+  #capturedStart(
+    stored: StoredConeBasis | null,
+    tips: ReadonlyMap<string, string>,
+  ): { readonly basis: ConeBasis; readonly staleWriter: boolean } | ConeObstruction {
+    if (stored === null) {
+      return { basis: ConeBasis.empty(), staleWriter: false };
+    }
+    const obstruction = this.#markObstruction(stored.basis);
     if (obstruction !== null) {
       return obstruction;
     }
-    if (capture.matches(basis.frontier)) {
-      return basis;
-    }
-    return await this.#foldCaptured(capture, basis, stored);
+    const staleWriter = hasRemovedWriter(stored.basis.frontier, tips);
+    return { basis: staleWriter ? ConeBasis.empty() : stored.basis, staleWriter };
   }
 
-  async #foldCaptured(capture: CapturedConeBasis, basis: ConeBasis, stored: StoredConeBasis | null): Promise<ConeBasis | ConeObstruction> {
-    const session = this.#session(basis);
-    const progress = await this.#foldWriters(session, basis, writersBehind(basis.frontier, capture.writerTips()));
+  async #foldCaptured(run: Readonly<{
+    readonly capture: CapturedConeBasis;
+    readonly basis: ConeBasis;
+    readonly stored: StoredConeBasis | null;
+    readonly feedOverride: ConePatchFeedPort | undefined;
+  }>): Promise<ConeBasis | ConeObstruction> {
+    const feed = run.feedOverride ?? this.#feed;
+    const session = this.#session(run.basis, feed);
+    const progress = await this.#foldWriters(session, {
+      basis: run.basis, behind: writersBehind(run.basis.frontier, run.capture.writerTips()), feed,
+    });
     if (progress instanceof ConeObstruction) {
       return progress;
     }
-    if (!capture.matches(progress.frontier)) {
+    if (!run.capture.matches(progress.frontier)) {
       return new ConeCapturedBasisObstruction();
     }
     const captured = new ConeBasis(await session.commit(), progress.frontier, progress.ownedReferences);
-    await this.#store.publishBasis(this.#scope.head, captured, stored);
+    await this.#store.publishBasis(this.#scope.head, captured, run.stored);
     return captured;
   }
 
@@ -118,7 +141,7 @@ export default class ConeIngest {
    * falls back to a full advance, which also folds the patch.
    */
   async foldCommitted(entry: PatchEntry, parentSha: string | null): Promise<ConeIngestOutcome> {
-    const read = await this.#readBasis();
+    const read = await this.#readBasis(this.#feed);
     return read instanceof ConeObstruction ? new ConeIngestObstructed(read) : await this.#foldOnto(read, { entry, parentSha });
   }
 
@@ -133,7 +156,7 @@ export default class ConeIngest {
     if (folded !== parentSha) {
       return await this.advance();
     }
-    const session = this.#session(basis);
+    const session = this.#session(basis, this.#feed);
     const result = await this.#foldEntries(session, startOf(basis), [entry]);
     if (result instanceof ConeObstruction) {
       return new ConeIngestObstructed(result);
@@ -148,12 +171,12 @@ export default class ConeIngest {
    * admission is closed (#1310), before any record is read, so no advance,
    * read or write goes on over it.
    */
-  async #readBasis(): Promise<{ readonly stored: StoredConeBasis | null; readonly basis: ConeBasis } | ConeObstruction> {
+  async #readBasis(feed: ConePatchFeedPort): Promise<{ readonly stored: StoredConeBasis | null; readonly basis: ConeBasis } | ConeObstruction> {
     const stored = await this.#store.readBasis(this.#scope.head);
     if (stored !== null) {
       return this.#markObstruction(stored.basis) ?? { stored, basis: stored.basis };
     }
-    const seed = await this.#scope.seed();
+    const seed = await this.#scope.seed(feed);
     return seed instanceof ConeObstruction ? seed : { stored: null, basis: seed };
   }
 
@@ -165,28 +188,61 @@ export default class ConeIngest {
     return refusal === null ? null : new ConeOwnedReferenceObstruction(refusal);
   }
 
-  async #attemptAdvance(): Promise<ConeIngestOutcome | null> {
-    const read = await this.#readBasis();
+  async #attemptAdvance(feed: ConePatchFeedPort): Promise<ConeIngestOutcome | null> {
+    const read = await this.#readBasis(feed);
     if (read instanceof ConeObstruction) {
       return new ConeIngestObstructed(read);
     }
-    const { stored, basis } = read;
-    const behind = writersBehind(basis.frontier, await this.#scope.tips(this.#feed));
-    if (behind.length === 0) {
-      return new ConeIngestCurrent(stored, basis);
+    const tips = await this.#scope.tips(feed);
+    const start = await this.#advanceStart(read, tips, feed);
+    if (start instanceof ConeObstruction) {
+      return new ConeIngestObstructed(start);
     }
-    const session = this.#session(basis);
-    const progress = await this.#foldWriters(session, basis, behind);
+    const behind = writersBehind(start.basis.frontier, tips);
+    if (behind.length === 0 && !start.staleWriter) {
+      return new ConeIngestCurrent(read.stored, start.basis);
+    }
+    return await this.#foldAndPublish({ start: start.basis, stored: read.stored, from: read.basis, behind, feed });
+  }
+
+  async #advanceStart(
+    read: { readonly stored: StoredConeBasis | null; readonly basis: ConeBasis },
+    tips: ReadonlyMap<string, string>,
+    feed: ConePatchFeedPort,
+  ): Promise<{ readonly basis: ConeBasis; readonly staleWriter: boolean } | ConeObstruction> {
+    if (read.stored === null || !hasRemovedWriter(read.basis.frontier, tips)) {
+      return { basis: read.basis, staleWriter: false };
+    }
+    const seed = await this.#scope.seed(feed);
+    return seed instanceof ConeObstruction ? seed : { basis: seed, staleWriter: true };
+  }
+
+  async #foldAndPublish(run: {
+    readonly start: ConeBasis;
+    readonly stored: StoredConeBasis | null;
+    readonly from: ConeBasis;
+    readonly behind: ReadonlyArray<readonly [string, string]>;
+    readonly feed: ConePatchFeedPort;
+  }): Promise<ConeIngestOutcome | null> {
+    const session = this.#session(run.start, run.feed);
+    const progress = await this.#foldWriters(session, { basis: run.start, behind: run.behind, feed: run.feed });
     if (progress instanceof ConeObstruction) {
       return new ConeIngestObstructed(progress);
     }
-    return await this.#publish({ session, stored, progress, from: basis });
+    return await this.#publish({ session, stored: run.stored, progress, from: run.from });
   }
 
-  async #foldWriters(session: ConeFoldSession, basis: ConeBasis, behind: ReadonlyArray<readonly [string, string]>): Promise<Progress | ConeObstruction> {
-    let progress = startOf(basis);
-    for (const [writerId, tipSha] of behind) {
-      const next = await this.#foldWriter(session, progress, { writerId, tipSha });
+  async #foldWriters(
+    session: ConeFoldSession,
+    batch: Readonly<{
+      readonly basis: ConeBasis;
+      readonly behind: ReadonlyArray<readonly [string, string]>;
+      readonly feed: ConePatchFeedPort;
+    }>,
+  ): Promise<Progress | ConeObstruction> {
+    let progress = startOf(batch.basis);
+    for (const [writerId, tipSha] of batch.behind) {
+      const next = await this.#foldWriter(session, progress, { writerId, tipSha, feed: batch.feed });
       if (next instanceof ConeObstruction) {
         return next;
       }
@@ -198,10 +254,10 @@ export default class ConeIngest {
   async #foldWriter(
     session: ConeFoldSession,
     progress: Progress,
-    writer: { readonly writerId: string; readonly tipSha: string },
+    writer: { readonly writerId: string; readonly tipSha: string; readonly feed: ConePatchFeedPort },
   ): Promise<Progress | ConeObstruction> {
     const fromSha = foldedSha(progress.frontier, writer.writerId);
-    const range = await this.#feed.patchesAfter(this.#scope.head.lane, writer.writerId, { fromSha, toSha: writer.tipSha });
+    const range = await writer.feed.patchesAfter(this.#scope.head.lane, writer.writerId, { fromSha, toSha: writer.tipSha });
     if (range instanceof ConeWriterDivergedObstruction) {
       return range;
     }
@@ -229,9 +285,9 @@ export default class ConeIngest {
     return progress;
   }
 
-  #session(basis: ConeBasis): ConeFoldSession {
+  #session(basis: ConeBasis, feed: ConePatchFeedPort): ConeFoldSession {
     return new ConeFoldSession({ store: this.#store, root: basis.root, from: basis.frontier,
-      source: { feed: this.#feed, lane: this.#scope.head.lane }, admission: this.#admission, directory: this.#directory });
+      source: { feed, lane: this.#scope.head.lane }, admission: this.#admission, directory: this.#directory });
   }
 
   async #publish(run: {
@@ -266,4 +322,9 @@ function writersBehind(frontier: ConeFrontier, tips: ReadonlyMap<string, string>
 
 function resolveDirectoryLayout(layout: SelectionDirectoryLayout | undefined): SelectionDirectoryLayout {
   return layout ?? SelectionDirectoryLayout.CURRENT;
+}
+
+/** True when `frontier` folded a writer chain no longer present in `tips`. */
+function hasRemovedWriter(frontier: ConeFrontier, tips: ReadonlyMap<string, string>): boolean {
+  return frontier.entries().some(([writerId]) => !tips.has(writerId));
 }

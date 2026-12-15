@@ -282,3 +282,13 @@ export function boundRaces(core: ObservationReceiptCore): string {
   const start = text.indexOf('"races":');
   return start === -1 ? 'no races bound' : text.slice(start + '"races":'.length, text.indexOf(',"version":', start));
 }
+
+/** Seeds a stored strand at the current frontier using the existing strand producer. */
+export async function storedStrand(path: string, name: string): Promise<string> {
+  return await withReader(path, async host => (await host.createStrand({ strandId: name })).strandId);
+}
+
+/** Runs a strand management operation on the fixture repository. */
+export async function withStrandHost<T>(path: string, run: (host: RuntimeHostProduct) => Promise<T>): Promise<T> {
+  return await withReader(path, run);
+}

@@ -19,18 +19,21 @@ export class CheckpointNodePropertyFact extends CheckpointBasisFact {
   readonly nodeId: string;
   readonly key: string;
   readonly value: PropValue;
+  readonly cleared: boolean;
   readonly eventId: EventId;
 
   constructor(options: {
     readonly nodeId: string;
     readonly key: string;
     readonly value: PropValue;
+    readonly cleared?: boolean;
     readonly eventId: EventId;
   }) {
     super();
     this.nodeId = validateText(options.nodeId, 'nodeId');
     this.key = validateText(options.key, 'key');
     this.value = validatePropValue(options.value);
+    this.cleared = options.cleared === true;
     this.eventId = validateEventId(options.eventId);
     Object.freeze(this);
   }

@@ -32,7 +32,11 @@ import SelectionDirectoryBranch from '../../domain/retained/SelectionDirectoryBr
 import SelectionDirectoryBucket from '../../domain/retained/SelectionDirectoryBucket.ts';
 
 const EVENT_WIRE = z.tuple([z.number(), z.string(), z.string(), z.number()]).nullable();
-const PROPS_WIRE = z.array(z.tuple([z.string(), EVENT_WIRE, z.unknown()]));
+const PROP_WIRE = z.union([
+  z.tuple([z.string(), EVENT_WIRE, z.unknown()]),
+  z.tuple([z.string(), EVENT_WIRE]),
+]);
+const PROPS_WIRE = z.array(PROP_WIRE);
 const NODE_WIRE = z.object({
   kind: z.literal('node'), id: z.string(), adds: z.array(z.string()), tombs: z.array(z.string()),
   birth: EVENT_WIRE, clear: EVENT_WIRE, props: PROPS_WIRE,
@@ -70,7 +74,7 @@ type EventWire = z.infer<typeof EVENT_WIRE>;
 type OriginWire = z.infer<typeof ORIGIN_WIRE>;
 type AdmissionIndexRecord = ConeAdmissionTally | ConeAdmissionRecord | ConeUnprovenAdmissionRecord;
 type PropsWire = z.infer<typeof PROPS_WIRE>;
-type PropsEncoded = Array<[string, EventWire, PropValue]>;
+type PropsEncoded = Array<[string, EventWire, PropValue] | [string, EventWire]>;
 
 /**
  * CBOR codec for cone records. Encoding is deterministic: sets, registers
@@ -292,7 +296,11 @@ function decodeEvent(wire: EventWire): EventId | null {
 
 function encodeProps(props: ReadonlyMap<string, LWWRegister<PropValue>>): PropsEncoded {
   return [...props].sort(([left], [right]) => compareStrings(left, right))
-    .map(([key, register]): [string, EventWire, PropValue] => [key, encodeRegisterEvent(register), register.value]);
+    .map(([key, register]): [string, EventWire, PropValue] | [string, EventWire] => (
+      register.cleared
+        ? [key, encodeRegisterEvent(register)]
+        : [key, encodeRegisterEvent(register), register.value]
+    ));
 }
 
 function encodeRegisterEvent(register: LWWRegister<PropValue>): EventWire {
@@ -301,10 +309,19 @@ function encodeRegisterEvent(register: LWWRegister<PropValue>): EventWire {
 
 function decodeProps(wire: PropsWire): Map<string, LWWRegister<PropValue>> {
   const props = new Map<string, LWWRegister<PropValue>>();
-  for (const [key, eventWire, value] of wire) {
+  for (const entry of wire) {
+    const [key, eventWire] = entry;
     const event = decodeEvent(eventWire);
-    if (event === null || !isPropValue(value)) {
-      throw corrupt('has a property register without an event or with an unsupported value');
+    if (event === null) {
+      throw corrupt('has a property register without an event');
+    }
+    if (entry.length === 2) {
+      props.set(key, LWWRegister.clear<PropValue>(event));
+      continue;
+    }
+    const value = entry[2];
+    if (!isPropValue(value)) {
+      throw corrupt('has a property register with an unsupported value');
     }
     props.set(key, new LWWRegister<PropValue>(event, value));
   }

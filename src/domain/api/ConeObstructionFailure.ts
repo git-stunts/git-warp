@@ -4,6 +4,13 @@ import type ConeObstruction from '../services/cone/ConeObstruction.ts';
 import ConeOwnedReferenceObstruction from '../services/cone/ConeOwnedReferenceObstruction.ts';
 import ConeRecoveryObstruction from '../services/cone/ConeRecoveryObstruction.ts';
 import ConeSharedDotObstruction from '../services/cone/ConeSharedDotObstruction.ts';
+import ConeWriterDeletedObstruction, { E_WRITER_REF_DELETED } from '../services/cone/ConeWriterDeletedObstruction.ts';
+import ConeDotPageUnavailableObstruction, {
+  E_CONE_DOT_PAGE_UNAVAILABLE,
+} from '../services/cone/recovery/ConeDotPageUnavailableObstruction.ts';
+import HistoricalPatchUnavailableObstruction, {
+  E_HISTORICAL_PATCH_UNAVAILABLE,
+} from '../services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
 import type { RepairHint } from './ReceiptSupport.ts';
 
 /** How a public receipt reports a lane whose cone basis could not advance (#1039). */
@@ -46,6 +53,30 @@ const WRITER_DIVERGED: ConeObstructionFailure = Object.freeze({
   repairHints: Object.freeze([Object.freeze({
     code: 'rebuild_cone_basis',
     message: 'A writer chain no longer extends what this clone folded; delete the clone-local cone head ref of the lane so it refolds from the writer chains, then retry.',
+  })]),
+});
+
+const WRITER_DELETED: ConeObstructionFailure = Object.freeze({
+  outcome: 'obstructed',
+  reason: E_WRITER_REF_DELETED,
+  repairHints: Object.freeze([Object.freeze({
+    code: 'restore_deleted_writer_ref',
+    message: 'A writer ref covered by this lane vanished from the live namespace; restore the missing writer ref or run an explicit verified rebuild before retrying.',
+  })]),
+});
+
+const HISTORICAL_PATCH_UNAVAILABLE: ConeObstructionFailure = Object.freeze({
+  outcome: 'obstructed',
+  reason: E_HISTORICAL_PATCH_UNAVAILABLE,
+  repairHints: RECOVERY.repairHints,
+});
+
+const DOT_PAGE_UNAVAILABLE: ConeObstructionFailure = Object.freeze({
+  outcome: 'obstructed',
+  reason: E_CONE_DOT_PAGE_UNAVAILABLE,
+  repairHints: Object.freeze([Object.freeze({
+    code: 'restore_cone_dot_pages',
+    message: 'Required ConeDotPage records are unavailable; restore retained cone objects or rebuild from authoritative writer chains, then retry.',
   })]),
 });
 
@@ -95,6 +126,19 @@ export function coneObstructionFailure(obstruction: ConeObstruction): ConeObstru
 
 /** The receipt fields of an obstruction of the lane's history or of the race to publish. */
 function historyFailure(obstruction: ConeObstruction): ConeObstructionFailure {
+  if (obstruction instanceof ConeWriterDeletedObstruction) {
+    return WRITER_DELETED;
+  }
+  if (obstruction instanceof ConeDotPageUnavailableObstruction) {
+    return DOT_PAGE_UNAVAILABLE;
+  }
+  if (obstruction instanceof HistoricalPatchUnavailableObstruction) {
+    return HISTORICAL_PATCH_UNAVAILABLE;
+  }
+  return recoveryOrContentionFailure(obstruction);
+}
+
+function recoveryOrContentionFailure(obstruction: ConeObstruction): ConeObstructionFailure {
   if (obstruction instanceof ConeRecoveryObstruction) {
     return RECOVERY;
   }

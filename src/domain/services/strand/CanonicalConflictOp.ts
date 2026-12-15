@@ -17,6 +17,7 @@ import EdgeRemove from '../../types/ops/EdgeRemove.ts';
 import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodePropSet from '../../types/ops/NodePropSet.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
+import PropertyClear from '../../types/ops/PropertyClear.ts';
 import type { CanonicalPatchOp, PatchOp } from '../../types/ops/unions.ts';
 import ConflictOpAnchor, { receiptNameForRawType } from './ConflictOpAnchor.ts';
 
@@ -29,6 +30,7 @@ type CanonicalConflictOpClass =
   | typeof EdgeRemove
   | typeof NodePropSet
   | typeof EdgePropSet
+  | typeof PropertyClear
   | typeof BlobValue
   | typeof ReferenceAttach;
 
@@ -39,6 +41,7 @@ const CANONICAL_CONFLICT_OP_CLASSES: readonly CanonicalConflictOpClass[] = Objec
   EdgeRemove,
   NodePropSet,
   EdgePropSet,
+  PropertyClear,
   BlobValue,
   ReferenceAttach,
 ]);

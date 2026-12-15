@@ -87,6 +87,94 @@ async function pathOf(plumbing: Plumbing, root: ConeRoot, key: ConeRecordKey): P
 }
 
 describe('GitConeRecordStoreAdapter', () => {
+  it('walks one witness family and completes an absent family without opening a blob', async () => {
+    const { store, history } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('a')]);
+    const blobs = vi.spyOn(history, 'readBlob');
+    const charge = vi.fn(() => true);
+    expect(await store.walkFamily(ConeRoot.empty(), 'node', charge).next()).toEqual({ done: true, value: 'complete' });
+    expect(charge).not.toHaveBeenCalled();
+    expect(await store.walkFamily(root, 'edge', charge).next()).toEqual({ done: true, value: 'complete' });
+    expect(blobs).not.toHaveBeenCalled();
+    const nodes = store.walkFamily(root, 'node', charge);
+    expect(await nodes.next()).toEqual({ done: false, value: node('a') });
+    expect(await nodes.next()).toEqual({ done: true, value: 'complete' });
+    expect(blobs).toHaveBeenCalledOnce();
+  });
+
+  it.each([0, 1, 2])('stops the witness walk before the first uncharged read with %i units', async allowance => {
+    const { store, history } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('a')]);
+    const trees = vi.spyOn(history, 'readTreeObjectEntries');
+    const blobs = vi.spyOn(history, 'readBlob');
+    let spent = 0;
+    const walk = store.walkFamily(root, 'node', () => spent++ < allowance);
+    expect(await walk.next()).toEqual({ done: true, value: 'exhausted' });
+    expect(trees).toHaveBeenCalledTimes(allowance);
+    expect(blobs).not.toHaveBeenCalled();
+  });
+
+  it.each(['family', 'route'])('refuses a real record stored at the wrong witness %s', async mismatch => {
+    const { store, history, plumbing } = await fixture();
+    const original = await store.writeRecords(ConeRoot.empty(), [node('a')]);
+    const blob = (await plumbing.execute({ args: ['rev-parse', original.revision() + ':' + await pathOf(plumbing, original, node('a').key())] })).trim();
+    const route = node(mismatch === 'route' ? 'b' : 'a').key().route;
+    const directory = await history.writeTree([`100644 blob ${blob}\t${route}`]);
+    const family = mismatch === 'family' ? 'edge' : 'node';
+    const root = ConeRoot.at(await history.writeTree([`040000 tree ${directory}\t${family === 'edge' ? 'e' : 'n'}`]));
+    await expect(store.walkFamily(root, family, () => true).next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
+  });
+
+  it('releases only the requesting inventory session ref when two sessions pin the same root', async () => {
+    const { plumbing, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('item')]);
+    const listPins = () => plumbing.execute({ args: ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/warp-local/read-sessions'] });
+    const releaseFirst = await store.pinReadRoot(root);
+    const first = (await listPins()).trim();
+    expect(first).toMatch(new RegExp(`^refs/warp-local/read-sessions/[0-9a-f]{32} ${root.revision()}$`));
+    const releaseSecond = await store.pinReadRoot(root);
+    const both = (await listPins()).trim().split('\n');
+    expect(both).toHaveLength(2);
+    await releaseFirst();
+    expect((await listPins()).trim().split('\n')).toEqual(both.filter(entry => entry !== first));
+    await releaseSecond();
+    expect((await listPins()).trim()).toBe('');
+  });
+
+  it('confirms release after Git deletes the inventory pin but its acknowledgement is lost', async () => {
+    const { history, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('item')]);
+    const release = await store.pinReadRoot(root);
+    const execute = history.plumbing.execute.bind(history.plumbing);
+    vi.spyOn(history.plumbing, 'execute').mockImplementationOnce(async options => {
+      await execute(options);
+      throw new Error('deletion acknowledgement lost');
+    });
+    await expect(release()).resolves.toBeUndefined();
+    await expect(release()).resolves.toBeUndefined();
+  });
+
+  it('preserves the new target if an inventory pin changes before release', async () => {
+    const { plumbing, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('first')]);
+    const other = await store.writeRecords(ConeRoot.empty(), [node('second')]);
+    const release = await store.pinReadRoot(root);
+    const ref = (await plumbing.execute({ args: ['for-each-ref', '--format=%(refname)', 'refs/warp-local/read-sessions'] })).trim();
+    await plumbing.execute({ args: ['update-ref', ref, other.revision(), root.revision()] });
+    await expect(release()).rejects.toThrow();
+    expect((await plumbing.execute({ args: ['rev-parse', ref] })).trim()).toBe(other.revision());
+  });
+
+  it('preserves the original deletion error if checking the inventory pin also fails', async () => {
+    const { history, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('first')]);
+    const release = await store.pinReadRoot(root);
+    const defect = new Error('failed to delete the inventory pin');
+    vi.spyOn(history.plumbing, 'execute').mockRejectedValueOnce(defect);
+    vi.spyOn(history, 'readRef').mockRejectedValueOnce(new Error('cannot check the ref'));
+    await expect(release()).rejects.toBe(defect);
+  });
+
   it('writes records into family tries keyed by route and reads them back', async () => {
     const { plumbing, store } = await fixture();
     const edge = ConeEdgeRecord.empty(encodeEdgeKey('a', 'b', 'l'));
@@ -227,6 +315,45 @@ describe('GitConeRecordStoreAdapter', () => {
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
   });
 
+  it('refuses a pre-admission layout on live, retained, and strand cone bases before reading records', async () => {
+    const { history, store } = await fixture();
+    const current = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    const entries = await history.readTreeObjectEntries(current?.revision ?? '');
+    const frontierEntry = entries.find((entry) => entry.name === 'frontier');
+    const preAdmissionLayout = CONE_TRIE_LAYOUT.replace(/admission [^\n]+\n$/u, '');
+    expect(preAdmissionLayout).not.toBe(CONE_TRIE_LAYOUT);
+    const legacyLayoutBlob = await history.writeBlob(preAdmissionLayout);
+    const legacyBasisTree = await history.writeTree([
+      `100644 blob ${frontierEntry?.oid ?? ''}\tfrontier`,
+      `100644 blob ${legacyLayoutBlob}\tlayout`,
+    ]);
+    await history.updateRef(HEAD, legacyBasisTree);
+    const strandId = 'a'.repeat(64);
+    const strandBase = ConeBasisHead.forStrandBase(LANE, strandId);
+    const strandHead = ConeBasisHead.forStrand(LANE, strandId);
+    await history.updateRef(strandBase.ref(), legacyBasisTree);
+    await history.updateRef(strandHead.ref(), legacyBasisTree);
+    const retainedEntries = await history.writeTree([`040000 tree ${legacyBasisTree}\t000000000001-${legacyBasisTree}`]);
+    await history.updateRef(`refs/warp/${LANE}/cone/retained`, await history.writeTree([`040000 tree ${retainedEntries}\tr`]));
+
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    await expect(store.readBasis(strandBase)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    await expect(store.readBasis(strandHead)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+    await expect(store.readRetainedBases(LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+
+    // BP-F-2 (#1484 R-33): hasRetainedRevision checks retained entry OIDs without decoding pre-epoch basis trees.
+    if (current === null) { throw new Error('expected published basis'); }
+    await store.retainBasis(LANE, current);
+    expect(await store.hasRetainedRevision(LANE, current.revision)).toBe(true);
+    expect(await store.hasRetainedRevision(LANE, '0'.repeat(40))).toBe(false);
+    expect(await store.hasRetainedRevision('other-lane', current.revision)).toBe(false);
+    await expect(store.readRetainedBases(LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
+
+    // BP-F-1 (R-34): Non-tree OID (blob) at cone/retained throws ConeRecordError(E_CONE_RECORD_CORRUPT), not CasError(TREE_PARSE_ERROR).
+    const blobOid = await history.writeBlob('not-a-tree');
+    await history.updateRef(`refs/warp/${LANE}/cone/retained`, blobOid);
+    await expect(store.hasRetainedRevision(LANE, current.revision)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
+  });
   it('refuses heads of an unknown layout or without a frontier, and surfaces ref failures', async () => {
     const { history, store } = await fixture();
     const failure = vi.spyOn(history, 'compareAndSwapRef').mockRejectedValueOnce(locked());
@@ -510,6 +637,24 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
   function pruneNow(directory: string): void {
     execFileSync('git', ['gc', '--prune=now', '--quiet'], { cwd: directory });
   }
+
+  it('reports a captured records tree pruned before its inventory pin is created', async () => {
+    const { directory, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('pruned')]);
+    pruneNow(directory);
+    await expect(store.pinReadRoot(root)).rejects.toMatchObject({
+      code: 'E_CONE_STORE_UNAVAILABLE',
+      cause: { code: PersistenceError.E_MISSING_OBJECT, context: { oid: root.revision() } },
+    });
+  });
+
+  it('preserves the original pin failure when its records tree still exists', async () => {
+    const { history, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('present')]);
+    const defect = new TypeError('pin transaction rejected');
+    vi.spyOn(history, 'compareAndSwapRef').mockRejectedValueOnce(defect);
+    await expect(store.pinReadRoot(root)).rejects.toBe(defect);
+  });
 
   it('reports a basis tree that Git removed before the head named it as an unavailable store, and writes it again next time', async () => {
     const { directory, history, store } = await fixture();

@@ -1,4 +1,4 @@
-| Retention evicted the final outcome, because the later final outcomes of this graph in this clone reached 4,096, or needed more than the 256 MiB byte budget. Or# Operations
+# Operations
 
 Use this page when maintaining or diagnosing a Runtime repository. For
 application code, start with [Getting started](../topics/getting-started.md).
@@ -355,6 +355,27 @@ later than it would be otherwise.
 git-maintenance(1) advises against enabling both its `loose-objects` and
 `gc` tasks; that caution is about maintenance's own tasks.
 
+### Git GC maintenance envelope
+
+Frontier-relative cone derivations and incremental coverage extension
+([#1483](https://github.com/git-stunts/git-warp/issues/1483)) define two
+supported garbage-collection modes:
+
+| Mode | Command | Concurrency | Retention mechanism |
+| --- | --- | --- | --- |
+| Grace-window GC (supported with positive cutoff) | `git gc --cruft --prune=2.weeks.ago` (explicit positive grace cutoff; any configured `gc.pruneExpire` must be positive, never `now`) | Disable automatic GC (`git config gc.auto 0` and `git config maintenance.auto false`), pause or unregister scheduled Git maintenance for the repository (`git maintenance unregister` or `git config maintenance.gc.enabled false`), pause any external scheduled GC/repack jobs for the repository, and wait for any already-running collector (`git gc`, `git repack`, or `git maintenance`) to finish before starting a cone head rebuild, frontier derivation, or coverage extension. Schedule manual GC only when no `git-warp` process is writing and no cone head rebuild, frontier derivation, or coverage extension is running (concurrent GC is unsupported because pruning an unreachable child of a grafted tree can leave a dangling ref without failing `update-ref`); safe alongside reads. | `#1127` nonce staging commits protect newly built cone trees after `fast-import` completes until a ref anchors them (if a ref update fails because the target top-level object is missing, it surfaces as retryable `ConeStoreUnavailableError`); live refs (`refs/warp/<graph>/cone/head`, `refs/warp/<graph>/checkpoints/head`, `refs/warp-local/<graph>/basis-archive/*`, `refs/warp/<graph>/cone/derivations/*`, `refs/warp/<graph>/cone/retained`, and `refs/warp/<graph>/writers/*`) anchor all retained basis trees, persisted `ConeDotPage` records, and historical resurrection patches. |
+| Zero-grace GC (offline exclusive window) | `git gc --prune=now` | Requires an offline exclusive maintenance window with every writer, reader, and derivation/extension stopped. | Removes every unreachable object immediately, including in-flight unanchored staging trees or unpinned fast-import objects. |
+
+Incremental coverage extension (`extendCoverage`) over a derivation whose
+concurrent register set overflowed (`overflow > 0`) requires every historical
+patch commit referenced by `ConeEvictedMember` sets to stay reachable from the
+writer chains, and exact dot-membership verification requires every persisted
+`ConeDotPage` blob in the basis root to stay readable. If a pruned or sparse
+object store lacks either record, extension fails closed with
+`E_HISTORICAL_PATCH_UNAVAILABLE`, `E_CONE_DOT_PAGE_UNAVAILABLE`, or
+`ConeStoreUnavailableError` without mutating or corrupting the prior verified
+derivation.
+
 ### Measured cost
 
 These figures were measured in Docker on a fresh repository, with git-cas
@@ -413,19 +434,19 @@ collection rule on this page was decided on 2026-11-08 under the maintainer's
 delegation; the read retention rule was decided by the maintainer on
 2026-11-06. Both are recorded on #1080.
 
-### Ref growth and write latency at 1,000 writes
+### Ref growth and write latency (1,000-write baseline and 100,000-write measurement)
 
-Measured on 2026-12-04 in Docker
-([#1077](https://github.com/git-stunts/git-warp/issues/1077)): one writer, one
-node per write, no GC. The image was the test image from
-`docker/Dockerfile.node22-slim` (Node v22.23.5, Git 2.39.5, linux arm64).
-Other agents shared the host. The command was:
+#### 1,000-write no-GC baseline ([#1077](https://github.com/git-stunts/git-warp/issues/1077))
+
+Measured on 2026-12-04 in Docker: one writer, one node per write, no GC. The
+image was the test image from `docker/Dockerfile.node22-slim` (Node v22.23.5,
+Git 2.39.5, linux arm64). Other agents shared the host. The command was:
 
 ```bash
 bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=1000 npx vitest run test/benchmark/WarpWriteRefGrowth.benchmark.ts'
 ```
 
-| Measured at 1,000 writes | Value |
+| Measured at 1,000 writes (no GC) | Value |
 | --- | --- |
 | Refs under `refs/cas/reservation-custody/warp` | 1,000: exactly 1 permanent ref for each write |
 | Other refs | 6, and the count does not grow |
@@ -433,15 +454,38 @@ bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=1000 npx vitest
 | Write latency, writes 101 to 1,000 | mean 818.9 ms, p50 680.4 ms, p99 3,019.7 ms |
 | Custody transitions in that mean | 267.2 ms (`reserve` 31.6, `prepare` 72.3, `arm` 62.3, `settle` 101.0) |
 
-The following figures are a linear extrapolation of that sample, not a
-measurement: 100,006 refs at 100,000 writes; about 25 GiB of loose objects
-with no GC; under 1 GiB with `git gc --prune=now` every 1,000 writes; and about
-23 hours of writing. The maintainer accepted this sample and its extrapolation
-for #1077 on 2026-12-04. The 100,000-write measurement is
-[#1320](https://github.com/git-stunts/git-warp/issues/1320), and the latency
-investigation is [#1321](https://github.com/git-stunts/git-warp/issues/1321).
-PR #1071 measured 190 to 225 ms for each write. Nobody has shown that its
-environment matches the one above, so do not compare the two figures directly.
+#### 100,000-write measurement with periodic `git gc --prune=now` ([#1320](https://github.com/git-stunts/git-warp/issues/1320))
+
+Measured on 2026-12-13 in Docker (`git-warp-deps:1abf875d2e7f58db`, linux arm64,
+revision `9563ccb61`, Apple M5 16 GiB host under exclusive `host/heavy-work`
+lock): one sequential writer, one node per write. Setting
+`WARP_WRITE_GROWTH_REPACK_EVERY=1000` runs `git gc --prune=now --quiet` every
+1,000 writes (which also packs refs; safe in the benchmark only because a
+single sequential process writes with no write in flight). The command was:
+
+```bash
+bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=100000 WARP_WRITE_GROWTH_REPACK_EVERY=1000 WARP_WRITE_GROWTH_TIMEOUT_MS=172800000 npx vitest run test/benchmark/WarpWriteRefGrowth.benchmark.ts'
+```
+
+| Measured at 100,000 writes (`git gc --prune=now` every 1,000) | Value |
+| --- | --- |
+| Total duration | 39,680.6 s (11 h 01 m 21 s) |
+| Refs under `refs/cas/reservation-custody/warp` | 100,000: exactly 1 permanent ref for each write |
+| Other refs | 6 (`reservations/warp`, `write-outcomes`, `allocation`, `cone`, `substrate-version`, `writers`), constant |
+| Packed objects and packs | 3,703,766 packed objects in 1 pack (`0` loose objects after GC), about 37.0 objects and 6.15 KiB packed per write |
+| Peak repository object bytes (`peakKiB`) | 614,754 KiB (600.3 MiB), inside the 4 GiB project budget |
+| Write latency, writes 10,001 to 90,000 (10k windows) | mean 234.1 to 265.6 ms, p50 227.8 to 261.1 ms, p99 322.1 to 590.7 ms |
+| Write latency, writes 90,001 to 100,000 | mean 302.8 ms, p50 263.9 ms, p99 838.7 ms |
+| Custody transitions in writes 90,001 to 100,000 mean | 104.9 ms (`reserve` 12.0, `prepare` 28.9, `arm` 24.9, `settle` 39.1); `rest` 197.9 ms |
+
+Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares
+remained stable (`rest` 65.4% to 66.1%, `settle` 12.7% to 12.9%, `prepare` 9.2%
+to 9.5%, `arm` 8.1% to 8.2%, `reserve` 3.8% to 4.0%). All 14 measured sample
+lines are recorded on [#1320](https://github.com/git-stunts/git-warp/issues/1320),
+and deeper latency diagnosis is tracked in
+[#1321](https://github.com/git-stunts/git-warp/issues/1321). PR #1071 measured
+190 to 225 ms for each write in an earlier environment; do not compare those
+figures directly.
 
 ### How long `reconcile` keeps an answer
 
@@ -708,6 +752,16 @@ the layout-8 manifest gives `E_RETAINED_MANIFEST_MISMATCH`. After checking the
 replayed history, make a new pin to the same ordinal under the layout-8
 manifest. See [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
 
+### Frontier-relative cone recovery, `E_DERIVED_BASIS_REBUILD_REQUIRED`, and current/historical read costs
+
+Pre-epoch Layout-8 cone bases (`cone/head`, `cone/retained`, strand cone heads), checkpoints, materializations, and snapshot-cache entries that predate `add-dot-ownership/1` fail closed with `E_DERIVED_BASIS_REBUILD_REQUIRED` before reading protected derived records ([#1132](https://github.com/git-stunts/git-warp/issues/1132), [#1478](https://github.com/git-stunts/git-warp/issues/1478)–[#1484](https://github.com/git-stunts/git-warp/issues/1484)). Unsupported older cone layouts (such as Layout 6 and Layout 7) fail closed with `E_CONE_LAYOUT_UNSUPPORTED` (see [A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`](#a-cone-write-refuses-with-e_cone_layout_unsupported) for the archive-first Layout-7 lane-head recovery transaction). Rebuild obsolete pre-epoch checkpoints via `git warp repair --repo <repo> --lane <graph> --action materialization` ([Prepare a bounded basis](#prepare-a-bounded-basis), `GitCheckpointRebuild`). No CLI command or public package-entrypoint API exposes internal cone-derivation services yet (pending [#1052](https://github.com/git-stunts/git-warp/issues/1052)); to recover a clone holding unreleased pre-epoch cone refs today, archive the prior derived refs and rebuild the lane head from authoritative writer history (as in [A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`](#a-cone-write-refuses-with-e_cone_layout_unsupported), re-pinning any pins that refuse with `E_RETAINED_MANIFEST_MISMATCH`). Internally, the recovery substrate enforces five invariants:
+
+- **Immutable frontier-relative derivation (`refs/warp/<graph>/cone/derivations/<id>`):** `FrontierDerivationService` validates `[0..H]` from genesis (ignoring unverified checkpoints), anchors the derived tree under `refs/warp/<graph>/cone/derivations/<id>`, and extends `H -> H'` boundedly over uncovered writer deltas without holding native OS writer locks.
+- **Archive-first single-ref CAS promotion:** `GitConeDerivationPromoter` archives the prior `cone/head` under `refs/warp-local/<graph>/basis-archive/*` (while `refs/warp/<graph>/cone/retained` keeps bounded captured bases) before updating `cone/head` in one atomic compare-and-swap. Over a verified existing `cone/head`, dominated (`H < H_current`) and incomparable (`H || H_current`) candidates are refused without regressing `cone/head` (resolve incomparable frontiers by extending a witnessed derivation at `H_current` to the join target `H_current ⊔ H`); when the existing head is pre-epoch (`E_DERIVED_BASIS_REBUILD_REQUIRED`), the promoter treats that admission failure as an absent verified basis, archives the pre-epoch ref, and publishes the verified candidate via CAS without frontier comparison against the unverified head.
+- **Current-read bracketing and noninterfering retry budgets:** Current Optic reads enumerate `refs/warp/<graph>/writers/*` strictly (refusing nested or malformed refs with `E_INVALID_WRITER_REF_NAMESPACE`), enforce two-pass monotone bracketing (`T_1 === T_2`), and refuse vanished writer refs with `E_WRITER_REF_DELETED`. Retries and incremental extensions share one cumulative `AcquisitionAndExtensionGuard` budget that stays completely isolated from `OpticReceipt.records` and `OpticReceipt.bytes`, preserving observer-relative noninterference.
+- **Declared `O(1)` retained historical reads:** Historical reads by retained `Coordinate` or `derivationId` resolve directly from retained cone objects in `O(1)` without running `for-each-ref` or falling back to `[0..H]` replay. Raw lane-revision lookups (`target.kind === 'revision'`) verify lane provenance by scanning `refs/warp/<graph>/cone/` (`O(|cone refs|)` via `for-each-ref`) without falling back to `[0..H]` replay. Missing, evicted, or unproven historical bases fail closed with `E_HISTORICAL_BASIS_UNAVAILABLE` and zero charges.
+- **GC envelope and Layout-8 cutover:** Keep all derivation, archive, and retained refs inside the [Git GC maintenance envelope](#git-gc-maintenance-envelope). Layout 8 ([#1347](https://github.com/git-stunts/git-warp/issues/1347), with whole-basis witness persistence tracked in [#1501](https://github.com/git-stunts/git-warp/issues/1501)) rebuilds unsupported older cone layouts in a single deterministic genesis derivation pass without mutating writer refs.
+
 ### A cone write or read reports `cone_directory_capacity`
 
 The fold found a selection-directory record that would exceed a codec limit.
@@ -781,5 +835,3 @@ a small smoke operation rather than the full `npm run test:deno` matrix.
 - [Git substrate](../topics/git-substrate.md)
 - [Troubleshooting](../topics/troubleshooting.md)
 - [v18-to-v19 migration](../migrations/v19/README.md)
-
-See also: [Session-event consumer conformance](session-event-conformance.md).

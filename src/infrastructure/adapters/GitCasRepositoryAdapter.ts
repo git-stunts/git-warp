@@ -6,10 +6,17 @@ import ContentAddressableStore, {
   type PublicationCapability,
   type ReservationCapability,
 } from '@git-stunts/git-cas';
+import {
+  buildConeDerivationsPrefix,
+  buildConeHeadRef,
+  buildConeRetainedRef,
+  buildLaneConePrefix,
+} from '../../domain/utils/ConeRefLayout.ts';
 import type AssetStoragePort from '../../ports/AssetStoragePort.ts';
 import type ClockPort from '../../ports/ClockPort.ts';
 import type CryptoPort from '../../ports/CryptoPort.ts';
 import type LoggerPort from '../../ports/LoggerPort.ts';
+import type RandomPort from '../../ports/RandomPort.ts';
 import type RuntimeStorageProviderPort from '../../ports/RuntimeStorageProviderPort.ts';
 import type {
   RuntimeStorageRequest,
@@ -43,6 +50,18 @@ import GitAllocationFloorStoreAdapter from './GitAllocationFloorStoreAdapter.ts'
 import GitMigrationProvenanceAdapter from './GitMigrationProvenanceAdapter.ts';
 import GitDotRepairStoreAdapter from './GitDotRepairStoreAdapter.ts';
 import SubstrateVersionGate from './SubstrateVersionGate.ts';
+import FrontierDerivationService from '../../domain/services/cone/recovery/FrontierDerivationService.ts';
+import HistoricalBasisResolver, {
+  type HistoricalBasisCustody,
+} from '../../domain/services/cone/recovery/HistoricalBasisResolver.ts';
+import HistoricalConeReadExecutor, {
+  type HistoricalConeReadExecutorOptions,
+} from '../../domain/services/read/HistoricalConeReadExecutor.ts';
+import type WarpAccessPort from '../../ports/WarpAccessPort.ts';
+import GitBasisRefPublication from './GitBasisRefPublication.ts';
+import GitConeDerivationPromoter from './GitConeDerivationPromoter.ts';
+import GitConePatchFeedAdapter from './GitConePatchFeedAdapter.ts';
+import GitConeRecordStoreAdapter from './GitConeRecordStoreAdapter.ts';
 import { LOCAL_REF_PREFIX } from '../../domain/utils/LocalRefLayout.ts';
 import { REF_PREFIX } from '../../domain/utils/RefLayout.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from './TrailerCommitMessageCodecAdapter.ts';
@@ -105,8 +124,11 @@ export type GitCasRepositoryAdapterOptions = {
 /** Repository-scoped adapter for every git-cas-backed WARP service. */
 /** Runtime storage services with the concrete adapters a substrate migration reads through. */
 export type MigrationStorageServices = RuntimeStorageServices & {
+  readonly materializations: GitCasMaterializationStoreAdapter;
+  readonly checkpoints: CborCheckpointStoreAdapter;
   readonly strands: GitCasStrandStoreAdapter;
   readonly allocationFloors: GitAllocationFloorStoreAdapter;
+  readonly patchJournal: CborPatchJournalAdapter;
 };
 
 export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPort {
@@ -164,6 +186,86 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
   createMigrationStorageServices(request: RuntimeStorageRequest): MigrationStorageServices {
     this._assertOpen();
     return this._createServices(request);
+  }
+
+  /** Opens persistence for an explicit rebuild without loading a saved basis into RuntimeHost. */
+  async createBasisRebuildServices(request: RuntimeStorageRequest): Promise<MigrationStorageServices> {
+    this._assertOpen();
+    await this._substrateVersionGate.ensure(request.timelineName);
+    return this._createServices(request);
+  }
+
+  /** Opens frontier-relative derivation, strict dominance promotion, and O(1) historical read services for a lane (#1479, #1484). */
+  async createConeDerivationServices(
+    request: RuntimeStorageRequest & { readonly random: RandomPort; readonly custody?: HistoricalBasisCustody },
+  ): Promise<Readonly<{
+    readonly derivation: FrontierDerivationService;
+    readonly promoter: GitConeDerivationPromoter;
+    readonly store: GitConeRecordStoreAdapter;
+    readonly feed: GitConePatchFeedAdapter;
+    readonly historicalBasis: HistoricalBasisResolver;
+    readonly openHistoricalReader: (access: Pick<WarpAccessPort, 'authorizeRead'>, options?: Pick<HistoricalConeReadExecutorOptions, 'createId' | 'openContent'>) => HistoricalConeReadExecutor;
+  }>> {
+    this._assertOpen();
+    await this._substrateVersionGate.ensure(request.timelineName);
+    const services = this._createServices(request);
+    const store = new GitConeRecordStoreAdapter({ history: this._history, codec: request.codec, random: request.random });
+    const feed = new GitConePatchFeedAdapter({
+      history: this._history, journal: services.patchJournal, commitMessageCodec: request.commitMessageCodec,
+    });
+    const derivation = new FrontierDerivationService({
+      lane: request.timelineName, store, feed,
+      anchorDerivation: async (id, stored) => await store.anchorDerivation(request.timelineName, id, stored),
+    });
+    const promoter = new GitConeDerivationPromoter({
+      history: this._history, store, checkpoints: services.checkpoints,
+      publication: new GitBasisRefPublication(this._history),
+    });
+    const historical = this._historicalConeServices(request.timelineName, store, request.custody);
+    return Object.freeze({ derivation, promoter, store, feed, ...historical });
+  }
+
+  private _historicalConeServices(
+    lane: string,
+    store: GitConeRecordStoreAdapter,
+    custody?: HistoricalBasisCustody,
+  ): Readonly<{
+    readonly historicalBasis: HistoricalBasisResolver;
+    readonly openHistoricalReader: (
+      access: Pick<WarpAccessPort, 'authorizeRead'>,
+      options?: Pick<HistoricalConeReadExecutorOptions, 'createId' | 'openContent'>,
+    ) => HistoricalConeReadExecutor;
+  }> {
+    const historicalBasis = new HistoricalBasisResolver({
+      lane, store,
+      ...(custody === undefined ? {} : { custody }),
+      readDerivationRef: async (ref) => await this._history.readRef(ref),
+      verifyLaneRevision: async (targetLane, revision) => await this._verifyLaneRevision(store, targetLane, revision),
+    });
+    const openHistoricalReader = (
+      access: Pick<WarpAccessPort, 'authorizeRead'>,
+      options?: Pick<HistoricalConeReadExecutorOptions, 'createId' | 'openContent'>,
+    ): HistoricalConeReadExecutor => new HistoricalConeReadExecutor({
+      graph: lane, store, access, resolver: historicalBasis, ...optionalHistoricalReaderFields(options),
+    });
+    return { historicalBasis, openHistoricalReader };
+  }
+
+  private async _verifyLaneRevision(
+    store: GitConeRecordStoreAdapter,
+    targetLane: string,
+    revision: string,
+  ): Promise<boolean> {
+    const targets = await this._history.readRefTargets(buildLaneConePrefix(targetLane));
+    const headRef = buildConeHeadRef(targetLane);
+    const derivationsPrefix = buildConeDerivationsPrefix(targetLane);
+    for (const [ref, oid] of targets) {
+      if (oid === revision && isWorldlineBasisRef(ref, headRef, derivationsPrefix)) {
+        return true;
+      }
+    }
+    if (!targets.has(buildConeRetainedRef(targetLane))) { return false; }
+    return await store.hasRetainedRevision(targetLane, revision);
   }
 
   /** The git-cas capabilities observation custody composes directly. */
@@ -374,4 +476,17 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
       throw new AdapterValidationError('Git CAS repository storage is closed');
     }
   }
+}
+
+function isWorldlineBasisRef(ref: string, headRef: string, derivationsPrefix: string): boolean {
+  return ref === headRef || ref.startsWith(derivationsPrefix);
+}
+
+function optionalHistoricalReaderFields(
+  options?: Pick<HistoricalConeReadExecutorOptions, 'createId' | 'openContent'>,
+): Pick<HistoricalConeReadExecutorOptions, 'createId' | 'openContent'> {
+  return {
+    ...(options?.createId === undefined ? {} : { createId: options.createId }),
+    ...(options?.openContent === undefined ? {} : { openContent: options.openContent }),
+  };
 }

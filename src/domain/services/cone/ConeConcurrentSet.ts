@@ -81,6 +81,13 @@ export default class ConeConcurrentSet<T extends ConeConcurrentMember> {
     return new ConeConcurrentSet<T>({ members, observed: observation.joined(this.#observed), evicted });
   }
 
+  /** Retires every member and eviction observed by `observation` without inserting a new value. */
+  retire(observation: ConeObservation): ConeConcurrentSet<T> {
+    const members = this.members.filter((existing) => !observation.observes(existing.event));
+    const evicted = new Map([...this.#evicted].filter(([, evidence]) => !observation.observes(evidence.event)));
+    return new ConeConcurrentSet<T>({ members, observed: observation.joined(this.#observed), evicted });
+  }
+
   /** The members `observation` did not observe: the events a write recording it would race. */
   unobservedBy(observation: ConeObservation): readonly T[] {
     return this.members.filter((member) => !observation.observes(member.event));

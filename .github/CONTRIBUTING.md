@@ -46,8 +46,6 @@ Use the topic shelf for current docs:
 
 - `docs/topics/getting-started.md`
 - `docs/topics/optic-reads.md`
-- `docs/topics/observers.md`
-- `docs/topics/querying.md`
 - `docs/topics/strands.md`
 - `docs/topics/git-substrate.md`
 - `docs/topics/content-and-cas.md`

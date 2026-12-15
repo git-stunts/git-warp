@@ -1,4 +1,29 @@
-import { describe, expect, it } from 'vitest';
+import ConeExactReader from '../../../../../src/domain/services/read/ConeExactReader.ts';
+import OpticEdgeReading from '../../../../../src/domain/api/OpticEdgeReading.ts';
+import OpticQuestionError from '../../../../../src/domain/errors/OpticQuestionError.ts';
+import Reading, { type ReadingDescriptor } from '../../../../../src/domain/api/Reading.ts';
+import WitnessPropertyQuestion from '../../../../../src/domain/api/WitnessPropertyQuestion.ts';
+import WitnessSequenceQuestion from '../../../../../src/domain/api/WitnessSequenceQuestion.ts';
+import { createManyObserver, createObserver } from '../../../../../src/domain/api/ObserverRuntime.ts';
+import { coneObstructionFailure } from '../../../../../src/domain/api/ConeObstructionFailure.ts';
+import PageSize from '../../../../../src/domain/api/PageSize.ts';
+import TraversalAperture from '../../../../../src/domain/api/TraversalAperture.ts';
+import TraversalDirection from '../../../../../src/domain/api/TraversalDirection.ts';
+import TraversalQuestion from '../../../../../src/domain/api/TraversalQuestion.ts';
+import WarpTraversalReadGrant from '../../../../../src/domain/api/WarpTraversalReadGrant.ts';
+import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
+import ConeCapturedBasisObstruction from '../../../../../src/domain/services/cone/ConeCapturedBasisObstruction.ts';
+import ConeWriterDivergedObstruction from '../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
+import type ReadPager from '../../../../../src/domain/services/read/ReadPager.ts';
+import EntityInventoryQuestion from '../../../../../src/domain/api/EntityInventoryQuestion.ts';
+import ReadAccounting from '../../../../../src/domain/api/ReadAccounting.ts';
+import PageContinuation from '../../../../../src/domain/api/PageContinuation.ts';
+import WarpReadRequest from '../../../../../src/domain/api/WarpReadRequest.ts';
+import PagerSession from '../../../../../src/domain/services/read/PagerSession.ts';
+import ReadPageSessions from '../../../../../src/domain/services/read/ReadPageSessions.ts';
+import RetainedConeRead from '../../../../../src/domain/services/read/RetainedConeRead.ts';
+import nodeCrypto from '../../../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
+import { describe, expect, it, vi } from 'vitest';
 import { nodeReadingOf } from '../../../../helpers/opticAnswers.ts';
 import NodeQuestion from '../../../../../src/domain/api/NodeQuestion.ts';
 import ObserverIdentity from '../../../../../src/domain/api/ObserverIdentity.ts';
@@ -10,7 +35,9 @@ import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts'
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../../../../src/domain/errors/ConeStoreUnavailableError.ts';
+import DerivedBasisRebuildRequiredError from '../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
+import StrandError from '../../../../../src/domain/errors/StrandError.ts';
 import SyncError from '../../../../../src/domain/errors/SyncError.ts';
 import WarpError from '../../../../../src/domain/errors/WarpError.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
@@ -62,6 +89,71 @@ async function collected(observation: OpticObservation): Promise<OpticReading[]>
 }
 
 describe('ConeReadExecutor operational failures', () => {
+  it('authorizes a frozen property request and returns that same subject and key', async () => {
+    const policy = access(GRANT);
+    const authorize = vi.spyOn(policy, 'authorizeRead');
+    const subject = vi.fn(() => 'todo');
+    const key = vi.fn(() => 'title');
+    class CountedProperty extends Reading {
+      override get descriptor(): ReadingDescriptor {
+        return { kind: 'property.get', get subject() { return subject(); }, get key() { return key(); } };
+      }
+    }
+    const target = new CountedProperty(Reading.property({ subject: 'todo', key: 'title' }).descriptor);
+    const question = new WitnessSequenceQuestion(createManyObserver({ id: 'todos.titles', version: 1, purpose: REQUEST.purpose }, () => [target], () => null));
+    const executor = new ConeReadExecutor({ graph: 'graph', access: policy, cone: () => Promise.resolve(cone(new InMemoryConeRecordStore())) });
+    const observation = await executor.read({ ...REQUEST, question });
+    const answers = await Array.fromAsync(observation);
+    const request = authorize.mock.calls[1]?.[0];
+    expect(Object.isFrozen(request)).toBe(true);
+    expect(request).toMatchObject({
+      graph: 'graph', observer: REQUEST.observer, purpose: REQUEST.purpose,
+      question: 'todos.titles/v1', subject: 'todo', key: 'title', witnessScope: null, projection: null,
+    });
+    expect(answers).toMatchObject([{ subject: 'todo', key: 'title', present: false }]);
+    expect(subject).toHaveBeenCalledOnce();
+    expect(key).toHaveBeenCalledOnce();
+  });
+
+  it('closes a sequence producer at its granted last record before requesting another target', async () => {
+    const closed = vi.fn();
+    function* targets() {
+      try {
+        yield Reading.property({ subject: 'todo', key: 'title' });
+        throw new Error('the producer was pulled past its granted record');
+      } finally {
+        closed();
+      }
+    }
+    const question = new WitnessSequenceQuestion(createManyObserver({ id: 'todos.titles', version: 1, purpose: REQUEST.purpose }, targets, () => null));
+    const policy = access(GRANT);
+    const executor = new ConeReadExecutor({ graph: 'graph', access: policy, cone: () => Promise.resolve(cone(new InMemoryConeRecordStore())) });
+    const observation = await executor.read({ ...REQUEST, question });
+    expect(await Array.fromAsync(observation)).toMatchObject([{ subject: 'todo', present: false }]);
+    expect(await observation.receipt).toMatchObject({ status: 'budget-exhausted', records: 1 });
+    expect(closed).toHaveBeenCalledOnce();
+    vi.spyOn(policy, 'authorizeRead').mockResolvedValue(new WarpReadGrant({ authority: 'reader', budget: ReadBudget.of({ records: 2, bytes: 4096, work: 2 }) }));
+    const ample = await executor.read({ ...REQUEST, question });
+    await expect(Array.fromAsync(ample)).rejects.toThrow('the producer was pulled past its granted record');
+    expect(closed).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects an inconsistent property trace before calling the declared decoder', async () => {
+    const decode = vi.fn(() => null);
+    const target = Reading.property({ subject: 'todo', key: 'title' });
+    const question = new WitnessPropertyQuestion(createObserver({ id: 'todos.title', version: 1, purpose: REQUEST.purpose }, target, decode));
+    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: () => Promise.resolve(cone(new InMemoryConeRecordStore())) });
+    const observation = await executor.read({ ...REQUEST, question });
+    const wrong = new OpticEdgeReading({ from: 'todo', to: 'other', label: 'next', present: true });
+    const answer = vi.spyOn(ConeExactReader, 'answer').mockResolvedValueOnce(wrong);
+    try {
+      await expect(observation[Symbol.asyncIterator]().next()).rejects.toThrow(OpticQuestionError);
+      expect(decode).not.toHaveBeenCalled();
+    } finally {
+      answer.mockRestore();
+    }
+  });
+
   it('does not open a cone capability before access grants the read', async () => {
     let openings = 0;
     const openCone = async () => {
@@ -74,6 +166,15 @@ describe('ConeReadExecutor operational failures', () => {
     const granted = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: openCone });
     expect((await (await granted.read(REQUEST)).receipt).status).toBe('completed');
     expect(openings).toBe(1);
+  });
+
+  it('fails a retained request before opening the cone when no retention provider is configured', async () => {
+    const open = vi.fn<() => Promise<ConeLaneBasis>>();
+    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: open });
+    const observation = await executor.read({ ...REQUEST, retention: 'coordinate' });
+    expect(await collected(observation)).toEqual([]);
+    expect(await observation.receipt).toMatchObject({ status: 'failed', cause: 'retention-unavailable', records: 0 });
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('reports a corrupt record by stable code through iteration and receipt-only drain', async () => {
@@ -91,6 +192,20 @@ describe('ConeReadExecutor operational failures', () => {
     expect(await (await executor.read(REQUEST)).receipt).toMatchObject({ status: 'failed', cause: 'E_CONE_RECORD_CORRUPT' });
   });
 
+  it.each(['E_STRAND_NOT_FOUND', 'E_STRAND_CORRUPT', 'E_STRAND_CONE_CEILING'])(
+    'settles an unavailable strand basis with its stable code %s', async code => {
+      const executor = new ConeReadExecutor({
+        graph: 'graph', strandId: 'a'.repeat(64), access: access(GRANT),
+        cone: () => Promise.reject(new StrandError('private descriptor detail', { code })),
+      });
+      const observation = await executor.read(REQUEST);
+      expect(await collected(observation)).toEqual([]);
+      const terminal = await observation.receipt;
+      expect(terminal).toMatchObject({ status: 'failed', cause: code, records: 0, bytes: 0 });
+      expect(await observation.cancel()).toBe(terminal);
+    },
+  );
+
   it('reports corruption while opening the basis as a decided failed observation', async () => {
     const store = new (class extends InMemoryConeRecordStore {
       override readBasis(): Promise<StoredConeBasis | null> {
@@ -101,6 +216,20 @@ describe('ConeReadExecutor operational failures', () => {
     const observation = await executor.read(REQUEST);
     expect(await observation.cancel()).toMatchObject({ status: 'failed', cause: 'E_CONE_RECORD_CORRUPT' });
     expect(await collected(observation)).toEqual([]);
+  });
+
+  it('returns the rebuild obstruction without readings or charges when the basis is obsolete', async () => {
+    const store = new (class extends InMemoryConeRecordStore {
+      override readBasis(): Promise<StoredConeBasis | null> {
+        return Promise.reject(new DerivedBasisRebuildRequiredError('events'));
+      }
+    })();
+    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: async () => await Promise.resolve(cone(store)) });
+    const observation = await executor.read(REQUEST);
+    expect(await collected(observation)).toEqual([]);
+    expect(await observation.receipt).toMatchObject({
+      status: 'failed', cause: DerivedBasisRebuildRequiredError.CODE, records: 0, bytes: 0,
+    });
   });
 
   it.each([
@@ -188,8 +317,92 @@ describe('ConeReadExecutor operational failures', () => {
 
     expect(await (await executor.read(REQUEST)).receipt).toMatchObject({ status: 'failed', cause: 'observation-failed' });
     expect(logger.errors).toEqual([{
-      message: 'A read nobody iterated failed with a defect; its receipt says observation-failed',
+      message: 'A receipt-only read encountered a defect',
       context: { error: failure, graph: 'graph', observer: 'person:reader', purpose: 'todos:display/v1', question: 'node.presence/v1' },
     }]);
   });
+});
+
+it('fails a retained request at cone opening or at a resumed session with a missing retained basis', async () => {
+  const failure = new ConeStoreUnavailableError('open retained cone', new Error('offline'));
+  const open = vi.fn<ConstructorParameters<typeof RetainedConeRead>[0]['open']>();
+  const format = {
+    encode: vi.fn<() => Uint8Array>(), dependencies: vi.fn<() => []>(),
+  };
+  const retention = new RetainedConeRead({ open, crypto: nodeCrypto, record: format });
+  const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: () => Promise.reject(failure), retention });
+  expect(await (await executor.read({ ...REQUEST, retention: 'coordinate' })).receipt).toMatchObject({ status: 'failed', cause: failure.code });
+  const question = new EntityInventoryQuestion();
+  const request = new WarpReadRequest({ ...REQUEST, graph: 'graph', question: question.name, subject: null, key: null, retention: 'coordinate' });
+  const page = vi.fn<ReadPager<number>['page']>();
+  const session = new PagerSession({
+    request, budget: GRANT.budget, spent: ReadAccounting.NONE, cursor: 0,
+    pager: { page },
+  });
+  const take = vi.spyOn(ReadPageSessions.prototype, 'take').mockReturnValueOnce(session);
+  try {
+    const resumed = await executor.read({ ...REQUEST, question, retention: 'coordinate', continuation: new PageContinuation() });
+    expect(await resumed.receipt).toMatchObject({ status: 'failed', cause: 'retention-unavailable' });
+    expect(open).not.toHaveBeenCalled();
+    expect(page).not.toHaveBeenCalled();
+  } finally {
+    take.mockRestore();
+  }
+});
+
+it('preserves capture-unavailable and obstruction repairHints on retained basis failures', async () => {
+  const open = vi.fn<ConstructorParameters<typeof RetainedConeRead>[0]['open']>();
+  const format = { encode: vi.fn<() => Uint8Array>(), dependencies: vi.fn<() => []>() };
+  const retention = new RetainedConeRead({ open, crypto: nodeCrypto, record: format });
+
+  const aperture = TraversalAperture.of({ origin: 'todo', direction: TraversalDirection.OUT, maxDepth: 0 });
+  const traversalGrant = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture });
+  const basisCone = cone(new InMemoryConeRecordStore());
+  const capture = await CapturedConeBasis.of(nodeCrypto, 'graph', { seedRevision: null, tips: new Map() });
+  using storedCapture = vi.spyOn(ConeLaneBasis.prototype, 'storedCapture').mockResolvedValueOnce(new ConeCapturedBasisObstruction());
+  const traversalExecutor = new ConeReadExecutor({
+    graph: 'graph', access: access(traversalGrant), cone: () => Promise.resolve(basisCone),
+    captureTraversal: () => Promise.resolve(capture), retention,
+  });
+  const capturedFailure = await traversalExecutor.read({
+    ...REQUEST, retention: 'coordinate', question: new TraversalQuestion(aperture, PageSize.of(1)),
+  });
+  expect(await capturedFailure.receipt).toMatchObject({ status: 'failed', cause: 'captured-traversal-basis-unavailable' });
+  expect(storedCapture).toHaveBeenCalledOnce();
+
+  const diverged = new ConeWriterDivergedObstruction({ writerId: 'alice', foldedSha: '1'.repeat(40), tipSha: '2'.repeat(40) });
+  const expected = coneObstructionFailure(diverged);
+  using retainedObservation = vi.spyOn(ConeLaneBasis.prototype, 'acquireRetainedCurrentObservation').mockResolvedValueOnce(diverged);
+  const premiseExecutor = new ConeReadExecutor({
+    graph: 'graph', access: access(GRANT), cone: () => Promise.resolve(basisCone), retention,
+  });
+  const premiseFailure = await premiseExecutor.read({ ...REQUEST, retention: 'coordinate' });
+  expect(await premiseFailure.receipt).toMatchObject({
+    status: 'failed', cause: expected.reason, repairHints: expected.repairHints,
+  });
+  expect(retainedObservation).toHaveBeenCalledOnce();
+});
+
+it('reports an unseen defect on a receipt-only retained zero-depth traversal', async () => {
+  const defect = new Error('custody open defect');
+  const open = vi.fn<ConstructorParameters<typeof RetainedConeRead>[0]['open']>().mockRejectedValue(defect);
+  const format = { encode: vi.fn<() => Uint8Array>(), dependencies: vi.fn<() => []>() };
+  const retention = new RetainedConeRead({ open, crypto: nodeCrypto, record: format });
+  const logger = new ErrorLog();
+  const aperture = TraversalAperture.of({ origin: 'todo', direction: TraversalDirection.OUT, maxDepth: 0 });
+  const traversalGrant = new WarpTraversalReadGrant({ authority: 'reader', budget: GRANT.budget, aperture });
+  const basisCone = cone(new InMemoryConeRecordStore());
+  const capture = await CapturedConeBasis.of(nodeCrypto, 'graph', { seedRevision: null, tips: new Map() });
+  const executor = new ConeReadExecutor({
+    graph: 'graph', access: access(traversalGrant), cone: () => Promise.resolve(basisCone),
+    captureTraversal: () => Promise.resolve(capture), retention, logger,
+  });
+  const observation = await executor.read({
+    ...REQUEST, retention: 'coordinate', question: new TraversalQuestion(aperture, PageSize.of(1)),
+  });
+  expect(await observation.receipt).toMatchObject({ status: 'failed', cause: 'observation-failed' });
+  expect(logger.errors).toEqual([{
+    message: 'A receipt-only read encountered a defect',
+    context: { error: defect, graph: 'graph', observer: 'person:reader', purpose: 'todos:display/v1', question: 'node.traverse/v1' },
+  }]);
 });

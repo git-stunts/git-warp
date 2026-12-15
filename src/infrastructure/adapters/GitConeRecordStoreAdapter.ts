@@ -1,24 +1,36 @@
-import SelectionDirectoryLayout from '../../domain/retained/SelectionDirectoryLayout.ts';
+import type SelectionDirectoryLayout from '../../domain/retained/SelectionDirectoryLayout.ts';
+import { retainedEntry, retainedName, type RetainedEntry } from './GitRetainedConeEntry.ts';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../domain/errors/ConeStoreUnavailableError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import ConeBasis from '../../domain/services/cone/ConeBasis.ts';
 import type ConeBasisHead from '../../domain/services/cone/ConeBasisHead.ts';
-import ConeOwnedReferenceMark from '../../domain/services/cone/ConeOwnedReferenceMark.ts';
 import type { ConeRecord } from '../../domain/services/cone/ConeRecord.ts';
 import type ConeRecordKey from '../../domain/services/cone/ConeRecordKey.ts';
 import type ConeRecordOverBound from '../../domain/services/cone/ConeRecordOverBound.ts';
 import ConeRecordSnapshot from '../../domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../domain/services/cone/ConeRoot.ts';
 import StoredConeBasis from '../../domain/services/cone/StoredConeBasis.ts';
-import { textDecode, textEncode } from '../../domain/utils/bytes.ts';
-import { buildConeRetainedRef } from '../../domain/utils/ConeRefLayout.ts';
+import { drawEntropy } from '../../domain/utils/EntropyDraw.ts';
+import { hexEncode, textDecode, textEncode } from '../../domain/utils/bytes.ts';
+import { buildConeDerivationRef, buildConeRetainedRef } from '../../domain/utils/ConeRefLayout.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
-import ConeRecordStorePort from '../../ports/ConeRecordStorePort.ts';
+import ConeRecordStorePort, { type ConeRecordWalk, type ConeWitnessFamily } from '../../ports/ConeRecordStorePort.ts';
 import type RandomPort from '../../ports/RandomPort.ts';
 import ConeFrontierCborCodec from './ConeFrontierCborCodec.ts';
 import ConeRecordCborCodec from './ConeRecordCborCodec.ts';
+import {
+  checkBasisLayoutMarker,
+  CONE_TRIE_LAYOUT,
+  layoutUnsupported,
+  ownedReferenceMark,
+  recordsRoot,
+  resolveBasisLayouts,
+  type BasisLayoutMarkers,
+  type BasisLocation,
+} from './GitConeBasisTreeEntries.ts';
+export { CONE_TRIE_LAYOUT };
 import GitConeRecordTrie from './GitConeRecordTrie.ts';
 import { readGitCasErrorCode } from './GitCasErrorCode.ts';
 import GitConeStoreHost from './GitConeStoreHost.ts';
@@ -71,20 +83,12 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
  * A layout 7 basis can hold the optional `owned-references` mark (#1310).
  * An absent mark reads as no owned fact. A closed fold refuses owned attaches.
  */
-export const CONE_TRIE_LAYOUT = 'git-warp cone record trie\nlayout 8: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
-  + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
-  + 'radix-4 selection directories with buckets of at most 32 entries and ordered chunk traversal\n';
 /** Captured bases a clone keeps reachable under its retained ref, most recent first to survive. */
 export const CONE_RETAINED_BASES = 64;
 const RETAINED_DIRECTORY = 'r';
-const RETAINED_SEQUENCE_DIGITS = 12;
 const RETAIN_ATTEMPTS = 4;
 /** `git cat-file -e` exits 1, and prints nothing, only for an object that is not there. */
 const ABSENT_OBJECT_EXIT_CODE = 1;
-
-type RetainedEntry = { readonly sequence: number; readonly revision: string };
-/** Where a basis tree was found: the ref that names it and its lane. */
-type BasisLocation = { readonly ref: string; readonly lane: string };
 
 /**
  * Stores cone records as a Git tree trie (layout 8). The records root holds
@@ -121,15 +125,15 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   readonly #frontiers: ConeFrontierCborCodec;
   readonly #trie: GitConeRecordTrie;
   readonly #writer: GitFastImportTreeWriter;
-  readonly #layout: string;
+  readonly #layouts: BasisLayoutMarkers;
+  readonly #random: RandomPort;
   /** Layout blobs already read and found to be this adapter's layout. */
   readonly #knownLayouts = new Set<string>();
 
   constructor(options: { readonly history: ConeTrieHistory; readonly codec: CodecPort; readonly random: RandomPort; readonly directory?: SelectionDirectoryLayout }) {
     super();
-    const capacity = (options.directory ?? SelectionDirectoryLayout.CURRENT).bucketCapacity;
-    this.#layout = capacity === SelectionDirectoryLayout.CURRENT.bucketCapacity
-      ? CONE_TRIE_LAYOUT : `${CONE_TRIE_LAYOUT}fixture capacity ${String(capacity)}\n`;
+    this.#layouts = resolveBasisLayouts(options.directory);
+    this.#random = options.random;
     this.#history = new GitConeStoreHost(options.history);
     this.#records = new ConeRecordCborCodec(options.codec);
     this.#frontiers = new ConeFrontierCborCodec(options.codec);
@@ -137,8 +141,39 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     this.#writer = new GitFastImportTreeWriter({ plumbing: this.#history.plumbing, random: options.random });
   }
 
+  override async pinReadRoot(root: ConeRoot): Promise<() => Promise<void>> {
+    const revision = root.revision();
+    const ref = `refs/warp-local/read-sessions/${hexEncode(drawEntropy(this.#random, 16))}`;
+    try {
+      await this.#history.compareAndSwapRef(ref, revision, null);
+    } catch (error) {
+      return await this.#refFailure(ref, revision, error);
+    }
+    return async () => await this.#releaseReadPin(ref, revision);
+  }
+
+  async #releaseReadPin(ref: string, revision: string): Promise<void> {
+    try {
+      await this.#history.plumbing.execute({ args: ['update-ref', '-d', ref, revision] });
+    } catch (error) {
+      // An acknowledgement can be lost after Git has already removed this pin.
+      const absent = await this.#history.readRef(ref).then(current => current === null, () => false);
+      if (!absent) { throw error; }
+    }
+  }
+
   override recordLayout(): string {
-    return this.#layout;
+    return this.#layouts.layout;
+  }
+
+  override async *walkFamily(root: ConeRoot, family: ConeWitnessFamily, charge: () => boolean): ConeRecordWalk {
+    if (root.isEmpty()) { return 'complete'; }
+    if (!charge()) { return 'exhausted'; }
+    const directory = (await this.#familiesOf(root)).get(FAMILY_DIRECTORIES[family]);
+    if (directory === undefined) { return 'complete'; }
+    return yield* this.#trie.walkRecords(directory, family, {
+      charge, readRecord: async oid => this.#records.decode(await this.#history.readBlob(oid)),
+    });
   }
 
   override async readRecords(root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
@@ -175,17 +210,22 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     return await this.#readBasisTree(revision, head.ref(), head.lane);
   }
 
+  override async storeBasis(basis: ConeBasis): Promise<StoredConeBasis> {
+    return new StoredConeBasis(basis, await this.#writeBasisTree(basis));
+  }
+
   override async publishBasis(
     head: ConeBasisHead,
     basis: ConeBasis,
     expected: StoredConeBasis | null,
   ): Promise<StoredConeBasis | null> {
-    const revision = await this.#writeBasisTree(basis);
+    const stored = await this.storeBasis(basis);
+    const { revision } = stored;
     const expectedRevision = expected === null ? null : expected.revision;
     if (revision === expectedRevision) {
-      return new StoredConeBasis(basis, revision);
+      return stored;
     }
-    return await this.#swapRef(head.ref(), revision, expectedRevision) ? new StoredConeBasis(basis, revision) : null;
+    return await this.#swapRef(head.ref(), revision, expectedRevision) ? stored : null;
   }
 
   override async retainBasis(lane: string, stored: StoredConeBasis): Promise<void> {
@@ -211,10 +251,46 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     return bases;
   }
 
+  /** True iff `revision` is listed in `refs/warp/<lane>/cone/retained` without decoding basis trees (#1484). */
+  async hasRetainedRevision(lane: string, revision: string): Promise<boolean> {
+    const current = await this.#history.readRef(buildConeRetainedRef(lane));
+    return current !== null && (await this.#retainedEntries(current)).some((entry) => entry.revision === revision);
+  }
+
   override async dropBasis(head: ConeBasisHead): Promise<void> {
     if (await this.#history.readRef(head.ref()) !== null) {
       await this.#history.deleteRef(head.ref());
     }
+  }
+
+  /** Anchors a stored basis under an isolated immutable derivation ref without moving `cone/head` (#1479). */
+  async anchorDerivation(lane: string, derivationId: string, stored: StoredConeBasis): Promise<string> {
+    const ref = buildConeDerivationRef(lane, derivationId);
+    const existing = await this.#history.readRef(ref);
+    if (existing === stored.revision) {
+      return ref;
+    }
+    if (existing !== null) {
+      throw new ConeRecordError(`Derivation ref ${ref} already anchors another revision`, {
+        code: 'E_DERIVATION_REF_EXISTS',
+        context: { lane, ref, existing, revision: stored.revision },
+      });
+    }
+    const created = await this.#swapRef(ref, stored.revision, null);
+    if (!created && await this.#history.readRef(ref) !== stored.revision) {
+      throw new ConeRecordError(`Derivation ref ${ref} already anchors another revision`, {
+        code: 'E_DERIVATION_REF_EXISTS',
+        context: { lane, ref, revision: stored.revision },
+      });
+    }
+    return ref;
+  }
+
+  /** Reads an immutable frontier-relative derivation anchored under `refs/warp/<lane>/cone/derivations/<id>` (#1479). */
+  async readDerivation(lane: string, derivationId: string): Promise<StoredConeBasis | null> {
+    const ref = buildConeDerivationRef(lane, derivationId);
+    const revision = await this.#history.readRef(ref);
+    return revision === null ? null : await this.#readBasisTree(revision, ref, lane);
   }
 
   /** Adds `revision` to the retained bases unless it is there; false when another capture moved the ref first. */
@@ -231,14 +307,14 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
 
   /** The retained bases under a retained-ref tree, oldest first. */
   async #retainedEntries(treeOid: string): Promise<RetainedEntry[]> {
-    const top = await this.#history.readTreeObjectEntries(treeOid);
+    const top = await trieTreeEntries(this.#history, treeOid);
     const directory = top.length === 1 ? top[0] : undefined;
     if (directory?.name !== RETAINED_DIRECTORY || directory.type !== 'tree') {
       throw new ConeRecordError('Retained cone bases tree must hold exactly the r directory', {
         code: 'E_CONE_RECORD_CORRUPT', context: { tree: treeOid },
       });
     }
-    return (await this.#history.readTreeObjectEntries(directory.oid))
+    return (await trieTreeEntries(this.#history, directory.oid))
       .map(retainedEntry)
       .sort((left, right) => left.sequence - right.sequence);
   }
@@ -265,14 +341,19 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
       if (await this.#history.readRef(ref) !== expectedOid) {
         return false;
       }
-      if (await this.#absent(newOid)) {
-        throw new ConeStoreUnavailableError(`update ${ref}`, new PersistenceError(
-          `Missing Git object: ${newOid}; a concurrent git gc removed it before the ref named it`,
-          PersistenceError.E_MISSING_OBJECT, { cause: toGitError(error), context: { ref, oid: newOid } },
-        ));
-      }
-      throw error;
+      return await this.#refFailure(ref, newOid, error);
     }
+  }
+
+  /** A ref update can lose its object to concurrent pruning before Git publishes it. */
+  async #refFailure(ref: string, oid: string, error: unknown): Promise<never> {
+    if (await this.#absent(oid)) {
+      throw new ConeStoreUnavailableError(`update ${ref}`, new PersistenceError(
+        `Missing Git object: ${oid}; a concurrent git gc removed it before the ref named it`,
+        PersistenceError.E_MISSING_OBJECT, { cause: toGitError(error), context: { ref, oid } },
+      ));
+    }
+    throw error;
   }
 
   /** True only when `git cat-file -e` proves `oid` absent; any other failure proves nothing. */
@@ -349,16 +430,14 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
       return;
     }
     const marker = textDecode(await this.#history.readBlob(layout.oid));
-    if (marker !== this.#layout) {
-      throw layoutUnsupported(head, marker);
-    }
+    checkBasisLayoutMarker(head, marker, this.#layouts);
     this.#knownLayouts.add(layout.oid);
   }
 
   async #writeBasisTree(basis: ConeBasis): Promise<string> {
     const script = new GitFastImportTreeScript();
     script.write(FRONTIER_ENTRY, this.#frontiers.encode(basis.frontier));
-    script.write(LAYOUT_ENTRY, textEncode(this.#layout));
+    script.write(LAYOUT_ENTRY, textEncode(this.#layouts.layout));
     if (basis.ownedReferences.holdsOwnedFacts) {
       script.write(OWNED_REFERENCES_ENTRY, textEncode(OWNED_REFERENCES_MARK));
     }
@@ -396,32 +475,6 @@ function byFamily(records: readonly ConeRecord[], codec: ConeRecordCborCodec): M
   return families;
 }
 
-/** The records root a basis tree names, or the empty root before anything is folded; any other object kind is corruption. */
-function recordsRoot(entry: GitTreeObjectEntry | undefined, at: BasisLocation): ConeRoot {
-  if (entry === undefined) {
-    return ConeRoot.empty();
-  }
-  if (entry.type !== 'tree') {
-    throw new ConeRecordError(`Cone basis tree at ${at.ref} names a records entry of type ${entry.type}, not a tree`, {
-      code: 'E_CONE_RECORD_CORRUPT', context: { lane: at.lane, ref: at.ref, type: entry.type, oid: entry.oid },
-    });
-  }
-  return ConeRoot.at(entry.oid);
-}
-
-/** The owned-reference mark a basis tree names: held when the mark blob is present; any other object kind is corruption. */
-function ownedReferenceMark(entry: GitTreeObjectEntry | undefined, at: BasisLocation): ConeOwnedReferenceMark {
-  if (entry === undefined) {
-    return ConeOwnedReferenceMark.NONE;
-  }
-  if (entry.type !== 'blob') {
-    throw new ConeRecordError(`Cone basis tree at ${at.ref} names an owned-references entry of type ${entry.type}, not a blob`, {
-      code: 'E_CONE_RECORD_CORRUPT', context: { lane: at.lane, ref: at.ref, type: entry.type, oid: entry.oid },
-    });
-  }
-  return ConeOwnedReferenceMark.HELD;
-}
-
 /**
  * The entries of one tree of the records trie: the records root or any directory below it.
  * git-cas reports an object that is not a tree as `TREE_PARSE_ERROR`, which is corruption.
@@ -437,30 +490,6 @@ async function trieTreeEntries(history: ConeTrieHistory, treeOid: string): Promi
     }
     throw error;
   }
-}
-
-function layoutUnsupported(head: BasisLocation, marker: string | null): ConeRecordError {
-  return new ConeRecordError(
-    `A cone basis opened through ${head.ref} uses a record trie layout this version does not read. `
-    + 'Preserve the existing refs. See the archive-first cone layout recovery procedure in the Operations guide.',
-    { code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { lane: head.lane, ref: head.ref, layout: marker ?? '(unmarked)' } },
-  );
-}
-
-function retainedName(sequence: number, revision: string): string {
-  return `${String(sequence).padStart(RETAINED_SEQUENCE_DIGITS, '0')}-${revision}`;
-}
-
-/** A retained entry named `<sequence>-<tree id>` and naming that tree, or a corrupt-store failure. */
-function retainedEntry(entry: GitTreeObjectEntry): RetainedEntry {
-  const separator = entry.name.indexOf('-');
-  const sequence = Number(entry.name.slice(0, separator));
-  const wellFormed = separator === RETAINED_SEQUENCE_DIGITS && Number.isSafeInteger(sequence)
-    && entry.name.slice(separator + 1) === entry.oid && entry.type === 'tree';
-  if (!wellFormed) {
-    throw new ConeRecordError('Retained cone basis entry is malformed', { code: 'E_CONE_RECORD_CORRUPT', context: { name: entry.name } });
-  }
-  return { sequence, revision: entry.oid };
 }
 
 function uniqueKeys(keys: readonly ConeRecordKey[]): ConeRecordKey[] {

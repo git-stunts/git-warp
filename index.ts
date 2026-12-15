@@ -18,6 +18,8 @@ export type { default as AuthoredWarp } from './src/application/AuthoredWarp.ts'
 export { default as WarpAddress } from './src/application/WarpAddress.ts';
 export { default as Optic } from './src/application/Optic.ts';
 export type { default as OpticQuery } from './src/application/OpticQuery.ts';
+export type { default as Strand } from './src/application/Strand.ts';
+export type { default as ObservedStrand } from './src/application/ObservedStrand.ts';
 export type { default as ObservedWarp } from './src/application/ObservedWarp.ts';
 export { default as ObserverIdentity } from './src/domain/api/ObserverIdentity.ts';
 export { default as Purpose } from './src/domain/api/Purpose.ts';
@@ -53,12 +55,16 @@ export type { WarpWriteBudget } from './src/domain/api/WarpWriteGrant.ts';
 export { default as WarpAccessDenied } from './src/domain/api/WarpAccessDenied.ts';
 export type { default as WarpWriteRequest } from './src/domain/api/WarpWriteRequest.ts';
 export { default as Coordinate } from './src/domain/api/Coordinate.ts';
+export { default as ReplicaIdentity } from './src/domain/api/ReplicaIdentity.ts';
 export { default as RetainedWriteReceipt } from './src/domain/api/RetainedWriteReceipt.ts';
 export { default as UnretainedWriteReceipt } from './src/domain/api/UnretainedWriteReceipt.ts';
 export { default as UnpublishedWriteReceipt } from './src/domain/api/UnpublishedWriteReceipt.ts';
 export { default as IndeterminateWriteReceipt } from './src/domain/api/IndeterminateWriteReceipt.ts';
+export type { PublicationStatus } from './src/domain/api/PublicationStatus.ts';
+export { default as WarpObstructionError } from './src/domain/errors/WarpObstructionError.ts';
 export { default as LoggerPort } from './src/ports/LoggerPort.ts';
 export type { WarpOpenOptions } from './src/application/WarpOpenOptions.ts';
+export type { WarpLocalOptions } from './src/application/WarpLocalOptions.ts';
 export type { default as LogFields } from './src/domain/types/log/LogFields.ts';
 export type { default as LogFieldValue } from './src/domain/types/log/LogFieldValue.ts';
 export type { WriteReceipt } from './src/domain/api/WriteReceipt.ts';
@@ -69,6 +75,8 @@ export type { default as WriteRace } from './src/domain/api/WriteRace.ts';
 export type { RuntimeOpenOptions } from './src/application/Runtime.ts';
 export type { default as Evidence, EvidenceHandle } from './src/domain/api/Evidence.ts';
 export type { default as Intent } from './src/domain/api/Intent.ts';
+export type { CanonicalIntentDescriptor } from './src/domain/api/CanonicalIntentDescriptor.ts';
+export type { UnsetMarker } from './src/domain/api/UnsetMarker.ts';
 export type { WriteIntentInput } from './src/domain/api/IntentSequence.ts';
 export { default as GraphReference } from './src/domain/graph/reference/GraphReference.ts';
 export { default as OwnedGraphReference } from './src/domain/graph/reference/OwnedGraphReference.ts';
@@ -80,6 +88,9 @@ export type { default as StagedContent } from './src/domain/api/StagedContent.ts
 export type { default as Observation } from './src/domain/api/Observation.ts';
 export type { default as ObservationReceipt } from './src/domain/api/ObservationReceipt.ts';
 export type { ObservationStatus } from './src/domain/api/ObservationReceipt.ts';
+export { default as StructuralObserver } from './src/domain/api/StructuralObserver.ts';
+export type { WitnessTrace } from './src/domain/api/StructuralObserver.ts';
+export { default as FoldReading } from './src/domain/api/FoldReading.ts';
 export type { default as Observer } from './src/domain/api/Observer.ts';
 export type { ObserverCardinality } from './src/domain/api/Observer.ts';
 export type { default as Reading } from './src/domain/api/ObservedReading.ts';
@@ -90,8 +101,8 @@ export type {
   WitnessReference,
 } from './src/domain/api/ObservedReading.ts';
 export type { default as Tick } from './src/domain/api/LaneTick.ts';
+export { default as EntityAdmission } from './src/domain/api/EntityAdmission.ts';
 export type {
-  default as EntityAdmission,
   EntityAdmissionInitialProperties,
   EntityAdmissionOccurrenceReference,
   EntityAdmissionOrdering,

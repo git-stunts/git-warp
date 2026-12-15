@@ -4,6 +4,7 @@ import { LIVENESS_INDEX } from '../../../src/domain/retained/OrdinalBitmapBlock.
 import SelectionDirectoryBucket from '../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import { chunkOf, directoryRoots, entryOfChunk } from '../../helpers/selectionDirectoryFixtures.ts';
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeNodeRecord from '../../../src/domain/services/cone/ConeNodeRecord.ts';
 import ConeRoot from '../../../src/domain/services/cone/ConeRoot.ts';
 import ConeRecordCborCodec from '../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import InMemoryConeRecordStore from '../../helpers/InMemoryConeRecordStore.ts';
@@ -124,4 +125,23 @@ describe('InMemoryConeRecordStore.fork', () => {
     expect(await fork.readBasis(other)).toBeNull();
     expect(fork.retained('events')).toEqual([]);
   });
+});
+
+it('charges only matching records and stops before reading an unpaid node', async () => {
+  const store = new InMemoryConeRecordStore();
+  const first = ConeNodeRecord.empty('first');
+  const second = ConeNodeRecord.empty('second');
+  const root = await store.writeRecords(ConeRoot.empty(), [record, first, second]);
+  const charge = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  const nodes = store.walkFamily(root, 'node', charge);
+
+  expect(await nodes.next()).toEqual({ done: false, value: first });
+  expect(await nodes.next()).toEqual({ done: true, value: 'exhausted' });
+  expect(charge).toHaveBeenCalledTimes(2);
+  expect(store.recordReads).toBe(1);
+
+  const edges = store.walkFamily(root, 'edge', charge);
+  expect(await edges.next()).toEqual({ done: true, value: 'complete' });
+  expect(charge).toHaveBeenCalledTimes(2);
+  expect(store.recordReads).toBe(1);
 });

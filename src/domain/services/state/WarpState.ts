@@ -10,7 +10,7 @@
 
 import ORSet from '../../crdt/ORSet.ts';
 import VersionVector from '../../crdt/VersionVector.ts';
-import { lwwMax, lwwSet, type LWWRegister } from '../../crdt/LWW.ts';
+import { LWWRegister, lwwMax, lwwSet } from '../../crdt/LWW.ts';
 import type { EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
 import { isStaleEdgeRegisterIn } from './ElementLifecycle.ts';
@@ -185,6 +185,16 @@ export default class WarpState {
   mutatePropLWW(encodedKey: string, eventId: EventId, value: PropValue): void {
     const current = this.prop.get(encodedKey);
     const winner = lwwMax(current, lwwSet(eventId, value));
+    this.prop.set(encodedKey, winner);
+  }
+
+  /**
+   * LWW-max clear: records a cleared register tombstone for an already-encoded
+   * key if the incoming event wins the last-writer-wins comparison.
+   */
+  clearPropLWW(encodedKey: string, eventId: EventId): void {
+    const current = this.prop.get(encodedKey);
+    const winner = lwwMax(current, LWWRegister.clear<PropValue>(eventId));
     this.prop.set(encodedKey, winner);
   }
 

@@ -1,3 +1,4 @@
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import {
   BundleHandle as GitCasBundleHandle,
   type AssetCapability,
@@ -43,6 +44,7 @@ import GitCasMaterializationSnapshotReader, {
   type MaterializationBasisSnapshot,
 } from './GitCasMaterializationSnapshotReader.ts';
 import GitPublicationParents from './GitPublicationParents.ts';
+import type GitBasisRefPublication from './GitBasisRefPublication.ts';
 
 interface CheckpointHistory {
   commitNode(options: { message: string; parents: string[] }): Promise<string>;
@@ -131,26 +133,9 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
     const materialization = requireCheckpointMaterialization(record);
     const bundleHandle = materialization.bundle;
     const root = GitCasBundleHandle.parse(bundleHandle.toString());
-    const message = this.#messageCodec.encodeCheckpoint({
-      kind: 'checkpoint',
-      graph: record.graphName,
-      stateHash: record.stateHash,
-      schema: CURRENT_CHECKPOINT_SCHEMA,
-      checkpointVersion: CHECKPOINT_STORAGE_FORMAT,
-      bundleHandle,
-      // #1310: the mark goes in the checkpoint commit itself, so the bounded
-      // basis reads it without a state decode. #814 removes it.
-      ...ownedReferencesTrailer(record),
-    });
     const publication = await this.#cas.publications.commit({
       root,
-      commit: {
-        parents: await this.#boundedParents(
-          record.graphName,
-          new GitPublicationParents(record.parents).toArray(),
-        ),
-        message,
-      },
+      commit: await this.#prepareCommit(record, bundleHandle),
       ref: { name: checkpointRef, expected: expectedHead },
     });
     requirePublishedBundle(publication.root.toString(), bundleHandle);
@@ -161,6 +146,42 @@ export class CborCheckpointStoreAdapter extends CheckpointStorePort {
       bundleHandle,
       retention,
     });
+  }
+
+  /** Creates a rebuilt checkpoint commit without changing any checkpoint ref. */
+  async prepareRebuiltCheckpoint(
+    record: CheckpointRecord,
+    publication: Pick<GitBasisRefPublication, 'prepareCommit'>,
+  ): Promise<string> {
+    const { bundle } = requireCheckpointMaterialization(record);
+    const treeOid = GitCasBundleHandle.parse(bundle.toString()).oid;
+    const { message, parents } = await this.#prepareCommit(record, bundle);
+    return await publication.prepareCommit({ treeOid, message, parentOids: parents });
+  }
+
+  async #prepareCommit(record: CheckpointRecord, bundleHandle: BundleHandle): Promise<{
+    readonly message: string;
+    readonly parents: string[];
+  }> {
+    const message = this.#messageCodec.encodeCheckpoint({
+      kind: 'checkpoint',
+      graph: record.graphName,
+      stateHash: record.stateHash,
+      schema: CURRENT_CHECKPOINT_SCHEMA,
+      checkpointVersion: CHECKPOINT_STORAGE_FORMAT,
+      basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
+      bundleHandle,
+      // #1310: the mark goes in the checkpoint commit itself, so the bounded
+      // basis reads it without a state decode. #814 removes it.
+      ...ownedReferencesTrailer(record),
+    });
+    return {
+      message,
+      parents: await this.#boundedParents(
+        record.graphName,
+        new GitPublicationParents(record.parents).toArray(),
+      ),
+    };
   }
 
   override async resolveHead(graphName: string): Promise<string | null> {

@@ -12,7 +12,7 @@ import type { ReadingValue } from '../domain/api/ReadingValue.ts';
 import type { ObservationExecution } from '../domain/api/Observation.ts';
 import Reading from '../domain/api/ObservedReading.ts';
 import ObservationReceipt from '../domain/api/ObservationReceipt.ts';
-import EntityAdmission from '../domain/api/EntityAdmission.ts';
+import { projectEntityAdmission } from '../domain/entity/projectEntityAdmission.ts';
 import EntityAdmissionInventoryCertificate, {
   ENTITY_ADMISSION_INVENTORY_SCHEMA,
 } from '../domain/api/EntityAdmissionInventoryCertificate.ts';
@@ -149,12 +149,7 @@ async function emittedAdmission<TValue extends ReadingValue>(
     tick: options.tick,
   });
   const occurrence = retainedOccurrence(retained, evidence, options.timeline.name);
-  const admission = await publicAdmission({
-    context: options.context,
-    occurrenceId: occurrence.id,
-    ordinal,
-    retained,
-  });
+  const admission = await projectEntityAdmission(retained, { occurrenceId: occurrence.id, ordinal }, options.context.createOpaqueId);
   return Object.freeze({
     occurrenceId: occurrence.id,
     reading: new Reading<TValue>({
@@ -179,25 +174,6 @@ function retainedOccurrence(
     receiptWriter: retained.eventId.writerId,
     subject: retained.subject,
     worldline,
-  });
-}
-
-async function publicAdmission(options: Readonly<{
-  context: ApiRuntimeContext;
-  occurrenceId: string;
-  ordinal: number;
-  retained: RetainedEntityAdmission;
-}>): Promise<EntityAdmission> {
-  return new EntityAdmission({
-    occurrenceId: options.occurrenceId,
-    orderingKey: await options.context.createOpaqueId('admission', [
-      'entity-admission-inventory-order',
-      options.ordinal,
-      options.occurrenceId,
-    ]),
-    origin: options.retained.origin,
-    properties: entityProperties(options.retained),
-    subject: options.retained.subject,
   });
 }
 

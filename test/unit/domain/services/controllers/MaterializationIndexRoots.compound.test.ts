@@ -14,6 +14,7 @@ import PropertyIndexBuilder
 import { encodePropKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
+import PropertyClear from '../../../../../src/domain/types/ops/PropertyClear.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
 import type BundleHandle from '../../../../../src/domain/storage/BundleHandle.ts';
 import type WarpStream from '../../../../../src/domain/stream/WarpStream.ts';
@@ -57,6 +58,19 @@ describe('prepareMaterializationIndexRoots compound admission', () => {
     const state = stateWithOneProperty();
     new NodeRemove('node:0', [encodeDot(Dot.create('writer', 1))]).mutate(state, new EventId(2, 'writer', 'a1b2', 0));
     new NodeAdd('node:0', Dot.create('writer', 2)).mutate(state, new EventId(3, 'writer', 'a1b2', 0));
+
+    const roots = await prepareMaterializationIndexRoots({
+      state,
+      store: new RecordingIndexStorage(),
+      workspace: new CompoundRecordingWorkspace(),
+    });
+
+    expect(roots.properties.status).toBe('empty');
+  });
+
+  it('skips cleared properties in buildMaterializationPropertyIndex (#1451, F-3)', async () => {
+    const state = stateWithOneProperty();
+    new PropertyClear('node:0', 'status').mutate(state, new EventId(2, 'writer', 'a1b2', 0));
 
     const roots = await prepareMaterializationIndexRoots({
       state,

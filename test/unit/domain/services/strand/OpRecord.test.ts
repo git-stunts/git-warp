@@ -90,6 +90,11 @@ describe('OpRecord', () => {
       expect(r.isPropertySet()).toBe(true);
     });
 
+    it('returns true for PropertyClear', () => {
+      const r = new OpRecord({ ...VALID, target: makeTarget(), opType: 'PropertyClear' });
+      expect(r.isPropertySet()).toBe(true);
+    });
+
     it('returns false for NodeAdd', () => {
       const r = new OpRecord({ ...VALID, target: makeTarget(), opType: 'NodeAdd' });
       expect(r.isPropertySet()).toBe(false);

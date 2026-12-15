@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { LWWRegister } from '../../../src/domain/crdt/LWW.ts';
 import { encodePropKey } from '../../../src/domain/services/KeyCodec.ts';
 import WarpState from '../../../src/domain/services/state/WarpState.ts';
 import { EventId } from '../../../src/domain/utils/EventId.ts';
@@ -23,10 +24,9 @@ describe('v18 checkpoint seed translation', () => {
       (reference) => `asset:translated:${reference}`,
     );
 
-    expect(translated.getEncodedProp(contentKey)).toEqual({
-      eventId: contentEvent,
-      value: `asset:translated:${'c'.repeat(40)}`,
-    });
+    expect(translated.getEncodedProp(contentKey)).toEqual(
+      LWWRegister.set(contentEvent, `asset:translated:${'c'.repeat(40)}`),
+    );
     expect(translated.getEncodedProp(contentKey)?.eventId).toBe(contentEvent);
     expect(translated.getEncodedProp(titleKey)).toBe(state.getEncodedProp(titleKey));
     expect(state.getEncodedProp(contentKey)?.value).toBe('c'.repeat(40));

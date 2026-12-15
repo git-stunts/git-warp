@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import ConeAdmissionMerge from '../../../../src/domain/entity/ConeAdmissionMerge.ts';
+import MeteredAdmissionInventory from '../../../../src/domain/entity/MeteredAdmissionInventory.ts';
+import ReadMeter from '../../../../src/domain/services/read/ReadMeter.ts';
+import ReadBudgetStop from '../../../../src/domain/services/read/ReadBudgetStop.ts';
+import { describe, expect, it, vi } from 'vitest';
 import type PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
@@ -162,4 +166,90 @@ describe('cone entity admission index (#1039)', () => {
     expect(unproven.key()).toEqual(ConeRecordKey.forAdmission('alice', 2));
     expect(unproven.refusal()).toMatchObject({ code: 'E_X', message: 'no proof', context: { writerId: 'alice', ordinal: 2 } });
   });
+});
+
+it('quotes the refill cost before a read and proves exhaustion from the captured tallies', async () => {
+  const store = new InMemoryConeRecordStore();
+  const history = twoWriterHistory();
+  const basis = basisOf(await folded(store, history), ['alice', 'bob']);
+  const inventory = new ConeEntityAdmissionInventory({ reader: new ConeReader(store), page: 1 });
+  const merge = await inventory.open(basis, null);
+  const observed: (RetainedEntityAdmission | null)[] = [];
+  let refills = 0;
+  while (merge.hasRemaining) {
+    refills += merge.nextReadCost;
+    observed.push(await merge.next());
+  }
+  expect(observed).toEqual(scanned(history));
+  expect(refills).toBe(4);
+  expect(merge.nextReadCost).toBe(0);
+  expect(await merge.next()).toBeNull();
+});
+
+it('charges writer tallies and heads separately and retains paid reads across grants', async () => {
+  const store = new InMemoryConeRecordStore();
+  const history = twoWriterHistory();
+  const basis = basisOf(await folded(store, history), ['alice', 'bob']);
+  const cursor = new MeteredAdmissionInventory(new ConeReader(store), basis);
+  expect(cursor.hasRemaining).toBe(true);
+  const small = new ReadMeter(1);
+  expect(await cursor.next(small)).toBeInstanceOf(ReadBudgetStop);
+  expect(small.spent).toBe(0);
+  const tallies = new ReadMeter(2);
+  expect(await cursor.next(tallies)).toBeInstanceOf(ReadBudgetStop);
+  expect(tallies.spent).toBe(2);
+  const firstHead = new ReadMeter(1);
+  expect(await cursor.next(firstHead)).toBeInstanceOf(ReadBudgetStop);
+  expect(firstHead.spent).toBe(1);
+  const secondHead = new ReadMeter(1);
+  expect(await cursor.next(secondHead)).toEqual(scanned(history)[0]);
+  expect(secondHead.spent).toBe(1);
+  const rest = new ReadMeter(4);
+  for (const expected of scanned(history).slice(1)) {
+    expect(cursor.hasRemaining).toBe(true);
+    const next = await cursor.next(rest);
+    expect(next).toEqual(expected);
+  }
+  expect(cursor.hasRemaining).toBe(false);
+  expect(rest.spent).toBe(4);
+});
+
+
+it('charges the attempted writer head when an unavailable index stops the merge', async () => {
+  const store = new InMemoryConeRecordStore();
+  const basis = basisOf(await folded(store, twoWriterHistory()), ['alice', 'bob']);
+  const reader = new ConeReader(store);
+  const records = reader.records.bind(reader);
+  const unavailable = new Error('head unavailable');
+  const reads = vi.spyOn(ConeReader.prototype, 'records').mockImplementationOnce(records).mockRejectedValueOnce(unavailable);
+  try {
+    const cursor = new MeteredAdmissionInventory(reader, basis);
+    const meter = new ReadMeter(4);
+    await expect(cursor.next(meter)).rejects.toBe(unavailable);
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(meter.spent).toBe(3);
+  } finally {
+    reads.mockRestore();
+  }
+});
+
+it('primes a pending merge on its first unmetered read', async () => {
+  const store = new InMemoryConeRecordStore();
+  const history = twoWriterHistory();
+  const basis = basisOf(await folded(store, history), ['alice', 'bob']);
+  const reader = new ConeReader(store);
+  const chains = await new ConeEntityAdmissionInventory({ reader }).readChains(basis, null);
+  const merge = ConeAdmissionMerge.pending({ reader, root: basis.root, page: 1, chains });
+  expect(await merge.next()).toEqual(scanned(history)[0]);
+});
+
+it('completes a writerless basis without reading an index record', async () => {
+  const reader = new ConeReader(new InMemoryConeRecordStore());
+  const cursor = new MeteredAdmissionInventory(reader, basisOf(ConeRoot.empty(), []));
+  using reads = vi.spyOn(ConeReader.prototype, 'records');
+  expect(cursor.hasRemaining).toBe(false);
+  const meter = new ReadMeter(1);
+  expect(await cursor.next(meter)).toBeNull();
+  expect(meter.spent).toBe(0);
+  expect(reads).not.toHaveBeenCalled();
 });

@@ -17,6 +17,7 @@ import {
   previewDraftJoin,
 } from '../../../src/domain/api/DraftTimelineRuntime.ts';
 import { intent } from '../../../src/domain/api/IntentBuilders.ts';
+import { CANONICAL_INTENT_SCHEMA } from '../../../src/domain/api/UnsetMarker.ts';
 import type { PatchCommitResult } from '../../../src/domain/types/PatchCommitResult.ts';
 import { testDerivedIntentAdmissionReceipt } from '../../helpers/intentAdmission.ts';
 import { testRetentionWitness } from '../../helpers/storageRetention.ts';
@@ -312,5 +313,47 @@ describe('DraftTimelineRuntime', () => {
     expect(retryJoin.receipt.reason).toBe('Draft join already has a failed commit attempt');
     expect(commitAttempts).toBe(2);
     expect(provenance).toEqual([]);
+  });
+
+  it('admits a single plain canonical IntentDescriptor on DraftTimeline.write (#1451, F-6)', async () => {
+    const runtime = createRuntime();
+    const { context } = createRuntimeContext();
+    const draft = await createDraftTimeline({
+      runtime,
+      context,
+      timelineName: 'events',
+      draftName: 'canonical-draft',
+    });
+
+    const linked = await draft.write({
+      schema: CANONICAL_INTENT_SCHEMA,
+      kind: 'edge.link',
+      from: 'task:draft',
+      label: 'rel',
+      to: 'task:other',
+    });
+    expect(linked.outcome.kind).toBe('derived');
+
+    // Canonical node.create and edge.unlink also pass DraftTimeline.write's guard into WriteRuntime
+    const created = await draft.write({
+      schema: CANONICAL_INTENT_SCHEMA,
+      kind: 'node.create',
+      id: 'task:draft',
+      props: { title: 'Draft task' },
+    });
+    expect(created.outcome.kind).toBe('obstruction');
+
+    const unlinked = await draft.write({
+      schema: CANONICAL_INTENT_SCHEMA,
+      kind: 'edge.unlink',
+      from: 'task:draft',
+      label: 'rel',
+      to: 'task:other',
+    });
+    expect(unlinked.outcome.kind).toBe('obstruction');
+
+    await expect(draft.write({ kind: 'node.add', subject: 'x' })).rejects.toMatchObject({
+      code: 'E_DRAFT_WRITE_INTENT',
+    });
   });
 });

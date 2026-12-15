@@ -3,6 +3,7 @@ import CoordinateSelector from '../../types/CoordinateSelector.ts';
 import StrandSelector from '../../types/StrandSelector.ts';
 import WorldlineSelector from '../../types/WorldlineSelector.ts';
 import QueryError from '../../errors/QueryError.ts';
+import ObserverProjection from './ObserverProjection.ts';
 import ObserverBasis from './ObserverBasis.ts';
 import type { ObserverConfig, WorldlineSource } from '../../capabilities/QueryCapability.ts';
 
@@ -29,11 +30,12 @@ export default class ObserverPlan {
     const checkedFields = requireFields(fields);
     const source = WorldlineSelector.from(checkedFields.source).clone();
     this.#source = source;
-    this.name = requireNonEmptyString(checkedFields.name, 'name');
-    this.match = normalizeMatch(checkedFields.match);
-    this.expose = normalizeOptionalStringList(checkedFields.expose, 'expose');
-    this.redact = normalizeOptionalStringList(checkedFields.redact, 'redact');
     this.basis = requireBasis(checkedFields.basis);
+    const projection = new ObserverProjection({ ...checkedFields, distinctions: this.basis.distinctions });
+    this.name = projection.name;
+    this.match = projection.match;
+    this.expose = projection.expose;
+    this.redact = projection.redact;
     this.sourceKind = selectorToSource(source).kind;
     Object.freeze(this);
   }
@@ -77,54 +79,11 @@ function selectorToSource(source: WorldlineSelector): WorldlineSource {
   });
 }
 
-function normalizeMatch(match: string | readonly string[]): string | readonly string[] {
-  if (typeof match === 'string') {
-    return match;
-  }
-  if (!Array.isArray(match) || match.length === 0) {
-    throw new QueryError('observer plan match must be a string or non-empty string array', {
-      code: 'E_OBSERVER_PLAN_MATCH',
-      context: { field: 'match' },
-    });
-  }
-  return freezeStringList(match, 'match');
-}
-
 function matchToConfigValue(match: string | readonly string[]): string | string[] {
   if (typeof match === 'string') {
     return match;
   }
   return [...match];
-}
-
-function normalizeOptionalStringList(
-  values: readonly string[] | undefined,
-  field: string,
-): readonly string[] | null {
-  if (values === undefined) {
-    return null;
-  }
-  return freezeStringList(values, field);
-}
-
-function freezeStringList(values: readonly string[], field: string): readonly string[] {
-  if (!Array.isArray(values)) {
-    throw new QueryError('observer plan field must be a string array', {
-      code: 'E_OBSERVER_PLAN_FIELD',
-      context: { field },
-    });
-  }
-  const normalized: string[] = [];
-  for (const value of values) {
-    if (typeof value !== 'string' || value.length === 0) {
-      throw new QueryError('observer plan field entries must be non-empty strings', {
-        code: 'E_OBSERVER_PLAN_FIELD',
-        context: { field },
-      });
-    }
-    normalized.push(value);
-  }
-  return Object.freeze(normalized);
 }
 
 function requireBasis(basis: ObserverBasis): ObserverBasis {
@@ -133,15 +92,5 @@ function requireBasis(basis: ObserverBasis): ObserverBasis {
   }
   throw new QueryError('observer plan requires an ObserverBasis', {
     code: 'E_OBSERVER_PLAN_BASIS',
-  });
-}
-
-function requireNonEmptyString(value: string, field: string): string {
-  if (typeof value === 'string' && value.length > 0) {
-    return value;
-  }
-  throw new QueryError('observer plan field must be a non-empty string', {
-    code: 'E_OBSERVER_PLAN_STRING',
-    context: { field },
   });
 }

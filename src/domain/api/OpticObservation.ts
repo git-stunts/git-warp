@@ -7,6 +7,9 @@ export type OpticExecution<Value = OpticAnswer> = {
   readings(cancelled: () => boolean): AsyncGenerator<Value, OpticReceipt, undefined>;
   /** Records a value once the observation commits to yielding it. */
   delivered?(value: Value): void;
+  /** A durable settlement that already owns the terminal outcome must finish before cancellation returns. */
+  settling?(): boolean;
+  releaseAfter?(receipt: OpticReceipt): Promise<void>;
   cancelled(): OpticReceipt;
   failed(cause: string): OpticReceipt;
   /** Hears a defect on a read nobody iterates, whose receipt alone would lose the error. */
@@ -60,7 +63,7 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
   /** Stops the read. If a terminal result already won, this returns it unchanged. */
   async cancel(): Promise<OpticReceipt> {
     const execution = this.#execution;
-    if (execution !== null) {
+    if (execution !== null && execution.settling?.() !== true) {
       await this.#closeExecution(this.#decide(() => execution.cancelled()));
     }
     return await this.#settled;
@@ -101,7 +104,7 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
       this.#finishCompleted(next);
     } catch (error) {
       this.#finishFailed(execution);
-      this.#reportUnseen(execution, error instanceof Error ? error : nonErrorDefect());
+      this.#reportUnseen(error instanceof Error ? error : nonErrorDefect());
       throw error;
     } finally {
       await this.#closeExecution(this.#decide(() => execution.cancelled()));
@@ -134,9 +137,9 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
   }
 
   /** A defect reaches an iterating consumer as an exception; on a drained read it is reported before the receipt settles. */
-  #reportUnseen(execution: OpticExecution<Value>, error: Error): void {
+  #reportUnseen(error: Error): void {
     if (this.#draining) {
-      execution.reportDefect?.(error);
+      this.#execution?.reportDefect?.(error);
     }
   }
 
@@ -168,7 +171,18 @@ export default class OpticObservation<Value = OpticAnswer> implements AsyncItera
     try {
       await this.#readings?.return(receipt());
     } finally {
-      this.#publish(receipt());
+      await this.#releaseAndPublish(receipt());
+    }
+  }
+
+  async #releaseAndPublish(terminal: OpticReceipt): Promise<void> {
+    try {
+      await this.#execution?.releaseAfter?.(terminal);
+    } catch (error) {
+      this.#reportUnseen(error instanceof Error ? error : nonErrorDefect());
+      throw error;
+    } finally {
+      this.#publish(terminal);
     }
   }
 

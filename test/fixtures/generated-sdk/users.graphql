@@ -5,7 +5,15 @@ directive @intent(
   value: String
 ) on FIELD_DEFINITION
 
+input ObserverPurpose {
+  namespace: String!
+  name: String!
+  version: Int!
+}
+
 directive @observer(
+  version: Int!
+  purpose: ObserverPurpose!
   id: String!
   reading: ReadingKind!
   subject: String!
@@ -53,6 +61,8 @@ type Mutation {
 type Query {
   roleOf(subject: ID!): String!
     @observer(
+      version: 1
+      purpose: { namespace: "users", name: "role-display", version: 1 }
       id: "users.role-of"
       reading: PROPERTY
       subject: "subject"
@@ -63,6 +73,8 @@ type Query {
 
   rolesOf(subjects: [ID!]!): [String!]!
     @observer(
+      version: 1
+      purpose: { namespace: "users", name: "role-display", version: 1 }
       id: "users.roles-of"
       reading: PROPERTY
       subject: "subjects"

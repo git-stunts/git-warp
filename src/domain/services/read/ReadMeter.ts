@@ -4,11 +4,31 @@
  * before it reads the record.
  */
 export default class ReadMeter {
+  static readonly NEVER_CANCELLED = (): boolean => false;
+
   readonly #limit: number;
+  readonly #isCancelled: () => boolean;
   #spent = 0;
 
-  constructor(limit: number) {
+  readonly #byteLimit: number;
+  #bytes = 0;
+  #byteExhausted = false;
+
+  get cancelled(): boolean { return this.#isCancelled(); }
+  get bytes(): number { return this.#bytes; }
+  get byteExhausted(): boolean { return this.#byteExhausted; }
+
+  chargeBytes(cost: number): boolean {
+    if (this.cancelled) { return false; }
+    if (cost > this.#byteLimit - this.#bytes) { this.#byteExhausted = true; return false; }
+    this.#bytes += cost;
+    return true;
+  }
+
+  constructor(limit: number, byteLimit = 0, isCancelled = ReadMeter.NEVER_CANCELLED) {
+    this.#isCancelled = isCancelled;
     this.#limit = limit;
+    this.#byteLimit = byteLimit;
   }
 
   /** Records charged so far. */
@@ -18,7 +38,7 @@ export default class ReadMeter {
 
   /** Spends `cost` records if the limit allows it, and says whether it did. */
   charge(cost: number): boolean {
-    if (this.#spent + cost > this.#limit) {
+    if (this.cancelled || this.#spent + cost > this.#limit) {
       return false;
     }
     this.#spent += cost;

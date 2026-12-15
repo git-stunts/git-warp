@@ -12,8 +12,11 @@ import NodePropSet from '../types/ops/NodePropSet.ts';
 import NodeRemove from '../types/ops/NodeRemove.ts';
 import PropSet from '../types/ops/PropSet.ts';
 import type { PatchOp } from '../types/ops/unions.ts';
+import { isCanonicalIntentDescriptor } from './CanonicalIntentDescriptor.ts';
 import { isContentIntentDescriptor, type ContentIntentDescriptor, type IntentDescriptor, type default as Intent } from './Intent.ts';
 import type IntentSequence from './IntentSequence.ts';
+import type { IntentOperationSpan } from './IntentSequenceRuntime.ts';
+import { inspectCanonicalIntent, type CanonicalPublicationContext } from './PublishedCanonicalIntent.ts';
 import { isReferenceIntentDescriptor, type ReferenceIntentDescriptor } from './ReferenceIntentDescriptor.ts';
 import { referenceIntentMatchesOperation } from './ReferenceIntentRuntime.ts';
 
@@ -27,7 +30,9 @@ export type PublishedEntityCoordinate = Readonly<{
 class PublicationCursor {
   readonly #entities: PublishedEntityCoordinate[] = [];
   readonly #operations: readonly PatchOp[];
+  readonly #addedInBatch = new Set<string>();
   #position = 0;
+  #intentLimit: number | undefined = undefined;
 
   constructor(operations: readonly PatchOp[]) {
     this.#operations = operations;
@@ -37,12 +42,26 @@ class PublicationCursor {
     return Object.freeze([...this.#entities]);
   }
 
-  get position(): number {
-    return this.#position;
+  get position(): number { return this.#position; }
+  get intentLimit(): number | undefined { return this.#intentLimit; }
+  current(): PatchOp | undefined { return this.#operations[this.#position]; }
+  isAddedAndAlive(nodeId: string): boolean { return this.#addedInBatch.has(nodeId); }
+
+  inspectWithinSpan(intent: Intent, span: IntentOperationSpan | undefined, inspect: () => void): void {
+    this.#assertSpanPosition(intent, span?.start, 'Published intent span does not align with cursor position');
+    this.#intentLimit = span?.end;
+    try {
+      inspect();
+    } finally {
+      this.#intentLimit = undefined;
+    }
+    this.#assertSpanPosition(intent, span?.end, 'Published intent did not consume its exact operation span');
   }
 
-  current(): PatchOp | undefined {
-    return this.#operations[this.#position];
+  #assertSpanPosition(intent: Intent, expected: number | undefined, message: string): void {
+    if (expected !== undefined && this.#position !== expected) {
+      throw publicationError(intent, message);
+    }
   }
 
   take(intent: Intent): PatchOp {
@@ -51,6 +70,11 @@ class PublicationCursor {
       throw publicationError(intent, 'Published write ended before its requested Intents');
     }
     this.#position += 1;
+    if (operation instanceof NodeAdd) {
+      this.#addedInBatch.add(operation.node);
+    } else if (operation instanceof NodeRemove) {
+      this.#addedInBatch.delete(operation.node);
+    }
     return operation;
   }
 
@@ -88,11 +112,15 @@ type EntityPropertiesInspection = Readonly<{
 export function inspectPublishedIntentSequence(
   sequence: IntentSequence,
   patch: Patch,
+  spans?: readonly IntentOperationSpan[],
 ): readonly PublishedEntityCoordinate[] {
-  const cursor = new PublicationCursor(patch.ops);
-  for (const intent of sequence.intents) {
-    inspectIntent(cursor, intent);
+  if (spans !== undefined && spans.length !== sequence.intents.length) {
+    throw new WarpError('Published intent span count does not match requested Intents', 'E_WRITE_INTENT_PUBLICATION');
   }
+  const cursor = new PublicationCursor(patch.ops);
+  sequence.intents.forEach((intent, index) => {
+    cursor.inspectWithinSpan(intent, spans?.[index], () => inspectIntent(cursor, intent));
+  });
   cursor.requireComplete();
   return cursor.entities;
 }
@@ -120,6 +148,10 @@ function inspectReferenceIntent(cursor: PublicationCursor, intent: Intent, descr
 }
 
 function inspectStructuralIntent(cursor: PublicationCursor, intent: Intent, descriptor: Exclude<IntentDescriptor, ReferenceIntentDescriptor | ContentIntentDescriptor>): void {
+  if (isCanonicalIntentDescriptor(descriptor)) {
+    inspectCanonicalIntent(canonicalContext(cursor), intent, descriptor);
+    return;
+  }
   if (isNodeIntentDescriptor(descriptor)) {
     inspectNodeIntent(cursor, intent, descriptor);
     return;
@@ -129,6 +161,22 @@ function inspectStructuralIntent(cursor: PublicationCursor, intent: Intent, desc
     return;
   }
   inspectPayloadIntent(cursor, intent, descriptor);
+}
+
+function canonicalContext(cursor: PublicationCursor): CanonicalPublicationContext {
+  return {
+    position: () => cursor.position,
+    intentLimit: () => cursor.intentLimit,
+    current: () => cursor.current(),
+    isAddedAndAlive: (nodeId) => cursor.isAddedAndAlive(nodeId),
+    take: (intent) => cursor.take(intent),
+    inspectNodeRemove: (intent, descriptor) => inspectNodeRemove(cursor, intent, descriptor),
+    inspectEntityProperties: (intent, subject, properties) =>
+      inspectEntityProperties({ cursor, intent, subject, properties }),
+    requirePropertyOperation,
+    edgeFieldsMatch,
+    publicationError,
+  };
 }
 
 function inspectNodeIntent(
@@ -159,9 +207,10 @@ function inspectNodeRemove(
   intent: Intent,
   descriptor: NodeRemoveIntentDescriptor,
 ): void {
-  consumeCascadingEdgeRemovals(cursor, intent, descriptor.subject);
+  const subject = 'id' in descriptor ? descriptor.id : descriptor.subject;
+  consumeCascadingEdgeRemovals(cursor, intent, subject);
   const operation = cursor.take(intent);
-  if (!(operation instanceof NodeRemove) || operation.node !== descriptor.subject) {
+  if (!(operation instanceof NodeRemove) || operation.node !== subject) {
     throw publicationError(intent, 'Published node removal does not match its requested subject');
   }
 }

@@ -40,20 +40,23 @@ describe('the /testing composition override (#1249)', () => {
 
     expect(overrides).toBeInstanceOf(WarpCompositionOverrides);
     expect(Object.isFrozen(overrides)).toBe(true);
-    expect([overrides.attempts, overrides.clock, overrides.wrapCustody, overrides.limit, overrides.writers, overrides.sweepPage])
-      .toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+    expect([overrides.attempts, overrides.clock, overrides.wrapCustody, overrides.random, overrides.limit, overrides.writers, overrides.sweepPage])
+      .toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
   });
 
   it('records validated overrides for the access port it is given', () => {
     const access = new DenyAll();
     const clock = (): number => 7;
+    const random = (length: number): Uint8Array => new Uint8Array(length).fill(0xab);
 
-    overrideWarpComposition(access, { attempts: () => 'a'.repeat(32), clock, wrapCustody: keepCustody, limit: 3, writers: 2, sweepPage: 5 });
+    overrideWarpComposition(access, { attempts: () => 'a'.repeat(32), clock, wrapCustody: keepCustody, random, limit: 3, writers: 2, sweepPage: 5 });
     const overrides = WarpCompositionOverrides.for(access);
 
     expect(overrides.attempts).toBeInstanceOf(MintedAttemptSource);
     expect(overrides.clock).toBe(clock);
     expect(overrides.wrapCustody).toBe(keepCustody);
+    expect(overrides.random?.randomBytes(4)).toEqual(new Uint8Array([0xab, 0xab, 0xab, 0xab]));
+    expect(Object.isFrozen(overrides.random)).toBe(true);
     expect(overrides.limit).toBe(3);
     expect(overrides.writers).toBe(2);
     expect(overrides.sweepPage).toBe(5);
@@ -108,6 +111,7 @@ describe('the /testing composition override (#1249)', () => {
     ['an unknown option', { retries: 1 } as never],
     ['a clock that is not a function', { clock: 5 } as never],
     ['a custody wrapper that is not a function', { wrapCustody: 'proxy' } as never],
+    ['a random source that is not a function', { random: 'entropy' } as never],
     ['an attempt source that is not a function', { attempts: { next: () => 'b'.repeat(32) } } as never],
     ['a zero limit', { limit: 0 }],
     ['a fractional limit', { limit: 1.5 }],

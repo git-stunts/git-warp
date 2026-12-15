@@ -48,7 +48,7 @@ const HASH_NODE_CACHE_LIMIT = 64;
 
 /** Visits ordered directory buckets and fetches their block masks from the hash tree as needed. */
 export default class ConeAdjacencyMembers {
-  readonly #cone: ConeLaneBasis;
+  readonly #cone: Pick<ConeLaneBasis, 'reader' | 'directory'>;
   readonly #basis: ConeBasis;
   readonly #index: SelectionIndex;
   readonly #meter: ReadMeter;
@@ -57,7 +57,7 @@ export default class ConeAdjacencyMembers {
   readonly #hashNodes = new Map<string, ConeSelectionDirectoryRecord>();
 
   constructor(scope: {
-    readonly cone: ConeLaneBasis;
+    readonly cone: Pick<ConeLaneBasis, 'reader' | 'directory'>;
     readonly basis: ConeBasis;
     readonly index: SelectionIndex;
     readonly meter: ReadMeter;
