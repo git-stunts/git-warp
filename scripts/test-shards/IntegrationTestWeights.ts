@@ -86,6 +86,8 @@ export const INTEGRATION_TEST_WEIGHTS: ReadonlyMap<string, number> = new Map([
   ['test/integration/api/sync-peer-limit.test.ts', 1],
   ['test/integration/api/sync-auth-clock.test.ts', 1],
   ['test/integration/application/GitTimelineHistoryAdapter.retirement.integration.test.ts', 1],
+  ['test/integration/adapters/FrontierRecoveryGate1132.integration.test.ts', 25],
+  ['test/integration/api/admission-gate-1132.test.ts', 10],
 ]);
 
 /** The weight of an integration file that has no measurement yet. */
