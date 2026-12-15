@@ -1,13 +1,8 @@
 # V19 Pre-Worldline Fixture
 
-Authentic legacy history for the v20→v21 worldline dot-mint migration
-([#1015](https://github.com/git-stunts/git-warp/issues/1015)). Released code
-wrote every commit. The **v19.1.0** tag (`20a9b7f7`) was checked out into a
-worktree and built, and the generator imports only that build's `dist`. v20 did
-not change the on-disk format, so this is the input a v21 migration will see.
+Authentic legacy history for the v20→v21 worldline dot-mint migration ([#1015](https://github.com/git-stunts/git-warp/issues/1015)). Released code wrote every commit. The **v19.1.0** tag (`20a9b7f7`) was checked out into a worktree and built, and the generator imports only that build's `dist`. v20 did not change the on-disk format, so this is the input a v21 migration will see.
 
-The bundle is about 175 KiB. It holds 44 `refs/warp/*` refs across ten
-graphs, one scenario per graph:
+The bundle is about 175 KiB. It holds 44 `refs/warp/*` refs across ten graphs, one scenario per graph:
 
 | Graph | Class | What it pins |
 | --- | --- | --- |
@@ -22,23 +17,17 @@ graphs, one scenario per graph:
 | `ownerless` | known failure | Strand `orphan` has `owner: null`. The release's internal `createStrand` writes that when no owner is given. |
 | `shared-dot-strand-remove` | known failure | Two alice sessions both mint `alice:1`. Bob's strand `cleanup` removes `note:drop`, observing the shared dot, so the strand view also loses `note:keep` while the lane keeps both. The migration preserves that strand-local deletion and reports it. |
 
-For each scenario, `manifest.json` records the bundle SHA-256, every ref head
-and object type, and the proposed migration outcome. That outcome follows the
-amended contract in #1015: preserve the existing interpretation, report the
-damage, and never block because of duplicates.
+For each scenario, `manifest.json` records the bundle SHA-256, every ref head and object type, and the proposed migration outcome. That outcome follows the amended contract in #1015: preserve the existing interpretation, report the damage, and never block because of duplicates.
 
 - `migrate` lists the expected mint ids:
-  - lane keys stay bare, as in v20, and include each strand owner, whose lane
-    counter reserves the strand's creation occurrence;
-  - strand mints are written `@w.<owner>@s.{<strand name>}`, where the braces
-    stand for the immutable strand id the migration assigns (#1014).
+  - lane keys stay bare, as in v20, and include each strand owner, whose lane counter reserves the strand's creation occurrence;
+  - strand mints are written `@w.<owner>@s.{<strand name>}`, where the braces stand for the immutable strand id the migration assigns (#1014).
 - `damage` lists what the migration must report.
 - `allocationFloors` lists the counter each writer must mint above (#1021).
 - `refuse` names the refusal reason. Only ownerless strands refuse.
 - Repair is a separate operation ([#1022](https://github.com/git-stunts/git-warp/issues/1022)).
 
-`release-census.json` is what v19.1.0 itself observes for each graph, as
-printed by `census.mjs`:
+`release-census.json` is what v19.1.0 itself observes for each graph, as printed by `census.mjs`:
 
 - every chain;
 - each patch's own context counter, add dots, and removes with the dots they observed;
@@ -46,28 +35,19 @@ printed by `census.mjs`:
 - strand descriptors;
 - visible lane and strand state.
 
-`test/unit/scripts/v19-pre-worldline-fixture.test.ts` restores the bundle and
-requires the current runtime to reproduce that census exactly.
+`test/unit/scripts/v19-pre-worldline-fixture.test.ts` restores the bundle and requires the current runtime to reproduce that census exactly.
 
-### What this corpus cannot contain
+## What this corpus cannot contain
 
-No released version can put one legacy dot on both a lane object and a
-strand object inside a single view:
+No released version can put one legacy dot on both a lane object and a strand object inside a single view:
 
-- strand mints are seeded from the strand's `observedFrontier`, so they start
-  above every counter already in its view;
+- strand mints are seeded from the strand's `observedFrontier`, so they start above every counter already in its view;
 - a strand's base is fixed when it is created;
-- a braid requires identical pinned base observations, and is refused with
-  `E_STRAND_COORDINATE_INVALID` otherwise (covered in
-  `test/unit/domain/WarpGraph.strands.test.ts`).
+- a braid requires identical pinned base observations, and is refused with `E_STRAND_COORDINATE_INVALID` otherwise (covered in `test/unit/domain/WarpGraph.strands.test.ts`).
 
-So a cross-origin alias followed by a remove is not authentic history. The
-migration tests for it (#1015) build that input synthetically and label it as
-such.
+So a cross-origin alias followed by a remove is not authentic history. The migration tests for it (#1015) build that input synthetically and label it as such.
 
-Dot reuse is not rare in v19 and v20 history. Any writer that opened a lane in
-more than one session repeated its counters, so a migration that refused on
-duplicates would refuse most real repositories.
+Dot reuse is not rare in v19 and v20 history. Any writer that opened a lane in more than one session repeated its counters, so a migration that refused on duplicates would refuse most real repositories.
 
 ## Regenerating
 
@@ -87,12 +67,4 @@ shasum -a 256 fixtures/v19/pre-worldline/v19-pre-worldline.bundle
 git -C <restored-dir> for-each-ref --format='%(refname) %(objectname) %(objecttype)' refs/
 ```
 
-Both the generator and the census refuse to run unless the worktree `HEAD` is
-the release commit. Author and committer identity and time are fixed, so every
-`refs/warp/*` head reproduces exactly. The git-cas materialization cache
-(`refs/cas/caches/git-warp/materializations`) is not deterministic, and it is
-derived data, so the bundle leaves it out. Run the census against a scratch
-restore, because materialization can write caches and automatic checkpoints.
-Take the manifest refs from a fresh restore of the bundle, never from a
-repository the census has touched. These scripts run on the
-host because they author data; tests that read the fixture run in Docker.
+Both the generator and the census refuse to run unless the worktree `HEAD` is the release commit. Author and committer identity and time are fixed, so every `refs/warp/*` head reproduces exactly. The git-cas materialization cache (`refs/cas/caches/git-warp/materializations`) is not deterministic, and it is derived data, so the bundle leaves it out. Run the census against a scratch restore, because materialization can write caches and automatic checkpoints. Take the manifest refs from a fresh restore of the bundle, never from a repository the census has touched. These scripts run on the host because they author data; tests that read the fixture run in Docker.

@@ -1,14 +1,14 @@
+---
+title: Coverage runs and threshold updates
+summary: Guides contributors through Docker coverage runs, touched-line CI artifact reporting, and coverage ratchet updates.
+type: how-to
+visibility: public
+created: 2026-10-02T14:42:31-07:00
+---
+
 # Coverage runs and threshold updates
 
-The normal `npm run test:local` runner recursively discovers files under
-`test/unit/` whose names end in `.test`, `.spec` or `.benchmark` followed by
-`.js`, `.jsx`, `.ts`, `.tsx`, `.mjs`, `.mts`, `.cjs` or `.cts`. It partitions
-that complete inventory into six ordered groups and includes
-`test/contract/NeighborProviderPort.contract.test.ts` explicitly. Each path
-must occur exactly once; an incomplete or overlapping partition refuses before
-Vitest starts. Empty groups are omitted. New unit-test directories require no
-allowlist change. Targeted invocations keep their explicit selection and worker
-bound; they do not run the default inventory.
+The normal `npm run test:local` runner recursively discovers files under `test/unit/` whose names end in `.test`, `.spec` or `.benchmark` followed by `.js`, `.jsx`, `.ts`, `.tsx`, `.mjs`, `.mts`, `.cjs` or `.cts`. It partitions that complete inventory into six ordered groups and includes `test/contract/NeighborProviderPort.contract.test.ts` explicitly. Each path must occur exactly once; an incomplete or overlapping partition refuses before Vitest starts. Empty groups are omitted. New unit-test directories require no allowlist change. Targeted invocations keep their explicit selection and worker bound; they do not run the default inventory.
 
 Run coverage through the COPY-based Docker commands:
 
@@ -17,59 +17,26 @@ npm run test:coverage
 npm run test:coverage:ci
 ```
 
-Both commands run the unit suite, v18 Optic conformance tests and the entity
-admission inventory integration test. Instrumented execution uses one worker
-and one coverage-processing task at a time. This deliberately trades parallel
-throughput for predictable startup pressure; the normal unit runner retains its
-separate worker policy. Test, worker-start and teardown deadlines are unchanged.
+Both commands run the unit suite, v18 Optic conformance tests and the entity admission inventory integration test. Instrumented execution uses one worker and one coverage-processing task at a time. This deliberately trades parallel throughput for predictable startup pressure; the normal unit runner retains its separate worker policy. Test, worker-start and teardown deadlines are unchanged.
 
-Two commands can raise the committed line threshold: an argument-free
-`npm run test:coverage`, and `npm run coverage:ratchet-from-ci`, which applies
-the same rule to the CI summary of the exact head (see "Coverage evidence from
-CI" below). Every other coverage command only reports. The npm command carries explicit update intent in the command
-arguments across the Docker boundary; it does not depend on npm lifecycle
-environment being present in the receiving container. Vitest's own automatic
-configuration writes are always disabled.
-The runner first verifies a nonempty selected manifest, a terminal result for
-every selected file, at least one passing test, zero unhandled errors and a
-successful teardown. It then validates the fresh coverage summary and raises
-the line threshold only when coverage improves. The written threshold is the
-measured line percentage floored to hundredths, minus one hundredth. Istanbul
-reports hundredths, and some lines are covered or not depending on run timing,
-so CI can measure a commit slightly lower than a local run did (#1133). The
-one-step margin absorbs up to 0.01% of that variance; larger variance is a
-nondeterministic test to fix, not a reason to widen the margin. Ambiguous configuration,
-invalid reports or a configuration edited during the run refuse the update.
+Two commands can raise the committed line threshold: an argument-free `npm run test:coverage`, and `npm run coverage:ratchet-from-ci`, which applies the same rule to the CI summary of the exact head (see "Coverage evidence from CI" below). Every other coverage command only reports. The npm command carries explicit update intent in the command arguments across the Docker boundary; it does not depend on npm lifecycle environment being present in the receiving container. Vitest's own automatic configuration writes are always disabled. The runner first verifies a nonempty selected manifest, a terminal result for every selected file, at least one passing test, zero unhandled errors and a successful teardown. It then validates the fresh coverage summary and raises the line threshold only when coverage improves. The written threshold is the measured line percentage floored to hundredths, minus one hundredth. Istanbul reports hundredths, and some lines are covered or not depending on run timing, so CI can measure a commit slightly lower than a local run did (#1133). The one-step margin absorbs up to 0.01% of that variance; larger variance is a nondeterministic test to fix, not a reason to widen the margin. Ambiguous configuration, invalid reports or a configuration edited during the run refuse the update.
 
-`npm run test:coverage:ci` and coverage commands with extra arguments report
-coverage without updating thresholds. For example:
+`npm run test:coverage:ci` and coverage commands with extra arguments report coverage without updating thresholds. For example:
 
 ```bash
 npm run test:coverage -- test/unit/scripts/coverage-ratchet.test.ts \
   --coverage.include=scripts/coverage-ratchet.ts --coverage.thresholds.lines=0
 ```
 
-A partial selection never becomes a full-suite ratchet measurement. An empty
-selection, incomplete manifest, failed assertion, worker launch error or
-teardown error exits unsuccessfully and leaves thresholds unchanged. Deliberate
-skipped tests are retained in the report; a selection with no passing test is
-not accepted as a complete measurement.
+A partial selection never becomes a full-suite ratchet measurement. An empty selection, incomplete manifest, failed assertion, worker launch error or teardown error exits unsuccessfully and leaves thresholds unchanged. Deliberate skipped tests are retained in the report; a selection with no passing test is not accepted as a complete measurement.
 
-The Docker exporter additionally applies a successful candidate only while the
-host configuration still matches its pre-run baseline. Failed or conflicting
-candidates remain under `.ratchet/docker-results/` for inspection. Exported
-coverage files are diagnostic evidence; their presence alone is not proof of a
-successful run.
+The Docker exporter additionally applies a successful candidate only while the host configuration still matches its pre-run baseline. Failed or conflicting candidates remain under `.ratchet/docker-results/` for inspection. Exported coverage files are diagnostic evidence; their presence alone is not proof of a successful run.
 
-A worker that still cannot start within Vitest's deadline remains a failed run.
-The concurrency cap reduces simultaneous instrumentation pressure; it does not
-guarantee success under arbitrary external resource exhaustion.
+A worker that still cannot start within Vitest's deadline remains a failed run. The concurrency cap reduces simultaneous instrumentation pressure; it does not guarantee success under arbitrary external resource exhaustion.
 
 ## Sharded coverage runs
 
-CI runs the coverage suite as shards (#1327). One instrumented worker takes
-about 24 minutes for the whole suite on a CI runner, and the #939 bound keeps
-one worker per run. Four shards run in parallel, each with that one worker:
+CI runs the coverage suite as shards (#1327). One instrumented worker takes about 24 minutes for the whole suite on a CI runner, and the #939 bound keeps one worker per run. Four shards run in parallel, each with that one worker:
 
 ```bash
 npm run test:coverage:shard -- 2/4
@@ -78,69 +45,26 @@ npm run test:coverage:merge -- 4
 
 _Listing 1. One shard of a four-shard run, and the merge of all four._
 
-A shard selects the same files as a full run, partitions them with
-`scripts/test-shards/TestShardPlan.ts` and runs its part. The plan sorts the
-files by path and deals them out in turn, so every file is in exactly one
-shard. The shard refuses unless every file of its part reached a terminal
-result. It writes a Vitest blob report, with its results and coverage map, to
-`coverage-shards/blob-<k>-<N>.json`. A shard applies no threshold.
+A shard selects the same files as a full run, partitions them with `scripts/test-shards/TestShardPlan.ts` and runs its part. The plan sorts the files by path and deals them out in turn, so every file is in exactly one shard. The shard refuses unless every file of its part reached a terminal result. It writes a Vitest blob report, with its results and coverage map, to `coverage-shards/blob-<k>-<N>.json`. A shard applies no threshold.
 
-The merge refuses unless `coverage-shards/` holds exactly the reports of shards
-1 to N. It merges the reports with Vitest's `mergeReports`, and then refuses
-unless the merged results hold every file that a full run selects, each with a
-terminal result. It then writes the same reports as
-`npm run test:coverage:ci` to `coverage/` and applies the configured
-threshold. A merge only reports; it never raises the ratchet.
+The merge refuses unless `coverage-shards/` holds exactly the reports of shards 1 to N. It merges the reports with Vitest's `mergeReports`, and then refuses unless the merged results hold every file that a full run selects, each with a terminal result. It then writes the same reports as `npm run test:coverage:ci` to `coverage/` and applies the configured threshold. A merge only reports; it never raises the ratchet.
 
 ## Coverage evidence from CI
 
-A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI
-already runs it for every change that is not docs-only. So touched-line
-evidence and ratchet raises read the CI report of the exact head instead of a
-local full run (#1297). In `.github/workflows/ci.yml`, the four
-`coverage-shard` jobs and the `coverage-threshold` job check out the exact head
-(on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard
-uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept
-for one day. `coverage-threshold` fails unless every shard succeeded, merges
-the four reports, records `git rev-parse HEAD` in
-`coverage/measured-commit.txt`, and uploads it with `coverage/clover.xml` and
-`coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. The
-artifact is kept for 14 days and is uploaded also when the threshold fails. A
-rerun of `coverage-threshold` can replace the report for the same head while
-all four shard artifacts are available. If a shard failed, use **Re-run failed
-jobs** while the already successful shards still have their artifacts. GitHub
-also reruns the dependent merge job. If a required shard artifact expired, use
-**Re-run all jobs** on the original CI run. This regenerates all four shard
-artifacts and the merged report for the original head SHA.
+A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI already runs it for every change that is not docs-only. So touched-line evidence and ratchet raises read the CI report of the exact head instead of a local full run (#1297). In `.github/workflows/ci.yml`, the four `coverage-shard` jobs and the `coverage-threshold` job check out the exact head (on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept for one day. `coverage-threshold` fails unless every shard succeeded, merges the four reports, records `git rev-parse HEAD` in `coverage/measured-commit.txt`, and uploads it with `coverage/clover.xml` and `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. The artifact is kept for 14 days and is uploaded also when the threshold fails. A rerun of `coverage-threshold` can replace the report for the same head while all four shard artifacts are available. If a shard failed, use **Re-run failed jobs** while the already successful shards still have their artifacts. GitHub also reruns the dependent merge job. If a required shard artifact expired, use **Re-run all jobs** on the original CI run. This regenerates all four shard artifacts and the merged report for the original head SHA.
 
 ```bash
 npm run coverage:touched -- --head <full SHA> --pr <N>
 npm run coverage:ratchet-from-ci -- --head <full SHA>
 ```
 
-_Listing 2. The two host commands that read the CI coverage artifact. They need
-`gh` with access to the repository, `unzip`, and the head commit fetched
-locally._
+_Listing 2. The two host commands that read the CI coverage artifact. They need `gh` with access to the repository, `unzip`, and the head commit fetched locally._
 
-`coverage:touched` downloads the artifact of exactly that head, maps
-`git diff -U0` from the merge base of the head and `origin/main` (with `--pr`,
-the pull request's base branch) onto `clover.xml`, and prints a Markdown table:
-touched executable lines, covered lines, uncovered line ranges and touched
-branches for each file in the report, then the touched files outside the
-report. With `--pr`, the head must be the pull request's current head.
+`coverage:touched` downloads the artifact of exactly that head, maps `git diff -U0` from the merge base of the head and `origin/main` (with `--pr`, the pull request's base branch) onto `clover.xml`, and prints a Markdown table: touched executable lines, covered lines, uncovered line ranges and touched branches for each file in the report, then the touched files outside the report. With `--pr`, the head must be the pull request's current head.
 
-`coverage:ratchet-from-ci` raises the line threshold from the artifact's
-`coverage-summary.json` with the rule above. It refuses unless the checkout is
-at that head and `vitest.config.ts` has no local changes. Raising the ratchet
-is optional. The pull request author runs the command on the pull request
-branch when they want to keep a coverage gain, after `coverage-threshold`
-succeeded on the head, and commits the changed `vitest.config.ts` as a new
-commit. That commit is a new head: CI runs again, and the touched-line table
-in the pull request body must come from the artifact of the new head.
+`coverage:ratchet-from-ci` raises the line threshold from the artifact's `coverage-summary.json` with the rule above. It refuses unless the checkout is at that head and `vitest.config.ts` has no local changes. Raising the ratchet is optional. The pull request author runs the command on the pull request branch when they want to keep a coverage gain, after `coverage-threshold` succeeded on the head, and commits the changed `vitest.config.ts` as a new commit. That commit is a new head: CI runs again, and the touched-line table in the pull request body must come from the artifact of the new head.
 
-Both commands select the newest unexpired artifact named for the head, check
-it, and then download that artifact by its ID. They refuse, and never fall
-back to another head's report, in the cases of Table 1.
+Both commands select the newest unexpired artifact named for the head, check it, and then download that artifact by its ID. They refuse, and never fall back to another head's report, in the cases of Table 1.
 
 | Refusal | What to do |
 | --- | --- |
@@ -150,8 +74,6 @@ back to another head's report, in the cases of Table 1.
 | `coverage-threshold` concluded failure or cancelled | Fix the failure and push a new head. For a flaky failure, rerun the failed jobs while the successful shard artifacts are available. Rerun all jobs if a shard artifact expired. |
 | `measured-commit.txt` is missing or names another commit | Rerun all CI jobs for the same head to regenerate the report and its measured-commit record. |
 
-_Table 1. Refusals of the CI coverage commands. A failed or cancelled job can
-leave a partial report, so only a successful job of the exact head is
-evidence._
+_Table 1. Refusals of the CI coverage commands. A failed or cancelled job can leave a partial report, so only a successful job of the exact head is evidence._
 
 A refusal always names its reason, and the table above says what to do next.

@@ -1,12 +1,16 @@
+---
+title: Continuum boundary
+summary: Explains the responsibility boundary between git-warp local causal history and upstream Continuum witness, receipt, and suffix-admission layers.
+type: explanation
+visibility: public
+created: 2026-06-24T12:41:25-07:00
+---
+
 # Continuum boundary
 
-Use this page when a git-warp concept mentions Continuum evidence, witnessed
-history, receipt families, or suffix admission.
+Use this page when a git-warp concept mentions Continuum evidence, witnessed history, receipt families, or suffix admission.
 
-git-warp is one runtime in the Continuum stack. git-warp owns local runtime
-truth: WARP refs, patch history, replay, checkpoints, worldlines, observers,
-optics, and strand mechanics. Continuum owns the shared boundary vocabulary for
-exchanging witnessed history between runtimes, apps, debuggers, and agents.
+git-warp is one runtime in the Continuum stack. git-warp owns local runtime truth: WARP refs, patch history, replay, checkpoints, worldlines, observers, optics, and strand mechanics. Continuum owns the shared boundary vocabulary for exchanging witnessed history between runtimes, apps, debuggers, and agents.
 
 ## What git-warp owns
 
@@ -28,13 +32,11 @@ Continuum owns the cross-runtime language:
 - witnessed suffix language;
 - transport-facing proof vocabulary.
 
-Do not make git-warp docs imply that Continuum is a storage engine, a database,
-or the runtime that executes graph reads. It is the boundary protocol layer.
+Do not make git-warp docs imply that Continuum is a storage engine, a database, or the runtime that executes graph reads. It is the boundary protocol layer.
 
 ## Current posture
 
-Some Continuum-facing nouns are exported and runtime-backed. That does not mean
-every target transport is shipped.
+Some Continuum-facing nouns are exported and runtime-backed. That does not mean every target transport is shipped.
 
 Current docs may describe:
 

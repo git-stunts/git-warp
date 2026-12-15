@@ -1,3 +1,11 @@
+---
+title: Active implementation contracts and task plan format
+summary: Indexes the active v21.0.0 implementation contracts and defines the repository Taskalisk issue-dag/2 task plan house format.
+type: reference
+visibility: public
+created: 2026-10-01T21:36:36-07:00
+---
+
 # Active implementation contracts and task plan format
 
 GitHub Issues and the compiled root [`ROADMAP.md`](../../ROADMAP.md) are the live planning sources of truth. This directory holds only active `v21.0.0` implementation contracts and the Taskalisk house format; superseded historical milestone snapshots remain in Git history.
