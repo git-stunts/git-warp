@@ -12,6 +12,7 @@ import ConeIngestAdvanced from './ConeIngestAdvanced.ts';
 import ConeIngestCurrent from './ConeIngestCurrent.ts';
 import type ConeIngestOutcome from './ConeIngestOutcome.ts';
 import ConeObstruction from './ConeObstruction.ts';
+import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeReader from './ConeReader.ts';
 import type ConeTipSource from './ConeTipSource.ts';
 import LaneConeScope from './LaneConeScope.ts';
@@ -99,7 +100,14 @@ export default class ConeLaneBasis {
     readonly base: ConeLaneBasis;
   }): ConeLaneBasis {
     const { strandId, tips, base } = options;
-    return new ConeLaneBasis({ ...portsOf(options), scope: new StrandConeScope({ lane: base.lane, strandId, tips, base }) });
+    const directory = options.directory ?? base.directory;
+    if (directory.bucketCapacity !== base.directory.bucketCapacity) {
+      throw new ConeRecordError('Strand selection directory layout does not match its base lane', {
+        code: 'E_CONE_RECORD_CORRUPT',
+        context: { strandCapacity: directory.bucketCapacity, baseCapacity: base.directory.bucketCapacity },
+      });
+    }
+    return new ConeLaneBasis({ ...portsOf(options), directory, scope: new StrandConeScope({ lane: base.lane, strandId, tips, base }) });
   }
 
   /** Advances to the writers' tips and answers the resulting basis. */

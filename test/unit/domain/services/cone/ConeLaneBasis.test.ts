@@ -4,8 +4,10 @@ import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBas
 import { assert, describe, expect, it, vi } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeObstructedError from '../../../../../src/domain/errors/ConeObstructedError.ts';
+import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
@@ -216,6 +218,46 @@ describe('ConeLaneBasis', () => {
     });
     const reused = await strand.advanceCaptured(matchingCap, { maxPatchDecodes: 0 });
     expect(reused).toBeInstanceOf(ConeBasis);
+  });
+
+  it('inherits base directory layout in ofStrand and refuses mismatched layouts', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const a1 = feed.append('alice', [
+      new NodeAdd('hub', new Dot('alice', 1)),
+      new NodeAdd('leaf', new Dot('alice', 2)),
+      new EdgeAdd({ from: 'hub', to: 'leaf', label: 'has', dot: new Dot('alice', 3) }),
+    ]);
+    const directory = new SelectionDirectoryLayout(2);
+    const strandId = 'b'.repeat(64);
+    const base = ConeLaneBasis.ofStrandBase({
+      store, feed, lane: LANE, strandId, baseFrontier: new Map([['alice', a1.sha]]), directory,
+    });
+    const tipSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> {
+        return new Map();
+      }
+    })();
+
+    const inherited = ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base });
+    expect(inherited.directory.bucketCapacity).toBe(2);
+    const basis = requireBasis(await inherited.advance());
+    const neighbourhood = await inherited.reader.neighbourhoodRecords(basis.root, 'hub');
+    expect(neighbourhood.edges.map((edge) => edge.edgeKey)).toEqual([encodeEdgeKey('hub', 'leaf', 'has')]);
+
+    const matched = ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base, directory: new SelectionDirectoryLayout(2) });
+    expect(matched.directory.bucketCapacity).toBe(2);
+
+    expect(() => ConeLaneBasis.ofStrand({
+      store, feed, strandId, tips: tipSource, base, directory: new SelectionDirectoryLayout(4),
+    })).toThrowError(ConeRecordError);
+    try {
+      ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base, directory: new SelectionDirectoryLayout(4) });
+      assert.fail('expected mismatched strand directory layout to throw');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ConeRecordError);
+      expect(err).toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', context: { strandCapacity: 4, baseCapacity: 2 } });
+    }
   });
 });
 
