@@ -219,7 +219,7 @@ describe('checkUnwrappedProse', () => {
     expect(issues[0]?.rule).toBe('unwrapped-prose');
   });
 
-  it('detects wrapped indented list items, lazy list continuations, wrapped blockquotes, and inline-HTML paragraphs', () => {
+  it('detects wrapped indented list items, lazy list continuations, wrapped/lazy blockquotes, and inline-HTML paragraphs', () => {
     const content = [
       VALID_FRONTMATTER,
       '# Heading',
@@ -236,13 +236,35 @@ describe('checkUnwrappedProse', () => {
       '> Quoted paragraph line one',
       '> quoted paragraph line two',
       '',
+      '> Lazy quoted line one',
+      'lazy blockquote continuation line two',
+      '',
       '<kbd>Ctrl+C</kbd> stops the process',
       'when pressed in the terminal.',
       '',
     ].join('\n');
     const issues = checkUnwrappedProse('docs/topics/example.md', content);
-    expect(issues).toHaveLength(5);
+    expect(issues).toHaveLength(6);
     expect(issues.every((item) => item.rule === 'unwrapped-prose')).toBe(true);
+  });
+
+  it('ignores fences inside multi-line HTML comments so later wrapped prose is still caught', () => {
+    const content = [
+      VALID_FRONTMATTER,
+      '# Heading',
+      '',
+      '<!--',
+      '```bash',
+      'echo commented out',
+      '-->',
+      '',
+      'Wrapped prose after comment',
+      'continues onto line two.',
+      '',
+    ].join('\n');
+    const issues = checkUnwrappedProse('docs/topics/example.md', content);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.rule).toBe('unwrapped-prose');
   });
 });
 
@@ -278,6 +300,25 @@ describe('checkShellPrompts', () => {
     expect(issues).toHaveLength(3);
     expect(issues.map((item) => item.line)).toEqual([4, 8, 14]);
     expect(issues.every((item) => item.rule === 'shell-prompt')).toBe(true);
+  });
+
+  it('ignores commented-out bash fences with $ prompts inside multi-line HTML comments', () => {
+    const content = [
+      VALID_FRONTMATTER,
+      '# Commented snippet',
+      '',
+      '<!--',
+      '```bash',
+      '$ npm test',
+      '```',
+      '-->',
+      '',
+      '```bash',
+      'npm test',
+      '```',
+      '',
+    ].join('\n');
+    expect(checkShellPrompts('docs/topics/example.md', content)).toEqual([]);
   });
 });
 
@@ -342,6 +383,40 @@ describe('checkCaptions', () => {
     const issues = checkCaptions('docs/topics/new.md', content);
     expect(issues).toHaveLength(3);
     expect(issues.every((item) => item.rule === 'missing-caption')).toBe(true);
+  });
+
+  it('flushes an open table before an HTML comment so two comment-separated tables cannot merge', () => {
+    const missingFirstCaption = [
+      VALID_FRONTMATTER,
+      '# Two tables',
+      '',
+      '| A | B |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '<!-- separator comment -->',
+      '| C | D |',
+      '| --- | --- |',
+      '| 3 | 4 |',
+      '',
+      '_Table 2. Second table caption._',
+      '',
+    ].join('\n');
+    const issues = checkCaptions('docs/topics/new.md', missingFirstCaption);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.rule).toBe('missing-caption');
+
+    const captionedAfterComment = [
+      VALID_FRONTMATTER,
+      '# Comment before caption',
+      '',
+      '| A | B |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '<!-- comment immediately before caption -->',
+      '_Table 1. Valid caption after comment._',
+      '',
+    ].join('\n');
+    expect(checkCaptions('docs/topics/new.md', captionedAfterComment)).toEqual([]);
   });
 });
 

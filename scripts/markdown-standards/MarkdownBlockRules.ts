@@ -90,12 +90,6 @@ export function checkUnwrappedProse(filePath: string, content: string): readonly
       prevKind = 'none';
       continue;
     }
-    const opened = openFence(line, true);
-    if (opened !== null) {
-      fence = opened;
-      prevKind = 'none';
-      continue;
-    }
     if (inComment) {
       if (line.includes('-->')) { inComment = false; }
       prevKind = 'none';
@@ -103,6 +97,12 @@ export function checkUnwrappedProse(filePath: string, content: string): readonly
     }
     if (/^\s*<!--/.test(line)) {
       if (!line.includes('-->')) { inComment = true; }
+      prevKind = 'none';
+      continue;
+    }
+    const opened = openFence(line, true);
+    if (opened !== null) {
+      fence = opened;
       prevKind = 'none';
       continue;
     }
@@ -154,10 +154,12 @@ export function checkUnwrappedProse(filePath: string, content: string): readonly
       prevHardBreak = false;
       continue;
     }
-    if ((prevKind === 'prose' || prevKind === 'list') && !prevHardBreak) {
+    if (prevKind !== 'none' && !prevHardBreak) {
       const detail = prevKind === 'list'
         ? 'Wrapped lazy list-item continuation; unwrap onto one line with wide-md.'
-        : 'Wrapped multi-line paragraph; unwrap onto one line with wide-md.';
+        : prevKind === 'blockquote'
+          ? 'Wrapped lazy blockquote continuation; unwrap onto one line with wide-md.'
+          : 'Wrapped multi-line paragraph; unwrap onto one line with wide-md.';
       issues.push(createIssue(filePath, i + 1, 'unwrapped-prose', detail));
     }
     prevKind = 'prose';
@@ -170,23 +172,21 @@ export function checkShellPrompts(filePath: string, content: string): readonly S
   const lines = content.replace(/\r\n/g, '\n').split('\n');
   const issues: StandardIssue[] = [];
   let fence: FenceState | null = null;
-  for (let i = 0; i < lines.length; i += 1) {
+  let inComment = false;
+  for (let i = frontmatterEndLine(lines) + 1; i < lines.length; i += 1) {
     const line = lines[i] ?? '';
-    if (fence === null) {
-      fence = openFence(line, true);
+    if (fence !== null) {
+      if (isClosingFence(line, fence)) { fence = null; continue; }
+      if (fence.lang !== 'bash' && fence.lang !== 'sh') { continue; }
+      const stripped = stripExactQuotes(line, fence.quoteDepth) ?? line;
+      if (/^\s*\$\s/.test(stripped)) {
+        issues.push(createIssue(filePath, i + 1, 'shell-prompt', `Copyable ${fence.lang} block must not contain a '$ ' prompt; use 'console' for transcripts.`));
+      }
       continue;
     }
-    if (isClosingFence(line, fence)) {
-      fence = null;
-      continue;
-    }
-    if (fence.lang !== 'bash' && fence.lang !== 'sh') {
-      continue;
-    }
-    const stripped = stripExactQuotes(line, fence.quoteDepth) ?? line;
-    if (/^\s*\$\s/.test(stripped)) {
-      issues.push(createIssue(filePath, i + 1, 'shell-prompt', `Copyable ${fence.lang} block must not contain a '$ ' prompt; use 'console' for transcripts.`));
-    }
+    if (inComment) { if (line.includes('-->')) { inComment = false; } continue; }
+    if (/^\s*<!--/.test(line)) { if (!line.includes('-->')) { inComment = true; } continue; }
+    fence = openFence(line, true);
   }
   return issues;
 }
@@ -256,6 +256,11 @@ export function checkCaptions(filePath: string, content: string): readonly Stand
       continue;
     }
     if (/^\s*<!--/.test(line)) {
+      if (inTable) {
+        if (tableHasSep) { verifyTableCaption(filePath, lines, i, tableQuoteDepth, issues); }
+        inTable = false;
+        tableHasSep = false;
+      }
       if (!line.includes('-->')) { inComment = true; }
       continue;
     }
