@@ -2,7 +2,6 @@ import type PatchEntry from '../../../artifacts/PatchEntry.ts';
 import SelectionDirectoryLayout from '../../../retained/SelectionDirectoryLayout.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import { EventId } from '../../../utils/EventId.ts';
-import { compareStrings } from '../../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import type ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
@@ -34,7 +33,25 @@ import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
 import DotMembershipAssessment, { E_DERIVATION_DOT_REFUTED } from './DotMembershipAssessment.ts';
+import {
+  firstMissingFrontierWriter,
+  firstMissingObservedWriter,
+  firstMissingTipWriter,
+  foldedSha,
+  frontierMatchesTips,
+  sameTips,
+  writersBehind,
+} from './CurrentObservationTips.ts';
 import DotPageAwareRecordStore from './DotPageAwareRecordStore.ts';
+
+export {
+  firstMissingFrontierWriter,
+  firstMissingObservedWriter,
+  firstMissingTipWriter,
+  frontierMatchesTips,
+  sameTips,
+  writersBehind,
+};
 import ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import {
   type SeededWitnessState,
@@ -105,15 +122,19 @@ export async function foldAcquisitionDelta(
   if (folded instanceof ConeObstruction) {
     return folded;
   }
-  return { basis: folded.basis, stored: null, seed: null, dirty: true };
+  const basis = await attachNonWorldlineWitness(ctx, start.baseBasis, folded);
+  if (basis instanceof ConeObstruction) {
+    return basis;
+  }
+  return { basis, stored: null, seed: null, dirty: true };
 }
 
 /**
- * Cold-start worldline delta fold over an epoch-verified on-disk `StoredConeBasis` (`#1484`):
- * when current (`behind.length === 0`), witnesses each writer's tip patch via `patchAt`
- * (or returns an empty closed witness when `writerCount === 0`) without `patchesAfter` or
- * `[0..H]` replay; otherwise folds only `(H, T_1]` and attaches `ExactDotMembershipWitness`
- * and O(1)-base-inspected `CausalClosureWitness`.
+ * Cold-start worldline delta fold over an epoch-verified on-disk `StoredConeBasis` (`#1484`, `#1501`):
+ * when the stored basis carries persisted Layout-8 `ConeBasisWitness` metadata, evaluates current
+ * bases (`behind.length === 0`) in `O(1)` with zero `patchAt`/`patchesAfter`/dot-page reads and
+ * extends behind bases in `O(delta)` via `extendBasisWitness`. Synthetic in-memory bases with
+ * `witness === null` fall back to tip-patch and on-demand `BaseClockInspector` witnessing.
  */
 export async function foldAndWitnessStoredDelta(
   ctx: DeltaFoldContext,
@@ -178,52 +199,30 @@ export async function finalizeWitnessedDelta(
   return { basis: args.folded.basis, stored: storedNext, seed, dirty: false };
 }
 
-/** Writers whose tip in `tips` differs from `frontier`, sorted by writer ID (#1484). */
-export function writersBehind(frontier: ConeFrontier, tips: ReadonlyMap<string, string>): Array<readonly [string, string]> {
-  return [...tips]
-    .filter(([writerId, tipSha]) => foldedSha(frontier, writerId) !== tipSha)
-    .sort(([left], [right]) => compareStrings(left, right));
-}
-
-/** True iff `frontier` covers the exact same writer set and tip SHAs as `tips`. */
-export function frontierMatchesTips(frontier: ConeFrontier, tips: ReadonlyMap<string, string>): boolean {
-  const entries = frontier.entries();
-  return entries.length === tips.size
-    && entries.every(([writer, position]) => tips.get(writer) === position.sha);
-}
-
-/** True iff two writer-tip maps contain the exact same writers and tip SHAs. */
-export function sameTips(left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean {
-  if (left.size !== right.size) { return false; }
-  for (const [writer, sha] of left) {
-    if (right.get(writer) !== sha) { return false; }
-  }
-  return true;
-}
-
-/** First writer in sorted order present in `frontier` yet absent from `tips`, or null. */
-export function firstMissingFrontierWriter(frontier: ConeFrontier | undefined, tips: ReadonlyMap<string, string>): string | null {
-  if (frontier === undefined) { return null; }
-  const missing = frontier.entries().find(([writerId]) => !tips.has(writerId));
-  return missing === undefined ? null : missing[0];
-}
-
-/** First writer in sorted order present in `before` yet absent from `after`, or null. */
-export function firstMissingTipWriter(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): string | null {
-  return [...before.keys()].filter((writerId) => !after.has(writerId)).sort(compareStrings)[0] ?? null;
-}
-
-/** First writer in sorted order present in `observed` yet absent from `tips`, or null. */
-export function firstMissingObservedWriter(observed: ReadonlySet<string>, tips: ReadonlyMap<string, string>): string | null {
-  return [...observed].filter((writerId) => !tips.has(writerId)).sort(compareStrings)[0] ?? null;
-}
-
 type StoredDeltaWitnessArgs = Readonly<{
   readonly stored: StoredConeBasis;
   readonly folded: FoldedDelta;
   readonly tipsBefore: ReadonlyMap<string, string>;
   readonly storeNext: boolean;
 }>;
+
+async function attachNonWorldlineWitness(
+  ctx: DeltaFoldContext,
+  baseBasis: ConeBasis,
+  folded: FoldedDelta,
+): Promise<ConeBasis | ConeObstruction> {
+  if (baseBasis.witness === null) {
+    return folded.basis;
+  }
+  const extended = await extendBasisWitness(baseBasis.witness, {
+    entries: folded.entries, frontier: folded.basis.frontier, root: folded.basis.root,
+    store: ctx.store, baseFrontier: baseBasis.frontier, legacyClockContext: ctx,
+  });
+  if (extended instanceof ConeObstruction) {
+    return extended;
+  }
+  return new ConeBasis(folded.basis.root, folded.basis.frontier, folded.basis.ownedReferences, extended.witness);
+}
 
 type PersistedMetadataArgs = Readonly<{
   readonly stored: StoredConeBasis;
@@ -473,11 +472,6 @@ function advanceDeltaProgress(session: ConeFoldSession, progress: DeltaProgress,
     ? ConeOwnedReferenceMark.HELD
     : progress.ownedReferences;
   return { frontier: progress.frontier.advanced(entry.patch.writer, position), ownedReferences, entries: progress.entries };
-}
-
-function foldedSha(frontier: ConeFrontier, writerId: string): string | null {
-  const position = frontier.position(writerId);
-  return position === null ? null : position.sha;
 }
 
 function requireExactFrontier(lane: string, actual: ConeFrontier, expected: ReadonlyMap<string, string>): void {

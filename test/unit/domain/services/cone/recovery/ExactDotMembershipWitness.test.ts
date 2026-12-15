@@ -528,7 +528,7 @@ describe('ExactDotMembershipWitness and DotMembershipAssessment', () => {
     expect(multi.unresolvedClaims.map((c) => `${c.patchWriter}|${c.writer}|${String(c.counter)}|${c.target.kind === 'set' ? c.target.set : c.target.sets.join(',')}|${c.patchSha}`)).toEqual([
       `bob|alice|3|node|${bobUnresolved.sha}`,
       `zane|alice|5|node|${dupSha1}`,
-      `zane|alice|9|node,edge|${dupSha2}`,
+      `zane|alice|9|edge,node|${dupSha2}`,
       `zane|alice|9|edge|${dupSha2}`,
       `zane|alice|9|node|${dupSha1}`,
       `zane|alice|9|node|${dupSha2}`,

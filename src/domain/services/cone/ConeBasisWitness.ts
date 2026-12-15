@@ -44,12 +44,26 @@ export default class ConeBasisWitness {
     requireArray(fields.unresolvedDotClaims, 'unresolvedDotClaims');
     requireArray(fields.unsatisfiedDotRequirements, 'unsatisfiedDotRequirements');
     requireArray(fields.unsatisfiedLamportRequirements, 'unsatisfiedLamportRequirements');
-    this.unresolvedDotClaims = Object.freeze(fields.unresolvedDotClaims.map(normalizeClaim).sort(compareUnresolvedDotClaims));
+    this.unresolvedDotClaims = Object.freeze(
+      requireUniqueSorted(
+        fields.unresolvedDotClaims.map(normalizeClaim).sort(compareUnresolvedDotClaims),
+        claimIdentityKey,
+        'unresolvedDotClaims',
+      ),
+    );
     this.unsatisfiedDotRequirements = Object.freeze(
-      fields.unsatisfiedDotRequirements.map(normalizeDotRequirement).sort(comparePersistedDotRequirements),
+      requireUniqueSorted(
+        fields.unsatisfiedDotRequirements.map(normalizeDotRequirement).sort(comparePersistedDotRequirements),
+        dotRequirementKey,
+        'unsatisfiedDotRequirements',
+      ),
     );
     this.unsatisfiedLamportRequirements = Object.freeze(
-      fields.unsatisfiedLamportRequirements.map(normalizeLamportRequirement).sort(comparePersistedLamportRequirements),
+      requireUniqueSorted(
+        fields.unsatisfiedLamportRequirements.map(normalizeLamportRequirement).sort(comparePersistedLamportRequirements),
+        lamportRequirementKey,
+        'unsatisfiedLamportRequirements',
+      ),
     );
     Object.freeze(this);
   }
@@ -72,6 +86,12 @@ export default class ConeBasisWitness {
 
 /** Canonical ordering over unresolved dot claims for deterministic persistence (#1501). */
 export function compareUnresolvedDotClaims(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
+  return compareClaimCore(left, right)
+    || compareStrings(left.intrinsicFinding, right.intrinsicFinding)
+    || compareStrings(left.witnessedInSet ?? '', right.witnessedInSet ?? '');
+}
+
+function compareClaimCore(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
   return compareStrings(left.patchWriter, right.patchWriter)
     || compareStrings(left.writer, right.writer)
     || (left.counter - right.counter)
@@ -117,7 +137,7 @@ function normalizeClaim(claim: UnresolvedDotClaim): UnresolvedDotClaim {
   requirePositiveInt(claim.counter, 'unresolvedDotClaim.counter');
   const target = normalizeTarget(claim.target);
   const intrinsicFinding = requireIntrinsicFinding(claim.intrinsicFinding);
-  const witnessedInSet = normalizeWitnessedInSet(intrinsicFinding, claim.witnessedInSet);
+  const witnessedInSet = normalizeWitnessedInSet(intrinsicFinding, target, claim.witnessedInSet);
   return Object.freeze({
     patchSha: claim.patchSha,
     patchWriter: claim.patchWriter,
@@ -134,27 +154,51 @@ function normalizeTarget(target: DotObservationTarget): DotObservationTarget {
     return Object.freeze({ kind: 'set', set: requireDotSet(target.set, 'target.set') });
   }
   if (target.kind === 'owner-closure') {
-    requireArray(target.sets, 'target.sets');
-    const sets = [...new Set(target.sets.map((s) => requireDotSet(s, 'target.sets[]')))].sort(compareStrings);
-    if (sets.length === 0) {
-      throw corrupt('ConeBasisWitness owner-closure target requires at least one OR-Set');
-    }
-    return Object.freeze({ kind: 'owner-closure', sets: Object.freeze(sets) });
+    return Object.freeze({ kind: 'owner-closure', sets: normalizeOwnerClosureSets(target.sets) });
   }
   throw corrupt('ConeBasisWitness has an invalid DotObservationTarget kind');
 }
 
-function normalizeWitnessedInSet(finding: UnresolvedDotIntrinsicFinding, value: ConeDotSet | null): ConeDotSet | null {
+function normalizeOwnerClosureSets(rawSets: readonly ConeDotSet[]): readonly ConeDotSet[] {
+  requireArray(rawSets, 'target.sets');
+  const seen = new Set<ConeDotSet>();
+  for (const entry of rawSets) {
+    const set = requireDotSet(entry, 'target.sets[]');
+    if (seen.has(set)) { throw corrupt('ConeBasisWitness owner-closure target contains duplicate OR-Set'); }
+    seen.add(set);
+  }
+  if (seen.size === 0) {
+    throw corrupt('ConeBasisWitness owner-closure target requires at least one OR-Set');
+  }
+  return Object.freeze([...seen].sort(compareStrings));
+}
+
+function normalizeWitnessedInSet(
+  finding: UnresolvedDotIntrinsicFinding,
+  target: DotObservationTarget,
+  value: ConeDotSet | null,
+): ConeDotSet | null {
   if (finding === 'wrong-or-set') {
-    if (value === null) {
-      throw corrupt('ConeBasisWitness wrong-or-set claim requires witnessedInSet');
-    }
-    return requireDotSet(value, 'witnessedInSet');
+    return requireWrongOrSetWitness(target, value);
   }
   if (value !== null) {
     throw corrupt('ConeBasisWitness absent-in-cut claim must have null witnessedInSet');
   }
   return null;
+}
+
+function requireWrongOrSetWitness(target: DotObservationTarget, value: ConeDotSet | null): ConeDotSet {
+  if (target.kind !== 'set') {
+    throw corrupt('ConeBasisWitness wrong-or-set claim requires a single-set target');
+  }
+  if (value === null) {
+    throw corrupt('ConeBasisWitness wrong-or-set claim requires witnessedInSet');
+  }
+  const witnessed = requireDotSet(value, 'witnessedInSet');
+  if (witnessed === target.set) {
+    throw corrupt('ConeBasisWitness wrong-or-set witnessedInSet must differ from target.set');
+  }
+  return witnessed;
 }
 
 function normalizeDotRequirement(req: PersistedDotRequirement): PersistedDotRequirement {
@@ -239,6 +283,22 @@ function arraysEqualByKey<T>(left: readonly T[], right: readonly T[], keyOf: (it
 
 function encodePart(value: string): string {
   return `${String(value.length)}:${value}`;
+}
+
+function requireUniqueSorted<T>(items: readonly T[], keyOf: (item: T) => string, field: string): readonly T[] {
+  const seen = new Set<string>();
+  for (const item of items) {
+    const key = keyOf(item);
+    if (seen.has(key)) { throw corrupt(`ConeBasisWitness.${field} contains duplicate entry`); }
+    seen.add(key);
+  }
+  return items;
+}
+
+function claimIdentityKey(claim: UnresolvedDotClaim): string {
+  return [
+    claim.patchSha, claim.patchWriter, claim.writer, String(claim.counter), targetSortKey(claim.target),
+  ].map(encodePart).join('');
 }
 
 function claimKey(claim: UnresolvedDotClaim): string {

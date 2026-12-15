@@ -4,7 +4,9 @@ import Plumbing from '@git-stunts/plumbing';
 import { afterEach, describe, expect, it } from 'vitest';
 import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeBasisWitness from '../../../../src/domain/services/cone/ConeBasisWitness.ts';
 import ConeFrontier from '../../../../src/domain/services/cone/ConeFrontier.ts';
+import ConeOwnedReferenceMark from '../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
 import ConeRoot from '../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeWriterPosition from '../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import CustodyAcknowledged from '../../../../src/domain/services/custody/CustodyAcknowledged.ts';
@@ -456,7 +458,9 @@ describe.each(['sha1', 'sha256'])('shared observation custody on published git-c
     ]));
     const store = new GitConeRecordStoreAdapter({ history: new GitTimelineHistoryAdapter({ plumbing: await Plumbing.createDefault({ cwd: path }) }), codec, random: new SeededRandomPort() });
     const head = ConeBasisHead.forLane(FIXTURE_GRAPH);
-    const stored = await store.publishBasis(head, new ConeBasis(ConeRoot.at(records), frontier), null);
+    const stored = await store.publishBasis(
+      head, new ConeBasis(ConeRoot.at(records), frontier, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty()), null,
+    );
     const basis = stored?.revision ?? '';
     const retained = await retainRead(opened.service, { basis, label: 'real' });
     await store.dropBasis(head);

@@ -107,10 +107,11 @@ const ABSENT_OBJECT_EXIT_CODE = 1;
  *
  * A basis head (`refs/warp/<lane>/cone/head`, or a strand's
  * `cone/strands/<id>/base` and `cone/strands/<id>/head`) points at a tree of
- * the `frontier` blob, the `layout` marker blob, the `owned-references` mark
- * blob when the records hold an owned graph reference fact (#1310) and, once
- * anything is folded, the `records` trie. A head with another layout or none
- * is refused.
+ * the `frontier` blob, the `layout` marker blob, the canonical CBOR `witness`
+ * blob (#1501), the `owned-references` mark blob when the records hold an
+ * owned graph reference fact (#1310) and, once anything is folded, the
+ * `records` trie. A head with another layout or none is refused; a Layout-8
+ * head without `witness` triggers `DerivedBasisRebuildRequiredError`.
  * `refs/warp/<lane>/cone/retained` points at a tree whose `r/` directory
  * names the last {@link CONE_RETAINED_BASES} captured basis trees, keeping
  * them reachable through `git gc`. All of them are clone-local derived state

@@ -65,12 +65,14 @@ describe('GitConeBasisTreeEntries', () => {
 
     const codec = new CborCodec();
     const codecs = { layout: CONE_TRIE_LAYOUT, frontiers: new ConeFrontierCborCodec(codec), witnesses: new ConeWitnessCborCodec(codec) };
-    const unwitnessedScript = buildBasisTreeScript(new ConeBasis(ConeRoot.empty(), ConeFrontier.empty()), codecs);
-    expect(unwitnessedScript.operations).toBe(2);
-    const unwitnessedText = textDecode(unwitnessedScript.encode(new Uint8Array([1])));
-    expect(unwitnessedText).toContain('M 100644 inline frontier\n');
-    expect(unwitnessedText).toContain('M 100644 inline layout\n');
-    expect(unwitnessedText).not.toContain(' witness\n');
+    expect(() => buildBasisTreeScript(new ConeBasis(ConeRoot.empty(), ConeFrontier.empty()), codecs))
+      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    const minimalScript = buildBasisTreeScript(ConeBasis.empty(), codecs);
+    expect(minimalScript.operations).toBe(3);
+    const minimalText = textDecode(minimalScript.encode(new Uint8Array([1])));
+    expect(minimalText).toContain('M 100644 inline frontier\n');
+    expect(minimalText).toContain('M 100644 inline layout\n');
+    expect(minimalText).toContain('M 100644 inline witness\n');
     const fullScript = buildBasisTreeScript(
       new ConeBasis(ConeRoot.at(OID), ConeFrontier.empty(), ConeOwnedReferenceMark.HELD, ConeBasisWitness.empty()),
       codecs,

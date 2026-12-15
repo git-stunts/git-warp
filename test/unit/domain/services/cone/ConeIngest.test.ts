@@ -4,8 +4,11 @@ import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
+import DerivedBasisRebuildRequiredError from '../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
+import ConeWriterPosition from '../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import ConeCapturedBasisObstruction from '../../../../../src/domain/services/cone/ConeCapturedBasisObstruction.ts';
 import ConeContendedObstruction from '../../../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeDotPageUnavailableObstruction, {
@@ -340,5 +343,17 @@ describe('ConeIngest.foldCommitted', () => {
     } finally {
       spy.mockRestore();
     }
+
+    // BM-F-5: ConeIngest fails closed with DerivedBasisRebuildRequiredError on a non-empty unwitnessed basis.
+    const unwitnessedStore = new InMemoryConeRecordStore();
+    const unwitnessedFeed = new MemoryFeed();
+    const first = unwitnessedFeed.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
+    unwitnessedStore.forceHead(
+      HEAD_OF_LANE,
+      new ConeBasis(ConeBasis.empty().root, ConeFrontier.empty().advanced('alice', new ConeWriterPosition(first.sha, 1))),
+    );
+    unwitnessedFeed.append('alice', [new NodeAdd('n2', new Dot('alice', 2))]);
+    const unwitnessedIngest = new ConeIngest({ store: unwitnessedStore, feed: unwitnessedFeed, scope: new LaneConeScope(LANE) });
+    await expect(unwitnessedIngest.advance()).rejects.toBeInstanceOf(DerivedBasisRebuildRequiredError);
   });
 });

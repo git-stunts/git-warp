@@ -9,8 +9,12 @@ import CapturedConeBasis from '../../../src/domain/services/cone/CapturedConeBas
 import ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../src/domain/services/cone/ConeIngest.ts';
 import ConeIngestAdvanced from '../../../src/domain/services/cone/ConeIngestAdvanced.ts';
+import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeObstruction from '../../../src/domain/services/cone/ConeObstruction.ts';
+import ConeTipSource from '../../../src/domain/services/cone/ConeTipSource.ts';
 import LaneConeScope from '../../../src/domain/services/cone/LaneConeScope.ts';
+import StrandBaseConeScope from '../../../src/domain/services/cone/StrandBaseConeScope.ts';
+import StrandConeScope from '../../../src/domain/services/cone/StrandConeScope.ts';
 import CapturedWorldlineAcquirer from '../../../src/domain/services/cone/recovery/CapturedWorldlineAcquirer.ts';
 import { E_DERIVATION_CAUSAL_GAP } from '../../../src/domain/services/cone/recovery/CausalClosureWitness.ts';
 import {
@@ -22,6 +26,7 @@ import DotMembershipAssessment, { E_DERIVATION_DOT_REFUTED } from '../../../src/
 import FrontierDerivationService from '../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import WitnessedFrontierDerivation from '../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
 import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
+import EdgeRemove from '../../../src/domain/types/ops/EdgeRemove.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
@@ -34,6 +39,7 @@ import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitT
 import nodeCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
+import { buildStrandWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import SeededRandomPort from '../../helpers/SeededRandomPort.ts';
 
 const LANE = 'events';
@@ -77,8 +83,7 @@ async function createRepo() {
   return repo;
 }
 
-async function appendPatch(repo: GitRepo, patch: Patch): Promise<string> {
-  const targetRef = `refs/warp/${LANE}/writers/${patch.writer}`;
+async function appendPatch(repo: GitRepo, patch: Patch, targetRef = `refs/warp/${LANE}/writers/${patch.writer}`): Promise<string> {
   const head = await repo.history.readRef(targetRef);
   return (await repo.journal.appendPatch({
     patch, graph: LANE, writer: patch.writer, targetRef, expectedHead: head, parent: head, attachments: [],
@@ -277,5 +282,59 @@ describe('Persisted whole-basis witness metadata in Layout-8 Git bases (#1501)',
     const recordsOids = await Promise.all(revisions.map(async (revOid) => await revParse(repo, `${revOid}:records`)));
     expect(new Set(witnessOids).size).toBe(1);
     expect(new Set(recordsOids).size).toBe(1);
+  });
+
+  it('F-4 & F-1: catches buried cross-OR-Set remover on real Git and persists valid witness blobs across consecutive strand reads', async () => {
+    // 1. F-4: buried cross-OR-Set remover (Alice NodeAdd alice:1, Bob B1 EdgeRemove alice:1, Bob B2 benign bob:2) -> E_DERIVATION_DOT_REFUTED.
+    const crossRepo = await createRepo();
+    await appendPatch(crossRepo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))],
+    }));
+    await appendPatch(crossRepo, new Patch({
+      writer: 'bob', lamport: 2, context: { alice: 1, bob: 1 },
+      ops: [new EdgeRemove({ from: 'n1', to: 'n2', label: 'rel', observedDots: ['alice:1'] })],
+    }));
+    await appendPatch(crossRepo, new Patch({
+      writer: 'bob', lamport: 3, context: { bob: 2 }, ops: [new NodeAdd('n2', new Dot('bob', 2))],
+    }));
+    expect(await new ConeIngest({ store: crossRepo.store, feed: crossRepo.feed, scope: new LaneConeScope(LANE) }).advance())
+      .toBeInstanceOf(ConeIngestAdvanced);
+    await expect(new CurrentObservationAcquirer({ store: crossRepo.store, feed: crossRepo.feed, scope: new LaneConeScope(LANE) }).acquire({ maxAttempts: 2 }))
+      .rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
+    await appendPatch(crossRepo, new Patch({
+      writer: 'carol', lamport: 4, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))],
+    }));
+    await expect(new CurrentObservationAcquirer({ store: crossRepo.store, feed: crossRepo.feed, scope: new LaneConeScope(LANE) }).acquire({ maxAttempts: 2 }))
+      .rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
+
+    // 2. F-1: consecutive reads of a strand with overlay patches persist valid Layout-8 witness blobs and never fail with DerivedBasisRebuildRequiredError.
+    const strandRepo = await createRepo();
+    const baseSha = await appendPatch(strandRepo, new Patch({
+      writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('base-node', new Dot('alice', 1))],
+    }));
+    const strandId = 'a'.repeat(64);
+    const strandWriter = `@w.alice@s.${strandId}`;
+    const overlaySha = await appendPatch(strandRepo, new Patch({
+      writer: strandWriter, lamport: 2, context: { [strandWriter]: 1 }, ops: [new NodeAdd('overlay-node', new Dot(strandWriter, 1))],
+    }), buildStrandWriterRef(LANE, strandId, 'alice'));
+    const baseFrontier = new Map([['alice', baseSha]]);
+    const baseScope = new StrandBaseConeScope({ lane: LANE, strandId, frontier: baseFrontier });
+    const baseLane = new ConeLaneBasis({ store: strandRepo.store, feed: strandRepo.feed, scope: baseScope });
+    const strandTips = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> {
+        return new Map([['alice', baseSha], [strandWriter, overlaySha]]);
+      }
+    })();
+    const strandScope = new StrandConeScope({ lane: LANE, strandId, base: baseLane, tips: strandTips });
+
+    const acq1 = await new CurrentObservationAcquirer({ store: strandRepo.store, feed: strandRepo.feed, scope: strandScope }).acquire();
+    expect(acq1).not.toBeInstanceOf(ConeObstruction);
+    const strandHead = await strandRepo.store.readBasis(ConeBasisHead.forStrand(LANE, strandId));
+    expect(strandHead?.basis.witness).not.toBeNull();
+    expect(await revParse(strandRepo, `${strandHead?.revision ?? ''}:witness`)).toMatch(/^[0-9a-f]{40,64}$/u);
+
+    // Second cold-start read reopens the persisted Layout-8 strand head cleanly without DerivedBasisRebuildRequiredError!
+    const acq2 = await new CurrentObservationAcquirer({ store: strandRepo.store, feed: strandRepo.feed, scope: strandScope }).acquire();
+    expect(acq2).not.toBeInstanceOf(ConeObstruction);
   });
 });

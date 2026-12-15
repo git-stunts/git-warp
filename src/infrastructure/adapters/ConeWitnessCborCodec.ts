@@ -1,12 +1,14 @@
 import z from 'zod';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeBasisWitness, {
+  comparePersistedDotRequirements,
+  comparePersistedLamportRequirements,
+  compareUnresolvedDotClaims,
   type PersistedDotRequirement,
   type PersistedLamportRequirement,
 } from '../../domain/services/cone/ConeBasisWitness.ts';
-import type {
-  UnresolvedDotClaim,
-} from '../../domain/services/cone/recovery/ExactDotMembershipWitness.ts';
+import type { UnresolvedDotClaim } from '../../domain/services/cone/recovery/ExactDotMembershipWitness.ts';
+import { compareStrings } from '../../domain/utils/StringComparison.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type { CodecDecodeBound } from '../../ports/CodecPort.ts';
 import { DEFAULT_DECODE_BOUND, requireBoundedCbor } from '../codecs/CborCodec.ts';
@@ -115,12 +117,18 @@ export default class ConeWitnessCborCodec {
         code: 'E_CONE_RECORD_CORRUPT',
       });
     }
+    const unresolvedDotClaims = parsed.data.unresolvedDotClaims.map(decodeClaim);
+    const unsatisfiedDotRequirements = parsed.data.unsatisfiedDotRequirements.map(decodeDotRequirement);
+    const unsatisfiedLamportRequirements = parsed.data.unsatisfiedLamportRequirements.map(decodeLamportRequirement);
+    requireStrictOrder(unresolvedDotClaims, compareUnresolvedDotClaims, 'unresolvedDotClaims');
+    requireStrictOrder(unsatisfiedDotRequirements, comparePersistedDotRequirements, 'unsatisfiedDotRequirements');
+    requireStrictOrder(unsatisfiedLamportRequirements, comparePersistedLamportRequirements, 'unsatisfiedLamportRequirements');
     return new ConeBasisWitness({
-      witnessedClockCounters: toUniqueCounterMap(parsed.data.witnessedClockCounters, 'witnessedClockCounters'),
-      mintedMaxDots: toUniqueCounterMap(parsed.data.mintedMaxDots, 'mintedMaxDots'),
-      unresolvedDotClaims: parsed.data.unresolvedDotClaims.map(decodeClaim),
-      unsatisfiedDotRequirements: parsed.data.unsatisfiedDotRequirements.map(decodeDotRequirement),
-      unsatisfiedLamportRequirements: parsed.data.unsatisfiedLamportRequirements.map(decodeLamportRequirement),
+      witnessedClockCounters: toCanonicalCounterMap(parsed.data.witnessedClockCounters, 'witnessedClockCounters'),
+      mintedMaxDots: toCanonicalCounterMap(parsed.data.mintedMaxDots, 'mintedMaxDots'),
+      unresolvedDotClaims,
+      unsatisfiedDotRequirements,
+      unsatisfiedLamportRequirements,
     });
   }
 }
@@ -152,18 +160,35 @@ function decodeRawCbor(codec: CodecPort, bytes: Uint8Array, bound: CodecDecodeBo
   }
 }
 
-function toUniqueCounterMap(pairs: ReadonlyArray<readonly [string, number]>, field: string): Map<string, number> {
+function toCanonicalCounterMap(pairs: ReadonlyArray<readonly [string, number]>, field: string): Map<string, number> {
   const map = new Map<string, number>();
+  let previous: string | null = null;
   for (const [writer, counter] of pairs) {
-    if (map.has(writer)) {
-      throw new ConeRecordError(`Stored cone basis witness has duplicate writer in ${field}`, {
+    if (previous !== null && compareStrings(previous, writer) >= 0) {
+      throw new ConeRecordError(`Stored cone basis witness has non-canonical writer order in ${field}`, {
         code: 'E_CONE_RECORD_CORRUPT',
         context: { field, writer },
       });
     }
+    previous = writer;
     map.set(writer, counter);
   }
   return map;
+}
+
+function requireStrictOrder<T>(items: readonly T[], compare: (left: T, right: T) => number, field: string): void {
+  let previous: T | undefined;
+  let index = 0;
+  for (const current of items) {
+    if (previous !== undefined && compare(previous, current) >= 0) {
+      throw new ConeRecordError(`Stored cone basis witness has non-canonical order in ${field}`, {
+        code: 'E_CONE_RECORD_CORRUPT',
+        context: { field, index },
+      });
+    }
+    previous = current;
+    index += 1;
+  }
 }
 
 function encodeClaim(claim: UnresolvedDotClaim): ClaimWire {
@@ -183,6 +208,9 @@ function encodeClaim(claim: UnresolvedDotClaim): ClaimWire {
 
 function decodeClaim(wire: ClaimWire): UnresolvedDotClaim {
   const [patchSha, patchWriter, writer, counter, target, intrinsicFinding, witnessedInSet] = wire;
+  if (target.kind === 'owner-closure') {
+    requireStrictOrder(target.sets, compareStrings, 'unresolvedDotClaims.target.sets');
+  }
   return { patchSha, patchWriter, writer, counter, target, intrinsicFinding, witnessedInSet };
 }
 

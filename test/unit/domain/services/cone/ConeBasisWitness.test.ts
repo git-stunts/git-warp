@@ -3,6 +3,7 @@ import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
+import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../../src/domain/errors/RecoveryBudgetError.ts';
 import AttachmentKey from '../../../../../src/domain/graph/AttachmentKey.ts';
 import EdgeRecord from '../../../../../src/domain/graph/EdgeRecord.ts';
 import NodeRecord from '../../../../../src/domain/graph/NodeRecord.ts';
@@ -12,6 +13,7 @@ import ReferenceAdmissionPolicy from '../../../../../src/domain/services/Referen
 import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeBasisWitness, {
+  compareUnresolvedDotClaims,
   type PersistedDotRequirement,
   type PersistedLamportRequirement,
 } from '../../../../../src/domain/services/cone/ConeBasisWitness.ts';
@@ -43,6 +45,7 @@ import ObservedWriteFrontier from '../../../../../src/domain/types/ObservedWrite
 import ObservedWriterHead from '../../../../../src/domain/types/ObservedWriterHead.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
+import EdgeRemove from '../../../../../src/domain/types/ops/EdgeRemove.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
@@ -123,7 +126,7 @@ describe('ConeBasisWitness construction, canonicalization, and validation (#1501
       counter: 2, target: { kind: 'set', set: 'edge' }, intrinsicFinding: 'wrong-or-set', witnessedInSet: 'node',
     });
     const claimClosure = claim({
-      counter: 3, target: { kind: 'owner-closure', sets: ['node', 'edge', 'node'] },
+      counter: 3, target: { kind: 'owner-closure', sets: ['node', 'edge'] },
     });
     const claimOtherPatchWriter = claim({ patchWriter: 'alice', writer: 'bob', counter: 1 });
     const claimOtherTargetWriter = claim({ patchWriter: 'bob', writer: 'carol', counter: 1 });
@@ -202,6 +205,17 @@ describe('ConeBasisWitness construction, canonicalization, and validation (#1501
       unsatisfiedDotRequirements: left.unsatisfiedDotRequirements,
       unsatisfiedLamportRequirements: [lampB],
     }))).toBe(false);
+
+    // compareUnresolvedDotClaims breaks ties on intrinsicFinding and witnessedInSet.
+    expect(compareUnresolvedDotClaims(claim(), claim())).toBe(0);
+    expect(compareUnresolvedDotClaims(
+      claim({ intrinsicFinding: 'absent-in-cut', witnessedInSet: null }),
+      claim({ intrinsicFinding: 'wrong-or-set', witnessedInSet: 'edge' }),
+    )).toBeLessThan(0);
+    expect(compareUnresolvedDotClaims(
+      claim({ intrinsicFinding: 'wrong-or-set', witnessedInSet: 'edge' }),
+      claim({ intrinsicFinding: 'wrong-or-set', witnessedInSet: 'node' }),
+    )).toBeLessThan(0);
   });
 
   it('rejects every invalid constructor, fromWitnesses, and extend boundary input with E_CONE_RECORD_CORRUPT', async () => {
@@ -225,13 +239,19 @@ describe('ConeBasisWitness construction, canonicalization, and validation (#1501
       { ...valid, unresolvedDotClaims: [claim({ counter: 0 })] },
       { ...valid, unresolvedDotClaims: [claim({ target: { kind: 'set', set: 'bad' as 'node' } })] },
       { ...valid, unresolvedDotClaims: [claim({ target: { kind: 'owner-closure', sets: [] } })] },
+      { ...valid, unresolvedDotClaims: [claim({ target: { kind: 'owner-closure', sets: ['node', 'node'] } })] },
       { ...valid, unresolvedDotClaims: [claim({ target: { kind: 'invalid' as 'set', set: 'node' } })] },
       { ...valid, unresolvedDotClaims: [claim({ intrinsicFinding: 'bogus' as 'absent-in-cut' })] },
       { ...valid, unresolvedDotClaims: [claim({ intrinsicFinding: 'wrong-or-set', witnessedInSet: null })] },
+      { ...valid, unresolvedDotClaims: [claim({ target: { kind: 'set', set: 'node' }, intrinsicFinding: 'wrong-or-set', witnessedInSet: 'node' })] },
+      { ...valid, unresolvedDotClaims: [claim({ target: { kind: 'owner-closure', sets: ['edge', 'node'] }, intrinsicFinding: 'wrong-or-set', witnessedInSet: 'node' })] },
       { ...valid, unresolvedDotClaims: [claim({ intrinsicFinding: 'absent-in-cut', witnessedInSet: 'node' })] },
+      { ...valid, unresolvedDotClaims: [claim(), claim({ intrinsicFinding: 'wrong-or-set', witnessedInSet: 'edge' })] },
       { ...valid, unsatisfiedDotRequirements: [dotReq({ clockKind: 'bogus' as 'dot' })] },
       { ...valid, unsatisfiedDotRequirements: [dotReq({ required: 0 })] },
+      { ...valid, unsatisfiedDotRequirements: [dotReq(), dotReq()] },
       { ...valid, unsatisfiedLamportRequirements: [lamportReq({ writer: '' })] },
+      { ...valid, unsatisfiedLamportRequirements: [lamportReq(), lamportReq()] },
     ];
     for (const bad of invalidInputs) {
       expect(() => new ConeBasisWitness(bad as never)).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
@@ -428,19 +448,23 @@ describe('ConeBasisWitness projection, incremental extension, and legacy waterma
       entries: [removeEntry], frontier: baseStored.basis.frontier, root: baseStored.basis.root, store,
     })).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
 
-    // 6. Delta containing BOTH a legacy watermark for alice:7 AND alice's own Lamport 7 patch -> 0 base feed reads!
+    // 6. Delta containing BOTH a legacy watermark for alice:7 AND two alice patches (L7, L8) -> 0 base feed reads & covers multi-entry delta lamport merge!
     patchAtSpy.mockClear();
     const a2 = new PatchEntry({
       sha: '9'.repeat(40),
       patch: new Patch({ writer: 'alice', lamport: 7, context: {}, ops: [new NodePropSet('n1', 'k', 'v2')] }),
     });
+    const a3 = new PatchEntry({
+      sha: '6'.repeat(40),
+      patch: new Patch({ writer: 'alice', lamport: 8, context: {}, ops: [new NodePropSet('n1', 'k', 'v2b')] }),
+    });
     const b2 = new PatchEntry({
       sha: '8'.repeat(40),
-      patch: new Patch({ writer: 'bob', lamport: 8, context: { alice: 7 }, ops: [new NodePropSet('n1', 'k', 'v3')] }),
+      patch: new Patch({ writer: 'bob', lamport: 9, context: { alice: 7 }, ops: [new NodePropSet('n1', 'k', 'v3')] }),
     });
     const deltaCovered = await extendBasisWitness(baseStored.basis.witness, {
-      entries: [a2, b2],
-      frontier: baseStored.basis.frontier.advanced('alice', new ConeWriterPosition(a2.sha, 7)).advanced('bob', new ConeWriterPosition(b2.sha, 8)),
+      entries: [a2, a3, b2],
+      frontier: baseStored.basis.frontier.advanced('alice', new ConeWriterPosition(a3.sha, 8)).advanced('bob', new ConeWriterPosition(b2.sha, 9)),
       root: baseStored.basis.root, store, baseFrontier: baseStored.basis.frontier,
       legacyClockContext: { lane: LANE, store, meteredFeed: feed },
     });
@@ -558,5 +582,93 @@ describe('ConeBasisWitness projection, incremental extension, and legacy waterma
     await new ConeIngest({ store: f1Store, feed: f1Feed, scope: new LaneConeScope(LANE) }).advance();
     const healed = await f1Store.readBasis(ConeBasisHead.forLane(LANE));
     expect(healed?.basis.witness?.unresolvedDotClaims).toEqual([]);
+
+    // 4. F-4: buried cross-OR-Set remover (Alice NodeAdd alice:1, Bob B1 EdgeRemove alice:1, Bob B2 benign bob:2) -> E_DERIVATION_DOT_REFUTED.
+    const crossStore = new InMemoryConeRecordStore();
+    const crossFeed = new MemoryConeFeed(LANE);
+    pushPatch(crossFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    pushPatch(crossFeed, new Patch({ writer: 'bob', lamport: 2, context: { alice: 1, bob: 1 }, ops: [new EdgeRemove({ from: 'n1', to: 'n2', label: 'rel', observedDots: ['alice:1'] })] }));
+    pushPatch(crossFeed, new Patch({ writer: 'bob', lamport: 3, context: { bob: 2 }, ops: [new NodeAdd('n2', new Dot('bob', 2))] }));
+    await new ConeIngest({ store: crossStore, feed: crossFeed, scope: new LaneConeScope(LANE) }).advance();
+    await expect(new CurrentObservationAcquirer({ store: crossStore, feed: crossFeed, scope: new LaneConeScope(LANE) }).acquire({ maxAttempts: 2 }))
+      .rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
+    pushPatch(crossFeed, new Patch({ writer: 'carol', lamport: 4, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))] }));
+    await expect(new CurrentObservationAcquirer({ store: crossStore, feed: crossFeed, scope: new LaneConeScope(LANE) }).acquire({ maxAttempts: 2 }))
+      .rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
+  });
+
+  it('resolves legacy watermarks on warm-cache #cachedSeed extensions (F-2/BM-F-2) and deduplicates owner-closure claims (BM-F-4)', async () => {
+    // 1. F-2 / BM-F-2: property-only Alice(L5, L6) persisted in base -> Read 1 populates #cachedSeed -> Read 2 legacy Bob(alice:5) succeeds!
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const a1 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 5, context: {}, ops: [new NodePropSet('n1', 'k', 'v1')] }));
+    pushPatch(feed, new Patch({ writer: 'alice', lamport: 6, context: {}, ops: [new NodePropSet('n1', 'k', 'v2')] }));
+    await new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) }).advance();
+
+    const acquirer = new CurrentObservationAcquirer({ store, feed, scope: new LaneConeScope(LANE) });
+    const read1 = await acquirer.acquire();
+    expect(read1).not.toBeInstanceOf(ConeObstruction);
+
+    // Modern delta on warm #cachedSeed still does ZERO patchAt calls.
+    const patchAtSpy = vi.spyOn(feed, 'patchAt');
+    pushPatch(feed, new Patch({
+      writer: 'carol', lamport: 7, context: { carol: 1 }, ops: [new NodeAdd('c1', new Dot('carol', 1))],
+      observedFrontier: new ObservedWriteFrontier(LANE, []),
+    }));
+    const readModern = await acquirer.acquire();
+    expect(readModern).not.toBeInstanceOf(ConeObstruction);
+    expect(patchAtSpy).not.toHaveBeenCalled();
+
+    // Legacy delta referencing earlier base Lamport alice:5 succeeds via on-demand legacy inspection (and respects maxBaseHistoryWalkEntries).
+    pushPatch(feed, new Patch({ writer: 'bob', lamport: 8, context: { alice: 5, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    await expect(acquirer.acquire({ maxBaseHistoryWalkEntries: 1 })).rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    const readLegacy = await acquirer.acquire();
+    expect(readLegacy).not.toBeInstanceOf(ConeObstruction);
+    if (readLegacy instanceof ConeObstruction) { throw new Error('expected readLegacy'); }
+    expect(readLegacy.witness?.causalClosure.isClosed).toBe(true);
+
+    // Subsequent legacy delta referencing alice:5 again merges alice's cached witnessedLamports with delta lamports -> 0 patchAt!
+    patchAtSpy.mockClear();
+    pushPatch(feed, new Patch({ writer: 'alice', lamport: 9, context: {}, ops: [new NodePropSet('n1', 'k', 'v3')] }));
+    pushPatch(feed, new Patch({ writer: 'dave', lamport: 10, context: { alice: 5, dave: 1 }, ops: [new NodeAdd('d1', new Dot('dave', 1))] }));
+    const readLegacy2 = await acquirer.acquire();
+    expect(readLegacy2).not.toBeInstanceOf(ConeObstruction);
+    expect(patchAtSpy).not.toHaveBeenCalled();
+
+    // Unavailable legacy base patch during warm-cache extendCoverage propagates HistoricalPatchUnavailableObstruction.
+    const unavailAcq = new CurrentObservationAcquirer({ store, feed, scope: new LaneConeScope(LANE) });
+    const storeU = new InMemoryConeRecordStore();
+    const feedU = new MemoryConeFeed(LANE);
+    const ua1 = pushPatch(feedU, new Patch({ writer: 'alice', lamport: 5, context: {}, ops: [new NodePropSet('n1', 'k', 'v')] }));
+    await new ConeIngest({ store: storeU, feed: feedU, scope: new LaneConeScope(LANE) }).advance();
+    const acqU = new CurrentObservationAcquirer({ store: storeU, feed: feedU, scope: new LaneConeScope(LANE) });
+    expect(await acqU.acquire()).not.toBeInstanceOf(ConeObstruction);
+    pushPatch(feedU, new Patch({ writer: 'bob', lamport: 6, context: { alice: 5, bob: 1 }, ops: [new NodeAdd('b1', new Dot('bob', 1))] }));
+    vi.spyOn(feedU, 'patchAt').mockResolvedValueOnce(new ConeRecoveryObstruction(new EventId(5, 'alice', ua1.sha, 0), 'unavailable'));
+    expect(await acqU.acquire()).toBeInstanceOf(HistoricalPatchUnavailableObstruction);
+    expect(unavailAcq).toBeDefined();
+    expect(a1.sha).toBeDefined();
+
+    // 2. BM-F-4: owner-closure unresolved claim survives persist -> reconstruct -> extend without duplication.
+    const ocStore = new InMemoryConeRecordStore();
+    const ocFeed = new MemoryConeFeed(LANE);
+    const ocEntry = pushPatch(ocFeed, new Patch({
+      writer: 'bob', lamport: 1, context: { bob: 3 },
+      ops: [new ReferenceAttach({
+        graph: new GraphIdentity(LANE),
+        owner: EdgeRecord.fromLegacyEdge({ from: 'n1', to: 'n2', label: 'rel' }),
+        slot: new AttachmentKey('edge-slot'),
+        reference: owned('team/child'),
+        observed: ['alice:1'],
+        dots: [new Dot('bob', 1), new Dot('bob', 2), new Dot('bob', 3)],
+      })],
+    }));
+    await new ConeIngest({ store: ocStore, feed: ocFeed, scope: new LaneConeScope(LANE), admission: OPEN_ADMISSION }).advance();
+    const ocStored = await ocStore.readBasis(ConeBasisHead.forLane(LANE));
+    if (ocStored === null || ocStored.basis.witness === null) { throw new Error('expected ocStored witness'); }
+    expect(ocStored.basis.witness.unresolvedDotClaims).toHaveLength(1);
+    expect(ocStored.basis.witness.unresolvedDotClaims[0]?.target).toEqual({ kind: 'owner-closure', sets: ['edge', 'node'] });
+    const reExtended = await reconstructExactDotMembership(ocStored.basis.witness).extended([ocEntry], ocStore, ocStored.basis.root);
+    expect(reExtended.unresolvedClaims).toHaveLength(1);
   });
 });

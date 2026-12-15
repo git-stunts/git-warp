@@ -1,6 +1,7 @@
 import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
+import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
@@ -312,8 +313,9 @@ export default class ConeIngest {
     readonly progress: Progress;
     readonly feed: ConePatchFeedPort;
   }>): Promise<ConeBasis | ConeObstruction> {
+    const baseWitness = resolveStartWitness(run.start, this.#scope.head.ref());
     const root = await run.session.commit();
-    const extended = await extendBasisWitness(run.start.witness ?? ConeBasisWitness.empty(), {
+    const extended = await extendBasisWitness(baseWitness, {
       entries: run.progress.entries,
       frontier: run.progress.frontier,
       root,
@@ -342,6 +344,17 @@ export default class ConeIngest {
     const published = await this.#store.publishBasis(this.#scope.head, basis, run.stored);
     return published === null ? null : new ConeIngestAdvanced(published, run.progress.folded, run.from);
   }
+}
+
+/** Resolves the starting witness or fails closed on a non-empty unwitnessed basis (#1501). */
+function resolveStartWitness(start: ConeBasis, ref: string): ConeBasisWitness {
+  if (start.witness !== null) {
+    return start.witness;
+  }
+  if (start.frontier.writerCount === 0) {
+    return ConeBasisWitness.empty();
+  }
+  throw new DerivedBasisRebuildRequiredError(ref);
 }
 
 /** The progress of a run that starts from `basis`: its frontier and owned-reference mark, nothing folded yet. */

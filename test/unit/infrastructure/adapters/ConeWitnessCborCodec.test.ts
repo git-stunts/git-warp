@@ -34,9 +34,18 @@ describe('ConeWitnessCborCodec (#1501)', () => {
           patchWriter: 'carol',
           writer: 'bob',
           counter: 2,
-          target: { kind: 'owner-closure', sets: ['node', 'edge'] },
+          target: { kind: 'set', set: 'node' },
           intrinsicFinding: 'wrong-or-set',
           witnessedInSet: 'edge',
+        },
+        {
+          patchSha: SHA_A,
+          patchWriter: 'dave',
+          writer: 'bob',
+          counter: 3,
+          target: { kind: 'owner-closure', sets: ['edge', 'node'] },
+          intrinsicFinding: 'absent-in-cut',
+          witnessedInSet: null,
         },
       ],
       unsatisfiedDotRequirements: [
@@ -59,7 +68,9 @@ describe('ConeWitnessCborCodec (#1501)', () => {
     const bytesA = codec.encode(witnessA);
     const bytesB = codec.encode(witnessB);
     expect(bytesA).toEqual(bytesB);
-    expect(codec.decode(bytesA).equals(witnessA)).toBe(true);
+    const decoded = codec.decode(bytesA);
+    expect(decoded.equals(witnessA)).toBe(true);
+    expect(new Uint8Array(codec.encode(decoded))).toEqual(new Uint8Array(bytesA));
   });
 
   it('refuses non-witness encodes and malformed, duplicate, or corrupt CBOR payloads with E_CONE_RECORD_CORRUPT', () => {
@@ -87,11 +98,37 @@ describe('ConeWitnessCborCodec (#1501)', () => {
       { ...basePayload, witnessedClockCounters: [['alice', 0]] },
       { ...basePayload, witnessedClockCounters: [['alice', 1.5]] },
       { ...basePayload, witnessedClockCounters: [['alice', 1], ['alice', 2]] },
+      { ...basePayload, witnessedClockCounters: [['bob', 1], ['alice', 1]] },
       { ...basePayload, mintedMaxDots: [['alice', 1], ['alice', 3]] },
+      { ...basePayload, mintedMaxDots: [['bob', 1], ['alice', 1]] },
       { ...basePayload, unresolvedDotClaims: [[SHA_A, 'bob', 'alice', 1, { kind: 'set', set: 'node' }, 'absent-in-cut', 'node']] },
+      { ...basePayload, unresolvedDotClaims: [[SHA_A, 'bob', 'alice', 1, { kind: 'set', set: 'node' }, 'wrong-or-set', 'node']] },
       { ...basePayload, unresolvedDotClaims: [[SHA_A, 'bob', 'alice', 1, { kind: 'owner-closure', sets: [] }, 'absent-in-cut', null]] },
+      { ...basePayload, unresolvedDotClaims: [[SHA_A, 'bob', 'alice', 1, { kind: 'owner-closure', sets: ['node', 'edge'] }, 'absent-in-cut', null]] },
+      { ...basePayload, unresolvedDotClaims: [[SHA_A, 'bob', 'alice', 1, { kind: 'owner-closure', sets: ['edge', 'edge'] }, 'absent-in-cut', null]] },
+      {
+        ...basePayload,
+        unresolvedDotClaims: [
+          [SHA_B, 'carol', 'alice', 1, { kind: 'set', set: 'node' }, 'absent-in-cut', null],
+          [SHA_A, 'bob', 'alice', 1, { kind: 'set', set: 'node' }, 'absent-in-cut', null],
+        ],
+      },
       { ...basePayload, unsatisfiedDotRequirements: [['alice', 1, 'bad-kind', SHA_A, 'bob']] },
+      {
+        ...basePayload,
+        unsatisfiedDotRequirements: [
+          ['bob', 1, 'dot', SHA_A, 'carol'],
+          ['alice', 1, 'dot', SHA_A, 'carol'],
+        ],
+      },
       { ...basePayload, unsatisfiedLamportRequirements: [['alice', 0, SHA_A, 'bob']] },
+      {
+        ...basePayload,
+        unsatisfiedLamportRequirements: [
+          ['bob', 1, SHA_A, 'carol'],
+          ['alice', 1, SHA_A, 'carol'],
+        ],
+      },
     ];
     for (const payload of corruptPayloads) {
       const encoded = cbor.encode(payload);

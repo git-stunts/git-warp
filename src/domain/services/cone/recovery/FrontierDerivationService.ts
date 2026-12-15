@@ -18,7 +18,10 @@ import type ConeRoot from '../ConeRoot.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../ConeWriterPosition.ts';
 import CausalClosureWitness from './CausalClosureWitness.ts';
-import { projectBasisWitness } from './ConeBasisWitnessExtension.ts';
+import {
+  extendCausalClosureWithLegacyBase,
+  projectBasisWitness,
+} from './ConeBasisWitnessExtension.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
@@ -123,7 +126,10 @@ export default class FrontierDerivationService {
       return folded;
     }
     const root = await folded.session.commit();
-    const causalClosure = buildCausalClosure(plan.predecessor, folded.progress);
+    const causalClosure = await this.#buildCausalClosure(plan, folded.progress, root);
+    if (causalClosure instanceof ConeObstruction) {
+      return causalClosure;
+    }
     const dotMembership = await this.#buildDotMembership(plan.predecessor, folded.progress.entries, root);
     if (dotMembership instanceof ConeObstruction) {
       return dotMembership;
@@ -131,6 +137,29 @@ export default class FrontierDerivationService {
     const witness = projectBasisWitness(causalClosure, dotMembership, folded.progress.frontier);
     const derivation = await this.#persistRecord({ plan, progress: folded.progress, root, witness });
     return new WitnessedFrontierDerivation({ derivation, causalClosure, dotMembership });
+  }
+
+  async #buildCausalClosure(
+    plan: FrontierDerivationPlan,
+    progress: FoldProgress,
+    root: ConeRoot,
+  ): Promise<CausalClosureWitness | ConeObstruction> {
+    if (plan.predecessor === null) {
+      return CausalClosureWitness.fromGenesis(progress.entries, progress.frontier);
+    }
+    const legacyClockContext = {
+      lane: this.#lane,
+      store: this.#store,
+      meteredFeed: plan.feed,
+      ...(plan.chargeBaseHistoryWalk === undefined ? {} : { chargeBaseHistoryWalk: plan.chargeBaseHistoryWalk }),
+    };
+    return await extendCausalClosureWithLegacyBase(plan.predecessor.causalClosure, {
+      entries: progress.entries,
+      frontier: progress.frontier,
+      root,
+      baseFrontier: plan.predecessor.derivation.frontier,
+      legacyClockContext,
+    });
   }
 
   async #foldPlan(
@@ -268,15 +297,6 @@ function advanceProgress(session: ConeFoldSession, progress: FoldProgress, entry
     validated: progress.validated + 1,
     entries: progress.entries,
   };
-}
-
-function buildCausalClosure(
-  predecessor: WitnessedFrontierDerivation | null,
-  progress: FoldProgress,
-): CausalClosureWitness {
-  return predecessor === null
-    ? CausalClosureWitness.fromGenesis(progress.entries, progress.frontier)
-    : predecessor.causalClosure.extended(progress.entries, progress.frontier);
 }
 
 function classifyFoldObstruction(outcome: ConeObstruction): ConeObstruction {

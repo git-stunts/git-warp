@@ -723,7 +723,9 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
 
   it('reports a retained-bases tree that Git removed before the retained ref named it as an unavailable store', async () => {
     const { directory, history, store } = await fixture();
-    const stored = await store.publishBasis(HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER), null);
+    const stored = await store.publishBasis(
+      HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty()), null,
+    );
     if (stored === null) { throw new Error('publication lost'); }
     const compareAndSwapRef = history.compareAndSwapRef.bind(history);
     vi.spyOn(history, 'compareAndSwapRef').mockImplementationOnce(async (ref, oid, expected) => {
@@ -753,7 +755,10 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
       return await execute(options);
     });
 
-    await expect(store.publishBasis(HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER), null)).rejects.toThrow('disk full');
+    await expect(store.publishBasis(
+      HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty()), null,
+    )).rejects.toThrow('disk full');
+    await expect(store.storeBasis(new ConeBasis(ConeRoot.empty(), FRONTIER))).rejects.toMatchObject({ code: 'E_CONE_RECORD_INVALID' });
   });
 });
 

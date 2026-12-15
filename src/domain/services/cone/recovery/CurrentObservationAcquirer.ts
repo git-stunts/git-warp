@@ -430,6 +430,7 @@ async function extendSeedCandidate(
     predecessor: args.seed.witness,
     frontier: args.tipsBefore,
     budget: args.guard.recoveryBudgetOptions(),
+    chargeBaseHistoryWalk: (count) => { args.guard.chargeBaseHistoryWalk(count); },
   });
   return extended instanceof ConeObstruction ? extended : witnessedCandidate(genesisSeed(extended));
 }

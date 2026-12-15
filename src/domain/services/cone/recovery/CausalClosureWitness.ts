@@ -85,6 +85,7 @@ type WitnessFields = Readonly<{
   readonly status: CausalClosureStatus;
   readonly witnessedClockCounters: ReadonlyMap<string, number>;
   readonly witnessedLamports: ReadonlyMap<string, ReadonlySet<number>>;
+  readonly hasCompleteLamports: boolean;
   readonly mintedMaxDots: ReadonlyMap<string, number>;
   readonly dotRequirements: ReadonlyDotRequirementBuckets;
   readonly lamportRequirements: ReadonlyMap<string, CausalRequirement>;
@@ -111,6 +112,7 @@ export default class CausalClosureWitness {
   readonly status: CausalClosureStatus;
   readonly witnessedClockCounters: ReadonlyMap<string, number>;
   readonly witnessedLamports: ReadonlyMap<string, ReadonlySet<number>>;
+  readonly hasCompleteLamports: boolean;
   readonly mintedMaxDots: ReadonlyMap<string, number>;
   readonly requiredMaxDots: ReadonlyMap<string, number>;
   readonly requiredLamports: ReadonlyMap<string, number>;
@@ -122,6 +124,7 @@ export default class CausalClosureWitness {
     this.status = fields.status;
     this.witnessedClockCounters = fields.witnessedClockCounters;
     this.witnessedLamports = fields.witnessedLamports;
+    this.hasCompleteLamports = fields.hasCompleteLamports;
     this.mintedMaxDots = fields.mintedMaxDots;
     this.#dotRequirements = fields.dotRequirements;
     this.#lamportRequirements = fields.lamportRequirements;
@@ -147,6 +150,7 @@ export default class CausalClosureWitness {
       status: 'unwitnessed',
       witnessedClockCounters: new Map(),
       witnessedLamports: new Map(),
+      hasCompleteLamports: false,
       mintedMaxDots: new Map(),
       dotRequirements: new Map(),
       lamportRequirements: new Map(),
@@ -159,7 +163,7 @@ export default class CausalClosureWitness {
     requireFrontier(frontier);
     const envelope = emptyEnvelope();
     ingestEntries(envelope, entries);
-    return CausalClosureWitness.#evaluate(envelope, frontier);
+    return CausalClosureWitness.#evaluate(envelope, frontier, true);
   }
 
   /** Computes a causal closure witness over delta `entries` seeded with O(1)-inspected base writer clocks (#1484). */
@@ -174,7 +178,7 @@ export default class CausalClosureWitness {
     mergeBaseClocks(envelope.witnessedClockCounters, args.baseClockCounters);
     mergeBaseLamports(envelope.witnessedLamports, args.baseWitnessedLamports);
     ingestEntries(envelope, args.entries);
-    return CausalClosureWitness.#evaluate(envelope, args.frontier);
+    return CausalClosureWitness.#evaluate(envelope, args.frontier, false);
   }
 
   /** Reconstructs a causal closure witness from a persisted whole-basis summary (#1501). */
@@ -193,7 +197,7 @@ export default class CausalClosureWitness {
         patchSha: req.patchSha, patchWriter: req.patchWriter, required: req.required,
       });
     }
-    return CausalClosureWitness.#evaluate(envelope, frontier);
+    return CausalClosureWitness.#evaluate(envelope, frontier, false);
   }
 
   /** Canonically sorted dot-clock requirements that remain unsatisfied in this witness (#1501). */
@@ -255,10 +259,10 @@ export default class CausalClosureWitness {
     mergeBaseClocks(envelope.witnessedClockCounters, args.baseClockCounters);
     mergeBaseLamports(envelope.witnessedLamports, args.baseWitnessedLamports);
     ingestEntries(envelope, args.entries);
-    return CausalClosureWitness.#evaluate(envelope, args.frontier);
+    return CausalClosureWitness.#evaluate(envelope, args.frontier, this.hasCompleteLamports);
   }
 
-  static #evaluate(envelope: EnvelopeAccumulator, frontier: ConeFrontier): CausalClosureWitness {
+  static #evaluate(envelope: EnvelopeAccumulator, frontier: ConeFrontier, hasCompleteLamports: boolean): CausalClosureWitness {
     const gaps: CausalGap[] = [];
     collectDotGaps(envelope, gaps);
     collectLamportGaps(envelope.lamportRequirements, frontier, gaps);
@@ -267,6 +271,7 @@ export default class CausalClosureWitness {
       status: gaps.length === 0 ? 'closed' : 'torn-causal-gap',
       witnessedClockCounters: sortedMap(envelope.witnessedClockCounters),
       witnessedLamports: sortedLamports(envelope.witnessedLamports),
+      hasCompleteLamports,
       mintedMaxDots: sortedMap(envelope.mintedMaxDots),
       dotRequirements: sortedMap(envelope.dotRequirements),
       lamportRequirements: sortedMap(envelope.lamportRequirements),

@@ -83,6 +83,39 @@ export function reconstructCausalClosure(
   }, frontier);
 }
 
+/** Input for extending an existing `CausalClosureWitness` with on-demand legacy base watermark inspection (#1501). */
+export type ExtendCausalClosureArgs = Readonly<{
+  readonly entries: readonly PatchEntry[];
+  readonly frontier: ConeFrontier;
+  readonly root: ConeRoot;
+  readonly baseFrontier?: ConeFrontier;
+  readonly legacyClockContext?: BaseClockInspectionContext;
+}>;
+
+/**
+ * Extends `prevClosure` across delta `args.entries` and `args.frontier`, inspecting
+ * base writer Lamports on demand ONLY when `prevClosure` lacks complete `[0..H]` Lamport
+ * history (`!prevClosure.hasCompleteLamports`) AND `args.entries` contains a legacy patch
+ * (`observedFrontier === undefined`) referencing an uncovered base writer watermark (#1501).
+ */
+export async function extendCausalClosureWithLegacyBase(
+  prevClosure: CausalClosureWitness,
+  args: ExtendCausalClosureArgs,
+): Promise<CausalClosureWitness | ConeObstruction> {
+  const legacyInspection = prevClosure.hasCompleteLamports
+    ? null
+    : await inspectLegacyBaseWatermarks(prevClosure, args);
+  if (legacyInspection instanceof ConeObstruction) { return legacyInspection; }
+  return legacyInspection === null
+    ? prevClosure.extended(args.entries, args.frontier)
+    : prevClosure.extendedWithBaseClocks({
+      baseClockCounters: legacyInspection.clocks,
+      baseWitnessedLamports: legacyInspection.witnessedLamports,
+      entries: args.entries,
+      frontier: args.frontier,
+    });
+}
+
 /**
  * Incrementally extends `prev` across delta `args.entries` at `args.root` and `args.frontier`,
  * performing zero dot-page reads when no unresolved or delta dot claims exist and zero base
@@ -96,7 +129,8 @@ export async function extendBasisWitness(
   requireBasisWitness(prev, 'extendBasisWitness');
   const dotMembership = await extendDotMembership(reconstructExactDotMembership(prev), args);
   if (dotMembership instanceof ConeObstruction) { return dotMembership; }
-  const causalClosure = await extendCausalClosure(prev, args);
+  const prevClosure = reconstructCausalClosure(prev, args.baseFrontier ?? args.frontier);
+  const causalClosure = await extendCausalClosureWithLegacyBase(prevClosure, args);
   if (causalClosure instanceof ConeObstruction) { return causalClosure; }
   const witness = projectBasisWitness(causalClosure, dotMembership, args.frontier);
   return Object.freeze({ witness, causalClosure, dotMembership });
@@ -132,23 +166,6 @@ function requireWitnessedStatuses(
   }
 }
 
-async function extendCausalClosure(
-  prev: ConeBasisWitness,
-  args: ConeBasisWitnessExtendArgs,
-): Promise<CausalClosureWitness | ConeObstruction> {
-  const prevClosure = reconstructCausalClosure(prev, args.baseFrontier ?? args.frontier);
-  const legacyInspection = await inspectLegacyBaseWatermarks(prev, args);
-  if (legacyInspection instanceof ConeObstruction) { return legacyInspection; }
-  return legacyInspection === null
-    ? prevClosure.extended(args.entries, args.frontier)
-    : prevClosure.extendedWithBaseClocks({
-      baseClockCounters: legacyInspection.clocks,
-      baseWitnessedLamports: legacyInspection.witnessedLamports,
-      entries: args.entries,
-      frontier: args.frontier,
-    });
-}
-
 async function extendDotMembership(
   predecessor: ExactDotMembershipWitness,
   args: ConeBasisWitnessExtendArgs,
@@ -164,8 +181,8 @@ async function extendDotMembership(
 }
 
 async function inspectLegacyBaseWatermarks(
-  prev: ConeBasisWitness,
-  args: ConeBasisWitnessExtendArgs,
+  prevClosure: CausalClosureWitness,
+  args: ExtendCausalClosureArgs,
 ): Promise<BaseClockInspectionResult | ConeObstruction | null> {
   const { baseFrontier, legacyClockContext } = args;
   if (baseFrontier === undefined || legacyClockContext === undefined) { return null; }
@@ -173,15 +190,18 @@ async function inspectLegacyBaseWatermarks(
   if (legacyEntries.length === 0) { return null; }
   const deltaClocks = collectDeltaSelfClocks(args.entries);
   const deltaLamports = collectDeltaSelfLamports(args.entries);
-  const coveredClocks = mergeMaxCounters(prev.witnessedClockCounters, deltaClocks);
-  if (!hasUncoveredLegacyBaseCounter(legacyEntries, baseFrontier, { coveredClocks, deltaLamports })) { return null; }
+  const coveredClocks = mergeMaxCounters(prevClosure.witnessedClockCounters, deltaClocks);
+  const coveredLamports = mergeLamportSets(prevClosure.witnessedLamports, deltaLamports);
+  if (!hasUncoveredLegacyBaseCounter(legacyEntries, baseFrontier, { coveredClocks, deltaLamports: coveredLamports })) {
+    return null;
+  }
   return await inspectReferencedBaseClocks(legacyClockContext, {
     baseFrontier,
     root: args.root,
     entries: legacyEntries,
     dotMembership: ExactDotMembershipWitness.fromPersistedClaims([]),
     knownClockCounters: coveredClocks,
-    knownWitnessedLamports: deltaLamports,
+    knownWitnessedLamports: coveredLamports,
   });
 }
 
@@ -266,6 +286,22 @@ function mergeMaxCounters(left: ReadonlyMap<string, number>, right: ReadonlyMap<
   for (const [writer, counter] of right) {
     if (counter > (merged.get(writer) ?? 0)) {
       merged.set(writer, counter);
+    }
+  }
+  return merged;
+}
+
+function mergeLamportSets(
+  left: ReadonlyMap<string, ReadonlySet<number>>,
+  right: ReadonlyMap<string, ReadonlySet<number>>,
+): Map<string, Set<number>> {
+  const merged = new Map<string, Set<number>>([...left].map(([writer, set]) => [writer, new Set(set)]));
+  for (const [writer, set] of right) {
+    const existing = merged.get(writer);
+    if (existing !== undefined) {
+      for (const value of set) { existing.add(value); }
+    } else {
+      merged.set(writer, new Set(set));
     }
   }
   return merged;

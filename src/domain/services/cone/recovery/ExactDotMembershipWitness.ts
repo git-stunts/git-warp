@@ -56,7 +56,7 @@ type WitnessFields = Readonly<{
   readonly pagesRead: number;
 }>;
 
-const BOTH_SETS: readonly ConeDotSet[] = Object.freeze(['node', 'edge']);
+const BOTH_SETS: readonly ConeDotSet[] = Object.freeze(['edge', 'node']);
 
 /**
  * Immutable witness of exact per-OR-Set historical dot membership backed by
@@ -224,7 +224,7 @@ function deduplicateClaims(claims: readonly CandidateClaim[]): CandidateClaim[] 
 }
 
 function targetKey(target: DotObservationTarget): string {
-  return target.kind === 'set' ? `set:${target.set}` : `closure:${target.sets.join(',')}`;
+  return target.kind === 'set' ? `set:${target.set}` : `closure:${[...target.sets].sort(compareStrings).join(',')}`;
 }
 
 function requiredDotPageKeys(claims: readonly CandidateClaim[]): ConeRecordKey[] {
