@@ -720,7 +720,12 @@ recovery_prefix="refs/warp-recovery/${LANE}"
 head_ref="${cone_prefix}/head"
 archive_ref="${recovery_prefix}/cone-head"
 old_head=$(git -C "$REHEARSAL" rev-parse --verify "$head_ref")
-git -C "$REHEARSAL" cat-file blob "${old_head}:layout" | grep -q '^layout 7: '
+layout=$(git -C "$REHEARSAL" cat-file blob "${old_head}:layout")
+if ! grep -Eq '^layout [67]: ' <<<"$layout" \
+  && ! { grep -q '^layout 8: ' <<<"$layout" && ! grep -q '^admission ' <<<"$layout"; }; then
+  printf 'Refusing to archive %s: layout marker is neither layout 6/7 nor pre-epoch layout 8\n' "$head_ref" >&2
+  exit 1
+fi
 evidence=$(git -C "$REHEARSAL" for-each-ref \
   --format='%(refname) %(objectname)' "${cone_prefix}/retained" "${cone_prefix}/strands/")
 

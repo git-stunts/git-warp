@@ -321,12 +321,19 @@ it('recovers a layout-7 head through the public Optic bounded read and keeps gap
         git(replica, ['update-ref', '-d', ref]);
       }
     }
-    for (const group of order) {
+    for (let step = 0; step < order.length; step += 1) {
+      const group = order[step] ?? [];
       const refs = group.map((writer) => buildWriterRef(GRAPH, writer));
       git(replica, ['fetch', '--quiet', '--no-tags', gappedSource, ...refs.map((ref) => `${ref}:${ref}`)]);
       const warp = await open(replica, { selectionDirectoryBucketCapacity: 2 });
       const obs = await Optic(warp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('gap:alice:1').edgesAround().read();
-      await Array.fromAsync(obs);
+      const readings = await Array.fromAsync(obs);
+      expect((await obs.receipt).status).toBe('completed');
+      if (step === order.length - 1) {
+        expect(readings).toEqual(expect.arrayContaining([
+          expect.objectContaining({ from: 'gap:alice:1', to: 'gap:alice:1', label: 'self', present: true }),
+        ]));
+      }
       await warp.close();
     }
     roots.push(git(replica, ['rev-parse', `${HEAD.ref()}:records`]));

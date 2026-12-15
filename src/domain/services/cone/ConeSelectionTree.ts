@@ -155,6 +155,26 @@ export function requireMatchingRootCounts(hash: ConeSelectionDirectoryRecord, or
   if (hash.chunkCount !== ordered.chunkCount) {
     throw corrupt('Selection directory roots disagree on chunk count', hash.address);
   }
+  if (hash instanceof SelectionDirectoryBucket && ordered instanceof SelectionDirectoryBucket) {
+    requireSameBucketChunks(hash, ordered);
+    return;
+  }
+  if (!areValidBranchRoots(hash, ordered)) {
+    throw corrupt('Selection directory roots have inconsistent shape', hash.address);
+  }
+}
+
+function requireSameBucketChunks(hash: SelectionDirectoryBucket, ordered: SelectionDirectoryBucket): void {
+  if (hash.entries.map((entry) => entry.chunk.toString()).join('\0')
+    !== ordered.entries.map((entry) => entry.chunk.toString()).join('\0')) {
+    throw corrupt('Selection directory root buckets disagree on chunks', hash.address);
+  }
+}
+
+function areValidBranchRoots(hash: ConeSelectionDirectoryRecord, ordered: ConeSelectionDirectoryRecord): boolean {
+  return hash instanceof SelectionDirectoryBranch
+    && ordered instanceof SelectionDirectoryBranch
+    && hash.chunkCount > hash.address.capacity;
 }
 
 /** Builds a new subtree. The first differing digit gives its canonical compressed fork. */
