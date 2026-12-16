@@ -538,3 +538,104 @@ describe('checkMarkdownStandards git integration', () => {
     expect(issues).toEqual([]);
   });
 });
+
+describe('container-aware fences and comments (PR #1505 review)', () => {
+  const FILE = 'docs/topics/example.md';
+  const lineNumbers = (issues: readonly { readonly line: number }[]): number[] => issues.map((item) => item.line);
+
+  it('ends a blockquoted fence when its blockquote ends, so later blocks are still checked', () => {
+    const prompt = ['> ```text', '> example', '', '```bash', '$ echo bad', '```', ''].join('\n');
+    expect(lineNumbers(checkShellPrompts(FILE, prompt))).toEqual([5]);
+
+    const prose = ['> ```text', '> example', '', 'Wrapped prose after the quote', 'continues on a second line.', ''].join('\n');
+    expect(lineNumbers(checkUnwrappedProse(FILE, prose))).toEqual([5]);
+
+    const uncaptioned = ['> ```text', '> example', '', '```bash', 'echo ok', '```', '', '_Listing 2. Outside command._', ''].join('\n');
+    const issues = checkCaptions(FILE, uncaptioned);
+    expect(issues.map((item) => `${item.line}:${item.rule}`)).toEqual(['2:missing-caption']);
+    expect(issues[0]?.message).toContain('text block');
+
+    const captioned = ['> ```text', '> example', '', '_Listing 1. Quoted example._', ''].join('\n');
+    expect(checkCaptions(FILE, captioned)).toEqual([]);
+  });
+
+  it('treats a blockquoted HTML comment as hidden content', () => {
+    const hiddenFence = ['> <!--', '> ```bash', '> $ echo hidden', '> ```', '> -->', ''].join('\n');
+    expect(checkShellPrompts(FILE, hiddenFence)).toEqual([]);
+    expect(checkCaptions(FILE, hiddenFence)).toEqual([]);
+
+    const hiddenProse = ['> <!--', '> hidden line one', '> hidden line two', '> -->', ''].join('\n');
+    expect(checkUnwrappedProse(FILE, hiddenProse)).toEqual([]);
+  });
+
+  it('ends a blockquoted HTML comment when its blockquote ends', () => {
+    const content = ['> <!--', '> hidden', '', '```bash', '$ echo bad', '```', ''].join('\n');
+    expect(lineNumbers(checkShellPrompts(FILE, content))).toEqual([5]);
+    expect(checkCaptions(FILE, content).map((item) => `${item.line}:${item.rule}`)).toEqual(['6:missing-caption']);
+  });
+
+  it('reports a code fence that is still open at the end of the file', () => {
+    const topLevel = checkCaptions(FILE, ['# New', '', '```bash', 'echo ok', ''].join('\n'));
+    expect(topLevel.map((item) => `${item.line}:${item.rule}`)).toEqual(['3:missing-caption']);
+    expect(topLevel[0]?.message).toContain('unclosed bash block');
+
+    const quoted = checkCaptions(FILE, ['> ```mermaid', '> flowchart LR'].join('\n'));
+    expect(quoted.map((item) => `${item.line}:${item.rule}`)).toEqual(['1:missing-caption']);
+    expect(quoted[0]?.message).toContain('_Figure');
+  });
+});
+
+describe('indented paragraph continuations (PR #1505 review)', () => {
+  const FILE = 'docs/topics/example.md';
+  const lineNumbers = (content: string): number[] => checkUnwrappedProse(FILE, content).map((item) => item.line);
+
+  it('reports an indented continuation of a paragraph or of a blockquote paragraph', () => {
+    expect(lineNumbers(['First part', ' continued here.', ''].join('\n'))).toEqual([2]);
+    expect(lineNumbers(['First part', '    continued with four spaces.', ''].join('\n'))).toEqual([2]);
+    expect(lineNumbers(['First part', ' continued here', ' and continued again.', ''].join('\n'))).toEqual([2, 3]);
+    expect(lineNumbers(['> Quoted line one', '  lazy indented continuation', ''].join('\n'))).toEqual([2]);
+  });
+
+  it('accepts indented code, nested list items, and a continuation after a hard line break', () => {
+    const content = [
+      'Intro line:',
+      '',
+      '    indented code line one',
+      '    indented code line two',
+      '',
+      '- item',
+      '  - nested item',
+      '',
+      'First part  ',
+      ' continued after a hard line break.',
+      '',
+    ].join('\n');
+    expect(lineNumbers(content)).toEqual([]);
+  });
+});
+
+describe('non-ASCII document paths (PR #1505 review)', () => {
+  it('checks tracked and changed documents whose names Git would quote', () => {
+    withTempDir((dir) => {
+      const clean = `${VALID_FRONTMATTER}# Page\n\nClean prose.\n`;
+      const longBody = `${VALID_FRONTMATTER}# Source\n\n${'Unique shared sentence for rename detection. '.repeat(8)}\n`;
+      initGitRepo(dir, [
+        ['docs/topics/café.md', clean],
+        ['docs/topics/über-alt.md', longBody],
+      ]);
+      writeFixture(dir, 'docs/topics/café.md', `${VALID_FRONTMATTER}# Page\n\nWrapped prose\ncontinues here.\n\n\`\`\`bash\n$ echo bad\n\`\`\`\n`);
+      writeFixture(dir, 'docs/topics/naïve.md', `${VALID_FRONTMATTER}# New\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n`);
+      runGit(dir, ['mv', 'docs/topics/über-alt.md', 'docs/topics/über.md']);
+      writeFixture(dir, 'docs/topics/über.md', `${longBody}\n\`\`\`bash\n$ echo bad\n\`\`\`\n`);
+      runGit(dir, ['add', '.']);
+
+      const issues = checkMarkdownStandards({ root: dir, changedBase: 'main', runWideMd: false });
+      expect(issues.map((i) => `${i.filePath}:${i.rule}`).sort()).toEqual([
+        'docs/topics/café.md:shell-prompt',
+        'docs/topics/café.md:unwrapped-prose',
+        'docs/topics/naïve.md:missing-caption',
+        'docs/topics/über.md:shell-prompt',
+      ]);
+    });
+  });
+});
