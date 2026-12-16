@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Removed the legacy `ObservationReceipt` type export from the package root. Observer-bound Optic reads return an `OpticReceipt`.
 
+### Optic read failures
+
+- An obstructed observer-bound Optic read no longer returns storage repair steps. A `FailedObservationReceipt` with cause `cone_contended` carries the repair hint `retry_read`. A read refused for an owned graph reference keeps the hint code `await_owned_reference_admission`. Every other obstruction returns its cause with no repair hint. Write receipts keep their hints ([#1052](https://github.com/git-stunts/git-warp/issues/1052)).
+- The failure cause of a traversal that cannot use its captured state is now `captured-traversal-unavailable` (was `captured-traversal-basis-unavailable` on `main`; no release shipped it).
+
 ### Added
 
 - End-to-end integration acceptance witnesses (`test/integration/adapters/FrontierRecoveryGate1132.integration.test.ts`, `test/integration/api/admission-gate-1132.test.ts`, `test/runtime/deno/admission-gate-1132.test.ts`), a 9-cell OS × runtime cross-platform admission verification workflow (`scripts/ci/VerifyCrossPlatformAdmission1132.mjs`, `.github/workflows/cross-platform-admission.yml`), and living operational/migration documentation closing [#1132](https://github.com/git-stunts/git-warp/issues/1132) across Slices [#1478](https://github.com/git-stunts/git-warp/issues/1478)–[#1484](https://github.com/git-stunts/git-warp/issues/1484) and Decision [#1499](https://github.com/git-stunts/git-warp/issues/1499) Option 1 ([Layout-8 whole-basis witness metadata tracked in #1501](https://github.com/git-stunts/git-warp/issues/1501); Layout-8 cutover tracked in [#1347](https://github.com/git-stunts/git-warp/issues/1347)).
