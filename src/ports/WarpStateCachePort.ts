@@ -10,6 +10,7 @@ export type WarpStateCoordinate = {
 
 export type WarpStateSnapshotRecord = {
   snapshotId: string;
+  basisAdmissionEpoch?: string;
   coordinate: WarpStateCoordinate;
   retention: WarpStateSnapshotRetention;
   /** `full` is valid only when the retained payload includes its provenance index. */

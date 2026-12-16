@@ -3,6 +3,7 @@ import openDotMint, { reserveAllocation } from '../../src/domain/services/openDo
 import { STRAND_GENESIS_KIND } from '../../src/domain/services/strand/strandShared.ts';
 import { computeChecksum } from '../../src/domain/utils/checksumUtils.ts';
 import { textEncode } from '../../src/domain/utils/bytes.ts';
+import type GitCheckpointRebuild from '../../src/infrastructure/adapters/GitCheckpointRebuild.ts';
 import type { MigrationStorageServices } from '../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import { CURRENT_SUBSTRATE_MARKER } from '../../src/infrastructure/adapters/SubstrateVersionGate.ts';
 import type CommitMessageCodecPort from '../../src/ports/CommitMessageCodecPort.ts';
@@ -36,17 +37,20 @@ export default class V21Migration {
   readonly #services: MigrationStorageServices;
   readonly #codec: CommitMessageCodecPort;
   readonly #crypto: CryptoPort;
+  readonly #checkpointRebuild: GitCheckpointRebuild;
 
   constructor(deps: Readonly<{
     history: V21MigrationHistory;
     services: MigrationStorageServices;
     codec: CommitMessageCodecPort;
     crypto: CryptoPort;
+    checkpointRebuild: GitCheckpointRebuild;
   }>) {
     this.#history = deps.history;
     this.#services = deps.services;
     this.#codec = deps.codec;
     this.#crypto = deps.crypto;
+    this.#checkpointRebuild = deps.checkpointRebuild;
   }
 
   async run(graph: string, assignOwners: ReadonlyMap<string, string> = new Map()): Promise<V21MigrationOutcome> {
@@ -76,6 +80,10 @@ export default class V21Migration {
     const provenance = await indexAllocations(legacy, inventory);
     const converted = await this.#convertStrands({ graph, legacy, inventory, strands, assignOwners, record, records, provenance });
     await mapLane({ legacy, inventory, record, converted, provenance });
+    const previous = await this.#services.checkpoints.resolveHead(graph);
+    if (previous !== null) {
+      await this.#checkpointRebuild.ensureCurrent({ graph, frontier: inventory.laneHeads, previous });
+    }
     record.status = 'complete';
     await records.write(record);
     await this.#advanceMarker(graph);

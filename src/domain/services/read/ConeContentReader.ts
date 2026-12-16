@@ -18,7 +18,7 @@ import { edgeVisible } from '../state/StateSerializer.ts';
 export type OpenCapturedContent = (handle: string) => OpticObservation<Uint8Array>;
 
 type ContentReadScope = {
-  readonly cone: ConeLaneBasis;
+  readonly cone: Pick<ConeLaneBasis, 'reader'>;
   readonly basis: ConeBasis;
   readonly openContent: OpenCapturedContent;
 };

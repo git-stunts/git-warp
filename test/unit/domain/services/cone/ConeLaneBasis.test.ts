@@ -1,20 +1,29 @@
+import { directoryRoots } from '../../../../helpers/selectionDirectoryFixtures.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
-import { assert, describe, expect, it } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
+import ConeContendedObstruction from '../../../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
+import ConeWritePremise from '../../../../../src/domain/services/cone/ConeWritePremise.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import ConeObstruction from '../../../../../src/domain/services/cone/ConeObstruction.ts';
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import ConeTipSource from '../../../../../src/domain/services/cone/ConeTipSource.ts';
 import ConeWriterDivergedObstruction from '../../../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
 import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
+import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 
@@ -112,6 +121,141 @@ describe('ConeLaneBasis', () => {
     feed.diverged.add('w1');
     expect(await cone.advanceObserved()).toBeInstanceOf(ConeWriterDivergedObstruction);
   });
+
+  it('returns obstructions and contention from writePremise when publication fails, and forwards admission on strand bases', async () => {
+    const { store, feed, cone } = fixture();
+    vi.spyOn(store, 'publishBasis').mockResolvedValue(null);
+    expect(await cone.writePremise()).toBeInstanceOf(ConeContendedObstruction);
+
+    const { feed: f2, cone: c2 } = fixture();
+    f2.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    f2.diverged.add('w1');
+    expect(await c2.writePremise()).toBeInstanceOf(ConeWriterDivergedObstruction);
+
+    const { store: s3, feed: f3, cone: c3 } = fixture();
+    f3.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
+    expect(await c3.writePremise()).toBeInstanceOf(ConeWritePremise);
+    expect(await c3.writePremise()).toBeInstanceOf(ConeWritePremise);
+
+    const strandBase = ConeLaneBasis.ofStrandBase({
+      store: s3, feed: f3, lane: LANE, strandId: 'a'.repeat(64), baseFrontier: new Map(),
+      admission: ReferenceAdmissionPolicy.CURRENT,
+    });
+    expect(strandBase.lane).toBe(LANE);
+  });
+
+  it('M-A-3 (R-18): advanceCaptured refuses rollback across seedRevision->tips and tips->liveTips while allowing fast-forward advance', async () => {
+    const { store, feed, cone } = fixture();
+    const crypto = new NodeCryptoAdapter();
+    const a1 = feed.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
+    const a2 = feed.append('alice', [new NodeAdd('n2', new Dot('alice', 2))]);
+    const b1 = feed.append('bob', [new NodeAdd('m1', new Dot('bob', 1))]);
+    const b2 = feed.append('bob', [new NodeAdd('m2', new Dot('bob', 2))]);
+    await cone.advance();
+    const head = await store.readBasis(ConeBasisHead.forLane(LANE));
+    if (head === null) { throw new Error('expected head'); }
+
+    // 1. seedRevision -> tips rollback: seed has alice=a2, captured tips regressed to alice=a1 -> ConeWriterDivergedObstruction.
+    const capSeedRollback = await CapturedConeBasis.of(crypto, LANE, {
+      seedRevision: head.revision,
+      tips: new Map([['alice', a1.sha], ['bob', b2.sha]]),
+    });
+    expect(await cone.advanceCaptured(capSeedRollback))
+      .toMatchObject({ writerId: 'alice', foldedSha: a2.sha, tipSha: a1.sha });
+
+    // 2. tips -> liveTips fast-forward advance: captured at {alice: a2, bob: b1}, live advances to {alice: a3, bob: b2} -> succeeds!
+    const a3 = feed.append('alice', [new NodeAdd('n3', new Dot('alice', 3))]);
+    const capBeforeAdvance = await CapturedConeBasis.of(crypto, LANE, {
+      seedRevision: null,
+      tips: new Map([['bob', b1.sha], ['alice', a2.sha]]),
+    });
+    const ffBasis = await cone.advanceCaptured(capBeforeAdvance);
+    expect(ffBasis).toBeInstanceOf(ConeBasis);
+    if (!(ffBasis instanceof ConeBasis)) { throw new Error('expected ConeBasis'); }
+    expect(ffBasis.writerHeads()).toEqual(new Map([['alice', a2.sha], ['bob', b1.sha]]));
+    expect(a3.sha).toBeDefined();
+
+    // 3. tips -> liveTips rollback: captured at {alice: a2, bob: b2}, live rolled alice back to a1 -> ConeWriterDivergedObstruction!
+    const capBeforeRollback = await CapturedConeBasis.of(crypto, LANE, {
+      seedRevision: null,
+      tips: new Map([['alice', a2.sha], ['bob', b2.sha]]),
+    });
+    feed.chains.set('alice', [a1]);
+    expect(await cone.advanceCaptured(capBeforeRollback))
+      .toMatchObject({ writerId: 'alice', foldedSha: a2.sha, tipSha: a1.sha });
+  });
+
+  it('honors acquisition guard bounds on strand advanceCaptured and storedCapture while allowing already-matching captures (#1484)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const crypto = new NodeCryptoAdapter();
+    const a1 = feed.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
+    const strandId = 'f'.repeat(64);
+    const base = ConeLaneBasis.ofStrandBase({
+      store, feed, lane: LANE, strandId, baseFrontier: new Map([['alice', a1.sha]]),
+    });
+    const tipSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> {
+        return new Map([['alice', a1.sha]]);
+      }
+    })();
+    const strand = ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base });
+    const cap = await CapturedConeBasis.of(crypto, LANE, { seedRevision: null, tips: new Map([['alice', a1.sha]]) });
+
+    await expect(strand.advanceCaptured(cap, { maxPatchDecodes: 0 }))
+      .rejects.toMatchObject({ code: 'E_RECOVERY_BUDGET_EXHAUSTED' });
+    await expect(strand.storedCapture(cap, { maxPatchDecodes: 0 }))
+      .rejects.toMatchObject({ code: 'E_RECOVERY_BUDGET_EXHAUSTED' });
+
+    const stored = await strand.storedCapture(cap, { maxPatchDecodes: 1 });
+    expect(stored).not.toBeInstanceOf(ConeWriterDivergedObstruction);
+    if (!('revision' in stored)) { throw new Error('expected StoredConeBasis'); }
+    const matchingCap = await CapturedConeBasis.of(crypto, LANE, {
+      seedRevision: stored.revision, tips: new Map([['alice', a1.sha]]),
+    });
+    const reused = await strand.advanceCaptured(matchingCap, { maxPatchDecodes: 0 });
+    expect(reused).toBeInstanceOf(ConeBasis);
+  });
+
+  it('inherits base directory layout in ofStrand and refuses mismatched layouts', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const a1 = feed.append('alice', [
+      new NodeAdd('hub', new Dot('alice', 1)),
+      new NodeAdd('leaf', new Dot('alice', 2)),
+      new EdgeAdd({ from: 'hub', to: 'leaf', label: 'has', dot: new Dot('alice', 3) }),
+    ]);
+    const directory = new SelectionDirectoryLayout(2);
+    const strandId = 'b'.repeat(64);
+    const base = ConeLaneBasis.ofStrandBase({
+      store, feed, lane: LANE, strandId, baseFrontier: new Map([['alice', a1.sha]]), directory,
+    });
+    const tipSource = new (class extends ConeTipSource {
+      override async tips(): Promise<ReadonlyMap<string, string>> {
+        return new Map();
+      }
+    })();
+
+    const inherited = ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base });
+    expect(inherited.directory.bucketCapacity).toBe(2);
+    const basis = requireBasis(await inherited.advance());
+    const neighbourhood = await inherited.reader.neighbourhoodRecords(basis.root, 'hub');
+    expect(neighbourhood.edges.map((edge) => edge.edgeKey)).toEqual([encodeEdgeKey('hub', 'leaf', 'has')]);
+
+    const matched = ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base, directory: new SelectionDirectoryLayout(2) });
+    expect(matched.directory.bucketCapacity).toBe(2);
+
+    expect(() => ConeLaneBasis.ofStrand({
+      store, feed, strandId, tips: tipSource, base, directory: new SelectionDirectoryLayout(4),
+    })).toThrowError(ConeRecordError);
+    try {
+      ConeLaneBasis.ofStrand({ store, feed, strandId, tips: tipSource, base, directory: new SelectionDirectoryLayout(4) });
+      assert.fail('expected mismatched strand directory layout to throw');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ConeRecordError);
+      expect(err).toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', context: { strandCapacity: 4, baseCapacity: 2 } });
+    }
+  });
 });
 
 describe('ConeReader.neighbourhoodRecords', () => {
@@ -130,13 +274,11 @@ describe('ConeReader.neighbourhoodRecords', () => {
     expect(neighbourhood.neighbours.map((node) => node.nodeId).sort()).toEqual(['m', 'n']);
     const out = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('out', 'hub'), new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 4 }), SelectionGeometry.chunks());
     const into = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.adjacency('in', 'hub'), new GraphOrdinal({ kind: 'edge', writerId: 'w1', counter: 5 }), SelectionGeometry.chunks());
-    // Per direction: the directory's absent root and its tail (#1292), the marked block, the address page and each named edge's record (#1288).
+    // Per direction: both directory roots (#1347), the marked block, the address page and each named edge's record (#1288).
     expect(neighbourhood.selectionKeys.map((key) => key.toString())).toEqual([
-      ConeRecordKey.forSelectionDirectoryRoot({ index: out.index, set: 'edge' }),
-      ConeRecordKey.forSelectionDirectoryLeaf({ index: out.index, set: 'edge', end: null }),
+      ...directoryRoots({ index: out.index, set: 'edge' }).map((address) => address.key()),
       out.key(), ConeRecordKey.forDotPage('edge', 'w1', 0), ConeRecordKey.forEdge(encodeEdgeKey('hub', 'n', 'has')),
-      ConeRecordKey.forSelectionDirectoryRoot({ index: into.index, set: 'edge' }),
-      ConeRecordKey.forSelectionDirectoryLeaf({ index: into.index, set: 'edge', end: null }),
+      ...directoryRoots({ index: into.index, set: 'edge' }).map((address) => address.key()),
       into.key(), ConeRecordKey.forDotPage('edge', 'w1', 0), ConeRecordKey.forEdge(encodeEdgeKey('m', 'hub', 'has')),
     ].map((key) => key.toString()));
     const keys = neighbourhood.recordKeys().map((key) => key.toString());

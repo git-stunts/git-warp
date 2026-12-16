@@ -20,11 +20,41 @@ export default class ReadPageSessions {
   /** What each consumed continuation's session had spent when it was taken. */
   readonly #consumed = new WeakMap<PageContinuation, ReadAccounting>();
   readonly #pins = new Map<object, () => Promise<void>>();
+  readonly #pendingPins = new Set<Promise<boolean>>();
   #closed = false;
+
+  /** True once `close()` has ended this session registry (#1484). */
+  get isClosed(): boolean {
+    return this.#closed;
+  }
 
   /** Own the captured root until this pager terminates or its Warp closes. */
   holdPin(pager: object, release: () => Promise<void>): void {
     this.#pins.set(pager, release);
+  }
+
+  /** Acquires a root pin while tracking in-flight acquisition against `close()` and `releasePins()`; returns false if closed (#1484). */
+  async acquirePin(pager: object, acquire: () => Promise<() => Promise<void>>): Promise<boolean> {
+    if (this.#closed) {
+      return false;
+    }
+    const pending = this.#trackPin(pager, acquire);
+    this.#pendingPins.add(pending);
+    try {
+      return await pending;
+    } finally {
+      this.#pendingPins.delete(pending);
+    }
+  }
+
+  async #trackPin(pager: object, acquire: () => Promise<() => Promise<void>>): Promise<boolean> {
+    const release = await acquire();
+    this.#pins.set(pager, release);
+    if (this.#closed) {
+      await this.release(pager);
+      return false;
+    }
+    return true;
   }
 
   async release(pager: object): Promise<void> {
@@ -36,6 +66,7 @@ export default class ReadPageSessions {
   }
 
   async releasePins(): Promise<void> {
+    await Promise.allSettled([...this.#pendingPins]);
     await completeConcurrentCleanup([...this.#pins.keys()].map(pager => () => this.release(pager)), 'Inventory pins failed to release');
   }
 

@@ -1,9 +1,16 @@
+import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
+import type { WriterTipsOptions } from '../../../ports/ConePatchFeedPort.ts';
 import type ConeBasis from './ConeBasis.ts';
 import ConeBasisHead from './ConeBasisHead.ts';
 import ConeBasisScope from './ConeBasisScope.ts';
-import type ConeLaneBasis from './ConeLaneBasis.ts';
 import type ConeObstruction from './ConeObstruction.ts';
 import type ConeTipSource from './ConeTipSource.ts';
+import type { ConeTipSample } from './ConeTipSource.ts';
+
+/** Seed-advancing base handle for a strand cone scope (#1039, #1484). */
+export type StrandSeedBase = Readonly<{
+  advance(feed?: ConePatchFeedPort): Promise<ConeBasis | ConeObstruction>;
+}>;
 
 /**
  * A strand's cone basis (#1039): its pinned base, with the patches of the
@@ -14,13 +21,13 @@ import type ConeTipSource from './ConeTipSource.ts';
 export default class StrandConeScope extends ConeBasisScope {
   readonly head: ConeBasisHead;
   readonly #tips: ConeTipSource;
-  readonly #base: Pick<ConeLaneBasis, 'advance'>;
+  readonly #base: StrandSeedBase;
 
   constructor(fields: {
     readonly lane: string;
     readonly strandId: string;
     readonly tips: ConeTipSource;
-    readonly base: Pick<ConeLaneBasis, 'advance'>;
+    readonly base: StrandSeedBase;
   }) {
     super();
     this.head = ConeBasisHead.forStrand(fields.lane, fields.strandId);
@@ -33,7 +40,11 @@ export default class StrandConeScope extends ConeBasisScope {
     return await this.#tips.tips();
   }
 
-  override async seed(): Promise<ConeBasis | ConeObstruction> {
-    return await this.#base.advance();
+  override async sampleTips(_feed?: ConePatchFeedPort, options?: WriterTipsOptions): Promise<ConeTipSample> {
+    return await this.#tips.sampleTips(options);
+  }
+
+  override async seed(feed?: ConePatchFeedPort): Promise<ConeBasis | ConeObstruction> {
+    return await this.#base.advance(feed);
   }
 }

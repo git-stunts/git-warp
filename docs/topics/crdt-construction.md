@@ -30,6 +30,23 @@ Rejected alternatives:
 
 The witnesses are in `test/unit/domain/services/JoinReducer.emptyRemoveLaw.test.ts` and `JoinReducer.emptyRemoveLaw.session.test.ts` (both reducers), `test/unit/domain/properties/RemoveReplayOrder.property.test.ts` (replay order on every reducer path), `test/unit/application/MaterializeReceiptsAgreement.test.ts` (Git storage), `test/unit/application/SessionSeedTombstone.test.ts` and `test/unit/domain/services/controllers/MaterializeSessionBridge.floatingTombstones.test.ts` (a session that starts from a state with a tombstone that no entry holds), `test/unit/domain/types/SamePatchRemoveOwnership.test.ts` and `test/unit/domain/services/sync/SyncIngressRemoveLaw.test.ts`.
 
+## Add-dot writer ownership and derived-basis admission epoch
+
+Every `NodeAdd` and `EdgeAdd` dot must name the same writer as the patch that carries it ([#1132](https://github.com/git-stunts/git-warp/issues/1132), [#1478](https://github.com/git-stunts/git-warp/issues/1478)). This ownership check is stateless per patch and runs at persisted-patch decode (`CborPatchJournalAdapter` / `PatchHydrationAdapter`) and across both sync ingress modes (`applySyncResponse` and accept-only `syncWith` via `SyncIngressAdmission`).
+
+| Violation or lawful shape | Enforcement result |
+| --- | --- |
+| Foreign `NodeAdd` or `EdgeAdd` dot (`op.dot.writerId !== patch.writer`) | Refused with `PatchError` (`E_PATCH_FOREIGN_ADD_DOT`); leaves caller state, `cone/head`, writer refs, and custody unchanged. |
+| Sync envelope writer differs from payload `patch.writer` | Refused with `PatchError` (`E_PATCH_WRITER_MISMATCH`) across both sync ingress modes before any patch applies. |
+| Writer-owned gapped counters (for example `alice:3`, `alice:19`) | Admitted without requiring contiguous counter sequences. |
+| Cross-writer `NodeRemove` / `EdgeRemove` naming another writer's dots and `#1124` F1 floating tombstones | Admitted; removes observe other writers' dots, and floating tombstones retain causal deletion evidence when removes arrive before adds. |
+
+_Table 1. Stateless add-dot ownership admission and preserved CRDT shapes._
+
+Persisted derived bases carry the admission epoch `DERIVED_BASIS_ADMISSION_EPOCH = 'add-dot-ownership/1'`. Pre-epoch Layout-8 cone bases (`cone/head`, `cone/retained`, strand cone heads), checkpoints, materializations, and snapshot-cache records written without that epoch fail closed with `E_DERIVED_BASIS_REBUILD_REQUIRED` before reading protected derived records (unsupported older cone layouts such as Layout 6 and Layout 7 fail closed with `E_CONE_LAYOUT_UNSUPPORTED`). Independent genesis recovery witnesses (`CausalClosureWitness` and `ExactDotMembershipWitness`) verify `[0..H]` closure and exact per-OR-Set dot membership without adding cross-patch state to live reducer admission. Under Decision [#1499](https://github.com/git-stunts/git-warp/issues/1499) Option 1, Layout-8 cold-start reads perform tip-patch exact-dot witnessing, while persisted whole-basis exact-dot and causal-closure witness metadata covering interior non-tip patches is tracked in [#1501](https://github.com/git-stunts/git-warp/issues/1501).
+
+Historical evidence is permanent: migration may change derived or strand representation, but it must never fabricate causal history. Where historical v19 or v20 lane commits omit `observedFrontier`, migrated reads and cone plurality preserve `causality: 'underdetermined'` rather than synthesizing observed-frontier causality.
+
 ## Register identities
 
 `LWWRegister` requires an actual validated `EventId` or the explicit historical checkpoint identity described below. A plain object with matching fields is not sufficient. The register is frozen and retains its admitted event and payload identity; payload deep freezing is not part of this constructor contract.

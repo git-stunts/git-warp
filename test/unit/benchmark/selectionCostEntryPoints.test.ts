@@ -129,7 +129,7 @@ describe('selection cost benchmark entry points (#816)', () => {
   it('prints the directory records and bytes that one full read of the hub directory opens, per requested size', async () => {
     const result = await run('selection-read-cost.ts', ['1', '17']);
     const [small, large] = JSON.parse(result.stdout);
-    expect(small).toEqual({ entries: 1, directoryRecords: 1, directoryBytes: expect.any(Number) });
+    expect(small).toEqual({ entries: 1, directoryRecords: 2, directoryBytes: expect.any(Number) });
     expect(large.entries).toBe(17);
     // More entries in the directory never open fewer records or fewer bytes.
     expect(large.directoryRecords).toBeGreaterThanOrEqual(small.directoryRecords);

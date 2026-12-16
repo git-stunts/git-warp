@@ -1,6 +1,7 @@
 import ConeBasis from './ConeBasis.ts';
 import ConeBasisHead from './ConeBasisHead.ts';
 import ConeBasisScope from './ConeBasisScope.ts';
+import type { ConeTipSample } from './ConeTipSource.ts';
 
 /**
  * The lane basis a strand was forked from, pinned at the strand's base
@@ -20,6 +21,10 @@ export default class StrandBaseConeScope extends ConeBasisScope {
 
   override tips(): Promise<ReadonlyMap<string, string>> {
     return Promise.resolve(new Map(this.#frontier));
+  }
+
+  override async sampleTips(): Promise<ConeTipSample> {
+    return { tips: await this.tips(), ownedTips: new Map(), scannedRefs: 0 };
   }
 
   override seed(): Promise<ConeBasis> {

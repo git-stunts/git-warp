@@ -4,6 +4,13 @@ import type ConeObstruction from '../services/cone/ConeObstruction.ts';
 import ConeOwnedReferenceObstruction from '../services/cone/ConeOwnedReferenceObstruction.ts';
 import ConeRecoveryObstruction from '../services/cone/ConeRecoveryObstruction.ts';
 import ConeSharedDotObstruction from '../services/cone/ConeSharedDotObstruction.ts';
+import ConeWriterDeletedObstruction, { E_WRITER_REF_DELETED } from '../services/cone/ConeWriterDeletedObstruction.ts';
+import ConeDotPageUnavailableObstruction, {
+  E_CONE_DOT_PAGE_UNAVAILABLE,
+} from '../services/cone/recovery/ConeDotPageUnavailableObstruction.ts';
+import HistoricalPatchUnavailableObstruction, {
+  E_HISTORICAL_PATCH_UNAVAILABLE,
+} from '../services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
 import type { RepairHint } from './ReceiptSupport.ts';
 
 /** How a public receipt reports a lane whose cone basis could not advance (#1039). */
@@ -49,6 +56,30 @@ const WRITER_DIVERGED: ConeObstructionFailure = Object.freeze({
   })]),
 });
 
+const WRITER_DELETED: ConeObstructionFailure = Object.freeze({
+  outcome: 'obstructed',
+  reason: E_WRITER_REF_DELETED,
+  repairHints: Object.freeze([Object.freeze({
+    code: 'restore_deleted_writer_ref',
+    message: 'A writer ref covered by this lane vanished from the live namespace; restore the missing writer ref or run an explicit verified rebuild before retrying.',
+  })]),
+});
+
+const HISTORICAL_PATCH_UNAVAILABLE: ConeObstructionFailure = Object.freeze({
+  outcome: 'obstructed',
+  reason: E_HISTORICAL_PATCH_UNAVAILABLE,
+  repairHints: RECOVERY.repairHints,
+});
+
+const DOT_PAGE_UNAVAILABLE: ConeObstructionFailure = Object.freeze({
+  outcome: 'obstructed',
+  reason: E_CONE_DOT_PAGE_UNAVAILABLE,
+  repairHints: Object.freeze([Object.freeze({
+    code: 'restore_cone_dot_pages',
+    message: 'Required ConeDotPage records are unavailable; restore retained cone objects or rebuild from authoritative writer chains, then retry.',
+  })]),
+});
+
 /**
  * The lane's history or cone records hold an owned graph reference while
  * owned-reference admission is closed (#819, F-24). The cause is the
@@ -66,17 +97,16 @@ function ownedReferenceFailure(obstruction: ConeOwnedReferenceObstruction): Cone
 }
 
 /**
- * A selection directory record would break the decode bound (#1292 F-1,
- * ruling A). The fold folds the same history to the same record, so no
- * retry or rebuild helps; a directory of more than one level (#1344) would.
+ * The defensive codec guard refused selection directory publication.
+ * Preserve the last published basis and writer history for diagnosis.
  */
 const DIRECTORY_CAPACITY: ConeObstructionFailure = Object.freeze({
   outcome: 'obstructed',
   reason: 'cone_directory_capacity',
   repairHints: Object.freeze([Object.freeze({
     code: 'await_multilevel_directory',
-    message: 'A selection directory of this lane is at the capacity of one record, so this lane cone cannot advance. '
-      + 'The history is kept. Retrying, or rebuilding the cone basis, gives the same result. A directory of more than one level (#1344) removes the limit.',
+    message: 'A selection directory record would exceed its encoded size limit, so this lane cone cannot advance. '
+      + 'The writer history and the last published cone basis are kept. Report the lane, basis, and patch for diagnosis.',
   })]),
 });
 
@@ -96,6 +126,19 @@ export function coneObstructionFailure(obstruction: ConeObstruction): ConeObstru
 
 /** The receipt fields of an obstruction of the lane's history or of the race to publish. */
 function historyFailure(obstruction: ConeObstruction): ConeObstructionFailure {
+  if (obstruction instanceof ConeWriterDeletedObstruction) {
+    return WRITER_DELETED;
+  }
+  if (obstruction instanceof ConeDotPageUnavailableObstruction) {
+    return DOT_PAGE_UNAVAILABLE;
+  }
+  if (obstruction instanceof HistoricalPatchUnavailableObstruction) {
+    return HISTORICAL_PATCH_UNAVAILABLE;
+  }
+  return recoveryOrContentionFailure(obstruction);
+}
+
+function recoveryOrContentionFailure(obstruction: ConeObstruction): ConeObstructionFailure {
   if (obstruction instanceof ConeRecoveryObstruction) {
     return RECOVERY;
   }

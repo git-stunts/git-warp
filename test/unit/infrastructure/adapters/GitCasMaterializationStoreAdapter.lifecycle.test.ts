@@ -12,6 +12,7 @@ import GitCasMaterializationStoreAdapter, {
 import type {
   GitCasStagingWorkspace,
 } from '../../../../src/infrastructure/adapters/GitCasMaterializationWorkspace.ts';
+import { materializationCoordinateData } from '../../../../src/infrastructure/adapters/GitCasMaterializationDescriptor.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import defaultCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryBlobStorageAdapter from '../../../helpers/InMemoryBlobStorageAdapter.ts';
@@ -45,6 +46,48 @@ describe('GitCasMaterializationStoreAdapter lifecycle', () => {
 
     expect(harness.cas.readActiveWorkspaceCount()).toBe(0);
     expect(harness.cas.readActiveCacheAcquisitionCount()).toBe(0);
+  });
+
+  it('leaves pre-admission cache entries intact and excludes them from exact and predecessor lookup', async () => {
+    const { adapter, cas } = await createHarness();
+    const coordinate = exactCoordinate();
+    const namespace = 'git-warp/materializations';
+    const crypto = new NodeCryptoAdapter();
+    const identity = { schemaVersion: 7, laneName: 'events' };
+    const laneHash = await crypto.hash('sha256', defaultCodec.encode(identity));
+    const keyHash = await crypto.hash('sha256', defaultCodec.encode({ ...identity, coordinate: materializationCoordinateData(coordinate) }));
+    const oldKey = `v7:${laneHash}:${keyHash}`;
+    const oldTarget = await cas.pages.put({ source: new Uint8Array([1]) });
+    const cache = await cas.caches.open({ namespace });
+    await cache.put(oldKey, oldTarget.handle);
+    const compatible = vi.fn(async () => true);
+
+    expect(await adapter.acquireExact(coordinate)).toBeNull();
+    expect(await adapter.acquireBestCompatiblePredecessor(coordinate, compatible)).toBeNull();
+    expect(compatible).not.toHaveBeenCalled();
+    expect(cas.readCacheKeys(namespace)).toContain(oldKey);
+    await adapter.close();
+  });
+
+  it('keeps rebuilt materializations in the workspace without replacing the published cache entry', async () => {
+    const { adapter, cas } = await createHarness();
+    const coordinate = exactCoordinate();
+    const roots = await createRoots(cas);
+    const original = await adapter.retain({ coordinate, roots, stateHash: 'original-state' });
+    const workspace = await adapter.openRebuildWorkspace(coordinate);
+
+    try {
+      const staged = await workspace.promote({ coordinate, roots, stateHash: 'verified-state' });
+      expect(staged.bundle.equals(original.bundle)).toBe(false);
+      expect(staged.retention.root.kind).toBe('root-set');
+      const cached = await adapter.acquireExact(coordinate);
+      expect(cached?.materialization.bundle.equals(original.bundle)).toBe(true);
+      await cached?.release();
+    } finally {
+      await workspace.release();
+      await adapter.close();
+    }
+    expect(cas.readActiveWorkspaceCount()).toBe(0);
   });
 
   it('releases active workspaces when the adapter closes', async () => {

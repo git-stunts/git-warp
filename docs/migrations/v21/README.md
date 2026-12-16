@@ -102,6 +102,15 @@ npx git-warp-v20-to-v21 --repo ./team-repo --check
 A fresh v20.0.0 open of a migrated graph is refused with
 `E_SUBSTRATE_VERSION_UNSUPPORTED`.
 
+### Historical-evidence invariant and post-migration derived bases
+
+The v20-to-v21 migration preserves authoritative lane history byte-for-byte ([#1015](https://github.com/git-stunts/git-warp/issues/1015), [#1132](https://github.com/git-stunts/git-warp/issues/1132)):
+
+- **Unmigrated repositories stay refused.** Any v19 or v20 repository that has not crossed the v21 boundary fails closed at runtime with `E_SUBSTRATE_MIGRATION_REQUIRED`.
+- **Lane commits and SHAs never change.** Migration never rewrites authoritative lane patch commits or moves lane writer commit SHAs.
+- **Missing causal evidence stays `underdetermined`.** Historical v19 and v20 lane commits that did not record `observedFrontier` keep their original provenance; migration never fabricates causal history, and concurrent plurality reads over those commits preserve `causality: 'underdetermined'`.
+- **Post-migration derived bases enforce `add-dot-ownership/1`.** After migration, checkpoints and cone bases are validated under the `add-dot-ownership/1` admission epoch (`E_DERIVED_BASIS_REBUILD_REQUIRED` on pre-epoch derived state) and rebuild portably via frontier-relative derivation and archive-first single-ref CAS promotion without native OS writer locks.
+
 ## Duplicate dots
 
 v21.0.0 has no supported repair for duplicate dots. No package entry point and

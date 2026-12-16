@@ -1,3 +1,5 @@
+import DerivedBasisRebuildRequiredError from '../../domain/errors/DerivedBasisRebuildRequiredError.ts';
+import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import type MaterializationRoot from '../../domain/materialization/MaterializationRoot.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import type BundleHandle from '../../domain/storage/BundleHandle.ts';
@@ -32,6 +34,9 @@ export function requireCurrentCheckpointBundle(
         },
       },
     );
+  }
+  if (metadata.basisAdmissionEpoch !== DERIVED_BASIS_ADMISSION_EPOCH) {
+    throw new DerivedBasisRebuildRequiredError(checkpointSha);
   }
   return metadata.bundleHandle;
 }

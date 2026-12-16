@@ -2,8 +2,8 @@ import { expect } from 'vitest';
 import PatchEntry from '../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../src/domain/crdt/Dot.ts';
 import OrdinalBitmapBlock from '../../src/domain/retained/OrdinalBitmapBlock.ts';
-import SelectionDirectoryLeaf from '../../src/domain/retained/SelectionDirectoryLeaf.ts';
-import SelectionDirectoryRoot from '../../src/domain/retained/SelectionDirectoryRoot.ts';
+import SelectionDirectoryBranch from '../../src/domain/retained/SelectionDirectoryBranch.ts';
+import SelectionDirectoryBucket from '../../src/domain/retained/SelectionDirectoryBucket.ts';
 import type SelectionIndex from '../../src/domain/retained/SelectionIndex.ts';
 import ConeFold from '../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../src/domain/services/cone/ConeFolded.ts';
@@ -19,8 +19,8 @@ import type InMemoryConeRecordStore from './InMemoryConeRecordStore.ts';
 /** The selection records under one root, by record key. */
 export type SelectionPlane = Map<string, SelectionPlaneRecord>;
 
-/** A record of the selection plane: a block, a directory leaf or a directory root. */
-export type SelectionPlaneRecord = OrdinalBitmapBlock | SelectionDirectoryLeaf | SelectionDirectoryRoot;
+/** A record of the selection plane: a block, a directory bucket or branch. */
+export type SelectionPlaneRecord = OrdinalBitmapBlock | SelectionDirectoryBucket | SelectionDirectoryBranch;
 
 let shas = 0;
 
@@ -59,16 +59,17 @@ export function planeDifferences(left: SelectionPlane, right: SelectionPlane): s
     if (mine instanceof OrdinalBitmapBlock) {
       return !(theirs instanceof OrdinalBitmapBlock && theirs.equals(mine));
     }
-    if (mine instanceof SelectionDirectoryLeaf) {
-      return !(theirs instanceof SelectionDirectoryLeaf && theirs.equals(mine));
+    if (mine instanceof SelectionDirectoryBucket) {
+      return !(theirs instanceof SelectionDirectoryBucket && theirs.equals(mine));
     }
-    return !(mine instanceof SelectionDirectoryRoot && theirs instanceof SelectionDirectoryRoot && theirs.equals(mine));
+    return !(mine instanceof SelectionDirectoryBranch && theirs instanceof SelectionDirectoryBranch
+      && theirs.counts.every((count, digit) => count === mine.countAt(digit)) && theirs.fork.path === mine.fork.path);
   });
 }
 
-/** True for a block, a directory leaf or a directory root. */
+/** True for a block, a directory bucket or branch. */
 export function isPlaneRecord(record: ConeRecord): record is SelectionPlaneRecord {
-  return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryLeaf || record instanceof SelectionDirectoryRoot;
+  return record instanceof OrdinalBitmapBlock || record instanceof SelectionDirectoryBucket || record instanceof SelectionDirectoryBranch;
 }
 
 /** The members of every block of `index`, as `writer:counter`, sorted. */

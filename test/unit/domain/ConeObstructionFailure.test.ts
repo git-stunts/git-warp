@@ -4,7 +4,7 @@ import { coneObstructionFailure } from '../../../src/domain/api/ConeObstructionF
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import ConeContendedObstruction from '../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeDirectoryCapacityObstruction from '../../../src/domain/services/cone/ConeDirectoryCapacityObstruction.ts';
-import ConeRecordKey from '../../../src/domain/services/cone/ConeRecordKey.ts';
+import { directoryRoots } from '../../helpers/selectionDirectoryFixtures.ts';
 import ConeRecordOverBound from '../../../src/domain/services/cone/ConeRecordOverBound.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import type ConeObstruction from '../../../src/domain/services/cone/ConeObstruction.ts';
@@ -13,8 +13,18 @@ import OwnedReferencePatchObstruction from '../../../src/domain/services/OwnedRe
 import OwnedReferenceStateObstruction from '../../../src/domain/services/OwnedReferenceStateObstruction.ts';
 import { fact, owned } from '../../helpers/graphReferenceFixtures.ts';
 import ConeRecoveryObstruction from '../../../src/domain/services/cone/ConeRecoveryObstruction.ts';
+import ConeRoot from '../../../src/domain/services/cone/ConeRoot.ts';
 import ConeSharedDotObstruction from '../../../src/domain/services/cone/ConeSharedDotObstruction.ts';
+import ConeWriterDeletedObstruction, {
+  E_WRITER_REF_DELETED,
+} from '../../../src/domain/services/cone/ConeWriterDeletedObstruction.ts';
 import ConeWriterDivergedObstruction from '../../../src/domain/services/cone/ConeWriterDivergedObstruction.ts';
+import ConeDotPageUnavailableObstruction, {
+  E_CONE_DOT_PAGE_UNAVAILABLE,
+} from '../../../src/domain/services/cone/recovery/ConeDotPageUnavailableObstruction.ts';
+import HistoricalPatchUnavailableObstruction, {
+  E_HISTORICAL_PATCH_UNAVAILABLE,
+} from '../../../src/domain/services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
 import { EventId } from '../../../src/domain/utils/EventId.ts';
 
 const SHA_A = 'a'.repeat(40);
@@ -27,7 +37,7 @@ const SHARED_DOT = new ConeSharedDotObstruction({ set: 'node', dot: new Dot('ali
 const DIRECTORY_FULL = new ConeDirectoryCapacityObstruction({
   patchSha: SHA_A,
   overBound: new ConeRecordOverBound({
-    key: ConeRecordKey.forSelectionDirectoryRoot({ index: SelectionIndex.liveness(), set: 'node' }),
+    key: directoryRoots({ index: SelectionIndex.liveness(), set: 'node' })[0].key(),
     encodedBytes: 5_242_951,
     reason: 'encoded byte length 5242951 exceeds 5242880',
   }),
@@ -37,6 +47,9 @@ const DIRECTORY_FULL = new ConeDirectoryCapacityObstruction({
 const CASES: ReadonlyArray<readonly [string, ConeObstruction, string, string, string]> = [
   ['a shared dot', SHARED_DOT, 'obstructed', 'cone_shared_dot', 'repair_duplicate_dot'],
   ['an unrecoverable value', new ConeRecoveryObstruction(new EventId(1, 'bob', SHA_A, 0), 'unavailable'), 'obstructed', 'cone_recovery', 'restore_patch_history'],
+  ['an unavailable historical patch', new HistoricalPatchUnavailableObstruction(new ConeRecoveryObstruction(new EventId(1, 'bob', SHA_A, 0), 'unavailable')), 'obstructed', E_HISTORICAL_PATCH_UNAVAILABLE, 'restore_patch_history'],
+  ['unavailable ConeDotPage records', new ConeDotPageUnavailableObstruction({ root: ConeRoot.at(SHA_A), detail: 'missing dot page' }), 'obstructed', E_CONE_DOT_PAGE_UNAVAILABLE, 'restore_cone_dot_pages'],
+  ['a deleted writer ref', new ConeWriterDeletedObstruction('events', 'alice'), 'obstructed', E_WRITER_REF_DELETED, 'restore_deleted_writer_ref'],
   ['contended folds', new ConeContendedObstruction('events', 4), 'underdetermined', 'cone_contended', 'retry_cone_advance'],
   ['a diverged writer chain', new ConeWriterDivergedObstruction({ writerId: 'alice', foldedSha: SHA_A, tipSha: SHA_B }), 'obstructed', 'cone_writer_diverged', 'rebuild_cone_basis'],
   // Oracle: the #1292 F-1 ruling; a full directory refuses at write time, and a rebuild folds the same history to the same record.
@@ -63,11 +76,11 @@ describe('coneObstructionFailure', () => {
     expect(failure.repairHints[0]?.message).toContain('Retrying, or rebuilding the cone basis, gives the same result.');
   });
 
-  it('says that a full directory refuses until a directory of more than one level exists, and that a rebuild does not help', () => {
+  it('describes the record bound and preserves the lane and writer history for diagnosis', () => {
     const [hint] = coneObstructionFailure(DIRECTORY_FULL).repairHints;
 
-    expect(hint?.message).toContain('Retrying, or rebuilding the cone basis, gives the same result.');
-    expect(hint?.message).toContain('#1344');
+    expect(hint?.message).toContain('would exceed its encoded size limit');
+    expect(hint?.message).toContain('The writer history and the last published cone basis are kept.');
     expect(DIRECTORY_FULL.describe()).toContain('5242951 encoded bytes');
   });
 

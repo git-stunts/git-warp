@@ -23,8 +23,8 @@ import HubHistory from './selection-cost/HubHistory.ts';
 type ReadCost = { readonly entries: number; readonly directoryRecords: number; readonly directoryBytes: number };
 
 const codec = new ConeRecordCborCodec(new CborCodec());
-/** Directory record classes of every layout: `SelectionDirectoryPage` (S2), `SelectionDirectoryLeaf` and `SelectionDirectoryRoot` (layout 7). */
-const DIRECTORY_CLASS = /^SelectionDirectory(?:Page|Leaf|Root)$/u;
+/** Historic and current directory records, when the probe runs against either source tree. */
+const DIRECTORY_CLASS = /^SelectionDirectory(?:Page|Leaf|Root|Bucket|Branch)$/u;
 
 /** The in-memory store, observed: the directory records each read returns, and their encoded bytes. */
 class ReadCountingStore extends InMemoryConeRecordStore {

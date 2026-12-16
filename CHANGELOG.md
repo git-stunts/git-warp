@@ -13,6 +13,13 @@ Removed the legacy `ObservationReceipt` type export from the package root. Obser
 
 ### Added
 
+- End-to-end integration acceptance witnesses (`test/integration/adapters/FrontierRecoveryGate1132.integration.test.ts`, `test/integration/api/admission-gate-1132.test.ts`, `test/runtime/deno/admission-gate-1132.test.ts`), a 9-cell OS × runtime cross-platform admission verification workflow (`scripts/ci/VerifyCrossPlatformAdmission1132.mjs`, `.github/workflows/cross-platform-admission.yml`), and living operational/migration documentation closing [#1132](https://github.com/git-stunts/git-warp/issues/1132) across Slices [#1478](https://github.com/git-stunts/git-warp/issues/1478)–[#1484](https://github.com/git-stunts/git-warp/issues/1484) and Decision [#1499](https://github.com/git-stunts/git-warp/issues/1499) Option 1 ([Layout-8 whole-basis witness metadata tracked in #1501](https://github.com/git-stunts/git-warp/issues/1501); Layout-8 cutover tracked in [#1347](https://github.com/git-stunts/git-warp/issues/1347)).
+- Frontier-relative current-read acquisition and historical basis resolution (`CurrentObservationAcquirer`, `AcquisitionAndExtensionGuard`, `HistoricalBasisResolver`, `HistoricalConeReadExecutor`, `ConeLaneBasis.acquireCurrentObservation`, `ConeLaneBasis.acquireRetainedCurrentObservation`, `E_INVALID_WRITER_REF_NAMESPACE`, `E_WRITER_REF_DELETED`, and `E_HISTORICAL_BASIS_UNAVAILABLE`) enforcing strict writer-namespace enumeration, two-pass monotone current-read bracketing (`T_1 === T_2`), writer-deletion refusal, cumulative retry/extension bounds isolated from `OpticReceipt` charges, and `O(1)` pinned historical reads without `for-each-ref` or `[0..H]` fallback replay ([#1484](https://github.com/git-stunts/git-warp/issues/1484), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Bounded incremental coverage extension (`FrontierDerivationService.extendCoverage`), join-frontier computation (`joinFrontiers`), deterministic cumulative read budgeting (`RecoveryBudgetError`, `RecoveryBudgetTracker`, `MeteredConePatchFeed`), fail-closed historical-patch and dot-page unavailability obstructions (`E_HISTORICAL_PATCH_UNAVAILABLE`, `E_CONE_DOT_PAGE_UNAVAILABLE`, `ConeStoreUnavailableError`), and Git GC maintenance-envelope documentation and retention tests ([#1483](https://github.com/git-stunts/git-warp/issues/1483), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Zero-I/O multi-dimensional `DerivationSupportAssessment` (`Support.for`, `WitnessedFrontierDerivation.assessSupport`, `E_DERIVATION_FRONTIER_STALE`, and `E_DERIVATION_ROOT_DIVERGENCE`) separating causally valid historical cuts (`supportsHistoricalReadAt`) from stabilized physically linearizable current snapshots (`supportsCurrentRead`, `blocksAbsenceProof`, `blocksEntityScan`) across historical verification, law compatibility, causal closure, exact dot membership, coverage/currency, and peer root/owned-reference agreement ([#1482](https://github.com/git-stunts/git-warp/issues/1482), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Independent genesis-to-frontier causal closure (`CausalClosureWitness`), exact per-OR-Set historical dot membership (`ExactDotMembershipWitness` backed by persisted `ConeDotPage.owners`), epistemic dot discrepancy classification (`DotMembershipAssessment`), and `WitnessedFrontierDerivation` via `FrontierDerivationService.verifyWitnessedFrontier` without altering live reducer admission or ordinary read latency ([#1481](https://github.com/git-stunts/git-warp/issues/1481), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Independent `HistoricalVerificationStatus` and `LawCompatibility` frozen domain primitives (plus `E_DERIVATION_INCOMPATIBLE_LAW` and `VerifiedDerivationRecord` accessors `historicalVerification`, `evaluateLawCompatibility`, and `evaluateLawSupport`) separating historical admission verification from caller-requested admission and derivation law compatibility ([#1480](https://github.com/git-stunts/git-warp/issues/1480), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Immutable frontier-relative cone derivation records (`VerifiedDerivationRecord`, `FrontierDerivationService`), isolated derivation refs (`refs/warp/<graph>/cone/derivations/<derivationId>`), strict partial-order frontier dominance (`compareFrontiers`), and archive-first single-ref CAS promotion (`GitConeDerivationPromoter`) refusing regression on dominated or incomparable candidates ([#1479](https://github.com/git-stunts/git-warp/issues/1479), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
 - Canonical versioned `git-warp.intent/v1` `CanonicalIntentDescriptor` values and structural `UnsetMarker` (`property.unset`) admitted across write frontends without `instanceof` checks, `Intent.from`, `Intent.createNode`, `Intent.putNode`, `Intent.patchNode`, `Intent.unset()`, overloaded `Intent.removeNode(id)`, `Intent.link`, `Intent.unlink`, `toDescriptor()`/`toJSON()`, and the `PropertyClear` patch op with LWW register clear tombstones ([#1451](https://github.com/git-stunts/git-warp/issues/1451)).
 - `Warp.openLocal(graph, options?)` for opening local Git graphs with explicit local OS-process authority (`LocalWarpAccessAdapter`), bounded default read/write budgets, configurable write-outcome `retention` (`maxTransitions`, `maxBytes`), fallback commit identity for fresh repositories without Git `user.name`/`user.email`, `Warp.prototype[Symbol.asyncDispose]()`, and post-close `E_WARP_CLOSED` guards on `as()` and `forObserver()` ([#1454](https://github.com/git-stunts/git-warp/issues/1454)).
 - Three-state `PublicationStatus` (`'published' | 'unpublished' | 'unknown'`) on `RetainedWriteReceipt`, `UnretainedWriteReceipt`, `UnpublishedWriteReceipt`, and `IndeterminateWriteReceipt`, plus `WarpObstructionError` carrying the complete underlying read obstruction or non-retained write receipt ([#1453](https://github.com/git-stunts/git-warp/issues/1453)).
@@ -22,6 +29,11 @@ Removed the legacy `ObservationReceipt` type export from the package root. Obser
 ### Changed
 
 - `Warp.openLocal()` (and `Warp.open(..., { replicaIsolation: true })`) now isolates writer refs with a persistent clone-local 128-bit replica identifier stored at `$GIT_DIR/warp/replica-id`, encoding writer refs as `refs/warp/<graph>/writers/<encodedActor>--<replica>` (Git-safe `[a-z0-9._-]`, zero `~`), fencing byte-copied repository divergence, and exposing `{ actor, replica, writerIdentity }` metadata via `ReplicaIdentity` on write receipts ([#1452](https://github.com/git-stunts/git-warp/issues/1452)).
+
+### Fixed
+
+- Enforced stateless add-dot writer ownership (`E_PATCH_FOREIGN_ADD_DOT`) across persisted-patch hydration and both sync ingress modes (including envelope/payload writer equality `E_PATCH_WRITER_MISMATCH`), while preserving valid gapped counters and cross-writer removes ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
+- Gated live cone, retained-ring, strand, checkpoint, materialization, and snapshot-cache restoration on `DERIVED_BASIS_ADMISSION_EPOCH = 'add-dot-ownership/1'` (`E_DERIVED_BASIS_REBUILD_REQUIRED`) and added portable archive-first single-ref CAS checkpoint rebuild publication without writer-namespace locks ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
 
 ### Content reads
 
@@ -242,6 +254,12 @@ that the maintainer accepted for this release
   ([#1089](https://github.com/git-stunts/git-warp/issues/1089)).
 
 ### Changed
+
+- Lane cones use layout 8 with bounded selection-directory branches and buckets
+  ([#1347](https://github.com/git-stunts/git-warp/issues/1347)). Sparse writer
+  counters no longer fill a single directory root. The runtime refuses layout 7.
+  Maintainers with a layout-7 development store can rehearse a rebuild from
+  writer history using the [operator procedure](docs/operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported).
 
 - The default `pre-push` hook now runs only `Gate P`
   (`scripts/check-machine-local-paths.ts --pre-push`), scanning outgoing Git
@@ -951,30 +969,28 @@ that the maintainer accepted for this release
   snapshot that a later page can exceed; a continuation from another `Warp` reports the
   default of one page with zero records. Edge readings carry no value, so an `edgesAround` page reports `bytes: 0`, and
   the `bytes` limit does not end it. A page reads the node record, then for each direction it
-  reads the root and the tail of the node's adjacency selection directory (two records), then
-  walks the leaves the root lists, the blocks and the address pages, each when it reaches it, and
-  reads each address page at most once per page. A member is one
-  add-dot. The page reads one edge record for each reached member and each edge that the member
-  names, so it can read the same edge record more than once: each reached member that names an
-  edge reads that edge's record. An edge that W writers added has one member for each writer,
+  charges the hash and ordinal roots of the node's adjacency selection directory together
+  before reading either (two records even when both are absent). The page walks the ordinal
+  tree in chunk order and visits the hash tree to get each reached chunk's block mask. It
+  opens blocks and address pages on demand and reads each address page at most once per page.
+  A member is one add-dot. The page reads one edge record for each reached member and each
+  edge that the member names. It can read the same record more than once when several reached
+  members name the edge. An edge that W writers added has one member for each writer,
   so it costs up to W edge-record reads, unless a legacy shared add-dot (#1022) names it again
   at another member of the same writer: each such member adds one read. The page also reads
   the record of a removed edge. It does not read
   the record of an incoming self-loop. It reads one endpoint record for each live edge it
   reaches at that edge's first add-dot, except a self-loop. A page that has emitted its full
   size walks on to the next edge position to tell a continued page from a complete one. This
-  read-ahead has no fixed bound, and it charges every record it reads. It is 0 when the member
-  that gave the last reading names another edge, or when the last reading is the last `in`
-  member, because the tail is the last leaf. Otherwise the walk reads, only until it reaches a
-  member that names an edge: the `in` root and tail when the `out` walk ends (2 records, and
-  nothing more when the node has no `in` directory), each listed leaf it enters, each block, and
-  each member's address page unless the page already read it. So it is 0 to 2 within one leaf,
-  2 or 3 into the next listed leaf, and 2 to 5 into the `in` directory. A listed leaf whose
-  entries mark no live block, and a member that names no edge of the index, add the records the
-  walk reads for them. So
-  when the budget holds exactly the records of a full page, that page ends budget-exhausted,
-  with no continuation, if its read-ahead needs at least one record; if it needs none, the page
-  completes. An invalid page size
+  read-ahead spends no records when the next edge position is already available. Otherwise
+  the page charges the records it needs, within its remaining record grant. Entering the `in`
+  direction after `out` charges both `in` roots together. Each opened ordinal child, each hash
+  child opened on a cache miss, each bitmap block, and each address page first opened on the
+  page costs one record. The page caches up to 64 hash children per direction. An empty mask
+  lets the walk advance without opening a block for that chunk. A member with no incident edge
+  makes the page fail with `E_CONE_RECORD_CORRUPT`. When the page has spent the session's entire
+  record budget, it ends budget-exhausted without a continuation if it needs another record.
+  It can complete when it needs none. An invalid page size
   throws `PageSizeError` (`E_PAGE_SIZE`, a subclass of `OpticError`). The package root adds
   the values `PageSize`, `CompleteCoverage`, `ContinuedCoverage`, `PageSizeContinuedCoverage`
   and `GrantLimitedContinuedCoverage`, and the types
@@ -1097,10 +1113,10 @@ that the maintainer accepted for this release
   bytes against 545,650. The mean of 4,096 successive newcomers falls from 273,660.4 to 4,705.3
   bytes per write. Every representative workload stays within 0.5% of its net write: F1 +0.45%,
   `history-8w` +0.17%, `margins` +0.45% and `edge-upsert` +0.36%. The ledger reports the root
-  costs apart from the leaf costs. The record trie moves to layout 7. Every read and write of a
-  lane whose cone head is in layout 6 refuses with `E_CONE_LAYOUT_UNSUPPORTED`, and the head needs
-  the same deletion of the lane's clone-local cone refs. No published release wrote layout 6. A
-  revert does not undo layout 7, so a revert needs the same deletion.
+  costs apart from the leaf costs. This slice moved the record trie from layout 6 to layout 7.
+  The current layout is 8. Layout-6 and layout-7 lane heads refuse with
+  `E_CONE_LAYOUT_UNSUPPORTED`. Follow the [archive-first rebuild procedure](docs/operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported)
+  for an unsupported lane head. The procedure preserves authoritative and retained evidence.
 - `Warp.open(WarpAddress.of(GitStorage.root(), name), access)` and
   `warp.as(writer).execute(intent)`: cone writes through persisted observation custody,
   with an injected `WarpAccessPort` and no implicit access. `execute` returns
@@ -1165,6 +1181,13 @@ that the maintainer accepted for this release
 
 ### Fixed
 
+- The pre-commit ESLint gate (`scripts/hooks/pre-commit` Gate 1) and the
+  IRONCLAD M9 type policy checker (`scripts/ts-policy-check.ts`) now select
+  TypeScript files (`.ts`, `.mts`, `.cts`) alongside JavaScript extensions
+  (`.js`, `.mjs`, `.cjs`), so staged TypeScript lint violations and source
+  policy violations fail locally instead of passing with zero files selected
+  ([#1271](https://github.com/git-stunts/git-warp/issues/1271),
+  [PR #1487](https://github.com/git-stunts/git-warp/pull/1487)).
 - The retained-write cost witness
   (`test/integration/application/RetentionCost.integration.test.ts`) no longer
   fails at random ([#1332](https://github.com/git-stunts/git-warp/issues/1332)).

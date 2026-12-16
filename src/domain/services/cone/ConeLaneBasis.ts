@@ -12,16 +12,23 @@ import ConeIngestAdvanced from './ConeIngestAdvanced.ts';
 import ConeIngestCurrent from './ConeIngestCurrent.ts';
 import type ConeIngestOutcome from './ConeIngestOutcome.ts';
 import ConeObstruction from './ConeObstruction.ts';
+import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeReader from './ConeReader.ts';
 import type ConeTipSource from './ConeTipSource.ts';
 import LaneConeScope from './LaneConeScope.ts';
 import StrandBaseConeScope from './StrandBaseConeScope.ts';
 import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
+import AcquisitionAndExtensionGuard, {
+  type AcquisitionAndExtensionGuardOptions,
+} from './recovery/AcquisitionAndExtensionGuard.ts';
+import CapturedWorldlineAcquirer from './recovery/CapturedWorldlineAcquirer.ts';
+import CurrentObservationAcquirer from './recovery/CurrentObservationAcquirer.ts';
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
-type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort; readonly admission?: ReferenceAdmissionPolicy };
+type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort; readonly admission?: ReferenceAdmissionPolicy; readonly directory?: SelectionDirectoryLayout };
 
 /**
  * One Lane's internal cone basis for read and write integration (#1039):
@@ -38,19 +45,33 @@ type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatch
 export default class ConeLaneBasis {
   readonly lane: string;
   readonly reader: ConeReader;
+  readonly directory: SelectionDirectoryLayout;
   readonly #store: ConeRecordStorePort;
+  readonly #feed: ConePatchFeedPort;
   readonly #ingest: ConeIngest;
+  readonly #acquirer: CurrentObservationAcquirer;
+  readonly #captured: CapturedWorldlineAcquirer | null;
   readonly #head: ConeBasisHead;
 
   constructor(options: ConePorts & { readonly scope: ConeBasisScope }) {
     this.lane = options.scope.head.lane;
-    this.reader = new ConeReader(options.store);
+    this.directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
+    this.reader = new ConeReader(options.store, this.directory);
     this.#store = options.store;
+    this.#feed = options.feed;
     this.#head = options.scope.head;
-    this.#ingest = new ConeIngest({
-      store: options.store, feed: options.feed, scope: options.scope,
+    const shared = {
+      store: options.store, feed: options.feed, scope: options.scope, directory: this.directory,
       ...(options.admission === undefined ? {} : { admission: options.admission }),
-    });
+    };
+    this.#ingest = new ConeIngest(shared);
+    this.#acquirer = new CurrentObservationAcquirer(shared);
+    this.#captured = options.scope instanceof LaneConeScope
+      ? new CapturedWorldlineAcquirer({
+        lane: this.lane, store: options.store, feed: options.feed, directory: this.directory,
+        ...(options.admission === undefined ? {} : { admission: options.admission }),
+      })
+      : null;
     Object.freeze(this);
   }
 
@@ -79,23 +100,57 @@ export default class ConeLaneBasis {
     readonly base: ConeLaneBasis;
   }): ConeLaneBasis {
     const { strandId, tips, base } = options;
-    return new ConeLaneBasis({ ...portsOf(options), scope: new StrandConeScope({ lane: base.lane, strandId, tips, base }) });
+    const directory = options.directory ?? base.directory;
+    if (directory.bucketCapacity !== base.directory.bucketCapacity) {
+      throw new ConeRecordError('Strand selection directory layout does not match its base lane', {
+        code: 'E_CONE_RECORD_CORRUPT',
+        context: { strandCapacity: directory.bucketCapacity, baseCapacity: base.directory.bucketCapacity },
+      });
+    }
+    return new ConeLaneBasis({ ...portsOf(options), directory, scope: new StrandConeScope({ lane: base.lane, strandId, tips, base }) });
   }
 
   /** Advances to the writers' tips and answers the resulting basis. */
-  async advance(): Promise<ConeBasis | ConeObstruction> {
-    return (await this.refresh()).settled();
+  async advance(feed?: ConePatchFeedPort): Promise<ConeBasis | ConeObstruction> {
+    return (await this.refresh(feed)).settled();
+  }
+
+  /** Acquires a certified current-read basis bracketed by two matching monotone passes (`T_1 === T_2`, #1484). */
+  async acquireCurrentObservation(options?: AcquisitionAndExtensionGuardOptions): Promise<ConeBasis | ConeObstruction> {
+    const acquired = await this.#acquirer.acquire(options);
+    return acquired instanceof ConeObstruction ? acquired : acquired.basis;
+  }
+
+  /** Acquires and stores a certified current-read basis for Coordinate retention (#1484). */
+  async acquireRetainedCurrentObservation(
+    options?: AcquisitionAndExtensionGuardOptions,
+  ): Promise<StoredConeBasis | ConeObstruction> {
+    return await this.#acquirer.acquireRetained(options);
   }
 
   /** Stores the exact authorized basis for custody even if its publication lost a race. */
-  async storedCapture(capture: CapturedConeBasis): Promise<StoredConeBasis | ConeObstruction> {
-    const basis = await this.advanceCaptured(capture);
+  async storedCapture(
+    capture: CapturedConeBasis,
+    options?: AcquisitionAndExtensionGuardOptions,
+  ): Promise<StoredConeBasis | ConeObstruction> {
+    if (this.#captured !== null) {
+      return await this.#captured.acquireStored(capture, options);
+    }
+    const guard = new AcquisitionAndExtensionGuard(options);
+    const basis = await this.#ingest.advanceCaptured(capture, guard.meterFeed(this.#feed));
     return basis instanceof ConeObstruction ? basis : await this.#store.storeBasis(basis);
   }
 
-  /** Advances to a traversal's captured metadata without refreshing its tips. */
-  async advanceCaptured(capture: CapturedConeBasis): Promise<ConeBasis | ConeObstruction> {
-    return await this.#ingest.advanceCaptured(capture);
+  /** Advances to a traversal's captured metadata without refreshing its tips; witnesses and guards captures (#1484). */
+  async advanceCaptured(
+    capture: CapturedConeBasis,
+    options?: AcquisitionAndExtensionGuardOptions,
+  ): Promise<ConeBasis | ConeObstruction> {
+    if (this.#captured !== null) {
+      return await this.#captured.acquire(capture, options);
+    }
+    const guard = new AcquisitionAndExtensionGuard(options);
+    return await this.#ingest.advanceCaptured(capture, guard.meterFeed(this.#feed));
   }
 
   /**
@@ -103,8 +158,8 @@ export default class ConeLaneBasis {
    * patches it folded, that the basis was already current, or the
    * obstruction that stopped it. The bounded basis repair reports it.
    */
-  async refresh(): Promise<ConeIngestOutcome> {
-    return await this.#ingest.advance();
+  async refresh(feed?: ConePatchFeedPort): Promise<ConeIngestOutcome> {
+    return await this.#ingest.advance(feed);
   }
 
   /**
@@ -206,5 +261,7 @@ function publishedBasis(outcome: ConeIngestOutcome): StoredConeBasis | null {
 
 /** Only the ports and admission of `options`, without the caller's scope fields. */
 function portsOf(options: ConePorts): ConePorts {
-  return { store: options.store, feed: options.feed, ...(options.admission === undefined ? {} : { admission: options.admission }) };
+  return { store: options.store, feed: options.feed,
+    ...(options.directory === undefined ? {} : { directory: options.directory }),
+    ...(options.admission === undefined ? {} : { admission: options.admission }) };
 }

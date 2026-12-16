@@ -11,7 +11,6 @@ import reportUnseenReadDefect from './reportUnseenReadDefect.ts';
 import type { OpenCapturedContent } from './ConeContentReader.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type WarpAccessPort from '../../../ports/WarpAccessPort.ts';
-import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
 import OpticObservation, { type OpticExecution } from '../../api/OpticObservation.ts';
 import OpticReceipt from '../../api/OpticReceipt.ts';
 import type OpticQuestion from '../../api/OpticQuestion.ts';
@@ -26,16 +25,14 @@ import OpticQuestionError from '../../errors/OpticQuestionError.ts';
 import TraversalApertureError from '../../errors/TraversalApertureError.ts';
 import WarpReadGrantError from '../../errors/WarpReadGrantError.ts';
 import nullLogger from '../../utils/nullLogger.ts';
-import StrandTraversalCapture from '../cone/StrandTraversalCapture.ts';
 import type CapturedConeBasis from '../cone/CapturedConeBasis.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
-import ConeCapturedBasisObstruction from '../cone/ConeCapturedBasisObstruction.ts';
-import ConeWritePremise from '../cone/ConeWritePremise.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import ConeObstruction from '../cone/ConeObstruction.ts';
+import type { AcquisitionAndExtensionGuardOptions } from '../cone/recovery/AcquisitionAndExtensionGuard.ts';
 import ConeExactReader from './ConeExactReader.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
-import readOperationalFailure, { readObstructionHints } from './ReadOperationalFailure.ts';
+import readOperationalFailure from './ReadOperationalFailure.ts';
 import readQuestionTarget, { type AnswerableQuestion } from './ReadQuestionTarget.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
 import type { default as ReadPageSession, SessionPageRun } from './ReadPageSession.ts';
@@ -47,13 +44,22 @@ import EdgesAroundRule from './EdgesAroundRule.ts';
 import EffectiveAperture from './EffectiveAperture.ts';
 import PagerSession from './PagerSession.ts';
 import TraversalCursor from './TraversalCursor.ts';
+import {
+  type AdmittedCapture,
+  CAPTURE_UNAVAILABLE,
+  captureTraversalOutcome,
+  coneObstructionReceipt,
+  DeferredCaptureFailure,
+  readingFailure,
+  resolveTraversalCapture,
+  type TraversalCapture,
+} from './TraversalCaptureOutcome.ts';
 import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type PageContinuation from '../../api/PageContinuation.ts';
 import PagedOpticQuestion from '../../api/PagedOpticQuestion.ts';
 import ReadAccounting from '../../api/ReadAccounting.ts';
 import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
-const CAPTURE_UNAVAILABLE = 'captured-traversal-unavailable';
 const BINDING_MISMATCH = 'continuation-binding-mismatch';
 const TRAVERSAL_GRANT_REQUIRED = 'access-denied: traversal requires an explicit valid aperture grant';
 const LABEL_RESTRICTED_GRANT = 'access-denied: traversal grants restricted by edge label are unavailable';
@@ -71,21 +77,22 @@ export type ConeReadRequest = {
   readonly onSettled?: () => void;
 };
 
-type TraversalCapture = CapturedConeBasis | StrandTraversalCapture;
-
 type ReadGrant = WarpReadGrant | WarpTraversalReadGrant;
 
 /** One read before access decides it. */
 type AdmissionRead = {
   readonly resumed: ReadPageSession | null;
-  readonly capture: TraversalCapture | null;
+  readonly capture: AdmittedCapture;
   readonly question: AnswerableQuestion;
   readonly request: WarpReadRequest;
   readonly receipt: ObservationReceipts;
 };
 
 /** One read access granted, and the session it resumes, if any. */
-type GrantedRead = AdmissionRead & { readonly grant: ReadGrant };
+type GrantedRead = Omit<AdmissionRead, 'capture'> & {
+  readonly capture: TraversalCapture | null;
+  readonly grant: ReadGrant;
+};
 
 /**
  * Runs one bounded read (#1052). A traversal captures ref metadata before authorization.
@@ -101,6 +108,7 @@ export default class ConeReadExecutor {
   readonly #access: Pick<WarpAccessPort, 'authorizeRead'>;
   readonly #cone: () => Promise<ConeLaneBasis>;
   readonly #captureTraversal: (() => Promise<TraversalCapture>) | null;
+  readonly #acquisitionGuard: AcquisitionAndExtensionGuardOptions | undefined;
   readonly #logger: LoggerPort;
   readonly #sessions = new ReadPageSessions();
 
@@ -114,6 +122,7 @@ export default class ConeReadExecutor {
     readonly access: Pick<WarpAccessPort, 'authorizeRead'>;
     readonly cone: () => Promise<ConeLaneBasis>;
     readonly captureTraversal?: () => Promise<TraversalCapture>;
+    readonly acquisitionGuard?: AcquisitionAndExtensionGuardOptions;
     readonly logger?: LoggerPort;
   }) {
     this.#retention = fields.retention;
@@ -124,6 +133,7 @@ export default class ConeReadExecutor {
     this.#access = fields.access;
     this.#cone = fields.cone;
     this.#captureTraversal = fields.captureTraversal ?? null;
+    this.#acquisitionGuard = fields.acquisitionGuard;
     this.#logger = fields.logger ?? nullLogger;
     Object.freeze(this);
   }
@@ -141,10 +151,17 @@ export default class ConeReadExecutor {
     if (grant instanceof OpticReceipt) {
       return new OpticObservation(grant, onSettled);
     }
-    if (admitted.request.retention === 'coordinate') {
-      return await this.#retained({ ...admitted, grant }, onSettled);
+    return await this.#dispatchGranted(admitted, grant, onSettled);
+  }
+
+  async #dispatchGranted(admitted: AdmissionRead, grant: ReadGrant, onSettled?: () => void): Promise<OpticObservation> {
+    if (admitted.capture instanceof DeferredCaptureFailure) {
+      return new OpticObservation(admitted.receipt.failed(admitted.capture.cause), onSettled);
     }
-    return await this.#granted({ ...admitted, grant }, onSettled);
+    const run: GrantedRead = { ...admitted, capture: admitted.capture, grant };
+    return admitted.request.retention === 'coordinate'
+      ? await this.#retained(run, onSettled)
+      : await this.#granted(run, onSettled);
   }
 
   async #retained(run: GrantedRead, onSettled?: () => void): Promise<OpticObservation> {
@@ -181,8 +198,8 @@ export default class ConeReadExecutor {
   async #storedBasis(cone: ConeLaneBasis, run: GrantedRead) {
     try {
       const capture = await resolveTraversalCapture(run.capture);
-      const result = await retentionBasis(cone, capture);
-      return result instanceof ConeObstruction ? obstructedRead(run.receipt, result) : result;
+      const result = await retentionBasis(cone, capture, this.#acquisitionGuard);
+      return result instanceof ConeObstruction ? coneObstructionReceipt(result, run.receipt) : result;
     } catch (error) {
       if (!(error instanceof Error)) { throw error; }
       return readingFailure(error, run.receipt);
@@ -218,21 +235,9 @@ export default class ConeReadExecutor {
       const identity = resumed.request.revision;
       return identity === null ? receipt.failed(CAPTURE_UNAVAILABLE) : boundAdmission(read, identity);
     }
-    const capture = await this.#captureBasis(receipt);
-    return capture instanceof OpticReceipt ? capture : boundAdmission({ ...read, capture }, capture.identity);
-  }
-
-  async #captureBasis(receipt: ObservationReceipts): Promise<TraversalCapture | OpticReceipt> {
-    if (this.#captureTraversal === null) {
-      return receipt.failed(CAPTURE_UNAVAILABLE);
-    }
-    try {
-      return await this.#captureTraversal();
-    } catch (error) {
-      const cause = error instanceof Error ? readOperationalFailure(error, 'opening') : null;
-      if (cause === null) { throw error; }
-      return receipt.failed(CAPTURE_UNAVAILABLE);
-    }
+    const capture = await captureTraversalOutcome(this.#captureTraversal, receipt);
+    if (capture instanceof OpticReceipt) { return capture; }
+    return capture instanceof DeferredCaptureFailure ? { ...read, capture } : boundAdmission({ ...read, capture }, capture.identity);
   }
 
   /** The grant of a read, or its refusal, which carries `spent`: what a resumed session spent before it. */
@@ -379,7 +384,7 @@ export default class ConeReadExecutor {
     }
     const basis = await this.#advance(cone, run);
     if (basis instanceof ConeObstruction) {
-      return new OpticObservation(obstructedRead(receipt, basis), onSettled);
+      return new OpticObservation(coneObstructionReceipt(basis, receipt), onSettled);
     }
     return basis instanceof OpticReceipt ? new OpticObservation(basis, onSettled) : { cone, basis };
   }
@@ -398,7 +403,7 @@ export default class ConeReadExecutor {
   async #advance(cone: ConeLaneBasis, run: GrantedRead): Promise<ConeBasis | ConeObstruction | OpticReceipt> {
     try {
       const capture = await resolveTraversalCapture(run.capture);
-      return capture === null ? await cone.advance() : await cone.advanceCaptured(capture);
+      return capture === null ? await cone.acquireCurrentObservation(this.#acquisitionGuard) : await cone.advanceCaptured(capture, this.#acquisitionGuard);
     } catch (error) {
       if (!(error instanceof Error)) { throw error; }
       return readingFailure(error, run.receipt);
@@ -471,23 +476,6 @@ function isZeroDepthTraversal(question: AnswerableQuestion): boolean {
   return question instanceof TraversalQuestion && question.aperture.maxDepth === 0;
 }
 
-async function retentionBasis(cone: ConeLaneBasis, capture: CapturedConeBasis | null) {
-  if (capture !== null) { return await cone.storedCapture(capture); }
-  const premise = await cone.writePremise();
-  return premise instanceof ConeWritePremise ? premise.stored : premise;
-}
-
-async function resolveTraversalCapture(capture: TraversalCapture | null): Promise<CapturedConeBasis | null> {
-  return capture instanceof StrandTraversalCapture ? await capture.resolve() : capture;
-}
-
-function obstructedRead(receipts: ObservationReceipts, obstruction: ConeObstruction): OpticReceipt {
-  if (obstruction instanceof ConeCapturedBasisObstruction) { return receipts.failed(CAPTURE_UNAVAILABLE); }
-  return receipts.failed(coneObstructionFailure(obstruction).reason, { repairHints: readObstructionHints(obstruction) });
-}
-
-function readingFailure(error: Error, receipts: ObservationReceipts): OpticReceipt {
-  const cause = readOperationalFailure(error, 'reading');
-  if (cause === null) { throw error; }
-  return receipts.failed(cause);
+async function retentionBasis(cone: ConeLaneBasis, capture: CapturedConeBasis | null, guard?: AcquisitionAndExtensionGuardOptions) {
+  return capture !== null ? await cone.storedCapture(capture, guard) : await cone.acquireRetainedCurrentObservation(guard);
 }

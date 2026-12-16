@@ -1,3 +1,4 @@
+import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
@@ -27,6 +28,7 @@ export const CONE_SESSION_FLUSH_RECORDS = 4096;
  */
 export default class ConeFoldSession {
   readonly selection: SelectionGeometry;
+  readonly directory: SelectionDirectoryLayout;
   readonly admission: ReferenceAdmissionPolicy;
   readonly #store: ConeRecordStorePort;
   readonly #flushRecords: number;
@@ -46,10 +48,12 @@ export default class ConeFoldSession {
     readonly source?: { readonly feed: ConePatchFeedPort; readonly lane: string };
     /** How selection chunks and blocks cut ordinal segments (#816); the record trie stores only version 1. */
     readonly selection?: SelectionGeometry;
+    readonly directory?: SelectionDirectoryLayout;
     /** Owned-reference admission each fold runs before it reads records (#819, F-8); the production policy when absent. */
     readonly admission?: ReferenceAdmissionPolicy;
   }) {
     this.selection = selectionGeometry(options.selection);
+    this.directory = directoryLayout(options.directory);
     this.admission = admissionPolicy(options.admission);
     this.#store = options.store;
     this.#root = options.root;
@@ -138,4 +142,8 @@ function admissionPolicy(admission: ReferenceAdmissionPolicy | undefined): Refer
 /** The selection geometry a session folds with: the stored version 1 unless a test asks for another. */
 function selectionGeometry(geometry: SelectionGeometry | undefined): SelectionGeometry {
   return geometry ?? SelectionGeometry.chunks();
+}
+
+function directoryLayout(layout: SelectionDirectoryLayout | undefined): SelectionDirectoryLayout {
+  return layout ?? SelectionDirectoryLayout.CURRENT;
 }

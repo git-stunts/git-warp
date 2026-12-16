@@ -8,6 +8,8 @@ import type {
 import type MaterializationRoots from '../../domain/materialization/MaterializationRoots.ts';
 import MaterializationRoot from '../../domain/materialization/MaterializationRoot.ts';
 import BundleHandle from '../../domain/storage/BundleHandle.ts';
+import type StorageRetentionWitness from '../../domain/storage/StorageRetentionWitness.ts';
+import { adaptGitCasRetentionWitness } from './GitCasRetentionWitnessAdapter.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type { RetainMaterializationRequest } from '../../ports/MaterializationStorePort.ts';
 import {
@@ -82,7 +84,7 @@ export default class GitCasMaterializationBundleAdmission {
     workspace: GitCasStagingWorkspace,
     request: RetainMaterializationRequest,
     stateHash: string | null
-  ): Promise<StagedMaterializationBundle> {
+  ): Promise<StagedMaterializationBundle & Readonly<{ retention: StorageRetentionWitness }>> {
     const supportRoots = this.#supportRootPlans(request);
     const plan = Object.freeze({ request, stateHash, supportRoots });
     const admitted = await workspace.batch({
@@ -91,8 +93,8 @@ export default class GitCasMaterializationBundleAdmission {
       retain: (prepared) => [prepared.bundle.toString()],
     });
     requireCompoundRetention(admitted.retention);
-    requireRetainedTerminalBundle(admitted.retention, admitted.value.bundle);
-    return admitted.value;
+    const retention = requireRetainedTerminalBundle(admitted.retention, admitted.value.bundle);
+    return { ...admitted.value, retention };
   }
 
   async #stageInScope(
@@ -231,10 +233,13 @@ function requireSingleHandle<THandle extends ApplicationHandle>(
 
 function requireRetainedTerminalBundle(
   retention: WorkspaceCheckpointResult,
-  bundle: ApplicationHandle
-): void {
+  bundle: ApplicationHandle,
+): StorageRetentionWitness {
   const expected = bundle.toString();
-  if (!retention.handles.some((handle) => handle.toString() === expected)) {
+  const index = retention.handles.findIndex((handle) => handle.toString() === expected);
+  const witness = retention.witnesses[index];
+  if (witness === undefined) {
     throw storageError('git-cas compound admission omitted the materialization bundle');
   }
+  return adaptGitCasRetentionWitness(witness.toJSON());
 }

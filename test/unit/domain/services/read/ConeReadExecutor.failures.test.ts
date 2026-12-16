@@ -39,6 +39,7 @@ import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts'
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../../../../src/domain/errors/ConeStoreUnavailableError.ts';
+import DerivedBasisRebuildRequiredError from '../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
 import StrandError from '../../../../../src/domain/errors/StrandError.ts';
 import SyncError from '../../../../../src/domain/errors/SyncError.ts';
@@ -239,6 +240,20 @@ describe('ConeReadExecutor operational failures', () => {
     expect(await collected(observation)).toEqual([]);
   });
 
+  it('returns the rebuild obstruction without readings or charges when the basis is obsolete', async () => {
+    const store = new (class extends InMemoryConeRecordStore {
+      override readBasis(): Promise<StoredConeBasis | null> {
+        return Promise.reject(new DerivedBasisRebuildRequiredError('events'));
+      }
+    })();
+    const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: async () => await Promise.resolve(cone(store)) });
+    const observation = await executor.read(REQUEST);
+    expect(await collected(observation)).toEqual([]);
+    expect(await observation.receipt).toMatchObject({
+      status: 'failed', cause: DerivedBasisRebuildRequiredError.CODE, records: 0, bytes: 0,
+    });
+  });
+
   it.each([
     new ConeRecordError('old layout', { code: 'E_CONE_LAYOUT_UNSUPPORTED' }),
     new ConeStoreUnavailableError('read a tree', new Error('locked')),
@@ -379,7 +394,7 @@ it('preserves capture-unavailable and obstruction repairHints on retained basis 
 
   const contended = new ConeContendedObstruction('graph', 3);
   const diverged = new ConeWriterDivergedObstruction({ writerId: 'alice', foldedSha: '1'.repeat(40), tipSha: '2'.repeat(40) });
-  using writePremise = vi.spyOn(ConeLaneBasis.prototype, 'writePremise')
+  using retainedObservation = vi.spyOn(ConeLaneBasis.prototype, 'acquireRetainedCurrentObservation')
     .mockResolvedValueOnce(contended)
     .mockResolvedValueOnce(diverged);
   const premiseExecutor = new ConeReadExecutor({
@@ -393,7 +408,7 @@ it('preserves capture-unavailable and obstruction repairHints on retained basis 
   expect(await divergedFailure.receipt).toMatchObject({
     status: 'failed', cause: coneObstructionFailure(diverged).reason, repairHints: [],
   });
-  expect(writePremise).toHaveBeenCalledTimes(2);
+  expect(retainedObservation).toHaveBeenCalledTimes(2);
 });
 
 it('reports an unseen defect on a receipt-only retained zero-depth traversal', async () => {
