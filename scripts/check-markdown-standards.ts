@@ -27,6 +27,7 @@ export type { ChangedDocs, CheckOptions, StandardIssue };
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 const IGNORED_DIRS = new Set(['.git', 'node_modules', 'coverage', 'dist']);
+const TWO_PATH_STATUS_RE = /^[RC]/;
 
 type BaseResolution =
   | Readonly<{ readonly kind: 'none' }>
@@ -75,9 +76,10 @@ function walkMarkdown(root: string, dir: string): string[] {
 }
 
 function collectMarkdownFiles(root: string): readonly string[] {
-  const git = spawnSync('git', ['ls-files', '*.md'], { cwd: root, encoding: 'utf8' });
-  if (git.status === 0 && git.stdout.trim() !== '') {
-    return git.stdout.trim().split('\n').filter(Boolean).sort();
+  const git = spawnSync('git', ['ls-files', '-z', '*.md'], { cwd: root, encoding: 'utf8' });
+  const tracked = git.status === 0 ? git.stdout.split('\0').filter(Boolean) : [];
+  if (tracked.length > 0) {
+    return tracked.sort();
   }
   return walkMarkdown(root, root).sort();
 }
@@ -105,6 +107,32 @@ function resolveChangedBase(root: string, explicitBase: string | undefined): Bas
   return { kind: 'ref', ref };
 }
 
+/**
+ * Reads `git diff --name-status -z` output. Each record is a status field and
+ * one path, or a rename or copy status and two paths (source, then target).
+ * NUL separators keep each path literal: without `-z`, Git quotes a path that
+ * holds non-ASCII or control characters.
+ */
+function parseNameStatusRecords(stdout: string): ChangedDocs {
+  const fields = stdout.split('\0');
+  const added: string[] = [];
+  const modified: string[] = [];
+  let index = 0;
+  while (index < fields.length) {
+    const status = fields[index] ?? '';
+    const pathCount = TWO_PATH_STATUS_RE.test(status) ? 2 : 1;
+    const target = fields[index + pathCount];
+    index += pathCount + 1;
+    if (target === undefined || !isMaintainedDoc(target)) { continue; }
+    if (status.startsWith('A') || status.startsWith('C')) {
+      added.push(target);
+    } else if (status.startsWith('M') || status.startsWith('R')) {
+      modified.push(target);
+    }
+  }
+  return { added, modified };
+}
+
 function detectChangedDocs(root: string, baseRef: string): ChangedDetection {
   const mb = spawnSync('git', ['merge-base', baseRef, 'HEAD'], { cwd: root, encoding: 'utf8' });
   if (mb.status !== 0 || mb.stdout.trim() === '') {
@@ -113,34 +141,14 @@ function detectChangedDocs(root: string, baseRef: string): ChangedDetection {
   const compareRef = mb.stdout.trim();
   const diff = spawnSync(
     'git',
-    ['diff', '--name-status', '--find-renames', '--find-copies', '--diff-filter=AMRC', compareRef],
+    ['diff', '--name-status', '-z', '--find-renames', '--find-copies', '--diff-filter=AMRC', compareRef],
     { cwd: root, encoding: 'utf8' },
   );
   if (diff.status !== 0) {
     const detail = (diff.stderr || 'git diff failed').trim();
     return { kind: 'error', issue: createIssue('.', 1, 'changed-base-invalid', `git diff against '${baseRef}' failed: ${detail}`) };
   }
-  const added: string[] = [];
-  const modified: string[] = [];
-  for (const line of diff.stdout.trim().split('\n')) {
-    if (line === '') { continue; }
-    const parts = line.split('\t');
-    const status = parts[0] ?? '';
-    if (status.startsWith('A')) {
-      const target = parts[1];
-      if (target !== undefined && isMaintainedDoc(target)) { added.push(target); }
-    } else if (status.startsWith('M')) {
-      const target = parts[1];
-      if (target !== undefined && isMaintainedDoc(target)) { modified.push(target); }
-    } else if (status.startsWith('R')) {
-      const target = parts[2];
-      if (target !== undefined && isMaintainedDoc(target)) { modified.push(target); }
-    } else if (status.startsWith('C')) {
-      const target = parts[2];
-      if (target !== undefined && isMaintainedDoc(target)) { added.push(target); }
-    }
-  }
-  return { kind: 'ok', docs: { added, modified } };
+  return { kind: 'ok', docs: parseNameStatusRecords(diff.stdout) };
 }
 
 export function checkWithWideMd(
