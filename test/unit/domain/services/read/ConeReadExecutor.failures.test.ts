@@ -53,6 +53,7 @@ import LoggerPort from '../../../../../src/ports/LoggerPort.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
+import type { WriterTipsOptions } from '../../../../../src/ports/ConePatchFeedPort.ts';
 
 const REQUEST = {
   observer: ObserverIdentity.of('person', 'reader'), purpose: Purpose.of('todos', 'display', 1),
@@ -69,6 +70,17 @@ function access(decision: WarpReadGrant | WarpAccessDenied): WarpAccessPort {
 
 function cone(store: InMemoryConeRecordStore): ConeLaneBasis {
   return ConeLaneBasis.ofLane({ lane: 'graph', store, feed: new MemoryConeFeed('graph') });
+}
+
+/** A writer publishes one more patch each time the tips are sampled, so no two samples agree. */
+class MovingTipFeed extends MemoryConeFeed {
+  samples = 0;
+
+  override async writerTips(lane: string, options?: WriterTipsOptions): Promise<ReadonlyMap<string, string>> {
+    this.samples += 1;
+    this.append('alice', [new NodeAdd(`todo-${this.samples}`, new Dot('alice', this.samples))]);
+    return await super.writerTips(lane, options);
+  }
 }
 
 /** Keeps every error-level entry it is given. */
@@ -160,20 +172,17 @@ describe('ConeReadExecutor operational failures', () => {
 
   it('offers a read retry when concurrent changes exhaust the publication attempts', async () => {
     const store = new InMemoryConeRecordStore();
-    const feed = new MemoryConeFeed('graph');
-    feed.append('alice', [new NodeAdd('todo', new Dot('alice', 1))]);
+    const feed = new MovingTipFeed('graph');
     const lane = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
     const executor = new ConeReadExecutor({ graph: 'graph', access: access(GRANT), cone: () => Promise.resolve(lane) });
-    store.beforePublish = head => {
-      store.forceHead(head);
-      return Promise.resolve();
-    };
 
     const observation = await executor.read(REQUEST);
     expect(await observation.receipt).toMatchObject({
+      status: 'failed',
       cause: 'cone_contended',
       repairHints: [{ code: 'retry_read', message: 'Concurrent changes interrupted the read. Retry the read.' }],
     });
+    expect(feed.samples).toBeGreaterThan(1);
   });
 
   it('does not open a cone capability before access grants the read', async () => {
