@@ -88,9 +88,9 @@ describe('cone basis owned-reference mark (#1310)', () => {
   it('is part of the basis value and refuses a look-alike mark', () => {
     const unmarked = ConeBasis.empty();
     expect(unmarked.ownedReferences).toBe(ConeOwnedReferenceMark.NONE);
-    expect(unmarked.equals(new ConeBasis(unmarked.root, unmarked.frontier, ConeOwnedReferenceMark.HELD))).toBe(false);
+    expect(unmarked.equals(new ConeBasis({ root: unmarked.root, frontier: unmarked.frontier, ownedReferences: ConeOwnedReferenceMark.HELD, witness: unmarked.witness }))).toBe(false);
     // A structural impostor type-checks as a mark; the constructor refuses it at runtime.
-    expect(() => new ConeBasis(unmarked.root, unmarked.frontier, { holdsOwnedFacts: true })).toThrow('needs an owned-reference mark');
+    expect(() => new ConeBasis({ root: unmarked.root, frontier: unmarked.frontier, ownedReferences: { holdsOwnedFacts: true }, witness: unmarked.witness })).toThrow('needs an owned-reference mark');
   });
 
   it('marks the basis an open cone folds over an owned attach', async () => {

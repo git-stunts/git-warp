@@ -2,7 +2,6 @@ import { expect } from 'vitest';
 import type ConeRecordStorePort from '../../src/ports/ConeRecordStorePort.ts';
 import type PatchEntry from '../../src/domain/artifacts/PatchEntry.ts';
 import ConeEntityAdmissionInventory from '../../src/domain/entity/ConeEntityAdmissionInventory.ts';
-import ConeBasis from '../../src/domain/services/cone/ConeBasis.ts';
 import ConeFrontier from '../../src/domain/services/cone/ConeFrontier.ts';
 import ConeWriterPosition from '../../src/domain/services/cone/ConeWriterPosition.ts';
 import { entityAdmissionsFromPatch } from '../../src/domain/entity/EntityAdmissionPatchReader.ts';
@@ -17,6 +16,7 @@ import { createStateReader } from '../../src/domain/services/state/StateReader.t
 import type WarpState from '../../src/domain/services/state/WarpState.ts';
 import type { VisibleNodeView } from '../../src/domain/types/VisibleNodeView.ts';
 import type { VisibleStateReader } from '../../src/domain/types/VisibleStateReader.ts';
+import coneBasisFixture from './coneBasisFixture.ts';
 
 /**
  * Compares the cone admission index with a scan of every writer chain: the
@@ -37,7 +37,7 @@ export async function assertConeAdmissionsEquivalent(
       positions.set(writerId, new ConeWriterPosition(tip.sha, tip.patch.lamport));
     }
   }
-  const basis = new ConeBasis(cone.root, new ConeFrontier(positions));
+  const basis = coneBasisFixture(cone.root, new ConeFrontier(positions));
   const merge = await new ConeEntityAdmissionInventory({ reader: new ConeReader(cone.store), page: 3 }).open(basis, null);
   const indexed: RetainedEntityAdmission[] = [];
   for (let next = await merge.next(); next !== null; next = await merge.next()) {

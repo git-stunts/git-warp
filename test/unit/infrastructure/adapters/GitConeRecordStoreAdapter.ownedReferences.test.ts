@@ -58,7 +58,7 @@ describe('GitConeRecordStoreAdapter owned-reference mark (#1310)', () => {
   it.each([SelectionDirectoryLayout.CURRENT.bucketCapacity, 2])('recovers the mark without a blob read at directory capacity %i', async (capacity) => {
     const directory = new SelectionDirectoryLayout(capacity);
     const { history, plumbing, store } = await fixture(directory);
-    const heldBasis = new ConeBasis(ConeRoot.empty(), FRONTIER, ConeOwnedReferenceMark.HELD, ConeBasisWitness.empty());
+    const heldBasis = new ConeBasis({ root: ConeRoot.empty(), frontier: FRONTIER, ownedReferences: ConeOwnedReferenceMark.HELD, witness: ConeBasisWitness.empty() });
     const published = await store.publishBasis(HEAD_OF_LANE, heldBasis, null);
     expect(await entryNames(plumbing, published?.revision ?? '')).toContain('owned-references');
 
@@ -75,7 +75,7 @@ describe('GitConeRecordStoreAdapter owned-reference mark (#1310)', () => {
 
   it('writes no mark entry for a basis without owned facts and reads it as unmarked', async () => {
     const { plumbing, store } = await fixture();
-    const unmarked = new ConeBasis(ConeRoot.empty(), FRONTIER, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty());
+    const unmarked = new ConeBasis({ root: ConeRoot.empty(), frontier: FRONTIER, ownedReferences: ConeOwnedReferenceMark.NONE, witness: ConeBasisWitness.empty() });
     const published = await store.publishBasis(HEAD_OF_LANE, unmarked, null);
 
     expect(await entryNames(plumbing, published?.revision ?? '')).toEqual(['frontier', 'layout', 'witness']);
@@ -85,7 +85,7 @@ describe('GitConeRecordStoreAdapter owned-reference mark (#1310)', () => {
   it('refuses a mark entry that is not a blob as corruption', async () => {
     const { history, plumbing, store } = await fixture();
     const published = await store.publishBasis(
-      HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty()), null,
+      HEAD_OF_LANE, new ConeBasis({ root: ConeRoot.empty(), frontier: FRONTIER, ownedReferences: ConeOwnedReferenceMark.NONE, witness: ConeBasisWitness.empty() }), null,
     );
     const revision = published?.revision ?? '';
     const frontier = (await plumbing.execute({ args: ['rev-parse', `${revision}:frontier`] })).trim();
