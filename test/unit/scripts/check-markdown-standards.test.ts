@@ -612,6 +612,14 @@ describe('indented paragraph continuations (PR #1505 review)', () => {
     ].join('\n');
     expect(lineNumbers(content)).toEqual([]);
   });
+
+  it('reports a wrapped continuation line that follows a hard line break', () => {
+    const paragraph = ['First part  ', ' second line after the hard line break', ' third line is wrapped.', ''].join('\n');
+    expect(lineNumbers(paragraph)).toEqual([3]);
+
+    const listItem = ['- First item  ', '  second line after the hard line break', '  third line is wrapped.', ''].join('\n');
+    expect(lineNumbers(listItem)).toEqual([3]);
+  });
 });
 
 describe('non-ASCII document paths (PR #1505 review)', () => {
