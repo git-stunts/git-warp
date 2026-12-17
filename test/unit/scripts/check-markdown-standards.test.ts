@@ -654,3 +654,45 @@ describe('non-ASCII document paths (PR #1505 review)', () => {
     });
   });
 });
+
+describe('fence indentation and list containers (PR #1505 second review)', () => {
+  const FILE = 'docs/topics/example.md';
+  const promptLines = (lines: readonly string[]): number[] => checkShellPrompts(FILE, lines.join('\n')).map((item) => item.line);
+  const captionIssues = (lines: readonly string[]): string[] => checkCaptions(FILE, lines.join('\n')).map((item) => `${item.line}:${item.rule}`);
+
+  it('keeps a marker that is indented four or more spaces inside a top-level fence', () => {
+    expect(promptLines(['```bash', '    ```', '$ echo bad', '```', ''])).toEqual([3]);
+    expect(promptLines(['~~~sh', '    ~~~', '$ echo bad', '~~~', ''])).toEqual([3]);
+    expect(captionIssues(['```bash', '    ```', 'echo ok', '```', '', '_Listing 1. One block._', ''])).toEqual([]);
+  });
+
+  it('closes a list-item fence with a marker indented up to three spaces past the item content', () => {
+    const lines = ['- Step:', '', '  ```bash', '  echo ok', '     ```', '', '  _Listing 1. A command._', '', '  ```console', '  $ echo transcript', '  ```', '', '  _Listing 2. A transcript._', ''];
+    expect(promptLines(lines)).toEqual([]);
+    expect(captionIssues(lines)).toEqual([]);
+  });
+
+  it('ends a list-item fence at the first line outside the list item', () => {
+    const outsideBlock = ['- Step:', '', '  ```text', '  example', '', '```bash', '$ echo bad', '```', '', '_Listing 2. Outside command._', ''];
+    expect(promptLines(outsideBlock)).toEqual([7]);
+    expect(captionIssues(outsideBlock)).toEqual(['5:missing-caption']);
+
+    const outsideProse = ['- Step:', '', '  ```text', '  example', '', 'Wrapped prose after the list', 'continues on a second line.', ''];
+    expect(checkUnwrappedProse(FILE, outsideProse.join('\n')).map((item) => item.line)).toEqual([7]);
+
+    const ordered = ['1. Step:', '', '   ```text', '   example', '', '  This line is outside the item.', '', '```bash', '$ echo bad', '```', ''];
+    expect(promptLines(ordered)).toEqual([9]);
+  });
+
+  it('keeps blank lines and less-indented body lines inside a list-item fence', () => {
+    const blankInBody = ['- Step:', '', '  ```bash', '  echo one', '', '  echo two', '  ```', '', '  _Listing 1. Two commands._', ''];
+    expect(captionIssues(blankInBody)).toEqual([]);
+    expect(promptLines(blankInBody)).toEqual([]);
+
+    expect(promptLines(['- Step:', '', '    ```bash', '  $ echo bad', '    ```', ''])).toEqual([4]);
+  });
+
+  it('does not end an indented fence that is not in a list item', () => {
+    expect(promptLines(['Intro.', '', '  ```bash', '$ echo bad', '  ```', ''])).toEqual([4]);
+  });
+});
