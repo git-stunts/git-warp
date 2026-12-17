@@ -470,4 +470,10 @@ it('recovers an epoch-bearing layout-8 head without a witness blob through the p
   expect(git(recovery, ['cat-file', 'blob', `${HEAD.ref()}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
   expect(git(recovery, ['cat-file', '-t', `${HEAD.ref()}:witness`])).toBe('blob');
   expect(git(recovery, ['rev-parse', `${HEAD.ref()}:records`])).toBe(git(recovery, ['rev-parse', `${witnessless}:records`]));
+
+  // The transaction still refuses a current head: one with the epoch and a witness blob.
+  const rebuilt = target(recovery, HEAD.ref());
+  await expect(archiveDerivedHead(recovery)).rejects.toThrow(/Refusing to archive/u);
+  expect(target(recovery, HEAD.ref())).toBe(rebuilt);
+  expect(target(recovery, ARCHIVE)).toBe(witnessless);
 }, 120_000);
