@@ -416,6 +416,16 @@ The fold found a selection-directory record that would exceed a codec limit. It 
 
 Layout 8 splits the directory into bounded buckets and branches. Gaps in writer counters and growth in the total number of entries do not bring a supported history to the single-record ceiling from layout 7. If this guard fires on layout 8, keep the writer history and the last published lane head. Report the lane, basis, and patch named by the obstruction so the fold can be diagnosed. Repeating the same fold against the same input can produce the same refusal. See [Directory capacity](../topics/retained-manifests.md#selection-blocks).
 
+### A read reports `cone_shared_dot`, `cone_recovery`, or `cone_writer_diverged`
+
+A failed Optic read gives the cause of a cone obstruction and no storage instruction. The same obstruction on a write gives the cause and a repair hint. Use the cause to find the entry below.
+
+- **`cone_shared_dot`:** several elements share a dot that a remove names, so the lane cone cannot advance. No supported duplicate-dot repair exists. A retry gives the same result. The v21 migration guide describes the lane state under [Collateral deletion](../migrations/v21/README.md).
+- **`cone_recovery`:** a value that the lane evicted could not be recovered from its patch. Restore that patch history, for example with a fetch from a peer that holds the writer chain, then retry. A historical read reports the same condition as `E_HISTORICAL_PATCH_UNAVAILABLE`.
+- **`cone_writer_diverged`:** a writer chain no longer extends what this clone folded. Delete the clone-local cone head ref of the lane so that the lane folds again from the writer chains, then retry. Keep the writer refs. Follow [Prepare a bounded basis](#prepare-a-bounded-basis) and keep the refs inside the [Git GC maintenance envelope](#git-gc-maintenance-envelope).
+
+The read receipt does not name the writer, commit, dot, or patch of the obstruction ([#1520](https://github.com/git-stunts/git-warp/issues/1520)).
+
 ### A removed element is alive again after sync
 
 Use this procedure when all of these are true:
