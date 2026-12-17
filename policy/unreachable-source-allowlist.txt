@@ -46,7 +46,6 @@
 #814	src/domain/continuum/GitWarpWitnessedSuffixSourceFacts.ts
 #814	src/domain/continuum/createCurrentContinuumGeneratedFamilyInventory.ts
 #814	src/domain/errors/CacheError.ts
-#814	src/domain/errors/ConeObstructedError.ts
 #814	src/domain/errors/ContinuumArtifactAuthorityError.ts
 #814	src/domain/errors/CryptoError.ts
 #814	src/domain/errors/EmptyMessageError.ts
