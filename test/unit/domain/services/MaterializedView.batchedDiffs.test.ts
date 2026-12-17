@@ -11,7 +11,7 @@
  * The generated differential uses a fixed seed list, so a failure replays.
  */
 import { describe, it, expect } from 'vitest';
-import { applyWithDiff, cloneState, createEmptyState, reducePatches } from '../../../../src/domain/services/JoinReducer.ts';
+import { applyWithDiff, reducePatches } from '../../../../src/domain/services/JoinReducer.ts';
 import { Dot, encodeDot } from '../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import { decodeEdgeKey } from '../../../../src/domain/services/KeyCodec.ts';
@@ -20,6 +20,7 @@ import BitmapNeighborProvider from '../../../../src/domain/services/index/Bitmap
 import MockIndexStorage from '../../../helpers/MockIndexStorage.ts';
 import { createRng } from '../../../helpers/seededRng.ts';
 import type { PatchLike } from '../../../../src/domain/services/JoinReducer.ts';
+import type WarpState from '../../../../src/domain/services/state/WarpState.ts';
 
 type Entry = { readonly patch: PatchLike; readonly sha: string };
 type Op = PatchLike['ops'][number];
@@ -126,8 +127,9 @@ function generateOps(next: () => number, history: readonly Entry[], dots: { valu
   const ops: Op[] = [];
   const count = 1 + Math.floor(next() * MAX_OPS_PER_PATCH);
   for (let index = 0; index < count; index += 1) {
-    ops.push(generateOp(next, view, dots));
-    applyWithDiff(view, { writer: 'A', lamport: 0, ops: [ops[index] as Op], context: VersionVector.empty() }, 'f'.repeat(40));
+    const op = generateOp(next, view, dots);
+    ops.push(op);
+    applyWithDiff(view, { writer: 'A', lamport: 0, ops: [op], context: VersionVector.empty() }, 'f'.repeat(40));
   }
   return ops;
 }
@@ -140,7 +142,7 @@ function pick<T>(next: () => number, values: readonly T[]): T {
   return value;
 }
 
-function generateOp(next: () => number, view: ReturnType<typeof cloneState>, dots: { value: number }): Op {
+function generateOp(next: () => number, view: WarpState, dots: { value: number }): Op {
   const roll = next();
   const alive = view.nodeAlive.elements();
   const edges = view.edgeAlive.elements();
