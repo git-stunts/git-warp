@@ -191,32 +191,68 @@ function deduplicateProps(allProps: readonly PropDiffEntry[]): PropDiffEntry[] {
 }
 
 /**
+ * Cancels one add against one remove of the same key, in order. A key that
+ * appears `n` times in `added` and `m` times in `removed` keeps `n - m` adds
+ * or `m - n` removes, so the surviving transitions give the net effect.
+ */
+function cancelTransitions<T>(
+  added: readonly T[],
+  removed: readonly T[],
+  keyOf: (item: T) => string,
+): { readonly added: T[]; readonly removed: T[] } {
+  const addCounts = new Map<string, number>();
+  const removeCounts = new Map<string, number>();
+  for (const item of added) {
+    addCounts.set(keyOf(item), (addCounts.get(keyOf(item)) ?? 0) + 1);
+  }
+  for (const item of removed) {
+    removeCounts.set(keyOf(item), (removeCounts.get(keyOf(item)) ?? 0) + 1);
+  }
+  const survivors = (items: readonly T[], opposite: Map<string, number>): T[] => {
+    const budget = new Map(opposite);
+    return items.filter((item) => {
+      const key = keyOf(item);
+      const left = budget.get(key) ?? 0;
+      if (left > 0) {
+        budget.set(key, left - 1);
+        return false;
+      }
+      return true;
+    });
+  };
+  return { added: survivors(added, removeCounts), removed: survivors(removed, addCounts) };
+}
+
+/**
  * Merges two PatchDiff objects into a net diff by cancelling out
  * contradictory add/remove pairs.
  *
- * - A node that appears in `a.nodesAdded` and `b.nodesRemoved` (or vice-versa)
- *   is dropped from both lists (the transitions cancel out).
+ * - Transitions of one node are counted: each add cancels one remove, so one
+ *   add and two removes leave one remove, and the net effect survives.
  * - Same logic applies to edges (keyed by `from\0to\0label`).
  * - For `propsChanged`, only the last entry per `(nodeId, key)` is kept.
  * - `nodesCleared` is the union of both sides: hidden registers stay hidden.
  */
 export function mergeDiffs(a: PatchDiff, b: PatchDiff): PatchDiff {
-  const allAdded = a.nodesAdded.concat(b.nodesAdded);
-  const allRemoved = a.nodesRemoved.concat(b.nodesRemoved);
-  const removedSet = new Set(allRemoved);
-  const addedSet = new Set(allAdded);
-  const nodesAdded = allAdded.filter((id) => !removedSet.has(id));
-  const nodesRemoved = allRemoved.filter((id) => !addedSet.has(id));
-
-  const allEdgesAdded = a.edgesAdded.concat(b.edgesAdded);
-  const allEdgesRemoved = a.edgesRemoved.concat(b.edgesRemoved);
-  const edgeRemovedSet = new Set(allEdgesRemoved.map(edgeKey));
-  const edgeAddedSet = new Set(allEdgesAdded.map(edgeKey));
-  const edgesAdded = allEdgesAdded.filter((e) => !edgeRemovedSet.has(edgeKey(e)));
-  const edgesRemoved = allEdgesRemoved.filter((e) => !edgeAddedSet.has(edgeKey(e)));
-
+  const nodes = cancelTransitions(
+    a.nodesAdded.concat(b.nodesAdded),
+    a.nodesRemoved.concat(b.nodesRemoved),
+    (id) => id,
+  );
+  const edges = cancelTransitions(
+    a.edgesAdded.concat(b.edgesAdded),
+    a.edgesRemoved.concat(b.edgesRemoved),
+    edgeKey,
+  );
   const propsChanged = deduplicateProps(a.propsChanged.concat(b.propsChanged));
   const nodesCleared = [...a.nodesCleared, ...b.nodesCleared];
 
-  return new PatchDiff({ nodesAdded, nodesRemoved, edgesAdded, edgesRemoved, propsChanged, nodesCleared });
+  return new PatchDiff({
+    nodesAdded: nodes.added,
+    nodesRemoved: nodes.removed,
+    edgesAdded: edges.added,
+    edgesRemoved: edges.removed,
+    propsChanged,
+    nodesCleared,
+  });
 }
