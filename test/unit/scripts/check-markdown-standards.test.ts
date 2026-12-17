@@ -696,3 +696,32 @@ describe('fence indentation and list containers (PR #1505 second review)', () =>
     expect(promptLines(['Intro.', '', '  ```bash', '$ echo bad', '  ```', ''])).toEqual([4]);
   });
 });
+
+describe('tabs and thematic breaks near list-item fences (PR #1505 case finding F-13)', () => {
+  const FILE = 'docs/topics/example.md';
+  const promptLines = (lines: readonly string[]): number[] => checkShellPrompts(FILE, lines.join('\n')).map((item) => item.line);
+  const captionIssues = (lines: readonly string[]): string[] => checkCaptions(FILE, lines.join('\n')).map((item) => `${item.line}:${item.rule}`);
+
+  it('keeps a tab-indented code line inside a list-item fence', () => {
+    const tabOnly = ['- Step:', '', '  ```bash', '\t$ echo bad', '  ```', '', '  _Listing 1. A command._', ''];
+    expect(promptLines(tabOnly)).toEqual([4]);
+    expect(captionIssues(tabOnly)).toEqual([]);
+
+    const spaceThenTab = ['1. Step:', '', '   ```bash', ' \t$ echo bad', '   ```', '', '   _Listing 1. A command._', ''];
+    expect(promptLines(spaceThenTab)).toEqual([4]);
+    expect(captionIssues(spaceThenTab)).toEqual([]);
+  });
+
+  it('does not read a thematic break as the list item that holds a later fence', () => {
+    for (const rule of ['- - -', '* * *', '-  -  -  -', ' * * * *']) {
+      const lines = [rule, '', '  ```bash', '$ echo bad', '  ```', '', '_Listing 1. A command._', ''];
+      expect(promptLines(lines), rule).toEqual([4]);
+      expect(captionIssues(lines), rule).toEqual([]);
+    }
+  });
+
+  it('still reads a list item whose text has list markers in it', () => {
+    const lines = ['- a - b', '', '  ```text', '  example', '', '```bash', '$ echo bad', '```', ''];
+    expect(promptLines(lines)).toEqual([7]);
+  });
+});
