@@ -583,6 +583,13 @@ describe('container-aware fences and comments (PR #1505 review)', () => {
     expect(quoted.map((item) => `${item.line}:${item.rule}`)).toEqual(['1:missing-caption']);
     expect(quoted[0]?.message).toContain('_Figure');
   });
+
+  it('tells the reader to close a fence that is still open at the end of the file', () => {
+    const issues = checkCaptions(FILE, ['# New', '', '```bash', 'echo ok', ''].join('\n'));
+    expect(issues.map((item) => item.message)).toEqual([
+      'Close the unclosed bash block: its fence is still open at the end of the file. Then add an italicized caption (_Listing ..._) after it.',
+    ]);
+  });
 });
 
 describe('indented paragraph continuations (PR #1505 review)', () => {

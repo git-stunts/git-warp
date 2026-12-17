@@ -204,8 +204,17 @@ function verifyTableCaption(
   }
 }
 
+function captionKind(fence: FenceState): 'Figure' | 'Listing' {
+  return fence.lang === 'mermaid' ? 'Figure' : 'Listing';
+}
+
+function fileEndedInFence(filePath: string, fence: FenceState, openLine: number): StandardIssue {
+  const message = `Close the unclosed ${fence.lang || 'code'} block: its fence is still open at the end of the file. Then add an italicized caption (_${captionKind(fence)} ..._) after it.`;
+  return createIssue(filePath, openLine, 'missing-caption', message);
+}
+
 function verifyFenceCaption(filePath: string, lines: readonly string[], block: FenceBlock, issues: StandardIssue[]): void {
-  const kind = block.fence.lang === 'mermaid' ? 'Figure' : 'Listing';
+  const kind = captionKind(block.fence);
   const pattern = kind === 'Figure' ? /^_Figure\b.+_$/ : /^_Listing\b.+_$/;
   const next = nextCaptionLine(lines, block.captionFrom, block.captionDepth);
   if (next === null || !pattern.test(next)) {
@@ -280,7 +289,7 @@ export function checkCaptions(filePath: string, content: string): readonly Stand
   if (inTable && tableHasSep) { verifyTableCaption(filePath, lines, lines.length, tableQuoteDepth, issues); }
   if (fence !== null) {
     // The file ended inside the code block, so no caption can follow it.
-    verifyFenceCaption(filePath, lines, { fence, ending: 'unclosed', reportLine: fenceStart + 1, captionFrom: lines.length, captionDepth: 0 }, issues);
+    issues.push(fileEndedInFence(filePath, fence, fenceStart + 1));
   }
   return issues;
 }
