@@ -191,8 +191,12 @@ and `Lane` ([#1054](https://github.com/git-stunts/git-warp/issues/1054)).
 Open a `Warp` for the graph. Choose a writer for writes and an observer
 and purpose for reads. A fresh reader can reopen the same graph after the
 writer closes and read the committed property through an observer-bound Optic.
-Use `OpticReceipt` for the terminal receipt of an observer-bound Optic read. The
-root package no longer exports the legacy `ObservationReceipt` type.
+The root package no longer exports the `ObservationReceipt` type name. For an
+observer-bound Optic read, use `OpticReceipt`. For a read that still goes
+through `Lane.observe()`, use the root type `Receipt`, which names the same
+receipt, or let TypeScript infer it. `Runtime.open()`, `runtime.lane()` and
+`Lane.observe()` stay until the last pull request of
+[#1052](https://github.com/git-stunts/git-warp/issues/1052) removes them.
 
 See the [Optic reads guide](https://github.com/git-stunts/git-warp/blob/3e377f69948d278cd571a4c507895a95c0a0cab3/docs/topics/optic-reads.md#read-a-property-through-warp) for an observer-bound read and its terminal receipt.
 
