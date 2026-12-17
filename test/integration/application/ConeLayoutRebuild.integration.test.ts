@@ -425,3 +425,49 @@ it('refuses a foreign-writer add dot over an existing materialized layout-8 basi
   expect(evidenceRefs(repo)).toEqual(evidenceWithForged);
   expect(await resolveReceiptCore(repo, coordinate)).toEqual(coreBefore);
 }, 60_000);
+
+/** Rewrites the lane head as `main` wrote it before #1501: the epoch-bearing layout-8 marker and no `witness` blob. */
+async function removeWitnessEntry(path: string): Promise<string> {
+  const storage = await GitStorage.open({ cwd: path });
+  try {
+    const { history } = resolveConeWrites(storage);
+    const entries = git(path, ['ls-tree', HEAD.ref()]).split('\n').filter((entry) => !entry.endsWith('\twitness'));
+    const witnessless = await history.writeTree(entries);
+    await history.updateRef(HEAD.ref(), witnessless);
+    return witnessless;
+  } finally {
+    await storage.close();
+  }
+}
+
+it('recovers an epoch-bearing layout-8 head without a witness blob through the published archive transaction (#1501)', async () => {
+  const source = await repository();
+  const writerWarp = await open(source);
+  retained(await writerWarp.as('alice').execute([
+    intent.node.add({ subject: 'source' }),
+    intent.node.add({ subject: 'target' }),
+    intent.edge.add({ from: 'source', to: 'target', label: 'links' }),
+  ]));
+  await writerWarp.close();
+  const witnessless = await removeWitnessEntry(source);
+  expect(git(source, ['cat-file', 'blob', `${witnessless}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+
+  const recovery = await copyOf(source);
+  const blockedWarp = await open(recovery);
+  const blockedObs = await Optic(blockedWarp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('source').edgesAround().read();
+  expect(await Array.fromAsync(blockedObs)).toEqual([]);
+  expect((await blockedObs.receipt).status).toBe('failed');
+  await blockedWarp.close();
+  expect(target(recovery, HEAD.ref())).toBe(witnessless);
+
+  await archiveDerivedHead(recovery);
+  expect(target(recovery, ARCHIVE)).toBe(witnessless);
+  const recoveredWarp = await open(recovery);
+  const recoveredObs = await Optic(recoveredWarp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('source').edgesAround().read();
+  expect(await Array.fromAsync(recoveredObs)).toMatchObject([{ from: 'source', to: 'target', label: 'links', present: true }]);
+  expect((await recoveredObs.receipt).status).toBe('completed');
+  await recoveredWarp.close();
+  expect(git(recovery, ['cat-file', 'blob', `${HEAD.ref()}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+  expect(git(recovery, ['cat-file', '-t', `${HEAD.ref()}:witness`])).toBe('blob');
+  expect(git(recovery, ['rev-parse', `${HEAD.ref()}:records`])).toBe(git(recovery, ['rev-parse', `${witnessless}:records`]));
+}, 120_000);
