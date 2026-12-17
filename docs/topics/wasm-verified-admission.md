@@ -1,3 +1,11 @@
+---
+title: Wasm-verified admission port (WasmVerifiedAdmissionPort)
+summary: Documents the WasmVerifiedAdmissionPort compatibility boundary between external WebAssembly lowerers and WarpWorldline admission.
+type: reference
+visibility: public
+created: 2026-06-28T09:46:08-07:00
+---
+
 # Wasm-verified admission port (`WasmVerifiedAdmissionPort`)
 
 `WasmVerifiedAdmissionPort` is a compatibility boundary between external WebAssembly lowerers (such as Edict's `xyph-target-lowerer.wasm`) and `WarpWorldline`. The current implementation provides a narrow trusted-module gate; it is not cryptographic report authentication.

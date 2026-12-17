@@ -1,9 +1,14 @@
+---
+title: Anti-SLUDGE TypeScript Policy
+summary: Defines the binding TypeScript rules, banned constructs, quarantine rules, and static gates enforced across git-warp.
+type: reference
+visibility: public
+created: 2026-04-16T02:13:38-07:00
+---
+
 # Anti-SLUDGE TypeScript Policy
 
-**Status:** Binding
-**Applies to:** all handwritten and LLM-generated TypeScript and JavaScript in this repository
-**Enforcement:** ESLint + Semgrep + IRONCLAD M9 + shell policy checks + CI gates
-**Default outcome for violations:** reject the patch
+**Status:** Binding **Applies to:** all handwritten and LLM-generated TypeScript and JavaScript in this repository **Enforcement:** ESLint + Semgrep + IRONCLAD M9 + shell policy checks + CI gates **Default outcome for violations:** reject the patch
 
 **Companion docs:**
 
@@ -15,47 +20,25 @@
 
 ## 0. Purpose
 
-This repository does not accept "technically valid" TypeScript that
-is vague, weakly modeled, architecture-free, or boundary-leaking.
+This repository does not accept "technically valid" TypeScript that is vague, weakly modeled, architecture-free, or boundary-leaking.
 
-TypeScript is not here to create the illusion of safety. It is here
-to express **real domain concepts**, **explicit boundaries**, and
-**mechanically enforceable structure**.
+TypeScript is not here to create the illusion of safety. It is here to express **real domain concepts**, **explicit boundaries**, and **mechanically enforceable structure**.
 
 If the code compiles but violates this policy, the code is wrong.
 
-Runtime truth is the source of authority. When runtime behavior,
-types, tests, and docs disagree, repair the runtime model first.
-Type annotations, schemas, generated declarations, tests, and docs are
-evidence about the runtime. They do not outrank it.
+Runtime truth is the source of authority. When runtime behavior, types, tests, and docs disagree, repair the runtime model first. Type annotations, schemas, generated declarations, tests, and docs are evidence about the runtime. They do not outrank it.
 
-Cycle 0023 made the cost of shape-trust legible: we introduced an
-abstract class (`ORSetLike`) with exactly one implementation, named
-after a vague shape. It violated SSTS and was reverted within one
-session. Every `*Like`, every `as unknown as`, every untyped
-boundary is a smaller version of that same mistake.
+Cycle 0023 made the cost of shape-trust legible: we introduced an abstract class (`ORSetLike`) with exactly one implementation, named after a vague shape. It violated SSTS and was reverted within one session. Every `*Like`, every `as unknown as`, every untyped boundary is a smaller version of that same mistake.
 
 ## 0.1. Source version-name law
 
-`src/` represents the current runtime, not a museum of release cuts.
-Active source paths, class names, function names, type names, constants,
-and helper names must not carry release-version suffixes such as `V5`,
-`v18`, `VX`, or `vX`.
+`src/` represents the current runtime, not a museum of release cuts. Active source paths, class names, function names, type names, constants, and helper names must not carry release-version suffixes such as `V5`, `v18`, `VX`, or `vX`.
 
-Legacy release-specific artifacts belong under `scripts/` as migration-path
-artifacts. They must not be left in `src/` merely because old code still knows
-how to read them.
+Legacy release-specific artifacts belong under `scripts/` as migration-path artifacts. They must not be left in `src/` merely because old code still knows how to read them.
 
-There is one narrow exception: immutable wire-format, persisted storage,
-signature, cache-key, and domain-separation tokens may retain their byte-stable
-version strings. Those exceptions are not informal. Each allowed pattern must
-be named with a rationale in
-[`scripts/source-version-name-policy.ts`](../scripts/source-version-name-policy.ts),
-and `scripts/check-anti-sludge.sh` enforces the resulting scan.
+There is one narrow exception: immutable wire-format, persisted storage, signature, cache-key, and domain-separation tokens may retain their byte-stable version strings. Those exceptions are not informal. Each allowed pattern must be named with a rationale in [`scripts/source-version-name-policy.ts`](../scripts/source-version-name-policy.ts), and `scripts/check-anti-sludge.sh` enforces the resulting scan.
 
-Compatibility aliases for removed public names may exist at the package
-boundary when needed to avoid breaking the published root API, but they should
-not reintroduce versioned names inside `src/`.
+Compatibility aliases for removed public names may exist at the package boundary when needed to avoid breaking the published root API, but they should not reintroduce versioned names inside `src/`.
 
 ---
 
@@ -67,40 +50,27 @@ This repository uses **hexagonal architecture**.
 
 - **Domain** (`src/domain/`): pure business logic and domain types.
 - **Ports** (`src/ports/`): capability interfaces for external work.
-- **Infrastructure / Adapters** (`src/infrastructure/`): port
-  implementations and all interaction with external systems.
-- **Application** (`src/application/`): package composition and host-default
-  installation. It wires concrete adapters to semantic ports but owns no
-  domain behavior.
+- **Infrastructure / Adapters** (`src/infrastructure/`): port implementations and all interaction with external systems.
+- **Application** (`src/application/`): package composition and host-default installation. It wires concrete adapters to semantic ports but owns no domain behavior.
 
-Use-case behavior lives in `src/domain/services/` and
-`src/domain/services/controllers/`; application modules only compose it.
+Use-case behavior lives in `src/domain/services/` and `src/domain/services/controllers/`; application modules only compose it.
 
 ### Dependency rule
 
 Dependencies point inward only.
 
-- `domain` depends on nothing external (no Node APIs, no host
-  globals, no framework or adapter imports).
+- `domain` depends on nothing external (no Node APIs, no host globals, no framework or adapter imports).
 - `ports` defines interfaces; may depend on domain *types* only.
-- `infrastructure` may depend on ports, domain, and external
-  libraries.
-- `application` may depend on domain, ports, and infrastructure solely to
-  establish an explicit composition root.
+- `infrastructure` may depend on ports, domain, and external libraries.
+- `application` may depend on domain, ports, and infrastructure solely to establish an explicit composition root.
 - `domain` and `ports` must **never** import from `infrastructure`.
-- `domain` and `ports` must **never** import Node platform APIs or
-  framework libraries.
+- `domain` and `ports` must **never** import Node platform APIs or framework libraries.
 
 ### Dependency injection rule
 
-External capabilities enter core through constructors or explicit method
-parameters. Core must not reach sideways for globals, service locators,
-singletons, ambient process state, host APIs, or concrete adapter instances.
+External capabilities enter core through constructors or explicit method parameters. Core must not reach sideways for globals, service locators, singletons, ambient process state, host APIs, or concrete adapter instances.
 
-This does not ban constructing domain objects in core. Domain code may create
-runtime-backed values, entities, outcomes, errors, cursors, coordinates, CRDT
-records, and other domain model objects. Those constructions establish
-runtime truth.
+This does not ban constructing domain objects in core. Domain code may create runtime-backed values, entities, outcomes, errors, cursors, coordinates, CRDT records, and other domain model objects. Those constructions establish runtime truth.
 
 The ban is on constructing concrete host capabilities in core:
 
@@ -114,8 +84,7 @@ Those are ports. Core receives the port; adapters implement it.
 
 ### External effects belong in adapters
 
-The following do **not** belong in `src/domain/**` or
-`src/ports/**`:
+The following do **not** belong in `src/domain/**` or `src/ports/**`:
 
 - `fetch`
 - database clients
@@ -147,18 +116,14 @@ Dynamic imports are **not** a loophole around the hex wall.
 - Dynamic `node:*` imports in `src/domain/**` and `src/ports/**` are banned.
 - Dynamic imports of `src/infrastructure/**` from core are banned by default.
 
-There is one narrow carve-out for sanctioned adapter-loader files that bind a
-default platform implementation without statically importing the adapter at the
-module graph level.
+There is one narrow carve-out for sanctioned adapter-loader files that bind a default platform implementation without statically importing the adapter at the module graph level.
 
 Authorized dynamic adapter-loader files:
 
 - `src/domain/utils/roaring.ts`
 - `src/domain/services/controllers/SyncController.ts`
 
-Those files may lazy-load adapters. No other core file inherits this carve-out
-implicitly. If another file needs it, document the case first and update this
-policy explicitly.
+Those files may lazy-load adapters. No other core file inherits this carve-out implicitly. If another file needs it, document the case first and update this policy explicitly.
 
 ---
 
@@ -183,9 +148,7 @@ These may appear **only inside `src/infrastructure/adapters/**`**:
 - `unknown`
 - `Record<string, unknown>`
 
-They are temporary raw-input containers only. They must be decoded
-immediately into explicit transport or domain types. The decoded
-form is what leaves the adapter.
+They are temporary raw-input containers only. They must be decoded immediately into explicit transport or domain types. The decoded form is what leaves the adapter.
 
 ### Strongly discouraged and usually rejected
 
@@ -234,8 +197,7 @@ type Job = {
 };
 ```
 
-Good — one class per state, with shared abstraction or
-discriminated union:
+Good — one class per state, with shared abstraction or discriminated union:
 
 ```typescript
 class PendingJob { readonly id: JobId; /* ... */ }
@@ -246,8 +208,7 @@ class SucceededJob { readonly id: JobId; readonly startedAt: Instant; readonly f
 
 ### Prefer `instanceof` dispatch over tag switching
 
-SSTS P7: runtime dispatch over tag switching. Use `instanceof` on
-classes instead of `switch (obj.kind)`.
+SSTS P7: runtime dispatch over tag switching. Use `instanceof` on classes instead of `switch (obj.kind)`.
 
 ---
 
@@ -268,13 +229,9 @@ This is a hard rule.
 - never parse raw transport data
 - never inspect ad-hoc object shapes from external systems
 - construct validated runtime-backed domain objects
-- use named boundary reader modules only when the module is explicitly
-  responsible for turning serialized checkpoint or index data into domain
-  values
+- use named boundary reader modules only when the module is explicitly responsible for turning serialized checkpoint or index data into domain values
 
-There must be a visible place where the raw world becomes the
-typed world. No invisible shape drift. No inline property poking
-in business logic. No "just check a few fields here" sludge.
+There must be a visible place where the raw world becomes the typed world. No invisible shape drift. No inline property poking in business logic. No "just check a few fields here" sludge.
 
 ---
 
@@ -292,8 +249,7 @@ if (input.c) thing.c = normalize(input.c);
 
 That is not modeling. That is puddle assembly.
 
-Use a decoder, normalizer, constructor with invariants, or domain
-factory returning a precise result type.
+Use a decoder, normalizer, constructor with invariants, or domain factory returning a precise result type.
 
 ---
 
@@ -301,9 +257,7 @@ factory returning a precise result type.
 
 ### Name functions after intent
 
-Bad: `handleData`, `processThing`, `transformResponse`, `doStuff`.
-Good: `decodeWebhookPayload`, `admitPatch`, `persistReceipt`,
-`foldIntoFrontier`.
+Bad: `handleData`, `processThing`, `transformResponse`, `doStuff`. Good: `decodeWebhookPayload`, `admitPatch`, `persistReceipt`, `foldIntoFrontier`.
 
 ### No boolean positional arguments
 
@@ -311,18 +265,15 @@ Use named parameter objects or separate methods.
 
 ### No mutation of inputs
 
-Return new values or explicit result objects. Do not patch
-caller-owned state.
+Return new values or explicit result objects. Do not patch caller-owned state.
 
 ### No throwing for expected failures
 
-Expected failures must be modeled as return values. Throw only for
-unrecoverable programmer bugs or impossible states.
+Expected failures must be modeled as return values. Throw only for unrecoverable programmer bugs or impossible states.
 
 ### Exhaustiveness required
 
-Switches over unions must be exhaustive. Use an `assertNever`
-helper when appropriate.
+Switches over unions must be exhaustive. Use an `assertNever` helper when appropriate.
 
 ---
 
@@ -341,13 +292,11 @@ Modules are named after the concept they own.
 
 ### One thing per file
 
-If a file mixes decoding, business rules, persistence, retries, and
-presentation, it is wrong. Split it.
+If a file mixes decoding, business rules, persistence, retries, and presentation, it is wrong. Split it.
 
 ### Do not hide boundaries with barrel files
 
-Avoid giant barrel files that erase architecture. Imports should
-make layer crossings obvious.
+Avoid giant barrel files that erase architecture. Imports should make layer crossings obvious.
 
 ---
 
@@ -355,14 +304,11 @@ make layer crossings obvious.
 
 ### No raw `Error` / `TypeError` in domain
 
-Domain code must throw domain error classes extending `WarpError`,
-which carry a structured `code` field for `instanceof` / code-based
-dispatch.
+Domain code must throw domain error classes extending `WarpError`, which carry a structured `code` field for `instanceof` / code-based dispatch.
 
 ### No `@ts-ignore`
 
-Use `@ts-expect-error` instead, and provide a justification. The
-IRONCLAD M9 gate enforces this.
+Use `@ts-expect-error` instead, and provide a justification. The IRONCLAD M9 gate enforces this.
 
 ### No `z.any()` if Zod is used
 
@@ -376,10 +322,8 @@ Core logic must be deterministic.
 
 ### Banned in `src/domain/**`
 
-- wall-clock reads (`Date.now`, `new Date`, `Date()`,
-  `performance.now`)
-- randomness (`Math.random`, `crypto.randomUUID`,
-  `crypto.getRandomValues`)
+- wall-clock reads (`Date.now`, `new Date`, `Date()`, `performance.now`)
+- randomness (`Math.random`, `crypto.randomUUID`, `crypto.getRandomValues`)
 - timers (`setTimeout`, `setInterval`)
 - ambient env reads (`process.env`)
 - hidden singleton state
@@ -387,31 +331,9 @@ Core logic must be deterministic.
 
 Use ports: `ClockPort`, and seeded PRNG or a `RandomPort`.
 
-`npm run lint:determinism` (`scripts/ban-nondeterminism.ts`, part of
-`npm run lint`) scans every file under `src/domain/`, whatever its extension,
-for `Date.now`, `new Date`, `performance.now`, `Math.random`,
-`crypto.randomUUID`, `crypto.getRandomValues`, `JSON.stringify(` calls,
-`process.env`, `process.pid`, `process.hrtime`, `setTimeout` and
-`setInterval`. ESLint catches a bare `Date()` call. The gate has no allowlist,
-and it refuses to pass when it scans no file. Its `JSON.stringify` ban is the
-Semgrep rule `ts-no-json-stringify-in-core`, so a line that carries that
-rule's inline quarantine marker (section 11) is exempt from that ban only.
+`npm run lint:determinism` (`scripts/ban-nondeterminism.ts`, part of `npm run lint`) scans every file under `src/domain/`, whatever its extension, for `Date.now`, `new Date`, `performance.now`, `Math.random`, `crypto.randomUUID`, `crypto.getRandomValues`, `JSON.stringify(` calls, `process.env`, `process.pid`, `process.hrtime`, `setTimeout` and `setInterval`. ESLint catches a bare `Date()` call. The gate has no allowlist, and it refuses to pass when it scans no file. Its `JSON.stringify` ban is the Semgrep rule `ts-no-json-stringify-in-core`, so a line that carries that rule's inline quarantine marker (section 11) is exempt from that ban only.
 
-For randomness, receive `RandomPort` (`src/ports/RandomPort.ts`) through a
-constructor or parameter, and draw only through `drawEntropy`
-(`src/domain/utils/EntropyDraw.ts`). It fails closed with `EntropyError`
-when a port returns the wrong number of bytes. Three older host-entropy reads
-do not follow this rule yet: `EntropyObservationAttemptSource.ts:9`
-(observation attempt ids), `ReceiptProvenanceRegistry.ts:47` (receipt recovery
-nonces) and `GitWriteAttemptJournalAdapter.ts:83` (the write-attempt sweep
-start). [#1114](https://github.com/git-stunts/git-warp/issues/1114) tracks
-them. Do not copy these patterns. Composition supplies `HostRandomAdapter`.
-Tests inject `test/helpers/SequenceRandomPort.ts` for exact bytes or
-`test/helpers/SeededRandomPort.ts` for spread bytes. The unit test setup
-installs the default runtime ports globally, which hides an opener that forgets
-a port. Add each standalone runtime opener to
-`test/unit/scripts/StandaloneRuntimeOpeners.test.ts`. That file resets the
-module registry and opens through the real opener with no installed resolver.
+For randomness, receive `RandomPort` (`src/ports/RandomPort.ts`) through a constructor or parameter, and draw only through `drawEntropy` (`src/domain/utils/EntropyDraw.ts`). It fails closed with `EntropyError` when a port returns the wrong number of bytes. Three older host-entropy reads do not follow this rule yet: `EntropyObservationAttemptSource.ts:9` (observation attempt ids), `ReceiptProvenanceRegistry.ts:47` (receipt recovery nonces) and `GitWriteAttemptJournalAdapter.ts:83` (the write-attempt sweep start). [#1114](https://github.com/git-stunts/git-warp/issues/1114) tracks them. Do not copy these patterns. Composition supplies `HostRandomAdapter`. Tests inject `test/helpers/SequenceRandomPort.ts` for exact bytes or `test/helpers/SeededRandomPort.ts` for spread bytes. The unit test setup installs the default runtime ports globally, which hides an opener that forgets a port. Add each standalone runtime opener to `test/unit/scripts/StandaloneRuntimeOpeners.test.ts`. That file resets the module registry and opens through the real opener with no installed resolver.
 
 ---
 
@@ -427,10 +349,7 @@ module registry and opens through the real opener with no installed resolver.
 
 ### Per-file carve-outs
 
-Deliberate exceptions for algorithm-heavy modules are listed in
-`eslint.config.js`. New algorithm-heavy files must be added to that
-list explicitly with a comment explaining why. "This is complex"
-without justification is not a carve-out.
+Deliberate exceptions for algorithm-heavy modules are listed in `eslint.config.js`. New algorithm-heavy files must be added to that list explicitly with a comment explaining why. "This is complex" without justification is not a carve-out.
 
 ### File size limits
 
@@ -442,9 +361,7 @@ without justification is not a carve-out.
 
 ## 11. Quarantine rules
 
-Pre-existing violations are tracked in
-`policy/quarantines/0025{A,B,C,D}-*.json` manifests. These are
-**temporary**, owned by the purge sub-cycles:
+Pre-existing violations are tracked in `policy/quarantines/0025{A,B,C,D}-*.json` manifests. These are **temporary**, owned by the purge sub-cycles:
 
 | Manifest | Rule family | Owning cycle |
 |---|---|---|
@@ -455,17 +372,10 @@ Pre-existing violations are tracked in
 
 ### Rules for quarantines
 
-- **Rule-scoped.** A file quarantined for one family does not
-  receive a free pass on any other family.
-- **Graduation on touch.** If a quarantined file is modified in a
-  branch (diff basis: `git merge-base <base> HEAD`), the
-  `quarantine-graduate-check` CI gate fails unless the file is
-  either removed from the manifest (sludge fixed) or replaced with
-  narrow inline suppressions referencing specific lines.
-- **No generic file-cursed bucket.** There is no "ignore everything
-  about this file" option.
-- **Manifests shrink only.** Adding new entries is equivalent to
-  adding new sludge to the repository, and is rejected.
+- **Rule-scoped.** A file quarantined for one family does not receive a free pass on any other family.
+- **Graduation on touch.** If a quarantined file is modified in a branch (diff basis: `git merge-base <base> HEAD`), the `quarantine-graduate-check` CI gate fails unless the file is either removed from the manifest (sludge fixed) or replaced with narrow inline suppressions referencing specific lines.
+- **No generic file-cursed bucket.** There is no "ignore everything about this file" option.
+- **Manifests shrink only.** Adding new entries is equivalent to adding new sludge to the repository, and is rejected.
 
 ---
 
@@ -486,8 +396,7 @@ A cast is not validation. It is a costume.
 ## 13. Preferred patterns
 
 - runtime-backed domain classes with constructor validation
-- pure domain functions where the concept truly has no identity,
-  invariant, or behavior
+- pure domain functions where the concept truly has no identity, invariant, or behavior
 - explicit ports and adapters
 - discriminated unions and sealed class hierarchies
 - exact named types (SSTS P1: runtime-backed forms)
@@ -504,16 +413,14 @@ Boring adapters are a compliment.
 
 ## 14. Automatic rejection criteria
 
-Reject the patch immediately if it introduces any of the following
-in non-adapter code:
+Reject the patch immediately if it introduces any of the following in non-adapter code:
 
 - `any`
 - `unknown`
 - `Record<string, unknown>`
 - `as unknown as`
 - `*Like` placeholder types
-- `JSON.parse` / `JSON.stringify` (in `src/domain/**` and `src/ports/**`,
-  as in section 1; tests and scripts may serialize fixtures)
+- `JSON.parse` / `JSON.stringify` (in `src/domain/**` and `src/ports/**`, as in section 1; tests and scripts may serialize fixtures)
 - `fetch`
 - `process.env`
 - `Date.now()` / `new Date()` / `Date()` / `performance.now()`
@@ -558,8 +465,6 @@ This policy is not advisory.
 - "LLM wrote it that way" is not an excuse.
 - "TypeScript allowed it" is not a defense.
 - "Works for now" is not a quality bar.
-- "We've always done it that way" is the sludge rationalization —
-  the quarantines exist specifically to end that excuse.
+- "We've always done it that way" is the sludge rationalization — the quarantines exist specifically to end that excuse.
 
-If the code is vague, fake-safe, boundary-leaking, or architecture-
-less, reject it.
+If the code is vague, fake-safe, boundary-leaking, or architecture- less, reject it.

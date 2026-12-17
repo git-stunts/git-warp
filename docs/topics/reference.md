@@ -1,8 +1,15 @@
+---
+title: Source-backed reference
+summary: Generated inventory of package entrypoints, root and subpath exports, CLI commands, and public error classes backed by repository source files.
+type: reference
+visibility: public
+created: 2026-06-25T13:16:05-07:00
+generated_by: node scripts/check-source-backed-reference.ts --write
+---
+
 # Source-backed reference
 
-This page is generated from source code. Do not edit the inventories by hand;
-run `node scripts/check-source-backed-reference.ts --write` after changing a
-public API export, CLI command, package entrypoint, or public error class.
+This page is generated from source code. Do not edit the inventories by hand; run `node scripts/check-source-backed-reference.ts --write` after changing a public API export, CLI command, package entrypoint, or public error class.
 
 ## Package entrypoints
 
@@ -263,9 +270,7 @@ WarpCompositionOverrideOptions @ testing.ts#L30
 | `audit` | `handleAudit` | `bin/cli/commands/registry.ts#L38` |
 | `mcp` | `handleMcp` | `bin/cli/commands/registry.ts#L39` |
 
-Structured CLI errors retain `{ error: { code, message, cause? } }`.
-Additive `typedCode`, bounded `causes`, and `truncated` fields preserve typed
-diagnostics without dumping raw metadata. The CLI failure codec owns encoding.
+Structured CLI errors retain `{ error: { code, message, cause? } }`. Additive `typedCode`, bounded `causes`, and `truncated` fields preserve typed diagnostics without dumping raw metadata. The CLI failure codec owns encoding.
 
 Source: `src/infrastructure/adapters/CliFailureCodecAdapter.ts#L37`.
 

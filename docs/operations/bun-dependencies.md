@@ -1,3 +1,11 @@
+---
+title: Locked dependencies in the Bun test image
+summary: Explains how the Bun test image enforces package-lock.json authority and how maintainers verify clean-cache dependency parity.
+type: how-to
+visibility: public
+created: 2026-10-02T15:56:54-07:00
+---
+
 # Locked dependencies in the Bun test image
 
 The Bun image uses `package-lock.json` as its dependency authority. A Node22 dependency stage runs `npm ci` with the root manifest, all three workspace manifests, scripts and patches available before installation. The final image copies that installed tree into the existing Bun runtime; it does not invoke Bun's live dependency resolver or migrate a second lockfile. The build stage's Node executable and build tools are not copied into the Bun image.
