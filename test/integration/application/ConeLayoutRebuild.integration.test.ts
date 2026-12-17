@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
@@ -99,15 +99,27 @@ function evidenceRefs(path: string): string[] {
     .filter((entry) => !entry.startsWith(`${HEAD.ref()} `));
 }
 
-/** Execute the published transaction on this disposable copy. */
-async function archiveDerivedHead(path: string): Promise<void> {
+/** The published archive transaction, with `REHEARSAL` and `LANE` bound to its two arguments. */
+async function archiveTransaction(): Promise<string> {
   const operations = await readFile(new URL('../../../docs/operations/README.md', import.meta.url), 'utf8');
   const block = /<!-- cone-layout-8-archive-head -->\n```bash\n([\s\S]+?)\n```/.exec(operations)?.[1];
   if (block === undefined) {
     throw new Error('the operator instructions must provide the exact archive transaction');
   }
-  const command = `REHEARSAL=$1\nLANE=$2\n${block}`;
-  execFileSync('bash', ['-c', command, 'cone-layout-8-archive-head', path, GRAPH], { cwd: path });
+  return `REHEARSAL=$1\nLANE=$2\n${block}`;
+}
+
+/** Execute the published transaction on this disposable copy. */
+async function archiveDerivedHead(path: string): Promise<void> {
+  execFileSync('bash', ['-c', await archiveTransaction(), 'cone-layout-8-archive-head', path, GRAPH], { cwd: path });
+}
+
+/** Runs the published transaction and returns its exit status and its own output, without the script text. */
+async function attemptArchive(path: string): Promise<Readonly<{ status: number | null; stdout: string; stderr: string }>> {
+  const run = spawnSync('bash', ['-c', await archiveTransaction(), 'cone-layout-8-archive-head', path, GRAPH], {
+    cwd: path, encoding: 'utf8',
+  });
+  return { status: run.status, stdout: run.stdout, stderr: run.stderr };
 }
 
 async function resolveReceiptCore(path: string, coordinate: ObservationCoordinate): Promise<Uint8Array> {
@@ -449,6 +461,7 @@ it('recovers an epoch-bearing layout-8 head without a witness blob through the p
     intent.edge.add({ from: 'source', to: 'target', label: 'links' }),
   ]));
   await writerWarp.close();
+  const healthy = await copyOf(source);
   const witnessless = await removeWitnessEntry(source);
   expect(git(source, ['cat-file', 'blob', `${witnessless}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
 
@@ -471,9 +484,16 @@ it('recovers an epoch-bearing layout-8 head without a witness blob through the p
   expect(git(recovery, ['cat-file', '-t', `${HEAD.ref()}:witness`])).toBe('blob');
   expect(git(recovery, ['rev-parse', `${HEAD.ref()}:records`])).toBe(git(recovery, ['rev-parse', `${witnessless}:records`]));
 
-  // The transaction still refuses a current head: one with the epoch and a witness blob.
-  const rebuilt = target(recovery, HEAD.ref());
-  await expect(archiveDerivedHead(recovery)).rejects.toThrow(/Refusing to archive/u);
-  expect(target(recovery, HEAD.ref())).toBe(rebuilt);
-  expect(target(recovery, ARCHIVE)).toBe(witnessless);
+  // The guard still refuses a current head (epoch and witness blob). `healthy` has no recovery ref, so
+  // only the guard can stop the transaction; the refusal is read from the exit status and the guard's own stderr.
+  const healthyHead = target(healthy, HEAD.ref());
+  expect(git(healthy, ['cat-file', '-t', `${healthyHead}:witness`])).toBe('blob');
+  expect(git(healthy, ['cat-file', 'blob', `${healthyHead}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+  expect(git(healthy, ['for-each-ref', 'refs/warp-recovery/'])).toBe('');
+  const refused = await attemptArchive(healthy);
+  expect(refused.status).toBe(1);
+  expect(refused.stdout).toBe('');
+  expect(refused.stderr).toBe(`Refusing to archive ${HEAD.ref()}: the head is not layout 6/7, pre-epoch layout 8, or layout 8 without a witness blob\n`);
+  expect(target(healthy, HEAD.ref())).toBe(healthyHead);
+  expect(git(healthy, ['for-each-ref', 'refs/warp-recovery/'])).toBe('');
 }, 120_000);
