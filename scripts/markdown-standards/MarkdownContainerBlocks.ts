@@ -3,6 +3,7 @@ import type { FenceState } from './MarkdownStandardsTypes.ts';
 const QUOTE_MARKER_RE = /^ {0,3}> ?/;
 const COMMENT_START_RE = /^\s*<!--/;
 const COMMENT_END = '-->';
+const FENCE_OPEN_RE = /^ *(`{3,}|~{3,})(.*)$/;
 
 export type StrippedQuote = Readonly<{ readonly depth: number; readonly rest: string }>;
 
@@ -49,10 +50,13 @@ export function leavesQuote(line: string, quoteDepth: number): boolean {
   return quoteDepth > 0 && stripExactQuotes(line, quoteDepth) === null;
 }
 
-export function openFence(line: string, allowIndented = true): FenceState | null {
+/**
+ * Reads a code fence opening at any indentation, so a fence in a list item
+ * is found.
+ */
+export function openFence(line: string): FenceState | null {
   const { depth, rest } = stripQuotes(line);
-  const indentPattern = allowIndented ? /^ *(`{3,}|~{3,})(.*)$/ : /^ {0,3}(`{3,}|~{3,})(.*)$/;
-  const match = indentPattern.exec(rest);
+  const match = FENCE_OPEN_RE.exec(rest);
   if (match === null) {
     return null;
   }

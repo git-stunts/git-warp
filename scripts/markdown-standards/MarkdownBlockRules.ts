@@ -81,7 +81,7 @@ export function checkUnwrappedProse(filePath: string, content: string): readonly
       prevKind = 'none';
       continue;
     }
-    const opened = openFence(line, true);
+    const opened = openFence(line);
     if (opened !== null) {
       fence = opened;
       prevKind = 'none';
@@ -162,7 +162,7 @@ export function checkShellPrompts(filePath: string, content: string): readonly S
     if (commentDepth !== null) { if (endsComment(line)) { commentDepth = null; } continue; }
     const comment = startComment(line);
     if (comment !== null) { if (comment.kind === 'open') { commentDepth = comment.quoteDepth; } continue; }
-    fence = openFence(line, true);
+    fence = openFence(line);
   }
   return issues;
 }
@@ -255,7 +255,7 @@ export function checkCaptions(filePath: string, content: string): readonly Stand
       if (comment.kind === 'open') { commentDepth = comment.quoteDepth; }
       continue;
     }
-    const opened = openFence(line, true);
+    const opened = openFence(line);
     if (opened !== null) {
       if (inTable && tableHasSep) { verifyTableCaption(filePath, lines, i, tableQuoteDepth, issues); }
       inTable = false;
