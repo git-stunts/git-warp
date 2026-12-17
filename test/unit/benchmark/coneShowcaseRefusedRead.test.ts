@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 
 import parseColdOpenResult from '../../../benchmarks/cone-showcase/ColdOpenResultParser.ts';
 import GitProcessCount from '../../../benchmarks/cone-showcase/GitProcessCount.ts';
@@ -28,6 +28,12 @@ function readCheckLine(read: MarginsRead, corpus: MarginCorpus): string {
     count: new GitProcessCount([]), outcome: readOutcome(read, 'd0', corpus),
   });
   return new ReadCheck(200, [sample], WITNESS_PLAN).line();
+}
+
+/** The thread and comment identities of a readable margins result, in a canonical order. */
+function membershipOf(read: MarginsRead): readonly string[] {
+  assert(read instanceof Margins, 'expected readable margins');
+  return [...read.threads].map(([thread, comments]) => thread + '=' + [...comments].sort().join(',')).sort();
 }
 
 describe('cone-showcase refused reads', () => {
@@ -68,6 +74,9 @@ describe('cone-showcase refused reads', () => {
       expect(readOutcome(warm, 'd0', corpus).status).toBe('verified');
       expect(readOutcome(cold, 'd0', corpus).status).toBe('verified');
       expect(cold).toEqual(warm);
+      // toEqual sees only documentId: Margins keeps its membership in a private field.
+      expect(membershipOf(cold)).toEqual(membershipOf(warm));
+      expect(membershipOf(warm)).toHaveLength(corpus.threadsOf('d0').length);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }
