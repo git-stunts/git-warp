@@ -54,11 +54,15 @@ const NINE_CLAIM_WITNESS_HEX = [
   '01767769746e6573736564436c6f636b436f756e74657273818265616c69636501',
 ].join('');
 
+/** The second claim of `CANONICAL`, with its owner-closure target given out of order. */
+const UNSORTED_CLOSURE: ClaimFields[number] = {
+  patchWriter: 'bob', writer: 'alice', counter: 2, target: { kind: 'owner-closure', sets: ['node', 'edge'] }, patchSha: SHA_B, ...ABSENT,
+};
+
 /** `CANONICAL` in another order, with one owner-closure target given out of order. */
 function shuffled(): ClaimFields {
-  const [c0, c1, c2, c3, c4, c5, c6, c7, c8] = CANONICAL;
-  const unsortedClosure = { ...c1, target: { kind: 'owner-closure', sets: ['node', 'edge'] } } as const;
-  return [c8, c3, unsortedClosure, c6, c0, c5, c7, c2, c4].filter((claim) => claim !== undefined);
+  const [c0, , c2, c3, c4, c5, c6, c7, c8] = CANONICAL;
+  return [c8, c3, UNSORTED_CLOSURE, c6, c0, c5, c7, c2, c4].filter((claim) => claim !== undefined);
 }
 
 function witnessOf(unresolvedDotClaims: ClaimFields): ConeBasisWitness {
