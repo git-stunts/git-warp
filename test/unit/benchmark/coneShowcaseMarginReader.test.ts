@@ -47,6 +47,36 @@ it('resumes the neighbourhood receipt and filters incoming and unrelated edges',
   }
 }, 120_000);
 
+// Oracle: the README read contract (specified): "Each page contains at most 100 edges", and
+// the read returns the exact membership. The contract is the bound, not a page size of
+// exactly 100: a document with 101 edges cannot fit in one page of at most 100.
+it('asks for at most 100 edges per page and reads a document that spans two pages completely', async () => {
+  const access = new WitnessAccess(WRITERS);
+  const reads = vi.spyOn(access, 'authorizeRead');
+  const sizes = vi.spyOn(OpticQuery.prototype, 'page');
+  const warp = await Warp.open(WarpAddress.of(GitStorage.at(await repository()), MARGINS_LANE), access);
+  try {
+    const threads = Array.from({ length: 101 }, (_unused, index) => 't' + String(index));
+    retained(await warp.as('alice').execute([
+      ...['document:d0', ...threads.flatMap(id => ['thread:' + id, 'comment:c' + id.slice(1)])].map(subject => intent.node.add({ subject })),
+      ...threads.flatMap(id => [
+        intent.edge.add({ from: 'document:d0', to: 'thread:' + id, label: THREAD_LABEL }),
+        intent.edge.add({ from: 'thread:' + id, to: 'comment:c' + id.slice(1), label: COMMENT_LABEL }),
+      ]),
+    ]));
+    const result = await new MarginReader(warp).margins('d0');
+    assert(result instanceof Margins, 'expected readable margins');
+    const members = [...result.threads].map(([thread, comments]) => thread + '=' + comments.join(','));
+    expect(members).toHaveLength(101);
+    expect(members.sort()).toEqual(threads.map(id => id + '=c' + id.slice(1)).sort());
+    expect(sizes.mock.calls.length).toBeGreaterThan(0);
+    expect(sizes.mock.calls.filter(([size]) => size.records > 100)).toEqual([]);
+    const documentReads = reads.mock.calls.filter(([request]) => request.subject === 'document:d0');
+    expect(documentReads.length).toBeGreaterThan(1);
+  } finally {
+    await warp.close();
+  }
+}, 120_000);
 it('stops before reading page 101 when the provider keeps issuing continuations', async () => {
   const warp = await Warp.open(WarpAddress.of(GitStorage.at(await repository()), MARGINS_LANE), new WitnessAccess(WRITERS));
   try {
