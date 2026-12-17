@@ -23,6 +23,10 @@ export type FenceState = Readonly<{
   readonly len: number;
   readonly lang: string;
   readonly quoteDepth: number;
+  /** Spaces before the opening marker, after the blockquote markers. */
+  readonly indent: number;
+  /** Content indentation of the list item that holds the fence; 0 for none. */
+  readonly containerIndent: number;
 }>;
 
 const FRONTMATTER_ROOTS = new Set(['README.md', 'ARCHITECTURE.md', 'CONTRIBUTING.md', 'SECURITY.md']);

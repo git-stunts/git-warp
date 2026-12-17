@@ -2,6 +2,7 @@ import { frontmatterEndLine } from './FrontmatterValidator.ts';
 import {
   endsComment,
   isClosingFence,
+  leavesFenceContainer,
   leavesQuote,
   openFence,
   startComment,
@@ -63,7 +64,7 @@ export function checkUnwrappedProse(filePath: string, content: string): readonly
 
   for (let i = frontmatterEndLine(lines) + 1; i < lines.length; i += 1) {
     const line = lines[i] ?? '';
-    if (fence !== null && leavesQuote(line, fence.quoteDepth)) { fence = null; }
+    if (fence !== null && leavesFenceContainer(line, fence)) { fence = null; }
     if (fence !== null) {
       if (isClosingFence(line, fence)) { fence = null; }
       prevKind = 'none';
@@ -81,7 +82,7 @@ export function checkUnwrappedProse(filePath: string, content: string): readonly
       prevKind = 'none';
       continue;
     }
-    const opened = openFence(line);
+    const opened = openFence(lines, i);
     if (opened !== null) {
       fence = opened;
       prevKind = 'none';
@@ -148,7 +149,7 @@ export function checkShellPrompts(filePath: string, content: string): readonly S
   let commentDepth: number | null = null;
   for (let i = frontmatterEndLine(lines) + 1; i < lines.length; i += 1) {
     const line = lines[i] ?? '';
-    if (fence !== null && leavesQuote(line, fence.quoteDepth)) { fence = null; }
+    if (fence !== null && leavesFenceContainer(line, fence)) { fence = null; }
     if (fence !== null) {
       if (isClosingFence(line, fence)) { fence = null; continue; }
       if (fence.lang !== 'bash' && fence.lang !== 'sh') { continue; }
@@ -162,7 +163,7 @@ export function checkShellPrompts(filePath: string, content: string): readonly S
     if (commentDepth !== null) { if (endsComment(line)) { commentDepth = null; } continue; }
     const comment = startComment(line);
     if (comment !== null) { if (comment.kind === 'open') { commentDepth = comment.quoteDepth; } continue; }
-    fence = openFence(line);
+    fence = openFence(lines, i);
   }
   return issues;
 }
@@ -235,9 +236,9 @@ export function checkCaptions(filePath: string, content: string): readonly Stand
 
   for (let i = frontmatterEndLine(lines) + 1; i < lines.length; i += 1) {
     const line = lines[i] ?? '';
-    if (fence !== null && leavesQuote(line, fence.quoteDepth)) {
-      // The blockquote ended, and the code block ended with it. A caption can
-      // follow at the quote depth of the line that ended them.
+    if (fence !== null && leavesFenceContainer(line, fence)) {
+      // The blockquote or list item ended, and the code block ended with it. A
+      // caption can follow at the quote depth of the line that ended them.
       const captionDepth = stripQuotes(line).depth;
       verifyFenceCaption(filePath, lines, { fence, ending: 'unclosed', reportLine: i, captionFrom: i, captionDepth }, issues);
       fence = null;
@@ -264,7 +265,7 @@ export function checkCaptions(filePath: string, content: string): readonly Stand
       if (comment.kind === 'open') { commentDepth = comment.quoteDepth; }
       continue;
     }
-    const opened = openFence(line);
+    const opened = openFence(lines, i);
     if (opened !== null) {
       if (inTable && tableHasSep) { verifyTableCaption(filePath, lines, i, tableQuoteDepth, issues); }
       inTable = false;
