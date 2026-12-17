@@ -75,119 +75,32 @@ Detailed authentication diagnostics (exact failure reason, key-id) are sent to t
 
 ### Nonce Cache and Restart Semantics
 
-Signature v3 binds an epoch-millisecond wall-clock timestamp and nonce to the
-request HMAC. The verifier uses an injected clock and accepts a timestamp only
-when its distance from the server clock is at most **300,000 ms (five minutes)**,
-in either direction. A timestamp outside this inclusive interval returns
-`403 EXPIRED`. Signature v2 used a Lamport counter and is refused with
-`400 SIG_VERSION_RETIRED` before graph work in every mode, including `log-only`
-and explicit unauthenticated localhost operation.
+Signature v3 binds an epoch-millisecond wall-clock timestamp and nonce to the request HMAC. The verifier uses an injected clock and accepts a timestamp only when its distance from the server clock is at most **300,000 ms (five minutes)**, in either direction. A timestamp outside this inclusive interval returns `403 EXPIRED`. Signature v2 used a Lamport counter and is refused with `400 SIG_VERSION_RETIRED` before graph work in every mode, including `log-only` and explicit unauthenticated localhost operation.
 
-The Git runtime reserves each graph/key-id/nonce identity durably through
-git-cas before admitting the request. Reservations use a **600,001 ms retention
-interval**, with expiry calculated from the clock snapshot at reservation entry.
-A request accepted five minutes early can remain valid for ten minutes, and the
-extra millisecond keeps its nonce reserved at the inclusive freshness boundary.
-git-cas preserves millisecond expiry and treats a marker as expired when its
-expiry is at or before the current time.
+The Git runtime reserves each graph/key-id/nonce identity durably through git-cas before admitting the request. Reservations use a **600,001 ms retention interval**, with expiry calculated from the clock snapshot at reservation entry. A request accepted five minutes early can remain valid for ten minutes, and the extra millisecond keeps its nonce reserved at the inclusive freshness boundary. git-cas preserves millisecond expiry and treats a marker as expired when its expiry is at or before the current time.
 
-The runtime's `ClockPort` signs requests and gives the early refusal. The final
-freshness verdict and nonce retention both use the replay store's own time,
-which is host time in the Git runtime. Each reservation reports two readings of
-store time: one on entry, which sets the marker expiry, and one after the store
-answers. In enforce mode the server admits a reserved request only when its
-signed timestamp is at most 300,000 ms after the entry reading and at most
-300,000 ms before the completion reading, both inclusive. Otherwise it returns
-`403 EXPIRED` and the nonce stays reserved. A marker expires 600,001 ms after
-its entry reading; from then on the completion bound refuses every timestamp
-that the entry bound accepted. A caller-supplied runtime clock therefore cannot
-reopen the replay window. A request must be fresh on both clocks, so a runtime
-clock that disagrees with store time can refuse valid requests.
+The runtime's `ClockPort` signs requests and gives the early refusal. The final freshness verdict and nonce retention both use the replay store's own time, which is host time in the Git runtime. Each reservation reports two readings of store time: one on entry, which sets the marker expiry, and one after the store answers. In enforce mode the server admits a reserved request only when its signed timestamp is at most 300,000 ms after the entry reading and at most 300,000 ms before the completion reading, both inclusive. Otherwise it returns `403 EXPIRED` and the nonce stays reserved. A marker expires 600,001 ms after its entry reading; from then on the completion bound refuses every timestamp that the entry bound accepted. A caller-supplied runtime clock therefore cannot reopen the replay window. A request must be fresh on both clocks, so a runtime clock that disagrees with store time can refuse valid requests.
 
-In enforce mode, a server restart preserves nonce refusal during the 600,001 ms
-retention interval. Once the
-reservation expires and is swept, the signed timestamp is already outside the
-accepted interval. The server checks freshness again after the asynchronous
-reservation. In enforce mode, crossing expiry while storage is awaited returns
-`403 EXPIRED` before graph work. A nonce reserved during that wait remains reserved
-on refusal.
-Storage failure returns `503 REPLAY_STORE_UNAVAILABLE`. Expired markers can be
-swept; no permanent nonce history is required.
+In enforce mode, a server restart preserves nonce refusal during the 600,001 ms retention interval. Once the reservation expires and is swept, the signed timestamp is already outside the accepted interval. The server checks freshness again after the asynchronous reservation. In enforce mode, crossing expiry while storage is awaited returns `403 EXPIRED` before graph work. A nonce reserved during that wait remains reserved on refusal. Storage failure returns `503 REPLAY_STORE_UNAVAILABLE`. Expired markers can be swept; no permanent nonce history is required.
 
-Keep host clocks synchronized. These guarantees assume clocks progress normally;
-they do not provide protection against arbitrary wall-clock rollback. Local
-`log-only` and explicit unauthenticated modes deliberately permit unauthenticated
-traffic; they still refuse retired signature v2. Use enforce mode and TLS for
-protected sync. See the
-[v21 sync authentication migration](../docs/migrations/v21/README.md#http-sync-authentication)
-before upgrading peers.
+Keep host clocks synchronized. These guarantees assume clocks progress normally; they do not provide protection against arbitrary wall-clock rollback. Local `log-only` and explicit unauthenticated modes deliberately permit unauthenticated traffic; they still refuse retired signature v2. Use enforce mode and TLS for protected sync. See the [v21 sync authentication migration](../docs/migrations/v21/README.md#http-sync-authentication) before upgrading peers.
 
 ### Peer Admission Limit
 
-The sync server limits the request rate of each socket peer before it parses
-the request body and before it does authentication work. The limit is on by
-default. It applies in `enforce` mode, in `log-only` mode, and on an explicitly
-unauthenticated localhost server. The per-key `auth.rateLimit` is a separate
-limit and is unchanged.
+The sync server limits the request rate of each socket peer before it parses the request body and before it does authentication work. The limit is on by default. It applies in `enforce` mode, in `log-only` mode, and on an explicitly unauthenticated localhost server. The per-key `auth.rateLimit` is a separate limit and is unchanged.
 
-- **Key.** The key is the peer address of the connected socket, as the runtime
-  reports it: `socket.remoteAddress` on Node, `server.requestIP()` on Bun, and
-  `info.remoteAddr` on Deno. The server does not read `X-Forwarded-For`,
-  `Forwarded`, `X-Real-IP`, or any other header to find the peer. A custom
-  `HttpServerPort` adapter must set `HttpRequest.peerAddress` from the
-  connected socket and never from a header.
-- **Address forms.** The server does not parse or normalize the address text.
-  `203.0.113.10` and `::ffff:203.0.113.10` are two keys. A host that connects
-  over IPv4 and over IPv6 has two budgets.
-- **No peer address.** Requests for which the transport reports no peer address
-  share one budget. That budget counts toward the peer table bound.
-- **Order.** The content type, route, method, retired signature version, and
-  body size checks run first. A request that they refuse gets their response
-  and spends no peer budget. Each request that passes them spends one token,
-  whether authentication later accepts the request or not. A refused request
-  causes no JSON parse, no SHA-256, no HMAC, and no nonce reservation.
-- **Refusal.** The server returns `429` with the body
-  `{"error":"PEER_RATE_LIMITED"}` and a `Retry-After` header. The header gives
-  the whole seconds until the peer's budget holds one token again, calculated
-  from the server's injected clock.
-- **Default.** Each peer has a burst of 60 requests and a refill of 10 requests
-  per second. The server tracks at most 4096 peers.
-- **Configuration.** Set `peerRateLimit: { capacity, refillTokensPerSecond,
-  maxTrackedPeers }` in the options of `serve()` or of `HttpSyncServer`.
-  `capacity` and `maxTrackedPeers` must be integers from 1 to 1,000,000.
-  `refillTokensPerSecond` must be a finite number of at least 1/86,400, so
-  `Retry-After` is never more than 86,400 seconds. The server refuses a value
-  outside these ranges and refuses any other key. There is no switch that
-  disables the limit.
-- **Trace.** When the runtime has a logger, each refusal logs one warning,
-  `sync server: peer rate limit exceeded`, with the fields `peer` (the peer
-  address, or `null` for the shared no-address budget) and
-  `retryAfterSeconds`. Without a logger, nothing is logged. The server logs
-  every refusal, so a flood of refused requests gives one warning for each
-  request. The first request without a peer address that passes the earlier
-  checks also logs one warning for each server instance. A caller that constructs `HttpSyncServer`
-  directly can read the refusal count as
-  `HttpSyncServer.getMetrics().peerRateLimitRejects`; `serve()` returns only
-  `{ url, close }` and exposes no metrics.
-- **Peer table.** When a new peer makes the table larger than
-  `maxTrackedPeers`, the server evicts the peer that it saw least recently. A
-  refused request counts as recent use. Thus a peer that continues to send
-  keeps its spent budget, unless at least `maxTrackedPeers` other addresses
-  send between two of its requests. An evicted peer starts again with a full
-  burst.
-- **Time.** The limiter reads time only from the server's `clock` (`ClockPort`).
-  `serve()` passes the runtime's clock; a caller that constructs
-  `HttpSyncServer` directly supplies one.
+- **Key.** The key is the peer address of the connected socket, as the runtime reports it: `socket.remoteAddress` on Node, `server.requestIP()` on Bun, and `info.remoteAddr` on Deno. The server does not read `X-Forwarded-For`, `Forwarded`, `X-Real-IP`, or any other header to find the peer. A custom `HttpServerPort` adapter must set `HttpRequest.peerAddress` from the connected socket and never from a header.
+- **Address forms.** The server does not parse or normalize the address text. `203.0.113.10` and `::ffff:203.0.113.10` are two keys. A host that connects over IPv4 and over IPv6 has two budgets.
+- **No peer address.** Requests for which the transport reports no peer address share one budget. That budget counts toward the peer table bound.
+- **Order.** The content type, route, method, retired signature version, and body size checks run first. A request that they refuse gets their response and spends no peer budget. Each request that passes them spends one token, whether authentication later accepts the request or not. A refused request causes no JSON parse, no SHA-256, no HMAC, and no nonce reservation.
+- **Refusal.** The server returns `429` with the body `{"error":"PEER_RATE_LIMITED"}` and a `Retry-After` header. The header gives the whole seconds until the peer's budget holds one token again, calculated from the server's injected clock.
+- **Default.** Each peer has a burst of 60 requests and a refill of 10 requests per second. The server tracks at most 4096 peers.
+- **Configuration.** Set `peerRateLimit: { capacity, refillTokensPerSecond, maxTrackedPeers }` in the options of `serve()` or of `HttpSyncServer`. `capacity` and `maxTrackedPeers` must be integers from 1 to 1,000,000. `refillTokensPerSecond` must be a finite number of at least 1/86,400, so `Retry-After` is never more than 86,400 seconds. The server refuses a value outside these ranges and refuses any other key. There is no switch that disables the limit.
+- **Trace.** When the runtime has a logger, each refusal logs one warning, `sync server: peer rate limit exceeded`, with the fields `peer` (the peer address, or `null` for the shared no-address budget) and `retryAfterSeconds`. Without a logger, nothing is logged. The server logs every refusal, so a flood of refused requests gives one warning for each request. The first request without a peer address that passes the earlier checks also logs one warning for each server instance. A caller that constructs `HttpSyncServer` directly can read the refusal count as `HttpSyncServer.getMetrics().peerRateLimitRejects`; `serve()` returns only `{ url, close }` and exposes no metrics.
+- **Peer table.** When a new peer makes the table larger than `maxTrackedPeers`, the server evicts the peer that it saw least recently. A refused request counts as recent use. Thus a peer that continues to send keeps its spent budget, unless at least `maxTrackedPeers` other addresses send between two of its requests. An evicted peer starts again with a full burst.
+- **Time.** The limiter reads time only from the server's `clock` (`ClockPort`). `serve()` passes the runtime's clock; a caller that constructs `HttpSyncServer` directly supplies one.
 
-The default comes from the measured cost of one rejected request. The
-measurement is `test/benchmark/SyncRejectionCost.benchmark.ts`, run in the
-Docker test image (Node.js 22.23.4, linux arm64) against the server's request
-handler in process, without a socket. The figures do not include reading the
-body from the socket, which every request costs, refused or not, and the
-refused-request figure does not include writing the log line, because the
-benchmark server has no logger. Each row has 5 warm-up requests and then 300 measured
-requests (40 for the 4 MiB body). The values are wall-clock milliseconds as
-p50 / p99.
+The default comes from the measured cost of one rejected request. The measurement is `test/benchmark/SyncRejectionCost.benchmark.ts`, run in the Docker test image (Node.js 22.23.4, linux arm64) against the server's request handler in process, without a socket. The figures do not include reading the body from the socket, which every request costs, refused or not, and the refused-request figure does not include writing the log line, because the benchmark server has no logger. Each row has 5 warm-up requests and then 300 measured requests (40 for the 4 MiB body). The values are wall-clock milliseconds as p50 / p99.
 
 | Rejected request | 37-byte body | 64 KiB body | 4 MiB body (default maximum) |
 | --- | --- | --- | --- |
@@ -196,37 +109,17 @@ p50 / p99.
 | Known key-id, bad signature (`401`) | 0.011 / 0.017 | 0.117 / 0.338 | 9.9 / 18.1 |
 | Refused by the peer limit (`429`) | 0.002 / 0.011 | 0.002 / 0.005 | 0.002 / 0.004 |
 
-At the default refill of 10 requests per second, one peer that sends rejected
-4 MiB requests without pause uses approximately 10% of one CPU core at the p50
-cost and 18% at the p99 cost. One burst of 60 such requests uses approximately
-0.6 to 1.1 seconds of CPU time. One `syncWith` call sends one request for each
-attempt, so the default admits ten clients behind one address that each sync
-one time per second. The numbers are from one machine; measure again on your
-hardware before you change the default.
+At the default refill of 10 requests per second, one peer that sends rejected 4 MiB requests without pause uses approximately 10% of one CPU core at the p50 cost and 18% at the p99 cost. One burst of 60 such requests uses approximately 0.6 to 1.1 seconds of CPU time. One `syncWith` call sends one request for each attempt, so the default admits ten clients behind one address that each sync one time per second. The numbers are from one machine; measure again on your hardware before you change the default.
 
 The limit does not do these things:
 
-- It does not separate clients that share a socket address. Clients behind one
-  NAT gateway or one reverse proxy share one budget, and one of them can use
-  all of it. The per-key limit does not make a shared address fair.
-- It does not replace a rate limit at a reverse proxy. Behind a reverse proxy,
-  every request has the address of the proxy. Limit the rate at the proxy, and
-  set `peerRateLimit` large enough for the total traffic of the proxy.
-- It is not a distributed limiter. Each server process has its own peer table,
-  and a restart clears the table.
-- It is not a global flood bound. Each address has its own budget. An
-  attacker that sends from more distinct addresses than `maxTrackedPeers` (one
-  host with an IPv6 prefix can) is not limited by this gate, because the table
-  evicts each address before that address sends again.
-- It does not bound the read of the request body. The Node, Bun and Deno
-  adapters read each request body, up to their fixed limit of 10 MiB
-  (`MAX_BODY_BYTES`, 10,485,760 bytes), before the limiter sees the request. A
-  body larger than the server's `maxRequestBytes` (4 MiB by default) is read in
-  full, answered `413`, and spends no peer token.
+- It does not separate clients that share a socket address. Clients behind one NAT gateway or one reverse proxy share one budget, and one of them can use all of it. The per-key limit does not make a shared address fair.
+- It does not replace a rate limit at a reverse proxy. Behind a reverse proxy, every request has the address of the proxy. Limit the rate at the proxy, and set `peerRateLimit` large enough for the total traffic of the proxy.
+- It is not a distributed limiter. Each server process has its own peer table, and a restart clears the table.
+- It is not a global flood bound. Each address has its own budget. An attacker that sends from more distinct addresses than `maxTrackedPeers` (one host with an IPv6 prefix can) is not limited by this gate, because the table evicts each address before that address sends again.
+- It does not bound the read of the request body. The Node, Bun and Deno adapters read each request body, up to their fixed limit of 10 MiB (`MAX_BODY_BYTES`, 10,485,760 bytes), before the limiter sees the request. A body larger than the server's `maxRequestBytes` (4 MiB by default) is read in full, answered `413`, and spends no peer token.
 
-Under [Accepted Risks](#accepted-risks), this limit closes the "No rate
-limiting on sync endpoint" row. The address-rotation and global-flood gaps
-above have their own row, which the maintainer accepted on 2026-11-11.
+Under [Accepted Risks](#accepted-risks), this limit closes the "No rate limiting on sync endpoint" row. The address-rotation and global-flood gaps above have their own row, which the maintainer accepted on 2026-11-11.
 
 ### Key Rotation
 
@@ -283,17 +176,7 @@ await graph.syncWith('http://peer:3000', {
 
 ## Accepted Risks
 
-On 2026-11-08 the maintainer decided in
-[#1032](https://github.com/git-stunts/git-warp/issues/1032) that v21.0.0 does
-not ship until the four risks whose acceptance expired on 2026-08-01 are
-eliminated in code. Each of the four is now closed by a merged remediation;
-the evidence column names the source that holds it, and
-`test/unit/scripts/security-accepted-risks.test.ts` compares the limits that
-each closed row states with the code. Two narrower exposures
-remain from those risks. Each has an open issue. On 2026-11-11 the maintainer
-accepted both at the severity shown. Each acceptance expires on 2027-02-16,
-with reassessment required before v21.0.0 ships if earlier, unless its issue
-closes first.
+On 2026-11-08 the maintainer decided in [#1032](https://github.com/git-stunts/git-warp/issues/1032) that v21.0.0 does not ship until the four risks whose acceptance expired on 2026-08-01 are eliminated in code. Each of the four is now closed by a merged remediation; the evidence column names the source that holds it, and `test/unit/scripts/security-accepted-risks.test.ts` compares the limits that each closed row states with the code. Two narrower exposures remain from those risks. Each has an open issue. On 2026-11-11 the maintainer accepted both at the severity shown. Each acceptance expires on 2027-02-16, with reassessment required before v21.0.0 ships if earlier, unless its issue closes first.
 
 | Risk | Severity | Owner | Status | Expiry | Evidence |
 |---|---|---|---|---|---|
@@ -317,15 +200,9 @@ closes first.
 
 ## Writer Authorization
 
-The built-in sync server supports an optional writer list, `allowedWriters`. A sync
-request carries the frontier of the requester (writer ID to tip SHA), not patches; the
-server sends patches in its response and does not apply patches from a request. The
-server refuses a request whose frontier names a writer ID that is not in the list.
+The built-in sync server supports an optional writer list, `allowedWriters`. A sync request carries the frontier of the requester (writer ID to tip SHA), not patches; the server sends patches in its response and does not apply patches from a request. The server refuses a request whose frontier names a writer ID that is not in the list.
 
-The list does not limit what the server sends. A peer with a valid key that sends an
-empty frontier, or leaves unlisted writers out of its frontier, receives the patches of
-every writer, listed or not. The list is therefore not an access control for reads or for
-writes. To limit who can read a graph, limit who holds its sync keys.
+The list does not limit what the server sends. A peer with a valid key that sends an empty frontier, or leaves unlisted writers out of its frontier, receives the patches of every writer, listed or not. The list is therefore not an access control for reads or for writes. To limit who can read a graph, limit who holds its sync keys.
 
 No package entry point exposes `serve()` in v19.0.0, v20.0.0 or v21.0.0.
 
@@ -345,21 +222,13 @@ await graph.serve({
 
 ### Rules
 
-- Writer ID matching is **case-sensitive**. Each listed ID must match `[A-Za-z0-9._-]+`,
-  have 1–64 characters and not contain `..`
-- A non-empty list requires `auth`; without it `serve()` refuses to start. With `auth`,
-  `serve()` refuses to start if a listed ID is invalid (`E_INVALID_WRITER_ID`) or the list
-  is empty (`E_SYNC_AUTH_EMPTY_ALLOWED_WRITERS`)
+- Writer ID matching is **case-sensitive**. Each listed ID must match `[A-Za-z0-9._-]+`, have 1–64 characters and not contain `..`
+- A non-empty list requires `auth`; without it `serve()` refuses to start. With `auth`, `serve()` refuses to start if a listed ID is invalid (`E_INVALID_WRITER_ID`) or the list is empty (`E_SYNC_AUTH_EMPTY_ALLOWED_WRITERS`)
 - When `allowedWriters` is not set (default), the frontier is not checked
-- When set, a request whose frontier names an unlisted writer receives HTTP 403
-  (`FORBIDDEN_WRITER`) in `enforce` mode. In `log-only` mode the server answers the
-  request and, if the runtime has a logger, logs a warning. Without a logger, and because
-  `serve()` does not expose the metric, `log-only` gives no signal
+- When set, a request whose frontier names an unlisted writer receives HTTP 403 (`FORBIDDEN_WRITER`) in `enforce` mode. In `log-only` mode the server answers the request and, if the runtime has a logger, logs a warning. Without a logger, and because `serve()` does not expose the metric, `log-only` gives no signal
 - A request with an empty frontier names no writer, so this check passes it
-- The sync auth service counts each frontier that fails the check in its
-  `forbiddenWriterRejects` metric, in both modes. `serve()` does not expose this metric
-- Before v21.0.0, `serve()` did not pass `allowedWriters` to the server, so the list had
-  no effect ([#1163](https://github.com/git-stunts/git-warp/issues/1163))
+- The sync auth service counts each frontier that fails the check in its `forbiddenWriterRejects` metric, in both modes. `serve()` does not expose this metric
+- Before v21.0.0, `serve()` did not pass `allowedWriters` to the server, so the list had no effect ([#1163](https://github.com/git-stunts/git-warp/issues/1163))
 
 ## Reporting a Vulnerability
 

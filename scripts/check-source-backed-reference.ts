@@ -2,6 +2,16 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { directExportName } from './direct-export-name.ts';
 const OUTPUT_PATH = 'docs/topics/reference.md';
+const FRONTMATTER = [
+  '---',
+  'title: Source-backed reference',
+  'summary: Generated inventory of package entrypoints, root and subpath exports, CLI commands, and public error classes backed by repository source files.',
+  'type: reference',
+  'visibility: public',
+  'created: 2026-06-25T13:16:05-07:00',
+  'generated_by: node scripts/check-source-backed-reference.ts --write',
+  '---',
+].join('\n');
 class SourceText {
   readonly path: string;
   readonly lines: readonly string[];
@@ -101,19 +111,13 @@ function captureExportEntries(source: SourceText, field: string): readonly Inven
 }
 
 function cleanExportToken(token: string): string {
-  return token
-    .replace(/\/\/.*/, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return token.replace(/\/\/.*/, '').replace(/\s+/g, ' ').trim();
 }
 
 function exportName(token: string): string {
   const cleaned = cleanExportToken(token);
   const alias = /\bas\s+([A-Za-z0-9_]+)/.exec(cleaned);
-  if (alias) {
-    return alias[1] ?? '';
-  }
-  return cleaned.replace(/^type\s+/, '').trim();
+  return alias ? (alias[1] ?? '') : cleaned.replace(/^type\s+/, '').trim();
 }
 
 function collectLineNames(line: string): readonly string[] {
@@ -202,9 +206,7 @@ function codeList(items: readonly InventoryItem[]): string {
 }
 
 function requireLineRef(source: SourceText, needle: string): string {
-  for (let index = 0; index < source.lines.length; index += 1) {
-    if (source.line(index).includes(needle)) { return source.ref(index); }
-  }
+  for (let index = 0; index < source.lines.length; index += 1) { if (source.line(index).includes(needle)) { return source.ref(index); } }
   throw new Error(`${needle} not found in ${source.path}`);
 }
 
@@ -250,11 +252,11 @@ function generate(): string {
   const errors = captureErrorClasses(rootSource);
 
   return `${[
+    FRONTMATTER,
+    '',
     '# Source-backed reference',
     '',
-    'This page is generated from source code. Do not edit the inventories by hand;',
-    'run `node scripts/check-source-backed-reference.ts --write` after changing a',
-    'public API export, CLI command, package entrypoint, or public error class.',
+    'This page is generated from source code. Do not edit the inventories by hand; run `node scripts/check-source-backed-reference.ts --write` after changing a public API export, CLI command, package entrypoint, or public error class.',
     '',
     '## Package entrypoints',
     '',
@@ -273,9 +275,7 @@ function generate(): string {
     '',
     table(['Command', 'Handler', 'Source'], commands.map((item) => [`\`${item.name}\``, `\`${item.detail}\``, `\`${item.source}\``])),
     '',
-    'Structured CLI errors retain `{ error: { code, message, cause? } }`.',
-    'Additive `typedCode`, bounded `causes`, and `truncated` fields preserve typed',
-    'diagnostics without dumping raw metadata. The CLI failure codec owns encoding.',
+    'Structured CLI errors retain `{ error: { code, message, cause? } }`. Additive `typedCode`, bounded `causes`, and `truncated` fields preserve typed diagnostics without dumping raw metadata. The CLI failure codec owns encoding.',
     '',
     `Source: \`${requireLineRef(codecSource, 'const payload =')}\`.`,
     '',

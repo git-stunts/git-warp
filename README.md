@@ -1,3 +1,11 @@
+---
+title: git-warp
+summary: Introduces git-warp, a Git-native runtime for shared causal history, with quick links to installation, core concepts, and public documentation.
+type: explanation
+visibility: public
+created: 2026-01-07T19:47:00-08:00
+---
+
 <div align="center">
   <img alt="git-warp" src="https://github.com/user-attachments/assets/355c82d9-88f1-4477-b9dd-5d8d855598ec" />
 <p><strong>Write intents. Observe lanes. Keep receipts.</strong></p>
@@ -17,8 +25,7 @@
 </a>
 </p>
 
-`git-warp` is a runtime for storing and observing **causal history**. Its
-current durable storage substrate is Git.
+`git-warp` is a runtime for storing and observing **causal history**. Its current durable storage substrate is Git.
 
 Instead of treating a graph as one big in-memory object, `git-warp` treats history as the source of truth. Reads are bounded views over that history, and writes are appended as patches. It is one runtime in the [Continuum](https://github.com/flyingrobots/continuum) stack ([more below](#continuum)).
 
@@ -32,8 +39,7 @@ If that sounds abstract, the short version is:
 
 ## What it does
 
-`git-warp` provides a causal history substrate and read/runtime layer for
-intent-oriented applications.
+`git-warp` provides a causal history substrate and read/runtime layer for intent-oriented applications.
 
 It lets you:
 
@@ -46,37 +52,21 @@ It lets you:
 
 ## Latest release: v20.0.0
 
-`v20.0.0` provides bounded allocation and admission work, restored node and edge
-byte attachments, and a breaking node-property lifecycle interpretation.
+`v20.0.0` provides bounded allocation and admission work, restored node and edge byte attachments, and a breaking node-property lifecycle interpretation.
 
-The Runtime, Lane, Intent, Observer, Observation, Reading and Receipt grammar
-remains. Stage attachment bytes through a Lane, publish supported ordered intents,
-then observe metadata and open cancellable streams. Byte assets do not establish
-recursive graph ownership or a new indexed storage format.
+The Runtime, Lane, Intent, Observer, Observation, Reading and Receipt grammar remains. Stage attachment bytes through a Lane, publish supported ordered intents, then observe metadata and open cancellable streams. Byte assets do not establish recursive graph ownership or a new indexed storage format.
 
-Upgrade all readers and writers together. Node removals now retain a node-wide
-LWW clear independently of surviving concurrent membership; old clients are not
-fenced and can interpret identical history differently. Preserve old receipts and
-hashes with their original interpreter, and rebuild derived checkpoints from
-patches. See [v20 upgrade guidance](docs/migrations/v19/README.md#upgrade-v19-to-v20).
-Authoritative Git history is unchanged by this interpretation upgrade.
+Upgrade all readers and writers together. Node removals now retain a node-wide LWW clear independently of surviving concurrent membership; old clients are not fenced and can interpret identical history differently. Preserve old receipts and hashes with their original interpreter, and rebuild derived checkpoints from patches. See [v20 upgrade guidance](docs/migrations/v19/README.md#upgrade-v19-to-v20). Authoritative Git history is unchanged by this interpretation upgrade.
 
-An omitted `checkpointPolicy` still defaults to `{ every: 64 }`; `null` opts out.
-The Entity surface and its inventory remain an **unofficial, unstable** preview.
-New inline binary properties and atomic writes have explicit refusal budgets;
-attachments use the streaming asset path instead of oversized inline values.
+An omitted `checkpointPolicy` still defaults to `{ every: 64 }`; `null` opts out. The Entity surface and its inventory remain an **unofficial, unstable** preview. New inline binary properties and atomic writes have explicit refusal budgets; attachments use the streaming asset path instead of oversized inline values.
 
-Retained v18 state still requires the safe v18-to-v19 migration before opening.
-The [v19.1.0 architecture and performance witness](https://github.com/git-stunts/git-warp/blob/7b43e330cefd1c15584e2262c4fac571e5893709/docs/topics/v19-1-performance-architecture-witness.md)
-records that historical release, not new v20 measurements. Current changes and
-compatibility are recorded in [CHANGELOG.md](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/CHANGELOG.md).
+Retained v18 state still requires the safe v18-to-v19 migration before opening. The [v19.1.0 architecture and performance witness](https://github.com/git-stunts/git-warp/blob/7b43e330cefd1c15584e2262c4fac571e5893709/docs/topics/v19-1-performance-architecture-witness.md) records that historical release, not new v20 measurements. Current changes and compatibility are recorded in [CHANGELOG.md](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/CHANGELOG.md).
 
 ## Quick install
 
 ### Native application use
 
-Use Node.js 22 or newer and make Git available on `PATH`. Install the published
-package in your application, then check its local CLI:
+Use Node.js 22 or newer and make Git available on `PATH`. Install the published package in your application, then check its local CLI:
 
 ```bash
 node --version
@@ -85,11 +75,7 @@ npm install @git-stunts/git-warp
 npx --no-install git-warp --help
 ```
 
-The package is ESM. Import `Runtime` from `@git-stunts/git-warp`; advanced
-builders have the supported `@git-stunts/git-warp/advanced` export. A registry
-install supplies the published version, not unreleased capabilities described
-by a newer source checkout. Before opening retained v18 data, follow the
-migration requirement below.
+The package is ESM. Import `Runtime` from `@git-stunts/git-warp`; advanced builders have the supported `@git-stunts/git-warp/advanced` export. A registry install supplies the published version, not unreleased capabilities described by a newer source checkout. Before opening retained v18 data, follow the migration requirement below.
 
 ### Docker from source
 
@@ -102,68 +88,38 @@ docker build --file docker/Dockerfile.node22-slim --tag git-warp:local .
 docker run --rm --init git-warp:local git-warp --help
 ```
 
-The image copies source and creates its own Git repository; these commands do
-not mount a host repository. This runs checkout code, not a published image or
-a registry-release verification. Data created in the disposable container is
-removed with it; use the native application path for your persistent repository.
+The image copies source and creates its own Git repository; these commands do not mount a host repository. This runs checkout code, not a published image or a registry-release verification. Data created in the disposable container is removed with it; use the native application path for your persistent repository.
 
 ### Contributor setup and tests
 
-Source development uses a current Node.js 22 release (at least 22.18), npm 10,
-Git and Docker. The source scripts depend on Node's
-[default TypeScript execution](https://nodejs.org/en/blog/release/v22.18.0).
-In your clone:
+Source development uses a current Node.js 22 release (at least 22.18), npm 10, Git and Docker. The source scripts depend on Node's [default TypeScript execution](https://nodejs.org/en/blog/release/v22.18.0). In your clone:
 
 ```bash
 npm ci
 npm run test:local
 ```
 
-`npm ci` runs the source `prepare` script, which installs the reviewed
-trailer-codec declarations after validating package identity, version and payload
-content, then sets up Git hooks. Failed declaration writes never publish partial declarations;
-repeats preserve identical declarations and refuse conflicting files. Cleanup
-failures are reported, while a complete file already published remains usable on
-retry. Hook setup can change the enclosing repository's local
-`core.hooksPath` to `scripts/hooks`; linked worktrees share that local setting.
-It preserves existing custom/global/worktree overrides and migrates recognized
-legacy local paths. Run it only in the intended source clone, not from an
-installed dependency inside an application repository. Package use does not
-require manually running `npm run setup:hooks`.
+`npm ci` runs the source `prepare` script, which installs the reviewed trailer-codec declarations after validating package identity, version and payload content, then sets up Git hooks. Failed declaration writes never publish partial declarations; repeats preserve identical declarations and refuse conflicting files. Cleanup failures are reported, while a complete file already published remains usable on retry. Hook setup can change the enclosing repository's local `core.hooksPath` to `scripts/hooks`; linked worktrees share that local setting. It preserves existing custom/global/worktree overrides and migrates recognized legacy local paths. Run it only in the intended source clone, not from an installed dependency inside an application repository. Package use does not require manually running `npm run setup:hooks`.
 
-Contributor tests, benchmarks, smoke tests and coverage execute in COPY-based
-Docker containers. The npm test commands arrange this isolation; do not invoke
-test runners directly on the host or mount host Git repositories into test
-containers. For installed-package acceptance from source, run
-`bash scripts/run-in-docker.sh bash scripts/smoke-packed-artifact.sh`.
+Contributor tests, benchmarks, smoke tests and coverage execute in COPY-based Docker containers. The npm test commands arrange this isolation; do not invoke test runners directly on the host or mount host Git repositories into test containers. For installed-package acceptance from source, run `bash scripts/run-in-docker.sh bash scripts/smoke-packed-artifact.sh`.
 
-The COPY-based runner stages its build context from Git's indexed paths using
-working-tree bytes. Stage new files before testing them; unstaged edits to
-tracked files are included. Untracked files and locally excluded logs are
-omitted. A failed Git inventory or a symlinked parent directory refuses the run
-before Docker starts. Direct Compose invocations retain their own contexts.
+The COPY-based runner stages its build context from Git's indexed paths using working-tree bytes. Stage new files before testing them; unstaged edits to tracked files are included. Untracked files and locally excluded logs are omitted. A failed Git inventory or a symlinked parent directory refuses the run before Docker starts. Direct Compose invocations retain their own contexts.
 
-For a run with no network at all, use the hermetic service. It mounts no host
-path, and its image build fails if any repository in the image has a Git remote:
+For a run with no network at all, use the hermetic service. It mounts no host path, and its image build fails if any repository in the image has a Git remote:
 
 ```bash
 docker compose -f docker/docker-compose.hermetic.yml run --build --rm test \
   npx vitest run test/unit/scripts/docker-source-context.test.ts
 ```
 
-Its default context is the checkout root, filtered only by `.dockerignore`. Set
-`GIT_WARP_DOCKER_CONTEXT` to a copy of the tracked files to leave untracked
-files out of the image as well.
+Its default context is the checkout root, filtered only by `.dockerignore`. Set `GIT_WARP_DOCKER_CONTEXT` to a copy of the tracked files to leave untracked files out of the image as well.
 
 ## v19 First-Use API
 
-Application code enters through one production composition root. Wesley-generated
-domain modules provide the validated intents and observers for an application.
+Application code enters through one production composition root. Wesley-generated domain modules provide the validated intents and observers for an application.
 
 > [!IMPORTANT]
-> A repository with retained v18 state must be migrated before any v19 process
-> opens it. Stop every v18 writer, back up the repository, install v19 without
-> starting the application, and run the confirmed migration:
+> A repository with retained v18 state must be migrated before any v19 process opens it. Stop every v18 writer, back up the repository, install v19 without starting the application, and run the confirmed migration:
 >
 > <!-- v18-to-v19-cli: example promote literal -->
 > ```bash
@@ -172,14 +128,7 @@ domain modules provide the validated intents and observers for an application.
 >   --graph <graph-name>
 > ```
 >
-> The command discovers graph namespaces, previews capacity and mutations, and
-> asks for confirmation before completing its scratch proof and guarded
-> promotion in one pass. Use `--dry-run` only for a disposable rehearsal; a
-> later migration must repeat that work. v19 fails closed with
-> `E_SUBSTRATE_MIGRATION_REQUIRED` until promotion succeeds. Keep the additive
-> recovery refs until application reads, writes, and backups are independently
-> verified. See the
-> [complete v19 migration guide](docs/migrations/v19/).
+> The command discovers graph namespaces, previews capacity and mutations, and asks for confirmation before completing its scratch proof and guarded promotion in one pass. Use `--dry-run` only for a disposable rehearsal; a later migration must repeat that work. v19 fails closed with `E_SUBSTRATE_MIGRATION_REQUIRED` until promotion succeeds. Keep the additive recovery refs until application reads, writes, and backups are independently verified. See the [complete v19 migration guide](docs/migrations/v19/).
 
 ```typescript
 import { GitStorage, RetainedWriteReceipt, Runtime, Warp, WarpAddress } from '@git-stunts/git-warp';
@@ -216,35 +165,22 @@ if (observeReceipt.status !== 'completed') {
 await runtime.close();
 ```
 
-`Runtime.close()` releases local resources only. It does not delete lanes,
-rewrite history, or change retention anchors.
+`Runtime.close()` releases local resources only. It does not delete lanes, rewrite history, or change retention anchors.
 
-The v18 graph-first API is not exported in v19. Migrate uses of
-`openWarpWorldline()`, `openWarpGraph()`, `WarpApp`, `WarpCore`,
-`GitGraphAdapter`, patch builders, and graph operation creators before
-upgrading.
+The v18 graph-first API is not exported in v19. Migrate uses of `openWarpWorldline()`, `openWarpGraph()`, `WarpApp`, `WarpCore`, `GitGraphAdapter`, patch builders, and graph operation creators before upgrading.
 
 ### Bounded Reads
 
-The v19 public API names reusable bounded questions as observers. Formal
-coordinate and optic access lives under `advanced`; receipt inspection lives
-under `diagnostics`. Support-plan and host machinery stay behind the runtime.
+The v19 public API names reusable bounded questions as observers. Formal coordinate and optic access lives under `advanced`; receipt inspection lives under `diagnostics`. Support-plan and host machinery stay behind the runtime.
 
 - An **observer** is a reusable bounded execution plan.
-- An **observation** is one execution that streams readings and leaves a
-  receipt.
+- An **observation** is one execution that streams readings and leaves a receipt.
 - A **reading** is one bounded value emitted by an observation.
-- An **optic** is the formal execution shape used by expert and proof-oriented
-  surfaces.
-- A **coordinate** is formal evidence position; first-use code should see
-  `tick` and receipt handles before coordinate machinery.
-- Missing support should produce an honest receipt status, not a silent
-  whole-history materialization.
+- An **optic** is the formal execution shape used by expert and proof-oriented surfaces.
+- A **coordinate** is formal evidence position; first-use code should see `tick` and receipt handles before coordinate machinery.
+- Missing support should produce an honest receipt status, not a silent whole-history materialization.
 
-Prepare a missing bounded basis with
-`git warp repair --lane <name> --action materialization`. Inspect the local
-Runtime boundary with `git warp doctor --lane <name>`; physical cache repair
-remains owned by git-cas.
+Prepare a missing bounded basis with `git warp repair --lane <name> --action materialization`. Inspect the local Runtime boundary with `git warp doctor --lane <name>`; physical cache repair remains owned by git-cas.
 
 <details>
 <summary><h4>For the Nerds™: Optics</h4></summary>
@@ -263,14 +199,9 @@ remains owned by git-cas.
 
 ### Bounded reads in practice
 
-The root API executes bounded observers and reports the support actually used
-through readings and receipts. The removed `openWarpGraph()` and
-`openWarpWorldline()` paths are migration source material, not a second
-application API.
+The root API executes bounded observers and reports the support actually used through readings and receipts. The removed `openWarpGraph()` and `openWarpWorldline()` paths are migration source material, not a second application API.
 
-See the [v19 API vocabulary checkpoint](https://github.com/git-stunts/git-warp/tree/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/api), the
-[v19 migration guide](docs/migrations/v19/), and
-[Optic reads](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/optic-reads.md) for the model.
+See the [v19 API vocabulary checkpoint](https://github.com/git-stunts/git-warp/tree/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/api), the [v19 migration guide](docs/migrations/v19/), and [Optic reads](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/optic-reads.md) for the model.
 
 ## Core ideas
 
@@ -338,10 +269,7 @@ mindmap
 | **WarpStateCache**                   | shipped    | The owning system for persisted and in-memory snapshot reuse.                                                                        |
 | **Checkpoint**                       | transition | A pinned snapshot protected from ordinary eviction.                                                                                  |
 
-The topic pages own the current explanations for these nouns. Exact API, CLI,
-schema, and error inventories should be generated or coverage-checked rather
-than maintained as long-form prose; see the generated
-[source-backed reference](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/reference.md).
+The topic pages own the current explanations for these nouns. Exact API, CLI, schema, and error inventories should be generated or coverage-checked rather than maintained as long-form prose; see the generated [source-backed reference](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/reference.md).
 
 > `Optic` is now a reified runtime noun for the public read path. The fluent API lowers into a frozen `Optic` value before execution; see [Optic reads](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/optic-reads.md).
 
@@ -349,17 +277,12 @@ than maintained as long-form prose; see the generated
 
 ### Deterministic and offline-first
 
-Writers can make independent changes without a central coordinator. Admission
-first classifies how their histories meet: direct extension, lawful plurality,
-exclusive conflict, or obstruction. For the same admitted patch set and law,
-deterministic reducers produce the same visible result.
+Writers can make independent changes without a central coordinator. Admission first classifies how their histories meet: direct extension, lawful plurality, exclusive conflict, or obstruction. For the same admitted patch set and law, deterministic reducers produce the same visible result.
 
 <details>
 <summary><h4>For the Nerds™ — CRDT join is a domain law</h4></summary>
 
-> When a domain defines a **join-semilattice** $(L, \sqcup)$, its lawful
-> settlement reducer has a least upper bound for each pair in that domain. The
-> join remains idempotent, commutative, and associative:
+> When a domain defines a **join-semilattice** $(L, \sqcup)$, its lawful settlement reducer has a least upper bound for each pair in that domain. The join remains idempotent, commutative, and associative:
 >
 > $$x \sqcup x = x \qquad x \sqcup y = y \sqcup x \qquad (x \sqcup y) \sqcup z = x \sqcup (y \sqcup z)$$
 >
@@ -369,12 +292,7 @@ deterministic reducers produce the same visible result.
 > - **associativity** ⇒ they can batch them however the network delivers them,
 > - **idempotence** ⇒ re-delivering the same patch is harmless.
 >
-> Git-warp does not require every pair of concurrent histories to have such a
-> join. It first classifies admission as **derived**, **plural**, **conflict**,
-> or **obstruction**. A settlement law may use a CRDT join for lawful plural
-> histories; another law may preserve plurality or require explicit conflict
-> resolution. Automatic merge is a policy with algebraic obligations, not a
-> universal property of all causal history.
+> Git-warp does not require every pair of concurrent histories to have such a join. It first classifies admission as **derived**, **plural**, **conflict**, or **obstruction**. A settlement law may use a CRDT join for lawful plural histories; another law may preserve plurality or require explicit conflict resolution. Automatic merge is a policy with algebraic obligations, not a universal property of all causal history.
 
 </details>
 
@@ -411,14 +329,7 @@ The broader worldline-wide direction is still narrower than the doctrine: live s
 
 ## API surface
 
-Applications write through the root `Warp` value and read node presence and
-properties through `Optic(warp.forObserver(observer))`. Generated Observers keep
-the `Runtime` read path until the rest of [#1052](https://github.com/git-stunts/git-warp/issues/1052) lands
-([#1048](https://github.com/git-stunts/git-warp/issues/1048)). Generated SDKs
-provide domain-specific intents and observers; lanes stream readings and leave
-receipts. The v18 `openWarpWorldline()` and `openWarpGraph()` package entry
-points are removed. Operator code uses explicit diagnostic APIs instead of a
-graph-first compatibility bag.
+Applications write through the root `Warp` value and read node presence and properties through `Optic(warp.forObserver(observer))`. Generated Observers keep the `Runtime` read path until the rest of [#1052](https://github.com/git-stunts/git-warp/issues/1052) lands ([#1048](https://github.com/git-stunts/git-warp/issues/1048)). Generated SDKs provide domain-specific intents and observers; lanes stream readings and leave receipts. The v18 `openWarpWorldline()` and `openWarpGraph()` package entry points are removed. Operator code uses explicit diagnostic APIs instead of a graph-first compatibility bag.
 
 ## Architectural moments
 
@@ -431,8 +342,7 @@ Internally, the runtime still has four architectural moments:
 | Revelation | `query`, `subscriptions`, `provenance` | Exposes admitted truth under bounded rights            |
 | Governance | `sync`                                 | Transports and admits remote suffixes                  |
 
-Deprecated migration code may still encounter the old graph-first names for
-these moments. Do not introduce those names in new root-level application code.
+Deprecated migration code may still encounter the old graph-first names for these moments. Do not introduce those names in new root-level application code.
 
 ## Why Git
 
@@ -486,14 +396,7 @@ In the stack, **git-warp and Echo own runtime truth**, while Continuum owns the 
 
 ## Runtime posture
 
-The v19 migration guide records removed graph-first names, worldline reads,
-coordinates, reified optics, and observer apertures for migration context. They
-are not package-level application paths. `GitWarpWitnessedSuffixAdmissionShell`
-is a transition runtime envelope, not proof of live network exchange. Native
-Continuum witnesshood, remote optic transport, common-basis braid validation,
-live Echo/git-warp suffix exchange, support-fragment cache storage, and
-plan-driven fragment execution remain outside the first-use shipped path unless
-their own docs say otherwise.
+The v19 migration guide records removed graph-first names, worldline reads, coordinates, reified optics, and observer apertures for migration context. They are not package-level application paths. `GitWarpWitnessedSuffixAdmissionShell` is a transition runtime envelope, not proof of live network exchange. Native Continuum witnesshood, remote optic transport, common-basis braid validation, live Echo/git-warp suffix exchange, support-fragment cache storage, and plan-driven fragment execution remain outside the first-use shipped path unless their own docs say otherwise.
 
 ## Documentation
 
@@ -518,13 +421,9 @@ It is deliberately "weird": optimized for offline-first, multi-writer, provenanc
 
 ### How does it differ from a normal CRDT or graph database?
 
-It is a causal-history runtime that can host CRDT reducers where the domain law
-admits an automatic join. It adds bounded reads, explicit admission,
-provenance, plurality, conflict, and obstruction rather than assuming every
-concurrent pair must merge.
+It is a causal-history runtime that can host CRDT reducers where the domain law admits an automatic join. It adds bounded reads, explicit admission, provenance, plurality, conflict, and obstruction rather than assuming every concurrent pair must merge.
 
-Git supplies durable transport and content addressing. Optics and coordinates
-keep reads scoped instead of materializing the entire graph.
+Git supplies durable transport and content addressing. Optics and coordinates keep reads scoped instead of materializing the entire graph.
 
 ### What does the data model look like?
 
@@ -532,16 +431,11 @@ keep reads scoped instead of materializing the entire graph.
 
 ### Can multiple people/agents write at the same time?
 
-Yes — independently, even fully offline. Admission classifies concurrent
-histories deterministically. Non-interfering histories may remain plural or be
-settled by a domain law; exclusive conflicts require resolution, and
-obstructions do not enter history. No global lock is required.
+Yes — independently, even fully offline. Admission classifies concurrent histories deterministically. Non-interfering histories may remain plural or be settled by a domain law; exclusive conflicts require resolution, and obstructions do not enter history. No global lock is required.
 
 ### How do I install and set it up?
 
-Start with [Quick install](#quick-install) for native package use, a disposable
-Docker CLI, and isolated contributor tests. Full application setup:
-[Getting started](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/getting-started.md).
+Start with [Quick install](#quick-install) for native package use, a disposable Docker CLI, and isolated contributor tests. Full application setup: [Getting started](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/topics/getting-started.md).
 
 ### How does syncing work?
 
@@ -557,13 +451,7 @@ Check [CHANGELOG.md](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320d
 
 ### What about performance and scale?
 
-The exact merged-main v19 release gate measured its representative migrated-v18
-retained scan at 31.1–32.1% lower wall time, 20.0–21.3% lower operation CPU,
-and 46.6% fewer Git commands than v18.2.1. A separate 256 MiB logical Observer
-stream completes under a 64 MiB old-space cap. These are bounded workload
-contracts, not a claim that every repository or query has the same speedup. For
-high-frequency real-time execution, use
-**[Echo](https://github.com/flyingrobots/echo)**.
+The exact merged-main v19 release gate measured its representative migrated-v18 retained scan at 31.1–32.1% lower wall time, 20.0–21.3% lower operation CPU, and 46.6% fewer Git commands than v18.2.1. A separate 256 MiB logical Observer stream completes under a 64 MiB old-space cap. These are bounded workload contracts, not a claim that every repository or query has the same speedup. For high-frequency real-time execution, use **[Echo](https://github.com/flyingrobots/echo)**.
 
 ### How does it relate to Echo and Continuum?
 
@@ -591,8 +479,7 @@ Yes. Graph history lives under WARP refs such as `refs/warp/<graph>/writers/<wri
 
 ## License
 
-[Apache-2.0](./LICENSE)
-Copyright © 2026 James Ross • [FlyingRobots](https://github.com/flyingrobots)
+[Apache-2.0](./LICENSE) Copyright © 2026 James Ross • [FlyingRobots](https://github.com/flyingrobots)
 
 ---
 
@@ -602,15 +489,4 @@ Copyright © 2026 James Ross • [FlyingRobots](https://github.com/flyingrobots)
 
 ### Unreleased lifecycle compatibility
 
-The next major lifecycle contract separates observed-remove node membership
-from node-wide LWW property clearing. A qualifying removal permanently hides
-registers ordered before its clear EventId, including unobserved concurrent
-writes; adding the node asserts membership without restoring cleared contents.
-Readings and observation receipts identify `observed-remove/node-lww-clear`.
-Upgrade interpreters together and rebuild derived checkpoints from patches;
-identical Git history does not imply identical readings across this change.
-Property reclamation retains clear and membership evidence; neither GC nor
-checkpoint creation retires membership tombstones. Total metadata remains
-unbounded. Reopened public writers automatically capture a bounded journal
-observation for node removal and restore their persisted addition counter.
-Requests outside the bounded profile refuse without whole-graph fallback.
+The next major lifecycle contract separates observed-remove node membership from node-wide LWW property clearing. A qualifying removal permanently hides registers ordered before its clear EventId, including unobserved concurrent writes; adding the node asserts membership without restoring cleared contents. Readings and observation receipts identify `observed-remove/node-lww-clear`. Upgrade interpreters together and rebuild derived checkpoints from patches; identical Git history does not imply identical readings across this change. Property reclamation retains clear and membership evidence; neither GC nor checkpoint creation retires membership tombstones. Total metadata remains unbounded. Reopened public writers automatically capture a bounded journal observation for node removal and restore their persisted addition counter. Requests outside the bounded profile refuse without whole-graph fallback.

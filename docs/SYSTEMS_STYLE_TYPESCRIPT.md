@@ -1,10 +1,18 @@
+---
+title: Systems-Style TypeScript
+summary: Explains the systems-style TypeScript doctrine where runtime-backed domain models, boundary validation, and hexagonal isolation outrank static types.
+type: explanation
+visibility: public
+created: 2026-04-08T10:19:30-07:00
+---
+
 # Systems-Style TypeScript
 
 **How to write TypeScript infrastructure that lasts.**
 
 This is the engineering standard for **`git-stunts`** and all **`flyingrobots`** repositories. It is **not** a conventional style guide about semicolons, quotes, or formatting trivia. It is a doctrine for writing TypeScript infrastructure code that remains honest under execution, replay, migration, debugging, replication, failure, and time.
 
-### Rule 0: Runtime Truth Wins
+## Rule 0: Runtime Truth Wins
 
 When the program is running, one question matters above all others:
 
@@ -16,12 +24,9 @@ Trusted domain values must be created through runtime construction, parsing, or 
 
 This rule outranks type annotations, build steps, editor hints, compile-time tooling, team folklore, and "but the compiler said it was fine."
 
-Rule 0 is not inspirational prose. It is a merge standard. If runtime
-behavior, tests, types, and docs disagree, fix the runtime model first and
-then repair the witnesses around it. Types, tests, and docs are supporting
-evidence. They are not the source of truth.
+Rule 0 is not inspirational prose. It is a merge standard. If runtime behavior, tests, types, and docs disagree, fix the runtime model first and then repair the witnesses around it. Types, tests, and docs are supporting evidence. They are not the source of truth.
 
-### What This Means in Practice
+## What This Means in Practice
 
 Infrastructure cannot afford fake contracts:
 
@@ -33,11 +38,11 @@ Infrastructure cannot afford fake contracts:
 
 These tools are useful. None of them outrank the runtime.
 
-### Why It Matters Here
+## Why It Matters Here
 
 Infrastructure code touches persistence, replication, cryptographic verification, conflict resolution, deterministic replay, failure handling, system boundaries, long-lived state, version migration, and auditability. This is not view-layer glue. Mushy assumptions here turn into real bugs with long half-lives.
 
-### The Hierarchy of Truth
+## The Hierarchy of Truth
 
 When layers disagree, authority flows in this order:
 
@@ -50,7 +55,7 @@ When layers disagree, authority flows in this order:
 
 TypeScript is now position 4, not position 6. It has earned its seat — but it still answers to the runtime, not the other way around.
 
-### Scope
+## Scope
 
 This standard is optimized for:
 
@@ -61,26 +66,21 @@ This standard is optimized for:
 - TypeScript-first repositories
 - Code that must be teachable, legible, and publishable
 
-### Language Policy
+## Language Policy
 
-#### TypeScript Is the Language
+### TypeScript Is the Language
 
 TypeScript is chosen deliberately. The type system catches real bugs at authoring time, IDEs provide first-class navigation and refactoring, and the ecosystem expects it. These are engineering advantages, not cosmetic ones.
 
 What this standard rejects is treating the type system as the **source** of truth. Types document the runtime model. They do not replace it. A type that says `string` while the runtime holds `undefined` is a lie — and the type is the liar.
 
-#### The Type System Serves the Runtime
+### The Type System Serves the Runtime
 
 Every type annotation must reflect a runtime reality. If a class validates its constructor arguments, the type signature matches what survives validation — not what the caller might pass. If a function throws on invalid input, the parameter type reflects the valid domain, not `unknown` with a prayer.
 
 **No `any`. Ever.** Not in source, not in tests, not in type assertions, not hidden behind generics. `any` is a hole in the type system that propagates silently. It is banned without exception.
 
-**No `unknown` outside adapter-owned boundary parser implementations.** At raw
-system boundaries (JSON.parse, external APIs, wire protocols), untrusted data
-enters through an adapter parser that produces a concrete type or fails with a
-typed error. The parser is the boundary. `unknown` is allowed only long enough
-for adapter-local parser code to prove the concrete transport or domain type.
-It never reaches core behavior, named boundary readers, or public APIs.
+**No `unknown` outside adapter-owned boundary parser implementations.** At raw system boundaries (JSON.parse, external APIs, wire protocols), untrusted data enters through an adapter parser that produces a concrete type or fails with a typed error. The parser is the boundary. `unknown` is allowed only long enough for adapter-local parser code to prove the concrete transport or domain type. It never reaches core behavior, named boundary readers, or public APIs.
 
 ```typescript
 // The boundary parser. This is the ONLY place raw data is touched.
@@ -104,7 +104,7 @@ if (typeof value !== 'string') { throw new InvalidBoundaryValue('expected string
 const id = value; // compiler knows it's string
 ```
 
-#### Escape Hatch: Rust via WebAssembly
+### Escape Hatch: Rust via WebAssembly
 
 When TypeScript is insufficient — tight CPU-bound loops, memory-sensitive systems, unsafe parsing of hostile binary inputs, cryptographic kernels — use Rust.
 
@@ -115,9 +115,9 @@ When TypeScript is insufficient — tight CPU-bound loops, memory-sensitive syst
 | Host adapters                | TypeScript     | Node, Deno, browser — behind ports       |
 | Orchestration                | TypeScript     | Glue between cores and hosts             |
 
-### Architecture
+## Architecture
 
-#### Browser-First Portability
+### Browser-First Portability
 
 The browser is the most universal deployment platform and the ultimate portability test. Core logic prefers web-platform-friendly primitives:
 
@@ -132,7 +132,7 @@ const buf = Buffer.from(text, 'utf8');
 const resolved = require('path').resolve(p);
 ```
 
-#### Hexagonal Architecture Is Mandatory
+### Hexagonal Architecture Is Mandatory
 
 Core domain logic must never depend directly on Node globals, filesystem APIs, `process`, `Buffer`, or host-specific calls. Those belong behind adapter ports.
 
@@ -165,15 +165,11 @@ class NodeFsStorageAdapter implements StoragePort {
 }
 ```
 
-#### Dependency Injection Is Mandatory
+### Dependency Injection Is Mandatory
 
-Core dependencies enter through constructors or explicit method parameters.
-No domain object may reach sideways for a global service, singleton,
-service locator, ambient process state, host API, or concrete adapter.
+Core dependencies enter through constructors or explicit method parameters. No domain object may reach sideways for a global service, singleton, service locator, ambient process state, host API, or concrete adapter.
 
-This rule does **not** ban `new` in core. Core may construct domain value
-objects, entities, outcomes, errors, cursors, coordinates, CRDT records, and
-other runtime model objects. That is how runtime truth is established.
+This rule does **not** ban `new` in core. Core may construct domain value objects, entities, outcomes, errors, cursors, coordinates, CRDT records, and other runtime model objects. That is how runtime truth is established.
 
 What core may not construct is a concrete host capability:
 
@@ -183,30 +179,19 @@ What core may not construct is a concrete host capability:
 - no concrete persistence implementation
 - no codec with host side effects
 
-Those capabilities are ports. Adapters implement the ports. Core receives the
-ports and owns only the domain behavior.
+Those capabilities are ports. Adapters implement the ports. Core receives the ports and owns only the domain behavior.
 
-#### Encoding and Decoding Stay at Boundaries
+### Encoding and Decoding Stay at Boundaries
 
-Serialization, deserialization, and codec work happen in adapters, codec
-ports, or named boundary reader modules. After decoding, values must be
-validated and converted into runtime-backed domain objects before behavioral
-domain logic branches on them.
+Serialization, deserialization, and codec work happen in adapters, codec ports, or named boundary reader modules. After decoding, values must be validated and converted into runtime-backed domain objects before behavioral domain logic branches on them.
 
-Decoded DTOs may cross a boundary only as transport shapes. They do not get to
-masquerade as domain concepts. A parser or boundary reader has one job: turn
-untrusted bytes and shapes into validated runtime values, or fail with a typed
-error.
+Decoded DTOs may cross a boundary only as transport shapes. They do not get to masquerade as domain concepts. A parser or boundary reader has one job: turn untrusted bytes and shapes into validated runtime values, or fail with a typed error.
 
-### The Object Model
+## The Object Model
 
 Systems-style TypeScript organizes code around four categories of **runtime-backed** objects:
 
-Prefer classes with constructors for domain concepts. The lighter
-`Interface + Factory + Brand` pattern is discouraged for domain modeling
-because it leaves too much trust in erased structural types. It is allowed
-only for pure transport DTOs, deliberately hot-path primitives, or cases where
-structural typing is itself the intended contract.
+Prefer classes with constructors for domain concepts. The lighter `Interface + Factory + Brand` pattern is discouraged for domain modeling because it leaves too much trust in erased structural types. It is allowed only for pure transport DTOs, deliberately hot-path primitives, or cases where structural typing is itself the intended contract.
 
 **Value Objects** — Meaningful domain values with invariants
 
@@ -298,12 +283,11 @@ if (err instanceof InvalidObjectId) { /* ... */ }
 if (err.message.includes('invalid')) { /* message parsing is not a contract */ }
 ```
 
-### Principles
+## Principles
 
 These are the load-bearing architectural commitments. Violating any of these is a design-level issue.
 
-**P1: Domain Concepts Require Runtime-Backed Forms**
-If a concept has invariants, identity, or behavior, it must have a runtime-backed representation — a class. An interface or type alias is insufficient.
+**P1: Domain Concepts Require Runtime-Backed Forms** If a concept has invariants, identity, or behavior, it must have a runtime-backed representation — a class. An interface or type alias is insufficient.
 
 ```typescript
 // Shape trust — nothing enforces this at runtime
@@ -322,8 +306,7 @@ class EventId {
 }
 ```
 
-**P2: Validation Happens at Boundaries and Construction Points**
-Untrusted input becomes trusted data only through constructors or dedicated parse methods. Constructors establish invariants; they perform no I/O or async work.
+**P2: Validation Happens at Boundaries and Construction Points** Untrusted input becomes trusted data only through constructors or dedicated parse methods. Constructors establish invariants; they perform no I/O or async work.
 
 ```typescript
 // Boundary: raw bytes → validated domain object
@@ -332,8 +315,7 @@ const parsed = EventIdSchema.parse(decoded);
 const eventId = new EventId(parsed.writerId, parsed.lamport);
 ```
 
-**P3: Behavior Belongs on the Type That Owns It**
-Avoid switching on `kind`/`type` tags. Put behavior on the owning type.
+**P3: Behavior Belongs on the Type That Owns It** Avoid switching on `kind`/`type` tags. Put behavior on the owning type.
 
 ```typescript
 // External switch on tags
@@ -354,24 +336,17 @@ class OpSuperseded {
 }
 ```
 
-**P4: Schemas Belong at Boundaries, Not in the Core**
-Use schemas (e.g., Zod) to reject malformed input at the edge. Domain types own behavior and invariants inside the boundary.
+**P4: Schemas Belong at Boundaries, Not in the Core** Use schemas (e.g., Zod) to reject malformed input at the edge. Domain types own behavior and invariants inside the boundary.
 
-**P5: Serialization Is the Codec's Problem**
-The byte layer (CBOR/JSON/etc.) stays separate from the meaning layer. Domain types do not know how they are encoded.
+**P5: Serialization Is the Codec's Problem** The byte layer (CBOR/JSON/etc.) stays separate from the meaning layer. Domain types do not know how they are encoded.
 
-**P6: Single Source of Truth**
-The runtime model is the source. TypeScript types reflect it. Tests prove it. Documentation explains it. Nothing duplicates it.
+**P6: Single Source of Truth** The runtime model is the source. TypeScript types reflect it. Tests prove it. Documentation explains it. Nothing duplicates it.
 
-**P7: Runtime Dispatch Over Tag Switching**
-Inside a coherent runtime, `instanceof` is the correct dispatch mechanism.
+**P7: Runtime Dispatch Over Tag Switching** Inside a coherent runtime, `instanceof` is the correct dispatch mechanism.
 
-**Cross-realm note:** `instanceof` breaks across realm boundaries (iframes,
-web workers, multiple module instances). When values cross realms, normalize
-them at an adapter or boundary reader and construct validated domain objects in
-the current realm before core logic uses them.
+**Cross-realm note:** `instanceof` breaks across realm boundaries (iframes, web workers, multiple module instances). When values cross realms, normalize them at an adapter or boundary reader and construct validated domain objects in the current realm before core logic uses them.
 
-### Practices
+## Practices
 
 These are concrete coding disciplines. Most are linter-enforceable. Violations should fail CI.
 
@@ -408,7 +383,7 @@ class NodeAdd extends Op { /* ... */ }
 class NodeRemove extends Op { /* ... */ }
 ```
 
-### Tooling Discipline
+## Tooling Discipline
 
 **Lint is law.**
 
@@ -438,7 +413,7 @@ class NodeRemove extends Op { /* ... */ }
 
 The `no-unsafe-*` rules that were disabled in the JSDoc JS era are **re-enabled**. In TypeScript, they catch real bugs.
 
-### The Anti-Shape-Soup Doctrine
+## The Anti-Shape-Soup Doctrine
 
 Most bad TypeScript infrastructure stems from weak modeling. The discipline is:
 
@@ -452,15 +427,14 @@ Most bad TypeScript infrastructure stems from weak modeling. The discipline is:
 8. Type the runtime — TypeScript documents what actually exists.
 9. Test the truth — executable specification, not wishful coverage.
 
-### Review Checklist
+## Review Checklist
 
 Before merging, ask:
 
 - What is actually true at runtime, and which runtime object proves it?
 - Does this follow hexagonal architecture?
 - Are concrete dependencies injected rather than constructed in core?
-- Is encoding or decoding restricted to adapters, codec ports, or named
-  boundary readers?
+- Is encoding or decoding restricted to adapters, codec ports, or named boundary readers?
 - Is this a real domain concept? Where is its runtime-backed class?
 - Are there any `any`, `unknown`, or `as` in the diff?
 - Does construction establish trust?

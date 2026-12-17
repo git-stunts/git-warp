@@ -40,8 +40,7 @@ The review verified:
   }
   const lamport = Math.max(ownCandidate, observation.maxLamport() + 1);
   ```
-  If `ownCandidate === Number.MAX_SAFE_INTEGER`, this check passes and `this.lamport` becomes `Number.MAX_SAFE_INTEGER`. In `src/domain/types/Patch.ts:192`, `Number.isSafeInteger(Number.MAX_SAFE_INTEGER)` is true, allowing the patch to be constructed and committed.
-  However, in `src/domain/types/ObservedWriterHead.ts:35`:
+  If `ownCandidate === Number.MAX_SAFE_INTEGER`, this check passes and `this.lamport` becomes `Number.MAX_SAFE_INTEGER`. In `src/domain/types/Patch.ts:192`, `Number.isSafeInteger(Number.MAX_SAFE_INTEGER)` is true, allowing the patch to be constructed and committed. However, in `src/domain/types/ObservedWriterHead.ts:35`:
   ```ts
   if (!Number.isSafeInteger(lamport) || lamport < 0 || lamport >= Number.MAX_SAFE_INTEGER) {
     throw new InvalidWriteObservationError('Observed patch clock cannot be safely advanced');
@@ -181,10 +180,8 @@ The review verified:
 
 ═══ ⋆★⋆ Progress Report ⋆★⋆ ═══
 
-Issue 957 Observed-Lamport Code Review
-[████████████████████] 100% (1/1 slices)
+Issue 957 Observed-Lamport Code Review [████████████████████] 100% (1/1 slices)
 
 - [x] Ultra-strict adversarial code and evidence review of candidate 89a453c5
 
-⎇ fix/957-observed-lamport +13/-0
-🚫 none
+⎇ fix/957-observed-lamport +13/-0 🚫 none
