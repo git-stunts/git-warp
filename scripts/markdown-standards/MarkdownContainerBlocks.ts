@@ -5,6 +5,9 @@ const COMMENT_START_RE = /^\s*<!--/;
 const COMMENT_END = '-->';
 const FENCE_OPEN_RE = /^( *)(`{3,}|~{3,})(.*)$/;
 const LIST_MARKER_RE = /^( *)([-*+]|\d{1,9}[.)])( +|$)/;
+/** A line of three or more `-`, `*`, or `_`; it is not a list item. */
+const THEMATIC_BREAK_RE = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const TAB_STOP = 4;
 /** Most spaces that a fence marker can have past its container's indentation. */
 const MAX_FENCE_INDENT = 3;
 /** Most spaces after a list marker that count as part of the marker. */
@@ -57,12 +60,26 @@ export function leavesQuote(line: string, quoteDepth: number): boolean {
   return quoteDepth > 0 && stripExactQuotes(line, quoteDepth) === null;
 }
 
-function leadingSpaces(text: string): number {
-  return text.length - text.replace(/^ */, '').length;
+/**
+ * Counts the columns of leading white space. As in CommonMark, a tab moves
+ * to the next multiple of `TAB_STOP` columns.
+ */
+function indentWidth(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    if (ch === '\t') {
+      width += TAB_STOP - (width % TAB_STOP);
+    } else if (ch === ' ') {
+      width += 1;
+    } else {
+      break;
+    }
+  }
+  return width;
 }
 
 function readListItem(text: string): ListItemLine | null {
-  const match = LIST_MARKER_RE.exec(text);
+  const match = THEMATIC_BREAK_RE.test(text) ? null : LIST_MARKER_RE.exec(text);
   if (match === null) {
     return null;
   }
@@ -93,7 +110,7 @@ function enclosingListContentIndent(lines: readonly string[], index: number, pos
     if (item !== null && item.contentIndent <= limit) {
       return item.contentIndent;
     }
-    limit = Math.min(limit, item === null ? leadingSpaces(text) : item.markerIndent);
+    limit = Math.min(limit, item === null ? indentWidth(text) : item.markerIndent);
   }
   return 0;
 }
@@ -130,7 +147,7 @@ export function leavesFenceContainer(line: string, fence: FenceState): boolean {
   if (inner === null) {
     return true;
   }
-  return inner.trim() !== '' && leadingSpaces(inner) < fence.containerIndent;
+  return inner.trim() !== '' && indentWidth(inner) < fence.containerIndent;
 }
 
 export function isClosingFence(line: string, fence: FenceState): boolean {
@@ -141,7 +158,7 @@ export function isClosingFence(line: string, fence: FenceState): boolean {
   // CommonMark permits three spaces past the container. A marker that is not
   // deeper than the opening marker also closes, because `openFence` accepts
   // an opening marker at any indentation.
-  if (leadingSpaces(stripped) > Math.max(fence.indent, fence.containerIndent + MAX_FENCE_INDENT)) {
+  if (indentWidth(stripped) > Math.max(fence.indent, fence.containerIndent + MAX_FENCE_INDENT)) {
     return false;
   }
   const trimmed = stripped.replace(/^ */, '');
