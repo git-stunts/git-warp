@@ -31,13 +31,20 @@ import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 export const CONE_INGEST_ATTEMPTS = 4;
 
 /**
- * The base-history walk charge of an ingest (#1501). An ingest folds whole
- * writer ranges with no read budget other than the one its feed enforces, and
- * a from-empty ingest of the same history reads every base patch. The walk
- * that satisfies a legacy watermark over a stored base therefore takes no
- * separate entry budget: the feed still charges each patch it reads.
+ * The base-history walk charge of an ingest (#1501): it counts nothing and
+ * never refuses. The walk that looks for a legacy watermark in a stored base
+ * writer therefore has no entry budget of its own, and
+ * `maxBaseHistoryWalkEntries` is never charged for it.
+ *
+ * The only bound on the walk is one that the feed in use enforces. The feed
+ * given to the constructor, which `foldCommitted()` and an `advance()` with no
+ * override use, is normally unmetered; the walk can then read a whole base
+ * writer chain, as a from-empty ingest of the same history does. When
+ * `advance()` receives a metered feed, that feed counts each walked patch as
+ * a patch decode, so `maxPatchDecodes` and `maxTotalPatchReads` bound it.
+ * Whether an ingest walk gets a bound of its own is not decided here.
  */
-const sameBoundAsFeed: (entryCount: number) => void = () => undefined;
+const noBaseHistoryWalkBudget: (entryCount: number) => void = () => undefined;
 
 type Progress = {
   readonly frontier: ConeFrontier;
@@ -332,7 +339,7 @@ export default class ConeIngest {
       baseFrontier: run.start.frontier,
       legacyClockContext: {
         lane: this.#scope.head.lane, store: this.#store, meteredFeed: run.feed,
-        chargeBaseHistoryWalk: sameBoundAsFeed,
+        chargeBaseHistoryWalk: noBaseHistoryWalkBudget,
       },
     });
     if (extended instanceof ConeObstruction) {
