@@ -12,15 +12,12 @@ import { compareStrings } from '../../domain/utils/StringComparison.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type { CodecDecodeBound } from '../../ports/CodecPort.ts';
 import { DEFAULT_DECODE_BOUND, requireBoundedCbor } from '../codecs/CborCodec.ts';
+import CborBoundExceeded from './CborBoundExceeded.ts';
+import type CborRefusal from './CborRefusal.ts';
 
 const WITNESS_KIND = 'cone-basis-witness';
 const WITNESS_VERSION = 1;
 const E_CONE_RECORD_OVER_BOUND = 'E_CONE_RECORD_OVER_BOUND';
-const STRUCTURE_BOUND_REASONS: ReadonlySet<string> = new Set([
-  'nesting depth exceeds the configured maximum',
-  'decoded item count exceeds the configured maximum',
-  'container entry count exceeds the configured maximum',
-]);
 
 const NON_EMPTY_STRING = z.string().min(1);
 const POSITIVE_INT = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
@@ -98,18 +95,12 @@ export default class ConeWitnessCborCodec {
       unsatisfiedDotRequirements: witness.unsatisfiedDotRequirements.map(encodeDotRequirement),
       unsatisfiedLamportRequirements: witness.unsatisfiedLamportRequirements.map(encodeLamportRequirement),
     });
-    requireBoundedCbor(bytes, (reason) => overBoundError(bytes.byteLength, reason), this.#bound);
+    requireBoundedCbor(bytes, ({ reason }) => overBoundError(bytes.byteLength, reason), this.#bound);
     return bytes;
   }
 
   decode(bytes: Uint8Array): ConeBasisWitness {
-    if (bytes.byteLength > this.#bound.maxBytes) {
-      throw overBoundError(
-        bytes.byteLength,
-        `encoded byte length ${String(bytes.byteLength)} exceeds ${String(this.#bound.maxBytes)}`,
-      );
-    }
-    requireBoundedCbor(bytes, (reason) => decodeBoundError(bytes.byteLength, reason), this.#bound);
+    requireBoundedCbor(bytes, (refusal) => decodeBoundError(bytes.byteLength, refusal), this.#bound);
     const raw = decodeRawCbor(this.#codec, bytes, this.#bound);
     const parsed = WITNESS_WIRE.safeParse(raw);
     if (!parsed.success) {
@@ -140,8 +131,9 @@ function overBoundError(encodedBytes: number, reason: string): ConeRecordError {
   });
 }
 
-function decodeBoundError(encodedBytes: number, reason: string): ConeRecordError {
-  if (STRUCTURE_BOUND_REASONS.has(reason)) {
+function decodeBoundError(encodedBytes: number, refusal: CborRefusal): ConeRecordError {
+  const { reason } = refusal;
+  if (refusal instanceof CborBoundExceeded) {
     return overBoundError(encodedBytes, reason);
   }
   return new ConeRecordError(`Stored cone basis witness does not decode: ${reason}`, {
