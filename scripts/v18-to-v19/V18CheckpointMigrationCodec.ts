@@ -49,7 +49,7 @@ export class V18CheckpointMigrationCodec extends CodecPort {
           + String(bound.maxBytes),
       );
     }
-    validateGenericBoundedCbor(buffer, bound.structureLimits, decodeError);
+    validateGenericBoundedCbor(buffer, bound.structureLimits, ({ reason }) => decodeError(reason));
     return cborDecode(buffer) as TDecoded;
   }
 }

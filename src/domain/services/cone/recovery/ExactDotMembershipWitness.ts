@@ -56,7 +56,7 @@ type WitnessFields = Readonly<{
   readonly pagesRead: number;
 }>;
 
-const BOTH_SETS: readonly ConeDotSet[] = Object.freeze(['node', 'edge']);
+const BOTH_SETS: readonly ConeDotSet[] = Object.freeze(['edge', 'node']);
 
 /**
  * Immutable witness of exact per-OR-Set historical dot membership backed by
@@ -80,6 +80,16 @@ export default class ExactDotMembershipWitness {
     return new ExactDotMembershipWitness({
       status: 'unwitnessed',
       unresolvedClaims: Object.freeze([]),
+      pagesRead: 0,
+    });
+  }
+
+  /** Reconstructs an exact dot-membership witness from persisted unresolved claims (#1501). */
+  static fromPersistedClaims(unresolvedClaims: readonly UnresolvedDotClaim[]): ExactDotMembershipWitness {
+    const sorted = [...unresolvedClaims].sort(compareUnresolvedClaims);
+    return new ExactDotMembershipWitness({
+      status: sorted.length === 0 ? 'verified' : 'unresolved',
+      unresolvedClaims: Object.freeze(sorted),
       pagesRead: 0,
     });
   }
@@ -122,7 +132,7 @@ export default class ExactDotMembershipWitness {
     const snapshot = await readDotPages(store, root, keys);
     const unresolved = candidates
       .flatMap((claim) => evaluateClaim(claim, snapshot))
-      .sort(compareClaims);
+      .sort(compareUnresolvedClaims);
     return new ExactDotMembershipWitness({
       status: unresolved.length === 0 ? 'verified' : 'unresolved',
       unresolvedClaims: Object.freeze(unresolved),
@@ -214,7 +224,7 @@ function deduplicateClaims(claims: readonly CandidateClaim[]): CandidateClaim[] 
 }
 
 function targetKey(target: DotObservationTarget): string {
-  return target.kind === 'set' ? `set:${target.set}` : `closure:${target.sets.join(',')}`;
+  return target.kind === 'set' ? `set:${target.set}` : `closure:${[...target.sets].sort(compareStrings).join(',')}`;
 }
 
 function requiredDotPageKeys(claims: readonly CandidateClaim[]): ConeRecordKey[] {
@@ -291,7 +301,8 @@ function hasHistoricalOwner(
   return snapshot.dotPage(set, claim.writer, pageIndex).claim(claim.counter).owners.size > 0;
 }
 
-function compareClaims(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
+/** Canonical total ordering over unresolved dot claims for deterministic persistence (#1501). */
+export function compareUnresolvedClaims(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
   return compareClaimIdentity(left, right)
     || compareStrings(targetKey(left.target), targetKey(right.target))
     || compareStrings(left.patchSha, right.patchSha);

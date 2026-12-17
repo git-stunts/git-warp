@@ -1,12 +1,15 @@
 import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
+import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import type CapturedConeBasis from './CapturedConeBasis.ts';
 import ConeBasis from './ConeBasis.ts';
+import ConeBasisWitness from './ConeBasisWitness.ts';
 import ConeCapturedBasisObstruction from './ConeCapturedBasisObstruction.ts';
+import { extendBasisWitness } from './recovery/ConeBasisWitnessExtension.ts';
 import type ConeBasisScope from './ConeBasisScope.ts';
 import ConeContendedObstruction from './ConeContendedObstruction.ts';
 import ConeFold from './ConeFold.ts';
@@ -27,7 +30,28 @@ import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 /** Publication attempts before an advance reports contention. */
 export const CONE_INGEST_ATTEMPTS = 4;
 
-type Progress = { readonly frontier: ConeFrontier; readonly folded: number; readonly ownedReferences: ConeOwnedReferenceMark };
+/**
+ * The base-history walk charge of an ingest (#1501): it counts nothing and
+ * never refuses. The walk that looks for a legacy watermark in a stored base
+ * writer therefore has no entry budget of its own, and
+ * `maxBaseHistoryWalkEntries` is never charged for it.
+ *
+ * The only bound on the walk is one that the feed in use enforces. The feed
+ * given to the constructor, which `foldCommitted()` and an `advance()` with no
+ * override use, is normally unmetered; the walk can then read a whole base
+ * writer chain, as a from-empty ingest of the same history does. When
+ * `advance()` receives a metered feed, that feed counts each walked patch as
+ * a patch decode, so `maxPatchDecodes` and `maxTotalPatchReads` bound it.
+ * Whether an ingest walk gets a bound of its own is not decided here.
+ */
+const noBaseHistoryWalkBudget: (entryCount: number) => void = () => undefined;
+
+type Progress = {
+  readonly frontier: ConeFrontier;
+  readonly folded: number;
+  readonly ownedReferences: ConeOwnedReferenceMark;
+  readonly entries: PatchEntry[];
+};
 
 /**
  * Advances one cone basis to its writers' tips (#1039). The scope names the
@@ -130,7 +154,10 @@ export default class ConeIngest {
     if (!run.capture.matches(progress.frontier)) {
       return new ConeCapturedBasisObstruction();
     }
-    const captured = new ConeBasis(await session.commit(), progress.frontier, progress.ownedReferences);
+    const captured = await this.#buildBasis({ start: run.basis, session, progress, feed });
+    if (captured instanceof ConeObstruction) {
+      return captured;
+    }
     await this.#store.publishBasis(this.#scope.head, captured, run.stored);
     return captured;
   }
@@ -161,7 +188,9 @@ export default class ConeIngest {
     if (result instanceof ConeObstruction) {
       return new ConeIngestObstructed(result);
     }
-    const published = await this.#publish({ session, stored, progress: result, from: basis });
+    const published = await this.#publish({
+      start: basis, session, stored, progress: result, from: basis, feed: this.#feed,
+    });
     return published ?? await this.advance();
   }
 
@@ -229,7 +258,9 @@ export default class ConeIngest {
     if (progress instanceof ConeObstruction) {
       return new ConeIngestObstructed(progress);
     }
-    return await this.#publish({ session, stored: run.stored, progress, from: run.from });
+    return await this.#publish({
+      start: run.start, session, stored: run.stored, progress, from: run.from, feed: run.feed,
+    });
   }
 
   async #foldWriters(
@@ -276,10 +307,12 @@ export default class ConeIngest {
         return result;
       }
       const position = new ConeWriterPosition(entry.sha, entry.patch.lamport);
+      progress.entries.push(entry);
       progress = {
         frontier: progress.frontier.advanced(entry.patch.writer, position),
         folded: progress.folded + 1,
         ownedReferences: session.admission.attachesOwnedReference(entry.patch) ? ConeOwnedReferenceMark.HELD : progress.ownedReferences,
+        entries: progress.entries,
       };
     }
     return progress;
@@ -290,21 +323,62 @@ export default class ConeIngest {
       source: { feed, lane: this.#scope.head.lane }, admission: this.#admission, directory: this.#directory });
   }
 
+  async #buildBasis(run: Readonly<{
+    readonly start: ConeBasis;
+    readonly session: ConeFoldSession;
+    readonly progress: Progress;
+    readonly feed: ConePatchFeedPort;
+  }>): Promise<ConeBasis | ConeObstruction> {
+    const baseWitness = resolveStartWitness(run.start, this.#scope.head.ref());
+    const root = await run.session.commit();
+    const extended = await extendBasisWitness(baseWitness, {
+      entries: run.progress.entries,
+      frontier: run.progress.frontier,
+      root,
+      store: this.#store,
+      baseFrontier: run.start.frontier,
+      legacyClockContext: {
+        lane: this.#scope.head.lane, store: this.#store, meteredFeed: run.feed,
+        chargeBaseHistoryWalk: noBaseHistoryWalkBudget,
+      },
+    });
+    if (extended instanceof ConeObstruction) {
+      return extended;
+    }
+    return new ConeBasis(root, run.progress.frontier, run.progress.ownedReferences, extended.witness);
+  }
+
   async #publish(run: {
+    readonly start: ConeBasis;
     readonly session: ConeFoldSession;
     readonly stored: StoredConeBasis | null;
     readonly progress: Progress;
     readonly from: ConeBasis;
-  }): Promise<ConeIngestAdvanced | null> {
-    const basis = new ConeBasis(await run.session.commit(), run.progress.frontier, run.progress.ownedReferences);
+    readonly feed: ConePatchFeedPort;
+  }): Promise<ConeIngestOutcome | null> {
+    const basis = await this.#buildBasis(run);
+    if (basis instanceof ConeObstruction) {
+      return new ConeIngestObstructed(basis);
+    }
     const published = await this.#store.publishBasis(this.#scope.head, basis, run.stored);
     return published === null ? null : new ConeIngestAdvanced(published, run.progress.folded, run.from);
   }
 }
 
+/** Resolves the starting witness or fails closed on a non-empty unwitnessed basis (#1501). */
+function resolveStartWitness(start: ConeBasis, ref: string): ConeBasisWitness {
+  if (start.witness !== null) {
+    return start.witness;
+  }
+  if (start.frontier.writerCount === 0) {
+    return ConeBasisWitness.empty();
+  }
+  throw new DerivedBasisRebuildRequiredError(ref);
+}
+
 /** The progress of a run that starts from `basis`: its frontier and owned-reference mark, nothing folded yet. */
 function startOf(basis: ConeBasis): Progress {
-  return { frontier: basis.frontier, folded: 0, ownedReferences: basis.ownedReferences };
+  return { frontier: basis.frontier, folded: 0, ownedReferences: basis.ownedReferences, entries: [] };
 }
 
 /** The last folded patch of a writer, or null when none is folded. */

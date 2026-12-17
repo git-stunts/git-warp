@@ -40,8 +40,8 @@ import { disposeWarpFixtures, git, open, repository, retained, tip } from '../..
  */
 /** Reservation-index updates per retained write, each rewriting one tree per trie level. */
 const LEDGER_OBJECTS_PER_LEVEL = 4;
-/** Objects a write at this scale adds besides its ledger path. Measured in Docker at 51 (#1332). */
-const WRITE_BASE_CEILING = 51;
+/** Objects a write at this scale adds besides its ledger path: #1332 baseline 51 + 1 canonical witness blob per Layout-8 basis tree (#1501). */
+const WRITE_BASE_CEILING = 52;
 /**
  * Attempt ids of the 24 writes, the warm-up first, found by a seeded search
  * (`retention-cost-1332:<write>:<trial>`) for the trie level after each id.

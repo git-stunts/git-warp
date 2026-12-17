@@ -17,6 +17,7 @@ import WarpReadGrant from '../../../../src/domain/api/WarpReadGrant.ts';
 import HistoricalConeReadExecutor from '../../../../src/domain/services/read/HistoricalConeReadExecutor.ts';
 import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeBasisWitness from '../../../../src/domain/services/cone/ConeBasisWitness.ts';
 import ConeFrontier from '../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeOwnedReferenceMark from '../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
 import ConeRoot from '../../../../src/domain/services/cone/ConeRoot.ts';
@@ -372,6 +373,8 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
       const otherBasis = new ConeBasis(
         ConeRoot.empty(),
         ConeFrontier.empty().advanced('alice', new ConeWriterPosition(A1, 1)),
+        ConeOwnedReferenceMark.NONE,
+        ConeBasisWitness.empty(),
       );
       const otherStored = await services.store.storeBasis(otherBasis);
       await expect(services.store.anchorDerivation(LANE, 'd1', otherStored)).rejects.toMatchObject({

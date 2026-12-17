@@ -103,7 +103,7 @@ export default class ConeRecordCborCodec {
   overBound(record: ConeRecord): ConeRecordOverBound | null {
     const bytes = this.encode(record);
     try {
-      requireBoundedCbor(bytes, (reason) => new MessageCodecError(reason, { code: OVER_BOUND, context: { reason } }), DEFAULT_DECODE_BOUND);
+      requireBoundedCbor(bytes, ({ reason }) => new MessageCodecError(reason, { code: OVER_BOUND, context: { reason } }), DEFAULT_DECODE_BOUND);
     } catch (error) {
       if (error instanceof MessageCodecError && error.code === OVER_BOUND) {
         return new ConeRecordOverBound({ key: record.key(), encodedBytes: bytes.byteLength, reason: error.message });
