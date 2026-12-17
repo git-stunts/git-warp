@@ -1,24 +1,22 @@
+---
+title: v21 Worldline Migration Guide
+summary: Guides operators through migrating v20 repositories to v21 worldline dot-minting, immutable strand IDs, and updated sync authentication.
+type: how-to
+visibility: public
+created: 2026-10-20T18:46:18-07:00
+---
+
 # v21 Worldline Migration Guide
 
-v21 gives every strand an immutable id and every strand writer its own dots
-([#1012](https://github.com/git-stunts/git-warp/issues/1012)). Lane history
-keeps its v20 encoding and is never rewritten. Strand history moves to a new
-layout. A v21 runtime refuses a v19 or v20 repository with
-`E_SUBSTRATE_MIGRATION_REQUIRED` until it has been migrated.
+v21 gives every strand an immutable id and every strand writer its own dots ([#1012](https://github.com/git-stunts/git-warp/issues/1012)). Lane history keeps its v20 encoding and is never rewritten. Strand history moves to a new layout. A v21 runtime refuses a v19 or v20 repository with `E_SUBSTRATE_MIGRATION_REQUIRED` until it has been migrated.
 
-v21.0.0 has no supported repair for [duplicate dots](#duplicate-dots) and, like
-v19 and v20, no public [HTTP sync](#http-sync-authentication) route.
+v21.0.0 has no supported repair for [duplicate dots](#duplicate-dots) and, like v19 and v20, no public [HTTP sync](#http-sync-authentication) route.
 
 ## Before you migrate
 
-1. **Stop every git-warp v20 process on the repository.** v20.0.0 checks the
-   substrate once per graph and caches the result, so a process that is
-   already running keeps writing after the migration. The migration cannot
-   stop it; it can only detect its writes (see [After you migrate](#after-you-migrate)).
+1. **Stop every git-warp v20 process on the repository.** v20.0.0 checks the substrate once per graph and caches the result, so a process that is already running keeps writing after the migration. The migration cannot stop it; it can only detect its writes (see [After you migrate](#after-you-migrate)).
 2. **Back up the repository**, including `refs/warp/*`.
-3. **Find ownerless strands.** A v19/v20 strand created without an owner
-   cannot be converted without one. The migration lists them and changes
-   nothing until you assign owners.
+3. **Find ownerless strands.** A v19/v20 strand created without an owner cannot be converted without one. The migration lists them and changes nothing until you assign owners.
 
 ## Run the migration
 
@@ -28,10 +26,8 @@ npx git-warp-v20-to-v21 --repo ./team-repo
 
 Options:
 
-- `--graph <name>`: migrate only this graph (repeatable). Default: every
-  graph.
-- `--assign-owner <strand>=<writer>`: owner for a legacy strand that records
-  none.
+- `--graph <name>`: migrate only this graph (repeatable). Default: every graph.
+- `--assign-owner <strand>=<writer>`: owner for a legacy strand that records none.
 - `--check`: report late legacy writes; change nothing.
 
 It prints one JSON report per graph, and exits 1 if any graph is refused.
@@ -40,43 +36,17 @@ It prints one JSON report per graph, and exits 1 if any graph is refused.
 
 For each graph:
 
-- **Lane history stays as it is.** Lane writer keys stay bare and no lane
-  commit is rewritten.
-- **Allocation floors.** Each lane writer's highest used counter is computed
-  from its whole chain and stored at `refs/warp/<graph>/allocation/<writer>`.
-  A writer whose counter was reset by an earlier bug then mints above every
-  counter it ever used.
-- **Strands are converted.** Each legacy strand gets an immutable id: the
-  sha256 of a genesis record naming its owner's creation occurrence and its
-  first legacy descriptor commit. Its overlay chain is rewritten to
-  `refs/warp/<graph>/strands/<strand-id>/writers/<owner>`, and its dots move
-  from `<name>:<n>` to `@w.<owner>@s.<strand-id>:<n>`. A strand is still
-  addressed by its old name.
-- **References keep their meaning.** A legacy dot can name a lane writer's
-  dot or a strand's dot. Each one is resolved from the history it came from.
-  A remove tombstones every identity its legacy dot denoted in its view, so
-  what was hidden stays hidden.
-- **Provenance is mapped, not rewritten.** An allocated entity's subject is
-  derived from its allocation dot, so those bytes stay unchanged. The
-  migration records what each one denoted in the record at
-  `refs/warp/<graph>/migrations/worldline`. In v21.0.0, no package entry point
-  and no `git warp` command reads that mapping.
-- **Damage is reported, not repaired.** Duplicate dots and the collateral
-  deletions they caused are listed in the report. They never block the
-  migration, and v21.0.0 has no supported repair for them (see
-  [Duplicate dots](#duplicate-dots)).
-- **The marker advances last.** The record at
-  `refs/warp/<graph>/migrations/worldline` journals progress. An interrupted run
-  leaves the graph on v20, and rerunning resumes it with the same strand ids.
+- **Lane history stays as it is.** Lane writer keys stay bare and no lane commit is rewritten.
+- **Allocation floors.** Each lane writer's highest used counter is computed from its whole chain and stored at `refs/warp/<graph>/allocation/<writer>`. A writer whose counter was reset by an earlier bug then mints above every counter it ever used.
+- **Strands are converted.** Each legacy strand gets an immutable id: the sha256 of a genesis record naming its owner's creation occurrence and its first legacy descriptor commit. Its overlay chain is rewritten to `refs/warp/<graph>/strands/<strand-id>/writers/<owner>`, and its dots move from `<name>:<n>` to `@w.<owner>@s.<strand-id>:<n>`. A strand is still addressed by its old name.
+- **References keep their meaning.** A legacy dot can name a lane writer's dot or a strand's dot. Each one is resolved from the history it came from. A remove tombstones every identity its legacy dot denoted in its view, so what was hidden stays hidden.
+- **Provenance is mapped, not rewritten.** An allocated entity's subject is derived from its allocation dot, so those bytes stay unchanged. The migration records what each one denoted in the record at `refs/warp/<graph>/migrations/worldline`. In v21.0.0, no package entry point and no `git warp` command reads that mapping.
+- **Damage is reported, not repaired.** Duplicate dots and the collateral deletions they caused are listed in the report. They never block the migration, and v21.0.0 has no supported repair for them (see [Duplicate dots](#duplicate-dots)).
+- **The marker advances last.** The record at `refs/warp/<graph>/migrations/worldline` journals progress. An interrupted run leaves the graph on v20, and rerunning resumes it with the same strand ids.
 
-A strand whose view cannot be read (a missing object, a support strand that
-could not be converted) is **blocked**: it stays on its legacy refs, is listed
-in the report, and is unavailable in v21. The rest of the graph migrates.
+A strand whose view cannot be read (a missing object, a support strand that could not be converted) is **blocked**: it stays on its legacy refs, is listed in the report, and is unavailable in v21. The rest of the graph migrates.
 
-Legacy refs (`strands/<name>`, `strand-overlays/*`, `strand-braids/*`) are
-left in place. Keep them with your backup until you have verified the result,
-checked for late writes, and resolved any blocked strands or reported late
-strand writes.
+Legacy refs (`strands/<name>`, `strand-overlays/*`, `strand-braids/*`) are left in place. Keep them with your backup until you have verified the result, checked for late writes, and resolved any blocked strands or reported late strand writes.
 
 ## After you migrate
 
@@ -86,21 +56,10 @@ Run the check whenever a v20 process might still have been running:
 npx git-warp-v20-to-v21 --repo ./team-repo --check
 ```
 
-- **Late lane writes** stay readable, because the lane format is unchanged.
-  Every lane commit beyond the recorded migration frontier is listed. Commits
-  that reuse a counter at or below the recorded floor are flagged: that writer
-  still mints from an unsafe seed. A v21 writer always mints above them.
-- **Late strand writes** land on legacy strand refs, which v21 never reads.
-  The check reports them; it does not replay them. The current public API has
-  no write selector for a converted strand. Keep the legacy refs, backup and
-  report, stop all v20 writers, and obtain an explicit reconciliation procedure
-  before you remove legacy refs. Rerunning a completed migration returns
-  `already-migrated`; it does not apply these late writes. The planned strand
-  API in [#1053](https://github.com/git-stunts/git-warp/issues/1053) is not a
-  recovery procedure for this data.
+- **Late lane writes** stay readable, because the lane format is unchanged. Every lane commit beyond the recorded migration frontier is listed. Commits that reuse a counter at or below the recorded floor are flagged: that writer still mints from an unsafe seed. A v21 writer always mints above them.
+- **Late strand writes** land on legacy strand refs, which v21 never reads. The check reports them; it does not replay them. The current public API has no write selector for a converted strand. Keep the legacy refs, backup and report, stop all v20 writers, and obtain an explicit reconciliation procedure before you remove legacy refs. Rerunning a completed migration returns `already-migrated`; it does not apply these late writes. The planned strand API in [#1053](https://github.com/git-stunts/git-warp/issues/1053) is not a recovery procedure for this data.
 
-A fresh v20.0.0 open of a migrated graph is refused with
-`E_SUBSTRATE_VERSION_UNSUPPORTED`.
+A fresh v20.0.0 open of a migrated graph is refused with `E_SUBSTRATE_VERSION_UNSUPPORTED`.
 
 ### Historical-evidence invariant and post-migration derived bases
 
@@ -113,84 +72,31 @@ The v20-to-v21 migration preserves authoritative lane history byte-for-byte ([#1
 
 ## Duplicate dots
 
-v21.0.0 has no supported repair for duplicate dots. No package entry point and
-no `git warp` command repairs them
-([#1154](https://github.com/git-stunts/git-warp/issues/1154)). A migrated lane
-keeps the interpretation that the migration preserved, and v21 refuses the
-writes that would extend the damage:
+v21.0.0 has no supported repair for duplicate dots. No package entry point and no `git warp` command repairs them ([#1154](https://github.com/git-stunts/git-warp/issues/1154)). A migrated lane keeps the interpretation that the migration preserved, and v21 refuses the writes that would extend the damage:
 
-- **A remove of a shared dot is refused.** When the report lists a duplicate
-  dot but no collateral deletion for the lane, a write that removes a node or an
-  edge that carries the dot would also hide every other object that carries
-  it. `warp.as(writer).execute()` rejects that write with error code
-  `E_PATCH_REMOVE_SHARED_DOT`; it returns no receipt, and nothing is written.
-  Writes that do not remove such an object are not affected.
-- **A lane with a collateral deletion accepts no writes.** When the report lists
-  a collateral deletion for the lane, its history already holds a remove of a
-  shared dot. Every write to that lane returns an `UnpublishedWriteReceipt`
-  with cause `cone_shared_dot` and the repair hint code `repair_duplicate_dot`.
-  A retry gives the same result.
-- **Reads keep the preserved interpretation.** `Lane.observe()` reads an object
-  that the report lists as a collateral deletion as absent.
-- **`repair.` writer ids are reserved.** A write as a writer whose id starts
-  with `repair.` is refused with `E_WRITER_ID_RESERVED`.
+- **A remove of a shared dot is refused.** When the report lists a duplicate dot but no collateral deletion for the lane, a write that removes a node or an edge that carries the dot would also hide every other object that carries it. `warp.as(writer).execute()` rejects that write with error code `E_PATCH_REMOVE_SHARED_DOT`; it returns no receipt, and nothing is written. Writes that do not remove such an object are not affected.
+- **A lane with a collateral deletion accepts no writes.** When the report lists a collateral deletion for the lane, its history already holds a remove of a shared dot. Every write to that lane returns an `UnpublishedWriteReceipt` with cause `cone_shared_dot` and the repair hint code `repair_duplicate_dot`. A retry gives the same result.
+- **Reads keep the preserved interpretation.** `Lane.observe()` reads an object that the report lists as a collateral deletion as absent.
+- **`repair.` writer ids are reserved.** A write as a writer whose id starts with `repair.` is refused with `E_WRITER_ID_RESERVED`.
 
 ## Writer frontier limits
 
-v21.0.0 has two separate writer rules
-([ruling 13](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)):
+v21.0.0 has two separate writer rules ([ruling 13](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)):
 
-- **Newcomer admission: 4,096 writers.** A new writer ID on a frontier that
-  already holds 4,096 writers gets an `UnpublishedWriteReceipt` with cause
-  `writer-limit-reached`. Writers already in the frontier keep writing.
-- **Frontier capacity: 4,194,304 encoded bytes.** A clone stores the frontier of
-  its writer chains as one encoded blob, and this byte size is the binding
-  limit. Writer-chain counts are examples only: with SHA-1 object IDs about
-  36,800 to 72,300 chains fit, and with SHA-256 about 30,400 to 51,100, as
-  writer IDs run from 64 to 9 characters. When the frontier is larger, every
-  write is refused explicitly and publishes nothing. For a writer ID already in
-  the frontier, `warp.as(writer).execute()` returns an
-  `UnpublishedWriteReceipt` with cause `retention-refused-frontier-limit` and
-  the repair hint code `frontier_limit_reached`. Such a frontier always holds
-  more than 4,096 writers, so a new writer ID is refused earlier, with
-  `writer-limit-reached`. Existing history is kept, the frontier is never truncated, and no writer is
-  silently omitted. v21.0.0 has no supported recovery: no git-warp command
-  reduces the frontier, and no option raises the limit. Keep the total number
-  of writer IDs across all clones of a graph well below the limit.
+- **Newcomer admission: 4,096 writers.** A new writer ID on a frontier that already holds 4,096 writers gets an `UnpublishedWriteReceipt` with cause `writer-limit-reached`. Writers already in the frontier keep writing.
+- **Frontier capacity: 4,194,304 encoded bytes.** A clone stores the frontier of its writer chains as one encoded blob, and this byte size is the binding limit. Writer-chain counts are examples only: with SHA-1 object IDs about 36,800 to 72,300 chains fit, and with SHA-256 about 30,400 to 51,100, as writer IDs run from 64 to 9 characters. When the frontier is larger, every write is refused explicitly and publishes nothing. For a writer ID already in the frontier, `warp.as(writer).execute()` returns an `UnpublishedWriteReceipt` with cause `retention-refused-frontier-limit` and the repair hint code `frontier_limit_reached`. Such a frontier always holds more than 4,096 writers, so a new writer ID is refused earlier, with `writer-limit-reached`. Existing history is kept, the frontier is never truncated, and no writer is silently omitted. v21.0.0 has no supported recovery: no git-warp command reduces the frontier, and no option raises the limit. Keep the total number of writer IDs across all clones of a graph well below the limit.
 
 ## Concurrent writes and the unpack limit
 
-When the repository or user Git configuration lowers `fastimport.unpackLimit`
-or `transfer.unpackLimit`, two writes that create the same new frontier anchors
-at the same time can race, and one of them can fail with an error
-([#1252](https://github.com/git-stunts/git-warp/issues/1252),
-[ruling 14](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)).
-The losing write fails before it publishes, and no corruption is reported. v21.0.0
-does not report this failure as a typed retryable refusal and does not recover
-from it automatically. Do not treat every error from a write as retryable. At
-Git's default unpack limit of 100, Git stores these anchors as loose objects,
-and both writes succeed. The fix is planned for v21.1.0.
+When the repository or user Git configuration lowers `fastimport.unpackLimit` or `transfer.unpackLimit`, two writes that create the same new frontier anchors at the same time can race, and one of them can fail with an error ([#1252](https://github.com/git-stunts/git-warp/issues/1252), [ruling 14](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)). The losing write fails before it publishes, and no corruption is reported. v21.0.0 does not report this failure as a typed retryable refusal and does not recover from it automatically. Do not treat every error from a write as retryable. At Git's default unpack limit of 100, Git stores these anchors as loose objects, and both writes succeed. The fix is planned for v21.1.0.
 
 ## Downgrade and revert support
 
-v21.0.0 Coordinates are backed by frontier anchors
-([PR #1205](https://github.com/git-stunts/git-warp/pull/1205)). For this
-representation the project chose a forward-fix-only support policy
-([ruling 15](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)):
-later fixes must keep the ability to interpret anchor-backed Coordinates with
-their original meaning. A source revert that strands anchor-backed Coordinates
-is not supported. A downgrade to a release without this representation needs
-reader compatibility retained in that release, or a separately validated
-migration; v21.0.0 ships no downgrade tool. This is a support policy chosen for
-this representation, not a claim that persisted formats cannot be reverted.
+v21.0.0 Coordinates are backed by frontier anchors ([PR #1205](https://github.com/git-stunts/git-warp/pull/1205)). For this representation the project chose a forward-fix-only support policy ([ruling 15](https://github.com/git-stunts/git-warp/issues/1253#issuecomment-7358022156)): later fixes must keep the ability to interpret anchor-backed Coordinates with their original meaning. A source revert that strands anchor-backed Coordinates is not supported. A downgrade to a release without this representation needs reader compatibility retained in that release, or a separately validated migration; v21.0.0 ships no downgrade tool. This is a support policy chosen for this representation, not a claim that persisted formats cannot be reverted.
 
 ## API changes
 
-v21 removes the v20 write, strand and settlement capabilities of `Runtime`
-and `Lane` ([#1054](https://github.com/git-stunts/git-warp/issues/1054)).
-Writes go through `Warp`. Until [#1052](https://github.com/git-stunts/git-warp/issues/1052)
-adds the Optic read, reads keep `Runtime.open()`, `runtime.lane()`,
-`Lane.observe()`, the legacy `Optic` read, and `close()`.
+v21 removes the v20 write, strand and settlement capabilities of `Runtime` and `Lane` ([#1054](https://github.com/git-stunts/git-warp/issues/1054)). Writes go through `Warp`. Until [#1052](https://github.com/git-stunts/git-warp/issues/1052) adds the Optic read, reads keep `Runtime.open()`, `runtime.lane()`, `Lane.observe()`, the legacy `Optic` read, and `close()`.
 
 | v20 | v21 |
 | --- | --- |
@@ -211,9 +117,7 @@ adds the Optic read, reads keep `Runtime.open()`, `runtime.lane()`,
 
 ### Optic read receipts
 
-An Optic read settles to one receipt class per terminal status
-([#1052](https://github.com/git-stunts/git-warp/issues/1052)). Code that compared
-`receipt.status` with a string, or constructed an `OpticReceipt`, changes as follows:
+An Optic read settles to one receipt class per terminal status ([#1052](https://github.com/git-stunts/git-warp/issues/1052)). Code that compared `receipt.status` with a string, or constructed an `OpticReceipt`, changes as follows:
 
 | Before | After |
 | --- | --- |
@@ -227,39 +131,17 @@ An Optic read settles to one receipt class per terminal status
 
 `status` stays on each receipt as a display name.
 
-An `OpticObservation` yields one of three `OpticAnswer` classes. Node and
-property questions yield `OpticReading`, edge questions yield
-`OpticEdgeReading`, and content questions on either owner yield
-`OpticContentReading`. If your handler treats every answer after the
-`OpticReading` branch as an edge, add an explicit `instanceof OpticEdgeReading`
-branch and handle the content arm. This includes handlers for an unchanged
-query whose return type is the shared answer union.
+An `OpticObservation` yields one of three `OpticAnswer` classes. Node and property questions yield `OpticReading`, edge questions yield `OpticEdgeReading`, and content questions on either owner yield `OpticContentReading`. If your handler treats every answer after the `OpticReading` branch as an edge, add an explicit `instanceof OpticEdgeReading` branch and handle the content arm. This includes handlers for an unchanged query whose return type is the shared answer union.
 
-A
-`WarpAccessPort` that reads `request.subject` must accept `null`: an edge
-question names its edge in `request.edge` and has no subject.
+A `WarpAccessPort` that reads `request.subject` must accept `null`: an edge question names its edge in `request.edge` and has no subject.
 
 ### Write attempt recovery
 
-v20 has no write attempt journal, so a v20 caller has nothing to migrate.
-These notes are for code written against pre-release builds of `main`
-([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
+v20 has no write attempt journal, so a v20 caller has nothing to migrate. These notes are for code written against pre-release builds of `main` ([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
 
-- `warp.as(writer).reconcile(attempt)` no longer answers only once. A final
-  answer comes back the same on every ask, also after you reopen `Warp`,
-  until retention evicts it: when the later final outcomes of the graph in the
-  same clone reach 4,096, or need more than 256 MiB together, whichever comes
-  first. Large records can evict an answer after about 51 later outcomes.
-  Code that treated `null` after a final answer as "already answered" must
-  keep the receipt it got instead.
-- `warp.as(writer).attempts()` is new. It lists the writer's unresolved
-  attempts, then its final outcomes in finalization order, or returns
-  `WarpAccessDenied`.
-- Attempt records now use layout 3, and final outcomes are kept under
-  `refs/warp-local/<graph>/write-outcomes`. This build reads layout 2 records
-  as unresolved attempts. An earlier pre-release build refuses a layout 3
-  record with `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`, so do not go back to such
-  a build while attempt records exist.
+- `warp.as(writer).reconcile(attempt)` no longer answers only once. A final answer comes back the same on every ask, also after you reopen `Warp`, until retention evicts it: when the later final outcomes of the graph in the same clone reach 4,096, or need more than 256 MiB together, whichever comes first. Large records can evict an answer after about 51 later outcomes. Code that treated `null` after a final answer as "already answered" must keep the receipt it got instead.
+- `warp.as(writer).attempts()` is new. It lists the writer's unresolved attempts, then its final outcomes in finalization order, or returns `WarpAccessDenied`.
+- Attempt records now use layout 3, and final outcomes are kept under `refs/warp-local/<graph>/write-outcomes`. This build reads layout 2 records as unresolved attempts. An earlier pre-release build refuses a layout 3 record with `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`, so do not go back to such a build while attempt records exist.
 - A write whose finalized record could be over 5 MiB is now refused before anything is saved or published: `execute` returns `UnpublishedWriteReceipt` with cause `write-outcome-too-large`. Split such a write into smaller writes. Earlier pre-release builds published such a write and then could not keep its final outcome.
 - `reconcile` now checks a kept final outcome against custody and the writer chain before it answers. It answers `IndeterminateWriteReceipt` while they cannot be read, and rejects with `E_WRITE_OUTCOME_EVIDENCE_MISMATCH` when they contradict the kept outcome. It also checks the recorded reason or cause. Treat a mismatch as an unknown outcome: do not submit the intent again until a read of the graph shows that its effect is absent.
 - `reconcile` and the sweep no longer settle custody with a commit that a saved record names until the writer chain shows that it is the attempt's own commit. A record that names another commit answers `IndeterminateWriteReceipt` and stays.
@@ -267,43 +149,19 @@ These notes are for code written against pre-release builds of `main`
 - A revocation cause is kept whole. Earlier pre-release builds replaced a revocation cause over 1,024 bytes with `access-revoked`.
 - The outcome ledger `refs/warp-local/<graph>/write-outcomes` holds a new tree layout (`layout.1`). This build cannot read a ledger in the layout that earlier pre-release builds wrote: it names no layout, so `reconcile` rejects with `E_ADAPTER_VALIDATION`.
 
-[How long `reconcile` keeps an answer](https://github.com/git-stunts/git-warp/blob/f8f85be957a75f3e6767426b26bd7526a8e36a48/docs/operations/README.md#how-long-reconcile-keeps-an-answer)
-in the operations guide gives the retention rule and the byte budget.
+[How long `reconcile` keeps an answer](https://github.com/git-stunts/git-warp/blob/f8f85be957a75f3e6767426b26bd7526a8e36a48/docs/operations/README.md#how-long-reconcile-keeps-an-answer) in the operations guide gives the retention rule and the byte budget.
 
 ### Inspection boundary
 
-In v21, `inspectReceipt` from `@git-stunts/git-warp/diagnostics` inspects
-read receipts only ([#1251](https://github.com/git-stunts/git-warp/issues/1251)).
-It returns the read's lane, writer, outcome and checkpoint identity
-(`substrate.identity`), and the Git object IDs that identity names.
+In v21, `inspectReceipt` from `@git-stunts/git-warp/diagnostics` inspects read receipts only ([#1251](https://github.com/git-stunts/git-warp/issues/1251)). It returns the read's lane, writer, outcome and checkpoint identity (`substrate.identity`), and the Git object IDs that identity names.
 
-- It accepts a receipt that a runtime read issued in the same process.
-  Provenance is not stored with a receipt. A value that is not a `ReadReceipt`
-  instance, such as a plain-object copy (`{ ...receipt }`) or a decoded JSON
-  receipt, is refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`. A `ReadReceipt`
-  instance that no runtime issued in this process is refused with
-  `E_RECEIPT_PROVENANCE_UNAVAILABLE`.
-- It refuses a write or join receipt with `E_RECEIPT_INSPECTION_UNSUPPORTED`.
-  The `write` and `join` variants of `ReceiptInspection` and
-  `ReceiptSubstrateInspection` are removed. v20 returned write receipts from
-  `Lane.write`, which v21 removes. No public v20 or v21 call returns a join
-  receipt.
-- A `WriteReceipt` from `warp.as(writer).execute()` has no inspection. Its
-  variant (`RetainedWriteReceipt` and its siblings) carries what the write
-  established.
-- `IndeterminateWriteReceipt` has a new field, `publication`
-  ([#1074](https://github.com/git-stunts/git-warp/issues/1074)). It is a
-  `WritePublication` when the writer chain shows the attempt's own commit,
-  but custody's settlement cannot be read now: the write published, and its
-  retention is not known. Otherwise it is `null`. The receipt still has no
-  `outcome` and no races, and it is not a final answer: call
-  `warp.as(writer).reconcile(attempt)` again. Code that copies receipt fields,
-  or that tests receipts for deep equality, must include the new field.
-- To read a saved receipt file, use `git warp receipt show --input <path>`.
-  It does not use `/diagnostics`, and this change does not affect it.
+- It accepts a receipt that a runtime read issued in the same process. Provenance is not stored with a receipt. A value that is not a `ReadReceipt` instance, such as a plain-object copy (`{ ...receipt }`) or a decoded JSON receipt, is refused with `E_RECEIPT_INSPECTION_UNSUPPORTED`. A `ReadReceipt` instance that no runtime issued in this process is refused with `E_RECEIPT_PROVENANCE_UNAVAILABLE`.
+- It refuses a write or join receipt with `E_RECEIPT_INSPECTION_UNSUPPORTED`. The `write` and `join` variants of `ReceiptInspection` and `ReceiptSubstrateInspection` are removed. v20 returned write receipts from `Lane.write`, which v21 removes. No public v20 or v21 call returns a join receipt.
+- A `WriteReceipt` from `warp.as(writer).execute()` has no inspection. Its variant (`RetainedWriteReceipt` and its siblings) carries what the write established.
+- `IndeterminateWriteReceipt` has a new field, `publication` ([#1074](https://github.com/git-stunts/git-warp/issues/1074)). It is a `WritePublication` when the writer chain shows the attempt's own commit, but custody's settlement cannot be read now: the write published, and its retention is not known. Otherwise it is `null`. The receipt still has no `outcome` and no races, and it is not a final answer: call `warp.as(writer).reconcile(attempt)` again. Code that copies receipt fields, or that tests receipts for deep equality, must include the new field.
+- To read a saved receipt file, use `git warp receipt show --input <path>`. It does not use `/diagnostics`, and this change does not affect it.
 
-`Warp.open` takes a `WarpAccessPort` that you implement. This example is
-executed by `test/integration/application/V21MigrationExample.integration.test.ts`:
+`Warp.open` takes a `WarpAccessPort` that you implement. This example is executed by `test/integration/application/V21MigrationExample.integration.test.ts`:
 
 <!-- v21-migration-example -->
 ```ts
@@ -350,24 +208,10 @@ export async function addAndListTodos(at: string): Promise<string[]> {
 
 ## Testing harness
 
-`@git-stunts/git-warp/testing` keeps `createRuntimeHarness` and
-`createRuntimeHarnessWithHost` in v21. Test suites can rely on this: each
-harness has its own real-Git repository at `harness.at`; `harness.runtime` is a
-`Runtime` open on it; `harness.close()` closes the runtime and then removes the
-repository; and a runtime that does not open leaves no repository behind. The
-repository location and its Git configuration are not part of the contract
-([#1250](https://github.com/git-stunts/git-warp/issues/1250)). Writes in a test
-go through `Warp`, as in the example above, opened at `harness.at`.
+`@git-stunts/git-warp/testing` keeps `createRuntimeHarness` and `createRuntimeHarnessWithHost` in v21. Test suites can rely on this: each harness has its own real-Git repository at `harness.at`; `harness.runtime` is a `Runtime` open on it; `harness.close()` closes the runtime and then removes the repository; and a runtime that does not open leaves no repository behind. The repository location and its Git configuration are not part of the contract ([#1250](https://github.com/git-stunts/git-warp/issues/1250)). Writes in a test go through `Warp`, as in the example above, opened at `harness.at`.
 
 ## HTTP sync authentication
 
-v21.0.0 has no public HTTP sync client or server. No package entry point
-exports one, and the `git warp` CLI has no sync command. v19 and v20 had none
-either. Clones exchange WARP history through Git ref and object transfer, as
-[Sync WARP refs](https://github.com/git-stunts/git-warp/blob/dd75d0d5f348b7810363c7fc77c4594cfee9b2d1/docs/topics/sync.md)
-describes.
+v21.0.0 has no public HTTP sync client or server. No package entry point exports one, and the `git warp` CLI has no sync command. v19 and v20 had none either. Clones exchange WARP history through Git ref and object transfer, as [Sync WARP refs](https://github.com/git-stunts/git-warp/blob/dd75d0d5f348b7810363c7fc77c4594cfee9b2d1/docs/topics/sync.md) describes.
 
-Inside the package, HTTP sync now authenticates with signature v3 and refuses
-signature v2 in every mode. The
-[sync authentication model](https://github.com/git-stunts/git-warp/blob/dd75d0d5f348b7810363c7fc77c4594cfee9b2d1/.github/SECURITY.md#sync-authentication-shield)
-describes that protocol.
+Inside the package, HTTP sync now authenticates with signature v3 and refuses signature v2 in every mode. The [sync authentication model](https://github.com/git-stunts/git-warp/blob/dd75d0d5f348b7810363c7fc77c4594cfee9b2d1/.github/SECURITY.md#sync-authentication-shield) describes that protocol.

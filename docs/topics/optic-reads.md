@@ -1,12 +1,16 @@
+---
+title: Optic reads
+summary: Documents how to construct and execute bounded Optic reads over causal coordinates without materializing the full graph.
+type: reference
+visibility: public
+created: 2026-06-24T12:41:25-07:00
+---
+
 # Optic reads
 
-Use optic reads when you want to ask a bounded question of causal history
-without treating the graph as one large in-memory object.
+Use optic reads when you want to ask a bounded question of causal history without treating the graph as one large in-memory object.
 
-An optic names the read intent: one node, one property, a neighborhood, or a
-traversal. The runtime turns that intent into a frozen `Optic` value before
-execution. That value carries the target, coordinate posture, aperture posture,
-basis posture, support rule, and evidence posture.
+An optic names the read intent: one node, one property, a neighborhood, or a traversal. The runtime turns that intent into a frozen `Optic` value before execution. That value carries the target, coordinate posture, aperture posture, basis posture, support rule, and evidence posture.
 
 ## The shipped path
 
@@ -22,20 +26,13 @@ const role = await coordinate
   .read();
 ```
 
-`captureCoordinate()` verifies an existing checkpoint-tail basis. It does not
-create one by materializing the whole graph. If the runtime cannot prove a
-bounded basis, the read fails closed with `E_OPTIC_NO_BOUNDED_BASIS`.
+`captureCoordinate()` verifies an existing checkpoint-tail basis. It does not create one by materializing the whole graph. If the runtime cannot prove a bounded basis, the read fails closed with `E_OPTIC_NO_BOUNDED_BASIS`.
 
-Use a captured coordinate when multiple reads must answer from the same causal
-position. Later writes can advance the live worldline; the coordinate keeps the
-read pinned to the captured basis.
+Use a captured coordinate when multiple reads must answer from the same causal position. Later writes can advance the live worldline; the coordinate keeps the read pinned to the captured basis.
 
 ## Read an issued strand
 
-When your application receives a `Strand` handle, call
-`strand.forObserver(observer)` to bind the read to that strand and observer.
-Pass the resulting view to `Optic`. The runtime checks the read grant for the
-strand when the question runs.
+When your application receives a `Strand` handle, call `strand.forObserver(observer)` to bind the read to that strand and observer. Pass the resulting view to `Optic`. The runtime checks the read grant for the strand when the question runs.
 
 ```typescript
 import { Optic } from '@git-stunts/git-warp';
@@ -48,8 +45,7 @@ for await (const admission of page) {
 const receipt = await page.receipt;
 ```
 
-The strand inventory uses its stored parent frontier. Later admissions on the
-parent are outside that frontier.
+The strand inventory uses its stored parent frontier. Later admissions on the parent are outside that frontier.
 
 ## Cost posture
 
@@ -63,46 +59,19 @@ These labels describe current provider cost, not aspirational architecture.
 | Whole-state materialization | Diagnostic | Use for inspection, repair, migration, or evidence collection. |
 | Legacy query arrays | Legacy | Compatibility only. Do not make this the first-use model. |
 
-Do not write docs or product code that implies every query is bounded today.
-Exact id-only reads have the strongest shipped bounded evidence. Broader query
-shapes must carry their caveat until their provider proves stronger behavior.
+Do not write docs or product code that implies every query is bounded today. Exact id-only reads have the strongest shipped bounded evidence. Broader query shapes must carry their caveat until their provider proves stronger behavior.
 
 ## Observer-relative noninterference
 
-Hold the observer, question, grant and budget fixed. If two states have the
-same authorized view, the observer must receive the same trace. The trace
-includes the readings, receipt counts, page boundaries, whether a continuation
-is available, and how the read ends. This rule also applies after resuming a
-read.
+Hold the observer, question, grant and budget fixed. If two states have the same authorized view, the observer must receive the same trace. The trace includes the readings, receipt counts, page boundaries, whether a continuation is available, and how the read ends. This rule also applies after resuming a read.
 
-The current Warp traversal admits depth zero. A granted depth-zero read has no
-edge readings, uses zero protected records, and completes without a continuation.
-Positive-depth requests are refused before cone expansion or protected record
-access. Shared adjacency can affect record charges even when the observer
-receives the same edges. The traversal implementation must satisfy the trace
-rule before it can expose those modes. [Traversal decision](https://github.com/git-stunts/git-warp/issues/1052#issuecomment-7423771833)
+The current Warp traversal admits depth zero. A granted depth-zero read has no edge readings, uses zero protected records, and completes without a continuation. Positive-depth requests are refused before cone expansion or protected record access. Shared adjacency can affect record charges even when the observer receives the same edges. The traversal implementation must satisfy the trace rule before it can expose those modes. [Traversal decision](https://github.com/git-stunts/git-warp/issues/1052#issuecomment-7423771833)
 
-The same rule governs structural witnesses
-([PR #1442](https://github.com/git-stunts/git-warp/pull/1442),
-[restoration issue #1468](https://github.com/git-stunts/git-warp/issues/1468)).
-A `StructuralObserver.fold` with a subject pattern narrower than `'*'` is
-refused before cone access, custody reservation, or callback execution
-(`access-denied: restricted structural folds are unavailable`) because shared
-family walks and endpoint lookups charge records before subject filtering.
-Unrestricted structural folds (`match: '*'`, or a match list containing `'*'`)
-authorize graph-wide cone record cardinality, including tombstoned records in
-the cone, while property-only restrictions (`expose` and `redact`) project
-hidden properties out in canonical key order before byte metering and fold
-callbacks. Multi-target property witnesses (`witnessScope: 'sequence'`) never
-walk cone families: each requested `(subject, key)` is re-authorized before
-storage access and charges only the requested target records and projected
-bytes, keeping traces independent of hidden nodes, trie bucket splits, hidden
-edges, and hidden sibling properties.
+The same rule governs structural witnesses ([PR #1442](https://github.com/git-stunts/git-warp/pull/1442), [restoration issue #1468](https://github.com/git-stunts/git-warp/issues/1468)). A `StructuralObserver.fold` with a subject pattern narrower than `'*'` is refused before cone access, custody reservation, or callback execution (`access-denied: restricted structural folds are unavailable`) because shared family walks and endpoint lookups charge records before subject filtering. Unrestricted structural folds (`match: '*'`, or a match list containing `'*'`) authorize graph-wide cone record cardinality, including tombstoned records in the cone, while property-only restrictions (`expose` and `redact`) project hidden properties out in canonical key order before byte metering and fold callbacks. Multi-target property witnesses (`witnessScope: 'sequence'`) never walk cone families: each requested `(subject, key)` is re-authorized before storage access and charges only the requested target records and projected bytes, keeping traces independent of hidden nodes, trie bucket splits, hidden edges, and hidden sibling properties.
 
 ## Support rules
 
-The support rule is the runtime's description of how much graph history a read
-is allowed to need.
+The support rule is the runtime's description of how much graph history a read is allowed to need.
 
 | Support kind | Meaning |
 | --- | --- |
@@ -110,10 +79,7 @@ is allowed to need.
 | Neighborhood | A bounded local neighborhood around a known entity. |
 | Global discovery | A wildcard or discovery read that may need broad graph knowledge. |
 
-`BoundedSupportRule`, `CausalIndexPlan`, and `SupportFragmentPlan` already name
-these postures. Support-fragment cache storage and fully plan-driven fragment
-execution remain future work, so keep the distinction between shipped bounded
-providers and target architecture.
+`BoundedSupportRule`, `CausalIndexPlan`, and `SupportFragmentPlan` already name these postures. Support-fragment cache storage and fully plan-driven fragment execution remain future work, so keep the distinction between shipped bounded providers and target architecture.
 
 ## Missing values versus evidence failures
 
@@ -123,19 +89,13 @@ Ordinary absence is data:
 - a missing property reads with `exists: false`;
 - blank node ids and blank property keys are invalid optic targets.
 
-Evidence failures are different. `E_OPTIC_NO_BOUNDED_BASIS`,
-`E_OPTIC_TAIL_BUDGET_EXCEEDED`, and `E_OPTIC_READ_IDENTITY` mean the runtime
-could not lawfully establish or preserve the read's evidence boundary.
+Evidence failures are different. `E_OPTIC_NO_BOUNDED_BASIS`, `E_OPTIC_TAIL_BUDGET_EXCEEDED`, and `E_OPTIC_READ_IDENTITY` mean the runtime could not lawfully establish or preserve the read's evidence boundary.
 
 ## Categorical reading
 
-The useful product version is simple: `S` is the coordinate, `A` is the bounded
-question, and `M` is the rest of history that the read deliberately does not
-materialize. `captureCoordinate()` verifies that the read can factor
-through a small enough support.
+The useful product version is simple: `S` is the coordinate, `A` is the bounded question, and `M` is the rest of history that the read deliberately does not materialize. `captureCoordinate()` verifies that the read can factor through a small enough support.
 
-Chaining `.node().prop()` composes optics. The composed read remains bounded
-only to the extent that the composed support rule remains bounded.
+Chaining `.node().prop()` composes optics. The composed read remains bounded only to the extent that the composed support rule remains bounded.
 
 ## See also
 
@@ -144,9 +104,7 @@ only to the extent that the composed support rule remains bounded.
 
 ## Reading a content attachment
 
-Use the package root’s `Optic` with an open `Warp`, an observer identity, and
-a purpose. Select the owner with `node(id).content()` or
-`edge(from, to, label).content()`.
+Use the package root’s `Optic` with an open `Warp`, an observer identity, and a purpose. Select the owner with `node(id).content()` or `edge(from, to, label).content()`.
 
 ```typescript
 import { Optic, OpticContentReading } from '@git-stunts/git-warp';
@@ -163,56 +121,24 @@ const receipt = await observation.receipt;
 console.log(receipt.status);
 ```
 
-A null attachment means the owner has no visible attachment. MIME type and
-size can each be null even when the attachment exists. Iterating
-`attachment.open()` asks the access port for permission to read the captured
-identity. A revoked grant prevents storage from opening. Replacing or clearing
-the attachment preserves the identity an authorized stream reads. After
-iterating the stream, await its own `receipt` to check whether the byte read
-completed. The observation receipt above covers the metadata read.
+A null attachment means the owner has no visible attachment. MIME type and size can each be null even when the attachment exists. Iterating `attachment.open()` asks the access port for permission to read the captured identity. A revoked grant prevents storage from opening. Replacing or clearing the attachment preserves the identity an authorized stream reads. After iterating the stream, await its own `receipt` to check whether the byte read completed. The observation receipt above covers the metadata read.
 
 
 ## Entity inventory
 
-Ask `entities()` on an observer-bound Optic to read admitted entity occurrences.
-Each `EntityAdmission` carries the occurrence ID, subject, initial properties,
-origin and deterministic ordering key. `page(PageSize.of(n))` limits the number
-of admissions returned by one read. Each writer tally and admission index record costs
-one record and one unit of work when fetched. The byte budget covers the complete
-canonical admission, including its occurrence ID, representation, initial properties,
-origin and ordering key. An admission with empty initial properties still costs bytes.
-A resume can narrow the page grant
-and cannot exceed the first grant's remaining budget. For an empty inventory, the page yields no
-admissions and its completed receipt has `CompleteCoverage`.
+Ask `entities()` on an observer-bound Optic to read admitted entity occurrences. Each `EntityAdmission` carries the occurrence ID, subject, initial properties, origin and deterministic ordering key. `page(PageSize.of(n))` limits the number of admissions returned by one read. Each writer tally and admission index record costs one record and one unit of work when fetched. The byte budget covers the complete canonical admission, including its occurrence ID, representation, initial properties, origin and ordering key. An admission with empty initial properties still costs bytes. A resume can narrow the page grant and cannot exceed the first grant's remaining budget. For an empty inventory, the page yields no admissions and its completed receipt has `CompleteCoverage`.
 
-Resume with `query.resume(receipt.coverage.continuation).read()` when the completed
-receipt has `ContinuedCoverage`. Each resume checks current permission and keeps
-the original basis. A nonempty basis stays reachable in Git from the time the first
-read opens through the last page. Completing the inventory, cancelling a page,
-refusing a resume, or closing the Warp releases its session pin. An entity admitted after
-page one appears on a new observation.
+Resume with `query.resume(receipt.coverage.continuation).read()` when the completed receipt has `ContinuedCoverage`. Each resume checks current permission and keeps the original basis. A nonempty basis stays reachable in Git from the time the first read opens through the last page. Completing the inventory, cancelling a page, refusing a resume, or closing the Warp releases its session pin. An entity admitted after page one appears on a new observation.
 
 ## Property witnesses
 
-An absent property yields a reading with `present: false` and `value: null`
-without calling the value decoder. A property whose stored value is null has
-`present: true`, and the decoder receives that null. If an absent property
-still carries register conflict evidence, the decoder receives each surviving
-contender value for the plurality.
+An absent property yields a reading with `present: false` and `value: null` without calling the value decoder. A property whose stored value is null has `present: true`, and the decoder receives that null. If an absent property still carries register conflict evidence, the decoder receives each surviving contender value for the plurality.
 
-A many-reading witness pulls each requested property from one captured set of
-records. When it spends its last record or unit of work, it returns a
-`budget-exhausted` receipt and closes the producer. Even if that property was
-the producer's last, proving completion would require another pull. A witness
-that reads a conflicted register applies its decoder to the winner and each
-retained sibling. The reading and its Coordinate carry those projected values
-alongside the original writer identities.
+A many-reading witness pulls each requested property from one captured set of records. When it spends its last record or unit of work, it returns a `budget-exhausted` receipt and closes the producer. Even if that property was the producer's last, proving completion would require another pull. A witness that reads a conflicted register applies its decoder to the winner and each retained sibling. The reading and its Coordinate carry those projected values alongside the original writer identities.
 
 ## Counting with a structural witness
 
-A structural fold emits a running answer as it visits each live trace.
-This example counts all live nodes and live edges in the graph.
-It uses the purpose declared by the witness, `tasks/count` version 1.
+A structural fold emits a running answer as it visits each live trace. This example counts all live nodes and live edges in the graph. It uses the purpose declared by the witness, `tasks/count` version 1.
 
 ```typescript
 import { FoldReading, Optic, Purpose, StructuralObserver } from '@git-stunts/git-warp';
@@ -231,21 +157,11 @@ const receipt = await observation.receipt;
 if (receipt.status === 'completed') console.log(count);
 ```
 
-An empty completed fold has a count of zero. If the budget runs out during
-the fold, the last emitted count covers only the traces visited so far.
+An empty completed fold has a count of zero. If the budget runs out during the fold, the last emitted count covers only the traces visited so far.
 
 ## Retaining a read
 
-Call `withCoordinate()` before `read()` when you need durable evidence of
-the answer. An ordinary read uses no retention slot and its completed receipt
-has a null `coordinate`. A retained page gets its own Coordinate, so keep
-each page’s receipt if you need to cite every page. For a paged query, save
-the result of `const retainedQuery = query.withCoordinate()`. Read the first
-page with `retainedQuery.read()`. When its completed receipt has
-`ContinuedCoverage`, call
-`retainedQuery.resume(receipt.coverage.continuation).read()`. Resuming from the
-original ordinary query consumes the single-use continuation and returns a
-refusal because the retention setting differs.
+Call `withCoordinate()` before `read()` when you need durable evidence of the answer. An ordinary read uses no retention slot and its completed receipt has a null `coordinate`. A retained page gets its own Coordinate, so keep each page’s receipt if you need to cite every page. For a paged query, save the result of `const retainedQuery = query.withCoordinate()`. Read the first page with `retainedQuery.read()`. When its completed receipt has `ContinuedCoverage`, call `retainedQuery.resume(receipt.coverage.continuation).read()`. Resuming from the original ordinary query consumes the single-use continuation and returns a refusal because the retention setting differs.
 
 ```typescript
 import { CompletedObservationReceipt, Optic } from '@git-stunts/git-warp';
@@ -258,7 +174,4 @@ if (receipt instanceof CompletedObservationReceipt && receipt.coordinate !== nul
 }
 ```
 
-Check the terminal receipt even if the iterator already returned a value.
-Custody can refuse settlement after delivery. The failed receipt reports
-the records and bytes charged, and only a completed receipt can carry the
-Coordinate.
+Check the terminal receipt even if the iterator already returned a value. Custody can refuse settlement after delivery. The failed receipt reports the records and bytes charged, and only a completed receipt can carry the Coordinate.

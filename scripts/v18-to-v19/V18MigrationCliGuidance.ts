@@ -87,12 +87,12 @@ export const V18_MIGRATION_CLI_NOTES: ReadonlyMap<string, string> = new Map([
     `does not check the \`${flags.repo.name}\` path before it starts Git, so a wrong path fails`,
     'with a Git process-spawn error or a Git diagnostic, not with',
     '`Repository not found`.',
-  ].join('\n')],
+  ].join(' ')],
   ['yes-promotes', [
     `\`${flags.yes.name}\` skips the confirmation. With \`${flags.yes.name}\` and without \`${flags.dryRun.name}\`, the command`,
     'migrates and promotes the named graph without asking. Use that form only',
     'after the backup, with every writer stopped.',
-  ].join('\n')],
+  ].join(' ')],
   ['graph-names', [
     `To learn the graph names, run the \`${flags.dryRun.name}\` form below with any name. If the`,
     'repository does not hold that name, the command stops with `Graph not found`',
@@ -100,10 +100,10 @@ export const V18_MIGRATION_CLI_NOTES: ReadonlyMap<string, string> = new Map([
     'the selected graph and waits for you to confirm a rehearsal; without a',
     `terminal it lists every graph and stops. A \`${flags.dryRun.name}\` run cannot change`,
     'authoritative refs.',
-  ].join('\n')],
+  ].join(' ')],
   ['cancelled', [
     'If you cancel at the confirmation, the command prints',
     `\`${V18_MIGRATION_CLI_CANCELLED}\` on standard output and`,
     'exits with status 0.',
-  ].join('\n')],
+  ].join(' ')],
 ]);

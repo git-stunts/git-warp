@@ -1,3 +1,11 @@
+---
+title: Locked dependency audit
+summary: Guides maintainers through running locked dependency security audits, regenerating package-lock.json, and reviewing pinned security overrides.
+type: how-to
+visibility: public
+created: 2026-10-07T08:18:46-07:00
+---
+
 # Locked dependency audit
 
 Run `npm run audit:locked` against a clean installation of the committed lock. The gate audits the complete graph at severity low, including developer tools. A runtime-only audit or an advisory allowlist does not satisfy this gate.

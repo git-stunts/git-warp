@@ -1,3 +1,11 @@
+---
+title: Structural attachment ownership
+summary: Explains the normative ownership and mutation invariants for inductively nested WARP graph structural attachments.
+type: explanation
+visibility: public
+created: 2026-10-02T14:32:52-07:00
+---
+
 # Structural attachment ownership
 
 This is the normative ownership and mutation contract for [#903](https://github.com/git-stunts/git-warp/issues/903). Its executable reference model specifies finite ownership admission, preservation, transport, conflicts and atomic failure. It is not a recursive Runtime API or a proof that the shipped engine implements Paper II ticks. [#819](https://github.com/git-stunts/git-warp/issues/819) built the typed graph-reference values and the `ReferenceAttach` ownership facts that [Graph references and ownership facts](#graph-references-and-ownership-facts-819) describes. Bounded traversal belongs to [#820](https://github.com/git-stunts/git-warp/issues/820), and retention/doctor enforcement to [#821](https://github.com/git-stunts/git-warp/issues/821).

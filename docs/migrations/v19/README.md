@@ -1,14 +1,16 @@
+---
+title: v19 Public API Migration Guide
+summary: Guides operators and application developers through upgrading to the v19 public grammar, migrating retained v18 state, and upgrading v19 to v20.
+type: how-to
+visibility: public
+created: 2026-07-04T09:26:44-07:00
+---
+
 # v19 Public API Migration Guide
 
-> **Status:** The public grammar shipped in `v19.0.0`. The retained-state
-> migration described below requires `v19.0.2` or later within v19; use the
-> deliberately pinned published `v19.1.0` intermediate package and do not use the `v19.0.0` migrator on an
-> authoritative repository. The generic constructors and executable
-> generated-SDK reference shipped in v19.0.2; each application still owns the
-> renderer that assigns domain meaning.
+> **Status:** The public grammar shipped in `v19.0.0`. The retained-state migration described below requires `v19.0.2` or later within v19; use the deliberately pinned published `v19.1.0` intermediate package and do not use the `v19.0.0` migrator on an authoritative repository. The generic constructors and executable generated-SDK reference shipped in v19.0.2; each application still owns the renderer that assigns domain meaning.
 
-v19 replaces the transitional storage- and timeline-shaped facade with one
-application grammar:
+v19 replaces the transitional storage- and timeline-shaped facade with one application grammar:
 
 ```text
 Write intents. Observe lanes. Keep receipts.
@@ -16,66 +18,28 @@ Write intents. Observe lanes. Keep receipts.
 
 ## Upgrade v19 to v20
 
-These instructions apply to `v20.0.0`. The `v19.1.0` package does not provide the
-restored attachments or the new interpretation described here.
-The v18-to-v19 migration below remains a separate retained-history rewrite.
+These instructions apply to `v20.0.0`. The `v19.1.0` package does not provide the restored attachments or the new interpretation described here. The v18-to-v19 migration below remains a separate retained-history rewrite.
 
-The v20 interpretation keeps observed-remove membership and adds immediate
-node-wide LWW property clears. A removal carrying observed addition dots advances
-the clear by deterministic EventId maximum. Properties strictly below the clear
-stay hidden even when concurrent membership survives; later-ordered properties
-remain eligible. Empty observed-dot removals establish no clear.
+The v20 interpretation keeps observed-remove membership and adds immediate node-wide LWW property clears. A removal carrying observed addition dots advances the clear by deterministic EventId maximum. Properties strictly below the clear stay hidden even when concurrent membership survives; later-ordered properties remain eligible. Empty observed-dot removals establish no clear.
 
-Upgrade every reader and writer together. Stop the fleet, preserve an independent
-backup and historical hashes/receipts with their interpreter identity, deploy the
-same reviewed v20 package, and regenerate derived materializations/checkpoints
-from immutable patches. Verify bounded reads, a write and its Receipt, restart and
-backup before resuming operation. Old clients are not fenced: they can replay the
-same Git patches under old semantics. Do not relabel old receipts as v20 evidence.
+Upgrade every reader and writer together. Stop the fleet, preserve an independent backup and historical hashes/receipts with their interpreter identity, deploy the same reviewed v20 package, and regenerate derived materializations/checkpoints from immutable patches. Verify bounded reads, a write and its Receipt, restart and backup before resuming operation. Old clients are not fenced: they can replay the same Git patches under old semantics. Do not relabel old receipts as v20 evidence.
 
-Full state now uses `full-v7`, materialization descriptors schema 7, and lifecycle
-shards/receipts schema 2. Older descriptors miss or require replay; direct `full-v6`
-decoding refuses. Legacy `full-v5` decoding supplies no missing lifecycle evidence.
-A bounded read without required witnesses refuses rather than materializing the
-whole graph. Public receipts identify `observed-remove/node-lww-clear`.
+Full state now uses `full-v7`, materialization descriptors schema 7, and lifecycle shards/receipts schema 2. Older descriptors miss or require replay; direct `full-v6` decoding refuses. Legacy `full-v5` decoding supplies no missing lifecycle evidence. A bounded read without required witnesses refuses rather than materializing the whole graph. Public receipts identify `observed-remove/node-lww-clear`.
 
-New inline binary property values have a 64 KiB aggregate nested-byte budget;
-eager internal artifact decoders refuse above 64 MiB, with a 16 MiB checkpoint
-optic shard ceiling. Atomic arrays admit at most 50,000 Intents and lowered
-operations, with a 16 MiB canonical descriptor checked before encoding. These
-separate refusal budgets do not cap streaming attachments, truncate historical
-property reads or bound allocations already made by a producer. Prefer the
-[attachment API](#attachment-api-restoration-v20) for larger application bytes.
+New inline binary property values have a 64 KiB aggregate nested-byte budget; eager internal artifact decoders refuse above 64 MiB, with a 16 MiB checkpoint optic shard ceiling. Atomic arrays admit at most 50,000 Intents and lowered operations, with a 16 MiB canonical descriptor checked before encoding. These separate refusal budgets do not cap streaming attachments, truncate historical property reads or bound allocations already made by a producer. Prefer the [attachment API](#attachment-api-restoration-v20) for larger application bytes.
 
-Membership compaction retires no evidence. Property GC may reclaim dominated
-payloads while retaining lifecycle witnesses; automatic GC stays disabled by
-default and establishes no constant bound on total metadata or historical Git.
-New patches classify entity-admission boundaries, but old ambiguous unmarked
-patches cannot earn an inventory completeness certificate without explicit
-classification; this release does not invent their missing boundaries.
+Membership compaction retires no evidence. Property GC may reclaim dominated payloads while retaining lifecycle witnesses; automatic GC stays disabled by default and establishes no constant bound on total metadata or historical Git. New patches classify entity-admission boundaries, but old ambiguous unmarked patches cannot earn an inventory completeness certificate without explicit classification; this release does not invent their missing boundaries.
 
 See the [operator upgrade procedure](https://github.com/git-stunts/git-warp/blob/530b1b5eac0320dafc99132669c1657e7fbe4272/docs/operations/README.md#upgrade-v19-to-v20) for coordinated deployment and bounded-basis repair.
 
 ## Migrate Retained v18 State First
 
-v19 does not read or append to an unmarked v18 retained substrate. Opening a
-non-empty lane before migration fails with
-`E_SUBSTRATE_MIGRATION_REQUIRED`; it does not write a v19 commit onto the v18
-writer chain. That code requires a v18 patch commit at a writer head; a Lane
-with current writer chains but no marker reports `E_SUBSTRATE_MARKER_MISSING`
-instead; the repository's Troubleshooting topic explains its recovery.
+v19 does not read or append to an unmarked v18 retained substrate. Opening a non-empty lane before migration fails with `E_SUBSTRATE_MIGRATION_REQUIRED`; it does not write a v19 commit onto the v18 writer chain. That code requires a v18 patch commit at a writer head; a Lane with current writer chains but no marker reports `E_SUBSTRATE_MARKER_MISSING` instead; the repository's Troubleshooting topic explains its recovery.
 
-Stop every process that can write to the repository, make a normal repository
-backup, and identify the graph name used by the application. Graph names are
-not fixed: one Git repository may contain several independent WARP graphs.
+Stop every process that can write to the repository, make a normal repository backup, and identify the graph name used by the application. Graph names are not fixed: one Git repository may contain several independent WARP graphs.
 
 <!-- v18-to-v19-cli: note graph-names -->
-To learn the graph names, run the `--dry-run` form below with any name. If the
-repository does not hold that name, the command stops with `Graph not found`
-and lists every graph. If the repository holds that name, the command shows
-the selected graph and waits for you to confirm a rehearsal; without a
-terminal it lists every graph and stops. A `--dry-run` run cannot change
-authoritative refs.
+To learn the graph names, run the `--dry-run` form below with any name. If the repository does not hold that name, the command stops with `Graph not found` and lists every graph. If the repository holds that name, the command shows the selected graph and waits for you to confirm a rehearsal; without a terminal it lists every graph and stops. A `--dry-run` run cannot change authoritative refs.
 
 <!-- v18-to-v19-cli: example dry-run literal -->
 ```bash
@@ -94,36 +58,17 @@ npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \
   --graph <graph-name>
 ```
 
-The command first discovers every graph namespace in the repository. If the
-requested name does not exist, it stops with `Graph not found` and lists each
-graph it did find, its version posture, writer count, and ref count.
+The command first discovers every graph namespace in the repository. If the requested name does not exist, it stops with `Graph not found` and lists each graph it did find, its version posture, writer count, and ref count.
 
-In an interactive terminal, a framed summary asks for confirmation before the
-inventory begins. After confirmation, the command completes the migration in
-one pass. It reports the current phase, writer, item count, and progress bar.
-Use `--yes` for non-interactive automation and `--json` for a machine-readable
-final report. Before confirmation, the summary also reports current Git object
-storage, the scratch path, free space on the scratch and source Git volumes,
-and whether scratch free space meets the operating budget.
+In an interactive terminal, a framed summary asks for confirmation before the inventory begins. After confirmation, the command completes the migration in one pass. It reports the current phase, writer, item count, and progress bar. Use `--yes` for non-interactive automation and `--json` for a machine-readable final report. Before confirmation, the summary also reports current Git object storage, the scratch path, free space on the scratch and source Git volumes, and whether scratch free space meets the operating budget.
 
 <!-- v18-to-v19-cli: note yes-promotes -->
-`--yes` skips the confirmation. With `--yes` and without `--dry-run`, the command
-migrates and promotes the named graph without asking. Use that form only
-after the backup, with every writer stopped.
+`--yes` skips the confirmation. With `--yes` and without `--dry-run`, the command migrates and promotes the named graph without asking. Use that form only after the backup, with every writer stopped.
 
 ### Command reference
 
 <!-- v18-to-v19-cli: note published-package -->
-The help text and the command output that the git-warp guides quote come from
-the migrator source in the git-warp repository. The repository's test suite
-runs that source and compares its output with each quoted block. That source
-is not in a published package yet; it ships in the next release. The examples
-pin the published `@git-stunts/git-warp@19.1.0` package, which carries an older
-migrator. The migrator source at tag `v19.1.0` differs from the quoted
-blocks in two ways. `--help` prints an older, shorter text. The command
-does not check the `--repo` path before it starts Git, so a wrong path fails
-with a Git process-spawn error or a Git diagnostic, not with
-`Repository not found`.
+The help text and the command output that the git-warp guides quote come from the migrator source in the git-warp repository. The repository's test suite runs that source and compares its output with each quoted block. That source is not in a published package yet; it ships in the next release. The examples pin the published `@git-stunts/git-warp@19.1.0` package, which carries an older migrator. The migrator source at tag `v19.1.0` differs from the quoted blocks in two ways. `--help` prints an older, shorter text. The command does not check the `--repo` path before it starts Git, so a wrong path fails with a Git process-spawn error or a Git diagnostic, not with `Repository not found`.
 
 `--help` prints the complete flag list and the default behavior:
 
@@ -158,17 +103,9 @@ For encrypted stores, set GIT_WARP_MIGRATION_PASSPHRASE in the environment.
 
 ### What the command reports
 
-Each transcript below is the output of the migrator source in this repository;
-the note under [Command reference](#command-reference) says how the pinned
-package differs. The transcripts show the bare command name; run it through
-the pinned `npm exec` form shown above. Every transcript uses a `--dry-run`
-form, which cannot change authoritative refs, and the normal command reports
-the same refusals. Paths and graph names are replaced by the same placeholders
-as the examples above. Errors are written to standard error and exit with
-status 1.
+Each transcript below is the output of the migrator source in this repository; the note under [Command reference](#command-reference) says how the pinned package differs. The transcripts show the bare command name; run it through the pinned `npm exec` form shown above. Every transcript uses a `--dry-run` form, which cannot change authoritative refs, and the normal command reports the same refusals. Paths and graph names are replaced by the same placeholders as the examples above. Errors are written to standard error and exit with status 1.
 
-A `--repo` path that does not exist, or that Git does not recognize as a
-repository, stops before discovery:
+A `--repo` path that does not exist, or that Git does not recognize as a repository, stops before discovery:
 
 <!-- v18-to-v19-cli: outcome repository-not-found -->
 ```console
@@ -185,11 +122,7 @@ git-warp-v18-to-v19: Graph not found: <graph-name>
 Graphs found: none
 ```
 
-A name that the repository does not hold stops before migration work and lists
-every graph that discovery found. In this transcript the repository holds a v18
-graph named `orders` and a current graph named `team-notes`; your repository
-reports its own names. Use one of the listed names in the command that you
-mean to run:
+A name that the repository does not hold stops before migration work and lists every graph that discovery found. In this transcript the repository holds a v18 graph named `orders` and a current graph named `team-notes`; your repository reports its own names. Use one of the listed names in the command that you mean to run:
 
 <!-- v18-to-v19-cli: outcome graph-not-found -->
 ```console
@@ -200,12 +133,7 @@ Graphs found:
   - team-notes — v19 current; 0 writers; 1 ref
 ```
 
-Without `--yes`, the command needs a terminal for the confirmation. When it
-has none, for example in a pipeline, it lists every graph and stops before
-inventory. In this transcript `<graph-name>` is `orders` in the same
-repository. The last line names `--yes`: added to this `--dry-run` form, it
-runs the rehearsal unattended; without `--dry-run`, it promotes without
-asking:
+Without `--yes`, the command needs a terminal for the confirmation. When it has none, for example in a pipeline, it lists every graph and stops before inventory. In this transcript `<graph-name>` is `orders` in the same repository. The last line names `--yes`: added to this `--dry-run` form, it runs the rehearsal unattended; without `--dry-run`, it promotes without asking:
 
 <!-- v18-to-v19-cli: outcome no-terminal -->
 ```console
@@ -217,17 +145,9 @@ git-warp-v18-to-v19: confirmation requires an interactive terminal; inspect the 
 ```
 
 <!-- v18-to-v19-cli: note cancelled -->
-If you cancel at the confirmation, the command prints
-`v18-to-v19 migration cancelled; no refs changed` on standard output and
-exits with status 0.
+If you cancel at the confirmation, the command prints `v18-to-v19 migration cancelled; no refs changed` on standard output and exits with status 0.
 
-A graph that already carries the current substrate marker needs no upgrade.
-The command verifies it through a disposable append and bounded reading,
-changes no refs, and prints this report on standard output with status 0.
-`writers: 0` and `scratch verified: no` are normal for this status: the
-command does not inventory the writers of a current graph and builds no
-scratch repository for it. They do not mean that writers were lost. The rerun
-in step 7 of the checklist below reports the same status:
+A graph that already carries the current substrate marker needs no upgrade. The command verifies it through a disposable append and bounded reading, changes no refs, and prints this report on standard output with status 0. `writers: 0` and `scratch verified: no` are normal for this status: the command does not inventory the writers of a current graph and builds no scratch repository for it. They do not mean that writers were lost. The rerun in step 7 of the checklist below reports the same status:
 
 <!-- v18-to-v19-cli: outcome already-current -->
 ```console
@@ -243,14 +163,10 @@ authoritative refs changed: no
 
 ### Maintenance-window checklist
 
-Prepare the v19 application before this window. Do not let either a v18 or v19
-application open the authoritative repository while the retained substrate is
-being migrated.
+Prepare the v19 application before this window. Do not let either a v18 or v19 application open the authoritative repository while the retained substrate is being migrated.
 
-1. Stop and disable every process that can write to any graph in the
-   repository.
-2. Create an independent mirror backup. `--no-hardlinks` matters for a local
-   source: it prevents the backup and source from sharing loose-object files.
+1. Stop and disable every process that can write to any graph in the repository.
+2. Create an independent mirror backup. `--no-hardlinks` matters for a local source: it prevents the backup and source from sharing loose-object files.
 
    ```bash
    REPOSITORY=/path/to/repository
@@ -260,12 +176,7 @@ being migrated.
    git -C "$BACKUP" fsck --full
    ```
 
-3. Record the selected graph's starting refs somewhere outside the repository.
-   Use the graph name that the application uses. If you do not know it, list
-   the names first, as
-   [Migrate Retained v18 State First](#migrate-retained-v18-state-first)
-   describes. An empty snapshot file means that the repository holds no graph
-   with that name.
+3. Record the selected graph's starting refs somewhere outside the repository. Use the graph name that the application uses. If you do not know it, list the names first, as [Migrate Retained v18 State First](#migrate-retained-v18-state-first) describes. An empty snapshot file means that the repository holds no graph with that name.
 
    ```bash
    GRAPH_NAME='<graph-name>'
@@ -276,27 +187,16 @@ being migrated.
      "refs/warp/${GRAPH_NAME}/" > "$REF_SNAPSHOT"
    ```
 
-4. Choose a scratch volume with at least the displayed operating budget. Pass
-   `--scratch-root <path>` when the system temporary volume is not suitable.
-5. Run the normal command without `--dry-run` and with the same graph name,
-   inspect the selected graph and the capacity summary, and confirm once.
-6. Save the final report and its recovery-ref prefix. A successful report says
-   `migrated` and `scratch verified: yes`.
-7. Rerun with `--yes --json`. It must verify the promoted repository and
-   report `already-current`; it must not move the promoted refs.
-8. Start only the already-tested v19 application. Verify a bounded read, one
-   application write, its Receipt, restart behavior, and the next backup.
-9. Keep the recovery refs until those checks and the application's retention
-   policy have been independently reviewed. Do not run Git garbage collection
-   as part of the cutover.
+4. Choose a scratch volume with at least the displayed operating budget. Pass `--scratch-root <path>` when the system temporary volume is not suitable.
+5. Run the normal command without `--dry-run` and with the same graph name, inspect the selected graph and the capacity summary, and confirm once.
+6. Save the final report and its recovery-ref prefix. A successful report says `migrated` and `scratch verified: yes`.
+7. Rerun with `--yes --json`. It must verify the promoted repository and report `already-current`; it must not move the promoted refs.
+8. Start only the already-tested v19 application. Verify a bounded read, one application write, its Receipt, restart behavior, and the next backup.
+9. Keep the recovery refs until those checks and the application's retention policy have been independently reviewed. Do not run Git garbage collection as part of the cutover.
 
 ### What the command does
 
-Discovery, preflight, inventory, scratch translation, and scratch verification
-do not change the source graph. After that proof, the source object database
-receives verified objects under temporary private import refs.
-**Authoritative WARP refs remain unchanged until the final compare-and-swap
-transaction.**
+Discovery, preflight, inventory, scratch translation, and scratch verification do not change the source graph. After that proof, the source object database receives verified objects under temporary private import refs. **Authoritative WARP refs remain unchanged until the final compare-and-swap transaction.**
 
 ```mermaid
 flowchart LR
@@ -320,41 +220,22 @@ flowchart LR
   promote --> recovery
 ```
 
-At the Git level, migration does not edit commits in place. Git objects are
-immutable:
+At the Git level, migration does not edit commits in place. Git objects are immutable:
 
-1. It inventories refs below `refs/warp/<graph>/` and walks every writer
-   commit from its ref toward its root.
+1. It inventories refs below `refs/warp/<graph>/` and walks every writer commit from its ref toward its root.
 2. It creates new blobs and trees for v19 git-cas asset handles.
-3. It writes a new commit chain. Preserved author, committer, timestamp, tree,
-   and message bytes can still produce a different commit OID because a
-   translated commit names a different parent OID.
-4. It builds a bounded v19 checkpoint and substrate marker in the scratch
-   repository.
-5. It proves that the scratch graph can reopen, accept a disposable append,
-   return a bounded public reading, and produce a valid receipt.
-6. It re-inventories the source refs and aborts if anything changed during the
-   scratch proof.
-7. It fetches verified scratch objects under temporary
-   `refs/warp-migration-import/v18-to-v19/` refs in the source repository.
-8. One `git update-ref --stdin` transaction compares every original ref with
-   its inventoried OID, archives the original refs, and promotes the verified
-   refs. If any expected OID moved, the transaction fails as a unit.
-9. It deletes the temporary private import refs. Imported objects may remain
-   physically present, but no import ref remains part of the repository's
-   public or recovery topology.
-10. It verifies the promoted graph. If that proof fails, another guarded ref
-    transaction restores the original authoritative refs while retaining
-    recovery refs for diagnosis.
+3. It writes a new commit chain. Preserved author, committer, timestamp, tree, and message bytes can still produce a different commit OID because a translated commit names a different parent OID.
+4. It builds a bounded v19 checkpoint and substrate marker in the scratch repository.
+5. It proves that the scratch graph can reopen, accept a disposable append, return a bounded public reading, and produce a valid receipt.
+6. It re-inventories the source refs and aborts if anything changed during the scratch proof.
+7. It fetches verified scratch objects under temporary `refs/warp-migration-import/v18-to-v19/` refs in the source repository.
+8. One `git update-ref --stdin` transaction compares every original ref with its inventoried OID, archives the original refs, and promotes the verified refs. If any expected OID moved, the transaction fails as a unit.
+9. It deletes the temporary private import refs. Imported objects may remain physically present, but no import ref remains part of the repository's public or recovery topology.
+10. It verifies the promoted graph. If that proof fails, another guarded ref transaction restores the original authoritative refs while retaining recovery refs for diagnosis.
 
-After finalization, the temporary private import refs are deleted whether the
-promotion succeeds or fails.
+After finalization, the temporary private import refs are deleted whether the promotion succeeds or fails.
 
-Current v18 audit, intent, strand, overlay, braid, and trust publication refs
-are carried through unchanged and included in the compare-and-swap inventory.
-If one of those refs still targets a retired pre-v18 blob or tree shape, the
-command fails before scratch work. Run the older one-shot migration first;
-production v19 contains no fallback reader for that substrate.
+Current v18 audit, intent, strand, overlay, braid, and trust publication refs are carried through unchanged and included in the compare-and-swap inventory. If one of those refs still targets a retired pre-v18 blob or tree shape, the command fails before scratch work. Run the older one-shot migration first; production v19 contains no fallback reader for that substrate.
 
 The old refs and blob-backed state-cache payload roots remain reachable below:
 
@@ -362,20 +243,13 @@ The old refs and blob-backed state-cache payload roots remain reachable below:
 refs/warp/<graph>/recovery/v18-to-v19/<run-id>/
 ```
 
-Keep those recovery refs until application reads, writes, and backups have
-been independently confirmed. They are deliberately additive: migration does
-not immediately reclaim old objects.
+Keep those recovery refs until application reads, writes, and backups have been independently confirmed. They are deliberately additive: migration does not immediately reclaim old objects.
 
 ### Time, memory, and disk
 
-Migration time scales mainly with writer-commit count, retained checkpoint
-size, and Git process overhead. The command may look idle while Git is writing
-or packing objects; follow the phase and progress display instead of the size
-of the source repository alone.
+Migration time scales mainly with writer-commit count, retained checkpoint size, and Git process overhead. The command may look idle while Git is writing or packing objects; follow the phase and progress display instead of the size of the source repository alone.
 
-The scratch and disposable verification repositories default to the operating
-system's temporary volume. Use `--scratch-root <path>` to place all of them on
-a volume with more space.
+The scratch and disposable verification repositories default to the operating system's temporary volume. Use `--scratch-root <path>` to place all of them on a volume with more space.
 
 The preflight operating budget is the greater of:
 
@@ -386,43 +260,21 @@ current Git object-storage bytes
   + current object count × scratch-filesystem allocation block size
 ```
 
-The second term matters because migration writes many small loose objects. A
-packed source object may occupy only a few bytes in a pack delta, while its
-replacement still consumes at least one filesystem allocation block before
-later Git maintenance packs it.
+The second term matters because migration writes many small loose objects. A packed source object may occupy only a few bytes in a pack delta, while its replacement still consumes at least one filesystem allocation block before later Git maintenance packs it.
 
-The preflight deliberately counts the complete object database, even when only
-one of several graph namespaces is selected: shared and blob-indirected
-objects cannot always be attributed reliably to one graph before inventory.
-That makes the estimate conservative for multi-graph repositories.
+The preflight deliberately counts the complete object database, even when only one of several graph namespaces is selected: shared and blob-indirected objects cannot always be attributed reliably to one graph before inventory. That makes the estimate conservative for multi-graph repositories.
 
-In the 11,708-commit Think rehearsal, the source object database was about
-78.5 MiB across 172,644 objects. A naive 2× estimate reported only 157 MiB,
-but scratch exceeded 300 MiB while the new objects were loose. The
-count-and-allocation formula recommends about 753 MiB on a 4 KiB-block
-filesystem.
+In the 11,708-commit Think rehearsal, the source object database was about 78.5 MiB across 172,644 objects. A naive 2× estimate reported only 157 MiB, but scratch exceeded 300 MiB while the new objects were loose. The count-and-allocation formula recommends about 753 MiB on a 4 KiB-block filesystem.
 
-The budget is an operating minimum, not a mathematical upper bound. Object
-reuse, pack layout, retained checkpoint state, and repository-local Git
-configuration all affect the result.
+The budget is an operating minimum, not a mathematical upper bound. Object reuse, pack layout, retained checkpoint state, and repository-local Git configuration all affect the result.
 
-The source repository can also grow because recovery refs keep the old graph
-reachable while the promoted graph becomes authoritative. Do not expect the
-source repository to shrink during migration. A later, separately approved
-retention and garbage-collection decision is what can make old objects
-collectable.
+The source repository can also grow because recovery refs keep the old graph reachable while the promoted graph becomes authoritative. Do not expect the source repository to shrink during migration. A later, separately approved retention and garbage-collection decision is what can make old objects collectable.
 
-Production v19 public reads are bounded and do not decode a full graph state.
-The one-shot migration has one explicit legacy bridge: it may decode a
-monolithic v18 checkpoint, with a 64 MiB encoded-byte ceiling plus depth and
-item limits, to seed bounded v19 indexes. Repositories without a usable
-checkpoint fall back to replaying the complete writer history.
+Production v19 public reads are bounded and do not decode a full graph state. The one-shot migration has one explicit legacy bridge: it may decode a monolithic v18 checkpoint, with a 64 MiB encoded-byte ceiling plus depth and item limits, to seed bounded v19 indexes. Repositories without a usable checkpoint fall back to replaying the complete writer history.
 
 ### Rehearse only when you mean to
 
-The normal command performs the scratch proof and promotion in one invocation.
-Use `--dry-run` only when you explicitly want a rehearsal whose result will be
-discarded:
+The normal command performs the scratch proof and promotion in one invocation. Use `--dry-run` only when you explicitly want a rehearsal whose result will be discarded:
 
 <!-- v18-to-v19-cli: example dry-run literal -->
 ```bash
@@ -432,16 +284,11 @@ npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \
   --dry-run
 ```
 
-Because the scratch repository is intentionally deleted, a later normal run
-must repeat the work. `--apply` remains accepted as a compatibility alias for
-the normal one-pass behavior; it is no longer required.
+Because the scratch repository is intentionally deleted, a later normal run must repeat the work. `--apply` remains accepted as a compatibility alias for the normal one-pass behavior; it is no longer required.
 
-For an encrypted v18 substrate, provide the passphrase through
-`GIT_WARP_MIGRATION_PASSPHRASE`; never place it in command-line arguments or
-the migration report.
+For an encrypted v18 substrate, provide the passphrase through `GIT_WARP_MIGRATION_PASSPHRASE`; never place it in command-line arguments or the migration report.
 
-The command is idempotent. Once the exact v19 substrate marker exists, reruns
-verify the current repository and report `already-current`.
+The command is idempotent. Once the exact v19 substrate marker exists, reruns verify the current repository and report `already-current`.
 
 ## Breaking Boundary
 
@@ -469,9 +316,7 @@ The following transitional root types are also removed:
 - `JoinReceipt`
 - `WarpStorage`
 
-They do not remain beside the v19 vocabulary. Source files supporting the
-transition may still exist inside the repository, but package consumers cannot
-import them through the package export map.
+They do not remain beside the v19 vocabulary. Source files supporting the transition may still exist inside the repository, but package consumers cannot import them through the package export map.
 
 ## Runtime Composition
 
@@ -498,24 +343,15 @@ const runtime = await Runtime.open({
 const events = await runtime.lane('events');
 ```
 
-`Runtime.open()` owns production history, artifact, git-cas, and local Git
-composition. Application code does not construct those dependencies.
+`Runtime.open()` owns production history, artifact, git-cas, and local Git composition. Application code does not construct those dependencies.
 
-`Runtime.close()` releases local resources only. It does not delete lanes,
-rewrite history, revoke receipts, or change retention policy. Closing is
-idempotent, waits for already-started local operations to reach their defined
-terminal state, and rejects new work.
+`Runtime.close()` releases local resources only. It does not delete lanes, rewrite history, revoke receipts, or change retention policy. Closing is idempotent, waits for already-started local operations to reach their defined terminal state, and rejects new work.
 
 ## Generated Domain SDKs
 
-A generated "user" is an application-facing domain SDK module. It is not a
-human account, login, authorization record, WARP writer, or Git identity. The
-example module is named `users` because its application domain manages user
-roles; another application might generate `orders`, `devices`, or
-`deployments`.
+A generated "user" is an application-facing domain SDK module. It is not a human account, login, authorization record, WARP writer, or Git identity. The example module is named `users` because its application domain manages user roles; another application might generate `orders`, `devices`, or `deployments`.
 
-Generic root builders are gone. Application code imports its generated domain
-module:
+Generic root builders are gone. Application code imports its generated domain module:
 
 ```typescript
 import { users } from './generated/users.generated.js';
@@ -530,23 +366,13 @@ const roleOfAlice = users.observers.roleOf({
 });
 ```
 
-Generated builders return validated, runtime-backed `Intent` and `Observer`
-objects. Loose JSON envelopes are not accepted at Lane boundaries.
+Generated builders return validated, runtime-backed `Intent` and `Observer` objects. Loose JSON envelopes are not accepted at Lane boundaries.
 
 ### What Wesley owns
 
-[Wesley](https://github.com/flyingrobots/wesley) is a domain-free
-GraphQL-to-IR compiler. "Domain-free" is the important boundary: Wesley reads
-GraphQL structure, preserves directive arguments, and emits deterministic
-TypeScript request types and operation metadata. It does not decide what an
-intent means, how a Lane executes, or how git-warp stores data. See the pinned
-[Wesley quick start](https://github.com/flyingrobots/wesley/blob/v0.3.0-alpha.1/README.md#quick-start)
-for its compiler-level commands.
+[Wesley](https://github.com/flyingrobots/wesley) is a domain-free GraphQL-to-IR compiler. "Domain-free" is the important boundary: Wesley reads GraphQL structure, preserves directive arguments, and emits deterministic TypeScript request types and operation metadata. It does not decide what an intent means, how a Lane executes, or how git-warp stores data. See the pinned [Wesley quick start](https://github.com/flyingrobots/wesley/blob/v0.3.0-alpha.1/README.md#quick-start) for its compiler-level commands.
 
-The application owns the semantic step. Its application-owned renderer checks
-the directives it supports and binds them to the runtime-backed constructors
-under `@git-stunts/git-warp/advanced`. The resulting domain module exposes only
-validated `*.intents` and bounded `*.observers` to ordinary application code.
+The application owns the semantic step. Its application-owned renderer checks the directives it supports and binds them to the runtime-backed constructors under `@git-stunts/git-warp/advanced`. The resulting domain module exposes only validated `*.intents` and bounded `*.observers` to ordinary application code.
 
 ```mermaid
 flowchart LR
@@ -564,45 +390,30 @@ flowchart LR
   sdk --> runtime
 ```
 
-This two-stage boundary prevents either tool from claiming knowledge it does
-not have: Wesley owns structure, while the application renderer owns domain
-meaning.
+This two-stage boundary prevents either tool from claiming knowledge it does not have: Wesley owns structure, while the application renderer owns domain meaning.
 
 ### Prerequisites
 
-Use Node.js 22.18 or newer, install `@git-stunts/git-warp@19.1.0` in the
-application, and install the exact Wesley version used by the executable
-reference. Wesley is a native Rust CLI; install the
-[Rust toolchain and Cargo](https://rustup.rs/) first when `cargo` is not
-already available:
+Use Node.js 22.18 or newer, install `@git-stunts/git-warp@19.1.0` in the application, and install the exact Wesley version used by the executable reference. Wesley is a native Rust CLI; install the [Rust toolchain and Cargo](https://rustup.rs/) first when `cargo` is not already available:
 
 ```bash
 cargo install wesley-cli --version 0.3.0-alpha.1 --locked
 wesley --version
 ```
 
-The second command must report `0.3.0-alpha.1`. Pinning matters because Wesley
-is pre-1.0 and its emitted metadata remains release-scoped.
+The second command must report `0.3.0-alpha.1`. Pinning matters because Wesley is pre-1.0 and its emitted metadata remains release-scoped.
 
 ### Reproduce the small reference first
 
-The repository contains a small, non-Think example with two intents and two
-observers:
+The repository contains a small, non-Think example with two intents and two observers:
 
-- authored schema:
-  `test/fixtures/generated-sdk/users.graphql`
-- Wesley output:
-  `test/fixtures/generated-sdk/users.wesley.generated.ts`
-- application renderer:
-  `scripts/generated-sdk/RenderUsersSdkFixture.ts`
-- generated domain SDK:
-  `test/fixtures/generated-sdk/users.generated.ts`
-- write consumer:
-  `test/fixtures/generated-sdk/consumer-write.ts`
-- read consumer:
-  `test/fixtures/generated-sdk/consumer-read.ts`
-- packed-package, disposable-Git proof:
-  `scripts/smoke-generated-sdk.sh`
+- authored schema: `test/fixtures/generated-sdk/users.graphql`
+- Wesley output: `test/fixtures/generated-sdk/users.wesley.generated.ts`
+- application renderer: `scripts/generated-sdk/RenderUsersSdkFixture.ts`
+- generated domain SDK: `test/fixtures/generated-sdk/users.generated.ts`
+- write consumer: `test/fixtures/generated-sdk/consumer-write.ts`
+- read consumer: `test/fixtures/generated-sdk/consumer-read.ts`
+- packed-package, disposable-Git proof: `scripts/smoke-generated-sdk.sh`
 
 From a git-warp checkout, reproduce and verify every generated byte:
 
@@ -613,15 +424,11 @@ npm run check:sdk-fixture
 npm run test:sdk-fixture
 ```
 
-The final command packs git-warp, installs that tarball in a temporary Node
-project, creates a disposable Git repository, writes through generated Intents,
-repairs its bounded materialization basis, and reads through generated
-Observers. It does not use or copy the Think database.
+The final command packs git-warp, installs that tarball in a temporary Node project, creates a disposable Git repository, writes through generated Intents, repairs its bounded materialization basis, and reads through generated Observers. It does not use or copy the Think database.
 
 ### Add the same workflow to an application
 
-Keep one authored schema and one application renderer beside two checked-in
-generated files:
+Keep one authored schema and one application renderer beside two checked-in generated files:
 
 ```text
 scripts/
@@ -647,21 +454,13 @@ Add deterministic scripts to the application's `package.json`:
 }
 ```
 
-Start the application's schema and renderer from the executable reference
-above:
+Start the application's schema and renderer from the executable reference above:
 
-1. Copy the directive vocabulary and required operations from
-   `test/fixtures/generated-sdk/users.graphql`, then rename and extend them for
-   the application domain.
-2. Copy the pattern from
-   `scripts/generated-sdk/RenderUsersSdkFixture.ts` into
-   `scripts/RenderUsersSdk.ts`.
-3. Change the renderer's Wesley-metadata import to the application's
-   `src/generated/users.wesley.generated.ts`.
-4. Keep explicit contract checks for every supported intent kind, reading kind,
-   field binding, cardinality, decoder, and maximum reading count.
-5. Emit runtime validation and only the supported root and `/advanced`
-   imports shown by the reference.
+1. Copy the directive vocabulary and required operations from `test/fixtures/generated-sdk/users.graphql`, then rename and extend them for the application domain.
+2. Copy the pattern from `scripts/generated-sdk/RenderUsersSdkFixture.ts` into `scripts/RenderUsersSdk.ts`.
+3. Change the renderer's Wesley-metadata import to the application's `src/generated/users.wesley.generated.ts`.
+4. Keep explicit contract checks for every supported intent kind, reading kind, field binding, cardinality, decoder, and maximum reading count.
+5. Emit runtime validation and only the supported root and `/advanced` imports shown by the reference.
 6. Run generation and commit both generated files:
 
    ```bash
@@ -669,12 +468,7 @@ above:
    npm run check:users
    ```
 
-git-warp v19 does not ship a universal renderer that guesses arbitrary
-application semantics. The renderer is deliberately application-owned. The
-checked-in reference supports `NODE_ADD`, `PROPERTY_SET`, bounded `PROPERTY`
-Observers, string decoding, and the exact `registerUser`, `assignRole`,
-`roleOf`, and `rolesOf` contracts. Add a new renderer mapping only when its
-runtime meaning and bounds are explicit.
+git-warp v19 does not ship a universal renderer that guesses arbitrary application semantics. The renderer is deliberately application-owned. The checked-in reference supports `NODE_ADD`, `PROPERTY_SET`, bounded `PROPERTY` Observers, string decoding, and the exact `registerUser`, `assignRole`, `roleOf`, and `rolesOf` contracts. Add a new renderer mapping only when its runtime meaning and bounds are explicit.
 
 Application code consumes only the final generated module:
 
@@ -714,25 +508,18 @@ try {
 
 These are two separate migrations:
 
-- the retained-substrate command rewrites Git objects and refs once; it does
-  not modify application source;
-- the Wesley and renderer path produces TypeScript source and does not open or
-  mutate a retained WARP graph.
+- the retained-substrate command rewrites Git objects and refs once; it does not modify application source;
+- the Wesley and renderer path produces TypeScript source and does not open or mutate a retained WARP graph.
 
-Application SDK generation may be completed and tested in a source branch
-before the maintenance window. For cutover:
+Application SDK generation may be completed and tested in a source branch before the maintenance window. For cutover:
 
-1. Build and test the v19 application and its generated SDK without opening the
-   authoritative retained repository.
+1. Build and test the v19 application and its generated SDK without opening the authoritative retained repository.
 2. Stop every v18 and v19 process that can write the repository.
 3. Back up the repository and run the one-shot retained-substrate migration.
 4. Verify that the selected graph is current and keep its recovery refs.
-5. Deploy the already-tested v19 application, then verify one application read,
-   write, and Receipt.
+5. Deploy the already-tested v19 application, then verify one application read, write, and Receipt.
 
-Never start the v19 application against retained v18 data and expect source
-generation to migrate it. Conversely, rerunning source generation never
-rewrites Git refs or graph history.
+Never start the v19 application against retained v18 data and expect source generation to migrate it. Conversely, rerunning source generation never rewrites Git refs or graph history.
 
 ## Write Migration
 
@@ -759,8 +546,7 @@ const receipt = await events.write(
 );
 ```
 
-When one application operation requires several generated graph edits, use one
-array write rather than several sequential writes:
+When one application operation requires several generated graph edits, use one array write rather than several sequential writes:
 
 ```typescript
 const receipt = await events.write([
@@ -772,10 +558,7 @@ const receipt = await events.write([
 ]);
 ```
 
-That array is one ordered admission, one patch, and one Receipt. Separate
-`events.write(...)` calls are separate causal admissions and can become visible
-independently. Arrays must be non-empty and remain subject to the documented
-Intent, descriptor-byte, and lowered-operation limits.
+That array is one ordered admission, one patch, and one Receipt. Separate `events.write(...)` calls are separate causal admissions and can become visible independently. Arrays must be non-empty and remain subject to the documented Intent, descriptor-byte, and lowered-operation limits.
 
 Write admission is a closed, witnessed causal classification:
 
@@ -795,9 +578,7 @@ switch (receipt.outcome.kind) {
 }
 ```
 
-`derived` and `plural` are both admitted but describe different topology.
-`conflict` and `obstruction` are different recovery classes. Runtime failures
-remain outside this four-way causal union.
+`derived` and `plural` are both admitted but describe different topology. `conflict` and `obstruction` are different recovery classes. Runtime failures remain outside this four-way causal union.
 
 ## Attachment API Restoration (v20)
 
@@ -847,22 +628,15 @@ The nouns are deliberately distinct:
 - A `Reading` is one emitted semantic value.
 - A `Receipt` is the terminal operational record.
 
-`Lane.observe()` is synchronous and returns a dormant Observation. Execution
-starts on the first iterator advance, lawful convenience consumption, or
-receipt demand. These paths share one execution.
+`Lane.observe()` is synchronous and returns a dormant Observation. Execution starts on the first iterator advance, lawful convenience consumption, or receipt demand. These paths share one execution.
 
-Receipt-first demand drains Reading values with backpressure and discards them.
-It does not collect the stream. A later Reading consumer is rejected because
-each Observation has exactly one delivery owner.
+Receipt-first demand drains Reading values with backpressure and discards them. It does not collect the stream. A later Reading consumer is rejected because each Observation has exactly one delivery owner.
 
-`observation.one()` means exactly one Reading. It is not an alias for the first
-available item. An unresolved bounded basis therefore leaves an obstructed
-receipt and causes `one()` to report cardinality failure.
+`observation.one()` means exactly one Reading. It is not an alias for the first available item. An unresolved bounded basis therefore leaves an obstructed receipt and causes `one()` to report cardinality failure.
 
 ## Reading Shape
 
-`Reading.value` is canonical. `payload` is reserved for encoded transport
-envelopes.
+`Reading.value` is canonical. `payload` is reserved for encoded transport envelopes.
 
 ```typescript
 for await (const reading of observation) {
@@ -871,9 +645,7 @@ for await (const reading of observation) {
 }
 ```
 
-Operational result and epistemic support remain separate. An admitted write
-does not automatically prove an observed claim, and a supported claim does not
-change an admission conflict into a derived result.
+Operational result and epistemic support remain separate. An admitted write does not automatically prove an observed claim, and a supported claim does not change an admission conflict into a derived result.
 
 ## Admission And Settlement
 
@@ -883,8 +655,7 @@ Admission classifies how a proposed history meets a destination history:
 derived | plural | conflict | obstruction
 ```
 
-Settlement is a later cross-lane operation. It is not another spelling of
-admission and it does not automatically linearize lawful plurality.
+Settlement is a later cross-lane operation. It is not another spelling of admission and it does not automatically linearize lawful plurality.
 
 The implemented v19 settlement contract is:
 
@@ -898,14 +669,9 @@ inspect(preview);
 const receipt = await runtime.settle(preview.plan);
 ```
 
-The preview is non-authoritative. Its immutable plan is bound to exact source
-and target frontiers, proposal, law, and policy. `settle()` revalidates those
-bindings and must obstruct or reclassify a stale plan.
+The preview is non-authoritative. Its immutable plan is bound to exact source and target frontiers, proposal, law, and policy. `settle()` revalidates those bindings and must obstruct or reclassify a stale plan.
 
-`Runtime.previewSettlement()` and `Runtime.settle()` are implemented, exported,
-type-checked public surfaces. Preview does not mutate the destination. Settle
-accepts only the immutable plan issued by preview, revalidates its bound basis,
-and returns a settlement Receipt.
+`Runtime.previewSettlement()` and `Runtime.settle()` are implemented, exported, type-checked public surfaces. Preview does not mutate the destination. Settle accepts only the immutable plan issued by preview, revalidates its bound basis, and returns a settlement Receipt.
 
 ## Expert Subpaths
 
@@ -918,14 +684,9 @@ The shipped v19 expert surfaces are:
 @git-stunts/git-warp/testing
 ```
 
-`/charts` provides graph-shaped derived observations. It does not describe the
-durable ontology as a graph. Its first shipped Observer is a one-hop, bounded,
-cursor-page neighborhood chart. `/testing` provides an isolated real-Git
-`Runtime` harness without exposing storage construction at package root.
+`/charts` provides graph-shaped derived observations. It does not describe the durable ontology as a graph. Its first shipped Observer is a one-hop, bounded, cursor-page neighborhood chart. `/testing` provides an isolated real-Git `Runtime` harness without exposing storage construction at package root.
 
-There is no public `/graph`, `/browser`, `/legacy`, or `/storage` package.
-Production storage composition belongs to `Runtime.open()`; tests use the
-explicit `/testing` harness.
+There is no public `/graph`, `/browser`, `/legacy`, or `/storage` package. Production storage composition belongs to `Runtime.open()`; tests use the explicit `/testing` harness.
 
 ## Symbol Map
 
@@ -956,8 +717,7 @@ explicit `/testing` harness.
 5. Replace eager `read()` calls with streaming `observe()` consumption.
 6. Move receipt handling from each Reading to the Observation terminal path.
 7. Match all four admission variants exhaustively.
-8. Replace cross-lane join code with `Runtime.previewSettlement()` followed by
-   `Runtime.settle(preview.plan)`.
+8. Replace cross-lane join code with `Runtime.previewSettlement()` followed by `Runtime.settle(preview.plan)`.
 9. Replace graph-shaped reads with bounded `/charts` observers.
 10. Verify that no import from the removed `/storage` subpath remains.
 
@@ -972,9 +732,7 @@ npm run typecheck:surface
 npm run test:local
 ```
 
-The source-backed root tests reject competing factories, transitional root
-nouns, star exports, and substrate vocabulary in the generated declaration
-closure.
+The source-backed root tests reject competing factories, transitional root nouns, star exports, and substrate vocabulary in the generated declaration closure.
 
 ## Related Reading
 

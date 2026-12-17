@@ -1,3 +1,11 @@
+---
+title: CRDT construction and checkpoint admission
+summary: Explains the internal CRDT collection invariants, defensive copying rules, and checkpoint admission guarantees.
+type: explanation
+visibility: public
+created: 2026-10-02T17:26:30-07:00
+---
+
 # CRDT construction and checkpoint admission
 
 This page describes the current source's internal CRDT admission contract. It does not add constructors to the supported Runtime package surface. The change tracked by [#189](https://github.com/git-stunts/git-warp/issues/189) validates construction and persistence hydration; membership retirement and garbage collection remain separate operations.

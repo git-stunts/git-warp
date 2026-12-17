@@ -1,3 +1,11 @@
+---
+title: Retained graph manifests and ordinals
+summary: Explains how retained graph manifests, ordinal geometry, and record-trie cone bases represent a graph at a writer frontier.
+type: explanation
+visibility: public
+created: 2026-11-08T04:17:15-08:00
+---
+
 # Retained graph manifests and ordinals
 
 > **Status:** Internal in the unreleased v21.0.0 line ([#815](https://github.com/git-stunts/git-warp/issues/815), [#816](https://github.com/git-stunts/git-warp/issues/816)). No public API exposes these types yet. This page is the contract for their consumers, such as the Roaring selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) and recursive graph references ([#819](https://github.com/git-stunts/git-warp/issues/819)).

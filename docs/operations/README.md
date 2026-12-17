@@ -1,7 +1,14 @@
+---
+title: Operations
+summary: Guides operators through health checks, upgrades, retained-state migration, bounded-basis repair, garbage collection, and write reconciliation on live repositories.
+type: how-to
+visibility: public
+created: 2026-06-24T12:41:25-07:00
+---
+
 # Operations
 
-Use this page when maintaining or diagnosing a Runtime repository. For
-application code, start with [Getting started](../topics/getting-started.md).
+Use this page when maintaining or diagnosing a Runtime repository. For application code, start with [Getting started](../topics/getting-started.md).
 
 ## Health
 
@@ -11,53 +18,27 @@ Run the bounded Runtime diagnostic for each affected Lane:
 git warp doctor --repo ./team-repo --lane users
 ```
 
-Doctor reports structural, audit, hook, and retained-materialization findings.
-It does not mutate authoritative history or silently repair git-cas.
+Doctor reports structural, audit, hook, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
 
 ## Upgrade v19 to v20
 
-These instructions apply to v20.0.0. Test and deploy the same reviewed package
-version across the fleet before resuming shared operation.
+These instructions apply to v20.0.0. Test and deploy the same reviewed package version across the fleet before resuming shared operation.
 
-The upgrade changes interpretation, not authoritative Git history. Node membership
-remains observed-remove, while qualifying removals immediately establish a node-wide
-LWW property clear. Older properties remain cleared even when concurrent membership
-survives. Schema bumps do not fence an old reader or writer.
+The upgrade changes interpretation, not authoritative Git history. Node membership remains observed-remove, while qualifying removals immediately establish a node-wide LWW property clear. Older properties remain cleared even when concurrent membership survives. Schema bumps do not fence an old reader or writer.
 
-1. Test the v20 application against a disposable backup. Preserve historical hashes
-   and receipts with their original interpreter identity.
-2. Stop every reader and writer sharing the repository. Make an independent mirror
-   backup and run `git fsck --full`, as shown in the retained-v18 procedure below.
-3. Deploy the same reviewed v20 interpretation to all readers and writers. Do not
-   resume a mixed-interpreter fleet.
-4. Regenerate derived materializations/checkpoints from immutable patch history.
-   Use the explicit [bounded-basis repair](#prepare-a-bounded-basis) for each affected
-   Lane, then verify bounded reads, a write and its Receipt, restart and backup.
-   An unavailable lifecycle/checkpoint basis is a refusal, not permission to use a
-   whole-graph fallback or relabel old evidence.
-5. Resume shared operation after those checks. Keep recovery/retention anchors until
-   a separate verified retention decision permits their removal.
+1. Test the v20 application against a disposable backup. Preserve historical hashes and receipts with their original interpreter identity.
+2. Stop every reader and writer sharing the repository. Make an independent mirror backup and run `git fsck --full`, as shown in the retained-v18 procedure below.
+3. Deploy the same reviewed v20 interpretation to all readers and writers. Do not resume a mixed-interpreter fleet.
+4. Regenerate derived materializations/checkpoints from immutable patch history. Use the explicit [bounded-basis repair](#prepare-a-bounded-basis) for each affected Lane, then verify bounded reads, a write and its Receipt, restart and backup. An unavailable lifecycle/checkpoint basis is a refusal, not permission to use a whole-graph fallback or relabel old evidence.
+5. Resume shared operation after those checks. Keep recovery/retention anchors until a separate verified retention decision permits their removal.
 
-Current state is `full-v7`; materialization descriptors use schema 7 and lifecycle
-shards/receipts schema 2. Direct `full-v6` decoding is refused. Legacy `full-v5`
-decoding does not reconstruct lifecycle witnesses. Membership compaction retains
-all evidence; property GC does not establish constant total metadata memory and
-remains disabled by default. See [Property reclamation](../topics/property-reclamation.md)
-and the [shipped upgrade guide](../migrations/v19/README.md#upgrade-v19-to-v20).
+Current state is `full-v7`; materialization descriptors use schema 7 and lifecycle shards/receipts schema 2. Direct `full-v6` decoding is refused. Legacy `full-v5` decoding does not reconstruct lifecycle witnesses. Membership compaction retains all evidence; property GC does not establish constant total metadata memory and remains disabled by default. See [Property reclamation](../topics/property-reclamation.md) and the [shipped upgrade guide](../migrations/v19/README.md#upgrade-v19-to-v20).
 
 ## Migrate retained v18 state
 
-The following command deliberately pins the published v19.1.0 intermediate
-package for the retained-v18 migration. It is distinct from the v20 interpretation
-upgrade above. The safe migrator was introduced
-in v19.0.2; the v19.0.1 migrator lacks complete per-commit progress and durable
-post-TUI completion evidence, and the v19.0.0 migrator is unsafe for retained
-v18 state. A repository already on v19 required no retained-data migration for v19.1.0;
-the v20 interpretation upgrade still requires the coordinated steps above.
+The following command deliberately pins the published v19.1.0 intermediate package for the retained-v18 migration. It is distinct from the v20 interpretation upgrade above. The safe migrator was introduced in v19.0.2; the v19.0.1 migrator lacks complete per-commit progress and durable post-TUI completion evidence, and the v19.0.0 migrator is unsafe for retained v18 state. A repository already on v19 required no retained-data migration for v19.1.0; the v20 interpretation upgrade still requires the coordinated steps above.
 
-Prepare and test the v19 application without opening the authoritative
-repository. During the maintenance window, stop every writer and make an
-independent mirror backup:
+Prepare and test the v19 application without opening the authoritative repository. During the maintenance window, stop every writer and make an independent mirror backup:
 
 ```bash
 REPOSITORY=/path/to/repository
@@ -74,12 +55,7 @@ GRAPH_NAME='<graph-name>'
 ```
 
 <!-- v18-to-v19-cli: note graph-names -->
-To learn the graph names, run the `--dry-run` form below with any name. If the
-repository does not hold that name, the command stops with `Graph not found`
-and lists every graph. If the repository holds that name, the command shows
-the selected graph and waits for you to confirm a rehearsal; without a
-terminal it lists every graph and stops. A `--dry-run` run cannot change
-authoritative refs.
+To learn the graph names, run the `--dry-run` form below with any name. If the repository does not hold that name, the command stops with `Graph not found` and lists every graph. If the repository holds that name, the command shows the selected graph and waits for you to confirm a rehearsal; without a terminal it lists every graph and stops. A `--dry-run` run cannot change authoritative refs.
 
 <!-- v18-to-v19-cli: example dry-run shell -->
 ```bash
@@ -89,9 +65,7 @@ npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \
   --dry-run
 ```
 
-Run the migration without `--dry-run`. The framed application shows the
-selected graph, reports source and scratch capacity, and asks for
-confirmation:
+Run the migration without `--dry-run`. The framed application shows the selected graph, reports source and scratch capacity, and asks for confirmation:
 
 <!-- v18-to-v19-cli: example promote shell -->
 ```bash
@@ -100,26 +74,14 @@ npm exec --package=@git-stunts/git-warp@19.1.0 -- git-warp-v18-to-v19 \
   --graph "$GRAPH_NAME"
 ```
 
-After a successful cutover, rerun with `--yes --json`. The idempotent
-verification must report `already-current`. Then start the already-tested v19
-application and verify a bounded read, one write, its Receipt, restart
-behavior, and the next backup.
+After a successful cutover, rerun with `--yes --json`. The idempotent verification must report `already-current`. Then start the already-tested v19 application and verify a bounded read, one write, its Receipt, restart behavior, and the next backup.
 
 <!-- v18-to-v19-cli: note yes-promotes -->
-`--yes` skips the confirmation. With `--yes` and without `--dry-run`, the command
-migrates and promotes the named graph without asking. Use that form only
-after the backup, with every writer stopped.
+`--yes` skips the confirmation. With `--yes` and without `--dry-run`, the command migrates and promotes the named graph without asking. Use that form only after the backup, with every writer stopped.
 
-An omitted `checkpointPolicy` now defaults to `{ every: 64 }` in v19.1.0.
-Use `checkpointPolicy: null` only when disabling automatic checkpoints is a
-deliberate operating choice.
+An omitted `checkpointPolicy` now defaults to `{ every: 64 }` in v19.1.0. Use `checkpointPolicy: null` only when disabling automatic checkpoints is a deliberate operating choice.
 
-Keep the recovery refs reported by the command until those checks and a
-separate retention decision are complete. Do not move writer refs backward or
-run garbage collection as part of the migration window. The
-[complete migration guide](../migrations/v19/README.md) explains the Git object
-rewrite, capacity formula, compare-and-swap promotion, automatic rollback, and
-recovery topology.
+Keep the recovery refs reported by the command until those checks and a separate retention decision are complete. Do not move writer refs backward or run garbage collection as part of the migration window. The [complete migration guide](../migrations/v19/README.md) explains the Git object rewrite, capacity formula, compare-and-swap promotion, automatic rollback, and recovery topology.
 
 ## Prepare a bounded basis
 
@@ -132,29 +94,17 @@ git warp repair \
   --action materialization
 ```
 
-This is an explicit local repair. Patch history remains authoritative;
-materializations and checkpoints are derived acceleration/evidence structures.
+This is an explicit local repair. Patch history remains authoritative; materializations and checkpoints are derived acceleration/evidence structures.
 
 ## Repair a damaged frontier anchor
 
-Custody retains the writer heads of each write through frontier anchors: commits
-that every write over the same frontier shares
-([#1197](https://github.com/git-stunts/git-warp/issues/1197)). Git does not sync
-loose objects to disk by default, so a crash of the operating system can leave an
-anchor's loose object empty or truncated. git-warp then finds the anchor missing
-and writes it again, but Git keeps the damaged file instead of replacing it, so
-every later write whose frontier still names that anchor fails before it
-publishes, with `Publication parent is not a readable commit`. No history
-is lost. To repair the repository, find the damaged object:
+Custody retains the writer heads of each write through frontier anchors: commits that every write over the same frontier shares ([#1197](https://github.com/git-stunts/git-warp/issues/1197)). Git does not sync loose objects to disk by default, so a crash of the operating system can leave an anchor's loose object empty or truncated. git-warp then finds the anchor missing and writes it again, but Git keeps the damaged file instead of replacing it, so every later write whose frontier still names that anchor fails before it publishes, with `Publication parent is not a readable commit`. No history is lost. To repair the repository, find the damaged object:
 
 ```bash
 git -C ./team-repo fsck --no-dangling
 ```
 
-`git fsck` names each object file it cannot read, for example
-`error: object file .git/objects/ab/cdef… is empty`. Remove that file, or move it
-out of the objects directory, then run `git fsck` again until it reports no damaged
-object. The next write writes the anchor again.
+`git fsck` names each object file it cannot read, for example `error: object file .git/objects/ab/cdef… is empty`. Remove that file, or move it out of the objects directory, then run `git fsck` again until it reports no damaged object. The next write writes the anchor again.
 
 ## Audit
 
@@ -163,8 +113,7 @@ git warp audit --repo ./team-repo --lane users
 git warp audit --repo ./team-repo --lane users --writer local
 ```
 
-Audit verifies the Lane's local Runtime trail. It does not replace deterministic
-replay or grant trust to a writer.
+Audit verifies the Lane's local Runtime trail. It does not replace deterministic replay or grant trust to a writer.
 
 ## Inspect a Receipt
 
@@ -172,135 +121,49 @@ replay or grant trust to a writer.
 git warp receipt show --input receipt.json
 ```
 
-The CLI uses the same canonical Receipt renderer as observe. Keep the
-machine envelope when a later incident may need exact operation, outcome,
-support, or repair evidence.
+The CLI uses the same canonical Receipt renderer as observe. Keep the machine envelope when a later incident may need exact operation, outcome, support, or repair evidence.
 
 ## Review and Settlement
 
-v21 removed the CLI `fork` and `settle` commands with `Runtime.fork` and
-settlement ([#1054](https://github.com/git-stunts/git-warp/issues/1054)).
-[#1053](https://github.com/git-stunts/git-warp/issues/1053) brings strands and
-settlement back as Coordinate-derived handles.
+v21 removed the CLI `fork` and `settle` commands with `Runtime.fork` and settlement ([#1054](https://github.com/git-stunts/git-warp/issues/1054)). [#1053](https://github.com/git-stunts/git-warp/issues/1053) brings strands and settlement back as Coordinate-derived handles.
 
 ## Substrate and git-cas rollout coordination
 
-When upgrading `@git-stunts/git-cas` (such as the 7.2.0 compressed reservation
-index), upgrade every process that reads or writes a shared clone before any
-7.2.0 reservation-ledger write occurs.
+When upgrading `@git-stunts/git-cas` (such as the 7.2.0 compressed reservation index), upgrade every process that reads or writes a shared clone before any 7.2.0 reservation-ledger write occurs.
 
-`git-cas` 7.1.0 cannot safely read the compressed reservation index written by
-7.2.0 and rejects it as corrupt. `git-warp` does not provide an ambient runtime
-version gate for mixed-version clone access; coordinating the rollout across all
-concurrent processes is required.
+`git-cas` 7.1.0 cannot safely read the compressed reservation index written by 7.2.0 and rejects it as corrupt. `git-warp` does not provide an ambient runtime version gate for mixed-version clone access; coordinating the rollout across all concurrent processes is required.
 
-`git-cas` 8.0.0-rc.1 keeps the 7.2.0 stored format, and 7.2.0 readers accept
-the manifests it writes. When every process that shares the clone already runs
-`git-cas` 7.2.0 or later, moving to 8.0.0-rc.1 needs no further coordination.
-When a process on 7.1.0 or earlier can still access the clone, the coordinated
-upgrade above still applies. 8.0.0-rc.1 also requires `@git-stunts/plumbing` 4,
-installed as the single copy git-warp also uses.
+`git-cas` 8.0.0-rc.1 keeps the 7.2.0 stored format, and 7.2.0 readers accept the manifests it writes. When every process that shares the clone already runs `git-cas` 7.2.0 or later, moving to 8.0.0-rc.1 needs no further coordination. When a process on 7.1.0 or earlier can still access the clone, the coordinated upgrade above still applies. 8.0.0-rc.1 also requires `@git-stunts/plumbing` 4, installed as the single copy git-warp also uses.
 
 ## Garbage collection
 
-git-warp stores its graph in the repository that `GitStorage.root()` names,
-which is normally your own source repository. The git-warp runtime does not
-run garbage collection there. Its read and write paths use only Git plumbing
-commands, and plumbing commands never start `git gc --auto`. The one
-exception is the one-off `git-warp-v18-to-v19` migrator: its `git fetch` can
-start Git's automatic maintenance, as any fetch can.
+git-warp stores its graph in the repository that `GitStorage.root()` names, which is normally your own source repository. The git-warp runtime does not run garbage collection there. Its read and write paths use only Git plumbing commands, and plumbing commands never start `git gc --auto`. The one exception is the one-off `git-warp-v18-to-v19` migrator: its `git fetch` can start Git's automatic maintenance, as any fetch can.
 
 Other Git commands in the same repository can collect git-warp's objects:
 
-- **Your own porcelain commands.** `git commit`, `git merge` and `git fetch`
-  run `git gc --auto` when the repository is over Git's `gc.auto` threshold,
-  which is 6,700 loose objects by default. By default that GC runs in the
-  background, at the same time as git-warp writes.
-- **When this does not happen.** If `gc.auto` is `0`, `git gc --auto` does
-  nothing, and the scheduled `git gc --cruft` below is the only collector.
-  `git maintenance register` and `git maintenance start` set
-  `maintenance.auto=false`. That setting stays after `git maintenance
-  unregister`, so porcelain no longer starts automatic GC in that repository.
+- **Your own porcelain commands.** `git commit`, `git merge` and `git fetch` run `git gc --auto` when the repository is over Git's `gc.auto` threshold, which is 6,700 loose objects by default. By default that GC runs in the background, at the same time as git-warp writes.
+- **When this does not happen.** If `gc.auto` is `0`, `git gc --auto` does nothing, and the scheduled `git gc --cruft` below is the only collector. `git maintenance register` and `git maintenance start` set `maintenance.auto=false`. That setting stays after `git maintenance unregister`, so porcelain no longer starts automatic GC in that repository.
 
-The risk of a GC that runs alongside git-warp writes is low, but not zero.
-GC removes only unreachable objects older than `gc.pruneExpire`, two weeks by
-default, and it keeps every object that a newer object reaches (git-gc(1),
-NOTES). A write's objects become reachable from the writer ref and the
-custody refs under `refs/cas/` as the write completes; the write's attempt
-ref holds only a small journal blob.
+The risk of a GC that runs alongside git-warp writes is low, but not zero. GC removes only unreachable objects older than `gc.pruneExpire`, two weeks by default, and it keeps every object that a newer object reaches (git-gc(1), NOTES). A write's objects become reachable from the writer ref and the custody refs under `refs/cas/` as the write completes; the write's attempt ref holds only a small journal blob.
 
-git-warp builds its cone trees with `git fast-import`. When fast-import finds
-an object in a pack, a cruft pack too, it uses that copy and does not refresh
-its age. On Git 2.39.5,
-[#1110](https://github.com/git-stunts/git-warp/issues/1110) found one case in
-which git-warp reuses old garbage: it rebuilds a cone head, for example after
-you delete
-`refs/warp/<graph>/cone/head`. Before
-[#1127](https://github.com/git-stunts/git-warp/issues/1127), a GC that
-overlapped the rebuild could delete the rebuilt tree after the cone head
-named it. The cone head then pointed at a missing tree, every later `git gc`
-failed, and the lane could not write until you deleted the ref.
+git-warp builds its cone trees with `git fast-import`. When fast-import finds an object in a pack, a cruft pack too, it uses that copy and does not refresh its age. On Git 2.39.5, [#1110](https://github.com/git-stunts/git-warp/issues/1110) found one case in which git-warp reuses old garbage: it rebuilds a cone head, for example after you delete `refs/warp/<graph>/cone/head`. Before [#1127](https://github.com/git-stunts/git-warp/issues/1127), a GC that overlapped the rebuild could delete the rebuilt tree after the cone head named it. The cone head then pointed at a missing tree, every later `git gc` failed, and the lane could not write until you deleted the ref.
 
-Now every fast-import program that git-warp runs to build a cone or custody
-tree also writes a new commit that names the tree it built. A GC whose prune
-date is in the past, such as the default two weeks, and that selects what to
-delete after the program ends, keeps that new commit, the tree and all objects
-below the tree. If a GC removes the tree anyway, for example
-`git gc --prune=now`, the cone-head update fails. Before the write publishes,
-the write then returns `UnpublishedWriteReceipt` with the cause
-`write-basis-unavailable`: nothing was published, and the next write builds
-the tree again. After the write publishes, the write keeps its receipt, and
-the next write folds the patch into the cone head.
+Now every fast-import program that git-warp runs to build a cone or custody tree also writes a new commit that names the tree it built. A GC whose prune date is in the past, such as the default two weeks, and that selects what to delete after the program ends, keeps that new commit, the tree and all objects below the tree. If a GC removes the tree anyway, for example `git gc --prune=now`, the cone-head update fails. Before the write publishes, the write then returns `UnpublishedWriteReceipt` with the cause `write-basis-unavailable`: nothing was published, and the next write builds the tree again. After the write publishes, the write keeps its receipt, and the next write folds the patch into the cone head.
 
-One window stays open. A GC that selects what to delete while a fast-import
-process of a cone rebuild runs can delete an old object that the process
-reused, because the new commit becomes visible only when the process ends.
-The window lasts while such a process runs, and it opens only during a cone
-rebuild. If `git fsck` then reports a missing or broken object under
-`refs/warp/<graph>/cone/`, delete that ref; git-warp rebuilds it from the
-writer chains. To avoid the window, schedule the GC when no git-warp process
-writes to the repository, and do not run GC while a cone head is rebuilt.
+One window stays open. A GC that selects what to delete while a fast-import process of a cone rebuild runs can delete an old object that the process reused, because the new commit becomes visible only when the process ends. The window lasts while such a process runs, and it opens only during a cone rebuild. If `git fsck` then reports a missing or broken object under `refs/warp/<graph>/cone/`, delete that ref; git-warp rebuilds it from the writer chains. To avoid the window, schedule the GC when no git-warp process writes to the repository, and do not run GC while a cone head is rebuilt.
 
-A concurrent GC holds Git ref locks for a short time. A write that meets one
-of them can return, for example:
+A concurrent GC holds Git ref locks for a short time. A write that meets one of them can return, for example:
 
-- `UnpublishedWriteReceipt`, with a cause such as `write-basis-unavailable`,
-  `attempt-journal-unavailable` (a lock on the write's attempt record ref) or
-  `retention-unavailable` (a lock on its support construction ref). It is
-  known not to have published; submitting the intent again is a new attempt.
-  After `retention-unavailable` the attempt can keep its record and a
-  retention slot until the recovery sweep finishes it. git-warp gives these
-  receipts only for failures it can identify by type as a held lock or a
-  failed git process; a defect behind the same Git error rejects `execute()`
-  (contract section 11 of `docs/plans/optic-only-public-api.md`).
-- `UnretainedWriteReceipt`, with the retention cause
-  `settlement-unacknowledged`. The write is published; only its retention was
-  not confirmed. Pass the receipt's `attempt` to
-  `warp.as(writer).reconcile(attempt)`, which retries the retention. If it
-  returns `UnretainedWriteReceipt` again, call it again later. If it returns
-  `null`, read [When `reconcile` returns `null`](#when-reconcile-returns-null)
-  before you do anything else.
+- `UnpublishedWriteReceipt`, with a cause such as `write-basis-unavailable`, `attempt-journal-unavailable` (a lock on the write's attempt record ref) or `retention-unavailable` (a lock on its support construction ref). It is known not to have published; submitting the intent again is a new attempt. After `retention-unavailable` the attempt can keep its record and a retention slot until the recovery sweep finishes it. git-warp gives these receipts only for failures it can identify by type as a held lock or a failed git process; a defect behind the same Git error rejects `execute()` (contract section 11 of `docs/plans/optic-only-public-api.md`).
+- `UnretainedWriteReceipt`, with the retention cause `settlement-unacknowledged`. The write is published; only its retention was not confirmed. Pass the receipt's `attempt` to `warp.as(writer).reconcile(attempt)`, which retries the retention. If it returns `UnretainedWriteReceipt` again, call it again later. If it returns `null`, read [When `reconcile` returns `null`](#when-reconcile-returns-null) before you do anything else.
 
-The first granted `execute` or `reconcile` of a `Warp` also opens the write
-path. A ref lock met during that step rejects the call instead of returning a
-receipt. Nothing was published. Call the operation again: every granted
-operation tries the open again until it succeeds. When the lock is on the
-retention ledger, the rejection has code `E_WARP_RETENTION_OPEN`, its
-`refusal` is `null`, and its `cause` is the Git failure. The same code with
-`refusal` set to `policy-mismatch` is not a lock: the graph's saved retention
-capacity differs from the capacity that this build uses, and no retry clears
-it.
+The first granted `execute` or `reconcile` of a `Warp` also opens the write path. A ref lock met during that step rejects the call instead of returning a receipt. Nothing was published. Call the operation again: every granted operation tries the open again until it succeeds. When the lock is on the retention ledger, the rejection has code `E_WARP_RETENTION_OPEN`, its `refusal` is `null`, and its `cause` is the Git failure. The same code with `refusal` set to `policy-mismatch` is not a lock: the graph's saved retention capacity differs from the capacity that this build uses, and no retry clears it.
 
 If nothing collects garbage, disk use grows by about 230 KiB for each retained write, with no upper limit. The default threshold is passed after about 115 retained writes. These figures include the 3 objects that the outcome ledger adds for each write ([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
 
 ### Schedule `git gc --cruft`
 
-Run `git gc --cruft` on a schedule, for example once a day from cron. It
-needs Git 2.37 or later. From Git 2.41, `gc.cruftPacks` defaults to `true`,
-so a plain `git gc` does the same. On Git 2.37 to 2.40, also set
-`gc.cruftPacks` to `true` once in the repository. On Git older than 2.37,
-upgrade Git: a plain `git gc` is not enough above about 16 retained writes a
-day. Set `REPOSITORY` to the repository behind `GitStorage.root()`:
+Run `git gc --cruft` on a schedule, for example once a day from cron. It needs Git 2.37 or later. From Git 2.41, `gc.cruftPacks` defaults to `true`, so a plain `git gc` does the same. On Git 2.37 to 2.40, also set `gc.cruftPacks` to `true` once in the repository. On Git older than 2.37, upgrade Git: a plain `git gc` is not enough above about 16 retained writes a day. Set `REPOSITORY` to the repository behind `GitStorage.root()`:
 
 ```bash
 REPOSITORY=/path/to/your/repository
@@ -311,80 +174,34 @@ git -C "$REPOSITORY" config gc.cruftPacks true
 git -C "$REPOSITORY" gc --cruft --quiet
 ```
 
-On Git 2.37 to 2.40 without `gc.cruftPacks=true`, every other full GC in the
-repository is not a cruft GC. This includes a `git gc` that you run by hand,
-`git maintenance run --task=gc`, and an automatic `git gc --auto` when the
-repository has more than `gc.autoPackLimit` packs (50 by default). Such a GC
-deletes the cruft pack and writes its garbage back as loose objects, with
-their age reset to the cruft pack's modification time, normally the time of
-the last cruft GC. The repository can then be over `gc.auto` until the next
-`git gc --cruft`. Because the ages were reset, that garbage is also removed
-later. By the same mechanism, a plain GC that keeps happening can keep it
-from ever being removed; that case is reasoned, not tested. With the setting,
-each of these GCs writes a cruft pack and keeps the objects' ages.
+On Git 2.37 to 2.40 without `gc.cruftPacks=true`, every other full GC in the repository is not a cruft GC. This includes a `git gc` that you run by hand, `git maintenance run --task=gc`, and an automatic `git gc --auto` when the repository has more than `gc.autoPackLimit` packs (50 by default). Such a GC deletes the cruft pack and writes its garbage back as loose objects, with their age reset to the cruft pack's modification time, normally the time of the last cruft GC. The repository can then be over `gc.auto` until the next `git gc --cruft`. Because the ages were reset, that garbage is also removed later. By the same mechanism, a plain GC that keeps happening can keep it from ever being removed; that case is reasoned, not tested. With the setting, each of these GCs writes a cruft pack and keeps the objects' ages.
 
-`git gc --cruft` packs every reachable object. It puts each unreachable
-object into a cruft pack that keeps the object's age, and it removes the
-unreachable objects older than `gc.pruneExpire`. Between runs, an automatic
-`git gc --auto` from your own commands can still leave young garbage loose.
-If more than about 230 retained writes happen between runs (6,700 ÷ 29),
-schedule `git gc --cruft` more often, for example hourly. Do not
-run `git gc --prune=now` while git-warp writes: an unfinished write can hold
-objects that no ref reaches yet.
+`git gc --cruft` packs every reachable object. It puts each unreachable object into a cruft pack that keeps the object's age, and it removes the unreachable objects older than `gc.pruneExpire`. Between runs, an automatic `git gc --auto` from your own commands can still leave young garbage loose. If more than about 230 retained writes happen between runs (6,700 ÷ 29), schedule `git gc --cruft` more often, for example hourly. Do not run `git gc --prune=now` while git-warp writes: an unfinished write can hold objects that no ref reaches yet.
 
-On Git older than 2.41 without `--cruft` or `gc.cruftPacks=true`, a plain
-`git gc` leaves young unreachable objects loose until they are older than
-`gc.pruneExpire`. At steady state that is about 29 loose objects for each
-retained write in the last two weeks. Above about 16 retained writes a day, the repository stays
-over `gc.auto`. Your own commands then print "There are too many unreachable
-loose objects" on every run. When that GC runs in the background, which is
-the default, Git also writes `gc.log` and stops automatic GC until `gc.log`
-is older than `gc.logExpire` (one day by default).
+On Git older than 2.41 without `--cruft` or `gc.cruftPacks=true`, a plain `git gc` leaves young unreachable objects loose until they are older than `gc.pruneExpire`. At steady state that is about 29 loose objects for each retained write in the last two weeks. Above about 16 retained writes a day, the repository stays over `gc.auto`. Your own commands then print "There are too many unreachable loose objects" on every run. When that GC runs in the background, which is the default, Git also writes `gc.log` and stops automatic GC until `gc.log` is older than `gc.logExpire` (one day by default).
 
-If the repository is already registered with `git maintenance`, run
-`git maintenance unregister`, or turn off its `loose-objects` task:
+If the repository is already registered with `git maintenance`, run `git maintenance unregister`, or turn off its `loose-objects` task:
 
 ```bash
 git -C "$REPOSITORY" config maintenance.loose-objects.enabled false
 ```
 
-With a plain `git gc` before Git 2.41, the daily `loose-objects` task
-re-packs young garbage with the live objects, and it is never removed unless
-a GC runs at least daily. With `git gc --cruft`, it is removed one GC cycle
-later than it would be otherwise.
-git-maintenance(1) advises against enabling both its `loose-objects` and
-`gc` tasks; that caution is about maintenance's own tasks.
+With a plain `git gc` before Git 2.41, the daily `loose-objects` task re-packs young garbage with the live objects, and it is never removed unless a GC runs at least daily. With `git gc --cruft`, it is removed one GC cycle later than it would be otherwise. git-maintenance(1) advises against enabling both its `loose-objects` and `gc` tasks; that caution is about maintenance's own tasks.
 
 ### Git GC maintenance envelope
 
-Frontier-relative cone derivations and incremental coverage extension
-([#1483](https://github.com/git-stunts/git-warp/issues/1483)) define two
-supported garbage-collection modes:
+Frontier-relative cone derivations and incremental coverage extension ([#1483](https://github.com/git-stunts/git-warp/issues/1483)) define two supported garbage-collection modes:
 
 | Mode | Command | Concurrency | Retention mechanism |
 | --- | --- | --- | --- |
 | Grace-window GC (supported with positive cutoff) | `git gc --cruft --prune=2.weeks.ago` (explicit positive grace cutoff; any configured `gc.pruneExpire` must be positive, never `now`) | Disable automatic GC (`git config gc.auto 0` and `git config maintenance.auto false`), pause or unregister scheduled Git maintenance for the repository (`git maintenance unregister` or `git config maintenance.gc.enabled false`), pause any external scheduled GC/repack jobs for the repository, and wait for any already-running collector (`git gc`, `git repack`, or `git maintenance`) to finish before starting a cone head rebuild, frontier derivation, or coverage extension. Schedule manual GC only when no `git-warp` process is writing and no cone head rebuild, frontier derivation, or coverage extension is running (concurrent GC is unsupported because pruning an unreachable child of a grafted tree can leave a dangling ref without failing `update-ref`); safe alongside reads. | `#1127` nonce staging commits protect newly built cone trees after `fast-import` completes until a ref anchors them (if a ref update fails because the target top-level object is missing, it surfaces as retryable `ConeStoreUnavailableError`); live refs (`refs/warp/<graph>/cone/head`, `refs/warp/<graph>/checkpoints/head`, `refs/warp-local/<graph>/basis-archive/*`, `refs/warp/<graph>/cone/derivations/*`, `refs/warp/<graph>/cone/retained`, and `refs/warp/<graph>/writers/*`) anchor all retained basis trees, persisted `ConeDotPage` records, and historical resurrection patches. |
 | Zero-grace GC (offline exclusive window) | `git gc --prune=now` | Requires an offline exclusive maintenance window with every writer, reader, and derivation/extension stopped. | Removes every unreachable object immediately, including in-flight unanchored staging trees or unpinned fast-import objects. |
 
-Incremental coverage extension (`extendCoverage`) over a derivation whose
-concurrent register set overflowed (`overflow > 0`) requires every historical
-patch commit referenced by `ConeEvictedMember` sets to stay reachable from the
-writer chains, and exact dot-membership verification requires every persisted
-`ConeDotPage` blob in the basis root to stay readable. If a pruned or sparse
-object store lacks either record, extension fails closed with
-`E_HISTORICAL_PATCH_UNAVAILABLE`, `E_CONE_DOT_PAGE_UNAVAILABLE`, or
-`ConeStoreUnavailableError` without mutating or corrupting the prior verified
-derivation.
+Incremental coverage extension (`extendCoverage`) over a derivation whose concurrent register set overflowed (`overflow > 0`) requires every historical patch commit referenced by `ConeEvictedMember` sets to stay reachable from the writer chains, and exact dot-membership verification requires every persisted `ConeDotPage` blob in the basis root to stay readable. If a pruned or sparse object store lacks either record, extension fails closed with `E_HISTORICAL_PATCH_UNAVAILABLE`, `E_CONE_DOT_PAGE_UNAVAILABLE`, or `ConeStoreUnavailableError` without mutating or corrupting the prior verified derivation.
 
 ### Measured cost
 
-These figures were measured in Docker on a fresh repository, with git-cas
-7.2.0 and Git 2.39.5
-([#1080](https://github.com/git-stunts/git-warp/issues/1080)). Object counts
-come from sampled operations. Disk use assumes a filesystem with 4 KiB blocks,
-because each loose object takes at least one block. Ranges are the values
-seen in sampled operations over several runs, not bounds: the trie depth
-varies with random attempt ids.
+These figures were measured in Docker on a fresh repository, with git-cas 7.2.0 and Git 2.39.5 ([#1080](https://github.com/git-stunts/git-warp/issues/1080)). Object counts come from sampled operations. Disk use assumes a filesystem with 4 KiB blocks, because each loose object takes at least one block. Ranges are the values seen in sampled operations over several runs, not bounds: the trie depth varies with random attempt ids.
 
 | Measure | Retained write | Retained read (projection) |
 | --- | --- | --- |
@@ -396,51 +213,19 @@ varies with random attempt ids.
 | Kept after `git gc --prune=now` | 29.4 objects, 5.45 KiB packed | about 14 objects |
 
 - The outcome ledger ([#1074](https://github.com/git-stunts/git-warp/issues/1074)) adds exactly 3 objects to each finalized write: the record blob, its bucket tree and the root tree. A write that evicts an outcome from another bucket adds 4. Each finalization replaces the previous root and bucket trees, so they become garbage, and an evicted record blob becomes garbage too. This was measured in Docker with the #1080 cost witness (23 writes, 4 runs on 2026-12-03): the largest write went from 60 objects on `main` to 63, under the witness ceiling of 64. The 400-write figures above were not measured again.
-- A write's object count has no small upper bound
-  ([#1332](https://github.com/git-stunts/git-warp/issues/1332)). Each write
-  updates its attempt's record in the reservation index four times (reserve,
-  prepare, arm and settle), and each update writes one tree for each level on
-  the record's path in the index trie. A record's level is one more than the
-  longest prefix that its key's SHA-256 route shares with another key's route.
-  So a write costs a base that does not depend on the attempt id, plus 4
-  objects for each level. With n records, the probability that a new record
-  is deeper than level k is at most n / 16^k. The Docker witness measured
-  loose objects from 400 retained writes. A separate simulation used seeded
-  attempt IDs to compute trie depths from their hashes. Each simulated run
-  modeled 23 writes after warm-up. In 6.8% of the 10,000 runs, at least one
-  write reached level 4 or deeper.
-  The deepest entry in a separate simulated index of 10,000 records reached
-  level 7. The 64-digit route caps the depth, and a write at level 64 costs
-  about as much as it did with git-cas 7.1.0.
-- After 400 writes, the repository held 22,026 loose objects (88,104 KiB) and
-  no packs. `git gc --prune=now` packed them into 2,181 KiB. A scheduled
-  `git gc --cruft` reaches the same result once the garbage is older than
-  `gc.pruneExpire`.
+- A write's object count has no small upper bound ([#1332](https://github.com/git-stunts/git-warp/issues/1332)). Each write updates its attempt's record in the reservation index four times (reserve, prepare, arm and settle), and each update writes one tree for each level on the record's path in the index trie. A record's level is one more than the longest prefix that its key's SHA-256 route shares with another key's route. So a write costs a base that does not depend on the attempt id, plus 4 objects for each level. With n records, the probability that a new record is deeper than level k is at most n / 16^k. The Docker witness measured loose objects from 400 retained writes. A separate simulation used seeded attempt IDs to compute trie depths from their hashes. Each simulated run modeled 23 writes after warm-up. In 6.8% of the 10,000 runs, at least one write reached level 4 or deeper. The deepest entry in a separate simulated index of 10,000 records reached level 7. The 64-digit route caps the depth, and a write at level 64 costs about as much as it did with git-cas 7.1.0.
+- After 400 writes, the repository held 22,026 loose objects (88,104 KiB) and no packs. `git gc --prune=now` packed them into 2,181 KiB. A scheduled `git gc --cruft` reaches the same result once the garbage is older than `gc.pruneExpire`.
 - The cost grows slowly as history grows.
-- Unreachable objects are temporary bookkeeping objects. Retained data stays
-  reachable from its refs, so GC keeps it.
-- The read column is a projection, not shipped behavior. Reads in this
-  release do not retain anything. When
-  [#1052](https://github.com/git-stunts/git-warp/issues/1052) Slice 3b lands,
-  a read will retain only when its query asks for a Coordinate. The read
-  figures come from calling observation custody directly, without the
-  objects of the test fixture.
+- Unreachable objects are temporary bookkeeping objects. Retained data stays reachable from its refs, so GC keeps it.
+- The read column is a projection, not shipped behavior. Reads in this release do not retain anything. When [#1052](https://github.com/git-stunts/git-warp/issues/1052) Slice 3b lands, a read will retain only when its query asks for a Coordinate. The read figures come from calling observation custody directly, without the objects of the test fixture.
 
-A `git warp doctor` check for unremoved garbage is planned in
-[#1057](https://github.com/git-stunts/git-warp/issues/1057). A git-cas change
-that writes packs instead of loose objects is planned in
-[#1101](https://github.com/git-stunts/git-warp/issues/1101). The garbage
-collection rule on this page was decided on 2026-11-08 under the maintainer's
-delegation; the read retention rule was decided by the maintainer on
-2026-11-06. Both are recorded on #1080.
+A `git warp doctor` check for unremoved garbage is planned in [#1057](https://github.com/git-stunts/git-warp/issues/1057). A git-cas change that writes packs instead of loose objects is planned in [#1101](https://github.com/git-stunts/git-warp/issues/1101). The garbage collection rule on this page was decided on 2026-11-08 under the maintainer's delegation; the read retention rule was decided by the maintainer on 2026-11-06. Both are recorded on #1080.
 
 ### Ref growth and write latency (1,000-write baseline and 100,000-write measurement)
 
 #### 1,000-write no-GC baseline ([#1077](https://github.com/git-stunts/git-warp/issues/1077))
 
-Measured on 2026-12-04 in Docker: one writer, one node per write, no GC. The
-image was the test image from `docker/Dockerfile.node22-slim` (Node v22.23.5,
-Git 2.39.5, linux arm64). Other agents shared the host. The command was:
+Measured on 2026-12-04 in Docker: one writer, one node per write, no GC. The image was the test image from `docker/Dockerfile.node22-slim` (Node v22.23.5, Git 2.39.5, linux arm64). Other agents shared the host. The command was:
 
 ```bash
 bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=1000 npx vitest run test/benchmark/WarpWriteRefGrowth.benchmark.ts'
@@ -456,12 +241,7 @@ bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=1000 npx vitest
 
 #### 100,000-write measurement with periodic `git gc --prune=now` ([#1320](https://github.com/git-stunts/git-warp/issues/1320))
 
-Measured on 2026-12-13 in Docker (`git-warp-deps:1abf875d2e7f58db`, linux arm64,
-revision `9563ccb61`, Apple M5 16 GiB host under exclusive `host/heavy-work`
-lock): one sequential writer, one node per write. Setting
-`WARP_WRITE_GROWTH_REPACK_EVERY=1000` runs `git gc --prune=now --quiet` every
-1,000 writes (which also packs refs; safe in the benchmark only because a
-single sequential process writes with no write in flight). The command was:
+Measured on 2026-12-13 in Docker (`git-warp-deps:1abf875d2e7f58db`, linux arm64, revision `9563ccb61`, Apple M5 16 GiB host under exclusive `host/heavy-work` lock): one sequential writer, one node per write. Setting `WARP_WRITE_GROWTH_REPACK_EVERY=1000` runs `git gc --prune=now --quiet` every 1,000 writes (which also packs refs; safe in the benchmark only because a single sequential process writes with no write in flight). The command was:
 
 ```bash
 bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=100000 WARP_WRITE_GROWTH_REPACK_EVERY=1000 WARP_WRITE_GROWTH_TIMEOUT_MS=172800000 npx vitest run test/benchmark/WarpWriteRefGrowth.benchmark.ts'
@@ -478,58 +258,24 @@ bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=100000 WARP_WRI
 | Write latency, writes 90,001 to 100,000 | mean 302.8 ms, p50 263.9 ms, p99 838.7 ms |
 | Custody transitions in writes 90,001 to 100,000 mean | 104.9 ms (`reserve` 12.0, `prepare` 28.9, `arm` 24.9, `settle` 39.1); `rest` 197.9 ms |
 
-Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares
-remained stable (`rest` 65.4% to 66.1%, `settle` 12.7% to 12.9%, `prepare` 9.2%
-to 9.5%, `arm` 8.1% to 8.2%, `reserve` 3.8% to 4.0%). All 14 measured sample
-lines are recorded on [#1320](https://github.com/git-stunts/git-warp/issues/1320),
-and deeper latency diagnosis is tracked in
-[#1321](https://github.com/git-stunts/git-warp/issues/1321). PR #1071 measured
-190 to 225 ms for each write in an earlier environment; do not compare those
-figures directly.
+Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares remained stable (`rest` 65.4% to 66.1%, `settle` 12.7% to 12.9%, `prepare` 9.2% to 9.5%, `arm` 8.1% to 8.2%, `reserve` 3.8% to 4.0%). All 14 measured sample lines are recorded on [#1320](https://github.com/git-stunts/git-warp/issues/1320), and deeper latency diagnosis is tracked in [#1321](https://github.com/git-stunts/git-warp/issues/1321). PR #1071 measured 190 to 225 ms for each write in an earlier environment; do not compare those figures directly.
 
 ### How long `reconcile` keeps an answer
 
-`warp.as(writer).reconcile(attempt)` does not consume its answer
-([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer
-rulings of
-[2026-12-02](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7371560558)
-and
-[2026-12-03](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7384841037)).
-Ask as many times as you like, from the same `Warp` or after you reopen it.
-An unresolved attempt gives an indeterminate answer, or an unretained answer
-that names the attempt, until it is resolved. A final answer comes back the
-same on every ask. A final answer is one of these receipts:
+`warp.as(writer).reconcile(attempt)` does not consume its answer ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer rulings of [2026-12-02](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7371560558) and [2026-12-03](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7384841037)). Ask as many times as you like, from the same `Warp` or after you reopen it. An unresolved attempt gives an indeterminate answer, or an unretained answer that names the attempt, until it is resolved. A final answer comes back the same on every ask. A final answer is one of these receipts:
 
 - `RetainedWriteReceipt`
 - `UnpublishedWriteReceipt`
 - `UnretainedWriteReceipt` with `attempt` set to `null`
 
-`execute`, an earlier `reconcile` or a recovery sweep can finalize an attempt.
-All three keep the final outcome in the same way.
-`warp.as(writer).attempts()` lists the attempts that `reconcile` can answer
-for that writer: first the unresolved attempts in attempt-id order, then the
-final outcomes in the order they were finalized. Listing and asking do not consume or reorder an answer. The first granted `attempts` or `reconcile` of a `Warp` runs a recovery sweep, however, and that sweep can finalize unfinished attempts: this adds final outcomes, and can evict the oldest one.
+`execute`, an earlier `reconcile` or a recovery sweep can finalize an attempt. All three keep the final outcome in the same way. `warp.as(writer).attempts()` lists the attempts that `reconcile` can answer for that writer: first the unresolved attempts in attempt-id order, then the final outcomes in the order they were finalized. Listing and asking do not consume or reorder an answer. The first granted `attempts` or `reconcile` of a `Warp` runs a recovery sweep, however, and that sweep can finalize unfinished attempts: this adds final outcomes, and can evict the oldest one.
 
-The attempt journal is local to the clone and keeps each graph's attempts in
-two sets:
+The attempt journal is local to the clone and keeps each graph's attempts in two sets:
 
-- **Unresolved attempts** are recovery obligations. Retention never counts or
-  evicts them. A sweep or a `reconcile` resolves them.
-- **Final outcomes** are bounded evidence. Each final outcome gets the next
-  number of a persisted finalization sequence, in the same atomic update of
-  the ref `refs/warp-local/<graph>/write-outcomes` that saves it. After that
-  update, the journal evicts the outcome with the lowest sequence number for
-  as long as it holds more than 4,096 final outcomes, or more than the byte
-  budget.
+- **Unresolved attempts** are recovery obligations. Retention never counts or evicts them. A sweep or a `reconcile` resolves them.
+- **Final outcomes** are bounded evidence. Each final outcome gets the next number of a persisted finalization sequence, in the same atomic update of the ref `refs/warp-local/<graph>/write-outcomes` that saves it. After that update, the journal evicts the outcome with the lowest sequence number for as long as it holds more than 4,096 final outcomes, or more than the byte budget.
 
-Retention counts events, not time. An answer becomes unavailable when the
-later final outcomes of the same graph in the same clone reach 4,096 records,
-or when their record blobs need more than 256 MiB together, whichever comes
-first. Records reach 5 MiB each, so an answer can become unavailable after
-about 51 later outcomes of that size; at the 100 KiB of a 400-intent write it
-is about 2,600. The count of later attempts alone does not tell you how long
-an answer stays. No clock, TTL, read or custody state changes this. Another clone has its own
-journal and its own window, so the window is not the same in all clones.
+Retention counts events, not time. An answer becomes unavailable when the later final outcomes of the same graph in the same clone reach 4,096 records, or when their record blobs need more than 256 MiB together, whichever comes first. Records reach 5 MiB each, so an answer can become unavailable after about 51 later outcomes of that size; at the 100 KiB of a 400-intent write it is about 2,600. The count of later attempts alone does not tell you how long an answer stays. No clock, TTL, read or custody state changes this. Another clone has its own journal and its own window, so the window is not the same in all clones.
 
 One finalized record can hold at most 5 MiB (5,242,880 bytes) of encoded data, the most that the journal decodes. The record blobs of all kept outcomes can hold at most 256 MiB together; retention evicts the oldest outcomes to stay within it. The 256 MiB covers record blobs only: the ledger's trees add about 100 bytes for each kept outcome, and replaced trees and evicted blobs stay on disk as garbage until Git collects them. A write records each intent's occurrence, so a batch of 400 intents with long subjects makes a record of about 100 KiB.
 
@@ -539,10 +285,7 @@ An unpublished outcome keeps its cause whole, however long. A revocation cause f
 
 If keeping a final outcome fails after a write published, for example because the ledger update kept losing to other processes, the receipt is still correct. The attempt stays unresolved: `attempts()` lists it, and `reconcile` answers it and then keeps the outcome. You do not need a logger to see this. An unretained outcome's record also keeps its commit, so a later sweep or `reconcile` checks it in a few reads, however far the writer chain has moved.
 
-Records saved by earlier builds (layout 2) are read as unresolved attempts.
-They get no outcome until `reconcile` or a sweep works one out from the
-evidence. An unavailable custody store does not give such a record an
-outcome.
+Records saved by earlier builds (layout 2) are read as unresolved attempts. They get no outcome until `reconcile` or a sweep works one out from the evidence. An unavailable custody store does not give such a record an outcome.
 
 The receipt tells you how much is known about the write:
 
@@ -553,9 +296,7 @@ The receipt tells you how much is known about the write:
 | Publication verified; settlement indeterminate | `IndeterminateWriteReceipt` whose `publication` names the commit. Not final: ask again. |
 | Publication indeterminate | `IndeterminateWriteReceipt` whose `publication` is `null`. Not final: ask again. |
 
-A retained final outcome needs custody to show its Coordinate again. While
-custody cannot, `reconcile` answers indeterminate and keeps the outcome, so a
-later ask can give the retained receipt.
+A retained final outcome needs custody to show its Coordinate again. While custody cannot, `reconcile` answers indeterminate and keeps the outcome, so a later ask can give the retained receipt.
 
 The outcome ledger is clone-local and nothing signs it, so `reconcile` does not trust a kept outcome on its word. Before it gives a final receipt, it checks the outcome against custody and the writer chain, and only reads them. A retained outcome must name the attempt's own Coordinate and the commit that custody retained. An unretained outcome needs the attempt's own commit on the writer chain. For `evidence-too-large` or `evidence-undecodable`, custody must hold no settlement, and settling the record's core must give that same reason now; `reconcile` works this out without writing. A kept `settlement-conflict` outcome is never final: see the settlement conflict limit below. An unpublished outcome needs custody to show that its publication failed, or the writer chain to show the other patch that took its place, or custody to show that the attempt was cancelled or never reserved. For those last two, custody does not record why, so the cause is checked by family: a cancelled attempt allows `attempt-cancelled`, `authority-changed`, a cause that starts with `access-denied: ` or with `retention-refused-`; an attempt that custody never reserved allows `retention-capacity-exhausted` or a cause that starts with `retention-refused-`. Inside a family, custody cannot tell one revocation or refusal cause from another. Not finding a commit is never evidence that a write did not publish. While custody or the chain cannot be read, `reconcile` answers `IndeterminateWriteReceipt` and keeps the outcome; ask again later. When they contradict the kept outcome, `reconcile` rejects with code `E_WRITE_OUTCOME_EVIDENCE_MISMATCH`: the ledger entry is altered or corrupt. The write may or may not have published. Treat its outcome as unknown, as for an evicted outcome: do not submit the intent again until a read of the graph shows that its effect is absent. Keep the entry, and report it. A sweep keeps the pending record of an attempt whose kept outcome the evidence does not establish.
 
@@ -563,14 +304,7 @@ Settlement conflict limit ([#1074](https://github.com/git-stunts/git-warp/issues
 
 ### When `reconcile` returns `null`
 
-`warp.as(writer).reconcile(attempt)` returns `null` when it reads no record
-and no final outcome of the attempt for that writer. `null` is not evidence
-that the attempt failed or that it never committed.
-On some paths to `null` the write published, and the result does not tell you
-which path applies. Find the path in this table, then do its action. If you
-cannot tell which path applies, do the action of the row for an evicted outcome.
-The probes that found these paths are in
-[#1113](https://github.com/git-stunts/git-warp/issues/1113).
+`warp.as(writer).reconcile(attempt)` returns `null` when it reads no record and no final outcome of the attempt for that writer. `null` is not evidence that the attempt failed or that it never committed. On some paths to `null` the write published, and the result does not tell you which path applies. Find the path in this table, then do its action. If you cannot tell which path applies, do the action of the row for an evicted outcome. The probes that found these paths are in [#1113](https://github.com/git-stunts/git-warp/issues/1113).
 
 | Path to `null` | Can the write have published? | What the caller does |
 | --- | --- | --- |
@@ -579,70 +313,25 @@ The probes that found these paths are in
 | Retention evicted the final outcome, because the later final outcomes of this graph in this clone reached 4,096, or needed more than the 256 MiB byte budget. Or someone deleted the attempt ref or the `write-outcomes` ref by hand, for example with `git update-ref -d`. | Yes or no. Nothing tells the caller which. The final receipt is lost. | Treat the outcome as unknown. Do not submit the intent again until a read of the graph shows that its effect is absent. |
 | The record is under `refs/warp/<graph>/write-attempts/`. Only pre-release builds of `main` saved records there, and this build does not read that location. | Yes or no. The record stays and keeps the answer. | Do the procedure in [Finish in-flight refs from pre-release builds](../topics/sync.md#finish-in-flight-refs-from-pre-release-builds). Then call `reconcile` again. A sweep can finish a moved record that has no `reported` mark, also inside that same call; it keeps the final outcome, which `reconcile` then gives. If `reconcile` returns `null`, do the action of the row for an evicted outcome. |
 
-The `reported` mark tells a sweep that a caller holds a receipt that says to
-ask again. It no longer decides whether the answer is kept: a sweep that
-finishes an attempt keeps its final outcome, and `reconcile` gives that
-outcome. A commit that a record names is never trusted on the record's word:
-`reconcile` and the sweep settle custody with it only after the writer chain
-shows that it is the attempt's own commit. A record that names another commit
-answers `IndeterminateWriteReceipt` and stays.
+The `reported` mark tells a sweep that a caller holds a receipt that says to ask again. It no longer decides whether the answer is kept: a sweep that finishes an attempt keeps its final outcome, and `reconcile` gives that outcome. A commit that a record names is never trusted on the record's word: `reconcile` and the sweep settle custody with it only after the writer chain shows that it is the attempt's own commit. A record that names another commit answers `IndeterminateWriteReceipt` and stays.
 
-- Before `execute` returns an `IndeterminateWriteReceipt`, or an
-  `UnretainedWriteReceipt` that names an `attempt`, it saves the attempt record
-  again with a `reported` mark. `reconcile` does the same before it returns an
-  `UnretainedWriteReceipt` that names an `attempt`, and that save also keeps
-  the attempt's commit. A sweep does not finish a marked record that names no
-  commit. It does finish a marked record that names its commit: it checks the
-  commit on the writer chain first, and keeps the final outcome that it reaches.
-- The mark is saved only while the record is still unresolved. The save
-  replaces the record only if the record has not changed since it was read.
-  If a concurrent sweep finalized the attempt meanwhile, the save does nothing,
-  and the final outcome stays.
-- If the save fails, for example because a lock on the attempt ref stays (see
-  below), the receipt is still correct, but the record has no mark. A sweep can
-  then finish the attempt. A sweep runs once in each `Warp`, in its first
-  granted `execute`, `reconcile` or `attempts`, and it can finish the attempts
-  of any writer of the graph in this repository. That `Warp` can be in another
-  process. The sweep keeps the final outcome, so `reconcile` still gives it
-  until retention evicts it.
-- A process that stops between the mark and the return leaves a marked,
-  unresolved record. `attempts()` lists it, and `reconcile` answers it.
-- A concurrent `git gc` can make the save fail through a lock on the attempt
-  ref: while it packs refs, it holds a short lock on each loose ref that it
-  moves into the `packed-refs` file. git-warp retries the ref update for a
-  short time. If the lock on the attempt ref stays for longer, the mark is not
-  saved. In the #1113 probes, on the code of 2026-11-08, a lock that the probe
-  held did this. Loops of real `git gc` and `git pack-refs` runs did not cause
-  a `null` in 450 `reconcile` calls and 50 marks. That does not prove that a
-  lock never stays for longer than the retries, for example in a large
-  repository.
+- Before `execute` returns an `IndeterminateWriteReceipt`, or an `UnretainedWriteReceipt` that names an `attempt`, it saves the attempt record again with a `reported` mark. `reconcile` does the same before it returns an `UnretainedWriteReceipt` that names an `attempt`, and that save also keeps the attempt's commit. A sweep does not finish a marked record that names no commit. It does finish a marked record that names its commit: it checks the commit on the writer chain first, and keeps the final outcome that it reaches.
+- The mark is saved only while the record is still unresolved. The save replaces the record only if the record has not changed since it was read. If a concurrent sweep finalized the attempt meanwhile, the save does nothing, and the final outcome stays.
+- If the save fails, for example because a lock on the attempt ref stays (see below), the receipt is still correct, but the record has no mark. A sweep can then finish the attempt. A sweep runs once in each `Warp`, in its first granted `execute`, `reconcile` or `attempts`, and it can finish the attempts of any writer of the graph in this repository. That `Warp` can be in another process. The sweep keeps the final outcome, so `reconcile` still gives it until retention evicts it.
+- A process that stops between the mark and the return leaves a marked, unresolved record. `attempts()` lists it, and `reconcile` answers it.
+- A concurrent `git gc` can make the save fail through a lock on the attempt ref: while it packs refs, it holds a short lock on each loose ref that it moves into the `packed-refs` file. git-warp retries the ref update for a short time. If the lock on the attempt ref stays for longer, the mark is not saved. In the #1113 probes, on the code of 2026-11-08, a lock that the probe held did this. Loops of real `git gc` and `git pack-refs` runs did not cause a `null` in 450 `reconcile` calls and 50 marks. That does not prove that a lock never stays for longer than the retries, for example in a large repository.
 
-`Warp` has no read until
-[#1052](https://github.com/git-stunts/git-warp/issues/1052). Until then, read
-the graph through `Runtime.open()` and `lane.observe()`, as
-[Observe bounded values](../topics/getting-started.md#observe-bounded-values)
-shows. A read shows whether the effect of the intent is in the graph, not which
-write made it: another write, of this writer or of another writer, can have
-made the same change. An absent effect also does not prove that the write did
-not publish: a later write can have undone it. Submit the intent again only if
-it is still correct for what the graph holds now.
+`Warp` has no read until [#1052](https://github.com/git-stunts/git-warp/issues/1052). Until then, read the graph through `Runtime.open()` and `lane.observe()`, as [Observe bounded values](../topics/getting-started.md#observe-bounded-values) shows. A read shows whether the effect of the intent is in the graph, not which write made it: another write, of this writer or of another writer, can have made the same change. An absent effect also does not prove that the write did not publish: a later write can have undone it. Submit the intent again only if it is still correct for what the graph holds now.
 
-A rejection is not a path to `null`. `reconcile` rejects when it cannot read
-what it needs, for example:
+A rejection is not a path to `null`. `reconcile` rejects when it cannot read what it needs, for example:
 
 - a store read fails;
-- the record of this writer is in a layout that this build does not read
-  (`E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`), or the record names no writer that
-  this build can read, which refuses every writer;
-- the record does not match what custody retained and names no commit that
-  the writer chain verifies (`E_WRITE_CORE_MISMATCH`).
+- the record of this writer is in a layout that this build does not read (`E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`), or the record names no writer that this build can read, which refuses every writer;
+- the record does not match what custody retained and names no commit that the writer chain verifies (`E_WRITE_CORE_MISMATCH`).
 
 ## Failure model: process termination, not power loss
 
-A `Warp` write recovers from the termination of its process. It is not
-hardened against power loss or an operating-system crash (maintainer ruling on
-[#1077](https://github.com/git-stunts/git-warp/issues/1077), 2026-12-04).
-These terms do not mean the same thing:
+A `Warp` write recovers from the termination of its process. It is not hardened against power loss or an operating-system crash (maintainer ruling on [#1077](https://github.com/git-stunts/git-warp/issues/1077), 2026-12-04). These terms do not mean the same thing:
 
 | Term | What it means here |
 | --- | --- |
@@ -651,74 +340,32 @@ These terms do not mean the same thing:
 | Process-crash recovery | After the writing process is killed after it saved its attempt record, a reopened `Warp` lists the attempt with `attempts` and answers it with `reconcile`, the same way on each ask |
 | Power-loss durability | What a write keeps after the machine loses power before the operating system writes its cache to disk. git-warp does not claim it |
 
-What supports process-crash recovery: real child processes, killed with
-SIGKILL after their attempt arms, are recovered by a parent process. The
-witnesses are in
-`test/integration/application/Warp.writes.crash.integration.test.ts`. They
-kill at three points: armed, published, and settled. A seeded run of 50 child
-writes kills each at a random one of the three points or lets it finish
-(seed 1077: 37 killed, 13 finished). The real SIGKILL witnesses cover only
-these three points, each after arm. Before arm, only single-process tests
-cover the case, and they simulate the crash instead of killing a process.
+What supports process-crash recovery: real child processes, killed with SIGKILL after their attempt arms, are recovered by a parent process. The witnesses are in `test/integration/application/Warp.writes.crash.integration.test.ts`. They kill at three points: armed, published, and settled. A seeded run of 50 child writes kills each at a random one of the three points or lets it finish (seed 1077: 37 killed, 13 finished). The real SIGKILL witnesses cover only these three points, each after arm. Before arm, only single-process tests cover the case, and they simulate the crash instead of killing a process.
 
 Why that is not power-loss durability:
 
-- git-warp writes its objects as loose objects and its refs as loose refs. The
-  objects are patch commits, custody objects, and attempt-journal and
-  outcome-ledger blobs and trees.
+- git-warp writes its objects as loose objects and its refs as loose refs. The objects are patch commits, custody objects, and attempt-journal and outcome-ledger blobs and trees.
 - git-warp sets no `core.fsync` and changes no repository configuration.
-- Git's platform default is `core.fsync=committed,-loose-object`, which
-  hardens packs only (git-config(1), `core.fsync`). It does not harden loose
-  objects or refs. On macOS the default `core.fsyncMethod` is `writeout-only`.
-- A process-kill test shows only process-crash recovery. The kernel keeps the
-  page cache when a process dies, so the test cannot show what survives a
-  power loss. An `fsync` setting alone does not show it either.
+- Git's platform default is `core.fsync=committed,-loose-object`, which hardens packs only (git-config(1), `core.fsync`). It does not harden loose objects or refs. On macOS the default `core.fsyncMethod` is `writeout-only`.
+- A process-kill test shows only process-crash recovery. The kernel keeps the page cache when a process dies, so the test cannot show what survives a power loss. An `fsync` setting alone does not show it either.
 
-`test/integration/application/Warp.writes.fsyncConfiguration.integration.test.ts`
-reads the configuration of a repository that a `Warp` has written to. It
-checks that git-warp left `core.fsync` and `core.fsyncMethod` unset. An
-operator may set `core.fsync`. git-warp neither tests nor claims that doing
-so gives power-loss durability.
-[#1319](https://github.com/git-stunts/git-warp/issues/1319)
-investigates publication ordering, hardening, recovery and its cost.
+`test/integration/application/Warp.writes.fsyncConfiguration.integration.test.ts` reads the configuration of a repository that a `Warp` has written to. It checks that git-warp left `core.fsync` and `core.fsyncMethod` unset. An operator may set `core.fsync`. git-warp neither tests nor claims that doing so gives power-loss durability. [#1319](https://github.com/git-stunts/git-warp/issues/1319) investigates publication ordering, hardening, recovery and its cost.
 
 ## Storage incidents
 
-Derived materialization repair may remove invalid entries; it cannot recreate
-missing bytes. Physical cache/page residency belongs to git-cas. Preserve WARP
-writer refs and content objects before attempting storage recovery.
+Derived materialization repair may remove invalid entries; it cannot recreate missing bytes. Physical cache/page residency belongs to git-cas. Preserve WARP writer refs and content objects before attempting storage recovery.
 
-Do not move an authoritative writer ref backward without an isolated rehearsal,
-an additive recovery ref, and an exact replay plan.
+Do not move an authoritative writer ref backward without an isolated rehearsal, an additive recovery ref, and an exact replay plan.
 
 ### A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`
 
-A clone that ran unreleased v21 code can hold a cone head in a record-trie
-layout that this build does not read. A write to that lane then throws
-`E_CONE_LAYOUT_UNSUPPORTED` and stores nothing. Reads through that head also
-refuse. Layout 8 replaces the unreleased layout 7 without a compatibility reader.
+A clone that ran unreleased v21 code can hold a cone head in a record-trie layout that this build does not read. A write to that lane then throws `E_CONE_LAYOUT_UNSUPPORTED` and stores nothing. Reads through that head also refuse. Layout 8 replaces the unreleased layout 7 without a compatibility reader.
 
-Preserve the ref named in the error. A refusal during retained enumeration can
-name the whole retained ring. This archive-first procedure rebuilds the
-layout-7 **lane head**. Use it on an independent offline copy of the repository.
-Keep the original repository and its refs available. The procedure archives the
-live lane head and pins verbatim copies of the retained and strand basis refs.
-It can rebuild the lane head while those bases still point to layout 7. Reads
-of those old bases still give `E_CONE_LAYOUT_UNSUPPORTED`.
+Preserve the ref named in the error. A refusal during retained enumeration can name the whole retained ring. This archive-first procedure rebuilds the layout-7 **lane head**. Use it on an independent offline copy of the repository. Keep the original repository and its refs available. The procedure archives the live lane head and pins verbatim copies of the retained and strand basis refs. It can rebuild the lane head while those bases still point to layout 7. Reads of those old bases still give `E_CONE_LAYOUT_UNSUPPORTED`.
 
-The same procedure rebuilds a layout-8 lane head that refuses with
-`E_DERIVED_BASIS_REBUILD_REQUIRED`: a head with no `admission` line in its
-layout marker, or a head that has the line but no `witness` blob
-([#1501](https://github.com/git-stunts/git-warp/issues/1501)). No read or
-write rebuilds such a head by itself; it refuses until the head is archived.
-The transaction refuses any other head. Retained and strand bases of that
-kind are pinned, not rebuilt, and reads of them still give
-`E_DERIVED_BASIS_REBUILD_REQUIRED`.
+The same procedure rebuilds a layout-8 lane head that refuses with `E_DERIVED_BASIS_REBUILD_REQUIRED`: a head with no `admission` line in its layout marker, or a head that has the line but no `witness` blob ([#1501](https://github.com/git-stunts/git-warp/issues/1501)). No read or write rebuilds such a head by itself; it refuses until the head is archived. The transaction refuses any other head. Retained and strand bases of that kind are pinned, not rebuilt, and reads of them still give `E_DERIVED_BASIS_REBUILD_REQUIRED`.
 
-Set `REHEARSAL` to the copy's repository path and `LANE` to the lane name. Move
-the old head to a recovery ref and pin the retained and strand basis trees
-in one Git transaction. The transaction verifies the original ref values
-before it writes the recovery refs.
+Set `REHEARSAL` to the copy's repository path and `LANE` to the lane name. Move the old head to a recovery ref and pin the retained and strand basis trees in one Git transaction. The transaction verifies the original ref values before it writes the recovery refs.
 
 <!-- cone-layout-8-archive-head -->
 ```bash
@@ -752,20 +399,9 @@ evidence=$(git -C "$REHEARSAL" for-each-ref \
 } | git -C "$REHEARSAL" update-ref --stdin
 ```
 
-Open the copy with the layout-8 build and run an existing live bounded read on
-the lane. The ordinary lane advance rebuilds the cone from the writer chains and
-publishes the new derived head after the fold completes. If the lane has no
-writer tips, the read can serve the empty basis without publishing a head.
-Check the result and confirm that writer refs and custody evidence still
-resolve. Compare the retained and strand refs to their recovery copies. If
-interrupted after the transaction, keep the recovery refs and repeat the live
-read. The writer chains are still available for the next fold. Keep the original
-repository and the recovery refs until the recovered copy is verified.
+Open the copy with the layout-8 build and run an existing live bounded read on the lane. The ordinary lane advance rebuilds the cone from the writer chains and publishes the new derived head after the fold completes. If the lane has no writer tips, the read can serve the empty basis without publishing a head. Check the result and confirm that writer refs and custody evidence still resolve. Compare the retained and strand refs to their recovery copies. If interrupted after the transaction, keep the recovery refs and repeat the live read. The writer chains are still available for the next fold. Keep the original repository and the recovery refs until the recovered copy is verified.
 
-A manifest pin made in layout 7 stays bound to that layout. Resolving it against
-the layout-8 manifest gives `E_RETAINED_MANIFEST_MISMATCH`. After checking the
-replayed history, make a new pin to the same ordinal under the layout-8
-manifest. See [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
+A manifest pin made in layout 7 stays bound to that layout. Resolving it against the layout-8 manifest gives `E_RETAINED_MANIFEST_MISMATCH`. After checking the replayed history, make a new pin to the same ordinal under the layout-8 manifest. See [Upgrade and recovery](../topics/retained-manifests.md#upgrade-and-recovery).
 
 ### Frontier-relative cone recovery, `E_DERIVED_BASIS_REBUILD_REQUIRED`, and current/historical read costs
 
@@ -779,63 +415,29 @@ Pre-epoch Layout-8 cone bases (`cone/head`, `cone/retained`, strand cone heads),
 
 ### A cone write or read reports `cone_directory_capacity`
 
-The fold found a selection-directory record that would exceed a codec limit.
-It returns `E_CONE_DIRECTORY_CAPACITY` and publishes nothing. The lane cone
-stays at its last basis. The writer chain keeps the patch named in the
-obstruction.
+The fold found a selection-directory record that would exceed a codec limit. It returns `E_CONE_DIRECTORY_CAPACITY` and publishes nothing. The lane cone stays at its last basis. The writer chain keeps the patch named in the obstruction.
 
-Layout 8 splits the directory into bounded buckets and branches. Gaps in
-writer counters and growth in the total number of entries do not bring a
-supported history to the single-record ceiling from layout 7. If this guard
-fires on layout 8, keep the writer history and the last published lane head.
-Report the lane, basis, and patch named by the obstruction so the fold can be
-diagnosed. Repeating the same fold against the same input can produce the
-same refusal. See
-[Directory capacity](../topics/retained-manifests.md#selection-blocks).
+Layout 8 splits the directory into bounded buckets and branches. Gaps in writer counters and growth in the total number of entries do not bring a supported history to the single-record ceiling from layout 7. If this guard fires on layout 8, keep the writer history and the last published lane head. Report the lane, basis, and patch named by the obstruction so the fold can be diagnosed. Repeating the same fold against the same input can produce the same refusal. See [Directory capacity](../topics/retained-manifests.md#selection-blocks).
 
 ### A removed element is alive again after sync
 
 Use this procedure when all of these are true:
 
-- The host received patches through `syncWith`. Sync writes no writer ref, so
-  those patches are not in the host's writer refs.
-- On that host a removed node or edge reads as alive, while a host that holds
-  every writer ref reads it as removed.
-- An earlier version (v20.0.0, or a v21 build before
-  [#1153](https://github.com/git-stunts/git-warp/issues/1153)) ran
-  `materialize()` on the host after the sync, and stored a state without
-  the tombstone in a retained materialization or a checkpoint. This is true
-  whether that materialize ran before or after the add arrived.
+- The host received patches through `syncWith`. Sync writes no writer ref, so those patches are not in the host's writer refs.
+- On that host a removed node or edge reads as alive, while a host that holds every writer ref reads it as removed.
+- An earlier version (v20.0.0, or a v21 build before [#1153](https://github.com/git-stunts/git-warp/issues/1153)) ran `materialize()` on the host after the sync, and stored a state without the tombstone in a retained materialization or a checkpoint. This is true whether that materialize ran before or after the add arrived.
 
-The procedure is verified on Git storage in the default configuration, for
-nodes and for edges:
+The procedure is verified on Git storage in the default configuration, for nodes and for edges:
 
 1. Close the runtime hosts that use the repository.
-2. From a peer that has them, fetch the writer refs of every writer whose
-   patches this host received through `syncWith`. For example:
-   `git fetch <peer> 'refs/warp/<graph>/writers/*:refs/warp/<graph>/writers/*'`.
-3. Reopen the hosts and run `materialize()`. The remove replays from history,
-   so `materialize()` and `hasNode` report the element removed. The next
-   `createCheckpoint()` stores the tombstone.
+2. From a peer that has them, fetch the writer refs of every writer whose patches this host received through `syncWith`. For example: `git fetch <peer> 'refs/warp/<graph>/writers/*:refs/warp/<graph>/writers/*'`.
+3. Reopen the hosts and run `materialize()`. The remove replays from history, so `materialize()` and `hasNode` report the element removed. The next `createCheckpoint()` stores the tombstone.
 
-You do not need to delete `refs/warp/<graph>/checkpoints/head` or
-`refs/cas/caches/git-warp/materializations`. Do not use the
-[#1119](https://github.com/git-stunts/git-warp/issues/1119) procedure (delete
-those two refs, then materialize) on such a host: it rebuilds the state from
-the writer refs, which do not hold a patch that arrived only through sync, so
-the element stays alive. Custom state-snapshot caches and HTTP sync were not
-tested. The CHANGELOG entries for #1119 and #1153 give the background.
+You do not need to delete `refs/warp/<graph>/checkpoints/head` or `refs/cas/caches/git-warp/materializations`. Do not use the [#1119](https://github.com/git-stunts/git-warp/issues/1119) procedure (delete those two refs, then materialize) on such a host: it rebuilds the state from the writer refs, which do not hold a patch that arrived only through sync, so the element stays alive. Custom state-snapshot caches and HTTP sync were not tested. The CHANGELOG entries for #1119 and #1153 give the background.
 
 ## Deno consumer smoke
 
-Run `npm run test:deno:smoke` for one installed public consumer in the COPY-based
-Deno image. The command builds the current npm tarball, installs it outside the
-checkout inside the container, then imports the public API, writes a node,
-prepares its materialization through the installed CLI, observes it from a fresh
-Deno Runtime and closes both Runtimes. Import, admission, observation or cleanup
-failures return a nonzero exit. No host repository or Git directory is mounted.
-The first image build and dependency installation still take time; this selects
-a small smoke operation rather than the full `npm run test:deno` matrix.
+Run `npm run test:deno:smoke` for one installed public consumer in the COPY-based Deno image. The command builds the current npm tarball, installs it outside the checkout inside the container, then imports the public API, writes a node, prepares its materialization through the installed CLI, observes it from a fresh Deno Runtime and closes both Runtimes. Import, admission, observation or cleanup failures return a nonzero exit. No host repository or Git directory is mounted. The first image build and dependency installation still take time; this selects a small smoke operation rather than the full `npm run test:deno` matrix.
 
 ## See also
 
