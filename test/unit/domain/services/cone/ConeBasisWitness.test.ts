@@ -31,13 +31,12 @@ import {
 import ConeDotPageUnavailableObstruction from '../../../../../src/domain/services/cone/recovery/ConeDotPageUnavailableObstruction.ts';
 import CurrentObservationAcquirer from '../../../../../src/domain/services/cone/recovery/CurrentObservationAcquirer.ts';
 import DotMembershipAssessment, { E_DERIVATION_DOT_REFUTED } from '../../../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
-import ExactDotMembershipWitness, {
-  type UnresolvedDotClaim,
-} from '../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
+import ExactDotMembershipWitness from '../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import FrontierDerivationService from '../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import HistoricalPatchUnavailableObstruction from '../../../../../src/domain/services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
 import type { PersistedDotRequirementFields } from '../../../../../src/domain/services/cone/recovery/PersistedDotRequirement.ts';
 import type { PersistedLamportRequirementFields } from '../../../../../src/domain/services/cone/recovery/PersistedLamportRequirement.ts';
+import type { UnresolvedDotClaimFields } from '../../../../../src/domain/services/cone/recovery/UnresolvedDotClaim.ts';
 import WitnessedFrontierDerivation from '../../../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
 import ObservedWriteFrontier from '../../../../../src/domain/types/ObservedWriteFrontier.ts';
 import ObservedWriterHead from '../../../../../src/domain/types/ObservedWriterHead.ts';
@@ -70,7 +69,7 @@ function pushPatch(feed: MemoryConeFeed, patch: Patch): PatchEntry {
   return entry;
 }
 
-function claim(overrides: Partial<UnresolvedDotClaim> = {}): UnresolvedDotClaim {
+function claim(overrides: Partial<UnresolvedDotClaimFields> = {}): UnresolvedDotClaimFields {
   return {
     patchSha: SHA_B,
     patchWriter: 'bob',
@@ -220,7 +219,7 @@ describe('ConeBasisWitness construction, canonicalization, and validation (#1501
     const valid = {
       witnessedClockCounters: new Map<string, number>(),
       mintedMaxDots: new Map<string, number>(),
-      unresolvedDotClaims: [] as readonly UnresolvedDotClaim[],
+      unresolvedDotClaims: [] as readonly UnresolvedDotClaimFields[],
       unsatisfiedDotRequirements: [] as readonly PersistedDotRequirementFields[],
       unsatisfiedLamportRequirements: [] as readonly PersistedLamportRequirementFields[],
     };

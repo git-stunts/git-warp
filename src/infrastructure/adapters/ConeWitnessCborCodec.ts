@@ -1,9 +1,10 @@
 import z from 'zod';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
-import ConeBasisWitness, { compareUnresolvedDotClaims } from '../../domain/services/cone/ConeBasisWitness.ts';
-import type { UnresolvedDotClaim } from '../../domain/services/cone/recovery/ExactDotMembershipWitness.ts';
+import ConeBasisWitness from '../../domain/services/cone/ConeBasisWitness.ts';
 import PersistedDotRequirement from '../../domain/services/cone/recovery/PersistedDotRequirement.ts';
 import PersistedLamportRequirement from '../../domain/services/cone/recovery/PersistedLamportRequirement.ts';
+import SetDotObservationTarget from '../../domain/services/cone/recovery/SetDotObservationTarget.ts';
+import UnresolvedDotClaim from '../../domain/services/cone/recovery/UnresolvedDotClaim.ts';
 import { compareStrings } from '../../domain/utils/StringComparison.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type { CodecDecodeBound } from '../../ports/CodecPort.ts';
@@ -107,7 +108,7 @@ export default class ConeWitnessCborCodec {
     const unresolvedDotClaims = parsed.data.unresolvedDotClaims.map(decodeClaim);
     const unsatisfiedDotRequirements = parsed.data.unsatisfiedDotRequirements.map(decodeDotRequirement);
     const unsatisfiedLamportRequirements = parsed.data.unsatisfiedLamportRequirements.map(decodeLamportRequirement);
-    requireStrictOrder(unresolvedDotClaims, compareUnresolvedDotClaims, 'unresolvedDotClaims');
+    requireStrictOrder(unresolvedDotClaims, (left, right) => left.compareTo(right), 'unresolvedDotClaims');
     requireStrictOrder(unsatisfiedDotRequirements, (left, right) => left.compareTo(right), 'unsatisfiedDotRequirements');
     requireStrictOrder(unsatisfiedLamportRequirements, (left, right) => left.compareTo(right), 'unsatisfiedLamportRequirements');
     return new ConeBasisWitness({
@@ -180,7 +181,7 @@ function requireStrictOrder<T>(items: readonly T[], compare: (left: T, right: T)
 }
 
 function encodeClaim(claim: UnresolvedDotClaim): ClaimWire {
-  const target: TargetWire = claim.target.kind === 'set'
+  const target: TargetWire = claim.target instanceof SetDotObservationTarget
     ? { kind: 'set', set: claim.target.set }
     : { kind: 'owner-closure', sets: [...claim.target.sets] };
   return [
@@ -199,7 +200,7 @@ function decodeClaim(wire: ClaimWire): UnresolvedDotClaim {
   if (target.kind === 'owner-closure') {
     requireStrictOrder(target.sets, compareStrings, 'unresolvedDotClaims.target.sets');
   }
-  return { patchSha, patchWriter, writer, counter, target, intrinsicFinding, witnessedInSet };
+  return new UnresolvedDotClaim({ patchSha, patchWriter, writer, counter, target, intrinsicFinding, witnessedInSet });
 }
 
 function encodeDotRequirement(req: PersistedDotRequirement): DotReqWire {

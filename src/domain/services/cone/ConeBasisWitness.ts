@@ -1,20 +1,15 @@
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
-import type { ConeDotSet } from './ConeRecordKey.ts';
 import type PersistedCausalRequirement from './recovery/PersistedCausalRequirement.ts';
 import PersistedDotRequirement, { type PersistedDotRequirementFields } from './recovery/PersistedDotRequirement.ts';
 import PersistedLamportRequirement, { type PersistedLamportRequirementFields } from './recovery/PersistedLamportRequirement.ts';
-import type {
-  DotObservationTarget,
-  UnresolvedDotClaim,
-  UnresolvedDotIntrinsicFinding,
-} from './recovery/ExactDotMembershipWitness.ts';
+import UnresolvedDotClaim, { type UnresolvedDotClaimFields } from './recovery/UnresolvedDotClaim.ts';
 
 /** Construction fields for an immutable whole-basis witness summary (#1501). */
 export type ConeBasisWitnessFields = Readonly<{
   readonly witnessedClockCounters: ReadonlyMap<string, number>;
   readonly mintedMaxDots: ReadonlyMap<string, number>;
-  readonly unresolvedDotClaims: readonly UnresolvedDotClaim[];
+  readonly unresolvedDotClaims: readonly UnresolvedDotClaimFields[];
   readonly unsatisfiedDotRequirements: readonly PersistedDotRequirementFields[];
   readonly unsatisfiedLamportRequirements: readonly PersistedLamportRequirementFields[];
 }>;
@@ -42,8 +37,8 @@ export default class ConeBasisWitness {
     requireArray(fields.unsatisfiedLamportRequirements, 'unsatisfiedLamportRequirements');
     this.unresolvedDotClaims = Object.freeze(
       requireUniqueSorted(
-        fields.unresolvedDotClaims.map(normalizeClaim).sort(compareUnresolvedDotClaims),
-        claimIdentityKey,
+        fields.unresolvedDotClaims.map((claim) => new UnresolvedDotClaim(claim)).sort((left, right) => left.compareTo(right)),
+        (claim) => claim.identityKey(),
         'unresolvedDotClaims',
       ),
     );
@@ -80,25 +75,6 @@ export default class ConeBasisWitness {
   }
 }
 
-/** Canonical ordering over unresolved dot claims for deterministic persistence (#1501). */
-export function compareUnresolvedDotClaims(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
-  return compareClaimCore(left, right)
-    || compareStrings(left.intrinsicFinding, right.intrinsicFinding)
-    || compareStrings(left.witnessedInSet ?? '', right.witnessedInSet ?? '');
-}
-
-function compareClaimCore(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
-  return compareStrings(left.patchWriter, right.patchWriter)
-    || compareStrings(left.writer, right.writer)
-    || (left.counter - right.counter)
-    || compareStrings(targetSortKey(left.target), targetSortKey(right.target))
-    || compareStrings(left.patchSha, right.patchSha);
-}
-
-function targetSortKey(target: DotObservationTarget): string {
-  return target.kind === 'set' ? `set:${target.set}` : `closure:${target.sets.join(',')}`;
-}
-
 function normalizeCounterMap(source: ReadonlyMap<string, number>, field: string): ReadonlyMap<string, number> {
   if (!(source instanceof Map)) {
     throw corrupt(`ConeBasisWitness.${field} must be a Map`);
@@ -111,77 +87,6 @@ function normalizeCounterMap(source: ReadonlyMap<string, number>, field: string)
   }
   entries.sort(([left], [right]) => compareStrings(left, right));
   return new Map(entries);
-}
-
-function normalizeClaim(claim: UnresolvedDotClaim): UnresolvedDotClaim {
-  requireNonEmptyString(claim.patchSha, 'unresolvedDotClaim.patchSha');
-  requireNonEmptyString(claim.patchWriter, 'unresolvedDotClaim.patchWriter');
-  requireNonEmptyString(claim.writer, 'unresolvedDotClaim.writer');
-  requirePositiveInt(claim.counter, 'unresolvedDotClaim.counter');
-  const target = normalizeTarget(claim.target);
-  const intrinsicFinding = requireIntrinsicFinding(claim.intrinsicFinding);
-  const witnessedInSet = normalizeWitnessedInSet(intrinsicFinding, target, claim.witnessedInSet);
-  return Object.freeze({
-    patchSha: claim.patchSha,
-    patchWriter: claim.patchWriter,
-    writer: claim.writer,
-    counter: claim.counter,
-    target,
-    intrinsicFinding,
-    witnessedInSet,
-  });
-}
-
-function normalizeTarget(target: DotObservationTarget): DotObservationTarget {
-  if (target.kind === 'set') {
-    return Object.freeze({ kind: 'set', set: requireDotSet(target.set, 'target.set') });
-  }
-  if (target.kind === 'owner-closure') {
-    return Object.freeze({ kind: 'owner-closure', sets: normalizeOwnerClosureSets(target.sets) });
-  }
-  throw corrupt('ConeBasisWitness has an invalid DotObservationTarget kind');
-}
-
-function normalizeOwnerClosureSets(rawSets: readonly ConeDotSet[]): readonly ConeDotSet[] {
-  requireArray(rawSets, 'target.sets');
-  const seen = new Set<ConeDotSet>();
-  for (const entry of rawSets) {
-    const set = requireDotSet(entry, 'target.sets[]');
-    if (seen.has(set)) { throw corrupt('ConeBasisWitness owner-closure target contains duplicate OR-Set'); }
-    seen.add(set);
-  }
-  if (seen.size === 0) {
-    throw corrupt('ConeBasisWitness owner-closure target requires at least one OR-Set');
-  }
-  return Object.freeze([...seen].sort(compareStrings));
-}
-
-function normalizeWitnessedInSet(
-  finding: UnresolvedDotIntrinsicFinding,
-  target: DotObservationTarget,
-  value: ConeDotSet | null,
-): ConeDotSet | null {
-  if (finding === 'wrong-or-set') {
-    return requireWrongOrSetWitness(target, value);
-  }
-  if (value !== null) {
-    throw corrupt('ConeBasisWitness absent-in-cut claim must have null witnessedInSet');
-  }
-  return null;
-}
-
-function requireWrongOrSetWitness(target: DotObservationTarget, value: ConeDotSet | null): ConeDotSet {
-  if (target.kind !== 'set') {
-    throw corrupt('ConeBasisWitness wrong-or-set claim requires a single-set target');
-  }
-  if (value === null) {
-    throw corrupt('ConeBasisWitness wrong-or-set claim requires witnessedInSet');
-  }
-  const witnessed = requireDotSet(value, 'witnessedInSet');
-  if (witnessed === target.set) {
-    throw corrupt('ConeBasisWitness wrong-or-set witnessedInSet must differ from target.set');
-  }
-  return witnessed;
 }
 
 function requireArray<T>(value: readonly T[], field: string): void {
@@ -198,18 +103,6 @@ function requirePositiveInt(value: number, field: string): void {
   }
 }
 
-function requireDotSet(value: ConeDotSet, field: string): ConeDotSet {
-  if (value !== 'node' && value !== 'edge') { throw corrupt(`ConeBasisWitness.${field} must be 'node' or 'edge'`); }
-  return value;
-}
-
-function requireIntrinsicFinding(value: UnresolvedDotIntrinsicFinding): UnresolvedDotIntrinsicFinding {
-  if (value !== 'absent-in-cut' && value !== 'wrong-or-set') {
-    throw corrupt('ConeBasisWitness.intrinsicFinding must be absent-in-cut or wrong-or-set');
-  }
-  return value;
-}
-
 function corrupt(message: string): ConeRecordError {
   return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT' });
 }
@@ -220,7 +113,7 @@ function witnessWatermarksEqual(left: ConeBasisWitness, right: ConeBasisWitness)
 }
 
 function witnessPendingEqual(left: ConeBasisWitness, right: ConeBasisWitness): boolean {
-  return arraysEqualByKey(left.unresolvedDotClaims, right.unresolvedDotClaims, claimKey)
+  return claimsEqual(left.unresolvedDotClaims, right.unresolvedDotClaims)
     && arraysEqualByKey(left.unsatisfiedDotRequirements, right.unsatisfiedDotRequirements, requirementKey)
     && arraysEqualByKey(left.unsatisfiedLamportRequirements, right.unsatisfiedLamportRequirements, requirementKey);
 }
@@ -229,6 +122,11 @@ function mapsEqual(left: ReadonlyMap<string, number>, right: ReadonlyMap<string,
   if (left.size !== right.size) { return false; }
   for (const [key, value] of left) { if (right.get(key) !== value) { return false; } }
   return true;
+}
+
+/** True when both lists hold equal claims in the same order: `compareTo` is 0 only for claims equal in every field. */
+function claimsEqual(left: readonly UnresolvedDotClaim[], right: readonly UnresolvedDotClaim[]): boolean {
+  return left.length === right.length && left.every((claim, index) => right[index]?.compareTo(claim) === 0);
 }
 
 function arraysEqualByKey<T>(left: readonly T[], right: readonly T[], keyOf: (item: T) => string): boolean {
@@ -250,22 +148,31 @@ function requireUniqueSorted<T>(items: readonly T[], keyOf: (item: T) => string,
   return items;
 }
 
-function claimIdentityKey(claim: UnresolvedDotClaim): string {
-  return [
-    claim.patchSha, claim.patchWriter, claim.writer, String(claim.counter), targetSortKey(claim.target),
-  ].map(encodePart).join('');
-}
-
-function claimKey(claim: UnresolvedDotClaim): string {
-  const target = claim.target.kind === 'set'
-    ? `set:${claim.target.set}`
-    : `owner-closure:${claim.target.sets.join(',')}`;
-  return [
-    claim.patchSha, claim.patchWriter, claim.writer, String(claim.counter),
-    target, claim.intrinsicFinding, claim.witnessedInSet ?? '',
-  ].map(encodePart).join('');
-}
-
 function requirementKey(row: PersistedCausalRequirement): string {
   return row.identityKey();
+}
+
+/**
+ * The claim order as `ConeBasisWitness` had it before `UnresolvedDotClaim`
+ * owned the order (#1506 F-17). No source calls it: the witness and the codec
+ * ask `UnresolvedDotClaim.compareTo`. It stays only because
+ * `ConeBasisWitness.test.ts` asserts on it with a claim that the class refuses;
+ * deleting it needs a ruling on that assertion.
+ */
+export function compareUnresolvedDotClaims(left: UnresolvedDotClaimFields, right: UnresolvedDotClaimFields): number {
+  return compareFieldsCore(left, right)
+    || compareStrings(left.intrinsicFinding, right.intrinsicFinding)
+    || compareStrings(left.witnessedInSet ?? '', right.witnessedInSet ?? '');
+}
+
+function compareFieldsCore(left: UnresolvedDotClaimFields, right: UnresolvedDotClaimFields): number {
+  return compareStrings(left.patchWriter, right.patchWriter)
+    || compareStrings(left.writer, right.writer)
+    || (left.counter - right.counter)
+    || compareStrings(fieldsTargetText(left), fieldsTargetText(right))
+    || compareStrings(left.patchSha, right.patchSha);
+}
+
+function fieldsTargetText({ target }: UnresolvedDotClaimFields): string {
+  return target.kind === 'set' ? `set:${target.set}` : `closure:${target.sets.join(',')}`;
 }
