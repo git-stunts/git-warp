@@ -170,7 +170,7 @@ describe('ConeReadExecutor operational failures', () => {
     }
   });
 
-  it('offers a read retry when concurrent changes exhaust the publication attempts', async () => {
+  it('offers a read retry when writer tips keep moving and exhaust the acquisition attempts', async () => {
     const store = new InMemoryConeRecordStore();
     const feed = new MovingTipFeed('graph');
     const lane = ConeLaneBasis.ofLane({ lane: 'graph', store, feed });
@@ -381,7 +381,7 @@ it('fails a retained request at cone opening or at a resumed session with a miss
   }
 });
 
-it('preserves capture-unavailable and obstruction repairHints on retained basis failures', async () => {
+it('reports capture-unavailable and read obstruction hints on retained acquisition failures', async () => {
   const open = vi.fn<ConstructorParameters<typeof RetainedConeRead>[0]['open']>();
   const format = { encode: vi.fn<() => Uint8Array>(), dependencies: vi.fn<() => []>() };
   const retention = new RetainedConeRead({ open, crypto: nodeCrypto, record: format });
