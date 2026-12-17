@@ -74,7 +74,9 @@ describe('ConeReadExecutor over owned graph references', () => {
     expect(readings).toEqual([]);
     expect(receipt.status).toBe('failed');
     expect(receipt.cause).toBe('E_GRAPH_REFERENCE_ADMISSION_CLOSED');
-    expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.map((hint) => hint.code) : null).toEqual(['await_owned_reference_admission']);
+    expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints : null).toEqual([
+      { code: 'await_owned_reference_admission', message: 'This version cannot read owned graph references.' },
+    ]);
   });
 
   it('preserves the divergence cause without prescribing a storage repair', async () => {
