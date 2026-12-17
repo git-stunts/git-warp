@@ -30,6 +30,15 @@ import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 /** Publication attempts before an advance reports contention. */
 export const CONE_INGEST_ATTEMPTS = 4;
 
+/**
+ * The base-history walk charge of an ingest (#1501). An ingest folds whole
+ * writer ranges with no read budget other than the one its feed enforces, and
+ * a from-empty ingest of the same history reads every base patch. The walk
+ * that satisfies a legacy watermark over a stored base therefore takes no
+ * separate entry budget: the feed still charges each patch it reads.
+ */
+const sameBoundAsFeed: (entryCount: number) => void = () => undefined;
+
 type Progress = {
   readonly frontier: ConeFrontier;
   readonly folded: number;
@@ -321,7 +330,10 @@ export default class ConeIngest {
       root,
       store: this.#store,
       baseFrontier: run.start.frontier,
-      legacyClockContext: { lane: this.#scope.head.lane, store: this.#store, meteredFeed: run.feed },
+      legacyClockContext: {
+        lane: this.#scope.head.lane, store: this.#store, meteredFeed: run.feed,
+        chargeBaseHistoryWalk: sameBoundAsFeed,
+      },
     });
     if (extended instanceof ConeObstruction) {
       return extended;

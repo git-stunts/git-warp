@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../../src/domain/errors/RecoveryBudgetError.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import type ConeBasisWitness from '../../../../../src/domain/services/cone/ConeBasisWitness.ts';
 import ConeIngest from '../../../../../src/domain/services/cone/ConeIngest.ts';
@@ -8,6 +9,7 @@ import ConeIngestAdvanced from '../../../../../src/domain/services/cone/ConeInge
 import ConeObstruction from '../../../../../src/domain/services/cone/ConeObstruction.ts';
 import LaneConeScope from '../../../../../src/domain/services/cone/LaneConeScope.ts';
 import { DEFAULT_MAX_BASE_HISTORY_WALK_ENTRIES } from '../../../../../src/domain/services/cone/recovery/AcquisitionAndExtensionGuard.ts';
+import MeteredConePatchFeed from '../../../../../src/domain/services/cone/recovery/MeteredConePatchFeed.ts';
 import FrontierDerivationService from '../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
@@ -108,5 +110,23 @@ describe('ConeIngest advances over a legacy watermark deep in a stored base writ
     expect(requirements(genesis)).toEqual(['amy>walt:5000/legacy-watermark']);
     expect(head.equals(genesis)).toBe(true);
     expect(new Uint8Array(CODEC.encode(head))).toEqual(new Uint8Array(CODEC.encode(genesis)));
+  });
+});
+
+describe('ConeIngest legacy base walk under a metered feed (#1501, Baker Street F-1)', () => {
+  it('stays inside the read budget of the feed it is given, and completes without one', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const ingest = new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) });
+    append(feed, waltChain());
+    expect(await ingest.advance()).toBeInstanceOf(ConeIngestAdvanced);
+    append(feed, [amyPatch(10)]);
+
+    const metered = new MeteredConePatchFeed(feed, { maxPatchDecodes: 50 });
+    await expect(ingest.advance(metered)).rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
+    expect((await store.readBasis(HEAD))?.basis.frontier.position('amy')).toBeNull();
+
+    expect(await ingest.advance()).toBeInstanceOf(ConeIngestAdvanced);
+    expect((await headWitness(store)).equals(await genesisWitness(feed))).toBe(true);
   });
 });
