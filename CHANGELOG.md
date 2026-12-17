@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `AGENTS.md` records two maintainer rules of 2026-12-17. Delegated decision authority does not include the authority to make an exception to a governing policy or to amend it; an agent makes the conforming repair or asks the maintainer for the exception by name. The refactor gate covers touched code and the inconsistencies that a change introduces, also in untouched files; pre-existing, unrelated debt gets its own issue.
 - `Warp.openLocal()` (and `Warp.open(..., { replicaIsolation: true })`) now isolates writer refs with a persistent clone-local 128-bit replica identifier stored at `$GIT_DIR/warp/replica-id`, encoding writer refs as `refs/warp/<graph>/writers/<encodedActor>--<replica>` (Git-safe `[a-z0-9._-]`, zero `~`), fencing byte-copied repository divergence, and exposing `{ actor, replica, writerIdentity }` metadata via `ReplicaIdentity` on write receipts ([#1452](https://github.com/git-stunts/git-warp/issues/1452)).
 
 ### Fixed
