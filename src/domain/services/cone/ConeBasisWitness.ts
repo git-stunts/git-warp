@@ -1,26 +1,22 @@
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import type { ConeDotSet } from './ConeRecordKey.ts';
-import type {
-  DotRequirementClockKind,
-  PersistedDotRequirement,
-  PersistedLamportRequirement,
-} from './recovery/CausalClosureWitness.ts';
+import type PersistedCausalRequirement from './recovery/PersistedCausalRequirement.ts';
+import PersistedDotRequirement, { type PersistedDotRequirementFields } from './recovery/PersistedDotRequirement.ts';
+import PersistedLamportRequirement, { type PersistedLamportRequirementFields } from './recovery/PersistedLamportRequirement.ts';
 import type {
   DotObservationTarget,
   UnresolvedDotClaim,
   UnresolvedDotIntrinsicFinding,
 } from './recovery/ExactDotMembershipWitness.ts';
 
-export type { DotRequirementClockKind, PersistedDotRequirement, PersistedLamportRequirement };
-
 /** Construction fields for an immutable whole-basis witness summary (#1501). */
 export type ConeBasisWitnessFields = Readonly<{
   readonly witnessedClockCounters: ReadonlyMap<string, number>;
   readonly mintedMaxDots: ReadonlyMap<string, number>;
   readonly unresolvedDotClaims: readonly UnresolvedDotClaim[];
-  readonly unsatisfiedDotRequirements: readonly PersistedDotRequirement[];
-  readonly unsatisfiedLamportRequirements: readonly PersistedLamportRequirement[];
+  readonly unsatisfiedDotRequirements: readonly PersistedDotRequirementFields[];
+  readonly unsatisfiedLamportRequirements: readonly PersistedLamportRequirementFields[];
 }>;
 
 /**
@@ -53,15 +49,15 @@ export default class ConeBasisWitness {
     );
     this.unsatisfiedDotRequirements = Object.freeze(
       requireUniqueSorted(
-        fields.unsatisfiedDotRequirements.map(normalizeDotRequirement).sort(comparePersistedDotRequirements),
-        dotRequirementKey,
+        fields.unsatisfiedDotRequirements.map((row) => new PersistedDotRequirement(row)).sort((left, right) => left.compareTo(right)),
+        requirementKey,
         'unsatisfiedDotRequirements',
       ),
     );
     this.unsatisfiedLamportRequirements = Object.freeze(
       requireUniqueSorted(
-        fields.unsatisfiedLamportRequirements.map(normalizeLamportRequirement).sort(comparePersistedLamportRequirements),
-        lamportRequirementKey,
+        fields.unsatisfiedLamportRequirements.map((row) => new PersistedLamportRequirement(row)).sort((left, right) => left.compareTo(right)),
+        requirementKey,
         'unsatisfiedLamportRequirements',
       ),
     );
@@ -97,19 +93,6 @@ function compareClaimCore(left: UnresolvedDotClaim, right: UnresolvedDotClaim): 
     || (left.counter - right.counter)
     || compareStrings(targetSortKey(left.target), targetSortKey(right.target))
     || compareStrings(left.patchSha, right.patchSha);
-}
-
-/** Canonical ordering over persisted unsatisfied dot requirements (#1501). */
-export function comparePersistedDotRequirements(left: PersistedDotRequirement, right: PersistedDotRequirement): number {
-  return compareStrings(left.writer, right.writer) || (left.required - right.required)
-    || compareStrings(left.clockKind, right.clockKind) || compareStrings(left.patchWriter, right.patchWriter)
-    || compareStrings(left.patchSha, right.patchSha);
-}
-
-/** Canonical ordering over persisted unsatisfied Lamport requirements (#1501). */
-export function comparePersistedLamportRequirements(left: PersistedLamportRequirement, right: PersistedLamportRequirement): number {
-  return compareStrings(left.writer, right.writer) || (left.required - right.required)
-    || compareStrings(left.patchWriter, right.patchWriter) || compareStrings(left.patchSha, right.patchSha);
 }
 
 function targetSortKey(target: DotObservationTarget): string {
@@ -201,27 +184,6 @@ function requireWrongOrSetWitness(target: DotObservationTarget, value: ConeDotSe
   return witnessed;
 }
 
-function normalizeDotRequirement(req: PersistedDotRequirement): PersistedDotRequirement {
-  requireNonEmptyString(req.writer, 'dotRequirement.writer');
-  requirePositiveInt(req.required, 'dotRequirement.required');
-  requireNonEmptyString(req.patchSha, 'dotRequirement.patchSha');
-  requireNonEmptyString(req.patchWriter, 'dotRequirement.patchWriter');
-  const clockKind = requireClockKind(req.clockKind);
-  return Object.freeze({
-    writer: req.writer, required: req.required, clockKind, patchSha: req.patchSha, patchWriter: req.patchWriter,
-  });
-}
-
-function normalizeLamportRequirement(req: PersistedLamportRequirement): PersistedLamportRequirement {
-  requireNonEmptyString(req.writer, 'lamportRequirement.writer');
-  requirePositiveInt(req.required, 'lamportRequirement.required');
-  requireNonEmptyString(req.patchSha, 'lamportRequirement.patchSha');
-  requireNonEmptyString(req.patchWriter, 'lamportRequirement.patchWriter');
-  return Object.freeze({
-    writer: req.writer, required: req.required, patchSha: req.patchSha, patchWriter: req.patchWriter,
-  });
-}
-
 function requireArray<T>(value: readonly T[], field: string): void {
   if (!Array.isArray(value)) { throw corrupt(`ConeBasisWitness.${field} must be an array`); }
 }
@@ -248,13 +210,6 @@ function requireIntrinsicFinding(value: UnresolvedDotIntrinsicFinding): Unresolv
   return value;
 }
 
-function requireClockKind(value: DotRequirementClockKind): DotRequirementClockKind {
-  if (value !== 'dot' && value !== 'legacy-watermark') {
-    throw corrupt('ConeBasisWitness.clockKind must be dot or legacy-watermark');
-  }
-  return value;
-}
-
 function corrupt(message: string): ConeRecordError {
   return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT' });
 }
@@ -266,8 +221,8 @@ function witnessWatermarksEqual(left: ConeBasisWitness, right: ConeBasisWitness)
 
 function witnessPendingEqual(left: ConeBasisWitness, right: ConeBasisWitness): boolean {
   return arraysEqualByKey(left.unresolvedDotClaims, right.unresolvedDotClaims, claimKey)
-    && arraysEqualByKey(left.unsatisfiedDotRequirements, right.unsatisfiedDotRequirements, dotRequirementKey)
-    && arraysEqualByKey(left.unsatisfiedLamportRequirements, right.unsatisfiedLamportRequirements, lamportRequirementKey);
+    && arraysEqualByKey(left.unsatisfiedDotRequirements, right.unsatisfiedDotRequirements, requirementKey)
+    && arraysEqualByKey(left.unsatisfiedLamportRequirements, right.unsatisfiedLamportRequirements, requirementKey);
 }
 
 function mapsEqual(left: ReadonlyMap<string, number>, right: ReadonlyMap<string, number>): boolean {
@@ -311,10 +266,6 @@ function claimKey(claim: UnresolvedDotClaim): string {
   ].map(encodePart).join('');
 }
 
-function dotRequirementKey(req: PersistedDotRequirement): string {
-  return [req.writer, String(req.required), req.clockKind, req.patchSha, req.patchWriter].map(encodePart).join('');
-}
-
-function lamportRequirementKey(req: PersistedLamportRequirement): string {
-  return [req.writer, String(req.required), req.patchSha, req.patchWriter].map(encodePart).join('');
+function requirementKey(row: PersistedCausalRequirement): string {
+  return row.identityKey();
 }

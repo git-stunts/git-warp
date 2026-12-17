@@ -6,11 +6,10 @@ import NodeAdd from '../../../types/ops/NodeAdd.ts';
 import ReferenceAttach from '../../../types/ops/ReferenceAttach.ts';
 import type { PatchOp } from '../../../types/ops/unions.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
-import {
-  comparePersistedDotRequirements,
-  comparePersistedLamportRequirements,
-} from '../ConeBasisWitness.ts';
+import ConeBasisWitness from '../ConeBasisWitness.ts';
 import ConeFrontier from '../ConeFrontier.ts';
+import PersistedDotRequirement from './PersistedDotRequirement.ts';
+import PersistedLamportRequirement from './PersistedLamportRequirement.ts';
 
 /** Obstruction code raised when a derivation's causal envelope has an unsatisfied dependency. */
 export const E_DERIVATION_CAUSAL_GAP = 'E_DERIVATION_CAUSAL_GAP';
@@ -42,31 +41,6 @@ export type CausalRequirement = Readonly<{
 }>;
 
 export type DotRequirementClockKind = 'dot' | 'legacy-watermark';
-
-/** Unsatisfied dot-clock requirement retained in persisted basis witness metadata (#1501). */
-export type PersistedDotRequirement = Readonly<{
-  readonly writer: string;
-  readonly required: number;
-  readonly clockKind: DotRequirementClockKind;
-  readonly patchSha: string;
-  readonly patchWriter: string;
-}>;
-
-/** Unsatisfied Lamport requirement retained in persisted basis witness metadata (#1501). */
-export type PersistedLamportRequirement = Readonly<{
-  readonly writer: string;
-  readonly required: number;
-  readonly patchSha: string;
-  readonly patchWriter: string;
-}>;
-
-/** Persisted whole-basis causal-closure summary used to reconstruct a witness in O(1) (#1501). */
-export type PersistedCausalClosureSummary = Readonly<{
-  readonly witnessedClockCounters: ReadonlyMap<string, number>;
-  readonly mintedMaxDots: ReadonlyMap<string, number>;
-  readonly unsatisfiedDotRequirements: readonly PersistedDotRequirement[];
-  readonly unsatisfiedLamportRequirements: readonly PersistedLamportRequirement[];
-}>;
 
 type DotRequirement = CausalRequirement & Readonly<{ readonly clockKind: DotRequirementClockKind }>;
 
@@ -181,8 +155,11 @@ export default class CausalClosureWitness {
     return CausalClosureWitness.#evaluate(envelope, args.frontier, false);
   }
 
-  /** Reconstructs a causal closure witness from a persisted whole-basis summary (#1501). */
-  static fromPersistedSummary(summary: PersistedCausalClosureSummary, frontier: ConeFrontier): CausalClosureWitness {
+  /** Reconstructs a causal closure witness from the persisted whole-basis summary that `summary` holds (#1501). */
+  static fromPersistedSummary(summary: ConeBasisWitness, frontier: ConeFrontier): CausalClosureWitness {
+    if (!(summary instanceof ConeBasisWitness)) {
+      throw new ConeRecordError('CausalClosureWitness.fromPersistedSummary requires a ConeBasisWitness', { code: 'E_CONE_RECORD_CORRUPT' });
+    }
     requireFrontier(frontier);
     const envelope = emptyEnvelope();
     mergeBaseClocks(envelope.witnessedClockCounters, summary.witnessedClockCounters);
@@ -208,13 +185,13 @@ export default class CausalClosureWitness {
       const lamports = this.witnessedLamports.get(writer);
       for (const req of bucket.values()) {
         if (!isDotRequirementSatisfied(req, covered, lamports)) {
-          unsatisfied.push(Object.freeze({
+          unsatisfied.push(new PersistedDotRequirement({
             writer, required: req.required, clockKind: req.clockKind, patchSha: req.patchSha, patchWriter: req.patchWriter,
           }));
         }
       }
     }
-    return Object.freeze(unsatisfied.sort(comparePersistedDotRequirements));
+    return Object.freeze(unsatisfied.sort((left, right) => left.compareTo(right)));
   }
 
   /** Canonically sorted Lamport requirements unsatisfied against `frontier` (#1501). */
@@ -223,12 +200,12 @@ export default class CausalClosureWitness {
     const unsatisfied: PersistedLamportRequirement[] = [];
     for (const [writer, req] of this.#lamportRequirements) {
       if ((frontier.position(writer)?.lamport ?? 0) < req.required) {
-        unsatisfied.push(Object.freeze({
+        unsatisfied.push(new PersistedLamportRequirement({
           writer, required: req.required, patchSha: req.patchSha, patchWriter: req.patchWriter,
         }));
       }
     }
-    return Object.freeze(unsatisfied.sort(comparePersistedLamportRequirements));
+    return Object.freeze(unsatisfied.sort((left, right) => left.compareTo(right)));
   }
 
   /** Extends a witnessed envelope with incremental delta `entries` and re-evaluates against `frontier`. */

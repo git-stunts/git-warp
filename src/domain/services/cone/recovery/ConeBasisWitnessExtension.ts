@@ -75,12 +75,7 @@ export function reconstructCausalClosure(
   frontier: ConeFrontier,
 ): CausalClosureWitness {
   requireBasisWitness(witness, 'reconstructCausalClosure');
-  return CausalClosureWitness.fromPersistedSummary({
-    witnessedClockCounters: witness.witnessedClockCounters,
-    mintedMaxDots: witness.mintedMaxDots,
-    unsatisfiedDotRequirements: witness.unsatisfiedDotRequirements,
-    unsatisfiedLamportRequirements: witness.unsatisfiedLamportRequirements,
-  }, frontier);
+  return CausalClosureWitness.fromPersistedSummary(witness, frontier);
 }
 
 /** Input for extending an existing `CausalClosureWitness` with on-demand legacy base watermark inspection (#1501). */

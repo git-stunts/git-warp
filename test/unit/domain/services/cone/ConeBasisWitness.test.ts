@@ -12,11 +12,7 @@ import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
-import ConeBasisWitness, {
-  compareUnresolvedDotClaims,
-  type PersistedDotRequirement,
-  type PersistedLamportRequirement,
-} from '../../../../../src/domain/services/cone/ConeBasisWitness.ts';
+import ConeBasisWitness, { compareUnresolvedDotClaims } from '../../../../../src/domain/services/cone/ConeBasisWitness.ts';
 import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeIngest from '../../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeObstruction from '../../../../../src/domain/services/cone/ConeObstruction.ts';
@@ -40,6 +36,8 @@ import ExactDotMembershipWitness, {
 } from '../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
 import FrontierDerivationService from '../../../../../src/domain/services/cone/recovery/FrontierDerivationService.ts';
 import HistoricalPatchUnavailableObstruction from '../../../../../src/domain/services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
+import type { PersistedDotRequirementFields } from '../../../../../src/domain/services/cone/recovery/PersistedDotRequirement.ts';
+import type { PersistedLamportRequirementFields } from '../../../../../src/domain/services/cone/recovery/PersistedLamportRequirement.ts';
 import WitnessedFrontierDerivation from '../../../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
 import ObservedWriteFrontier from '../../../../../src/domain/types/ObservedWriteFrontier.ts';
 import ObservedWriterHead from '../../../../../src/domain/types/ObservedWriterHead.ts';
@@ -85,7 +83,7 @@ function claim(overrides: Partial<UnresolvedDotClaim> = {}): UnresolvedDotClaim 
   };
 }
 
-function dotReq(overrides: Partial<PersistedDotRequirement> = {}): PersistedDotRequirement {
+function dotReq(overrides: Partial<PersistedDotRequirementFields> = {}): PersistedDotRequirementFields {
   return {
     writer: 'alice',
     required: 3,
@@ -96,7 +94,7 @@ function dotReq(overrides: Partial<PersistedDotRequirement> = {}): PersistedDotR
   };
 }
 
-function lamportReq(overrides: Partial<PersistedLamportRequirement> = {}): PersistedLamportRequirement {
+function lamportReq(overrides: Partial<PersistedLamportRequirementFields> = {}): PersistedLamportRequirementFields {
   return {
     writer: 'alice',
     required: 4,
@@ -223,8 +221,8 @@ describe('ConeBasisWitness construction, canonicalization, and validation (#1501
       witnessedClockCounters: new Map<string, number>(),
       mintedMaxDots: new Map<string, number>(),
       unresolvedDotClaims: [] as readonly UnresolvedDotClaim[],
-      unsatisfiedDotRequirements: [] as readonly PersistedDotRequirement[],
-      unsatisfiedLamportRequirements: [] as readonly PersistedLamportRequirement[],
+      unsatisfiedDotRequirements: [] as readonly PersistedDotRequirementFields[],
+      unsatisfiedLamportRequirements: [] as readonly PersistedLamportRequirementFields[],
     };
     const invalidInputs: readonly unknown[] = [
       { ...valid, witnessedClockCounters: {} },

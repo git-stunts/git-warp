@@ -1,13 +1,9 @@
 import z from 'zod';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
-import ConeBasisWitness, {
-  comparePersistedDotRequirements,
-  comparePersistedLamportRequirements,
-  compareUnresolvedDotClaims,
-  type PersistedDotRequirement,
-  type PersistedLamportRequirement,
-} from '../../domain/services/cone/ConeBasisWitness.ts';
+import ConeBasisWitness, { compareUnresolvedDotClaims } from '../../domain/services/cone/ConeBasisWitness.ts';
 import type { UnresolvedDotClaim } from '../../domain/services/cone/recovery/ExactDotMembershipWitness.ts';
+import PersistedDotRequirement from '../../domain/services/cone/recovery/PersistedDotRequirement.ts';
+import PersistedLamportRequirement from '../../domain/services/cone/recovery/PersistedLamportRequirement.ts';
 import { compareStrings } from '../../domain/utils/StringComparison.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import type { CodecDecodeBound } from '../../ports/CodecPort.ts';
@@ -112,8 +108,8 @@ export default class ConeWitnessCborCodec {
     const unsatisfiedDotRequirements = parsed.data.unsatisfiedDotRequirements.map(decodeDotRequirement);
     const unsatisfiedLamportRequirements = parsed.data.unsatisfiedLamportRequirements.map(decodeLamportRequirement);
     requireStrictOrder(unresolvedDotClaims, compareUnresolvedDotClaims, 'unresolvedDotClaims');
-    requireStrictOrder(unsatisfiedDotRequirements, comparePersistedDotRequirements, 'unsatisfiedDotRequirements');
-    requireStrictOrder(unsatisfiedLamportRequirements, comparePersistedLamportRequirements, 'unsatisfiedLamportRequirements');
+    requireStrictOrder(unsatisfiedDotRequirements, (left, right) => left.compareTo(right), 'unsatisfiedDotRequirements');
+    requireStrictOrder(unsatisfiedLamportRequirements, (left, right) => left.compareTo(right), 'unsatisfiedLamportRequirements');
     return new ConeBasisWitness({
       witnessedClockCounters: toCanonicalCounterMap(parsed.data.witnessedClockCounters, 'witnessedClockCounters'),
       mintedMaxDots: toCanonicalCounterMap(parsed.data.mintedMaxDots, 'mintedMaxDots'),
@@ -212,7 +208,7 @@ function encodeDotRequirement(req: PersistedDotRequirement): DotReqWire {
 
 function decodeDotRequirement(wire: DotReqWire): PersistedDotRequirement {
   const [writer, required, clockKind, patchSha, patchWriter] = wire;
-  return { writer, required, clockKind, patchSha, patchWriter };
+  return new PersistedDotRequirement({ writer, required, clockKind, patchSha, patchWriter });
 }
 
 function encodeLamportRequirement(req: PersistedLamportRequirement): LamportReqWire {
@@ -221,5 +217,5 @@ function encodeLamportRequirement(req: PersistedLamportRequirement): LamportReqW
 
 function decodeLamportRequirement(wire: LamportReqWire): PersistedLamportRequirement {
   const [writer, required, patchSha, patchWriter] = wire;
-  return { writer, required, patchSha, patchWriter };
+  return new PersistedLamportRequirement({ writer, required, patchSha, patchWriter });
 }
