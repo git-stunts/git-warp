@@ -151,28 +151,3 @@ function requireUniqueSorted<T>(items: readonly T[], keyOf: (item: T) => string,
 function requirementKey(row: PersistedCausalRequirement): string {
   return row.identityKey();
 }
-
-/**
- * The claim order as `ConeBasisWitness` had it before `UnresolvedDotClaim`
- * owned the order (#1506 F-17). No source calls it: the witness and the codec
- * ask `UnresolvedDotClaim.compareTo`. It stays only because
- * `ConeBasisWitness.test.ts` asserts on it with a claim that the class refuses;
- * deleting it needs a ruling on that assertion.
- */
-export function compareUnresolvedDotClaims(left: UnresolvedDotClaimFields, right: UnresolvedDotClaimFields): number {
-  return compareFieldsCore(left, right)
-    || compareStrings(left.intrinsicFinding, right.intrinsicFinding)
-    || compareStrings(left.witnessedInSet ?? '', right.witnessedInSet ?? '');
-}
-
-function compareFieldsCore(left: UnresolvedDotClaimFields, right: UnresolvedDotClaimFields): number {
-  return compareStrings(left.patchWriter, right.patchWriter)
-    || compareStrings(left.writer, right.writer)
-    || (left.counter - right.counter)
-    || compareStrings(fieldsTargetText(left), fieldsTargetText(right))
-    || compareStrings(left.patchSha, right.patchSha);
-}
-
-function fieldsTargetText({ target }: UnresolvedDotClaimFields): string {
-  return target.kind === 'set' ? `set:${target.set}` : `closure:${target.sets.join(',')}`;
-}

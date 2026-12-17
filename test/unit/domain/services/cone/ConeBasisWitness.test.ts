@@ -12,7 +12,7 @@ import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
-import ConeBasisWitness, { compareUnresolvedDotClaims } from '../../../../../src/domain/services/cone/ConeBasisWitness.ts';
+import ConeBasisWitness from '../../../../../src/domain/services/cone/ConeBasisWitness.ts';
 import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeIngest from '../../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeObstruction from '../../../../../src/domain/services/cone/ConeObstruction.ts';
@@ -36,7 +36,7 @@ import FrontierDerivationService from '../../../../../src/domain/services/cone/r
 import HistoricalPatchUnavailableObstruction from '../../../../../src/domain/services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
 import type { PersistedDotRequirementFields } from '../../../../../src/domain/services/cone/recovery/PersistedDotRequirement.ts';
 import type { PersistedLamportRequirementFields } from '../../../../../src/domain/services/cone/recovery/PersistedLamportRequirement.ts';
-import type { UnresolvedDotClaimFields } from '../../../../../src/domain/services/cone/recovery/UnresolvedDotClaim.ts';
+import UnresolvedDotClaim, { type UnresolvedDotClaimFields } from '../../../../../src/domain/services/cone/recovery/UnresolvedDotClaim.ts';
 import WitnessedFrontierDerivation from '../../../../../src/domain/services/cone/recovery/WitnessedFrontierDerivation.ts';
 import ObservedWriteFrontier from '../../../../../src/domain/types/ObservedWriteFrontier.ts';
 import ObservedWriterHead from '../../../../../src/domain/types/ObservedWriterHead.ts';
@@ -203,15 +203,11 @@ describe('ConeBasisWitness construction, canonicalization, and validation (#1501
       unsatisfiedLamportRequirements: [lampB],
     }))).toBe(false);
 
-    // compareUnresolvedDotClaims breaks ties on intrinsicFinding and witnessedInSet.
-    expect(compareUnresolvedDotClaims(claim(), claim())).toBe(0);
-    expect(compareUnresolvedDotClaims(
-      claim({ intrinsicFinding: 'absent-in-cut', witnessedInSet: null }),
-      claim({ intrinsicFinding: 'wrong-or-set', witnessedInSet: 'edge' }),
-    )).toBeLessThan(0);
-    expect(compareUnresolvedDotClaims(
-      claim({ intrinsicFinding: 'wrong-or-set', witnessedInSet: 'edge' }),
-      claim({ intrinsicFinding: 'wrong-or-set', witnessedInSet: 'node' }),
+    // UnresolvedDotClaim.compareTo breaks a tie of the first five terms on intrinsicFinding. A tie on
+    // witnessedInSet cannot exist: the class refuses a wrong-or-set claim witnessed in its own target set.
+    expect(new UnresolvedDotClaim(claim()).compareTo(new UnresolvedDotClaim(claim()))).toBe(0);
+    expect(new UnresolvedDotClaim(claim({ intrinsicFinding: 'absent-in-cut', witnessedInSet: null })).compareTo(
+      new UnresolvedDotClaim(claim({ intrinsicFinding: 'wrong-or-set', witnessedInSet: 'edge' })),
     )).toBeLessThan(0);
   });
 
