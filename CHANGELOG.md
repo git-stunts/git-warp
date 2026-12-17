@@ -1785,6 +1785,11 @@ that the maintainer accepted for this release
 
 ### Security
 
+- Update development dependencies for two new advisories: `semver` 7.7.4 to
+  7.8.6 (GHSA-rfgr-cjwv-66j6, moderate) and the locked `vite` 8.3.5 to 8.3.7
+  (GHSA-p4f5-76q4-ffq7, critical), which moves `rolldown` 1.2.16 to 1.2.19.
+  Vitest reaches `vite`; the repository starts no Vite development server.
+  Neither package is in the published dependency tree.
 - Update the locked development dependency DOMPurify from 3.4.17 to 3.5.1 for
   GHSA-qm7q-q8h9-jg8q (moderate) ([#1287](https://github.com/git-stunts/git-warp/issues/1287)).
   Only `@mermaid-js/mermaid-cli` reaches it, through `mermaid` and `@zenuml/core`, inside
