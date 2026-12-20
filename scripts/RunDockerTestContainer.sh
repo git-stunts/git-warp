@@ -60,6 +60,14 @@ export_entry() {
     cp "$target/payload" "$ROOT/$path"
   fi
 }
+# Remove the dependency lock only while this process still owns it; a lock taken over by another run is left alone.
+release_deps_lock() {
+  [[ -n "$deps_lock" ]] || return 0
+  if [[ "$(cat "$deps_lock/pid" 2>/dev/null || true)" == "$$" ]]; then
+    rm -rf "$deps_lock" 2>/dev/null || true
+  fi
+  deps_lock=''
+}
 cleanup() {
   status=$?
   trap - EXIT
@@ -68,10 +76,7 @@ cleanup() {
     kill "$exec_pid" 2>/dev/null || true
     wait "$exec_pid" 2>/dev/null || true
   fi
-  if [[ -n "$deps_lock" ]]; then
-    rm -rf "$deps_lock" 2>/dev/null || true
-    deps_lock=''
-  fi
+  release_deps_lock
   if [[ "$created" == 1 ]]; then
     docker stop --time 10 "$container" >/dev/null || {
       echo 'Failed to stop Docker test container' >&2
@@ -184,8 +189,10 @@ ensure_deps_image() {
     if [[ -f "$lock_dir/pid" ]]; then
       owner_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
       if [[ -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
-        rm -rf "$lock_dir" 2>/dev/null || true
-        continue
+        # Do not remove the lock here: a second waiter could take over between the
+        # liveness check and the removal, and the removal would delete its lock.
+        echo "Dependency image lock $lock_dir is held by dead pid $owner_pid; remove it with: rm -rf \"$lock_dir\"" >&2
+        exit 1
       fi
     fi
     ((waited += 1))
@@ -206,8 +213,7 @@ ensure_deps_image() {
     if [[ -d "$context/patches" ]]; then mkdir -p "$deps_ctx/patches"; cp -R "$context/patches/." "$deps_ctx/patches/"; fi
     docker build --target deps --file "$deps_ctx/docker/Dockerfile.node22-slim" --tag "$image" "$deps_ctx" >/dev/null
   fi
-  rm -rf "$deps_lock" 2>/dev/null || true
-  deps_lock=''
+  release_deps_lock
 }
 
 if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
