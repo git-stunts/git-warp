@@ -128,11 +128,6 @@ export function buildBasisTreeScript(
   if (!basis.root.isEmpty()) {
     script.graft(RECORDS_ENTRY, basis.root.revision());
   }
-  if (basis.witness === null) {
-    throw new ConeRecordError('Layout 8 basis persistence requires a ConeBasisWitness', {
-      code: 'E_CONE_RECORD_INVALID',
-    });
-  }
   script.write(WITNESS_ENTRY, options.witnesses.encode(basis.witness));
   return script;
 }

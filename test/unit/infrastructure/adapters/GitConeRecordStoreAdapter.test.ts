@@ -281,14 +281,14 @@ describe('GitConeRecordStoreAdapter', () => {
     expect(await store.readBasis(HEAD_OF_LANE)).toBeNull();
     const frontier = ConeFrontier.empty().advanced('w1', new ConeWriterPosition('a'.repeat(40), 1));
     const emptyWitness = ConeBasisWitness.empty();
-    const emptyBasis = new ConeBasis(ConeRoot.empty(), frontier, ConeOwnedReferenceMark.NONE, emptyWitness);
+    const emptyBasis = new ConeBasis({ root: ConeRoot.empty(), frontier, ownedReferences: ConeOwnedReferenceMark.NONE, witness: emptyWitness });
     const emptyRoot = await store.publishBasis(HEAD_OF_LANE, emptyBasis, null);
     expect(emptyRoot).not.toBeNull();
     const reread = await store.readBasis(HEAD_OF_LANE);
     expect(reread?.basis.equals(emptyBasis)).toBe(true);
     expect(reread?.revision).toBe(await history.readRef(HEAD));
     const root = await store.writeRecords(ConeRoot.empty(), [node('a')]);
-    const advancedBasis = new ConeBasis(root, frontier, ConeOwnedReferenceMark.NONE, emptyWitness);
+    const advancedBasis = new ConeBasis({ root, frontier, ownedReferences: ConeOwnedReferenceMark.NONE, witness: emptyWitness });
     const advanced = await store.publishBasis(HEAD_OF_LANE, advancedBasis, reread ?? null);
     expect(advanced?.basis.root.equals(root)).toBe(true);
     expect((await store.readBasis(HEAD_OF_LANE))?.basis.root.equals(root)).toBe(true);
@@ -319,11 +319,11 @@ describe('GitConeRecordStoreAdapter', () => {
       unsatisfiedDotRequirements: [],
       unsatisfiedLamportRequirements: [],
     });
-    const basis = new ConeBasis(ConeRoot.empty(), frontier, ConeOwnedReferenceMark.NONE, witness);
+    const basis = new ConeBasis({ root: ConeRoot.empty(), frontier, ownedReferences: ConeOwnedReferenceMark.NONE, witness });
     const stored = await store.publishBasis(HEAD_OF_LANE, basis, null);
     const reread = await store.readBasis(HEAD_OF_LANE);
     expect(reread?.basis.equals(basis)).toBe(true);
-    expect(reread?.basis.witness?.equals(witness)).toBe(true);
+    expect(reread?.basis.witness.equals(witness)).toBe(true);
 
     const frontierOid = (await plumbing.execute({ args: ['rev-parse', `${stored?.revision ?? ''}:frontier`] })).trim();
     const layoutOid = (await plumbing.execute({ args: ['rev-parse', `${stored?.revision ?? ''}:layout`] })).trim();
@@ -476,7 +476,7 @@ describe('GitConeRecordStoreAdapter strand heads, retained bases and dropped hea
     const root = await store.writeRecords(ConeRoot.empty(), [node(id)]);
     const stored = await store.publishBasis(
       ConeBasisHead.forStrandBase(LANE, id.padStart(64, '0')),
-      new ConeBasis(root, ConeFrontier.empty(), ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty()),
+      new ConeBasis({ root, frontier: ConeFrontier.empty(), ownedReferences: ConeOwnedReferenceMark.NONE, witness: ConeBasisWitness.empty() }),
       null,
     );
     if (stored === null) { throw new Error('publication lost'); }
@@ -709,7 +709,7 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
       pruneNow(directory);
       await compareAndSwapRef(ref, oid, expected);
     });
-    const basis = new ConeBasis(ConeRoot.empty(), FRONTIER, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty());
+    const basis = new ConeBasis({ root: ConeRoot.empty(), frontier: FRONTIER, ownedReferences: ConeOwnedReferenceMark.NONE, witness: ConeBasisWitness.empty() });
 
     await expect(store.publishBasis(HEAD_OF_LANE, basis, null)).rejects.toMatchObject({
       code: 'E_CONE_STORE_UNAVAILABLE', cause: { code: PersistenceError.E_MISSING_OBJECT, context: { ref: HEAD } },
@@ -724,7 +724,7 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
   it('reports a retained-bases tree that Git removed before the retained ref named it as an unavailable store', async () => {
     const { directory, history, store } = await fixture();
     const stored = await store.publishBasis(
-      HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty()), null,
+      HEAD_OF_LANE, new ConeBasis({ root: ConeRoot.empty(), frontier: FRONTIER, ownedReferences: ConeOwnedReferenceMark.NONE, witness: ConeBasisWitness.empty() }), null,
     );
     if (stored === null) { throw new Error('publication lost'); }
     const compareAndSwapRef = history.compareAndSwapRef.bind(history);
@@ -756,9 +756,8 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
     });
 
     await expect(store.publishBasis(
-      HEAD_OF_LANE, new ConeBasis(ConeRoot.empty(), FRONTIER, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty()), null,
+      HEAD_OF_LANE, new ConeBasis({ root: ConeRoot.empty(), frontier: FRONTIER, ownedReferences: ConeOwnedReferenceMark.NONE, witness: ConeBasisWitness.empty() }), null,
     )).rejects.toThrow('disk full');
-    await expect(store.storeBasis(new ConeBasis(ConeRoot.empty(), FRONTIER))).rejects.toMatchObject({ code: 'E_CONE_RECORD_INVALID' });
   });
 });
 

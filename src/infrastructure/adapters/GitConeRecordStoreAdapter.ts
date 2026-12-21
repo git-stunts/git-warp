@@ -419,7 +419,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
     const witnessOid = witnessBlobOid(entries.get(WITNESS_ENTRY), at);
     const frontier = this.#frontiers.decode(await this.#history.readBlob(frontierOid));
     const witness = this.#witnesses.decode(await this.#history.readBlob(witnessOid));
-    return new StoredConeBasis(new ConeBasis(root, frontier, mark, witness), revision);
+    return new StoredConeBasis(new ConeBasis({ root, frontier, ownedReferences: mark, witness }), revision);
   }
 
   async #requireLayout(head: BasisLocation, layout: GitTreeObjectEntry | undefined): Promise<void> {

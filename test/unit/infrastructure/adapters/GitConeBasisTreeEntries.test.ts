@@ -65,8 +65,6 @@ describe('GitConeBasisTreeEntries', () => {
 
     const codec = new CborCodec();
     const codecs = { layout: CONE_TRIE_LAYOUT, frontiers: new ConeFrontierCborCodec(codec), witnesses: new ConeWitnessCborCodec(codec) };
-    expect(() => buildBasisTreeScript(new ConeBasis(ConeRoot.empty(), ConeFrontier.empty()), codecs))
-      .toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
     const minimalScript = buildBasisTreeScript(ConeBasis.empty(), codecs);
     expect(minimalScript.operations).toBe(3);
     const minimalText = textDecode(minimalScript.encode(new Uint8Array([1])));
@@ -74,7 +72,7 @@ describe('GitConeBasisTreeEntries', () => {
     expect(minimalText).toContain('M 100644 inline layout\n');
     expect(minimalText).toContain('M 100644 inline witness\n');
     const fullScript = buildBasisTreeScript(
-      new ConeBasis(ConeRoot.at(OID), ConeFrontier.empty(), ConeOwnedReferenceMark.HELD, ConeBasisWitness.empty()),
+      new ConeBasis({ root: ConeRoot.at(OID), frontier: ConeFrontier.empty(), ownedReferences: ConeOwnedReferenceMark.HELD, witness: ConeBasisWitness.empty() }),
       codecs,
     );
     expect(fullScript.operations).toBe(5);

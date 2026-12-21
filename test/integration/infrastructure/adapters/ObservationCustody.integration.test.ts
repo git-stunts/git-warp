@@ -459,7 +459,7 @@ describe.each(['sha1', 'sha256'])('shared observation custody on published git-c
     const store = new GitConeRecordStoreAdapter({ history: new GitTimelineHistoryAdapter({ plumbing: await Plumbing.createDefault({ cwd: path }) }), codec, random: new SeededRandomPort() });
     const head = ConeBasisHead.forLane(FIXTURE_GRAPH);
     const stored = await store.publishBasis(
-      head, new ConeBasis(ConeRoot.at(records), frontier, ConeOwnedReferenceMark.NONE, ConeBasisWitness.empty()), null,
+      head, new ConeBasis({ root: ConeRoot.at(records), frontier, ownedReferences: ConeOwnedReferenceMark.NONE, witness: ConeBasisWitness.empty() }), null,
     );
     const basis = stored?.revision ?? '';
     const retained = await retainRead(opened.service, { basis, label: 'real' });

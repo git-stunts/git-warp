@@ -265,7 +265,7 @@ export default class FrontierDerivationService {
     readonly root: ConeRoot;
     readonly witness: ConeBasisWitness;
   }>): Promise<VerifiedDerivationRecord> {
-    const basis = new ConeBasis(args.root, args.progress.frontier, args.progress.ownedReferences, args.witness);
+    const basis = new ConeBasis({ root: args.root, frontier: args.progress.frontier, ownedReferences: args.progress.ownedReferences, witness: args.witness });
     const stored = await this.#store.storeBasis(basis);
     const { anchorTarget, admissionLaw, derivationLaw, predecessor } = args.plan;
     const derivationRef = anchorTarget === null ? null : await anchorTarget.anchor(anchorTarget.id, stored);

@@ -1,13 +1,11 @@
 import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
 import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
-import DerivedBasisRebuildRequiredError from '../../errors/DerivedBasisRebuildRequiredError.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../ports/ConeRecordStorePort.ts';
 import type CapturedConeBasis from './CapturedConeBasis.ts';
 import ConeBasis from './ConeBasis.ts';
-import ConeBasisWitness from './ConeBasisWitness.ts';
 import ConeCapturedBasisObstruction from './ConeCapturedBasisObstruction.ts';
 import { extendBasisWitness } from './recovery/ConeBasisWitnessExtension.ts';
 import type ConeBasisScope from './ConeBasisScope.ts';
@@ -329,9 +327,8 @@ export default class ConeIngest {
     readonly progress: Progress;
     readonly feed: ConePatchFeedPort;
   }>): Promise<ConeBasis | ConeObstruction> {
-    const baseWitness = resolveStartWitness(run.start, this.#scope.head.ref());
     const root = await run.session.commit();
-    const extended = await extendBasisWitness(baseWitness, {
+    const extended = await extendBasisWitness(run.start.witness, {
       entries: run.progress.entries,
       frontier: run.progress.frontier,
       root,
@@ -345,7 +342,7 @@ export default class ConeIngest {
     if (extended instanceof ConeObstruction) {
       return extended;
     }
-    return new ConeBasis(root, run.progress.frontier, run.progress.ownedReferences, extended.witness);
+    return new ConeBasis({ root, frontier: run.progress.frontier, ownedReferences: run.progress.ownedReferences, witness: extended.witness });
   }
 
   async #publish(run: {
@@ -363,17 +360,6 @@ export default class ConeIngest {
     const published = await this.#store.publishBasis(this.#scope.head, basis, run.stored);
     return published === null ? null : new ConeIngestAdvanced(published, run.progress.folded, run.from);
   }
-}
-
-/** Resolves the starting witness or fails closed on a non-empty unwitnessed basis (#1501). */
-function resolveStartWitness(start: ConeBasis, ref: string): ConeBasisWitness {
-  if (start.witness !== null) {
-    return start.witness;
-  }
-  if (start.frontier.writerCount === 0) {
-    return ConeBasisWitness.empty();
-  }
-  throw new DerivedBasisRebuildRequiredError(ref);
 }
 
 /** The progress of a run that starts from `basis`: its frontier and owned-reference mark, nothing folded yet. */

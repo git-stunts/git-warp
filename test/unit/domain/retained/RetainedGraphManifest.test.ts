@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
+import type ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeFrontier from '../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeRoot from '../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeWriterPosition from '../../../../src/domain/services/cone/ConeWriterPosition.ts';
@@ -8,12 +8,13 @@ import ManifestCommitment from '../../../../src/domain/retained/ManifestCommitme
 import ManifestOrdinal from '../../../../src/domain/retained/ManifestOrdinal.ts';
 import OrdinalGeometry from '../../../../src/domain/retained/OrdinalGeometry.ts';
 import RetainedGraphManifest, { RETAINED_GRAPH_MANIFEST_SCHEMA } from '../../../../src/domain/retained/RetainedGraphManifest.ts';
+import coneBasisFixture from '../../../helpers/coneBasisFixture.ts';
 
 const LAYOUT = 'test layout\n';
 const ROOT = ConeRoot.at('b'.repeat(40));
 const position = (character: string, lamport: number): ConeWriterPosition => new ConeWriterPosition(character.repeat(40), lamport);
 const frontier = (entries: ReadonlyArray<readonly [string, ConeWriterPosition]>): ConeFrontier => new ConeFrontier(new Map(entries));
-const BASIS = new ConeBasis(ROOT, frontier([['w1', position('1', 3)], ['w2', position('2', 5)]]));
+const BASIS = coneBasisFixture(ROOT, frontier([['w1', position('1', 3)], ['w2', position('2', 5)]]));
 const manifestOf = (basis: ConeBasis = BASIS, layout: string = LAYOUT): RetainedGraphManifest =>
   new RetainedGraphManifest({ layout, geometry: OrdinalGeometry.dotPages(), basis });
 
@@ -34,7 +35,7 @@ describe('RetainedGraphManifest (#815)', () => {
   });
 
   it('rebuilds the same commitment from equal parts, whatever order the frontier was assembled in', () => {
-    const reordered = new ConeBasis(ConeRoot.at('b'.repeat(40)), frontier([['w2', position('2', 5)], ['w1', position('1', 3)]]));
+    const reordered = coneBasisFixture(ConeRoot.at('b'.repeat(40)), frontier([['w2', position('2', 5)], ['w1', position('1', 3)]]));
     expect(manifestOf(reordered).commitment.equals(manifestOf().commitment)).toBe(true);
     expect(manifestOf(reordered).equals(manifestOf())).toBe(true);
   });
@@ -46,8 +47,8 @@ describe('RetainedGraphManifest (#815)', () => {
     for (let index = 0; index < writerCount; index++) {
       writers.set(`writer-${String(index).padStart(5, '0')}`, head);
     }
-    const forward = new ConeBasis(ROOT, new ConeFrontier(writers));
-    const reversed = new ConeBasis(ROOT, new ConeFrontier(new Map([...writers].reverse())));
+    const forward = coneBasisFixture(ROOT, new ConeFrontier(writers));
+    const reversed = coneBasisFixture(ROOT, new ConeFrontier(new Map([...writers].reverse())));
     expect(() => manifestOf(forward)).not.toThrow();
     const manifest = manifestOf(forward);
     expect(manifest.basis.frontier.entries()).toHaveLength(writerCount);
@@ -59,9 +60,9 @@ describe('RetainedGraphManifest (#815)', () => {
     const base = manifestOf().commitment;
     const variants = [
       manifestOf(BASIS, 'other layout\n'),
-      manifestOf(new ConeBasis(ROOT, BASIS.frontier.advanced('w2', position('3', 6)))),
-      manifestOf(new ConeBasis(ROOT, BASIS.frontier.advanced('w3', position('3', 1)))),
-      manifestOf(new ConeBasis(ROOT, frontier([['w1', position('1', 3)]]))),
+      manifestOf(coneBasisFixture(ROOT, BASIS.frontier.advanced('w2', position('3', 6)))),
+      manifestOf(coneBasisFixture(ROOT, BASIS.frontier.advanced('w3', position('3', 1)))),
+      manifestOf(coneBasisFixture(ROOT, frontier([['w1', position('1', 3)]]))),
     ];
     const commitments = new Set([base.toString(), ...variants.map((variant) => variant.commitment.toString())]);
     expect(commitments.size).toBe(variants.length + 1);
@@ -70,13 +71,13 @@ describe('RetainedGraphManifest (#815)', () => {
 
   it('keeps one commitment whatever record-trie root folded the frontier: the root is a physical artifact of fold order', () => {
     const base = manifestOf().commitment;
-    expect(manifestOf(new ConeBasis(ConeRoot.at('c'.repeat(40)), BASIS.frontier)).commitment.equals(base)).toBe(true);
-    expect(manifestOf(new ConeBasis(ConeRoot.empty(), BASIS.frontier)).commitment.equals(base)).toBe(true);
+    expect(manifestOf(coneBasisFixture(ConeRoot.at('c'.repeat(40)), BASIS.frontier)).commitment.equals(base)).toBe(true);
+    expect(manifestOf(coneBasisFixture(ConeRoot.empty(), BASIS.frontier)).commitment.equals(base)).toBe(true);
   });
 
   it('keeps field boundaries in the commitment: a writer id cannot absorb the start of its sha', () => {
-    const left = manifestOf(new ConeBasis(ROOT, frontier([['w1a', new ConeWriterPosition('a'.repeat(40), 3)]])));
-    const right = manifestOf(new ConeBasis(ROOT, frontier([['w1', new ConeWriterPosition('a'.repeat(41), 3)]])));
+    const left = manifestOf(coneBasisFixture(ROOT, frontier([['w1a', new ConeWriterPosition('a'.repeat(40), 3)]])));
+    const right = manifestOf(coneBasisFixture(ROOT, frontier([['w1', new ConeWriterPosition('a'.repeat(41), 3)]])));
     expect(left.commitment.equals(right.commitment)).toBe(false);
   });
 

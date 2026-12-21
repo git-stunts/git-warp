@@ -4,11 +4,8 @@ import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
-import DerivedBasisRebuildRequiredError from '../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import CapturedConeBasis from '../../../../../src/domain/services/cone/CapturedConeBasis.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
-import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
-import ConeWriterPosition from '../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import ConeCapturedBasisObstruction from '../../../../../src/domain/services/cone/ConeCapturedBasisObstruction.ts';
 import ConeContendedObstruction from '../../../../../src/domain/services/cone/ConeContendedObstruction.ts';
 import ConeDotPageUnavailableObstruction, {
@@ -37,6 +34,7 @@ import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead
 import LaneConeScope from '../../../../../src/domain/services/cone/LaneConeScope.ts';
 import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import { captureMemoryConeBasis } from '../../../../helpers/captureMemoryConeBasis.ts';
+import coneBasisFixture from '../../../../helpers/coneBasisFixture.ts';
 
 const LANE = 'events';
 const HEAD_OF_LANE = ConeBasisHead.forLane(LANE);
@@ -187,7 +185,7 @@ describe('ConeIngest.advanceCaptured', () => {
   it('refuses a marked captured revision before replay while admission is closed', async () => {
     const { store, feed, ingest } = fixture();
     const empty = ConeBasis.empty();
-    const marked = store.forceHead(HEAD_OF_LANE, new ConeBasis(empty.root, empty.frontier, ConeOwnedReferenceMark.HELD));
+    const marked = store.forceHead(HEAD_OF_LANE, coneBasisFixture(empty.root, empty.frontier, ConeOwnedReferenceMark.HELD));
     const capture = await captureMemoryConeBasis(LANE, store, feed);
 
     expect(await ingest.advanceCaptured(capture)).toBeInstanceOf(ConeOwnedReferenceObstruction);
@@ -198,7 +196,7 @@ describe('ConeIngest.advanceCaptured', () => {
   it('keeps the captured seed mark when an open fold publishes an advanced basis', async () => {
     const { store, feed } = fixture();
     const empty = ConeBasis.empty();
-    store.forceHead(HEAD_OF_LANE, new ConeBasis(empty.root, empty.frontier, ConeOwnedReferenceMark.HELD));
+    store.forceHead(HEAD_OF_LANE, coneBasisFixture(empty.root, empty.frontier, ConeOwnedReferenceMark.HELD));
     feed.append('w1', [new NodeAdd('a', new Dot('w1', 1))]);
     const capture = await captureMemoryConeBasis(LANE, store, feed);
     const admission = ReferenceAdmissionPolicy.of(OwnedReferenceActivation.forState({ open: true }));
@@ -321,8 +319,8 @@ describe('ConeIngest.foldCommitted', () => {
     const adv = await ingest.advance();
     expect(adv).toBeInstanceOf(ConeIngestAdvanced);
     const stored = await store.readBasis(HEAD_OF_LANE);
-    expect(stored?.basis.witness?.unresolvedDotClaims).toHaveLength(1);
-    expect(stored?.basis.witness?.unresolvedDotClaims[0]).toMatchObject({
+    expect(stored?.basis.witness.unresolvedDotClaims).toHaveLength(1);
+    expect(stored?.basis.witness.unresolvedDotClaims[0]).toMatchObject({
       patchSha: floating.sha, writer: 'alice', counter: 1, intrinsicFinding: 'absent-in-cut',
     });
 
@@ -343,17 +341,5 @@ describe('ConeIngest.foldCommitted', () => {
     } finally {
       spy.mockRestore();
     }
-
-    // BM-F-5: ConeIngest fails closed with DerivedBasisRebuildRequiredError on a non-empty unwitnessed basis.
-    const unwitnessedStore = new InMemoryConeRecordStore();
-    const unwitnessedFeed = new MemoryFeed();
-    const first = unwitnessedFeed.append('alice', [new NodeAdd('n1', new Dot('alice', 1))]);
-    unwitnessedStore.forceHead(
-      HEAD_OF_LANE,
-      new ConeBasis(ConeBasis.empty().root, ConeFrontier.empty().advanced('alice', new ConeWriterPosition(first.sha, 1))),
-    );
-    unwitnessedFeed.append('alice', [new NodeAdd('n2', new Dot('alice', 2))]);
-    const unwitnessedIngest = new ConeIngest({ store: unwitnessedStore, feed: unwitnessedFeed, scope: new LaneConeScope(LANE) });
-    await expect(unwitnessedIngest.advance()).rejects.toBeInstanceOf(DerivedBasisRebuildRequiredError);
   });
 });

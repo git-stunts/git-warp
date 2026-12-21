@@ -5,7 +5,6 @@ import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../../../src/domain/errors
 import AttachmentKey from '../../../../../../src/domain/graph/AttachmentKey.ts';
 import NodeRecord from '../../../../../../src/domain/graph/NodeRecord.ts';
 import GraphIdentity from '../../../../../../src/domain/graph/reference/GraphIdentity.ts';
-import ConeBasis from '../../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
@@ -18,7 +17,6 @@ import CurrentObservationAcquirer from '../../../../../../src/domain/services/co
 import { foldAndWitnessStoredDelta } from '../../../../../../src/domain/services/cone/recovery/CurrentObservationDeltaFold.ts';
 import { E_DERIVATION_DOT_REFUTED } from '../../../../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
 import ExactDotMembershipWitness from '../../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
-import { extendSeededStoredDelta } from '../../../../../../src/domain/services/cone/recovery/SeededStoredDeltaWitness.ts';
 import ReferenceAdmissionPolicy from '../../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import ObservedWriteFrontier from '../../../../../../src/domain/types/ObservedWriteFrontier.ts';
 import ObservedWriterHead from '../../../../../../src/domain/types/ObservedWriterHead.ts';
@@ -48,13 +46,11 @@ async function seedStoredHead(store: InMemoryConeRecordStore, feed: MemoryConeFe
   await new ConeIngest({ store, feed, scope: new LaneConeScope(LANE) }).advance();
   const stored = await store.readBasis(ConeBasisHead.forLane(LANE));
   if (stored === null) { throw new Error('expected stored head'); }
-  // Strip witness to exercise the #1484 BaseClockInspector fallback path on unwitnessed in-memory bases.
-  const unwitnessed = new ConeBasis(stored.basis.root, stored.basis.frontier, stored.basis.ownedReferences, null);
-  return store.forceHead(ConeBasisHead.forLane(LANE), unwitnessed);
+  return stored;
 }
 
 describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
-  it('witnesses remove-only base tip Lamports in O(1) without patchesAfter and reuses knownWitnessedLamports across extensions', async () => {
+  it('witnesses remove-only base tip Lamports in O(1) without patchesAfter on each cold read and covers delta self-Lamports without a base read', async () => {
     const store = new InMemoryConeRecordStore();
     const feed = new MemoryConeFeed(LANE);
     pushPatch(feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
@@ -76,28 +72,30 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
     expect(patchAtSpy.mock.calls.filter(([, evt]) => evt.writerId === 'bob')).toHaveLength(1);
     expect(patchesAfterSpy.mock.calls.filter(([, w]) => w === 'bob')).toHaveLength(0);
 
-    // Read 2: Dave also references bob: 2 -> already covered by knownWitnessedLamports (0 patchAt, 0 patchesAfter on bob!).
+    // Read 2 (cold read from the stored result of Read 1): Dave also references bob: 2. The persisted witness holds no
+    // Lamport set, so the legacy inspection reads bob's base tip once in O(1) (1 patchAt, 0 patchesAfter on bob).
     patchAtSpy.mockClear();
     patchesAfterSpy.mockClear();
     pushPatch(feed, new Patch({ writer: 'dave', lamport: 4, context: { alice: 1, bob: 2 }, ops: [new NodePropSet('n1', 'k2', 'v2')] }));
-    const r2 = await extendSeededStoredDelta(ctx, r1.seed, await feed.writerTips(LANE));
+    const r2 = await foldAndWitnessStoredDelta(ctx, r1.stored, await feed.writerTips(LANE));
     expect(r2).not.toBeInstanceOf(ConeObstruction);
     if (r2 instanceof ConeObstruction || r2.seed === null) { throw new Error('expected seed'); }
     expect(r2.seed.witness.causalClosure.isClosed).toBe(true);
-    expect(patchAtSpy.mock.calls.filter(([, evt]) => evt.writerId === 'bob')).toHaveLength(0);
+    expect(patchAtSpy.mock.calls.filter(([, evt]) => evt.writerId === 'bob')).toHaveLength(1);
     expect(patchesAfterSpy.mock.calls.filter(([, w]) => w === 'bob')).toHaveLength(0);
 
     // Delta self-Lamports: bob writes L6 in delta and eve references bob: 6 -> 0 patchAt on bob!
+    patchAtSpy.mockClear();
     pushPatch(feed, new Patch({ writer: 'bob', lamport: 6, context: { alice: 1 }, ops: [new NodePropSet('n1', 'b', '6')] }));
     pushPatch(feed, new Patch({ writer: 'eve', lamport: 7, context: { alice: 1, bob: 6 }, ops: [new NodePropSet('n1', 'e', '7')] }));
-    const r3 = await extendSeededStoredDelta(ctx, r2.seed, await feed.writerTips(LANE));
+    const r3 = await foldAndWitnessStoredDelta(ctx, r2.stored, await feed.writerTips(LANE));
     expect(r3).not.toBeInstanceOf(ConeObstruction);
     if (r3 instanceof ConeObstruction || r3.seed === null) { throw new Error('expected seed'); }
     expect(r3.seed.witness.causalClosure.isClosed).toBe(true);
     expect(patchAtSpy.mock.calls.filter(([, evt]) => evt.writerId === 'bob')).toHaveLength(0);
   });
 
-  it('retains base writer with tipLamport > tipClock and lazily walks base history on earlier Lamport reference or propagates divergence', async () => {
+  it('reads a base writer with tipLamport > tipClock in O(1) and lazily walks base history on earlier Lamport reference or propagates divergence', async () => {
     const store = new InMemoryConeRecordStore();
     const feed = new MemoryConeFeed(LANE);
     pushPatch(feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
@@ -106,7 +104,7 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
     pushPatch(feed, new Patch({ writer: 'bob', lamport: 5, context: { alice: 1, bob: 1 }, ops: [new NodeAdd('n2', new Dot('bob', 1))] }));
     const stored = await seedStoredHead(store, feed);
 
-    // Read 1: carol references bob: 5 -> satisfied in O(1) via tipEntry.lamport, leaving bob in uninspectedBaseFrontier.
+    // Read 1: carol references bob: 5 -> satisfied in O(1) via tipEntry.lamport.
     pushPatch(feed, new Patch({ writer: 'carol', lamport: 6, context: { alice: 1, bob: 5 }, ops: [new NodePropSet('n2', 'c', '1')] }));
     const ctx = { lane: LANE, store, meteredFeed: feed, admission: ReferenceAdmissionPolicy.CURRENT };
     const patchesAfterSpy = vi.spyOn(feed, 'patchesAfter');
@@ -115,12 +113,11 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
     expect(r1).not.toBeInstanceOf(ConeObstruction);
     if (r1 instanceof ConeObstruction || r1.seed === null) { throw new Error('expected seed'); }
     expect(r1.seed.witness.causalClosure.isClosed).toBe(true);
-    expect(r1.seed.uninspectedBaseFrontier.position('bob')).not.toBeNull();
     expect(patchesAfterSpy.mock.calls.filter(([, w]) => w === 'bob')).toHaveLength(0);
 
     // Read 2: dave references bob: 2 (1 < 2 < 5) -> walks newest-first, stops early on L2, closes witness!
     pushPatch(feed, new Patch({ writer: 'dave', lamport: 7, context: { alice: 1, bob: 2 }, ops: [new NodePropSet('n2', 'd', '1')] }));
-    const r2 = await extendSeededStoredDelta(ctx, r1.seed, await feed.writerTips(LANE));
+    const r2 = await foldAndWitnessStoredDelta(ctx, r1.stored, await feed.writerTips(LANE));
     expect(r2).not.toBeInstanceOf(ConeObstruction);
     if (r2 instanceof ConeObstruction || r2.seed === null) { throw new Error('expected seed'); }
     expect(r2.seed.witness.causalClosure.isClosed).toBe(true);
@@ -203,7 +200,7 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
       .rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
     expect((await storeB.readBasis(ConeBasisHead.forLane(LANE)))?.revision).toBe(storedB.revision);
 
-    // Schedule 1C: pre-#1013 counter-reset chain (b1 context bob:10, b2 context bob:2); Read 1 stays O(1), Read 2 walks history -> closed.
+    // Schedule 1C: pre-#1013 counter-reset chain (b1 context bob:10, b2 context bob:2); both reads stay O(1): the persisted witness holds bob's clock 10, so Read 2 closes with no history walk.
     const storeC = new InMemoryConeRecordStore();
     const feedC = new MemoryConeFeed(LANE);
     pushPatch(feedC, new Patch({ writer: 'bob', lamport: 1, context: { bob: 10 }, ops: [new NodeAdd('n1', new Dot('bob', 1))] }));
@@ -217,16 +214,15 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
     expect(r1).not.toBeInstanceOf(ConeObstruction);
     if (r1 instanceof ConeObstruction || r1.seed === null) { throw new Error('expected seed r1'); }
     expect(r1.seed.witness.causalClosure.isClosed).toBe(true);
-    expect(r1.seed.uninspectedBaseFrontier.position('bob')).not.toBeNull();
     expect(walkSpyC.mock.calls.filter(([, w]) => w === 'bob')).toHaveLength(0);
 
     pushPatch(feedC, new Patch({ writer: 'dave', lamport: 4, context: { bob: 10 }, ops: [new NodePropSet('n2', 'd', '1')] }));
-    const r2 = await extendSeededStoredDelta(ctxC, r1.seed, await feedC.writerTips(LANE));
+    const r2 = await foldAndWitnessStoredDelta(ctxC, r1.stored, await feedC.writerTips(LANE));
     expect(r2).not.toBeInstanceOf(ConeObstruction);
     if (r2 instanceof ConeObstruction || r2.seed === null) { throw new Error('expected seed r2'); }
     expect(r2.seed.witness.causalClosure.isClosed).toBe(true);
     expect(r2.seed.witness.causalClosure.witnessedClockCounters.get('bob')).toBe(10);
-    expect(walkSpyC.mock.calls.filter(([, w]) => w === 'bob')).toHaveLength(1);
+    expect(walkSpyC.mock.calls.filter(([, w]) => w === 'bob')).toHaveLength(0);
 
     // BP-F-2: foreign dots in NodeAdd, EdgeAdd, and ReferenceAttach MUST NOT inflate writer's self-clock in BaseClockInspector.
     const foreignFeed = new MemoryConeFeed(LANE);
@@ -319,7 +315,7 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
     }
 
     // Thread #4b: guard maxBaseHistoryWalkEntries ceiling fails closed with E_RECOVERY_BUDGET_EXHAUSTED.
-    pushPatch(feed, new Patch({ writer: 'c3', lamport: 23, context: { bob: 4 }, ops: [new NodePropSet('n1', 'v', '4')] }));
+    pushPatch(feed, new Patch({ writer: 'c3', lamport: 23, context: { bob: 15 }, ops: [new NodePropSet('n1', 'v', '15')] }));
     await expect(new CurrentObservationAcquirer({ store, feed, scope: new LaneConeScope(LANE) })
       .acquire({ maxBaseHistoryWalkEntries: 1 }))
       .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });

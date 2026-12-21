@@ -3,7 +3,6 @@ import fc from 'fast-check';
 import PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
-import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeDotPage from '../../../../src/domain/services/cone/ConeDotPage.ts';
 import ConeFold from '../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../src/domain/services/cone/ConeFolded.ts';
@@ -26,6 +25,7 @@ import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import ConeHistoryGenerator, { interleave, type ConeHistory } from '../../../helpers/ConeHistoryGenerator.ts';
 import InMemoryConeRecordStore, { IN_MEMORY_CONE_LAYOUT } from '../../../helpers/InMemoryConeRecordStore.ts';
 import { createRng } from '../../../helpers/seededRng.ts';
+import coneBasisFixture from '../../../helpers/coneBasisFixture.ts';
 
 /** Fixed fast-check seed: every run checks the same histories; a failure prints its history seed. */
 const PROPERTY_SEED = 815;
@@ -107,7 +107,7 @@ async function checkHistory(seed: number): Promise<number> {
     const store = new InMemoryConeRecordStore();
     const order = interleave(rng, history.chains);
     const root = await foldAll(store, order, rng.nextInt(1, order.length + 1));
-    const manifest = new RetainedGraphManifest({ layout: IN_MEMORY_CONE_LAYOUT, geometry: OrdinalGeometry.dotPages(), basis: new ConeBasis(root, frontier) });
+    const manifest = new RetainedGraphManifest({ layout: IN_MEMORY_CONE_LAYOUT, geometry: OrdinalGeometry.dotPages(), basis: coneBasisFixture(root, frontier) });
     observed.push({ index: encodedIndex(store, root), lines: await readings(store, manifest, history) });
   }
   for (const other of observed.slice(1)) {
@@ -138,7 +138,7 @@ describe('retained ordinal index properties (#815)', () => {
     const manifest = new RetainedGraphManifest({
       layout: IN_MEMORY_CONE_LAYOUT,
       geometry: OrdinalGeometry.dotPages(),
-      basis: new ConeBasis(root, new ConeFrontier(new Map([['grower', new ConeWriterPosition(entry.sha, 1)]]))),
+      basis: coneBasisFixture(root, new ConeFrontier(new Map([['grower', new ConeWriterPosition(entry.sha, 1)]]))),
     });
     expect(store.allRecords(root).filter((record) => record instanceof ConeDotPage).length).toBe(Math.ceil((counters + 1) / 256));
     const resolver = new OrdinalAddressResolver(store);
