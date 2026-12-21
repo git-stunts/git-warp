@@ -91,18 +91,32 @@ describe('CI Node test lanes', () => {
   });
 
   // Oracle: git-stunts/git-warp#1297. Touched-line evidence and the ratchet read the CI
-  // report of the exact head, so the job keeps it, also when the threshold fails.
+  // report of the exact head. Failed jobs must never publish under that name.
   it('uploads the coverage report of the exact head from coverage-threshold', () => {
     const job = jobSection('coverage-threshold');
     const upload = job.slice(job.indexOf('run: npm run test:coverage:merge'));
 
     expect(upload).toMatch(/uses: actions\/upload-artifact@[0-9a-f]{40}\b/u);
-    expect(upload).toContain('if: ${{ always() }}');
+    expect(upload).not.toContain('always()');
+    expect(upload).toContain('if: ${{ success() }}\n        uses: actions/upload-artifact@');
+    expect(upload).toContain('json.loads(Path("coverage/coverage-summary.json").read_text())');
+    expect(upload).toContain('ET.parse("coverage/clover.xml")');
     expect(upload).toContain('name: coverage-${{ github.event.pull_request.head.sha || github.sha }}');
     expect(upload).toContain('coverage/clover.xml');
     expect(upload).toContain('coverage/coverage-summary.json');
     expect(upload).toContain('if-no-files-found: error');
     expect(upload).toMatch(/retention-days: \d+/u);
+  });
+
+  it('keeps failure diagnostics separate even when the shard gate skips checkout', () => {
+    const job = jobSection('coverage-threshold');
+    const diagnostics = job.slice(job.indexOf('- name: Record coverage failure context'));
+
+    expect(diagnostics.match(/if: \$\{\{ failure\(\) \}\}/gu)).toHaveLength(2);
+    expect(diagnostics).toContain('name: diagnostics-coverage-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}');
+    expect(diagnostics).toContain('path: coverage-failure.txt');
+    expect(diagnostics).not.toContain('git rev-parse');
+    expect(diagnostics).not.toContain('name: coverage-');
   });
 
   // Oracle: git-stunts/git-warp#1297 review finding F-1. A pull_request run checks out
@@ -114,7 +128,7 @@ describe('CI Node test lanes', () => {
 
     expect(job).toContain('ref: ${{ github.event.pull_request.head.sha || github.sha }}');
     expect(job.indexOf('ref: ${{')).toBeLessThan(job.indexOf('run: npm run test:coverage:merge'));
-    expect(upload).toContain('run: mkdir -p coverage && git rev-parse HEAD > coverage/measured-commit.txt');
+    expect(upload).toContain('git rev-parse HEAD > coverage/measured-commit.txt');
     expect(upload).toContain('coverage/measured-commit.txt\n');
     expect(upload.indexOf('measured-commit.txt')).toBeLessThan(upload.indexOf('uses: actions/upload-artifact@'));
   });
