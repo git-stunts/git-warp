@@ -93,7 +93,7 @@ The support rule is the runtime's description of how much graph history a read i
 
 `OpticReading.present` distinguishes absence from a stored null. An absent node yields a reading with `key: null`, `present: false`, and `value: null`. An absent property keeps the requested key and also has `present: false` and `value: null`. An empty node ID or property key is invalid.
 
-When a read ends before it can answer, inspect its terminal receipt. For example, a refused read with zero answers tells you that access was refused. It gives no evidence about whether the node exists.
+When a read ends before it can answer, inspect its terminal receipt and read its `cause`. A refused read does not always mean that access was refused. A resumed continuation refuses with `continuation-consumed` when it was already used, and with `continuation-session-closed` after the Warp closes. A read refused for access with zero answers gives no evidence about whether the node exists.
 
 ## See also
 

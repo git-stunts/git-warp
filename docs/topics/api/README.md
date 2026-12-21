@@ -468,7 +468,7 @@ obstruction  -> ObstructionWitness
 
 The witnesses bind the decision to source and destination identities, source and destination bases, proposal digest, law and profile digests, and the evaluation coordinate. Variant-specific evidence records direct extension, non-interference, overlap, or the exact obstruction reason. The outcome also carries a residual posture so callers do not reconstruct resulting topology from a label.
 
-A completed `admitIntent()` call returns an admission receipt. An obstruction is one possible classification in that receipt. If a runtime failure prevents classification, the call rejects.
+In the internal admission path, a completed `admitIntent()` call returns an admission receipt. The public `Warp` and `AuthoredWarp` APIs do not expose `admitIntent()`. An obstruction is one possible classification in that receipt. If a runtime failure prevents classification, the call rejects.
 
 The operation axis remains separate:
 
