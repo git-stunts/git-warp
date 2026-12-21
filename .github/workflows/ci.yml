@@ -442,13 +442,29 @@ jobs:
       - name: 'Gate 9: Merge the coverage shards and apply the V18 optic coverage threshold'
         run: npm run test:coverage:merge -- 4
       # The commands refuse an artifact whose measured commit is not the requested head.
-      - name: Record the measured commit
-        if: ${{ always() }}
-        run: mkdir -p coverage && git rev-parse HEAD > coverage/measured-commit.txt
+      - name: Validate the merged report and record its measured commit
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python3 - <<'PY'
+          import json
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          summary = json.loads(Path("coverage/coverage-summary.json").read_text())
+          if not summary["total"]["lines"]["total"] > 0:
+              raise SystemExit("Missing line totals in coverage summary")
+          root = ET.parse("coverage/clover.xml").getroot()
+          if root.tag != "coverage" or root.find(".//file") is None:
+              raise SystemExit("Missing file coverage in Clover report")
+          PY
+          git rev-parse HEAD > coverage/measured-commit.txt
       # npm run coverage:touched and npm run coverage:ratchet-from-ci read this report (#1297).
       # A rerun of this job replaces the report; the commands download it by its verified ID.
       - name: Retain the coverage report of this head
-        if: ${{ always() }}
+        if: ${{ success() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-${{ github.event.pull_request.head.sha || github.sha }}
@@ -459,3 +475,25 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 14
+      # The shard gate can fail before checkout. Never label the requested SHA as measured.
+      - name: Record coverage failure context
+        if: ${{ failure() }}
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PLAN: ${{ needs.changes.result }}
+          SHARDS: ${{ needs.coverage-shard.result }}
+        run: |
+          {
+            echo "Expected commit: $EXPECTED_SHA"
+            echo "Plan: $PLAN"
+            echo "Coverage shards: $SHARDS"
+            echo "Logs: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          } > coverage-failure.txt
+      - name: Upload coverage failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: diagnostics-coverage-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: coverage-failure.txt
+          if-no-files-found: error
+          retention-days: 7
