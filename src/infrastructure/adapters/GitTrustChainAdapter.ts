@@ -136,7 +136,7 @@ type CborCodecInstance = GitCasCodecPort;
  * the tip could not be read or appended to (#1188).
  */
 function recordOutOfBounds(recordId: string): CborValidationErrorFactory {
-  return (reason) => new TrustError(
+  return ({ reason }) => new TrustError(
     `Trust record ${recordId} is outside the CBOR read bounds and was not written: ${reason}`,
     { code: RECORD_OUT_OF_BOUNDS, context: { recordId, reason } },
   );

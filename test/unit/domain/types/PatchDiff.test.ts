@@ -181,6 +181,53 @@ describe('PatchDiff', () => {
       expect(merged.edgesRemoved).toEqual([]);
     });
 
+    it('counts transitions: one add and two removes of a node leave one remove', () => {
+      const a = { ...createEmptyDiff(), nodesRemoved: ['n1'] };
+      const b = { ...createEmptyDiff(), nodesAdded: ['n1'], nodesRemoved: ['n1'] };
+      const merged = mergeDiffs(a, b);
+
+      expect(merged.nodesAdded).toEqual([]);
+      expect(merged.nodesRemoved).toEqual(['n1']);
+    });
+
+    it('counts transitions: two adds and one remove of a node leave one add', () => {
+      const a = { ...createEmptyDiff(), nodesAdded: ['n1'] };
+      const b = { ...createEmptyDiff(), nodesRemoved: ['n1'], nodesAdded: ['n1'] };
+      const merged = mergeDiffs(a, b);
+
+      expect(merged.nodesAdded).toEqual(['n1']);
+      expect(merged.nodesRemoved).toEqual([]);
+    });
+
+    it('cancels equal counts of node adds and removes', () => {
+      const a = { ...createEmptyDiff(), nodesAdded: ['n1', 'n1'] };
+      const b = { ...createEmptyDiff(), nodesRemoved: ['n1', 'n1'] };
+      const merged = mergeDiffs(a, b);
+
+      expect(merged.nodesAdded).toEqual([]);
+      expect(merged.nodesRemoved).toEqual([]);
+    });
+
+    it('counts transitions: one add and two removes of an edge leave one remove', () => {
+      const edge = { from: 'a', to: 'b', label: 'knows' };
+      const a = { ...createEmptyDiff(), edgesRemoved: [edge] };
+      const b = { ...createEmptyDiff(), edgesAdded: [{ ...edge }], edgesRemoved: [{ ...edge }] };
+      const merged = mergeDiffs(a, b);
+
+      expect(merged.edgesAdded).toEqual([]);
+      expect(merged.edgesRemoved).toEqual([edge]);
+    });
+
+    it('counts transitions: two adds and one remove of an edge leave one add', () => {
+      const edge = { from: 'a', to: 'b', label: 'knows' };
+      const a = { ...createEmptyDiff(), edgesAdded: [edge] };
+      const b = { ...createEmptyDiff(), edgesAdded: [{ ...edge }], edgesRemoved: [{ ...edge }] };
+      const merged = mergeDiffs(a, b);
+
+      expect(merged.edgesAdded).toEqual([edge]);
+      expect(merged.edgesRemoved).toEqual([]);
+    });
+
     it('merging with empty diff is identity', () => {
       const a = {
         nodesAdded: ['n1'],

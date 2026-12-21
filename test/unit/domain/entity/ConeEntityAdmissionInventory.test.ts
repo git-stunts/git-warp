@@ -9,7 +9,7 @@ import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import ConeEntityAdmissionInventory, {
   ENTITY_ADMISSION_INVENTORY_PAGE,
 } from '../../../../src/domain/entity/ConeEntityAdmissionInventory.ts';
-import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
+import type ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeFrontier from '../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeWriterPosition from '../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import { entityAdmissionsFromPatch } from '../../../../src/domain/entity/EntityAdmissionPatchReader.ts';
@@ -30,6 +30,7 @@ import PatchEntryClass from '../../../../src/domain/artifacts/PatchEntry.ts';
 import { EventId } from '../../../../src/domain/utils/EventId.ts';
 import { admissionPatch, unmarkedEntityPatch } from '../../../helpers/entityAdmissionPatches.ts';
 import InMemoryConeRecordStore from '../../../helpers/InMemoryConeRecordStore.ts';
+import coneBasisFixture from '../../../helpers/coneBasisFixture.ts';
 
 let shas = 0;
 function sha(): string {
@@ -47,7 +48,7 @@ async function folded(store: InMemoryConeRecordStore, entries: readonly PatchEnt
 
 function basisOf(root: ConeRoot, writers: readonly string[]): ConeBasis {
   const positions = new Map(writers.map((writerId) => [writerId, new ConeWriterPosition('f'.repeat(40), 0)]));
-  return new ConeBasis(root, new ConeFrontier(positions));
+  return coneBasisFixture(root, new ConeFrontier(positions));
 }
 
 async function drain(inventory: ConeEntityAdmissionInventory, basis: ConeBasis): Promise<RetainedEntityAdmission[]> {

@@ -19,6 +19,7 @@ import EdgeAdd from '../../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../../src/domain/types/ops/NodeAdd.ts';
 import InMemoryConeRecordStore from '../../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../../helpers/MemoryConeFeed.ts';
+import coneBasisFixture from '../../../../../helpers/coneBasisFixture.ts';
 
 const LANE = 'events';
 
@@ -48,7 +49,7 @@ describe('DotPageAwareRecordStore', () => {
     expect(snap.node('n1').nodeId).toBe('n1');
 
     const head = ConeBasisHead.forLane(LANE);
-    const basis = new ConeBasis(root, ConeBasis.empty().frontier, ConeBasis.empty().ownedReferences);
+    const basis = coneBasisFixture(root, ConeBasis.empty().frontier, ConeBasis.empty().ownedReferences);
     const stored = await wrapped.storeBasis(basis);
     expect((await wrapped.readBasisAt(head, stored.revision)).revision).toBe(stored.revision);
     expect(await wrapped.readBasis(head)).toBeNull();

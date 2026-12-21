@@ -8,6 +8,8 @@ import NodeRecord from '../../../../../../src/domain/graph/NodeRecord.ts';
 import GraphIdentity from '../../../../../../src/domain/graph/reference/GraphIdentity.ts';
 import OwnedReferenceActivation from '../../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
 import CapturedConeBasis from '../../../../../../src/domain/services/cone/CapturedConeBasis.ts';
+import ConeBasis from '../../../../../../src/domain/services/cone/ConeBasis.ts';
+import ConeBasisWitness from '../../../../../../src/domain/services/cone/ConeBasisWitness.ts';
 import ConeBasisHead from '../../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeObstruction from '../../../../../../src/domain/services/cone/ConeObstruction.ts';
@@ -21,7 +23,10 @@ import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from '../../../../../../src/domain/services/cone/recovery/ConeDotPageUnavailableObstruction.ts';
 import CurrentObservationAcquirer from '../../../../../../src/domain/services/cone/recovery/CurrentObservationAcquirer.ts';
-import { foldAndWitnessStoredDelta } from '../../../../../../src/domain/services/cone/recovery/CurrentObservationDeltaFold.ts';
+import {
+  foldAcquisitionDelta,
+  foldAndWitnessStoredDelta,
+} from '../../../../../../src/domain/services/cone/recovery/CurrentObservationDeltaFold.ts';
 import { E_DERIVATION_DOT_REFUTED } from '../../../../../../src/domain/services/cone/recovery/DotMembershipAssessment.ts';
 import DotPageAwareRecordStore from '../../../../../../src/domain/services/cone/recovery/DotPageAwareRecordStore.ts';
 import ExactDotMembershipWitness from '../../../../../../src/domain/services/cone/recovery/ExactDotMembershipWitness.ts';
@@ -172,52 +177,15 @@ describe('Cold-start cone/head witnessed delta fold & BaseClockInspector (#1484 
     await expect(new CurrentObservationAcquirer({ store: zeroStore, feed: zeroFeed, scope: new LaneConeScope(LANE) }).acquire({ maxAttempts: 1 }))
       .rejects.toMatchObject({ code: E_DERIVATION_CAUSAL_GAP });
 
-    // 3. Base patchAt unavailable -> HistoricalPatchUnavailableObstruction; inconsistent -> ConeRecoveryObstruction.
+    // 3. Context and event id for the persisted-witness delta checks below.
     const ctx = { lane: LANE, store, meteredFeed: feed, admission: OPEN_ADMISSION };
     const tips = await feed.writerTips(LANE);
     const unavailableEvt = new EventId(2, 'alice', stored.basis.frontier.position('alice')?.sha ?? 'a'.repeat(40), 0);
-    vi.spyOn(feed, 'patchAt').mockResolvedValueOnce(new ConeRecoveryObstruction(unavailableEvt, 'unavailable'));
-    expect(await foldAndWitnessStoredDelta(ctx, stored, tips)).toBeInstanceOf(HistoricalPatchUnavailableObstruction);
-
-    vi.spyOn(feed, 'patchAt').mockResolvedValueOnce(new ConeRecoveryObstruction(unavailableEvt, 'inconsistent'));
-    const inconsistent = await foldAndWitnessStoredDelta(ctx, stored, tips);
-    expect(inconsistent).toBeInstanceOf(ConeRecoveryObstruction);
-
-    // 4. Missing dot page during BaseClockInspector.maxOwnedDotCounterOnPages -> ConeDotPageUnavailableObstruction; other error rethrows.
-    const origRead = store.readRecords.bind(store);
-    let reads = 0;
-    vi.spyOn(store, 'readRecords').mockImplementation(async (root, keys) => {
-      reads += 1;
-      // Let fold + ExactDotMembershipWitness succeed, fail on BaseClockInspector's dot page lookup.
-      if (reads === 5) {
-        throw new PersistenceError('missing base dot page', PersistenceError.E_MISSING_OBJECT);
-      }
-      return await origRead(root, keys);
-    });
-    expect(await foldAndWitnessStoredDelta(ctx, stored, tips)).toBeInstanceOf(ConeDotPageUnavailableObstruction);
-    vi.restoreAllMocks();
-
-    reads = 0;
-    vi.spyOn(store, 'readRecords').mockImplementation(async (root, keys) => {
-      reads += 1;
-      if (reads === 5) {
-        throw new PersistenceError('io error', PersistenceError.E_REF_IO);
-      }
-      return await origRead(root, keys);
-    });
-    await expect(foldAndWitnessStoredDelta(ctx, stored, tips)).rejects.toMatchObject({ code: PersistenceError.E_REF_IO });
-    vi.restoreAllMocks();
-
-    // 5. Missing dot page during ExactDotMembershipWitness -> ConeDotPageUnavailableObstruction; other ConeRecordError rethrows.
-    vi.spyOn(ExactDotMembershipWitness, 'fromGenesis').mockRejectedValueOnce(
-      new ConeRecordError('dot page missing', { code: E_CONE_DOT_PAGE_UNAVAILABLE }),
+    // 4. Persisted-witness delta extension propagates witness obstructions cleanly.
+    vi.spyOn(ExactDotMembershipWitness.prototype, 'extended').mockRejectedValueOnce(
+      new ConeRecordError('persisted witness missing page', { code: E_CONE_DOT_PAGE_UNAVAILABLE }),
     );
     expect(await foldAndWitnessStoredDelta(ctx, stored, tips)).toBeInstanceOf(ConeDotPageUnavailableObstruction);
-
-    vi.spyOn(ExactDotMembershipWitness, 'fromGenesis').mockRejectedValueOnce(
-      new ConeRecordError('other record error', { code: 'E_CONE_RECORD_CORRUPT' }),
-    );
-    await expect(foldAndWitnessStoredDelta(ctx, stored, tips)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
 
     // 6. Missing dot page during foldOneEntry -> ConeDotPageUnavailableObstruction; non-missing / non-dot-page PersistenceError rethrows.
     const foldStore = new InMemoryConeRecordStore();
@@ -368,7 +336,7 @@ describe('Cold-start cone/head witnessed delta fold & BaseClockInspector (#1484 
     }
   });
 
-  it('witnesses unwitnessed cold-start cone/head when behind.length === 0 across empty, healthy, gapped, refuted, and obstructed bases (#1484 R-32)', async () => {
+  it('witnesses a cold-start cone/head when behind.length === 0 across empty, healthy, gapped, and refuted bases (#1484 R-32)', async () => {
     // 1. Empty stored head: 0 patchAt / 0 patchesAfter, returns closed/verified seed.
     const emptyStore = new InMemoryConeRecordStore();
     const emptyFeed = new MemoryConeFeed(LANE);
@@ -385,19 +353,20 @@ describe('Cold-start cone/head witnessed delta fold & BaseClockInspector (#1484 
     }
     expect(emptyPatchAt).not.toHaveBeenCalled();
 
-    // 2. Healthy cold-start cone/head: 1st read witnesses tips via patchAt (0 patchesAfter) and caches seed; 2nd read does 0 patchAt calls.
+    // 2. Healthy cold-start cone/head populated by ConeIngest: O(1) witness evaluation with 0 patchAt, 0 patchesAfter, 0 dot-page reads (#1501).
     const okStore = new InMemoryConeRecordStore();
     const okFeed = new MemoryConeFeed(LANE);
     pushPatch(okFeed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
     await seedStoredHead(okStore, okFeed);
     okFeed.ranges.length = 0;
     const okPatchAt = vi.spyOn(okFeed, 'patchAt');
+    const okReadRecords = vi.spyOn(okStore, 'readRecords');
     const okAcquirer = new CurrentObservationAcquirer({ store: okStore, feed: okFeed, scope: new LaneConeScope(LANE) });
     const firstRead = await okAcquirer.acquire();
     expect(firstRead).not.toBeInstanceOf(ConeObstruction);
     expect(okFeed.ranges).toEqual([]);
-    expect(okPatchAt).toHaveBeenCalledTimes(1);
-    okPatchAt.mockClear();
+    expect(okPatchAt).not.toHaveBeenCalled();
+    expect(okReadRecords).not.toHaveBeenCalled();
     const secondRead = await okAcquirer.acquire();
     expect(secondRead).not.toBeInstanceOf(ConeObstruction);
     expect(okPatchAt).not.toHaveBeenCalled();
@@ -425,21 +394,45 @@ describe('Cold-start cone/head witnessed delta fold & BaseClockInspector (#1484 
     const refCap = await CapturedConeBasis.of(nodeCrypto, LANE, { seedRevision: refHead.revision, tips: new Map([['alice', ra1.sha], ['bob', rb1.sha]]) });
     await expect(new CapturedWorldlineAcquirer({ lane: LANE, store: refStore, feed: refFeed }).acquire(refCap))
       .rejects.toMatchObject({ code: E_DERIVATION_DOT_REFUTED });
+  });
 
-    // 5. Cold-start cone/head with unavailable tip patchAt -> HistoricalPatchUnavailableObstruction.
-    const unavailSpy = vi.spyOn(okFeed, 'patchAt').mockResolvedValueOnce(
-      new ConeRecoveryObstruction(new EventId(1, 'alice', okFeed.chains.get('alice')?.[0]?.sha ?? 'a'.repeat(40), 0), 'unavailable'),
+  it('attaches and extends ConeBasisWitness on non-worldline foldAcquisitionDelta, and propagates witness obstructions (F-1)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    const a1 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 1, context: { alice: 1 }, ops: [new NodeAdd('n1', new Dot('alice', 1))] }));
+    const ctx = { lane: LANE, store, meteredFeed: feed, admission: ReferenceAdmissionPolicy.CURRENT };
+
+    // 1. Starting from ConeBasis.empty() (carries ConeBasisWitness.empty()): attaches updated ConeBasisWitness!
+    const fromEmpty = await foldAcquisitionDelta(
+      ctx, { baseBasis: ConeBasis.empty(), baseStored: null, reseeded: false }, new Map([['alice', a1.sha]]),
+    );
+    expect(fromEmpty).not.toBeInstanceOf(ConeObstruction);
+    if (fromEmpty instanceof ConeObstruction) { throw new Error('expected delta result'); }
+    expect(fromEmpty.basis.witness).toBeInstanceOf(ConeBasisWitness);
+    expect(fromEmpty.basis.witness.witnessedClockCounters.get('alice')).toBe(1);
+
+    // 2. A later delta from that witnessed basis extends the same witness across the delta (#1511).
+    const a2 = pushPatch(feed, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n2', new Dot('alice', 2))] }));
+    const laterDelta = await foldAcquisitionDelta(
+      ctx, { baseBasis: fromEmpty.basis, baseStored: null, reseeded: false }, new Map([['alice', a2.sha]]),
+    );
+    expect(laterDelta).not.toBeInstanceOf(ConeObstruction);
+    if (laterDelta instanceof ConeObstruction) { throw new Error('expected later delta'); }
+    expect(laterDelta.dirty).toBe(true);
+    expect(laterDelta.basis.frontier.position('alice')?.sha).toBe(a2.sha);
+    expect(laterDelta.basis.witness.witnessedClockCounters.get('alice')).toBe(2);
+
+    // 3. Witness extension obstruction during non-worldline delta fold propagates cleanly.
+    const extSpy = vi.spyOn(ExactDotMembershipWitness.prototype, 'extended').mockRejectedValueOnce(
+      new ConeRecordError('missing strand dot page', { code: E_CONE_DOT_PAGE_UNAVAILABLE }),
     );
     try {
-      const head = await okStore.readBasis(ConeBasisHead.forLane(LANE));
-      if (head === null) { throw new Error('expected head'); }
-      const obstructed = await foldAndWitnessStoredDelta(
-        { lane: LANE, store: okStore, meteredFeed: okFeed, admission: ReferenceAdmissionPolicy.CURRENT },
-        head, await okFeed.writerTips(LANE),
+      const obstructed = await foldAcquisitionDelta(
+        ctx, { baseBasis: fromEmpty.basis, baseStored: null, reseeded: false }, new Map([['alice', a2.sha]]),
       );
-      expect(obstructed).toBeInstanceOf(HistoricalPatchUnavailableObstruction);
+      expect(obstructed).toBeInstanceOf(ConeDotPageUnavailableObstruction);
     } finally {
-      unavailSpy.mockRestore();
+      extSpy.mockRestore();
     }
   });
 });

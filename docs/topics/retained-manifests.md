@@ -23,6 +23,8 @@ RetainedGraphManifest
 
 _Listing 1. The parts of a retained graph manifest. Every part derives from the cone basis, so the manifest adds no stored format of its own._
 
+In Git storage, each Layout-8 cone basis tree holds the `layout` marker blob, the `frontier` blob, the canonical CBOR `witness` blob (`ConeBasisWitness`, [#1501](https://github.com/git-stunts/git-warp/issues/1501)), the optional `owned-references` mark blob (`#1310`), and, once any patch is folded, the `records` trie. Opening a pre-`#1501` Layout-8 basis tree that omits `witness` fails closed with `DerivedBasisRebuildRequiredError` (`E_DERIVED_BASIS_REBUILD_REQUIRED`) so recovery rebuilds the basis from writer chains; a non-blob or corrupt `witness` entry fails closed with `E_CONE_RECORD_CORRUPT`, and a `witness` blob that exceeds the shared CBOR decode bound fails closed with `E_CONE_RECORD_OVER_BOUND`.
+
 The sections below give the ordinal contract, the geometry, the selection plane and the refusals that a consumer of a manifest relies on.
 
 ## Ordinals and pins
@@ -268,7 +270,9 @@ Every refusal is a typed `WarpError`. The codes this contract owns are `Retained
 | `E_CRDT_INVALID_MINT_ID` (`CrdtError`) | The ordinal's writer id is not a mint id, for example an empty string |
 | `E_INVALID_WRITER_ID` (`WarpError`) | The ordinal's writer id is not a valid writer chain name, for example one with a `/` |
 | `E_CRDT_INVALID_COUNTER` (`CrdtError`) | The ordinal's counter is not a positive safe integer |
-| `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | The basis tree's `records` entry is not a tree, the records root or a trie directory below it is not a tree, or a stored record or page does not decode or does not match its trie path. Opening the manifest refuses the first case; the others refuse at the first read. The `cone/retained` ring is read through the same check, so one such entry refuses `retained(lane)` as a whole |
+| `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | The basis tree's `records` entry is not a tree, its `frontier`, `owned-references`, or `witness` entry is not a blob, the records root or a trie directory below it is not a tree, or a stored record, page, or `witness` blob does not decode or does not match its trie path. Opening the manifest refuses basis-tree corruption; record corruption refuses at the first read. The `cone/retained` ring is read through the same check, so one such entry refuses `retained(lane)` as a whole |
+| `E_CONE_RECORD_OVER_BOUND` (`ConeRecordError`) | A Layout-8 `witness` blob exceeds the shared CBOR byte or structure decode bound on encode or decode |
+| `E_DERIVED_BASIS_REBUILD_REQUIRED` (`DerivedBasisRebuildRequiredError`) | A Layout-8 basis tree lacks the active admission epoch or lacks the required `witness` blob (`#1501`), so recovery must rebuild it from writer chains |
 | `E_CONE_RECORD_INVALID` (`ConeRecordError`) | The identifier of an `edge` lookup is not an encoded edge key |
 | `E_CONE_LAYOUT_UNSUPPORTED` (`ConeRecordError`) | Opening a basis refuses an unsupported record-trie layout. An unsupported live head refuses reads and writes that advance from that head. Such a write creates neither a writer-chain commit nor an attempt ref. A retained entry with an unsupported layout refuses `retained(lane)` when the enumeration opens it. Use [Upgrade and recovery](#upgrade-and-recovery) for the affected basis before retrying the operation |
 | `E_CBOR_DECODE_BOUNDS` (`MessageCodecError`) | The basis frontier blob does not decode |
@@ -297,7 +301,8 @@ The manifest commitment is not the basis commitment that [#1044](https://github.
 
 Manifests and bases are derived, clone-local state, so every upgrade or recovery is a rebuild from the writer chains. The points below give the cases.
 
-- A **layout-8** cone head opens as a schema-1 manifest. Layout 8 uses bounded radix-4 directories in place of the unreleased layout-7 directories.
+- A **layout-8** cone head that has the admission epoch and a `witness` blob opens as a schema-1 manifest. Layout 8 uses bounded radix-4 directories in place of the unreleased layout-7 directories.
+- A layout-8 head or retained entry without the admission epoch, or without the `witness` blob ([#1501](https://github.com/git-stunts/git-warp/issues/1501)), refuses with `E_DERIVED_BASIS_REBUILD_REQUIRED`. No read or write rebuilds it by itself. The same [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported) archives such a lane head, and the next lane fold publishes a head with a `witness` blob. The layout marker and the frontier do not change, so the commitment does not change. Retained and strand bases of that kind are pinned, not rebuilt, and still refuse.
 - A head or retained entry of an older layout refuses with `E_CONE_LAYOUT_UNSUPPORTED`. To rehearse recovery of a layout-7 lane head, follow the [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported). It archives the old head, pins copies of retained and strand refs, and uses a fresh lane fold over the writer chains. Old retained and strand bases still refuse in layout 8.
 - The layout marker is part of the schema-1 commitment. A pin made under layout 7 refuses against the layout-8 manifest with `E_RETAINED_MANIFEST_MISMATCH`. Keep its evidence and make a new pin to the same ordinal after verifying the rebuild.
 - Within the same layout, rebuilding the same frontier keeps the commitment, so existing supported pins still resolve.

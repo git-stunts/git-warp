@@ -337,9 +337,13 @@ export default class ConeReadExecutor {
     }
     if (question instanceof EdgesAroundQuestion) {
       const pager = new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE });
+      const failure = await this.#pinRoot(pager, opened);
+      if (failure !== null) { return run.receipt.failed(failure); }
       return new PagerSession({ ...first, cursor: ConeNeighbourhoodCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
     }
     const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture });
+    const failure = await this.#pinRoot(pager, opened);
+    if (failure !== null) { return run.receipt.failed(failure); }
     return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
   }
 

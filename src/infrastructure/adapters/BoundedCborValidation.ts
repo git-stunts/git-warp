@@ -1,4 +1,7 @@
 import IndexError from '../../domain/errors/IndexError.ts';
+import CborBoundExceeded from './CborBoundExceeded.ts';
+import CborMalformedInput from './CborMalformedInput.ts';
+import type CborRefusal from './CborRefusal.ts';
 
 export type CborStructureLimits = Readonly<{
   maxContainerEntries: number;
@@ -6,13 +9,14 @@ export type CborStructureLimits = Readonly<{
   maxItems: number;
 }>;
 
-export type CborValidationErrorFactory = (reason: string) => Error;
+/** Makes the error that a caller throws for a refusal. The kind of the refusal is its class (#1513). */
+export type CborValidationErrorFactory = (refusal: CborRefusal) => Error;
 type CborMapKeyPolicy = 'any' | 'unique-text';
 type CborStructureReaderOptions = {
   readonly bytes: Uint8Array;
   readonly limits: CborStructureLimits;
   readonly mapKeyPolicy: CborMapKeyPolicy;
-  readonly malformed: CborValidationErrorFactory;
+  readonly refuse: CborValidationErrorFactory;
 };
 
 export const CBOR_TAG_REFUSED_REASON = 'tag is not in the allowed tag set';
@@ -62,7 +66,7 @@ class CborStructureReader {
   readonly #bytes: Uint8Array;
   readonly #limits: CborStructureLimits;
   readonly #mapKeyPolicy: CborMapKeyPolicy;
-  readonly #malformed: CborValidationErrorFactory;
+  readonly #refuse: CborValidationErrorFactory;
   #offset = 0;
   #items = 0;
 
@@ -70,7 +74,15 @@ class CborStructureReader {
     this.#bytes = options.bytes;
     this.#limits = options.limits;
     this.#mapKeyPolicy = options.mapKeyPolicy;
-    this.#malformed = options.malformed;
+    this.#refuse = options.refuse;
+  }
+
+  #malformed(reason: string): Error {
+    return this.#refuse(new CborMalformedInput(reason));
+  }
+
+  #overBound(reason: string): Error {
+    return this.#refuse(new CborBoundExceeded(reason));
   }
 
   readDocument(): void {
@@ -95,11 +107,11 @@ class CborStructureReader {
 
   #requireItemBudget(depth: number): void {
     if (depth > this.#limits.maxDepth) {
-      throw this.#malformed('nesting depth exceeds the configured maximum');
+      throw this.#overBound('nesting depth exceeds the configured maximum');
     }
     this.#items += 1;
     if (this.#items > this.#limits.maxItems) {
-      throw this.#malformed('decoded item count exceeds the configured maximum');
+      throw this.#overBound('decoded item count exceeds the configured maximum');
     }
   }
 
@@ -139,7 +151,7 @@ class CborStructureReader {
 
   #readContainer(major: number, length: number, depth: number): void {
     if (length > this.#limits.maxContainerEntries) {
-      throw this.#malformed('container entry count exceeds the configured maximum');
+      throw this.#overBound('container entry count exceeds the configured maximum');
     }
     if (major === 4) {
       this.#readItems(length, depth);
@@ -260,12 +272,12 @@ class CborStructureReader {
 export function validateBoundedCbor(
   bytes: Uint8Array,
   limits: CborStructureLimits,
-  malformed: CborValidationErrorFactory = malformedCbor,
+  refuse: CborValidationErrorFactory = malformedCbor,
 ): void {
   new CborStructureReader({
     bytes,
     limits,
-    malformed,
+    refuse,
     mapKeyPolicy: 'unique-text',
   }).readDocument();
 }
@@ -274,12 +286,12 @@ export function validateBoundedCbor(
 export function validateGenericBoundedCbor(
   bytes: Uint8Array,
   limits: CborStructureLimits,
-  malformed: CborValidationErrorFactory,
+  refuse: CborValidationErrorFactory,
 ): void {
   new CborStructureReader({
     bytes,
     limits,
-    malformed,
+    refuse,
     mapKeyPolicy: 'any',
   }).readDocument();
 }
@@ -292,7 +304,8 @@ function encodedHeaderWidth(initial: number): number {
   return 1 + (ARGUMENT_WIDTHS.get(additional) ?? 0);
 }
 
-function malformedCbor(reason: string): IndexError {
+function malformedCbor(refusal: CborRefusal): IndexError {
+  const { reason } = refusal;
   return new IndexError(`Index shard CBOR is malformed: ${reason}`, {
     code: 'E_INDEX_SHARD_MALFORMED',
     context: { reason },

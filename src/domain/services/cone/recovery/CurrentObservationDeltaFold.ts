@@ -1,17 +1,15 @@
 import type PatchEntry from '../../../artifacts/PatchEntry.ts';
 import SelectionDirectoryLayout from '../../../retained/SelectionDirectoryLayout.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
-import { EventId } from '../../../utils/EventId.ts';
-import { compareStrings } from '../../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import type ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
 import requireAddDotOwnership from '../../requireAddDotOwnership.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../state/DerivedBasisAdmissionEpoch.ts';
-import ConeBasis from '../ConeBasis.ts';
+import type ConeBasis from '../ConeBasis.ts';
 import ConeFold from '../ConeFold.ts';
 import ConeFoldSession from '../ConeFoldSession.ts';
-import ConeFrontier from '../ConeFrontier.ts';
+import type ConeFrontier from '../ConeFrontier.ts';
 import ConeObstruction from '../ConeObstruction.ts';
 import ConeOwnedReferenceMark from '../ConeOwnedReferenceMark.ts';
 import ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
@@ -19,21 +17,39 @@ import type ConeRoot from '../ConeRoot.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../ConeWriterPosition.ts';
 import type StoredConeBasis from '../StoredConeBasis.ts';
+import { classifyRecoveryObstruction } from './BaseClockInspector.ts';
+import type CausalClosureWitness from './CausalClosureWitness.ts';
 import {
-  classifyRecoveryObstruction,
-  inspectReferencedBaseClocks,
-} from './BaseClockInspector.ts';
-import CausalClosureWitness from './CausalClosureWitness.ts';
+  extendBasisWitness,
+  reconstructCausalClosure,
+  reconstructExactDotMembership,
+} from './ConeBasisWitnessExtension.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
 import DotMembershipAssessment, { E_DERIVATION_DOT_REFUTED } from './DotMembershipAssessment.ts';
-import DotPageAwareRecordStore from './DotPageAwareRecordStore.ts';
-import ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import {
-  type SeededWitnessState,
-  withoutInspectedWriters,
-} from './SeededStoredDeltaWitness.ts';
+  firstMissingFrontierWriter,
+  firstMissingObservedWriter,
+  firstMissingTipWriter,
+  foldedSha,
+  frontierMatchesTips,
+  sameTips,
+  writersBehind,
+} from './CurrentObservationTips.ts';
+import DotPageAwareRecordStore from './DotPageAwareRecordStore.ts';
+
+export {
+  firstMissingFrontierWriter,
+  firstMissingObservedWriter,
+  firstMissingTipWriter,
+  frontierMatchesTips,
+  sameTips,
+  writersBehind,
+};
+import type ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
+import FoldedConeDelta from './FoldedConeDelta.ts';
+import type { SeededWitnessState } from './SeededStoredDeltaWitness.ts';
 import VerifiedDerivationRecord from './VerifiedDerivationRecord.ts';
 import WitnessedFrontierDerivation from './WitnessedFrontierDerivation.ts';
 
@@ -70,21 +86,30 @@ export type DeltaFoldContext = Readonly<{
   readonly chargeBaseHistoryWalk?: (count: number) => void;
 }>;
 
-/** Committed delta basis and the exact delta entries folded to produce it (#1484). */
-export type FoldedDelta = Readonly<{
-  readonly basis: ConeBasis;
-  readonly entries: readonly PatchEntry[];
-}>;
-
 type DeltaProgress = Readonly<{
   readonly frontier: ConeFrontier;
   readonly ownedReferences: ConeOwnedReferenceMark;
   readonly entries: PatchEntry[];
 }>;
 
+type DeltaFoldArgs = Readonly<{
+  readonly baseBasis: ConeBasis;
+  readonly behind: ReadonlyArray<readonly [string, string]>;
+  readonly tipsBefore: ReadonlyMap<string, string>;
+}>;
+
+/** A folded delta with the basis that holds its extended witness, and the live witnesses of that extension (#1511). */
+type WitnessedDelta = Readonly<{
+  readonly basis: ConeBasis;
+  readonly patchesValidated: number;
+  readonly causalClosure: CausalClosureWitness;
+  readonly dotMembership: ExactDotMembershipWitness;
+}>;
+
 /**
  * Folds only the uncovered writer deltas `(start.baseBasis.frontier, tipsBefore]`
- * under `requireAddDotOwnership` and the metered feed, without re-scanning `[0..H]` (#1484).
+ * under `requireAddDotOwnership` and the metered feed, without re-scanning `[0..H]` (#1484),
+ * and extends the base `ConeBasisWitness` across the same delta (#1501).
  */
 export async function foldAcquisitionDelta(
   ctx: DeltaFoldContext,
@@ -95,19 +120,18 @@ export async function foldAcquisitionDelta(
   if (behind.length === 0 && !start.reseeded) {
     return { basis: start.baseBasis, stored: start.baseStored, seed: null, dirty: false };
   }
-  const folded = await runDeltaFold(ctx, { baseBasis: start.baseBasis, behind, tipsBefore });
-  if (folded instanceof ConeObstruction) {
-    return folded;
+  const witnessed = await foldWitnessedDelta(ctx, { baseBasis: start.baseBasis, behind, tipsBefore });
+  if (witnessed instanceof ConeObstruction) {
+    return witnessed;
   }
-  return { basis: folded.basis, stored: null, seed: null, dirty: true };
+  return { basis: witnessed.basis, stored: null, seed: null, dirty: true };
 }
 
 /**
- * Cold-start worldline delta fold over an epoch-verified on-disk `StoredConeBasis` (`#1484`):
- * when current (`behind.length === 0`), witnesses each writer's tip patch via `patchAt`
- * (or returns an empty closed witness when `writerCount === 0`) without `patchesAfter` or
- * `[0..H]` replay; otherwise folds only `(H, T_1]` and attaches `ExactDotMembershipWitness`
- * and O(1)-base-inspected `CausalClosureWitness`.
+ * Cold-start worldline delta fold over an epoch-verified on-disk `StoredConeBasis` (`#1484`, `#1501`):
+ * the stored basis holds its persisted Layout-8 `ConeBasisWitness`, so a current basis
+ * (`behind.length === 0`) is evaluated in `O(1)` with zero `patchAt`/`patchesAfter`/dot-page reads,
+ * and a basis that is behind is extended in `O(delta)` via `extendBasisWitness`.
  */
 export async function foldAndWitnessStoredDelta(
   ctx: DeltaFoldContext,
@@ -115,25 +139,13 @@ export async function foldAndWitnessStoredDelta(
   tipsBefore: ReadonlyMap<string, string>,
 ): Promise<WitnessedDeltaFoldResult | ConeObstruction> {
   const behind = writersBehind(stored.basis.frontier, tipsBefore);
-  if (behind.length === 0) {
-    return await witnessCurrentStoredBasis(ctx, stored, tipsBefore);
-  }
-  const folded = await runDeltaFold(ctx, { baseBasis: stored.basis, behind, tipsBefore });
-  if (folded instanceof ConeObstruction) {
-    return folded;
-  }
-  return await attachStoredDeltaWitnesses(ctx, { stored, folded, tipsBefore, storeNext: true });
+  return behind.length === 0
+    ? witnessCurrentPersistedBasis(ctx, stored, tipsBefore)
+    : await witnessExtendedPersistedBasis(ctx, { stored, behind, tipsBefore });
 }
 
 /** Folds `args.behind` writer deltas over `args.baseBasis` and verifies the resulting frontier (#1484). */
-export async function runDeltaFold(
-  ctx: DeltaFoldContext,
-  args: Readonly<{
-    readonly baseBasis: ConeBasis;
-    readonly behind: ReadonlyArray<readonly [string, string]>;
-    readonly tipsBefore: ReadonlyMap<string, string>;
-  }>,
-): Promise<FoldedDelta | ConeObstruction> {
+async function runDeltaFold(ctx: DeltaFoldContext, args: DeltaFoldArgs): Promise<FoldedConeDelta | ConeObstruction> {
   const session = new ConeFoldSession({
     store: new DotPageAwareRecordStore(ctx.store),
     root: args.baseBasis.root,
@@ -147,200 +159,75 @@ export async function runDeltaFold(
     return progress;
   }
   requireExactFrontier(ctx.lane, progress.frontier, args.tipsBefore);
-  const basis = new ConeBasis(await session.commit(), progress.frontier, progress.ownedReferences);
-  return { basis, entries: progress.entries };
+  return new FoldedConeDelta({
+    root: await session.commit(), frontier: progress.frontier,
+    ownedReferences: progress.ownedReferences, entries: progress.entries,
+  });
 }
 
-/** Validates dot refutation, persists the immutable basis tree, and wraps the witnessed delta seed (#1484). */
-export async function finalizeWitnessedDelta(
-  ctx: DeltaFoldContext,
-  args: Readonly<{
-    readonly predecessorRevision: string;
-    readonly patchesValidated: number;
-    readonly folded: FoldedDelta;
-    readonly tipsBefore: ReadonlyMap<string, string>;
-    readonly causalClosure: CausalClosureWitness;
-    readonly dotMembership: ExactDotMembershipWitness;
-    readonly uninspectedBaseFrontier: ConeFrontier;
-  }>,
-): Promise<WitnessedDeltaFoldResult> {
-  rejectPositivelyRefutedDots(ctx.lane, args);
-  const storedNext = await ctx.store.storeBasis(args.folded.basis);
-  const witness = buildWitnessedDeltaRecord(ctx, { ...args, storedNext });
-  const seed: SeededWitnessState = Object.freeze({ witness, uninspectedBaseFrontier: args.uninspectedBaseFrontier });
-  return { basis: args.folded.basis, stored: storedNext, seed, dirty: false };
+/** Folds the delta, then extends the base basis witness across it; the basis exists only with that witness (#1511). */
+async function foldWitnessedDelta(ctx: DeltaFoldContext, args: DeltaFoldArgs): Promise<WitnessedDelta | ConeObstruction> {
+  const folded = await runDeltaFold(ctx, args);
+  if (folded instanceof ConeObstruction) { return folded; }
+  const extended = await extendBasisWitness(args.baseBasis.witness, {
+    entries: folded.entries, frontier: folded.frontier, root: folded.root,
+    store: ctx.store, baseFrontier: args.baseBasis.frontier, legacyClockContext: ctx,
+  });
+  if (extended instanceof ConeObstruction) { return extended; }
+  return {
+    basis: folded.witnessed(extended.witness), patchesValidated: folded.entries.length,
+    causalClosure: extended.causalClosure, dotMembership: extended.dotMembership,
+  };
 }
 
-/** Writers whose tip in `tips` differs from `frontier`, sorted by writer ID (#1484). */
-export function writersBehind(frontier: ConeFrontier, tips: ReadonlyMap<string, string>): Array<readonly [string, string]> {
-  return [...tips]
-    .filter(([writerId, tipSha]) => foldedSha(frontier, writerId) !== tipSha)
-    .sort(([left], [right]) => compareStrings(left, right));
-}
-
-/** True iff `frontier` covers the exact same writer set and tip SHAs as `tips`. */
-export function frontierMatchesTips(frontier: ConeFrontier, tips: ReadonlyMap<string, string>): boolean {
-  const entries = frontier.entries();
-  return entries.length === tips.size
-    && entries.every(([writer, position]) => tips.get(writer) === position.sha);
-}
-
-/** True iff two writer-tip maps contain the exact same writers and tip SHAs. */
-export function sameTips(left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean {
-  if (left.size !== right.size) {
-    return false;
-  }
-  for (const [writer, sha] of left) {
-    if (right.get(writer) !== sha) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** First writer in sorted order present in `frontier` yet absent from `tips`, or null. */
-export function firstMissingFrontierWriter(
-  frontier: ConeFrontier | undefined,
-  tips: ReadonlyMap<string, string>,
-): string | null {
-  if (frontier === undefined) {
-    return null;
-  }
-  const missing = frontier.entries().find(([writerId]) => !tips.has(writerId));
-  return missing === undefined ? null : missing[0];
-}
-
-/** First writer in sorted order present in `before` yet absent from `after`, or null. */
-export function firstMissingTipWriter(
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
-): string | null {
-  const missing = [...before.keys()].filter((writerId) => !after.has(writerId)).sort(compareStrings);
-  return missing[0] ?? null;
-}
-
-/** First writer in sorted order present in `observed` yet absent from `tips`, or null. */
-export function firstMissingObservedWriter(
-  observed: ReadonlySet<string>,
-  tips: ReadonlyMap<string, string>,
-): string | null {
-  const missing = [...observed].filter((writerId) => !tips.has(writerId)).sort(compareStrings);
-  return missing[0] ?? null;
-}
-
-type StoredDeltaWitnessArgs = Readonly<{
+type StoredDeltaArgs = Readonly<{
   readonly stored: StoredConeBasis;
-  readonly folded: FoldedDelta;
+  readonly behind: ReadonlyArray<readonly [string, string]>;
   readonly tipsBefore: ReadonlyMap<string, string>;
-  readonly storeNext: boolean;
 }>;
 
-async function witnessCurrentStoredBasis(
-  ctx: DeltaFoldContext,
-  stored: StoredConeBasis,
-  tipsBefore: ReadonlyMap<string, string>,
-): Promise<WitnessedDeltaFoldResult | ConeObstruction> {
-  if (stored.basis.frontier.writerCount === 0) {
-    return await emptyWitnessedStoredResult(ctx, stored);
-  }
-  const tipEntries = await readFrontierTipEntries(ctx, stored.basis.frontier);
-  if (tipEntries instanceof ConeObstruction) {
-    return tipEntries;
-  }
-  return await attachStoredDeltaWitnesses(ctx, {
-    stored, folded: { basis: stored.basis, entries: tipEntries }, tipsBefore, storeNext: false,
-  });
-}
+type WitnessedBasisCheck = Readonly<{
+  readonly basis: ConeBasis;
+  readonly tipsBefore: ReadonlyMap<string, string>;
+  readonly causalClosure: CausalClosureWitness;
+  readonly dotMembership: ExactDotMembershipWitness;
+}>;
 
-async function emptyWitnessedStoredResult(ctx: DeltaFoldContext, stored: StoredConeBasis): Promise<WitnessedDeltaFoldResult> {
-  const dotMembership = await ExactDotMembershipWitness.fromGenesis([], ctx.store, stored.basis.root);
-  const causalClosure = CausalClosureWitness.fromBaseAndDelta({
-    baseClockCounters: new Map(), entries: [], frontier: stored.basis.frontier,
-  });
+function witnessCurrentPersistedBasis(
+  ctx: DeltaFoldContext, stored: StoredConeBasis, tipsBefore: ReadonlyMap<string, string>,
+): WitnessedDeltaFoldResult {
+  const { basis } = stored;
+  const causalClosure = reconstructCausalClosure(basis.witness, basis.frontier);
+  const dotMembership = reconstructExactDotMembership(basis.witness);
+  rejectPositivelyRefutedDots(ctx.lane, { basis, tipsBefore, causalClosure, dotMembership });
   const witness = buildWitnessedDeltaRecord(ctx, {
     predecessorRevision: stored.revision, patchesValidated: 0, storedNext: stored, causalClosure, dotMembership,
   });
-  const seed: SeededWitnessState = Object.freeze({ witness, uninspectedBaseFrontier: ConeFrontier.empty() });
-  return { basis: stored.basis, stored, seed, dirty: false };
+  return { basis, stored, seed: Object.freeze({ witness }), dirty: false };
 }
 
-async function readFrontierTipEntries(
-  ctx: DeltaFoldContext,
-  frontier: ConeFrontier,
-): Promise<readonly PatchEntry[] | ConeObstruction> {
-  const entries: PatchEntry[] = [];
-  for (const [writerId, position] of frontier.entries()) {
-    const entry = await ctx.meteredFeed.patchAt(ctx.lane, new EventId(position.lamport, writerId, position.sha, 0));
-    if (entry instanceof ConeRecoveryObstruction) {
-      return classifyRecoveryObstruction(entry);
-    }
-    entries.push(entry);
-  }
-  return entries;
-}
-
-async function attachStoredDeltaWitnesses(
-  ctx: DeltaFoldContext,
-  args: StoredDeltaWitnessArgs,
+/** Validates dot refutation, persists the immutable basis tree, and wraps the witnessed delta seed (#1484). */
+async function witnessExtendedPersistedBasis(
+  ctx: DeltaFoldContext, args: StoredDeltaArgs,
 ): Promise<WitnessedDeltaFoldResult | ConeObstruction> {
-  const { stored, folded, tipsBefore } = args;
-  const dotMembership = await buildDeltaDotMembership(ctx.store, folded.entries, folded.basis.root);
-  if (dotMembership instanceof ConeObstruction) { return dotMembership; }
-  const inspected = await inspectReferencedBaseClocks(ctx, {
-    baseFrontier: stored.basis.frontier, root: folded.basis.root, entries: folded.entries, dotMembership,
-  });
-  if (inspected instanceof ConeObstruction) { return inspected; }
-  const causalClosure = CausalClosureWitness.fromBaseAndDelta({
-    baseClockCounters: inspected.clocks, baseWitnessedLamports: inspected.witnessedLamports,
-    entries: folded.entries, frontier: folded.basis.frontier,
-  });
-  const uninspectedBaseFrontier = withoutInspectedWriters(stored.basis.frontier, inspected.inspectedWriters);
-  if (!args.storeNext) {
-    return finalizeExistingStoredWitness(ctx, { stored, folded, tipsBefore, causalClosure, dotMembership, uninspectedBaseFrontier });
-  }
-  return await finalizeWitnessedDelta(ctx, {
-    predecessorRevision: stored.revision, patchesValidated: folded.entries.length, folded, tipsBefore,
-    causalClosure, dotMembership, uninspectedBaseFrontier,
-  });
-}
-
-function finalizeExistingStoredWitness(
-  ctx: DeltaFoldContext,
-  args: Readonly<{
-    readonly stored: StoredConeBasis;
-    readonly folded: FoldedDelta;
-    readonly tipsBefore: ReadonlyMap<string, string>;
-    readonly causalClosure: CausalClosureWitness;
-    readonly dotMembership: ExactDotMembershipWitness;
-    readonly uninspectedBaseFrontier: ConeFrontier;
-  }>,
-): WitnessedDeltaFoldResult {
-  rejectPositivelyRefutedDots(ctx.lane, args);
+  const { stored, behind, tipsBefore } = args;
+  const witnessed = await foldWitnessedDelta(ctx, { baseBasis: stored.basis, behind, tipsBefore });
+  if (witnessed instanceof ConeObstruction) { return witnessed; }
+  const { basis, patchesValidated, causalClosure, dotMembership } = witnessed;
+  rejectPositivelyRefutedDots(ctx.lane, { basis, tipsBefore, causalClosure, dotMembership });
+  const storedNext = await ctx.store.storeBasis(basis);
   const witness = buildWitnessedDeltaRecord(ctx, {
-    predecessorRevision: args.stored.revision,
-    patchesValidated: args.folded.entries.length,
-    storedNext: args.stored,
-    causalClosure: args.causalClosure,
-    dotMembership: args.dotMembership,
+    predecessorRevision: stored.revision, patchesValidated, storedNext, causalClosure, dotMembership,
   });
-  const seed: SeededWitnessState = Object.freeze({ witness, uninspectedBaseFrontier: args.uninspectedBaseFrontier });
-  return { basis: args.folded.basis, stored: args.stored, seed, dirty: false };
+  return { basis, stored: storedNext, seed: Object.freeze({ witness }), dirty: false };
 }
 
-function rejectPositivelyRefutedDots(
-  lane: string,
-  args: Readonly<{
-    readonly folded: FoldedDelta;
-    readonly tipsBefore: ReadonlyMap<string, string>;
-    readonly causalClosure: CausalClosureWitness;
-    readonly dotMembership: ExactDotMembershipWitness;
-  }>,
-): void {
+function rejectPositivelyRefutedDots(lane: string, check: WitnessedBasisCheck): void {
   const assessment = DotMembershipAssessment.evaluate({
-    frontier: args.folded.basis.frontier,
-    causalClosure: args.causalClosure,
-    dotMembership: args.dotMembership,
-    liveTips: args.tipsBefore,
+    frontier: check.basis.frontier,
+    causalClosure: check.causalClosure,
+    dotMembership: check.dotMembership,
+    liveTips: check.tipsBefore,
   });
   if (assessment.status === 'positively-refuted') {
     throw new ConeRecordError('Current read derivation has a positively refuted dot observation', {
@@ -377,35 +264,14 @@ function buildWitnessedDeltaRecord(
   });
 }
 
-async function buildDeltaDotMembership(
-  store: ConeRecordStorePort,
-  entries: readonly PatchEntry[],
-  root: ConeRoot,
-): Promise<ExactDotMembershipWitness | ConeDotPageUnavailableObstruction> {
-  try {
-    return await ExactDotMembershipWitness.fromGenesis(entries, store, root);
-  } catch (error) {
-    if (error instanceof ConeRecordError && error.code === E_CONE_DOT_PAGE_UNAVAILABLE) {
-      return new ConeDotPageUnavailableObstruction({ root, detail: error.message });
-    }
-    throw error;
-  }
-}
-
 async function foldWriters(
   ctx: DeltaFoldContext,
-  run: Readonly<{
-    readonly session: ConeFoldSession;
-    readonly baseBasis: ConeBasis;
-    readonly behind: ReadonlyArray<readonly [string, string]>;
-  }>,
+  run: Readonly<{ readonly session: ConeFoldSession; readonly baseBasis: ConeBasis; readonly behind: ReadonlyArray<readonly [string, string]> }>,
 ): Promise<DeltaProgress | ConeObstruction> {
   let progress: DeltaProgress = { frontier: run.baseBasis.frontier, ownedReferences: run.baseBasis.ownedReferences, entries: [] };
   for (const [writerId, tipSha] of run.behind) {
     const next = await foldWriter(ctx, { session: run.session, baseRoot: run.baseBasis.root, progress, writerId, tipSha });
-    if (next instanceof ConeObstruction) {
-      return next;
-    }
+    if (next instanceof ConeObstruction) { return next; }
     progress = next;
   }
   return progress;
@@ -413,19 +279,11 @@ async function foldWriters(
 
 async function foldWriter(
   ctx: DeltaFoldContext,
-  run: Readonly<{
-    readonly session: ConeFoldSession;
-    readonly baseRoot: ConeRoot;
-    readonly progress: DeltaProgress;
-    readonly writerId: string;
-    readonly tipSha: string;
-  }>,
+  run: Readonly<{ readonly session: ConeFoldSession; readonly baseRoot: ConeRoot; readonly progress: DeltaProgress; readonly writerId: string; readonly tipSha: string }>,
 ): Promise<DeltaProgress | ConeObstruction> {
   const fromSha = foldedSha(run.progress.frontier, run.writerId);
   const range = await ctx.meteredFeed.patchesAfter(ctx.lane, run.writerId, { fromSha, toSha: run.tipSha });
-  if (range instanceof ConeWriterDivergedObstruction) {
-    return range;
-  }
+  if (range instanceof ConeWriterDivergedObstruction) { return range; }
   return await foldEntries(run.session, { start: run.progress, entries: range.entries, baseRoot: run.baseRoot });
 }
 
@@ -437,9 +295,7 @@ async function foldEntries(
   for (const entry of batch.entries) {
     requireAddDotOwnership(entry.patch);
     const outcome = await foldOneEntry(session, { entry, baseRoot: batch.baseRoot });
-    if (outcome instanceof ConeObstruction) {
-      return outcome;
-    }
+    if (outcome instanceof ConeObstruction) { return outcome; }
     progress.entries.push(entry);
     progress = advanceDeltaProgress(session, progress, entry);
   }
@@ -470,23 +326,13 @@ function advanceDeltaProgress(session: ConeFoldSession, progress: DeltaProgress,
   const ownedReferences = session.admission.attachesOwnedReference(entry.patch)
     ? ConeOwnedReferenceMark.HELD
     : progress.ownedReferences;
-  return {
-    frontier: progress.frontier.advanced(entry.patch.writer, position),
-    ownedReferences,
-    entries: progress.entries,
-  };
-}
-
-function foldedSha(frontier: ConeFrontier, writerId: string): string | null {
-  const position = frontier.position(writerId);
-  return position === null ? null : position.sha;
+  return { frontier: progress.frontier.advanced(entry.patch.writer, position), ownedReferences, entries: progress.entries };
 }
 
 function requireExactFrontier(lane: string, actual: ConeFrontier, expected: ReadonlyMap<string, string>): void {
   if (!frontierMatchesTips(actual, expected)) {
     throw new ConeRecordError('Current read delta fold did not match the sampled frontier', {
-      code: 'E_CONE_REBUILD_FRONTIER',
-      context: { lane },
+      code: 'E_CONE_REBUILD_FRONTIER', context: { lane },
     });
   }
 }

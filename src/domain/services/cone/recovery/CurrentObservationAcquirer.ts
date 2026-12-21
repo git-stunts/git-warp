@@ -35,7 +35,6 @@ import {
   activeWorldlineFrontier,
   candidateFrontiers,
   deletedWorldlineWriter,
-  extendSeededStoredDelta,
   frontierDominatesAndAdvances,
   frontierDominatesOrEquals,
   recordObservedTips,
@@ -388,7 +387,7 @@ export default class CurrentObservationAcquirer {
     });
     if (diverged !== null) { return diverged; }
     if (seed !== null) {
-      return await extendSeedCandidate(derivation, ctx, { seed, tipsBefore: args.tipsBefore, guard: args.guard });
+      return await extendSeedCandidate(derivation, { seed, tipsBefore: args.tipsBefore, guard: args.guard });
     }
     return args.stored === null
       ? await verifyEmptyWorldline(derivation, args.tipsBefore, args.guard)
@@ -413,7 +412,6 @@ export default class CurrentObservationAcquirer {
 
 async function extendSeedCandidate(
   derivation: FrontierDerivationService,
-  ctx: DeltaFoldContext,
   args: Readonly<{
     readonly seed: SeededWitnessState;
     readonly tipsBefore: ReadonlyMap<string, string>;
@@ -423,13 +421,11 @@ async function extendSeedCandidate(
   if (frontierMatchesTips(args.seed.witness.derivation.frontier, args.tipsBefore)) {
     return witnessedCandidate(args.seed);
   }
-  if (args.seed.uninspectedBaseFrontier.writerCount > 0) {
-    return await extendSeededStoredDelta(ctx, args.seed, args.tipsBefore);
-  }
   const extended = await derivation.extendCoverage({
     predecessor: args.seed.witness,
     frontier: args.tipsBefore,
     budget: args.guard.recoveryBudgetOptions(),
+    chargeBaseHistoryWalk: (count) => { args.guard.chargeBaseHistoryWalk(count); },
   });
   return extended instanceof ConeObstruction ? extended : witnessedCandidate(genesisSeed(extended));
 }
@@ -450,7 +446,7 @@ async function verifyEmptyWorldline(
 }
 
 function genesisSeed(witness: WitnessedFrontierDerivation): SeededWitnessState {
-  return Object.freeze({ witness, uninspectedBaseFrontier: ConeFrontier.empty() });
+  return Object.freeze({ witness });
 }
 
 function witnessedCandidate(seed: SeededWitnessState): DeltaFoldResult {
