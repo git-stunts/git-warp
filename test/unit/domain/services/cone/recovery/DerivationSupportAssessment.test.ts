@@ -3,7 +3,6 @@ import PatchEntry from '../../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../../src/domain/crdt/Dot.ts';
 import ConeRecordError from '../../../../../../src/domain/errors/ConeRecordError.ts';
 import DerivedBasisRebuildRequiredError from '../../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
-import ConeBasis from '../../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeFrontier from '../../../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeOwnedReferenceMark from '../../../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
 import ConeRoot from '../../../../../../src/domain/services/cone/ConeRoot.ts';
@@ -39,6 +38,7 @@ import NodeRemove from '../../../../../../src/domain/types/ops/NodeRemove.ts';
 import type { PatchOp } from '../../../../../../src/domain/types/ops/unions.ts';
 import InMemoryConeRecordStore from '../../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../../helpers/MemoryConeFeed.ts';
+import coneBasisFixture from '../../../../../helpers/coneBasisFixture.ts';
 
 const LANE = 'events';
 const OTHER_ROOT_REV = 'f'.repeat(40);
@@ -106,7 +106,7 @@ function cloneRecord(
     readonly frontier?: ConeFrontier;
   }>,
 ): VerifiedDerivationRecord {
-  const basis = new ConeBasis(
+  const basis = coneBasisFixture(
     overrides.root ?? base.root,
     overrides.frontier ?? base.frontier,
     overrides.ownedReferences ?? base.ownedReferences,

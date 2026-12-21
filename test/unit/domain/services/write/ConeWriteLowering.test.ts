@@ -28,7 +28,7 @@ import ConeWriteLowering from '../../../../../src/domain/services/write/ConeWrit
 import LoweredConeWrite from '../../../../../src/domain/services/write/LoweredConeWrite.ts';
 import WriterFrontierLimit from '../../../../../src/domain/services/write/WriterFrontierLimit.ts';
 import { WARP_WRITER_LIMIT } from '../../../../../src/application/WarpWriteComposition.ts';
-import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import type ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeWritePremiseRecord from '../../../../../src/domain/services/cone/ConeWritePremise.ts';
@@ -39,6 +39,7 @@ import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCr
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 import { createPatchBuilderMockPersistence, RecordingPatchJournal } from '../PatchBuilderTestHarness.ts';
+import coneBasisFixture from '../../../../helpers/coneBasisFixture.ts';
 
 const GRAPH = 'g';
 const GRANT = new WarpWriteGrant({ authority: 'a', budget: { records: 9, bytes: 9999, work: 9 } });
@@ -210,7 +211,7 @@ describe('ConeWriteLowering', () => {
 /** A basis whose frontier holds `count` writer chains, `w0` to `w<count - 1>`, each with a head of its own. */
 function basisOf(count: number): ConeBasis {
   const position = (index: number): ConeWriterPosition => new ConeWriterPosition(index.toString(16).padStart(40, '0'), 1);
-  return new ConeBasis(ConeRoot.empty(), new ConeFrontier(new Map(Array.from({ length: count }, (_, index) => [`w${index}`, position(index)]))));
+  return coneBasisFixture(ConeRoot.empty(), new ConeFrontier(new Map(Array.from({ length: count }, (_, index) => [`w${index}`, position(index)]))));
 }
 
 function repairsOf(lowered: object): readonly string[] {
@@ -236,7 +237,7 @@ describe('ConeWriteLowering at the writer limit (#1075)', () => {
   it('admits the 4,096th writer and keeps every writer already in a full frontier writing', async () => {
     await expect(lowering({ premise: onto(basisOf(4095)) }).lower(request)).resolves.toBeInstanceOf(LoweredConeWrite);
     const full = basisOf(4095);
-    const withAlice = new ConeBasis(full.root, full.frontier.advanced('alice', new ConeWriterPosition('e'.repeat(40), 1)));
+    const withAlice = coneBasisFixture(full.root, full.frontier.advanced('alice', new ConeWriterPosition('e'.repeat(40), 1)));
     expect(withAlice.writerHeads().size).toBe(4096);
     await expect(lowering({ premise: onto(withAlice) }).lower(request)).resolves.toBeInstanceOf(LoweredConeWrite);
   });
@@ -265,7 +266,7 @@ describe('ConeWriteLowering at the writer limit (#1075)', () => {
 
   it('keeps a writer already in a frontier past the limit writing (#1197)', async () => {
     const past = basisOf(4097);
-    const withAlice = new ConeBasis(past.root, past.frontier.advanced('alice', new ConeWriterPosition('e'.repeat(40), 1)));
+    const withAlice = coneBasisFixture(past.root, past.frontier.advanced('alice', new ConeWriterPosition('e'.repeat(40), 1)));
 
     await expect(lowering({ premise: onto(withAlice) }).lower(request)).resolves.toBeInstanceOf(LoweredConeWrite);
   });

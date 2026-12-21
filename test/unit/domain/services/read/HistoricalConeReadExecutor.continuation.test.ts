@@ -19,7 +19,7 @@ import ConeStoreUnavailableError from '../../../../../src/domain/errors/ConeStor
 import DerivedBasisRebuildRequiredError from '../../../../../src/domain/errors/DerivedBasisRebuildRequiredError.ts';
 import OwnedReferenceActivation from '../../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
-import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
+import ConeBasis, { type ConeBasisFields } from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeOwnedReferenceMark from '../../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
@@ -375,16 +375,21 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
     // M-A-3 (R-25): Forged VerifiedDerivationRecord sharing (lane, revision, derivationId, admissionLaw, derivationLaw)
     // but altering frontier SHA, frontier Lamport, root, or ownedReferences=HELD must refuse and release pins.
     const altSha = '9'.repeat(40);
+    // A forged basis differs from the verified basis only in the named fields; it keeps the same witness (#1511).
+    const forgedBasis = (changed: Partial<ConeBasisFields>): ConeBasis => new ConeBasis({
+      root: baseRec.root, frontier: baseRec.frontier, ownedReferences: baseRec.basis.ownedReferences,
+      witness: baseRec.basis.witness, ...changed,
+    });
     const makeForged = (basis: ConeBasis): VerifiedDerivationRecord => new VerifiedDerivationRecord({
       lane: baseRec.lane, derivationId: baseRec.derivationId, derivationRef: baseRec.derivationRef,
       stored: new StoredConeBasis(basis, baseRec.revision), admissionLaw: baseRec.admissionLaw,
       derivationLaw: baseRec.derivationLaw, predecessorRevision: null, patchesValidated: 1,
     });
     const forgedRecords: readonly VerifiedDerivationRecord[] = [
-      makeForged(new ConeBasis(baseRec.root, new ConeFrontier(new Map([['alice', new ConeWriterPosition(altSha, alicePos.lamport)]])))),
-      makeForged(new ConeBasis(baseRec.root, new ConeFrontier(new Map([['alice', new ConeWriterPosition(alicePos.sha, 999)]])))),
-      makeForged(new ConeBasis(ConeRoot.empty(), baseRec.frontier)),
-      makeForged(new ConeBasis(baseRec.root, baseRec.frontier, ConeOwnedReferenceMark.HELD)),
+      makeForged(forgedBasis({ frontier: new ConeFrontier(new Map([['alice', new ConeWriterPosition(altSha, alicePos.lamport)]])) })),
+      makeForged(forgedBasis({ frontier: new ConeFrontier(new Map([['alice', new ConeWriterPosition(alicePos.sha, 999)]])) })),
+      makeForged(forgedBasis({ root: ConeRoot.empty() })),
+      makeForged(forgedBasis({ ownedReferences: ConeOwnedReferenceMark.HELD })),
     ];
     for (const forged of forgedRecords) {
       const p1 = await drain(await executor.read({
@@ -412,7 +417,7 @@ describe('HistoricalConeReadExecutor continuation target binding (#1484 F-9 / Pr
     executor.close();
 
     // Owned-reference admission enforcement inside #validVerifiedTarget when basis holds owned facts:
-    const heldRecord = makeForged(new ConeBasis(baseRec.root, baseRec.frontier, ConeOwnedReferenceMark.HELD));
+    const heldRecord = makeForged(forgedBasis({ ownedReferences: ConeOwnedReferenceMark.HELD }));
     const openExecutor = new HistoricalConeReadExecutor({
       graph: LANE, store, access, resolver, createId,
       admission: ReferenceAdmissionPolicy.of(OwnedReferenceActivation.forState({ open: true })),

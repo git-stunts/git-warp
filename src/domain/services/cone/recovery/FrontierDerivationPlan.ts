@@ -45,6 +45,7 @@ export type ExtendCoverageRequest = Readonly<{
   readonly strandBase?: ConeFrontier;
   readonly writerOrder?: readonly string[];
   readonly budget?: RecoveryBudgetOptions;
+  readonly chargeBaseHistoryWalk?: (count: number) => void;
   readonly onBeforeFinalize?: () => Promise<void>;
 }>;
 
@@ -66,6 +67,7 @@ type PlanFields = Readonly<{
   readonly writerOrder: readonly string[] | undefined;
   readonly feed: ConePatchFeedPort;
   readonly predecessor: WitnessedFrontierDerivation | null;
+  readonly chargeBaseHistoryWalk: ((count: number) => void) | undefined;
 }>;
 
 /** Pre-validated, synchronously snapshotted execution plan for frontier derivation or extension (#1483). */
@@ -79,6 +81,7 @@ export default class FrontierDerivationPlan {
   readonly writerOrder: readonly string[] | undefined;
   readonly feed: ConePatchFeedPort;
   readonly predecessor: WitnessedFrontierDerivation | null;
+  readonly chargeBaseHistoryWalk: ((count: number) => void) | undefined;
 
   private constructor(fields: PlanFields) {
     this.baseBasis = fields.baseBasis;
@@ -90,6 +93,7 @@ export default class FrontierDerivationPlan {
     this.writerOrder = fields.writerOrder;
     this.feed = fields.feed;
     this.predecessor = fields.predecessor;
+    this.chargeBaseHistoryWalk = fields.chargeBaseHistoryWalk;
     Object.freeze(this);
   }
 
@@ -114,6 +118,7 @@ export default class FrontierDerivationPlan {
       writerOrder: snapshotWriterOrder(request.writerOrder),
       feed: feedForBudget(ctx.feed, request.budget),
       predecessor: null,
+      chargeBaseHistoryWalk: undefined,
     });
   }
 
@@ -140,6 +145,7 @@ export default class FrontierDerivationPlan {
       writerOrder,
       feed: feedForBudget(ctx.feed, request.budget),
       predecessor,
+      chargeBaseHistoryWalk: request.chargeBaseHistoryWalk,
     });
   }
 

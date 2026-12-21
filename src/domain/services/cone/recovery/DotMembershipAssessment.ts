@@ -2,11 +2,8 @@ import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import ConeFrontier from '../ConeFrontier.ts';
 import type { ConeDotSet } from '../ConeRecordKey.ts';
 import CausalClosureWitness from './CausalClosureWitness.ts';
-import ExactDotMembershipWitness, {
-  E_DERIVATION_DOT_UNWITNESSED,
-  type DotObservationTarget,
-  type UnresolvedDotClaim,
-} from './ExactDotMembershipWitness.ts';
+import ExactDotMembershipWitness, { E_DERIVATION_DOT_UNWITNESSED } from './ExactDotMembershipWitness.ts';
+import type UnresolvedDotClaim from './UnresolvedDotClaim.ts';
 
 /** Obstruction code when an explicit dot observation is positively refuted. */
 export const E_DERIVATION_DOT_REFUTED = 'E_DERIVATION_DOT_REFUTED';
@@ -33,7 +30,7 @@ export type DotMembershipDiscrepancy = Readonly<{
   readonly patchWriter: string;
   readonly writer: string;
   readonly counter: number;
-  readonly target: DotObservationTarget;
+  readonly target: UnresolvedDotClaim['target'];
   readonly classification: DotDiscrepancyClassification;
   readonly witnessedInSet: ConeDotSet | null;
 }>;

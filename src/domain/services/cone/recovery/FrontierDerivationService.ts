@@ -7,6 +7,7 @@ import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
 import requireAddDotOwnership from '../../requireAddDotOwnership.ts';
 import ConeBasis from '../ConeBasis.ts';
+import type ConeBasisWitness from '../ConeBasisWitness.ts';
 import ConeFold from '../ConeFold.ts';
 import ConeFoldSession from '../ConeFoldSession.ts';
 import type ConeFrontier from '../ConeFrontier.ts';
@@ -17,6 +18,10 @@ import type ConeRoot from '../ConeRoot.ts';
 import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from '../ConeWriterPosition.ts';
 import CausalClosureWitness from './CausalClosureWitness.ts';
+import {
+  extendCausalClosureWithLegacyBase,
+  projectBasisWitness,
+} from './ConeBasisWitnessExtension.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
@@ -81,13 +86,8 @@ export default class FrontierDerivationService {
 
   /** Replays `[0..request.frontier]` from genesis without reading or mutating `cone/head`. */
   async verifyFrontier(request: VerifyFrontierRequest): Promise<VerifiedDerivationRecord | ConeObstruction> {
-    const plan = FrontierDerivationPlan.forVerify(this.#planContext(), request);
-    const folded = await this.#foldPlan(plan, request.onBeforeFinalize);
-    if (folded instanceof ConeObstruction) {
-      return folded;
-    }
-    const root = await folded.session.commit();
-    return await this.#persistRecord({ plan, progress: folded.progress, root });
+    const witnessed = await this.verifyWitnessedFrontier(request);
+    return witnessed instanceof ConeObstruction ? witnessed : witnessed.derivation;
   }
 
   /** Replays `[0..request.frontier]` from genesis and attaches causal-closure and exact dot-membership witnesses (#1481). */
@@ -126,13 +126,40 @@ export default class FrontierDerivationService {
       return folded;
     }
     const root = await folded.session.commit();
-    const causalClosure = buildCausalClosure(plan.predecessor, folded.progress);
+    const causalClosure = await this.#buildCausalClosure(plan, folded.progress, root);
+    if (causalClosure instanceof ConeObstruction) {
+      return causalClosure;
+    }
     const dotMembership = await this.#buildDotMembership(plan.predecessor, folded.progress.entries, root);
     if (dotMembership instanceof ConeObstruction) {
       return dotMembership;
     }
-    const derivation = await this.#persistRecord({ plan, progress: folded.progress, root });
+    const witness = projectBasisWitness(causalClosure, dotMembership, folded.progress.frontier);
+    const derivation = await this.#persistRecord({ plan, progress: folded.progress, root, witness });
     return new WitnessedFrontierDerivation({ derivation, causalClosure, dotMembership });
+  }
+
+  async #buildCausalClosure(
+    plan: FrontierDerivationPlan,
+    progress: FoldProgress,
+    root: ConeRoot,
+  ): Promise<CausalClosureWitness | ConeObstruction> {
+    if (plan.predecessor === null) {
+      return CausalClosureWitness.fromGenesis(progress.entries, progress.frontier);
+    }
+    const legacyClockContext = {
+      lane: this.#lane,
+      store: this.#store,
+      meteredFeed: plan.feed,
+      ...(plan.chargeBaseHistoryWalk === undefined ? {} : { chargeBaseHistoryWalk: plan.chargeBaseHistoryWalk }),
+    };
+    return await extendCausalClosureWithLegacyBase(plan.predecessor.causalClosure, {
+      entries: progress.entries,
+      frontier: progress.frontier,
+      root,
+      baseFrontier: plan.predecessor.derivation.frontier,
+      legacyClockContext,
+    });
   }
 
   async #foldPlan(
@@ -236,8 +263,9 @@ export default class FrontierDerivationService {
     readonly plan: FrontierDerivationPlan;
     readonly progress: FoldProgress;
     readonly root: ConeRoot;
+    readonly witness: ConeBasisWitness;
   }>): Promise<VerifiedDerivationRecord> {
-    const basis = new ConeBasis(args.root, args.progress.frontier, args.progress.ownedReferences);
+    const basis = new ConeBasis({ root: args.root, frontier: args.progress.frontier, ownedReferences: args.progress.ownedReferences, witness: args.witness });
     const stored = await this.#store.storeBasis(basis);
     const { anchorTarget, admissionLaw, derivationLaw, predecessor } = args.plan;
     const derivationRef = anchorTarget === null ? null : await anchorTarget.anchor(anchorTarget.id, stored);
@@ -269,15 +297,6 @@ function advanceProgress(session: ConeFoldSession, progress: FoldProgress, entry
     validated: progress.validated + 1,
     entries: progress.entries,
   };
-}
-
-function buildCausalClosure(
-  predecessor: WitnessedFrontierDerivation | null,
-  progress: FoldProgress,
-): CausalClosureWitness {
-  return predecessor === null
-    ? CausalClosureWitness.fromGenesis(progress.entries, progress.frontier)
-    : predecessor.causalClosure.extended(progress.entries, progress.frontier);
 }
 
 function classifyFoldObstruction(outcome: ConeObstruction): ConeObstruction {

@@ -17,6 +17,7 @@ import WarpReadGrant from '../../../../src/domain/api/WarpReadGrant.ts';
 import HistoricalConeReadExecutor from '../../../../src/domain/services/read/HistoricalConeReadExecutor.ts';
 import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
+import ConeBasisWitness from '../../../../src/domain/services/cone/ConeBasisWitness.ts';
 import ConeFrontier from '../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeOwnedReferenceMark from '../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
 import ConeRoot from '../../../../src/domain/services/cone/ConeRoot.ts';
@@ -40,6 +41,7 @@ import type CheckpointStorePort from '../../../../src/ports/CheckpointStorePort.
 import type { CheckpointBasis } from '../../../../src/ports/CheckpointStorePort.ts';
 import type ConeRecordStorePort from '../../../../src/ports/ConeRecordStorePort.ts';
 import InMemoryGraphAdapter from '../../../helpers/InMemoryGraphAdapter.ts';
+import coneBasisFixture from '../../../helpers/coneBasisFixture.ts';
 
 const LANE = 'events';
 const A1 = '1'.repeat(40);
@@ -71,7 +73,7 @@ function makeRecord(opts: {
   const lane = opts.lane ?? LANE;
   const derivationId = opts.derivationId ?? null;
   const stored = new StoredConeBasis(
-    new ConeBasis(
+    coneBasisFixture(
       opts.root === undefined ? ConeRoot.empty() : ConeRoot.at(opts.root),
       frontier,
       opts.ownedReferences ?? ConeOwnedReferenceMark.NONE,
@@ -369,10 +371,11 @@ describe('GitConeDerivationPromoter (strict partial-order dominance)', () => {
 
       // Anchoring identical revision is idempotent; anchoring a different revision fails with E_DERIVATION_REF_EXISTS.
       expect(await services.store.anchorDerivation(LANE, 'd1', derived.stored)).toBe(buildConeDerivationRef(LANE, 'd1'));
-      const otherBasis = new ConeBasis(
-        ConeRoot.empty(),
-        ConeFrontier.empty().advanced('alice', new ConeWriterPosition(A1, 1)),
-      );
+      const otherBasis = new ConeBasis({
+        root: ConeRoot.empty(),
+        frontier: ConeFrontier.empty().advanced('alice', new ConeWriterPosition(A1, 1)),
+        witness: ConeBasisWitness.empty(),
+      });
       const otherStored = await services.store.storeBasis(otherBasis);
       await expect(services.store.anchorDerivation(LANE, 'd1', otherStored)).rejects.toMatchObject({
         code: 'E_DERIVATION_REF_EXISTS',
