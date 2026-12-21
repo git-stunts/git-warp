@@ -129,7 +129,7 @@ function generateOps(next: () => number, history: readonly Entry[], dots: { valu
   for (let index = 0; index < count; index += 1) {
     const op = generateOp(next, view, dots);
     ops.push(op);
-    applyWithDiff(view, { writer: 'A', lamport: 0, ops: [op], context: VersionVector.empty() }, 'f'.repeat(40));
+    applyWithDiff(view, { writer: 'A', lamport: 1, ops: [op], context: VersionVector.empty() }, 'f'.repeat(40));
   }
   return ops;
 }
