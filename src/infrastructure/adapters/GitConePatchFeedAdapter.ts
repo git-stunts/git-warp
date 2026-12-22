@@ -17,6 +17,8 @@ import type { CommitLogChunk, LogNodesOptions, NodeInfo } from '../../ports/Comm
 import ConePatchFeedPort, {
   type ConeAncestryRange,
   type ConePatchRange,
+  type ConePatchVisitor,
+  type ConePatchVisitRange,
   type WriterTipsOptions,
 } from '../../ports/ConePatchFeedPort.ts';
 import { toGitError, wrapGitError } from './gitErrorClassification.ts';
@@ -118,13 +120,34 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
       const entries = await this.#streamNewestFirst(range, { lane, writerId, stopWhen: range.newestFirstUntil });
       return new ConeWriterPatches(writerId, entries);
     }
+    const entries: PatchEntry[] = [];
+    const diverged = await this.visitPatchesAfter(lane, writerId, range, (entry) => {
+      entries.push(entry);
+      return Promise.resolve(true);
+    });
+    return diverged ?? new ConeWriterPatches(writerId, entries);
+  }
+
+  /** Lists the commit metadata of the whole range first, then reads each payload as the visit reaches it. */
+  override async visitPatchesAfter(
+    lane: string,
+    writerId: string,
+    range: ConePatchVisitRange,
+    visit: ConePatchVisitor,
+  ): Promise<ConeWriterDivergedObstruction | null> {
     const chain = await this.#chain(range);
     const walk = this.#walk(chain, { lane, writerId, ...range });
     if (walk.end !== range.fromSha && range.fromSha !== null) {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
     }
-    const entries = await this.#decodePending(walk.pending, writerId, range.onBeforeDecode);
-    return new ConeWriterPatches(writerId, entries);
+    for (const pending of walk.pending.reverse()) {
+      range.onBeforeDecode?.();
+      const entry = new PatchEntry({ patch: await this.#readPatch(pending, writerId), sha: pending.sha });
+      if (!await visit(entry)) {
+        break;
+      }
+    }
+    return null;
   }
 
   async #streamNewestFirst(
@@ -170,19 +193,6 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     step.range.onBeforeDecode?.();
     const patch = await this.#readPatch({ sha: node.sha, message }, step.writerId);
     return new PatchEntry({ patch, sha: node.sha });
-  }
-
-  async #decodePending(
-    pendingList: PendingPatch[],
-    writerId: string,
-    onBeforeDecode: (() => void) | undefined,
-  ): Promise<PatchEntry[]> {
-    const entries: PatchEntry[] = [];
-    for (const pending of pendingList.reverse()) {
-      onBeforeDecode?.();
-      entries.push(new PatchEntry({ patch: await this.#readPatch(pending, writerId), sha: pending.sha }));
-    }
-    return entries;
   }
 
   override async verifyAncestry(

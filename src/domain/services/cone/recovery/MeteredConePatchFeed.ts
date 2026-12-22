@@ -8,6 +8,8 @@ import type { EventId } from '../../../utils/EventId.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
   type ConePatchRange,
+  type ConePatchVisitor,
+  type ConePatchVisitRange,
   type WriterTipsOptions,
 } from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
@@ -53,12 +55,27 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
     writerId: string,
     range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
-    const guardTraverse = range.fromSha === null || range.newestFirstUntil !== undefined;
-    let pendingTraversals = 0;
     return await this.#inner.patchesAfter(lane, writerId, {
+      ...this.#meteredRange(range, range.fromSha === null || range.newestFirstUntil !== undefined),
+      ...(range.newestFirstUntil === undefined ? {} : { newestFirstUntil: range.newestFirstUntil }),
+    });
+  }
+
+  override async visitPatchesAfter(
+    lane: string,
+    writerId: string,
+    range: ConePatchVisitRange,
+    visit: ConePatchVisitor,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    return await this.#inner.visitPatchesAfter(lane, writerId, this.#meteredRange(range, range.fromSha === null), visit);
+  }
+
+  /** `range` with its hooks charged; `guardTraverse` refuses a commit whose decode the budget cannot cover. */
+  #meteredRange(range: ConePatchVisitRange, guardTraverse: boolean): ConePatchVisitRange {
+    let pendingTraversals = 0;
+    return {
       fromSha: range.fromSha,
       toSha: range.toSha,
-      ...(range.newestFirstUntil === undefined ? {} : { newestFirstUntil: range.newestFirstUntil }),
       onBeforeTraverse: () => {
         range.onBeforeTraverse?.();
         if (guardTraverse) {
@@ -75,7 +92,7 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
         range.onBeforeDecode?.();
         this.#tracker.chargeDecodes(1, this.#limits);
       },
-    });
+    };
   }
 
   override async verifyAncestry(

@@ -9,6 +9,8 @@ import Patch from '../../src/domain/types/Patch.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
   type ConePatchRange,
+  type ConePatchVisitor,
+  type ConePatchVisitRange,
   type WriterTipsOptions,
 } from '../../src/ports/ConePatchFeedPort.ts';
 
@@ -57,10 +59,7 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
     if (this.diverged.has(writerId)) {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
     }
-    const chain = this.chains.get(writerId) ?? [];
-    const start = range.fromSha === null ? 0 : chain.findIndex((patchEntry) => patchEntry.sha === range.fromSha) + 1;
-    const end = chain.findIndex((entry) => entry.sha === range.toSha);
-    const slice = chain.slice(start, end + 1);
+    const slice = this.#slice(writerId, range);
     if (range.newestFirstUntil !== undefined) {
       const entries: PatchEntry[] = [];
       for (const entry of [...slice].reverse()) {
@@ -73,15 +72,28 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
       }
       return new ConeWriterPatches(writerId, entries.reverse());
     }
-    for (let i = 0; i < slice.length; i += 1) {
-      range.onBeforeTraverse?.();
+    await visitSlice(slice, range, () => Promise.resolve(true));
+    return new ConeWriterPatches(writerId, slice);
+  }
+
+  override async visitPatchesAfter(
+    _lane: string,
+    writerId: string,
+    range: ConePatchVisitRange,
+    visit: ConePatchVisitor,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    this.ranges.push({ writerId, fromSha: range.fromSha, toSha: range.toSha });
+    if (this.diverged.has(writerId)) {
+      return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
     }
-    const entries: PatchEntry[] = [];
-    for (const entry of slice) {
-      range.onBeforeDecode?.();
-      entries.push(entry);
-    }
-    return new ConeWriterPatches(writerId, entries);
+    await visitSlice(this.#slice(writerId, range), range, visit);
+    return null;
+  }
+
+  #slice(writerId: string, range: ConePatchVisitRange): readonly PatchEntry[] {
+    const chain = this.chains.get(writerId) ?? [];
+    const start = range.fromSha === null ? 0 : chain.findIndex((entry) => entry.sha === range.fromSha) + 1;
+    return chain.slice(start, chain.findIndex((entry) => entry.sha === range.toSha) + 1);
   }
 
   override async verifyAncestry(
@@ -106,5 +118,16 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
     return fromIdx >= 0 && toIdx >= fromIdx
       ? null
       : new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
+  }
+}
+
+/** Traverses the whole slice, then decodes and visits one patch at a time, as the Git feed does. */
+async function visitSlice(slice: readonly PatchEntry[], range: ConePatchVisitRange, visit: ConePatchVisitor): Promise<void> {
+  slice.forEach(() => range.onBeforeTraverse?.());
+  for (const entry of slice) {
+    range.onBeforeDecode?.();
+    if (!await visit(entry)) {
+      return;
+    }
   }
 }
