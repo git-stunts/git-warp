@@ -12,6 +12,7 @@ import Patch from '../../../src/domain/types/Patch.ts';
 import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import WarpStream from '../../../src/domain/stream/WarpStream.ts';
 import type { CommitLogChunk } from '../../../src/ports/CommitPort.ts';
+import listedRefTargets from '../../helpers/listedRefTargets.ts';
 
 const crypto = new NodeCryptoAdapter();
 
@@ -66,6 +67,10 @@ function createMockPersistence() {
     compareAndSwapRef: vi.fn(),
     emptyTree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
   };
+  // The one listing answers what the scripted `listRefs` and `readRef` answer (#1228).
+  persistence.readRefTargets.mockImplementation(
+    async (prefix: string) => await listedRefTargets(persistence, prefix),
+  );
   persistence.compareAndSwapRef.mockImplementation(async (ref: string, newOid: string, expectedOid: string | null) => {
     const actualOid = await persistence.readRef(ref);
     if (actualOid !== expectedOid) {

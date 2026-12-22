@@ -31,24 +31,36 @@ const RETIRED_PATCH_SCHEMA = 1;
  * Answers whether a writer of the graph has a schema 1 patch at its tip (#1228).
  *
  * One listing reads every writer tip and one batched read reads every tip commit, so the
- * number of reads does not grow with the number of writers. The scan then takes the tips in
- * sorted writer id order and stops at the first schema 1 patch, as the per-writer loop did.
+ * number of reads does not grow with the number of writers. A graph with no writer tip needs
+ * no commit read. The scan then takes the tips in sorted writer id order and stops at the
+ * first schema 1 patch, as the per-writer loop did.
  *
  * The batched read answers every tip or none. When it answers none, the scan reads tip by tip
  * in the same order. An unreadable tip then raises the error it always raised, unless an
  * earlier writer has already answered.
  */
 export default async function hasSchema1WriterTip(scan: Schema1TipScan): Promise<boolean> {
-  const { persistence, commitMessageCodec } = scan;
-  const tips = [...(await readWriterTips(persistence, scan.graphName)).values()];
+  const tips = [...(await readWriterTips(scan.persistence, scan.graphName)).values()];
+  if (tips.length === 0) {
+    return false;
+  }
   const commits = await batchedTipCommits(scan, tips);
   for (const tip of tips) {
-    const { message } = commits?.get(tip) ?? (await persistence.getNodeInfo(tip));
-    if (isSchema1Patch(commitMessageCodec, message)) {
+    const { message } = await tipCommit(scan.persistence, commits, tip);
+    if (isSchema1Patch(scan.commitMessageCodec, message)) {
       return true;
     }
   }
   return false;
+}
+
+/** The tip's commit from the batched read, or from a read of that tip by itself when the batch does not hold it. */
+async function tipCommit(
+  persistence: TipSource,
+  commits: ReadonlyMap<string, TipCommit> | null,
+  tip: string,
+): Promise<TipCommit> {
+  return commits?.get(tip) ?? (await persistence.getNodeInfo(tip));
 }
 
 function isSchema1Patch(codec: TipMessageCodec, message: string): boolean {

@@ -91,11 +91,13 @@ async function outcomeOf(scan: () => Promise<boolean>): Promise<boolean | Error>
 }
 
 describe('hasSchema1WriterTip', () => {
-  it('answers false for a graph with no writers, and reads no commit by itself', async () => {
+  it('answers false for a graph with no writers, and reads no commit', async () => {
     const { history } = await historyOf([]);
+    const batch = vi.spyOn(history, 'getNodeInfos');
     const single = vi.spyOn(history, 'getNodeInfo');
 
     await expect(hasSchema1WriterTip(scanOf(history))).resolves.toBe(false);
+    expect(batch).not.toHaveBeenCalled();
     expect(single).not.toHaveBeenCalled();
   });
 
