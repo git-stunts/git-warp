@@ -81,7 +81,7 @@ describe('ConeRecordCborCodec edge posting records (#1437)', () => {
 
   it('round-trips a bucket below a fork: its packed prefix is the route of its edges', () => {
     const edgeKey = encodeEdgeKey('a', 'b', 'links');
-    const path = EdgePostingRoute.of(OUT_LINKS, edgeKey).slice(0, 6);
+    const path = EdgePostingRoute.of(OUT_LINKS, edgeKey).digits.slice(0, 6);
     const bucket = new EdgePostingBucket(EdgePostingAddress.root(OUT_LINKS, LAYOUT).at(path), [listed(edgeKey)]);
     const decoded = codec.decode(codec.encode(bucket));
 
@@ -111,6 +111,16 @@ describe('ConeRecordCborCodec edge posting records (#1437)', () => {
 
     expect(decoded instanceof EdgePostingBranch && decoded.fork.path).toBe('201312');
     expect(wireOf(branch)).toMatchObject({ address: ['out', 'a', 'links', 32, [4, Uint8Array.of(0x87)]], fork: [2, Uint8Array.of(0x60)] });
+  });
+
+  it('reads back a bucket that holds exactly its capacity of edges', () => {
+    const full = new EdgePostingBucket(EdgePostingAddress.root(OUT_LINKS, LAYOUT), Array.from(
+      { length: LAYOUT.bucketCapacity }, (_entry, index) => listed(encodeEdgeKey('a', `t${String(index).padStart(2, '0')}`, 'links'), index % 2 === 0),
+    ));
+    const decoded = codec.decode(codec.encode(full));
+
+    expect(full.entries).toHaveLength(32);
+    expect(decoded instanceof EdgePostingBucket && decoded.equals(full)).toBe(true);
   });
 
   it('rejects an excess bucket before it decodes the entries', () => {
