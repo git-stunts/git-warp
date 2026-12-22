@@ -13,7 +13,7 @@ const CBOR_OID = '1'.repeat(40);
 const TEXT_OID = '2'.repeat(40);
 const BLOBS = new Map<string, Uint8Array>([
   [CBOR_OID, defaultCodec.encode({ graph: 'golden', bytes: new Uint8Array([1, 2, 3]) })],
-  [TEXT_OID, new TextEncoder().encode('not cbor at all\n')],
+  [TEXT_OID, new TextEncoder().encode('xyz')],
 ]);
 const BASELINE_CODEC = new CborBlobClassifier(defaultCodec, DEFAULT_DECODE_BOUND);
 /** A test-only codec bound that refuses every object larger than eight bytes. */
