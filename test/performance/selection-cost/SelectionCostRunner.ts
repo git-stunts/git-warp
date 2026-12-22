@@ -32,7 +32,7 @@ export function costCategory(record: ConeRecord): string {
   if (record instanceof OrdinalBitmapBlock) {
     return `selection:${record.constructor.name}:${record.index.family}`;
   }
-  if ('address' in record) {
+  if ('address' in record && 'order' in record.address) {
     // Layout 8 commits the subject in a digest, so use position and view for
     // directory accounting rather than trying to recover a subject or index.
     const position = record.address.path === '' ? 'root' : 'child';
