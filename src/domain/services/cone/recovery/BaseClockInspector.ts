@@ -11,7 +11,6 @@ import ConeObstruction from '../ConeObstruction.ts';
 import ConeRecordKey from '../ConeRecordKey.ts';
 import ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
 import type ConeRoot from '../ConeRoot.ts';
-import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import type ConeWriterPosition from '../ConeWriterPosition.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
@@ -231,6 +230,11 @@ function hasUnsatisfiedContextCounter(
   return false;
 }
 
+/**
+ * Walks a base writer's chain from its tip until every counter that `target`
+ * names is found, or to its first patch. It keeps the Lamports and the highest
+ * clock, never a patch, so its memory does not grow with the patches (#1512).
+ */
 async function walkBaseWriterHistory(
   ctx: BaseClockInspectionContext,
   target: NeededBaseWriter,
@@ -239,25 +243,17 @@ async function walkBaseWriterHistory(
   const chargeWalk = ctx.chargeBaseHistoryWalk ?? createLocalWalkBudget();
   let clock = seed.baseClock;
   let stoppedEarly = false;
-  const range = await ctx.meteredFeed.patchesAfter(ctx.lane, target.writer, {
-    fromSha: null, toSha: target.position.sha,
+  const diverged = await ctx.meteredFeed.visitNewestFirst(ctx.lane, target.writer, {
+    toSha: target.position.sha,
     onBeforeTraverse: () => { chargeWalk(1); },
-    newestFirstUntil: (entry) => {
+    visit: (entry) => {
       seed.lamports.add(entry.patch.lamport);
       clock = Math.max(clock, PatchWitnessFacts.from(entry).selfClock());
-      if (!needsBaseHistoryWalk(target, clock, seed.lamports)) {
-        stoppedEarly = true;
-        return true;
-      }
-      return false;
+      stoppedEarly = !needsBaseHistoryWalk(target, clock, seed.lamports);
+      return Promise.resolve(!stoppedEarly);
     },
   });
-  if (range instanceof ConeWriterDivergedObstruction) { return range; }
-  for (const entry of range.entries) {
-    seed.lamports.add(entry.patch.lamport);
-    clock = Math.max(clock, PatchWitnessFacts.from(entry).selfClock());
-  }
-  return { clock, lamports: seed.lamports, exactUpperBound: !stoppedEarly };
+  return diverged ?? { clock, lamports: seed.lamports, exactUpperBound: !stoppedEarly };
 }
 
 function createLocalWalkBudget(): (count: number) => void {

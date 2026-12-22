@@ -15,14 +15,16 @@ export type ConePatchRange = Readonly<{
   readonly toSha: string;
   readonly onBeforeTraverse?: () => void;
   readonly onBeforeDecode?: () => void;
-  readonly newestFirstUntil?: (entry: PatchEntry) => boolean;
 }>;
 
 /** Range arguments for visiting a writer's patch suffix one patch at a time (#1512). */
-export type ConePatchVisitRange = Omit<ConePatchRange, 'newestFirstUntil'> & Readonly<{
+export type ConePatchVisitRange = ConePatchRange & Readonly<{
   /** Receives each patch of the range; a `false` result ends the visit before the next patch is decoded. */
   readonly visit: (entry: PatchEntry) => Promise<boolean>;
 }>;
+
+/** Arguments for a walk of a writer's whole chain from `toSha` back to its first patch (#1484, #1512). */
+export type ConeNewestFirstWalk = Omit<ConePatchVisitRange, 'fromSha'>;
 
 /** Range arguments for first-parent writer-chain ancestry verification (#1484). */
 export type ConeAncestryRange = Readonly<{
@@ -67,6 +69,18 @@ export default abstract class ConePatchFeedPort {
     _lane: string,
     _writerId: string,
     _range: ConePatchVisitRange,
+  ): Promise<ConeWriterDivergedObstruction | null>;
+
+  /**
+   * Gives `walk.visit` each patch of `writerId` from `toSha` back to the chain
+   * start, newest first, until a visit returns `false`. History behind the last
+   * visit is neither traversed nor decoded, and no patch is kept after its
+   * visit (#1512).
+   */
+  abstract visitNewestFirst(
+    _lane: string,
+    _writerId: string,
+    _walk: ConeNewestFirstWalk,
   ): Promise<ConeWriterDivergedObstruction | null>;
 
   /**

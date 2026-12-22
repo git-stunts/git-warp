@@ -50,7 +50,7 @@ import SubstrateVersionGate from '../../../src/infrastructure/adapters/Substrate
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
 import type CheckpointStorePort from '../../../src/ports/CheckpointStorePort.ts';
-import ConePatchFeedPort, { type ConePatchRange, type ConePatchVisitRange } from '../../../src/ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, { type ConeNewestFirstWalk, type ConePatchRange, type ConePatchVisitRange } from '../../../src/ports/ConePatchFeedPort.ts';
 import SeededRandomPort from '../../helpers/SeededRandomPort.ts';
 
 const LANE = 'events';
@@ -110,6 +110,21 @@ class CountingConePatchFeed extends ConePatchFeedPort {
     });
   }
 
+  override async visitNewestFirst(
+    lane: string,
+    writerId: string,
+    walk: ConeNewestFirstWalk,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    this.writersQueried.push(writerId);
+    return await this.#inner.visitNewestFirst(lane, writerId, {
+      ...walk,
+      visit: async (entry) => {
+        this.patchesDecoded += 1;
+        return await walk.visit(entry);
+      },
+    });
+  }
+
   override async verifyAncestry(
     lane: string,
     writerId: string,
@@ -135,6 +150,9 @@ class TamperedPatchAtFeed extends ConePatchFeedPort {
   }
   override visitPatchesAfter(lane: string, writerId: string, range: ConePatchVisitRange) {
     return this.#inner.visitPatchesAfter(lane, writerId, range);
+  }
+  override visitNewestFirst(lane: string, writerId: string, walk: ConeNewestFirstWalk) {
+    return this.#inner.visitNewestFirst(lane, writerId, walk);
   }
   override verifyAncestry(lane: string, writerId: string, range: { readonly fromSha: string; readonly toSha: string }) {
     return this.#inner.verifyAncestry(lane, writerId, range);

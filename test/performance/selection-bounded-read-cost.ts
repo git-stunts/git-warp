@@ -104,6 +104,7 @@ const pinnedFeed: ConePatchFeedPort = {
   writerTips: rejectFeedRead,
   patchesAfter: rejectFeedRead,
   visitPatchesAfter: rejectFeedRead,
+  visitNewestFirst: rejectFeedRead,
   verifyAncestry: rejectFeedRead,
 };
 

@@ -16,6 +16,7 @@ import type { PatchCommitMessage } from '../../ports/CommitMessageCodecPort.ts';
 import type { CommitLogChunk, LogNodesOptions, NodeInfo } from '../../ports/CommitPort.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
+  type ConeNewestFirstWalk,
   type ConePatchRange,
   type ConePatchVisitRange,
   type WriterTipsOptions,
@@ -115,10 +116,6 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     writerId: string,
     range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
-    if (range.newestFirstUntil !== undefined && range.fromSha === null) {
-      const entries = await this.#streamNewestFirst(range, { lane, writerId, stopWhen: range.newestFirstUntil });
-      return new ConeWriterPatches(writerId, entries);
-    }
     const entries: PatchEntry[] = [];
     const diverged = await this.visitPatchesAfter(lane, writerId, {
       ...range,
@@ -155,30 +152,27 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     }
   }
 
-  async #streamNewestFirst(
-    range: ConePatchRange,
-    target: Readonly<{ readonly lane: string; readonly writerId: string; readonly stopWhen: (entry: PatchEntry) => boolean }>,
-  ): Promise<PatchEntry[]> {
+  /** Streams the log, so neither commits nor patches behind the last visit are read, and none are kept. */
+  override async visitNewestFirst(
+    lane: string,
+    writerId: string,
+    walk: ConeNewestFirstWalk,
+  ): Promise<ConeWriterDivergedObstruction | null> {
     const stream = await this.#history.logNodesStream({
-      ref: range.toSha,
+      ref: walk.toSha,
       format: CHAIN_LOG_FORMAT,
       firstParent: true,
     });
-    const entries: PatchEntry[] = [];
-    let expectedSha = range.toSha;
+    let expectedSha = walk.toSha;
     for await (const node of new GitLogParser().parse(stream)) {
-      const entry = await this.#consumeStreamedNode(node, { ...target, expectedSha, range });
-      if (entry === null) {
-        break;
-      }
-      entries.push(entry);
+      const entry = await this.#consumeStreamedNode(node, { lane, writerId, expectedSha, walk });
       const parent = node.parents[0];
-      if (target.stopWhen(entry) || parent === undefined) {
+      if (entry === null || !await walk.visit(entry) || parent === undefined) {
         break;
       }
       expectedSha = parent;
     }
-    return entries.reverse();
+    return null;
   }
 
   async #consumeStreamedNode(
@@ -187,15 +181,15 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
       readonly lane: string;
       readonly writerId: string;
       readonly expectedSha: string;
-      readonly range: ConePatchRange;
+      readonly walk: ConeNewestFirstWalk;
     }>,
   ): Promise<PatchEntry | null> {
     if (node.sha !== step.expectedSha || this.#messages.detectKind(node.message) !== 'patch') {
       return null;
     }
-    step.range.onBeforeTraverse?.();
+    step.walk.onBeforeTraverse?.();
     const message = this.#patchMessage(node, step);
-    step.range.onBeforeDecode?.();
+    step.walk.onBeforeDecode?.();
     const patch = await this.#readPatch({ sha: node.sha, message }, step.writerId);
     return new PatchEntry({ patch, sha: node.sha });
   }

@@ -8,6 +8,7 @@ import type { PatchOp } from '../../src/domain/types/ops/unions.ts';
 import Patch from '../../src/domain/types/Patch.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
+  type ConeNewestFirstWalk,
   type ConePatchRange,
   type ConePatchVisitRange,
   type WriterTipsOptions,
@@ -59,18 +60,6 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
     }
     const slice = this.#slice(writerId, range);
-    if (range.newestFirstUntil !== undefined) {
-      const entries: PatchEntry[] = [];
-      for (const entry of [...slice].reverse()) {
-        range.onBeforeTraverse?.();
-        range.onBeforeDecode?.();
-        entries.push(entry);
-        if (range.newestFirstUntil(entry)) {
-          break;
-        }
-      }
-      return new ConeWriterPatches(writerId, entries.reverse());
-    }
     await visitSlice(slice, { ...range, visit: () => Promise.resolve(true) });
     return new ConeWriterPatches(writerId, slice);
   }
@@ -85,6 +74,25 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
     }
     await visitSlice(this.#slice(writerId, range), range);
+    return null;
+  }
+
+  override async visitNewestFirst(
+    _lane: string,
+    writerId: string,
+    walk: ConeNewestFirstWalk,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    this.ranges.push({ writerId, fromSha: null, toSha: walk.toSha });
+    if (this.diverged.has(writerId)) {
+      return new ConeWriterDivergedObstruction({ writerId, foldedSha: null, tipSha: walk.toSha });
+    }
+    for (const entry of [...this.#slice(writerId, { fromSha: null, toSha: walk.toSha })].reverse()) {
+      walk.onBeforeTraverse?.();
+      walk.onBeforeDecode?.();
+      if (!await walk.visit(entry)) {
+        break;
+      }
+    }
     return null;
   }
 

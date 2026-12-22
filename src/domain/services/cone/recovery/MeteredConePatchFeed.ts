@@ -7,6 +7,7 @@ import type {
 import type { EventId } from '../../../utils/EventId.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
+  type ConeNewestFirstWalk,
   type ConePatchRange,
   type ConePatchVisitRange,
   type WriterTipsOptions,
@@ -54,10 +55,7 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
     writerId: string,
     range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
-    return await this.#inner.patchesAfter(lane, writerId, {
-      ...this.#meteredRange(range, range.fromSha === null || range.newestFirstUntil !== undefined),
-      ...(range.newestFirstUntil === undefined ? {} : { newestFirstUntil: range.newestFirstUntil }),
-    });
+    return await this.#inner.patchesAfter(lane, writerId, this.#meteredRange(range, range.fromSha === null));
   }
 
   override async visitPatchesAfter(
@@ -67,6 +65,16 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
   ): Promise<ConeWriterDivergedObstruction | null> {
     return await this.#inner.visitPatchesAfter(lane, writerId, {
       ...this.#meteredRange(range, range.fromSha === null), visit: range.visit,
+    });
+  }
+
+  override async visitNewestFirst(
+    lane: string,
+    writerId: string,
+    walk: ConeNewestFirstWalk,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    return await this.#inner.visitNewestFirst(lane, writerId, {
+      ...this.#meteredRange({ ...walk, fromSha: null }, true), visit: walk.visit,
     });
   }
 

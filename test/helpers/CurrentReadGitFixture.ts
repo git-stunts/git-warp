@@ -24,6 +24,7 @@ import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../src/infrastructure/adapters/
 import codec from '../../src/infrastructure/codecs/CborCodec.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
+  type ConeNewestFirstWalk,
   type ConePatchRange,
   type ConePatchVisitRange,
   type WriterTipsOptions,
@@ -89,6 +90,21 @@ export class MeteredRealFeed extends ConePatchFeedPort {
       visit: async (entry) => {
         this.patchesDecoded += 1;
         return await range.visit(entry);
+      },
+    });
+  }
+
+  override async visitNewestFirst(
+    lane: string,
+    writerId: string,
+    walk: ConeNewestFirstWalk,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    this.writersQueried.push(writerId);
+    return await this.#inner.visitNewestFirst(lane, writerId, {
+      ...walk,
+      visit: async (entry) => {
+        this.patchesDecoded += 1;
+        return await walk.visit(entry);
       },
     });
   }

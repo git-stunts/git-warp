@@ -40,7 +40,9 @@ export const CONE_INGEST_ATTEMPTS = 4;
  * writer chain, as a from-empty ingest of the same history does. When
  * `advance()` receives a metered feed, that feed counts each walked patch as
  * a patch decode, so `maxPatchDecodes` and `maxTotalPatchReads` bound it.
- * Whether an ingest walk gets a bound of its own is not decided here.
+ * The maintainer's ruling on #1512 keeps this walk complete, so that the
+ * result equals a from-empty ingest. The walk keeps no patch it reads, so its
+ * length costs reads, not decoded patches in memory.
  */
 const noBaseHistoryWalkBudget: (entryCount: number) => void = () => undefined;
 
