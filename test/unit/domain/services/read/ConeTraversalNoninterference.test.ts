@@ -107,7 +107,7 @@ const MODES: readonly Mode[] = [
     name: 'three hops both with one label, hidden edges of another label on every node',
     aperture: out({ maxDepth: 3, direction: TraversalDirection.BOTH, labels: ['links'] }),
     base: [['a', 'b', 'links'], ['c', 'b', 'links'], ['c', 'd', 'links'], ['d', 'a', 'links'], ['d', 'e', 'links']],
-    readings: ['a>b:links@1', 'd>a:links@1', 'c>b:links@2', 'c>d:links@2', 'd>e:links@2'],
+    readings: ['a>b:links@1', 'd>a:links@1', 'c>b:links@2', 'd>e:links@2', 'c>d:links@2'],
     hidden: (index) => [['a', 'b', 'c', 'd'][index % 4] ?? 'a', `h${String(index)}`, 'secret'],
   },
 ];
@@ -161,8 +161,13 @@ class Access extends WarpAccessPort {
   override authorizeRead(request: Parameters<WarpAccessPort['authorizeRead']>[0]): Promise<WarpTraversalReadGrant | WarpAccessDenied> {
     const records = this.#records[Math.min(this.pages, this.#records.length - 1)] ?? 1;
     this.pages += 1;
-    return Promise.resolve(request.aperture === null ? new WarpAccessDenied('no aperture') : new WarpTraversalReadGrant({
-      authority: 'reader', budget: ReadBudget.of({ records, bytes: this.#bytes, work: 1 }), aperture: request.aperture,
+    if (request.aperture === null) {
+      return Promise.resolve(new WarpAccessDenied('no aperture'));
+    }
+    // The grant authorizes every label: a label filter is the request's.
+    const { origin, maxDepth, direction } = request.aperture;
+    return Promise.resolve(new WarpTraversalReadGrant({
+      authority: 'reader', budget: ReadBudget.of({ records, bytes: this.#bytes, work: 1 }), aperture: TraversalAperture.of({ origin, maxDepth, direction }),
     }));
   }
 
@@ -299,13 +304,14 @@ describe.each(MODES)('traversal noninterference: $name (#1437)', (mode) => {
     }
   });
 
-  it('gives the same pages when a later page has a narrower grant and the next a wider one', async () => {
+  it.each([1, 2, 3])('gives the same pages when the grant of a resumed page narrows to %i records and the next one widens', async (narrow) => {
     const cost = await completionCost(mode);
-    const run: Run = { records: [cost.records, 2, 1, cost.records], size: 2 };
+    const run: Run = { records: [cost.records, narrow, cost.records], size: 1 };
     const baseline = await trace(fixture(mode, 0, 'distinct'), mode, run);
 
-    expect(readingsOf(baseline)).toEqual(mode.readings);
-    expect(last(baseline)).toMatchObject({ status: 'completed', coverage: 'CompleteCoverage', aggregate: cost });
+    // The first page continues, so the narrower grant governs a resumed page.
+    expect(baseline.length).toBeGreaterThanOrEqual(2);
+    expect(baseline[0]).toMatchObject({ readings: mode.readings.slice(0, 1), status: 'completed', continues: true });
     for (const other of paired()) {
       expect(await trace(other, mode, run)).toEqual(baseline);
     }

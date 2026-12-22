@@ -253,7 +253,7 @@ The neighbourhood reader refuses a marked block that is absent or has no members
 
 ## Edge posting lists
 
-Layout 9 ([#1437](https://github.com/git-stunts/git-warp/issues/1437)) lists every edge in four posting lists of the record trie. They are the storage that restricted traversal will read. No read uses them yet, and a positive-depth traversal is still refused (see [Optic reads](optic-reads.md)).
+Layout 9 ([#1437](https://github.com/git-stunts/git-warp/issues/1437)) lists every edge in four posting lists of the record trie. They are the storage that positive-depth traversal reads (see [Optic reads](optic-reads.md#observer-relative-noninterference)). A traversal opens the list of every label, or one list for each label of its request, and reads the live edges in edge key order from the key of the last edge it emitted.
 
 | List | Holds |
 | --- | --- |
