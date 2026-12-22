@@ -253,6 +253,7 @@ function unusedPersistence() {
     deleteRef: async () => {},
     listRefs: async () => [],
     readRefTargets: vi.fn(),
+    getNodeInfos: vi.fn(),
     compareAndSwapRef: async () => {},
   };
 }

@@ -7,6 +7,7 @@
 import type { CommitLogChunk, CommitNodeOptions, LogNodesOptions, NodeInfo, PingResult } from '../../src/ports/CommitPort.ts';
 import type { ListRefsOptions, RefTargetsOptions } from '../../src/ports/RefPort.ts';
 import GraphPersistencePort from '../../src/ports/GraphPersistencePort.ts';
+import nodeInfosOf from './nodeInfosOf.ts';
 import WarpStream from '../../src/domain/stream/WarpStream.ts';
 import PersistenceError from '../../src/domain/errors/PersistenceError.ts';
 import WarpError from '../../src/domain/errors/WarpError.ts';
@@ -261,6 +262,11 @@ export default class InMemoryGraphAdapter extends GraphPersistencePort {
       date: commit.date,
       parents: [...commit.parents],
     };
+  }
+
+  /** What `getNodeInfo` answers for each id; rejects at the first id it cannot answer. */
+  async getNodeInfos(shas: readonly string[]): Promise<ReadonlyMap<string, NodeInfo>> {
+    return await nodeInfosOf(this, shas);
   }
 
   async getCommitTree(sha: string): Promise<string> {

@@ -77,6 +77,29 @@ export function describeAdapterConformance(name, factory) {
         expect(info.parents).toContain(parent);
       });
 
+      it('getNodeInfos answers what getNodeInfo answers for each commit named, and once for a commit named twice (#1228)', async () => {
+        const root = await adapter.commitNode({ message: 'root msg' });
+        const side = await adapter.commitNode({ message: 'side msg\n\nwith a body\n\nKey: value', parents: [root] });
+        const merge = await adapter.commitNode({ message: 'merge msg', parents: [root, side] });
+
+        const infos = await adapter.getNodeInfos([merge, root, side, root]);
+
+        expect([...infos.keys()].sort()).toEqual([merge, root, side].sort());
+        for (const sha of [root, side, merge]) {
+          expect(infos.get(sha)).toEqual(await adapter.getNodeInfo(sha));
+        }
+        expect(infos.get(merge).parents).toEqual([root, side]);
+      });
+
+      it('getNodeInfos answers an empty map for no commit, and rejects when one id names no commit', async () => {
+        const sha = await adapter.commitNode({ message: 'known' });
+        const fakeSha = 'dead' + '0'.repeat(36);
+
+        await expect(adapter.getNodeInfos([])).resolves.toEqual(new Map());
+        await expect(adapter.getNodeInfos([sha, fakeSha])).rejects.toThrow();
+        await expect(adapter.getNodeInfos([sha])).resolves.toEqual(new Map([[sha, await adapter.getNodeInfo(sha)]]));
+      });
+
       it('nodeExists returns true for existing commit', async () => {
         const sha = await adapter.commitNode({ message: 'exists' });
         expect(await adapter.nodeExists(sha)).toBe(true);

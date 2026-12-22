@@ -239,6 +239,8 @@ git-warp does not expose a Git object optimization API. Its materialization and 
 
 Ref reads follow the same rule as object reads: do not pay the process floor once for each item. A caller that needs the tip of every writer asks the history adapter for one listing (`RefPort.readRefTargets`, one `git for-each-ref`) and does not read one ref at a time. The runtime reads the writer frontier this way, so that read starts one Git process at 10 writers and at 1,000 writers; before [#1228](https://github.com/git-stunts/git-warp/issues/1228) it started 11 and 1,001.
 
+Commit reads follow it too. A caller that needs the metadata of many known commits asks for them in one read (`CommitPort.getNodeInfos`, one `git log --no-walk=unsorted --stdin`) and does not run one `git show` for each. That read answers every commit or none: Git refuses it when one id names no object, and the adapter rejects when the answer leaves out an id. The caller then reads commit by commit, so that the unreadable commit raises its own error. The check for schema 1 patches at open reads the writer tips this way, with two Git processes at 10 writers and at 1,000 writers; before #1228 it started 21 and 2,001. The batched answer is held in memory and must fit the 10 MiB output limit of a buffered Git command; a larger answer fails the batched read, and the caller reads commit by commit.
+
 The raw tree-record parser belongs inside the git-cas Git adapter. Parsing Git's stable tree object framing is not an object database implementation. Hashing, compression, deltas, pack indexes, alternates, object formats, refs, and GC stay owned by Git.
 
 ## Executed rollout sequence

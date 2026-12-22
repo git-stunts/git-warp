@@ -10,6 +10,7 @@ export default class HistoryOnlyKernel extends GraphPersistencePort {
   override commitNode(options: CommitNodeOptions) { return this.#history.commitNode(options); }
   override showNode(sha: string) { return this.#history.showNode(sha); }
   override getNodeInfo(sha: string) { return this.#history.getNodeInfo(sha); }
+  override getNodeInfos(shas: readonly string[]) { return this.#history.getNodeInfos(shas); }
   override logNodes(options: LogNodesOptions) { return this.#history.logNodes(options); }
   override logNodesStream(options: LogNodesOptions) { return this.#history.logNodesStream(options); }
   override countNodes(ref: string) { return this.#history.countNodes(ref); }

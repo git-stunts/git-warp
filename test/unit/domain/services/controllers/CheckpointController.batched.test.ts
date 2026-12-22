@@ -1,8 +1,6 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import Plumbing from '@git-stunts/plumbing';
 import WarpError from '../../../../../src/domain/errors/WarpError.ts';
 import CheckpointController from '../../../../../src/domain/services/controllers/CheckpointController.ts';
 import GCPolicy from '../../../../../src/domain/services/GCPolicy.ts';
@@ -12,7 +10,7 @@ import type StateHashService from '../../../../../src/domain/services/state/Stat
 import type Patch from '../../../../../src/domain/types/Patch.ts';
 import { textEncode } from '../../../../../src/domain/utils/bytes.ts';
 import { buildCheckpointRef, buildWriterRef, buildWritersPrefix } from '../../../../../src/domain/utils/RefLayout.ts';
-import GitTimelineHistoryAdapter from '../../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import type GitTimelineHistoryAdapter from '../../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import {
   DEFAULT_COMMIT_MESSAGE_CODEC,
@@ -25,8 +23,8 @@ import type LoggerPort from '../../../../../src/ports/LoggerPort.ts';
 import type WarpStateCachePort from '../../../../../src/ports/WarpStateCachePort.ts';
 import { gitProcesses } from '../../../../helpers/GitProcessCount.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
-import { listedWriterIds } from '../../../../helpers/PerWriterFrontierLoop.ts';
 import perWriterSchema1Scan from '../../../../helpers/PerWriterSchema1Scan.ts';
+import { createGitRepo, type GitRepoFixture } from '../../../../helpers/WarpGraphTestRepositories.ts';
 
 /**
  * Spawn-count law for the schema 1 scan (#1228).
@@ -71,31 +69,25 @@ class MigrationHost {
   _stateCache: WarpStateCachePort | null = null;
   /** The scan decodes commit messages only; it never reads a patch. */
   readonly _readPatch = vi.fn<(patchMeta: PatchCommitMessage) => Promise<Patch>>();
+  /** The scan reads the writer tips from one listing; it never asks the host for the writers. */
+  readonly discoverWriters = vi.fn<() => Promise<string[]>>();
 
   constructor(persistence: GitTimelineHistoryAdapter) {
     this._persistence = persistence;
   }
-
-  async discoverWriters(): Promise<string[]> {
-    return await listedWriterIds(this._persistence, GRAPH);
-  }
 }
-
-type Repository = Readonly<{
-  directory: string;
-  plumbing: Awaited<ReturnType<typeof Plumbing.createDefault>>;
-  history: GitTimelineHistoryAdapter;
-}>;
 
 /** One writer and the message of the commit its ref points at. */
 type Tip = readonly [writer: string, message: string];
 
-const repositories: Repository[] = [];
+/** One ref and the message of the commit it points at. */
+type RefCommit = readonly [ref: string, message: string];
+
+const repositories: GitRepoFixture[] = [];
 
 afterEach(async () => {
   for (const repository of repositories.splice(0)) {
-    await repository.history.close();
-    await rm(repository.directory, { recursive: true, force: true });
+    await repository.cleanup();
   }
 });
 
@@ -112,26 +104,27 @@ function currentTips(writers: number): Tip[] {
   return Array.from({ length: writers }, (_unused, index): Tip => [writerId(index), patchOf(writerId(index), 2)]);
 }
 
-/** A repository whose writer refs of {@link GRAPH} point at one new root commit each, created with one `fast-import`. */
-async function repositoryOf(tips: readonly Tip[]): Promise<Repository> {
-  const directory = await mkdtemp(join(tmpdir(), 'schema-scan-batched-'));
-  const plumbing = await Plumbing.createDefault({ cwd: directory });
-  await plumbing.execute({ args: ['init', '--quiet'] });
-  const repository = { directory, plumbing, history: new GitTimelineHistoryAdapter({ plumbing }) };
+/**
+ * A repository whose writer refs of {@link GRAPH} point at one new root commit each. `elsewhere`
+ * names other refs the same way. One `fast-import` creates every commit and ref.
+ */
+async function repositoryOf(tips: readonly Tip[], elsewhere: readonly RefCommit[] = []): Promise<GitRepoFixture> {
+  const repository = await createGitRepo('schema-scan-batched');
   repositories.push(repository);
-  const commits = tips.map(([writer, message]) => [
-    `commit ${buildWriterRef(GRAPH, writer)}`,
+  const refCommits = [...tips.map(([writer, message]): RefCommit => [buildWriterRef(GRAPH, writer), message]), ...elsewhere];
+  const commits = refCommits.map(([ref, message]) => [
+    `commit ${ref}`,
     'committer Fixture <fixture@example.invalid> 1700000000 +0000',
     `data ${textEncode(message).byteLength}`,
     `${message}\n`,
   ].join('\n'));
-  await plumbing.execute({ args: ['fast-import', '--quiet', '--done'], input: `${commits.join('')}done\n` });
+  await repository.plumbing.execute({ args: ['fast-import', '--quiet', '--done'], input: `${commits.join('')}done\n` });
   return repository;
 }
 
 /** Writes a loose ref file directly, for refs that `update-ref` refuses to create. */
-async function writeLooseRef(repository: Repository, ref: string, content: string): Promise<void> {
-  const path = join(repository.directory, '.git', ref);
+async function writeLooseRef(repository: GitRepoFixture, ref: string, content: string): Promise<void> {
+  const path = join(repository.tempDir, '.git', ref);
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, `${content}\n`);
 }
@@ -158,12 +151,12 @@ async function outcomeOf(scan: () => Promise<boolean>): Promise<Outcome> {
 }
 
 /** The outcome of the controller's scan and of the per-writer scan over the same repository. */
-async function bothOutcomes(repository: Repository): Promise<{ batched: Outcome; perWriter: Outcome }> {
-  const controller = new CheckpointController(new MigrationHost(repository.history));
+async function bothOutcomes(repository: GitRepoFixture): Promise<{ batched: Outcome; perWriter: Outcome }> {
+  const controller = new CheckpointController(new MigrationHost(repository.persistence));
   return {
     batched: await outcomeOf(async () => await controller._hasSchema1Patches()),
     perWriter: await outcomeOf(
-      async () => await perWriterSchema1Scan(repository.history, GRAPH, DEFAULT_COMMIT_MESSAGE_CODEC),
+      async () => await perWriterSchema1Scan(repository.persistence, GRAPH, DEFAULT_COMMIT_MESSAGE_CODEC),
     ),
   };
 }
@@ -173,7 +166,7 @@ describe('CheckpointController._hasSchema1Patches spawn-count law (#1228)', () =
     const processes: number[] = [];
     for (const writers of [10, 1_000]) {
       const repository = await repositoryOf(currentTips(writers));
-      const host = new MigrationHost(repository.history);
+      const host = new MigrationHost(repository.persistence);
       const controller = new CheckpointController(host);
       let answer = true;
 
@@ -182,11 +175,25 @@ describe('CheckpointController._hasSchema1Patches spawn-count law (#1228)', () =
       }));
 
       expect(answer).toBe(false);
-      expect(await repository.history.listRefs(buildWritersPrefix(GRAPH))).toHaveLength(writers);
+      expect(await repository.persistence.listRefs(buildWritersPrefix(GRAPH))).toHaveLength(writers);
       expect(host._readPatch).not.toHaveBeenCalled();
+      expect(host.discoverWriters).not.toHaveBeenCalled();
     }
 
     expect(processes).toEqual([2, 2]);
+  });
+
+  it('starts one Git process for a graph with no writers', async () => {
+    const repository = await repositoryOf([]);
+    const controller = new CheckpointController(new MigrationHost(repository.persistence));
+    let answer = true;
+
+    const processes = await gitProcesses(async () => {
+      answer = await controller._hasSchema1Patches();
+    });
+
+    expect(answer).toBe(false);
+    expect(processes).toBe(1);
   });
 });
 
@@ -215,17 +222,15 @@ describe('CheckpointController._hasSchema1Patches against the per-writer scan it
   });
 
   it('reads only the writer tips of its own graph, and does not take a tip that is not a patch for one', async () => {
-    const repository = await repositoryOf([[writerId(0), encodeAnchorMessage({ graph: GRAPH })], ...currentTips(3).slice(1)]);
-    const retired = await repository.history.commitNode({ message: patchOf('carol', 1) });
-    await repository.plumbing.execute({
-      args: ['update-ref', '--stdin'],
-      input: [
-        `create ${buildWriterRef('events-archive', 'carol')} ${retired}`,
-        `create ${buildCheckpointRef(GRAPH)} ${retired}`,
-        `create ${buildWritersPrefix(GRAPH)}nested/deep ${retired}`,
-        '',
-      ].join('\n'),
-    });
+    const retired = patchOf('carol', 1);
+    const repository = await repositoryOf(
+      [[writerId(0), encodeAnchorMessage({ graph: GRAPH })], ...currentTips(3).slice(1)],
+      [
+        [buildWriterRef('events-archive', 'carol'), retired],
+        [buildCheckpointRef(GRAPH), retired],
+        [`${buildWritersPrefix(GRAPH)}nested/deep`, retired],
+      ],
+    );
 
     const { batched, perWriter } = await bothOutcomes(repository);
 
@@ -234,19 +239,16 @@ describe('CheckpointController._hasSchema1Patches against the per-writer scan it
   });
 
   it('answers once for two writers that share one tip', async () => {
-    const repository = await repositoryOf(currentTips(2));
-    const retired = await repository.history.commitNode({ message: patchOf('shared', 1) });
+    const repository = await repositoryOf([...currentTips(2), ['writer-8000', patchOf('shared', 1)]]);
+    const retired = await repository.persistence.readRef(buildWriterRef(GRAPH, 'writer-8000'));
     await repository.plumbing.execute({
       args: ['update-ref', '--stdin'],
-      input: [
-        `create ${buildWriterRef(GRAPH, 'writer-8000')} ${retired}`,
-        `create ${buildWriterRef(GRAPH, 'writer-9000')} ${retired}`,
-        '',
-      ].join('\n'),
+      input: `create ${buildWriterRef(GRAPH, 'writer-9000')} ${retired ?? ''}\n`,
     });
 
     const { batched, perWriter } = await bothOutcomes(repository);
 
+    expect(await repository.persistence.readRef(buildWriterRef(GRAPH, 'writer-9000'))).toBe(retired);
     expect(batched).toEqual(perWriter);
     expect(batched).toEqual({ answer: true });
   });
@@ -273,7 +275,7 @@ describe('CheckpointController._hasSchema1Patches against the per-writer scan it
 
   it('raises the same error for a tip that is not a commit', async () => {
     const repository = await repositoryOf(currentTips(2));
-    const blob = await repository.history.writeBlob('not a commit');
+    const blob = await repository.persistence.writeBlob('not a commit');
     await writeLooseRef(repository, buildWriterRef(GRAPH, writerId(1)), blob);
 
     const { batched, perWriter } = await bothOutcomes(repository);

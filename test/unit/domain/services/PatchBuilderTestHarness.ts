@@ -13,7 +13,7 @@ import AssetStoragePort, {
   type AssetWriteOptions,
   type StagedAsset,
 } from '../../../../src/ports/AssetStoragePort.ts';
-import type { CommitLogChunk } from '../../../../src/ports/CommitPort.ts';
+import type { CommitLogChunk, NodeInfo } from '../../../../src/ports/CommitPort.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import PatchJournalPort, {
   type AppendPatchRequest,
@@ -23,6 +23,7 @@ import type { PatchCommitMessage } from '../../../../src/ports/CommitMessageCode
 import type { RefTargetsOptions } from '../../../../src/ports/RefPort.ts';
 import { collectAsyncIterable } from '../../../../src/domain/utils/streamUtils.ts';
 import listedRefTargets from '../../../helpers/listedRefTargets.ts';
+import nodeInfosOf from '../../../helpers/nodeInfosOf.ts';
 import { testRetentionWitness } from '../../../helpers/storageRetention.ts';
 
 type PatchBuilderOptions = ConstructorParameters<typeof PatchBuilder>[0];
@@ -47,6 +48,7 @@ export type PatchBuilderMockPersistence = PatchBuilderPersistence & {
     date: string;
     parents: string[];
   }>>;
+  getNodeInfos: Mock<(shas: readonly string[]) => Promise<ReadonlyMap<string, NodeInfo>>>;
   logNodes: Mock<(options: { ref: string; limit?: number; format?: string }) => Promise<string>>;
   logNodesStream: Mock<(
     options: { ref: string; limit?: number; format?: string },
@@ -87,6 +89,10 @@ export function createPatchBuilderMockPersistence(
       date: '',
       parents: [],
     })),
+    // The batched read answers what this double's own `getNodeInfo` answers for each id (#1228).
+    getNodeInfos: vi.fn(async (
+      shas: readonly string[],
+    ): Promise<ReadonlyMap<string, NodeInfo>> => await nodeInfosOf(persistence, shas)),
     logNodes: vi.fn(async (_options: {
       ref: string;
       limit?: number;
