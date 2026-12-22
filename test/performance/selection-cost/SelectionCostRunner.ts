@@ -44,8 +44,12 @@ export function costCategory(record: ConeRecord): string {
   throw new RangeError('selection record has neither an index nor a directory address');
 }
 
+/** A selection directory root. An edge posting node also has an address, and it is not a directory root. */
 function isRoot(record: ConeRecord): boolean {
-  return 'address' in record ? record.address.path === '' : record.constructor.name === 'SelectionDirectoryRoot';
+  if ('address' in record) {
+    return 'order' in record.address && record.address.path === '';
+  }
+  return record.constructor.name === 'SelectionDirectoryRoot';
 }
 
 /**
