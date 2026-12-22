@@ -376,4 +376,31 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
     expect(inspected).not.toBeInstanceOf(ConeObstruction);
     expect(patchAtSpy).not.toHaveBeenCalled();
   });
+
+  // Oracle: bob's base tip has Lamport 5 but clock 1. A legacy context may name that Lamport, so the
+  // tip answers it. A patch with an observed frontier names a clock, so only the full chain can answer.
+  it.each([
+    { form: 'a legacy context counter by the tip Lamport', observed: false, walks: 0, exact: false },
+    { form: 'an observed-frontier counter by the clock alone', observed: true, walks: 1, exact: true },
+  ])('answers $form (#1512)', async ({ observed, walks, exact }) => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    pushPatch(feed, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n1', new Dot('bob', 1))] }));
+    const tip = pushPatch(feed, new Patch({ writer: 'bob', lamport: 5, context: { bob: 1 }, ops: [new NodePropSet('n1', 'k', 'v')] }));
+    const stored = await seedStoredHead(store, feed);
+    const walkSpy = vi.spyOn(feed, 'visitNewestFirst');
+    const frontier = new ObservedWriteFrontier(LANE, [ObservedWriterHead.fromEntry('bob', tip.sha, tip)]);
+
+    const inspected = await inspectReferencedBaseClocks({ lane: LANE, store, meteredFeed: feed }, {
+      baseFrontier: stored.basis.frontier, root: stored.basis.root, dotMembership: ExactDotMembershipWitness.unwitnessed(),
+      entries: [new PatchEntry({ sha: 'c'.repeat(40), patch: new Patch({
+        writer: 'carol', lamport: 6, context: { bob: 5 }, ops: [], ...(observed ? { observedFrontier: frontier } : {}),
+      }) })],
+    });
+
+    if (inspected instanceof ConeObstruction) { throw new Error('expected an inspection'); }
+    expect(walkSpy).toHaveBeenCalledTimes(walks);
+    expect(inspected.clocks.get('bob')).toBe(1);
+    expect(inspected.inspectedWriters.has('bob')).toBe(exact);
+  });
 });
