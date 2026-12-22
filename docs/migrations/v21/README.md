@@ -96,13 +96,16 @@ v21.0.0 Coordinates are backed by frontier anchors ([PR #1205](https://github.co
 
 ## API changes
 
-v21 removes the v20 write, strand and settlement capabilities of `Runtime` and `Lane` ([#1054](https://github.com/git-stunts/git-warp/issues/1054)). Writes go through `Warp`. Until [#1052](https://github.com/git-stunts/git-warp/issues/1052) adds the Optic read, reads keep `Runtime.open()`, `runtime.lane()`, `Lane.observe()`, the legacy `Optic` read, and `close()`.
+v21 removes the v20 write, strand and settlement capabilities of `Runtime` and `Lane` ([#1054](https://github.com/git-stunts/git-warp/issues/1054)). Open a `Warp` for the graph. Choose a writer for writes and an observer and purpose for reads. A fresh reader can reopen the same graph after the writer closes and read the committed property through an observer-bound Optic. The root package no longer exports the `ObservationReceipt` type name. For an observer-bound Optic read, use `OpticReceipt`. For a read that still goes through `Lane.observe()`, use the root type `Receipt`, which names the same receipt, or let TypeScript infer it. `Runtime.open()`, `runtime.lane()` and `Lane.observe()` stay until the last pull request of [#1052](https://github.com/git-stunts/git-warp/issues/1052) removes them.
+
+See the [Optic reads guide](https://github.com/git-stunts/git-warp/blob/3e377f69948d278cd571a4c507895a95c0a0cab3/docs/topics/optic-reads.md#read-a-property-through-warp) for an observer-bound read and its terminal receipt.
 
 | v20 | v21 |
 | --- | --- |
 | `lane.write(intent)` | `warp.as(writer).execute(intent)` |
 | `lane.stageContent(text)` | `warp.as(writer).stage(text)` (text only) |
-| `lane.name` | The graph name you passed to `runtime.lane()` |
+| `lane.name` | The graph name you pass to `WarpAddress.of(storage, graphName)` |
+| `Lane.observe()` for a property | `Optic(warp.forObserver(observer)).forPurpose(purpose).node(subject).prop(key).read()` |
 | `lane.writer`, `runtime.writer` | The writer identity you pass to `warp.as(writer)` |
 | `lane.kind`, `lane.descriptor`, `lane.reference` | Removed; no direct replacement |
 | `Runtime.fork`, `Runtime.strand` | Removed; #1053 adds Coordinate-derived strands |
@@ -131,9 +134,19 @@ An Optic read settles to one receipt class per terminal status ([#1052](https://
 
 `status` stays on each receipt as a display name.
 
-An `OpticObservation` yields one of three `OpticAnswer` classes. Node and property questions yield `OpticReading`, edge questions yield `OpticEdgeReading`, and content questions on either owner yield `OpticContentReading`. If your handler treats every answer after the `OpticReading` branch as an edge, add an explicit `instanceof OpticEdgeReading` branch and handle the content arm. This includes handlers for an unchanged query whose return type is the shared answer union.
+An `OpticObservation` yields answers according to the question. Use `instanceof` when one handler consumes different questions.
 
-A `WarpAccessPort` that reads `request.subject` must accept `null`: an edge question names its edge in `request.edge` and has no subject.
+| Question | Answer |
+| --- | --- |
+| Node or property | `OpticReading` |
+| Edge | `OpticEdgeReading` |
+| Node or edge content | `OpticContentReading` |
+| Paged entity inventory (`entities()`) | `EntityAdmission` |
+| Structural observer fold | `FoldReading` |
+
+To retain a read, call `withCoordinate()` before `read()`. Check the terminal receipt before using its coordinate. For a paged question, follow the continuation until the final page.
+
+A `WarpAccessPort` that reads `request.subject` must handle a null subject. An edge question names its edge in `request.edge`. An entity inventory or structural fold requests graph-wide access and names no individual subject.
 
 ### Write attempt recovery
 
