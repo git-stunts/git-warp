@@ -276,6 +276,8 @@ _Table 9a. The four posting lists that hold one edge. The subject node of a list
 
 **Whole-basis witness.** The `witness` blob ([#1501](https://github.com/git-stunts/git-warp/issues/1501)) does not cover the posting family. The witness summarizes clocks, dot watermarks and unresolved claims. A posting record adds no dot and no claim: it is a function of the edge records, which the witness already covers.
 
+**Write cost.** The selection-cost ledger measured the lists at `7a498b148` against the merge base `821199547` (`scripts/RunSelectionCostLedger.sh`). Every representative workload passes the stop rule of +10% net bytes per write: F1 +6.96% (6,772.3 to 7,243.5), `history-8w` +6.33% (3,681.6 to 3,914.7), `margins` +9.45% (5,365.4 to 5,872.3) and `edge-upsert` +4.04% (4,229.8 to 4,400.8). The posting records are the whole difference: 471.2, 233.2, 506.9 and 171.0 bytes per write. The directory and index block bytes do not change. `margins` has 0.55 points of headroom, so a change that adds bytes to a write on that workload must be measured before it lands. The hub diagnostics: `hub-successive-newcomers` +12.88% (1,410.9 posting bytes per write), `hub-newcomer-legal` +5.03%, `hub-first-writer` +4.85% and `hub-existing-writer` +0.07%. A re-add of a listed edge rewrites no posting record. Mean write latency in memory rose from 0.551 to 0.826 ms on F1 and from 0.475 to 0.703 ms on `margins`.
+
 ## Refusals
 
 Every refusal is a typed `WarpError`. The codes this contract owns are `RetainedGraphError` codes. The rows marked with another class come from the layers below. Table 10 lists them.
