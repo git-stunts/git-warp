@@ -380,7 +380,10 @@ jobs:
   # The one unit-suite run: every unit test, with coverage, in 4 shards of one
   # instrumented worker each (the #939 bound). Each shard writes a Vitest blob
   # report; coverage-threshold merges the 4 reports, refuses an incomplete shard
-  # or file set, and applies the threshold to the merged report (#1327).
+  # or file set, and applies the threshold to the merged report (#1327). The
+  # shards are planned from measured file durations
+  # (scripts/test-shards/CoverageTestWeights.ts), so they take about the same
+  # time: coverage-threshold waits for the slowest one.
   coverage-shard:
     needs: changes
     if: ${{ needs.changes.outputs.mode != 'docs' }}
