@@ -13,6 +13,13 @@ permissions:
 
 # A new push to a pull request cancels that pull request's older run. Pushes to
 # main, tags, and merge-queue runs are never cancelled.
+#
+# The new run waits in this group until the cancelled run has ended, and a
+# cancelled run ends only when no job of it still has to run. So no job here
+# uses `always()`: such a job runs in a cancelled run too, after it has waited
+# for a runner. The aggregate jobs use `!cancelled()`. They still run, and fail,
+# when a job they need failed or was skipped. In a cancelled run they end at
+# once with the conclusion `cancelled`, which never passes a required check.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -232,7 +239,8 @@ jobs:
       - type-firewall-static
       - type-firewall-path-hygiene
       - type-firewall-docker
-    if: ${{ always() }}
+    # Runs after a failed or skipped firewall job too, so the required check fails.
+    if: ${{ !cancelled() }}
     steps:
       - name: 'IRONCLAD M9 aggregate gate'
         run: |
@@ -330,7 +338,8 @@ jobs:
   test-node:
     name: test-node (22)
     needs: [changes, test-integration, test-convergence, test-attachment-bats, test-docs-units]
-    if: ${{ always() }}
+    # Runs after a failed or skipped lane too, so the required check fails.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require every planned Node test lane to pass
