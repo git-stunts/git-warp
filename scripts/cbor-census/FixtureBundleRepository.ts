@@ -45,13 +45,6 @@ export default class FixtureBundleRepository {
     return new Uint8Array(git(this.repository, ['cat-file', 'blob', oid]));
   }
 
-  /** The bytes that the restored repository occupies on disk. */
-  sizeBytes(): number {
-    const sizes = git(this.repository, ['count-objects', '-v']).toString('utf8');
-    const kib = [...sizes.matchAll(/^(?:size|size-pack): (\d+)$/gmu)].reduce((sum, match) => sum + Number(match[1]), 0);
-    return kib * 1024;
-  }
-
   dispose(): void {
     rmSync(this.repository, { recursive: true, force: true });
   }
