@@ -46,7 +46,6 @@ export interface SyncHost {
     state: WarpState,
     options: MaterializedStateUpdateOptions,
   ) => Promise<object>;
-  discoverWriters: () => Promise<string[]>;
   _createSyncTrustGate?: (
     trust: { mode?: 'off' | 'log-only' | 'enforce'; pin?: string | null } | undefined | null,
     ) => SyncTrustGate | null;

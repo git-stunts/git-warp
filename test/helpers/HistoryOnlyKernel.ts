@@ -1,6 +1,6 @@
 import GraphPersistencePort from '../../src/ports/GraphPersistencePort.ts';
 import type { CommitNodeOptions, LogNodesOptions } from '../../src/ports/CommitPort.ts';
-import type { ListRefsOptions } from '../../src/ports/RefPort.ts';
+import type { ListRefsOptions, RefTargetsOptions } from '../../src/ports/RefPort.ts';
 import type InMemoryGraphAdapter from './InMemoryGraphAdapter.ts';
 
 /** The same history authority exposed through its commit/ref capabilities only. */
@@ -19,6 +19,7 @@ export default class HistoryOnlyKernel extends GraphPersistencePort {
   override readRef(ref: string) { return this.#history.readRef(ref); }
   override deleteRef(ref: string) { return this.#history.deleteRef(ref); }
   override listRefs(prefix: string, options?: ListRefsOptions) { return this.#history.listRefs(prefix, options); }
+  override readRefTargets(prefix: string, options?: RefTargetsOptions) { return this.#history.readRefTargets(prefix, options); }
   override compareAndSwapRef(ref: string, oid: string, expected: string | null) {
     return this.#history.compareAndSwapRef(ref, oid, expected);
   }

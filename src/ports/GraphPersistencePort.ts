@@ -6,7 +6,7 @@ import type {
   NodeInfo,
   PingResult,
 } from './CommitPort.ts';
-import type { ListRefsOptions } from './RefPort.ts';
+import type { ListRefsOptions, RefTargetsOptions } from './RefPort.ts';
 
 /**
  * Abstract port for graph persistence operations.
@@ -68,6 +68,9 @@ export default abstract class GraphPersistencePort {
    * When `limit` is omitted or 0, all matching refs are returned.
    */
   abstract listRefs(_prefix: string, _options?: ListRefsOptions): Promise<string[]>;
+
+  /** Reads every ref under a prefix with the OID it points to, as one listing: ref name → OID (#1228). */
+  abstract readRefTargets(_prefix: string, _options?: RefTargetsOptions): Promise<ReadonlyMap<string, string>>;
 
   /**
    * Atomically updates a ref using compare-and-swap semantics.

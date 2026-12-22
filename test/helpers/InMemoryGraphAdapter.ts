@@ -5,7 +5,7 @@
  * but stores all data in Maps. Designed for fast unit/integration tests.
  */
 import type { CommitLogChunk, CommitNodeOptions, LogNodesOptions, NodeInfo, PingResult } from '../../src/ports/CommitPort.ts';
-import type { ListRefsOptions } from '../../src/ports/RefPort.ts';
+import type { ListRefsOptions, RefTargetsOptions } from '../../src/ports/RefPort.ts';
 import GraphPersistencePort from '../../src/ports/GraphPersistencePort.ts';
 import WarpStream from '../../src/domain/stream/WarpStream.ts';
 import PersistenceError from '../../src/domain/errors/PersistenceError.ts';
@@ -369,7 +369,7 @@ export default class InMemoryGraphAdapter extends GraphPersistencePort {
   /** Every ref under `prefix` with its target, as one listing (the cone feed reads tips this way). */
   async readRefTargets(
     prefix: string,
-    options?: Readonly<{ readonly maxEntries?: number }>,
+    options?: RefTargetsOptions,
   ): Promise<ReadonlyMap<string, string>> {
     validateRef(prefix);
     const targets = new Map<string, string>();

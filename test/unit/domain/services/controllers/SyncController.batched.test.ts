@@ -13,7 +13,7 @@ import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCr
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import { gitProcesses } from '../../../../helpers/GitProcessCount.ts';
 import ManualClock from '../../../../helpers/ManualClock.ts';
-import perWriterFrontierLoop, { listedWriterIds } from '../../../../helpers/PerWriterFrontierLoop.ts';
+import perWriterFrontierLoop from '../../../../helpers/PerWriterFrontierLoop.ts';
 import SequenceRandomPort from '../../../../helpers/SequenceRandomPort.ts';
 
 /**
@@ -58,11 +58,6 @@ class FrontierHost implements SyncHost {
 
   _setMaterializedState(): Promise<object> {
     return Promise.reject(new Error('reading the frontier never replaces the state'));
-  }
-
-  /** As the runtime lists writers: one listing of ref names, parsed and sorted. */
-  async discoverWriters(): Promise<string[]> {
-    return await listedWriterIds(this._persistence, this._graphName);
   }
 }
 

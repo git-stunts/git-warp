@@ -24,7 +24,7 @@ const MOCK_OID = 'a'.repeat(40);
 
 export function createMockPersistence(overrides: Partial<MockPersistence> = {}): MockPersistence {
   const refs = new Map<string, string>();
-  return {
+  const persistence: MockPersistence = {
     readRef: vi.fn<WarpKernelPort['readRef']>(async (ref) => refs.get(ref) ?? null),
     updateRef: vi.fn<WarpKernelPort['updateRef']>(async (ref, oid) => {
       refs.set(ref, oid);
@@ -33,6 +33,21 @@ export function createMockPersistence(overrides: Partial<MockPersistence> = {}):
       refs.delete(ref);
     }),
     listRefs: vi.fn<WarpKernelPort['listRefs']>().mockResolvedValue([]),
+    // The one listing answers what this double's own `listRefs` and `readRef` answer, so a test
+    // that scripts those two also scripts this read, and the three never disagree.
+    readRefTargets: vi.fn<WarpKernelPort['readRefTargets']>(async (prefix, options) => {
+      const targets = new Map<string, string>();
+      for (const ref of await persistence.listRefs(prefix)) {
+        if (options?.maxEntries !== undefined && targets.size >= options.maxEntries) {
+          break;
+        }
+        const target = await persistence.readRef(ref);
+        if (target !== null) {
+          targets.set(ref, target);
+        }
+      }
+      return targets;
+    }),
     compareAndSwapRef: vi.fn<WarpKernelPort['compareAndSwapRef']>(async (ref, newOid, expectedOid) => {
       const actualOid = refs.get(ref) ?? null;
       if (actualOid !== expectedOid) {
@@ -57,6 +72,7 @@ export function createMockPersistence(overrides: Partial<MockPersistence> = {}):
     ping: vi.fn<WarpKernelPort['ping']>().mockResolvedValue({ ok: true, latencyMs: 0 }),
     ...overrides,
   };
+  return persistence;
 }
 
 // ---------------------------------------------------------------------------

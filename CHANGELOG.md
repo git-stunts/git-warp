@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enforced stateless add-dot writer ownership (`E_PATCH_FOREIGN_ADD_DOT`) across persisted-patch hydration and both sync ingress modes (including envelope/payload writer equality `E_PATCH_WRITER_MISMATCH`), while preserving valid gapped counters and cross-writer removes ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
 - Gated live cone, retained-ring, strand, checkpoint, materialization, and snapshot-cache restoration on `DERIVED_BASIS_ADMISSION_EPOCH = 'add-dot-ownership/1'` (`E_DERIVED_BASIS_REBUILD_REQUIRED`) and added portable archive-first single-ref CAS checkpoint rebuild publication without writer-namespace locks ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
 
+### Performance
+
+- The writer frontier is read with one Git process, whatever the number of writers. `getFrontier` listed the writer refs and then read each ref: one `git for-each-ref` and one `git rev-parse` for each writer, which is 11 Git processes at 10 writers and 1,001 at 1,000 writers. It now reads every writer tip from one `git for-each-ref`, which is 1 process at both sizes. Materialization, `status`, `hasFrontierChanged`, and sync requests and responses read the frontier this way. The answer is the same: the same writers, the same tips, in sorted writer id order. The internal `RefPort` and `GraphPersistencePort` gain `readRefTargets(prefix, options?)`, which the Git history adapter already had, and `readWriterTips` turns that listing into writer tips. This is the first of the per-writer read loops of [#1228](https://github.com/git-stunts/git-warp/issues/1228).
+
 ### Content reads
 
 Optic reads node and edge content metadata. Each attachment stream checks current permission for the captured content identity before accessing storage.

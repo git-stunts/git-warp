@@ -237,6 +237,8 @@ The public API stays storage-neutral. Workspace-scoped ingestion exposes bounded
 
 git-warp does not expose a Git object optimization API. Its materialization and checkpoint adapters submit bounded artifact streams to git-cas and retain the returned handles. WARP refs and causal history remain behind the history adapter; immutable pages, bundles, snapshots, and caches remain behind git-cas.
 
+Ref reads follow the same rule as object reads: do not pay the process floor once for each item. A caller that needs the tip of every writer asks the history adapter for one listing (`RefPort.readRefTargets`, one `git for-each-ref`) and does not read one ref at a time. The runtime reads the writer frontier this way, so that read starts one Git process at 10 writers and at 1,000 writers; before [#1228](https://github.com/git-stunts/git-warp/issues/1228) it started 11 and 1,001.
+
 The raw tree-record parser belongs inside the git-cas Git adapter. Parsing Git's stable tree object framing is not an object database implementation. Hashing, compression, deltas, pack indexes, alternates, object formats, refs, and GC stay owned by Git.
 
 ## Executed rollout sequence

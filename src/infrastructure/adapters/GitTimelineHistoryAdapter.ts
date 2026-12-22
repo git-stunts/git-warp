@@ -13,7 +13,7 @@ import type {
   NodeInfo,
   PingResult,
 } from '../../ports/CommitPort.ts';
-import type { ListRefsOptions } from '../../ports/RefPort.ts';
+import type { ListRefsOptions, RefTargetsOptions } from '../../ports/RefPort.ts';
 import type TreeEntryLimit from '../../domain/tree/TreeEntryLimit.ts';
 import type TreeEntryPath from '../../domain/tree/TreeEntryPath.ts';
 import type TreeEntryPrefixBatch from '../../domain/tree/TreeEntryPrefixBatch.ts';
@@ -420,7 +420,7 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
   /** Every ref under `prefix` with the object it points at, from one `for-each-ref`, optionally bounded (#1484). */
   async readRefTargets(
     prefix: string,
-    options?: Readonly<{ readonly maxEntries?: number }>,
+    options?: RefTargetsOptions,
   ): Promise<ReadonlyMap<string, string>> {
     validateRef(prefix);
     const maxEntries = validateRefListingMaxEntries(options?.maxEntries);
