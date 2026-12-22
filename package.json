@@ -110,6 +110,7 @@
     "lint:determinism": "node scripts/ban-nondeterminism.ts",
     "lint:source-size": "node scripts/source-size-gate.ts",
     "lint:source-reachability": "node scripts/source-reachability/check-source-reachability.ts",
+    "lint:source-owners": "node scripts/source-reachability/check-source-owners.ts",
     "lint:source-backed-reference": "node scripts/check-source-backed-reference.ts",
     "lint:source-version-names": "node scripts/source-version-name-policy.ts",
     "lint:machine-paths": "node scripts/check-machine-local-paths.ts",
