@@ -37,6 +37,17 @@ describe('Docker test image layer cache', () => {
     expect(runner).toContain(`compose+=(--file "$ROOT/${WRITE_OVERRIDE}")`);
   });
 
+  // Oracle: #1227 asks the CI log to show whether the tool download step came
+  // from the cache. Compose prints only "Building" and "Built" unless the build
+  // progress is plain, so the cached CI build must print plain progress.
+  it('prints plain build progress for the cached CI build, so the log shows each cached step', () => {
+    const runner = repositoryText('scripts/RunDockerTestContainer.sh');
+
+    expect(runner).toMatch(
+      /compose=\(docker compose --progress plain --project-name "\$project" --file "\$ROOT\/docker\/docker-compose\.yml"\)/u,
+    );
+  });
+
   it('sets up Buildx and the cache runtime in every CI job that asks for the cache', () => {
     const workflow = repositoryText('.github/workflows/ci.yml');
     const jobs = workflow.split(/^ {2}(?=[a-z0-9-]+:\n)/mu).filter((job) => job.includes("GIT_WARP_DOCKER_GHA_CACHE: '1'"));
