@@ -40,9 +40,11 @@ describe('allowance owner issue states', () => {
     const source = new TableSource(new Map<number, OwnerIssueState | OwnerLookupFailure>([[814, OPEN_814], [819, CLOSED_819], [1052, OPEN_1052]]));
     const report = checkAllowanceOwners(ROWS, source);
     expect(report.violations).toEqual([
-      'CLOSED owner #819 for allowance src/b.ts: connect the file, delete it, or move the row to an open owner',
-      'CLOSED owner #819 for allowance src/d.ts: connect the file, delete it, or move the row to an open owner',
+      'CLOSED owner #819 for allowance src/b.ts: connect the file, or delete it and its allowance',
+      'CLOSED owner #819 for allowance src/d.ts: connect the file, or delete it and its allowance',
     ]);
+    // Gate 4j refuses an owner change as a NEW allowance, so no remedy may suggest one.
+    expect(report.violations.join('\n')).not.toMatch(/owner change|open owner|move the row/u);
     expect(report.passed).toBe(false);
   });
 
