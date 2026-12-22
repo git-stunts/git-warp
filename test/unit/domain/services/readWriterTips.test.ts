@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import readWriterTips from '../../../../src/domain/services/readWriterTips.ts';
 import { buildCheckpointRef, buildWriterRef, buildWritersPrefix } from '../../../../src/domain/utils/RefLayout.ts';
+import HistoryOnlyKernel from '../../../helpers/HistoryOnlyKernel.ts';
 import InMemoryGraphAdapter from '../../../helpers/InMemoryGraphAdapter.ts';
 import perWriterFrontierLoop from '../../../helpers/PerWriterFrontierLoop.ts';
 
@@ -130,6 +131,15 @@ describe('readWriterTips', () => {
 
       expect([...tips]).toEqual([...await perWriterFrontierLoop(adapter, GRAPH)]);
       expect(tips.size).toBe(writers);
+    });
+
+    it('answers the same entries through a kernel that exposes only commits and refs', async () => {
+      const kernel = new HistoryOnlyKernel(await adapterWith([[writer('zed'), TIP_A], [writer('alice'), TIP_B]]));
+
+      const tips = await readWriterTips(kernel, GRAPH);
+
+      expect([...tips]).toEqual([...await perWriterFrontierLoop(kernel, GRAPH)]);
+      expect([...tips]).toEqual([['alice', TIP_B], ['zed', TIP_A]]);
     });
   });
 });

@@ -1,12 +1,11 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import Plumbing from '@git-stunts/plumbing';
 import SyncController from '../../../../../src/domain/services/controllers/SyncController.ts';
 import type { SyncHost } from '../../../../../src/domain/services/controllers/SyncControllerTypes.ts';
 import type { WarpState } from '../../../../../src/domain/services/JoinReducer.ts';
-import type SnapshotWarpState from '../../../../../src/domain/services/snapshot/SnapshotWarpState.ts';
 import { buildCheckpointRef, buildWriterRef, buildWritersPrefix } from '../../../../../src/domain/utils/RefLayout.ts';
 import GitTimelineHistoryAdapter from '../../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
@@ -48,16 +47,12 @@ class FrontierHost implements SyncHost {
   _patchesSinceCheckpoint = 0;
   _maxObservedLamport = 0;
 
+  /** Reading the frontier never materializes and never replaces the state; the count test checks both. */
+  readonly materialize = vi.fn<SyncHost['materialize']>();
+  readonly _setMaterializedState = vi.fn<SyncHost['_setMaterializedState']>();
+
   constructor(persistence: GitTimelineHistoryAdapter) {
     this._persistence = persistence;
-  }
-
-  materialize(): Promise<SnapshotWarpState> {
-    return Promise.reject(new Error('reading the frontier never materializes'));
-  }
-
-  _setMaterializedState(): Promise<object> {
-    return Promise.reject(new Error('reading the frontier never replaces the state'));
   }
 }
 
@@ -110,7 +105,8 @@ describe('SyncController.getFrontier spawn-count law (#1228)', () => {
     const processes: number[] = [];
     for (const writers of [10, 1_000]) {
       const repository = await repositoryOf(writers);
-      const controller = new SyncController(new FrontierHost(repository.history));
+      const host = new FrontierHost(repository.history);
+      const controller = new SyncController(host);
       let frontier = new Map<string, string>();
 
       processes.push(await gitProcesses(async () => {
@@ -118,6 +114,8 @@ describe('SyncController.getFrontier spawn-count law (#1228)', () => {
       }));
 
       expect(frontier.size).toBe(writers);
+      expect(host.materialize).not.toHaveBeenCalled();
+      expect(host._setMaterializedState).not.toHaveBeenCalled();
     }
 
     expect(processes).toEqual([1, 1]);

@@ -1,5 +1,5 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   CHAIN_LOG_FORMAT,
@@ -31,7 +31,6 @@ import type {
   NodeInfo,
   PingResult,
 } from '../../../../../src/ports/CommitPort.ts';
-import listedRefTargets from '../../../../helpers/listedRefTargets.ts';
 
 /**
  * Spawn-count law for patch-chain traversal.
@@ -262,10 +261,8 @@ class FakePersistence implements CorePersistence {
     return this.#writerRefs.map((writer) => `${prefix}${writer}`);
   }
 
-  /** The one listing that `listRefs` and `readRef` of this double answer together. */
-  async readRefTargets(prefix: string): Promise<ReadonlyMap<string, string>> {
-    return await listedRefTargets(this, prefix);
-  }
+  /** Patch discovery reads no ref listing, so this double scripts none. */
+  readonly readRefTargets = vi.fn<CorePersistence['readRefTargets']>();
 
   commitNode(_options: CommitNodeOptions): Promise<string> {
     throw new Error(UNIMPLEMENTED);

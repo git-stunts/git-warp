@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import PatchError from '../../../../src/domain/errors/PatchError.ts';
@@ -171,7 +171,7 @@ function unusedPersistence() {
     readRef: async () => null,
     deleteRef: async () => {},
     listRefs: async () => [],
-    readRefTargets: async () => new Map<string, string>(),
+    readRefTargets: vi.fn(),
     compareAndSwapRef: async () => {},
   };
 }
