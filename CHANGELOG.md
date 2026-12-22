@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The source reachability gate now fails when a row of `policy/unreachable-source-allowlist.txt` names a closed issue. CI gate 4k (`npm run lint:source-owners`) reads the state of each distinct owner issue one time through `gh api`. A failed lookup fails the gate and is reported as `NOT CHECKED`, so a run without network access never prints a pass ([#1517](https://github.com/git-stunts/git-warp/issues/1517)).
 - Counted add and remove transitions in `mergeDiffs` so a multi-patch materialize no longer leaves a removed node or edge alive in the incremental index ([#1199](https://github.com/git-stunts/git-warp/issues/1199)).
 - Enforced stateless add-dot writer ownership (`E_PATCH_FOREIGN_ADD_DOT`) across persisted-patch hydration and both sync ingress modes (including envelope/payload writer equality `E_PATCH_WRITER_MISMATCH`), while preserving valid gapped counters and cross-writer removes ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
 - Gated live cone, retained-ring, strand, checkpoint, materialization, and snapshot-cache restoration on `DERIVED_BASIS_ADMISSION_EPOCH = 'add-dot-ownership/1'` (`E_DERIVED_BASIS_REBUILD_REQUIRED`) and added portable archive-first single-ref CAS checkpoint rebuild publication without writer-namespace locks ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
