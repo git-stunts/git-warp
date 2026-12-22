@@ -39,7 +39,7 @@ export const INTEGRATION_TEST_WEIGHTS: ReadonlyMap<string, number> = new Map([
   ['test/integration/application/Warp.openOptions.integration.test.ts', 8],
   ['test/integration/application/Runtime.entityCapture.integration.test.ts', 8],
   ['test/integration/application/ConeIngest.cost.integration.test.ts', 8],
-  ['test/integration/application/Runtime.newcomerTodo.integration.test.ts', 7],
+  ['test/integration/application/Warp.newcomerTodo.integration.test.ts', 7],
   ['test/integration/application/Runtime.objectFormat.integration.test.ts', 6],
   ['test/integration/WarpGraph.integration.test.ts', 5],
   ['test/integration/application/Warp.openAccess.integration.test.ts', 5],
