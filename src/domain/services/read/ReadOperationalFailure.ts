@@ -87,14 +87,28 @@ function codeIn(error: WarpError, codes: ReadonlySet<string>): string | null {
   return codes.has(error.code) ? error.code : null;
 }
 
+/** Read hint code: this version refuses reads of owned graph references. */
+export const AWAIT_OWNED_REFERENCE_ADMISSION = 'await_owned_reference_admission';
+/** Read hint code: concurrent folds interrupted the read; a retry can complete it. */
+export const RETRY_READ = 'retry_read';
+
+const OWNED_REFERENCE_READ_HINTS: readonly RepairHint[] = Object.freeze([Object.freeze({
+  code: AWAIT_OWNED_REFERENCE_ADMISSION, message: 'This version cannot read owned graph references.',
+})]);
+const CONTENDED_READ_HINTS: readonly RepairHint[] = Object.freeze([Object.freeze({
+  code: RETRY_READ, message: 'Concurrent changes interrupted the read. Retry the read.',
+})]);
+const NO_READ_HINTS: readonly RepairHint[] = Object.freeze([]);
+
+/** Repair hints an observer can act on for a read that a cone obstruction ends (#1052). */
 export function readObstructionHints(obstruction: ConeObstruction): readonly RepairHint[] {
   if (obstruction instanceof ConeOwnedReferenceObstruction) {
-    return [{ code: 'await_owned_reference_admission', message: 'This version cannot read owned graph references.' }];
+    return OWNED_REFERENCE_READ_HINTS;
   }
   if (obstruction instanceof ConeContendedObstruction) {
-    return [{ code: 'retry_read', message: 'Concurrent changes interrupted the read. Retry the read.' }];
+    return CONTENDED_READ_HINTS;
   }
-  return [];
+  return NO_READ_HINTS;
 }
 
 /** Convert an operational failure at the storage call boundary and preserve all other thrown values. */

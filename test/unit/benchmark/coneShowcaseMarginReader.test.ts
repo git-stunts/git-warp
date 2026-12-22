@@ -6,6 +6,7 @@ import OpticReceipt from '../../../src/domain/api/OpticReceipt.ts';
 import OpticObservation from '../../../src/domain/api/OpticObservation.ts';
 import PageContinuation from '../../../src/domain/api/PageContinuation.ts';
 import MarginReader from '../../../benchmarks/cone-showcase/MarginReader.ts';
+import MarginReadError from '../../../benchmarks/cone-showcase/MarginReadError.ts';
 import { COMMENT_LABEL, MARGINS_LANE, THREAD_LABEL, WRITERS } from '../../../benchmarks/cone-showcase/MarginCorpus.ts';
 import { Margins, MarginsUnavailable } from '../../../benchmarks/cone-showcase/Margins.ts';
 import WitnessAccess from '../../../benchmarks/cone-showcase/WitnessAccess.ts';
@@ -86,7 +87,9 @@ it('stops before reading page 101 when the provider keeps issuing continuations'
         coverage: new PageSizeContinuedCoverage({ continuation: new PageContinuation(), pageSize: PageSize.of(1) }),
       }),
     )));
-    await expect(new MarginReader(warp).margins('d0')).rejects.toThrow('bounded margins page reserve is exhausted');
+    const exhausted = new MarginReader(warp).margins('d0');
+    await expect(exhausted).rejects.toThrow(MarginReadError);
+    await expect(exhausted).rejects.toThrow('bounded margins page reserve is exhausted');
     expect(pages).toHaveBeenCalledTimes(100);
   } finally {
     await warp.close();
@@ -120,6 +123,7 @@ it.each(pages)('handles a supplied neighbourhood stream with diagnostic $message
       assert(margins instanceof Margins);
       expect(margins.threads.size).toBe(0);
     } else {
+      await expect(result).rejects.toThrow(MarginReadError);
       await expect(result).rejects.toThrow(message);
     }
   } finally {

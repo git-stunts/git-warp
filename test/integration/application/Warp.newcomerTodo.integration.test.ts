@@ -28,6 +28,8 @@ import { intent } from '../../../advanced.ts';
 
 const LANE = 'todos';
 const TODO = 'todo';
+/** Inventory pages a listing may read before it fails; every case here needs far fewer. */
+const INVENTORY_PAGE_LIMIT = 100;
 const repositories: string[] = [];
 
 /** Read and write grants for the single-principal todo app. */
@@ -97,7 +99,7 @@ async function listTodoSubjects(query: OpticQuery, pageSize = PageSize.of(100)) 
   const inventory = query.entities().page(pageSize);
   let page = inventory;
   const subjects: string[] = [];
-  for (;;) {
+  for (let pages = 0; pages < INVENTORY_PAGE_LIMIT; pages++) {
     const observation = await page.read();
     for await (const entry of observation) {
       assert(entry instanceof EntityAdmission, 'expected an entity admission');
@@ -109,6 +111,7 @@ async function listTodoSubjects(query: OpticQuery, pageSize = PageSize.of(100)) 
     }
     page = inventory.resume(receipt.coverage.continuation);
   }
+  throw new RangeError(`the todo inventory did not finish within ${String(INVENTORY_PAGE_LIMIT)} pages`);
 }
 
 async function readTitle(query: OpticQuery, subject: string) {
