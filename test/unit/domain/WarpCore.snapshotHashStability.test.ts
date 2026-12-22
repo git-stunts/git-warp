@@ -48,6 +48,8 @@ function createMockPersistence() {
       }
       return result;
     }),
+    // The one listing answers from the Map behind `listRefs` and `readRef` (#1228).
+    readRefTargets: vi.fn(async (prefix) => new Map([...refs].filter(([ref]) => ref.startsWith(prefix)))),
     updateRef: vi.fn(async (ref, sha) => {
       refs.set(ref, sha);
     }),
