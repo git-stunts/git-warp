@@ -5,7 +5,10 @@
  * `scripts/RunIntegrationShard.ts` partitions. Each value is the median Vitest file duration
  * that CI reported for the file, rounded up, in the integration shard logs of 24 CI runs
  * from run 50914305422 to run 50974607150 (2026-12-21 and 2026-12-22: 12 `pull_request`,
- * 6 `merge_group` and 6 `push` runs). A file that every run skipped has 1. A unit test
+ * 6 `merge_group` and 6 `push` runs). `Warp.newcomerTodo`, `WriterChainWriteCost` and
+ * `query-selector-golden` came to `main` after those runs; their values are the medians of
+ * the six `merge_group` and `push` runs from run 50985201539 to run 51001614462
+ * (2026-12-22) that ran them. A file that every run skipped has 1. A unit test
  * refuses a key that names no current integration file, so a rename or a deletion must
  * update this table. A file that the table does not name gets `DEFAULT_INTEGRATION_WEIGHT`.
  * Remeasure from the job logs when the shards drift out of balance: the table of
@@ -17,6 +20,7 @@ export const INTEGRATION_TEST_WEIGHTS: ReadonlyMap<string, number> = new Map([
   ['test/integration/application/Warp.writes.pageAndLimits.integration.test.ts', 85],
   ['test/integration/application/Warp.writes.crash.integration.test.ts', 63],
   ['test/integration/application/Warp.writes.concurrency.integration.test.ts', 53],
+  ['test/integration/application/Warp.newcomerTodo.integration.test.ts', 48],
   ['test/integration/application/Runtime.checkpointFanIn.integration.test.ts', 47],
   ['test/integration/application/Warp.reads.integration.test.ts', 45],
   ['test/integration/application/RetentionCost.integration.test.ts', 42],
@@ -28,6 +32,7 @@ export const INTEGRATION_TEST_WEIGHTS: ReadonlyMap<string, number> = new Map([
   ['test/integration/application/Warp.noCoordination.integration.test.ts', 30],
   ['test/integration/application/Warp.writes.faults.integration.test.ts', 29],
   ['test/integration/infrastructure/adapters/ObservationFrontierAnchors.integration.test.ts', 28],
+  ['test/integration/application/WriterChainWriteCost.integration.test.ts', 25],
   ['test/integration/application/Warp.replicaIdentity.integration.test.ts', 24],
   ['test/integration/application/WriterFrontierOverflow.integration.test.ts', 21],
   ['test/integration/application/Warp.writes.recovery.integration.test.ts', 18],
@@ -53,7 +58,6 @@ export const INTEGRATION_TEST_WEIGHTS: ReadonlyMap<string, number> = new Map([
   ['test/integration/application/Warp.openLocal.integration.test.ts', 7],
   ['test/integration/adapters/FrontierRecoveryGate1132.integration.test.ts', 6],
   ['test/integration/application/Runtime.entityCapture.integration.test.ts', 6],
-  ['test/integration/application/Runtime.newcomerTodo.integration.test.ts', 6],
   ['test/integration/application/Warp.graphReference.savedBasis.integration.test.ts', 6],
   ['test/integration/application/Warp.openOptions.integration.test.ts', 6],
   ['test/integration/WarpGraph.integration.test.ts', 5],
@@ -95,6 +99,7 @@ export const INTEGRATION_TEST_WEIGHTS: ReadonlyMap<string, number> = new Map([
   ['test/integration/api/materializedView.test.ts', 2],
   ['test/integration/api/membership-compaction-safety.test.ts', 2],
   ['test/integration/api/multiwriter.test.ts', 2],
+  ['test/integration/api/query-selector-golden.test.ts', 2],
   ['test/integration/api/sync.test.ts', 2],
   ['test/integration/application/V21MigrationExample.integration.test.ts', 2],
   ['test/integration/application/Warp.addDotOwnership.integration.test.ts', 2],
