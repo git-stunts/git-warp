@@ -4,6 +4,8 @@ import RetainedWriteReceipt from '../../../../../src/domain/api/RetainedWriteRec
 import UnretainedWriteReceipt from '../../../../../src/domain/api/UnretainedWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../../../../src/domain/api/UnpublishedWriteReceipt.ts';
 import WriteRace from '../../../../../src/domain/api/WriteRace.ts';
+import LifecyclePlurality, { type LifecycleElement } from '../../../../../src/domain/api/LifecyclePlurality.ts';
+import { writeRaceOf } from '../../../../../src/domain/services/write/writeRaceOf.ts';
 import DotMint from '../../../../../src/domain/crdt/DotMint.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
 import AdapterValidationError from '../../../../../src/domain/errors/AdapterValidationError.ts';
@@ -200,6 +202,17 @@ describe('the canonical write receipt core', () => {
 
     expect(decoded).toBeInstanceOf(ObservationReceiptCore);
     expect(decoded instanceof ObservationReceiptCore ? textDecode(decoded.outcome()) : null).toBe(PLURAL_CORE);
+  });
+
+  it('binds a node race and an edge race whose subject text matches to different races and cores (#1096)', () => {
+    const lifecycle = (element: LifecycleElement): WriteRace => writeRaceOf(new LifecyclePlurality({
+      element, removedBy: ['bob'], editedBy: ['alice'], overflow: 0, causality: 'observed',
+    }));
+    const node = lifecycle({ kind: 'node', subject: 'a>b:l' });
+    const edge = lifecycle({ kind: 'edge', from: 'a', to: 'b', label: 'l' });
+
+    expect(node).not.toEqual(edge);
+    expect(publishedWriteCore('g', record([node]), COMMIT).outcome()).not.toEqual(publishedWriteCore('g', record([edge]), COMMIT).outcome());
   });
 });
 
