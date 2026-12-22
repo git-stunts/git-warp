@@ -16,8 +16,8 @@ import { compareStrings } from '../../../../src/domain/utils/StringComparison.ts
 import NodeAdd from '../../../../src/domain/types/ops/NodeAdd.ts';
 import Patch from '../../../../src/domain/types/Patch.ts';
 import GraphOrdinal from '../../../../src/domain/retained/GraphOrdinal.ts';
-import IdentifierDictionary from '../../../../src/domain/retained/IdentifierDictionary.ts';
-import OrdinalAddressResolver from '../../../../src/domain/retained/OrdinalAddressResolver.ts';
+import IdentifierDictionary from '../../../helpers/retained/IdentifierDictionary.ts';
+import OrdinalAddressResolver from '../../../helpers/retained/OrdinalAddressResolver.ts';
 import OrdinalGeometry from '../../../../src/domain/retained/OrdinalGeometry.ts';
 import RetainedGraphManifest from '../../../../src/domain/retained/RetainedGraphManifest.ts';
 import ConeRecordCborCodec from '../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
