@@ -3,6 +3,7 @@ import ConeRecordError from '../../../../src/domain/errors/ConeRecordError.ts';
 import EdgePostingAddress from '../../../../src/domain/retained/EdgePostingAddress.ts';
 import EdgePostingBranch from '../../../../src/domain/retained/EdgePostingBranch.ts';
 import EdgePostingBucket from '../../../../src/domain/retained/EdgePostingBucket.ts';
+import EdgePostingChange from '../../../../src/domain/retained/EdgePostingChange.ts';
 import EdgePostingEntry from '../../../../src/domain/retained/EdgePostingEntry.ts';
 import EdgePostingList from '../../../../src/domain/retained/EdgePostingList.ts';
 import EdgePostingRoute from '../../../../src/domain/retained/EdgePostingRoute.ts';
@@ -105,7 +106,7 @@ describe('EdgePostingRoute (#1437)', () => {
   ] as const)('orders the routes of a list %s as compareStrings orders its edge keys', (_name, list, keyOf, labels) => {
     const keys = OTHERS.flatMap((other) => labels.map((label) => keyOf(other, label)));
     const byKey = [...keys].sort(compareStrings);
-    const byRoute = [...keys].sort((left, right) => compareStrings(EdgePostingRoute.of(list, left), EdgePostingRoute.of(list, right)));
+    const byRoute = [...keys].sort((left, right) => compareStrings(EdgePostingRoute.of(list, left).digits, EdgePostingRoute.of(list, right).digits));
 
     expect(byRoute).toEqual(byKey);
   });
@@ -113,9 +114,54 @@ describe('EdgePostingRoute (#1437)', () => {
   it('gives no edge a route that starts another edge route', () => {
     const routes = OTHERS.flatMap((other) => LABELS.map((label) => EdgePostingRoute.of(OUT_A, encodeEdgeKey('a', other, label))));
     for (const route of routes) {
-      expect(routes.filter((other) => other.startsWith(route))).toEqual([route]);
+      expect(routes.filter((other) => other.startsWith(route.digits))).toEqual([route]);
     }
-    expect(routes.every((route) => /^[0-3]+$/u.test(route))).toBe(true);
+    expect(routes.every((route) => /^[0-3]+$/u.test(route.digits) && Object.isFrozen(route))).toBe(true);
+  });
+
+  it('refuses digits that are not one complete route', () => {
+    const { digits } = EdgePostingRoute.of(OUT_A_LINKS, encodeEdgeKey('a', 'b', 'links'));
+    const refused = ['', '4', 'x', digits.slice(0, -1), digits.slice(0, -9), `${digits}${digits}`, '000000000000000001'];
+    for (const candidate of refused) {
+      expect(() => new EdgePostingRoute(candidate), candidate).toThrow(expect.objectContaining(corrupt));
+    }
+    // @ts-expect-error -- a route read from an untyped caller is refused at run time.
+    expect(() => new EdgePostingRoute(12)).toThrow(expect.objectContaining(corrupt));
+    expect(new EdgePostingRoute(digits).digits).toBe(digits);
+  });
+
+  it('gives the digit at a depth, the prefix it shares with a path, and refuses a depth past its end', () => {
+    const route = EdgePostingRoute.of(OUT_A_LINKS, encodeEdgeKey('a', 'b', 'links'));
+    const other = EdgePostingRoute.of(OUT_A_LINKS, encodeEdgeKey('a', 'c', 'links'));
+    const shared = route.sharedPrefix(other.digits, 0);
+
+    expect(route.digits.startsWith(shared) && other.digits.startsWith(shared)).toBe(true);
+    expect(route.digitAt(shared.length)).not.toBe(other.digitAt(shared.length));
+    expect(route.sharedPrefix(route.digits, 3)).toBe(route.digits);
+    expect([...route.digits].map((_digit, depth) => route.digitAt(depth)).join('')).toBe(route.digits);
+    expect(() => route.digitAt(route.digits.length)).toThrow(expect.objectContaining(corrupt));
+  });
+});
+
+describe('EdgePostingChange (#1437)', () => {
+  const edgeKey = encodeEdgeKey('a', 'b', 'links');
+
+  it('names whether the list held the edge before the fold and whether the edge is alive after it', () => {
+    const first = new EdgePostingChange({ edgeKey, prior: 'unlisted', liveness: 'live' });
+    const removed = new EdgePostingChange({ edgeKey, prior: 'listed', liveness: 'dead' });
+
+    expect([first.wasListed, first.live, removed.wasListed, removed.live]).toEqual([false, true, true, false]);
+    expect(Object.isFrozen(first)).toBe(true);
+  });
+
+  it('refuses a change with no edge key, or with another prior state or liveness', () => {
+    expect(() => new EdgePostingChange({ edgeKey: '', prior: 'listed', liveness: 'live' })).toThrow(expect.objectContaining(corrupt));
+    // @ts-expect-error -- an edge key read from an untyped caller is refused at run time.
+    expect(() => new EdgePostingChange({ edgeKey: 7, prior: 'listed', liveness: 'live' })).toThrow(expect.objectContaining(corrupt));
+    // @ts-expect-error -- a boolean is not a prior state.
+    expect(() => new EdgePostingChange({ edgeKey, prior: true, liveness: 'live' })).toThrow(expect.objectContaining(corrupt));
+    // @ts-expect-error -- a boolean is not a liveness.
+    expect(() => new EdgePostingChange({ edgeKey, prior: 'listed', liveness: false })).toThrow(expect.objectContaining(corrupt));
   });
 });
 
@@ -168,7 +214,7 @@ describe('EdgePostingEntry, EdgePostingBucket and EdgePostingBranch (#1437)', ()
   });
 
   it('refuses a bucket that is empty, over capacity, out of order, of another list or off its path', () => {
-    const offPath = root.at(EdgePostingRoute.of(OUT_A, ac).slice(0, 9));
+    const offPath = root.at(EdgePostingRoute.of(OUT_A, ac).digits.slice(0, 9));
     expect(() => new EdgePostingBucket(root, [])).toThrow(expect.objectContaining(corrupt));
     expect(() => new EdgePostingBucket(root, [live(ab), live(ac), live(encodeEdgeKey('a', 'd', 'links'))])).toThrow(expect.objectContaining(corrupt));
     expect(() => new EdgePostingBucket(root, [live(ac), live(ab)])).toThrow(expect.objectContaining(corrupt));

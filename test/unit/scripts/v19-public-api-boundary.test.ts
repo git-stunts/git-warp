@@ -69,7 +69,6 @@ const ROOT_TYPE_EXPORTS = [
   'LogFields',
   'LogFieldValue',
   'Observation',
-  'ObservationReceipt',
   'ObservationStatus',
   'Observer',
   'ObserverCardinality',

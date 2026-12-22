@@ -144,6 +144,8 @@ Each node and label has its own directory. A writer already listed in one direct
 
 In the pinned layout-8 ledger, the diagnostic `hub-newcomer-legal` write used 10,082 encoded bytes against 3,314 on layout 7. For `hub-successive-newcomers`, mean bytes grew from 4,705.3 to 7,241.6 and the maximum fell from 26,361 to 14,120. These diagnostic workloads account for larger directory changes separately from representative write acceptance. [Measured ledger](https://github.com/git-stunts/git-warp/pull/1366#issuecomment-7442524409)
 
+Layout 9 changes no directory record, and adds the edge posting records to the same writes. At `7a498b148` against `main` at `821199547`, the `hub-newcomer-legal` write grew from 14,186 to 14,900 bytes (+5.03%). For `hub-successive-newcomers`, mean bytes grew from 10,955.4 to 12,366.3 (+12.88%) and the maximum from 17,126 to 18,761. [Layout-9 ledger](https://github.com/git-stunts/git-warp/pull/1535#issuecomment-7940559183)
+
 **Page limits.** The selection records have fixed-size blocks and checked directory records, as Table 5 shows.
 
 | Unit | Bound |
@@ -224,6 +226,8 @@ _Table 8a. Directory read cost of one full directory. The bytes grow because eac
 
 Layout 7 used the target of 16 because its write ledger gated the choice. Layout 8's [full reads](https://github.com/git-stunts/git-warp/pull/1366#issuecomment-7442473290), [paged reads](https://github.com/git-stunts/git-warp/pull/1366#issuecomment-7442782007), and [write ledger](https://github.com/git-stunts/git-warp/pull/1366#issuecomment-7442524409) compare against that layout. These in-memory read probes count requested or returned records and encoded payload bytes. They do not measure physical Git I/O.
 
+Layout 9 keeps the directory of layout 8. Its [write ledger](https://github.com/git-stunts/git-warp/pull/1535#issuecomment-7940559183) shows the same directory records, directory bytes and index block bytes on every workload. The bytes it adds are the posting records of [Edge posting lists](#edge-posting-lists).
+
 **Refusals.** The selection records and their reads refuse with the codes in Table 9.
 
 | Code | When |
@@ -271,6 +275,25 @@ _Table 9a. The four posting lists that hold one edge. The subject node of a list
 **Entries.** A list names an edge from its first add dot. Each entry is the edge key and one flag: live or dead. A remove marks the entry dead, and a later add marks it live again. An entry is never taken out, because the record store replaces records and never deletes them. Add dots only grow, so the entries of a list are a function of the folded patches, and every fold order writes the same bytes. A fork stores, for each child slot, the number of entries and the number of live entries below it. A reader can skip a slot with no live edge without opening it.
 
 **What a fold writes.** A patch rewrites a posting record only when it lists an edge for the first time or changes whether the edge is alive. A property write, an add of a live edge and a remove of a dead edge write no posting record. A change rewrites the route from the root of each of the four lists to the bucket of the edge: one record for a list of at most 32 edges.
+
+**Write cost.** The selection-cost ledger measured the lists at `7a498b148` against `main` at `821199547` (`scripts/RunSelectionCostLedger.sh`, [ledger](https://github.com/git-stunts/git-warp/pull/1535#issuecomment-7940559183)). Table 9b gives the net bytes of the mean write.
+
+| Workload | Role | `main` | Layout 9 | Net | Posting bytes per write |
+| --- | --- | --- | --- | --- | --- |
+| F1 | Representative | 6,772.3 | 7,243.5 | +6.96% | 471.2 |
+| `history-8w` | Representative | 3,681.6 | 3,914.7 | +6.33% | 233.2 |
+| `margins` | Representative | 5,365.4 | 5,872.3 | +9.45% | 506.9 |
+| `edge-upsert` | Representative | 4,229.8 | 4,400.8 | +4.04% | 171.0 |
+| `hub-newcomer-legal` | Diagnostic | 14,186.0 | 14,900.0 | +5.03% | 714.0 |
+| `hub-first-writer` | Diagnostic | 14,735.0 | 15,449.0 | +4.85% | 714.0 |
+| `hub-existing-writer` | Diagnostic | 4,896.9 | 4,900.3 | +0.07% | 3.4 |
+| `hub-successive-newcomers` | Diagnostic | 10,955.4 | 12,366.3 | +12.88% | 1,410.9 |
+
+_Table 9b. Write cost of the edge posting lists. The posting records are the whole difference: the directory bytes and the index block bytes do not change._
+
+The four representative workloads pass the stop rule of +10% net bytes per write. Not every workload is within 10%: `hub-successive-newcomers` grows by 12.88%. It is a diagnostic workload, which does not stop a slice (Table 8). `margins` is deterministic and has 0.55 points of headroom. The later changes of [#1437](https://github.com/git-stunts/git-warp/issues/1437) are measured against the same baseline, `821199547`, and not against this layout, so the series cannot pass 10% in steps that each pass.
+
+On real Git (`EdgePostingWriteCost.integration.test.ts`, a hub of 40 edges), a write that changes a list starts the same number of Git processes as a write that changes none: 193, on this layout and on `main`. The posting records use the record reads and the one record write of the fold. A first add reads 4 posting records and writes 8 where the new edge leaves the prefix of two forked lists; a liveness flip reads 6 and writes 6. A first add makes 9 record read calls where `main` makes 5, a remove 12 where `main` makes 6, and a re-add of a removed edge 10 where `main` makes 4. The fold checks each posting record against the decode bound before it stages it, so it encodes each record twice, as it does for a selection directory record.
 
 **Refusals.** The fold refuses with `E_CONE_RECORD_CORRUPT` when a list disagrees with the edge record about a listed edge, when a fork names a child that is absent, or when a child holds other counts than its fork gives it. A posting record that the decode bound would refuse stops the fold with `E_CONE_DIRECTORY_CAPACITY`, as a selection-directory record does.
 

@@ -3,10 +3,12 @@ import EdgePostingBucket from '../../retained/EdgePostingBucket.ts';
 import type EdgePostingBranch from '../../retained/EdgePostingBranch.ts';
 import EdgePostingRoute from '../../retained/EdgePostingRoute.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
-import { readPostingNode, requirePostingNode, type ConeEdgePostingRecord, type EdgePostingRecordSource } from './ConeEdgePostingTree.ts';
+import { readPostingNode, requirePostingNode } from './ConeEdgePostingNodes.ts';
+import type { ConeEdgePostingRecord } from './ConeEdgePostingRecord.ts';
+import type { EdgePostingRecordSource } from './EdgePostingRecordSource.ts';
 
 /** Where a walk resumes: after the edge `edgeKey`, whose route in the list is `route`. */
-type Bound = { readonly edgeKey: string; readonly route: string };
+type Bound = { readonly edgeKey: string; readonly route: EdgePostingRoute };
 
 /**
  * Reads the live edges of one edge posting list in edge key order (#1437),
@@ -50,7 +52,7 @@ function openSlots(branch: EdgePostingBranch, bound: Bound | null): { readonly d
   if (within === 'before') {
     return [];
   }
-  const first = within === null ? 0 : Number(within.route[branch.fork.path.length]);
+  const first = within === null ? 0 : within.route.digitAt(branch.fork.path.length);
   return branch.digits()
     .filter((digit) => digit >= first && branch.liveAt(digit) > 0)
     .map((digit) => ({ digit, bound: digit === first ? within : null }));
@@ -74,7 +76,7 @@ function boundWithin(branch: EdgePostingBranch, bound: Bound | null): Bound | nu
     return null;
   }
   const fork = branch.fork.path;
-  const prefix = bound.route.slice(0, fork.length);
+  const prefix = bound.route.digits.slice(0, fork.length);
   if (prefix === fork) {
     return bound;
   }

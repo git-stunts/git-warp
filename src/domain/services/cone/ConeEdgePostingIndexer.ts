@@ -1,8 +1,11 @@
 import EdgePostingAddress from '../../retained/EdgePostingAddress.ts';
+import EdgePostingChange from '../../retained/EdgePostingChange.ts';
 import EdgePostingList from '../../retained/EdgePostingList.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
-import ConeEdgePostingTree, { readPostingNode, type ConeEdgePostingRecord, type EdgePostingChange } from './ConeEdgePostingTree.ts';
+import { readPostingNode } from './ConeEdgePostingNodes.ts';
+import type { ConeEdgePostingRecord } from './ConeEdgePostingRecord.ts';
+import ConeEdgePostingTree from './ConeEdgePostingTree.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import type ConeRecordOverBound from './ConeRecordOverBound.ts';
 import type { ConeFoldedEdges } from './ConeSelectionIndexer.ts';
@@ -65,10 +68,15 @@ function listChanges(edges: ConeFoldedEdges): ListChanges[] {
 
 /** What the fold does to the lists of one edge, or null when it moves neither its listing nor its liveness. */
 function changeOf(before: ConeEdgeRecord, after: ConeEdgeRecord): EdgePostingChange | null {
-  const listed = before.addDots.size > 0;
-  const live = after.isAlive();
-  if (after.addDots.size === 0 || (listed && before.isAlive() === live)) {
+  if (after.addDots.size === 0 || !moves(before, after)) {
     return null;
   }
-  return { edgeKey: after.edgeKey, listed, live };
+  return new EdgePostingChange({
+    edgeKey: after.edgeKey, prior: before.addDots.size > 0 ? 'listed' : 'unlisted', liveness: after.isAlive() ? 'live' : 'dead',
+  });
+}
+
+/** Whether the fold lists the edge for the first time or flips its liveness. */
+function moves(before: ConeEdgeRecord, after: ConeEdgeRecord): boolean {
+  return before.addDots.size === 0 || before.isAlive() !== after.isAlive();
 }
