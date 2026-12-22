@@ -86,6 +86,22 @@ describe('PendingListHistory', () => {
     expect(new PendingListHistory(root).check(base)).toEqual([reason]);
   });
 
+  it('refuses a branch point whose tree cannot be read', () => {
+    const root = repository({ [PENDING_LIST]: 'E_A_B\nE_C_D\n' }, { [PENDING_LIST]: 'E_A_B\n' });
+    const tree = git(root, 'rev-parse', 'base^{tree}');
+    rmSync(join(root, '.git', 'objects', tree.slice(0, 2), tree.slice(2)));
+
+    expect(new PendingListHistory(root).check('base')).toEqual(['Pending error-code history inspection failed: ls-tree']);
+  });
+
+  it('refuses a branch-point list that cannot be read', () => {
+    const root = repository({ [PENDING_LIST]: 'E_A_B\nE_C_D\n' }, { [PENDING_LIST]: 'E_A_B\n' });
+    const blob = git(root, 'rev-parse', `base:${PENDING_LIST}`);
+    rmSync(join(root, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+
+    expect(new PendingListHistory(root).check('base')).toEqual(['Pending error-code history inspection failed: show']);
+  });
+
   it('refuses a directory that is not a repository', () => {
     const root = directory();
     write(root, PENDING_LIST, 'E_A_B\n');
