@@ -10,6 +10,8 @@ import ObservationCustodyFixture, {
   basisTree, narrowed, readBindings, readCore, sources, writerCommits,
 } from '../../helpers/ObservationCustodyFixture.ts';
 import RepositoryObjectCensus from '../../helpers/RepositoryObjectCensus.ts';
+import CountingObservationCustody from '../../helpers/CountingObservationCustody.ts';
+import FixedObservationAttemptSource from '../../helpers/FixedObservationAttemptSource.ts';
 import ReservationRouteDepth from '../../helpers/ReservationRouteDepth.ts';
 import { disposeWarpFixtures, git, open, repository, retained, tip } from '../../helpers/WarpWriteFixture.ts';
 
@@ -43,7 +45,7 @@ const LEDGER_OBJECTS_PER_LEVEL = 4;
 /** Objects a write at this scale adds besides its ledger path: #1332 baseline 51 + 1 canonical witness blob per Layout-8 basis tree (#1501). */
 const WRITE_BASE_CEILING = 52;
 /**
- * Attempt ids of the 24 writes, the warm-up first, found by a seeded search
+ * Attempt ids of the 24 operations of each witness, the warm-up first, found by a seeded search
  * (`retention-cost-1332:<write>:<trial>`) for the trie level after each id.
  */
 const ATTEMPT_IDS: readonly string[] = [
@@ -56,9 +58,15 @@ const ATTEMPT_IDS: readonly string[] = [
   'b8b9edbd21c082729cb1e73b643d0ee3', 'bb7acb31ce49008251971c27db9f9c3a', 'b56a9cecee4375fbf3ba8d5320c40c83',
   '8d605e04ef66b460b649930eea4c3535', '008fd79cde8e4a5ba799acbf5912720b', 'f417e56427e47e946468f049007d399b',
 ];
-/** The trie level of each measured write's attempt, after the warm-up. */
-const WRITE_LEVELS: readonly number[] = [1, 2, 1, 2, 3, 1, 2, 3, 4, 2, 3, 4, 5, 3, 4, 5, 6, 4, 5, 6, 7, 8, 8];
-const READ_OBJECT_CEILING = 40;
+/**
+ * The trie level of each measured attempt, after the warm-up. Each witness uses a fresh repository,
+ * so its reservation index holds only these keys and the levels are the same for writes and reads.
+ */
+const ATTEMPT_LEVELS: readonly number[] = [1, 2, 1, 2, 3, 1, 2, 3, 4, 2, 3, 4, 5, 3, 4, 5, 6, 4, 5, 6, 7, 8, 8];
+/** Objects a read at this scale adds besides its ledger path (#1356): measured base, fixed attempt ids. */
+const READ_BASE_CEILING = 0;
+/** Ledger transitions per retained read: reserve, prepare, settle. The witness counts them and checks this. */
+const READ_LEDGER_TRANSITIONS = 3;
 /** Each retained operation keeps exactly one permanent custody pin. */
 const REFS_PER_OPERATION = 1;
 const OPERATIONS = 24;
@@ -135,27 +143,55 @@ describe('retained operation cost (#1080)', () => {
 
     const trie = new ReservationRouteDepth();
     const levels = minted.map((id) => trie.insert(id)).slice(WARM_UP);
-    expect(levels).toEqual(WRITE_LEVELS);
+    expect(levels).toEqual(ATTEMPT_LEVELS);
     const bases = measured.map((cost, index) => cost.objects - LEDGER_OBJECTS_PER_LEVEL * (levels[index] ?? 0));
     expect(bases).toEqual(bases.map(() => bases[0]));
     expect(bases[0]).toBeLessThanOrEqual(WRITE_BASE_CEILING);
     expect(measured.map((cost) => cost.refs)).toEqual(measured.map(() => REFS_PER_OPERATION));
   }, CASE_TIMEOUT_MS);
 
-  it('keeps each retained read under its loose-object ceiling, with one permanent ref', async () => {
+  // Oracle (#1356): the same model as the write witness. A read moves its attempt through ledger
+  // transitions, each one update of the reservation index that rewrites one tree per trie level,
+  // so a read costs a base plus (transitions x level) objects. The transitions are counted, not
+  // assumed, and the attempt ids are fixed, so every run of this case gives the same counts.
+  it('costs each retained read one base plus one object per ledger transition and trie level, with one permanent ref', async () => {
     const path = await fixture.repository('sha1');
     const census = new RepositoryObjectCensus(path);
-    const { service } = await fixture.open(path, { limit: OPERATIONS });
+    const attempts = new FixedObservationAttemptSource(ATTEMPT_IDS);
+    const ledgers: CountingObservationCustody[] = [];
+    const { service } = await fixture.open(path, {
+      limit: OPERATIONS,
+      attempts,
+      wrap: (custody) => {
+        const counting = new CountingObservationCustody(custody);
+        ledgers.push(counting);
+        return counting;
+      },
+    });
+    const [ledger] = ledgers;
+    if (ledger === undefined) {
+      throw new Error('The fixture did not wrap the custody port');
+    }
     const heads = writerCommits(path, 3);
     const bases = Array.from({ length: OPERATIONS }, (_, index) => basisTree(path, `read ${index + 1}`, heads));
+    const transitions: number[] = [];
 
     const measured = await costs(census, OPERATIONS, async (index) => {
+      const before = ledger.transitions;
       const attempt = narrowed(await service.begin(readBindings(bases[index - 1] ?? '')), ObservationAdmitted).attempt;
       narrowed(await service.prepare(attempt, sources()), ObservationPrepared);
       narrowed(await service.settle(attempt, { core: readCore(`read ${index}`), publication: null }), RetainedObservation);
+      transitions.push(ledger.transitions - before);
     });
 
-    expect(Math.max(...measured.map((cost) => cost.objects))).toBeLessThanOrEqual(READ_OBJECT_CEILING);
+    const trie = new ReservationRouteDepth();
+    const levels = attempts.minted.map((id) => trie.insert(id)).slice(WARM_UP);
+    expect(levels).toEqual(ATTEMPT_LEVELS);
+    const transitionsPerRead = transitions.slice(WARM_UP);
+    expect(transitionsPerRead).toEqual(transitionsPerRead.map(() => READ_LEDGER_TRANSITIONS));
+    const readBases = measured.map((cost, index) => cost.objects - READ_LEDGER_TRANSITIONS * (levels[index] ?? 0));
+    expect(readBases).toEqual(readBases.map(() => readBases[0]));
+    expect(readBases[0]).toBeLessThanOrEqual(READ_BASE_CEILING);
     expect(measured.map((cost) => cost.refs)).toEqual(measured.map(() => REFS_PER_OPERATION));
   }, CASE_TIMEOUT_MS);
 
