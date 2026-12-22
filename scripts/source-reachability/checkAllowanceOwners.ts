@@ -21,7 +21,7 @@ export default function checkAllowanceOwners(
   if (allowed.problems.length > 0) return Object.freeze({ passed: false, violations: allowed.problems });
   const closingViolations = closing instanceof ClosingIssuesLookupFailure ? [`NOT CHECKED closing issues: ${closing.reason}`] : [];
   const ownerViolations = [...groupByOwner(allowed.owners)]
-    .flatMap(([issue, paths]) => violationsOf(issue, paths, source.stateOf(issue), closing));
+    .flatMap(([issue, paths]) => violationsOf(paths, source.stateOf(issue), closing));
   const violations = [...closingViolations, ...ownerViolations];
   return Object.freeze({ passed: violations.length === 0, violations: Object.freeze(violations) });
 }
@@ -32,9 +32,11 @@ function groupByOwner(owners: ReadonlyMap<string, number>): ReadonlyMap<number, 
   return pathsByOwner;
 }
 
+/** `state` names the owner issue: both an `OwnerIssueState` and an `OwnerLookupFailure` carry it. */
 function violationsOf(
-  issue: number, paths: readonly string[], state: OwnerIssueState | OwnerLookupFailure, closing: ClosingIssues | ClosingIssuesLookupFailure,
+  paths: readonly string[], state: OwnerIssueState | OwnerLookupFailure, closing: ClosingIssues | ClosingIssuesLookupFailure,
 ): readonly string[] {
+  const { issue } = state;
   if (!(state instanceof OwnerIssueState)) {
     return [`NOT CHECKED owner #${String(issue)} (${String(paths.length)} allowances): ${state.reason}`];
   }
