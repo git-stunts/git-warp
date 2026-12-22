@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `NodeHttpAdapter` reads and discards an oversized request body (up to another 10 MB) and then answers `413 Payload Too Large`. It used to destroy the connection first, so clients saw a socket reset (30 of 30 runs) and never the 413. A body larger than both limits still closes the connection without a response ([#1226](https://github.com/git-stunts/git-warp/issues/1226)).
 - The public-surface walk, the Coordinate identity index and the package declaration diagnostics share one rule for TypeScript's own library files (`TypeScriptLibraryFiles`: the `lib*.d.ts` files in the compiler's library directory). A dependency with a `no-default-lib` directive can no longer hide a Coordinate alias, and the compiler API declarations `typescript.d.ts` and `tsserverlibrary.d.ts` are type-checked ([#1351](https://github.com/git-stunts/git-warp/issues/1351)).
 - Counted add and remove transitions in `mergeDiffs` so a multi-patch materialize no longer leaves a removed node or edge alive in the incremental index ([#1199](https://github.com/git-stunts/git-warp/issues/1199)).
 - Enforced stateless add-dot writer ownership (`E_PATCH_FOREIGN_ADD_DOT`) across persisted-patch hydration and both sync ingress modes (including envelope/payload writer equality `E_PATCH_WRITER_MISMATCH`), while preserving valid gapped counters and cross-writer removes ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).
