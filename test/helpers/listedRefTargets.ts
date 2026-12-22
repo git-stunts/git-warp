@@ -1,9 +1,12 @@
 import type { RefTargetsOptions } from '../../src/ports/RefPort.ts';
 
-/** The two single-ref reads that a hand-built ref double scripts. */
+/**
+ * The two single-ref reads that a hand-built ref double scripts. A bare `vi.fn()` that a test
+ * did not script answers `undefined`.
+ */
 type ScriptedRefs = Readonly<{
   listRefs(prefix: string): Promise<string[]>;
-  readRef(ref: string): Promise<string | null>;
+  readRef(ref: string): Promise<string | null | undefined>;
 }>;
 
 /**
@@ -26,7 +29,7 @@ export default async function listedRefTargets(
       break;
     }
     const target = await refs.readRef(ref);
-    if (target !== null) {
+    if (target !== null && target !== undefined) {
       targets.set(ref, target);
     }
   }

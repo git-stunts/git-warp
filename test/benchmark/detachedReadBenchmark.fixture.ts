@@ -63,6 +63,15 @@ function createMockPersistence() {
       }
       return result;
     },
+    readRefTargets: async (/** @type {string} */ prefix) => {
+      const targets = new Map();
+      for (const [key, sha] of refs) {
+        if (key.startsWith(prefix)) {
+          targets.set(key, sha);
+        }
+      }
+      return targets;
+    },
     updateRef: async (/** @type {string} */ ref, /** @type {string} */ sha) => {
       refs.set(ref, sha);
     },
