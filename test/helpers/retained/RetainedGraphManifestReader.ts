@@ -1,8 +1,13 @@
-import type ConeRecordStorePort from '../../ports/ConeRecordStorePort.ts';
-import type ConeBasis from '../services/cone/ConeBasis.ts';
-import type ConeBasisHead from '../services/cone/ConeBasisHead.ts';
-import OrdinalGeometry from './OrdinalGeometry.ts';
-import RetainedGraphManifest from './RetainedGraphManifest.ts';
+// Test-support verifier. Production code does not read this file today.
+// It moved out of src/ under #1517 because its allowance owner #819 closed; the
+// tests use it to verify the retained address pages that the cone fold writes.
+// #816 S4 (the selection query plane) moves it back to src/ when it connects it (#1527).
+
+import type ConeRecordStorePort from '../../../src/ports/ConeRecordStorePort.ts';
+import type ConeBasis from '../../../src/domain/services/cone/ConeBasis.ts';
+import type ConeBasisHead from '../../../src/domain/services/cone/ConeBasisHead.ts';
+import OrdinalGeometry from '../../../src/domain/retained/OrdinalGeometry.ts';
+import RetainedGraphManifest from '../../../src/domain/retained/RetainedGraphManifest.ts';
 
 /**
  * Opens retained graph manifests from the cone record store (#815): the live

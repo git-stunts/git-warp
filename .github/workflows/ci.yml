@@ -124,6 +124,12 @@ jobs:
       - name: 'Gate 4j: Dead-source allowances only shrink from the accepted basis'
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: node --experimental-strip-types scripts/source-reachability/check-source-history.ts
+      - name: 'Gate 4k: Dead-source allowances name open owner issues'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # A failed issue-state lookup fails this gate; it never passes unchecked.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --experimental-strip-types scripts/source-reachability/check-source-owners.ts
       - name: 'Gate 5: Declaration surface validator (manifest vs index.d.ts vs index.js)'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run typecheck:surface

@@ -1,10 +1,15 @@
-import { Dot } from '../crdt/Dot.ts';
-import type ConeRecordStorePort from '../../ports/ConeRecordStorePort.ts';
-import ConeRecordKey, { type ConeDotSet } from '../services/cone/ConeRecordKey.ts';
-import { compareStrings } from '../utils/StringComparison.ts';
-import GraphOrdinal from './GraphOrdinal.ts';
-import { requireOrdinalKind } from './OrdinalValidation.ts';
-import type RetainedGraphManifest from './RetainedGraphManifest.ts';
+// Test-support verifier. Production code does not read this file today.
+// It moved out of src/ under #1517 because its allowance owner #819 closed; the
+// tests use it to verify the retained address pages that the cone fold writes.
+// #816 S4 (the selection query plane) moves it back to src/ when it connects it (#1527).
+
+import { Dot } from '../../../src/domain/crdt/Dot.ts';
+import type ConeRecordStorePort from '../../../src/ports/ConeRecordStorePort.ts';
+import ConeRecordKey, { type ConeDotSet } from '../../../src/domain/services/cone/ConeRecordKey.ts';
+import { compareStrings } from '../../../src/domain/utils/StringComparison.ts';
+import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
+import { requireOrdinalKind } from '../../../src/domain/retained/OrdinalValidation.ts';
+import type RetainedGraphManifest from '../../../src/domain/retained/RetainedGraphManifest.ts';
 
 /**
  * Maps an element identifier to its graph-local ordinals under a retained
