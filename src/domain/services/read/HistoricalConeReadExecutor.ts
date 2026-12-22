@@ -43,7 +43,7 @@ import {
 } from './HistoricalTargetBinding.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
 import PagerSession from './PagerSession.ts';
-import readOperationalFailure from './ReadOperationalFailure.ts';
+import readOperationalFailure, { readObstructionHints } from './ReadOperationalFailure.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
 import type ReadPageSession from './ReadPageSession.ts';
 import ReadPageSessions from './ReadPageSessions.ts';
@@ -287,8 +287,8 @@ export default class HistoricalConeReadExecutor {
     if (refusal === null) {
       return stored.basis;
     }
-    const failure = coneObstructionFailure(new ConeOwnedReferenceObstruction(refusal));
-    return receipt.failed(failure.reason, { repairHints: failure.repairHints });
+    const obstruction = new ConeOwnedReferenceObstruction(refusal);
+    return receipt.failed(coneObstructionFailure(obstruction).reason, { repairHints: readObstructionHints(obstruction) });
   }
 
   async #execute(run: Readonly<{
