@@ -10,7 +10,7 @@ created: 2026-11-08T04:17:15-08:00
 
 > **Status:** Internal in the unreleased v21.0.0 line ([#815](https://github.com/git-stunts/git-warp/issues/815), [#816](https://github.com/git-stunts/git-warp/issues/816)). No public API exposes these types yet. This page is the contract for their consumers, such as the Roaring selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) and recursive graph references ([#819](https://github.com/git-stunts/git-warp/issues/819)).
 
-A retained graph manifest is the cone basis seen as the one retained representation of a graph at a writer frontier. It adds no second persisted format. The selection plane is one more record family of the same record trie (layout 8, see [Selection blocks](#selection-blocks)), not a second root.
+A retained graph manifest is the cone basis seen as the one retained representation of a graph at a writer frontier. It adds no second persisted format. The selection plane is one more record family of the same record trie (since layout 8, see [Selection blocks](#selection-blocks)), not a second root. The edge posting lists of layout 9 are one more family of that trie (see [Edge posting lists](#edge-posting-lists)).
 
 ```text
 RetainedGraphManifest
@@ -23,7 +23,7 @@ RetainedGraphManifest
 
 _Listing 1. The parts of a retained graph manifest. Every part derives from the cone basis, so the manifest adds no stored format of its own._
 
-In Git storage, each Layout-8 cone basis tree holds the `layout` marker blob, the `frontier` blob, the canonical CBOR `witness` blob (`ConeBasisWitness`, [#1501](https://github.com/git-stunts/git-warp/issues/1501)), the optional `owned-references` mark blob (`#1310`), and, once any patch is folded, the `records` trie. Opening a pre-`#1501` Layout-8 basis tree that omits `witness` fails closed with `DerivedBasisRebuildRequiredError` (`E_DERIVED_BASIS_REBUILD_REQUIRED`) so recovery rebuilds the basis from writer chains; a non-blob or corrupt `witness` entry fails closed with `E_CONE_RECORD_CORRUPT`, and a `witness` blob that exceeds the shared CBOR decode bound fails closed with `E_CONE_RECORD_OVER_BOUND`.
+In Git storage, each cone basis tree holds the `layout` marker blob, the `frontier` blob, the canonical CBOR `witness` blob (`ConeBasisWitness`, [#1501](https://github.com/git-stunts/git-warp/issues/1501)), the optional `owned-references` mark blob (`#1310`), and, once any patch is folded, the `records` trie. Opening a pre-`#1501` basis tree that omits `witness` fails closed with `DerivedBasisRebuildRequiredError` (`E_DERIVED_BASIS_REBUILD_REQUIRED`) so recovery rebuilds the basis from writer chains; a non-blob or corrupt `witness` entry fails closed with `E_CONE_RECORD_CORRUPT`, and a `witness` blob that exceeds the shared CBOR decode bound fails closed with `E_CONE_RECORD_OVER_BOUND`.
 
 The sections below give the ordinal contract, the geometry, the selection plane and the refusals that a consumer of a manifest relies on.
 
@@ -249,6 +249,31 @@ Layout 8 requires the hash and ordinal roots to be present together and agree on
 
 The neighbourhood reader refuses a marked block that is absent or has no members. It also refuses a member without a matching add or edge record, or a member whose edges are outside the requested adjacency or label. A mask that omits a block still needs a separate consistency check, because readers open only the blocks they encounter through the mask.
 
+## Edge posting lists
+
+Layout 9 ([#1437](https://github.com/git-stunts/git-warp/issues/1437)) lists every edge in four posting lists of the record trie. They are the storage that restricted traversal will read. No read uses them yet, and a positive-depth traversal is still refused (see [Optic reads](optic-reads.md)).
+
+| List | Holds |
+| --- | --- |
+| `out`, node, label | The edges from the node that have the label |
+| `out`, node | Every edge from the node |
+| `in`, node, label | The edges to the node that have the label |
+| `in`, node | Every edge to the node |
+
+_Table 9a. The four posting lists that hold one edge. The subject node of a list is the `from` node for `out` and the `to` node for `in`._
+
+**Scope.** A list holds only edges of its own direction, subject and label. Its record keys derive from those three values. So a read of one list opens no record of another list, and the records it opens do not change when edges with another label, another direction or another subject change.
+
+**Order.** A list is a path-compressed radix-4 trie in the family directory `p`, with at most 32 entries per bucket, the capacity of the selection directories. The route of an edge is the rest of its edge key after the subject (the other node, then the label in an every-label list), nine radix-4 digits for each UTF-16 code unit, then nine zero digits. No route is a prefix of another route. A walk in digit order gives the edges in edge key order, the order of the `afterEdgeKey` cursor.
+
+**Entries.** A list names an edge from its first add dot. Each entry is the edge key and one flag: live or dead. A remove marks the entry dead, and a later add marks it live again. An entry is never taken out, because the record store replaces records and never deletes them. Add dots only grow, so the entries of a list are a function of the folded patches, and every fold order writes the same bytes. A fork stores, for each child slot, the number of entries and the number of live entries below it. A reader can skip a slot with no live edge without opening it.
+
+**What a fold writes.** A patch rewrites a posting record only when it lists an edge for the first time or changes whether the edge is alive. A property write, an add of a live edge and a remove of a dead edge write no posting record. A change rewrites the route from the root of each of the four lists to the bucket of the edge: one record for a list of at most 32 edges.
+
+**Refusals.** The fold refuses with `E_CONE_RECORD_CORRUPT` when a list disagrees with the edge record about a listed edge, when a fork names a child that is absent, or when a child holds other counts than its fork gives it. A posting record that the decode bound would refuse stops the fold with `E_CONE_DIRECTORY_CAPACITY`, as a selection-directory record does.
+
+**Whole-basis witness.** The `witness` blob ([#1501](https://github.com/git-stunts/git-warp/issues/1501)) does not cover the posting family. The witness summarizes clocks, dot watermarks and unresolved claims. A posting record adds no dot and no claim: it is a function of the edge records, which the witness already covers.
+
 ## Refusals
 
 Every refusal is a typed `WarpError`. The codes this contract owns are `RetainedGraphError` codes. The rows marked with another class come from the layers below. Table 10 lists them.
@@ -271,8 +296,8 @@ Every refusal is a typed `WarpError`. The codes this contract owns are `Retained
 | `E_INVALID_WRITER_ID` (`WarpError`) | The ordinal's writer id is not a valid writer chain name, for example one with a `/` |
 | `E_CRDT_INVALID_COUNTER` (`CrdtError`) | The ordinal's counter is not a positive safe integer |
 | `E_CONE_RECORD_CORRUPT` (`ConeRecordError`) | The basis tree's `records` entry is not a tree, its `frontier`, `owned-references`, or `witness` entry is not a blob, the records root or a trie directory below it is not a tree, or a stored record, page, or `witness` blob does not decode or does not match its trie path. Opening the manifest refuses basis-tree corruption; record corruption refuses at the first read. The `cone/retained` ring is read through the same check, so one such entry refuses `retained(lane)` as a whole |
-| `E_CONE_RECORD_OVER_BOUND` (`ConeRecordError`) | A Layout-8 `witness` blob exceeds the shared CBOR byte or structure decode bound on encode or decode |
-| `E_DERIVED_BASIS_REBUILD_REQUIRED` (`DerivedBasisRebuildRequiredError`) | A Layout-8 basis tree lacks the active admission epoch or lacks the required `witness` blob (`#1501`), so recovery must rebuild it from writer chains |
+| `E_CONE_RECORD_OVER_BOUND` (`ConeRecordError`) | A `witness` blob exceeds the shared CBOR byte or structure decode bound on encode or decode |
+| `E_DERIVED_BASIS_REBUILD_REQUIRED` (`DerivedBasisRebuildRequiredError`) | A current-layout basis tree lacks the active admission epoch or lacks the required `witness` blob (`#1501`), so recovery must rebuild it from writer chains |
 | `E_CONE_RECORD_INVALID` (`ConeRecordError`) | The identifier of an `edge` lookup is not an encoded edge key |
 | `E_CONE_LAYOUT_UNSUPPORTED` (`ConeRecordError`) | Opening a basis refuses an unsupported record-trie layout. An unsupported live head refuses reads and writes that advance from that head. Such a write creates neither a writer-chain commit nor an attempt ref. A retained entry with an unsupported layout refuses `retained(lane)` when the enumeration opens it. Use [Upgrade and recovery](#upgrade-and-recovery) for the affected basis before retrying the operation |
 | `E_CBOR_DECODE_BOUNDS` (`MessageCodecError`) | The basis frontier blob does not decode |
@@ -301,10 +326,10 @@ The manifest commitment is not the basis commitment that [#1044](https://github.
 
 Manifests and bases are derived, clone-local state, so every upgrade or recovery is a rebuild from the writer chains. The points below give the cases.
 
-- A **layout-8** cone head that has the admission epoch and a `witness` blob opens as a schema-1 manifest. Layout 8 uses bounded radix-4 directories in place of the unreleased layout-7 directories.
-- A layout-8 head or retained entry without the admission epoch, or without the `witness` blob ([#1501](https://github.com/git-stunts/git-warp/issues/1501)), refuses with `E_DERIVED_BASIS_REBUILD_REQUIRED`. No read or write rebuilds it by itself. The same [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported) archives such a lane head, and the next lane fold publishes a head with a `witness` blob. The layout marker and the frontier do not change, so the commitment does not change. Retained and strand bases of that kind are pinned, not rebuilt, and still refuse.
-- A head or retained entry of an older layout refuses with `E_CONE_LAYOUT_UNSUPPORTED`. To rehearse recovery of a layout-7 lane head, follow the [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported). It archives the old head, pins copies of retained and strand refs, and uses a fresh lane fold over the writer chains. Old retained and strand bases still refuse in layout 8.
-- The layout marker is part of the schema-1 commitment. A pin made under layout 7 refuses against the layout-8 manifest with `E_RETAINED_MANIFEST_MISMATCH`. Keep its evidence and make a new pin to the same ordinal after verifying the rebuild.
+- A **layout-9** cone head that has the admission epoch and a `witness` blob opens as a schema-1 manifest. Layout 9 adds the [edge posting lists](#edge-posting-lists) to the bounded radix-4 directories of layout 8.
+- A layout-9 head or retained entry without the admission epoch, or without the `witness` blob ([#1501](https://github.com/git-stunts/git-warp/issues/1501)), refuses with `E_DERIVED_BASIS_REBUILD_REQUIRED`. No read or write rebuilds it by itself. The same [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported) archives such a lane head, and the next lane fold publishes a head with a `witness` blob. The layout marker and the frontier do not change, so the commitment does not change. Retained and strand bases of that kind are pinned, not rebuilt, and still refuse.
+- A head or retained entry of an older layout refuses with `E_CONE_LAYOUT_UNSUPPORTED`. This includes a complete layout-8 head, which has no edge posting lists ([#1437](https://github.com/git-stunts/git-warp/issues/1437)). To rehearse recovery of such a lane head, follow the [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported). It archives the old head, pins copies of retained and strand refs, and uses a fresh lane fold over the writer chains. Old retained and strand bases still refuse in layout 9.
+- The layout marker is part of the schema-1 commitment. A pin made under layout 7 or layout 8 refuses against the layout-9 manifest with `E_RETAINED_MANIFEST_MISMATCH`. Keep its evidence and make a new pin to the same ordinal after verifying the rebuild.
 - Within the same layout, rebuilding the same frontier keeps the commitment, so existing supported pins still resolve.
 - Schema 2 will add #1044 slice 1's canonical basis commitment to the preimage. Schema-1 pins then fail with `E_RETAINED_MANIFEST_MISMATCH`. Pin them again; ordinals do not change, so no data is lost.
 - Schema 1 cannot detect a records root that is not the fold of its frontier, for example a stale graft or a store defect. A pin resolves under that root without refusal. Structural corruption still refuses (`E_CONE_RECORD_CORRUPT`, `E_MISSING_OBJECT`). Detection arrives with schema 2, which commits to #1044 slice 1's basis commitment over record digests.
