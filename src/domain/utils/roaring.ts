@@ -49,7 +49,7 @@ let roaringLoader: RoaringLoaderModule | null = null;
 let loaderError: Error | null = null;
 
 try {
-  // eslint-disable-next-line no-restricted-syntax -- git-stunts/git-warp#171 moves this loader behind a port.
+  // eslint-disable-next-line git-warp/no-dynamic-adapter-import -- git-stunts/git-warp#171 moves this loader behind a port.
   const mod = await import('../../infrastructure/adapters/RoaringLoaderAdapter.ts');
   roaringLoader = {
     initRoaring: mod.initRoaring,

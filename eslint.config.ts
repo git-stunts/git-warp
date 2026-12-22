@@ -4,6 +4,7 @@ import jsdoc from "eslint-plugin-jsdoc";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
+import NoDynamicAdapterImportRule from "./scripts/NoDynamicAdapterImportRule.ts";
 import { TEST_WALL_CLOCK_SELECTORS } from "./scripts/TestWallClockSelectors.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -38,38 +39,6 @@ function loadQuarantineFiles(manifestId) {
 const QUARANTINE_0025D_IMPORT_LAW = loadQuarantineFiles("0025D-import-law");
 const QUARANTINE_HYGIENE_CONSISTENT_TYPE_IMPORTS = loadQuarantineFiles("HYGIENE-consistent-type-imports");
 const QUARANTINE_HYGIENE_RESTRICT_TEMPLATE_EXPRESSIONS = loadQuarantineFiles("HYGIENE-restrict-template-expressions");
-
-// Flat-config blocks REPLACE a `no-restricted-syntax` value; they do not merge
-// it. Every src/** block spreads this list, so no block drops these bans.
-const SOURCE_SYNTAX_BANS = [
-  {
-    "selector": "NewExpression[callee.name='Error']",
-    "message": "Zero-slop policy: Do not throw raw Errors. Create and instantiate a domain error class extending WarpError.",
-  },
-  {
-    "selector": "NewExpression[callee.name='TypeError']",
-    "message": "Zero-slop policy: Do not throw raw TypeErrors. Use a domain error class extending WarpError with a structured `code` field.",
-  },
-  {
-    "selector": "MethodDefinition[kind='constructor'] > FunctionExpression > AssignmentPattern[left.type='ObjectPattern'][right.type='ObjectExpression'][right.properties.length=0]",
-    "message": "Avoid `constructor({ ... } = {})`. Accept an `options` parameter and destructure inside the constructor body so optionality stays explicit in JSDoc and type checking.",
-  },
-];
-
-// Anti-sludge (0025D): `no-restricted-imports` reads static imports only. These
-// selectors close the dynamic `import()` path (#1270). \u002F is a slash, which
-// a selector regex cannot hold.
-const DYNAMIC_ADAPTER_IMPORT_MESSAGE = "Anti-sludge (0025D): core code (src/domain/** and src/ports/**) must not import adapters dynamically. Receive the capability through an injected port.";
-const CORE_DYNAMIC_ADAPTER_IMPORT_BANS = [
-  {
-    "selector": "ImportExpression[source.value=/(^|\\u002F)infrastructure\\u002F/]",
-    "message": DYNAMIC_ADAPTER_IMPORT_MESSAGE,
-  },
-  {
-    "selector": "ImportExpression > TemplateLiteral.source > TemplateElement[value.raw=/(^|\\u002F)infrastructure\\u002F/]",
-    "message": DYNAMIC_ADAPTER_IMPORT_MESSAGE,
-  },
-];
 
 // ── Base: recommended + strict-type-checked + JSDoc for src/ and bin/ ────────
 // Every rule is "error". Zero warnings. Zero tolerance. Maximum pain.
@@ -310,10 +279,26 @@ export default tseslint.config(
       "jsdoc/valid-types": "error",
 
       // ── CUSTOM ERROR TIER: no raw Errors ────────────────────────────────
-      // A later block that sets this rule replaces the value, so it must spread
-      // SOURCE_SYNTAX_BANS too.
+      // IMPORTANT: In ESLint flat config, multiple blocks setting
+      // `no-restricted-syntax` REPLACE rather than merge — the last
+      // matching block wins per rule. The domain purity block below
+      // (at files: src/domain/**) MUST re-list every selector from
+      // this block plus its own Date/Math/timer bans, or the bans here
+      // will silently disappear in domain code. See eslint.config.ts
+      // lines ~385 onward.
       "no-restricted-syntax": ["error",
-        ...SOURCE_SYNTAX_BANS,
+        {
+          "selector": "NewExpression[callee.name='Error']",
+          "message": "Zero-slop policy: Do not throw raw Errors. Create and instantiate a domain error class extending WarpError.",
+        },
+        {
+          "selector": "NewExpression[callee.name='TypeError']",
+          "message": "Zero-slop policy: Do not throw raw TypeErrors. Use a domain error class extending WarpError with a structured `code` field.",
+        },
+        {
+          "selector": "MethodDefinition[kind='constructor'] > FunctionExpression > AssignmentPattern[left.type='ObjectPattern'][right.type='ObjectExpression'][right.properties.length=0]",
+          "message": "Avoid `constructor({ ... } = {})`. Accept an `options` parameter and destructure inside the constructor body so optionality stays explicit in JSDoc and type checking.",
+        },
         // NOTE: `as unknown as` (double-cast) is enforced by Semgrep
         // (ts-no-double-cast in semgrep/typescript-anti-sludge.yml) so the
         // quarantine-aware wrapper can apply rule-scoped exclusions from
@@ -724,12 +709,11 @@ export default tseslint.config(
     },
   },
 
-  // The domain purity block below applies the same bans to src/domain/**.
+  // `no-restricted-imports` reads static imports only; this closes `import()` (#1270).
   {
-    files: ["src/ports/**/*.ts"],
-    rules: {
-      "no-restricted-syntax": ["error", ...SOURCE_SYNTAX_BANS, ...CORE_DYNAMIC_ADAPTER_IMPORT_BANS],
-    },
+    files: ["src/domain/**/*.ts", "src/ports/**/*.ts"],
+    plugins: { "git-warp": { rules: { "no-dynamic-adapter-import": NoDynamicAdapterImportRule } } },
+    rules: { "git-warp/no-dynamic-adapter-import": "error" },
   },
 
   // ── ANTI-SLUDGE 0025D quarantine: files with pre-existing core->platform ──
@@ -783,14 +767,31 @@ export default tseslint.config(
   // All external state (time, randomness, I/O scheduling) must flow
   // through injected ports, never accessed directly.
   //
-  // NOTE: This block's `no-restricted-syntax` array REPLACES the ones in the
-  // src/** and src/ports/** blocks above, so it spreads both shared lists.
+  // NOTE: This block's `no-restricted-syntax` array REPLACES the one
+  // in the src/** block above (flat-config rule values don't merge).
+  // It must re-list every selector from the generic src/** block
+  // (raw Error, raw TypeError, constructor object-default) PLUS its
+  // own Date/Math/timer bans — otherwise the generic bans silently
+  // disappear in src/domain. If you add a new selector in either
+  // block, add it here too. See docs/method/backlog/cool-ideas/
+  // DX_domain-error-strict-lint.md for history.
   {
     files: ["src/domain/**/*.ts"],
     rules: {
       "no-restricted-syntax": ["error",
-        ...SOURCE_SYNTAX_BANS,
-        ...CORE_DYNAMIC_ADAPTER_IMPORT_BANS,
+        // ── Raw Errors (inherited from generic src/** block) ──
+        {
+          "selector": "NewExpression[callee.name='Error']",
+          "message": "Zero-slop policy: Do not throw raw Errors. Create and instantiate a domain error class extending WarpError.",
+        },
+        {
+          "selector": "NewExpression[callee.name='TypeError']",
+          "message": "Zero-slop policy: Do not throw raw TypeErrors. Use a domain error class extending WarpError with a structured `code` field.",
+        },
+        {
+          "selector": "MethodDefinition[kind='constructor'] > FunctionExpression > AssignmentPattern[left.type='ObjectPattern'][right.type='ObjectExpression'][right.properties.length=0]",
+          "message": "Avoid `constructor({ ... } = {})`. Accept an `options` parameter and destructure inside the constructor body so optionality stays explicit in JSDoc and type checking.",
+        },
         // NOTE: `as unknown as` (cycle 0025A) is enforced by Semgrep so the
         // quarantine-aware wrapper has a single source of truth. See
         // semgrep/typescript-anti-sludge.yml#ts-no-double-cast.

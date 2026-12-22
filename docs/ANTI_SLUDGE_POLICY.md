@@ -122,7 +122,7 @@ Authorized dynamic adapter-loader file:
 
 - `src/domain/utils/roaring.ts`
 
-That file may lazy-load its adapter until [#171](https://github.com/git-stunts/git-warp/issues/171) removes the exception. ESLint (`no-restricted-syntax`, part of `npm run lint`) and Semgrep (`ts-no-dynamic-infrastructure-imports-in-core`) refuse every other dynamic adapter import in core. No other core file inherits this carve-out implicitly. If another file needs it, document the case first and update this policy explicitly.
+That file may lazy-load its adapter until [#171](https://github.com/git-stunts/git-warp/issues/171) removes the exception. ESLint (`git-warp/no-dynamic-adapter-import`, part of `npm run lint`) and Semgrep (`ts-no-dynamic-infrastructure-imports-in-core`) refuse every other dynamic adapter import in core. No other core file inherits this carve-out implicitly. If another file needs it, document the case first and update this policy explicitly.
 
 ---
 
