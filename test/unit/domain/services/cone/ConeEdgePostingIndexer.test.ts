@@ -9,7 +9,7 @@ import EdgePostingList from '../../../../../src/domain/retained/EdgePostingList.
 import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import ConeDirectoryCapacityObstruction from '../../../../../src/domain/services/cone/ConeDirectoryCapacityObstruction.ts';
 import ConeEdgeRecord from '../../../../../src/domain/services/cone/ConeEdgeRecord.ts';
-import { readPostingNode, requirePostingNode } from '../../../../../src/domain/services/cone/ConeEdgePostingTree.ts';
+import { readPostingNode, requirePostingNode } from '../../../../../src/domain/services/cone/ConeEdgePostingNodes.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSession.ts';
@@ -376,6 +376,23 @@ describe('edge posting fold guards (#1437)', () => {
     });
   });
 
+  it('refuses a child that holds another number of edges than its fork gives it, with the same number of live edges', () => {
+    const address = EdgePostingAddress.root(OUT_A_LINKS, NARROW);
+    const child = new EdgePostingBucket(address, [
+      new EdgePostingEntry({ edgeKey: encodeEdgeKey('a', 'b', 'links'), live: true }),
+      new EdgePostingEntry({ edgeKey: encodeEdgeKey('a', 'c', 'links'), live: false }),
+    ]);
+    const snapshot = new ConeRecordSnapshot([child]);
+
+    expect(requirePostingNode(snapshot, address, { entries: 2, live: 1 })).toBe(child);
+    expect(() => requirePostingNode(snapshot, address, { entries: 1, live: 1 })).toThrow(expect.objectContaining({
+      ...CORRUPT, message: 'Edge posting child counts differ from its branch',
+    }));
+    expect(() => requirePostingNode(snapshot, address, { entries: 2, live: 2 })).toThrow(expect.objectContaining({
+      ...CORRUPT, message: 'Edge posting child counts differ from its branch',
+    }));
+  });
+
   it('refuses a posting key that names a record of another kind', () => {
     const address = EdgePostingAddress.root(OUT_A_LINKS, NARROW);
     /** A snapshot that answers every key with an edge record, as a trie with a misplaced blob would. */
@@ -408,6 +425,30 @@ describe('edge posting fold guards (#1437)', () => {
     expect(outcome).toBeInstanceOf(ConeDirectoryCapacityObstruction);
     expect(outcome).toMatchObject({ code: 'E_CONE_DIRECTORY_CAPACITY', patchSha: blocked.sha });
     expect(outcome instanceof ConeDirectoryCapacityObstruction ? outcome.describe() : '').toContain('would grow index record posting/');
+    expect(root).toBe(first);
+    expect(store.recordWrites).toBe(writes);
+  });
+});
+
+describe('edge posting fork bound (#1437)', () => {
+  it('stops the fold with the capacity obstruction when the store would refuse a fork, not a bucket', async () => {
+    class RefusesFork extends InMemoryConeRecordStore {
+      override recordOverBound(record: ConeRecord): ConeRecordOverBound | null {
+        return record instanceof EdgePostingBranch
+          ? new ConeRecordOverBound({ key: record.key(), encodedBytes: codec.encode(record).byteLength, reason: 'fixture fork bound' })
+          : super.recordOverBound(record);
+      }
+    }
+    const store = new RefusesFork();
+    const first = await foldAll(store, [entry('w1', [add('a', 'b', 'links', 'w1', 1), add('a', 'c', 'links', 'w1', 2)])], { directory: NARROW });
+    const writes = store.recordWrites;
+    const blocked = entry('w1', [add('a', 'd', 'links', 'w1', 3)]);
+
+    const { root, outcomes: [outcome] } = await foldEach(store, [blocked], { root: first, directory: NARROW });
+
+    expect(postingRecords(store, first).some((record) => record instanceof EdgePostingBranch)).toBe(false);
+    expect(outcome).toBeInstanceOf(ConeDirectoryCapacityObstruction);
+    expect(outcome).toMatchObject({ code: 'E_CONE_DIRECTORY_CAPACITY', patchSha: blocked.sha });
     expect(root).toBe(first);
     expect(store.recordWrites).toBe(writes);
   });

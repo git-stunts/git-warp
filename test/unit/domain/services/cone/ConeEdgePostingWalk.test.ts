@@ -6,7 +6,7 @@ import EdgePostingBranch from '../../../../../src/domain/retained/EdgePostingBra
 import EdgePostingList from '../../../../../src/domain/retained/EdgePostingList.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeEdgePostingWalk from '../../../../../src/domain/services/cone/ConeEdgePostingWalk.ts';
-import { readPostingNode } from '../../../../../src/domain/services/cone/ConeEdgePostingTree.ts';
+import { readPostingNode } from '../../../../../src/domain/services/cone/ConeEdgePostingNodes.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import type ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';

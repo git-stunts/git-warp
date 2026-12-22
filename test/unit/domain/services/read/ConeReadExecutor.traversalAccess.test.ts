@@ -133,7 +133,7 @@ function continuationOf(receipt: OpticReceipt): PageContinuation {
 }
 
 const NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
-const CAPTURE_UNAVAILABLE = 'captured-traversal-basis-unavailable';
+const CAPTURE_UNAVAILABLE = 'captured-traversal-unavailable';
 
 /** What the observer sees of a page, without the identity of its continuation. */
 function publicTrace({ readings, receipt }: Page): object {

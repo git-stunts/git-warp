@@ -5,7 +5,7 @@ import EdgePostingAddress from '../../../../../src/domain/retained/EdgePostingAd
 import EdgePostingBucket from '../../../../../src/domain/retained/EdgePostingBucket.ts';
 import EdgePostingList from '../../../../../src/domain/retained/EdgePostingList.ts';
 import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
-import { readPostingNode, requirePostingNode } from '../../../../../src/domain/services/cone/ConeEdgePostingTree.ts';
+import { readPostingNode, requirePostingNode } from '../../../../../src/domain/services/cone/ConeEdgePostingNodes.ts';
 import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSession.ts';

@@ -12,7 +12,7 @@ import EdgePostingList from '../../../../src/domain/retained/EdgePostingList.ts'
 import SelectionDirectoryLayout from '../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
-import { readPostingNode, requirePostingNode } from '../../../../src/domain/services/cone/ConeEdgePostingTree.ts';
+import { readPostingNode, requirePostingNode } from '../../../../src/domain/services/cone/ConeEdgePostingNodes.ts';
 import ConeLaneBasis from '../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeRoot from '../../../../src/domain/services/cone/ConeRoot.ts';
 import { encodeEdgeKey } from '../../../../src/domain/services/KeyCodec.ts';
