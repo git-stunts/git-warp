@@ -8,7 +8,7 @@ const PASSED = 'error codes: every literal is pending and every value is pinned\
 /** The lists the command can print instead of checking. */
 const LISTS: ReadonlyMap<string, (census: ErrorCodeCensus) => readonly string[]> = new Map([
   ['pending', (census: ErrorCodeCensus) => census.literalCodes()],
-  ['pinned', (census: ErrorCodeCensus) => census.emittedCodes()],
+  ['pinned', (census: ErrorCodeCensus) => census.pinnedValues()],
   ['throwers', (census: ErrorCodeCensus) => census.throwerLines()],
 ]);
 

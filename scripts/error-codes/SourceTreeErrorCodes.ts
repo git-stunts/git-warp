@@ -8,6 +8,7 @@ import ErrorCodeSourceScan from './ErrorCodeSourceScan.ts';
 /** Where the adoption lists live, relative to the repository root. */
 export const PENDING_LIST = 'policy/error-codes-pending.txt';
 export const PINNED_LIST = 'policy/error-code-values.txt';
+export const RETIREMENT_LIST = 'policy/error-code-retirements.txt';
 
 /** Reads the error codes of every `src/**\/*.ts` file except declarations; paths are repository-relative. */
 export function readSourceTreeCensus(root: string): ErrorCodeCensus {

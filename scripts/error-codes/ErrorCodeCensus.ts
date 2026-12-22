@@ -7,16 +7,18 @@ import type ErrorCodeSourceScan from './ErrorCodeSourceScan.ts';
 export default class ErrorCodeCensus {
   readonly literals: readonly ErrorCodeLiteral[];
   readonly constants: readonly ErrorCodeConstant[];
+  readonly values: ReadonlySet<string>;
 
   constructor(scans: readonly ErrorCodeSourceScan[]) {
     this.literals = Object.freeze(scans.flatMap((scan) => scan.literals));
     this.constants = Object.freeze(scans.flatMap((scan) => scan.constants));
+    this.values = new Set(scans.flatMap((scan) => scan.values));
     Object.freeze(this);
   }
 
-  /** Every code value `src/` emits, as a literal or through an owner constant, sorted. */
-  emittedCodes(): readonly string[] {
-    return sorted(new Set([...this.literals.map(({ code }) => code), ...this.constants.map(({ code }) => code)]));
+  /** The lexical census: every `E_` code value in `src/` tokens, sorted. The pinned list must equal it. */
+  pinnedValues(): readonly string[] {
+    return sorted(this.values);
   }
 
   /** Codes that `src/` still passes as literals, sorted. */
@@ -73,10 +75,9 @@ export default class ErrorCodeCensus {
   }
 
   #valueDrift(policy: ErrorCodePolicy): string[] {
-    const emitted = new Set(this.emittedCodes());
     return [
-      ...sorted(emitted).filter((code) => !policy.pinned.has(code)).map((code) => `code ${code} is emitted but not pinned; codes keep their values (#265)`),
-      ...sorted(policy.pinned).filter((code) => !emitted.has(code)).map((code) => `pinned code ${code} is no longer emitted; delete it from the pinned list only when the code is retired on purpose`),
+      ...sorted(this.values).filter((code) => !policy.pinned.has(code)).map((code) => `value ${code} is in src/ but not pinned; codes keep their values (#265)`),
+      ...sorted(policy.pinned).filter((code) => !this.values.has(code)).map((code) => `pinned value ${code} is no longer in src/; retire it on purpose in the retirement list`),
     ];
   }
 

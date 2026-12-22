@@ -1,0 +1,3 @@
+# Pinned error code values that left src/ on purpose (#265).
+# One line each: CODE, a space, then the issue or pull request and the reason.
+# Gate 4l refuses a pinned value that leaves policy/error-code-values.txt without a line here.

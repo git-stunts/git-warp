@@ -6,6 +6,8 @@ import { afterAll, describe, expect, it } from 'vitest';
 import ErrorCodeCensus from '../../../scripts/error-codes/ErrorCodeCensus.ts';
 import runErrorCodeCheck from '../../../scripts/error-codes/ErrorCodeCheckCommand.ts';
 import ErrorCodeCheckResult from '../../../scripts/error-codes/ErrorCodeCheckResult.ts';
+import { runCheckCommand } from '../../../scripts/error-codes/ErrorCodeCommandLine.ts';
+import RecordingProcess from '../../helpers/RecordingProcess.ts';
 import ErrorCodePolicy from '../../../scripts/error-codes/ErrorCodePolicy.ts';
 import ErrorCodePolicyRefusal from '../../../scripts/error-codes/ErrorCodePolicyRefusal.ts';
 import ErrorCodeSourceScan from '../../../scripts/error-codes/ErrorCodeSourceScan.ts';
@@ -63,6 +65,38 @@ function policy(pending: readonly string[], pinned: readonly string[]): ErrorCod
   return parsed;
 }
 
+/** The forms the review of `375a9ae70` found outside the syntactic scan, plus what the census must skip. */
+const CENSUS_FORMS = [
+  "// throw new WarpError('m', 'E_IN_LINE_COMMENT');",
+  "/** Throws `E_IN_DOC_COMMENT` as 'E_IN_DOC_COMMENT'. */",
+  "assertOptionalFunctionPort(port, 'E_HELPER_ARGUMENT');",
+  "throw GraphModelMigrationNotice.fatal('E_STATIC_FACTORY');",
+  "const reason = sealed ? 'E_CONDITIONAL_ONE' : 'E_CONDITIONAL_OTHER';",
+  "type ObstructionCode = 'E_STRING_LITERAL_TYPE' | 'NOT_AN_E_CODE';",
+  "logger.warn('m', { code: 'E_LOG_EVENT' });",
+  "if (error.code === 'E_COMPARED') { retry(); }",
+  "const table = { 'E_QUOTED_KEY': 1 };",
+  'const tagged = `E_TEMPLATE_TOKEN`;',
+  "const shaped = 'E_lower_case';",
+].join('\n');
+
+describe('the pinned census', () => {
+  it('counts every E_ string token outside comments and logger-call arguments, whatever form carries it', () => {
+    expect(census(CENSUS_FORMS).pinnedValues()).toEqual([
+      'E_COMPARED', 'E_CONDITIONAL_ONE', 'E_CONDITIONAL_OTHER', 'E_HELPER_ARGUMENT', 'E_QUOTED_KEY', 'E_STATIC_FACTORY',
+      'E_STRING_LITERAL_TYPE', 'E_TEMPLATE_TOKEN',
+    ]);
+  });
+
+  it('changes when a missed form adds a value, so the pin refuses it', () => {
+    const before = census('const unrelated = 1;');
+
+    expect(census(CENSUS_FORMS).violations(policy([], before.pinnedValues()))).toContain(
+      'value E_STATIC_FACTORY is in src/ but not pinned; codes keep their values (#265)',
+    );
+  });
+});
+
 describe('ErrorCodeSourceScan', () => {
   it('finds code literals passed to error constructions, error factories and error super calls, code properties, and declared E_ values', () => {
     const scan = ErrorCodeSourceScan.of('src/throws.ts', THROWS);
@@ -108,14 +142,14 @@ describe('ErrorCodeCensus', () => {
     'CAPACITY_EXCEEDED', 'E_A_B', 'E_BAZ_DEFAULT', 'E_CHART_OPTIONS', 'E_CONE_CONTENDED', 'E_INSTANCE', 'E_IN_CONTEXT', 'E_NOT_OWNED', 'E_NO_PATH', 'E_ONE_WAY', 'E_OTHER_WAY',
     'E_REGISTERED', 'E_STRAND_CORRUPT', 'E_TRIE_STORE_MISSING', 'FOO_ERROR', 'INVALID_TYPE',
   ];
-  const emitted = [
-    'CAPACITY_EXCEEDED', 'E_A_B', 'E_BAZ_DEFAULT', 'E_CHART_OPTIONS', 'E_COMPUTED', 'E_CONE_CONTENDED', 'E_INSTANCE', 'E_IN_CONTEXT', 'E_MUTABLE',
-    'E_NOT_OWNED', 'E_NO_PATH', 'E_ONE_WAY', 'E_OTHER_WAY', 'E_REGISTERED', 'E_RUNTIME_OPEN', 'E_STRAND_CORRUPT', 'E_TRIE_STORE_MISSING', 'FOO_ERROR', 'INVALID_TYPE',
+  const pinned = [
+    'E_ANONYMOUS_CLASS', 'E_A_B', 'E_BAZ_DEFAULT', 'E_CHART_OPTIONS', 'E_COMPARED', 'E_COMPUTED', 'E_CONE_CONTENDED', 'E_INSTANCE', 'E_IN_CONTEXT',
+    'E_MUTABLE', 'E_NOT_OWNED', 'E_NO_PATH', 'E_ONE_WAY', 'E_OTHER_WAY', 'E_REGISTERED', 'E_RUNTIME_OPEN', 'E_STRAND_CORRUPT', 'E_TRIE_STORE_MISSING',
   ];
 
-  it('lists literal codes and every emitted value in code-unit order', () => {
+  it('lists literal codes and the E_ census in code-unit order', () => {
     expect(census(...sources).literalCodes()).toEqual(literal);
-    expect(census(...sources).emittedCodes()).toEqual(emitted);
+    expect(census(...sources).pinnedValues()).toEqual(pinned);
   });
 
   it('names the error classes that throw each literal code', () => {
@@ -135,13 +169,13 @@ describe('ErrorCodeCensus', () => {
   });
 
   it('passes when every literal is pending without an owner and every value is pinned', () => {
-    expect(census(THROWS).violations(policy(census(THROWS).literalCodes(), census(THROWS).emittedCodes()))).toEqual([]);
+    expect(census(THROWS).violations(policy(census(THROWS).literalCodes(), census(THROWS).pinnedValues()))).toEqual([]);
   });
 
   it('names each literal that is not pending, with the owner constant to use when one exists', () => {
     const pending = literal.filter((code) => code !== 'E_NO_PATH' && code !== 'E_STRAND_CORRUPT');
 
-    expect(census(...sources).violations(policy(pending, emitted))).toEqual([
+    expect(census(...sources).violations(policy(pending, pinned))).toEqual([
       'src/f0.ts:1: code E_NO_PATH is a literal and has no owner constant; add one on its error class or family code class',
       'src/f0.ts:2: code E_STRAND_CORRUPT is a literal; use StrandError.E_STRAND_CORRUPT',
     ]);
@@ -168,8 +202,8 @@ describe('ErrorCodeCensus', () => {
 
   it('pins every value: a new value and a lost value both fail', () => {
     expect(census(OWNER_CLASSES).violations(policy([], ['E_RUNTIME_OPEN', 'E_GONE']))).toEqual([
-      'code E_STRAND_CORRUPT is emitted but not pinned; codes keep their values (#265)',
-      'pinned code E_GONE is no longer emitted; delete it from the pinned list only when the code is retired on purpose',
+      'value E_STRAND_CORRUPT is in src/ but not pinned; codes keep their values (#265)',
+      'pinned value E_GONE is no longer in src/; retire it on purpose in the retirement list',
     ]);
   });
 });
@@ -184,7 +218,7 @@ describe('the error codes of src/', () => {
 
   // Oracle: every code src/ passes as a literal is still pending adoption, each
   // pending code still has a literal site and no owner, no code has two owners,
-  // and the emitted values equal the values pinned at the base commit.
+  // and the E_ census of src/ tokens equals the values pinned at the base commit.
   it('follow the adoption policy of #265', () => {
     expect(runErrorCodeCheck(root, [])).toEqual(new ErrorCodeCheckResult(0, 'error codes: every literal is pending and every value is pinned\n', ''));
   });
@@ -227,8 +261,8 @@ describe('runErrorCodeCheck on a repository that breaks the policy', () => {
 
     expect(runErrorCodeCheck(root, [])).toEqual(new ErrorCodeCheckResult(1, '', [
       'src/domain/thrower.ts:1: code E_NEW_CODE is a literal and has no owner constant; add one on its error class or family code class\n',
-      'code E_NEW_CODE is emitted but not pinned; codes keep their values (#265)\n',
-      'pinned code E_GONE is no longer emitted; delete it from the pinned list only when the code is retired on purpose\n',
+      'value E_NEW_CODE is in src/ but not pinned; codes keep their values (#265)\n',
+      'pinned value E_GONE is no longer in src/; retire it on purpose in the retirement list\n',
     ].join('')));
   });
 
@@ -238,7 +272,18 @@ describe('runErrorCodeCheck on a repository that breaks the policy', () => {
     expect(runErrorCodeCheck(root, [])).toEqual(new ErrorCodeCheckResult(1, '', 'pending list: line "lower_case" is not a new error code\n'));
   });
 
-  // The command-line entry, run as a process: it prints what runErrorCodeCheck returns and exits with its code.
+  it.each([
+    ['a passing check', 'E_LISTED\n', [], 0, PASSED_OUTPUT, ''],
+    ['a failing check', '', [], 1, '', LITERAL_VIOLATION],
+  ])('runCheckCommand writes %s to the process and sets its exit code', (_name, listedCodes, argv, exitCode, stdout, stderr) => {
+    const host = new RecordingProcess();
+
+    runCheckCommand(host, repository("throw new WarpError('m', 'E_LISTED');\n", listedCodes, 'E_LISTED\n'), argv);
+
+    expect(host.record()).toEqual({ exitCode, stdout, stderr });
+  });
+
+  // Evidence for the entry file itself, run as a process: it passes the real process to runCheckCommand.
   it.each([
     ['a passing check', "throw new WarpError('m', 'E_LISTED');\n", 'E_LISTED\n', [], 0, PASSED_OUTPUT, ''],
     ['a printed list', "throw new WarpError('m', 'E_LISTED');\n", 'E_LISTED\n', ['throwers'], 0, 'E_LISTED\tWarpError\n', ''],

@@ -130,7 +130,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node --experimental-strip-types scripts/source-reachability/check-source-owners.ts
-      - name: 'Gate 4l: Pending error-code literals only shrink from the branch point'
+      - name: 'Gate 4l: Pending error-code literals only shrink and pinned values leave only by retirement'
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: node --experimental-strip-types scripts/error-codes/check-error-code-history.ts
       - name: 'Gate 5: Declaration surface validator (manifest vs index.d.ts vs index.js)'

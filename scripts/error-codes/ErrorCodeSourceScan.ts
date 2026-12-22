@@ -9,18 +9,25 @@ const OWNER_CLASS = /(?:Error|ErrorCodes)$/u;
 const ERROR_NAME = /Error$/u;
 /** A declared value that is an error code even outside a throw: the `E_` family. */
 const ERROR_CODE_VALUE = /^E_/u;
+/** An `E_`-prefixed code value; the pinned census counts only these (#265 ruling: other result codes are a follow-up). */
+const CODE_VALUE = /^E_[A-Z0-9_]+$/u;
 /** Logger methods; a `code:` property passed to one names a log event, not an error (#265 review). */
 const LOG_METHODS: ReadonlySet<string> = new Set(['trace', 'debug', 'info', 'warn', 'error', 'log']);
 /** Operators whose right side is a fallback value: `a ?? 'CODE'`, `a || 'CODE'`. */
 const DEFAULT_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken]);
 
-type Found = { readonly literals: ErrorCodeLiteral[]; readonly constants: ErrorCodeConstant[] };
+type Found = { readonly literals: ErrorCodeLiteral[]; readonly constants: ErrorCodeConstant[]; readonly values: string[] };
 
 /**
- * The error codes one source file emits as string literals, and the codes it
- * owns as static constants of an error class or a per-family code class.
+ * The error codes of one source file, read two ways.
  *
- * A literal site is:
+ * `values` is the lexical census that the pin compares: every `E_` code-shaped
+ * string token outside comments and logger-call arguments. It needs no
+ * knowledge of throw forms, so a helper, a static factory or a conditional
+ * initializer cannot hide a value from it.
+ *
+ * `literals` and `constants` drive adoption: the literal sites a family must
+ * replace, and the owner constants that replace them. A literal site is:
  * - a code argument, in any position, of `new <Name>Error(...)`, of an error
  *   factory call `<name>Error(...)`, or of `super(...)` in an error class,
  *   also as a `??` or `||` fallback or a `?:` branch;
@@ -31,16 +38,18 @@ type Found = { readonly literals: ErrorCodeLiteral[]; readonly constants: ErrorC
 export default class ErrorCodeSourceScan {
   readonly literals: readonly ErrorCodeLiteral[];
   readonly constants: readonly ErrorCodeConstant[];
+  readonly values: readonly string[];
 
   private constructor(found: Found) {
     this.literals = Object.freeze([...found.literals]);
     this.constants = Object.freeze([...found.constants]);
+    this.values = Object.freeze([...found.values]);
     Object.freeze(this);
   }
 
   static of(file: string, source: string): ErrorCodeSourceScan {
     const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-    const found: Found = { literals: [], constants: [] };
+    const found: Found = { literals: [], constants: [], values: [] };
     visit(sourceFile, sourceFile, found);
     return new ErrorCodeSourceScan(found);
   }
@@ -56,6 +65,9 @@ function visit(node: ts.Node, sourceFile: ts.SourceFile, found: Found): void {
   if (constant !== null) {
     found.constants.push(constant);
   }
+  if (isCodeValueToken(node)) {
+    found.values.push(node.text);
+  }
   ts.forEachChild(node, (child) => { visit(child, sourceFile, found); });
 }
 
@@ -67,6 +79,15 @@ const LITERAL_FORMS: ReadonlyArray<(node: ts.Node) => readonly ts.StringLiteralL
   declaredModuleCode,
   declaredPropertyCode,
 ]);
+
+/**
+ * The lexical census of #265: a string token (not a comment) whose whole text is
+ * `E_` and upper-case words, wherever it stands — argument, initializer, choice,
+ * comparison or string-literal type — except a logger-call argument.
+ */
+function isCodeValueToken(node: ts.Node): node is ts.StringLiteralLike {
+  return ts.isStringLiteralLike(node) && CODE_VALUE.test(node.text) && !isLogArgument(node);
+}
 
 function codeLiterals(node: ts.Node): readonly ts.StringLiteralLike[] {
   return LITERAL_FORMS.flatMap((form) => form(node));
