@@ -23,13 +23,15 @@ async function fromEmpty(patches: number): Promise<AdvanceCensus> {
   return await fixture.measuredAdvance(patches);
 }
 
-async function baseWalk(patches: number): Promise<AdvanceCensus & { readonly bytesPerPatch: number }> {
+async function baseWalk(patches: number): Promise<AdvanceCensus & { readonly bytesPerPatch: number; readonly repeatedReads: number }> {
   const fixture = new ConeIngestMemoryFixture();
   await fixture.appendChain('base', patches);
   expect(await fixture.advance()).toBeInstanceOf(ConeIngestAdvanced);
   await fixture.appendUnmatchedLegacyPatch('late', 'base');
   const census = await fixture.measuredAdvance(patches);
-  return { ...census, bytesPerPatch: await fixture.heapBytesPerPatch('base', HEAP_SAMPLE) };
+  await fixture.appendUnmatchedLegacyPatch('later', 'base');
+  const repeated = await fixture.measuredAdvance(patches);
+  return { ...census, repeatedReads: repeated.patchReads, bytesPerPatch: await fixture.heapBytesPerPatch('base', HEAP_SAMPLE) };
 }
 
 function report(name: string, small: AdvanceCensus, large: AdvanceCensus): void {
@@ -51,6 +53,7 @@ describe('decoded patches that one ConeIngest advance keeps (#1512)', () => {
     const large = await baseWalk(LARGE);
     report('base-walk', small, large);
     console.log('CONE_INGEST_MEMORY bytes-per-patch', small.bytesPerPatch, large.bytesPerPatch);
+    console.log('CONE_INGEST_MEMORY reads of a second legacy patch', small.repeatedReads, large.repeatedReads);
     expect([small.outcome, large.outcome].every((outcome) => outcome instanceof ConeIngestAdvanced)).toBe(true);
     expect(large.peakLivePatches).toBe(small.peakLivePatches);
   }, CASE_TIMEOUT_MS);
