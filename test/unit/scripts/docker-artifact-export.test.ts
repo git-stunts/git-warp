@@ -99,7 +99,7 @@ esac
 
 function run(input: ReturnType<typeof fixture>, entries: string[], status = 0,
   options = { updateRatchet: false, sourceHistory: false, concurrentEdit: false, signal: false },
-  runner: NodeJS.ProcessEnv = {}) {
+  runner: Readonly<Record<string, string>> = {}) {
   return spawnSync(shell, [join(input.root, 'scripts/RunDockerTestContainer.sh'),
     options.sourceHistory ? '1' : '0', options.updateRatchet ? '1' : '0',
     String(entries.length + 1), 'none', ...entries, '--', 'fixture-command'], {
