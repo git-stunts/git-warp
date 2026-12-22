@@ -11,6 +11,8 @@ const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
 const CONVERGENCE = 'test/integration/application/WriterFrontierConvergence.integration.test.ts';
 const ATTACHMENT = 'test/integration/api/content-attachment.test.ts';
 const CONTRACT = 'test/contract/NeighborProviderPort.contract.test.ts';
+/** The jobs that report a required check for the jobs they need. */
+const AGGREGATE_JOBS = Object.freeze(['type-firewall', 'test-node', 'coverage-threshold']);
 
 describe('CI Node test lanes', () => {
   it('runs every integration file in exactly one lane', () => {
@@ -140,6 +142,28 @@ describe('CI Node test lanes', () => {
     const job = jobSection('coverage-threshold');
 
     expect(job.slice(job.indexOf('uses: actions/upload-artifact@'))).toContain('overwrite: true');
+  });
+
+  // Oracle: CI run 50985421466 of 2026-12-22. A push to its pull request cancelled the run at
+  // 05:58:02Z. Its two `always()` aggregate jobs still had to run: they waited 8 min 13 s and
+  // 10 min 25 s for a runner, and each failed in 3 s. The next run of the pull request waited
+  // in the concurrency group until 06:08:31Z. `coverage-threshold` had `!cancelled()`: it
+  // ended at once with the conclusion `cancelled`, which never passes a required check.
+  it('lets a cancelled run end at once: no aggregate job waits for a runner after the cancel', () => {
+    for (const name of AGGREGATE_JOBS) {
+      expect(jobSection(name), name).toMatch(/\n {4}if: \$\{\{ !cancelled\(\)[^\n]*\}\}\n/u);
+    }
+    expect(WORKFLOW).not.toMatch(/\n {4}if: [^\n]*always\(\)/u);
+  });
+
+  it('still fails test-node (22) when the plan or a planned lane did not succeed', () => {
+    const aggregate = jobSection('test-node');
+
+    expect(aggregate).toContain('test "$PLAN" = success\n');
+    expect(aggregate).toContain('case "$DOCS_UNITS" in success|skipped) ;; *) exit 1 ;; esac\n');
+    for (const lane of ['INTEGRATION', 'CONVERGENCE', 'ATTACHMENT_BATS']) {
+      expect(aggregate).toContain(`test "$${lane}" = success\n`);
+    }
   });
 });
 
