@@ -1,10 +1,15 @@
-import RetainedGraphError from '../errors/RetainedGraphError.ts';
-import type ConeRecordStorePort from '../../ports/ConeRecordStorePort.ts';
-import type GraphOrdinal from './GraphOrdinal.ts';
-import type ManifestOrdinal from './ManifestOrdinal.ts';
-import type OrdinalAddress from './OrdinalAddress.ts';
-import OrdinalAddressPage from './OrdinalAddressPage.ts';
-import type RetainedGraphManifest from './RetainedGraphManifest.ts';
+// Test-support verifier. Production code does not read this file today.
+// It moved out of src/ under #1517 because its allowance owner #819 closed; the
+// tests use it to verify the retained address pages that the cone fold writes.
+// #816 S4 (the selection query plane) moves it back to src/ when it connects it (#1527).
+
+import RetainedGraphError from '../../../src/domain/errors/RetainedGraphError.ts';
+import type ConeRecordStorePort from '../../../src/ports/ConeRecordStorePort.ts';
+import type GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
+import type ManifestOrdinal from '../../../src/domain/retained/ManifestOrdinal.ts';
+import type OrdinalAddress from '../../../src/domain/retained/OrdinalAddress.ts';
+import OrdinalAddressPage from '../../../src/domain/retained/OrdinalAddressPage.ts';
+import type RetainedGraphManifest from '../../../src/domain/retained/RetainedGraphManifest.ts';
 
 /**
  * Resolves graph-local ordinals to typed record addresses under a retained

@@ -9,6 +9,8 @@ created: 2026-11-08T04:17:15-08:00
 # Retained graph manifests and ordinals
 
 > **Status:** Internal in the unreleased v21.0.0 line ([#815](https://github.com/git-stunts/git-warp/issues/815), [#816](https://github.com/git-stunts/git-warp/issues/816)). No public API exposes these types yet. This page is the contract for their consumers, such as the Roaring selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) and recursive graph references ([#819](https://github.com/git-stunts/git-warp/issues/819)).
+>
+> No production code reads a manifest yet. The three readers, `RetainedGraphManifestReader`, `OrdinalAddressResolver` and `IdentifierDictionary`, are test-support verifiers in `test/helpers/retained/` ([#1517](https://github.com/git-stunts/git-warp/issues/1517)). The tests use them to check the address pages that the cone fold writes. They move back to `src/domain/retained/` when the selection query plane of [#816](https://github.com/git-stunts/git-warp/issues/816) connects them ([#1527](https://github.com/git-stunts/git-warp/issues/1527)).
 
 A retained graph manifest is the cone basis seen as the one retained representation of a graph at a writer frontier. It adds no second persisted format. The selection plane is one more record family of the same record trie (layout 8, see [Selection blocks](#selection-blocks)), not a second root.
 
