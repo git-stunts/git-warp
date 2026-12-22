@@ -33,14 +33,15 @@ export default class ErrorCodePolicy {
 /** One code per line; blank lines and `#` comments are skipped. */
 function codesOf(text: string): ReadonlySet<string> | string {
   const codes = new Set<string>();
-  for (const line of text.split('\n').map((raw) => raw.trim())) {
-    if (line === '' || line.startsWith('#')) {
-      continue;
-    }
+  for (const line of text.split('\n').map((raw) => raw.trim()).filter(isListed)) {
     if (!CODE.test(line) || codes.has(line)) {
       return `line "${line}" is not a new error code`;
     }
     codes.add(line);
   }
   return codes;
+}
+
+function isListed(line: string): boolean {
+  return line !== '' && !line.startsWith('#');
 }

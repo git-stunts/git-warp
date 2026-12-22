@@ -75,14 +75,7 @@ export default class ErrorCodeCensus {
   }
 }
 
-/** Code-unit order, so the lists do not depend on the host locale. */
+/** The default string sort compares UTF-16 code units, so the lists do not depend on the host locale. */
 function sorted(codes: ReadonlySet<string>): readonly string[] {
-  return Object.freeze([...codes].sort(compareCodeUnits));
-}
-
-function compareCodeUnits(left: string, right: string): number {
-  if (left === right) {
-    return 0;
-  }
-  return left < right ? -1 : 1;
+  return Object.freeze([...codes].sort());
 }

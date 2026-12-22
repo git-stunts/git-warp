@@ -43,22 +43,37 @@ function visit(node: ts.Node, sourceFile: ts.SourceFile, found: Found): void {
   ts.forEachChild(node, (child) => { visit(child, sourceFile, found); });
 }
 
+/** Each throw form that can pass a code literal; a node matches at most one. */
+const LITERAL_FORMS: ReadonlyArray<(node: ts.Node) => readonly ts.StringLiteralLike[]> = Object.freeze([
+  errorConstructionCodes,
+  errorSuperCallCodes,
+  codePropertyLiteral,
+]);
+
 function codeLiterals(node: ts.Node): readonly ts.StringLiteralLike[] {
-  if (ts.isNewExpression(node) && isErrorCallee(node.expression)) {
-    return codeArguments(node.arguments ?? []);
-  }
-  if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword && ERROR_CLASS.test(enclosingClassName(node))) {
-    return codeArguments(node.arguments);
-  }
-  if (ts.isPropertyAssignment(node) && propertyName(node.name) === 'code' && isCode(node.initializer)) {
-    return [node.initializer];
-  }
-  return [];
+  return LITERAL_FORMS.flatMap((form) => form(node));
 }
 
-/** Arguments after the message that are code literals. */
-function codeArguments(args: ts.NodeArray<ts.Expression> | readonly ts.Expression[]): readonly ts.StringLiteralLike[] {
-  return args.slice(1).filter(isCode);
+/** `new <Name>Error(message, 'CODE', ...)`. */
+function errorConstructionCodes(node: ts.Node): readonly ts.StringLiteralLike[] {
+  return ts.isNewExpression(node) && isErrorCallee(node.expression) ? codeArguments(node.arguments) : [];
+}
+
+/** `super(message, 'CODE', ...)` inside a class whose name ends in `Error`. */
+function errorSuperCallCodes(node: ts.Node): readonly ts.StringLiteralLike[] {
+  return ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword && ERROR_CLASS.test(enclosingClassName(node))
+    ? codeArguments(node.arguments)
+    : [];
+}
+
+/** `code: 'CODE'` in an object literal. */
+function codePropertyLiteral(node: ts.Node): readonly ts.StringLiteralLike[] {
+  return ts.isPropertyAssignment(node) && propertyName(node.name) === 'code' && isCode(node.initializer) ? [node.initializer] : [];
+}
+
+/** Arguments after the message that are code literals; `new FooError` without parentheses has none. */
+function codeArguments(args: readonly ts.Expression[] | undefined): readonly ts.StringLiteralLike[] {
+  return (args ?? []).slice(1).filter(isCode);
 }
 
 function isCode(expression: ts.Expression): expression is ts.StringLiteralLike {
@@ -70,12 +85,22 @@ function isErrorCallee(expression: ts.Expression): boolean {
 }
 
 function ownedConstant(node: ts.Node, file: string): ErrorCodeConstant | null {
-  if (!ts.isPropertyDeclaration(node) || !isStaticReadonly(node) || node.initializer === undefined || !isCode(node.initializer)) {
+  const found = staticCode(node);
+  if (found === null) {
     return null;
   }
-  const owner = enclosingClassName(node);
-  const name = propertyName(node.name);
-  return OWNER_CLASS.test(owner) && name !== null ? new ErrorCodeConstant({ file, owner, name, code: node.initializer.text }) : null;
+  const owner = enclosingClassName(found.declaration);
+  const name = propertyName(found.declaration.name);
+  return OWNER_CLASS.test(owner) && name !== null ? new ErrorCodeConstant({ file, owner, name, code: found.code }) : null;
+}
+
+/** A `static readonly` property initialized with a code literal. */
+function staticCode(node: ts.Node): Readonly<{ declaration: ts.PropertyDeclaration; code: string }> | null {
+  if (!ts.isPropertyDeclaration(node) || !isStaticReadonly(node)) {
+    return null;
+  }
+  const { initializer } = node;
+  return initializer !== undefined && isCode(initializer) ? { declaration: node, code: initializer.text } : null;
 }
 
 function isStaticReadonly(node: ts.PropertyDeclaration): boolean {
@@ -83,12 +108,9 @@ function isStaticReadonly(node: ts.PropertyDeclaration): boolean {
   return kinds.has(ts.SyntaxKind.StaticKeyword) && kinds.has(ts.SyntaxKind.ReadonlyKeyword);
 }
 
+/** The name of the class around `node`; empty outside a class or in an anonymous class. */
 function enclosingClassName(node: ts.Node): string {
-  let current: ts.Node | undefined = node.parent;
-  while (current !== undefined && !ts.isClassLike(current)) {
-    current = current.parent;
-  }
-  return current?.name?.text ?? '';
+  return ts.findAncestor(node.parent, ts.isClassLike)?.name?.text ?? '';
 }
 
 function propertyName(name: ts.PropertyName): string | null {

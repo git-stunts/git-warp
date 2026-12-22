@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 import ErrorCodeCensus from '../../../scripts/error-codes/ErrorCodeCensus.ts';
+import runErrorCodeCheck from '../../../scripts/error-codes/ErrorCodeCheckCommand.ts';
+import ErrorCodeCheckResult from '../../../scripts/error-codes/ErrorCodeCheckResult.ts';
 import ErrorCodePolicy from '../../../scripts/error-codes/ErrorCodePolicy.ts';
 import ErrorCodeSourceScan from '../../../scripts/error-codes/ErrorCodeSourceScan.ts';
-import { readErrorCodePolicy, readSourceTreeCensus } from '../../../scripts/error-codes/SourceTreeErrorCodes.ts';
+import { PENDING_LIST, PINNED_LIST } from '../../../scripts/error-codes/SourceTreeErrorCodes.ts';
 
 /** Each throw form, plus look-alikes the scan must ignore. */
 const THROWS = [
@@ -14,6 +19,8 @@ const THROWS = [
   "throw new WarpError('MESSAGE_SHAPED', 'E_SECOND');",
   "if (error.code === 'E_COMPARED') { throw new Thing('x', 'NOT_AN_ERROR'); }",
   "const host = { code: 'ENOENT' };",
+  'throw new FooError;',
+  "const Anonymous = class extends WarpError { constructor() { super('m', 'E_ANONYMOUS_CLASS'); } };",
 ].join('\n');
 
 const OWNERS = [
@@ -121,14 +128,61 @@ describe('ErrorCodeCensus', () => {
   });
 });
 
+/** The codes a policy list file names, in file order. */
+function listed(root: string, list: string): readonly string[] {
+  return readFileSync(join(root, list), 'utf8').split('\n').filter((line) => line !== '' && !line.startsWith('#'));
+}
+
 describe('the error codes of src/', () => {
+  const root = process.cwd();
+
   // Oracle: every code src/ passes as a literal is still pending adoption, each
   // pending code still has a literal site and no owner, no code has two owners,
   // and the emitted values equal the values pinned at the base commit.
   it('follow the adoption policy of #265', () => {
-    const root = process.cwd();
-    const parsed = readErrorCodePolicy(root);
+    expect(runErrorCodeCheck(root, [])).toEqual(new ErrorCodeCheckResult(0, 'error codes: every literal is pending and every value is pinned\n', ''));
+  });
 
-    expect(typeof parsed === 'string' ? [parsed] : readSourceTreeCensus(root).violations(parsed)).toEqual([]);
+  it('print the pending and pinned lists exactly as the policy files hold them', () => {
+    expect(runErrorCodeCheck(root, ['pending']).stdout).toBe(`${listed(root, PENDING_LIST).join('\n')}\n`);
+    expect(runErrorCodeCheck(root, ['pinned']).stdout).toBe(`${listed(root, PINNED_LIST).join('\n')}\n`);
+  });
+});
+
+describe('runErrorCodeCheck on a repository that breaks the policy', () => {
+  const roots: string[] = [];
+
+  afterAll(() => {
+    for (const root of roots) {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  function repository(source: string, pending: string, pinned: string): string {
+    const root = mkdtempSync(join(tmpdir(), 'error-code-check-'));
+    roots.push(root);
+    mkdirSync(join(root, 'src', 'domain'), { recursive: true });
+    mkdirSync(join(root, 'policy'));
+    writeFileSync(join(root, 'src', 'domain', 'thrower.ts'), source);
+    writeFileSync(join(root, 'src', 'domain', 'types.d.ts'), "declare const SKIPPED: 'E_IN_DECLARATION';\nthrow new WarpError('x', 'E_IN_DECLARATION');\n");
+    writeFileSync(join(root, PENDING_LIST), pending);
+    writeFileSync(join(root, PINNED_LIST), pinned);
+    return root;
+  }
+
+  it('exits 1 and names every violation on stderr', () => {
+    const root = repository("throw new WarpError('bad', 'E_NEW_CODE');\n", '', 'E_GONE\n');
+
+    expect(runErrorCodeCheck(root, [])).toEqual(new ErrorCodeCheckResult(1, '', [
+      'src/domain/thrower.ts:1: code E_NEW_CODE is a literal and has no owner constant; add one on its error class or family code class\n',
+      'code E_NEW_CODE is emitted but not pinned; codes keep their values (#265)\n',
+      'pinned code E_GONE is no longer emitted; delete it from the pinned list only when the code is retired on purpose\n',
+    ].join('')));
+  });
+
+  it('exits 1 with the reason when a list does not parse', () => {
+    const root = repository('', 'lower_case\n', '');
+
+    expect(runErrorCodeCheck(root, [])).toEqual(new ErrorCodeCheckResult(1, '', 'pending list: line "lower_case" is not a new error code\n'));
   });
 });
