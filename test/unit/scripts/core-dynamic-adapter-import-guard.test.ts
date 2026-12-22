@@ -73,7 +73,7 @@ describe('core dynamic adapter import guard (#1270)', () => {
       new Linter({ configType: 'flat' }).verify(source, config).map(({ line }) => line);
 
     expect(REJECTED.map(({ source }) => linesOf(`\n${source}`))).toEqual(REJECTED.map(() => [2]));
-    expect(linesOf("await import('./WarpError.ts');\nconst path = './a.ts';\nawait import(path);\nawait import(`./${path}`);\n")).toEqual([]);
+    expect(linesOf("await import('./WarpError.ts');\nconst path = './a.ts';\nawait import(path);\nawait import(`./${path}`);\nawait import(42);\n")).toEqual([]);
   });
 
   it('suppresses only the roaring loader, inline, until #171 removes it', async () => {
