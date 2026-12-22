@@ -11,6 +11,8 @@ const ERROR_NAME = /Error$/u;
 const ERROR_CODE_VALUE = /^E_/u;
 /** Logger methods; a `code:` property passed to one names a log event, not an error (#265 review). */
 const LOG_METHODS: ReadonlySet<string> = new Set(['trace', 'debug', 'info', 'warn', 'error', 'log']);
+/** Operators whose right side is a fallback value: `a ?? 'CODE'`, `a || 'CODE'`. */
+const DEFAULT_OPERATORS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken]);
 
 type Found = { readonly literals: ErrorCodeLiteral[]; readonly constants: ErrorCodeConstant[] };
 
@@ -20,7 +22,8 @@ type Found = { readonly literals: ErrorCodeLiteral[]; readonly constants: ErrorC
  *
  * A literal site is:
  * - a code argument, in any position, of `new <Name>Error(...)`, of an error
- *   factory call `<name>Error(...)`, or of `super(...)` in an error class;
+ *   factory call `<name>Error(...)`, or of `super(...)` in an error class,
+ *   also as a `??` or `||` fallback or a `?:` branch;
  * - a `code: '<CODE>'` property, unless it is passed to a logger method;
  * - an `E_` value declared as a module constant, or as a class property that
  *   is not an owner constant, and any class property named `code`.
@@ -143,7 +146,18 @@ function isSuperCall(call: ts.CallExpression): boolean {
 
 /** Code-shaped arguments; `new FooError` without parentheses has none. */
 function codeArguments(args: readonly ts.Expression[] | undefined): readonly ts.StringLiteralLike[] {
-  return (args ?? []).filter(isCode);
+  return (args ?? []).flatMap(argumentCodes);
+}
+
+/** A code literal, or the code literals a default (`a ?? 'CODE'`, `a || 'CODE'`) or a choice (`c ? 'A' : 'B'`) can yield. */
+function argumentCodes(expression: ts.Expression): readonly ts.StringLiteralLike[] {
+  if (ts.isBinaryExpression(expression) && DEFAULT_OPERATORS.has(expression.operatorToken.kind)) {
+    return argumentCodes(expression.right);
+  }
+  if (ts.isConditionalExpression(expression)) {
+    return [...argumentCodes(expression.whenTrue), ...argumentCodes(expression.whenFalse)];
+  }
+  return isCode(expression) ? [expression] : [];
 }
 
 function isCode(expression: ts.Expression): expression is ts.StringLiteralLike {

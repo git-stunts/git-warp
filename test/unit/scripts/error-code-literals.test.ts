@@ -31,6 +31,8 @@ const THROWS = [
   "class ConeObstruction { readonly code = 'E_CONE_CONTENDED'; readonly kind = 'NOT_E_KIND'; readonly detail: string; }",
   "class Capacity { readonly code = 'CAPACITY_EXCEEDED'; }",
   "registry.register({ code: 'E_REGISTERED' });",
+  "class BazError extends WarpError { constructor(m: string, o: Options) { super(m, o.code ?? 'E_BAZ_DEFAULT', o); } }",
+  "throw new WarpError('m', ok ? 'E_ONE_WAY' : other || 'E_OTHER_WAY', a && 'NOT_A_DEFAULT');",
 ].join('\n');
 
 /** Owner classes only: no literal sites. */
@@ -67,7 +69,7 @@ describe('ErrorCodeSourceScan', () => {
 
     expect(scan.literals.map(({ line, code }) => `${String(line)} ${code}`)).toEqual([
       '1 E_NO_PATH', '2 E_STRAND_CORRUPT', '3 E_A_B', '3 E_IN_CONTEXT', '4 FOO_ERROR', '6 INVALID_TYPE', '11 E_CHART_OPTIONS',
-      '14 E_TRIE_STORE_MISSING', '16 E_CONE_CONTENDED', '17 CAPACITY_EXCEEDED', '18 E_REGISTERED',
+      '14 E_TRIE_STORE_MISSING', '16 E_CONE_CONTENDED', '17 CAPACITY_EXCEEDED', '18 E_REGISTERED', '19 E_BAZ_DEFAULT', '20 E_ONE_WAY', '20 E_OTHER_WAY',
     ]);
     expect(scan.literals[0]?.where()).toBe('src/throws.ts:1');
     expect(scan.constants).toEqual([]);
@@ -103,12 +105,12 @@ describe('ErrorCodePolicy', () => {
 describe('ErrorCodeCensus', () => {
   const sources = [THROWS, OWNERS] as const;
   const literal = [
-    'CAPACITY_EXCEEDED', 'E_A_B', 'E_CHART_OPTIONS', 'E_CONE_CONTENDED', 'E_INSTANCE', 'E_IN_CONTEXT', 'E_NOT_OWNED', 'E_NO_PATH',
+    'CAPACITY_EXCEEDED', 'E_A_B', 'E_BAZ_DEFAULT', 'E_CHART_OPTIONS', 'E_CONE_CONTENDED', 'E_INSTANCE', 'E_IN_CONTEXT', 'E_NOT_OWNED', 'E_NO_PATH', 'E_ONE_WAY', 'E_OTHER_WAY',
     'E_REGISTERED', 'E_STRAND_CORRUPT', 'E_TRIE_STORE_MISSING', 'FOO_ERROR', 'INVALID_TYPE',
   ];
   const emitted = [
-    'CAPACITY_EXCEEDED', 'E_A_B', 'E_CHART_OPTIONS', 'E_COMPUTED', 'E_CONE_CONTENDED', 'E_INSTANCE', 'E_IN_CONTEXT', 'E_MUTABLE',
-    'E_NOT_OWNED', 'E_NO_PATH', 'E_REGISTERED', 'E_RUNTIME_OPEN', 'E_STRAND_CORRUPT', 'E_TRIE_STORE_MISSING', 'FOO_ERROR', 'INVALID_TYPE',
+    'CAPACITY_EXCEEDED', 'E_A_B', 'E_BAZ_DEFAULT', 'E_CHART_OPTIONS', 'E_COMPUTED', 'E_CONE_CONTENDED', 'E_INSTANCE', 'E_IN_CONTEXT', 'E_MUTABLE',
+    'E_NOT_OWNED', 'E_NO_PATH', 'E_ONE_WAY', 'E_OTHER_WAY', 'E_REGISTERED', 'E_RUNTIME_OPEN', 'E_STRAND_CORRUPT', 'E_TRIE_STORE_MISSING', 'FOO_ERROR', 'INVALID_TYPE',
   ];
 
   it('lists literal codes and every emitted value in code-unit order', () => {
@@ -126,8 +128,8 @@ describe('ErrorCodeCensus', () => {
     ].join('\n');
 
     expect(census(THROWS, shared).throwerLines()).toEqual([
-      'CAPACITY_EXCEEDED\t?', 'E_A_B\tWarpError', 'E_CHART_OPTIONS\tchartError', 'E_CONE_CONTENDED\t?', 'E_HELPER_CODE\t?',
-      'E_IN_CONTEXT\tWarpError', 'E_NAMESPACED\t?', 'E_NOT_AN_ERROR_CLASS\t?', 'E_NO_PATH\tQueryError,WarpError', 'E_REGISTERED\t?',
+      'CAPACITY_EXCEEDED\t?', 'E_A_B\tWarpError', 'E_BAZ_DEFAULT\tBazError', 'E_CHART_OPTIONS\tchartError', 'E_CONE_CONTENDED\t?', 'E_HELPER_CODE\t?',
+      'E_IN_CONTEXT\tWarpError', 'E_NAMESPACED\t?', 'E_NOT_AN_ERROR_CLASS\t?', 'E_NO_PATH\tQueryError,WarpError', 'E_ONE_WAY\tWarpError', 'E_OTHER_WAY\tWarpError', 'E_REGISTERED\t?',
       'E_STRAND_CORRUPT\tStrandError', 'E_TOP_LEVEL\t?', 'E_TRIE_STORE_MISSING\t?', 'FOO_ERROR\tFooError', 'INVALID_TYPE\tWriterIdError',
     ]);
   });
