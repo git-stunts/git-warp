@@ -181,6 +181,13 @@ compute_deps_hash() {
   { for file in "${files[@]}"; do printf '%s\0' "$file"; cat "$context/$file"; done; } | sha256_stream
 }
 
+# kill -0 fails with EPERM for a live process this user may not signal: that owner is alive, not stale.
+process_alive() {
+  local err
+  err=$(kill -0 "$1" 2>&1) && return 0
+  [[ "$err" == *"Operation not permitted"* ]]
+}
+
 ensure_deps_image() {
   local image=$1 hash=$2
   docker image inspect "$image" >/dev/null 2>&1 && return 0
@@ -188,7 +195,7 @@ ensure_deps_image() {
   while ! mkdir "$lock_dir" 2>/dev/null; do
     if [[ -f "$lock_dir/pid" ]]; then
       owner_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
-      if [[ -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
+      if [[ -n "$owner_pid" ]] && ! process_alive "$owner_pid"; then
         # Do not remove the lock here: a second waiter could take over between the
         # liveness check and the removal, and the removal would delete its lock.
         echo "Dependency image lock $lock_dir is held by dead pid $owner_pid; remove it with: rm -rf \"$lock_dir\"" >&2

@@ -22,6 +22,8 @@ function fixture(stub: string) {
   chmodSync(join(root, 'scripts/RunDockerTestContainer.sh'), 0o755);
   writeFileSync(join(root, 'docker/Dockerfile.node22-slim'), 'FROM scratch\n');
   writeFileSync(join(root, 'package.json'), '{"type":"module"}\n');
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  execFileSync('git', ['add', '-A'], { cwd: root });
   const docker = join(commands, 'docker');
   writeFileSync(docker, `#!${shell}
 set -euo pipefail
@@ -40,6 +42,15 @@ esac
 `);
   chmodSync(docker, 0o755);
   return { root, commands, temp };
+}
+
+function sleepStub(input: ReturnType<typeof fixture>, body: string) {
+  const sleep = join(input.commands, 'sleep');
+  writeFileSync(sleep, `#!${shell}
+set -euo pipefail
+${body}
+`);
+  chmodSync(sleep, 0o755);
 }
 
 function run(input: ReturnType<typeof fixture>) {
@@ -81,5 +92,25 @@ describe('dependency image lock ownership', () => {
     expect(locks, 'lock taken over by another run must survive this run').toHaveLength(1);
     expect(readFileSync(join(locks[0], 'pid'), 'utf8').trim()).toBe('1');
     expect(existsSync(join(locks[0], 'pid'))).toBe(true);
+  });
+
+  it('keeps waiting on a live owner and never reports it dead (EPERM branch is checked by hand as non-root)', () => {
+    // Pid 1 is alive. The container runs as root, so kill -0 succeeds here and the EPERM branch is not reached; the EPERM path was checked as uid 65534 (kill -0 1 gives EPERM, reported alive).
+    const input = fixture('mkdir -p "$TMPDIR/git-warp-deps-${3#git-warp-deps:}.lock"; printf "1\\n" > "$TMPDIR/git-warp-deps-${3#git-warp-deps:}.lock/pid"; exit 1');
+    sleepStub(input, 'exit 0');
+    const result = run(input);
+    expect(result.stderr).not.toContain('dead pid');
+    expect(result.stderr).toContain('Timed out waiting for dependency image lock');
+    expect(result.status).toBe(1);
+    const locks = lockDirs(input.temp);
+    expect(locks, 'a live owner lock is never removed').toHaveLength(1);
+    expect(readFileSync(join(locks[0], 'pid'), 'utf8').trim()).toBe('1');
+  });
+
+  it('EXIT trap releases this run\'s own lock when the build fails', () => {
+    const input = fixture('exit 1');
+    const result = run(input);
+    expect(result.status).not.toBe(0);
+    expect(lockDirs(input.temp), 'own lock is removed on exit').toHaveLength(0);
   });
 });
