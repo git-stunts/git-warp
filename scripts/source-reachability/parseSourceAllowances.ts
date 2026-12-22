@@ -10,11 +10,10 @@ export default function parseSourceAllowances(text: string): Readonly<{
   const owners = new Map<string, number>();
   const problems: string[] = [];
   for (const line of text.split('\n').filter((entry) => entry !== '' && !entry.startsWith('# '))) {
-    const match = ALLOWANCE.exec(line);
-    const allowed = match?.[2];
-    if (match === null || allowed === undefined) problems.push(`MALFORMED allowance: ${line}`);
+    const allowed = ALLOWANCE.exec(line)?.[2];
+    if (allowed === undefined) problems.push(`MALFORMED allowance: ${line}`);
     else if (paths.has(allowed)) problems.push(`DUPLICATE allowance ${allowed}`);
-    else { paths.add(allowed); rows.add(line); owners.set(allowed, Number(match[1])); }
+    else { paths.add(allowed); rows.add(line); owners.set(allowed, Number(line.slice(1, line.indexOf('\t')))); }
   }
   return Object.freeze({ paths, rows, owners, problems: Object.freeze(problems) });
 }

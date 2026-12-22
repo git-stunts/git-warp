@@ -37,7 +37,7 @@ const ROWS = [
 
 describe('allowance owner issue states', () => {
   it('reports each row whose owner issue is closed', () => {
-    const source = new TableSource(new Map([[814, OPEN_814], [819, CLOSED_819], [1052, OPEN_1052]]));
+    const source = new TableSource(new Map<number, OwnerIssueState | OwnerLookupFailure>([[814, OPEN_814], [819, CLOSED_819], [1052, OPEN_1052]]));
     const report = checkAllowanceOwners(ROWS, source);
     expect(report.violations).toEqual([
       'CLOSED owner #819 for allowance src/b.ts: connect the file, delete it, or move the row to an open owner',
@@ -47,7 +47,7 @@ describe('allowance owner issue states', () => {
   });
 
   it('reports nothing when every owner issue is open, and asks once per distinct issue', () => {
-    const source = new TableSource(new Map([[814, OPEN_814], [819, new OwnerIssueState(819, OwnerIssueState.OPEN)], [1052, OPEN_1052]]));
+    const source = new TableSource(new Map<number, OwnerIssueState | OwnerLookupFailure>([[814, OPEN_814], [819, new OwnerIssueState(819, OwnerIssueState.OPEN)], [1052, OPEN_1052]]));
     const report = checkAllowanceOwners(ROWS, source);
     expect(report.violations).toEqual([]);
     expect(report.passed).toBe(true);
@@ -55,7 +55,7 @@ describe('allowance owner issue states', () => {
   });
 
   it('treats a failed lookup as a gate failure, never as a pass', () => {
-    const source = new TableSource(new Map([[814, OPEN_814], [819, new OwnerLookupFailure(819, 'network down')], [1052, OPEN_1052]]));
+    const source = new TableSource(new Map<number, OwnerIssueState | OwnerLookupFailure>([[814, OPEN_814], [819, new OwnerLookupFailure(819, 'network down')], [1052, OPEN_1052]]));
     const report = checkAllowanceOwners(ROWS, source);
     expect(report.violations).toEqual(['NOT CHECKED owner #819 (2 allowances): network down']);
     expect(report.passed).toBe(false);
