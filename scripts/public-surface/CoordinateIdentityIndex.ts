@@ -1,16 +1,17 @@
 import ts from 'typescript';
 import { declaredNames, declaredTypes, firstDeclaration, originalSymbol } from './CompilerPublicSymbols.ts';
 import SurfaceRefusal from './SurfaceRefusal.ts';
+import TypeScriptLibraryFiles from '../package-payload/TypeScriptLibraryFiles.ts';
 
 const MAX_REACHABLE_SYMBOLS = 50_000;
 
 /** Retains Coordinate identity across public declaration aliases before walking exports. */
 export default class CoordinateIdentityIndex {
-  private readonly program: ts.Program;
+  private readonly library: TypeScriptLibraryFiles;
   private readonly checker: ts.TypeChecker;
 
   constructor(program: ts.Program) {
-    this.program = program;
+    this.library = new TypeScriptLibraryFiles(program.getCompilerOptions());
     this.checker = program.getTypeChecker();
     Object.freeze(this);
   }
@@ -76,6 +77,6 @@ export default class CoordinateIdentityIndex {
   private standardLibrary(symbol: ts.Symbol): boolean {
     const declarations = symbol.getDeclarations() ?? [];
     return declarations.length > 0 && declarations.every((declaration) =>
-      this.program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
+      this.library.contains(declaration.getSourceFile()));
   }
 }
