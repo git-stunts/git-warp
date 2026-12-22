@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import authorizeWarpRead from '../../../../../src/domain/services/read/authorizeWarpRead.ts';
 import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts';
 import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
 import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
@@ -148,7 +147,6 @@ describe('Shipped traversal noninterference', () => {
   const HIDDEN = [1, 50, 500, 3_000];
   const BUDGETS = [1, 2, 3, 4, 5, 1_000];
   const SIZES = [1, 10, 100];
-  const guard = (access: Access): Pick<WarpAccessPort, 'authorizeRead'> => ({ authorizeRead: (request: WarpReadRequest) => authorizeWarpRead(access, request) });
 
   it.each([
     { exclusion: 'incoming' as const, direction: TraversalDirection.OUT, to: ['b', 'c'] },
@@ -159,8 +157,8 @@ describe('Shipped traversal noninterference', () => {
     const bounds = { direction, ...(labels === undefined ? {} : { labels }) };
     // The grant authorizes every label; a label filter is the question's.
     const access = new Access([aperture({ maxDepth: 1, direction })]);
-    const baseline = setup(guard(access), 0, exclusion);
-    const changed = HIDDEN.map((hidden) => setup(guard(access), hidden, exclusion));
+    const baseline = setup(access, 0, exclusion);
+    const changed = HIDDEN.map((hidden) => setup(access, hidden, exclusion));
 
     for (const records of BUDGETS) {
       access.records = records;
@@ -187,7 +185,7 @@ describe('Shipped traversal noninterference', () => {
   it('reads a positive-depth traversal under a label-restricted grant with the same trace for every hidden count', async () => {
     const restricted = aperture({ maxDepth: 1, direction: TraversalDirection.BOTH, labels: ['links'] });
     const access = new Access([restricted]);
-    const fixtures = [0, ...HIDDEN].map((hidden) => setup(guard(access), hidden, 'label'));
+    const fixtures = [0, ...HIDDEN].map((hidden) => setup(access, hidden, 'label'));
 
     for (const records of BUDGETS) {
       access.records = records;
@@ -203,7 +201,7 @@ describe('Shipped traversal noninterference', () => {
   it('continues a held traversal when the new grant is restricted to the requested labels, at the captured revision', async () => {
     const asked = aperture({ maxDepth: 2, labels: ['links'] });
     const access = new Access([WIDE, asked]);
-    const { executor, opened } = setup(guard(access));
+    const { executor, opened } = setup(access);
     const first = await page(executor, question(asked, 1));
 
     const resumed = await page(executor, question(asked, 1), continuationOf(first.receipt));

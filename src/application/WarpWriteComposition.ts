@@ -2,7 +2,6 @@ import RetainedReadingCodec from '../infrastructure/adapters/RetainedReadingCode
 import RetainedConeRead from '../domain/services/read/RetainedConeRead.ts';
 import type StrandStorePort from '../ports/StrandStorePort.ts';
 import captureGitStrandTraversal from '../infrastructure/adapters/captureGitStrandTraversal.ts';
-import type WarpReadRequest from '../domain/api/WarpReadRequest.ts';
 import createOpaqueId, { type CreateOpaqueId } from '../domain/api/createOpaqueId.ts';
 import GitCasAssetStorageAdapter from '../infrastructure/adapters/GitCasAssetStorageAdapter.ts';
 import ObservedContentStreams from './ObservedContentStreams.ts';
@@ -47,7 +46,6 @@ import WarpCompositionOverrides from './WarpCompositionOverrides.ts';
 import { gitStorageLocation } from './GitStorageLocation.ts';
 import { getDefaultRuntimeHostNodePorts, type RuntimeHostNodePorts } from './RuntimeHostNodeDefaults.ts';
 import type WarpAddress from './WarpAddress.ts';
-import authorizeWarpRead from '../domain/services/read/authorizeWarpRead.ts';
 import { resolveConeWrites, resolveWarpStorage, type WarpConeWriteStorage } from './WarpStorageRegistry.ts';
 
 /**
@@ -185,7 +183,7 @@ function composeReaders(fields: {
   const createId: CreateOpaqueId = (namespace, parts) => createOpaqueId(crypto, namespace, parts);
   const sharedRead = {
     retention: fields.retention,
-    graph, access: { authorizeRead: (request: WarpReadRequest) => authorizeWarpRead(access, request) },
+    graph, access,
     createId,
     openContent: streams.open.bind(streams),
     ...(logger === undefined ? {} : { logger }),
