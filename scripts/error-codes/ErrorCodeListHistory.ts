@@ -72,7 +72,11 @@ export default class ErrorCodeListHistory {
     if (listing instanceof ErrorCodePolicyRefusal) {
       return listing;
     }
-    const paths = listing.split('\n').filter((line) => line !== '');
+    return this.basisAt(commit, listing.split('\n').filter((line) => line !== ''), current);
+  }
+
+  /** No guard at the branch point: this change introduces the lists, so the current lists are the basis. */
+  private basisAt(commit: string, paths: readonly string[], current: ErrorCodePolicy): ErrorCodePolicy | ErrorCodePolicyRefusal {
     if (paths.length === 0) {
       return current;
     }
