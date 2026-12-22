@@ -8,7 +8,9 @@ import {
   resolveConfiguredCodec,
   resolveConfiguredCommitMessageCodec,
   resolveConfiguredCrypto,
+  resolveConfiguredOperationPolicy,
   resolveConfiguredRandom,
+  resolveConfiguredSyncHttpClient,
   resolveConfiguredTrustCrypto,
 } from '../../../src/domain/warp/RuntimeHostPortResolvers.ts';
 
@@ -26,6 +28,8 @@ const RESOLVED: { readonly [Name in keyof RuntimeHostNodePorts]: () => Promise<R
   clock: async () => await resolveConfiguredClock(undefined),
   trustCrypto: async () => await resolveConfiguredTrustCrypto(undefined, { mode: 'enforce', pin: null }),
   commitMessageCodec: async () => await resolveConfiguredCommitMessageCodec(undefined),
+  httpClient: async () => await resolveConfiguredSyncHttpClient(undefined),
+  operationPolicy: async () => await resolveConfiguredOperationPolicy(undefined),
 };
 
 describe('unit setup: lazy default runtime ports', () => {

@@ -65,7 +65,6 @@ const PLATFORM_LIKE_TOKENS: ReadonlySet<string> = new Set([
 
 const AUTHORIZED_DYNAMIC_ADAPTER_LOADERS: ReadonlySet<string> = new Set([
   'src/domain/utils/roaring.ts',
-  'src/domain/services/controllers/SyncController.ts',
 ]);
 
 interface FamilyDefinition {
