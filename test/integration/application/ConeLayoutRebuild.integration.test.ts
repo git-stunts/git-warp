@@ -7,7 +7,7 @@ import { getDefaultRuntimeHostNodePorts } from '../../../src/application/Runtime
 import { resolveConeWrites, resolveWarpStorage } from '../../../src/application/WarpStorageRegistry.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
-import OrdinalAddressResolver from '../../../src/domain/retained/OrdinalAddressResolver.ts';
+import OrdinalAddressResolver from '../../helpers/retained/OrdinalAddressResolver.ts';
 import OrdinalGeometry from '../../../src/domain/retained/OrdinalGeometry.ts';
 import RetainedGraphManifest from '../../../src/domain/retained/RetainedGraphManifest.ts';
 import SelectionDirectoryBranch from '../../../src/domain/retained/SelectionDirectoryBranch.ts';
