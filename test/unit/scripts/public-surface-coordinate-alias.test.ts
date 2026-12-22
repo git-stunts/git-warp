@@ -77,3 +77,25 @@ describe('renamed Coordinate wrappers', () => {
     `)).toEqual([]);
   });
 });
+
+// Oracle: a `no-default-lib` directive does not make a dependency file one of
+// TypeScript's own library files, so a Coordinate alias that the dependency
+// declares still brands the public type that reaches it. Control: the same
+// dependency without the directive.
+describe.each([
+  ['with', '/// <reference no-default-lib="true"/>\n/// <reference lib="esnext"/>\n'],
+  ['without', ''],
+])('a dependency Coordinate alias %s a no-default-lib directive', (_label, directive) => {
+  it('retains the Coordinate identity of the dependency alias', () => {
+    const item = SurfacePackageFixture.create();
+    owned.push(item);
+    item.write('node_modules/engine/package.json', '{"name":"engine","type":"module","types":"index.d.ts"}');
+    item.write('node_modules/engine/index.d.ts', `${directive}declare class Token {
+      constructor(text: string); toString(): string;
+    } type Coordinate = Token; export type Wrapper = Coordinate;`);
+    item.write('index.d.ts', "import type { Wrapper } from 'engine'; export type Ticket = Wrapper;");
+    const result = new PublicSurfaceScanner(item.root).scan();
+    if (result instanceof SurfaceRefusal) throw new Error(result.reason);
+    expect(result.some((finding) => finding.key.includes(' Ticket ') && finding.key.endsWith(' public-construction'))).toBe(true);
+  });
+});
