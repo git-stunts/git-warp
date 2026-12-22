@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Optic read failures
+
+- An obstructed observer-bound Optic read no longer returns storage repair steps. A `FailedObservationReceipt` with cause `cone_contended` carries the repair hint `retry_read`. A read that fails on an owned graph reference returns a `FailedObservationReceipt` with cause `E_GRAPH_REFERENCE_ADMISSION_CLOSED`. It keeps the hint code `await_owned_reference_admission`; the hint message is now `This version cannot read owned graph references.` Every other obstruction returns its cause with no repair hint. Write receipts keep their hints ([#1052](https://github.com/git-stunts/git-warp/issues/1052)).
+- A historical cone read that fails on an owned graph reference takes the same hint from the read hint policy; its message no longer names the cone basis. No public call opens a historical read ([#1510](https://github.com/git-stunts/git-warp/issues/1510)).
+- The failure cause of a traversal that cannot use its captured state is now `captured-traversal-unavailable` (was `captured-traversal-basis-unavailable` on `main`; no release shipped it).
+
 ### Added
 
 - The released-fixture CBOR test now checks each blob by object id against a checked-in census (`cbor-census.txt` beside each fixture bundle). The census records the bundle SHA-256, the baseline commit, and each blob's disposition: `accepted`, or `refused` with the codec's reason. The test fails and names the object when an accepted object stops decoding with any typed refusal, a refused object changes its reason, the census accepts no object, or the bundle and the census list different blobs. `scripts/cbor-census/generate-cbor-census.ts` rebuilds a census from a pinned baseline commit ([#1147](https://github.com/git-stunts/git-warp/issues/1147)).
@@ -89,6 +95,11 @@ that the maintainer accepted for this release
 
 ### Breaking
 
+- The package root no longer exports the type name `ObservationReceipt`
+  ([#1052](https://github.com/git-stunts/git-warp/issues/1052)). For an
+  observer-bound Optic read, use `OpticReceipt`. For a read that still goes
+  through `Lane.observe()`, use the root type `Receipt`, which names the same
+  receipt, or let TypeScript infer it.
 - Each terminal status of an Optic read is its own frozen receipt class
   ([#1052](https://github.com/git-stunts/git-warp/issues/1052), decision D3 on
   [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)).
