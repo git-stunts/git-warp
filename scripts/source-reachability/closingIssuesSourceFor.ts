@@ -6,7 +6,8 @@ const PULL_REQUEST = '--pull-request';
 const MERGE_GROUP_HEAD = '--merge-group-head';
 const USAGE = `Expected ${PULL_REQUEST} <N> or ${MERGE_GROUP_HEAD} <sha>`;
 const DECIMAL = /^[1-9][0-9]*$/u;
-const CHANGES: ReadonlyMap<string, (value: string) => PullRequestChange | MergeGroupChange> = new Map([
+type ChangeFactory = (value: string) => PullRequestChange | MergeGroupChange;
+const CHANGES: ReadonlyMap<string, ChangeFactory> = new Map<string, ChangeFactory>([
   [PULL_REQUEST, (value: string) => new PullRequestChange(pullRequestNumber(value))],
   [MERGE_GROUP_HEAD, (value: string) => new MergeGroupChange(value)],
 ]);
