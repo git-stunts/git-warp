@@ -441,7 +441,7 @@ Run `npm run test:deno:smoke` for one installed public consumer in the COPY-base
 
 ## Docker jobs on hosted runners
 
-`scripts/RunDockerTestContainer.sh` leaves the test image in place when it ends on a GitHub-hosted runner: when `RUNNER_ENVIRONMENT` is `github-hosted`, it calls `docker compose down` without `--rmi local`. GitHub deletes the runner when the job ends, and the removal of the 3 GB image took about 11 s in each of the 12 calls of a CI run. On any other runner the script removes the image, as before. `test/unit/scripts/docker-artifact-export.test.ts` holds the cases.
+`scripts/RunDockerTestContainer.sh` leaves the test image in place when it ends on a GitHub-hosted runner: when `RUNNER_ENVIRONMENT` is `github-hosted`, it calls `docker compose down --timeout 10`, and not `docker compose down --timeout 10 --rmi local`. GitHub deletes the runner when the job ends, and the removal of the 3 GB image took about 11 s in each of the 12 calls of a CI run. On any other runner the script removes the image, as before. `test/unit/scripts/docker-artifact-export.test.ts` holds the cases.
 
 Each CI job that builds the test image sets up Buildx with `cleanup: false` (`.github/workflows/ci.yml` and `.github/workflows/scale.yml`). The default post step of `docker/setup-buildx-action` removes the builder, which took 10 to 13 s in each of the 10 Docker jobs of a CI run. GitHub deletes a hosted runner when its job ends, so the removal has no effect there. If you move one of these jobs to a self-hosted runner, set `cleanup: true` for that job: on a runner that outlives the job, each run would leave a BuildKit container behind. `test/unit/scripts/docker-gha-cache.test.ts` pins the setting and the hosted runner together.
 
