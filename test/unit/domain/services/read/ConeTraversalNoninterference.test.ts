@@ -357,4 +357,18 @@ describe('traversal over removed edges and nodes (#1437)', () => {
     // The origin, two readings and the kept node `d`.
     expect(pages[0]).toMatchObject({ readings: mode.readings, status: 'completed', records: 4 });
   });
+
+  it('reads no edge of a removed origin, and charges the origin only', async () => {
+    const mode: Mode = {
+      name: 'removed origin', aperture: out({ maxDepth: 2, direction: TraversalDirection.BOTH }),
+      base: [['a', 'b', 'links'], ['c', 'a', 'links']], readings: [], hidden: () => ['a', 'a', 'links'],
+    };
+    const { store, feed, lane } = fixture(mode, 0, 'distinct');
+    // The base patch gives nodes a, b, c the dots 1, 2, 3.
+    feed.append('bob', [new NodeRemove('a', [Dot.encode(new Dot('alice', 1))])]);
+
+    const pages = await trace({ store, feed, lane }, mode, { records: [AMPLE], size: 100 });
+
+    expect(pages).toEqual([expect.objectContaining({ readings: [], status: 'completed', coverage: 'CompleteCoverage', records: 1, bytes: 0, continues: false })]);
+  });
 });

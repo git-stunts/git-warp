@@ -198,7 +198,7 @@ describe('Optic traversal admission through Warp', () => {
     const access = new HeldApertureAccess(2);
     const reader = await open(repo, {}, access);
     await backlog(writer);
-    const reading = traverse(reader, { maxDepth: 2 }).page(PageSize.of(3)).read();
+    const reading = traverse(reader, { maxDepth: 2 }).page(PageSize.of(10)).read();
     const head = buildConeHeadRef(GRAPH);
     let currentBasis = '';
     try {
@@ -214,7 +214,7 @@ describe('Optic traversal admission through Warp', () => {
     const held = await drained(await reading);
     expect(held.receipt.status).toBe('completed');
     // The read holds the tips captured before the write: `task:new` is not in it.
-    expect(held.readings.map(edgeText)).toEqual(['epic>story:1:has@1', 'epic>story:2:has@1', 'task:a>epic:blocks@1']);
+    expect(held.readings.map(edgeText)).toEqual(['epic>story:1:has@1', 'epic>story:2:has@1', 'story:1>task:a:has@2', 'story:2>task:a:has@2']);
     expect(git(repo, ['rev-parse', head])).toBe(currentBasis);
   });
 
@@ -237,6 +237,31 @@ describe('Optic traversal admission through Warp', () => {
       expect(boundary).not.toHaveBeenCalled();
     }
     expect(git(repo, ['for-each-ref', '--format=%(refname)', `refs/warp/${GRAPH}/`])).toBe('');
+  });
+
+  it('opens a bounded number of Git cone records for each reading of a hub (#1437)', async () => {
+    const EDGES = 100;
+    const warp = await open(await repository(), {}, new ApertureAccess(1));
+    const stories = Array.from({ length: EDGES }, (_unused, index) => `story:${String(index).padStart(3, '0')}`);
+    retained(await warp.as('alice').execute([
+      intent.node.add({ subject: 'epic' }),
+      ...stories.map((subject) => intent.node.add({ subject })),
+      ...stories.map((to) => intent.edge.add({ from: 'epic', to, label: 'has' })),
+    ]));
+    const budget = ReadBudget.of({ records: 10_000, bytes: 100_000, work: 1 });
+    const query = Optic(warp.forObserver(READER)).forPurpose(DISPLAY).withBudget(budget).node('epic')
+      .traverse({ maxDepth: 1, direction: TraversalDirection.OUT }).page(PageSize.of(EDGES));
+    const records = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readRecords');
+
+    const result = await drained(await query.read());
+
+    const opened = records.mock.calls.reduce((total, [, keys]) => total + keys.length, 0);
+    console.log(`TRAVERSAL_GIT_READS ${JSON.stringify({ edges: EDGES, logicalRecords: result.receipt.records, logicalBytes: result.receipt.bytes, physicalRecords: opened, readCalls: records.mock.calls.length })}`);
+    expect(result.readings.map((reading) => reading.to)).toEqual(stories);
+    expect(result.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 1 + EDGES });
+    // The origin, an edge record and a node record for each reading, and the records of one posting list.
+    expect(opened).toBeGreaterThanOrEqual(1 + 2 * EDGES + 1);
+    expect(opened).toBeLessThanOrEqual(1 + 2 * EDGES + EDGES / 4);
   });
 
   it('obeys the pagination transparency law through the public surface', async () => {
