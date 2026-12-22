@@ -435,6 +435,10 @@ The procedure is verified on Git storage in the default configuration, for nodes
 
 You do not need to delete `refs/warp/<graph>/checkpoints/head` or `refs/cas/caches/git-warp/materializations`. Do not use the [#1119](https://github.com/git-stunts/git-warp/issues/1119) procedure (delete those two refs, then materialize) on such a host: it rebuilds the state from the writer refs, which do not hold a patch that arrived only through sync, so the element stays alive. Custom state-snapshot caches and HTTP sync were not tested. The CHANGELOG entries for #1119 and #1153 give the background.
 
+## Bun and Deno test image ownership
+
+The Bun and Deno test images (`docker/Dockerfile.bun` and `docker/Dockerfile.deno`) run their tests as an unprivileged user, `warp` and `deno`. That user and its group own every path under `/app`. The images do not use a recursive `chown` for this: the user owns `/app` before the first copy, each `COPY` into `/app` has `--chown`, and each `RUN` after that runs as the user. The last build step searches `/app` for a path with another owner; if it finds one, the build fails and the message names the path. When you add a build step that writes under `/app`, put it after the `USER` line. A recursive `chown` at the end of the build took 21 s in each image in CI and stored `node_modules` in a second image layer. `test/unit/scripts/docker-source-context.test.ts` pins the rule and runs the ownership check against a directory tree.
+
 ## Deno consumer smoke
 
 Run `npm run test:deno:smoke` for one installed public consumer in the COPY-based Deno image. The command builds the current npm tarball, installs it outside the checkout inside the container, then imports the public API, writes a node, prepares its materialization through the installed CLI, observes it from a fresh Deno Runtime and closes both Runtimes. Import, admission, observation or cleanup failures return a nonzero exit. No host repository or Git directory is mounted. The first image build and dependency installation still take time; this selects a small smoke operation rather than the full `npm run test:deno` matrix.
