@@ -357,4 +357,23 @@ describe('BaseClockInspector Lamport watermark inspection (#1484 R-28)', () => {
       .acquire({ maxAttempts: 1 }))
       .rejects.toMatchObject({ code: E_DERIVATION_CAUSAL_GAP });
   });
+
+  it('counts the Lamport of every delta patch of one writer, so none of them needs a base read (#1512)', async () => {
+    const store = new InMemoryConeRecordStore();
+    const feed = new MemoryConeFeed(LANE);
+    pushPatch(feed, new Patch({ writer: 'bob', lamport: 1, context: { bob: 1 }, ops: [new NodeAdd('n1', new Dot('bob', 1))] }));
+    const stored = await seedStoredHead(store, feed);
+    const patchAtSpy = vi.spyOn(feed, 'patchAt');
+    const delta = [['bob', 21, {}], ['bob', 22, {}], ['carol', 23, { bob: 21 }], ['dave', 24, { bob: 22 }]] as const;
+
+    const inspected = await inspectReferencedBaseClocks({ lane: LANE, store, meteredFeed: feed }, {
+      baseFrontier: stored.basis.frontier, root: stored.basis.root, dotMembership: ExactDotMembershipWitness.unwitnessed(),
+      entries: delta.map(([writer, lamport, context]) => new PatchEntry({
+        sha: String(lamport).repeat(20), patch: new Patch({ writer, lamport, context, ops: [] }),
+      })),
+    });
+
+    expect(inspected).not.toBeInstanceOf(ConeObstruction);
+    expect(patchAtSpy).not.toHaveBeenCalled();
+  });
 });

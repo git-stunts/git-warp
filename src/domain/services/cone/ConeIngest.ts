@@ -290,13 +290,19 @@ export default class ConeIngest {
     writer: { readonly writerId: string; readonly tipSha: string; readonly feed: ConePatchFeedPort },
   ): Promise<Progress | ConeObstruction> {
     const fromSha = foldedSha(progress.frontier, writer.writerId);
-    let folded: Progress | ConeObstruction = progress;
+    const run: { progress: Progress; obstruction: ConeObstruction | null } = { progress, obstruction: null };
     const visit = async (entry: PatchEntry): Promise<boolean> => {
-      folded = folded instanceof ConeObstruction ? folded : await this.#foldEntry(session, folded, entry);
-      return !(folded instanceof ConeObstruction);
+      const next = await this.#foldEntry(session, run.progress, entry);
+      if (next instanceof ConeObstruction) {
+        run.obstruction = next;
+        return false;
+      }
+      run.progress = next;
+      return true;
     };
     const range = { fromSha, toSha: writer.tipSha, visit };
-    return await writer.feed.visitPatchesAfter(this.#scope.head.lane, writer.writerId, range) ?? folded;
+    const diverged = await writer.feed.visitPatchesAfter(this.#scope.head.lane, writer.writerId, range);
+    return diverged ?? run.obstruction ?? run.progress;
   }
 
   async #foldEntry(session: ConeFoldSession, progress: Progress, entry: PatchEntry): Promise<Progress | ConeObstruction> {
