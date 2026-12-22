@@ -11,6 +11,7 @@ import type CodecValue from '../../src/domain/types/codec/CodecValue.ts';
 import CodecPort from '../../src/ports/CodecPort.ts';
 import type { CommitLogChunk } from '../../src/ports/CommitPort.ts';
 import type WarpKernelPort from '../../src/ports/WarpKernelPort.ts';
+import listedRefTargets from './listedRefTargets.ts';
 
 // ---------------------------------------------------------------------------
 // Mock Persistence (WarpKernelPort surface)
@@ -34,20 +35,10 @@ export function createMockPersistence(overrides: Partial<MockPersistence> = {}):
     }),
     listRefs: vi.fn<WarpKernelPort['listRefs']>().mockResolvedValue([]),
     // The one listing answers what this double's own `listRefs` and `readRef` answer, so a test
-    // that scripts those two also scripts this read, and the three never disagree.
-    readRefTargets: vi.fn<WarpKernelPort['readRefTargets']>(async (prefix, options) => {
-      const targets = new Map<string, string>();
-      for (const ref of await persistence.listRefs(prefix)) {
-        if (options?.maxEntries !== undefined && targets.size >= options.maxEntries) {
-          break;
-        }
-        const target = await persistence.readRef(ref);
-        if (target !== null) {
-          targets.set(ref, target);
-        }
-      }
-      return targets;
-    }),
+    // that scripts those two also scripts this read.
+    readRefTargets: vi.fn<WarpKernelPort['readRefTargets']>(
+      async (prefix, options) => await listedRefTargets(persistence, prefix, options),
+    ),
     compareAndSwapRef: vi.fn<WarpKernelPort['compareAndSwapRef']>(async (ref, newOid, expectedOid) => {
       const actualOid = refs.get(ref) ?? null;
       if (actualOid !== expectedOid) {

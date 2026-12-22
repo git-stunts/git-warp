@@ -31,6 +31,7 @@ import type {
   NodeInfo,
   PingResult,
 } from '../../../../../src/ports/CommitPort.ts';
+import listedRefTargets from '../../../../helpers/listedRefTargets.ts';
 
 /**
  * Spawn-count law for patch-chain traversal.
@@ -259,6 +260,11 @@ class FakePersistence implements CorePersistence {
 
   async listRefs(prefix: string): Promise<string[]> {
     return this.#writerRefs.map((writer) => `${prefix}${writer}`);
+  }
+
+  /** The one listing that `listRefs` and `readRef` of this double answer together. */
+  async readRefTargets(prefix: string): Promise<ReadonlyMap<string, string>> {
+    return await listedRefTargets(this, prefix);
   }
 
   commitNode(_options: CommitNodeOptions): Promise<string> {

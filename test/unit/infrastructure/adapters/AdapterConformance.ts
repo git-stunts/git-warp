@@ -291,6 +291,36 @@ export function describeAdapterConformance(name, factory) {
         expect(g1Refs).toContain('refs/warp/g1/writers/bob');
         expect(g1Refs).not.toContain('refs/warp/g2/writers/carol');
       });
+
+      it('readRefTargets answers the target of every ref under a prefix, as listRefs and readRef do', async () => {
+        const first = await adapter.commitNode({ message: 'first tip' });
+        const second = await adapter.commitNode({ message: 'second tip' });
+        await adapter.updateRef('refs/warp/g1/writers/alice', first);
+        await adapter.updateRef('refs/warp/g1/writers/bob', second);
+        await adapter.updateRef('refs/warp/g2/writers/carol', first);
+
+        const targets = await adapter.readRefTargets('refs/warp/g1/writers/');
+
+        expect(targets).toEqual(new Map([
+          ['refs/warp/g1/writers/alice', first],
+          ['refs/warp/g1/writers/bob', second],
+        ]));
+        const listed = await adapter.listRefs('refs/warp/g1/writers/');
+        expect([...targets.keys()].sort()).toEqual([...listed].sort());
+        for (const ref of listed) {
+          expect(targets.get(ref)).toBe(await adapter.readRef(ref));
+        }
+      });
+
+      it('readRefTargets answers an empty listing for a prefix without refs, and honors maxEntries', async () => {
+        const sha = await adapter.commitNode({ message: 'bounded' });
+        await adapter.updateRef('refs/warp/g1/writers/alice', sha);
+        await adapter.updateRef('refs/warp/g1/writers/bob', sha);
+
+        expect(await adapter.readRefTargets('refs/warp/none/')).toEqual(new Map());
+        expect((await adapter.readRefTargets('refs/warp/g1/writers/', { maxEntries: 1 })).size).toBe(1);
+        expect((await adapter.readRefTargets('refs/warp/g1/writers/', { maxEntries: 0 })).size).toBe(0);
+      });
     });
 
     // ── ConfigPort ──────────────────────────────────────────────────
