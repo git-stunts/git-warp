@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import hasSchema1WriterTip from '../../../../src/domain/services/hasSchema1WriterTip.ts';
 import { buildCheckpointRef, buildWriterRef, buildWritersPrefix } from '../../../../src/domain/utils/RefLayout.ts';
 import type { CommitMessageKind } from '../../../../src/ports/CommitMessageCodecPort.ts';
 import InMemoryGraphAdapter from '../../../helpers/InMemoryGraphAdapter.ts';
+import listedRefTargets from '../../../helpers/listedRefTargets.ts';
 import { createMockLogger } from '../../../helpers/mockPorts.ts';
 import perWriterSchema1Scan from '../../../helpers/PerWriterSchema1Scan.ts';
 
@@ -83,9 +84,7 @@ async function outcomeOf(scan: () => Promise<boolean>): Promise<boolean | Error>
   try {
     return await scan();
   } catch (error) {
-    if (!(error instanceof Error)) {
-      throw error;
-    }
+    assert(error instanceof Error, 'a scan raises an Error');
     return error;
   }
 }
@@ -147,6 +146,26 @@ describe('hasSchema1WriterTip', () => {
     await history.updateRef(`${buildWritersPrefix(GRAPH)}nested/deep`, retired);
 
     await expect(hasSchema1WriterTip(scanOf(history))).resolves.toBe(false);
+  });
+
+  it('leaves out a writer whose ref answers no target, as the per-writer scan does', async () => {
+    const { history } = await historyOf([['alice', RETIRED_PATCH], ['bob', CURRENT_PATCH]]);
+    // Alice's ref is listed, and then it answers no target: a ref that was removed after the listing.
+    const persistence = {
+      listRefs: async (prefix: string): Promise<string[]> => await history.listRefs(prefix),
+      readRef: async (ref: string): Promise<string | null> => (
+        ref === buildWriterRef(GRAPH, 'alice') ? null : await history.readRef(ref)
+      ),
+      readRefTargets: async (prefix: string): Promise<ReadonlyMap<string, string>> => (
+        await listedRefTargets(persistence, prefix)
+      ),
+      getNodeInfo: async (sha: string) => await history.getNodeInfo(sha),
+      getNodeInfos: async (shas: readonly string[]) => await history.getNodeInfos(shas),
+    };
+    const scan = { persistence, graphName: GRAPH, commitMessageCodec: new WordCodec(), logger: createMockLogger() };
+
+    await expect(hasSchema1WriterTip(scan)).resolves.toBe(false);
+    await expect(perWriterSchema1Scan(persistence, GRAPH, new WordCodec())).resolves.toBe(false);
   });
 
   it('stops at the first schema 1 patch in writer id order', async () => {

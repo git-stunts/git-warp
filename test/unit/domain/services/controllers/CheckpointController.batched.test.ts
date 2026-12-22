@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import WarpError from '../../../../../src/domain/errors/WarpError.ts';
 import CheckpointController from '../../../../../src/domain/services/controllers/CheckpointController.ts';
 import GCPolicy from '../../../../../src/domain/services/GCPolicy.ts';
@@ -138,9 +138,7 @@ async function outcomeOf(scan: () => Promise<boolean>): Promise<Outcome> {
   try {
     return { answer: await scan() };
   } catch (error) {
-    if (!(error instanceof Error)) {
-      throw error;
-    }
+    assert(error instanceof Error, 'a scan raises an Error');
     return {
       error: error.constructor.name,
       message: error.message,
