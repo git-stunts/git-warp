@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Optic read failures
+
+- An obstructed observer-bound Optic read no longer returns storage repair steps. A `FailedObservationReceipt` with cause `cone_contended` carries the repair hint `retry_read`. A read that fails on an owned graph reference returns a `FailedObservationReceipt` with cause `E_GRAPH_REFERENCE_ADMISSION_CLOSED`. It keeps the hint code `await_owned_reference_admission`; the hint message is now `This version cannot read owned graph references.` Every other obstruction returns its cause with no repair hint. Write receipts keep their hints ([#1052](https://github.com/git-stunts/git-warp/issues/1052)).
+- A historical cone read that fails on an owned graph reference takes the same hint from the read hint policy; its message no longer names the cone basis. No public call opens a historical read ([#1510](https://github.com/git-stunts/git-warp/issues/1510)).
+- The failure cause of a traversal that cannot use its captured state is now `captured-traversal-unavailable` (was `captured-traversal-basis-unavailable` on `main`; no release shipped it).
+
 ### Added
 
 - Persisted whole-basis witness metadata (`ConeBasisWitness`, `ConeBasisWitnessExtension`, `ConeWitnessCborCodec`, and the Layout-8 `witness` basis-tree blob) certifying interior non-tip patches across cold-start and incremental delta reads in `O(1)` / `O(delta)` without `[0..H]` replay, enforcing bounded CBOR decode limits (`E_CONE_RECORD_OVER_BOUND`), and failing closed with `DerivedBasisRebuildRequiredError` on pre-`#1501` Layout-8 basis trees lacking `witness` ([#1501](https://github.com/git-stunts/git-warp/issues/1501)).
@@ -26,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The operations guide's pre-epoch recovery section adds two warnings. Materialization repair does not clear a host state-snapshot cache, so the host empties that store before it retries `createCheckpoint()`. Deleting `refs/warp/<graph>/cone/retained` makes raw lane-revision reads of the dropped entries fail closed with `E_HISTORICAL_BASIS_UNAVAILABLE`, a refusal distinct from `E_RETAINED_MANIFEST_MISMATCH` ([#1503](https://github.com/git-stunts/git-warp/issues/1503)).
 - The macOS cells of the cross-platform admission workflow (Node, Bun and Deno) run on the self-hosted `mac-node` runner for trusted events: `push`, `merge_group`, `workflow_dispatch`, and same-repository pull requests from an owner, member or collaborator. Fork pull requests and all other events keep GitHub's hosted `macos-latest` runner. Before this change, the hosted macOS cells were often cancelled before any runner picked them up. `test/unit/scripts/admission-runner-policy.test.ts` pins the rule, and `docs/operations/README.md` describes it ([#1530](https://github.com/git-stunts/git-warp/issues/1530)).
 - `AGENTS.md` records two maintainer rules of 2026-12-17. Delegated decision authority does not include the authority to make an exception to a governing policy or to amend it; an agent makes the conforming repair or asks the maintainer for the exception by name. The refactor gate covers touched code and the inconsistencies that a change introduces, also in untouched files; pre-existing, unrelated debt gets its own issue.
 - `Warp.openLocal()` (and `Warp.open(..., { replicaIsolation: true })`) now isolates writer refs with a persistent clone-local 128-bit replica identifier stored at `$GIT_DIR/warp/replica-id`, encoding writer refs as `refs/warp/<graph>/writers/<encodedActor>--<replica>` (Git-safe `[a-z0-9._-]`, zero `~`), fencing byte-copied repository divergence, and exposing `{ actor, replica, writerIdentity }` metadata via `ReplicaIdentity` on write receipts ([#1452](https://github.com/git-stunts/git-warp/issues/1452)).
@@ -33,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The storage ownership check (`npm run lint:cas-invariants` and its whole-tree unit case) parses only the files whose text holds a policy token or a backslash escape (`scripts/StorageOwnershipTriggers.ts`). It used to parse every production file, and under host load the unit case ran past its 60-second limit. The policy and the checks are unchanged; idle, the case went from 1,366 ms to 372 ms ([#1299](https://github.com/git-stunts/git-warp/issues/1299)).
+- `NodeHttpAdapter` reads and discards an oversized request body (up to another 10 MB) and then answers `413 Payload Too Large`. It used to destroy the connection first, so clients saw a socket reset (30 of 30 runs) and never the 413. A body larger than both limits still closes the connection without a response ([#1226](https://github.com/git-stunts/git-warp/issues/1226)).
 - The source reachability gate now fails when a row of `policy/unreachable-source-allowlist.txt` names a closed issue. CI gate 4k (`npm run lint:source-owners`) reads the state of each distinct owner issue one time through `gh api`. A failed lookup fails the gate and is reported as `NOT CHECKED`, so a run without network access never prints a pass ([#1517](https://github.com/git-stunts/git-warp/issues/1517)). The three rows that named the closed [#819](https://github.com/git-stunts/git-warp/issues/819) are gone: `IdentifierDictionary.ts`, `OrdinalAddressResolver.ts` and `RetainedGraphManifestReader.ts` moved from `src/domain/retained/` to `test/helpers/retained/` as test-support verifiers. No production code read them, and their tests still check the address pages that the cone fold writes. [#1527](https://github.com/git-stunts/git-warp/issues/1527) moves them back when [#816](https://github.com/git-stunts/git-warp/issues/816) S4 connects them.
 - The public-surface walk, the Coordinate identity index and the package declaration diagnostics share one rule for TypeScript's own library files (`TypeScriptLibraryFiles`: the `lib*.d.ts` files in the compiler's library directory). A dependency with a `no-default-lib` directive can no longer hide a Coordinate alias, and the compiler API declarations `typescript.d.ts` and `tsserverlibrary.d.ts` are type-checked ([#1351](https://github.com/git-stunts/git-warp/issues/1351)).
 - Counted add and remove transitions in `mergeDiffs` so a multi-patch materialize no longer leaves a removed node or edge alive in the incremental index ([#1199](https://github.com/git-stunts/git-warp/issues/1199)).
@@ -89,6 +97,11 @@ that the maintainer accepted for this release
 
 ### Breaking
 
+- The package root no longer exports the type name `ObservationReceipt`
+  ([#1052](https://github.com/git-stunts/git-warp/issues/1052)). For an
+  observer-bound Optic read, use `OpticReceipt`. For a read that still goes
+  through `Lane.observe()`, use the root type `Receipt`, which names the same
+  receipt, or let TypeScript infer it.
 - Each terminal status of an Optic read is its own frozen receipt class
   ([#1052](https://github.com/git-stunts/git-warp/issues/1052), decision D3 on
   [PR #1273](https://github.com/git-stunts/git-warp/pull/1273#issuecomment-7384588980)).
