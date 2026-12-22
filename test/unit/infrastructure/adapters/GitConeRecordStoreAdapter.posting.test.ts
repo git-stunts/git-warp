@@ -84,6 +84,14 @@ async function walk(store: GitConeRecordStoreAdapter, root: ConeRoot, list: Edge
   return walked;
 }
 
+async function blobBytes(plumbing: Plumbing, root: ConeRoot, blobPaths: readonly string[]): Promise<number> {
+  let bytes = 0;
+  for (const path of blobPaths) {
+    bytes += Number((await plumbing.execute({ args: ['cat-file', '-s', `${root.revision()}:${path}`] })).trim());
+  }
+  return bytes;
+}
+
 const paths = async (plumbing: Plumbing, root: ConeRoot): Promise<string[]> =>
   (await plumbing.execute({ args: ['ls-tree', '-r', '--name-only', root.revision()] })).trim().split('\n');
 
@@ -158,6 +166,17 @@ describe('GitConeRecordStoreAdapter edge posting records (#1437)', () => {
       sizes.push(Number((await plumbing.execute({ args: ['cat-file', '-s', `${basis.root.revision()}:${path}`] })).trim()));
     }
     expect(Math.max(...sizes)).toBeLessThan(MAX_CBOR_DECODE_BYTES / 1_000);
+
+    // Real-Git storage of the lists against the edge records they index (#1437 acceptance 6).
+    const edgeBytes = await blobBytes(plumbing, basis.root, storedPaths.filter((path) => path.startsWith('e/')));
+    const postingBytes = sizes.reduce((sum, size) => sum + size, 0);
+    console.log('EDGE_POSTING_GIT_COST', JSON.stringify({
+      edges: spokes.length, edgeRecords: storedPaths.filter((path) => path.startsWith('e/')).length, edgeBytes,
+      postingRecords: postings.length, postingBytes, postingBytesPerEdge: Math.round(postingBytes / spokes.length),
+      hubListRecords: every.records + links.records, largestPostingBlob: Math.max(...sizes),
+    }));
+    // Four entries per edge, each smaller than the edge record: the lists stay below four times the edge records.
+    expect(postingBytes).toBeLessThan(4 * edgeBytes);
   });
 
   it('refuses a layout-8 head, and folds the lane again with its posting lists once the head is gone', async () => {
