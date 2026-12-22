@@ -249,7 +249,7 @@ describe('ConeReadExecutor current-read acquisition and noninterference (#1484)'
       status: 'failed', cause: E_DERIVATION_DOT_REFUTED, records: 0, bytes: 0,
     });
 
-    // 6. Resumed traversal without captured revision identity fails with captured-traversal-basis-unavailable.
+    // 6. Resumed traversal without captured revision identity fails with captured-traversal-unavailable.
     const aperture = TraversalAperture.of({ origin: 'n1', maxDepth: 1 });
     const travReq = new WarpReadRequest({
       graph: LANE, observer: OBSERVER, purpose: PURPOSE, question: 'node.traverse/v1',
@@ -265,7 +265,7 @@ describe('ConeReadExecutor current-read acquisition and noninterference (#1484)'
         observer: OBSERVER, purpose: PURPOSE, budget: null,
         question: new TraversalQuestion(aperture, PageSize.of(1)),
         continuation: new PageContinuation(),
-      }))).receipt).toMatchObject({ status: 'failed', cause: 'captured-traversal-basis-unavailable', records: 0, bytes: 0 });
+      }))).receipt).toMatchObject({ status: 'failed', cause: 'captured-traversal-unavailable', records: 0, bytes: 0 });
     } finally {
       takeSpy.mockRestore();
     }

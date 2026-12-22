@@ -4,18 +4,36 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server } 
 import WarpError from '../../domain/errors/WarpError.ts';
 
 /**
+ * How many bytes past `MAX_BODY_BYTES` the server reads and discards before it
+ * answers 413. A client that is still sending its body when the server closes
+ * the connection gets a socket reset instead of the 413, so the server reads
+ * the rest of a moderately oversized body first. A body larger than both
+ * limits closes the connection without a response.
+ */
+const MAX_DISCARDED_BODY_BYTES = MAX_BODY_BYTES;
+
+/**
  * Reads the request body from a Node.js IncomingMessage stream, enforcing a size limit.
+ * An oversized body is read to its end and discarded, up to
+ * `MAX_DISCARDED_BODY_BYTES` more, so the 413 response reaches the client.
  */
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
   for await (const chunk of req) {
     totalBytes += (chunk as Buffer).length;
-    if (totalBytes > MAX_BODY_BYTES) {
+    if (totalBytes > MAX_BODY_BYTES + MAX_DISCARDED_BODY_BYTES) {
       req.destroy();
       throw new PayloadTooLargeError(totalBytes);
     }
-    chunks.push(chunk as Buffer);
+    if (totalBytes > MAX_BODY_BYTES) {
+      chunks.length = 0;
+    } else {
+      chunks.push(chunk as Buffer);
+    }
+  }
+  if (totalBytes > MAX_BODY_BYTES) {
+    throw new PayloadTooLargeError(totalBytes);
   }
   return Buffer.concat(chunks);
 }
