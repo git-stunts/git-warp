@@ -26,7 +26,7 @@ export default class CborFixtureCensus {
   private constructor(bundleSha256: string, baselineCommit: string, objects: readonly CensusObject[]) {
     this.bundleSha256 = bundleSha256;
     this.baselineCommit = baselineCommit;
-    this.objects = Object.freeze([...objects].sort((left, right) => left.oid.localeCompare(right.oid)));
+    this.objects = Object.freeze([...objects].sort((left, right) => compareCodeUnits(left.oid, right.oid)));
     Object.freeze(this);
   }
 
@@ -133,4 +133,12 @@ function describeDrift(expected: CensusObject, actual: CensusObject): string | n
   return actual.reason === expected.reason
     ? null
     : `refused object ${expected.oid} changed its reason from ${expected.reason} to ${actual.reason}`;
+}
+
+/** Orders object ids by UTF-16 code unit, independent of the host locale. */
+function compareCodeUnits(left: string, right: string): number {
+  if (left === right) {
+    return 0;
+  }
+  return left < right ? -1 : 1;
 }
