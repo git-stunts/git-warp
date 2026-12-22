@@ -9,7 +9,6 @@ import Patch from '../../src/domain/types/Patch.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
   type ConePatchRange,
-  type ConePatchVisitor,
   type ConePatchVisitRange,
   type WriterTipsOptions,
 } from '../../src/ports/ConePatchFeedPort.ts';
@@ -72,7 +71,7 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
       }
       return new ConeWriterPatches(writerId, entries.reverse());
     }
-    await visitSlice(slice, range, () => Promise.resolve(true));
+    await visitSlice(slice, { ...range, visit: () => Promise.resolve(true) });
     return new ConeWriterPatches(writerId, slice);
   }
 
@@ -80,17 +79,16 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
     _lane: string,
     writerId: string,
     range: ConePatchVisitRange,
-    visit: ConePatchVisitor,
   ): Promise<ConeWriterDivergedObstruction | null> {
     this.ranges.push({ writerId, fromSha: range.fromSha, toSha: range.toSha });
     if (this.diverged.has(writerId)) {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
     }
-    await visitSlice(this.#slice(writerId, range), range, visit);
+    await visitSlice(this.#slice(writerId, range), range);
     return null;
   }
 
-  #slice(writerId: string, range: ConePatchVisitRange): readonly PatchEntry[] {
+  #slice(writerId: string, range: ConePatchRange): readonly PatchEntry[] {
     const chain = this.chains.get(writerId) ?? [];
     const start = range.fromSha === null ? 0 : chain.findIndex((entry) => entry.sha === range.fromSha) + 1;
     return chain.slice(start, chain.findIndex((entry) => entry.sha === range.toSha) + 1);
@@ -122,11 +120,11 @@ export default class MemoryConeFeed extends ConePatchFeedPort {
 }
 
 /** Traverses the whole slice, then decodes and visits one patch at a time, as the Git feed does. */
-async function visitSlice(slice: readonly PatchEntry[], range: ConePatchVisitRange, visit: ConePatchVisitor): Promise<void> {
+async function visitSlice(slice: readonly PatchEntry[], range: ConePatchVisitRange): Promise<void> {
   slice.forEach(() => range.onBeforeTraverse?.());
   for (const entry of slice) {
     range.onBeforeDecode?.();
-    if (!await visit(entry)) {
+    if (!await range.visit(entry)) {
       return;
     }
   }

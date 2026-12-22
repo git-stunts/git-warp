@@ -193,6 +193,7 @@ describe('Optic traversal admission through Warp', () => {
     const warp = await open(repo, {}, access);
     const opens = vi.spyOn(GitCasRepositoryAdapter.prototype, 'createRuntimeStorageServices');
     const patches = vi.spyOn(GitConePatchFeedAdapter.prototype, 'patchesAfter');
+    const visits = vi.spyOn(GitConePatchFeedAdapter.prototype, 'visitPatchesAfter');
     const basis = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readBasisAt');
     const records = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readRecords');
 
@@ -202,7 +203,7 @@ describe('Optic traversal admission through Warp', () => {
     expect(access.reads[0]?.revision).toMatch(/^[0-9a-f]{64}$/u);
     expect(result.receipt).toBeInstanceOf(RefusedObservationReceipt);
     expect(result.readings).toEqual([]);
-    for (const boundary of [opens, patches, basis, records]) {
+    for (const boundary of [opens, patches, visits, basis, records]) {
       expect(boundary).not.toHaveBeenCalled();
     }
     expect(git(repo, ['for-each-ref', '--format=%(refname)', `refs/warp/${GRAPH}/`])).toBe('');

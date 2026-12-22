@@ -8,7 +8,6 @@ import type { EventId } from '../../../utils/EventId.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
   type ConePatchRange,
-  type ConePatchVisitor,
   type ConePatchVisitRange,
   type WriterTipsOptions,
 } from '../../../../ports/ConePatchFeedPort.ts';
@@ -65,13 +64,14 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
     lane: string,
     writerId: string,
     range: ConePatchVisitRange,
-    visit: ConePatchVisitor,
   ): Promise<ConeWriterDivergedObstruction | null> {
-    return await this.#inner.visitPatchesAfter(lane, writerId, this.#meteredRange(range, range.fromSha === null), visit);
+    return await this.#inner.visitPatchesAfter(lane, writerId, {
+      ...this.#meteredRange(range, range.fromSha === null), visit: range.visit,
+    });
   }
 
   /** `range` with its hooks charged; `guardTraverse` refuses a commit whose decode the budget cannot cover. */
-  #meteredRange(range: ConePatchVisitRange, guardTraverse: boolean): ConePatchVisitRange {
+  #meteredRange(range: ConePatchRange, guardTraverse: boolean): ConePatchRange {
     let pendingTraversals = 0;
     return {
       fromSha: range.fromSha,

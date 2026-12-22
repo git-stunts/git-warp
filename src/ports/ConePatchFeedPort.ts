@@ -19,10 +19,10 @@ export type ConePatchRange = Readonly<{
 }>;
 
 /** Range arguments for visiting a writer's patch suffix one patch at a time (#1512). */
-export type ConePatchVisitRange = Omit<ConePatchRange, 'newestFirstUntil'>;
-
-/** Receives one patch of a visited range; a `false` result ends the visit before the next patch is decoded. */
-export type ConePatchVisitor = (entry: PatchEntry) => Promise<boolean>;
+export type ConePatchVisitRange = Omit<ConePatchRange, 'newestFirstUntil'> & Readonly<{
+  /** Receives each patch of the range; a `false` result ends the visit before the next patch is decoded. */
+  readonly visit: (entry: PatchEntry) => Promise<boolean>;
+}>;
 
 /** Range arguments for first-parent writer-chain ancestry verification (#1484). */
 export type ConeAncestryRange = Readonly<{
@@ -57,7 +57,7 @@ export default abstract class ConePatchFeedPort {
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction>;
 
   /**
-   * Gives `visit` the patches that `patchesAfter` lists for the same range, in
+   * Gives `range.visit` the patches that `patchesAfter` lists for the same range, in
    * the same order, and decodes each patch only when the visit reaches it
    * (#1512). An implementation keeps no patch after its visit, so a range of
    * any length holds one decoded patch at a time. A divergence is reported
@@ -67,7 +67,6 @@ export default abstract class ConePatchFeedPort {
     _lane: string,
     _writerId: string,
     _range: ConePatchVisitRange,
-    _visit: ConePatchVisitor,
   ): Promise<ConeWriterDivergedObstruction | null>;
 
   /**

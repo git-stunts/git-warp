@@ -26,7 +26,7 @@ describe('PatchWitnessFacts (#1512)', () => {
       ops: [
         new NodeAdd('n', new Dot('alice', 4)),
         new EdgeAdd({ from: 'n', to: 'm', label: 'rel', dot: new Dot('alice', 5) }),
-        new NodeRemove('m', [new Dot('bob', 2).toString()]),
+        new NodeRemove('m', [Dot.encode(new Dot('bob', 2))]),
         new NodePropSet('n', 'title', 'not a witness fact'),
       ],
     }));

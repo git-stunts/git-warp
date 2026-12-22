@@ -17,7 +17,6 @@ import type { CommitLogChunk, LogNodesOptions, NodeInfo } from '../../ports/Comm
 import ConePatchFeedPort, {
   type ConeAncestryRange,
   type ConePatchRange,
-  type ConePatchVisitor,
   type ConePatchVisitRange,
   type WriterTipsOptions,
 } from '../../ports/ConePatchFeedPort.ts';
@@ -121,9 +120,12 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
       return new ConeWriterPatches(writerId, entries);
     }
     const entries: PatchEntry[] = [];
-    const diverged = await this.visitPatchesAfter(lane, writerId, range, (entry) => {
-      entries.push(entry);
-      return Promise.resolve(true);
+    const diverged = await this.visitPatchesAfter(lane, writerId, {
+      ...range,
+      visit: (entry) => {
+        entries.push(entry);
+        return Promise.resolve(true);
+      },
     });
     return diverged ?? new ConeWriterPatches(writerId, entries);
   }
@@ -133,21 +135,24 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
     lane: string,
     writerId: string,
     range: ConePatchVisitRange,
-    visit: ConePatchVisitor,
   ): Promise<ConeWriterDivergedObstruction | null> {
     const chain = await this.#chain(range);
     const walk = this.#walk(chain, { lane, writerId, ...range });
     if (walk.end !== range.fromSha && range.fromSha !== null) {
       return new ConeWriterDivergedObstruction({ writerId, foldedSha: range.fromSha, tipSha: range.toSha });
     }
-    for (const pending of walk.pending.reverse()) {
+    await this.#visitPending(walk.pending.reverse(), writerId, range);
+    return null;
+  }
+
+  /** Decodes and visits one patch at a time; no decoded patch outlives its visit here. */
+  async #visitPending(pendingList: readonly PendingPatch[], writerId: string, range: ConePatchVisitRange): Promise<void> {
+    for (const pending of pendingList) {
       range.onBeforeDecode?.();
-      const entry = new PatchEntry({ patch: await this.#readPatch(pending, writerId), sha: pending.sha });
-      if (!await visit(entry)) {
-        break;
+      if (!await range.visit(new PatchEntry({ patch: await this.#readPatch(pending, writerId), sha: pending.sha }))) {
+        return;
       }
     }
-    return null;
   }
 
   async #streamNewestFirst(

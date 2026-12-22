@@ -293,8 +293,8 @@ export default class ConeIngest {
       folded = folded instanceof ConeObstruction ? folded : await this.#foldEntry(session, folded, entry);
       return !(folded instanceof ConeObstruction);
     };
-    const range = { fromSha, toSha: writer.tipSha };
-    return await writer.feed.visitPatchesAfter(this.#scope.head.lane, writer.writerId, range, visit) ?? folded;
+    const range = { fromSha, toSha: writer.tipSha, visit };
+    return await writer.feed.visitPatchesAfter(this.#scope.head.lane, writer.writerId, range) ?? folded;
   }
 
   async #foldEntry(session: ConeFoldSession, progress: Progress, entry: PatchEntry): Promise<Progress | ConeObstruction> {

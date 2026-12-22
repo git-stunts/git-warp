@@ -25,7 +25,6 @@ import codec from '../../src/infrastructure/codecs/CborCodec.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
   type ConePatchRange,
-  type ConePatchVisitor,
   type ConePatchVisitRange,
   type WriterTipsOptions,
 } from '../../src/ports/ConePatchFeedPort.ts';
@@ -83,12 +82,14 @@ export class MeteredRealFeed extends ConePatchFeedPort {
     lane: string,
     writerId: string,
     range: ConePatchVisitRange,
-    visit: ConePatchVisitor,
   ): Promise<ConeWriterDivergedObstruction | null> {
     this.writersQueried.push(writerId);
-    return await this.#inner.visitPatchesAfter(lane, writerId, range, async (entry) => {
-      this.patchesDecoded += 1;
-      return await visit(entry);
+    return await this.#inner.visitPatchesAfter(lane, writerId, {
+      ...range,
+      visit: async (entry) => {
+        this.patchesDecoded += 1;
+        return await range.visit(entry);
+      },
     });
   }
 

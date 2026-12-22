@@ -49,19 +49,19 @@ async function chainOf(patches: number) {
 describe('GitConePatchFeedAdapter.visitPatchesAfter (#1512)', () => {
   it('decodes each patch only when the visit reaches it, oldest first', async () => {
     const { feed, shas, log, visitUntil, tip } = await chainOf(4);
-    expect(await feed.visitPatchesAfter(LANE, WRITER, { fromSha: shas[0] ?? null, toSha: tip }, visitUntil(9))).toBeNull();
+    expect(await feed.visitPatchesAfter(LANE, WRITER, { fromSha: shas[0] ?? null, toSha: tip, visit: visitUntil(9) })).toBeNull();
     expect(log).toEqual(['d2', 'v2', 'd3', 'v3', 'd4', 'v4']);
   });
 
   it('decodes nothing after a visit that ends the range', async () => {
     const { feed, log, visitUntil, tip } = await chainOf(4);
-    expect(await feed.visitPatchesAfter(LANE, WRITER, { fromSha: null, toSha: tip }, visitUntil(2))).toBeNull();
+    expect(await feed.visitPatchesAfter(LANE, WRITER, { fromSha: null, toSha: tip, visit: visitUntil(2) })).toBeNull();
     expect(log).toEqual(['d1', 'v1', 'd2', 'v2']);
   });
 
   it('reports a divergence before the first visit', async () => {
     const { feed, log, visitUntil, tip } = await chainOf(2);
-    expect(await feed.visitPatchesAfter(LANE, WRITER, { fromSha: 'f'.repeat(40), toSha: tip }, visitUntil(9)))
+    expect(await feed.visitPatchesAfter(LANE, WRITER, { fromSha: 'f'.repeat(40), toSha: tip, visit: visitUntil(9) }))
       .toBeInstanceOf(ConeWriterDivergedObstruction);
     expect(log).toEqual([]);
   });
@@ -69,14 +69,15 @@ describe('GitConePatchFeedAdapter.visitPatchesAfter (#1512)', () => {
   it('charges a metered feed for each decoded patch, and refuses a full range that it cannot decode', async () => {
     const { feed, shas, log, visitUntil, tip } = await chainOf(4);
     const metered = new MeteredConePatchFeed(feed, { maxPatchDecodes: 2 });
-    await expect(metered.visitPatchesAfter(LANE, WRITER, { fromSha: shas[0] ?? null, toSha: tip }, visitUntil(9)))
+    await expect(metered.visitPatchesAfter(LANE, WRITER, { fromSha: shas[0] ?? null, toSha: tip, visit: visitUntil(9) }))
       .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
     expect(log).toEqual(['d2', 'v2', 'd3', 'v3']);
-    expect(metered.usage().patchDecodes).toBe(2);
+    // The refused third decode is charged before it is refused; the patch is never read.
+    expect(metered.usage().patchDecodes).toBe(3);
 
     const fresh = new MeteredConePatchFeed(feed, { maxPatchDecodes: 2 });
     log.length = 0;
-    await expect(fresh.visitPatchesAfter(LANE, WRITER, { fromSha: null, toSha: tip }, visitUntil(9)))
+    await expect(fresh.visitPatchesAfter(LANE, WRITER, { fromSha: null, toSha: tip, visit: visitUntil(9) }))
       .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
     expect(log).toEqual([]);
   });

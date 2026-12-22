@@ -50,7 +50,7 @@ import SubstrateVersionGate from '../../../src/infrastructure/adapters/Substrate
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
 import type CheckpointStorePort from '../../../src/ports/CheckpointStorePort.ts';
-import ConePatchFeedPort, { type ConePatchRange, type ConePatchVisitor, type ConePatchVisitRange } from '../../../src/ports/ConePatchFeedPort.ts';
+import ConePatchFeedPort, { type ConePatchRange, type ConePatchVisitRange } from '../../../src/ports/ConePatchFeedPort.ts';
 import SeededRandomPort from '../../helpers/SeededRandomPort.ts';
 
 const LANE = 'events';
@@ -99,12 +99,14 @@ class CountingConePatchFeed extends ConePatchFeedPort {
     lane: string,
     writerId: string,
     range: ConePatchVisitRange,
-    visit: ConePatchVisitor,
   ): Promise<ConeWriterDivergedObstruction | null> {
     this.writersQueried.push(writerId);
-    return await this.#inner.visitPatchesAfter(lane, writerId, range, async (entry) => {
-      this.patchesDecoded += 1;
-      return await visit(entry);
+    return await this.#inner.visitPatchesAfter(lane, writerId, {
+      ...range,
+      visit: async (entry) => {
+        this.patchesDecoded += 1;
+        return await range.visit(entry);
+      },
     });
   }
 
@@ -131,8 +133,8 @@ class TamperedPatchAtFeed extends ConePatchFeedPort {
   override patchesAfter(lane: string, writerId: string, range: ConePatchRange) {
     return this.#inner.patchesAfter(lane, writerId, range);
   }
-  override visitPatchesAfter(lane: string, writerId: string, range: ConePatchVisitRange, visit: ConePatchVisitor) {
-    return this.#inner.visitPatchesAfter(lane, writerId, range, visit);
+  override visitPatchesAfter(lane: string, writerId: string, range: ConePatchVisitRange) {
+    return this.#inner.visitPatchesAfter(lane, writerId, range);
   }
   override verifyAncestry(lane: string, writerId: string, range: { readonly fromSha: string; readonly toSha: string }) {
     return this.#inner.verifyAncestry(lane, writerId, range);
