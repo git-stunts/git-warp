@@ -58,6 +58,17 @@ describe('Markdown selection for Mermaid validation (#1305)', () => {
     expect(await new TrackedMarkdownFiles(repository).list()).toEqual([join(repository, 'docs/größe.md')]);
   });
 
+  it('leaves out a tracked file that is deleted from the working tree', async () => {
+    const repository = await createDirectory();
+    git(repository, 'init', '--quiet');
+    await writeMarkdown(repository, 'kept.md');
+    await writeMarkdown(repository, 'removed.md');
+    git(repository, 'add', 'kept.md', 'removed.md');
+    await rm(join(repository, 'removed.md'));
+
+    expect(await new TrackedMarkdownFiles(repository).list()).toEqual([join(repository, 'kept.md')]);
+  });
+
   it('fails when the root is not a Git working tree', async () => {
     const directory = await createDirectory();
     await writeMarkdown(directory, 'README.md');

@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `npm run lint:mermaid` reads only the Markdown files that Git tracks (`scripts/mermaid/TrackedMarkdownFiles.ts`). Before, it walked the whole working directory, so in a main checkout that holds linked worktrees under `.claude/worktrees/` it rendered each worktree's diagrams again and timed out in Gate 6 of the pre-push hook ([#1305](https://github.com/git-stunts/git-warp/issues/1305)).
 - The public-surface walk, the Coordinate identity index and the package declaration diagnostics share one rule for TypeScript's own library files (`TypeScriptLibraryFiles`: the `lib*.d.ts` files in the compiler's library directory). A dependency with a `no-default-lib` directive can no longer hide a Coordinate alias, and the compiler API declarations `typescript.d.ts` and `tsserverlibrary.d.ts` are type-checked ([#1351](https://github.com/git-stunts/git-warp/issues/1351)).
 - Counted add and remove transitions in `mergeDiffs` so a multi-patch materialize no longer leaves a removed node or edge alive in the incremental index ([#1199](https://github.com/git-stunts/git-warp/issues/1199)).
 - Enforced stateless add-dot writer ownership (`E_PATCH_FOREIGN_ADD_DOT`) across persisted-patch hydration and both sync ingress modes (including envelope/payload writer equality `E_PATCH_WRITER_MISMATCH`), while preserving valid gapped counters and cross-writer removes ([#1478](https://github.com/git-stunts/git-warp/issues/1478), [#1132](https://github.com/git-stunts/git-warp/issues/1132)).

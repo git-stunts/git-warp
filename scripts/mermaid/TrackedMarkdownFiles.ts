@@ -1,9 +1,17 @@
-import { readdir } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { execFile } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 
-const SKIPPED_DIRECTORIES = new Set(['.git', 'coverage', 'dist', 'node_modules']);
+const runFile = promisify(execFile);
+const TRACKED_COMMAND = Object.freeze(['ls-files', '-z', '--', '*.md']);
+const DELETED_COMMAND = Object.freeze(['ls-files', '-z', '--deleted', '--', '*.md']);
+const MAX_LIST_BYTES = 64 * 1024 * 1024;
 
-/** The Markdown files of one repository that Mermaid validation reads. */
+/**
+ * The Markdown files of one repository that Mermaid validation reads: the
+ * files that Git tracks. Ignored and untracked files, such as linked
+ * worktrees under `.claude/worktrees/`, are not read (#1305).
+ */
 export default class TrackedMarkdownFiles {
   readonly root: string;
 
@@ -12,24 +20,29 @@ export default class TrackedMarkdownFiles {
     Object.freeze(this);
   }
 
-  /** Absolute paths, sorted. */
+  /**
+   * Absolute paths, sorted. A tracked file that is deleted from the working
+   * tree is left out, because there is nothing to read. Rejects when the root
+   * is not a Git working tree.
+   */
   async list(): Promise<readonly string[]> {
-    return Object.freeze([...(await listMarkdownFiles(this.root))].sort());
+    const tracked = await this.#gitPaths(TRACKED_COMMAND);
+    const deleted = new Set(await this.#gitPaths(DELETED_COMMAND));
+    const paths = tracked.filter((path) => !deleted.has(path)).map((path) => join(this.root, path));
+    return Object.freeze(paths.sort());
   }
-}
 
-async function listMarkdownFiles(directory: string): Promise<readonly string[]> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const paths: string[] = [];
-  for (const entry of entries) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (!SKIPPED_DIRECTORIES.has(entry.name)) {
-        paths.push(...(await listMarkdownFiles(path)));
-      }
-    } else if (entry.isFile() && extname(entry.name) === '.md') {
-      paths.push(path);
+  async #gitPaths(command: readonly string[]): Promise<readonly string[]> {
+    let stdout: string;
+    try {
+      ({ stdout } = await runFile('git', command, {
+        cwd: this.root,
+        encoding: 'utf8',
+        maxBuffer: MAX_LIST_BYTES,
+      }));
+    } catch (error) {
+      throw new Error(`Mermaid validation could not list tracked Markdown files in ${this.root}`, { cause: error });
     }
+    return stdout.split('\0').filter((path) => path !== '');
   }
-  return paths;
 }
