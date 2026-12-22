@@ -28,9 +28,10 @@ const NoDynamicAdapterImportRule: Rule.RuleModule = {
   create(context) {
     return {
       ImportExpression(node): void {
-        if (namesAdapter(node.source)) {
-          context.report({ node, messageId: 'dynamicAdapterImport' });
+        if (!namesAdapter(node.source)) {
+          return;
         }
+        context.report({ node, messageId: 'dynamicAdapterImport' });
       },
     };
   },
