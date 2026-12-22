@@ -1,3 +1,4 @@
+import ErrorCodePolicyRefusal from './ErrorCodePolicyRefusal.ts';
 import CODE from './ErrorCodePattern.ts';
 
 /**
@@ -5,7 +6,7 @@ import CODE from './ErrorCodePattern.ts';
  *
  * - `pending`: codes that `src/` may still pass as string literals. It only
  *   shrinks: adopting a family moves its codes to owner constants and deletes
- *   them here.
+ *   them here. `PendingListHistory` compares it with the branch point.
  * - `pinned`: every code value `src/` emitted at the base commit. Adoption
  *   must not add, rename or drop a value.
  */
@@ -20,26 +21,26 @@ export default class ErrorCodePolicy {
   }
 
   /** The policy from the two list files, or the reason a line is not a code. */
-  static parse(pendingText: string, pinnedText: string): ErrorCodePolicy | string {
-    const pending = codesOf(pendingText);
-    if (typeof pending === 'string') {
-      return `pending list: ${pending}`;
+  static parse(pendingText: string, pinnedText: string): ErrorCodePolicy | ErrorCodePolicyRefusal {
+    const pending = ErrorCodePolicy.parseList('pending list', pendingText);
+    if (pending instanceof ErrorCodePolicyRefusal) {
+      return pending;
     }
-    const pinned = codesOf(pinnedText);
-    return typeof pinned === 'string' ? `pinned list: ${pinned}` : new ErrorCodePolicy(pending, pinned);
+    const pinned = ErrorCodePolicy.parseList('pinned list', pinnedText);
+    return pinned instanceof ErrorCodePolicyRefusal ? pinned : new ErrorCodePolicy(pending, pinned);
   }
-}
 
-/** One code per line; blank lines and `#` comments are skipped. */
-function codesOf(text: string): ReadonlySet<string> | string {
-  const codes = new Set<string>();
-  for (const line of text.split('\n').map((raw) => raw.trim()).filter(isListed)) {
-    if (!CODE.test(line) || codes.has(line)) {
-      return `line "${line}" is not a new error code`;
+  /** One code per line; blank lines and `#` comments are skipped; a bad or repeated line refuses the list. */
+  static parseList(name: string, text: string): ReadonlySet<string> | ErrorCodePolicyRefusal {
+    const codes = new Set<string>();
+    for (const line of text.split('\n').map((raw) => raw.trim()).filter(isListed)) {
+      if (!CODE.test(line) || codes.has(line)) {
+        return new ErrorCodePolicyRefusal(`${name}: line "${line}" is not a new error code`);
+      }
+      codes.add(line);
     }
-    codes.add(line);
+    return codes;
   }
-  return codes;
 }
 
 function isListed(line: string): boolean {

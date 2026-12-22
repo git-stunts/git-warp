@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ErrorCodeCensus from './ErrorCodeCensus.ts';
 import ErrorCodePolicy from './ErrorCodePolicy.ts';
+import type ErrorCodePolicyRefusal from './ErrorCodePolicyRefusal.ts';
 import ErrorCodeSourceScan from './ErrorCodeSourceScan.ts';
 
 /** Where the adoption lists live, relative to the repository root. */
@@ -16,7 +17,7 @@ export function readSourceTreeCensus(root: string): ErrorCodeCensus {
 }
 
 /** The checked-in adoption policy, or why it does not parse. */
-export function readErrorCodePolicy(root: string): ErrorCodePolicy | string {
+export function readErrorCodePolicy(root: string): ErrorCodePolicy | ErrorCodePolicyRefusal {
   return ErrorCodePolicy.parse(readFileSync(join(root, PENDING_LIST), 'utf8'), readFileSync(join(root, PINNED_LIST), 'utf8'));
 }
 

@@ -2,17 +2,28 @@ import ts from 'typescript';
 import ErrorCodeConstant from './ErrorCodeConstant.ts';
 import ErrorCodeLiteral from './ErrorCodeLiteral.ts';
 import CODE from './ErrorCodePattern.ts';
+
 /** Classes that may own codes: error classes, and per-family code classes for codes thrown on `WarpError` (#265 ruling B1). */
 const OWNER_CLASS = /(?:Error|ErrorCodes)$/u;
-const ERROR_CLASS = /Error$/u;
+/** An error class, or an error factory function such as `chartError(...)`. */
+const ERROR_NAME = /Error$/u;
+/** A declared value that is an error code even outside a throw: the `E_` family. */
+const ERROR_CODE_VALUE = /^E_/u;
+/** Logger methods; a `code:` property passed to one names a log event, not an error (#265 review). */
+const LOG_METHODS: ReadonlySet<string> = new Set(['trace', 'debug', 'info', 'warn', 'error', 'log']);
 
 type Found = { readonly literals: ErrorCodeLiteral[]; readonly constants: ErrorCodeConstant[] };
 
 /**
- * The error codes one source file passes as string literals, and the codes it
- * owns as `static readonly` constants. A literal site is a code argument after
- * the message of `new <Name>Error(...)` or of `super(...)` in an error class,
- * or a `code: '<CODE>'` property.
+ * The error codes one source file emits as string literals, and the codes it
+ * owns as static constants of an error class or a per-family code class.
+ *
+ * A literal site is:
+ * - a code argument, in any position, of `new <Name>Error(...)`, of an error
+ *   factory call `<name>Error(...)`, or of `super(...)` in an error class;
+ * - a `code: '<CODE>'` property, unless it is passed to a logger method;
+ * - an `E_` value declared as a module constant, or as a class property that
+ *   is not an owner constant, and any class property named `code`.
  */
 export default class ErrorCodeSourceScan {
   readonly literals: readonly ErrorCodeLiteral[];
@@ -45,86 +56,119 @@ function visit(node: ts.Node, sourceFile: ts.SourceFile, found: Found): void {
   ts.forEachChild(node, (child) => { visit(child, sourceFile, found); });
 }
 
-/** Each throw form that can pass a code literal; a node matches at most one. */
+/** Each form that can emit a code literal; a node matches at most one. */
 const LITERAL_FORMS: ReadonlyArray<(node: ts.Node) => readonly ts.StringLiteralLike[]> = Object.freeze([
-  errorConstructionCodes,
+  errorCallCodes,
   errorSuperCallCodes,
   codePropertyLiteral,
+  declaredModuleCode,
+  declaredPropertyCode,
 ]);
 
 function codeLiterals(node: ts.Node): readonly ts.StringLiteralLike[] {
   return LITERAL_FORMS.flatMap((form) => form(node));
 }
 
-/** `new <Name>Error(message, 'CODE', ...)`. */
-function errorConstructionCodes(node: ts.Node): readonly ts.StringLiteralLike[] {
-  return ts.isNewExpression(node) && isErrorCallee(node.expression) ? codeArguments(node.arguments) : [];
+/** `new <Name>Error(...)` or `<name>Error(...)`: every code-shaped argument, so a code passed first counts too. */
+function errorCallCodes(node: ts.Node): readonly ts.StringLiteralLike[] {
+  return (ts.isNewExpression(node) || ts.isCallExpression(node)) && errorCalleeName(node) !== '' ? codeArguments(node.arguments) : [];
 }
 
-/** `super(message, 'CODE', ...)` inside a class whose name ends in `Error`. */
+/** `super(...)` inside a class whose name ends in `Error`. */
 function errorSuperCallCodes(node: ts.Node): readonly ts.StringLiteralLike[] {
-  return ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword && ERROR_CLASS.test(enclosingClassName(node))
-    ? codeArguments(node.arguments)
+  return ts.isCallExpression(node) && isSuperCall(node) && ERROR_NAME.test(enclosingClassName(node)) ? codeArguments(node.arguments) : [];
+}
+
+/** `code: 'CODE'` in an object literal that is not a logger argument. */
+function codePropertyLiteral(node: ts.Node): readonly ts.StringLiteralLike[] {
+  return ts.isPropertyAssignment(node) && propertyName(node.name) === 'code' && isCode(node.initializer) && !isLogArgument(node)
+    ? [node.initializer]
     : [];
 }
 
-/** `code: 'CODE'` in an object literal. */
-function codePropertyLiteral(node: ts.Node): readonly ts.StringLiteralLike[] {
-  return ts.isPropertyAssignment(node) && propertyName(node.name) === 'code' && isCode(node.initializer) ? [node.initializer] : [];
+/** `const NAME = 'E_...'`. */
+function declaredModuleCode(node: ts.Node): readonly ts.StringLiteralLike[] {
+  return ts.isVariableDeclaration(node) && node.initializer !== undefined && isErrorCodeValue(node.initializer) ? [node.initializer] : [];
 }
 
-/** The error class whose construction or `super` call receives the literal; empty for any other call or none. */
+/** A class property holding an `E_` value, or any property named `code`, that is not an owner constant. */
+function declaredPropertyCode(node: ts.Node): readonly ts.StringLiteralLike[] {
+  if (!ts.isPropertyDeclaration(node) || isOwnerConstant(node)) {
+    return [];
+  }
+  const code = codeValue(node);
+  return code !== null && holdsErrorCode(node, code) ? [code] : [];
+}
+
+function holdsErrorCode(node: ts.PropertyDeclaration, code: ts.StringLiteralLike): boolean {
+  return propertyName(node.name) === 'code' || ERROR_CODE_VALUE.test(code.text);
+}
+
+function isErrorCodeValue(expression: ts.Expression): expression is ts.StringLiteralLike {
+  return isCode(expression) && ERROR_CODE_VALUE.test(expression.text);
+}
+
+/** A literal under a call to `<receiver>.<logMethod>(...)`. */
+function isLogArgument(node: ts.Node): boolean {
+  const call = nearestCall(node);
+  return call !== undefined && ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression)
+    && LOG_METHODS.has(call.expression.name.text);
+}
+
+/** The error class or factory that receives the literal; empty for any other call, or none. */
 function throwerOf(literal: ts.Node): string {
-  const call = ts.findAncestor(literal.parent, (node) => ts.isNewExpression(node) || ts.isCallExpression(node));
+  const call = nearestCall(literal);
   if (call === undefined) {
     return '';
   }
-  return ts.isNewExpression(call) ? constructedErrorName(call) : superErrorName(call);
+  return ts.isCallExpression(call) && isSuperCall(call) ? enclosingClassName(call) : errorCalleeName(call);
 }
 
-function constructedErrorName(call: ts.NewExpression): string {
-  return ts.isIdentifier(call.expression) && ERROR_CLASS.test(call.expression.text) ? call.expression.text : '';
+function nearestCall(node: ts.Node): ts.NewExpression | ts.CallExpression | undefined {
+  return ts.findAncestor(node.parent, isCallLike);
 }
 
-function superErrorName(call: ts.Node): string {
-  return ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.SuperKeyword ? enclosingClassName(call) : '';
+function isCallLike(node: ts.Node): node is ts.NewExpression | ts.CallExpression {
+  return ts.isNewExpression(node) || ts.isCallExpression(node);
 }
 
-/** Arguments after the message that are code literals; `new FooError` without parentheses has none. */
+/** The callee name when it is an identifier ending in `Error`; empty otherwise. */
+function errorCalleeName(call: ts.NewExpression | ts.CallExpression): string {
+  return ts.isIdentifier(call.expression) && ERROR_NAME.test(call.expression.text) ? call.expression.text : '';
+}
+
+function isSuperCall(call: ts.CallExpression): boolean {
+  return call.expression.kind === ts.SyntaxKind.SuperKeyword;
+}
+
+/** Code-shaped arguments; `new FooError` without parentheses has none. */
 function codeArguments(args: readonly ts.Expression[] | undefined): readonly ts.StringLiteralLike[] {
-  return (args ?? []).slice(1).filter(isCode);
+  return (args ?? []).filter(isCode);
 }
 
 function isCode(expression: ts.Expression): expression is ts.StringLiteralLike {
   return ts.isStringLiteralLike(expression) && CODE.test(expression.text);
 }
 
-function isErrorCallee(expression: ts.Expression): boolean {
-  return ts.isIdentifier(expression) && ERROR_CLASS.test(expression.text);
-}
-
 function ownedConstant(node: ts.Node, file: string): ErrorCodeConstant | null {
-  const found = staticCode(node);
-  if (found === null) {
+  if (!ts.isPropertyDeclaration(node) || !isOwnerConstant(node)) {
     return null;
   }
-  const owner = enclosingClassName(found.declaration);
-  const name = propertyName(found.declaration.name);
-  return OWNER_CLASS.test(owner) && name !== null ? new ErrorCodeConstant({ file, owner, name, code: found.code }) : null;
+  const code = codeValue(node);
+  // A computed property name has no plain name; the owner is still recorded.
+  return code === null ? null : new ErrorCodeConstant({ file, owner: enclosingClassName(node), name: propertyName(node.name) ?? '', code: code.text });
 }
 
-/** A `static readonly` property initialized with a code literal. */
-function staticCode(node: ts.Node): Readonly<{ declaration: ts.PropertyDeclaration; code: string }> | null {
-  if (!ts.isPropertyDeclaration(node) || !isStaticReadonly(node)) {
-    return null;
-  }
+/** A static property, readonly or not, of an error class or a family code class. */
+function isOwnerConstant(node: ts.PropertyDeclaration): boolean {
+  const isStatic = (node.modifiers ?? []).some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword);
+  return isStatic && OWNER_CLASS.test(enclosingClassName(node));
+}
+
+/** The code literal a property is initialized with, if any. */
+function codeValue(node: ts.PropertyDeclaration): ts.StringLiteralLike | null {
   const { initializer } = node;
-  return initializer !== undefined && isCode(initializer) ? { declaration: node, code: initializer.text } : null;
-}
-
-function isStaticReadonly(node: ts.PropertyDeclaration): boolean {
-  const kinds = new Set((node.modifiers ?? []).map((modifier) => modifier.kind));
-  return kinds.has(ts.SyntaxKind.StaticKeyword) && kinds.has(ts.SyntaxKind.ReadonlyKeyword);
+  return initializer !== undefined && isCode(initializer) ? initializer : null;
 }
 
 /** The name of the class around `node`; empty outside a class or in an anonymous class. */

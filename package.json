@@ -96,7 +96,7 @@
     "check:package-payload": "node scripts/package-payload/CheckPackagePayload.ts",
     "generate:sdk-fixture": "node scripts/generated-sdk/GenerateUsersSdkFixture.ts",
     "check:sdk-fixture": "node scripts/generated-sdk/GenerateUsersSdkFixture.ts --check",
-    "lint": "sh -c 'eslint . \"$@\" && npm run lint:test-law && npm run lint:source-size && npm run lint:source-reachability && npm run lint:cas-invariants && npm run lint:machine-paths && npm run lint:determinism' --",
+    "lint": "sh -c 'eslint . \"$@\" && npm run lint:test-law && npm run lint:source-size && npm run lint:source-reachability && npm run lint:cas-invariants && npm run lint:machine-paths && npm run lint:determinism && npm run lint:error-codes' --",
     "lint:ratchet": "sh scripts/lint-ratchet.sh",
     "lint:md": "markdownlint \"**/*.md\" --ignore node_modules --ignore \"**/node_modules/**\" && node scripts/check-markdown-standards.ts && npm run lint:mermaid",
     "lint:mermaid": "node scripts/validate-mermaid.ts",
