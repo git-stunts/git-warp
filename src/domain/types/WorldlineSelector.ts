@@ -21,7 +21,7 @@ function validateCeiling(ceiling: number | null | undefined): number | null {
     return null;
   }
   if (typeof ceiling !== 'number' || !Number.isInteger(ceiling) || ceiling < 0) {
-    throw new QueryError(`ceiling must be null or a non-negative integer, got ${typeof ceiling === 'number' ? ceiling : typeof ceiling}`, { code: 'E_SELECTOR_INVALID' });
+    throw new QueryError(`ceiling must be null or a non-negative integer, got ${typeof ceiling === 'number' ? ceiling : typeof ceiling}`, { code: QueryError.E_SELECTOR_INVALID });
   }
   return ceiling;
 }
@@ -43,14 +43,14 @@ class WorldlineSelector {
    * Deep-clone this selector.
    */
   clone(): WorldlineSelector {
-    throw new QueryError('WorldlineSelector.clone() is abstract', { code: 'E_SELECTOR_ABSTRACT' });
+    throw new QueryError('WorldlineSelector.clone() is abstract', { code: QueryError.E_SELECTOR_ABSTRACT });
   }
 
   /**
    * Convert this selector to a plain DTO matching the WorldlineSource shape.
    */
   toDTO(): { kind: string; [key: string]: unknown } { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-    throw new QueryError('WorldlineSelector.toDTO() is abstract', { code: 'E_SELECTOR_ABSTRACT' });
+    throw new QueryError('WorldlineSelector.toDTO() is abstract', { code: QueryError.E_SELECTOR_ABSTRACT });
   }
 
   /**
@@ -58,7 +58,7 @@ class WorldlineSelector {
    */
   static _register(kind: string, ctor: WorldlineSelectorCtor): void {
     if (Object.isFrozen(registry)) {
-      throw new QueryError('WorldlineSelector registry is frozen — cannot register after first use', { code: 'E_SELECTOR_REGISTRY_FROZEN' });
+      throw new QueryError('WorldlineSelector registry is frozen — cannot register after first use', { code: QueryError.E_SELECTOR_REGISTRY_FROZEN });
     }
     registry[kind] = ctor;
   }
@@ -94,7 +94,7 @@ function fromPlainObject(raw: { kind: string; [key: string]: unknown } | null | 
   const value = raw ?? { kind: 'live' };
   const { kind } = value;
   if (!(kind in registry)) {
-    throw new QueryError(`unknown worldline selector kind: ${String(kind)}`, { code: 'E_SELECTOR_INVALID' }); // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+    throw new QueryError(`unknown worldline selector kind: ${String(kind)}`, { code: QueryError.E_SELECTOR_INVALID }); // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   }
   const Ctor = registry[kind]!;
   if (kind === 'live') {

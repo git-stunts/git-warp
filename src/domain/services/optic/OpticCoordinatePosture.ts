@@ -54,7 +54,7 @@ export function requireOpticCoordinatePostureValue(value: string): OpticCoordina
 
 function throwOpticCoordinatePostureError(): never {
   throw new QueryError('Optic coordinate posture is invalid.', {
-    code: 'E_OPTIC_SCHEMA',
+    code: QueryError.E_OPTIC_SCHEMA,
     context: { field: 'coordinatePosture' },
   });
 }

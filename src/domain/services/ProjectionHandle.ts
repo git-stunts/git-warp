@@ -59,7 +59,7 @@ function selectorFromSource(source: WorldlineSource): WorldlineSelector {
   }
 
   throw new QueryError('unrecognized worldline source kind', {
-    code: 'E_WORLDLINE_SOURCE',
+    code: QueryError.E_WORLDLINE_SOURCE,
     context: { kind: sourceKind },
   });
 }
@@ -78,7 +78,7 @@ function toWorldlineSource(source: WorldlineSelector): WorldlineSource {
   }
 
   throw new QueryError('unsupported worldline selector kind', {
-    code: 'E_WORLDLINE_SELECTOR',
+    code: QueryError.E_WORLDLINE_SELECTOR,
     context: { kind: source.constructor.name },
   });
 }
@@ -123,7 +123,7 @@ export default class ProjectionHandle {
   optic(): WorldlineOptic {
     if (this._opticSource === null) {
       throw new QueryError('worldline optic requires a checkpoint-tail bounded basis source', {
-        code: 'E_OPTIC_NO_BOUNDED_BASIS',
+        code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
         context: { reason: 'missing-optic-source' },
       });
     }
@@ -134,7 +134,7 @@ export default class ProjectionHandle {
       return this._coordinateOptic(this._opticSource);
     }
     throw new QueryError('checkpoint-tail optics support live and coordinate worldlines only', {
-      code: 'E_OPTIC_NO_BOUNDED_BASIS',
+      code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
       context: { selector: this._source.constructor.name },
     });
   }
@@ -143,7 +143,7 @@ export default class ProjectionHandle {
     const coordinate = this._source;
     if (!(coordinate instanceof CoordinateSelector) || coordinate.checkpointSha === null) {
       throw new QueryError('coordinate optic requires a checkpoint-tail bounded basis source', {
-        code: 'E_OPTIC_NO_BOUNDED_BASIS',
+        code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
         context: { reason: 'coordinate-without-optic-basis' },
       });
     }

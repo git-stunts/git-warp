@@ -59,7 +59,7 @@ function requireFields(fields: ObserverPlanFields | null | undefined): ObserverP
     return fields;
   }
   throw new QueryError('observer plan requires object fields', {
-    code: 'E_OBSERVER_PLAN_FIELDS',
+    code: QueryError.E_OBSERVER_PLAN_FIELDS,
   });
 }
 
@@ -74,7 +74,7 @@ function selectorToSource(source: WorldlineSelector): WorldlineSource {
     return source.toDTO();
   }
   throw new QueryError(`unrecognized observer plan source kind: ${source.constructor.name}`, {
-    code: 'E_OBSERVER_PLAN_SOURCE_UNKNOWN',
+    code: QueryError.E_OBSERVER_PLAN_SOURCE_UNKNOWN,
     context: { sourceKind: source.constructor.name },
   });
 }
@@ -91,6 +91,6 @@ function requireBasis(basis: ObserverBasis): ObserverBasis {
     return basis;
   }
   throw new QueryError('observer plan requires an ObserverBasis', {
-    code: 'E_OBSERVER_PLAN_BASIS',
+    code: QueryError.E_OBSERVER_PLAN_BASIS,
   });
 }

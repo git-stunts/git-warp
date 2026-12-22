@@ -61,7 +61,7 @@ function validateLocator(locator: CheckpointTailWitnessLocator): CheckpointTailW
 
 function throwTraversalOpticError(field: string, reason: string): never {
   throw new QueryError('Traversal optic is invalid.', {
-    code: 'E_TRAVERSAL_OPTIC',
+    code: QueryError.E_TRAVERSAL_OPTIC,
     context: { field, reason },
   });
 }

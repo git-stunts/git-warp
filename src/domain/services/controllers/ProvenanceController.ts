@@ -32,13 +32,13 @@ export default class ProvenanceController {
 
     if (this._host._provenanceDegraded) {
       throw new QueryError(PROVENANCE_DEGRADED_MSG, {
-        code: 'E_PROVENANCE_DEGRADED',
+        code: QueryError.E_PROVENANCE_DEGRADED,
       });
     }
 
     if (!this._host._provenanceIndex) {
       throw new QueryError(NO_PROVENANCE_INDEX_MSG, {
-        code: 'E_NO_STATE',
+        code: QueryError.E_NO_STATE,
       });
     }
     return this._host._provenanceIndex.patchesFor(entityId);
@@ -52,13 +52,13 @@ export default class ProvenanceController {
 
     if (host._provenanceDegraded) {
       throw new QueryError(PROVENANCE_DEGRADED_MSG, {
-        code: 'E_PROVENANCE_DEGRADED',
+        code: QueryError.E_PROVENANCE_DEGRADED,
       });
     }
 
     if (!host._provenanceIndex) {
       throw new QueryError(NO_PROVENANCE_INDEX_MSG, {
-        code: 'E_NO_STATE',
+        code: QueryError.E_NO_STATE,
       });
     }
 
@@ -100,7 +100,7 @@ export default class ProvenanceController {
     const host = this._host;
     if (!host._provenanceIndex) {
       throw new QueryError(NO_PROVENANCE_INDEX_MSG, {
-        code: 'E_NO_STATE',
+        code: QueryError.E_NO_STATE,
       });
     }
     const cone = new Map<string, Patch>();
@@ -142,7 +142,7 @@ export default class ProvenanceController {
 
     if (kind !== 'patch') {
       throw new QueryError(`Commit ${sha} is not a patch`, {
-        code: 'E_COMMIT_NOT_PATCH',
+        code: QueryError.E_COMMIT_NOT_PATCH,
         context: { sha, kind },
       });
     }

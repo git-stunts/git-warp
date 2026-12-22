@@ -44,7 +44,7 @@ function validateNeighborhoodOptic(optic: Optic): Optic {
 
 function throwNeighborhoodOpticError(field: string, reason: string): never {
   throw new QueryError('Neighborhood optic is invalid.', {
-    code: 'E_NEIGHBORHOOD_OPTIC',
+    code: QueryError.E_NEIGHBORHOOD_OPTIC,
     context: { field, reason },
   });
 }

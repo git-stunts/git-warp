@@ -61,7 +61,7 @@ export default class ReadIdentity {
 function assertNonEmpty(value: string, field: string): void {
   if (value.length === 0) {
     throw new QueryError('read identity requires non-empty fields', {
-      code: 'E_OPTIC_READ_IDENTITY',
+      code: QueryError.E_OPTIC_READ_IDENTITY,
       context: { field },
     });
   }

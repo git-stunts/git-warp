@@ -247,7 +247,7 @@ function lowerOperation(
 
 function isUnsupportedOperationError(error: unknown): error is QueryError { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   return error instanceof QueryError
-    && error.code === 'E_CHECKPOINT_PATCH_FACT_STREAM'
+    && error.code === QueryError.E_CHECKPOINT_PATCH_FACT_STREAM
     && error.context['reason'] === 'unsupported-operation';
 }
 
@@ -490,7 +490,7 @@ function validateText(value: string, field: string): void {
 
 function throwStreamError(field: string, reason: string, cause?: string | null): never {
   throw new QueryError('Checkpoint patch fact stream is obstructed.', {
-    code: 'E_CHECKPOINT_PATCH_FACT_STREAM',
+    code: QueryError.E_CHECKPOINT_PATCH_FACT_STREAM,
     context: { field, reason, cause: cause ?? null },
   });
 }

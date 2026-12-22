@@ -45,7 +45,7 @@ export default class LiveQueryReadModelProvider implements QueryReadModelProvide
     const neighborProvider = this.#neighborProvider();
     if (state === null) {
       throw new QueryError('query read model source has no current state', {
-        code: 'E_QUERY_READ_MODEL_STATE',
+        code: QueryError.E_QUERY_READ_MODEL_STATE,
       });
     }
     return new StateQueryReadModel({

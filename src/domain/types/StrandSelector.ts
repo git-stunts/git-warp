@@ -27,7 +27,7 @@ class StrandSelector extends WorldlineSelector {
     super();
 
     if (typeof strandId !== 'string' || strandId.length === 0) {
-      throw new QueryError('strandId must be a non-empty string', { code: 'E_SELECTOR_INVALID' });
+      throw new QueryError('strandId must be a non-empty string', { code: QueryError.E_SELECTOR_INVALID });
     }
 
     this.strandId = strandId;

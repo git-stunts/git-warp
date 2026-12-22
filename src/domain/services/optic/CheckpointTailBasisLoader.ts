@@ -300,7 +300,7 @@ function referenceIdentities(
 
 function throwNoBoundedBasis(graphName: string, reason: OpticReadFailureCauseValue): never {
   throw new QueryError('No bounded checkpoint-tail optic basis is available.', {
-    code: 'E_OPTIC_NO_BOUNDED_BASIS',
+    code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
     context: { graphName, reason },
   });
 }

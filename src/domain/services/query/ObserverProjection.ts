@@ -47,7 +47,7 @@ function normalizeMatch(match: string | readonly string[]): string | readonly st
   }
   if (!Array.isArray(match) || match.length === 0) {
     throw new QueryError('observer plan match must be a string or non-empty string array', {
-      code: 'E_OBSERVER_PLAN_MATCH',
+      code: QueryError.E_OBSERVER_PLAN_MATCH,
       context: { field: 'match' },
     });
   }
@@ -74,7 +74,7 @@ function normalizeOptionalStringList(
 function freezeStringList(values: readonly string[], field: string): readonly string[] {
   if (!Array.isArray(values)) {
     throw new QueryError('observer plan field must be a string array', {
-      code: 'E_OBSERVER_PLAN_FIELD',
+      code: QueryError.E_OBSERVER_PLAN_FIELD,
       context: { field },
     });
   }
@@ -82,7 +82,7 @@ function freezeStringList(values: readonly string[], field: string): readonly st
   for (const value of values) {
     if (typeof value !== 'string' || value.length === 0) {
       throw new QueryError('observer plan field entries must be non-empty strings', {
-        code: 'E_OBSERVER_PLAN_FIELD',
+        code: QueryError.E_OBSERVER_PLAN_FIELD,
         context: { field },
       });
     }
@@ -96,7 +96,7 @@ function requireNonEmptyString(value: string, field: string): string {
     return value;
   }
   throw new QueryError('observer plan field must be a non-empty string', {
-    code: 'E_OBSERVER_PLAN_STRING',
+    code: QueryError.E_OBSERVER_PLAN_STRING,
     context: { field },
   });
 }

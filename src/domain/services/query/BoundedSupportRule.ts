@@ -120,7 +120,7 @@ export default class BoundedSupportRule {
 function requireFields(fields: BoundedSupportRuleFields | null | undefined): BoundedSupportRuleFields {
   if (fields === null || fields === undefined) {
     throw new QueryError('BoundedSupportRule fields must be provided', {
-      code: 'E_QUERY_SUPPORT_RULE',
+      code: QueryError.E_QUERY_SUPPORT_RULE,
     });
   }
   return fields;
@@ -129,7 +129,7 @@ function requireFields(fields: BoundedSupportRuleFields | null | undefined): Bou
 function requireSurface(surface: BoundedSupportSurface): BoundedSupportSurface {
   if (!SUPPORT_SURFACES.includes(surface)) {
     throw new QueryError('BoundedSupportRule surface is unsupported', {
-      code: 'E_QUERY_SUPPORT_RULE',
+      code: QueryError.E_QUERY_SUPPORT_RULE,
       context: { surface },
     });
   }
@@ -139,7 +139,7 @@ function requireSurface(surface: BoundedSupportSurface): BoundedSupportSurface {
 function requireKind(kind: BoundedSupportKind): BoundedSupportKind {
   if (!SUPPORT_KINDS.includes(kind)) {
     throw new QueryError('BoundedSupportRule kind is unsupported', {
-      code: 'E_QUERY_SUPPORT_RULE',
+      code: QueryError.E_QUERY_SUPPORT_RULE,
       context: { kind },
     });
   }
@@ -149,7 +149,7 @@ function requireKind(kind: BoundedSupportKind): BoundedSupportKind {
 function requireNonEmptyString(value: string, field: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new QueryError(`${field} must be a non-empty string`, {
-      code: 'E_QUERY_SUPPORT_RULE',
+      code: QueryError.E_QUERY_SUPPORT_RULE,
       context: { field },
     });
   }
@@ -162,7 +162,7 @@ function optionalNonNegativeInteger(value: number | undefined, field: string): n
   }
   if (!Number.isInteger(value) || value < 0) {
     throw new QueryError(`${field} must be a non-negative integer`, {
-      code: 'E_QUERY_SUPPORT_RULE',
+      code: QueryError.E_QUERY_SUPPORT_RULE,
       context: { field, value },
     });
   }
@@ -172,7 +172,7 @@ function optionalNonNegativeInteger(value: number | undefined, field: string): n
 function freezeStringList(values: readonly string[], field: string): readonly string[] {
   if (!Array.isArray(values)) {
     throw new QueryError(`${field} must be an array`, {
-      code: 'E_QUERY_SUPPORT_RULE',
+      code: QueryError.E_QUERY_SUPPORT_RULE,
       context: { field },
     });
   }
@@ -186,14 +186,14 @@ function freezeStringList(values: readonly string[], field: string): readonly st
 function freezeDirections(values: readonly BoundedSupportDirection[]): readonly BoundedSupportDirection[] {
   if (!Array.isArray(values)) {
     throw new QueryError('directions must be an array', {
-      code: 'E_QUERY_SUPPORT_RULE',
+      code: QueryError.E_QUERY_SUPPORT_RULE,
     });
   }
   const normalized: BoundedSupportDirection[] = [];
   for (const value of values) {
     if (!SUPPORT_DIRECTIONS.includes(value)) {
       throw new QueryError('directions contains unsupported direction', {
-        code: 'E_QUERY_SUPPORT_RULE',
+        code: QueryError.E_QUERY_SUPPORT_RULE,
         context: { direction: typeof value === 'string' ? value : typeof value },
       });
     }
@@ -205,7 +205,7 @@ function freezeDirections(values: readonly BoundedSupportDirection[]): readonly 
 function requireQueryPlan(plan: QueryPlan): QueryPlan {
   if (!(plan instanceof QueryPlan)) {
     throw new QueryError('fromQueryPlan requires a QueryPlan', {
-      code: 'E_QUERY_SUPPORT_RULE',
+      code: QueryError.E_QUERY_SUPPORT_RULE,
     });
   }
   return plan;

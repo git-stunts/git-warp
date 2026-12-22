@@ -392,7 +392,7 @@ function requireTailWitnessPair(
 
 function tailWitnessAlignmentError(entryIndex: number): QueryError {
   return new QueryError('Traversal tail entry is missing its witness.', {
-    code: 'E_OPTIC_READ_IDENTITY',
+    code: QueryError.E_OPTIC_READ_IDENTITY,
     context: { entryIndex },
   });
 }
@@ -405,7 +405,7 @@ function normalizeDirection(direction: Direction | undefined): Direction {
     return direction;
   }
   throw new QueryError('Neighborhood optic requires a valid direction.', {
-    code: 'E_OPTIC_NEIGHBORHOOD_OPTIONS',
+    code: QueryError.E_OPTIC_NEIGHBORHOOD_OPTIONS,
     context: { field: 'direction' },
   });
 }
@@ -413,7 +413,7 @@ function normalizeDirection(direction: Direction | undefined): Direction {
 function requireOpticKind(optic: Optic, opticKind: OpticKindValue): void {
   if (!(optic instanceof Optic) || optic.target.opticKind !== opticKind) {
     throw new QueryError('Checkpoint-tail read requires a matching Optic.', {
-      code: 'E_OPTIC_SCHEMA',
+      code: QueryError.E_OPTIC_SCHEMA,
       context: { expectedOpticKind: opticKind },
     });
   }
@@ -429,7 +429,7 @@ function requireExecutableTraversalSupport(
 
   if (hasTraversalWindowOptions(options)) {
     throw new QueryError('Traversal optic support rule refuses bounded traversal execution.', {
-      code: 'E_OPTIC_SCHEMA',
+      code: QueryError.E_OPTIC_SCHEMA,
       context: {
         field: 'supportRule',
         supportRule: optic.supportRule.toString(),
@@ -439,7 +439,7 @@ function requireExecutableTraversalSupport(
   }
 
   throw new QueryError('Traversal optic requires explicit bounded traversal limits.', {
-    code: 'E_OPTIC_TRAVERSAL_UNBOUNDED',
+    code: QueryError.E_OPTIC_TRAVERSAL_UNBOUNDED,
     context: { field: 'supportRule', reason: 'requires-global-scan' },
   });
 }

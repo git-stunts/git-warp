@@ -303,7 +303,7 @@ function decodeLabels(decoded: DecodedLabels): NeighborhoodLabelRegistry {
 
 function missingLabelsError(): QueryError {
   return new QueryError('Checkpoint neighborhood basis is missing its label registry.', {
-    code: 'E_OPTIC_NO_BOUNDED_BASIS',
+    code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
     context: { reason: 'checkpoint-shard-unavailable', path: LABELS_PATH },
   });
 }

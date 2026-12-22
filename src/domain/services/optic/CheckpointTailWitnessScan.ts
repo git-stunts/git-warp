@@ -158,7 +158,7 @@ function throwTailBudgetExceeded(
   },
 ): never {
   throw new QueryError('Checkpoint-tail optic read exceeded its tail scan budget.', {
-    code: 'E_OPTIC_TAIL_BUDGET_EXCEEDED',
+    code: QueryError.E_OPTIC_TAIL_BUDGET_EXCEEDED,
     context: {
       graphName,
       maxTailPatches: budget.budgetLimit,

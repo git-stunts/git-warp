@@ -47,7 +47,7 @@ export default class GraphDiff {
 function requireFields(fields: GraphDiffFields | null | undefined): GraphDiffFields {
   if (fields === null || fields === undefined) {
     throw new QueryError('GraphDiff fields must be provided', {
-      code: 'E_GRAPH_DIFF',
+      code: QueryError.E_GRAPH_DIFF,
     });
   }
   return fields;
@@ -56,7 +56,7 @@ function requireFields(fields: GraphDiffFields | null | undefined): GraphDiffFie
 function requireComparison(comparison: CoordinateComparison): CoordinateComparison {
   if (comparison === null || typeof comparison !== 'object') {
     throw new QueryError('GraphDiff requires a coordinate comparison', {
-      code: 'E_GRAPH_DIFF',
+      code: QueryError.E_GRAPH_DIFF,
     });
   }
   return comparison;

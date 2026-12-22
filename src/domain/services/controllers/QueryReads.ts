@@ -114,7 +114,7 @@ function filterByDirection(both: { out: NeighborEntry[]; in: NeighborEntry[] }, 
 async function ensureAndGetState(host: QueryReadHost): Promise<WarpState> {
   await host._ensureFreshState();
   if (host._cachedState === null) {
-    throw new QueryError('host state is null after _ensureFreshState', { code: 'E_NO_STATE' });
+    throw new QueryError('host state is null after _ensureFreshState', { code: QueryError.E_NO_STATE });
   }
   return host._cachedState;
 }

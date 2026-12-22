@@ -63,7 +63,7 @@ export default class AdjacencyNeighborProvider extends NeighborProviderPort {
     if (aliveNodes === undefined || aliveNodes === null) {
       throw new QueryError(
         'AdjacencyNeighborProvider: aliveNodes is required',
-        { code: 'E_ADJACENCY_NO_ALIVE_NODES' },
+        { code: QueryError.E_ADJACENCY_NO_ALIVE_NODES },
       );
     }
     this._outgoing = sortAdjacencyMap(outgoing);
