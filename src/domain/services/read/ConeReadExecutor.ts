@@ -63,7 +63,6 @@ import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
 const BINDING_MISMATCH = 'continuation-binding-mismatch';
 const TRAVERSAL_GRANT_REQUIRED = 'access-denied: traversal requires an explicit valid aperture grant';
-const LABEL_RESTRICTED_GRANT = 'access-denied: traversal grants restricted by edge label are unavailable';
 const APERTURE_NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
 const RESTRICTED_STRUCTURAL_FOLD = 'access-denied: restricted structural folds are unavailable';
 
@@ -472,10 +471,6 @@ function isRestrictedFold(question: AnswerableQuestion): boolean {
 function traversalRefusal(question: TraversalQuestion, grant: ReadGrant): string | null {
   if (!WarpTraversalReadGrant.is(grant)) {
     return TRAVERSAL_GRANT_REQUIRED;
-  }
-  if (grant.aperture.labels.labels !== null && question.aperture.maxDepth > 0) {
-    // Selection records are shared across labels. Refuse before their costs can disclose excluded adjacency.
-    return LABEL_RESTRICTED_GRANT;
   }
   return new EffectiveAperture(question.aperture, grant.aperture).evaluable() === null ? APERTURE_NOT_AUTHORIZED : null;
 }
