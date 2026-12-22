@@ -34,7 +34,9 @@ export default class ErrorCodeSourceScan {
 
 function visit(node: ts.Node, sourceFile: ts.SourceFile, found: Found): void {
   for (const literal of codeLiterals(node)) {
-    found.literals.push(new ErrorCodeLiteral(sourceFile.fileName, lineOf(literal, sourceFile), literal.text));
+    found.literals.push(new ErrorCodeLiteral({
+      file: sourceFile.fileName, line: lineOf(literal, sourceFile), code: literal.text, thrower: throwerOf(literal),
+    }));
   }
   const constant = ownedConstant(node, sourceFile.fileName);
   if (constant !== null) {
@@ -69,6 +71,23 @@ function errorSuperCallCodes(node: ts.Node): readonly ts.StringLiteralLike[] {
 /** `code: 'CODE'` in an object literal. */
 function codePropertyLiteral(node: ts.Node): readonly ts.StringLiteralLike[] {
   return ts.isPropertyAssignment(node) && propertyName(node.name) === 'code' && isCode(node.initializer) ? [node.initializer] : [];
+}
+
+/** The error class whose construction or `super` call receives the literal; empty for any other call or none. */
+function throwerOf(literal: ts.Node): string {
+  const call = ts.findAncestor(literal.parent, (node) => ts.isNewExpression(node) || ts.isCallExpression(node));
+  if (call === undefined) {
+    return '';
+  }
+  return ts.isNewExpression(call) ? constructedErrorName(call) : superErrorName(call);
+}
+
+function constructedErrorName(call: ts.NewExpression): string {
+  return ts.isIdentifier(call.expression) && ERROR_CLASS.test(call.expression.text) ? call.expression.text : '';
+}
+
+function superErrorName(call: ts.Node): string {
+  return ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.SuperKeyword ? enclosingClassName(call) : '';
 }
 
 /** Arguments after the message that are code literals; `new FooError` without parentheses has none. */

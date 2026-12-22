@@ -24,6 +24,20 @@ export default class ErrorCodeCensus {
     return sorted(new Set(this.literals.map(({ code }) => code)));
   }
 
+  /**
+   * Each literal code with the error classes that throw it, as `CODE<TAB>A,B`
+   * (`?` when the code is passed to some other call). A family adopts the codes
+   * that only its class throws.
+   */
+  throwerLines(): readonly string[] {
+    const throwers = new Map<string, Set<string>>();
+    for (const { code, thrower } of this.literals) {
+      throwers.set(code, (throwers.get(code) ?? new Set<string>()).add(thrower === '' ? '?' : thrower));
+    }
+    // A tab sorts before every code character, so sorting the lines sorts them by code.
+    return sorted(new Set([...throwers].map(([code, names]) => `${code}\t${sorted(names).join(',')}`)));
+  }
+
   /** Every way the source breaks the policy; empty when it holds. */
   violations(policy: ErrorCodePolicy): readonly string[] {
     return Object.freeze([

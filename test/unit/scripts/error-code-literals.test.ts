@@ -88,6 +88,21 @@ describe('ErrorCodeCensus', () => {
     expect(census(...sources).emittedCodes()).toEqual(emitted);
   });
 
+  it('names the error classes that throw each literal code', () => {
+    const shared = [
+      "throw new WarpError('w', { code: 'E_NO_PATH' });",
+      "fail({ code: 'E_HELPER_CODE' });",
+      "const spec = { code: 'E_TOP_LEVEL' };",
+      "const made = new Thing({ code: 'E_NOT_AN_ERROR_CLASS' });",
+      "throw new errors.CustomError('m', { code: 'E_NAMESPACED' });",
+    ].join('\n');
+
+    expect(census(THROWS, shared).throwerLines()).toEqual([
+      'E_A_B\tWarpError', 'E_HELPER_CODE\t?', 'E_IN_CONTEXT\tWarpError', 'E_NAMESPACED\t?', 'E_NOT_AN_ERROR_CLASS\t?',
+      'E_NO_PATH\tQueryError,WarpError', 'E_SECOND\tWarpError', 'E_STRAND_CORRUPT\tStrandError', 'E_TOP_LEVEL\t?', 'FOO_ERROR\tFooError',
+    ]);
+  });
+
   it('passes when every literal is pending without an owner and every value is pinned', () => {
     expect(census(THROWS).violations(policy(census(THROWS).literalCodes(), census(THROWS).emittedCodes()))).toEqual([]);
   });
@@ -146,6 +161,12 @@ describe('the error codes of src/', () => {
   it('print the pending and pinned lists exactly as the policy files hold them', () => {
     expect(runErrorCodeCheck(root, ['pending']).stdout).toBe(`${listed(root, PENDING_LIST).join('\n')}\n`);
     expect(runErrorCodeCheck(root, ['pinned']).stdout).toBe(`${listed(root, PINNED_LIST).join('\n')}\n`);
+  });
+
+  it('print one thrower line for each pending code', () => {
+    const lines = runErrorCodeCheck(root, ['throwers']).stdout.trimEnd().split('\n');
+
+    expect(lines.map((line) => line.split('\t')[0])).toEqual(listed(root, PENDING_LIST));
   });
 });
 
