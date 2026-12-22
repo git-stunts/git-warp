@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { Warp } from '../../../index.ts';
 import GitProcessCounter, { TRACE_FILE_LIMIT } from '../../../benchmarks/cone-showcase/GitProcessCounter.ts';
 import MarginCorpus from '../../../benchmarks/cone-showcase/MarginCorpus.ts';
 import { expectedBulkPatches, runScale } from '../../../benchmarks/cone-showcase/ScaleRun.ts';
@@ -66,12 +67,29 @@ describe('cone-showcase scale run', () => {
     }
   });
 
-  // Oracle: the README "What the witness asserts today" (specified): every write is
-  // retained and every planned sample has an actual count, but Lane.observe refuses
-  // a Warp-written lane, so every planned read is unchecked and the scale is incomplete.
-  // The expected counts come from the small plan. #1052 must change this case to
-  // verified reads and a complete scale.
-  it('counts every planned sample of a one-thread run, and reports its refused reads', async () => {
+  it('keeps the reader traces when Warp close reports a failure', async () => {
+    const scratch = mkdtempSync(join(tmpdir(), 'cone-scale-close-'));
+    try {
+      const traces = traceConfiguration(scratch);
+      const counter = new GitProcessCounter(traces);
+      const cleanup = vi.spyOn(counter, 'cleanupAfterWritersClosed');
+      const close = Warp.prototype.close;
+      using closes = vi.spyOn(Warp.prototype, 'close').mockImplementationOnce(close).mockImplementationOnce(async function (this: Warp) {
+        await close.call(this);
+        throw new Error('reader close failed');
+      });
+      const output = new ConeShowcaseReportOutput();
+      await expect(runScale(join(scratch, 'repo'), 1, counter, new WitnessReport(1, output), SMALL_PLAN))
+        .rejects.toThrow('Reader Warp close failed');
+      expect(closes).toHaveBeenCalledTimes(2);
+      expect(cleanup).toHaveBeenCalledOnce();
+      expect(output.lines).toContainEqual(expect.stringContaining('reader-warp-close'));
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }, RUN_TIMEOUT_MS);
+
+  it('counts every planned sample and verifies every read against the corpus', async () => {
     const scratch = mkdtempSync(join(tmpdir(), 'cone-scale-run-'));
     try {
       const traces = traceConfiguration(scratch);
@@ -92,11 +110,11 @@ describe('cone-showcase scale run', () => {
       expect(result.samples.filter((sample) => sample.phase === 'setup' || sample.phase === 'close')
         .every((sample) => sample.outcome.status === 'completed')).toBe(true);
       expect(new Set(result.samples.filter((sample) => sample.phase === 'margins' || sample.phase === 'cold')
-        .map((sample) => sample.outcome.detail))).toEqual(new Set(['obstructed: missing_bounded_basis']));
-      expect(result.isComplete()).toBe(false);
+        .map((sample) => sample.outcome.status))).toEqual(new Set(['verified']));
+      expect(result.isComplete()).toBe(true);
       const reads = String(SMALL_PLAN.plannedReads);
       expect(result.summary().split('\n').slice(-3)).toEqual([
-        'read-check\t1\tunchecked\t0/' + reads + '\tobstructed%3A%20missing_bounded_basis=' + reads, 'scale-end\t1\tincomplete', '',
+        'read-check\t1\tverified\t' + reads + '/' + reads + '\t-', 'scale-end\t1\tcomplete', '',
       ]);
       expect(output.lines.filter((line) => line.startsWith('sample-end\t'))).toHaveLength(result.samples.length);
       expect(readdirSync(traces)).toEqual([]);
