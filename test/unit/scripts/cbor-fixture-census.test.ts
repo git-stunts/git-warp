@@ -87,6 +87,12 @@ describe('CBOR fixture census', () => {
     ]);
   });
 
+  it('orders census objects by object id, whatever the file order', () => {
+    const census = parsed(`bundle-sha256 ${BUNDLE}\nbaseline-commit ${BASELINE}\n${TEXT_OID} refused x\n${CBOR_OID} accepted\n`);
+
+    expect(census.objects.map((object) => object.oid)).toEqual([CBOR_OID, TEXT_OID]);
+  });
+
   it.each([
     ['no header', `${CBOR_OID} accepted\n`],
     ['a bad digest', `bundle-sha256 xyz\nbaseline-commit ${BASELINE}\n`],
