@@ -1,9 +1,19 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import NodeHttpAdapter from '../../../../src/infrastructure/adapters/NodeHttpAdapter.ts';
-import HttpServerPort from '../../../../src/ports/HttpServerPort.ts';
+import HttpServerPort, { type HttpServerHandle } from '../../../../src/ports/HttpServerPort.ts';
+
+type RequestHandler = Parameters<NodeHttpAdapter['createServer']>[0];
+type AdapterOptions = ConstructorParameters<typeof NodeHttpAdapter>[0];
+
+const MEBIBYTE = 1024 * 1024;
+
+/** The `code` of a Node system error; undefined when the value has no string code. */
+function systemErrorCode(value: Error | null | undefined): string | undefined {
+  return value instanceof Error && 'code' in value && typeof value.code === 'string' ? value.code : undefined;
+}
 
 describe('NodeHttpAdapter error paths', () => {
-    const servers = ([]) as any[];
+  const servers: HttpServerHandle[] = [];
 
   afterEach(async () => {
     // Close all servers opened during the test
@@ -18,12 +28,8 @@ describe('NodeHttpAdapter error paths', () => {
   /**
    * Helper: starts a server with the given handler on a random port
    * and returns the base URL.
-   *
-   * @param {any} handler
-   * @param {any} [options]
-   * @returns {Promise<string>}
    */
-  async function startServer(handler, options = {}) {
+  async function startServer(handler: RequestHandler, options: AdapterOptions = {}): Promise<string> {
     const adapter = new NodeHttpAdapter(options);
     const server = adapter.createServer(handler);
     servers.push(server);
@@ -82,34 +88,39 @@ describe('NodeHttpAdapter error paths', () => {
     expect(text).toBe('Internal Server Error');
   });
 
+  // Oracle: the server reads and discards the rest of an oversized body, so
+  // the client always receives the 413 response and never a socket error.
   it('returns 413 when request body exceeds 10MB limit', async () => {
-    const logger = { error: vi.fn() };
-    const base = await startServer(
-      async () => ({ status: 200, body: 'ok' }),
-      { logger },
-    );
+    const handler = vi.fn(async () => ({ status: 200, body: 'ok' }));
+    const base = await startServer(handler);
 
-    // Send a body larger than 10MB
-    const bigBody = Buffer.alloc(11 * 1024 * 1024, 'x');
-    try {
-      const res = await fetch(`${base}/upload`, {
-        method: 'POST',
-        body: bigBody,
-      });
+    const res = await fetch(`${base}/upload`, {
+      method: 'POST',
+      body: Buffer.alloc(11 * MEBIBYTE, 'x'),
+    });
 
-      // If the response arrives before the socket is torn down, assert 413
-      expect(res.status).toBe(413);
-      const text = await res.text();
-      expect(text).toBe('Payload Too Large');
-    } catch (/** @type {any} */ err) {
-      // On some platforms / timing, the server resets the connection
-      // before fetch can read the response. macOS may yield EPIPE instead.
-      expect(['ECONNRESET', 'EPIPE']).toContain((err as any).cause?.code ?? (err as any).code);
-    }
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe('Payload Too Large');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  // Oracle: a body larger than the limit plus the discard bound is not read to
+  // its end; the server closes the connection, so the client gets no response.
+  it('closes the connection when the body exceeds the discard bound', async () => {
+    const handler = vi.fn(async () => ({ status: 200, body: 'ok' }));
+    const base = await startServer(handler);
+
+    const request = fetch(`${base}/upload`, {
+      method: 'POST',
+      body: Buffer.alloc(21 * MEBIBYTE, 'x'),
+    });
+
+    await expect(request).rejects.toThrow(TypeError);
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it('handles successful request/response cycle', async () => {
-    const base = await startServer(async (/** @type {any} */ req) => ({
+    const base = await startServer(async (req) => ({
       status: 200,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ method: req.method, url: req.url }),
@@ -152,14 +163,14 @@ describe('NodeHttpAdapter error paths', () => {
     }));
     servers.push(server2);
 
-    const err = await new Promise((resolve) => {
-      server2.listen(port, '127.0.0.1', (/** @type {any} */ listenErr) => {
+    const err = await new Promise<Error | null | undefined>((resolve) => {
+      server2.listen(port, '127.0.0.1', (listenErr) => {
         resolve(listenErr);
       });
     });
 
     expect(err).toBeInstanceOf(Error);
-    expect((err as any).code).toBe('EADDRINUSE');
+    expect(systemErrorCode(err)).toBe('EADDRINUSE');
   });
 
   it('listen accepts host as callback (2-arg form)', async () => {
