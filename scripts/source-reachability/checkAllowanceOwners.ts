@@ -29,5 +29,5 @@ function ownerViolations(issue: number, paths: readonly string[], state: OwnerIs
     return [`NOT CHECKED owner #${String(issue)} (${String(paths.length)} allowances): ${state.reason}`];
   }
   if (!state.closed) return [];
-  return paths.map((path) => `CLOSED owner #${String(issue)} for allowance ${path}: connect the file, delete it, or move the row to an open owner`);
+  return paths.map((path) => `CLOSED owner #${String(issue)} for allowance ${path}: connect the file, or delete it and its allowance`);
 }
