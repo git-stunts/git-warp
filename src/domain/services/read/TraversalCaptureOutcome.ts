@@ -6,10 +6,10 @@ import ConeCapturedBasisObstruction from '../cone/ConeCapturedBasisObstruction.t
 import type ConeObstruction from '../cone/ConeObstruction.ts';
 import StrandTraversalCapture from '../cone/StrandTraversalCapture.ts';
 import type ObservationReceipts from './ObservationReceipts.ts';
-import readOperationalFailure from './ReadOperationalFailure.ts';
+import readOperationalFailure, { readObstructionHints } from './ReadOperationalFailure.ts';
 
 /** Failure cause settled when traversal basis capture is unavailable (#1052). */
-export const CAPTURE_UNAVAILABLE = 'captured-traversal-basis-unavailable';
+export const CAPTURE_UNAVAILABLE = 'captured-traversal-unavailable';
 
 /** Captured traversal metadata for either a worldline lane or a strand (#1052). */
 export type TraversalCapture = CapturedConeBasis | StrandTraversalCapture;
@@ -74,6 +74,5 @@ export function coneObstructionReceipt(obstruction: ConeObstruction, receipt: Ob
   if (obstruction instanceof ConeCapturedBasisObstruction) {
     return receipt.failed(CAPTURE_UNAVAILABLE);
   }
-  const failure = coneObstructionFailure(obstruction);
-  return receipt.failed(failure.reason, { repairHints: failure.repairHints });
+  return receipt.failed(coneObstructionFailure(obstruction).reason, { repairHints: readObstructionHints(obstruction) });
 }
