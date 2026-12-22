@@ -130,7 +130,7 @@ export default class StrandPatchService {
     if (this._graph._patchInProgress) {
       throw new StrandError(
         'graph.patchStrand() is not reentrant. Use createStrandPatch() for nested or concurrent patches.',
-        { code: 'E_STRAND_REENTRANT' },
+        { code: StrandError.E_STRAND_REENTRANT },
       );
     }
     this._graph._patchInProgress = true;
@@ -277,7 +277,7 @@ export default class StrandPatchService {
       throw new StrandError(
         `Strand '${descriptor.strandId}' has no active writable overlay in its current braid configuration`,
         {
-          code: 'E_STRAND_INVALID_ARGS',
+          code: StrandError.E_STRAND_INVALID_ARGS,
           context: { strandId: descriptor.strandId, writable: false },
         },
       );
@@ -309,7 +309,7 @@ export default class StrandPatchService {
     const patch = builder.build();
     if (!Array.isArray(patch.ops) || patch.ops.length === 0) {
       throw new StrandError('Cannot queue empty strand intent: no operations added', {
-        code: 'E_STRAND_EMPTY_INTENT',
+        code: StrandError.E_STRAND_EMPTY_INTENT,
       });
     }
     return Object.freeze({

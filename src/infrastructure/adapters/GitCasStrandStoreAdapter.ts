@@ -153,7 +153,7 @@ async function requirePublicationCommit(
   const objectType = await history.readObjectType(oid);
   if (objectType !== 'commit') {
     throw new StrandError('strand descriptor ref must target a publication commit', {
-      code: 'E_STRAND_CORRUPT',
+      code: StrandError.E_STRAND_CORRUPT,
       context: { ...context, objectType },
     });
   }
@@ -222,7 +222,7 @@ function requireTrailer(trailers: ReadonlyMap<string, string>, key: string): str
   const value = trailers.get(key);
   if (value === undefined || value.length === 0) {
     throw new StrandError(`strand descriptor publication is missing ${key}`, {
-      code: 'E_STRAND_CORRUPT',
+      code: StrandError.E_STRAND_CORRUPT,
     });
   }
   return value;
@@ -236,7 +236,7 @@ function requireDescriptorIdentity(
     return;
   }
   throw new StrandError('strand descriptor publication identity mismatch', {
-    code: 'E_STRAND_CORRUPT',
+    code: StrandError.E_STRAND_CORRUPT,
     context: expected,
   });
 }
