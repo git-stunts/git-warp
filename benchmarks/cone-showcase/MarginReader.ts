@@ -1,6 +1,7 @@
 import { CompletedObservationReceipt, ContinuedCoverage, Optic, OpticEdgeReading, PageSize, type Warp } from '../../index.ts';
 import { COMMENT_LABEL, THREAD_LABEL, commentNode, documentNode, threadNode } from './MarginCorpus.ts';
 import { Margins, MarginsUnavailable, type MarginsRead } from './Margins.ts';
+import MarginReadError from './MarginReadError.ts';
 import { MARGIN_OBSERVER, MARGIN_PURPOSE } from './WitnessAccess.ts';
 
 const PAGE_LIMIT = PageSize.of(100);
@@ -36,11 +37,11 @@ export default class MarginReader {
     for (let page = 0; page < PAGE_COUNT_LIMIT; page++) {
       const observation = await query.read();
       for await (const edge of observation) {
-        if (!(edge instanceof OpticEdgeReading)) throw new TypeError('expected an edge reading');
+        if (!(edge instanceof OpticEdgeReading)) throw new MarginReadError('expected an edge reading');
         if (!edge.present || edge.from !== subject || edge.label !== label) continue;
-        if (!edge.to.startsWith(prefix)) throw new TypeError('unexpected margins target ' + edge.to);
+        if (!edge.to.startsWith(prefix)) throw new MarginReadError('unexpected margins target ' + edge.to);
         const target = edge.to.slice(prefix.length);
-        if (neighbors.has(target)) throw new TypeError('a margins read repeated a neighbour identity');
+        if (neighbors.has(target)) throw new MarginReadError('a margins read repeated a neighbour identity');
         neighbors.add(target);
       }
       const receipt = await observation.receipt;
@@ -50,6 +51,6 @@ export default class MarginReader {
       if (!(receipt.coverage instanceof ContinuedCoverage)) return [...neighbors];
       query = initial.resume(receipt.coverage.continuation);
     }
-    throw new RangeError('the bounded margins page reserve is exhausted');
+    throw new MarginReadError('the bounded margins page reserve is exhausted');
   }
 }

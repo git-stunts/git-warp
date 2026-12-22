@@ -29,6 +29,7 @@ import ConeWriterDivergedObstruction from '../../../../../src/domain/services/co
 import ConeDotPageUnavailableObstruction from '../../../../../src/domain/services/cone/recovery/ConeDotPageUnavailableObstruction.ts';
 import HistoricalPatchUnavailableObstruction from '../../../../../src/domain/services/cone/recovery/HistoricalPatchUnavailableObstruction.ts';
 import ObservationReceipts from '../../../../../src/domain/services/read/ObservationReceipts.ts';
+import { AWAIT_OWNED_REFERENCE_ADMISSION, RETRY_READ, readObstructionHints } from '../../../../../src/domain/services/read/ReadOperationalFailure.ts';
 import { coneObstructionReceipt } from '../../../../../src/domain/services/read/TraversalCaptureOutcome.ts';
 import { EventId } from '../../../../../src/domain/utils/EventId.ts';
 import { fact, owned } from '../../../../helpers/graphReferenceFixtures.ts';
@@ -83,5 +84,17 @@ describe('coneObstructionReceipt', () => {
 
     expect(diagnostic).toHaveLength(1);
     expect(hints.map((hint) => hint.message)).not.toContain(diagnostic[0]?.message);
+  });
+});
+
+describe('readObstructionHints', () => {
+  it('names each read hint code as a constant and returns frozen hints', () => {
+    expect(AWAIT_OWNED_REFERENCE_ADMISSION).toBe(OWNED_HINT.code);
+    expect(RETRY_READ).toBe(RETRY_HINT.code);
+    for (const [, obstruction] of CASES) {
+      const hints = readObstructionHints(obstruction);
+      expect(Object.isFrozen(hints)).toBe(true);
+      expect(hints.every((hint) => Object.isFrozen(hint))).toBe(true);
+    }
   });
 });
