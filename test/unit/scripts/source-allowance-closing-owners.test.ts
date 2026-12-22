@@ -1,9 +1,10 @@
-import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
+import { isMap, isSeq, parseDocument } from 'yaml';
 import checkAllowanceOwners from '../../../scripts/source-reachability/checkAllowanceOwners.ts';
 import ClosingIssues from '../../../scripts/source-reachability/ClosingIssues.ts';
 import ClosingIssuesLookupFailure from '../../../scripts/source-reachability/ClosingIssuesLookupFailure.ts';
@@ -158,6 +159,47 @@ describe('closing issues of a merge group', () => {
 
   it('refuses a head that is not a full commit id', () => {
     expect(() => new MergeGroupChange('abc')).toThrow(RangeError);
+  });
+});
+
+describe('gate 4k in CI', () => {
+  const GATE = 'Gate 4k: Dead-source allowances name open owner issues';
+  const ci = parseDocument(readFileSync(fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url)), 'utf8'));
+  const steps = ci.getIn(['jobs', 'type-firewall-static', 'steps']);
+  const step = isSeq(steps) ? steps.items.find((item) => isMap(item) && item.get('name') === GATE) : undefined;
+  const env = isMap(step) ? step.get('env') : undefined;
+
+  /** Runs the step script with a stub `node` and returns the arguments it got. */
+  function gateArguments(event: Readonly<Record<string, string>>): string {
+    if (!isMap(step) || !isMap(env)) throw new TypeError(`ci.yml lost the "${GATE}" step or its environment`);
+    const bin = mkdtempSync(join(tmpdir(), 'closing-ci-'));
+    roots.push(bin);
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s " "$@"\n');
+    chmodSync(join(bin, 'node'), 0o755);
+    return execFileSync('bash', ['-c', String(step.get('run'))], {
+      encoding: 'utf8', env: { PATH: `${bin}:${process.env['PATH'] ?? ''}`, ...event },
+    }).trim();
+  }
+
+  it('reads the event name, pull request number and merge group head', () => {
+    expect(isMap(env) ? env.toJSON() : null).toMatchObject({
+      EVENT_NAME: '${{ github.event_name }}',
+      PULL_REQUEST: '${{ github.event.pull_request.number }}',
+      MERGE_GROUP_HEAD: '${{ github.event.merge_group.head_sha }}',
+    });
+  });
+
+  it.each([
+    ['pull_request', '--pull-request 1532'],
+    ['merge_group', `--merge-group-head ${HEAD}`],
+    ['push', ''],
+  ])('passes the closing change on a %s run', (event, expected) => {
+    const argumentsOf = gateArguments({ EVENT_NAME: event, PULL_REQUEST: '1532', MERGE_GROUP_HEAD: HEAD });
+    expect(argumentsOf).toBe(`--experimental-strip-types scripts/source-reachability/check-source-owners.ts ${expected}`.trim());
+  });
+
+  it('gives the job read access to pull requests', () => {
+    expect(ci.getIn(['jobs', 'type-firewall-static', 'permissions', 'pull-requests'])).toBe('read');
   });
 });
 

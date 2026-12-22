@@ -1,20 +1,28 @@
+import type ClosingIssues from './ClosingIssues.ts';
+import ClosingIssuesLookupFailure from './ClosingIssuesLookupFailure.ts';
 import OwnerIssueState from './OwnerIssueState.ts';
 import type OwnerLookupFailure from './OwnerLookupFailure.ts';
 import type OwnerIssueStateSource from './OwnerIssueStateSource.ts';
 import parseSourceAllowances from './parseSourceAllowances.ts';
 
-/** `passed` is true only when every owner issue was read and is open. */
+/** `passed` is true only when every owner issue was read, is open, and stays open after the change. */
 export type AllowanceOwnerReport = Readonly<{ passed: boolean; violations: readonly string[] }>;
 
 /**
- * An allowance row is an obligation of its owner issue. A closed owner, or an owner whose
- * state cannot be read, fails the gate. Each distinct issue is looked up one time.
+ * An allowance row is an obligation of its owner issue. A closed owner, an owner that the
+ * change closes when it merges (#1529), or an owner whose state cannot be read, fails the
+ * gate. So does a failed read of the issues that the change closes. Each distinct issue is
+ * looked up one time.
  */
-export default function checkAllowanceOwners(text: string, source: OwnerIssueStateSource): AllowanceOwnerReport {
+export default function checkAllowanceOwners(
+  text: string, source: OwnerIssueStateSource, closing: ClosingIssues | ClosingIssuesLookupFailure,
+): AllowanceOwnerReport {
   const allowed = parseSourceAllowances(text);
   if (allowed.problems.length > 0) return Object.freeze({ passed: false, violations: allowed.problems });
-  const violations = [...groupByOwner(allowed.owners)]
-    .flatMap(([issue, paths]) => ownerViolations(issue, paths, source.stateOf(issue)));
+  const closingViolations = closing instanceof ClosingIssuesLookupFailure ? [`NOT CHECKED closing issues: ${closing.reason}`] : [];
+  const ownerViolations = [...groupByOwner(allowed.owners)]
+    .flatMap(([issue, paths]) => violationsOf(issue, paths, source.stateOf(issue), closing));
+  const violations = [...closingViolations, ...ownerViolations];
   return Object.freeze({ passed: violations.length === 0, violations: Object.freeze(violations) });
 }
 
@@ -24,10 +32,15 @@ function groupByOwner(owners: ReadonlyMap<string, number>): ReadonlyMap<number, 
   return pathsByOwner;
 }
 
-function ownerViolations(issue: number, paths: readonly string[], state: OwnerIssueState | OwnerLookupFailure): readonly string[] {
+function violationsOf(
+  issue: number, paths: readonly string[], state: OwnerIssueState | OwnerLookupFailure, closing: ClosingIssues | ClosingIssuesLookupFailure,
+): readonly string[] {
   if (!(state instanceof OwnerIssueState)) {
     return [`NOT CHECKED owner #${String(issue)} (${String(paths.length)} allowances): ${state.reason}`];
   }
-  if (!state.closed) return [];
-  return paths.map((path) => `CLOSED owner #${String(issue)} for allowance ${path}: connect the file, or delete it and its allowance`);
+  if (state.closed) {
+    return paths.map((path) => `CLOSED owner #${String(issue)} for allowance ${path}: connect the file, or delete it and its allowance`);
+  }
+  if (closing instanceof ClosingIssuesLookupFailure || !closing.closes(issue)) return [];
+  return paths.map((path) => `CLOSING owner #${String(issue)} for allowance ${path}: this change closes #${String(issue)}; connect the file, or delete it and its allowance`);
 }
