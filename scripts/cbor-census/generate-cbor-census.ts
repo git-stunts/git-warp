@@ -18,13 +18,8 @@ if (bundleArgument === undefined || baselineCommit === undefined) {
 }
 const repository = FixtureBundleRepository.restore(resolve(bundleArgument));
 try {
-  const census = CborFixtureCensus.record(
-    repository.bundleSha256,
-    baselineCommit,
-    repository.blobIds(),
-    (oid) => repository.read(oid),
-    new CborBlobClassifier(defaultCodec, DEFAULT_DECODE_BOUND),
-  );
+  const classifier = new CborBlobClassifier(defaultCodec, DEFAULT_DECODE_BOUND);
+  const census = CborFixtureCensus.record(baselineCommit, repository.blobs(), classifier);
   process.stdout.write(census.format());
 } finally {
   repository.dispose();

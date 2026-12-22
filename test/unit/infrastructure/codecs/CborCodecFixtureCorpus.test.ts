@@ -49,13 +49,14 @@ describe('CborCodec over the released fixture corpora', () => {
     restored.push(repository);
 
     expect(census.bundleSha256).toBe(manifest.bundleSha256);
-    const failures = census.verify(repository.bundleSha256, repository.blobIds(), (oid) => repository.read(oid), CANDIDATE);
+    const blobs = repository.blobs();
+    const failures = census.verify(blobs, CANDIDATE);
     expect(failures.map((failure) => `${name}: ${failure}`)).toEqual([]);
 
     const refused = census.objects.filter((object) => object instanceof RefusedCborBlob);
     expect(refused.filter((object) => TAG_REASONS.has(object.reason))).toEqual([]);
     const accepted = census.objects.filter((object) => object instanceof AcceptedCborBlob);
-    const decoded = accepted.map((object) => CANDIDATE.classify(object.oid, repository.read(object.oid)));
+    const decoded = accepted.map((object) => CANDIDATE.classify(object.oid, blobs.read(object.oid)));
     expect(decoded.some((object) => object instanceof AcceptedCborBlob && object.holdsBytes)).toBe(holdsBytes);
   });
 });

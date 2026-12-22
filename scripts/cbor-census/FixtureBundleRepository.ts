@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import FixtureBlobSet from './FixtureBlobSet.ts';
+
 const GIT_OUTPUT_LIMIT = 64 * 1024 * 1024;
 
 function git(repository: string, args: readonly string[]): Buffer {
@@ -29,20 +31,16 @@ export default class FixtureBundleRepository {
     return new FixtureBundleRepository(bundleSha256, repository);
   }
 
-  /** The object id of every blob in the restored bundle, sorted. */
-  blobIds(): readonly string[] {
-    return git(this.repository, ['cat-file', '--batch-all-objects', '--batch-check=%(objectname) %(objecttype)'])
+  /** Every blob of the restored bundle, with the digest of the bundle file. */
+  blobs(): FixtureBlobSet {
+    const oids = git(this.repository, ['cat-file', '--batch-all-objects', '--batch-check=%(objectname) %(objecttype)'])
       .toString('utf8')
       .trim()
       .split('\n')
       .map((line) => line.split(' '))
       .filter(([, type]) => type === 'blob')
-      .map(([oid = '']) => oid)
-      .sort();
-  }
-
-  read(oid: string): Uint8Array {
-    return new Uint8Array(git(this.repository, ['cat-file', 'blob', oid]));
+      .map(([oid = '']) => oid);
+    return new FixtureBlobSet(this.bundleSha256, oids, (oid) => new Uint8Array(git(this.repository, ['cat-file', 'blob', oid])));
   }
 
   dispose(): void {
