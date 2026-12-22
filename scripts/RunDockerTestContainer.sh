@@ -211,7 +211,7 @@ ensure_deps_image() {
 }
 
 if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
-  compose=(docker compose --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
+  compose=(docker compose --progress plain --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
   # CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
   compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
   if [[ "${GIT_WARP_DOCKER_GHA_CACHE_WRITE:-0}" == 1 ]]; then
