@@ -38,14 +38,21 @@ describe('Docker test image layer cache', () => {
   });
 
   // Oracle: #1227 asks the CI log to show whether the tool download step came
-  // from the cache. Compose prints only "Building" and "Built" unless the build
-  // progress is plain, so the cached CI build must print plain progress.
-  it('prints plain build progress for the cached CI build, so the log shows each cached step', () => {
+  // from the cache. `compose run --build` prints only "Building" and "Built",
+  // even with plain progress (CI run 50978141513 at 1488972c0). So the cached CI
+  // path builds in its own `compose build` step, with plain progress and its
+  // output kept in the log, and then runs the built image.
+  it('builds the cached CI image in its own plain-progress step, so the log shows each cached step', () => {
     const runner = repositoryText('scripts/RunDockerTestContainer.sh');
 
     expect(runner).toMatch(
       /compose=\(docker compose --progress plain --project-name "\$project" --file "\$ROOT\/docker\/docker-compose\.yml"\)/u,
     );
+    const build = runner.indexOf('"${compose[@]}" build test\n');
+    const run = runner.indexOf('"${compose[@]}" run --detach --no-deps --name "$container" test sleep infinity');
+    expect(build).toBeGreaterThan(0);
+    expect(run).toBeGreaterThan(build);
+    expect(runner).not.toContain('"${compose[@]}" run --build');
   });
 
   it('sets up Buildx and the cache runtime in every CI job that asks for the cache', () => {
