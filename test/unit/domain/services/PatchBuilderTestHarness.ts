@@ -20,7 +20,9 @@ import PatchJournalPort, {
   type PublishedPatch,
 } from '../../../../src/ports/PatchJournalPort.ts';
 import type { PatchCommitMessage } from '../../../../src/ports/CommitMessageCodecPort.ts';
+import type { RefTargetsOptions } from '../../../../src/ports/RefPort.ts';
 import { collectAsyncIterable } from '../../../../src/domain/utils/streamUtils.ts';
+import listedRefTargets from '../../../helpers/listedRefTargets.ts';
 import { testRetentionWitness } from '../../../helpers/storageRetention.ts';
 
 type PatchBuilderOptions = ConstructorParameters<typeof PatchBuilder>[0];
@@ -36,6 +38,7 @@ export type PatchBuilderMockPersistence = PatchBuilderPersistence & {
   compareAndSwapRef: Mock<(ref: string, newOid: string, expectedOid: string | null) => Promise<void>>;
   deleteRef: Mock<(ref: string) => Promise<void>>;
   listRefs: Mock<(prefix: string, options?: { limit?: number }) => Promise<string[]>>;
+  readRefTargets: Mock<(prefix: string, options?: RefTargetsOptions) => Promise<ReadonlyMap<string, string>>>;
   commitNode: Mock<(options: { message: string; parents?: string[]; sign?: boolean }) => Promise<string>>;
   getNodeInfo: Mock<(sha: string) => Promise<{
     sha: string;
@@ -67,6 +70,11 @@ export function createPatchBuilderMockPersistence(
     compareAndSwapRef: vi.fn(async (_ref: string, _newOid: string, _expectedOid: string | null): Promise<void> => {}),
     deleteRef: vi.fn(async (_ref: string): Promise<void> => {}),
     listRefs: vi.fn(async (_prefix: string, _options?: { limit?: number }): Promise<string[]> => []),
+    // The one listing answers what this double's own `listRefs` and `readRef` answer (#1228).
+    readRefTargets: vi.fn(async (
+      prefix: string,
+      options?: RefTargetsOptions,
+    ): Promise<ReadonlyMap<string, string>> => await listedRefTargets(persistence, prefix, options)),
     commitNode: vi.fn(async (_options: {
       message: string;
       parents?: string[];

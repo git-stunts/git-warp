@@ -252,6 +252,7 @@ function unusedPersistence() {
     readRef: async () => null,
     deleteRef: async () => {},
     listRefs: async () => [],
+    readRefTargets: async () => new Map<string, string>(),
     compareAndSwapRef: async () => {},
   };
 }
