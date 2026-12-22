@@ -6,7 +6,8 @@ import RefusedCborBlob from './RefusedCborBlob.ts';
 
 const SHA256 = /^[0-9a-f]{64}$/u;
 const OBJECT_ID = /^[0-9a-f]{40}$/u;
-const OBJECT_LINE = /^([0-9a-f]{40}) (?:accepted|refused (.+))$/u;
+const OBJECT_ID_LENGTH = 40;
+const OBJECT_LINE = /^[0-9a-f]{40} (?:accepted|refused (.+))$/u;
 const BUNDLE_LINE = 'bundle-sha256 ';
 const BASELINE_LINE = 'baseline-commit ';
 const HEADER = '# CBOR census: what the codec at the baseline commit did with each blob of the bundle.';
@@ -117,8 +118,8 @@ function parseObject(line: string): CensusObject | CborCensusRefusal {
   if (match === null) {
     return new CborCensusRefusal(`census line is not '<object id> accepted' or '<object id> refused <reason>': ${line}`);
   }
-  const oid = match[1] ?? '';
-  const reason = match[2];
+  const oid = line.slice(0, OBJECT_ID_LENGTH);
+  const reason = match[1];
   return reason === undefined ? new AcceptedCborBlob(oid, false) : new RefusedCborBlob(oid, reason);
 }
 
