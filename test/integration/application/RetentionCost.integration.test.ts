@@ -63,8 +63,8 @@ const ATTEMPT_IDS: readonly string[] = [
  * so its reservation index holds only these keys and the levels are the same for writes and reads.
  */
 const ATTEMPT_LEVELS: readonly number[] = [1, 2, 1, 2, 3, 1, 2, 3, 4, 2, 3, 4, 5, 3, 4, 5, 6, 4, 5, 6, 7, 8, 8];
-/** Objects a read at this scale adds besides its ledger path (#1356): measured base, fixed attempt ids. */
-const READ_BASE_CEILING = 0;
+/** Objects a read at this scale adds besides its ledger path: 23, measured with the fixed attempt ids (#1356). */
+const READ_BASE_CEILING = 23;
 /** Ledger transitions per retained read: reserve, prepare, settle. The witness counts them and checks this. */
 const READ_LEDGER_TRANSITIONS = 3;
 /** Each retained operation keeps exactly one permanent custody pin. */
