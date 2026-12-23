@@ -184,6 +184,14 @@ jobs:
   # took 10 to 13 s per job. GitHub deletes a hosted runner when its job ends,
   # so there is nothing to clean. Turn the cleanup on again for any job that
   # moves to a runner that outlives it.
+  #
+  # Each Buildx setup step also names the `docker` driver. The hosted runner's
+  # Docker Engine uses the containerd image store, so its own builder can read
+  # the Actions layer cache and builds into the daemon's image store. The
+  # default `docker-container` builder must be pulled and booted in each job
+  # (10 s), and it hands the 3 GB test image to the daemon as a tarball (24 s).
+  # If a job fails with a cache backend error, the runner image no longer has
+  # the containerd image store: remove `driver: docker` to go back.
   type-firewall-docker:
     runs-on: ubuntu-latest
     env:
@@ -196,6 +204,9 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
+          # This job writes the layer cache on a push to main (see the last gate).
+          # No pull request run can test that write, so it keeps the container builder.
+          driver: ${{ github.ref == 'refs/heads/main' && 'docker-container' || 'docker' }}
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Use Node.js
@@ -290,6 +301,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Integration tests, shard ${{ matrix.shard }} of 2
@@ -309,6 +321,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Writer-frontier convergence integration test
@@ -328,6 +341,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Neighbor-provider contract, pipe-sensitive attachment integration test, then BATS
@@ -348,6 +362,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Unit tests that read the changed documents
@@ -409,7 +424,10 @@ jobs:
   # The one unit-suite run: every unit test, with coverage, in 4 shards of one
   # instrumented worker each (the #939 bound). Each shard writes a Vitest blob
   # report; coverage-threshold merges the 4 reports, refuses an incomplete shard
-  # or file set, and applies the threshold to the merged report (#1327).
+  # or file set, and applies the threshold to the merged report (#1327). The
+  # shards are planned from measured file durations
+  # (scripts/test-shards/CoverageTestWeights.ts), so they take about the same
+  # time: coverage-threshold waits for the slowest one.
   coverage-shard:
     needs: changes
     if: ${{ needs.changes.outputs.mode != 'docs' }}
@@ -431,6 +449,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 4'
@@ -470,6 +489,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Collect the shard reports of this head

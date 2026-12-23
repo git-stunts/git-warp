@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import StorageOwnershipSource from './StorageOwnershipSource.ts';
+import StorageOwnershipTriggers from './StorageOwnershipTriggers.ts';
 import {
   DOMAIN_STORAGE_ROOTS,
   FORBIDDEN_CAS_MANAGEMENT_IDENTIFIERS,
@@ -162,24 +163,38 @@ export function forbiddenPlumbingReflection(
 }
 
 export function findStorageOwnershipViolations(repoRoot: string): string[] {
-  // The scan reads and parses each file once; the domain roots lie inside the production roots.
+  // The scan reads each file once and parses only the files whose text can
+  // hold a violation (`StorageOwnershipTriggers`); the domain roots lie inside
+  // the production roots, so a file is parsed at most once.
+  const texts = new Map<string, string>();
   const parsed = new Map<string, StorageOwnershipSource>();
+  const read = (path: string): string => {
+    const known = texts.get(path);
+    if (known !== undefined) {
+      return known;
+    }
+    const text = readFileSync(path, 'utf8');
+    texts.set(path, text);
+    return text;
+  };
   const parse = (path: string): StorageOwnershipSource => {
     const known = parsed.get(path);
     if (known !== undefined) {
       return known;
     }
-    const file = StorageOwnershipSource.parse(repoRoot, path, readFileSync(path, 'utf8'));
+    const file = StorageOwnershipSource.parse(repoRoot, path, read(path));
     parsed.set(path, file);
     return file;
   };
+  const production = StorageOwnershipTriggers.production();
+  const domain = StorageOwnershipTriggers.domain();
   const productionFiles = [
     ...PRODUCTION_ROOTS.flatMap((root) => productionTypeScriptFiles(repoRoot, root)),
     ...PRODUCTION_ENTRYPOINTS.map((path) => resolve(repoRoot, path)),
-  ].map(parse);
+  ].filter((path) => production.selects(read(path))).map(parse);
   const domainFiles = DOMAIN_STORAGE_ROOTS.flatMap((root) =>
     productionTypeScriptFiles(repoRoot, root)
-  ).map(parse);
+  ).filter((path) => domain.selects(read(path))).map(parse);
   return [
     ...new Set([
       ...productionFiles.flatMap(forbiddenRemovedReferences),
