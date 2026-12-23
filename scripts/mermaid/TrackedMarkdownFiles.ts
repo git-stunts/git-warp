@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { lstat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -26,10 +27,28 @@ export default class TrackedMarkdownFiles {
    * is not a Git working tree.
    */
   async list(): Promise<readonly string[]> {
-    const tracked = await this.#gitPaths(TRACKED_COMMAND);
+    const tracked = new Set(await this.#gitPaths(TRACKED_COMMAND));
     const deleted = new Set(await this.#gitPaths(DELETED_COMMAND));
-    const paths = tracked.filter((path) => !deleted.has(path)).map((path) => join(this.root, path));
+    const candidates = [...tracked].filter((path) => !deleted.has(path));
+    const checked = await Promise.all(
+      candidates.map(async (path) => {
+        const absolute = join(this.root, path);
+        return (await this.#isRegularFile(absolute)) ? absolute : null;
+      }),
+    );
+    const paths = checked.filter((path): path is string => path !== null);
     return Object.freeze(paths.sort());
+  }
+
+  async #isRegularFile(filePath: string): Promise<boolean> {
+    try {
+      return (await lstat(filePath)).isFile();
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return false;
+      }
+      throw error;
+    }
   }
 
   async #gitPaths(command: readonly string[]): Promise<readonly string[]> {
