@@ -7,6 +7,8 @@ import SyncSecret from '../../../../../src/domain/services/sync/SyncSecret.ts';
 import ORSet from '../../../../../src/domain/crdt/ORSet.ts';
 import SequenceRandomPort from '../../../../helpers/SequenceRandomPort.ts';
 import ManualClock from '../../../../helpers/ManualClock.ts';
+import AlfredOperationPolicyAdapter from '../../../../../src/infrastructure/adapters/AlfredOperationPolicyAdapter.ts';
+import FetchSyncHttpClientAdapter from '../../../../../src/infrastructure/adapters/FetchSyncHttpClientAdapter.ts';
 
 // ── Hoisted mocks ──────────────────────────────────────────────────────────
 
@@ -71,6 +73,11 @@ const {
 } = (await import('../../../../../src/domain/services/sync/SyncProtocol.ts')) as any;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
+
+/** The production sync adapters, as the application defaults construct them. */
+function syncAdapters(): { httpClient: FetchSyncHttpClientAdapter; operationPolicy: AlfredOperationPolicyAdapter } {
+  return { httpClient: new FetchSyncHttpClientAdapter(), operationPolicy: new AlfredOperationPolicyAdapter() };
+}
 
 /**
  * Creates a mock WarpCore host for SyncController tests.
@@ -716,7 +723,7 @@ describe('SyncController', () => {
         discoverWriters: vi.fn().mockResolvedValue(['alice']),
         _persistence: { readRef: vi.fn().mockResolvedValue('sha-a1') },
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any));
 
@@ -735,7 +742,7 @@ describe('SyncController', () => {
       const host = createMockHost({
         _cachedState: null,
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any));
 
@@ -757,7 +764,7 @@ describe('SyncController', () => {
       host['materialize'] = vi.fn().mockImplementation(async () => {
         host['_cachedState'] = materializedState;
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any), { materialize: true });
 
@@ -779,7 +786,7 @@ describe('SyncController', () => {
         _lastFrontier: new Map(),
       });
       applySyncResponseMock.mockReturnValue({ state: fakeState(), frontier: new Map(), applied: 0 });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       await ctrl.syncWith((peer as any));
 
@@ -796,7 +803,7 @@ describe('SyncController', () => {
         _cachedState: state,
         _lastFrontier: new Map(),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((createDirectPeer() as any), { materialize: true });
 
@@ -813,7 +820,7 @@ describe('SyncController', () => {
         _cachedState: fakeState(),
         _lastFrontier: new Map(),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any));
 
@@ -837,7 +844,7 @@ describe('SyncController', () => {
         _lastFrontier: new Map(),
         discoverWriters: vi.fn().mockResolvedValue([]),
       });
-      ctrl = new SyncController((host as any));
+      ctrl = new SyncController((host as any), syncAdapters());
     });
 
     afterEach(() => {
@@ -1107,7 +1114,7 @@ describe('SyncController', () => {
         _lastFrontier: new Map(),
         _createSyncTrustGate: perCallCreator,
       });
-      ctrl = new SyncController((host as any), { trustGate: controllerGate });
+      ctrl = new SyncController((host as any), { trustGate: controllerGate, ...syncAdapters() });
 
       fetchMock.mockImplementation(() => Promise.resolve(syncResponseOf(
         '{"type":"sync-response","frontier":{},"patches":[{"writerId":"untrusted","sha":"sha-u","patch":{"ops":[]}}]}',

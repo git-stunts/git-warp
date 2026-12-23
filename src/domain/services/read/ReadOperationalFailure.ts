@@ -10,6 +10,7 @@ import HistoricalBasisUnavailableError from '../../errors/HistoricalBasisUnavail
 import InvalidWriterRefNamespaceError from '../../errors/InvalidWriterRefNamespaceError.ts';
 import PersistenceError from '../../errors/PersistenceError.ts';
 import RecoveryBudgetError from '../../errors/RecoveryBudgetError.ts';
+import TraversalPhysicalGuardError from '../../errors/TraversalPhysicalGuardError.ts';
 import StrandError from '../../errors/StrandError.ts';
 import SyncError from '../../errors/SyncError.ts';
 import WarpError from '../../errors/WarpError.ts';
@@ -46,6 +47,7 @@ const HISTORY_FAILURES: ReadonlySet<string> = new Set(['E_SYNC_PATCH_HISTORY']);
  * only while opening.
  */
 export default function readOperationalFailure(error: Error, phase: 'opening' | 'reading'): string | null {
+  if (error instanceof TraversalPhysicalGuardError) { return TraversalPhysicalGuardError.CAUSE; }
   if (!(error instanceof WarpError)) { return null; }
   if (isDirectOperationalFailure(error)) {
     return error.code;

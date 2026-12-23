@@ -205,7 +205,7 @@ rules:
   - id: ts-no-dynamic-infrastructure-imports-in-core
     message: |
       Dynamic imports of infrastructure adapters are banned in core code except
-      for the narrow sanctioned adapter-loader files documented in
+      for the one sanctioned adapter-loader file documented in
       docs/ANTI_SLUDGE_POLICY.md.
     severity: ERROR
     languages: [typescript]
@@ -216,8 +216,8 @@ rules:
         - src/ports/**/*.ts
       exclude:
         - '**/*.d.ts'
+        # git-stunts/git-warp#171 removes this exclusion.
         - src/domain/utils/roaring.ts
-        - src/domain/services/controllers/SyncController.ts
 
   # ────────────────────────────────────────────────────────────
   # 0025A — Cast purge
