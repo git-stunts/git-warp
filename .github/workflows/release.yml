@@ -429,6 +429,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.verify.outputs.tag }}
           IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+          NPM_DIST_TAG: ${{ needs.verify.outputs.npm_dist_tag }}
         shell: bash
         run: |
           set -euo pipefail
@@ -444,6 +445,14 @@ jobs:
             args=(release create "$TAG" --repo "$GH_REPO" --generate-notes --notes-file RELEASE_NOTES.md)
             if [[ "$IS_PRERELEASE" == "true" ]]; then
               args+=(--prerelease)
+            fi
+            # Only a release on the npm `latest` dist-tag takes GitHub's Latest
+            # badge. Without a flag, GitHub marks the newest release Latest,
+            # including a maintenance release of an older major (#1259).
+            if [[ "$NPM_DIST_TAG" != "latest" ]]; then
+              args+=(--latest=false)
+            elif [[ "$IS_PRERELEASE" != "true" ]]; then
+              args+=(--latest)
             fi
             gh "${args[@]}"
           fi
