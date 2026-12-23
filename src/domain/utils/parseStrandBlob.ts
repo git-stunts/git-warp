@@ -29,7 +29,7 @@ function isStringRecord(value: unknown): value is Record<string, string> {
  */
 function invariant(condition: boolean, message: string): asserts condition {
   if (!condition) {
-    throw new StrandError(message, { code: 'E_STRAND_CORRUPT' });
+    throw new StrandError(message, { code: StrandError.E_STRAND_CORRUPT });
   }
 }
 
@@ -367,11 +367,11 @@ export function parseStrandBlob(buf: Uint8Array, label: string): StrandDescripto
   try {
     obj = JSON.parse(textDecode(buf)); // nosemgrep: ts-no-json-parse-in-core -- 0025B
   } catch {
-    throw new StrandError(`Corrupted ${label}: blob is not valid JSON`, { code: 'E_STRAND_CORRUPT' });
+    throw new StrandError(`Corrupted ${label}: blob is not valid JSON`, { code: StrandError.E_STRAND_CORRUPT });
   }
 
   if (!isPlainObject(obj)) {
-    throw new StrandError(`Corrupted ${label}: expected a JSON object`, { code: 'E_STRAND_CORRUPT' });
+    throw new StrandError(`Corrupted ${label}: expected a JSON object`, { code: StrandError.E_STRAND_CORRUPT });
   }
 
   validateTopLevelFields(obj, label);

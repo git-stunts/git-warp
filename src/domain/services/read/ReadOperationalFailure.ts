@@ -33,7 +33,7 @@ const PERSISTENCE_FAILURES: ReadonlySet<string> = new Set([
 const SUBSTRATE_FAILURES: ReadonlySet<string> = new Set([
   'E_SUBSTRATE_VERSION_UNSUPPORTED', 'E_SUBSTRATE_MARKER_MISSING', 'E_SUBSTRATE_MIGRATION_REQUIRED',
 ]);
-const STRAND_FAILURES: ReadonlySet<string> = new Set(['E_STRAND_NOT_FOUND', 'E_STRAND_CORRUPT', 'E_STRAND_CONE_CEILING']);
+const STRAND_FAILURES: ReadonlySet<string> = new Set([StrandError.E_STRAND_NOT_FOUND, StrandError.E_STRAND_CORRUPT, StrandError.E_STRAND_CONE_CEILING]);
 const HISTORY_FAILURES: ReadonlySet<string> = new Set(['E_SYNC_PATCH_HISTORY']);
 
 /**

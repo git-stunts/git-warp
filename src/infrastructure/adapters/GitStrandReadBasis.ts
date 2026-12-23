@@ -44,7 +44,7 @@ function descriptorSnapshot(descriptors: StrandStorePort, graph: string, strandI
   const read = async () => {
     const bytes = await descriptors.readDescriptor(graph, strandId);
     if (bytes === null) {
-      throw new StrandError('The issued strand is unavailable', { code: 'E_STRAND_NOT_FOUND' });
+      throw new StrandError('The issued strand is unavailable', { code: StrandError.E_STRAND_NOT_FOUND });
     }
     return readStrandBasisDescriptor(bytes, graph, strandId);
   };
@@ -58,10 +58,10 @@ function descriptorSnapshot(descriptors: StrandStorePort, graph: string, strandI
 export function readStrandBasisDescriptor(bytes: Uint8Array, graph: string, strandId: string): ReturnType<typeof parseStrandBlob> {
   const descriptor = parseStrandBlob(bytes, 'strand read basis');
   if (descriptor.graphName !== graph || descriptor.genesis.lane !== graph || descriptor.strandId !== strandId) {
-    throw new StrandError('The stored strand does not match the issued identity', { code: 'E_STRAND_CORRUPT' });
+    throw new StrandError('The stored strand does not match the issued identity', { code: StrandError.E_STRAND_CORRUPT });
   }
   if (descriptor.baseObservation.lamportCeiling !== null) {
-    throw new StrandError('The stored strand has a clipped parent frontier', { code: 'E_STRAND_CONE_CEILING' });
+    throw new StrandError('The stored strand has a clipped parent frontier', { code: StrandError.E_STRAND_CONE_CEILING });
   }
   return descriptor;
 }
@@ -79,7 +79,7 @@ function baseFrontierOf(descriptor: ReturnType<typeof parseStrandBlob>): Map<str
   const frontier = new Map<string, string>();
   for (const [writerId, tipSha] of Object.entries(descriptor.baseObservation.frontier)) {
     if (!MintId.isSpelling(writerId) || !MintId.decode(writerId).isRoot || !OBJECT_ID.test(tipSha)) {
-      throw new StrandError('The stored strand has an invalid parent frontier entry', { code: 'E_STRAND_CORRUPT' });
+      throw new StrandError('The stored strand has an invalid parent frontier entry', { code: StrandError.E_STRAND_CORRUPT });
     }
     frontier.set(writerId, tipSha);
   }
@@ -91,7 +91,7 @@ function requireValidBraidOverlay(
   ownerStrandId: string,
 ): void {
   if (overlay.strandId === ownerStrandId) {
-    throw new StrandError('The braid pin names the strand itself', { code: 'E_STRAND_CORRUPT' });
+    throw new StrandError('The braid pin names the strand itself', { code: StrandError.E_STRAND_CORRUPT });
   }
   requireMatchingMint(overlay.overlayId, overlay.strandId);
   requireValidPatchSha(overlay.headPatchSha);
@@ -99,15 +99,15 @@ function requireValidBraidOverlay(
 
 function requireMatchingMint(overlayId: string, strandId: string): void {
   if (!MintId.isSpelling(overlayId)) {
-    throw new StrandError('The braid pin has an invalid mint id', { code: 'E_STRAND_CORRUPT' });
+    throw new StrandError('The braid pin has an invalid mint id', { code: StrandError.E_STRAND_CORRUPT });
   }
   if (MintId.decode(overlayId).strandId !== strandId) {
-    throw new StrandError('The braid pin names another strand', { code: 'E_STRAND_CORRUPT' });
+    throw new StrandError('The braid pin names another strand', { code: StrandError.E_STRAND_CORRUPT });
   }
 }
 
 function requireValidPatchSha(headPatchSha: string | null): void {
   if (headPatchSha !== null && (typeof headPatchSha !== 'string' || !OBJECT_ID.test(headPatchSha))) {
-    throw new StrandError('The braid pin needs a full Git object identity or null', { code: 'E_STRAND_CORRUPT' });
+    throw new StrandError('The braid pin needs a full Git object identity or null', { code: StrandError.E_STRAND_CORRUPT });
   }
 }

@@ -1,7 +1,7 @@
 import WarpError from './WarpError.ts';
 
 export default class OperationPolicyTimeoutError extends WarpError {
-  static CODE = 'E_OPERATION_POLICY_TIMEOUT';
+  static readonly CODE = 'E_OPERATION_POLICY_TIMEOUT';
 
   readonly timeoutMs: number;
   readonly elapsedMs: number;
