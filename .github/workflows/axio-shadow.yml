@@ -1,0 +1,84 @@
+name: Axio review shadow
+
+# Observation only. Never require this workflow, publish a verdict, or use
+# these PR-controlled workflow artifacts to authorize merges.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  observe:
+    if: github.repository == 'git-stunts/git-warp' && github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      AXIO_REV: 1897c00fcff20c6a11cd67773a605071e100749f
+    steps:
+      # Bootstrap this PR with the fixed collector revision.
+      # Subsequent PRs use their base, never the proposed checkout.
+      - name: Read the pilot from the base or bootstrap revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.event.pull_request.number == 1560 && 'c396ac433c0133560b13d2c02895d9f559a16a6c' || github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+          path: pilot
+      - name: Check the review projection
+        run: python3 pilot/scripts/ci/test_axio_review.py
+      - name: Fetch pinned Axio
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          repository: flyingrobots/axio
+          ref: ${{ env.AXIO_REV }}
+          persist-credentials: false
+          path: axio
+      - name: Build the locked CLI with its repository toolchain
+        working-directory: axio
+        run: |
+          cargo build --locked --bin axio
+          echo "$PWD/target/debug" >> "$GITHUB_PATH"
+      - name: Capture, evaluate and replay the exact PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 pilot/scripts/ci/axio_review.py "$PR" sample
+          jq -e --arg head "$HEAD_SHA" --argjson pr "$PR" \
+            '.subject.head == $head and .subject.pull_request == $pr' sample/bundle.json >/dev/null
+          jq -e '.schema == "axio.merge.receipt/1" and (.effective_eligibility | type == "boolean")' \
+            sample/receipt.json >/dev/null
+          jq -n --arg axio "$AXIO_REV" --arg collector "$(git -C pilot rev-parse HEAD)" \
+            --arg event "$GITHUB_EVENT_NAME" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '{axio:$axio,collector:$collector,event:$event,run:$run,attempt:$attempt,authorizes_merge:false}' \
+            > sample/provenance.json
+      - name: Retain only replayed samples, including negative decisions
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: axio-shadow-pr-${{ env.PR }}-${{ env.HEAD_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            sample/snapshot.json
+            sample/bundle.json
+            sample/receipt.json
+            sample/provenance.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Summarize the observation
+        run: |
+          echo "Axio shadow only. No merge authority." >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"External review policy eligibility: " + (.effective_eligibility | tostring)' \
+            sample/receipt.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Report a missed sample separately
+        if: failure()
+        run: |
+          echo "::warning::Axio shadow sample unavailable. Inspect the failed step."
+          echo "Axio shadow collection failed. No decision inferred." >> "$GITHUB_STEP_SUMMARY"

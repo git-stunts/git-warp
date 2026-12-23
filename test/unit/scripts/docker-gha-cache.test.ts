@@ -8,7 +8,9 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const OVERRIDE = 'docker/docker-compose.gha-cache.yml';
 const WRITE_OVERRIDE = 'docker/docker-compose.gha-cache-write.yml';
 const BUILDX_SETUP = 'uses: docker/setup-buildx-action@';
-const BUILDX_WORKFLOWS = Object.freeze(['.github/workflows/ci.yml', '.github/workflows/scale.yml']);
+const CI_WORKFLOW = '.github/workflows/ci.yml';
+const BUILDX_WORKFLOWS = Object.freeze([CI_WORKFLOW, '.github/workflows/scale.yml']);
+const CACHE_WRITE_SWITCH = 'GIT_WARP_DOCKER_GHA_CACHE_WRITE';
 
 function repositoryText(path: string): string {
   return readFileSync(join(ROOT, path), 'utf8');
@@ -86,6 +88,40 @@ describe('Docker test image layer cache', () => {
       expect(setups).toHaveLength(1);
       expect(setups[0]).toMatch(/\n {8}with:\n {10}cleanup: false(?:\n|$)/u);
     }
+  });
+
+  // Oracle: Docker's build documentation and the hosted runner's own report. "The default
+  // `docker` driver supports the `inline`, `local`, `registry`, and `gha` cache backends, but
+  // only if you have enabled the containerd image store" (docs.docker.com, cache storage
+  // backends). The hosted runner has that store: its Docker Engine 29 reports
+  // `driver-type: io.containerd.snapshotter.v1` in the Buildx setup log of each job. A
+  // `docker-container` builder must be pulled and booted (10 s), and it hands each image to the
+  // Docker daemon as a tarball (24 s for the 3 GB test image in job test-convergence of run
+  // 50985861591). The `docker` driver builds into the daemon's own store.
+  it('builds the CI test image in the hosted runner\'s own image store', () => {
+    const jobs = repositoryText(CI_WORKFLOW).split(/^ {2}(?=[a-z0-9-]+:\n)/mu)
+      .filter((job) => job.includes(BUILDX_SETUP) && !job.includes(CACHE_WRITE_SWITCH));
+
+    expect(jobs.length).toBeGreaterThan(0);
+    for (const job of jobs) {
+      const [setup] = job.split(/\n {6}- /u).filter((step) => step.includes(BUILDX_SETUP));
+
+      expect(setup).toMatch(/\n {10}driver: docker(?:\n|$)/u);
+    }
+  });
+
+  // Only a push to `main` writes the layer cache, and no pull request run can exercise that
+  // write. So the one job that can write keeps the container builder for that event, which is
+  // the builder that has written the cache until now.
+  it('keeps the container builder for the cache write on main', () => {
+    const writers = repositoryText(CI_WORKFLOW).split(/^ {2}(?=[a-z0-9-]+:\n)/mu)
+      .filter((job) => job.includes(CACHE_WRITE_SWITCH));
+
+    expect(writers).toHaveLength(1);
+    const [setup] = (writers[0] ?? '').split(/\n {6}- /u).filter((step) => step.includes(BUILDX_SETUP));
+
+    expect(writers[0]).toContain(`${CACHE_WRITE_SWITCH}: \${{ github.ref == 'refs/heads/main' && '1' || '0' }}`);
+    expect(setup).toContain("\n          driver: ${{ github.ref == 'refs/heads/main' && 'docker-container' || 'docker' }}");
   });
 
   it('finds every workflow that sets up Buildx', () => {

@@ -73,7 +73,10 @@ describe('CI firewall jobs', () => {
   it('makes type-firewall require every firewall job', () => {
     const aggregate = jobSection('type-firewall');
 
-    expect(aggregate).toContain('if: ${{ always() }}');
+    // `!cancelled()` runs the aggregate after a failed or skipped firewall job, as `always()`
+    // did. It differs only for a cancelled run: the aggregate ends at once with the conclusion
+    // `cancelled` instead of waiting for a runner to report a failure (CI run 50985421466).
+    expect(aggregate).toContain('\n    if: ${{ !cancelled() }}\n');
     for (const name of FIREWALL_JOBS) {
       expect(aggregate).toContain(`      - ${name}\n`);
       expect(aggregate).toContain(`test "\${{ needs['${name}'].result }}" = "success"`);

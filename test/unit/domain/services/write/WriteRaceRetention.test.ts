@@ -3,7 +3,11 @@ import IndeterminateWriteReceipt from '../../../../../src/domain/api/Indetermina
 import RetainedWriteReceipt from '../../../../../src/domain/api/RetainedWriteReceipt.ts';
 import UnretainedWriteReceipt from '../../../../../src/domain/api/UnretainedWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../../../../src/domain/api/UnpublishedWriteReceipt.ts';
+import EdgeRaceElement from '../../../../../src/domain/api/EdgeRaceElement.ts';
+import NodeRaceElement from '../../../../../src/domain/api/NodeRaceElement.ts';
 import WriteRace from '../../../../../src/domain/api/WriteRace.ts';
+import LifecyclePlurality, { type LifecycleElement } from '../../../../../src/domain/api/LifecyclePlurality.ts';
+import { writeRaceOf } from '../../../../../src/domain/services/write/writeRaceOf.ts';
 import DotMint from '../../../../../src/domain/crdt/DotMint.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
 import AdapterValidationError from '../../../../../src/domain/errors/AdapterValidationError.ts';
@@ -70,7 +74,7 @@ const NOTHING_LISTED = new WriteAttemptListing({ records: [], unsupportedRefs: [
 /** Writers deliberately unsorted; causalities mixed only to exercise ordering. */
 const TITLE_RACE = new WriteRace({ kind: 'register', subject: 'doc', key: 'title', writers: ['carol', 'bob'], overflow: 0, causality: 'observed' });
 const DAVE_BODY = new WriteRace({ kind: 'register', subject: 'doc', key: 'body', writers: ['dave'], overflow: 2, causality: 'underdetermined' });
-const BOB_REMOVED = new WriteRace({ kind: 'lifecycle', subject: 'doc', key: null, writers: ['bob'], overflow: 0, causality: 'observed' });
+const BOB_REMOVED = new WriteRace({ kind: 'lifecycle', subject: 'doc', key: null, element: new NodeRaceElement('doc'), writers: ['bob'], overflow: 0, causality: 'observed' });
 
 function preparation(basis = COMMIT, predecessor: string | null = PARENT): ObservationPreparation {
   return new ObservationPreparation(ATTEMPT, new ObservationBindings({
@@ -89,8 +93,13 @@ function record(races: readonly WriteRace[] = [TITLE_RACE, BOB_REMOVED, DAVE_BOD
 
 /** The canonical form a receipt core binds for one race. */
 function wire(race: WriteRace) {
-  const { kind, subject, key, writers, overflow, causality } = race;
-  return { kind, subject, key, writers: [...writers], overflow, causality };
+  const { kind, subject, key, element, writers, overflow, causality } = race;
+  const wiredElement = element === null
+    ? null
+    : element instanceof NodeRaceElement
+      ? { kind: 'node', subject: element.subject }
+      : { kind: 'edge', from: element.from, to: element.to, label: element.label };
+  return { kind, subject, key, element: wiredElement, writers: [...writers], overflow, causality };
 }
 
 function scriptedService(custody: ObservationCustodyPort): ObservationCustodyService {
@@ -100,9 +109,9 @@ function scriptedService(custody: ObservationCustodyPort): ObservationCustodySer
 }
 
 const PLURAL_CORE = '{"admission":"plural","commit":"cccccccccccccccccccccccccccccccccccccccc","graph":"g","intents":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","occurrences":[],"predecessor":"dddddddddddddddddddddddddddddddddddddddd",'
-  + '"races":[{"causality":"observed","key":null,"kind":"lifecycle","overflow":0,"subject":"doc","writers":["bob"]},'
-  + '{"causality":"underdetermined","key":"body","kind":"register","overflow":2,"subject":"doc","writers":["dave"]},'
-  + '{"causality":"observed","key":"title","kind":"register","overflow":0,"subject":"doc","writers":["bob","carol"]}],'
+  + '"races":[{"causality":"observed","element":{"kind":"node","subject":"doc"},"key":null,"kind":"lifecycle","overflow":0,"subject":"doc","writers":["bob"]},'
+  + '{"causality":"underdetermined","element":null,"key":"body","kind":"register","overflow":2,"subject":"doc","writers":["dave"]},'
+  + '{"causality":"observed","element":null,"key":"title","kind":"register","overflow":0,"subject":"doc","writers":["bob","carol"]}],'
   + '"version":2,"writer":"alice"}';
 
 describe('a write attempt record saves its races before arming', () => {
@@ -200,6 +209,20 @@ describe('the canonical write receipt core', () => {
 
     expect(decoded).toBeInstanceOf(ObservationReceiptCore);
     expect(decoded instanceof ObservationReceiptCore ? textDecode(decoded.outcome()) : null).toBe(PLURAL_CORE);
+  });
+
+  it('binds a node race and an edge race whose subject text matches to different races and cores (#1096)', () => {
+    const lifecycle = (element: LifecycleElement): WriteRace => writeRaceOf(new LifecyclePlurality({
+      element, removedBy: ['bob'], editedBy: ['alice'], overflow: 0, causality: 'observed',
+    }));
+    const node = lifecycle({ kind: 'node', subject: 'a>b:l' });
+    const edge = lifecycle({ kind: 'edge', from: 'a', to: 'b', label: 'l' });
+
+    expect(node).not.toEqual(edge);
+    expect(node.element).toBeInstanceOf(NodeRaceElement);
+    expect(edge.element).toBeInstanceOf(EdgeRaceElement);
+    expect(record([node, edge]).races.map(wire)).toEqual([wire(edge), wire(node)]);
+    expect(publishedWriteCore('g', record([node]), COMMIT).outcome()).not.toEqual(publishedWriteCore('g', record([edge]), COMMIT).outcome());
   });
 });
 
