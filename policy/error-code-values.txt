@@ -1,4 +1,4 @@
-# Every E_ error code value in src/ tokens at 821199547702ca9cf3ba17f3ec37fe4af220edb2, the base of #265 (lexical census:
+# Every E_ error code value in src/ tokens at e014fed0fbefe09506c6b3832b587a01e655d4c9, the base of #265 (lexical census:
 # string tokens outside comments and logger-call arguments). Adoption must not add, rename or drop a value.
 # A value leaves only with a line in policy/error-code-retirements.txt (Gate 4l).
 E_ADAPTER_VALIDATION
@@ -437,7 +437,6 @@ E_OPERATION_REJECTION
 E_OPTIC
 E_OPTIC_BASIS_INVALID
 E_OPTIC_BUDGET
-E_OPTIC_CONE_OBSTRUCTED
 E_OPTIC_CONTINUATION
 E_OPTIC_FAILURE_SCHEMA
 E_OPTIC_NEIGHBORHOOD_OPTIONS
