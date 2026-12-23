@@ -434,7 +434,7 @@ describe('GitConeRecordStoreAdapter', () => {
       + 'ordinal liveness selection blocks of 1024 ordinals in chunks of 65536\n');
     await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layoutFive}\tlayout`]));
     await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED' });
-    expect(CONE_TRIE_LAYOUT).toContain('layout 8: ');
+    expect(CONE_TRIE_LAYOUT).toContain('layout 9: ');
   });
 
   it('refuses a layout-6 head, which keeps rank-addressed directory pages instead of content-defined leaves (#1292), before v21.0.0', async () => {
@@ -462,6 +462,23 @@ describe('GitConeRecordStoreAdapter', () => {
       code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { lane: LANE, ref: HEAD, layout: marker },
       message: expect.stringMatching(ARCHIVE_FIRST_GUIDANCE),
     });
+  });
+
+  it('refuses a layout-8 head, which has no edge posting lists (#1437), before it reads its records', async () => {
+    const { history, plumbing, store } = await fixture();
+    const published = await store.publishBasis(HEAD_OF_LANE, ConeBasis.empty(), null);
+    const frontier = (await plumbing.execute({ args: ['rev-parse', `${published?.revision ?? ''}:frontier`] })).trim();
+    const marker = 'git-warp cone record trie\nlayout 8: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+      + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
+      + 'radix-4 selection directories with buckets of at most 32 entries and ordered chunk traversal\n'
+      + 'admission add-dot-ownership/1\n';
+    const layout = await history.writeBlob(marker);
+    await history.updateRef(HEAD, await history.writeTree([`100644 blob ${frontier}\tfrontier`, `100644 blob ${layout}\tlayout`]));
+    await expect(store.readBasis(HEAD_OF_LANE)).rejects.toMatchObject({
+      code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { lane: LANE, ref: HEAD, layout: marker },
+      message: expect.stringMatching(ARCHIVE_FIRST_GUIDANCE),
+    });
+    expect(CONE_TRIE_LAYOUT).toContain('ordered radix-4 edge posting lists');
   });
 });
 
