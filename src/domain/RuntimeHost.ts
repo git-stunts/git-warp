@@ -329,6 +329,8 @@ export default class RuntimeHost {
       openStateSession,
       scheduler,
       referenceAdmission = ReferenceAdmissionPolicy.CURRENT,
+      httpClient,
+      operationPolicy,
     } = options;
 
     this._persistence = persistence;
@@ -388,6 +390,8 @@ export default class RuntimeHost {
     const trustGate = this._createSyncTrustGate() || undefined;
     this._syncController = new SyncController(this, {
       ...(trustGate !== undefined ? { trustGate } : {}),
+      ...(httpClient !== undefined ? { httpClient } : {}),
+      ...(operationPolicy !== undefined ? { operationPolicy } : {}),
     });
     this._intentController = new IntentController(this);
     this._strandController = new StrandController(this);

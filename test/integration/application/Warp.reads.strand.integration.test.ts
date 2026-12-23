@@ -116,8 +116,9 @@ it('reads pinned edges and attachment metadata and enforces the shipped traversa
     expect(await Array.fromAsync(await query.node(edge.from).edgesAround().read())).toMatchObject([{ ...edge, present: true }]);
     expect(await Array.fromAsync(await exact.content().read())).toMatchObject([{ attachment: { size: 6 } }]);
     const traversal = await query.node(edge.from).traverse({ maxDepth: 1 }).read();
-    expect(await Array.fromAsync(traversal)).toEqual([]);
-    expect(await traversal.receipt).toMatchObject({ status: 'refused', cause: 'access-denied: positive-depth traversal is unavailable', records: 0, bytes: 0 });
+    expect(await Array.fromAsync(traversal)).toMatchObject([{ ...edge, depth: 1, present: true }]);
+    // The strand still holds the child that the lane removed. The origin and one reading: two records.
+    expect(await traversal.receipt).toMatchObject({ status: 'completed', coverage: expect.any(CompleteCoverage), records: 2 });
     expect(authorize.mock.calls.map(([request]) => request.strandId)).toEqual([strandId, strandId, strandId, strandId]);
     expect(traps.hits).toEqual([]);
   } finally {
