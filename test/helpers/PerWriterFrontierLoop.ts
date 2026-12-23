@@ -9,7 +9,7 @@ import type RefPort from '../../src/ports/RefPort.ts';
  */
 
 /** The writer ids of `graph` as `PatchDiscovery.discoverWriters` lists them: parsed from ref names, sorted. */
-async function listedWriterIds(refs: Pick<RefPort, 'listRefs'>, graph: string): Promise<string[]> {
+export async function listedWriterIds(refs: Pick<RefPort, 'listRefs'>, graph: string): Promise<string[]> {
   const writerIds: string[] = [];
   for (const ref of await refs.listRefs(buildWritersPrefix(graph))) {
     const writerId = parseWriterIdFromRef(ref);

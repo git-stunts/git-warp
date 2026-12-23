@@ -65,6 +65,13 @@ export default abstract class CommitPort {
   /** Gets full commit metadata for a node. */
   abstract getNodeInfo(_sha: string): Promise<NodeInfo>;
 
+  /**
+   * Gets the metadata of every commit named, from one read (#1228). The answer holds, for
+   * each id, what `getNodeInfo` answers for it. Rejects when any id cannot be answered;
+   * the caller then reads id by id to learn which one, and why.
+   */
+  abstract getNodeInfos(_shas: readonly string[]): Promise<ReadonlyMap<string, NodeInfo>>;
+
   /** Returns raw git log output for a ref. */
   abstract logNodes(_options: LogNodesOptions): Promise<string>;
 

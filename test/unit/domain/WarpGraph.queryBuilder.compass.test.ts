@@ -23,6 +23,7 @@ describe('COMPASS — CP/WHERE/1: Object shorthand in where()', () => {
     mockPersistence = {
       readRef: vi.fn().mockResolvedValue(null),
       listRefs: vi.fn().mockResolvedValue([]),
+      readRefTargets: vi.fn().mockResolvedValue(new Map()),
       updateRef: vi.fn().mockResolvedValue(undefined),
       configGet: vi.fn().mockResolvedValue(null),
       configSet: vi.fn().mockResolvedValue(undefined),
@@ -190,6 +191,7 @@ describe('COMPASS — CP/MULTIHOP/1: Multi-hop traversal', () => {
     mockPersistence = {
       readRef: vi.fn().mockResolvedValue(null),
       listRefs: vi.fn().mockResolvedValue([]),
+      readRefTargets: vi.fn().mockResolvedValue(new Map()),
       updateRef: vi.fn().mockResolvedValue(undefined),
       configGet: vi.fn().mockResolvedValue(null),
       configSet: vi.fn().mockResolvedValue(undefined),
@@ -397,6 +399,7 @@ describe('COMPASS — CP/AGG/1: Aggregation', () => {
     mockPersistence = {
       readRef: vi.fn().mockResolvedValue(null),
       listRefs: vi.fn().mockResolvedValue([]),
+      readRefTargets: vi.fn().mockResolvedValue(new Map()),
       updateRef: vi.fn().mockResolvedValue(undefined),
       configGet: vi.fn().mockResolvedValue(null),
       configSet: vi.fn().mockResolvedValue(undefined),

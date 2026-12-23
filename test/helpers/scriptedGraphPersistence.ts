@@ -32,6 +32,7 @@ export default function scriptedGraphPersistence() {
     updateRef: vi.fn(),
     listRefs: vi.fn().mockResolvedValue([]),
     readRefTargets: vi.fn(),
+    getNodeInfos: vi.fn(),
     getNodeInfo: vi.fn(),
     ping: vi.fn().mockResolvedValue({ ok: true, latencyMs: 1 }),
     configGet: vi.fn().mockResolvedValue(null),

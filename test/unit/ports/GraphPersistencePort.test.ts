@@ -6,7 +6,7 @@ import type { ListRefsOptions, RefTargetsOptions } from '../../../src/ports/RefP
 
 describe('GraphPersistencePort causal history boundary', () => {
   const expectedMethods = [
-    'commitNode', 'showNode', 'getNodeInfo', 'logNodes',
+    'commitNode', 'showNode', 'getNodeInfo', 'getNodeInfos', 'logNodes',
     'logNodesStream', 'countNodes', 'nodeExists', 'ping',
     'updateRef', 'readRef', 'deleteRef', 'listRefs', 'readRefTargets', 'compareAndSwapRef',
   ];
@@ -28,6 +28,7 @@ describe('GraphPersistencePort causal history boundary', () => {
       async getNodeInfo(_sha: string) {
         return { sha: 'sha', message: 'message', author: 'a', date: 'd', parents: [] };
       }
+      async getNodeInfos(shas: readonly string[]) { return new Map(await Promise.all(shas.map(async (sha) => [sha, await this.getNodeInfo(sha)] as const))); }
       async logNodes(_options: LogNodesOptions) { return 'log'; }
       async logNodesStream(_options: LogNodesOptions) { return WarpStream.of<string>('log'); }
       async countNodes(_ref: string) { return 1; }
@@ -44,6 +45,7 @@ describe('GraphPersistencePort causal history boundary', () => {
     const adapter = new TestAdapter();
     await expect(adapter.commitNode({ message: 'test' })).resolves.toBe('sha');
     await expect(adapter.readRefTargets('refs/warp/')).resolves.toEqual(new Map());
+    expect([...(await adapter.getNodeInfos(['one', 'two'])).keys()]).toEqual(['one', 'two']);
     expect(adapter).not.toHaveProperty('writeBlob');
     expect(adapter).not.toHaveProperty('writeTree');
   });

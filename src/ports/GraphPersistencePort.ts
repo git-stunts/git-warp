@@ -37,6 +37,9 @@ export default abstract class GraphPersistencePort {
   /** Gets full commit metadata for a node. */
   abstract getNodeInfo(_sha: string): Promise<NodeInfo>;
 
+  /** Gets the metadata of every commit named, from one read; rejects when any id cannot be answered (#1228). */
+  abstract getNodeInfos(_shas: readonly string[]): Promise<ReadonlyMap<string, NodeInfo>>;
+
   /** Returns raw git log output for a ref. */
   abstract logNodes(_options: LogNodesOptions): Promise<string>;
 

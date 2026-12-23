@@ -12,6 +12,7 @@ import CodecPort from '../../src/ports/CodecPort.ts';
 import type { CommitLogChunk } from '../../src/ports/CommitPort.ts';
 import type WarpKernelPort from '../../src/ports/WarpKernelPort.ts';
 import listedRefTargets from './listedRefTargets.ts';
+import nodeInfosOf from './nodeInfosOf.ts';
 
 // ---------------------------------------------------------------------------
 // Mock Persistence (WarpKernelPort surface)
@@ -55,6 +56,9 @@ export function createMockPersistence(overrides: Partial<MockPersistence> = {}):
       date: '',
       parents: [],
     }),
+    // The batched read answers what this double's own `getNodeInfo` answers for each id, so a
+    // test that scripts that read also scripts this one.
+    getNodeInfos: vi.fn<WarpKernelPort['getNodeInfos']>(async (shas) => await nodeInfosOf(persistence, shas)),
     logNodes: vi.fn<WarpKernelPort['logNodes']>().mockResolvedValue(''),
     logNodesStream: vi.fn<WarpKernelPort['logNodesStream']>()
       .mockResolvedValue(WarpStream.from<CommitLogChunk>([])),
