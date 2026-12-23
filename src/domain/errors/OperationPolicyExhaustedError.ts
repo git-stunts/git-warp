@@ -1,7 +1,7 @@
 import WarpError from './WarpError.ts';
 
 export default class OperationPolicyExhaustedError extends WarpError {
-  static CODE = 'E_OPERATION_POLICY_EXHAUSTED';
+  static readonly CODE = 'E_OPERATION_POLICY_EXHAUSTED';
 
   readonly attempts: number;
   declare cause: Error;

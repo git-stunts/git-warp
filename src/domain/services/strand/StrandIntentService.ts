@@ -243,7 +243,7 @@ export default class StrandIntentService {
 
   private _assertNotReentrant(message: string): void {
     if (this._graph._patchInProgress) {
-      throw new StrandError(message, { code: 'E_STRAND_REENTRANT' });
+      throw new StrandError(message, { code: StrandError.E_STRAND_REENTRANT });
     }
   }
 

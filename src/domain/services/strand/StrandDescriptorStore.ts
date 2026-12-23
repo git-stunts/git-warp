@@ -138,7 +138,7 @@ export default class StrandDescriptorStore {
       return build(this._graph._graphName, strandId);
     } catch (err) {
       throw new StrandError(`Invalid strand id: ${(err as Error).message}`, {
-        code: 'E_STRAND_ID_INVALID',
+        code: StrandError.E_STRAND_ID_INVALID,
         context: { strandId },
       });
     }
@@ -157,7 +157,7 @@ export default class StrandDescriptorStore {
     const matches = await this._idsNamed(strandRef);
     if (matches.length > 1) {
       throw new StrandError(`Strand name '${strandRef}' is shared by ${matches.length} strands; use a strand id`, {
-        code: 'E_STRAND_NAME_AMBIGUOUS',
+        code: StrandError.E_STRAND_NAME_AMBIGUOUS,
         context: { graphName: this._graph._graphName, name: strandRef, strandIds: matches },
       });
     }
@@ -194,7 +194,7 @@ export default class StrandDescriptorStore {
       );
     } catch (err) {
       throw new StrandError(`Strand '${strandId}' descriptor could not be read`, {
-        code: 'E_STRAND_MISSING_OBJECT',
+        code: StrandError.E_STRAND_MISSING_OBJECT,
         context: {
           graphName: this._graph._graphName,
           strandId,
@@ -209,13 +209,13 @@ export default class StrandDescriptorStore {
       const descriptor = parseStrandBlob(buf, `strand '${strandId}'`);
       if (descriptor.graphName !== this._graph._graphName) {
         throw new StrandError('descriptor graphName does not match the current graph', {
-          code: 'E_STRAND_GRAPH_MISMATCH',
+          code: StrandError.E_STRAND_GRAPH_MISMATCH,
         });
       }
       return descriptor;
     } catch (err) {
       throw new StrandError(`Strand '${strandId}' is corrupt`, {
-        code: 'E_STRAND_CORRUPT',
+        code: StrandError.E_STRAND_CORRUPT,
         context: {
           graphName: this._graph._graphName,
           strandId,
@@ -264,7 +264,7 @@ export default class StrandDescriptorStore {
         throw new StrandError(
           `Strand '${braidedStrandId}' cannot be braided onto '${target.strandId}' because their pinned base observations differ`,
           {
-            code: 'E_STRAND_COORDINATE_INVALID',
+            code: StrandError.E_STRAND_COORDINATE_INVALID,
             context: {
               strandId: target.strandId,
               braidedStrandId,
@@ -460,7 +460,7 @@ function persistedDescriptor(descriptor: StrandDescriptor): Omit<StrandDescripto
 function requireStrandRef(strandRef: string): void {
   if (typeof strandRef !== 'string' || strandRef.length === 0) {
     throw new StrandError('Strand id or name must be a non-empty string', {
-      code: 'E_STRAND_ID_INVALID',
+      code: StrandError.E_STRAND_ID_INVALID,
       context: { strandId: strandRef },
     });
   }

@@ -23,7 +23,7 @@ export function normalizeLamportCeiling(value: number | null | undefined): numbe
   if (value === undefined || value === null) { return null; }
   if (!Number.isInteger(value) || value < 0) {
     throw new StrandError('lamportCeiling must be a non-negative integer or null', {
-      code: 'E_STRAND_COORDINATE_INVALID',
+      code: StrandError.E_STRAND_COORDINATE_INVALID,
       context: { lamportCeiling: value },
     });
   }
@@ -35,13 +35,13 @@ export function normalizeLeaseExpiresAt(value: string | null | undefined): strin
   if (value === undefined || value === null) { return null; }
   if (typeof value !== 'string') {
     throw new StrandError('leaseExpiresAt must be a string', {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: { valueType: typeof value },
     });
   }
   if (!Number.isFinite(globalThis.Date.parse(value))) {
     throw new StrandError('leaseExpiresAt must be a valid ISO-8601 timestamp', {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: { leaseExpiresAt: value },
     });
   }
@@ -53,7 +53,7 @@ export function normalizeWritable(value: boolean | null | undefined): boolean | 
   if (value === undefined || value === null) { return null; }
   if (typeof value !== 'boolean') {
     throw new StrandError('writable must be boolean when provided', {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: { field: 'writable', valueType: typeof value },
     });
   }
@@ -68,7 +68,7 @@ export function resolveStrandId(strandId: string | undefined | null, random: Ran
       return strandId;
     } catch (err) {
       throw new StrandError(`Invalid strand id: ${(err instanceof Error) ? err.message : String(err)}`, {
-        code: 'E_STRAND_ID_INVALID',
+        code: StrandError.E_STRAND_ID_INVALID,
         context: { strandId },
       });
     }
@@ -130,7 +130,7 @@ export function normalizeBaseFrontier(
   }
   if (!isMap(frontier)) {
     throw new StrandError('baseFrontier must be a Map', {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: { field: 'baseFrontier' },
     });
   }
@@ -155,7 +155,7 @@ function normalizeBaseFrontierEntry(
     patchSha.length === 0
   ) {
     throw new StrandError('baseFrontier entries must be non-empty strings', {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: { field: 'baseFrontier' },
     });
   }
@@ -182,7 +182,7 @@ export function patchTouchesEntity(
 function rejectSelfBraid(id: string, selfStrandId: string): void {
   if (id === selfStrandId) {
     throw new StrandError('A strand cannot braid with itself', {
-      code: 'E_STRAND_BRAID_SELF',
+      code: StrandError.E_STRAND_BRAID_SELF,
       context: { strandId: selfStrandId },
     });
   }
@@ -211,7 +211,7 @@ export function normalizeBraidedStrandIds(ids: string[] | undefined, selfStrandI
 export function requireSameCreation<T extends { strandId: string; genesis: { name: string; occurrence: number } }>(existing: T, name: string): T {
   if (existing.genesis.name !== name) {
     throw new StrandError(`Creation token ${existing.genesis.occurrence} created strand '${existing.genesis.name}', not '${name}'`, {
-      code: 'E_STRAND_CREATION_TOKEN_MISMATCH',
+      code: StrandError.E_STRAND_CREATION_TOKEN_MISMATCH,
       context: { strandId: existing.strandId, occurrence: existing.genesis.occurrence, name },
     });
   }

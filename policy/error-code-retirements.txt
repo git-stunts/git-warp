@@ -1,0 +1,5 @@
+# Pinned error code values that left src/ on purpose (#265).
+# One line each: CODE, a space, then the issue or pull request and the reason.
+# Gate 4l refuses a pinned value that leaves policy/error-code-values.txt without a line here.
+E_OPTIC_CONE_OBSTRUCTED #1443: ConeObstructedError was deleted as unreachable (6716b62e5); main dropped it before this list reached main.
+E_WARP_WORLDLINE_FORK_BASIS_UNAVAILABLE #1547: unused fork-basis fallback deleted in #1337.

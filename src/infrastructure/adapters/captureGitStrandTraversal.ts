@@ -23,7 +23,7 @@ export default async function captureGitStrandTraversal(fields: {
   const refs = await history.readRefTargets(buildStrandPrefix(graph, strandId));
   const descriptorRef = buildStrandRef(graph, strandId);
   const revision = refs.get(descriptorRef);
-  if (revision === undefined) { throw new StrandError('The issued strand is unavailable', { code: 'E_STRAND_NOT_FOUND' }); }
+  if (revision === undefined) { throw new StrandError('The issued strand is unavailable', { code: StrandError.E_STRAND_NOT_FOUND }); }
   const owned = collectOwnedStrandWriters({ graph, strandId, refs });
   const metadata = await CapturedConeBasis.of(crypto, graph, {
     seedRevision, tips: new Map([...owned, [descriptorRef, revision]]),

@@ -107,7 +107,7 @@ function requireStringOrNull(value: RawValue, field: string): string | null {
   }
   if (typeof value !== 'string') {
     throw new StrandError(`${field} must be a string`, {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: { field, valueType: typeof value },
     });
   }
