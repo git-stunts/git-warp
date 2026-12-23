@@ -59,25 +59,35 @@ RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
   && ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
   # Needed on PATH for Deno npm lifecycle fallback builds (roaring/cbor-extract).
   && ln -sf /usr/local/lib/node_modules/npm/node_modules/node-gyp/bin/node-gyp.js /usr/local/bin/node-gyp
+# Run tests as non-root to mirror CI and catch permission issues. The test user
+# owns /app before any file arrives: each COPY below names it, and each RUN
+# after it runs as it. Do not go back to one recursive chown at the end: it
+# took 21 s and stored node_modules in a second image layer.
+# The user also owns Deno's global cache, so it can fetch npm packages at runtime.
 RUN useradd --create-home --shell /usr/sbin/nologin deno \
-  && mkdir -p /deno-dir
+  && mkdir -p /deno-dir /app \
+  && chown -R deno:deno /deno-dir \
+  && chown deno:deno /app
 WORKDIR /app
 ENV PUPPETEER_SKIP_DOWNLOAD=true
-COPY package*.json ./
-COPY scripts ./scripts
-COPY patches ./patches
+COPY --chown=deno:deno package*.json ./
+COPY --chown=deno:deno scripts ./scripts
+COPY --chown=deno:deno patches ./patches
+USER deno
 RUN npm ci
-COPY . .
+COPY --chown=deno:deno . .
 # Init a git repo so plumbing operations work inside the container.
 RUN git init -q \
   && git config user.email "container@git-warp.local" \
   && git config user.name "Git Warp Container" \
   && git add -A \
   && git commit --allow-empty -m "seed git-warp" >/dev/null
-# Run tests as non-root to mirror CI and catch permission issues.
-# Also chown Deno's global cache so the deno user can fetch npm packages at runtime.
-RUN chown -R deno:deno /app /deno-dir
-USER deno
+# Ownership invariant: the test user and its group own every path under /app.
+# A step that writes there as another user fails the build here, with the first
+# such path named. A find failure fails the build instead of reading as "none".
+RUN foreign="$(find /app '(' ! -user deno -o ! -group deno ')' -print -quit)" \
+  && if [ -n "$foreign" ]; then printf '[ownership] not owned by deno: %s\n' "$foreign" >&2; exit 1; fi \
+  && echo "[ownership] verified: deno owns every path under /app"
 ENV GIT_STUNTS_DOCKER=1
 ENV DENO_ALLOW_SCRIPTS=${DENO_ALLOW_SCRIPTS}
 CMD ["sh", "-lc", "deno test --no-check --unstable-node-globals --allow-all --allow-scripts=${DENO_ALLOW_SCRIPTS} --node-modules-dir=manual test/runtime/deno/"]
