@@ -6,6 +6,7 @@ import { createVitest, parseCLI, type CliOptions, type TestSpecification, type V
 import { coverageRunCompleted } from './coverage-ratchet.ts';
 import { applyLineRatchet } from './coverage-runner/ApplyLineRatchet.ts';
 import CoverageShardBlobs, { COVERAGE_SHARD_DIRECTORY } from './coverage-runner/CoverageShardBlobs.ts';
+import { COVERAGE_TEST_WEIGHTS, DEFAULT_COVERAGE_WEIGHT } from './test-shards/CoverageTestWeights.ts';
 import PlannedShard from './test-shards/PlannedShard.ts';
 import ShardSelection from './test-shards/ShardSelection.ts';
 
@@ -74,7 +75,8 @@ async function runShard(selection: ShardSelection, args: readonly string[]): Pro
   logWorkers();
   try {
     const shard = PlannedShard.select(await vitest.getRelevantTestSpecifications(filter), {
-      root: vitest.config.root, selection, workersPerShard: INSTRUMENTED_WORKERS, weights: new Map(), defaultWeight: 1,
+      root: vitest.config.root, selection, workersPerShard: INSTRUMENTED_WORKERS,
+      weights: COVERAGE_TEST_WEIGHTS, defaultWeight: DEFAULT_COVERAGE_WEIGHT,
     });
     const result = await vitest.start([...shard.moduleIds]);
     if (!await runSucceeded(vitest, shard.specifications, result)) {

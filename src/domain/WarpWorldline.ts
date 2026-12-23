@@ -65,7 +65,6 @@ type PatchDraftWithEvidence = (
 type PreviewDraftJoin = (name: string) => Promise<readonly string[]>;
 type RuntimeGraph = Awaited<ReturnType<typeof openRuntimeHostProduct>>;
 type PrepareOpticBasis = () => Promise<WarpWorldlineOpticBasis>;
-type PrepareForkOpticBasis = () => Promise<WarpWorldlineOpticBasis>;
 type DraftWorldlineOptions = Pick<
   WarpWorldlineConstructionOptions,
   | 'createDraft'
@@ -99,7 +98,6 @@ type WarpWorldlineConstructionOptions = {
   readonly previewDraftJoin?: PreviewDraftJoin;
   readonly prepareStrandOptic?: PrepareStrandOptic;
   readonly prepareOpticBasis?: PrepareOpticBasis;
-  readonly prepareForkOpticBasis?: PrepareForkOpticBasis;
   readonly getFrontier?: GetFrontier;
   readonly readOpticBasis?: ReadOpticBasis;
   readonly readCapabilities?: ReadCapabilities;
@@ -121,7 +119,6 @@ export default class WarpWorldline {
   private readonly _previewDraftJoin: PreviewDraftJoin | null;
   private readonly _prepareStrandOptic: PrepareStrandOptic | null;
   private readonly _prepareOpticBasis: PrepareOpticBasis | null;
-  private readonly _prepareForkOpticBasis: PrepareForkOpticBasis | null;
   private readonly _getFrontier: GetFrontier | null;
   private readonly _readOpticBasis: ReadOpticBasis | null;
   private readonly _readCapabilities: ReadCapabilities;
@@ -144,7 +141,6 @@ export default class WarpWorldline {
     this._previewDraftJoin = optionalPort(options.previewDraftJoin);
     this._prepareStrandOptic = optionalPort(options.prepareStrandOptic);
     this._prepareOpticBasis = optionalPort(options.prepareOpticBasis);
-    this._prepareForkOpticBasis = optionalPort(options.prepareForkOpticBasis);
     this._getFrontier = optionalPort(options.getFrontier);
     this._readOpticBasis = optionalPort(options.readOpticBasis);
     this._readCapabilities = options.readCapabilities ?? createBoundedMemoryCapabilityReport;
@@ -292,16 +288,6 @@ export default class WarpWorldline {
     return await this._prepareOpticBasis();
   }
 
-  async prepareForkOpticBasis(): Promise<WarpWorldlineOpticBasis> {
-    if (this._prepareForkOpticBasis === null) {
-      throw new WarpError(
-        'WarpWorldline was not opened with fork coordinate support',
-        'E_WARP_WORLDLINE_FORK_BASIS_UNAVAILABLE',
-      );
-    }
-    return await this._prepareForkOpticBasis();
-  }
-
   async coordinate(): Promise<WarpWorldlineCoordinate> {
     if (this._getFrontier === null || this._readOpticBasis === null) {
       throw new WarpError(
@@ -368,8 +354,6 @@ function createWarpWorldline(worldlineName: string, graph: RuntimeGraph): WarpWo
     ...draftWorldlineOptions(graph),
     createWorldline: (worldlineOptions) => graph.worldline(worldlineOptions),
     prepareOpticBasis,
-    prepareForkOpticBasis: async () =>
-      await prepareForkOpticBasis(graph, prepareOpticBasis),
     getFrontier: async () => await graph.getFrontier(),
     readOpticBasis: () => preparedOpticBasis,
     admitIntent: async (descriptor) => await graph.admitIntent(descriptor),
@@ -380,22 +364,6 @@ function createWarpWorldline(worldlineName: string, graph: RuntimeGraph): WarpWo
   });
   bindContentReadRuntime(worldline, { refs: graph._persistence, journal: graph._patchJournal });
   return worldline;
-}
-
-async function prepareForkOpticBasis(
-  graph: RuntimeGraph,
-  prepare: PrepareOpticBasis,
-): Promise<WarpWorldlineOpticBasis> {
-  try {
-    return await prepare();
-  } catch (error) {
-    if (!(error instanceof QueryError) || error.code !== 'E_OPTIC_NO_BOUNDED_BASIS') {
-      throw error;
-    }
-  }
-  await graph.materialize();
-  await graph.createCheckpoint();
-  return await prepare();
 }
 
 function draftWorldlineOptions(graph: RuntimeGraph): DraftWorldlineOptions {

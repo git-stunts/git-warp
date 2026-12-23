@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+
+import { COVERAGE_TEST_WEIGHTS } from '../../../scripts/test-shards/CoverageTestWeights.ts';
 
 // Oracle: git-stunts/git-warp#1327. CI runs the coverage suite as shards and merges their
 // blob reports in coverage-threshold. The merged report must equal a single-job report of
@@ -165,6 +167,25 @@ describe('sharded coverage runs', () => {
 
     expect(failing.status).toBe(1);
     expect(failing.output).toContain('coverage-tests: shard 2/2 incomplete or failed');
+  }, CASE_TIMEOUT);
+
+  // Oracle: scripts/test-shards/CoverageTestWeights.ts. The runner plans the shards from the
+  // measured file weights, so the slowest file of the table gets a shard to itself beside
+  // three files of the default weight. In path order each shard would run 2 of the 4 files.
+  it('plans the shards from the measured file weights', () => {
+    const root = fixture();
+    const [slowest] = [...COVERAGE_TEST_WEIGHTS.entries()]
+      .filter(([path]) => path.startsWith('test/unit/'))
+      .sort(([, a], [, b]) => b - a)
+      .map(([path]) => join(root, path));
+    if (slowest === undefined) throw new Error('the coverage weight table names no unit test file');
+    mkdirSync(dirname(slowest), { recursive: true });
+    writeFileSync(slowest, testOf('four').replace('../../src/value.ts', relative(dirname(slowest), join(root, 'src/value.ts'))));
+
+    const first = run(root, 'shard', '1/2');
+
+    expect(first.status, first.output).toBe(0);
+    expect(first.output).toContain('shard 1/2 complete (1 of 4 files); zero errors; blob coverage-shards/blob-1-2.json');
   }, CASE_TIMEOUT);
 
   it('refuses an invalid shard or merge argument', () => {
