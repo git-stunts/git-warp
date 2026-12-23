@@ -134,7 +134,7 @@ function continuationOf(receipt: OpticReceipt): PageContinuation {
 }
 
 const NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
-const CAPTURE_UNAVAILABLE = 'captured-traversal-basis-unavailable';
+const CAPTURE_UNAVAILABLE = 'captured-traversal-unavailable';
 const CAPABILITY_UNAVAILABLE = 'access-denied: positive-depth traversal is unavailable';
 
 describe('Shipped traversal noninterference', () => {

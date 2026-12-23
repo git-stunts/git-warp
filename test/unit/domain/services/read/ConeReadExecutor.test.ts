@@ -494,7 +494,7 @@ describe('ConeReadExecutor', () => {
     expect(receipt.cause).toBe('access-denied: the access boundary gave no grant');
   });
 
-  it('reports failed with repair hints when cone basis is obstructed', async () => {
+  it('reports a failed read without prescribing storage repairs when writer history diverges', async () => {
     const { feed, executor } = createFixture(grant);
     feed.append('alice', [new NodeAdd('item-1', new Dot('alice', 1))]);
     feed.diverged.add('alice');
@@ -509,7 +509,7 @@ describe('ConeReadExecutor', () => {
     const receipt = await observation.receipt;
     expect(receipt).toBeInstanceOf(FailedObservationReceipt);
     expect(receipt.cause).toBe('cone_writer_diverged');
-    expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.length : 0).toBeGreaterThan(0);
+    expect(receipt instanceof FailedObservationReceipt && receipt.repairHints).toEqual([]);
   });
 
   it('answers node presence question for an alive node and dead node', async () => {
