@@ -113,6 +113,8 @@ A stable SemVer release publishes to `latest` **only when it is at or above the 
 | package not yet published               | `latest`            |
 | registry unreadable                     | **release refuses** |
 
+The GitHub release follows the npm dist-tag. The `github_release` job creates a `maintenance-vX` release, and any other release whose dist-tag is not `latest`, with `--latest=false`, so a maintenance release does not take GitHub's Latest badge. A stable release on the `latest` dist-tag is created with `--latest`. A rerun that edits an existing release does not change the badge. `test/unit/scripts/release-latest-badge.test.ts` runs the step with a stub `gh` and checks these flags.
+
 The maintenance tag is `maintenance-v16`, not `v16` or `16.x`. Both of those parse as the semver range `>=16.0.0 <17.0.0-0`, so `npm install …@v16` would resolve as a range and shadow the dist-tag instead of reading it.
 
 The release refuses rather than guessing when the registry cannot be read. Defaulting to `latest` mispublishes a back-release; defaulting to a maintenance tag silently fails to promote a real one. Neither is recoverable once published, and a failed release is cheap by comparison. A genuine first publish is distinguished by `E404`, where there is nothing to demote.
