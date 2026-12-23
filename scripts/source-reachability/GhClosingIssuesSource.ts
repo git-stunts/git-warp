@@ -35,7 +35,7 @@ const mergeQueueSchema = z.object({ data: z.object({ repository: z.object({ merg
   totalCount: z.number(),
   nodes: z.array(z.object({
     position: z.number(),
-    headCommit: z.object({ oid: z.string() }),
+    headCommit: z.object({ oid: z.string() }).nullable(),
     pullRequest: z.object({ closingIssuesReferences: referencesSchema }),
   })),
 }) }) }) }) });
@@ -69,7 +69,7 @@ export default class GhClosingIssuesSource implements ClosingIssuesSource {
     if (answer instanceof ClosingIssuesLookupFailure) return answer;
     const { entries } = answer.data.repository.mergeQueue;
     if (entries.totalCount > entries.nodes.length) return new ClosingIssuesLookupFailure('more merge queue entries than one page');
-    const head = entries.nodes.find((entry) => entry.headCommit.oid === change.headSha);
+    const head = entries.nodes.find((entry) => entry.headCommit?.oid === change.headSha);
     if (head === undefined) return new ClosingIssuesLookupFailure(`merge group head ${change.headSha} is not in the merge queue`);
     return closingIssuesOf(entries.nodes
       .filter((entry) => entry.position <= head.position)
