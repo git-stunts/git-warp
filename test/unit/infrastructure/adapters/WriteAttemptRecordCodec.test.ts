@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import EdgeRaceElement from '../../../../src/domain/api/EdgeRaceElement.ts';
+import NodeRaceElement from '../../../../src/domain/api/NodeRaceElement.ts';
 import WriteOccurrence from '../../../../src/domain/api/WriteOccurrence.ts';
 import WriteRace from '../../../../src/domain/api/WriteRace.ts';
 import ObservationAttemptId from '../../../../src/domain/services/custody/ObservationAttemptId.ts';
@@ -35,8 +37,10 @@ function preparationOf(writePremise: ObservationWritePremise | null): Observatio
 
 const PREPARATION = preparationOf(new ObservationWritePremise({ intents: DIGEST, writerId: 'alice', predecessor: null }));
 const RACE = new WriteRace({ kind: 'register', subject: 'doc', key: 'title', writers: ['bob'], overflow: 0, causality: 'observed' });
+const NODE_RACE = new WriteRace({ kind: 'lifecycle', subject: 'a>b:l', key: null, element: new NodeRaceElement('a>b:l'), writers: ['bob'], overflow: 0, causality: 'observed' });
+const EDGE_RACE = new WriteRace({ kind: 'lifecycle', subject: 'a>b:l', key: null, element: new EdgeRaceElement({ from: 'a', to: 'b', label: 'l' }), writers: ['bob'], overflow: 0, causality: 'observed' });
 const RECORD = new WriteAttemptRecord({
-  preparation: PREPARATION, admission: 'plural', races: [RACE], occurrences: [new WriteOccurrence(0, 'doc')], savedAt: 5,
+  preparation: PREPARATION, admission: 'plural', races: [RACE, NODE_RACE, EDGE_RACE], occurrences: [new WriteOccurrence(0, 'doc')], savedAt: 5,
 });
 
 /** A layout-3 blob as a build of this layout writes it, with `outcome` stored as given. */
@@ -85,6 +89,18 @@ describe('the write attempt record codec refuses what the domain will not hold (
   it('reads a record whose preparation does not decode, or names no write premise, as no record', () => {
     expect(records.decode(layout3(null, Uint8Array.of(1, 2, 3)))).toBeNull();
     expect(records.decode(layout3(null, custodyCodec.encodePreparation(preparationOf(null))))).toBeNull();
+  });
+
+  it.each([
+    ['missing element', ['lifecycle', 'doc', null, ['bob'], 0, 'observed']],
+    ['unknown element tag', ['lifecycle', 'doc', null, ['graph', 'doc'], ['bob'], 0, 'observed']],
+    ['empty node element subject', ['lifecycle', 'doc', null, ['node', ''], ['bob'], 0, 'observed']],
+  ])('refuses a stored lifecycle race with %s (#1096)', (_name, badRace) => {
+    const bytes = codec.encode({
+      version: 3, preparation: custodyCodec.encodePreparation(PREPARATION), admission: 'plural',
+      races: [badRace], occurrences: [], savedAt: 1, reported: false, commit: null, sequence: null, outcome: null,
+    });
+    expect(records.decode(bytes)).toBeNull();
   });
 
   it('lets a failure that is not a domain refusal pass through', () => {
