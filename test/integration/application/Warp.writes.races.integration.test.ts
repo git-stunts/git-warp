@@ -3,6 +3,7 @@ import { intent } from '../../../advanced.ts';
 import { execFileSync } from 'node:child_process';
 import { UnretainedWriteReceipt, type RetainedWriteReceipt, type Warp } from '../../../index.ts';
 import type WriteRace from '../../../src/domain/api/WriteRace.ts';
+import NodeRaceElement from '../../../src/domain/api/NodeRaceElement.ts';
 import WarpError from '../../../src/domain/errors/WarpError.ts';
 import ObservationCoordinate from '../../../src/domain/services/custody/ObservationCoordinate.ts';
 import ObservationReceiptCore from '../../../src/domain/services/custody/ObservationReceiptCore.ts';
@@ -21,8 +22,13 @@ afterEach(async () => {
 });
 
 function wire(race: WriteRace) {
-  const { kind, subject, key, writers, overflow, causality } = race;
-  return { kind, subject, key, writers: [...writers], overflow, causality };
+  const { kind, subject, key, element, writers, overflow, causality } = race;
+  const wiredElement = element === null
+    ? null
+    : element instanceof NodeRaceElement
+      ? { kind: 'node', subject: element.subject }
+      : { kind: 'edge', from: element.from, to: element.to, label: element.label };
+  return { kind, subject, key, element: wiredElement, writers: [...writers], overflow, causality };
 }
 
 /** The races bound in a retained receipt's canonical core, read back from custody. */
@@ -51,9 +57,9 @@ function settleUnavailable(custody: ObservationCustodyPort): ObservationCustodyP
 }
 
 /** `underdetermined`: the rival writes through the legacy patch path (see `unseen`), which records no causality. */
-const BOB_TITLE = { kind: 'register', subject: 'doc', key: 'title', writers: ['bob'], overflow: 0, causality: 'underdetermined' };
+const BOB_TITLE = { kind: 'register', subject: 'doc', key: 'title', element: null, writers: ['bob'], overflow: 0, causality: 'underdetermined' };
 const CAROL_TITLE = { ...BOB_TITLE, writers: ['carol'] };
-const BOB_REMOVED = { kind: 'lifecycle', subject: 'doc', key: null, writers: ['bob'], overflow: 0, causality: 'underdetermined' };
+const BOB_REMOVED = { kind: 'lifecycle', subject: 'doc', key: null, element: { kind: 'node', subject: 'doc' }, writers: ['bob'], overflow: 0, causality: 'underdetermined' };
 
 describe('a retained write keeps the races it was admitted with', () => {
   it('binds the exact race of two writers on one property in its core (golden)', async () => {
@@ -194,7 +200,7 @@ describe('races under randomized interleavings', () => {
   function expectedRaces(unobserved: ReadonlyMap<string, ReadonlySet<string>>, keys: readonly string[]) {
     return [...keys].sort().flatMap((key) => {
       const writers = [...(unobserved.get(key) ?? [])].sort();
-      return writers.length === 0 ? [] : [{ kind: 'register', subject: 'doc', key, writers, overflow: 0, causality: 'underdetermined' }];
+      return writers.length === 0 ? [] : [{ kind: 'register', subject: 'doc', key, element: null, writers, overflow: 0, causality: 'underdetermined' }];
     });
   }
 

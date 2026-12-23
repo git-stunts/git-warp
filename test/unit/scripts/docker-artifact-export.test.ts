@@ -57,9 +57,7 @@ case "$1" in
         readlink "$GIT_WARP_DOCKER_CONTEXT/source-link.ts" > "$TRACE.link"
       fi
     fi
-    if [[ "$*" == *" down "* ]]; then
-      [[ "$*" == *"--rmi local"* ]]
-    fi
+    if [[ "$*" == *" down "* ]]; then echo "$*" > "$TRACE.down"; fi
     echo fixture-container
     ;;
   exec)
@@ -100,7 +98,8 @@ esac
 }
 
 function run(input: ReturnType<typeof fixture>, entries: string[], status = 0,
-  options = { updateRatchet: false, sourceHistory: false, concurrentEdit: false, signal: false }) {
+  options = { updateRatchet: false, sourceHistory: false, concurrentEdit: false, signal: false },
+  runner: Readonly<Record<string, string>> = {}) {
   return spawnSync(shell, [join(input.root, 'scripts/RunDockerTestContainer.sh'),
     options.sourceHistory ? '1' : '0', options.updateRatchet ? '1' : '0',
     String(entries.length + 1), 'none', ...entries, '--', 'fixture-command'], {
@@ -108,8 +107,13 @@ function run(input: ReturnType<typeof fixture>, entries: string[], status = 0,
     env: { PATH: [input.commands, dirname(process.execPath), dirname(shell)].join(delimiter),
       ROOT: input.root, COPIED: input.copied, TRACE: join(input.directory, 'trace'),
       EXEC_STATUS: String(status), CHANGE_HOST_CONFIG: options.concurrentEdit ? '1' : '0',
-      SIGNAL: options.signal ? '1' : '0' },
+      SIGNAL: options.signal ? '1' : '0', ...runner },
   });
+}
+
+/** Runs the cached CI path (Docker Compose) as a runner of `environment` would. */
+function runCachedCiPath(input: ReturnType<typeof fixture>, environment: string) {
+  return run(input, [], 0, undefined, { GIT_WARP_DOCKER_GHA_CACHE: '1', RUNNER_ENVIRONMENT: environment });
 }
 
 afterEach(() => {
@@ -253,6 +257,28 @@ exit 73
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(143);
     expect(readFileSync(join(input.root, 'coverage/report.txt'), 'utf8')).toBe('coverage evidence\n');
+    expect(existsSync(join(input.copied, 'removed'))).toBe(true);
+  });
+
+  // Oracle: job test-convergence of CI run 50985861591. After a 16 s test, `compose down
+  // --rmi local` took 10.8 s to remove the 3 GB test image, on a runner that GitHub deletes
+  // when the job ends. A CI run makes that call 12 times. A runner that outlives its job
+  // still needs the removal, so only `RUNNER_ENVIRONMENT=github-hosted` skips it.
+  it('leaves the test image to a GitHub-hosted runner, which dies with its job', () => {
+    const input = fixture();
+    const result = runCachedCiPath(input, 'github-hosted');
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(readFileSync(join(input.directory, 'trace.down'), 'utf8')).toMatch(/ down --timeout 10\n$/u);
+    expect(existsSync(join(input.copied, 'removed'))).toBe(true);
+  });
+
+  it.each(['self-hosted', ''])('removes the test image on a runner that outlives its job (%j)', (environment) => {
+    const input = fixture();
+    const result = runCachedCiPath(input, environment);
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(readFileSync(join(input.directory, 'trace.down'), 'utf8')).toMatch(/ down --timeout 10 --rmi local\n$/u);
     expect(existsSync(join(input.copied, 'removed'))).toBe(true);
   });
 
