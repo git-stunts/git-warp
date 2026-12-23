@@ -13,7 +13,7 @@ import type {
   NodeInfo,
   PingResult,
 } from '../../ports/CommitPort.ts';
-import type { ListRefsOptions } from '../../ports/RefPort.ts';
+import type { ListRefsOptions, RefTargetsOptions } from '../../ports/RefPort.ts';
 import type TreeEntryLimit from '../../domain/tree/TreeEntryLimit.ts';
 import type TreeEntryPath from '../../domain/tree/TreeEntryPath.ts';
 import type TreeEntryPrefixBatch from '../../domain/tree/TreeEntryPrefixBatch.ts';
@@ -22,7 +22,7 @@ import AdapterValidationError from '../../domain/errors/AdapterValidationError.t
 import GraphPersistencePort from '../../ports/GraphPersistencePort.ts';
 import { buildLogArgs } from './GitLogArgs.ts';
 import GitCasGraphReaderAdapter from './GitCasGraphReaderAdapter.ts';
-import decodeGitCommitNodeInfo from './GitCommitNodeInfoDecoder.ts';
+import { readGitCommitNodeInfo, readGitCommitNodeInfos } from './GitCommitNodeInfoRead.ts';
 import GitRecursiveTreeOidReaderAdapter from './GitRecursiveTreeOidReaderAdapter.ts';
 import AlfredOperationPolicyAdapter from './AlfredOperationPolicyAdapter.ts';
 import WarpStream from '../../domain/stream/WarpStream.ts';
@@ -188,16 +188,12 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
   }
 
   async getNodeInfo(sha: string): Promise<NodeInfo> {
-    validateOid(sha);
-    const format = '%H%x00%an <%ae>%x00%aI%x00%P%x00%B';
-    let output: string;
-    try {
-      output = await this._executeWithRetry({ args: ['show', '-s', `--format=${format}`, sha] });
-    } catch (raw) {
-      throw wrapGitError(toGitError(raw), { oid: sha });
-    }
+    return await readGitCommitNodeInfo((options) => this._executeWithRetry(options), sha);
+  }
 
-    return decodeGitCommitNodeInfo(output, sha);
+  /** The metadata of every commit named, from one `git log`; rejects unless every id is answered (#1228). */
+  async getNodeInfos(shas: readonly string[]): Promise<ReadonlyMap<string, NodeInfo>> {
+    return await readGitCommitNodeInfos((options) => this._executeWithRetry(options), shas);
   }
 
   async getCommitTree(sha: string): Promise<string> {
@@ -420,7 +416,7 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
   /** Every ref under `prefix` with the object it points at, from one `for-each-ref`, optionally bounded (#1484). */
   async readRefTargets(
     prefix: string,
-    options?: Readonly<{ readonly maxEntries?: number }>,
+    options?: RefTargetsOptions,
   ): Promise<ReadonlyMap<string, string>> {
     validateRef(prefix);
     const maxEntries = validateRefListingMaxEntries(options?.maxEntries);

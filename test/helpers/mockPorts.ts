@@ -11,6 +11,8 @@ import type CodecValue from '../../src/domain/types/codec/CodecValue.ts';
 import CodecPort from '../../src/ports/CodecPort.ts';
 import type { CommitLogChunk } from '../../src/ports/CommitPort.ts';
 import type WarpKernelPort from '../../src/ports/WarpKernelPort.ts';
+import listedRefTargets from './listedRefTargets.ts';
+import nodeInfosOf from './nodeInfosOf.ts';
 
 // ---------------------------------------------------------------------------
 // Mock Persistence (WarpKernelPort surface)
@@ -24,7 +26,7 @@ const MOCK_OID = 'a'.repeat(40);
 
 export function createMockPersistence(overrides: Partial<MockPersistence> = {}): MockPersistence {
   const refs = new Map<string, string>();
-  return {
+  const persistence: MockPersistence = {
     readRef: vi.fn<WarpKernelPort['readRef']>(async (ref) => refs.get(ref) ?? null),
     updateRef: vi.fn<WarpKernelPort['updateRef']>(async (ref, oid) => {
       refs.set(ref, oid);
@@ -33,6 +35,11 @@ export function createMockPersistence(overrides: Partial<MockPersistence> = {}):
       refs.delete(ref);
     }),
     listRefs: vi.fn<WarpKernelPort['listRefs']>().mockResolvedValue([]),
+    // The one listing answers what this double's own `listRefs` and `readRef` answer, so a test
+    // that scripts those two also scripts this read.
+    readRefTargets: vi.fn<WarpKernelPort['readRefTargets']>(
+      async (prefix, options) => await listedRefTargets(persistence, prefix, options),
+    ),
     compareAndSwapRef: vi.fn<WarpKernelPort['compareAndSwapRef']>(async (ref, newOid, expectedOid) => {
       const actualOid = refs.get(ref) ?? null;
       if (actualOid !== expectedOid) {
@@ -49,6 +56,9 @@ export function createMockPersistence(overrides: Partial<MockPersistence> = {}):
       date: '',
       parents: [],
     }),
+    // The batched read answers what this double's own `getNodeInfo` answers for each id, so a
+    // test that scripts that read also scripts this one.
+    getNodeInfos: vi.fn<WarpKernelPort['getNodeInfos']>(async (shas) => await nodeInfosOf(persistence, shas)),
     logNodes: vi.fn<WarpKernelPort['logNodes']>().mockResolvedValue(''),
     logNodesStream: vi.fn<WarpKernelPort['logNodesStream']>()
       .mockResolvedValue(WarpStream.from<CommitLogChunk>([])),
@@ -57,6 +67,7 @@ export function createMockPersistence(overrides: Partial<MockPersistence> = {}):
     ping: vi.fn<WarpKernelPort['ping']>().mockResolvedValue({ ok: true, latencyMs: 0 }),
     ...overrides,
   };
+  return persistence;
 }
 
 // ---------------------------------------------------------------------------

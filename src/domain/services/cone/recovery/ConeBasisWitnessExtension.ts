@@ -1,10 +1,4 @@
-import type PatchEntry from '../../../artifacts/PatchEntry.ts';
-import VersionVector from '../../../crdt/VersionVector.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
-import EdgeAdd from '../../../types/ops/EdgeAdd.ts';
-import NodeAdd from '../../../types/ops/NodeAdd.ts';
-import ReferenceAttach from '../../../types/ops/ReferenceAttach.ts';
-import type { PatchOp } from '../../../types/ops/unions.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import ConeBasisWitness from '../ConeBasisWitness.ts';
 import ConeFrontier from '../ConeFrontier.ts';
@@ -20,10 +14,11 @@ import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
 } from './ConeDotPageUnavailableObstruction.ts';
 import ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
+import PatchWitnessFacts, { type PatchWitnessSource } from './PatchWitnessFacts.ts';
 
 /** Input for incrementally extending a persisted `ConeBasisWitness` over delta patches (#1501). */
 export type ConeBasisWitnessExtendArgs = Readonly<{
-  readonly entries: readonly PatchEntry[];
+  readonly entries: readonly PatchWitnessSource[];
   readonly frontier: ConeFrontier;
   readonly root: ConeRoot;
   readonly store: ConeRecordStorePort;
@@ -80,7 +75,7 @@ export function reconstructCausalClosure(
 
 /** Input for extending an existing `CausalClosureWitness` with on-demand legacy base watermark inspection (#1501). */
 export type ExtendCausalClosureArgs = Readonly<{
-  readonly entries: readonly PatchEntry[];
+  readonly entries: readonly PatchWitnessSource[];
   readonly frontier: ConeFrontier;
   readonly root: ConeRoot;
   readonly baseFrontier?: ConeFrontier;
@@ -181,10 +176,11 @@ async function inspectLegacyBaseWatermarks(
 ): Promise<BaseClockInspectionResult | ConeObstruction | null> {
   const { baseFrontier, legacyClockContext } = args;
   if (baseFrontier === undefined || legacyClockContext === undefined) { return null; }
-  const legacyEntries = args.entries.filter((entry) => entry.patch.observedFrontier === undefined);
+  const facts = args.entries.map((entry) => PatchWitnessFacts.from(entry));
+  const legacyEntries = facts.filter((entry) => entry.isLegacy);
   if (legacyEntries.length === 0) { return null; }
-  const deltaClocks = collectDeltaSelfClocks(args.entries);
-  const deltaLamports = collectDeltaSelfLamports(args.entries);
+  const deltaClocks = collectDeltaSelfClocks(facts);
+  const deltaLamports = collectDeltaSelfLamports(facts);
   const coveredClocks = mergeMaxCounters(prevClosure.witnessedClockCounters, deltaClocks);
   const coveredLamports = mergeLamportSets(prevClosure.witnessedLamports, deltaLamports);
   if (!hasUncoveredLegacyBaseCounter(legacyEntries, baseFrontier, { coveredClocks, deltaLamports: coveredLamports })) {
@@ -201,7 +197,7 @@ async function inspectLegacyBaseWatermarks(
 }
 
 function hasUncoveredLegacyBaseCounter(
-  legacyEntries: readonly PatchEntry[],
+  legacyEntries: readonly PatchWitnessFacts[],
   baseFrontier: ConeFrontier,
   covered: CoveredDeltaClocks,
 ): boolean {
@@ -209,11 +205,11 @@ function hasUncoveredLegacyBaseCounter(
 }
 
 function entryHasUncoveredLegacyCounter(
-  entry: PatchEntry,
+  entry: PatchWitnessFacts,
   baseFrontier: ConeFrontier,
   covered: CoveredDeltaClocks,
 ): boolean {
-  for (const [writer, counter] of VersionVector.from(entry.patch.context).entries()) {
+  for (const [writer, counter] of entry.context) {
     if (isUncoveredLegacyCounter(writer, counter, { baseFrontier, covered })) {
       return true;
     }
@@ -233,11 +229,11 @@ function isUncoveredLegacyCounter(
   return counter > knownClock && state.covered.deltaLamports.get(writer)?.has(counter) !== true;
 }
 
-function collectDeltaSelfClocks(entries: readonly PatchEntry[]): Map<string, number> {
+function collectDeltaSelfClocks(entries: readonly PatchWitnessFacts[]): Map<string, number> {
   const clocks = new Map<string, number>();
   for (const entry of entries) {
-    const { writer } = entry.patch;
-    const current = selfClockOfEntry(entry, writer);
+    const { writer } = entry;
+    const current = entry.selfClock();
     if (current > (clocks.get(writer) ?? 0)) {
       clocks.set(writer, current);
     }
@@ -245,32 +241,14 @@ function collectDeltaSelfClocks(entries: readonly PatchEntry[]): Map<string, num
   return clocks;
 }
 
-function selfClockOfEntry(entry: PatchEntry, writer: string): number {
-  let maxClock = VersionVector.from(entry.patch.context).get(writer) ?? 0;
-  for (const op of entry.patch.ops) {
-    maxClock = Math.max(maxClock, opMintedSelfClock(op, writer));
-  }
-  return maxClock;
-}
-
-function opMintedSelfClock(op: PatchOp, writer: string): number {
-  if (op instanceof NodeAdd || op instanceof EdgeAdd) {
-    return op.dot.writerId === writer ? op.dot.counter : 0;
-  }
-  if (op instanceof ReferenceAttach) {
-    return op.dots.reduce((best, dot) => (dot.writerId === writer ? Math.max(best, dot.counter) : best), 0);
-  }
-  return 0;
-}
-
-function collectDeltaSelfLamports(entries: readonly PatchEntry[]): Map<string, Set<number>> {
+function collectDeltaSelfLamports(entries: readonly PatchWitnessFacts[]): Map<string, Set<number>> {
   const lamports = new Map<string, Set<number>>();
   for (const entry of entries) {
-    const existing = lamports.get(entry.patch.writer);
+    const existing = lamports.get(entry.writer);
     if (existing !== undefined) {
-      existing.add(entry.patch.lamport);
+      existing.add(entry.lamport);
     } else {
-      lamports.set(entry.patch.writer, new Set([entry.patch.lamport]));
+      lamports.set(entry.writer, new Set([entry.lamport]));
     }
   }
   return lamports;

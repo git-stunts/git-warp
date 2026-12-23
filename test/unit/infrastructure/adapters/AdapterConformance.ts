@@ -77,6 +77,29 @@ export function describeAdapterConformance(name, factory) {
         expect(info.parents).toContain(parent);
       });
 
+      it('getNodeInfos answers what getNodeInfo answers for each commit named, and once for a commit named twice (#1228)', async () => {
+        const root = await adapter.commitNode({ message: 'root msg' });
+        const side = await adapter.commitNode({ message: 'side msg\n\nwith a body\n\nKey: value', parents: [root] });
+        const merge = await adapter.commitNode({ message: 'merge msg', parents: [root, side] });
+
+        const infos = await adapter.getNodeInfos([merge, root, side, root]);
+
+        expect([...infos.keys()].sort()).toEqual([merge, root, side].sort());
+        for (const sha of [root, side, merge]) {
+          expect(infos.get(sha)).toEqual(await adapter.getNodeInfo(sha));
+        }
+        expect(infos.get(merge).parents).toEqual([root, side]);
+      });
+
+      it('getNodeInfos answers an empty map for no commit, and rejects when one id names no commit', async () => {
+        const sha = await adapter.commitNode({ message: 'known' });
+        const fakeSha = 'dead' + '0'.repeat(36);
+
+        await expect(adapter.getNodeInfos([])).resolves.toEqual(new Map());
+        await expect(adapter.getNodeInfos([sha, fakeSha])).rejects.toThrow();
+        await expect(adapter.getNodeInfos([sha])).resolves.toEqual(new Map([[sha, await adapter.getNodeInfo(sha)]]));
+      });
+
       it('nodeExists returns true for existing commit', async () => {
         const sha = await adapter.commitNode({ message: 'exists' });
         expect(await adapter.nodeExists(sha)).toBe(true);
@@ -290,6 +313,36 @@ export function describeAdapterConformance(name, factory) {
         expect(g1Refs).toContain('refs/warp/g1/writers/alice');
         expect(g1Refs).toContain('refs/warp/g1/writers/bob');
         expect(g1Refs).not.toContain('refs/warp/g2/writers/carol');
+      });
+
+      it('readRefTargets answers the target of every ref under a prefix, as listRefs and readRef do', async () => {
+        const first = await adapter.commitNode({ message: 'first tip' });
+        const second = await adapter.commitNode({ message: 'second tip' });
+        await adapter.updateRef('refs/warp/g1/writers/alice', first);
+        await adapter.updateRef('refs/warp/g1/writers/bob', second);
+        await adapter.updateRef('refs/warp/g2/writers/carol', first);
+
+        const targets = await adapter.readRefTargets('refs/warp/g1/writers/');
+
+        expect(targets).toEqual(new Map([
+          ['refs/warp/g1/writers/alice', first],
+          ['refs/warp/g1/writers/bob', second],
+        ]));
+        const listed = await adapter.listRefs('refs/warp/g1/writers/');
+        expect([...targets.keys()].sort()).toEqual([...listed].sort());
+        for (const ref of listed) {
+          expect(targets.get(ref)).toBe(await adapter.readRef(ref));
+        }
+      });
+
+      it('readRefTargets answers an empty listing for a prefix without refs, and honors maxEntries', async () => {
+        const sha = await adapter.commitNode({ message: 'bounded' });
+        await adapter.updateRef('refs/warp/g1/writers/alice', sha);
+        await adapter.updateRef('refs/warp/g1/writers/bob', sha);
+
+        expect(await adapter.readRefTargets('refs/warp/none/')).toEqual(new Map());
+        expect((await adapter.readRefTargets('refs/warp/g1/writers/', { maxEntries: 1 })).size).toBe(1);
+        expect((await adapter.readRefTargets('refs/warp/g1/writers/', { maxEntries: 0 })).size).toBe(0);
       });
     });
 

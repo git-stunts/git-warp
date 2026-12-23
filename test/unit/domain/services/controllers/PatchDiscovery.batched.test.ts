@@ -1,5 +1,5 @@
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   CHAIN_LOG_FORMAT,
@@ -260,6 +260,10 @@ class FakePersistence implements CorePersistence {
   async listRefs(prefix: string): Promise<string[]> {
     return this.#writerRefs.map((writer) => `${prefix}${writer}`);
   }
+
+  /** Patch discovery reads no ref listing and no commit batch, so this double scripts neither. */
+  readonly readRefTargets = vi.fn<CorePersistence['readRefTargets']>();
+  readonly getNodeInfos = vi.fn<CorePersistence['getNodeInfos']>();
 
   commitNode(_options: CommitNodeOptions): Promise<string> {
     throw new Error(UNIMPLEMENTED);

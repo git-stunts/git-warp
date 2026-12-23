@@ -8,8 +8,11 @@ import PatchJournalPort, {
 } from '../../src/ports/PatchJournalPort.ts';
 import type Patch from '../../src/domain/types/Patch.ts';
 import type { PatchCommitMessage } from '../../src/ports/CommitMessageCodecPort.ts';
+import type { RefTargetsOptions } from '../../src/ports/RefPort.ts';
 import InMemoryGraphAdapter from './InMemoryGraphAdapter.ts';
 import { fixturePatchKey } from './FixturePatchKey.ts';
+import listedRefTargets from './listedRefTargets.ts';
+import nodeInfosOf from './nodeInfosOf.ts';
 import { generateOidFromNumber } from './WarpGraphObjectIds.ts';
 
 type PopulatedCommit = {
@@ -56,7 +59,14 @@ class WarpGraphMockPersistence {
     this.#refs.set(ref, sha);
   });
   readonly listRefs = vi.fn().mockResolvedValue([]);
+  // The one listing answers what this double's own `listRefs` and `readRef` answer, so a test
+  // that scripts those two also scripts this read (#1228).
+  readonly readRefTargets = vi.fn(
+    async (prefix: string, options?: RefTargetsOptions) => await listedRefTargets(this, prefix, options),
+  );
   readonly getNodeInfo = vi.fn();
+  // The batched read answers what this double's own `getNodeInfo` answers for each id (#1228).
+  readonly getNodeInfos = vi.fn(async (shas: readonly string[]) => await nodeInfosOf(this, shas));
   readonly ping = vi.fn().mockResolvedValue({ ok: true, latencyMs: 1 });
   readonly configGet = vi.fn().mockResolvedValue(null);
   readonly configSet = vi.fn().mockResolvedValue(undefined);

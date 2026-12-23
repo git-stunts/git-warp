@@ -8,6 +8,7 @@ import type CapturedConeBasis from './CapturedConeBasis.ts';
 import ConeBasis from './ConeBasis.ts';
 import ConeCapturedBasisObstruction from './ConeCapturedBasisObstruction.ts';
 import { extendBasisWitness } from './recovery/ConeBasisWitnessExtension.ts';
+import PatchWitnessFacts from './recovery/PatchWitnessFacts.ts';
 import type ConeBasisScope from './ConeBasisScope.ts';
 import ConeContendedObstruction from './ConeContendedObstruction.ts';
 import ConeFold from './ConeFold.ts';
@@ -20,7 +21,6 @@ import type ConeIngestOutcome from './ConeIngestOutcome.ts';
 import ConeObstruction from './ConeObstruction.ts';
 import ConeOwnedReferenceMark from './ConeOwnedReferenceMark.ts';
 import ConeOwnedReferenceObstruction from './ConeOwnedReferenceObstruction.ts';
-import ConeWriterDivergedObstruction from './ConeWriterDivergedObstruction.ts';
 import ConeWriterPosition from './ConeWriterPosition.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
@@ -40,7 +40,9 @@ export const CONE_INGEST_ATTEMPTS = 4;
  * writer chain, as a from-empty ingest of the same history does. When
  * `advance()` receives a metered feed, that feed counts each walked patch as
  * a patch decode, so `maxPatchDecodes` and `maxTotalPatchReads` bound it.
- * Whether an ingest walk gets a bound of its own is not decided here.
+ * The maintainer's ruling on #1512 keeps this walk complete, so that the
+ * result equals a from-empty ingest. The walk keeps no patch it reads, so its
+ * length costs reads, not decoded patches in memory.
  */
 const noBaseHistoryWalkBudget: (entryCount: number) => void = () => undefined;
 
@@ -48,7 +50,8 @@ type Progress = {
   readonly frontier: ConeFrontier;
   readonly folded: number;
   readonly ownedReferences: ConeOwnedReferenceMark;
-  readonly entries: PatchEntry[];
+  /** What the witness needs of each folded patch; the patches themselves are not kept (#1512). */
+  readonly facts: PatchWitnessFacts[];
 };
 
 /**
@@ -57,7 +60,8 @@ type Progress = {
  * own patches; it supplies the tips and the basis to start from.
  *
  * For each writer whose tip differs from the folded frontier, the feed lists
- * the new range once and decodes each patch once; patches fold in writer
+ * the new range once and decodes each patch once, when its fold reaches it,
+ * and the patch is dropped after the fold (#1512); patches fold in writer
  * chain order, writers in id order. Bounded register caches recover selected
  * evicted values by direct patch reads when partial retirement frees slots;
  * this does not replay writer history. The new root and
@@ -182,7 +186,7 @@ export default class ConeIngest {
       return await this.advance();
     }
     const session = this.#session(basis, this.#feed);
-    const result = await this.#foldEntries(session, startOf(basis), [entry]);
+    const result = await this.#foldEntry(session, startOf(basis), entry);
     if (result instanceof ConeObstruction) {
       return new ConeIngestObstructed(result);
     }
@@ -286,34 +290,34 @@ export default class ConeIngest {
     writer: { readonly writerId: string; readonly tipSha: string; readonly feed: ConePatchFeedPort },
   ): Promise<Progress | ConeObstruction> {
     const fromSha = foldedSha(progress.frontier, writer.writerId);
-    const range = await writer.feed.patchesAfter(this.#scope.head.lane, writer.writerId, { fromSha, toSha: writer.tipSha });
-    if (range instanceof ConeWriterDivergedObstruction) {
-      return range;
-    }
-    return await this.#foldEntries(session, progress, range.entries);
+    const run: { progress: Progress; obstruction: ConeObstruction | null } = { progress, obstruction: null };
+    const visit = async (entry: PatchEntry): Promise<boolean> => {
+      const next = await this.#foldEntry(session, run.progress, entry);
+      if (next instanceof ConeObstruction) {
+        run.obstruction = next;
+        return false;
+      }
+      run.progress = next;
+      return true;
+    };
+    const range = { fromSha, toSha: writer.tipSha, visit };
+    const diverged = await writer.feed.visitPatchesAfter(this.#scope.head.lane, writer.writerId, range);
+    return diverged ?? run.obstruction ?? run.progress;
   }
 
-  async #foldEntries(
-    session: ConeFoldSession,
-    start: Progress,
-    entries: readonly PatchEntry[],
-  ): Promise<Progress | ConeObstruction> {
-    let progress = start;
-    for (const entry of entries) {
-      const result = await ConeFold.fold(session, entry);
-      if (result instanceof ConeObstruction) {
-        return result;
-      }
-      const position = new ConeWriterPosition(entry.sha, entry.patch.lamport);
-      progress.entries.push(entry);
-      progress = {
-        frontier: progress.frontier.advanced(entry.patch.writer, position),
-        folded: progress.folded + 1,
-        ownedReferences: session.admission.attachesOwnedReference(entry.patch) ? ConeOwnedReferenceMark.HELD : progress.ownedReferences,
-        entries: progress.entries,
-      };
+  async #foldEntry(session: ConeFoldSession, progress: Progress, entry: PatchEntry): Promise<Progress | ConeObstruction> {
+    const result = await ConeFold.fold(session, entry);
+    if (result instanceof ConeObstruction) {
+      return result;
     }
-    return progress;
+    const position = new ConeWriterPosition(entry.sha, entry.patch.lamport);
+    progress.facts.push(new PatchWitnessFacts(entry));
+    return {
+      frontier: progress.frontier.advanced(entry.patch.writer, position),
+      folded: progress.folded + 1,
+      ownedReferences: session.admission.attachesOwnedReference(entry.patch) ? ConeOwnedReferenceMark.HELD : progress.ownedReferences,
+      facts: progress.facts,
+    };
   }
 
   #session(basis: ConeBasis, feed: ConePatchFeedPort): ConeFoldSession {
@@ -329,7 +333,7 @@ export default class ConeIngest {
   }>): Promise<ConeBasis | ConeObstruction> {
     const root = await run.session.commit();
     const extended = await extendBasisWitness(run.start.witness, {
-      entries: run.progress.entries,
+      entries: run.progress.facts,
       frontier: run.progress.frontier,
       root,
       store: this.#store,
@@ -364,7 +368,7 @@ export default class ConeIngest {
 
 /** The progress of a run that starts from `basis`: its frontier and owned-reference mark, nothing folded yet. */
 function startOf(basis: ConeBasis): Progress {
-  return { frontier: basis.frontier, folded: 0, ownedReferences: basis.ownedReferences, entries: [] };
+  return { frontier: basis.frontier, folded: 0, ownedReferences: basis.ownedReferences, facts: [] };
 }
 
 /** The last folded patch of a writer, or null when none is folded. */

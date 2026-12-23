@@ -337,6 +337,7 @@ describe('DerivationSupportAssessment', () => {
     const writerTipsSpy = vi.spyOn(feed, 'writerTips');
     const patchAtSpy = vi.spyOn(feed, 'patchAt');
     const patchesAfterSpy = vi.spyOn(feed, 'patchesAfter');
+    const visitSpy = vi.spyOn(feed, 'visitPatchesAfter');
 
     const viaSupport = Support.for(witnessed, tips, { compareWith: witnessed });
     const viaMethod = witnessed.assessSupport(tips, { liveTipsAfter: tips });
@@ -352,6 +353,7 @@ describe('DerivationSupportAssessment', () => {
     expect(writerTipsSpy).not.toHaveBeenCalled();
     expect(patchAtSpy).not.toHaveBeenCalled();
     expect(patchesAfterSpy).not.toHaveBeenCalled();
+    expect(visitSpy).not.toHaveBeenCalled();
   });
 
   it('handles bare VerifiedDerivationRecord fail-closed defaults, witness overrides, and dot-membership obstructions', async () => {

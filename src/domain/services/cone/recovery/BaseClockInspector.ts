@@ -1,12 +1,6 @@
-import type PatchEntry from '../../../artifacts/PatchEntry.ts';
-import VersionVector from '../../../crdt/VersionVector.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import PersistenceError from '../../../errors/PersistenceError.ts';
 import RecoveryBudgetError from '../../../errors/RecoveryBudgetError.ts';
-import EdgeAdd from '../../../types/ops/EdgeAdd.ts';
-import NodeAdd from '../../../types/ops/NodeAdd.ts';
-import ReferenceAttach from '../../../types/ops/ReferenceAttach.ts';
-import type { PatchOp } from '../../../types/ops/unions.ts';
 import { EventId } from '../../../utils/EventId.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
@@ -17,7 +11,6 @@ import ConeObstruction from '../ConeObstruction.ts';
 import ConeRecordKey from '../ConeRecordKey.ts';
 import ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
 import type ConeRoot from '../ConeRoot.ts';
-import ConeWriterDivergedObstruction from '../ConeWriterDivergedObstruction.ts';
 import type ConeWriterPosition from '../ConeWriterPosition.ts';
 import ConeDotPageUnavailableObstruction, {
   E_CONE_DOT_PAGE_UNAVAILABLE,
@@ -25,6 +18,7 @@ import ConeDotPageUnavailableObstruction, {
 import { DEFAULT_MAX_BASE_HISTORY_WALK_ENTRIES } from './AcquisitionAndExtensionGuard.ts';
 import type ExactDotMembershipWitness from './ExactDotMembershipWitness.ts';
 import HistoricalPatchUnavailableObstruction from './HistoricalPatchUnavailableObstruction.ts';
+import PatchWitnessFacts, { type PatchWitnessSource } from './PatchWitnessFacts.ts';
 
 /** Bounded extra dot-page lookahead when an empty-context property-only tip hides higher minted pages (#1484). */
 const EMPTY_CONTEXT_DOT_PAGE_LOOKAHEAD = 4;
@@ -41,7 +35,7 @@ export type BaseClockInspectionContext = Readonly<{
 export type BaseClockInspectionInput = Readonly<{
   readonly baseFrontier: ConeFrontier;
   readonly root: ConeRoot;
-  readonly entries: readonly PatchEntry[];
+  readonly entries: readonly PatchWitnessSource[];
   readonly dotMembership: ExactDotMembershipWitness;
   readonly knownClockCounters?: ReadonlyMap<string, number>;
   readonly knownWitnessedLamports?: ReadonlyMap<string, ReadonlySet<number>>;
@@ -131,9 +125,10 @@ export function classifyRecoveryObstruction(outcome: ConeRecoveryObstruction): C
 }
 
 function collectNeededBaseWriters(input: BaseClockInspectionInput): readonly NeededBaseWriter[] {
-  const refs = collectReferencedBaseCounters(input.baseFrontier, input.entries, input.dotMembership);
-  const deltaSelfClocks = collectDeltaSelfClocks(input.entries);
-  const deltaLamports = collectDeltaSelfLamports(input.entries);
+  const entries = input.entries.map((entry) => PatchWitnessFacts.from(entry));
+  const refs = collectReferencedBaseCounters(input.baseFrontier, entries, input.dotMembership);
+  const deltaSelfClocks = collectDeltaSelfClocks(entries);
+  const deltaLamports = collectDeltaSelfLamports(entries);
   const needed: NeededBaseWriter[] = [];
   for (const target of refs.values()) {
     const clock = coveredClock(target.writer, deltaSelfClocks, input.knownClockCounters);
@@ -195,7 +190,7 @@ async function inspectOneBaseWriter(
   if (tipEntry instanceof ConeRecoveryObstruction) {
     return classifyRecoveryObstruction(tipEntry);
   }
-  const tipClock = selfClockOfPatch(tipEntry, target.writer);
+  const tipClock = PatchWitnessFacts.from(tipEntry).selfClock();
   const allCounters = unionAllCounters(target);
   const pageClock = await resolveBasePageClock(ctx.store, root, { writer: target.writer, counters: allCounters, tipClock });
   if (pageClock instanceof ConeObstruction) {
@@ -235,6 +230,11 @@ function hasUnsatisfiedContextCounter(
   return false;
 }
 
+/**
+ * Walks a base writer's chain from its tip until every counter that `target`
+ * names is found, or to its first patch. It keeps the Lamports and the highest
+ * clock, never a patch, so its memory does not grow with the patches (#1512).
+ */
 async function walkBaseWriterHistory(
   ctx: BaseClockInspectionContext,
   target: NeededBaseWriter,
@@ -243,25 +243,17 @@ async function walkBaseWriterHistory(
   const chargeWalk = ctx.chargeBaseHistoryWalk ?? createLocalWalkBudget();
   let clock = seed.baseClock;
   let stoppedEarly = false;
-  const range = await ctx.meteredFeed.patchesAfter(ctx.lane, target.writer, {
-    fromSha: null, toSha: target.position.sha,
+  const diverged = await ctx.meteredFeed.visitNewestFirst(ctx.lane, target.writer, {
+    toSha: target.position.sha,
     onBeforeTraverse: () => { chargeWalk(1); },
-    newestFirstUntil: (entry) => {
+    visit: (entry) => {
       seed.lamports.add(entry.patch.lamport);
-      clock = Math.max(clock, selfClockOfPatch(entry, target.writer));
-      if (!needsBaseHistoryWalk(target, clock, seed.lamports)) {
-        stoppedEarly = true;
-        return true;
-      }
-      return false;
+      clock = Math.max(clock, PatchWitnessFacts.from(entry).selfClock());
+      stoppedEarly = !needsBaseHistoryWalk(target, clock, seed.lamports);
+      return Promise.resolve(!stoppedEarly);
     },
   });
-  if (range instanceof ConeWriterDivergedObstruction) { return range; }
-  for (const entry of range.entries) {
-    seed.lamports.add(entry.patch.lamport);
-    clock = Math.max(clock, selfClockOfPatch(entry, target.writer));
-  }
-  return { clock, lamports: seed.lamports, exactUpperBound: !stoppedEarly };
+  return diverged ?? { clock, lamports: seed.lamports, exactUpperBound: !stoppedEarly };
 }
 
 function createLocalWalkBudget(): (count: number) => void {
@@ -366,13 +358,13 @@ function maxOwnedCounterOfPage(page: ConeDotPage): number {
 
 function collectReferencedBaseCounters(
   baseFrontier: ConeFrontier,
-  entries: readonly PatchEntry[],
+  entries: readonly PatchWitnessFacts[],
   dotMembership: ExactDotMembershipWitness,
 ): Map<string, ReferencedBaseWriter> {
   const refs = new Map<string, ReferencedBaseWriter>();
   for (const entry of entries) {
-    const kind = entry.patch.observedFrontier === undefined ? 'legacy' : 'dot';
-    for (const [writer, counter] of VersionVector.from(entry.patch.context).entries()) {
+    const kind = entry.isLegacy ? 'legacy' : 'dot';
+    for (const [writer, counter] of entry.context) {
       recordBaseCounter(refs, baseFrontier, { writer, counter, kind });
     }
   }
@@ -412,14 +404,14 @@ function counterBucket(target: ReferencedBaseWriter, kind: 'legacy' | 'dot' | 'c
   return kind === 'dot' ? target.dotContextCounters : target.claimCounters;
 }
 
-function collectDeltaSelfLamports(entries: readonly PatchEntry[]): Map<string, Set<number>> {
+function collectDeltaSelfLamports(entries: readonly PatchWitnessFacts[]): Map<string, Set<number>> {
   const lamports = new Map<string, Set<number>>();
   for (const entry of entries) {
-    const existing = lamports.get(entry.patch.writer);
+    const existing = lamports.get(entry.writer);
     if (existing !== undefined) {
-      existing.add(entry.patch.lamport);
+      existing.add(entry.lamport);
     } else {
-      lamports.set(entry.patch.writer, new Set([entry.patch.lamport]));
+      lamports.set(entry.writer, new Set([entry.lamport]));
     }
   }
   return lamports;
@@ -435,33 +427,15 @@ function unionNumberSets(left: ReadonlySet<number> | undefined, right: ReadonlyS
   return merged;
 }
 
-function collectDeltaSelfClocks(entries: readonly PatchEntry[]): Map<string, number> {
+function collectDeltaSelfClocks(entries: readonly PatchWitnessFacts[]): Map<string, number> {
   const clocks = new Map<string, number>();
   for (const entry of entries) {
-    const current = selfClockOfPatch(entry, entry.patch.writer);
-    if (current > (clocks.get(entry.patch.writer) ?? 0)) {
-      clocks.set(entry.patch.writer, current);
+    const current = entry.selfClock();
+    if (current > (clocks.get(entry.writer) ?? 0)) {
+      clocks.set(entry.writer, current);
     }
   }
   return clocks;
-}
-
-function selfClockOfPatch(entry: PatchEntry, writer: string): number {
-  let maxClock = VersionVector.from(entry.patch.context).get(writer) ?? 0;
-  for (const op of entry.patch.ops) {
-    maxClock = Math.max(maxClock, maxOpMintedCounter(op, writer));
-  }
-  return maxClock;
-}
-
-function maxOpMintedCounter(op: PatchOp, writer: string): number {
-  if (op instanceof NodeAdd || op instanceof EdgeAdd) {
-    return op.dot.writerId === writer ? op.dot.counter : 0;
-  }
-  if (op instanceof ReferenceAttach) {
-    return op.dots.reduce((best, dot) => (dot.writerId === writer ? Math.max(best, dot.counter) : best), 0);
-  }
-  return 0;
 }
 
 function maxNumber(values: ReadonlySet<number>): number {

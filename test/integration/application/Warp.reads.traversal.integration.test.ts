@@ -110,22 +110,19 @@ describe('Optic traversal admission through Warp', () => {
     }
   });
 
-  it('refuses positive depth under a grant restricted by edge label, before any record is read (#1437)', async () => {
+  it('reads positive depth under a grant restricted to the requested label (#1437)', async () => {
     const access = new ApertureAccess(5);
     vi.spyOn(access, 'authorizeRead').mockImplementation((request) => Promise.resolve(request.aperture === null
       ? new WarpReadGrant({ authority: 'reader', budget: ROOMY })
       : new WarpTraversalReadGrant({ authority: 'reader', budget: ROOMY, aperture: request.aperture })));
     const warp = await open(await repository(), {}, access);
     await backlog(warp);
-    const records = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readRecords');
 
     const result = await drained(await traverse(warp, { maxDepth: 2, labels: ['has'] }).read());
 
-    expect(result.readings).toEqual([]);
-    expect(result.receipt).toMatchObject({
-      status: 'refused', cause: 'access-denied: traversal grants restricted by edge label are unavailable', records: 0, bytes: 0,
-    });
-    expect(records).not.toHaveBeenCalled();
+    // `task:a>epic` has the label `blocks`, which the grant does not authorize and the request does not name.
+    expect(result.readings.map(edgeText)).toEqual(['epic>story:1:has@1', 'epic>story:2:has@1', 'story:1>task:a:has@2', 'story:2>task:a:has@2']);
+    expect(result.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 1 + 4 + 2 });
   });
 
   it('authorizes depth zero using the writer tips captured before a concurrent write', async () => {
@@ -224,6 +221,7 @@ describe('Optic traversal admission through Warp', () => {
     const warp = await open(repo, {}, access);
     const opens = vi.spyOn(GitCasRepositoryAdapter.prototype, 'createRuntimeStorageServices');
     const patches = vi.spyOn(GitConePatchFeedAdapter.prototype, 'patchesAfter');
+    const visits = vi.spyOn(GitConePatchFeedAdapter.prototype, 'visitPatchesAfter');
     const basis = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readBasisAt');
     const records = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'readRecords');
 
@@ -233,7 +231,7 @@ describe('Optic traversal admission through Warp', () => {
     expect(access.reads[0]?.revision).toMatch(/^[0-9a-f]{64}$/u);
     expect(result.receipt).toBeInstanceOf(RefusedObservationReceipt);
     expect(result.readings).toEqual([]);
-    for (const boundary of [opens, patches, basis, records]) {
+    for (const boundary of [opens, patches, visits, basis, records]) {
       expect(boundary).not.toHaveBeenCalled();
     }
     expect(git(repo, ['for-each-ref', '--format=%(refname)', `refs/warp/${GRAPH}/`])).toBe('');

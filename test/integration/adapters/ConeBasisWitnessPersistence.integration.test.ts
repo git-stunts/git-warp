@@ -181,12 +181,14 @@ describe('Persisted whole-basis witness metadata in Layout-8 Git bases (#1501)',
     // Cold-start CurrentObservationAcquirer on current persisted basis: 0 patchAt, 0 patchesAfter, 0 readRecords!
     const patchAtSpy = vi.spyOn(repo.feed, 'patchAt');
     const patchesAfterSpy = vi.spyOn(repo.feed, 'patchesAfter');
+    const visitSpy = vi.spyOn(repo.feed, 'visitPatchesAfter');
     const readRecordsSpy = vi.spyOn(repo.store, 'readRecords');
     const coldAcquirer = new CurrentObservationAcquirer({ store: repo.store, feed: repo.feed, scope: new LaneConeScope(LANE) });
     const coldRead = await coldAcquirer.acquire();
     expect(coldRead).not.toBeInstanceOf(ConeObstruction);
     expect(patchAtSpy).not.toHaveBeenCalled();
     expect(patchesAfterSpy).not.toHaveBeenCalled();
+    expect(visitSpy).not.toHaveBeenCalled();
     expect(readRecordsSpy).not.toHaveBeenCalled();
 
     // Incremental read: Carol appends 1 delta patch -> O(delta) (only Carol's 1 patch via patchesAfter, 0 patchAt, 0 base replay).

@@ -33,13 +33,13 @@ describe('Warp write composition (#1075)', () => {
     expect(await Array.fromAsync(await query.read())).toEqual(first);
   });
 
-  it('keeps protected cone reads closed for depth-zero traversal and for a positive-depth grant restricted by label', async () => {
+  it('keeps protected cone reads closed for depth-zero traversal, and reads positive depth under a grant restricted by label', async () => {
     const access = new fixture.TestAccess();
     const grant = (labels?: readonly string[]): WarpTraversalReadGrant => new WarpTraversalReadGrant({
       authority: 'test:reader', budget: ReadBudget.of({ records: 64, bytes: 4096, work: 1 }),
       aperture: TraversalAperture.of({ origin: 'n', maxDepth: 3, direction: TraversalDirection.BOTH, ...(labels === undefined ? {} : { labels }) }),
     });
-    const authorize = vi.spyOn(access, 'authorizeRead').mockResolvedValueOnce(grant()).mockResolvedValueOnce(grant(['links'])).mockResolvedValue(grant());
+    const authorize = vi.spyOn(access, 'authorizeRead').mockResolvedValueOnce(grant()).mockResolvedValue(grant(['links']));
     const warp = await fixture.open(await fixture.repository(), { clock: CLOCK }, access);
     fixture.retained(await warp.as('alice').execute([
       intent.node.add({ subject: 'n' }), intent.node.add({ subject: 'm' }),
@@ -51,16 +51,12 @@ describe('Warp write composition (#1075)', () => {
       .forPurpose(Purpose.of('todos', 'display', 1)).node('n');
 
     const empty = await optic.traverse({ maxDepth: 0 }).read();
-    const unavailable = await optic.traverse({ maxDepth: 1, labels: ['links'] }).read();
     expect(await empty.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0, bytes: 0 });
-    expect(await unavailable.receipt).toMatchObject({
-      status: 'refused', cause: 'access-denied: traversal grants restricted by edge label are unavailable', records: 0, bytes: 0,
-    });
-    expect(authorize.mock.calls.map(([request]) => request.revision)).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/u), expect.stringMatching(/^[0-9a-f]{64}$/u)]);
+    expect(authorize.mock.calls.map(([request]) => request.revision)).toEqual([expect.stringMatching(/^[0-9a-f]{64}$/u)]);
     expect(basis).not.toHaveBeenCalled();
     expect(records).not.toHaveBeenCalled();
 
-    // The same request under a grant of every label is read (#1437): the origin and one reading.
+    // A positive-depth request under a grant restricted to its label is read (#1437): the origin and one reading.
     const walked = await optic.traverse({ maxDepth: 1, labels: ['links'] }).read();
     expect(await Array.fromAsync(walked)).toMatchObject([{ from: 'n', to: 'm', label: 'links', depth: 1, present: true }]);
     expect(await walked.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 2 });

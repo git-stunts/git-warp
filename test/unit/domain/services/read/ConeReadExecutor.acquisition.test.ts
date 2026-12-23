@@ -375,6 +375,7 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
     }));
     const tipsSpy = vi.spyOn(feed, 'writerTips');
     const patchesSpy = vi.spyOn(feed, 'patchesAfter');
+    const visitSpy = vi.spyOn(feed, 'visitPatchesAfter');
 
     const digest = new ObservationDigest('c'.repeat(64));
     const attempt = new ObservationAttemptId('d'.repeat(32));
@@ -569,6 +570,7 @@ describe('HistoricalConeReadExecutor (#1484)', () => {
     expect(byVerified.answers).toMatchObject([{ subject: 'task:1', present: true }]);
     expect(tipsSpy).not.toHaveBeenCalled();
     expect(patchesSpy).not.toHaveBeenCalled();
+    expect(visitSpy).not.toHaveBeenCalled();
 
     // ReadBudget exhaustion enforced on historical read (edge read needs 3 records, grant allows 1).
     const tightExecutor = new HistoricalConeReadExecutor({

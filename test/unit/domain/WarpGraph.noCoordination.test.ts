@@ -80,10 +80,15 @@ describe('No-coordination regression suite', () => {
 
       const listRefsSpy = vi.spyOn(repo.persistence, 'listRefs');
       listRefsSpy.mockClear();
+      // The frontier is read with one ref-target listing (#1228), so that listing counts as
+      // enumeration too.
+      const readRefTargetsSpy = vi.spyOn(repo.persistence, 'readRefTargets');
+      readRefTargetsSpy.mockClear();
 
       await (await graph.createPatch()).addNode('node:solo').commit();
 
       expect(listRefsSpy).not.toHaveBeenCalled();
+      expect(readRefTargetsSpy).not.toHaveBeenCalled();
     } finally {
       await repo.cleanup();
     }
