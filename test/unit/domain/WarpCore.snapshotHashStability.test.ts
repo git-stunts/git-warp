@@ -48,6 +48,8 @@ function createMockPersistence() {
       }
       return result;
     }),
+    // The one listing answers from the Map behind `listRefs` and `readRef` (#1228).
+    readRefTargets: vi.fn(async (prefix) => new Map([...refs].filter(([ref]) => ref.startsWith(prefix)))),
     updateRef: vi.fn(async (ref, sha) => {
       refs.set(ref, sha);
     }),
@@ -71,6 +73,8 @@ function createMockPersistence() {
       const commit = commits.get(sha);
       return commit || { message: '', parents: [] };
     }),
+    // The batched read answers what `getNodeInfo` answers for each id (#1228).
+    getNodeInfos: vi.fn(async (shas) => new Map(shas.map((sha) => [sha, commits.get(sha) || { message: '', parents: [] }]))),
     writeTree: vi.fn(async (entries) => {
       const oid = hexSha(2000000 + (++treeCounter));
       trees.set(oid, entries);

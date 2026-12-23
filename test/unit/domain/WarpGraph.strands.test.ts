@@ -51,6 +51,7 @@ function createMockPersistence() {
       }
       return result;
     }),
+    readRefTargets: vi.fn(async (prefix) => new Map([...refs].filter(([ref]) => ref.startsWith(prefix)))),
     updateRef: vi.fn(async (ref, sha) => {
       refs.set(ref, sha);
     }),

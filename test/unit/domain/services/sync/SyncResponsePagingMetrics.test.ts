@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
@@ -244,6 +244,9 @@ class UnusedPersistence extends CommitPort {
   async getNodeInfo(_sha: string): Promise<NodeInfo> {
     throw unusedMethod('getNodeInfo');
   }
+
+  /** Sync response paging reads no commit batch, so this double scripts none. */
+  readonly getNodeInfos = vi.fn<CommitPort['getNodeInfos']>();
 
   async logNodes(_options: LogNodesOptions): Promise<string> {
     throw unusedMethod('logNodes');

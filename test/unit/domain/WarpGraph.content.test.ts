@@ -54,6 +54,7 @@ describe('WarpGraph content attachment queries', () => {
     mockPersistence = {
       readRef: vi.fn().mockResolvedValue(null),
       listRefs: vi.fn().mockResolvedValue([]),
+      readRefTargets: vi.fn().mockResolvedValue(new Map()),
       updateRef: vi.fn().mockResolvedValue(undefined),
       configGet: vi.fn().mockResolvedValue(null),
       configSet: vi.fn().mockResolvedValue(undefined),
