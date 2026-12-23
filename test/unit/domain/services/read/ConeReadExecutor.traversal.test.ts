@@ -157,7 +157,8 @@ describe('ConeReadExecutor traverses breadth-first from an origin', () => {
     expect(steps(readings)).toEqual(['a>b@1', 'a>c@1', 'b>d@2', 'c>d@2', 'd>e@3']);
     expect(readings.every((reading) => reading.present && reading.label === 'links')).toBe(true);
     expect(coverageOf(receipt)).toBe(CompleteCoverage.INSTANCE);
-    expect(receipt).toMatchObject({ question: 'node.traverse/v1', bytes: 0 });
+    // Five readings of 62 canonical bytes each (#1437).
+    expect(receipt).toMatchObject({ question: 'node.traverse/v1', records: 1 + 5 + 3, bytes: 5 * 62 });
   });
 
   it('never expands past maxDepth, and reaching it is completion', async () => {
@@ -228,16 +229,19 @@ describe('ConeReadExecutor traverses breadth-first from an origin', () => {
     }
   });
 
-  it('charges every record it reads and every identity it keeps for later expansion', async () => {
+  it('charges the origin, each reading and each identity it keeps for later expansion, and no storage record (#1437)', async () => {
     const executor = setup(graph(['a>b']));
 
     const shallow = await page(executor, traversal({ maxDepth: 1 }));
     const deep = await page(executor, traversal({ maxDepth: 2 }));
 
-    // The origin's entry; `a`, its directory root and tail, block and address page; the edge and `b`.
-    expect(shallow.receipt.records).toBe(1 + 5 + 2);
-    // As above, plus `b`'s entry, `b` itself, and both reads of its empty directory.
-    expect(deep.receipt.records).toBe(1 + 5 + 2 + 1 + 3);
+    // The origin and the reading `a>b`.
+    expect(shallow.receipt.records).toBe(1 + 1);
+    // As above, plus `b`, kept for expansion at depth 1.
+    expect(deep.receipt.records).toBe(1 + 1 + 1);
+    // The canonical bytes of the one reading; its depth has one digit at both depths.
+    expect(shallow.receipt.bytes).toBeGreaterThan(0);
+    expect(deep.receipt.bytes).toBe(shallow.receipt.bytes);
   });
 });
 
@@ -254,39 +258,43 @@ describe('ConeReadExecutor pages a traversal', () => {
     expect(coverageOf(first.receipt)).toBeInstanceOf(PageSizeContinuedCoverage);
     expect(coverageOf(third.receipt)).toBe(CompleteCoverage.INSTANCE);
     const records = [first, second, third].map((each) => each.receipt.records);
-    expect(third.receipt.aggregate).toMatchObject({ pages: 3, records: records[0]! + records[1]! + records[2]!, bytes: 0 });
+    const bytes = [first, second, third].map((each) => each.receipt.bytes);
+    expect(records).toEqual([1 + 2 + 2, 2 + 1, 1]);
+    expect(third.receipt.aggregate).toMatchObject({ pages: 3, records: 9, bytes: bytes[0]! + bytes[1]! + bytes[2]! });
   });
 
   it('ends budget-exhausted, not complete, when the session runs out of records before maxDepth', async () => {
-    const { readings, receipt } = await page(setup(graph(['a>b']), new Access([9])), traversal({ maxDepth: 2 }));
+    // The origin, `a>b` and keeping `b` use the three records; `b>c` needs a fourth.
+    const { readings, receipt } = await page(setup(graph(['a>b', 'b>c']), new Access([3])), traversal({ maxDepth: 2 }));
 
     expect(steps(readings)).toEqual(['a>b@1']);
     expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
-    expect(receipt).toMatchObject({ records: 9, aggregate: { pages: 1, records: 9 } });
+    expect(receipt).toMatchObject({ records: 3, aggregate: { pages: 1, records: 3 } });
   });
 
   it('ends budget-exhausted before an edge whose reached node the session cannot afford to keep', async () => {
-    // Eight records read `a>b`. Keeping `b` for depth 2 costs a ninth, so the edge is not emitted.
-    const { readings, receipt } = await page(setup(graph(['a>b']), new Access([8])), traversal({ maxDepth: 2 }));
+    // The origin uses one record. The reading `a>b` and keeping `b` for depth 2 cost two together, so the edge is not emitted and neither is charged.
+    const { readings, receipt } = await page(setup(graph(['a>b']), new Access([2])), traversal({ maxDepth: 2 }));
 
     expect(readings).toEqual([]);
     expect(receipt).toBeInstanceOf(BudgetExhaustedObservationReceipt);
-    expect(receipt).toMatchObject({ records: 8, aggregate: { pages: 1, records: 8 } });
+    expect(receipt).toMatchObject({ records: 1, aggregate: { pages: 1, records: 1 } });
   });
 
   it('continues a page that a narrower new grant stops, and a wider grant reads the rest once (r4799958562)', async () => {
-    const executor = setup(graph(DIAMOND), new Access([1000, 4, 1000]));
+    // The second grant affords `b>d` and keeping `d`, and not `c>d`.
+    const executor = setup(graph(DIAMOND), new Access([1000, 2, 1000]));
     const question = traversal({ maxDepth: 3 }, 2);
 
     const first = await page(executor, question);
     const second = await page(executor, question, continuationOf(first.receipt));
     const third = await page(executor, question, continuationOf(second.receipt));
-    const rest = await page(executor, question, continuationOf(third.receipt));
 
     const coverage = coverageOf(second.receipt);
     expect(coverage).toBeInstanceOf(GrantLimitedContinuedCoverage);
-    expect(coverage instanceof GrantLimitedContinuedCoverage ? coverage.recordLimit : null).toBe(4);
-    expect(second.receipt.records).toBeLessThanOrEqual(4);
-    expect(steps([first, second, third, rest].flatMap((each) => each.readings))).toEqual(['a>b@1', 'a>c@1', 'b>d@2', 'c>d@2', 'd>e@3']);
+    expect(coverage instanceof GrantLimitedContinuedCoverage ? coverage.recordLimit : null).toBe(2);
+    expect(second.receipt.records).toBe(2);
+    expect(coverageOf(third.receipt)).toBe(CompleteCoverage.INSTANCE);
+    expect([first, second, third].map((each) => steps(each.readings))).toEqual([['a>b@1', 'a>c@1'], ['b>d@2'], ['c>d@2', 'd>e@3']]);
   });
 });

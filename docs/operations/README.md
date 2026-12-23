@@ -423,6 +423,14 @@ The fold found a selection-directory record or an edge posting record that would
 
 Layouts 8 and 9 split the directory into bounded buckets and branches, and layout 9 stores each edge posting list in the same way. Gaps in writer counters and growth in the total number of entries do not bring a supported history to the single-record ceiling from layout 7. If this guard fires, keep the writer history and the last published lane head. Report the lane, basis, and patch named by the obstruction so the fold can be diagnosed. Repeating the same fold against the same input can produce the same refusal. See [Directory capacity](../topics/retained-manifests.md#selection-blocks).
 
+### A traversal fails with `traversal-physical-guard-exceeded`
+
+One page of a positive-depth traversal opened 100,000 cone records ([#1437](https://github.com/git-stunts/git-warp/issues/1437)). The read fails and publishes nothing. The limit is internal: no option sets it, and no receipt reports how many records a page opened.
+
+The grant's budget is charged for readings only, so a page can do storage work that the budget does not count. An edge to a removed node costs two record reads and gives no reading. A request with many labels opens one list for each label, direction and expanded node.
+
+Ask for a smaller page, fewer labels or a smaller depth. If a small page of a plain request still fails, report the lane, the origin, the request and the basis so the lists can be diagnosed. Do not rebuild the cone for this failure: a rebuild writes the same lists.
+
 ### A read reports `cone_shared_dot`, `cone_recovery`, or `cone_writer_diverged`
 
 A failed Optic read gives the cause of a cone obstruction and no storage instruction. The same obstruction on a write gives the cause and a repair hint. Use the cause to find the entry below.

@@ -40,6 +40,7 @@ import ReadPageSessions from './ReadPageSessions.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ConeNeighbourhoodPager from './ConeNeighbourhoodPager.ts';
 import ConeTraversalPager from './ConeTraversalPager.ts';
+import type { PhysicalReadGuardOptions } from './PhysicalReadGuard.ts';
 import EdgesAroundRule from './EdgesAroundRule.ts';
 import EffectiveAperture from './EffectiveAperture.ts';
 import PagerSession from './PagerSession.ts';
@@ -109,6 +110,7 @@ export default class ConeReadExecutor {
   readonly #cone: () => Promise<ConeLaneBasis>;
   readonly #captureTraversal: (() => Promise<TraversalCapture>) | null;
   readonly #acquisitionGuard: AcquisitionAndExtensionGuardOptions | undefined;
+  readonly #traversalGuard: PhysicalReadGuardOptions;
   readonly #logger: LoggerPort;
   readonly #sessions = new ReadPageSessions();
 
@@ -123,6 +125,7 @@ export default class ConeReadExecutor {
     readonly cone: () => Promise<ConeLaneBasis>;
     readonly captureTraversal?: () => Promise<TraversalCapture>;
     readonly acquisitionGuard?: AcquisitionAndExtensionGuardOptions;
+    readonly traversalGuard?: PhysicalReadGuardOptions;
     readonly logger?: LoggerPort;
   }) {
     this.#retention = fields.retention;
@@ -134,6 +137,7 @@ export default class ConeReadExecutor {
     this.#cone = fields.cone;
     this.#captureTraversal = fields.captureTraversal ?? null;
     this.#acquisitionGuard = fields.acquisitionGuard;
+    this.#traversalGuard = fields.traversalGuard ?? {};
     this.#logger = fields.logger ?? nullLogger;
     Object.freeze(this);
   }
@@ -341,7 +345,7 @@ export default class ConeReadExecutor {
       if (failure !== null) { return run.receipt.failed(failure); }
       return new PagerSession({ ...first, cursor: ConeNeighbourhoodCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
     }
-    const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture });
+    const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture, guard: this.#traversalGuard });
     const failure = await this.#pinRoot(pager, opened);
     if (failure !== null) { return run.receipt.failed(failure); }
     return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));

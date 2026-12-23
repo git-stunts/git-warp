@@ -67,6 +67,20 @@ export default class EdgePostingList {
     return this.label === null ? `${other}${FIELD_SEPARATOR}${label}` : other;
   }
 
+  /**
+   * Where `edgeKey`, an edge at this list's subject in its direction, lies in the order of this
+   * list: the key of the edge to the same other node that this list would hold. A list of one
+   * label does not hold an edge with another label, but a walk of it can still resume after one.
+   */
+  positionOf(edgeKey: string): string {
+    const edge = canonicalEdge(edgeKey);
+    if (edge === null || subjectOf(this.direction, edge) !== this.subject) {
+      throw invalid('An edge posting list has no position for an edge at another subject');
+    }
+    const other = this.direction === 'out' ? edge.to : edge.from;
+    return edgeKeyAt(this.direction, this.subject, { other, label: this.label ?? edge.label });
+  }
+
   /** The edge key that has `tail` in this list. */
   edgeKeyOf(tail: string): string {
     const parts = this.#tailParts(tail);
