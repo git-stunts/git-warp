@@ -194,7 +194,7 @@ ensure_deps_image() {
       owner_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
       if [[ -n "$owner_pid" ]] && ! process_alive "$owner_pid"; then
         # Never remove here: another waiter may have taken the lock since the check.
-        echo "Dependency image lock $lock_dir is held by dead pid $owner_pid; remove it with: rm -rf \"$lock_dir\"" >&2
+        echo "Dependency image lock $lock_dir is held by dead pid $owner_pid; remove it with: rm -rf $(printf '%q' "$lock_dir")" >&2
         exit 1
       fi
     fi
