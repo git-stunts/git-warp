@@ -79,10 +79,10 @@ function causeForOpticReadError(error: QueryError): OpticReadFailureCause | null
   if (reason !== null && reason.length > 0) {
     return new OpticReadFailureCause(reason);
   }
-  if (error.code === 'E_OPTIC_TAIL_BUDGET_EXCEEDED') {
+  if (error.code === QueryError.E_OPTIC_TAIL_BUDGET_EXCEEDED) {
     return new OpticReadFailureCause('tail-budget-exceeded');
   }
-  if (error.code === 'E_OPTIC_READ_IDENTITY') {
+  if (error.code === QueryError.E_OPTIC_READ_IDENTITY) {
     return new OpticReadFailureCause('read-identity-missing-field');
   }
   return null;

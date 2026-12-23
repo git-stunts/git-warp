@@ -206,7 +206,7 @@ function resumeCursorForEdge(
   const cursor = neighborhood.resumeCursors[edgeIndex];
   if (cursor === undefined) {
     throw new QueryError('Traversal neighborhood page omitted an edge resume cursor.', {
-      code: 'E_OPTIC_BASIS_INVALID',
+      code: QueryError.E_OPTIC_BASIS_INVALID,
       context: { edgeIndex },
     });
   }
@@ -250,7 +250,7 @@ function normalizeTraversalOptions(
   const strategy = options.strategy ?? 'breadth-first';
   if (strategy !== 'breadth-first') {
     throw new QueryError('Traversal optic supports breadth-first strategy only.', {
-      code: 'E_OPTIC_TRAVERSAL_OPTIONS',
+      code: QueryError.E_OPTIC_TRAVERSAL_OPTIONS,
       context: { field: 'strategy' },
     });
   }
@@ -275,7 +275,7 @@ function normalizeDirection(direction: Direction | undefined): Direction {
     return direction;
   }
   throw new QueryError('Traversal optic requires a valid direction.', {
-    code: 'E_OPTIC_TRAVERSAL_OPTIONS',
+    code: QueryError.E_OPTIC_TRAVERSAL_OPTIONS,
     context: { field: 'direction' },
   });
 }
@@ -287,13 +287,13 @@ function normalizeLabels(labels: readonly string[]): readonly string[] {
 function requirePositiveTraversalBound(value: number | undefined, field: string): number {
   if (value === undefined) {
     throw new QueryError('Traversal optic requires explicit bounded traversal limits.', {
-      code: 'E_OPTIC_TRAVERSAL_UNBOUNDED',
+      code: QueryError.E_OPTIC_TRAVERSAL_UNBOUNDED,
       context: { field, reason: 'requires-global-scan' },
     });
   }
   if (!Number.isInteger(value) || value < 1) {
     throw new QueryError('Traversal optic limits must be positive integers.', {
-      code: 'E_OPTIC_TRAVERSAL_OPTIONS',
+      code: QueryError.E_OPTIC_TRAVERSAL_OPTIONS,
       context: { field },
     });
   }
@@ -303,13 +303,13 @@ function requirePositiveTraversalBound(value: number | undefined, field: string)
 function requireTraversalDepth(value: number | undefined): number {
   if (value === undefined) {
     throw new QueryError('Traversal optic requires explicit bounded traversal limits.', {
-      code: 'E_OPTIC_TRAVERSAL_UNBOUNDED',
+      code: QueryError.E_OPTIC_TRAVERSAL_UNBOUNDED,
       context: { field: 'maxDepth', reason: 'requires-global-scan' },
     });
   }
   if (!Number.isInteger(value) || value < 0) {
     throw new QueryError('Traversal optic depth must be a non-negative integer.', {
-      code: 'E_OPTIC_TRAVERSAL_OPTIONS',
+      code: QueryError.E_OPTIC_TRAVERSAL_OPTIONS,
       context: { field: 'maxDepth' },
     });
   }
@@ -326,7 +326,7 @@ function normalizeTraversalCursor(
     return cursor;
   }
   throw new QueryError('Traversal optic cursor must be a traversal cursor.', {
-    code: 'E_OPTIC_TRAVERSAL_OPTIONS',
+    code: QueryError.E_OPTIC_TRAVERSAL_OPTIONS,
     context: { field: 'cursor' },
   });
 }

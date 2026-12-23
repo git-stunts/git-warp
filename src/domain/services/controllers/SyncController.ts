@@ -301,7 +301,7 @@ export default class SyncController {
     trustGate: SyncTrustGate | null,
   ): Promise<ApplySyncResult> {
     if (!this._host._cachedState) {
-      throw new QueryError(E_NO_STATE_MSG, { code: 'E_NO_STATE' });
+      throw new QueryError(E_NO_STATE_MSG, { code: QueryError.E_NO_STATE });
     }
     const { patches } = response;
     const writersApplied = await this._evaluateWriters(patches, trustGate);

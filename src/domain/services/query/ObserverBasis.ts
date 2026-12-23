@@ -52,7 +52,7 @@ function normalizeDistinctions(distinctions: readonly string[]): readonly string
 function requireDistinctionArray(distinctions: readonly string[]): void {
   if (!Array.isArray(distinctions)) {
     throw new QueryError('observer basis must be an array of distinctions', {
-      code: 'E_OBSERVER_BASIS_TYPE',
+      code: QueryError.E_OBSERVER_BASIS_TYPE,
       context: { field: 'basis' },
     });
   }
@@ -61,13 +61,13 @@ function requireDistinctionArray(distinctions: readonly string[]): void {
 function requireDistinction(distinction: string, seen: Set<string>): string {
   if (typeof distinction !== 'string' || distinction.length === 0) {
     throw new QueryError('observer basis distinction must be non-empty', {
-      code: 'E_OBSERVER_BASIS_DISTINCTION',
+      code: QueryError.E_OBSERVER_BASIS_DISTINCTION,
       context: { field: 'basis' },
     });
   }
   if (seen.has(distinction)) {
     throw new QueryError('observer basis distinction must be unique', {
-      code: 'E_OBSERVER_BASIS_DISTINCTION',
+      code: QueryError.E_OBSERVER_BASIS_DISTINCTION,
       context: { field: 'basis', distinction },
     });
   }

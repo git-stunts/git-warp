@@ -80,7 +80,7 @@ export function requireOpticSupportRuleValue(value: string): OpticSupportRuleVal
 
 function throwOpticSupportRuleError(): never {
   throw new QueryError('Optic support rule is invalid.', {
-    code: 'E_OPTIC_SCHEMA',
+    code: QueryError.E_OPTIC_SCHEMA,
     context: { field: 'supportRule' },
   });
 }

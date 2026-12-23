@@ -64,7 +64,7 @@ function selectorToSource(source: WorldlineSelector): WorldlineSource {
     return source.toDTO();
   }
   throw new QueryError(`unrecognized observer source kind: ${source.constructor.name}`, {
-    code: 'E_OBSERVER_SOURCE_UNKNOWN',
+    code: QueryError.E_OBSERVER_SOURCE_UNKNOWN,
     context: { sourceKind: source.constructor.name },
   });
 }
@@ -170,7 +170,7 @@ export default class Observer {
     if (!this._graph) {
       throw new QueryError(
         'Observer has no live backing graph',
-        { code: 'E_OBSERVER_NO_GRAPH' },
+        { code: QueryError.E_OBSERVER_NO_GRAPH },
       );
     }
     return this._graph;
@@ -220,7 +220,7 @@ export default class Observer {
     }
 
     throw new QueryError('Observer query requires a snapshot or query read-model provider', {
-      code: 'E_OBSERVER_QUERY_READ_MODEL',
+      code: QueryError.E_OBSERVER_QUERY_READ_MODEL,
     });
   }
 

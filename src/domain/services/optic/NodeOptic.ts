@@ -61,7 +61,7 @@ function validateNodeOptic(optic: Optic): Optic {
 
 function throwNodeOpticError(field: string, reason: string): never {
   throw new QueryError('Node optic is invalid.', {
-    code: 'E_NODE_OPTIC',
+    code: QueryError.E_NODE_OPTIC,
     context: { field, reason },
   });
 }

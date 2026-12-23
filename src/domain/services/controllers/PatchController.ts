@@ -402,10 +402,10 @@ export default class PatchController {
   _ensureFreshState(): Promise<void> {
     const h = this._host;
     if (!h._cachedState) {
-      return Promise.reject(new QueryError(E_NO_STATE_MSG, { code: 'E_NO_STATE' }));
+      return Promise.reject(new QueryError(E_NO_STATE_MSG, { code: QueryError.E_NO_STATE }));
     }
     if (h._stateDirty) {
-      return Promise.reject(new QueryError(E_STALE_STATE_MSG, { code: 'E_STALE_STATE' }));
+      return Promise.reject(new QueryError(E_STALE_STATE_MSG, { code: QueryError.E_STALE_STATE }));
     }
     return Promise.resolve();
   }
@@ -429,7 +429,7 @@ export default class PatchController {
   join(otherState: WarpState): { state: WarpState; receipt: JoinReceipt } {
     const h = this._host;
     if (!h._cachedState) {
-      throw new QueryError(E_NO_STATE_MSG, { code: 'E_NO_STATE' });
+      throw new QueryError(E_NO_STATE_MSG, { code: QueryError.E_NO_STATE });
     }
 
     if (
@@ -438,7 +438,7 @@ export default class PatchController {
       !('nodeAlive' in otherState) ||
       !('edgeAlive' in otherState)
     ) {
-      throw new QueryError('Invalid state: must be a valid WarpState object', { code: 'E_INVALID_STATE' });
+      throw new QueryError('Invalid state: must be a valid WarpState object', { code: QueryError.E_INVALID_STATE });
     }
 
     const beforeNodes = h._cachedState.nodeAlive.elements().length;

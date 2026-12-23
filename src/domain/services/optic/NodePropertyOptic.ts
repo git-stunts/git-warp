@@ -36,7 +36,7 @@ function validateNodePropertyOptic(optic: Optic): Optic {
 
 function throwNodePropertyOpticError(field: string, reason: string): never {
   throw new QueryError('Node property optic is invalid.', {
-    code: 'E_NODE_PROPERTY_OPTIC',
+    code: QueryError.E_NODE_PROPERTY_OPTIC,
     context: { field, reason },
   });
 }

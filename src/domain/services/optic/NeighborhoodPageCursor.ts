@@ -85,7 +85,7 @@ export function parseNeighborhoodLimit(limit: number | null): number {
   const resolved = limit ?? DEFAULT_NEIGHBORHOOD_PAGE_SIZE;
   if (!Number.isInteger(resolved) || resolved < 1 || resolved > MAX_NEIGHBORHOOD_PAGE_SIZE) {
     throw new QueryError(`Neighborhood optic limit must be between 1 and ${MAX_NEIGHBORHOOD_PAGE_SIZE}.`, {
-      code: 'E_OPTIC_NEIGHBORHOOD_OPTIONS',
+      code: QueryError.E_OPTIC_NEIGHBORHOOD_OPTIONS,
       context: { field: 'limit', max: MAX_NEIGHBORHOOD_PAGE_SIZE },
     });
   }
@@ -178,7 +178,7 @@ function parseGlobalId(value: string): number {
 
 function invalidCursorError(): QueryError {
   return new QueryError('Neighborhood optic cursor is invalid, stale, or belongs to another reading.', {
-    code: 'E_OPTIC_NEIGHBORHOOD_OPTIONS',
+    code: QueryError.E_OPTIC_NEIGHBORHOOD_OPTIONS,
     context: { field: 'cursor' },
   });
 }

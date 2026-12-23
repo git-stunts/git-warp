@@ -37,7 +37,7 @@ export function normalizeExplicitCeiling(ceiling: number | null | undefined): nu
   }
   if (!Number.isInteger(ceiling) || ceiling < 0) {
     throw new QueryError('ceiling must be a non-negative integer or null', {
-      code: 'E_QUERY_COORDINATE_INVALID',
+      code: QueryError.E_QUERY_COORDINATE_INVALID,
       context: { ceiling },
     });
   }
@@ -60,7 +60,7 @@ export function frontiersEqual(a: Map<string, string> | null, b: Map<string, str
 function validateFrontierEntry(writerId: string, tipSha: string): void {
   if (writerId.length === 0 || tipSha.length === 0) {
     throw new QueryError('frontier entries must be non-empty string pairs', {
-      code: 'E_QUERY_COORDINATE_INVALID',
+      code: QueryError.E_QUERY_COORDINATE_INVALID,
       context: { writerId, tipSha },
     });
   }
@@ -74,7 +74,7 @@ function frontierEntries(input: Map<string, string> | Record<string, string>): A
     return Object.entries(input);
   }
   throw new QueryError('frontier must be a Map or string record', {
-    code: 'E_QUERY_COORDINATE_INVALID',
+    code: QueryError.E_QUERY_COORDINATE_INVALID,
     context: { frontierType: typeof input },
   });
 }

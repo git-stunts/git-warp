@@ -177,7 +177,7 @@ export default class SubscriptionController {
         host.hasFrontierChanged()
           .then((changed) => {
             if (changed) {
-              throw new QueryError(E_STALE_STATE_MSG, { code: 'E_STALE_STATE' });
+              throw new QueryError(E_STALE_STATE_MSG, { code: QueryError.E_STALE_STATE });
             }
           })
           .catch((err) => {

@@ -281,7 +281,7 @@ export default class IntentController implements IntentCapability {
 }
 
 function guardReadObstruction(error: QueryError): GuardReadObstruction | null {
-  if (error.code === 'E_OPTIC_NO_BOUNDED_BASIS') {
+  if (error.code === QueryError.E_OPTIC_NO_BOUNDED_BASIS) {
     return {
       reason: AdmissionObstructionReason.unsupportedEvidence(
         'git-warp.missing-bounded-basis'
@@ -291,7 +291,7 @@ function guardReadObstruction(error: QueryError): GuardReadObstruction | null {
       failedConditionRef: 'warp:condition/bounded-intent-guard-basis',
     };
   }
-  if (error.code === 'E_OPTIC_TAIL_BUDGET_EXCEEDED') {
+  if (error.code === QueryError.E_OPTIC_TAIL_BUDGET_EXCEEDED) {
     return {
       reason: AdmissionObstructionReason.budgetExceeded(
         'git-warp.bounded-read-budget-exceeded'

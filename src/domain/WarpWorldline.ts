@@ -298,7 +298,7 @@ export default class WarpWorldline {
     const basis = this._readOpticBasis();
     if (basis === null) {
       throw new QueryError('worldline coordinate requires a prepared checkpoint-tail optic basis', {
-        code: 'E_OPTIC_NO_BOUNDED_BASIS',
+        code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
         context: {
           graphName: this.worldlineName,
           reason: 'missing-prepared-worldline-coordinate-basis',

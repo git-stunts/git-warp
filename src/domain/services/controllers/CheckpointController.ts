@@ -192,7 +192,7 @@ export default class CheckpointController {
     if (h._cachedState !== null && !h._stateDirty) {
       return h._cachedState;
     }
-    throw new QueryError(E_NO_STATE_MSG, { code: 'E_NO_STATE' });
+    throw new QueryError(E_NO_STATE_MSG, { code: QueryError.E_NO_STATE });
   }
 
   private _coordinateForCheckpoint(frontier: Map<string, string>): WarpStateCoordinate {
@@ -509,7 +509,7 @@ export default class CheckpointController {
   runGC(): GCExecuteResult {
     const h = this._host;
     if (!h._cachedState) {
-      throw new QueryError(E_NO_STATE_MSG, { code: 'E_NO_STATE' });
+      throw new QueryError(E_NO_STATE_MSG, { code: QueryError.E_NO_STATE });
     }
 
     const preGcFingerprint = h._lastFrontier
@@ -527,7 +527,7 @@ export default class CheckpointController {
     if (preGcFingerprint !== postGcFingerprint) {
       throw new QueryError(
         'GC aborted: frontier changed during compaction (concurrent write detected)',
-        { code: 'E_GC_STALE' },
+        { code: QueryError.E_GC_STALE },
       );
     }
 

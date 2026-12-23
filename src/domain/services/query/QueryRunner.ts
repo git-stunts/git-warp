@@ -310,7 +310,7 @@ function assertAllFieldsKnown(fields: readonly string[]): void {
   for (const field of fields) {
     if (!ALLOWED_FIELDS.has(field)) {
       throw new QueryError(`Unknown select field: ${field}`, {
-        code: 'E_QUERY_SELECT_FIELD',
+        code: QueryError.E_QUERY_SELECT_FIELD,
         context: { field },
       });
     }

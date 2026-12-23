@@ -546,7 +546,7 @@ function validateNonNegativeInteger(value: number, field: string): void {
 
 function throwManifestError(field: string, reason: string): never {
   throw new QueryError('Checkpoint basis manifest is invalid.', {
-    code: 'E_CHECKPOINT_BASIS_MANIFEST',
+    code: QueryError.E_CHECKPOINT_BASIS_MANIFEST,
     context: { field, reason },
   });
 }
