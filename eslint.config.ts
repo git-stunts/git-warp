@@ -69,6 +69,8 @@ export default tseslint.config(
       "!scripts/coverage-evidence/**",
       "!scripts/release-pr",
       "!scripts/release-pr/**",
+      "!scripts/cbor-census",
+      "!scripts/cbor-census/**",
       ".claude/**",
       ".obsidian/**",
       "test/type-check/**",
@@ -122,7 +124,7 @@ export default tseslint.config(
     },
   },
 
-  // Package-payload, public-surface, source-reachability, determinism, CI-plan, coverage-evidence and release-PR
+  // Package-payload, public-surface, source-reachability, determinism, CI-plan, coverage-evidence, release-PR and CBOR-census
   // code execute merge/release law, so they receive the normal typed structural caps instead of the global
   // maintainer-script exclusion.
   {
@@ -134,6 +136,7 @@ export default tseslint.config(
       "scripts/ci/**/*.ts",
       "scripts/coverage-evidence/**/*.ts",
       "scripts/release-pr/**/*.ts",
+      "scripts/cbor-census/**/*.ts",
     ],
     languageOptions: {
       ecmaVersion: 2022,

@@ -68,3 +68,12 @@ git -C <restored-dir> for-each-ref --format='%(refname) %(objectname) %(objectty
 ```
 
 Both the generator and the census refuse to run unless the worktree `HEAD` is the release commit. Author and committer identity and time are fixed, so every `refs/warp/*` head reproduces exactly. The git-cas materialization cache (`refs/cas/caches/git-warp/materializations`) is not deterministic, and it is derived data, so the bundle leaves it out. Run the census against a scratch restore, because materialization can write caches and automatic checkpoints. Take the manifest refs from a fresh restore of the bundle, never from a repository the census has touched. These scripts run on the host because they author data; tests that read the fixture run in Docker.
+
+## CBOR census
+
+`cbor-census.txt` records what the CBOR codec at a pinned baseline commit did with each blob of the bundle: `accepted`, or `refused` with the codec's reason (most blobs that are not CBOR are refused). `test/unit/infrastructure/codecs/CborCodecFixtureCorpus.test.ts` fails, and names the object, when the candidate codec disagrees with the census or when the bundle and the census list different blobs ([#1147](https://github.com/git-stunts/git-warp/issues/1147)). Rebuild the census only when a codec change is meant to change a disposition, and name the new baseline commit:
+
+```bash
+bash scripts/run-in-docker.sh node scripts/cbor-census/generate-cbor-census.ts \
+  fixtures/v19/pre-worldline/v19-pre-worldline.bundle <baseline commit> > fixtures/v19/pre-worldline/cbor-census.txt
+```
