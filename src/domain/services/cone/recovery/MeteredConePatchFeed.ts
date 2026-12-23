@@ -7,7 +7,9 @@ import type {
 import type { EventId } from '../../../utils/EventId.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
+  type ConeNewestFirstWalk,
   type ConePatchRange,
+  type ConePatchVisitRange,
   type WriterTipsOptions,
 } from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecoveryObstruction from '../ConeRecoveryObstruction.ts';
@@ -53,12 +55,35 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
     writerId: string,
     range: ConePatchRange,
   ): Promise<ConeWriterPatches | ConeWriterDivergedObstruction> {
-    const guardTraverse = range.fromSha === null || range.newestFirstUntil !== undefined;
+    return await this.#inner.patchesAfter(lane, writerId, this.#meteredRange(range, range.fromSha === null));
+  }
+
+  override async visitPatchesAfter(
+    lane: string,
+    writerId: string,
+    range: ConePatchVisitRange,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    return await this.#inner.visitPatchesAfter(lane, writerId, {
+      ...this.#meteredRange(range, range.fromSha === null), visit: range.visit,
+    });
+  }
+
+  override async visitNewestFirst(
+    lane: string,
+    writerId: string,
+    walk: ConeNewestFirstWalk,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    return await this.#inner.visitNewestFirst(lane, writerId, {
+      ...this.#meteredRange({ ...walk, fromSha: null }, true), visit: walk.visit,
+    });
+  }
+
+  /** `range` with its hooks charged; `guardTraverse` refuses a commit whose decode the budget cannot cover. */
+  #meteredRange(range: ConePatchRange, guardTraverse: boolean): ConePatchRange {
     let pendingTraversals = 0;
-    return await this.#inner.patchesAfter(lane, writerId, {
+    return {
       fromSha: range.fromSha,
       toSha: range.toSha,
-      ...(range.newestFirstUntil === undefined ? {} : { newestFirstUntil: range.newestFirstUntil }),
       onBeforeTraverse: () => {
         range.onBeforeTraverse?.();
         if (guardTraverse) {
@@ -75,7 +100,7 @@ export default class MeteredConePatchFeed extends ConePatchFeedPort {
         range.onBeforeDecode?.();
         this.#tracker.chargeDecodes(1, this.#limits);
       },
-    });
+    };
   }
 
   override async verifyAncestry(

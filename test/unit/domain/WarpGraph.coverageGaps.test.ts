@@ -7,6 +7,7 @@ import ORSet from '../../../src/domain/crdt/ORSet.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import { EventId } from '../../../src/domain/utils/EventId.ts';
 import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
+import listedRefTargets from '../../helpers/listedRefTargets.ts';
 
 // Commit dates are opaque here; a fixed value keeps the fixture deterministic.
 const FIXED_COMMIT_DATE = '2026-01-01T00:00:00.000Z';
@@ -14,7 +15,7 @@ const FIXED_COMMIT_DATE = '2026-01-01T00:00:00.000Z';
 const crypto = new NodeCryptoAdapter();
 
 function createMockPersistence() {
-  return {
+  const persistence = {
     readRef: vi.fn(),
     showNode: vi.fn(),
     writeBlob: vi.fn(),
@@ -25,6 +26,7 @@ function createMockPersistence() {
     commitNodeWithTree: vi.fn(),
     updateRef: vi.fn(),
     listRefs: vi.fn().mockResolvedValue([]),
+    readRefTargets: vi.fn(),
     getNodeInfo: vi.fn(),
     ping: vi.fn().mockResolvedValue({ ok: true, latencyMs: 1 }),
     configGet: vi.fn().mockResolvedValue(null),
@@ -32,6 +34,11 @@ function createMockPersistence() {
     deleteRef: vi.fn(),
     nodeExists: vi.fn().mockResolvedValue(true),
   };
+  // The one listing answers what the scripted `listRefs` and `readRef` answer (#1228).
+  persistence.readRefTargets.mockImplementation(
+    async (prefix: string) => await listedRefTargets(persistence, prefix),
+  );
+  return persistence;
 }
 
 /**

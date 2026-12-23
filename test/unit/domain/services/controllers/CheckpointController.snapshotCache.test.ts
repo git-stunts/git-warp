@@ -57,6 +57,8 @@ type HostFixture = {
     updateRef: (_ref: string, _oid: string) => Promise<void>;
     commitNode: (_options: { message: string; parents: string[] }) => Promise<string>;
     getNodeInfo: (_sha: string) => Promise<HostNodeInfo>;
+    readRefTargets: (_prefix: string) => Promise<ReadonlyMap<string, string>>;
+    getNodeInfos: (_shas: readonly string[]) => Promise<ReadonlyMap<string, HostNodeInfo>>;
   };
   _cachedState: WarpState | null;
   _stateDirty: boolean;
@@ -121,6 +123,8 @@ function createHost(snapshotCache: SnapshotCacheFixture): HostFixture {
       updateRef: vi.fn().mockResolvedValue(undefined),
       commitNode: vi.fn().mockResolvedValue('coverage-anchor'),
       getNodeInfo: vi.fn().mockResolvedValue({ message: '' }),
+      readRefTargets: vi.fn(),
+      getNodeInfos: vi.fn(),
     },
     _cachedState: WarpState.empty(),
     _stateDirty: false,

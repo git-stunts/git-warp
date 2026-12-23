@@ -24,7 +24,9 @@ import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../src/infrastructure/adapters/
 import codec from '../../src/infrastructure/codecs/CborCodec.ts';
 import ConePatchFeedPort, {
   type ConeAncestryRange,
+  type ConeNewestFirstWalk,
   type ConePatchRange,
+  type ConePatchVisitRange,
   type WriterTipsOptions,
 } from '../../src/ports/ConePatchFeedPort.ts';
 import WarpAccessPort from '../../src/ports/WarpAccessPort.ts';
@@ -75,6 +77,36 @@ export class MeteredRealFeed extends ConePatchFeedPort {
       this.patchesDecoded += result.entries.length;
     }
     return result;
+  }
+
+  override async visitPatchesAfter(
+    lane: string,
+    writerId: string,
+    range: ConePatchVisitRange,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    this.writersQueried.push(writerId);
+    return await this.#inner.visitPatchesAfter(lane, writerId, {
+      ...range,
+      visit: async (entry) => {
+        this.patchesDecoded += 1;
+        return await range.visit(entry);
+      },
+    });
+  }
+
+  override async visitNewestFirst(
+    lane: string,
+    writerId: string,
+    walk: ConeNewestFirstWalk,
+  ): Promise<ConeWriterDivergedObstruction | null> {
+    this.writersQueried.push(writerId);
+    return await this.#inner.visitNewestFirst(lane, writerId, {
+      ...walk,
+      visit: async (entry) => {
+        this.patchesDecoded += 1;
+        return await walk.visit(entry);
+      },
+    });
   }
 
   override async verifyAncestry(

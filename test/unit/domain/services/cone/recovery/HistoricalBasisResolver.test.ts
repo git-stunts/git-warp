@@ -74,6 +74,7 @@ describe('HistoricalBasisResolver', () => {
 
     const tipsSpy = vi.spyOn(feed, 'writerTips');
     const patchesSpy = vi.spyOn(feed, 'patchesAfter');
+    const visitSpy = vi.spyOn(feed, 'visitPatchesAfter');
 
     const resolver = new HistoricalBasisResolver({
       lane: LANE,
@@ -120,6 +121,7 @@ describe('HistoricalBasisResolver', () => {
 
     expect(tipsSpy).not.toHaveBeenCalled();
     expect(patchesSpy).not.toHaveBeenCalled();
+    expect(visitSpy).not.toHaveBeenCalled();
   });
 
   it('fails closed with HistoricalBasisUnavailableError on missing custody, refs, revisions, objects, or mismatched frontiers', async () => {

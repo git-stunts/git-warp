@@ -38,6 +38,7 @@ import type CommitMessageCodecPort from '../../../ports/CommitMessageCodecPort.t
 import type CryptoPort from '../../../ports/CryptoPort.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type CheckpointStorePort from '../../../ports/CheckpointStorePort.ts';
+import type RefPort from '../../../ports/RefPort.ts';
 import type IndexStorePort from '../../../ports/IndexStorePort.ts';
 import type StateHashService from '../state/StateHashService.ts';
 import type GCPolicy from '../GCPolicy.ts';
@@ -53,14 +54,16 @@ import {
 } from './MaterializationIndexRoots.ts';
 import { releaseWorkspaceAfterFailure } from './MaterializationWorkspaceCleanup.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import hasSchema1WriterTip from '../hasSchema1WriterTip.ts';
 
 type CheckpointFrontier = Pick<LoadedCheckpoint, 'schema' | 'frontier'>;
 
 type CheckpointHost = {
   _graphName: string;
-  _persistence: {
+  _persistence: Pick<RefPort, 'readRefTargets'> & {
     readRef(ref: string): Promise<string | null>;
     getNodeInfo(sha: string): Promise<{ message: string }>;
+    getNodeInfos(shas: readonly string[]): Promise<ReadonlyMap<string, { message: string }>>;
   };
   _cachedState: WarpState | null;
   _stateDirty: boolean;
@@ -393,26 +396,12 @@ export default class CheckpointController {
 
   async _hasSchema1Patches(): Promise<boolean> {
     const h = this._host;
-    const writerIds = await h.discoverWriters();
-
-    for (const writerId of writerIds) {
-      const writerRef = buildWriterRef(h._graphName, writerId);
-      const tipSha = await h._persistence.readRef(writerRef);
-
-      if (typeof tipSha !== 'string' || tipSha.length === 0) { continue; }
-
-      const nodeInfo = await h._persistence.getNodeInfo(tipSha);
-      const kind = h._commitMessageCodec.detectKind(nodeInfo.message);
-
-      if (kind === 'patch') {
-        const patchMeta = h._commitMessageCodec.decodePatch(nodeInfo.message);
-        if (patchMeta.schema === 1) {
-          return true;
-        }
-      }
-    }
-
-    return false;
+    return await hasSchema1WriterTip({
+      persistence: h._persistence,
+      graphName: h._graphName,
+      commitMessageCodec: h._commitMessageCodec,
+      logger: h._logger,
+    });
   }
 
   _maybeRunGC(state: WarpState): void {

@@ -256,7 +256,7 @@ describe('CapturedWorldlineAcquirer & Round 7 probes (M-A-1, M-A-2, M-A-3)', () 
     });
     const strandCap = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: null, tips: new Map([['alice', oa1.sha]]) });
     expect(await strandCone.storedCapture(strandCap)).not.toBeInstanceOf(ConeObstruction);
-    vi.spyOn(obsFeed, 'patchesAfter').mockResolvedValueOnce(
+    vi.spyOn(obsFeed, 'visitPatchesAfter').mockResolvedValueOnce(
       new ConeWriterDivergedObstruction({ writerId: 'alice', foldedSha: null, tipSha: oa1.sha }),
     );
     expect(await strandCone.storedCapture(strandCap)).toBeInstanceOf(ConeWriterDivergedObstruction);
@@ -317,11 +317,13 @@ describe('Round 8 Blind Pass R7 probes (R-22: M-B-1..M-B-3, pre-epoch head, conc
     vi.spyOn(preStore, 'readBasis').mockRejectedValueOnce(new DerivedBasisRebuildRequiredError('pre-epoch'));
     const tipsSpy = vi.spyOn(preFeed, 'writerTips');
     const patchesSpy = vi.spyOn(preFeed, 'patchesAfter');
+    const visitSpy = vi.spyOn(preFeed, 'visitPatchesAfter');
     const preCap = await CapturedConeBasis.of(CRYPTO, LANE, { seedRevision: null, tips: new Map() });
     await expect(new CapturedWorldlineAcquirer({ lane: LANE, store: preStore, feed: preFeed }).acquire(preCap))
       .rejects.toBeInstanceOf(DerivedBasisRebuildRequiredError);
     expect(tipsSpy).not.toHaveBeenCalled();
     expect(patchesSpy).not.toHaveBeenCalled();
+    expect(visitSpy).not.toHaveBeenCalled();
   });
 
   it('allows legitimate concurrent fast-forward advance (seed <= tips < currentHead <= liveTips) and guards #publishBestEffort ancestry', async () => {

@@ -16,8 +16,8 @@ import {
   type SyncResponse,
 } from '../sync/SyncProtocol.ts';
 import { checkAborted } from '../../utils/cancellation.ts';
-import { createFrontier, updateFrontier } from '../Frontier.ts';
-import { buildWriterRef } from '../../utils/RefLayout.ts';
+import { createFrontier } from '../Frontier.ts';
+import readWriterTips from '../readWriterTips.ts';
 import GCMetrics from '../GCMetrics.ts';
 import SyncTrustGate from '../sync/SyncTrustGate.ts';
 import { launchSyncServer, type ServerHandle } from './SyncServerLauncher.ts';
@@ -180,18 +180,9 @@ export default class SyncController {
     return this._operationPolicy;
   }
 
-  /** Returns the current frontier — a Map of writerId → tip SHA. */
+  /** Returns the current frontier — a Map of writerId → tip SHA — from one ref listing, whatever the number of writers (#1228). */
   async getFrontier(): Promise<Map<string, string>> {
-    const writerIds = await this._host.discoverWriters();
-    const frontier = createFrontier();
-    for (const writerId of writerIds) {
-      const writerRef = buildWriterRef(this._host._graphName, writerId);
-      const tipSha = await this._host._persistence.readRef(writerRef);
-      if (tipSha !== null && tipSha !== undefined && tipSha !== '') {
-        updateFrontier(frontier, writerId, tipSha);
-      }
-    }
-    return frontier;
+    return await readWriterTips(this._host._persistence, this._host._graphName);
   }
 
   /** Checks whether any writer tip has changed since the last materialize. */
