@@ -9,6 +9,8 @@ import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import ReferenceAdmissionPolicy from '../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { buildWritersPrefix } from '../../../../src/domain/utils/RefLayout.ts';
 import writerTipPersistence from '../../../helpers/writerTipPersistence.ts';
+import AlfredOperationPolicyAdapter from '../../../../src/infrastructure/adapters/AlfredOperationPolicyAdapter.ts';
+import FetchSyncHttpClientAdapter from '../../../../src/infrastructure/adapters/FetchSyncHttpClientAdapter.ts';
 
 const { timeoutMock, retryMock, httpSyncServerMock } = vi.hoisted(() => {
   const timeoutMock = vi.fn(async (/** @type {number} */ _ms, /** @type {Function} */ fn) => {
@@ -50,6 +52,11 @@ vi.mock('../../../../src/domain/services/sync/HttpSyncServer.ts', () => ({
 // Import after mock setup so we get the mocked versions
 const { applySyncResponse: applySyncResponseMock, syncNeeded: syncNeededMock, processSyncRequest: processSyncRequestMock } =
   (await import('../../../../src/domain/services/sync/SyncProtocol.ts')) as any;
+
+/** The production sync adapters, as the application defaults construct them. */
+function syncAdapters(): { httpClient: FetchSyncHttpClientAdapter; operationPolicy: AlfredOperationPolicyAdapter } {
+  return { httpClient: new FetchSyncHttpClientAdapter(), operationPolicy: new AlfredOperationPolicyAdapter() };
+}
 
 /** A platform Response carrying a JSON body, as a sync server sends it. */
 function syncResponseOf(jsonBody: string): Response {
@@ -541,7 +548,7 @@ describe('SyncController', () => {
         _lastFrontier: new Map([['alice', 'sha-a1']]),
         _persistence: persistenceWithTips({ alice: 'sha-a1' }),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((remotePeer as any));
 
@@ -574,7 +581,7 @@ describe('SyncController', () => {
         _cachedState: null,
         _lastFrontier: null,
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((remotePeer as any));
 
@@ -611,7 +618,7 @@ describe('SyncController', () => {
       host['materialize'] = vi.fn().mockImplementation(async () => {
         host['_cachedState'] = materializedState;
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((remotePeer as any), { materialize: true });
 
@@ -643,7 +650,7 @@ describe('SyncController', () => {
         _cachedState: fakeState,
         _lastFrontier: new Map(),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((remotePeer as any), { materialize: true });
 
@@ -676,7 +683,7 @@ describe('SyncController', () => {
         _cachedState: fakeState,
         _lastFrontier: new Map(),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((remotePeer as any));
 
@@ -799,7 +806,7 @@ describe('SyncController', () => {
         _cachedState: fakeState,
         _lastFrontier: new Map(),
       });
-      ctrl = new SyncController((host as any));
+      ctrl = new SyncController((host as any), syncAdapters());
 
       // Default: retry calls fn once, timeout passes through
       retryMock.mockImplementation(async (fn) => await fn());

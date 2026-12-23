@@ -20,6 +20,7 @@ import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCr
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryGraphAdapter from '../../../../helpers/InMemoryGraphAdapter.ts';
 import ManualClock from '../../../../helpers/ManualClock.ts';
+import RecordingOperationPolicy from '../../../../helpers/RecordingOperationPolicy.ts';
 import SequenceRandomPort from '../../../../helpers/SequenceRandomPort.ts';
 import { live, owned } from '../../../../helpers/graphReferenceFixtures.ts';
 import { apply, node, OPEN_ADMISSION, SLOT_NAME, writer, written, type Written } from '../../graph/reference/referenceAttachHarness.ts';
@@ -84,13 +85,18 @@ function history(): { readonly seed: Written; readonly ownedAttach: Written; rea
   };
 }
 
+/** A controller whose injected policy runs each sync once. */
+function syncing(host: SyncHost): SyncController {
+  return new SyncController(host, { operationPolicy: new RecordingOperationPolicy() });
+}
+
 describe('a cold sync without materialize runs owned-reference admission (#819, F-15)', () => {
   it('refuses a response with an owned attach whole, and never reports it applied or complete', async () => {
     const { seed, ownedAttach, liveAttach } = history();
     const host = new ColdSyncHost();
     const events: string[] = [];
 
-    await expect(new SyncController(host).syncWith(peerServing([seed, liveAttach, ownedAttach]), {
+    await expect(syncing(host).syncWith(peerServing([seed, liveAttach, ownedAttach]), {
       onStatus: (event: SyncStatusEvent) => { events.push(event.type); },
     })).rejects.toMatchObject(ADMISSION_CLOSED);
 
@@ -105,10 +111,10 @@ describe('a cold sync without materialize runs owned-reference admission (#819, 
   it('accepts a live-only response with the gate closed, and the owned response under an injected open policy', async () => {
     const { seed, ownedAttach, liveAttach } = history();
 
-    const liveOnly = await new SyncController(new ColdSyncHost()).syncWith(peerServing([seed, liveAttach]));
+    const liveOnly = await syncing(new ColdSyncHost()).syncWith(peerServing([seed, liveAttach]));
     expect(liveOnly.applied).toBe(2);
 
-    const opened = await new SyncController(new ColdSyncHost(OPEN_ADMISSION)).syncWith(peerServing([seed, ownedAttach]));
+    const opened = await syncing(new ColdSyncHost(OPEN_ADMISSION)).syncWith(peerServing([seed, ownedAttach]));
     expect(opened.applied).toBe(2);
   });
 });
@@ -119,11 +125,11 @@ describe('a refused sync keeps the refused history eligible for a later sync (#8
     const peer = peerServing([seed, liveAttach, ownedAttach]);
     const host = new ColdSyncHost();
 
-    await expect(new SyncController(host).syncWith(peer)).rejects.toMatchObject(ADMISSION_CLOSED);
+    await expect(syncing(host).syncWith(peer)).rejects.toMatchObject(ADMISSION_CLOSED);
     expect(host._lastFrontier).toBeNull();
 
     host._referenceAdmission = OPEN_ADMISSION;
-    const later = await new SyncController(host).syncWith(peer);
+    const later = await syncing(host).syncWith(peer);
     expect(later.applied).toBe(3);
   });
 
@@ -136,7 +142,7 @@ describe('a refused sync keeps the refused history eligible for a later sync (#8
     const before = host._cachedState;
     const events: string[] = [];
 
-    await expect(new SyncController(host).syncWith(peer, { onStatus: (event: SyncStatusEvent) => { events.push(event.type); } }))
+    await expect(syncing(host).syncWith(peer, { onStatus: (event: SyncStatusEvent) => { events.push(event.type); } }))
       .rejects.toMatchObject(ADMISSION_CLOSED);
     expect(events).not.toContain('complete');
     expect(host._cachedState).toBe(before);
@@ -145,7 +151,7 @@ describe('a refused sync keeps the refused history eligible for a later sync (#8
     expect([...(host._lastFrontier ?? new Map())]).toEqual([...frontier]);
 
     host._referenceAdmission = OPEN_ADMISSION;
-    const later = await new SyncController(host).syncWith(peer);
+    const later = await syncing(host).syncWith(peer);
     expect(later.applied).toBe(2);
     expect(host._cachedState?.references.facts().size).toBe(1);
     expect(host._lastFrontier?.get(ownedAttach.patch.writer)).toBe(ownedAttach.sha);

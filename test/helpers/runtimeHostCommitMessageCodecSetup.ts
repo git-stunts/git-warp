@@ -3,7 +3,9 @@ import {
   installRuntimeHostCodecResolver,
   installRuntimeHostCommitMessageCodecResolver,
   installRuntimeHostCryptoResolver,
+  installRuntimeHostOperationPolicyResolver,
   installRuntimeHostRandomResolver,
+  installRuntimeHostSyncHttpClientResolver,
   installRuntimeHostTrustCryptoResolver,
 } from '../../src/domain/warp/RuntimeHostPortResolvers.ts';
 import type { RuntimeHostNodePorts } from '../../src/application/RuntimeHostNodeDefaults.ts';
@@ -29,3 +31,5 @@ installRuntimeHostRandomResolver(async () => (await defaults()).random);
 installRuntimeHostClockResolver(async () => (await defaults()).clock);
 installRuntimeHostTrustCryptoResolver(async () => (await defaults()).trustCrypto);
 installRuntimeHostCommitMessageCodecResolver(async () => (await defaults()).commitMessageCodec);
+installRuntimeHostSyncHttpClientResolver(async () => (await defaults()).httpClient);
+installRuntimeHostOperationPolicyResolver(async () => (await defaults()).operationPolicy);

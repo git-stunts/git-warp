@@ -4,7 +4,7 @@ import { FIELD_SEPARATOR } from '../KeyCodec.ts';
 import type SelectionIndex from '../../retained/SelectionIndex.ts';
 
 /** The record families of a cone record trie. */
-export type ConeRecordFamily = 'node' | 'edge' | 'dot' | 'admission' | 'selection' | 'reference';
+export type ConeRecordFamily = 'node' | 'edge' | 'dot' | 'admission' | 'selection' | 'reference' | 'posting';
 
 /** The OR-Set a dot belongs to: node membership or edge membership. */
 export type ConeDotSet = 'node' | 'edge';
@@ -12,7 +12,7 @@ export type ConeDotSet = 'node' | 'edge';
 /** The adjacency direction of an edge key relative to a node. */
 export type ConeDirection = 'out' | 'in';
 
-const FAMILIES: ReadonlySet<string> = new Set(['node', 'edge', 'dot', 'admission', 'selection', 'reference']);
+const FAMILIES: ReadonlySet<string> = new Set(['node', 'edge', 'dot', 'admission', 'selection', 'reference', 'posting']);
 
 /** Where one selection directory lies: an index and an OR-Set. */
 export type ConeSelectionDirectoryAddress = {

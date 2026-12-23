@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +7,10 @@ import { describe, expect, it } from 'vitest';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const OVERRIDE = 'docker/docker-compose.gha-cache.yml';
 const WRITE_OVERRIDE = 'docker/docker-compose.gha-cache-write.yml';
+const BUILDX_SETUP = 'uses: docker/setup-buildx-action@';
+const CI_WORKFLOW = '.github/workflows/ci.yml';
+const BUILDX_WORKFLOWS = Object.freeze([CI_WORKFLOW, '.github/workflows/scale.yml']);
+const CACHE_WRITE_SWITCH = 'GIT_WARP_DOCKER_GHA_CACHE_WRITE';
 
 function repositoryText(path: string): string {
   return readFileSync(join(ROOT, path), 'utf8');
@@ -37,6 +41,24 @@ describe('Docker test image layer cache', () => {
     expect(runner).toContain(`compose+=(--file "$ROOT/${WRITE_OVERRIDE}")`);
   });
 
+  // Oracle: #1227 asks the CI log to show whether the tool download step came
+  // from the cache. `compose run --build` prints only "Building" and "Built",
+  // even with plain progress (CI run 50978141513 at 1488972c0). So the cached CI
+  // path builds in its own `compose build` step, with plain progress and its
+  // output kept in the log, and then runs the built image.
+  it('builds the cached CI image in its own plain-progress step, so the log shows each cached step', () => {
+    const runner = repositoryText('scripts/RunDockerTestContainer.sh');
+
+    expect(runner).toMatch(
+      /compose=\(docker compose --progress plain --project-name "\$project" --file "\$ROOT\/docker\/docker-compose\.yml"\)/u,
+    );
+    const build = runner.indexOf('"${compose[@]}" build test\n');
+    const run = runner.indexOf('"${compose[@]}" run --detach --no-deps --name "$container" test sleep infinity');
+    expect(build).toBeGreaterThan(0);
+    expect(run).toBeGreaterThan(build);
+    expect(runner).not.toContain('"${compose[@]}" run --build');
+  });
+
   it('sets up Buildx and the cache runtime in every CI job that asks for the cache', () => {
     const workflow = repositoryText('.github/workflows/ci.yml');
     const jobs = workflow.split(/^ {2}(?=[a-z0-9-]+:\n)/mu).filter((job) => job.includes("GIT_WARP_DOCKER_GHA_CACHE: '1'"));
@@ -46,5 +68,67 @@ describe('Docker test image layer cache', () => {
       expect(job).toContain('uses: docker/setup-buildx-action@');
       expect(job).toContain('uses: crazy-max/ghaction-github-runtime@');
     }
+  });
+
+  // Oracle: the last 30 pull_request runs of CI on 2026-12-22. The post step of
+  // `docker/setup-buildx-action` took 10 to 13 s on average in each of the 10 Docker jobs. It
+  // runs `docker buildx rm`, which stops the BuildKit container (8.8 s in job test-convergence
+  // of run 50962246833). GitHub deletes a hosted runner when its job ends, so the removal buys
+  // nothing there. It would matter on a runner that outlives the job, so the rule holds only
+  // while each of these jobs runs on a hosted runner.
+  it.each(BUILDX_WORKFLOWS)('%s leaves the Buildx builder to the hosted runner it dies with', (path) => {
+    const jobs = repositoryText(path).split(/^ {2}(?=[a-z0-9-]+:\n)/mu)
+      .filter((job) => job.includes(BUILDX_SETUP));
+
+    expect(jobs.length).toBeGreaterThan(0);
+    for (const job of jobs) {
+      const setups = job.split(/\n {6}- /u).filter((step) => step.includes(BUILDX_SETUP));
+
+      expect(job).toContain('\n    runs-on: ubuntu-latest\n');
+      expect(setups).toHaveLength(1);
+      expect(setups[0]).toMatch(/\n {8}with:\n {10}cleanup: false(?:\n|$)/u);
+    }
+  });
+
+  // Oracle: Docker's build documentation and the hosted runner's own report. "The default
+  // `docker` driver supports the `inline`, `local`, `registry`, and `gha` cache backends, but
+  // only if you have enabled the containerd image store" (docs.docker.com, cache storage
+  // backends). The hosted runner has that store: its Docker Engine 29 reports
+  // `driver-type: io.containerd.snapshotter.v1` in the Buildx setup log of each job. A
+  // `docker-container` builder must be pulled and booted (10 s), and it hands each image to the
+  // Docker daemon as a tarball (24 s for the 3 GB test image in job test-convergence of run
+  // 50985861591). The `docker` driver builds into the daemon's own store.
+  it('builds the CI test image in the hosted runner\'s own image store', () => {
+    const jobs = repositoryText(CI_WORKFLOW).split(/^ {2}(?=[a-z0-9-]+:\n)/mu)
+      .filter((job) => job.includes(BUILDX_SETUP) && !job.includes(CACHE_WRITE_SWITCH));
+
+    expect(jobs.length).toBeGreaterThan(0);
+    for (const job of jobs) {
+      const [setup] = job.split(/\n {6}- /u).filter((step) => step.includes(BUILDX_SETUP));
+
+      expect(setup).toMatch(/\n {10}driver: docker(?:\n|$)/u);
+    }
+  });
+
+  // Only a push to `main` writes the layer cache, and no pull request run can exercise that
+  // write. So the one job that can write keeps the container builder for that event, which is
+  // the builder that has written the cache until now.
+  it('keeps the container builder for the cache write on main', () => {
+    const writers = repositoryText(CI_WORKFLOW).split(/^ {2}(?=[a-z0-9-]+:\n)/mu)
+      .filter((job) => job.includes(CACHE_WRITE_SWITCH));
+
+    expect(writers).toHaveLength(1);
+    const [setup] = (writers[0] ?? '').split(/\n {6}- /u).filter((step) => step.includes(BUILDX_SETUP));
+
+    expect(writers[0]).toContain(`${CACHE_WRITE_SWITCH}: \${{ github.ref == 'refs/heads/main' && '1' || '0' }}`);
+    expect(setup).toContain("\n          driver: ${{ github.ref == 'refs/heads/main' && 'docker-container' || 'docker' }}");
+  });
+
+  it('finds every workflow that sets up Buildx', () => {
+    const workflows = readdirSync(join(ROOT, '.github/workflows'))
+      .map((name) => `.github/workflows/${name}`)
+      .filter((path) => repositoryText(path).includes(BUILDX_SETUP));
+
+    expect(workflows.sort()).toEqual([...BUILDX_WORKFLOWS].sort());
   });
 });

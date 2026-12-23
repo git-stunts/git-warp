@@ -26,7 +26,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Docker Buildx
+        # No builder removal at the end of the job: see the Docker jobs note in ci.yml.
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Scale-verification tests

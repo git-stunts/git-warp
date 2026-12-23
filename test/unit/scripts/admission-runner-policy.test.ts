@@ -33,6 +33,15 @@ const EXPECTED_RUNS_ON = [
   '}}',
 ].join(' ');
 
+/**
+ * The npm cache rule: a hosted runner starts with an empty npm cache, so it
+ * restores one from the Actions cache. A self-hosted runner keeps its own npm
+ * cache between jobs, so it restores and saves nothing.
+ */
+const EXPECTED_NPM_CACHE = "${{ runner.environment == 'github-hosted' && 'npm' || '' }}";
+const EXPECTED_AUTOMATIC_NPM_CACHE = "${{ runner.environment == 'github-hosted' }}";
+const SETUP_NODE = 'actions/setup-node@';
+
 function workflowText(name: string): string {
   return readFileSync(join(WORKFLOWS, name), 'utf8');
 }
@@ -42,6 +51,8 @@ class AdmissionWorkflow {
   readonly permissions: string;
   readonly runsOn: string;
   readonly operatingSystems: readonly string[];
+  readonly npmCache: string;
+  readonly automaticNpmCache: string;
 
   constructor(text: string) {
     const document = parseDocument(text);
@@ -49,13 +60,21 @@ class AdmissionWorkflow {
     const on = document.get('on');
     const permissions = document.get('permissions');
     const operatingSystems = document.getIn(['jobs', 'verify', 'strategy', 'matrix', 'os']);
-    if (!isMap(on) || !isMap(permissions) || !isSeq(operatingSystems)) {
-      throw new TypeError(`${ADMISSION} lost its triggers, permissions or matrix`);
+    const steps = document.getIn(['jobs', 'verify', 'steps']);
+    if (!isMap(on) || !isMap(permissions) || !isSeq(operatingSystems) || !isSeq(steps)) {
+      throw new TypeError(`${ADMISSION} lost its triggers, permissions, matrix or steps`);
+    }
+    const nodeSetups = steps.items.filter((step) => isMap(step) && String(step.get('uses')).startsWith(SETUP_NODE));
+    const [nodeSetup] = nodeSetups;
+    if (nodeSetups.length !== 1 || !isMap(nodeSetup)) {
+      throw new TypeError(`${ADMISSION} must set up Node.js in exactly one step`);
     }
     this.triggers = Object.freeze(on.items.map((pair) => String(pair.key)));
     this.permissions = permissions.items.map((pair) => `${String(pair.key)}=${String(pair.value)}`).join(',');
     this.runsOn = String(document.getIn(['jobs', 'verify', 'runs-on']));
     this.operatingSystems = Object.freeze(operatingSystems.items.map(String));
+    this.npmCache = String(nodeSetup.getIn(['with', 'cache']));
+    this.automaticNpmCache = String(nodeSetup.getIn(['with', 'package-manager-cache']));
     Object.freeze(this);
   }
 }
@@ -83,6 +102,23 @@ describe('macOS admission runner policy', () => {
     expect(header).toContain('Runner policy for the macOS cells.');
     expect(header).toContain('never a fork');
     expect(header).toContain('OWNER, MEMBER or COLLABORATOR');
+  });
+
+  // Oracle: git-stunts/git-warp#1530 follow-up, measured 2026-12-22. `setup-node` archives the
+  // npm cache directory of the runner user. On the self-hosted runner that directory is the
+  // host's own npm cache: the archive was 2,425,969,862 bytes, a restore took 112 to 211 s and a
+  // save 188 to 244 s, in cells whose work takes about 25 s. `package.json` names npm in
+  // `packageManager`, so `setup-node` also caches when `cache` is empty unless
+  // `package-manager-cache` is false. Both inputs must follow the runner.
+  it('restores and saves the npm cache on hosted runners only', () => {
+    expect(workflow.npmCache).toBe(EXPECTED_NPM_CACHE);
+    expect(workflow.automaticNpmCache).toBe(EXPECTED_AUTOMATIC_NPM_CACHE);
+  });
+
+  it('explains the npm cache rule in the header comment', () => {
+    const header = workflowText(ADMISSION).split('\nname:')[0];
+    expect(header).toContain('npm cache');
+    expect(header).toContain('runner.environment');
   });
 
   it('uses the self-hosted runner in no other workflow', () => {

@@ -22,18 +22,19 @@ export const WITNESS_ENTRY = 'witness';
 /** Where a basis tree was found: the ref that names it and its lane. */
 export type BasisLocation = Readonly<{ readonly ref: string; readonly lane: string }>;
 
-/** Layout-8 geometry header without an admission epoch (triggers `DerivedBasisRebuildRequiredError`). */
-export const CONE_TRIE_GEOMETRY = 'git-warp cone record trie\nlayout 8: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
+/** Layout-9 geometry header without an admission epoch (triggers `DerivedBasisRebuildRequiredError`). */
+export const CONE_TRIE_GEOMETRY = 'git-warp cone record trie\nlayout 9: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
   + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
-  + 'radix-4 selection directories with buckets of at most 32 entries and ordered chunk traversal\n';
+  + 'radix-4 selection directories with buckets of at most 32 entries and ordered chunk traversal; '
+  + 'ordered radix-4 edge posting lists by direction and subject, with and without a label, with buckets of at most 32 entries\n';
 
-/** Current layout-8 marker with active add-dot ownership admission epoch. */
+/** Current layout-9 marker with active add-dot ownership admission epoch. */
 export const CONE_TRIE_LAYOUT = `${CONE_TRIE_GEOMETRY}admission ${DERIVED_BASIS_ADMISSION_EPOCH}\n`;
 
 /** Expected pre-admission geometry and full epoch-stamped layout marker for one adapter configuration. */
 export type BasisLayoutMarkers = Readonly<{ readonly geometry: string; readonly layout: string }>;
 
-/** Resolves the expected layout-8 geometry and epoch-stamped marker for the given directory layout. */
+/** Resolves the expected layout-9 geometry and epoch-stamped marker for the given directory layout. */
 export function resolveBasisLayouts(directory?: SelectionDirectoryLayout): BasisLayoutMarkers {
   const capacity = (directory ?? SelectionDirectoryLayout.CURRENT).bucketCapacity;
   if (capacity === SelectionDirectoryLayout.CURRENT.bucketCapacity) {
@@ -95,7 +96,7 @@ export function frontierBlobOid(entry: GitTreeObjectEntry | undefined, at: Basis
 }
 
 /**
- * The witness blob OID a Layout-8 basis tree names (#1501):
+ * The witness blob OID a basis tree names (#1501):
  * absent triggers `DerivedBasisRebuildRequiredError`; any non-blob entry is corruption.
  */
 export function witnessBlobOid(entry: GitTreeObjectEntry | undefined, at: BasisLocation): string {
@@ -110,7 +111,7 @@ export function witnessBlobOid(entry: GitTreeObjectEntry | undefined, at: BasisL
   return entry.oid;
 }
 
-/** Builds the fast-import script for one Layout-8 basis tree (#1501). */
+/** Builds the fast-import script for one basis tree, with its witness blob (#1501). */
 export function buildBasisTreeScript(
   basis: ConeBasis,
   options: Readonly<{

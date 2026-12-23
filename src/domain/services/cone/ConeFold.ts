@@ -10,12 +10,14 @@ import type ConeFoldSession from './ConeFoldSession.ts';
 import ConeFootprint from './ConeFootprint.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
+import type { ConeRecord } from './ConeRecord.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import ConeRecordOverBound from './ConeRecordOverBound.ts';
 import ConeSharedDotObstruction from './ConeSharedDotObstruction.ts';
 import ConePreparedRecords from './ConePreparedRecords.ts';
 import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
-import ConeSelectionIndexer from './ConeSelectionIndexer.ts';
+import ConeSelectionIndexer, { type ConeFoldedEdges } from './ConeSelectionIndexer.ts';
+import ConeEdgePostingIndexer from './ConeEdgePostingIndexer.ts';
 import ConeWorkspace from './ConeWorkspace.ts';
 
 /** What one fold returns: the folded patch, or the obstruction that stopped it. */
@@ -33,8 +35,9 @@ type ConeFoldOutcome = ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstr
  * directly addressed patches, keeps the graph-reference records of attached
  * owners (#819), indexes its entity admissions, keeps the liveness selection
  * blocks of its changed dot pages and the adjacency and edge-label blocks of
- * its edges' representatives current (#816), and stages exactly the records
- * that changed. A selection directory record that the store's reader would
+ * its edges' representatives current (#816), keeps the posting lists of the
+ * edges whose listing or liveness it moves current (#1437), and stages exactly the records
+ * that changed. A selection directory or edge posting record that the store's reader would
  * refuse stops the fold with a `ConeDirectoryCapacityObstruction` before
  * anything is staged (#1292 F-1). Work follows the patch footprint and its retained
  * evidence, with at most sixteen source reads per affected register, never
@@ -69,7 +72,7 @@ export default class ConeFold {
 
   /**
    * Stages the records the patch changed, or returns the obstruction when a
-   * selection directory record would break the decode bound (#1292 F-1).
+   * selection directory or edge posting record would break the decode bound (#1292 F-1, #1437).
    */
   static async #stageChanged(session: ConeFoldSession, entry: PatchEntry, fold: {
     readonly snapshot: ConeRecordSnapshot;
@@ -78,9 +81,9 @@ export default class ConeFold {
     readonly prepared: ConePreparedRecords;
   }): Promise<ConeFolded | ConeDirectoryCapacityObstruction> {
     const { snapshot, workspace, dots, prepared: { nodes, edges } } = fold;
-    const selection = await ConeSelectionIndexer.index(session, dots, { before: snapshot, after: edges });
-    if (selection instanceof ConeRecordOverBound) {
-      return new ConeDirectoryCapacityObstruction({ patchSha: entry.sha, overBound: selection });
+    const indexed = await indexRecords(session, dots, { before: snapshot, after: edges });
+    if (indexed instanceof ConeRecordOverBound) {
+      return new ConeDirectoryCapacityObstruction({ patchSha: entry.sha, overBound: indexed });
     }
     const changed = [
       ...changedNodes(snapshot, nodes),
@@ -88,7 +91,7 @@ export default class ConeFold {
       ...workspace.referenceRecords().filter((record) => !record.equals(snapshot.references(record.element))),
       ...dots,
       ...await ConeAdmissionIndexer.index(session, entry),
-      ...selection,
+      ...indexed,
     ];
     await session.stage(changed);
     return new ConeFolded(entry.sha, changed.length);
@@ -119,4 +122,16 @@ function changedNodes(snapshot: ConeRecordSnapshot, nodes: readonly ConeNodeReco
 
 function changedEdges(snapshot: ConeRecordSnapshot, edges: readonly ConeEdgeRecord[]): ConeEdgeRecord[] {
   return edges.filter((edge) => !edge.equals(snapshot.edge(edge.edgeKey)));
+}
+
+/** The selection and edge posting records of one fold, or the first of them that the store's reader would refuse. */
+async function indexRecords(
+  session: ConeFoldSession, dots: readonly ConeDotPage[], edges: ConeFoldedEdges,
+): Promise<readonly ConeRecord[] | ConeRecordOverBound> {
+  const selection = await ConeSelectionIndexer.index(session, dots, edges);
+  if (selection instanceof ConeRecordOverBound) {
+    return selection;
+  }
+  const postings = await ConeEdgePostingIndexer.index(session, edges);
+  return postings instanceof ConeRecordOverBound ? postings : [...selection, ...postings];
 }

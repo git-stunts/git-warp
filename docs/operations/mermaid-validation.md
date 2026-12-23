@@ -8,7 +8,7 @@ created: 2026-10-02T15:10:45-07:00
 
 # Mermaid validation lifecycle
 
-`npm run lint:mermaid` renders every Mermaid block discovered in repository Markdown with the installed Mermaid CLI and an owned headless browser. It reports success only after rendering completes, the worker closes, and its owned process groups have been reclaimed. Existing SVG files alone never satisfy this gate.
+`npm run lint:mermaid` renders every Mermaid block in the Markdown files that Git tracks (`git ls-files -- '*.md'`) with the installed Mermaid CLI and an owned headless browser. It does not read ignored or untracked files, so linked worktrees under `.claude/worktrees/` are not rendered again, and a main checkout reports the same diagram count as a clean clone. It must run in a Git working tree. A new Markdown file is validated after `git add`. It reports success only after rendering completes, the worker closes, and its owned process groups have been reclaimed. Existing SVG files alone never satisfy this gate.
 
 Rendering, including browser launch, has a 120-second deadline. After the worker reports render completion or failure, browser shutdown has a separate 10-second deadline. Reclamation receives a final one-second budget: request worker cancellation, allow a short graceful exit, terminate owned groups, and verify that those groups are gone. Windows tree termination uses a bounded `taskkill /T /F` call within the remaining reclamation budget.
 
