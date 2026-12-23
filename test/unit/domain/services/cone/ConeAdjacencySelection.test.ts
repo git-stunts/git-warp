@@ -87,7 +87,7 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
       blockKey(into('b'), dot), ...directoryKeys(into('b'), dot),
       blockKey(SelectionIndex.label('knows'), dot), ...directoryKeys(SelectionIndex.label('knows'), dot),
     ].sort());
-    expect((staged[1] ?? []).map((record) => record.key().family).sort()).toEqual(['dot', 'edge', ...selection.map(() => 'selection')]);
+    expect((staged[1] ?? []).map((record) => record.key().family).sort()).toEqual(['dot', 'edge', 'posting', 'posting', 'posting', 'posting', ...selection.map(() => 'selection')]);
   });
 
   it('a one-property patch rewrites only its node record', async () => {

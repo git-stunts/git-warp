@@ -274,9 +274,8 @@ jobs:
   # The unit suite runs once, inside the coverage shards. The integration suite
   # runs in parallel lanes; the writer-frontier convergence file gets its own
   # lane. The integration shards are planned from measured file durations
-  # (scripts/test-shards/IntegrationTestWeights.ts), so the slowest file,
-  # WriterFrontierOverflow, runs beside lighter files only. `test-node (22)` is
-  # the required aggregate.
+  # (scripts/test-shards/IntegrationTestWeights.ts), so the two shards take
+  # about the same time. `test-node (22)` is the required aggregate.
   test-integration:
     needs: changes
     if: ${{ needs.changes.outputs.mode != 'docs' }}

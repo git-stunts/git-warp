@@ -24,12 +24,15 @@ import ConeRecordOverBound from '../../domain/services/cone/ConeRecordOverBound.
 import { DEFAULT_DECODE_BOUND, requireBoundedCbor } from '../codecs/CborCodec.ts';
 import { decodeConcurrency, encodeConcurrency } from './ConeConcurrencyCborWire.ts';
 import { decodeSelectionRecord, encodeSelectionRecord, type SelectionRecord } from './ConeSelectionCborWire.ts';
+import { decodeEdgePostingRecord, encodeEdgePostingRecord } from './ConeEdgePostingCborWire.ts';
 import { decodeReferenceRecord, encodeReferenceRecord } from './ConeReferenceCborWire.ts';
 import GraphReferenceCborCodec from './GraphReferenceCborCodec.ts';
 import ConeReferenceRecord from '../../domain/services/cone/ConeReferenceRecord.ts';
 import OrdinalBitmapBlock from '../../domain/retained/OrdinalBitmapBlock.ts';
 import SelectionDirectoryBranch from '../../domain/retained/SelectionDirectoryBranch.ts';
 import SelectionDirectoryBucket from '../../domain/retained/SelectionDirectoryBucket.ts';
+import EdgePostingBranch from '../../domain/retained/EdgePostingBranch.ts';
+import EdgePostingBucket from '../../domain/retained/EdgePostingBucket.ts';
 
 const EVENT_WIRE = z.tuple([z.number(), z.string(), z.string(), z.number()]).nullable();
 const PROP_WIRE = z.union([
@@ -138,6 +141,13 @@ function encodeRecord(record: Exclude<ConeRecord, ConeReferenceRecord>, codec: C
       ...encodeConcurrency(record.concurrency, codec),
     };
   }
+  return encodeIndexRecord(record);
+}
+
+function encodeIndexRecord(record: Exclude<ConeRecord, ConeReferenceRecord | ConeNodeRecord | ConeEdgeRecord>): object {
+  if (record instanceof EdgePostingBranch || record instanceof EdgePostingBucket) {
+    return encodeEdgePostingRecord(record);
+  }
   return isSelectionRecord(record) ? encodeSelectionRecord(record) : encodePage(record);
 }
 
@@ -154,9 +164,9 @@ function encodePage(record: ConeDotPage | AdmissionIndexRecord): object {
   return { kind: 'dot', set: record.set, writer: record.writerId, page: record.pageIndex, claims };
 }
 
-/** A page or index record: a dot page, an admission index record or a selection record. */
+/** A page or index record: a dot page, an admission index record, a selection record or an edge posting record. */
 function decodeIndexRecord(raw: unknown): ConeRecord | null {
-  return decodeDotPage(raw) ?? decodeAdmissionIndex(raw) ?? decodeSelectionRecord(raw);
+  return decodeDotPage(raw) ?? decodeAdmissionIndex(raw) ?? decodeSelectionRecord(raw) ?? decodeEdgePostingRecord(raw);
 }
 
 function decodeElement(raw: unknown, codec: CodecPort): ConeNodeRecord | ConeEdgeRecord | null {
