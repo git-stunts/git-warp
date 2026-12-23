@@ -109,7 +109,10 @@ cleanup() {
     }
   fi
   if [[ "$orchestration_started" == 1 ]]; then
-    "${compose[@]}" down --timeout 10 --rmi local || {
+    down=(down --timeout 10 --rmi local)
+    # GitHub deletes a hosted runner with its job; removing the 3 GB image there took 11 s.
+    if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then down=(down --timeout 10); fi
+    "${compose[@]}" "${down[@]}" || {
       echo 'Failed to clean up Docker test project' >&2
       if [[ "$status" == 0 ]]; then status=1; fi
     }

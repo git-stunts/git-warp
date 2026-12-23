@@ -21,13 +21,19 @@ FROM oven/bun:1.2-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/*
+# Run tests as non-root to mirror CI and catch permission issues. The test user
+# owns /app before any file arrives: each COPY below names it, and each RUN
+# after the copy runs as it. Do not go back to one recursive chown at the end:
+# it took 21 s and stored node_modules in a second image layer.
+RUN useradd -m warp && mkdir -p /app && chown warp:warp /app
 WORKDIR /app
-COPY package*.json ./
-COPY scripts ./scripts
-COPY patches ./patches
+COPY --chown=warp:warp package*.json ./
+COPY --chown=warp:warp scripts ./scripts
+COPY --chown=warp:warp patches ./patches
 ENV PUPPETEER_SKIP_DOWNLOAD=true
-COPY --from=locked-dependencies /locked-dependencies/node_modules ./node_modules
-COPY . .
+COPY --chown=warp:warp --from=locked-dependencies /locked-dependencies/node_modules ./node_modules
+COPY --chown=warp:warp . .
+USER warp
 RUN bun scripts/CheckBunLockedDependencyGraph.mjs
 # Init a git repo so plumbing operations work inside the container.
 RUN git init -q \
@@ -35,9 +41,12 @@ RUN git init -q \
   && git config user.name "Git Warp Container" \
   && git add -A \
   && git commit --allow-empty -m "seed git-warp" >/dev/null
-# Run tests as non-root to mirror CI and catch permission issues.
-RUN useradd -m warp && chown -R warp:warp /app
-USER warp
+# Ownership invariant: the test user and its group own every path under /app.
+# A step that writes there as another user fails the build here, with the first
+# such path named. A find failure fails the build instead of reading as "none".
+RUN foreign="$(find /app '(' ! -user warp -o ! -group warp ')' -print -quit)" \
+  && if [ -n "$foreign" ]; then printf '[ownership] not owned by warp: %s\n' "$foreign" >&2; exit 1; fi \
+  && echo "[ownership] verified: warp owns every path under /app"
 ENV GIT_STUNTS_DOCKER=1
 # Bitmap index tests now pass under Bun via the roaring-wasm WASM fallback.
 # The native roaring package (V8 C++ API) is incompatible with Bun's JSC runtime,
