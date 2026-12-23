@@ -107,6 +107,26 @@ describe('dependency image lock ownership', () => {
     expect(readFileSync(join(locks[0], 'pid'), 'utf8').trim()).toBe('1');
   });
 
+  it('a waiter that lost the race to a competing waiter keeps waiting and leaves that waiter\'s lock alone', () => {
+    // Owner releases its lock; a competing waiter takes it (pid 1, alive) before this run's next mkdir.
+    // This run must not treat the lock as its own, must not remove it, and must keep waiting.
+    const input = fixture('mkdir -p "$TMPDIR/git-warp-deps-${3#git-warp-deps:}.lock"; printf "1\\n" > "$TMPDIR/git-warp-deps-${3#git-warp-deps:}.lock/pid"; exit 1');
+    sleepStub(input, `marker="$TMPDIR/competitor-took-lock"
+if [[ ! -e "$marker" ]]; then
+  : > "$marker"
+  for dir in "$TMPDIR"/git-warp-deps-*.lock; do rm -rf "$dir"; mkdir "$dir"; printf '1\\n' > "$dir/pid"; done
+fi
+exit 0`);
+    const result = run(input);
+    expect(result.stderr).not.toContain('dead pid');
+    expect(result.stderr).toContain('Timed out waiting for dependency image lock');
+    expect(result.status).toBe(1);
+    const locks = lockDirs(input.temp);
+    expect(locks, 'the competing waiter\'s lock must survive').toHaveLength(1);
+    expect(readFileSync(join(locks[0], 'pid'), 'utf8').trim()).toBe('1');
+    expect(existsSync(join(input.temp, 'competitor-took-lock'))).toBe(true);
+  });
+
   it('EXIT trap releases this run\'s own lock when the build fails', () => {
     const input = fixture('exit 1');
     const result = run(input);
