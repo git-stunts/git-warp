@@ -66,6 +66,12 @@ function lockDirs(temp: string) {
   return execFileSync('sh', ['-c', `ls -d "${temp}"/git-warp-deps-*.lock 2>/dev/null || true`], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
 }
 
+function onlyLockDir(locks: string[]): string {
+  const [lock] = locks;
+  if (lock === undefined) throw new Error("expected exactly one dependency lock directory");
+  return lock;
+}
+
 afterEach(() => {
   for (const directory of fixtures.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
@@ -81,7 +87,7 @@ describe('dependency image lock ownership', () => {
     expect(result.stderr).toContain('rm -rf');
     const locks = lockDirs(input.temp);
     expect(locks).toHaveLength(1);
-    expect(readFileSync(join(locks[0], 'pid'), 'utf8').trim()).toBe('999999');
+    expect(readFileSync(join(onlyLockDir(locks), 'pid'), 'utf8').trim()).toBe('999999');
   });
 
   it('does not remove a lock that another run took over while this run was building', () => {
@@ -90,8 +96,8 @@ describe('dependency image lock ownership', () => {
     expect(result.status, result.stdout + result.stderr).toBe(0);
     const locks = lockDirs(input.temp);
     expect(locks, 'lock taken over by another run must survive this run').toHaveLength(1);
-    expect(readFileSync(join(locks[0], 'pid'), 'utf8').trim()).toBe('1');
-    expect(existsSync(join(locks[0], 'pid'))).toBe(true);
+    expect(readFileSync(join(onlyLockDir(locks), 'pid'), 'utf8').trim()).toBe('1');
+    expect(existsSync(join(onlyLockDir(locks), 'pid'))).toBe(true);
   });
 
   it('keeps waiting on a live owner and never reports it dead (EPERM branch is checked by hand as non-root)', () => {
@@ -104,7 +110,7 @@ describe('dependency image lock ownership', () => {
     expect(result.status).toBe(1);
     const locks = lockDirs(input.temp);
     expect(locks, 'a live owner lock is never removed').toHaveLength(1);
-    expect(readFileSync(join(locks[0], 'pid'), 'utf8').trim()).toBe('1');
+    expect(readFileSync(join(onlyLockDir(locks), 'pid'), 'utf8').trim()).toBe('1');
   });
 
   it('a waiter that lost the race to a competing waiter keeps waiting and leaves that waiter\'s lock alone', () => {
@@ -123,7 +129,7 @@ exit 0`);
     expect(result.status).toBe(1);
     const locks = lockDirs(input.temp);
     expect(locks, 'the competing waiter\'s lock must survive').toHaveLength(1);
-    expect(readFileSync(join(locks[0], 'pid'), 'utf8').trim()).toBe('1');
+    expect(readFileSync(join(onlyLockDir(locks), 'pid'), 'utf8').trim()).toBe('1');
     expect(existsSync(join(input.temp, 'competitor-took-lock'))).toBe(true);
   });
 
