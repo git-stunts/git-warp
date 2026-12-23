@@ -60,12 +60,9 @@ export_entry() {
     cp "$target/payload" "$ROOT/$path"
   fi
 }
-# Remove the dependency lock only while this process still owns it; a lock taken over by another run is left alone.
 release_deps_lock() {
   [[ -n "$deps_lock" ]] || return 0
-  if [[ "$(cat "$deps_lock/pid" 2>/dev/null || true)" == "$$" ]]; then
-    rm -rf "$deps_lock" 2>/dev/null || true
-  fi
+  [[ "$(cat "$deps_lock/pid" 2>/dev/null || true)" == "$$" ]] && rm -rf "$deps_lock" 2>/dev/null || true
   deps_lock=''
 }
 cleanup() {
@@ -196,8 +193,7 @@ ensure_deps_image() {
     if [[ -f "$lock_dir/pid" ]]; then
       owner_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
       if [[ -n "$owner_pid" ]] && ! process_alive "$owner_pid"; then
-        # Do not remove the lock here: a second waiter could take over between the
-        # liveness check and the removal, and the removal would delete its lock.
+        # Never remove here: another waiter may have taken the lock since the check.
         echo "Dependency image lock $lock_dir is held by dead pid $owner_pid; remove it with: rm -rf \"$lock_dir\"" >&2
         exit 1
       fi
