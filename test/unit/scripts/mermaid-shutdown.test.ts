@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { watch } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -37,6 +37,9 @@ it('fails a real render with stalled browser close within its cleanup deadline',
   const directory = await mkdtemp(join(tmpdir(), 'mermaid-shutdown-test-'));
   const marker = join(directory, MARKER_NAME);
   await writeFile(join(directory, 'input.md'), '```mermaid\ngraph TD\nA --> B\n```\n');
+  // The validator reads only Markdown that Git tracks (#1305).
+  execFileSync('git', ['init', '--quiet'], { cwd: directory, stdio: 'pipe' });
+  execFileSync('git', ['add', 'input.md'], { cwd: directory, stdio: 'pipe' });
   const watcher = watch(directory);
   const rendered = new Promise<true>((resolve) => {
     watcher.on('change', (_event, name) => {
