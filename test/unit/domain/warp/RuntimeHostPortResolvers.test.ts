@@ -16,6 +16,8 @@ import AssetHandle from '../../../../src/domain/storage/AssetHandle.ts';
 import BundleHandle from '../../../../src/domain/storage/BundleHandle.ts';
 import HostRandomAdapter from '../../../../src/infrastructure/adapters/HostRandomAdapter.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
+import RecordingOperationPolicy from '../../../helpers/RecordingOperationPolicy.ts';
+import RecordingSyncHttpClient from '../../../helpers/RecordingSyncHttpClient.ts';
 
 import type { NormalizedTrustConfig } from '../../../../src/domain/runtimeHelpers.ts';
 
@@ -113,6 +115,10 @@ describe('RuntimeHostPortResolvers', () => {
     await expect(resolvers.resolveConfiguredRandom(random)).resolves.toBe(random);
     await expect(resolvers.resolveConfiguredTrustCrypto(trustCrypto, TRUST_ENFORCE))
       .resolves.toBe(trustCrypto);
+    const httpClient = new RecordingSyncHttpClient();
+    await expect(resolvers.resolveConfiguredSyncHttpClient(httpClient)).resolves.toBe(httpClient);
+    const operationPolicy = new RecordingOperationPolicy();
+    await expect(resolvers.resolveConfiguredOperationPolicy(operationPolicy)).resolves.toBe(operationPolicy);
     await expect(resolvers.resolveConfiguredRuntimeStorage(runtimeStorage))
       .resolves.toBe(runtimeStorage);
   });
@@ -173,6 +179,13 @@ describe('RuntimeHostPortResolvers', () => {
     await expect(
       resolvers.resolveConfiguredRuntimeStorage(undefined),
     ).rejects.toMatchObject({ code: 'E_RUNTIME_STORAGE_REQUIRED' });
+  });
+
+  it('leaves the sync ports out when no resolver is installed, so a runtime that never syncs still opens', async () => {
+    const resolvers = await loadResolvers();
+
+    await expect(resolvers.resolveConfiguredSyncHttpClient(undefined)).resolves.toBeUndefined();
+    await expect(resolvers.resolveConfiguredOperationPolicy(undefined)).resolves.toBeUndefined();
   });
 
   it('only requires trust crypto when trust mode is enabled', async () => {

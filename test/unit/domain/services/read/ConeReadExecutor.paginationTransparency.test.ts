@@ -35,7 +35,7 @@ const PURPOSE = Purpose.of('tasks', 'display', 1);
 
 class Access extends WarpAccessPort {
   override authorizeRead(request: WarpReadRequest): Promise<WarpReadGrant | WarpTraversalReadGrant> {
-    const fields = { authority: 'reader', budget: ReadBudget.of({ records: 1_000_000, bytes: 4096, work: 1 }) };
+    const fields = { authority: 'reader', budget: ReadBudget.of({ records: 1_000_000, bytes: 1_000_000, work: 1 }) };
     const aperture = TraversalAperture.of({ origin: 'n0', maxDepth: 4, direction: TraversalDirection.BOTH });
     return Promise.resolve(request.aperture === null
       ? new WarpReadGrant(fields)
