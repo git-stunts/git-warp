@@ -132,11 +132,11 @@ function isErrorCodeValue(expression: ts.Expression): expression is ts.StringLit
   return isCode(expression) && ERROR_CODE_VALUE.test(expression.text);
 }
 
-/** A literal under a call to `<receiver>.<logMethod>(...)`. */
+/** A literal inside an argument of `<receiver>.<logMethod>(...)`. */
 function isLogArgument(node: ts.Node): boolean {
   const call = nearestCall(node);
   return call !== undefined && ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression)
-    && LOG_METHODS.has(call.expression.name.text);
+    && LOG_METHODS.has(call.expression.name.text) && call.arguments.some((arg) => node.pos >= arg.pos && node.end <= arg.end);
 }
 
 /** The error class or factory that receives the literal; empty for any other call, or none. */
@@ -172,13 +172,22 @@ function codeArguments(args: readonly ts.Expression[] | undefined): readonly ts.
 
 /** A code literal, or the code literals a default (`a ?? 'CODE'`, `a || 'CODE'`) or a choice (`c ? 'A' : 'B'`) can yield. */
 function argumentCodes(expression: ts.Expression): readonly ts.StringLiteralLike[] {
-  if (ts.isBinaryExpression(expression) && DEFAULT_OPERATORS.has(expression.operatorToken.kind)) {
-    return argumentCodes(expression.right);
+  const inner = unwrap(expression);
+  if (ts.isBinaryExpression(inner) && DEFAULT_OPERATORS.has(inner.operatorToken.kind)) {
+    return argumentCodes(inner.right);
   }
-  if (ts.isConditionalExpression(expression)) {
-    return [...argumentCodes(expression.whenTrue), ...argumentCodes(expression.whenFalse)];
+  if (ts.isConditionalExpression(inner)) {
+    return [...argumentCodes(inner.whenTrue), ...argumentCodes(inner.whenFalse)];
   }
-  return isCode(expression) ? [expression] : [];
+  return isCode(inner) ? [inner] : [];
+}
+
+function unwrap(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  while (ts.isParenthesizedExpression(current)) {
+    current = current.expression;
+  }
+  return current;
 }
 
 function isCode(expression: ts.Expression): expression is ts.StringLiteralLike {
