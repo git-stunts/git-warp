@@ -27,3 +27,12 @@ git -C <empty-dir> for-each-ref --format='%(refname)' refs/warp/ \
 ```
 
 Then copy the printed outcome, the bundle digest and the refs of a fresh restore into `manifest.json`. Run it on the host: it authors data with a released build. Tests that read the fixture run in Docker.
+
+## CBOR census
+
+`cbor-census.txt` records what the CBOR codec at a pinned baseline commit did with each blob of the bundle: `accepted`, or `refused` with the codec's reason (most blobs that are not CBOR are refused). `test/unit/infrastructure/codecs/CborCodecFixtureCorpus.test.ts` fails, and names the object, when the candidate codec disagrees with the census or when the bundle and the census list different blobs ([#1147](https://github.com/git-stunts/git-warp/issues/1147)). Rebuild the census only when a codec change is meant to change a disposition, and name the new baseline commit:
+
+```bash
+bash scripts/run-in-docker.sh node scripts/cbor-census/generate-cbor-census.ts \
+  fixtures/v20/late-writes/v20-late-writes.bundle <baseline commit> > fixtures/v20/late-writes/cbor-census.txt
+```
