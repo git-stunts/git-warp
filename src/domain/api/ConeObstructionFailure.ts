@@ -97,7 +97,7 @@ function ownedReferenceFailure(obstruction: ConeOwnedReferenceObstruction): Cone
 }
 
 /**
- * The defensive codec guard refused selection directory publication.
+ * The defensive codec guard refused the publication of a selection directory or edge posting record.
  * Preserve the last published basis and writer history for diagnosis.
  */
 const DIRECTORY_CAPACITY: ConeObstructionFailure = Object.freeze({
@@ -105,7 +105,7 @@ const DIRECTORY_CAPACITY: ConeObstructionFailure = Object.freeze({
   reason: 'cone_directory_capacity',
   repairHints: Object.freeze([Object.freeze({
     code: 'await_multilevel_directory',
-    message: 'A selection directory record would exceed its encoded size limit, so this lane cone cannot advance. '
+    message: 'A selection directory or edge posting record would exceed its encoded size limit, so this lane cone cannot advance. '
       + 'The writer history and the last published cone basis are kept. Report the lane, basis, and patch for diagnosis.',
   })]),
 });

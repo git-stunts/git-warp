@@ -3,7 +3,7 @@ import ConeObstruction from './ConeObstruction.ts';
 import ConeRecordOverBound from './ConeRecordOverBound.ts';
 
 /**
- * A fold would publish a selection directory record that the store's reader
+ * A fold would publish a selection directory or edge posting record that the store's reader
  * refuses (#1292 F-1, maintainer ruling A): a root that lists too many leaf
  * ends, or a leaf with too many entries, for the decode bound of one record.
  * Nothing is staged or published, so the previous basis and frontier stay;
@@ -27,7 +27,7 @@ export default class ConeDirectoryCapacityObstruction extends ConeObstruction {
   }
 
   describe(): string {
-    return `Patch ${this.patchSha} would grow selection directory record ${this.overBound.key.toString()} to `
+    return `Patch ${this.patchSha} would grow index record ${this.overBound.key.toString()} to `
       + `${String(this.overBound.encodedBytes)} encoded bytes, past the decode bound (${this.overBound.reason}); `
       + 'nothing was published, and a retry or a rebuild of the cone basis gives the same result';
   }

@@ -27,6 +27,17 @@ const TEST_DOCKERFILES = Object.freeze([
   'docker/Dockerfile.deno',
 ]);
 
+/** The runtime images whose tests run as an unprivileged user that owns `/app`. */
+const UNPRIVILEGED_RUNTIME_IMAGES = Object.freeze([
+  Object.freeze({ path: 'docker/Dockerfile.bun', user: 'warp' }),
+  Object.freeze({ path: 'docker/Dockerfile.deno', user: 'deno' }),
+]);
+
+/** A `COPY` may name the owner of what it copies; the source and destination rules stay the same. */
+const OWNER_FLAG = String.raw`(?:--chown=[\w-]+:[\w-]+\s+)?`;
+const APP_WORKDIR = '\nWORKDIR /app\n';
+const OWNERSHIP_MARKER = '[ownership] verified:';
+
 const DEPENDENCY_INSTALL_DOCKERFILES = Object.freeze([
   'docker/Dockerfile.node22',
   'docker/Dockerfile.node22-slim',
@@ -75,15 +86,83 @@ describe('Docker source context', () => {
     (path) => {
       const source = readFileSync(join(ROOT, path), 'utf8');
 
-      expect(source).not.toMatch(/^COPY\s+git-warp(?:\/|\s)/mu);
-      expect(source).toMatch(/^COPY\s+package\*\.json\s+\.\/$/mu);
+      expect(source).not.toMatch(/^COPY\s+(?:--\S+\s+)*git-warp(?:\/|\s)/mu);
+      expect(source).toMatch(new RegExp(String.raw`^COPY\s+${OWNER_FLAG}package\*\.json\s+\.\/$`, 'mu'));
       if (path === 'docker/Dockerfile.node22-slim') {
         expect(source).toMatch(/^COPY\s+scripts\/TrailerCodecDeclarationInstaller\.ts\s+scripts\/setup-hooks\.ts\s+\.\/scripts\/$/mu);
       } else {
-        expect(source).toMatch(/^COPY\s+scripts\s+\.\/scripts$/mu);
+        expect(source).toMatch(new RegExp(String.raw`^COPY\s+${OWNER_FLAG}scripts\s+\.\/scripts$`, 'mu'));
       }
-      expect(source).toMatch(/^COPY\s+patches\s+\.\/patches$/mu);
-      expect(source).toMatch(/^COPY\s+\.\s+\.\/?$/mu);
+      expect(source).toMatch(new RegExp(String.raw`^COPY\s+${OWNER_FLAG}patches\s+\.\/patches$`, 'mu'));
+      expect(source).toMatch(new RegExp(String.raw`^COPY\s+${OWNER_FLAG}\.\s+\.\/?$`, 'mu'));
+    },
+  );
+
+  // Oracle: CI run 50962246833, measured 2026-12-22. `RUN chown -R <user> /app` took 21 s in
+  // each image and wrote node_modules into a second layer, so the image export took 33 to 40 s.
+  // The contract is unchanged: the unprivileged test user owns everything under /app. The user
+  // must own /app before anything is copied, each COPY into /app must name the user, and each
+  // RUN after that must run as the user, so no file under /app is ever owned by root. The last
+  // build step checks the result, so a later edit that breaks the rule fails the build.
+  it.each(UNPRIVILEGED_RUNTIME_IMAGES)(
+    '$path gives /app to $user as files arrive, without a recursive chown of /app',
+    ({ path, user }) => {
+      const source = readFileSync(join(ROOT, path), 'utf8');
+      const workdir = source.lastIndexOf(APP_WORKDIR);
+      const beforeApp = source.slice(0, workdir);
+      const inApp = source.slice(workdir + APP_WORKDIR.length);
+      const copies = captureValues(inApp, /^(COPY\s[^\n]*)$/gmu);
+      const switchUser = inApp.indexOf(`USER ${user}\n`);
+
+      expect(workdir).toBeGreaterThanOrEqual(0);
+      expect(source).not.toMatch(/chown\s+-R[^\n]*\s\/app(?:\s|$)/mu);
+      expect(beforeApp).toMatch(new RegExp(String.raw`chown ${user}:${user} \/app$`, 'mu'));
+      expect(copies.length).toBeGreaterThan(0);
+      for (const copy of copies) {
+        expect(copy).toMatch(new RegExp(String.raw`^COPY --chown=${user}:${user} `, 'u'));
+      }
+      expect(switchUser).toBeGreaterThanOrEqual(0);
+      expect(switchUser).toBeLessThan(inApp.search(/^RUN /mu));
+      expect(inApp.slice(switchUser + 1)).not.toMatch(/^USER /mu);
+      expect(source.slice(source.lastIndexOf('\nRUN '))).toContain(OWNERSHIP_MARKER);
+    },
+  );
+
+  it.each(UNPRIVILEGED_RUNTIME_IMAGES)(
+    '$path passes its ownership check when one user and group own every path under /app',
+    (image) => {
+      const app = ownedAppFixture();
+      try {
+        const { uid, gid } = statSync(app);
+
+        const result = runOwnershipCheck(image, app, { user: uid, group: gid });
+
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain(OWNERSHIP_MARKER);
+      } finally {
+        rmSync(app, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(UNPRIVILEGED_RUNTIME_IMAGES.flatMap((image) => [
+    Object.freeze({ image, path: image.path, foreign: 'user', userOffset: 1, groupOffset: 0 }),
+    Object.freeze({ image, path: image.path, foreign: 'group', userOffset: 0, groupOffset: 1 }),
+  ]))(
+    '$path fails its ownership check and names the path when another $foreign owns it',
+    ({ image, userOffset, groupOffset }) => {
+      const app = ownedAppFixture();
+      try {
+        const { uid, gid } = statSync(app);
+
+        const result = runOwnershipCheck(image, app, { user: uid + userOffset, group: gid + groupOffset });
+
+        expect(result.status).not.toBe(0);
+        expect(result.stdout).not.toContain(OWNERSHIP_MARKER);
+        expect(result.stderr).toContain(app);
+      } finally {
+        rmSync(app, { recursive: true, force: true });
+      }
     },
   );
 
@@ -235,18 +314,48 @@ function runnerContextFallback(context: string): string {
   return RUNNER_CONTEXT.exec(context)?.groups?.['fallback'] ?? context;
 }
 
-/** Returns the slim image's no-remotes RUN step as one shell script, continuations joined. */
-function slimRemoteCheckScript(): string {
-  const source = readFileSync(join(ROOT, 'docker/Dockerfile.node22-slim'), 'utf8');
-  const step = source.split(/\n(?=\S)/u).find((block) => block.includes(NO_REMOTES_MARKER));
+/** Returns the RUN step that prints `marker` as one shell script, continuations joined. */
+function runStepScript(dockerfile: string, marker: string): string {
+  const source = readFileSync(join(ROOT, dockerfile), 'utf8');
+  const step = source.split(/\n(?=\S)/u).find((block) => block.includes(marker));
   if (step === undefined || !step.startsWith('RUN ')) {
-    throw new Error('slim Dockerfile has no no-remotes RUN step');
+    throw new Error(`${dockerfile} has no RUN step that prints ${marker}`);
   }
   return step.slice('RUN '.length).replace(/\\\n/gu, '');
 }
 
+/** Returns the slim image's no-remotes RUN step as one shell script, continuations joined. */
+function slimRemoteCheckScript(): string {
+  return runStepScript('docker/Dockerfile.node22-slim', NO_REMOTES_MARKER);
+}
+
 function runRemoteCheck(app: string): { status: number | null; stdout: string; stderr: string } {
   const script = slimRemoteCheckScript().replaceAll('/app', app);
+  const result = spawnSync('sh', ['-c', script], { encoding: 'utf8' });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** Makes a directory tree that stands in for an image's /app. One user and group own all of it. */
+function ownedAppFixture(): string {
+  const app = mkdtempSync(join(tmpdir(), 'owned-app-'));
+  mkdirSync(join(app, 'node_modules/package'), { recursive: true });
+  writeFileSync(join(app, 'node_modules/package/index.js'), '');
+  return app;
+}
+
+/**
+ * Runs an image's ownership check against `app`, with `owner` in place of the image's user.
+ * `find` reads a number as a user or group ID, so the check needs no account of that name.
+ */
+function runOwnershipCheck(
+  image: { readonly path: string; readonly user: string },
+  app: string,
+  owner: { readonly user: number; readonly group: number },
+): { status: number | null; stdout: string; stderr: string } {
+  const script = runStepScript(image.path, OWNERSHIP_MARKER)
+    .replaceAll('/app', app)
+    .replaceAll(`-user ${image.user}`, `-user ${owner.user}`)
+    .replaceAll(`-group ${image.user}`, `-group ${owner.group}`);
   const result = spawnSync('sh', ['-c', script], { encoding: 'utf8' });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
