@@ -1,12 +1,5 @@
-import type PatchEntry from '../../../artifacts/PatchEntry.ts';
-import { Dot } from '../../../crdt/Dot.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import PersistenceError from '../../../errors/PersistenceError.ts';
-import NodeRecord from '../../../graph/NodeRecord.ts';
-import EdgeRemove from '../../../types/ops/EdgeRemove.ts';
-import NodeRemove from '../../../types/ops/NodeRemove.ts';
-import ReferenceAttach from '../../../types/ops/ReferenceAttach.ts';
-import type { PatchOp } from '../../../types/ops/unions.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import ConeDotPage from '../ConeDotPage.ts';
@@ -14,7 +7,7 @@ import ConeRecordKey, { type ConeDotSet } from '../ConeRecordKey.ts';
 import type ConeRecordSnapshot from '../ConeRecordSnapshot.ts';
 import ConeRoot from '../ConeRoot.ts';
 import { E_CONE_DOT_PAGE_UNAVAILABLE } from './ConeDotPageUnavailableObstruction.ts';
-import OwnerClosureDotObservationTarget from './OwnerClosureDotObservationTarget.ts';
+import PatchWitnessFacts, { type PatchWitnessSource } from './PatchWitnessFacts.ts';
 import SetDotObservationTarget from './SetDotObservationTarget.ts';
 import UnresolvedDotClaim, { type UnresolvedDotClaimTarget, type UnresolvedDotIntrinsicFinding } from './UnresolvedDotClaim.ts';
 
@@ -39,10 +32,6 @@ type WitnessFields = Readonly<{
   readonly unresolvedClaims: readonly UnresolvedDotClaim[];
   readonly pagesRead: number;
 }>;
-
-const NODE_SET = new SetDotObservationTarget('node');
-const EDGE_SET = new SetDotObservationTarget('edge');
-const OWNER_CLOSURE = new OwnerClosureDotObservationTarget(['edge', 'node']);
 
 /**
  * Immutable witness of exact per-OR-Set historical dot membership backed by
@@ -82,7 +71,7 @@ export default class ExactDotMembershipWitness {
 
   /** Verifies all explicit dot observations in `entries` against `ConeDotPage.owners` at `root`. */
   static async fromGenesis(
-    entries: readonly PatchEntry[],
+    entries: readonly PatchWitnessSource[],
     store: ConeRecordStorePort,
     root: ConeRoot,
   ): Promise<ExactDotMembershipWitness> {
@@ -92,7 +81,7 @@ export default class ExactDotMembershipWitness {
 
   /** Re-evaluates prior unresolved claims plus delta `entries` against `root`. */
   async extended(
-    entries: readonly PatchEntry[],
+    entries: readonly PatchWitnessSource[],
     store: ConeRecordStorePort,
     root: ConeRoot,
   ): Promise<ExactDotMembershipWitness> {
@@ -162,46 +151,11 @@ async function readDotPages(
   }
 }
 
-function extractClaims(entries: readonly PatchEntry[]): CandidateClaim[] {
-  const claims: CandidateClaim[] = [];
-  for (const entry of entries) {
-    for (const op of entry.patch.ops) {
-      collectOpClaims(claims, entry, op);
-    }
-  }
-  return deduplicateClaims(claims);
-}
-
-function collectOpClaims(claims: CandidateClaim[], entry: PatchEntry, op: PatchOp): void {
-  const extracted = opObservedDots(op);
-  if (extracted === null) {
-    return;
-  }
-  for (const encoded of extracted.dots) {
-    const dot = Dot.decode(encoded);
-    claims.push(Object.freeze({
-      patchSha: entry.sha,
-      patchWriter: entry.patch.writer,
-      writer: dot.writerId,
-      counter: dot.counter,
-      target: extracted.target,
-    }));
-  }
-}
-
-function opObservedDots(
-  op: PatchOp,
-): { readonly dots: readonly string[]; readonly target: UnresolvedDotClaimTarget } | null {
-  if (op instanceof NodeRemove) {
-    return { dots: op.observedDots, target: NODE_SET };
-  }
-  if (op instanceof EdgeRemove) {
-    return { dots: op.observedDots, target: EDGE_SET };
-  }
-  if (op instanceof ReferenceAttach) {
-    return { dots: op.observed, target: op.parts.owner instanceof NodeRecord ? NODE_SET : OWNER_CLOSURE };
-  }
-  return null;
+function extractClaims(entries: readonly PatchWitnessSource[]): CandidateClaim[] {
+  return deduplicateClaims(entries.flatMap((entry) => {
+    const facts = PatchWitnessFacts.from(entry);
+    return facts.observedDots.map((dot) => Object.freeze({ patchSha: facts.sha, patchWriter: facts.writer, ...dot }));
+  }));
 }
 
 function deduplicateClaims(claims: readonly CandidateClaim[]): CandidateClaim[] {

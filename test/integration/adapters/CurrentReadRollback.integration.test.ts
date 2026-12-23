@@ -362,15 +362,16 @@ describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 
     await appendPatch(repo, new Patch({ writer: 'alice', lamport: 2, context: { alice: 2 }, ops: [new NodeAdd('n3', new Dot('alice', 2))] }));
     const a3 = await appendPatch(repo, new Patch({ writer: 'alice', lamport: 3, context: { alice: 3 }, ops: [new NodeAdd('n4', new Dot('alice', 3))] }));
 
-    // 1. GitConePatchFeedAdapter newestFirstUntil stops early without scanning full chain.
+    // 1. GitConePatchFeedAdapter visitNewestFirst stops early without scanning full chain.
     const traversed: string[] = [];
-    const stopped = await repo.feed.patchesAfter(LANE, 'alice', {
-      fromSha: null, toSha: a3.sha,
+    const visited: number[] = [];
+    expect(await repo.feed.visitNewestFirst(LANE, 'alice', {
+      toSha: a3.sha,
       onBeforeTraverse: () => { traversed.push('hit'); },
-      newestFirstUntil: (entry) => entry.patch.lamport === 2,
-    });
+      visit: async (entry) => { visited.push(entry.patch.lamport); return await Promise.resolve(entry.patch.lamport !== 2); },
+    })).toBeNull();
     expect(traversed).toHaveLength(2);
-    expect('entries' in stopped ? stopped.entries.map((e) => e.patch.lamport) : []).toEqual([2, 3]);
+    expect(visited).toEqual([3, 2]);
 
     // 2. GitStrandConeTips.sampleTips excludes pinned parent writers from scannedRefs.
     const strandId = 'e'.repeat(64);

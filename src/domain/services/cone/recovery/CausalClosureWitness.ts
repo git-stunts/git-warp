@@ -1,13 +1,8 @@
-import type PatchEntry from '../../../artifacts/PatchEntry.ts';
-import VersionVector from '../../../crdt/VersionVector.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
-import EdgeAdd from '../../../types/ops/EdgeAdd.ts';
-import NodeAdd from '../../../types/ops/NodeAdd.ts';
-import ReferenceAttach from '../../../types/ops/ReferenceAttach.ts';
-import type { PatchOp } from '../../../types/ops/unions.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
 import ConeBasisWitness from '../ConeBasisWitness.ts';
 import ConeFrontier from '../ConeFrontier.ts';
+import PatchWitnessFacts, { type PatchWitnessSource } from './PatchWitnessFacts.ts';
 import PersistedDotRequirement from './PersistedDotRequirement.ts';
 import PersistedLamportRequirement from './PersistedLamportRequirement.ts';
 
@@ -133,7 +128,7 @@ export default class CausalClosureWitness {
   }
 
   /** Computes a genesis-to-frontier causal closure witness over all `entries`. */
-  static fromGenesis(entries: readonly PatchEntry[], frontier: ConeFrontier): CausalClosureWitness {
+  static fromGenesis(entries: readonly PatchWitnessSource[], frontier: ConeFrontier): CausalClosureWitness {
     requireFrontier(frontier);
     const envelope = emptyEnvelope();
     ingestEntries(envelope, entries);
@@ -144,7 +139,7 @@ export default class CausalClosureWitness {
   static fromBaseAndDelta(args: Readonly<{
     readonly baseClockCounters: ReadonlyMap<string, number>;
     readonly baseWitnessedLamports?: ReadonlyMap<string, Iterable<number>>;
-    readonly entries: readonly PatchEntry[];
+    readonly entries: readonly PatchWitnessSource[];
     readonly frontier: ConeFrontier;
   }>): CausalClosureWitness {
     requireFrontier(args.frontier);
@@ -209,7 +204,7 @@ export default class CausalClosureWitness {
   }
 
   /** Extends a witnessed envelope with incremental delta `entries` and re-evaluates against `frontier`. */
-  extended(entries: readonly PatchEntry[], frontier: ConeFrontier): CausalClosureWitness {
+  extended(entries: readonly PatchWitnessSource[], frontier: ConeFrontier): CausalClosureWitness {
     return this.extendedWithBaseClocks({ baseClockCounters: EMPTY_CLOCKS, entries, frontier });
   }
 
@@ -217,7 +212,7 @@ export default class CausalClosureWitness {
   extendedWithBaseClocks(args: Readonly<{
     readonly baseClockCounters: ReadonlyMap<string, number>;
     readonly baseWitnessedLamports?: ReadonlyMap<string, Iterable<number>>;
-    readonly entries: readonly PatchEntry[];
+    readonly entries: readonly PatchWitnessSource[];
     readonly frontier: ConeFrontier;
   }>): CausalClosureWitness {
     if (this.status === 'unwitnessed') {
@@ -289,44 +284,31 @@ function cloneDotRequirements(source: ReadonlyDotRequirementBuckets): DotRequire
   return new Map([...source].map(([writer, bucket]) => [writer, new Map(bucket)]));
 }
 
-function ingestEntries(envelope: EnvelopeAccumulator, entries: readonly PatchEntry[]): void {
+function ingestEntries(envelope: EnvelopeAccumulator, entries: readonly PatchWitnessSource[]): void {
   for (const entry of entries) {
-    recordLamport(envelope.witnessedLamports, entry.patch.writer, entry.patch.lamport);
-    ingestContextDots(envelope, entry);
-    ingestObservedLamports(envelope.lamportRequirements, entry);
-    ingestMintedOps(envelope, entry);
+    const facts = PatchWitnessFacts.from(entry);
+    recordLamport(envelope.witnessedLamports, facts.writer, facts.lamport);
+    ingestContextDots(envelope, facts);
+    ingestObservedLamports(envelope.lamportRequirements, facts);
+    for (const dot of facts.mintedDots) { recordMintedDot(envelope, dot.writer, dot.counter); }
   }
 }
 
-function ingestContextDots(envelope: EnvelopeAccumulator, entry: PatchEntry): void {
-  const clockKind: DotRequirementClockKind = entry.patch.observedFrontier === undefined ? 'legacy-watermark' : 'dot';
-  for (const [writer, counter] of VersionVector.from(entry.patch.context).entries()) {
-    if (writer === entry.patch.writer) { recordMax(envelope.witnessedClockCounters, writer, counter); }
+function ingestContextDots(envelope: EnvelopeAccumulator, facts: PatchWitnessFacts): void {
+  const clockKind: DotRequirementClockKind = facts.isLegacy ? 'legacy-watermark' : 'dot';
+  for (const [writer, counter] of facts.context) {
+    if (writer === facts.writer) { recordMax(envelope.witnessedClockCounters, writer, counter); }
     recordDotRequirement(envelope.dotRequirements, writer, {
-      patchSha: entry.sha, patchWriter: entry.patch.writer, required: counter, clockKind,
+      patchSha: facts.sha, patchWriter: facts.writer, required: counter, clockKind,
     });
   }
 }
 
-function ingestObservedLamports(requirements: Map<string, CausalRequirement>, entry: PatchEntry): void {
-  for (const head of entry.patch.observedFrontier?.heads ?? []) {
-    recordRequirement(requirements, head.writerId, {
-      patchSha: entry.sha, patchWriter: entry.patch.writer, required: head.lamport,
+function ingestObservedLamports(requirements: Map<string, CausalRequirement>, facts: PatchWitnessFacts): void {
+  for (const observed of facts.observedLamports) {
+    recordRequirement(requirements, observed.writer, {
+      patchSha: facts.sha, patchWriter: facts.writer, required: observed.lamport,
     });
-  }
-}
-
-function ingestMintedOps(envelope: EnvelopeAccumulator, entry: PatchEntry): void {
-  for (const op of entry.patch.ops) { recordOpMintedDots(envelope, op); }
-}
-
-function recordOpMintedDots(envelope: EnvelopeAccumulator, op: PatchOp): void {
-  if (op instanceof NodeAdd || op instanceof EdgeAdd) {
-    recordMintedDot(envelope, op.dot.writerId, op.dot.counter);
-    return;
-  }
-  if (op instanceof ReferenceAttach) {
-    for (const dot of op.dots) { recordMintedDot(envelope, dot.writerId, dot.counter); }
   }
 }
 
