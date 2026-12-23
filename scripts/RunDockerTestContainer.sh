@@ -214,14 +214,16 @@ ensure_deps_image() {
 }
 
 if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
-  compose=(docker compose --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
+  compose=(docker compose --progress plain --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
   # CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
   compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
   if [[ "${GIT_WARP_DOCKER_GHA_CACHE_WRITE:-0}" == 1 ]]; then
     compose+=(--file "$ROOT/docker/docker-compose.gha-cache-write.yml")
   fi
   orchestration_started=1
-  "${compose[@]}" run --build --detach --no-deps --name "$container" test sleep infinity >/dev/null
+  # `run --build` hides the build steps; a separate build prints each step, CACHED or not (#1227).
+  "${compose[@]}" build test
+  "${compose[@]}" run --detach --no-deps --name "$container" test sleep infinity >/dev/null
   created=1
 else
   deps_hash=$(compute_deps_hash)
