@@ -74,6 +74,7 @@ const CENSUS_FORMS = [
   "const reason = sealed ? 'E_CONDITIONAL_ONE' : 'E_CONDITIONAL_OTHER';",
   "type ObstructionCode = 'E_STRING_LITERAL_TYPE' | 'NOT_AN_E_CODE';",
   "logger.warn('m', { code: 'E_LOG_EVENT' });",
+  "(error.code === 'E_LOGGER_CHOICE' ? auditLogger : logger).warn('m');",
   "if (error.code === 'E_COMPARED') { retry(); }",
   "const table = { 'E_QUOTED_KEY': 1 };",
   'const tagged = `E_TEMPLATE_TOKEN`;',
@@ -83,8 +84,8 @@ const CENSUS_FORMS = [
 describe('the pinned census', () => {
   it('counts every E_ string token outside comments and logger-call arguments, whatever form carries it', () => {
     expect(census(CENSUS_FORMS).pinnedValues()).toEqual([
-      'E_COMPARED', 'E_CONDITIONAL_ONE', 'E_CONDITIONAL_OTHER', 'E_HELPER_ARGUMENT', 'E_QUOTED_KEY', 'E_STATIC_FACTORY',
-      'E_STRING_LITERAL_TYPE', 'E_TEMPLATE_TOKEN',
+      'E_COMPARED', 'E_CONDITIONAL_ONE', 'E_CONDITIONAL_OTHER', 'E_HELPER_ARGUMENT', 'E_LOGGER_CHOICE', 'E_QUOTED_KEY',
+      'E_STATIC_FACTORY', 'E_STRING_LITERAL_TYPE', 'E_TEMPLATE_TOKEN',
     ]);
   });
 
@@ -117,6 +118,11 @@ describe('ErrorCodeSourceScan', () => {
       'BarError.E_MUTABLE=E_MUTABLE', 'BarError.=E_COMPUTED',
     ]);
     expect(scan.literals.map(({ line, code }) => `${String(line)} ${code}`)).toEqual(['3 E_NOT_OWNED', '4 E_INSTANCE']);
+  });
+
+  it('unwraps parenthesized arguments when scanning error literals', () => {
+    const scan = ErrorCodeSourceScan.of('src/paren.ts', "throw new FooError('m', ('E_PAREN'));");
+    expect(scan.literals.map(({ code }) => code)).toEqual(['E_PAREN']);
   });
 });
 
