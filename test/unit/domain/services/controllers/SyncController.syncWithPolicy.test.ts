@@ -207,6 +207,35 @@ describe('SyncController.syncWith transport and policy options', () => {
       .rejects.toMatchObject({ name: SyncError.name, code: 'E_SYNC_NO_STATE' });
   });
 
+  it('refuses every sync when no operation policy was injected', async () => {
+    const client = new ScriptedHttpClient([SUCCESS]);
+    const inbox = new SyncInbox();
+    const events: string[] = [];
+    const controller = new SyncController(new SyncHostDouble(null), { httpClient: client });
+
+    await expect(controller.syncWith(REMOTE, { onStatus: ({ type }) => { events.push(type); } }))
+      .rejects.toMatchObject({ name: SyncError.name, code: 'E_SYNC_OPERATION_POLICY_REQUIRED' });
+    await expect(controller.syncWith(inbox)).rejects.toMatchObject({ code: 'E_SYNC_OPERATION_POLICY_REQUIRED' });
+
+    expect(events).toEqual(['failed']);
+    expect(client.requests).toEqual([]);
+    expect(inbox.requests).toEqual([]);
+  });
+
+  it('refuses an HTTP sync without retrying it when no HTTP client was injected, and still syncs with a peer', async () => {
+    const policy = new ImmediateRetryPolicy();
+    const inbox = new SyncInbox();
+    const events: string[] = [];
+    const controller = new SyncController(new SyncHostDouble(null), { operationPolicy: policy });
+
+    await expect(controller.syncWith(REMOTE, { onStatus: ({ type }) => { events.push(type); } }))
+      .rejects.toMatchObject({ name: SyncError.name, code: 'E_SYNC_HTTP_CLIENT_REQUIRED' });
+    expect(events).not.toContain('retrying');
+
+    await controller.syncWith(inbox);
+    expect(inbox.requests).toHaveLength(1);
+  });
+
   it('turns a policy abort into OperationAbortedError when no status listener is given', async () => {
     const controller = new SyncController(new SyncHostDouble(null), {
       httpClient: new ScriptedHttpClient([SUCCESS]), operationPolicy: new AbortingPolicy(),

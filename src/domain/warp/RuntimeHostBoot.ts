@@ -19,7 +19,9 @@ import {
   resolveConfiguredCrypto,
   resolveConfiguredRandom,
   resolveConfiguredClock,
+  resolveConfiguredOperationPolicy,
   resolveConfiguredRuntimeStorage,
+  resolveConfiguredSyncHttpClient,
   resolveConfiguredTrustCrypto,
 } from './RuntimeHostPortResolvers.ts';
 
@@ -48,6 +50,8 @@ import type RuntimeStorageProviderPort from '../../ports/RuntimeStorageProviderP
 import type SchedulerPort from '../../ports/SchedulerPort.ts';
 import type TrustCryptoPort from '../../ports/TrustCryptoPort.ts';
 import type SyncReplayProtectionPort from '../../ports/SyncReplayProtectionPort.ts';
+import type SyncHttpClientPort from '../../ports/SyncHttpClientPort.ts';
+import type OperationPolicyPort from '../../ports/OperationPolicyPort.ts';
 import type { EffectPipeline } from '../services/EffectPipeline.ts';
 import type { ExternalizationPolicy } from '../types/ExternalizationPolicy.ts';
 import GCPolicy, { type GCPolicyConfig } from '../services/GCPolicy.ts';
@@ -97,6 +101,8 @@ export type RuntimeHostConstructionOptions = {
   openStateSession?: MaterializeSessionOpener;
   referenceAdmission?: ReferenceAdmissionPolicy;
   scheduler?: SchedulerPort;
+  httpClient?: SyncHttpClientPort;
+  operationPolicy?: OperationPolicyPort;
 };
 
 export type RuntimeHostOpenOptions = {
@@ -125,6 +131,8 @@ export type RuntimeHostOpenOptions = {
   /** Owned-reference admission for every saved state and patch this runtime admits (#819); production omits it, #821 and its tests inject an open policy. */
   referenceAdmission?: ReferenceAdmissionPolicy;
   scheduler?: SchedulerPort;
+  httpClient?: SyncHttpClientPort;
+  operationPolicy?: OperationPolicyPort;
 };
 
 export class WarpOpenOptions {
@@ -152,6 +160,8 @@ export class WarpOpenOptions {
   readonly openStateSession?: MaterializeSessionOpener;
   readonly referenceAdmission?: ReferenceAdmissionPolicy;
   readonly scheduler?: SchedulerPort;
+  readonly httpClient?: SyncHttpClientPort;
+  readonly operationPolicy?: OperationPolicyPort;
 
   constructor(options: RuntimeHostOpenOptions) {
     if (options.persistence === null || options.persistence === undefined) {
@@ -199,6 +209,8 @@ export class WarpOpenOptions {
     if (options.openStateSession !== undefined) { this.openStateSession = options.openStateSession; }
     if (options.referenceAdmission !== undefined) { this.referenceAdmission = requireReferenceAdmission(options.referenceAdmission); }
     if (options.scheduler !== undefined) { this.scheduler = options.scheduler; }
+    if (options.httpClient !== undefined) { this.httpClient = options.httpClient; }
+    if (options.operationPolicy !== undefined) { this.operationPolicy = options.operationPolicy; }
 
     Object.freeze(this);
   }
@@ -329,6 +341,8 @@ export async function resolveRuntimeHostConstructionOptions(
     openStateSession,
     referenceAdmission,
     scheduler,
+    httpClient,
+    operationPolicy,
   } = options;
 
   const normalizedTrust = normalizeTrustConfig(trust);
@@ -339,6 +353,8 @@ export async function resolveRuntimeHostConstructionOptions(
   const resolvedRandom = await resolveConfiguredRandom(random);
   const resolvedClock = await resolveConfiguredClock(clock);
   const resolvedTrustCrypto = await resolveConfiguredTrustCrypto(trustCrypto, normalizedTrust);
+  const resolvedHttpClient = await resolveConfiguredSyncHttpClient(httpClient);
+  const resolvedOperationPolicy = await resolveConfiguredOperationPolicy(operationPolicy);
   const resolvedRuntimeStorage = await resolveConfiguredRuntimeStorage(runtimeStorage);
   const storageServices = await resolvedRuntimeStorage.createRuntimeStorageServices({
     timelineName: graphName,
@@ -460,6 +476,8 @@ export async function resolveRuntimeHostConstructionOptions(
       ...(resolvedOpenStateSession === undefined ? {} : { openStateSession: resolvedOpenStateSession }),
       ...(referenceAdmission === undefined ? {} : { referenceAdmission }),
       ...(scheduler === undefined ? {} : { scheduler }),
+      ...(resolvedHttpClient === undefined ? {} : { httpClient: resolvedHttpClient }),
+      ...(resolvedOperationPolicy === undefined ? {} : { operationPolicy: resolvedOperationPolicy }),
     },
   };
 }
