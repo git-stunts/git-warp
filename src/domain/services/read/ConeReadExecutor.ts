@@ -40,6 +40,7 @@ import ReadPageSessions from './ReadPageSessions.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ConeNeighbourhoodPager from './ConeNeighbourhoodPager.ts';
 import ConeTraversalPager from './ConeTraversalPager.ts';
+import type { PhysicalReadGuardOptions } from './PhysicalReadGuard.ts';
 import EdgesAroundRule from './EdgesAroundRule.ts';
 import EffectiveAperture from './EffectiveAperture.ts';
 import PagerSession from './PagerSession.ts';
@@ -62,7 +63,6 @@ import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
 const BINDING_MISMATCH = 'continuation-binding-mismatch';
 const TRAVERSAL_GRANT_REQUIRED = 'access-denied: traversal requires an explicit valid aperture grant';
-const LABEL_RESTRICTED_GRANT = 'access-denied: traversal grants restricted by edge label are unavailable';
 const APERTURE_NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
 const RESTRICTED_STRUCTURAL_FOLD = 'access-denied: restricted structural folds are unavailable';
 
@@ -109,6 +109,7 @@ export default class ConeReadExecutor {
   readonly #cone: () => Promise<ConeLaneBasis>;
   readonly #captureTraversal: (() => Promise<TraversalCapture>) | null;
   readonly #acquisitionGuard: AcquisitionAndExtensionGuardOptions | undefined;
+  readonly #traversalGuard: PhysicalReadGuardOptions;
   readonly #logger: LoggerPort;
   readonly #sessions = new ReadPageSessions();
 
@@ -123,6 +124,7 @@ export default class ConeReadExecutor {
     readonly cone: () => Promise<ConeLaneBasis>;
     readonly captureTraversal?: () => Promise<TraversalCapture>;
     readonly acquisitionGuard?: AcquisitionAndExtensionGuardOptions;
+    readonly traversalGuard?: PhysicalReadGuardOptions;
     readonly logger?: LoggerPort;
   }) {
     this.#retention = fields.retention;
@@ -134,6 +136,7 @@ export default class ConeReadExecutor {
     this.#cone = fields.cone;
     this.#captureTraversal = fields.captureTraversal ?? null;
     this.#acquisitionGuard = fields.acquisitionGuard;
+    this.#traversalGuard = fields.traversalGuard ?? {};
     this.#logger = fields.logger ?? nullLogger;
     Object.freeze(this);
   }
@@ -341,7 +344,7 @@ export default class ConeReadExecutor {
       if (failure !== null) { return run.receipt.failed(failure); }
       return new PagerSession({ ...first, cursor: ConeNeighbourhoodCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
     }
-    const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture });
+    const pager = new ConeTraversalPager({ ...opened, aperture: question.aperture, guard: this.#traversalGuard });
     const failure = await this.#pinRoot(pager, opened);
     if (failure !== null) { return run.receipt.failed(failure); }
     return new PagerSession({ ...first, cursor: TraversalCursor.START, pager }).execution(this.#pageRun({ ...run, question, first: request }));
@@ -468,10 +471,6 @@ function isRestrictedFold(question: AnswerableQuestion): boolean {
 function traversalRefusal(question: TraversalQuestion, grant: ReadGrant): string | null {
   if (!WarpTraversalReadGrant.is(grant)) {
     return TRAVERSAL_GRANT_REQUIRED;
-  }
-  if (grant.aperture.labels.labels !== null && question.aperture.maxDepth > 0) {
-    // Selection records are shared across labels. Refuse before their costs can disclose excluded adjacency.
-    return LABEL_RESTRICTED_GRANT;
   }
   return new EffectiveAperture(question.aperture, grant.aperture).evaluable() === null ? APERTURE_NOT_AUTHORIZED : null;
 }

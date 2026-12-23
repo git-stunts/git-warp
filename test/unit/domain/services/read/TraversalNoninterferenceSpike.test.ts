@@ -715,16 +715,11 @@ describe('#1436 traversal noninterference design spike', () => {
     expect(labelSplit.hasOutADirectoryRoot).toBe(true);
   });
 
-  it('Model A leaks on distinct-writer hidden labels (N >= 1) and same-writer interleaved ordinals (N >= 260)', async () => {
+  it('Model A, the shipped executor, leaked before #1437 and now matches its baseline in every row', async () => {
+    // The spike measured the shipped pager as Model A, and it leaked. #1437 replaced that pager, so this matrix now witnesses the fix.
     const rows = await runMatrix('SPIKE_1436_MODEL_A', runModelA);
 
-    const distinctLabelN1 = rows.filter((r) => r.scope === 'label' && r.schedule === 'distinct' && r.hidden === 1 && r.budgetLabel === 'R*');
-    const interleavedN260 = rows.filter((r) => r.schedule === 'interleaved' && r.hidden === 260 && r.budgetLabel === 'R*');
-    const interleavedN1050 = rows.filter((r) => r.schedule === 'interleaved' && r.hidden === 1050 && r.budgetLabel === 'R*');
-
-    expect(distinctLabelN1.every((r) => !r.matchesBaseline)).toBe(true);
-    expect(interleavedN260.every((r) => !r.matchesBaseline)).toBe(true);
-    expect(interleavedN1050.every((r) => !r.matchesBaseline)).toBe(true);
+    expect(rows.filter((r) => !r.matchesBaseline)).toEqual([]);
   });
 
   it('Model B eliminates distinct-writer hidden-label scans up to N=1050 but leaks on leaf splits and same-writer interleaving', async () => {
@@ -732,11 +727,15 @@ describe('#1436 traversal noninterference design spike', () => {
 
     const distinctLabelNoSplit = rows.filter((r) => r.scope === 'label' && r.schedule === 'distinct' && (r.hidden === 1 || r.hidden === 260 || r.hidden === 1050));
     const distinctLabelLeafSplit = rows.filter((r) => r.scope === 'label' && r.schedule === 'distinct' && r.hidden === 3000 && r.budgetLabel === 'R*');
-    const interleavedCrossings = rows.filter((r) => r.schedule === 'interleaved' && (r.hidden === 260 || r.hidden === 1050 || r.hidden === 3000) && r.budgetLabel === 'R*');
+    // Model B's own label pager still leaks. Its other scopes use the shipped pager, which #1437 replaced: they match now.
+    const interleaved = rows.filter((r) => r.schedule === 'interleaved' && (r.hidden === 260 || r.hidden === 1050 || r.hidden === 3000) && r.budgetLabel === 'R*');
+    const interleavedCrossings = interleaved.filter((r) => r.scope === 'label');
+    const interleavedShipped = interleaved.filter((r) => r.scope !== 'label');
 
     expect(distinctLabelNoSplit.every((r) => r.matchesBaseline)).toBe(true);
     expect(distinctLabelLeafSplit.every((r) => !r.matchesBaseline)).toBe(true);
     expect(interleavedCrossings.every((r) => !r.matchesBaseline)).toBe(true);
+    expect(interleavedShipped.filter((r) => !r.matchesBaseline)).toEqual([]);
   });
 
   it('Model C achieves 100% public-trace invariance across all 4 scopes, writer schedules, page sizes, and threshold budgets', async () => {

@@ -1,3 +1,5 @@
+import NodeRaceElement from '../../api/NodeRaceElement.ts';
+import type { RaceElement } from '../../api/RaceElement.ts';
 import WriteRace from '../../api/WriteRace.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 
@@ -15,8 +17,8 @@ export function canonicalWriteRaces(races: readonly WriteRace[]): readonly Write
 }
 
 function canonicalRace(race: WriteRace): WriteRace {
-  const { kind, subject, key, overflow, causality } = race;
-  return new WriteRace({ kind, subject, key, overflow, causality, writers: [...new Set(race.writers)].sort(compareStrings) });
+  const { kind, subject, key, element, overflow, causality } = race;
+  return new WriteRace({ kind, subject, key, element, overflow, causality, writers: [...new Set(race.writers)].sort(compareStrings) });
 }
 
 /** Each field in turn, most significant first; the first that differs decides. */
@@ -24,10 +26,24 @@ const RACE_ORDER: ReadonlyArray<(left: WriteRace, right: WriteRace) => number> =
   (left, right) => compareStrings(left.kind, right.kind),
   (left, right) => compareStrings(left.subject, right.subject),
   (left, right) => compareStrings(left.key ?? '', right.key ?? ''),
+  (left, right) => compareElements(left.element, right.element),
   (left, right) => compareWriters(left.writers, right.writers),
   (left, right) => left.overflow - right.overflow,
   (left, right) => compareStrings(left.causality, right.causality),
 ]);
+
+function compareElements(left: RaceElement | null, right: RaceElement | null): number {
+  return compareWriters(elementParts(left), elementParts(right));
+}
+
+function elementParts(element: RaceElement | null): readonly string[] {
+  if (element === null) {
+    return [];
+  }
+  return element instanceof NodeRaceElement
+    ? ['node', element.subject]
+    : ['edge', element.from, element.to, element.label];
+}
 
 function compareRaces(left: WriteRace, right: WriteRace): number {
   for (const compare of RACE_ORDER) {

@@ -273,6 +273,10 @@ On 2026-12-13, the maintainer **approved Model C** (authorization-aligned Layout
 5. **Pinned-basis and cumulative resumed-page accounting:** Enforce `CapturedConeBasis` pinning and cumulative `ReadAccounting` invariance across multi-page resumes (`PageSize = 1` vs `PageSize = 2`).
 6. **Real-Git verification of Layout-8 storage, read amplification, and bounded migration costs:** Measure Layout-8 composite posting storage overhead, physical read amplification, and bounded migration cost directly on `GitConeRecordStoreAdapter`.
 
+> **Implementation note (2026-12-21, [#1437](https://github.com/git-stunts/git-warp/issues/1437)):** The postings that this document calls "Layout-8" shipped as **layout 9**, because [#1347](https://github.com/git-stunts/git-warp/issues/1347) took layout 8 for the bounded selection directories. Each list is an ordered radix-4 trie in edge key order, not a content-defined leaf chain. A list keeps the entry of a removed edge and marks it dead, because the record store never deletes a record. A second list per direction and subject holds every label. See [Edge posting lists](../topics/retained-manifests.md#edge-posting-lists) and the [recorded ruling](https://github.com/git-stunts/git-warp/issues/1437#issuecomment-7936698935).
+>
+> **Status update (2026-12-22, [#1437](https://github.com/git-stunts/git-warp/issues/1437)):** Positive-depth traversal is restored for every mode of Table 7, with the Dual-Meter pager over those lists. The refusals that this report names are gone: `src/domain/services/read/authorizeWarpRead.ts` is deleted, and `ConeReadExecutor.ts` no longer refuses a label-restricted grant. The Model A matrix of the spike test now requires every row to match its baseline. Restricted structural folds ([#1468](https://github.com/git-stunts/git-warp/issues/1468)) are not part of that work. See [Optic reads](../topics/optic-reads.md#observer-relative-noninterference).
+
 ## Appendices
 
 The appendices below provide a glossary of canonical terms used throughout this spike, cited references, and production metadata for editorial tracking.

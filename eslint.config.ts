@@ -4,6 +4,7 @@ import jsdoc from "eslint-plugin-jsdoc";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { readFileSync } from "node:fs";
+import NoDynamicAdapterImportRule from "./scripts/NoDynamicAdapterImportRule.ts";
 import { TEST_WALL_CLOCK_SELECTORS } from "./scripts/TestWallClockSelectors.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -712,6 +713,13 @@ export default tseslint.config(
         ],
       }],
     },
+  },
+
+  // `no-restricted-imports` reads static imports only; this closes `import()` (#1270).
+  {
+    files: ["src/domain/**/*.ts", "src/ports/**/*.ts"],
+    plugins: { "git-warp": { rules: { "no-dynamic-adapter-import": NoDynamicAdapterImportRule } } },
+    rules: { "git-warp/no-dynamic-adapter-import": "error" },
   },
 
   // ── ANTI-SLUDGE 0025D quarantine: files with pre-existing core->platform ──

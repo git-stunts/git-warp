@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import authorizeWarpRead from '../../../../../src/domain/services/read/authorizeWarpRead.ts';
 import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts';
 import CompletedObservationReceipt from '../../../../../src/domain/api/CompletedObservationReceipt.ts';
 import ContinuedCoverage from '../../../../../src/domain/api/ContinuedCoverage.ts';
@@ -135,55 +134,80 @@ function continuationOf(receipt: OpticReceipt): PageContinuation {
 
 const NOT_AUTHORIZED = 'access-denied: the grant authorizes less than the requested traversal aperture';
 const CAPTURE_UNAVAILABLE = 'captured-traversal-unavailable';
-const CAPABILITY_UNAVAILABLE = 'access-denied: positive-depth traversal is unavailable';
+
+/** What the observer sees of a page, without the identity of its continuation. */
+function publicTrace({ readings, receipt }: Page): object {
+  return {
+    readings, status: receipt.status, records: receipt.records, bytes: receipt.bytes, aggregate: receipt.aggregate,
+    coverage: receipt instanceof CompletedObservationReceipt ? receipt.coverage.constructor.name : null,
+  };
+}
 
 describe('Shipped traversal noninterference', () => {
-  const modes: readonly { readonly exclusion: HiddenScope; readonly direction: TraversalDirection; readonly labels?: readonly string[] }[] = [
-    { exclusion: 'label', direction: TraversalDirection.BOTH, labels: ['links'] },
-    { exclusion: 'incoming', direction: TraversalDirection.OUT },
-    { exclusion: 'outgoing', direction: TraversalDirection.IN },
-    { exclusion: 'depth', direction: TraversalDirection.BOTH },
-  ];
+  const HIDDEN = [1, 50, 500, 3_000];
+  const BUDGETS = [1, 2, 3, 4, 5, 1_000];
+  const SIZES = [1, 10, 100];
 
-  it.each(modes)('keeps the public trace independent of hidden adjacency for $exclusion and $direction.name', async ({ exclusion, direction, labels }) => {
+  it.each([
+    { exclusion: 'incoming' as const, direction: TraversalDirection.OUT, to: ['b', 'c'] },
+    { exclusion: 'outgoing' as const, direction: TraversalDirection.IN, to: [] },
+    { exclusion: 'depth' as const, direction: TraversalDirection.BOTH, to: ['b', 'c'] },
+    { exclusion: 'label' as const, direction: TraversalDirection.BOTH, labels: ['links'], to: ['b', 'c'] },
+  ])('keeps the public trace independent of hidden adjacency for $exclusion and $direction.name under a grant of every label', async ({ exclusion, direction, labels, to }) => {
     const bounds = { direction, ...(labels === undefined ? {} : { labels }) };
-    const access = new Access([aperture({ maxDepth: 1, ...bounds })]);
-    const guarded = { authorizeRead: (request: WarpReadRequest) => authorizeWarpRead(access, request) };
-    const baseline = setup(guarded, 0, exclusion);
-    const changed = [1, 50, 500, 3_000].map((hidden) => setup(guarded, hidden, exclusion));
+    // The grant authorizes every label; a label filter is the question's.
+    const access = new Access([aperture({ maxDepth: 1, direction })]);
+    const baseline = setup(access, 0, exclusion);
+    const changed = HIDDEN.map((hidden) => setup(access, hidden, exclusion));
 
-    for (const records of [1, 9, 10, 11, 12, 13, 14, 1_000]) {
+    for (const records of BUDGETS) {
       access.records = records;
-      for (const size of [1, 10, 100]) {
+      for (const size of SIZES) {
         const zero = question(aperture({ maxDepth: 0, ...bounds }), size);
         const positive = question(aperture({ maxDepth: 1, ...bounds }), size);
         const complete = await page(baseline.executor, zero);
-        const refused = await page(baseline.executor, positive);
+        const walked = await page(baseline.executor, positive);
 
         expect(complete).toMatchObject({ readings: [], receipt: { status: 'completed', coverage: CompleteCoverage.INSTANCE, records: 0, bytes: 0 } });
-        expect(refused).toMatchObject({ readings: [], receipt: { status: 'refused', cause: CAPABILITY_UNAVAILABLE, records: 0, bytes: 0 } });
+        // The origin, then one record for each reading: the full walk needs 1 + readings.
+        const affordable = Math.min(to.length, Math.max(0, records - 1), size);
+        expect(walked.readings.map((reading) => reading.to)).toEqual(to.slice(0, affordable));
+        expect(walked.receipt.records).toBe(Math.min(records, 1 + affordable));
+        expect(walked.receipt.status).toBe(records >= 1 + to.length || affordable === size ? 'completed' : 'budget-exhausted');
         for (const { executor } of changed) {
           expect(await page(executor, zero)).toEqual(complete);
-          expect(await page(executor, positive)).toEqual(refused);
+          expect(publicTrace(await page(executor, positive))).toEqual(publicTrace(walked));
         }
       }
     }
-    expect([baseline, ...changed].map(({ opened }) => opened())).toEqual([0, 0, 0, 0, 0]);
   });
 
-  it('refuses a held positive-depth continuation with its prior accounting and captured revision', async () => {
-    const access = new Access();
-    let policyActive = false;
-    const { executor, opened } = setup({
-      authorizeRead: (request) => policyActive ? authorizeWarpRead(access, request) : access.authorizeRead(request),
-    });
-    const asked = question(aperture({ maxDepth: 2 }), 1);
-    const first = await page(executor, asked);
-    policyActive = true;
+  it('reads a positive-depth traversal under a label-restricted grant with the same trace for every hidden count', async () => {
+    const restricted = aperture({ maxDepth: 1, direction: TraversalDirection.BOTH, labels: ['links'] });
+    const access = new Access([restricted]);
+    const fixtures = [0, ...HIDDEN].map((hidden) => setup(access, hidden, 'label'));
 
-    const resumed = await page(executor, asked, continuationOf(first.receipt));
+    for (const records of BUDGETS) {
+      access.records = records;
+      for (const size of SIZES) {
+        const [baseline, ...changed] = await Promise.all(fixtures.map(async ({ executor }) => publicTrace(await page(executor, question(restricted, size)))));
+        // The origin and the readings `a>b` and `a>c`: three records.
+        expect(baseline).toMatchObject({ records: Math.min(records, 1 + Math.min(2, size)), status: records >= 3 || (records === 2 && size === 1) ? 'completed' : 'budget-exhausted' });
+        expect(changed).toEqual(changed.map(() => baseline));
+      }
+    }
+  });
 
-    expect(resumed).toMatchObject({ readings: [], receipt: { status: 'refused', cause: CAPABILITY_UNAVAILABLE, records: 0, aggregate: first.receipt.aggregate } });
+  it('continues a held traversal when the new grant is restricted to the requested labels, at the captured revision', async () => {
+    const asked = aperture({ maxDepth: 2, labels: ['links'] });
+    const access = new Access([WIDE, asked]);
+    const { executor, opened } = setup(access);
+    const first = await page(executor, question(asked, 1));
+
+    const resumed = await page(executor, question(asked, 1), continuationOf(first.receipt));
+
+    expect(first).toMatchObject({ readings: [{ from: 'a', to: 'b' }], receipt: { status: 'completed' } });
+    expect(resumed).toMatchObject({ readings: [{ from: 'a', to: 'c' }], receipt: { status: 'completed', aggregate: { pages: 2 } } });
     expect(access.asked).toHaveLength(2);
     expect(access.asked[1]?.revision).toBe(access.asked[0]?.revision);
     expect(opened()).toBe(1);
@@ -302,15 +326,15 @@ describe('ConeReadExecutor authorizes the whole traversal aperture', () => {
     expect(receipt instanceof CompletedObservationReceipt ? receipt.coverage : null).toBe(CompleteCoverage.INSTANCE);
   });
 
-  it.each([0, 1, 50, 500, 3_000])('refuses a label-restricted grant before opening a cone with %s excluded edges', async (hidden) => {
+  it.each([0, 1, 50, 500, 3_000])('reads the same first page under a label-restricted grant with %s excluded edges (#1437)', async (hidden) => {
     const restricted = aperture({ maxDepth: 2, labels: ['links'] });
     const { executor, opened } = setup(new Access([restricted]), hidden);
     const { readings, receipt } = await page(executor, question(restricted, 1));
 
-    expect(receipt).toBeInstanceOf(RefusedObservationReceipt);
-    expect(receipt.records).toBe(0);
-    expect(readings).toEqual([]);
-    expect(opened()).toBe(0);
+    // The origin, the reading `a>b`, and `b` kept for depth 2.
+    expect(receipt).toMatchObject({ status: 'completed', records: 3 });
+    expect(readings.map((reading) => `${reading.from}>${reading.to}:${reading.label}`)).toEqual(['a>b:links']);
+    expect(opened()).toBe(1);
   });
 
   it.each([
