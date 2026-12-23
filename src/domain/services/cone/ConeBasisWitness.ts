@@ -16,7 +16,7 @@ export type ConeBasisWitnessFields = Readonly<{
 
 /**
  * Immutable, canonically ordered `[0..H]` whole-basis witness summary persisted
- * alongside every Layout-8 cone basis tree (#1501).
+ * alongside every cone basis tree since layout 8 (#1501).
  *
  * Clean, causally closed histories store only `O(writers)` clock/dot watermarks
  * with empty unresolved/unsatisfied lists, allowing cold-start reads to verify

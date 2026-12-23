@@ -33,6 +33,7 @@ import GitTimelineHistoryAdapter from '../../src/infrastructure/adapters/GitTime
 import NodeCryptoAdapter from '../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import ObservationCustodyCborCodec from '../../src/infrastructure/adapters/ObservationCustodyCborCodec.ts';
 import codec from '../../src/infrastructure/codecs/CborCodec.ts';
+import type ObservationAttemptSourcePort from '../../src/ports/ObservationAttemptSourcePort.ts';
 import type ObservationCustodyPort from '../../src/ports/ObservationCustodyPort.ts';
 import type ObservationSupportPort from '../../src/ports/ObservationSupportPort.ts';
 
@@ -83,12 +84,13 @@ export default class ObservationCustodyFixture {
     return path;
   }
 
-  /** Opens production services; `wrap` and `wrapSupport` may interpose on the custody and support ports. */
+  /** Opens production services; `wrap` and `wrapSupport` may interpose on the custody and support ports, and `attempts` may fix the attempt ids. */
   async open(path: string, options: {
     readonly limit: number;
     readonly limits?: ObservationSupportLimits;
     readonly wrap?: (custody: ObservationCustodyPort) => ObservationCustodyPort;
     readonly wrapSupport?: (support: ObservationSupportPort) => ObservationSupportPort;
+    readonly attempts?: ObservationAttemptSourcePort;
   }): Promise<OpenedCustody> {
     const plumbing = await Plumbing.createDefault({ cwd: path });
     const store = ContentAddressableStore.createCbor({ plumbing, applicationRefPrefixes: [...WARP_APPLICATION_REF_PREFIXES] });
@@ -122,7 +124,7 @@ export default class ObservationCustodyFixture {
       support: options.wrapSupport === undefined ? support : options.wrapSupport(support),
       codec: new ObservationCustodyCborCodec(codec),
       crypto,
-      attempts: new EntropyObservationAttemptSource(),
+      attempts: options.attempts ?? new EntropyObservationAttemptSource(),
     });
     return { store, custody, support, service, carriersPublished: () => carriers };
   }
