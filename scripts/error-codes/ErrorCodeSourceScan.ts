@@ -105,14 +105,20 @@ function errorSuperCallCodes(node: ts.Node): readonly ts.StringLiteralLike[] {
 
 /** `code: 'CODE'` in an object literal that is not a logger argument. */
 function codePropertyLiteral(node: ts.Node): readonly ts.StringLiteralLike[] {
-  return ts.isPropertyAssignment(node) && propertyName(node.name) === 'code' && isCode(node.initializer) && !isLogArgument(node)
-    ? [node.initializer]
-    : [];
+  if (!ts.isPropertyAssignment(node) || propertyName(node.name) !== 'code' || isLogArgument(node)) {
+    return [];
+  }
+  const inner = unwrap(node.initializer);
+  return isCode(inner) ? [inner] : [];
 }
 
 /** `const NAME = 'E_...'`. */
 function declaredModuleCode(node: ts.Node): readonly ts.StringLiteralLike[] {
-  return ts.isVariableDeclaration(node) && node.initializer !== undefined && isErrorCodeValue(node.initializer) ? [node.initializer] : [];
+  if (!ts.isVariableDeclaration(node) || node.initializer === undefined) {
+    return [];
+  }
+  const inner = unwrap(node.initializer);
+  return isErrorCodeValue(inner) ? [inner] : [];
 }
 
 /** A class property holding an `E_` value, or any property named `code`, that is not an owner constant. */
@@ -134,9 +140,15 @@ function isErrorCodeValue(expression: ts.Expression): expression is ts.StringLit
 
 /** A literal inside an argument of `<receiver>.<logMethod>(...)`. */
 function isLogArgument(node: ts.Node): boolean {
-  const call = nearestCall(node);
-  return call !== undefined && ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression)
-    && LOG_METHODS.has(call.expression.name.text) && call.arguments.some((arg) => node.pos >= arg.pos && node.end <= arg.end);
+  return ts.findAncestor(node.parent, (ancestor) => isLogCallWithArgument(ancestor, node)) !== undefined;
+}
+
+function isLogCallWithArgument(ancestor: ts.Node, node: ts.Node): boolean {
+  if (!ts.isCallExpression(ancestor) || !ts.isPropertyAccessExpression(ancestor.expression)) {
+    return false;
+  }
+  return LOG_METHODS.has(ancestor.expression.name.text)
+    && ancestor.arguments.some((arg) => node.pos >= arg.pos && node.end <= arg.end);
 }
 
 /** The error class or factory that receives the literal; empty for any other call, or none. */
@@ -174,7 +186,7 @@ function codeArguments(args: readonly ts.Expression[] | undefined): readonly ts.
 function argumentCodes(expression: ts.Expression): readonly ts.StringLiteralLike[] {
   const inner = unwrap(expression);
   if (ts.isBinaryExpression(inner) && DEFAULT_OPERATORS.has(inner.operatorToken.kind)) {
-    return argumentCodes(inner.right);
+    return [...argumentCodes(inner.left), ...argumentCodes(inner.right)];
   }
   if (ts.isConditionalExpression(inner)) {
     return [...argumentCodes(inner.whenTrue), ...argumentCodes(inner.whenFalse)];
@@ -184,7 +196,7 @@ function argumentCodes(expression: ts.Expression): readonly ts.StringLiteralLike
 
 function unwrap(expression: ts.Expression): ts.Expression {
   let current = expression;
-  while (ts.isParenthesizedExpression(current)) {
+  while (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) || ts.isSatisfiesExpression(current)) {
     current = current.expression;
   }
   return current;
@@ -211,8 +223,11 @@ function isOwnerConstant(node: ts.PropertyDeclaration): boolean {
 
 /** The code literal a property is initialized with, if any. */
 function codeValue(node: ts.PropertyDeclaration): ts.StringLiteralLike | null {
-  const { initializer } = node;
-  return initializer !== undefined && isCode(initializer) ? initializer : null;
+  if (node.initializer === undefined) {
+    return null;
+  }
+  const inner = unwrap(node.initializer);
+  return isCode(inner) ? inner : null;
 }
 
 /** The name of the class around `node`; empty outside a class or in an anonymous class. */
