@@ -53,13 +53,22 @@ ${body}
   chmodSync(sleep, 0o755);
 }
 
-function run(input: ReturnType<typeof fixture>) {
+// A waiter gives up after 600 one-second polls, so waiting cases need a longer harness timeout.
+function run(input: ReturnType<typeof fixture>, extraEnv: Record<string, string> = {}, timeout = 20000) {
   return spawnSync(shell, [join(input.root, 'scripts/RunDockerTestContainer.sh'), '0', '0', '1', 'none', '--', 'true'], {
     encoding: 'utf8',
-    timeout: 20000,
+    timeout,
     cwd: input.root,
-    env: { PATH: [input.commands, dirname(process.execPath), dirname(shell), '/usr/bin', '/bin'].join(delimiter), TMPDIR: input.temp },
+    env: { PATH: [input.commands, dirname(process.execPath), dirname(shell), '/usr/bin', '/bin'].join(delimiter), TMPDIR: input.temp, ...extraEnv },
   });
+}
+
+// Makes `kill -0 1` fail with EPERM, as it does for a live process owned by another user.
+// Root in the container can always signal pid 1, so the EPERM branch is forced through BASH_ENV.
+function epermKillEnv(input: ReturnType<typeof fixture>) {
+  const file = join(input.commands, 'eperm-kill.sh');
+  writeFileSync(file, `kill() { if [[ "$1" == "-0" && "$2" == "1" ]]; then echo "bash: kill: (1) - Operation not permitted" >&2; return 1; fi; builtin kill "$@"; }\n`);
+  return { BASH_ENV: file };
 }
 
 function lockDirs(temp: string) {
@@ -100,11 +109,11 @@ describe('dependency image lock ownership', () => {
     expect(existsSync(join(onlyLockDir(locks), 'pid'))).toBe(true);
   });
 
-  it('keeps waiting on a live owner and never reports it dead (EPERM branch is checked by hand as non-root)', () => {
-    // Pid 1 is alive. The container runs as root, so kill -0 succeeds here and the EPERM branch is not reached; the EPERM path was checked as uid 65534 (kill -0 1 gives EPERM, reported alive).
+  it('keeps waiting on a live owner whose kill -0 returns EPERM and never reports it dead', () => {
+    // Pid 1 owned by a lock. kill -0 1 is forced to EPERM, so process_alive must classify it as alive.
     const input = fixture('mkdir -p "$TMPDIR/git-warp-deps-${3#git-warp-deps:}.lock"; printf "1\\n" > "$TMPDIR/git-warp-deps-${3#git-warp-deps:}.lock/pid"; exit 1');
     sleepStub(input, 'exit 0');
-    const result = run(input);
+    const result = run(input, epermKillEnv(input), 120000);
     expect(result.stderr).not.toContain('dead pid');
     expect(result.stderr).toContain('Timed out waiting for dependency image lock');
     expect(result.status).toBe(1);
@@ -123,7 +132,7 @@ if [[ ! -e "$marker" ]]; then
   for dir in "$TMPDIR"/git-warp-deps-*.lock; do rm -rf "$dir"; mkdir "$dir"; printf '1\\n' > "$dir/pid"; done
 fi
 exit 0`);
-    const result = run(input);
+    const result = run(input, {}, 120000);
     expect(result.stderr).not.toContain('dead pid');
     expect(result.stderr).toContain('Timed out waiting for dependency image lock');
     expect(result.status).toBe(1);
