@@ -129,7 +129,7 @@ export async function foldAcquisitionDelta(
 
 /**
  * Cold-start worldline delta fold over an epoch-verified on-disk `StoredConeBasis` (`#1484`, `#1501`):
- * the stored basis holds its persisted Layout-8 `ConeBasisWitness`, so a current basis
+ * the stored basis holds its persisted `ConeBasisWitness`, so a current basis
  * (`behind.length === 0`) is evaluated in `O(1)` with zero `patchAt`/`patchesAfter`/dot-page reads,
  * and a basis that is behind is extended in `O(delta)` via `extendBasisWitness`.
  */

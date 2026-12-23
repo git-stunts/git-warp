@@ -1,6 +1,7 @@
 import WriteRaceError from '../errors/WriteRaceError.ts';
 import { validateWriterId } from '../utils/RefLayout.ts';
 import type { PluralityCausality } from './PluralityCausality.ts';
+import type { RaceElement } from './RaceElement.ts';
 
 type WriteRaceKind = 'register' | 'lifecycle';
 
@@ -15,6 +16,8 @@ export default class WriteRace {
   readonly subject: string;
   /** The raced property of a register race; a lifecycle race has none. */
   readonly key: string | null;
+  /** The raced graph element of a lifecycle race; a register race has none. */
+  readonly element: RaceElement | null;
   readonly writers: readonly string[];
   /** Raced events no longer retained individually, so not named in `writers`. */
   readonly overflow: number;
@@ -24,17 +27,21 @@ export default class WriteRace {
     readonly kind: WriteRaceKind;
     readonly subject: string;
     readonly key: string | null;
+    readonly element?: RaceElement | null;
     readonly writers: readonly string[];
     readonly overflow: number;
     readonly causality: PluralityCausality;
   }) {
+    const element = fields.element ?? null;
     WriteRace.#requireKey(fields.kind, fields.key);
+    WriteRace.#requireElement(fields.kind, element);
     WriteRace.#requireOverflow(fields.overflow);
     WriteRace.#requireParticipants(fields);
     fields.writers.forEach((writer) => { validateWriterId(writer); });
     this.kind = fields.kind;
     this.subject = fields.subject;
     this.key = fields.key;
+    this.element = element;
     this.writers = Object.freeze([...fields.writers]);
     this.overflow = fields.overflow;
     this.causality = fields.causality;
@@ -45,6 +52,13 @@ export default class WriteRace {
     const named = kind === 'register' ? key !== null && key.length > 0 : key === null;
     if (!named) {
       throw new WriteRaceError('A register race names one property, and a lifecycle race names none');
+    }
+  }
+
+  static #requireElement(kind: WriteRaceKind, element: RaceElement | null): void {
+    const valid = kind === 'lifecycle' ? element !== null : element === null;
+    if (!valid) {
+      throw new WriteRaceError('A lifecycle race names one element, and a register race names none');
     }
   }
 

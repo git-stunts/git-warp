@@ -1,5 +1,7 @@
 import type { WriteAdmissionKind } from '../../api/WriteAdmission.ts';
 import type WriteOccurrence from '../../api/WriteOccurrence.ts';
+import NodeRaceElement from '../../api/NodeRaceElement.ts';
+import type { RaceElement } from '../../api/RaceElement.ts';
 import type WriteRace from '../../api/WriteRace.ts';
 import WarpError from '../../errors/WarpError.ts';
 import type ObservationAttemptId from '../custody/ObservationAttemptId.ts';
@@ -90,5 +92,21 @@ function requireOneRacePerProperty(races: readonly WriteRace[]): void {
 }
 
 function sameProperty(race: WriteRace, previous: WriteRace): boolean {
-  return race.kind === previous.kind && race.subject === previous.subject && race.key === previous.key;
+  return race.kind === previous.kind && race.subject === previous.subject && race.key === previous.key
+    && sameElement(race.element, previous.element);
+}
+
+function sameElement(left: RaceElement | null, right: RaceElement | null): boolean {
+  const a = elementParts(left);
+  const b = elementParts(right);
+  return a.length === b.length && a.every((part, index) => part === b[index]);
+}
+
+function elementParts(element: RaceElement | null): readonly string[] {
+  if (element === null) {
+    return [];
+  }
+  return element instanceof NodeRaceElement
+    ? ['node', element.subject]
+    : ['edge', element.from, element.to, element.label];
 }

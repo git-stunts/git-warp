@@ -15,7 +15,7 @@ export type ConeBasisFields = Readonly<{
 /**
  * A cone basis: the record trie root, the writer frontier whose patches it
  * folds, whether those records hold an owned graph reference fact (#1310),
- * and the whole-basis `[0..H]` witness summary persisted alongside Layout-8
+ * and the whole-basis `[0..H]` witness summary persisted alongside stored
  * bases (#1501). A basis always holds its witness (#1511). Derived and
  * clone-local, like a checkpoint head: it is never transferred and can be
  * rebuilt from writer chains.

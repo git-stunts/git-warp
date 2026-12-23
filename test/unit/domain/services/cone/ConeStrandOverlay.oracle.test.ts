@@ -5,6 +5,9 @@ import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead
 import ConeDotPage from '../../../../../src/domain/services/cone/ConeDotPage.ts';
 import ConeFootprint from '../../../../../src/domain/services/cone/ConeFootprint.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import EdgePostingBranch from '../../../../../src/domain/retained/EdgePostingBranch.ts';
+import EdgePostingBucket from '../../../../../src/domain/retained/EdgePostingBucket.ts';
+import EdgePostingList from '../../../../../src/domain/retained/EdgePostingList.ts';
 import SelectionDirectoryBranch from '../../../../../src/domain/retained/SelectionDirectoryBranch.ts';
 import SelectionDirectoryBucket from '../../../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryRoute from '../../../../../src/domain/retained/SelectionDirectoryRoute.ts';
@@ -103,6 +106,15 @@ function isEdgeIndexRecord(record: ConeRecord): boolean {
     !== directoryRoots({ index: LIVENESS_INDEX, set: record.address.set })[0].directory;
 }
 
+/** A record of a posting list (#1437) that holds an edge of the overlay: an overlay edge joins the lists of base nodes. */
+function isOverlayPostingRecord(record: ConeRecord, footprints: readonly ConeFootprint[]): boolean {
+  if (!(record instanceof EdgePostingBranch || record instanceof EdgePostingBucket)) {
+    return false;
+  }
+  const lists = footprints.flatMap((footprint) => [...footprint.edges]).flatMap((edgeKey) => EdgePostingList.holding(edgeKey));
+  return lists.some((list) => list.equals(record.address.list));
+}
+
 /** Every record of the overlay root that the overlay may not change is the base's own record. */
 async function assertSharedWithBase(store: InMemoryConeRecordStore, roots: Roots, footprints: readonly ConeFootprint[], label: string): Promise<void> {
   const overlayKeys = new Set([
@@ -114,7 +126,8 @@ async function assertSharedWithBase(store: InMemoryConeRecordStore, roots: Roots
     const key = record.key().toString();
     // Splitting can introduce nodes at fresh prefixes. Existing nodes off the changed routes stay shared.
     const freshDirectoryPrefix = isDirectoryRecord(record) && !baseRecords.has(key);
-    if (!overlayKeys.has(key) && !freshDirectoryPrefix && !isEdgeIndexRecord(record) && record.key().family !== 'admission') {
+    const overlayIndex = isEdgeIndexRecord(record) || isOverlayPostingRecord(record, footprints);
+    if (!overlayKeys.has(key) && !freshDirectoryPrefix && !overlayIndex && record.key().family !== 'admission') {
       expect(record, `record ${key} shared with the base, ${label}`).toBe(baseRecords.get(key));
     }
   }

@@ -1,3 +1,5 @@
+import NodeRaceElement from '../../api/NodeRaceElement.ts';
+import type { RaceElement } from '../../api/RaceElement.ts';
 import type WriteRace from '../../api/WriteRace.ts';
 import { canonicalStringify, type CanonicalJsonValue } from '../../utils/canonicalStringify.ts';
 import { textEncode } from '../../utils/bytes.ts';
@@ -38,8 +40,18 @@ function premiseFields(graph: string, record: WriteAttemptRecord): CoreFields {
   return { version: WRITE_CORE_VERSION, graph, writer: writerId, predecessor, intents: intents.hex };
 }
 
-function raceFields({ kind, subject, key, writers, overflow, causality }: WriteRace): CoreFields {
-  return { kind, subject, key, writers, overflow, causality };
+function raceFields({ kind, subject, key, element, writers, overflow, causality }: WriteRace): CoreFields {
+  return { kind, subject, key, element: elementFields(element), writers, overflow, causality };
+}
+
+function elementFields(element: RaceElement | null): CanonicalJsonValue {
+  if (element === null) {
+    return null;
+  }
+  if (element instanceof NodeRaceElement) {
+    return { kind: 'node', subject: element.subject };
+  }
+  return { kind: 'edge', from: element.from, to: element.to, label: element.label };
 }
 
 function coreOf(variant: string, outcome: CoreFields): ObservationReceiptCore {

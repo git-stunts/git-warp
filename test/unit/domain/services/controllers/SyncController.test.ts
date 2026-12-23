@@ -8,6 +8,8 @@ import ORSet from '../../../../../src/domain/crdt/ORSet.ts';
 import SequenceRandomPort from '../../../../helpers/SequenceRandomPort.ts';
 import ManualClock from '../../../../helpers/ManualClock.ts';
 import writerTipPersistence from '../../../../helpers/writerTipPersistence.ts';
+import AlfredOperationPolicyAdapter from '../../../../../src/infrastructure/adapters/AlfredOperationPolicyAdapter.ts';
+import FetchSyncHttpClientAdapter from '../../../../../src/infrastructure/adapters/FetchSyncHttpClientAdapter.ts';
 
 // ── Hoisted mocks ──────────────────────────────────────────────────────────
 
@@ -80,6 +82,10 @@ function persistenceWithTips(tips: Record<string, string> = {}) {
   return writerTipPersistence(TEST_GRAPH, tips);
 }
 
+/** The production sync adapters, as the application defaults construct them. */
+function syncAdapters(): { httpClient: FetchSyncHttpClientAdapter; operationPolicy: AlfredOperationPolicyAdapter } {
+  return { httpClient: new FetchSyncHttpClientAdapter(), operationPolicy: new AlfredOperationPolicyAdapter() };
+}
 /**
  * Creates a mock WarpCore host for SyncController tests.
  * @param {Record<string, unknown>} [overrides]
@@ -694,7 +700,7 @@ describe('SyncController', () => {
         _lastFrontier: new Map([['alice', 'sha-a1']]),
         _persistence: persistenceWithTips({ alice: 'sha-a1' }),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any));
 
@@ -713,7 +719,7 @@ describe('SyncController', () => {
       const host = createMockHost({
         _cachedState: null,
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any));
 
@@ -735,7 +741,7 @@ describe('SyncController', () => {
       host['materialize'] = vi.fn().mockImplementation(async () => {
         host['_cachedState'] = materializedState;
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any), { materialize: true });
 
@@ -757,7 +763,7 @@ describe('SyncController', () => {
         _lastFrontier: new Map(),
       });
       applySyncResponseMock.mockReturnValue({ state: fakeState(), frontier: new Map(), applied: 0 });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       await ctrl.syncWith((peer as any));
 
@@ -774,7 +780,7 @@ describe('SyncController', () => {
         _cachedState: state,
         _lastFrontier: new Map(),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((createDirectPeer() as any), { materialize: true });
 
@@ -791,7 +797,7 @@ describe('SyncController', () => {
         _cachedState: fakeState(),
         _lastFrontier: new Map(),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any));
 
@@ -814,7 +820,7 @@ describe('SyncController', () => {
         _cachedState: fakeState(),
         _lastFrontier: new Map(),
       });
-      ctrl = new SyncController((host as any));
+      ctrl = new SyncController((host as any), syncAdapters());
     });
 
     afterEach(() => {
@@ -1084,7 +1090,7 @@ describe('SyncController', () => {
         _lastFrontier: new Map(),
         _createSyncTrustGate: perCallCreator,
       });
-      ctrl = new SyncController((host as any), { trustGate: controllerGate });
+      ctrl = new SyncController((host as any), { trustGate: controllerGate, ...syncAdapters() });
 
       fetchMock.mockImplementation(() => Promise.resolve(syncResponseOf(
         '{"type":"sync-response","frontier":{},"patches":[{"writerId":"untrusted","sha":"sha-u","patch":{"ops":[]}}]}',

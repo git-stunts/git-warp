@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import EdgeRaceElement from '../../domain/api/EdgeRaceElement.ts';
+import NodeRaceElement from '../../domain/api/NodeRaceElement.ts';
+import type { RaceElement } from '../../domain/api/RaceElement.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import WriteOccurrence from '../../domain/api/WriteOccurrence.ts';
 import WriteRace from '../../domain/api/WriteRace.ts';
@@ -36,10 +39,15 @@ const writersSchema = z.array(z.string());
 const overflowSchema = z.number().int().nonnegative();
 const causalitySchema = z.enum(['observed', 'underdetermined']);
 
-/** A register race names its property; a lifecycle race names none. */
+const storedElementSchema = z.union([
+  z.tuple([z.literal('node'), z.string()]),
+  z.tuple([z.literal('edge'), z.string(), z.string(), z.string()]),
+]);
+
+/** A register race names its property; a lifecycle race names its graph element. */
 const storedRaceSchema = z.union([
   z.tuple([z.literal('register'), z.string(), z.string(), writersSchema, overflowSchema, causalitySchema]),
-  z.tuple([z.literal('lifecycle'), z.string(), z.null(), writersSchema, overflowSchema, causalitySchema]),
+  z.tuple([z.literal('lifecycle'), z.string(), z.null(), storedElementSchema, writersSchema, overflowSchema, causalitySchema]),
 ]);
 
 const storedOutcomeSchema = z.union([
@@ -126,7 +134,7 @@ export default class WriteAttemptRecordCodec {
       version: RECORD_VERSION,
       preparation: this.#custodyCodec.encodePreparation(record.preparation),
       admission: record.admission,
-      races: record.races.map(({ kind, subject, key, writers, overflow, causality }) => [kind, subject, key, writers, overflow, causality]),
+      races: record.races.map(encodeRace),
       occurrences: record.occurrences.map(({ intentIndex, subject }) => [intentIndex, subject]),
       savedAt: record.savedAt,
       reported: record.reported,
@@ -169,7 +177,7 @@ export default class WriteAttemptRecordCodec {
     try {
       const record = new WriteAttemptRecord({
         preparation, admission, savedAt, reported, commit,
-        races: races.map(([kind, subject, key, writers, overflow, causality]) => new WriteRace({ kind, subject, key, writers, overflow, causality })),
+        races: races.map(decodeRace),
         occurrences: occurrences.map(([index, subject]) => new WriteOccurrence(index, subject)),
       });
       return finalizedOrPending(record, stored);
@@ -230,4 +238,35 @@ function refusedRecord(error: unknown): null {
     return null;
   }
   throw error;
+}
+
+type StoredRace = z.infer<typeof storedRaceSchema>;
+
+function encodeRace(race: WriteRace): StoredRace {
+  if (race.kind === 'register' && race.key !== null) {
+    return ['register', race.subject, race.key, [...race.writers], race.overflow, race.causality];
+  }
+  return ['lifecycle', race.subject, null, encodeElement(race.element), [...race.writers], race.overflow, race.causality];
+}
+
+function encodeElement(element: RaceElement | null): z.infer<typeof storedElementSchema> {
+  if (element instanceof EdgeRaceElement) {
+    return ['edge', element.from, element.to, element.label];
+  }
+  if (element instanceof NodeRaceElement) {
+    return ['node', element.subject];
+  }
+  throw new WarpError('A lifecycle race names one element', 'E_WRITE_RACE');
+}
+
+function decodeRace(stored: StoredRace): WriteRace {
+  if (stored[0] === 'register') {
+    const [, subject, key, writers, overflow, causality] = stored;
+    return new WriteRace({ kind: 'register', subject, key, element: null, writers, overflow, causality });
+  }
+  const [, subject, key, storedElement, writers, overflow, causality] = stored;
+  const element = storedElement[0] === 'node'
+    ? new NodeRaceElement(storedElement[1])
+    : new EdgeRaceElement({ from: storedElement[1], to: storedElement[2], label: storedElement[3] });
+  return new WriteRace({ kind: 'lifecycle', subject, key, element, writers, overflow, causality });
 }

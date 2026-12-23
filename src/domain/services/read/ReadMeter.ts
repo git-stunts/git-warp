@@ -31,6 +31,24 @@ export default class ReadMeter {
     this.#byteLimit = byteLimit;
   }
 
+  /**
+   * Spends `records` and `bytes` together if both limits allow it, and says whether it did
+   * (#1437). A refusal spends neither, so a byte limit never leaves a record charged for a
+   * reading that was not emitted.
+   */
+  chargeReading(records: number, bytes: number): boolean {
+    if (this.cancelled || this.#spent + records > this.#limit) {
+      return false;
+    }
+    if (bytes > this.#byteLimit - this.#bytes) {
+      this.#byteExhausted = true;
+      return false;
+    }
+    this.#spent += records;
+    this.#bytes += bytes;
+    return true;
+  }
+
   /** Records charged so far. */
   get spent(): number {
     return this.#spent;
