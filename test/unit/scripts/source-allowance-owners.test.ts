@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import checkAllowanceOwners from '../../../scripts/source-reachability/checkAllowanceOwners.ts';
+import ClosingIssues from '../../../scripts/source-reachability/ClosingIssues.ts';
 import GhOwnerIssueStateSource from '../../../scripts/source-reachability/GhOwnerIssueStateSource.ts';
 import OwnerIssueState from '../../../scripts/source-reachability/OwnerIssueState.ts';
 import OwnerLookupFailure from '../../../scripts/source-reachability/OwnerLookupFailure.ts';
@@ -38,7 +39,7 @@ const ROWS = [
 describe('allowance owner issue states', () => {
   it('reports each row whose owner issue is closed', () => {
     const source = new TableSource(new Map<number, OwnerIssueState | OwnerLookupFailure>([[814, OPEN_814], [819, CLOSED_819], [1052, OPEN_1052]]));
-    const report = checkAllowanceOwners(ROWS, source);
+    const report = checkAllowanceOwners(ROWS, source, ClosingIssues.NONE);
     expect(report.violations).toEqual([
       'CLOSED owner #819 for allowance src/b.ts: connect the file, or delete it and its allowance',
       'CLOSED owner #819 for allowance src/d.ts: connect the file, or delete it and its allowance',
@@ -50,7 +51,7 @@ describe('allowance owner issue states', () => {
 
   it('reports nothing when every owner issue is open, and asks once per distinct issue', () => {
     const source = new TableSource(new Map<number, OwnerIssueState | OwnerLookupFailure>([[814, OPEN_814], [819, new OwnerIssueState(819, OwnerIssueState.OPEN)], [1052, OPEN_1052]]));
-    const report = checkAllowanceOwners(ROWS, source);
+    const report = checkAllowanceOwners(ROWS, source, ClosingIssues.NONE);
     expect(report.violations).toEqual([]);
     expect(report.passed).toBe(true);
     expect(source.asked).toEqual([814, 819, 1052]);
@@ -58,14 +59,14 @@ describe('allowance owner issue states', () => {
 
   it('treats a failed lookup as a gate failure, never as a pass', () => {
     const source = new TableSource(new Map<number, OwnerIssueState | OwnerLookupFailure>([[814, OPEN_814], [819, new OwnerLookupFailure(819, 'network down')], [1052, OPEN_1052]]));
-    const report = checkAllowanceOwners(ROWS, source);
+    const report = checkAllowanceOwners(ROWS, source, ClosingIssues.NONE);
     expect(report.violations).toEqual(['NOT CHECKED owner #819 (2 allowances): network down']);
     expect(report.passed).toBe(false);
   });
 
   it('refuses malformed rows before any lookup', () => {
     const source = new TableSource(new Map());
-    const report = checkAllowanceOwners('src/ownerless.ts\n', source);
+    const report = checkAllowanceOwners('src/ownerless.ts\n', source, ClosingIssues.NONE);
     expect(report.violations).toEqual(['MALFORMED allowance: src/ownerless.ts']);
     expect(report.passed).toBe(false);
     expect(source.asked).toEqual([]);

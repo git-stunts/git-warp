@@ -6,6 +6,7 @@ on:
     tags: ['v*.*.*', 'v*.*.*-*']
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited]
   merge_group:
 
 permissions:
@@ -62,6 +63,10 @@ jobs:
   # `type-firewall-path-hygiene` is a required check of its own.
   type-firewall-static:
     runs-on: ubuntu-latest
+    # Gate 4k reads the closing issues of the pull request or merge queue entries (#1529).
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -134,9 +139,19 @@ jobs:
       - name: 'Gate 4k: Dead-source allowances name open owner issues'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         # A failed issue-state lookup fails this gate; it never passes unchecked.
+        # An owner issue that the pull request or merge group closes counts as
+        # closed (#1529); a failed read of those closing issues fails the gate.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node --experimental-strip-types scripts/source-reachability/check-source-owners.ts
+          EVENT_NAME: ${{ github.event_name }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request) node --experimental-strip-types scripts/source-reachability/check-source-owners.ts --pull-request "$PULL_REQUEST" ;;
+            merge_group) node --experimental-strip-types scripts/source-reachability/check-source-owners.ts --merge-group-head "$MERGE_GROUP_HEAD" ;;
+            *) node --experimental-strip-types scripts/source-reachability/check-source-owners.ts ;;
+          esac
       - name: 'Gate 4l: Pending error-code literals only shrink and pinned values leave only by retirement'
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: node --experimental-strip-types scripts/error-codes/check-error-code-history.ts

@@ -2,6 +2,7 @@
 # Each row is #<owning issue><TAB><path>. The list may only shrink: a new unreachable
 # src/ file fails the gate, and so does a row whose file became reachable or was deleted.
 # A row whose owning issue is closed also fails (CI gate 4k, npm run lint:source-owners, #1517).
+# So does a row whose owning issue the pull request or merge group closes (#1529).
 # #1052: private cone and observation foundation for the Optic read.
 # #814: the full-state engine and its tooling-only helpers, retired by #815 to #822.
 # #1044: legacy migration code that retire-legacy removes.
