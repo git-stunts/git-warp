@@ -1,0 +1,98 @@
+[
+  {
+    "path": "CODEOWNERS",
+    "sha256": "33586be4373b8290a5a55d6929fb25eec9fc1a520bdbcbf378229c24844e06fb",
+    "bytes": 217,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "branch-rules-main.json",
+    "sha256": "f7f439c305cf9e23c9b3e56b0f2cd34887f1873eabd25df4530af73d62eb9cd3",
+    "bytes": 1783,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "codeowners-errors-default.json",
+    "sha256": "d3ab7bf6e02e0ad8b38baed4127f798ec245ef329d49fecc2ae7edc77335f4df",
+    "bytes": 24,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "codeowners-errors-head.json",
+    "sha256": "debf84af8d66827e1cbc6791aa686504e3116d8cb20f4697fef23108333061f8",
+    "bytes": 13,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "collaborators.json",
+    "sha256": "6315b824f33261a05f41e82d603fa306c33d38e7f4042bd8172f9890391e9457",
+    "bytes": 1084,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "contents-codeowners-head.json",
+    "sha256": "e8ae08b8c7456a7e3adffedc46abea372738e821d225d02025cdd4cc678a0c15",
+    "bytes": 1311,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "diff-origin-main-HEAD.patch",
+    "sha256": "8d3f2b8beed9261437af16b0b04d015cba01c93788e3db652e6e15038ea1733c",
+    "bytes": 376,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "flyingrobots-permission.json",
+    "sha256": "aa38dfc969072864528e99b1f2b46556c58d13242f2d7180fad080f7c28150fc",
+    "bytes": 1132,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "graphql-ownership.json",
+    "sha256": "9f7cb029661061d32c47b84a675c30abe3692dffb2a1660d7e09ea80ab031287",
+    "bytes": 320,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "issue-1573.json",
+    "sha256": "63b363948132d9db9280d0e96760c867ac58140babe379320b9f5a9e3a6def4f",
+    "bytes": 3328,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "org-members.json",
+    "sha256": "63aef6cd7c1c54ee5cf06b589b75ce640e76c0da0f27f258f58db860390e1681",
+    "bytes": 981,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "pr-1574.json",
+    "sha256": "bc35ba5ba768afb33ad4663164fd7cc6bc3062a596a0c9ad46b07b7fd52a98fd",
+    "bytes": 2701,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "refs.txt",
+    "sha256": "3e991aabb418d0667e5ec240abde24a3ebe3cc13e0a5caad3d2773bed9e4c858",
+    "bytes": 82,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "ruleset-11923042.json",
+    "sha256": "a14b596d9296a08f7476f3bd5a983403fa2cea41a5fa9b918c245b83d326fa36",
+    "bytes": 1916,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "viftode4-permission.json",
+    "sha256": "21866c595ff91caab7e5bb94a83a2d80e5852b3c75a7367e8cdcb5f45b240881",
+    "bytes": 1087,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  },
+  {
+    "path": "worktree-status.txt",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0,
+    "retrieved_at": "2026-12-24T17:24:28Z"
+  }
+]

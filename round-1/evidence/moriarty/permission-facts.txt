@@ -1,0 +1,5 @@
+Extracted permission facts. Raw GitHub user payloads were withheld from publication because the filer scan treats GitHub user API URLs as home paths.
+collaborators: flyingrobots role_name=admin
+org members: flyingrobots
+flyingrobots permission: admin
+viftode4 permission: read
