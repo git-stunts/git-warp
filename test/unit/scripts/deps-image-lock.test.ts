@@ -92,6 +92,13 @@ function localizedKillEnv(input: ReturnType<typeof fixture>) {
   return { BASH_ENV: file };
 }
 
+// Reports pid 999999 as dead, so the dead-owner branch runs whether or not that pid exists on the host.
+function deadOwnerKillEnv(input: ReturnType<typeof fixture>) {
+  const file = join(input.commands, 'dead-owner-kill.sh');
+  writeFileSync(file, `kill() { if [[ "$1" == "-0" && "$2" == "999999" ]]; then echo "bash: kill: (999999) - No such process" >&2; return 1; fi; builtin kill "$@"; }\n`);
+  return { BASH_ENV: file };
+}
+
 // Makes the pid file unwritable: this run's mkdir of its own lock also creates a directory named pid inside it.
 function unwritablePidEnv(input: ReturnType<typeof fixture>) {
   const file = join(input.commands, 'unwritable-pid.sh');
@@ -118,7 +125,7 @@ describe('dependency image lock ownership', () => {
     const input = fixture(`mkdir -p "$TMPDIR/git-warp-deps-\${3#git-warp-deps:}.lock"
       printf '999999\\n' > "$TMPDIR/git-warp-deps-\${3#git-warp-deps:}.lock/pid"
       exit 1`);
-    const result = run(input);
+    const result = run(input, deadOwnerKillEnv(input));
     expect(result.status, result.stdout + result.stderr).toBe(1);
     expect(result.stderr).toContain('held by dead pid 999999');
     expect(result.stderr).toContain('rm -rf');
@@ -169,7 +176,7 @@ describe('dependency image lock ownership', () => {
         exit 1
       fi
       exit 0`);
-    const result = run(input);
+    const result = run(input, deadOwnerKillEnv(input));
     expect(result.stderr).not.toContain('dead pid');
     expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(existsSync(join(input.temp, 'build-ran'))).toBe(false);
