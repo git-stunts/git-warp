@@ -60,6 +60,11 @@ export_entry() {
     cp "$target/payload" "$ROOT/$path"
   fi
 }
+release_deps_lock() {
+  [[ -n "$deps_lock" ]] || return 0
+  [[ "$(cat "$deps_lock/pid" 2>/dev/null || true)" == "$$" ]] && rm -rf "$deps_lock" 2>/dev/null || true
+  deps_lock=''
+}
 cleanup() {
   status=$?
   trap - EXIT
@@ -68,10 +73,7 @@ cleanup() {
     kill "$exec_pid" 2>/dev/null || true
     wait "$exec_pid" 2>/dev/null || true
   fi
-  if [[ -n "$deps_lock" ]]; then
-    rm -rf "$deps_lock" 2>/dev/null || true
-    deps_lock=''
-  fi
+  release_deps_lock
   if [[ "$created" == 1 ]]; then
     docker stop --time 10 "$container" >/dev/null || {
       echo 'Failed to stop Docker test container' >&2
@@ -179,6 +181,14 @@ compute_deps_hash() {
   { for file in "${files[@]}"; do printf '%s\0' "$file"; cat "$context/$file"; done; } | sha256_stream
 }
 
+# kill -0 fails with EPERM for a live process this user may not signal: that owner is alive, not stale.
+process_alive() {
+  local err
+  err=$(LC_ALL=C kill -0 "$1" 2>&1) && return 0
+  # Only "No such process" proves the owner is gone. EPERM, or the same message in another language, means alive.
+  [[ "$err" != *"No such process"* ]]
+}
+
 ensure_deps_image() {
   local image=$1 hash=$2
   docker image inspect "$image" >/dev/null 2>&1 && return 0
@@ -186,9 +196,13 @@ ensure_deps_image() {
   while ! mkdir "$lock_dir" 2>/dev/null; do
     if [[ -f "$lock_dir/pid" ]]; then
       owner_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
-      if [[ -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
-        rm -rf "$lock_dir" 2>/dev/null || true
-        continue
+      # Re-read the pid after the liveness check: a waiter may have replaced the owner in between, and then it is not dead.
+      if [[ -n "$owner_pid" ]] && ! process_alive "$owner_pid" && [[ "$(cat "$lock_dir/pid" 2>/dev/null || true)" == "$owner_pid" ]]; then
+        # The owner may have finished the image build just before it exited.
+        if docker image inspect "$image" >/dev/null 2>&1; then return 0; fi
+        # Never remove here: another waiter may have taken the lock since the check.
+        echo "Dependency image lock $lock_dir is held by dead pid $owner_pid; remove it with: rm -rf $(printf '%q' "$lock_dir")" >&2
+        exit 1
       fi
     fi
     ((waited += 1))
@@ -199,7 +213,13 @@ ensure_deps_image() {
     sleep 1
   done
   deps_lock="$lock_dir"
-  printf '%s\n' "$$" > "$deps_lock/pid" 2>/dev/null || true
+  if ! printf '%s\n' "$$" > "$deps_lock/pid" 2>/dev/null; then
+    # Waiters decide ownership from this pid, so a lock without it is not safe to keep. This run created it, so it removes it.
+    rm -rf "$deps_lock" 2>/dev/null || true
+    deps_lock=''
+    echo "Could not record pid in dependency image lock $lock_dir; stopping before build" >&2
+    exit 1
+  fi
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     local deps_ctx="$scratch/deps-context" file
     mkdir -p "$deps_ctx"
@@ -209,8 +229,7 @@ ensure_deps_image() {
     if [[ -d "$context/patches" ]]; then mkdir -p "$deps_ctx/patches"; cp -R "$context/patches/." "$deps_ctx/patches/"; fi
     docker build --target deps --file "$deps_ctx/docker/Dockerfile.node22-slim" --tag "$image" "$deps_ctx" >/dev/null
   fi
-  rm -rf "$deps_lock" 2>/dev/null || true
-  deps_lock=''
+  release_deps_lock
 }
 
 if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
