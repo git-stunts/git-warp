@@ -447,7 +447,7 @@ they do not repeat these rules.
 - Hexagonal architecture is mandatory. `src/domain/` does not import host APIs or Node-specific globals.
 - Wall clock is banned from `src/domain/`. Time must enter through a port or parameter.
 - Domain bytes are `Uint8Array`; `Buffer` stays in infrastructure adapters.
-- Max file size: 500 LOC (source), 800 LOC (test), 300 LOC (bin/scripts).
+- One class or concept per file; never split a cohesive module into arbitrary `*.part1.ts` / `*.part2.ts` files to satisfy a line count.
 - No sludge. Do not leave helper corridors, fake shape trust, or transitional duplication behind at the end of a slice.
 
 ## Refactor Gates

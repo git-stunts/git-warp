@@ -350,11 +350,9 @@ For randomness, receive `RandomPort` (`src/ports/RandomPort.ts`) through a const
 
 Deliberate exceptions for algorithm-heavy modules are listed in `eslint.config.js`. New algorithm-heavy files must be added to that list explicitly with a comment explaining why. "This is complex" without justification is not a carve-out.
 
-### File size limits
+### File organization
 
-- Source: 500 LOC
-- Test: 800 LOC
-- Bin/scripts: 300 LOC
+There is no hard line-count ceiling. Organize by concept (one class or type per file, splitting peer concepts into separate modules) and never slice a cohesive module into arbitrary `*.part1.ts` / `*.part2.ts` files.
 
 ---
 
