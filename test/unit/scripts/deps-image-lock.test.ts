@@ -9,8 +9,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 const shell = execFileSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).trim();
 const fixtures: string[] = [];
+const defaultBuild = ': > "$TMPDIR/build-ran"; exit 99';
 
-function fixture(stub: string) {
+function fixture(stub: string, build = defaultBuild) {
   const directory = mkdtempSync(join(tmpdir(), 'deps lock '));
   fixtures.push(directory);
   const root = join(directory, 'host');
@@ -33,7 +34,7 @@ case "$1" in
       ${stub}
     fi
     exit 0;;
-  build) ${stub.includes('takeover') ? 'printf "1\\n" > "$TMPDIR"/git-warp-deps-*.lock/pid' : 'exit 99'};;
+  build) ${build};;
   run|compose) echo controlled-container;;
   exec) cat >/dev/null; exit 0;;
   cp|stop|rm) :;;
@@ -71,6 +72,33 @@ function epermKillEnv(input: ReturnType<typeof fixture>) {
   return { BASH_ENV: file };
 }
 
+// Pid 999999 is dead. When this run checks it, a live competitor (pid 1) takes the lock first.
+function swapBeforeCheckEnv(input: ReturnType<typeof fixture>) {
+  const file = join(input.commands, 'swap-kill.sh');
+  writeFileSync(file, `kill() {
+  if [[ "$1" == "-0" && "$2" == "999999" ]]; then
+    for dir in "$TMPDIR"/git-warp-deps-*.lock; do rm -rf "$dir"; mkdir "$dir"; printf '1\\n' > "$dir/pid"; printf 'B\\n' > "$dir/owner-b"; done
+    echo "bash: kill: (999999) - No such process" >&2; return 1
+  fi
+  builtin kill "$@"
+}\n`);
+  return { BASH_ENV: file };
+}
+
+// Reports a dead pid in a language other than English: the message no longer contains "No such process".
+function localizedKillEnv(input: ReturnType<typeof fixture>) {
+  const file = join(input.commands, 'localized-kill.sh');
+  writeFileSync(file, `kill() { if [[ "$1" == "-0" && "$2" == "999999" ]]; then echo "bash: kill: (999999) - Aucun processus de ce type" >&2; return 1; fi; builtin kill "$@"; }\n`);
+  return { BASH_ENV: file };
+}
+
+// Makes the pid file unwritable: this run's mkdir of its own lock also creates a directory named pid inside it.
+function unwritablePidEnv(input: ReturnType<typeof fixture>) {
+  const file = join(input.commands, 'unwritable-pid.sh');
+  writeFileSync(file, `mkdir() { command mkdir "$@" || return; if [[ "$#" == 1 && "$1" == *git-warp-deps-*.lock ]]; then command mkdir "$1/pid"; fi; }\n`);
+  return { BASH_ENV: file };
+}
+
 function lockDirs(temp: string) {
   return execFileSync('sh', ['-c', `ls -d "${temp}"/git-warp-deps-*.lock 2>/dev/null || true`], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
 }
@@ -94,13 +122,72 @@ describe('dependency image lock ownership', () => {
     expect(result.status, result.stdout + result.stderr).toBe(1);
     expect(result.stderr).toContain('held by dead pid 999999');
     expect(result.stderr).toContain('rm -rf');
+    expect(existsSync(join(input.temp, 'build-ran'))).toBe(false);
     const locks = lockDirs(input.temp);
     expect(locks).toHaveLength(1);
     expect(readFileSync(join(onlyLockDir(locks), 'pid'), 'utf8').trim()).toBe('999999');
   });
 
+  it('does not build or remove a live owner that replaced the stale lock between the check and the action', () => {
+    // The stale pid is read, then a competitor installs its live lock before this run acts. This run must not build.
+    const input = fixture(`mkdir -p "$TMPDIR/git-warp-deps-\${3#git-warp-deps:}.lock"
+      printf '999999\\n' > "$TMPDIR/git-warp-deps-\${3#git-warp-deps:}.lock/pid"
+      exit 1`);
+    sleepStub(input, ': > "$TMPDIR/waiter-slept"; exit 1');
+    const result = run(input, swapBeforeCheckEnv(input));
+    expect(result.stderr).not.toContain('dead pid');
+    expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    expect(existsSync(join(input.temp, 'build-ran')), 'this run must never build under a competitor lock').toBe(false);
+    expect(existsSync(join(input.temp, 'waiter-slept')), 'this run keeps waiting instead of acting on the stale read').toBe(true);
+    const locks = lockDirs(input.temp);
+    expect(locks, 'the competitor lock must survive').toHaveLength(1);
+    const lock = onlyLockDir(locks);
+    expect(readFileSync(join(lock, 'pid'), 'utf8').trim()).toBe('1');
+    expect(existsSync(join(lock, 'owner-b'))).toBe(true);
+  });
+
+  it('does not declare the owner dead when kill reports the error in another language', () => {
+    const input = fixture(`mkdir -p "$TMPDIR/git-warp-deps-\${3#git-warp-deps:}.lock"
+      printf '999999\\n' > "$TMPDIR/git-warp-deps-\${3#git-warp-deps:}.lock/pid"
+      exit 1`);
+    sleepStub(input, ': > "$TMPDIR/waiter-slept"; exit 1');
+    const result = run(input, localizedKillEnv(input));
+    expect(result.stderr).not.toContain('dead pid');
+    expect(existsSync(join(input.temp, 'build-ran'))).toBe(false);
+    expect(existsSync(join(input.temp, 'waiter-slept')), 'ambiguous signal result keeps waiting').toBe(true);
+    const locks = lockDirs(input.temp);
+    expect(locks).toHaveLength(1);
+    expect(readFileSync(join(onlyLockDir(locks), 'pid'), 'utf8').trim()).toBe('999999');
+  });
+
+  it('reuses the image when the owner is dead and the image appeared before this run fails', () => {
+    // First inspect: absent, and a stale dead-owner lock appears. Second inspect (after the dead check): present.
+    const input = fixture(`if [[ ! -e "$TMPDIR/inspected" ]]; then
+        : > "$TMPDIR/inspected"
+        mkdir -p "$TMPDIR/git-warp-deps-\${3#git-warp-deps:}.lock"
+        printf '999999\\n' > "$TMPDIR/git-warp-deps-\${3#git-warp-deps:}.lock/pid"
+        exit 1
+      fi
+      exit 0`);
+    const result = run(input);
+    expect(result.stderr).not.toContain('dead pid');
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(existsSync(join(input.temp, 'build-ran'))).toBe(false);
+    const locks = lockDirs(input.temp);
+    expect(locks, 'the dead owner lock is not removed by this run').toHaveLength(1);
+  });
+
+  it('stops before build and removes its own lock when it cannot record its pid', () => {
+    const input = fixture('exit 1');
+    const result = run(input, unwritablePidEnv(input));
+    expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    expect(result.stderr).toContain('Could not record pid');
+    expect(existsSync(join(input.temp, 'build-ran')), 'no build without a recorded owner').toBe(false);
+    expect(lockDirs(input.temp), 'this run created the lock and removes it').toHaveLength(0);
+  });
+
   it('does not remove a lock that another run took over while this run was building', () => {
-    const input = fixture('exit 1 # takeover');
+    const input = fixture('exit 1 # takeover', 'printf "1\\n" > "$TMPDIR"/git-warp-deps-*.lock/pid');
     const result = run(input);
     expect(result.status, result.stdout + result.stderr).toBe(0);
     const locks = lockDirs(input.temp);
@@ -142,10 +229,20 @@ exit 0`);
     expect(existsSync(join(input.temp, 'competitor-took-lock'))).toBe(true);
   });
 
-  it('EXIT trap releases this run\'s own lock when the build fails', () => {
-    const input = fixture('exit 1');
+  it('EXIT trap releases this run\'s own lock when the build fails with its own status', () => {
+    const input = fixture('exit 1', ': > "$TMPDIR/build-ran"; exit 7');
     const result = run(input);
-    expect(result.status).not.toBe(0);
+    expect(result.status, result.stdout + result.stderr).toBe(7);
+    expect(existsSync(join(input.temp, 'build-ran'))).toBe(true);
     expect(lockDirs(input.temp), 'own lock is removed on exit').toHaveLength(0);
+  });
+
+  it('EXIT trap leaves a lock that was replaced by another owner before the build failed', () => {
+    const input = fixture('exit 1', 'printf "1\\n" > "$TMPDIR"/git-warp-deps-*.lock/pid; exit 7');
+    const result = run(input);
+    expect(result.status, result.stdout + result.stderr).toBe(7);
+    const locks = lockDirs(input.temp);
+    expect(locks, 'replacement owner lock must survive').toHaveLength(1);
+    expect(readFileSync(join(onlyLockDir(locks), 'pid'), 'utf8').trim()).toBe('1');
   });
 });

@@ -184,8 +184,9 @@ compute_deps_hash() {
 # kill -0 fails with EPERM for a live process this user may not signal: that owner is alive, not stale.
 process_alive() {
   local err
-  err=$(kill -0 "$1" 2>&1) && return 0
-  [[ "$err" == *"Operation not permitted"* ]]
+  err=$(LC_ALL=C kill -0 "$1" 2>&1) && return 0
+  # Only "No such process" proves the owner is gone. EPERM, or the same message in another language, means alive.
+  [[ "$err" != *"No such process"* ]]
 }
 
 ensure_deps_image() {
@@ -195,7 +196,10 @@ ensure_deps_image() {
   while ! mkdir "$lock_dir" 2>/dev/null; do
     if [[ -f "$lock_dir/pid" ]]; then
       owner_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
-      if [[ -n "$owner_pid" ]] && ! process_alive "$owner_pid"; then
+      # Re-read the pid after the liveness check: a waiter may have replaced the owner in between, and then it is not dead.
+      if [[ -n "$owner_pid" ]] && ! process_alive "$owner_pid" && [[ "$(cat "$lock_dir/pid" 2>/dev/null || true)" == "$owner_pid" ]]; then
+        # The owner may have finished the image build just before it exited.
+        if docker image inspect "$image" >/dev/null 2>&1; then return 0; fi
         # Never remove here: another waiter may have taken the lock since the check.
         echo "Dependency image lock $lock_dir is held by dead pid $owner_pid; remove it with: rm -rf $(printf '%q' "$lock_dir")" >&2
         exit 1
@@ -209,7 +213,13 @@ ensure_deps_image() {
     sleep 1
   done
   deps_lock="$lock_dir"
-  printf '%s\n' "$$" > "$deps_lock/pid" 2>/dev/null || true
+  if ! printf '%s\n' "$$" > "$deps_lock/pid" 2>/dev/null; then
+    # Waiters decide ownership from this pid, so a lock without it is not safe to keep. This run created it, so it removes it.
+    rm -rf "$deps_lock" 2>/dev/null || true
+    deps_lock=''
+    echo "Could not record pid in dependency image lock $lock_dir; stopping before build" >&2
+    exit 1
+  fi
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     local deps_ctx="$scratch/deps-context" file
     mkdir -p "$deps_ctx"
