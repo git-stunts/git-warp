@@ -24,12 +24,11 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       AXIO_REV: 1897c00fcff20c6a11cd67773a605071e100749f
     steps:
-      # Bootstrap this PR with the fixed collector revision.
-      # Subsequent PRs use their base, never the proposed checkout.
-      - name: Read the pilot from the base or bootstrap revision
+      # Read the pilot from the live base branch, never the proposed PR checkout.
+      - name: Read the pilot from the base branch
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: ${{ github.event.pull_request.number == 1560 && 'c396ac433c0133560b13d2c02895d9f559a16a6c' || github.event.pull_request.base.sha }}
+          ref: refs/heads/${{ github.event.pull_request.base.ref }}
           persist-credentials: false
           sparse-checkout: scripts/ci
           path: pilot
