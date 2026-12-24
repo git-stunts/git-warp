@@ -273,7 +273,7 @@ function bitmapValueAt(bitmap: RoaringBitmapSubset, index: number): number {
   const value = bitmap.at(index);
   if (value === undefined) {
     throw new QueryError('Neighborhood bitmap rank resolved outside the candidate set.', {
-      code: 'E_OPTIC_BASIS_INVALID',
+      code: QueryError.E_OPTIC_BASIS_INVALID,
     });
   }
   return value;
@@ -299,7 +299,7 @@ function heapPop(heap: NeighborhoodBitmapCandidate[]): NeighborhoodBitmapCandida
   const [first] = heap;
   const last = heap.pop();
   if (first === undefined || last === undefined) {
-    throw new QueryError('Neighborhood bitmap candidate heap is empty.', { code: 'E_OPTIC_BASIS_INVALID' });
+    throw new QueryError('Neighborhood bitmap candidate heap is empty.', { code: QueryError.E_OPTIC_BASIS_INVALID });
   }
   if (heap.length > 0) {
     heap[0] = last;

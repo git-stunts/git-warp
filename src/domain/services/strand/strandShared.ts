@@ -49,14 +49,14 @@ export function normalizeOptionalString(value: string | null | undefined, field:
   }
   if (typeof value !== 'string') {
     throw new StrandError(`${field} must be a string`, {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: { field, valueType: typeof value },
     });
   }
   const trimmed = value.trim();
   if (trimmed.length === 0) {
     throw new StrandError(`${field} must not be empty`, {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: { field },
     });
   }
@@ -119,7 +119,7 @@ function requireStringArrayEntry(entry: MaybeStringArrayLeaf, field: string): st
   }
   if (typeof entry !== 'string') {
     throw new StrandError(`${field} must be a string`, {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: { field, valueType: typeof entry },
     });
   }

@@ -66,7 +66,7 @@ async function loadAvailableBasis(
 }
 
 function throwUnavailableBasis(graphName: string, error: Error | null): never {
-  if (error instanceof QueryError && error.code === 'E_OPTIC_NO_BOUNDED_BASIS') {
+  if (error instanceof QueryError && error.code === QueryError.E_OPTIC_NO_BOUNDED_BASIS) {
     throw error;
   }
   if (error !== null && isStaleCheckpointMaterialization(error)) {
@@ -92,7 +92,7 @@ function requireIndexShards(
 
 function throwNoBoundedBasis(graphName: string, reason: OpticReadFailureCauseValue): never {
   throw new QueryError('No bounded checkpoint-tail optic basis is available.', {
-    code: 'E_OPTIC_NO_BOUNDED_BASIS',
+    code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
     context: { graphName, reason },
   });
 }

@@ -329,6 +329,8 @@ export default class RuntimeHost {
       openStateSession,
       scheduler,
       referenceAdmission = ReferenceAdmissionPolicy.CURRENT,
+      httpClient,
+      operationPolicy,
     } = options;
 
     this._persistence = persistence;
@@ -388,6 +390,8 @@ export default class RuntimeHost {
     const trustGate = this._createSyncTrustGate() || undefined;
     this._syncController = new SyncController(this, {
       ...(trustGate !== undefined ? { trustGate } : {}),
+      ...(httpClient !== undefined ? { httpClient } : {}),
+      ...(operationPolicy !== undefined ? { operationPolicy } : {}),
     });
     this._intentController = new IntentController(this);
     this._strandController = new StrandController(this);
@@ -552,7 +556,7 @@ export default class RuntimeHost {
     const state = this._cachedState;
     if (state === null) {
       throw new QueryError(E_NO_STATE_MSG, {
-        code: 'E_NO_STATE',
+        code: QueryError.E_NO_STATE,
       });
     }
     this._cachedState = state;
@@ -588,7 +592,7 @@ export default class RuntimeHost {
 
   verifyIndex(options?: { seed?: number; sampleRate?: number }) {
     if (this._logicalIndex === null || this._cachedState === null || this._viewService === null) {
-      throw new QueryError('Cannot verify index: graph not materialized or index not built', { code: 'E_QUERY_NO_STATE' });
+      throw new QueryError('Cannot verify index: graph not materialized or index not built', { code: QueryError.E_QUERY_NO_STATE });
     }
     return this._viewService.verifyIndex({
       state: this._cachedState,

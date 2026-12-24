@@ -1,3 +1,30 @@
+# Runner policy for the macOS cells.
+#
+# The macOS cells run on the self-hosted `mac-node` runner only for trusted
+# events. Every other event uses GitHub's hosted `macos-latest` runner.
+#
+# Trusted events:
+# - `push`, `merge_group` and `workflow_dispatch`: they run code that is
+#   already on a branch of this repository.
+# - `pull_request` when the head branch is in this repository (never a fork)
+#   and the author is an OWNER, MEMBER or COLLABORATOR.
+#
+# The `runs-on` expression below decides this from event data, not from code in
+# the pull request, so no step can change the choice. It never lets a fork pull
+# request schedule on `mac-node`. A fork pull request can still edit this file;
+# the repository's approval requirement for fork workflows is the control for
+# that case. Do not use `pull_request_target` here: it would run fork code with
+# the base repository's token. The self-hosted runner is ephemeral and takes one
+# job at a time, because agents also run Docker on that host.
+#
+# The npm cache follows the runner, not the event. A hosted runner starts with
+# an empty npm cache, so `setup-node` restores one from the Actions cache. A
+# self-hosted runner keeps the npm cache of its user between jobs. There,
+# `setup-node` would archive that whole directory (2.4 GB when measured) and
+# download it again in each cell, for an `npm ci` that takes 4 s without it. So
+# both cache inputs are off when `runner.environment` is not `github-hosted`.
+# `package-manager-cache` must be off too: `package.json` names npm in
+# `packageManager`, which turns on the cache when `cache` is empty.
 name: Cross-Platform Admission Gate (#1132)
 
 on:
@@ -18,7 +45,23 @@ concurrency:
 jobs:
   verify:
     name: admission (${{ matrix.os }}, ${{ matrix.runtime }})
-    runs-on: ${{ matrix.os }}
+    # See the runner policy at the top of this file.
+    runs-on: >-
+      ${{
+      matrix.os == 'macos-latest'
+      && (
+      github.event_name == 'push'
+      || github.event_name == 'merge_group'
+      || github.event_name == 'workflow_dispatch'
+      || (
+      github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      )
+      )
+      && fromJSON('["self-hosted","macOS","mac-node"]')
+      || matrix.os
+      }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -36,7 +79,9 @@ jobs:
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
           node-version: '22'
-          cache: 'npm'
+          # See the npm cache rule at the top of this file.
+          cache: ${{ runner.environment == 'github-hosted' && 'npm' || '' }}
+          package-manager-cache: ${{ runner.environment == 'github-hosted' }}
       - name: Use Bun
         if: matrix.runtime == 'bun'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6

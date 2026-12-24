@@ -6,8 +6,11 @@ import { DEFAULT_INTEGRATION_WEIGHT, INTEGRATION_TEST_WEIGHTS } from '../../../.
 import TestShardPlan from '../../../../scripts/test-shards/TestShardPlan.ts';
 
 // Oracle: git-stunts/git-warp#1327. The integration shards are planned from measured file
-// durations. The table must describe the current suite, and the plan must keep the slowest
-// file (WriterFrontierOverflow, 10 to 18 minutes on CI) from delaying any other file.
+// durations. The table must describe the current suite, and the plan must balance the shards.
+// When the table was first made, one file (WriterFrontierOverflow, 10 to 18 minutes on CI)
+// was longer than the rest of the lane, and the plan kept it from delaying any other file.
+// At the measurement of 2026-12-22 that file took 21 s and no file is longer than a shard's
+// share of the lane, so the contract is the balance itself.
 
 const LANE_ROOT = 'test/integration';
 const OWN_LANES = new Set([
@@ -38,7 +41,7 @@ describe('integration test weights', () => {
     expect(Number.isSafeInteger(DEFAULT_INTEGRATION_WEIGHT) && DEFAULT_INTEGRATION_WEIGHT > 0).toBe(true);
   });
 
-  it('plans the lane so that the slowest file bounds the modeled shard time', () => {
+  it('plans the lane into shards whose modeled times differ by at most the slowest file', () => {
     const plan = TestShardPlan.partition({
       paths: lane, count: SHARDS, workersPerShard: WORKERS_PER_SHARD,
       weights: INTEGRATION_TEST_WEIGHTS, defaultWeight: DEFAULT_INTEGRATION_WEIGHT,
@@ -48,8 +51,11 @@ describe('integration test weights', () => {
     const shardTimes = plan.shards.map((shard) => shard.reduce((sum, path) => sum + weightOf(path), 0) / WORKERS_PER_SHARD);
 
     expect(plan.shards.flat().sort()).toEqual(lane);
-    // Each shard's average worker load stays at or below the slowest file, so no shard
-    // outlasts the shard that runs it.
-    expect(Math.max(...shardTimes)).toBeLessThanOrEqual(slowest);
+    // The plan gives each file, heaviest first, to the worker with the least load, so two
+    // workers never differ by more than the heaviest file. The same bound then holds for
+    // the average worker load of two shards. The earlier assertion (no shard's average
+    // worker load above the slowest file) was true only for a table in which one file
+    // outweighed the rest of the lane.
+    expect(Math.max(...shardTimes) - Math.min(...shardTimes)).toBeLessThanOrEqual(slowest);
   });
 });

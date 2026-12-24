@@ -140,7 +140,9 @@ function createMockHost(overrides = {}) {
     _graphName: 'test-graph',
     _persistence: {
       readRef: vi.fn().mockResolvedValue(null),
+      readRefTargets: vi.fn().mockResolvedValue(new Map()),
       getNodeInfo: vi.fn().mockResolvedValue({ message: 'msg', parents: [] }),
+      getNodeInfos: vi.fn().mockResolvedValue(new Map()),
     },
     _cachedState: null,
     _stateDirty: false,
@@ -538,15 +540,24 @@ describe('CheckpointController', () => {
 
     it('throws SchemaUnsupportedError when schema:1 patches exist', async () => {
       ((host['_checkpointStore'] as any).resolveHead as any).mockResolvedValue(null);
-      ((host['_persistence'] as any).readRef as any).mockResolvedValue('tip-sha');
+      ((host['_persistence'] as any).readRefTargets as any).mockResolvedValue(
+        new Map([['refs/warp/test-graph/writers/alice', 'tip-sha']]),
+      );
       isCurrentCheckpointSchemaMock.mockReturnValue(false);
-      host['discoverWriters'] = vi.fn().mockResolvedValue(['alice']);
-      ((host['_persistence'] as any).getNodeInfo as any).mockResolvedValue({ message: 'patch-msg', parents: [] });
+      ((host['_persistence'] as any).getNodeInfos as any).mockResolvedValue(
+        new Map([['tip-sha', { message: 'patch-msg', parents: [] }]]),
+      );
       detectMessageKindMock.mockReturnValue('patch');
       decodePatchMessageMock.mockReturnValue({ schema: 1 });
 
       await expect(ctrl._validateMigrationBoundary()).rejects.toThrow(SchemaUnsupportedError);
       expect(host['_readPatch']).not.toHaveBeenCalled();
+      // One listing and one batched read answer the scan (#1228); no writer is read by itself.
+      expect(host['_persistence'].readRefTargets).toHaveBeenCalledExactlyOnceWith('refs/warp/test-graph/writers/');
+      expect(host['_persistence'].getNodeInfos).toHaveBeenCalledExactlyOnceWith(['tip-sha']);
+      expect(host['_persistence'].readRef).not.toHaveBeenCalled();
+      expect(host['_persistence'].getNodeInfo).not.toHaveBeenCalled();
+      expect(decodePatchMessageMock).toHaveBeenCalledWith('patch-msg');
     });
 
     it('passes when no checkpoint and no schema:1 patches', async () => {

@@ -16,8 +16,8 @@ import {
   type SyncResponse,
 } from '../sync/SyncProtocol.ts';
 import { checkAborted } from '../../utils/cancellation.ts';
-import { createFrontier, updateFrontier } from '../Frontier.ts';
-import { buildWriterRef } from '../../utils/RefLayout.ts';
+import { createFrontier } from '../Frontier.ts';
+import readWriterTips from '../readWriterTips.ts';
 import GCMetrics from '../GCMetrics.ts';
 import SyncTrustGate from '../sync/SyncTrustGate.ts';
 import { launchSyncServer, type ServerHandle } from './SyncServerLauncher.ts';
@@ -146,8 +146,8 @@ function interpretHttpResult(
 export default class SyncController {
   readonly _host: SyncHost;
   readonly _trustGate: SyncTrustGate | null;
-  private _httpClient: SyncHttpClientPort | null;
-  private _operationPolicy: OperationPolicyPort | null;
+  private readonly _httpClient: SyncHttpClientPort | null;
+  private readonly _operationPolicy: OperationPolicyPort | null;
 
   constructor(host: SyncHost, options: {
     trustGate?: SyncTrustGate;
@@ -160,39 +160,29 @@ export default class SyncController {
     this._operationPolicy = options.operationPolicy ?? null;
   }
 
-  /**
-   * Lazily resolves the sync HTTP client. Defaults to the platform
-   * fetch-based adapter, loaded via dynamic import to keep the
-   * `from 'infrastructure/*'` wall clean at the module graph level.
-   */
-  private async _resolveHttpClient(): Promise<SyncHttpClientPort> {
-    if (this._httpClient !== null) { return this._httpClient; }
-    const mod = await import('../../../infrastructure/adapters/FetchSyncHttpClientAdapter.ts');
-    const adapter = new mod.default();
-    this._httpClient = adapter;
-    return adapter;
-  }
-
-  private async _resolveOperationPolicy(): Promise<OperationPolicyPort> {
-    if (this._operationPolicy !== null) { return this._operationPolicy; }
-    const mod = await import('../../../infrastructure/adapters/AlfredOperationPolicyAdapter.ts');
-    const adapter = new mod.default();
-    this._operationPolicy = adapter;
-    return adapter;
-  }
-
-  /** Returns the current frontier — a Map of writerId → tip SHA. */
-  async getFrontier(): Promise<Map<string, string>> {
-    const writerIds = await this._host.discoverWriters();
-    const frontier = createFrontier();
-    for (const writerId of writerIds) {
-      const writerRef = buildWriterRef(this._host._graphName, writerId);
-      const tipSha = await this._host._persistence.readRef(writerRef);
-      if (tipSha !== null && tipSha !== undefined && tipSha !== '') {
-        updateFrontier(frontier, writerId, tipSha);
-      }
+  private _requireHttpClient(): SyncHttpClientPort {
+    if (this._httpClient === null) {
+      throw new SyncError(
+        'An HTTP sync requires a SyncHttpClientPort: pass `httpClient` when the runtime opens, or install the default runtime ports',
+        { code: 'E_SYNC_HTTP_CLIENT_REQUIRED' },
+      );
     }
-    return frontier;
+    return this._httpClient;
+  }
+
+  private _requireOperationPolicy(): OperationPolicyPort {
+    if (this._operationPolicy === null) {
+      throw new SyncError(
+        'A sync requires an OperationPolicyPort: pass `operationPolicy` when the runtime opens, or install the default runtime ports',
+        { code: 'E_SYNC_OPERATION_POLICY_REQUIRED' },
+      );
+    }
+    return this._operationPolicy;
+  }
+
+  /** Returns the current frontier — a Map of writerId → tip SHA — from one ref listing, whatever the number of writers (#1228). */
+  async getFrontier(): Promise<Map<string, string>> {
+    return await readWriterTips(this._host._persistence, this._host._graphName);
   }
 
   /** Checks whether any writer tip has changed since the last materialize. */
@@ -311,7 +301,7 @@ export default class SyncController {
     trustGate: SyncTrustGate | null,
   ): Promise<ApplySyncResult> {
     if (!this._host._cachedState) {
-      throw new QueryError(E_NO_STATE_MSG, { code: 'E_NO_STATE' });
+      throw new QueryError(E_NO_STATE_MSG, { code: QueryError.E_NO_STATE });
     }
     const { patches } = response;
     const writersApplied = await this._evaluateWriters(patches, trustGate);
@@ -411,7 +401,7 @@ export default class SyncController {
     };
 
     try {
-      const operationPolicy = await this._resolveOperationPolicy();
+      const operationPolicy = this._requireOperationPolicy();
       const syncResult = await operationPolicy.execute(executeAttempt, {
         retries, delay: baseDelayMs, maxDelay: maxDelayMs,
         backoff: 'exponential', jitter: 'decorrelated', shouldRetry,
@@ -462,7 +452,7 @@ export default class SyncController {
     auth: { secret: SyncSecret; keyId?: string } | undefined,
     emit: (type: string, payload?: SyncStatusPayload) => void,
   ): Promise<SyncResponse> {
-    const httpClient = await this._resolveHttpClient();
+    const httpClient = this._requireHttpClient();
     const resolvedAuth = resolveAuth(
       auth,
       { crypto: this._host._crypto, random: this._host._random, clock: this._host._clock },

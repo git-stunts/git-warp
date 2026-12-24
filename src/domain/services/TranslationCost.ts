@@ -255,7 +255,7 @@ function validateObserverConfigs(configA: unknown, configB: unknown): void { // 
   if (!isValidMatchConfig(configA) || !isValidMatchConfig(configB)) {
     throw new QueryError(
       'configA.match and configB.match must be non-empty strings or non-empty arrays of strings',
-      { code: 'E_TRANSLATION_COST_INVALID_MATCH' },
+      { code: QueryError.E_TRANSLATION_COST_INVALID_MATCH },
     );
   }
 }

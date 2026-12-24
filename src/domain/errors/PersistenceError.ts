@@ -24,19 +24,19 @@ interface PersistenceErrorOptions {
  */
 export default class PersistenceError extends WarpError {
   /** Stored object (commit, blob, tree) does not exist. */
-  static E_MISSING_OBJECT = 'E_MISSING_OBJECT';
+  static readonly E_MISSING_OBJECT = 'E_MISSING_OBJECT';
 
   /** Ref does not resolve to any object. */
-  static E_REF_NOT_FOUND = 'E_REF_NOT_FOUND';
+  static readonly E_REF_NOT_FOUND = 'E_REF_NOT_FOUND';
 
   /** Ref update/delete failed (lock contention, permission, etc.). */
-  static E_REF_IO = 'E_REF_IO';
+  static readonly E_REF_IO = 'E_REF_IO';
 
   /** git-cas declined durable cursor retention. */
-  static E_CURSOR_RETENTION = 'E_CURSOR_RETENTION';
+  static readonly E_CURSOR_RETENTION = 'E_CURSOR_RETENTION';
 
   /** Retained cursor metadata is malformed. */
-  static E_CURSOR_CORRUPT = 'E_CURSOR_CORRUPT';
+  static readonly E_CURSOR_CORRUPT = 'E_CURSOR_CORRUPT';
 
   declare cause: Error | undefined;
 

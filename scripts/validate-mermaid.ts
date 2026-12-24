@@ -1,11 +1,11 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { extname, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 
 import MermaidRenderSupervisor from './mermaid/MermaidRenderSupervisor.ts';
+import TrackedMarkdownFiles from './mermaid/TrackedMarkdownFiles.ts';
 
 const ROOT = resolve('.');
-const SKIPPED_DIRECTORIES = new Set(['.git', 'coverage', 'dist', 'node_modules']);
 const OPENING_FENCE = /^( {0,3})```mermaid[ \t]*$/u;
 const CLOSING_FENCE = /^ {0,3}```[ \t]*$/u;
 
@@ -15,7 +15,7 @@ type MermaidBlock = Readonly<{
 }>;
 
 async function main(): Promise<void> {
-  const markdownFiles = await listMarkdownFiles(ROOT);
+  const markdownFiles = await new TrackedMarkdownFiles(ROOT).list();
   let diagramCount = 0;
   let fileCount = 0;
   const renderInput: string[] = [];
@@ -74,22 +74,6 @@ function extractMermaidBlocks(markdown: string, path: string): MermaidBlock[] {
     blocks.push(Object.freeze({ line: start, source: source.join('\n') }));
   }
   return blocks;
-}
-
-async function listMarkdownFiles(directory: string): Promise<readonly string[]> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const paths: string[] = [];
-  for (const entry of entries) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (!SKIPPED_DIRECTORIES.has(entry.name)) {
-        paths.push(...(await listMarkdownFiles(path)));
-      }
-    } else if (entry.isFile() && extname(entry.name) === '.md') {
-      paths.push(path);
-    }
-  }
-  return Object.freeze(paths.sort());
 }
 
 function removeSupportedIndent(line: string, indentation: number): string {

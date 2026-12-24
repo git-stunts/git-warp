@@ -147,7 +147,7 @@ export default class Optic {
       return targetContext.propertyKey;
     }
     throw new QueryError('Optic target does not include a property key.', {
-      code: 'E_OPTIC_SCHEMA',
+      code: QueryError.E_OPTIC_SCHEMA,
       context: { opticKind: this.target.opticKind, field: 'propertyKey' },
     });
   }
@@ -168,7 +168,7 @@ export default class Optic {
 function requireTarget(target: OpticReadTargetInstance): OpticReadTargetInstance {
   if (!(target instanceof OpticReadTarget)) {
     throw new QueryError('Optic requires a runtime-backed read target.', {
-      code: 'E_OPTIC_SCHEMA',
+      code: QueryError.E_OPTIC_SCHEMA,
       context: { field: 'target' },
     });
   }
@@ -178,7 +178,7 @@ function requireTarget(target: OpticReadTargetInstance): OpticReadTargetInstance
 function requireEvidencePosture(posture: ContinuumEvidencePosture): ContinuumEvidencePosture {
   if (!(posture instanceof ContinuumEvidencePosture)) {
     throw new QueryError('Optic requires a Continuum evidence posture.', {
-      code: 'E_OPTIC_SCHEMA',
+      code: QueryError.E_OPTIC_SCHEMA,
       context: { field: 'evidencePosture' },
     });
   }
@@ -208,7 +208,7 @@ function normalizeBasisPosture(
 ): OpticBasisPosture {
   if (value === undefined) {
     throw new QueryError('Optic requires a basis posture.', {
-      code: 'E_OPTIC_SCHEMA',
+      code: QueryError.E_OPTIC_SCHEMA,
       context: { field: 'basisPosture' },
     });
   }
@@ -269,7 +269,7 @@ function throwSupportMismatch(
   supportRule: OpticSupportRule,
 ): never {
   throw new QueryError('Optic support rule does not match target kind.', {
-    code: 'E_OPTIC_SCHEMA',
+    code: QueryError.E_OPTIC_SCHEMA,
     context: { opticKind, supportRule: supportRule.toString() },
   });
 }

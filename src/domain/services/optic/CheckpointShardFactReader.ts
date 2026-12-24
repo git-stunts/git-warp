@@ -340,7 +340,7 @@ function throwShardIdentityMismatch(
   basisToken: string | null,
 ): never {
   throw new QueryError('Checkpoint shard identity does not match its bounded basis.', {
-    code: 'E_OPTIC_NO_BOUNDED_BASIS',
+    code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
     context: {
       reason: CHECKPOINT_SHARD_INVALID_CAUSE,
       path,
@@ -450,7 +450,7 @@ function checkpointShardReadFailureForReason(
   context: CheckpointShardReadFailureContext,
 ): QueryError {
   return new QueryError('No bounded checkpoint-tail shard is available.', {
-    code: 'E_OPTIC_NO_BOUNDED_BASIS',
+    code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
     context: {
       graphName: context.graphName,
       reason,

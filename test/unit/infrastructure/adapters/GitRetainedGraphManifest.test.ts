@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import Plumbing from '@git-stunts/plumbing';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
-import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeRecordKey from '../../../../src/domain/services/cone/ConeRecordKey.ts';
@@ -15,17 +14,18 @@ import { encodeEdgeKey } from '../../../../src/domain/services/KeyCodec.ts';
 import EdgeAdd from '../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../src/domain/types/ops/NodeAdd.ts';
 import GraphOrdinal from '../../../../src/domain/retained/GraphOrdinal.ts';
-import OrdinalAddressResolver from '../../../../src/domain/retained/OrdinalAddressResolver.ts';
+import OrdinalAddressResolver from '../../../helpers/retained/OrdinalAddressResolver.ts';
 import RetainedGraphManifest from '../../../../src/domain/retained/RetainedGraphManifest.ts';
 import OrdinalAddressPage from '../../../../src/domain/retained/OrdinalAddressPage.ts';
-import RetainedGraphManifestReader from '../../../../src/domain/retained/RetainedGraphManifestReader.ts';
-import IdentifierDictionary from '../../../../src/domain/retained/IdentifierDictionary.ts';
+import RetainedGraphManifestReader from '../../../helpers/retained/RetainedGraphManifestReader.ts';
+import IdentifierDictionary from '../../../helpers/retained/IdentifierDictionary.ts';
 import StoredConeBasis from '../../../../src/domain/services/cone/StoredConeBasis.ts';
 import GitConeRecordStoreAdapter, { CONE_TRIE_LAYOUT, type ConeTrieHistory } from '../../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import MemoryConeFeed from '../../../helpers/MemoryConeFeed.ts';
 import SequenceRandomPort from '../../../helpers/SequenceRandomPort.ts';
+import coneBasisFixture from '../../../helpers/coneBasisFixture.ts';
 
 const LANE = 'events';
 const HEAD = ConeBasisHead.forLane(LANE);
@@ -137,7 +137,7 @@ describe('retained graph manifest over the Git cone record store (#815)', () => 
   it('fails closed with a typed error when the manifest names a record root the repository does not hold', async () => {
     const { store, manifest } = await retained();
     const missing = new RetainedGraphManifest({
-      layout: manifest.layout, geometry: manifest.geometry, basis: new ConeBasis(ConeRoot.at('0123456789abcdef0123456789abcdef01234567'), manifest.basis.frontier),
+      layout: manifest.layout, geometry: manifest.geometry, basis: coneBasisFixture(ConeRoot.at('0123456789abcdef0123456789abcdef01234567'), manifest.basis.frontier),
     });
     const outcome = await new OrdinalAddressResolver(store).resolve(missing, new GraphOrdinal({ kind: 'node', writerId: 'w1', counter: 1 }))
       .then(() => null, (error: Error) => error);
@@ -210,7 +210,7 @@ describe('retained graph manifest over the Git cone record store (#815)', () => 
       it(`refuses a hand-built manifest whose records root is a ${kind} at resolve and in the dictionary (W-R-11)`, async () => {
         const { plumbing, store, manifest } = await retained();
         const root = await wrongKindObject(plumbing, manifest, kind);
-        const wrong = new RetainedGraphManifest({ layout: manifest.layout, geometry: manifest.geometry, basis: new ConeBasis(ConeRoot.at(root), manifest.basis.frontier) });
+        const wrong = new RetainedGraphManifest({ layout: manifest.layout, geometry: manifest.geometry, basis: coneBasisFixture(ConeRoot.at(root), manifest.basis.frontier) });
         const refusal = expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT', context: expect.objectContaining({ tree: root }) });
         await expect(new OrdinalAddressResolver(store).resolve(wrong, new GraphOrdinal({ kind: 'node', writerId: 'w1', counter: 1 }))).rejects.toEqual(refusal);
         await expect(new IdentifierDictionary(store).ordinalsOf(wrong, 'node', 'n1')).rejects.toEqual(refusal);
@@ -224,7 +224,7 @@ describe('retained graph manifest over the Git cone record store (#815)', () => 
       const withBlobAt = async (tree: string, name: string): Promise<string> => await rawTree(plumbing, (await treeEntries(plumbing, tree))
         .map((entry) => (entry.name === name ? { ...entry, oid: blob } : entry)));
       const over = (records: string): RetainedGraphManifest => new RetainedGraphManifest({
-        layout: manifest.layout, geometry: manifest.geometry, basis: new ConeBasis(ConeRoot.at(records), manifest.basis.frontier),
+        layout: manifest.layout, geometry: manifest.geometry, basis: coneBasisFixture(ConeRoot.at(records), manifest.basis.frontier),
       });
       const corrupt = (tree: string): ReturnType<typeof expect.objectContaining> =>
         expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT', context: { tree } });

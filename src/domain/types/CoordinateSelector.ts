@@ -33,7 +33,7 @@ class CoordinateSelector extends WorldlineSelector {
 
     if (frontier === null || frontier === undefined || typeof frontier !== 'object') {
       throw new QueryError('frontier must be a Map or plain object', {
-        code: 'E_SELECTOR_INVALID',
+        code: QueryError.E_SELECTOR_INVALID,
       });
     }
 
@@ -95,7 +95,7 @@ function copyFrontier(frontier: Map<string, string>): Map<string, string> {
 function validateFrontierIdentity(value: string, field: string): void {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new QueryError(`${field} must be a non-empty string`, {
-      code: 'E_SELECTOR_INVALID',
+      code: QueryError.E_SELECTOR_INVALID,
     });
   }
 }
@@ -106,7 +106,7 @@ function validateCheckpointSha(checkpointSha: string | null | undefined): string
   }
   if (typeof checkpointSha !== 'string' || checkpointSha.trim().length === 0) {
     throw new QueryError('checkpointSha must be a non-empty string when provided', {
-      code: 'E_SELECTOR_INVALID',
+      code: QueryError.E_SELECTOR_INVALID,
     });
   }
   return checkpointSha;

@@ -90,7 +90,7 @@ async function snapshotCurrent(deps: QueryControllerDeps): Promise<QuerySnapshot
   await graph._ensureFreshState();
   const state = graph._cachedState;
   if (state === null) {
-    throw new QueryError(E_NO_STATE_MSG, { code: 'E_NO_STATE' });
+    throw new QueryError(E_NO_STATE_MSG, { code: QueryError.E_NO_STATE });
   }
   return { state: cloneState(state), stateHash: await deps.hashState(state) };
 }
@@ -154,7 +154,7 @@ async function resolveSourceSnapshot(
     return await resolveStrandSnapshot(deps, source);
   }
   throw new QueryError(`unrecognized observer source kind: ${source.constructor.name}`, {
-    code: 'E_OBSERVER_SOURCE_UNKNOWN',
+    code: QueryError.E_OBSERVER_SOURCE_UNKNOWN,
     context: { sourceKind: source.constructor.name },
   });
 }
@@ -392,7 +392,7 @@ wire('observer', async function (this: QueryController, nameOrConfig: string | O
   const { name, config, options } = normalizeObserverArgs(nameOrConfig, configOrOptions, maybeOptions);
   if (!config || !isValidMatch(config.match)) {
     throw new QueryError('observer config.match must be a non-empty string or non-empty array of strings', {
-      code: 'E_OBSERVER_MATCH_TYPE',
+      code: QueryError.E_OBSERVER_MATCH_TYPE,
     });
   }
   const h = host(this);
@@ -410,7 +410,7 @@ wire('translationCost', async function (this: QueryController, configA: Observer
   const state = h._cachedState;
   if (state === null) {
     throw new QueryError('translation cost requires current graph state', {
-      code: 'E_QUERY_TRANSLATION_COST_STATE',
+      code: QueryError.E_QUERY_TRANSLATION_COST_STATE,
     });
   }
   return computeTranslationCost(configA, configB, state);

@@ -4,6 +4,8 @@ import SyncTrustGate from '../../../../src/domain/services/sync/SyncTrustGate.ts
 import SyncError from '../../../../src/domain/errors/SyncError.ts';
 import { createEmptyState } from '../../../../src/domain/services/JoinReducer.ts';
 import { createFrontier, updateFrontier } from '../../../../src/domain/services/Frontier.ts';
+import writerTipPersistence from '../../../helpers/writerTipPersistence.ts';
+import RecordingOperationPolicy from '../../../helpers/RecordingOperationPolicy.ts';
 
 vi.mock('../../../../src/domain/services/sync/SyncProtocol.ts', async (importOriginal) => {
   const original = (await importOriginal() as Record<string, unknown>);
@@ -27,10 +29,7 @@ function createMockHost(overrides = {}) {
     _stateDirty: false,
     _patchesSinceGC: 0,
     _graphName: 'test-graph',
-    _persistence: {
-      readRef: vi.fn().mockResolvedValue(null),
-      listRefs: vi.fn().mockResolvedValue([]),
-    },
+    _persistence: writerTipPersistence('test-graph'),
     _clock: { now: () => 0 },
     _codec: {},
     _crypto: {},
@@ -283,7 +282,7 @@ describe('SyncController — trust gate integration (Invariant 2)', () => {
         trustMode: trust?.mode || 'off',
       })),
     });
-    const ctrl = new SyncController((host as any));
+    const ctrl = new SyncController((host as any), { operationPolicy: new RecordingOperationPolicy() });
     const remotePeer = {
       processSyncRequest: vi.fn().mockResolvedValue(buildSyncResponse(['mallory'])),
     };

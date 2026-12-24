@@ -15,21 +15,21 @@ import WarpError, { type WarpErrorOptions } from './WarpError.ts';
  */
 export default class AuditError extends WarpError {
   /** Receipt field validation failed. */
-  static E_AUDIT_INVALID = 'E_AUDIT_INVALID';
+  static readonly E_AUDIT_INVALID = 'E_AUDIT_INVALID';
 
   /** Compare-and-swap failed during audit commit. */
-  static E_AUDIT_CAS_FAILED = 'E_AUDIT_CAS_FAILED';
+  static readonly E_AUDIT_CAS_FAILED = 'E_AUDIT_CAS_FAILED';
 
   /** Audit service degraded after exhausting retries. */
-  static E_AUDIT_DEGRADED = 'E_AUDIT_DEGRADED';
+  static readonly E_AUDIT_DEGRADED = 'E_AUDIT_DEGRADED';
 
   /** Audit chain has a gap (missing commit in ancestry). */
-  static E_AUDIT_CHAIN_GAP = 'E_AUDIT_CHAIN_GAP';
+  static readonly E_AUDIT_CHAIN_GAP = 'E_AUDIT_CHAIN_GAP';
 
   /** TickReceipt writer does not match the service's writerId. */
-  static E_AUDIT_WRITER_MISMATCH = 'E_AUDIT_WRITER_MISMATCH';
+  static readonly E_AUDIT_WRITER_MISMATCH = 'E_AUDIT_WRITER_MISMATCH';
 
   constructor(message: string, options: WarpErrorOptions = {}) {
-    super(message, options.code ?? 'E_AUDIT_INVALID', options);
+    super(message, options.code ?? AuditError.E_AUDIT_INVALID, options);
   }
 }

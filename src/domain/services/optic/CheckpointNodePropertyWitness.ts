@@ -119,7 +119,7 @@ function singleEntry(nodeId: string, event: EventId | null): ReadonlyMap<string,
 /** A visible checkpoint value must have a register EventId beside it. */
 function throwInconsistentBasis(graphName: string, nodeId: string): never {
   throw new QueryError('Checkpoint node lifecycle records do not match the property shard.', {
-    code: 'E_OPTIC_NO_BOUNDED_BASIS',
+    code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
     context: { graphName, reason: 'checkpoint-shard-invalid', nodeId },
   });
 }

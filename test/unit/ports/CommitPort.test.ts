@@ -8,7 +8,7 @@ import WarpStream from '../../../src/domain/stream/WarpStream.ts';
 
 describe('CommitPort', () => {
   const abstractMethods = [
-    'commitNode', 'showNode', 'getNodeInfo', 'logNodes',
+    'commitNode', 'showNode', 'getNodeInfo', 'getNodeInfos', 'logNodes',
     'logNodesStream', 'countNodes', 'nodeExists', 'ping',
   ];
 
@@ -23,6 +23,7 @@ describe('CommitPort', () => {
       async commitNode(_options: CommitNodeOptions) { return 'sha'; }
       async showNode(_sha: string) { return 'msg'; }
       async getNodeInfo(_sha: string) { return { sha: 'a', message: 'm', author: 'x', date: 'd', parents: [] }; }
+      async getNodeInfos(shas: readonly string[]) { return new Map(shas.map((sha) => [sha, { sha, message: 'm', author: 'x', date: 'd', parents: [] }])); }
       async logNodes(_options: LogNodesOptions) { return 'log'; }
       async logNodesStream(_options: LogNodesOptions): Promise<WarpStream<CommitLogChunk>> {
         return WarpStream.of<CommitLogChunk>();
@@ -34,6 +35,7 @@ describe('CommitPort', () => {
     const c = new TestCommit();
     expect(c).toBeInstanceOf(CommitPort);
     expect(await c.commitNode({ message: 'test' })).toBe('sha');
+    expect([...(await c.getNodeInfos(['a', 'b'])).keys()]).toEqual(['a', 'b']);
     expect(await c.ping()).toEqual({ ok: true, latencyMs: 1 });
   });
 });

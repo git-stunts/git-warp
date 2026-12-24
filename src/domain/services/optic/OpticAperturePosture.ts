@@ -50,7 +50,7 @@ export function requireOpticAperturePostureValue(value: string): OpticAperturePo
 
 function throwOpticAperturePostureError(): never {
   throw new QueryError('Optic aperture posture is invalid.', {
-    code: 'E_OPTIC_SCHEMA',
+    code: QueryError.E_OPTIC_SCHEMA,
     context: { field: 'aperturePosture' },
   });
 }

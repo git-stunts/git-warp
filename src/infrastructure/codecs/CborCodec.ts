@@ -57,6 +57,8 @@ import {
   type CborStructureLimits,
   type CborValidationErrorFactory,
 } from '../adapters/BoundedCborValidation.ts';
+import CborBoundExceeded from '../adapters/CborBoundExceeded.ts';
+import type CborRefusal from '../adapters/CborRefusal.ts';
 
 /**
  * Pre-configured cbor-x encoder instance.
@@ -220,7 +222,7 @@ export function decodeWithin(buffer: Uint8Array, bound: CodecDecodeBound): unkno
  * Refuses a CBOR blob that breaks `bound` (the default decode bound unless
  * given), before any decoder reads it.
  *
- * `refuse` makes the error for a refusal reason. A reader keeps the default,
+ * `refuse` makes the error for a refusal. A reader keeps the default,
  * `E_CBOR_DECODE_BOUNDS`. A writer that must not store bytes that a reader
  * would refuse passes its own error.
  */
@@ -230,14 +232,15 @@ export function requireBoundedCbor(
   bound: CodecDecodeBound = DEFAULT_DECODE_BOUND,
 ): void {
   if (buffer.byteLength > bound.maxBytes) {
-    throw refuse(
+    throw refuse(new CborBoundExceeded(
       `encoded byte length ${String(buffer.byteLength)} exceeds ${String(bound.maxBytes)}`,
-    );
+    ));
   }
   validateGenericBoundedCbor(buffer, bound.structureLimits, refuse);
 }
 
-function boundedDecodeError(reason: string): MessageCodecError {
+function boundedDecodeError(refusal: CborRefusal): MessageCodecError {
+  const { reason } = refusal;
   return new MessageCodecError(`CBOR decode rejected: ${reason}`, {
     code: 'E_CBOR_DECODE_BOUNDS',
     context: { reason },

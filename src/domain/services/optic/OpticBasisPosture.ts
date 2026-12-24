@@ -68,7 +68,7 @@ export function requireOpticBasisPostureValue(value: string): OpticBasisPostureV
 
 function throwOpticBasisPostureError(): never {
   throw new QueryError('Optic basis posture is invalid.', {
-    code: 'E_OPTIC_SCHEMA',
+    code: QueryError.E_OPTIC_SCHEMA,
     context: { field: 'basisPosture' },
   });
 }

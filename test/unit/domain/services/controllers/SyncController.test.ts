@@ -7,6 +7,9 @@ import SyncSecret from '../../../../../src/domain/services/sync/SyncSecret.ts';
 import ORSet from '../../../../../src/domain/crdt/ORSet.ts';
 import SequenceRandomPort from '../../../../helpers/SequenceRandomPort.ts';
 import ManualClock from '../../../../helpers/ManualClock.ts';
+import writerTipPersistence from '../../../../helpers/writerTipPersistence.ts';
+import AlfredOperationPolicyAdapter from '../../../../../src/infrastructure/adapters/AlfredOperationPolicyAdapter.ts';
+import FetchSyncHttpClientAdapter from '../../../../../src/infrastructure/adapters/FetchSyncHttpClientAdapter.ts';
 
 // ── Hoisted mocks ──────────────────────────────────────────────────────────
 
@@ -72,6 +75,17 @@ const {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+const TEST_GRAPH = 'test-graph';
+
+/** A persistence double whose one ref listing answers these writer tips of the test graph. */
+function persistenceWithTips(tips: Record<string, string> = {}) {
+  return writerTipPersistence(TEST_GRAPH, tips);
+}
+
+/** The production sync adapters, as the application defaults construct them. */
+function syncAdapters(): { httpClient: FetchSyncHttpClientAdapter; operationPolicy: AlfredOperationPolicyAdapter } {
+  return { httpClient: new FetchSyncHttpClientAdapter(), operationPolicy: new AlfredOperationPolicyAdapter() };
+}
 /**
  * Creates a mock WarpCore host for SyncController tests.
  * @param {Record<string, unknown>} [overrides]
@@ -83,11 +97,8 @@ function createMockHost(overrides: Record<string, unknown> = {}): any {
     _lastFrontier: null,
     _stateDirty: false,
     _patchesSinceGC: 0,
-    _graphName: 'test-graph',
-    _persistence: {
-      readRef: vi.fn().mockResolvedValue(null),
-      listRefs: vi.fn().mockResolvedValue([]),
-    },
+    _graphName: TEST_GRAPH,
+    _persistence: persistenceWithTips(),
     _codec: {},
     _random: new SequenceRandomPort(),
     _clock: new ManualClock(),
@@ -201,14 +212,9 @@ describe('SyncController', () => {
       expect(frontier.size).toBe(0);
     });
 
-    it('builds frontier from discovered writers and their refs', async () => {
+    it('builds frontier from the listed writer refs', async () => {
       const host = createMockHost({
-        discoverWriters: vi.fn().mockResolvedValue(['alice', 'bob']),
-        _persistence: {
-          readRef: vi.fn()
-            .mockResolvedValueOnce('sha-alice')
-            .mockResolvedValueOnce('sha-bob'),
-        },
+        _persistence: persistenceWithTips({ alice: 'sha-alice', bob: 'sha-bob' }),
       });
       const ctrl = new SyncController((host as any));
 
@@ -219,14 +225,9 @@ describe('SyncController', () => {
       expect(frontier.get('bob')).toBe('sha-bob');
     });
 
-    it('skips writers with null tip SHA', async () => {
+    it('skips writers with empty string tip SHA', async () => {
       const host = createMockHost({
-        discoverWriters: vi.fn().mockResolvedValue(['alice', 'bob']),
-        _persistence: {
-          readRef: vi.fn()
-            .mockResolvedValueOnce('sha-alice')
-            .mockResolvedValueOnce(null),
-        },
+        _persistence: persistenceWithTips({ alice: 'sha-alice', bob: '' }),
       });
       const ctrl = new SyncController((host as any));
 
@@ -236,30 +237,31 @@ describe('SyncController', () => {
       expect(frontier.has('bob')).toBe(false);
     });
 
-    it('skips writers with empty string tip SHA', async () => {
-      const host = createMockHost({
-        discoverWriters: vi.fn().mockResolvedValue(['alice']),
-        _persistence: { readRef: vi.fn().mockResolvedValue('') },
-      });
+    it('skips a listed ref that is not a writer ref', async () => {
+      const readRefTargets = vi.fn().mockResolvedValue(new Map([
+        ['refs/warp/test-graph/writers/alice', 'sha-alice'],
+        ['refs/warp/test-graph/writers/nested/deep', 'sha-nested'],
+      ]));
+      const host = createMockHost({ _persistence: { readRefTargets } });
       const ctrl = new SyncController((host as any));
 
       const frontier = await ctrl.getFrontier();
 
-      expect(frontier.size).toBe(0);
+      expect([...frontier]).toEqual([['alice', 'sha-alice']]);
     });
 
-    it('reads correct ref path per writer', async () => {
-      const readRef = vi.fn().mockResolvedValue('sha-x');
-      const host = createMockHost({
-        _graphName: 'my-graph',
-        discoverWriters: vi.fn().mockResolvedValue(['writer-1']),
-        _persistence: { readRef },
-      });
+    it('lists the writers prefix of its own graph once, and reads no ref for a writer (#1228)', async () => {
+      const persistence = writerTipPersistence('my-graph', { 'writer-1': 'sha-x' });
+      const host = createMockHost({ _graphName: 'my-graph', _persistence: persistence });
       const ctrl = new SyncController((host as any));
 
-      await ctrl.getFrontier();
+      const frontier = await ctrl.getFrontier();
 
-      expect(readRef).toHaveBeenCalledWith('refs/warp/my-graph/writers/writer-1');
+      expect([...frontier]).toEqual([['writer-1', 'sha-x']]);
+      expect(persistence.readRefTargets).toHaveBeenCalledExactlyOnceWith('refs/warp/my-graph/writers/');
+      expect(persistence.readRef).not.toHaveBeenCalled();
+      expect(persistence.listRefs).not.toHaveBeenCalled();
+      expect(host['discoverWriters']).not.toHaveBeenCalled();
     });
   });
 
@@ -276,8 +278,7 @@ describe('SyncController', () => {
     it('returns false when frontier matches _lastFrontier', async () => {
       const host = createMockHost({
         _lastFrontier: new Map([['alice', 'sha-a']]),
-        discoverWriters: vi.fn().mockResolvedValue(['alice']),
-        _persistence: { readRef: vi.fn().mockResolvedValue('sha-a') },
+        _persistence: persistenceWithTips({ alice: 'sha-a' }),
       });
       const ctrl = new SyncController((host as any));
 
@@ -287,12 +288,7 @@ describe('SyncController', () => {
     it('returns true when frontier has more writers than _lastFrontier', async () => {
       const host = createMockHost({
         _lastFrontier: new Map([['alice', 'sha-a']]),
-        discoverWriters: vi.fn().mockResolvedValue(['alice', 'bob']),
-        _persistence: {
-          readRef: vi.fn()
-            .mockResolvedValueOnce('sha-a')
-            .mockResolvedValueOnce('sha-b'),
-        },
+        _persistence: persistenceWithTips({ alice: 'sha-a', bob: 'sha-b' }),
       });
       const ctrl = new SyncController((host as any));
 
@@ -302,8 +298,7 @@ describe('SyncController', () => {
     it('returns true when a writer tip SHA differs', async () => {
       const host = createMockHost({
         _lastFrontier: new Map([['alice', 'sha-old']]),
-        discoverWriters: vi.fn().mockResolvedValue(['alice']),
-        _persistence: { readRef: vi.fn().mockResolvedValue('sha-new') },
+        _persistence: persistenceWithTips({ alice: 'sha-new' }),
       });
       const ctrl = new SyncController((host as any));
 
@@ -344,8 +339,7 @@ describe('SyncController', () => {
         _cachedState: fakeState(),
         _stateDirty: false,
         _lastFrontier: new Map(),
-        discoverWriters: vi.fn().mockResolvedValue(['alice']),
-        _persistence: { readRef: vi.fn().mockResolvedValue('sha-a') },
+        _persistence: persistenceWithTips({ alice: 'sha-a' }),
       });
       const ctrl = new SyncController((host as any));
 
@@ -372,7 +366,6 @@ describe('SyncController', () => {
         _cachedState: fakeState(),
         _stateDirty: false,
         _lastFrontier: new Map(),
-        discoverWriters: vi.fn().mockResolvedValue([]),
       });
       const ctrl = new SyncController((host as any));
 
@@ -392,12 +385,7 @@ describe('SyncController', () => {
 
     it('returns writer count and frontier as plain object', async () => {
       const host = createMockHost({
-        discoverWriters: vi.fn().mockResolvedValue(['alice', 'bob']),
-        _persistence: {
-          readRef: vi.fn()
-            .mockResolvedValueOnce('sha-a')
-            .mockResolvedValueOnce('sha-b'),
-        },
+        _persistence: persistenceWithTips({ alice: 'sha-a', bob: 'sha-b' }),
       });
       const ctrl = new SyncController((host as any));
 
@@ -413,8 +401,7 @@ describe('SyncController', () => {
   describe('createSyncRequest', () => {
     it('returns a sync request containing the local frontier', async () => {
       const host = createMockHost({
-        discoverWriters: vi.fn().mockResolvedValue(['alice']),
-        _persistence: { readRef: vi.fn().mockResolvedValue('sha-alice') },
+        _persistence: persistenceWithTips({ alice: 'sha-alice' }),
       });
       const ctrl = new SyncController((host as any));
 
@@ -434,8 +421,7 @@ describe('SyncController', () => {
       const patchJournal = { writePatch: vi.fn() };
       const host = createMockHost({
         _patchJournal: patchJournal,
-        discoverWriters: vi.fn().mockResolvedValue(['alice']),
-        _persistence: { readRef: vi.fn().mockResolvedValue('sha-a') },
+        _persistence: persistenceWithTips({ alice: 'sha-a' }),
       });
       const ctrl = new SyncController((host as any));
       const request = ({ type: 'sync-request', frontier: {} } as any);
@@ -674,8 +660,7 @@ describe('SyncController', () => {
     it('delegates to SyncProtocol.syncNeeded with local and remote frontiers', async () => {
       syncNeededMock.mockReturnValue(true);
       const host = createMockHost({
-        discoverWriters: vi.fn().mockResolvedValue(['alice']),
-        _persistence: { readRef: vi.fn().mockResolvedValue('sha-alice') },
+        _persistence: persistenceWithTips({ alice: 'sha-alice' }),
       });
       const ctrl = new SyncController((host as any));
       const remoteFrontier = new Map([['bob', 'sha-bob']]);
@@ -713,10 +698,9 @@ describe('SyncController', () => {
       const host = createMockHost({
         _cachedState: fakeState(),
         _lastFrontier: new Map([['alice', 'sha-a1']]),
-        discoverWriters: vi.fn().mockResolvedValue(['alice']),
-        _persistence: { readRef: vi.fn().mockResolvedValue('sha-a1') },
+        _persistence: persistenceWithTips({ alice: 'sha-a1' }),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any));
 
@@ -735,7 +719,7 @@ describe('SyncController', () => {
       const host = createMockHost({
         _cachedState: null,
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any));
 
@@ -757,7 +741,7 @@ describe('SyncController', () => {
       host['materialize'] = vi.fn().mockImplementation(async () => {
         host['_cachedState'] = materializedState;
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any), { materialize: true });
 
@@ -779,7 +763,7 @@ describe('SyncController', () => {
         _lastFrontier: new Map(),
       });
       applySyncResponseMock.mockReturnValue({ state: fakeState(), frontier: new Map(), applied: 0 });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       await ctrl.syncWith((peer as any));
 
@@ -796,7 +780,7 @@ describe('SyncController', () => {
         _cachedState: state,
         _lastFrontier: new Map(),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((createDirectPeer() as any), { materialize: true });
 
@@ -813,7 +797,7 @@ describe('SyncController', () => {
         _cachedState: fakeState(),
         _lastFrontier: new Map(),
       });
-      const ctrl = new SyncController((host as any));
+      const ctrl = new SyncController((host as any), syncAdapters());
 
       const result = await ctrl.syncWith((peer as any));
 
@@ -835,9 +819,8 @@ describe('SyncController', () => {
       host = createMockHost({
         _cachedState: fakeState(),
         _lastFrontier: new Map(),
-        discoverWriters: vi.fn().mockResolvedValue([]),
       });
-      ctrl = new SyncController((host as any));
+      ctrl = new SyncController((host as any), syncAdapters());
     });
 
     afterEach(() => {
@@ -1107,7 +1090,7 @@ describe('SyncController', () => {
         _lastFrontier: new Map(),
         _createSyncTrustGate: perCallCreator,
       });
-      ctrl = new SyncController((host as any), { trustGate: controllerGate });
+      ctrl = new SyncController((host as any), { trustGate: controllerGate, ...syncAdapters() });
 
       fetchMock.mockImplementation(() => Promise.resolve(syncResponseOf(
         '{"type":"sync-response","frontier":{},"patches":[{"writerId":"untrusted","sha":"sha-u","patch":{"ops":[]}}]}',

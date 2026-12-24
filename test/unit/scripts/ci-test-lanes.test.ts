@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,29 @@ const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
 const CONVERGENCE = 'test/integration/application/WriterFrontierConvergence.integration.test.ts';
 const ATTACHMENT = 'test/integration/api/content-attachment.test.ts';
 const CONTRACT = 'test/contract/NeighborProviderPort.contract.test.ts';
+/** The jobs that report a required check for the jobs they need. */
+const AGGREGATE_JOBS = Object.freeze(['type-firewall', 'test-node', 'coverage-threshold']);
+const BASH = execFileSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).trim();
+const RUN_BLOCK = '        run: |\n';
+const RUN_BLOCK_INDENT = ' '.repeat(10);
+/** The variable that holds each Node lane's result in the `test-node (22)` script, and its job. */
+const NODE_LANES: ReadonlyMap<string, string> = new Map([
+  ['INTEGRATION', 'test-integration'],
+  ['CONVERGENCE', 'test-convergence'],
+  ['ATTACHMENT_BATS', 'test-attachment-bats'],
+]);
+/** Every result of a needed job that is not `success`; the last is a result that is not set. */
+const UNSUCCESSFUL = Object.freeze(['failure', 'cancelled', 'skipped', '']);
+/** A full plan whose lanes all passed. A full plan does not run the docs unit tests. */
+const FULL_PLAN_PASSED = Object.freeze({
+  MODE: 'full', PLAN: 'success', INTEGRATION: 'success', CONVERGENCE: 'success',
+  ATTACHMENT_BATS: 'success', DOCS_UNITS: 'skipped',
+});
+/** A docs-only plan that selected no unit test. A docs-only plan runs no Node lane. */
+const DOCS_PLAN_PASSED = Object.freeze({
+  MODE: 'docs', PLAN: 'success', INTEGRATION: 'skipped', CONVERGENCE: 'skipped',
+  ATTACHMENT_BATS: 'skipped', DOCS_UNITS: 'skipped',
+});
 
 describe('CI Node test lanes', () => {
   it('runs every integration file in exactly one lane', () => {
@@ -91,18 +115,32 @@ describe('CI Node test lanes', () => {
   });
 
   // Oracle: git-stunts/git-warp#1297. Touched-line evidence and the ratchet read the CI
-  // report of the exact head, so the job keeps it, also when the threshold fails.
+  // report of the exact head. Failed jobs must never publish under that name.
   it('uploads the coverage report of the exact head from coverage-threshold', () => {
     const job = jobSection('coverage-threshold');
     const upload = job.slice(job.indexOf('run: npm run test:coverage:merge'));
 
     expect(upload).toMatch(/uses: actions\/upload-artifact@[0-9a-f]{40}\b/u);
-    expect(upload).toContain('if: ${{ always() }}');
+    expect(upload).not.toContain('always()');
+    expect(upload).toContain('if: ${{ success() }}\n        uses: actions/upload-artifact@');
+    expect(upload).toContain('json.loads(Path("coverage/coverage-summary.json").read_text())');
+    expect(upload).toContain('ET.parse("coverage/clover.xml")');
     expect(upload).toContain('name: coverage-${{ github.event.pull_request.head.sha || github.sha }}');
     expect(upload).toContain('coverage/clover.xml');
     expect(upload).toContain('coverage/coverage-summary.json');
     expect(upload).toContain('if-no-files-found: error');
     expect(upload).toMatch(/retention-days: \d+/u);
+  });
+
+  it('keeps failure diagnostics separate even when the shard gate skips checkout', () => {
+    const job = jobSection('coverage-threshold');
+    const diagnostics = job.slice(job.indexOf('- name: Record coverage failure context'));
+
+    expect(diagnostics.match(/if: \$\{\{ failure\(\) \}\}/gu)).toHaveLength(2);
+    expect(diagnostics).toContain('name: diagnostics-coverage-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}');
+    expect(diagnostics).toContain('path: coverage-failure.txt');
+    expect(diagnostics).not.toContain('git rev-parse');
+    expect(diagnostics).not.toContain('name: coverage-');
   });
 
   // Oracle: git-stunts/git-warp#1297 review finding F-1. A pull_request run checks out
@@ -114,7 +152,7 @@ describe('CI Node test lanes', () => {
 
     expect(job).toContain('ref: ${{ github.event.pull_request.head.sha || github.sha }}');
     expect(job.indexOf('ref: ${{')).toBeLessThan(job.indexOf('run: npm run test:coverage:merge'));
-    expect(upload).toContain('run: mkdir -p coverage && git rev-parse HEAD > coverage/measured-commit.txt');
+    expect(upload).toContain('git rev-parse HEAD > coverage/measured-commit.txt');
     expect(upload).toContain('coverage/measured-commit.txt\n');
     expect(upload.indexOf('measured-commit.txt')).toBeLessThan(upload.indexOf('uses: actions/upload-artifact@'));
   });
@@ -127,7 +165,79 @@ describe('CI Node test lanes', () => {
 
     expect(job.slice(job.indexOf('uses: actions/upload-artifact@'))).toContain('overwrite: true');
   });
+
+  // Oracle: CI run 50985421466 of 2026-12-22. A push to its pull request cancelled the run at
+  // 05:58:02Z. Its two `always()` aggregate jobs still had to run: they waited 8 min 13 s and
+  // 10 min 25 s for a runner, and each failed in 3 s. The next run of the pull request waited
+  // in the concurrency group until 06:08:31Z. `coverage-threshold` had `!cancelled()`: it
+  // ended at once with the conclusion `cancelled`, which never passes a required check.
+  it('lets a cancelled run end at once: no aggregate job waits for a runner after the cancel', () => {
+    for (const name of AGGREGATE_JOBS) {
+      expect(jobSection(name), name).toMatch(/\n {4}if: \$\{\{ !cancelled\(\)[^\n]*\}\}\n/u);
+    }
+    expect(WORKFLOW).not.toMatch(/\n {4}if: [^\n]*always\(\)/u);
+  });
+
+  // Oracle: the ruleset on `main` requires `test-node (22)`. The check may pass only when the
+  // plan succeeded and every lane that the plan runs succeeded. These cases run the script of
+  // the step as the runner does, so a removed check or an early `exit 0` fails them.
+  it('passes test-node (22) only when the plan and every planned lane succeeded', () => {
+    expect(aggregateStatus(FULL_PLAN_PASSED)).toBe(0);
+    for (const result of UNSUCCESSFUL) {
+      expect(aggregateStatus({ ...FULL_PLAN_PASSED, PLAN: result }), `plan: ${result}`).toBe(1);
+      for (const lane of NODE_LANES.keys()) {
+        expect(aggregateStatus({ ...FULL_PLAN_PASSED, [lane]: result }), `${lane}: ${result}`).toBe(1);
+      }
+    }
+  });
+
+  it('passes test-node (22) for a docs-only plan when its unit tests passed or none was selected', () => {
+    expect(aggregateStatus({ ...DOCS_PLAN_PASSED, DOCS_UNITS: 'success' })).toBe(0);
+    expect(aggregateStatus({ ...DOCS_PLAN_PASSED, DOCS_UNITS: 'skipped' })).toBe(0);
+    for (const result of UNSUCCESSFUL.filter((each) => each !== 'skipped')) {
+      expect(aggregateStatus({ ...DOCS_PLAN_PASSED, DOCS_UNITS: result }), `docs units: ${result}`).toBe(1);
+    }
+    for (const result of UNSUCCESSFUL) {
+      expect(aggregateStatus({ ...DOCS_PLAN_PASSED, PLAN: result }), `plan: ${result}`).toBe(1);
+    }
+  });
+
+  it('gives the test-node (22) script the result of each job it needs', () => {
+    const aggregate = jobSection('test-node');
+
+    expect(aggregate).toContain('          MODE: ${{ needs.changes.outputs.mode }}\n');
+    expect(aggregate).toContain('          PLAN: ${{ needs.changes.result }}\n');
+    expect(aggregate).toContain('          DOCS_UNITS: ${{ needs.test-docs-units.result }}\n');
+    for (const [lane, job] of NODE_LANES) {
+      expect(aggregate).toContain(`          ${lane}: \${{ needs.${job}.result }}\n`);
+    }
+    expect(aggregate).toContain('        shell: bash\n');
+  });
 });
+
+/**
+ * The exit status of the `test-node (22)` step script when the jobs it needs ended with
+ * `results`. GitHub runs a `shell: bash` step as `bash --noprofile --norc -eo pipefail {0}`.
+ * The script uses shell builtins only, so the environment holds nothing but the results.
+ */
+function aggregateStatus(results: Readonly<Record<string, string>>): number | null {
+  return spawnSync(BASH, ['--noprofile', '--norc', '-eo', 'pipefail', '-c', stepScript(jobSection('test-node'))], {
+    encoding: 'utf8', timeout: 15000, env: { ...results },
+  }).status;
+}
+
+/** The `run: |` block of the one step of `job`, without its YAML indentation. */
+function stepScript(job: string): string {
+  const start = job.indexOf(RUN_BLOCK);
+  expect(start).toBeGreaterThanOrEqual(0);
+  expect(job.indexOf(RUN_BLOCK, start + 1)).toBe(-1);
+  const lines: string[] = [];
+  for (const line of job.slice(start + RUN_BLOCK.length).split('\n')) {
+    if (line.trim() !== '' && !line.startsWith(RUN_BLOCK_INDENT)) break;
+    lines.push(line.slice(RUN_BLOCK_INDENT.length));
+  }
+  return lines.join('\n');
+}
 
 /** The workflow text of job `name`, up to the next job. */
 function jobSection(name: string): string {

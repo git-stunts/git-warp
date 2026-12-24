@@ -1,20 +1,17 @@
 # Source files no package entry point reaches (#1054 front-office decision 4).
 # Each row is #<owning issue><TAB><path>. The list may only shrink: a new unreachable
 # src/ file fails the gate, and so does a row whose file became reachable or was deleted.
+# A row whose owning issue is closed also fails (CI gate 4k, npm run lint:source-owners, #1517).
+# So does a row whose owning issue the pull request or merge group closes (#1529).
 # #1052: private cone and observation foundation for the Optic read.
 # #814: the full-state engine and its tooling-only helpers, retired by #815 to #822.
 # #1044: legacy migration code that retire-legacy removes.
-# #819: retained graph manifests from #815, merged to main before this gate; first consumed by #816 and #819.
+# #819 closed (#1517): its three rows left this list; the readers moved to test/helpers/retained/ until #816 S4 moves them back (#1527).
 #814	src/application/RuntimeHostBrowserDefaults.ts
 #814	src/application/RuntimeHostCommitMessageCodecDefaults.ts
 #814	src/application/provenance/BtrOperations.ts
 #814	src/continuumExports.ts
 #814	src/domain/WarpApp.ts
-#1052	src/domain/admission/AdmissionExecution.ts
-#1052	src/domain/admission/AdmissionResidualPosture.ts
-#1052	src/domain/admission/AdmissionRuntimeFailure.ts
-#1052	src/domain/admission/CompletedAdmissionExecution.ts
-#1052	src/domain/admission/FailedAdmissionExecution.ts
 #814	src/domain/artifacts/AppliedVVArtifact.ts
 #814	src/domain/artifacts/CheckpointArtifact.ts
 #814	src/domain/artifacts/FrontierArtifact.ts
@@ -51,7 +48,6 @@
 #814	src/domain/continuum/GitWarpWitnessedSuffixSourceFacts.ts
 #814	src/domain/continuum/createCurrentContinuumGeneratedFamilyInventory.ts
 #814	src/domain/errors/CacheError.ts
-#814	src/domain/errors/ConeObstructedError.ts
 #814	src/domain/errors/ContinuumArtifactAuthorityError.ts
 #814	src/domain/errors/CryptoError.ts
 #814	src/domain/errors/EmptyMessageError.ts
@@ -127,17 +123,9 @@
 #1044	src/domain/migrations/GraphModelMigrationSourceInventory.ts
 #1044	src/domain/migrations/GraphModelMigrationStateSnapshotReference.ts
 #1044	src/domain/migrations/GraphModelMigrationWriterChainDescriptor.ts
-#819	src/domain/retained/IdentifierDictionary.ts
-#819	src/domain/retained/OrdinalAddressResolver.ts
-#819	src/domain/retained/RetainedGraphManifestReader.ts
 #814	src/domain/services/BisectService.ts
 #814	src/domain/services/GraphOpAlgebraProjection.ts
 #1052	src/domain/services/admission/WasmVerifiedAdmissionService.ts
-#1052	src/domain/services/cone/ConeReadBasisSource.ts
-#1052	src/domain/services/cone/ConeSettlementFootprint.ts
-#1052	src/domain/services/cone/LiveConeReadBasis.ts
-#1052	src/domain/services/cone/PinnedConeReadBasis.ts
-#1052	src/domain/services/coordinate/SubstrateCoordinateBoundary.ts
 #814	src/domain/services/dag/CommitDagTraversalService.ts
 #814	src/domain/services/dag/DagPathFinding.ts
 #814	src/domain/services/dag/DagTopology.ts

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
@@ -7,7 +7,7 @@ import { getDefaultRuntimeHostNodePorts } from '../../../src/application/Runtime
 import { resolveConeWrites, resolveWarpStorage } from '../../../src/application/WarpStorageRegistry.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
-import OrdinalAddressResolver from '../../../src/domain/retained/OrdinalAddressResolver.ts';
+import OrdinalAddressResolver from '../../helpers/retained/OrdinalAddressResolver.ts';
 import OrdinalGeometry from '../../../src/domain/retained/OrdinalGeometry.ts';
 import RetainedGraphManifest from '../../../src/domain/retained/RetainedGraphManifest.ts';
 import SelectionDirectoryBranch from '../../../src/domain/retained/SelectionDirectoryBranch.ts';
@@ -99,15 +99,27 @@ function evidenceRefs(path: string): string[] {
     .filter((entry) => !entry.startsWith(`${HEAD.ref()} `));
 }
 
-/** Execute the published transaction on this disposable copy. */
-async function archiveDerivedHead(path: string): Promise<void> {
+/** The published archive transaction, with `REHEARSAL` and `LANE` bound to its two arguments. */
+async function archiveTransaction(): Promise<string> {
   const operations = await readFile(new URL('../../../docs/operations/README.md', import.meta.url), 'utf8');
-  const block = /<!-- cone-layout-8-archive-head -->\n```bash\n([\s\S]+?)\n```/.exec(operations)?.[1];
+  const block = /<!-- cone-layout-9-archive-head -->\n```bash\n([\s\S]+?)\n```/.exec(operations)?.[1];
   if (block === undefined) {
     throw new Error('the operator instructions must provide the exact archive transaction');
   }
-  const command = `REHEARSAL=$1\nLANE=$2\n${block}`;
-  execFileSync('bash', ['-c', command, 'cone-layout-8-archive-head', path, GRAPH], { cwd: path });
+  return `REHEARSAL=$1\nLANE=$2\n${block}`;
+}
+
+/** Execute the published transaction on this disposable copy. */
+async function archiveDerivedHead(path: string): Promise<void> {
+  execFileSync('bash', ['-c', await archiveTransaction(), 'cone-layout-9-archive-head', path, GRAPH], { cwd: path });
+}
+
+/** Runs the published transaction and returns its exit status and its own output, without the script text. */
+async function attemptArchive(path: string): Promise<Readonly<{ status: number | null; stdout: string; stderr: string }>> {
+  const run = spawnSync('bash', ['-c', await archiveTransaction(), 'cone-layout-9-archive-head', path, GRAPH], {
+    cwd: path, encoding: 'utf8',
+  });
+  return { status: run.status, stdout: run.stdout, stderr: run.stderr };
 }
 
 async function resolveReceiptCore(path: string, coordinate: ObservationCoordinate): Promise<Uint8Array> {
@@ -259,7 +271,7 @@ async function appendRawPatch(path: string, patch: Patch): Promise<string> {
   }
 }
 
-it('recovers a layout-7 head through the public Optic bounded read and keeps gapped-counter layout-8 roots byte-identical across join, flush, and rebuild schedules (#1347 I-1, #1132)', async () => {
+it('recovers a layout-7 head through the public Optic bounded read and keeps gapped-counter current-layout roots byte-identical across join, flush, and rebuild schedules (#1347 I-1, #1132)', async () => {
   const source = await repository();
   const writerWarp = await open(source);
   retained(await writerWarp.as('alice').execute([
@@ -362,7 +374,7 @@ it('recovers a layout-7 head through the public Optic bounded read and keeps gap
       }
       const derived = await new FrontierDerivationService({ lane: GRAPH, store, feed, directory: narrow })
         .verifyWitnessedFrontier({ frontier: tips });
-      assert(derived instanceof WitnessedFrontierDerivation, 'expected witnessed layout-8 genesis derivation');
+      assert(derived instanceof WitnessedFrontierDerivation, 'expected witnessed genesis derivation');
       roots.push(derived.derivation.root.revision());
     } finally {
       await services.materializations.close();
@@ -374,7 +386,7 @@ it('recovers a layout-7 head through the public Optic bounded read and keeps gap
   expect(new Set(roots).size).toBe(1);
 }, 60_000);
 
-it('refuses a foreign-writer add dot over an existing materialized layout-8 basis without mutating refs or custody (#1347, #1132)', async () => {
+it('refuses a foreign-writer add dot over an existing materialized basis without mutating refs or custody (#1347, #1132)', async () => {
   const repo = await repository();
   const warp = await open(repo);
   const written = retained(await warp.as('alice').execute([
@@ -425,3 +437,130 @@ it('refuses a foreign-writer add dot over an existing materialized layout-8 basi
   expect(evidenceRefs(repo)).toEqual(evidenceWithForged);
   expect(await resolveReceiptCore(repo, coordinate)).toEqual(coreBefore);
 }, 60_000);
+
+/** Rewrites the lane head without its `witness` blob, as `main` wrote a basis tree before #1501. */
+async function removeWitnessEntry(path: string): Promise<string> {
+  const storage = await GitStorage.open({ cwd: path });
+  try {
+    const { history } = resolveConeWrites(storage);
+    const entries = git(path, ['ls-tree', HEAD.ref()]).split('\n').filter((entry) => !entry.endsWith('\twitness'));
+    const witnessless = await history.writeTree(entries);
+    await history.updateRef(HEAD.ref(), witnessless);
+    return witnessless;
+  } finally {
+    await storage.close();
+  }
+}
+
+it('recovers an epoch-bearing current-layout head without a witness blob through the published archive transaction (#1501)', async () => {
+  const source = await repository();
+  const writerWarp = await open(source);
+  retained(await writerWarp.as('alice').execute([
+    intent.node.add({ subject: 'source' }),
+    intent.node.add({ subject: 'target' }),
+    intent.edge.add({ from: 'source', to: 'target', label: 'links' }),
+  ]));
+  await writerWarp.close();
+  const healthy = await copyOf(source);
+  const witnessless = await removeWitnessEntry(source);
+  expect(git(source, ['cat-file', 'blob', `${witnessless}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+
+  const recovery = await copyOf(source);
+  const blockedWarp = await open(recovery);
+  const blockedObs = await Optic(blockedWarp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('source').edgesAround().read();
+  expect(await Array.fromAsync(blockedObs)).toEqual([]);
+  expect((await blockedObs.receipt).status).toBe('failed');
+  await blockedWarp.close();
+  expect(target(recovery, HEAD.ref())).toBe(witnessless);
+
+  await archiveDerivedHead(recovery);
+  expect(target(recovery, ARCHIVE)).toBe(witnessless);
+  const recoveredWarp = await open(recovery);
+  const recoveredObs = await Optic(recoveredWarp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('source').edgesAround().read();
+  expect(await Array.fromAsync(recoveredObs)).toMatchObject([{ from: 'source', to: 'target', label: 'links', present: true }]);
+  expect((await recoveredObs.receipt).status).toBe('completed');
+  await recoveredWarp.close();
+  expect(git(recovery, ['cat-file', 'blob', `${HEAD.ref()}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+  expect(git(recovery, ['cat-file', '-t', `${HEAD.ref()}:witness`])).toBe('blob');
+  expect(git(recovery, ['rev-parse', `${HEAD.ref()}:records`])).toBe(git(recovery, ['rev-parse', `${witnessless}:records`]));
+
+  // The guard still refuses a current head (epoch and witness blob). `healthy` has no recovery ref, so
+  // only the guard can stop the transaction; the refusal is read from the exit status and the guard's own stderr.
+  const healthyHead = target(healthy, HEAD.ref());
+  expect(git(healthy, ['cat-file', '-t', `${healthyHead}:witness`])).toBe('blob');
+  expect(git(healthy, ['cat-file', 'blob', `${healthyHead}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+  expect(git(healthy, ['for-each-ref', 'refs/warp-recovery/'])).toBe('');
+  const refused = await attemptArchive(healthy);
+  expect(refused.status).toBe(1);
+  expect(refused.stdout).toBe('');
+  expect(refused.stderr).toBe(`Refusing to archive ${HEAD.ref()}: the head is not layout 6/7/8, pre-epoch layout 9, or layout 9 without a witness blob\n`);
+  expect(target(healthy, HEAD.ref())).toBe(healthyHead);
+  expect(git(healthy, ['for-each-ref', 'refs/warp-recovery/'])).toBe('');
+}, 120_000);
+
+/**
+ * Rewrites the lane head as layout 8 wrote it (#1347, #1501): the layout-8
+ * marker with the admission epoch, the witness blob, and a records tree
+ * with no edge posting directory `p`.
+ */
+async function replaceWithLayoutEight(path: string): Promise<string> {
+  const storage = await GitStorage.open({ cwd: path });
+  try {
+    const { history } = resolveConeWrites(storage);
+    const kept = git(path, ['ls-tree', HEAD.ref()]).split('\n').filter((entry) => !entry.endsWith('\tlayout') && !entry.endsWith('\trecords'));
+    const families = git(path, ['ls-tree', `${HEAD.ref()}:records`]).split('\n');
+    expect(families.some((entry) => entry.endsWith('\tp'))).toBe(true);
+    const records = await history.writeTree(families.filter((entry) => !entry.endsWith('\tp')));
+    const marker = await history.writeBlob(CONE_TRIE_LAYOUT.replace('layout 9: ', 'layout 8: ').replace(/; ordered radix-4 edge posting lists[^\n]*/u, ''));
+    const layoutEight = await history.writeTree([...kept, `100644 blob ${marker}\tlayout`, `040000 tree ${records}\trecords`]);
+    await history.updateRef(HEAD.ref(), layoutEight);
+    return layoutEight;
+  } finally {
+    await storage.close();
+  }
+}
+
+it('refuses a complete layout-8 head, which has no edge posting lists, and rebuilds it once through the published archive transaction (#1437)', async () => {
+  const source = await repository();
+  const writerWarp = await open(source);
+  retained(await writerWarp.as('alice').execute([
+    intent.node.add({ subject: 'source' }),
+    intent.node.add({ subject: 'target' }),
+    intent.edge.add({ from: 'source', to: 'target', label: 'links' }),
+  ]));
+  await writerWarp.close();
+  const currentRecords = git(source, ['rev-parse', `${HEAD.ref()}:records`]);
+  const layoutEight = await replaceWithLayoutEight(source);
+  expect(git(source, ['cat-file', 'blob', `${layoutEight}:layout`])).toMatch(/^git-warp cone record trie\nlayout 8: [^\n]+ordered chunk traversal\nadmission add-dot-ownership\/1$/u);
+  expect(git(source, ['cat-file', '-t', `${layoutEight}:witness`])).toBe('blob');
+  const evidence = evidenceRefs(source);
+
+  const blockedWarp = await open(source);
+  const blockedObs = await Optic(blockedWarp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('source').edgesAround().read();
+  expect(await Array.fromAsync(blockedObs)).toEqual([]);
+  expect((await blockedObs.receipt).status).toBe('failed');
+  await blockedWarp.close();
+  await expect(withCone(source, advance)).rejects.toMatchObject({ code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { ref: HEAD.ref() } });
+  // No read or write rebuilds the head by itself.
+  expect(target(source, HEAD.ref())).toBe(layoutEight);
+
+  await archiveDerivedHead(source);
+  expect(target(source, ARCHIVE)).toBe(layoutEight);
+  const recoveredWarp = await open(source);
+  const recoveredObs = await Optic(recoveredWarp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('source').edgesAround().read();
+  expect(await Array.fromAsync(recoveredObs)).toMatchObject([{ from: 'source', to: 'target', label: 'links', present: true }]);
+  expect((await recoveredObs.receipt).status).toBe('completed');
+  await recoveredWarp.close();
+
+  // One rebuild from the writer chains gives the records that a layout-9 fold wrote, posting lists included.
+  const rebuiltHead = target(source, HEAD.ref());
+  expect(git(source, ['cat-file', 'blob', `${rebuiltHead}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+  expect(git(source, ['rev-parse', `${rebuiltHead}:records`])).toBe(currentRecords);
+  expect(git(source, ['ls-tree', '--name-only', `${rebuiltHead}:records`]).split('\n')).toContain('p');
+  expect(evidenceRefs(source)).toEqual(evidence);
+  const againWarp = await open(source);
+  const againObs = await Optic(againWarp.forObserver(OBSERVER)).forPurpose(PURPOSE).node('source').edgesAround().read();
+  expect(await Array.fromAsync(againObs)).toHaveLength(1);
+  await againWarp.close();
+  expect(target(source, HEAD.ref())).toBe(rebuiltHead);
+}, 120_000);

@@ -116,14 +116,13 @@ Dynamic imports are **not** a loophole around the hex wall.
 - Dynamic `node:*` imports in `src/domain/**` and `src/ports/**` are banned.
 - Dynamic imports of `src/infrastructure/**` from core are banned by default.
 
-There is one narrow carve-out for sanctioned adapter-loader files that bind a default platform implementation without statically importing the adapter at the module graph level.
+There is one narrow carve-out for a sanctioned adapter-loader file that binds a default platform implementation without statically importing the adapter at the module graph level.
 
-Authorized dynamic adapter-loader files:
+Authorized dynamic adapter-loader file:
 
 - `src/domain/utils/roaring.ts`
-- `src/domain/services/controllers/SyncController.ts`
 
-Those files may lazy-load adapters. No other core file inherits this carve-out implicitly. If another file needs it, document the case first and update this policy explicitly.
+That file may lazy-load its adapter until [#171](https://github.com/git-stunts/git-warp/issues/171) removes the exception. ESLint (`git-warp/no-dynamic-adapter-import`, part of `npm run lint`) and Semgrep (`ts-no-dynamic-infrastructure-imports-in-core`) refuse every other dynamic adapter import in core. No other core file inherits this carve-out implicitly. If another file needs it, document the case first and update this policy explicitly.
 
 ---
 
@@ -351,11 +350,9 @@ For randomness, receive `RandomPort` (`src/ports/RandomPort.ts`) through a const
 
 Deliberate exceptions for algorithm-heavy modules are listed in `eslint.config.js`. New algorithm-heavy files must be added to that list explicitly with a comment explaining why. "This is complex" without justification is not a carve-out.
 
-### File size limits
+### File organization
 
-- Source: 500 LOC
-- Test: 800 LOC
-- Bin/scripts: 300 LOC
+There is no hard line-count ceiling. Organize by concept (one class or type per file, splitting peer concepts into separate modules) and never slice a cohesive module into arbitrary `*.part1.ts` / `*.part2.ts` files.
 
 ---
 

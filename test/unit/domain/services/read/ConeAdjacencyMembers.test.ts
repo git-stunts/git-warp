@@ -22,6 +22,7 @@ import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
+import coneBasisFixture from '../../../../helpers/coneBasisFixture.ts';
 
 /** `h -> a`, added by alice, whose edge chunk lands in the root bucket. */
 async function walker(): Promise<ConeAdjacencyMembers> {
@@ -94,7 +95,7 @@ describe('ConeAdjacencyMembers over a selection directory (#1347)', () => {
     ]);
     const badChunkWalk = new ConeAdjacencyMembers({
       cone: ConeLaneBasis.ofLane({ lane: 'graph', store: badChunkStore, feed }),
-      basis: new ConeBasis(badChunkRoot, basis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
+      basis: coneBasisFixture(badChunkRoot, basis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
     }).from(bobCursor);
     await expect(badChunkWalk.next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names a missing directory chunk' });
 
@@ -143,7 +144,7 @@ describe('ConeAdjacencyMembers over a selection directory (#1347)', () => {
     ]);
     const badMaskWalk = new ConeAdjacencyMembers({
       cone: ConeLaneBasis.ofLane({ lane: 'graph', store: badMaskStore, feed }),
-      basis: new ConeBasis(badMaskRoot, basis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
+      basis: coneBasisFixture(badMaskRoot, basis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
     }).from(bobCursor);
     await expect(badMaskWalk.next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names an absent selection block' });
 
@@ -156,7 +157,7 @@ describe('ConeAdjacencyMembers over a selection directory (#1347)', () => {
     ]);
     const badBitWalk = new ConeAdjacencyMembers({
       cone: ConeLaneBasis.ofLane({ lane: 'graph', store: badBitStore, feed }),
-      basis: new ConeBasis(badBitRoot, basis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
+      basis: coneBasisFixture(badBitRoot, basis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
     }).from(bobCursor);
     await expect(badBitWalk.next()).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: 'Neighbourhood cursor names an absent selection member' });
 
@@ -190,7 +191,7 @@ describe('ConeAdjacencyMembers over a selection directory (#1347)', () => {
     ]);
     const swappedWalk = new ConeAdjacencyMembers({
       cone: ConeLaneBasis.ofLane({ lane: 'graph', store: swappedHashStore, feed, directory: narrow }),
-      basis: new ConeBasis(swappedHashRoot, narrowBasis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
+      basis: coneBasisFixture(swappedHashRoot, narrowBasis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
     }).from(ConeNeighbourhoodCursor.START);
     await expect(swappedWalk.next()).rejects.toMatchObject({
       code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory is missing the mask for an ordered chunk',
@@ -208,7 +209,7 @@ describe('ConeAdjacencyMembers over a selection directory (#1347)', () => {
     ]);
     const missingMaskBranchWalk = new ConeAdjacencyMembers({
       cone: ConeLaneBasis.ofLane({ lane: 'graph', store: missingMaskBranchStore, feed, directory: narrow }),
-      basis: new ConeBasis(missingMaskBranchRoot, narrowBasis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
+      basis: coneBasisFixture(missingMaskBranchRoot, narrowBasis.frontier), index, meter: new ReadMeter(1_000), addresses: new Map(),
     }).from(ConeNeighbourhoodCursor.START);
     await expect(missingMaskBranchWalk.next()).rejects.toMatchObject({
       code: 'E_CONE_RECORD_CORRUPT', message: 'Selection directory is missing the mask for an ordered chunk',

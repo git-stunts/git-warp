@@ -317,7 +317,7 @@ export default class StrandCoordinator {
     const descriptor = await this.get(strandId);
     if (!descriptor) {
       throw new StrandError(`Strand '${strandId}' not found`, {
-        code: 'E_STRAND_NOT_FOUND',
+        code: StrandError.E_STRAND_NOT_FOUND,
         context: { graphName: this._deps.graphName, strandId },
       });
     }
@@ -397,7 +397,7 @@ export default class StrandCoordinator {
     const id = normalizeOptionalString(entityId, 'entityId');
     if (id === null) {
       throw new StrandError('entityId must not be empty', {
-        code: 'E_STRAND_INVALID_ARGS',
+        code: StrandError.E_STRAND_INVALID_ARGS,
         context: { field: 'entityId' },
       });
     }
@@ -430,7 +430,7 @@ export default class StrandCoordinator {
   private async _assertStrandDoesNotExist(name: string): Promise<void> {
     if (await this._deps.descriptors.resolveStrandId(name) !== null) {
       throw new StrandError(`Strand '${name}' already exists`, {
-        code: 'E_STRAND_ALREADY_EXISTS',
+        code: StrandError.E_STRAND_ALREADY_EXISTS,
         context: { graphName: this._deps.graphName, strandId: name },
       });
     }
@@ -470,7 +470,7 @@ function assertCapturedCoordinatePair(
   throw new StrandError(
     'baseCheckpointSha and baseFrontier must be provided together',
     {
-      code: 'E_STRAND_INVALID_ARGS',
+      code: StrandError.E_STRAND_INVALID_ARGS,
       context: {
         fields: ['baseCheckpointSha', 'baseFrontier'],
       },

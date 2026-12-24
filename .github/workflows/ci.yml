@@ -6,6 +6,7 @@ on:
     tags: ['v*.*.*', 'v*.*.*-*']
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited]
   merge_group:
 
 permissions:
@@ -13,6 +14,13 @@ permissions:
 
 # A new push to a pull request cancels that pull request's older run. Pushes to
 # main, tags, and merge-queue runs are never cancelled.
+#
+# The new run waits in this group until the cancelled run has ended, and a
+# cancelled run ends only when no job of it still has to run. So no job here
+# uses `always()`: such a job runs in a cancelled run too, after it has waited
+# for a runner. The aggregate jobs use `!cancelled()`. They still run, and fail,
+# when a job they need failed or was skipped. In a cancelled run they end at
+# once with the conclusion `cancelled`, which never passes a required check.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -55,6 +63,10 @@ jobs:
   # `type-firewall-path-hygiene` is a required check of its own.
   type-firewall-static:
     runs-on: ubuntu-latest
+    # Gate 4k reads the closing issues of the pull request or merge queue entries (#1529).
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -124,6 +136,25 @@ jobs:
       - name: 'Gate 4j: Dead-source allowances only shrink from the accepted basis'
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: node --experimental-strip-types scripts/source-reachability/check-source-history.ts
+      - name: 'Gate 4k: Dead-source allowances name open owner issues'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # A failed issue-state lookup fails this gate; it never passes unchecked.
+        # An owner issue that the pull request or merge group closes counts as
+        # closed (#1529); a failed read of those closing issues fails the gate.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          MERGE_GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request) node --experimental-strip-types scripts/source-reachability/check-source-owners.ts --pull-request "$PULL_REQUEST" ;;
+            merge_group) node --experimental-strip-types scripts/source-reachability/check-source-owners.ts --merge-group-head "$MERGE_GROUP_HEAD" ;;
+            *) node --experimental-strip-types scripts/source-reachability/check-source-owners.ts ;;
+          esac
+      - name: 'Gate 4l: Pending error-code literals only shrink and pinned values leave only by retirement'
+        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
+        run: node --experimental-strip-types scripts/error-codes/check-error-code-history.ts
       - name: 'Gate 5: Declaration surface validator (manifest vs index.d.ts vs index.js)'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run typecheck:surface
@@ -159,6 +190,19 @@ jobs:
       - name: 'Gate 4p: Exact committed-tree machine-path hygiene'
         run: node scripts/check-machine-local-paths.ts --tree "$GITHUB_SHA"
 
+  # Docker jobs note: each Buildx setup step in this file has `cleanup: false`.
+  # The default post step removes the builder with `docker buildx rm`, which
+  # took 10 to 13 s per job. GitHub deletes a hosted runner when its job ends,
+  # so there is nothing to clean. Turn the cleanup on again for any job that
+  # moves to a runner that outlives it.
+  #
+  # Each Buildx setup step also names the `docker` driver. The hosted runner's
+  # Docker Engine uses the containerd image store, so its own builder can read
+  # the Actions layer cache and builds into the daemon's image store. The
+  # default `docker-container` builder must be pulled and booted in each job
+  # (10 s), and it hands the 3 GB test image to the daemon as a tarball (24 s).
+  # If a job fails with a cache backend error, the runner image no longer has
+  # the containerd image store: remove `driver: docker` to go back.
   type-firewall-docker:
     runs-on: ubuntu-latest
     env:
@@ -169,6 +213,11 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+          # This job writes the layer cache on a push to main (see the last gate).
+          # No pull request run can test that write, so it keeps the container builder.
+          driver: ${{ github.ref == 'refs/heads/main' && 'docker-container' || 'docker' }}
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Use Node.js
@@ -226,7 +275,8 @@ jobs:
       - type-firewall-static
       - type-firewall-path-hygiene
       - type-firewall-docker
-    if: ${{ always() }}
+    # Runs after a failed or skipped firewall job too, so the required check fails.
+    if: ${{ !cancelled() }}
     steps:
       - name: 'IRONCLAD M9 aggregate gate'
         run: |
@@ -242,9 +292,8 @@ jobs:
   # The unit suite runs once, inside the coverage shards. The integration suite
   # runs in parallel lanes; the writer-frontier convergence file gets its own
   # lane. The integration shards are planned from measured file durations
-  # (scripts/test-shards/IntegrationTestWeights.ts), so the slowest file,
-  # WriterFrontierOverflow, runs beside lighter files only. `test-node (22)` is
-  # the required aggregate.
+  # (scripts/test-shards/IntegrationTestWeights.ts), so the two shards take
+  # about the same time. `test-node (22)` is the required aggregate.
   test-integration:
     needs: changes
     if: ${{ needs.changes.outputs.mode != 'docs' }}
@@ -261,6 +310,9 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Integration tests, shard ${{ matrix.shard }} of 2
@@ -278,6 +330,9 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Writer-frontier convergence integration test
@@ -295,6 +350,9 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Neighbor-provider contract, pipe-sensitive attachment integration test, then BATS
@@ -313,6 +371,9 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Unit tests that read the changed documents
@@ -324,7 +385,8 @@ jobs:
   test-node:
     name: test-node (22)
     needs: [changes, test-integration, test-convergence, test-attachment-bats, test-docs-units]
-    if: ${{ always() }}
+    # Runs after a failed or skipped lane too, so the required check fails.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require every planned Node test lane to pass
@@ -374,7 +436,10 @@ jobs:
   # The one unit-suite run: every unit test, with coverage, in 4 shards of one
   # instrumented worker each (the #939 bound). Each shard writes a Vitest blob
   # report; coverage-threshold merges the 4 reports, refuses an incomplete shard
-  # or file set, and applies the threshold to the merged report (#1327).
+  # or file set, and applies the threshold to the merged report (#1327). The
+  # shards are planned from measured file durations
+  # (scripts/test-shards/CoverageTestWeights.ts), so they take about the same
+  # time: coverage-threshold waits for the slowest one.
   coverage-shard:
     needs: changes
     if: ${{ needs.changes.outputs.mode != 'docs' }}
@@ -394,6 +459,9 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 4'
@@ -431,6 +499,9 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+          driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Collect the shard reports of this head
@@ -442,13 +513,29 @@ jobs:
       - name: 'Gate 9: Merge the coverage shards and apply the V18 optic coverage threshold'
         run: npm run test:coverage:merge -- 4
       # The commands refuse an artifact whose measured commit is not the requested head.
-      - name: Record the measured commit
-        if: ${{ always() }}
-        run: mkdir -p coverage && git rev-parse HEAD > coverage/measured-commit.txt
+      - name: Validate the merged report and record its measured commit
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          python3 - <<'PY'
+          import json
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          summary = json.loads(Path("coverage/coverage-summary.json").read_text())
+          if not summary["total"]["lines"]["total"] > 0:
+              raise SystemExit("Missing line totals in coverage summary")
+          root = ET.parse("coverage/clover.xml").getroot()
+          if root.tag != "coverage" or root.find(".//file") is None:
+              raise SystemExit("Missing file coverage in Clover report")
+          PY
+          git rev-parse HEAD > coverage/measured-commit.txt
       # npm run coverage:touched and npm run coverage:ratchet-from-ci read this report (#1297).
       # A rerun of this job replaces the report; the commands download it by its verified ID.
       - name: Retain the coverage report of this head
-        if: ${{ always() }}
+        if: ${{ success() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-${{ github.event.pull_request.head.sha || github.sha }}
@@ -459,3 +546,25 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 14
+      # The shard gate can fail before checkout. Never label the requested SHA as measured.
+      - name: Record coverage failure context
+        if: ${{ failure() }}
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PLAN: ${{ needs.changes.result }}
+          SHARDS: ${{ needs.coverage-shard.result }}
+        run: |
+          {
+            echo "Expected commit: $EXPECTED_SHA"
+            echo "Plan: $PLAN"
+            echo "Coverage shards: $SHARDS"
+            echo "Logs: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          } > coverage-failure.txt
+      - name: Upload coverage failure diagnostics
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: diagnostics-coverage-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: coverage-failure.txt
+          if-no-files-found: error
+          retention-days: 7

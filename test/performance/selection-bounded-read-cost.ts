@@ -7,7 +7,7 @@ import GraphOrdinal from '../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionGeometry from '../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../src/domain/retained/SelectionIndex.ts';
-import ConeBasis from '../../src/domain/services/cone/ConeBasis.ts';
+import type ConeBasis from '../../src/domain/services/cone/ConeBasis.ts';
 import ConeFold from '../../src/domain/services/cone/ConeFold.ts';
 import ConeFolded from '../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../src/domain/services/cone/ConeFoldSession.ts';
@@ -31,6 +31,7 @@ import type ConePatchFeedPort from '../../src/ports/ConePatchFeedPort.ts';
 import InMemoryConeRecordStore from '../helpers/InMemoryConeRecordStore.ts';
 import { hubWriter } from './selection-cost/HubHistory.ts';
 import PatchMint from './selection-cost/PatchMint.ts';
+import coneBasisFixture from '../helpers/coneBasisFixture.ts';
 
 const PAGE_SIZE = 16;
 const PAGE_RECORD_LIMIT = 100_000;
@@ -102,6 +103,8 @@ const pinnedFeed: ConePatchFeedPort = {
   patchAt: rejectFeedRead,
   writerTips: rejectFeedRead,
   patchesAfter: rejectFeedRead,
+  visitPatchesAfter: rejectFeedRead,
+  visitNewestFirst: rejectFeedRead,
   verifyAncestry: rejectFeedRead,
 };
 
@@ -126,7 +129,7 @@ async function foldHub(store: CountingStore, entries: number, distribution: Coun
     }
     frontier.set(entry.patch.writer, new ConeWriterPosition(entry.sha, entry.patch.lamport));
   }
-  return new ConeBasis(await session.commit(), new ConeFrontier(frontier));
+  return coneBasisFixture(await session.commit(), new ConeFrontier(frontier));
 }
 
 async function pagesOf(pager: ConeNeighbourhoodPager, store: CountingStore, entries: number): Promise<readonly PageCost[]> {

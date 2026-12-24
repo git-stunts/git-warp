@@ -1,12 +1,5 @@
-import type PatchEntry from '../../../artifacts/PatchEntry.ts';
-import { Dot } from '../../../crdt/Dot.ts';
 import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import PersistenceError from '../../../errors/PersistenceError.ts';
-import NodeRecord from '../../../graph/NodeRecord.ts';
-import EdgeRemove from '../../../types/ops/EdgeRemove.ts';
-import NodeRemove from '../../../types/ops/NodeRemove.ts';
-import ReferenceAttach from '../../../types/ops/ReferenceAttach.ts';
-import type { PatchOp } from '../../../types/ops/unions.ts';
 import { compareStrings } from '../../../utils/StringComparison.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
 import ConeDotPage from '../ConeDotPage.ts';
@@ -14,6 +7,9 @@ import ConeRecordKey, { type ConeDotSet } from '../ConeRecordKey.ts';
 import type ConeRecordSnapshot from '../ConeRecordSnapshot.ts';
 import ConeRoot from '../ConeRoot.ts';
 import { E_CONE_DOT_PAGE_UNAVAILABLE } from './ConeDotPageUnavailableObstruction.ts';
+import PatchWitnessFacts, { type PatchWitnessSource } from './PatchWitnessFacts.ts';
+import SetDotObservationTarget from './SetDotObservationTarget.ts';
+import UnresolvedDotClaim, { type UnresolvedDotClaimTarget, type UnresolvedDotIntrinsicFinding } from './UnresolvedDotClaim.ts';
 
 export { E_CONE_DOT_PAGE_UNAVAILABLE };
 
@@ -23,31 +19,12 @@ export const E_DERIVATION_DOT_UNWITNESSED = 'E_DERIVATION_DOT_UNWITNESSED';
 /** Intrinsic witness status for explicit dot observations against `ConeDotPage.owners`. */
 export type ExactDotMembershipState = 'verified' | 'unresolved' | 'unwitnessed';
 
-/** Target OR-Set(s) where an observed dot must be historically owned. */
-export type DotObservationTarget =
-  | Readonly<{ readonly kind: 'set'; readonly set: ConeDotSet }>
-  | Readonly<{ readonly kind: 'owner-closure'; readonly sets: readonly ConeDotSet[] }>;
-
-/** Intrinsic classification of an unresolved dot observation inside the folded trie. */
-export type UnresolvedDotIntrinsicFinding = 'absent-in-cut' | 'wrong-or-set';
-
-/** One explicit dot observation whose required OR-Set has no historical owner in the cut. */
-export type UnresolvedDotClaim = Readonly<{
-  readonly patchSha: string;
-  readonly patchWriter: string;
-  readonly writer: string;
-  readonly counter: number;
-  readonly target: DotObservationTarget;
-  readonly intrinsicFinding: UnresolvedDotIntrinsicFinding;
-  readonly witnessedInSet: ConeDotSet | null;
-}>;
-
 type CandidateClaim = Readonly<{
   readonly patchSha: string;
   readonly patchWriter: string;
   readonly writer: string;
   readonly counter: number;
-  readonly target: DotObservationTarget;
+  readonly target: UnresolvedDotClaimTarget;
 }>;
 
 type WitnessFields = Readonly<{
@@ -55,8 +32,6 @@ type WitnessFields = Readonly<{
   readonly unresolvedClaims: readonly UnresolvedDotClaim[];
   readonly pagesRead: number;
 }>;
-
-const BOTH_SETS: readonly ConeDotSet[] = Object.freeze(['node', 'edge']);
 
 /**
  * Immutable witness of exact per-OR-Set historical dot membership backed by
@@ -84,9 +59,19 @@ export default class ExactDotMembershipWitness {
     });
   }
 
+  /** Reconstructs an exact dot-membership witness from persisted unresolved claims (#1501). */
+  static fromPersistedClaims(unresolvedClaims: readonly UnresolvedDotClaim[]): ExactDotMembershipWitness {
+    const sorted = unresolvedClaims.map(requireClaim).sort((left, right) => left.compareTo(right));
+    return new ExactDotMembershipWitness({
+      status: sorted.length === 0 ? 'verified' : 'unresolved',
+      unresolvedClaims: Object.freeze(sorted),
+      pagesRead: 0,
+    });
+  }
+
   /** Verifies all explicit dot observations in `entries` against `ConeDotPage.owners` at `root`. */
   static async fromGenesis(
-    entries: readonly PatchEntry[],
+    entries: readonly PatchWitnessSource[],
     store: ConeRecordStorePort,
     root: ConeRoot,
   ): Promise<ExactDotMembershipWitness> {
@@ -96,7 +81,7 @@ export default class ExactDotMembershipWitness {
 
   /** Re-evaluates prior unresolved claims plus delta `entries` against `root`. */
   async extended(
-    entries: readonly PatchEntry[],
+    entries: readonly PatchWitnessSource[],
     store: ConeRecordStorePort,
     root: ConeRoot,
   ): Promise<ExactDotMembershipWitness> {
@@ -122,7 +107,7 @@ export default class ExactDotMembershipWitness {
     const snapshot = await readDotPages(store, root, keys);
     const unresolved = candidates
       .flatMap((claim) => evaluateClaim(claim, snapshot))
-      .sort(compareClaims);
+      .sort((left, right) => left.compareTo(right));
     return new ExactDotMembershipWitness({
       status: unresolved.length === 0 ? 'verified' : 'unresolved',
       unresolvedClaims: Object.freeze(unresolved),
@@ -137,6 +122,15 @@ function requireRoot(root: ConeRoot): void {
       code: 'E_CONE_RECORD_CORRUPT',
     });
   }
+}
+
+function requireClaim(claim: UnresolvedDotClaim): UnresolvedDotClaim {
+  if (!(claim instanceof UnresolvedDotClaim)) {
+    throw new ConeRecordError('ExactDotMembershipWitness requires UnresolvedDotClaim claims', {
+      code: 'E_CONE_RECORD_CORRUPT',
+    });
+  }
+  return claim;
 }
 
 async function readDotPages(
@@ -157,55 +151,17 @@ async function readDotPages(
   }
 }
 
-function extractClaims(entries: readonly PatchEntry[]): CandidateClaim[] {
-  const claims: CandidateClaim[] = [];
-  for (const entry of entries) {
-    for (const op of entry.patch.ops) {
-      collectOpClaims(claims, entry, op);
-    }
-  }
-  return deduplicateClaims(claims);
-}
-
-function collectOpClaims(claims: CandidateClaim[], entry: PatchEntry, op: PatchOp): void {
-  const extracted = opObservedDots(op);
-  if (extracted === null) {
-    return;
-  }
-  for (const encoded of extracted.dots) {
-    const dot = Dot.decode(encoded);
-    claims.push(Object.freeze({
-      patchSha: entry.sha,
-      patchWriter: entry.patch.writer,
-      writer: dot.writerId,
-      counter: dot.counter,
-      target: extracted.target,
-    }));
-  }
-}
-
-function opObservedDots(
-  op: PatchOp,
-): { readonly dots: readonly string[]; readonly target: DotObservationTarget } | null {
-  if (op instanceof NodeRemove) {
-    return { dots: op.observedDots, target: Object.freeze({ kind: 'set', set: 'node' }) };
-  }
-  if (op instanceof EdgeRemove) {
-    return { dots: op.observedDots, target: Object.freeze({ kind: 'set', set: 'edge' }) };
-  }
-  if (op instanceof ReferenceAttach) {
-    const target: DotObservationTarget = op.parts.owner instanceof NodeRecord
-      ? Object.freeze({ kind: 'set', set: 'node' })
-      : Object.freeze({ kind: 'owner-closure', sets: BOTH_SETS });
-    return { dots: op.observed, target };
-  }
-  return null;
+function extractClaims(entries: readonly PatchWitnessSource[]): CandidateClaim[] {
+  return deduplicateClaims(entries.flatMap((entry) => {
+    const facts = PatchWitnessFacts.from(entry);
+    return facts.observedDots.map((dot) => Object.freeze({ patchSha: facts.sha, patchWriter: facts.writer, ...dot }));
+  }));
 }
 
 function deduplicateClaims(claims: readonly CandidateClaim[]): CandidateClaim[] {
   const byKey = new Map<string, CandidateClaim>();
   for (const claim of claims) {
-    const key = `${claim.patchSha}\0${claim.writer}\0${String(claim.counter)}\0${targetKey(claim.target)}`;
+    const key = `${claim.patchSha}\0${claim.writer}\0${String(claim.counter)}\0${claim.target.key()}`;
     if (!byKey.has(key)) {
       byKey.set(key, claim);
     }
@@ -213,15 +169,11 @@ function deduplicateClaims(claims: readonly CandidateClaim[]): CandidateClaim[] 
   return [...byKey.values()];
 }
 
-function targetKey(target: DotObservationTarget): string {
-  return target.kind === 'set' ? `set:${target.set}` : `closure:${target.sets.join(',')}`;
-}
-
 function requiredDotPageKeys(claims: readonly CandidateClaim[]): ConeRecordKey[] {
   const keys = new Map<string, ConeRecordKey>();
   for (const claim of claims) {
     const pageIndex = ConeDotPage.pageOf(claim.counter);
-    for (const set of setsToQuery(claim.target)) {
+    for (const set of claim.target.pageSets()) {
       const key = ConeRecordKey.forDotPage(set, claim.writer, pageIndex);
       keys.set(key.toString(), key);
     }
@@ -231,28 +183,23 @@ function requiredDotPageKeys(claims: readonly CandidateClaim[]): ConeRecordKey[]
     .map(([, key]) => key);
 }
 
-function setsToQuery(target: DotObservationTarget): readonly ConeDotSet[] {
-  return target.kind === 'set' ? BOTH_SETS : target.sets;
-}
-
 function evaluateClaim(claim: CandidateClaim, snapshot: ConeRecordSnapshot): readonly UnresolvedDotClaim[] {
-  if (claim.target.kind === 'owner-closure') {
-    return evaluateOwnerClosure(claim, claim.target.sets, snapshot);
+  if (claim.target instanceof SetDotObservationTarget) {
+    return evaluateSingleSet(claim, claim.target, snapshot);
   }
-  return evaluateSingleSet(claim, claim.target.set, snapshot);
+  return evaluateOwnerClosure(claim, claim.target.sets, snapshot);
 }
 
 function evaluateSingleSet(
   claim: CandidateClaim,
-  requiredSet: ConeDotSet,
+  target: SetDotObservationTarget,
   snapshot: ConeRecordSnapshot,
 ): readonly UnresolvedDotClaim[] {
-  if (hasHistoricalOwner(snapshot, requiredSet, claim)) {
+  if (hasHistoricalOwner(snapshot, target.set, claim)) {
     return [];
   }
-  const otherSet: ConeDotSet = requiredSet === 'node' ? 'edge' : 'node';
-  const wrongSet = hasHistoricalOwner(snapshot, otherSet, claim);
-  return [unresolvedClaim(claim, wrongSet ? 'wrong-or-set' : 'absent-in-cut', wrongSet ? otherSet : null)];
+  const wrongSet = hasHistoricalOwner(snapshot, target.otherSet(), claim);
+  return [unresolvedClaim(claim, wrongSet ? 'wrong-or-set' : 'absent-in-cut', wrongSet ? target.otherSet() : null)];
 }
 
 function evaluateOwnerClosure(
@@ -271,7 +218,7 @@ function unresolvedClaim(
   intrinsicFinding: UnresolvedDotIntrinsicFinding,
   witnessedInSet: ConeDotSet | null,
 ): UnresolvedDotClaim {
-  return Object.freeze({
+  return new UnresolvedDotClaim({
     patchSha: claim.patchSha,
     patchWriter: claim.patchWriter,
     writer: claim.writer,
@@ -289,16 +236,4 @@ function hasHistoricalOwner(
 ): boolean {
   const pageIndex = ConeDotPage.pageOf(claim.counter);
   return snapshot.dotPage(set, claim.writer, pageIndex).claim(claim.counter).owners.size > 0;
-}
-
-function compareClaims(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
-  return compareClaimIdentity(left, right)
-    || compareStrings(targetKey(left.target), targetKey(right.target))
-    || compareStrings(left.patchSha, right.patchSha);
-}
-
-function compareClaimIdentity(left: UnresolvedDotClaim, right: UnresolvedDotClaim): number {
-  return compareStrings(left.patchWriter, right.patchWriter)
-    || compareStrings(left.writer, right.writer)
-    || (left.counter - right.counter);
 }

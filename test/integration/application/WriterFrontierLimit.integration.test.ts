@@ -65,7 +65,7 @@ describe(`the writer limit through lowering and custody, on ${LIMIT} distinct wr
       positions.set(`seed-${index}`, new ConeWriterPosition(seeds[index] ?? '', 1));
     }
     const frontier = oversizedFrontier ?? new ConeFrontier(positions);
-    return new StoredConeBasis(new ConeBasis(real.basis.root, frontier), storedWith(path, real.revision, frontier));
+    return new StoredConeBasis(new ConeBasis({ root: real.basis.root, frontier, witness: real.basis.witness }), storedWith(path, real.revision, frontier));
   }
 
   beforeAll(async () => {

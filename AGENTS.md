@@ -348,6 +348,27 @@ they do not repeat these rules.
   implementation, routine test corrections, review fixes, verification, and
   the release or cleanup action it names. Escalate only a new material
   decision; do not ask again for a choice that is already recorded.
+- Delegated decision authority does not confer authority to waive, weaken,
+  suspend, or amend governing policy unless that authority is explicitly
+  delegated. These are three different authorities:
+  1. Authority to make decisions within a policy.
+  2. Authority to make exceptions to that policy.
+  3. Authority to amend the policy itself.
+
+  A delegation of the first does not include the other two. This applies to
+  each holder of delegated decision authority, the orchestrating session
+  included. A governing policy is a rule or a gate in this file, in a policy
+  document that this file names, or in a recorded maintainer ruling. When the
+  fast path is an exception to a policy (for example a waived gate, a lowered
+  threshold, or a skipped check), do one of these:
+  1. Make the repair that conforms to the policy.
+  2. Stop and ask the maintainer for the exception by name: the policy, the
+     exception, and its scope.
+
+  The maintainer grants an exception or an amendment, unless the maintainer
+  explicitly delegated that authority by name. The grant is recorded on GitHub. Do not
+  record a ruling that grants one to yourself, and do not treat an offer to
+  record one as a delegation.
 - Before you push for review, run `git fetch origin`. If `origin/main` has
   commits that the branch does not contain, merge it into the branch with a
   merge commit. If `origin/main` is already an ancestor, no merge is needed.
@@ -366,7 +387,9 @@ they do not repeat these rules.
 - A defect found while a PR is under review gets its own issue when it is
   outside the scope that the PR's linked issue declares. If the PR has no
   linked issue, or the issue declares no scope, the PR's diff is the scope.
-  Fix valid review findings inside that scope in the PR. For a defect outside
+  Fix valid review findings inside that scope in the PR. A defect that the PR's
+  change introduces is inside that scope, also when an untouched file shows it
+  (see "Refactor Gates"). For a defect outside
   that scope, open a new issue that links back to the PR review thread, then
   post this comment on the PR and continue the review: "Out of scope. Posted a
   new issue as a follow-up <link>." If a new issue's fix
@@ -424,11 +447,24 @@ they do not repeat these rules.
 - Hexagonal architecture is mandatory. `src/domain/` does not import host APIs or Node-specific globals.
 - Wall clock is banned from `src/domain/`. Time must enter through a port or parameter.
 - Domain bytes are `Uint8Array`; `Buffer` stays in infrastructure adapters.
-- Max file size: 500 LOC (source), 800 LOC (test), 300 LOC (bin/scripts).
+- One class or concept per file; never split a cohesive module into arbitrary `*.part1.ts` / `*.part2.ts` files to satisfy a line count.
 - No sludge. Do not leave helper corridors, fake shape trust, or transitional duplication behind at the end of a slice.
 
 ## Refactor Gates
 
+- The refactor gate applies to touched code and architectural inconsistencies introduced by the change, including those manifested in untouched files. Pre-existing, unrelated debt does not expand the PR's scope.
+  - An inconsistency that the change introduces is inside the PR's scope, also
+    when the file that shows it is not in the diff or in the issue's Scope
+    list. Examples are a caller that now disagrees with a changed contract and
+    a duplicate path that the change leaves behind. Repair it in the PR, and
+    apply the scorecard to it.
+  - Pre-existing, unrelated debt that the work or the review finds gets its
+    own issue ("Scope and review size"). Do not repair it in the PR.
+  - This rule does not change the unit of each check below. The coverage rule
+    counts touched lines. The scorecard counts touched files. A touched
+    quarantined file follows "Quarantine rules".
+  - The gate is governing policy. A waiver of it is an exception, and delegated
+    decision authority does not include it ("Delegated Agents").
 - For any refactor slice, touched code must reach `100%` test coverage before the slice is considered done.
   - A file counts as touched if its diff adds or changes a line that is not an
     import or a comment, or deletes a branch, guard, call, or export that

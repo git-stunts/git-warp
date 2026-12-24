@@ -111,7 +111,10 @@ cleanup() {
     }
   fi
   if [[ "$orchestration_started" == 1 ]]; then
-    "${compose[@]}" down --timeout 10 --rmi local || {
+    down=(down --timeout 10 --rmi local)
+    # GitHub deletes a hosted runner with its job; removing the 3 GB image there took 11 s.
+    if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then down=(down --timeout 10); fi
+    "${compose[@]}" "${down[@]}" || {
       echo 'Failed to clean up Docker test project' >&2
       if [[ "$status" == 0 ]]; then status=1; fi
     }
@@ -220,14 +223,16 @@ ensure_deps_image() {
 }
 
 if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
-  compose=(docker compose --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
+  compose=(docker compose --progress plain --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
   # CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
   compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
   if [[ "${GIT_WARP_DOCKER_GHA_CACHE_WRITE:-0}" == 1 ]]; then
     compose+=(--file "$ROOT/docker/docker-compose.gha-cache-write.yml")
   fi
   orchestration_started=1
-  "${compose[@]}" run --build --detach --no-deps --name "$container" test sleep infinity >/dev/null
+  # `run --build` hides the build steps; a separate build prints each step, CACHED or not (#1227).
+  "${compose[@]}" build test
+  "${compose[@]}" run --detach --no-deps --name "$container" test sleep infinity >/dev/null
   created=1
 else
   deps_hash=$(compute_deps_hash)

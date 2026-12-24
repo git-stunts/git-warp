@@ -58,7 +58,7 @@ export function validatePositiveInteger(value: number, field: string): number {
 
 function throwFactError(field: string, reason: string): never {
   throw new QueryError('Checkpoint basis fact is invalid.', {
-    code: 'E_CHECKPOINT_BASIS_FACT',
+    code: QueryError.E_CHECKPOINT_BASIS_FACT,
     context: { field, reason },
   });
 }

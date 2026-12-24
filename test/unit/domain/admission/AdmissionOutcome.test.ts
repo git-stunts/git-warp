@@ -3,14 +3,11 @@ import { describe, expect, it } from 'vitest';
 import AdmissionEvaluation from '../../../../src/domain/admission/AdmissionEvaluation.ts';
 import AdmissionObstructionReason from '../../../../src/domain/admission/AdmissionObstructionReason.ts';
 import AdmissionRetryDisposition from '../../../../src/domain/admission/AdmissionRetryDisposition.ts';
-import AdmissionRuntimeFailure from '../../../../src/domain/admission/AdmissionRuntimeFailure.ts';
 import AdvancedAdmissionPosture from '../../../../src/domain/admission/AdvancedAdmissionPosture.ts';
-import CompletedAdmissionExecution from '../../../../src/domain/admission/CompletedAdmissionExecution.ts';
 import ConflictAdmission from '../../../../src/domain/admission/ConflictAdmission.ts';
 import ConflictWitness from '../../../../src/domain/admission/ConflictWitness.ts';
 import DerivationWitness from '../../../../src/domain/admission/DerivationWitness.ts';
 import DerivedAdmission from '../../../../src/domain/admission/DerivedAdmission.ts';
-import FailedAdmissionExecution from '../../../../src/domain/admission/FailedAdmissionExecution.ts';
 import ObstructedAdmission from '../../../../src/domain/admission/ObstructedAdmission.ts';
 import ObstructionWitness from '../../../../src/domain/admission/ObstructionWitness.ts';
 import PluralAdmission from '../../../../src/domain/admission/PluralAdmission.ts';
@@ -179,35 +176,6 @@ describe('AdmissionOutcome', () => {
     ];
 
     expect(labels).toEqual(['derived', 'plural', 'conflict', 'obstruction']);
-  });
-
-  it('separates completed causal classifications from runtime failures', () => {
-    const outcomes = [
-      new DerivedAdmission(derivationWitness()),
-      new PluralAdmission(pluralityWitness()),
-      new ConflictAdmission(conflictWitness()),
-      new ObstructedAdmission(obstructionWitness()),
-    ];
-    const completed = outcomes.map((outcome) => new CompletedAdmissionExecution(outcome));
-    const failure = new AdmissionRuntimeFailure('E_ADMISSION_IO', 'history port unavailable');
-    const failed = new FailedAdmissionExecution(failure);
-
-    expect(completed.map((execution) => execution.status)).toEqual([
-      'completed',
-      'completed',
-      'completed',
-      'completed',
-    ]);
-    expect(completed.map((execution) => execution.outcome.kind)).toEqual([
-      'derived',
-      'plural',
-      'conflict',
-      'obstruction',
-    ]);
-    expect(failed.status).toBe('failed');
-    expect(failed.failure).toBe(failure);
-    expect(Object.isFrozen(failure)).toBe(true);
-    expect(Object.isFrozen(failed)).toBe(true);
   });
 
   it('models every retry disposition and validates obstruction families', () => {
@@ -486,23 +454,7 @@ describe('AdmissionOutcome', () => {
     ).toThrow(WarpError);
   });
 
-  it('rejects malformed execution wrappers and value objects', () => {
-    expect(
-      () =>
-        new CompletedAdmissionExecution(
-          // @ts-expect-error runtime guard for JavaScript callers
-          {}
-        )
-    ).toThrow(WarpError);
-    expect(
-      () =>
-        new FailedAdmissionExecution(
-          // @ts-expect-error runtime guard for JavaScript callers
-          {}
-        )
-    ).toThrow(WarpError);
-    expect(() => new AdmissionRuntimeFailure('', 'message')).toThrow(WarpError);
-    expect(() => new AdmissionRuntimeFailure('E_TEST', '')).toThrow(WarpError);
+  it('rejects malformed retry dispositions and obstruction reasons', () => {
     expect(() => new AdmissionRetryDisposition('later')).toThrow(WarpError);
     expect(() => new AdmissionObstructionReason('unknown', 'reason')).toThrow(WarpError);
     expect(() => new AdmissionObstructionReason('law-violation', '')).toThrow(WarpError);

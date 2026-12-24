@@ -30,7 +30,7 @@ function assertMatchPattern(pattern: string | string[]): void {
   const isStringArray = Array.isArray(pattern) && pattern.every((p) => typeof p === 'string');
   if (!isString && !isStringArray) {
     throw new QueryError('match() expects a string pattern or array of string patterns', {
-      code: 'E_QUERY_MATCH_TYPE',
+      code: QueryError.E_QUERY_MATCH_TYPE,
       context: { receivedType: typeof pattern },
     });
   }
@@ -45,7 +45,7 @@ function createPredicate(fn: QueryWhereCandidate): (node: QueryNodeSnapshot) => 
   }
 
   throw new QueryError('where() expects a predicate function or object', {
-    code: 'E_QUERY_WHERE_TYPE',
+    code: QueryError.E_QUERY_WHERE_TYPE,
     context: { receivedType: typeof fn },
   });
 }
@@ -65,7 +65,7 @@ function assertAggregateSpec(spec: AggregateSpec): void {
     spec instanceof ImmutableBytes
   ) {
     throw new QueryError('aggregate() expects an object', {
-      code: 'E_QUERY_AGGREGATE_TYPE',
+      code: QueryError.E_QUERY_AGGREGATE_TYPE,
       context: { receivedType: typeof spec },
     });
   }
@@ -85,7 +85,7 @@ function objectToPredicate(obj: QueryWhereObject): (node: QueryNodeSnapshot) => 
       throw new QueryError(
         'where() object shorthand only accepts primitive property values',
         {
-          code: 'E_QUERY_WHERE_VALUE_TYPE',
+          code: QueryError.E_QUERY_WHERE_VALUE_TYPE,
           context: { key, receivedType: typeof value },
         }
       );
@@ -103,7 +103,7 @@ function assertLabel(label: string | undefined): void {
   if (label === undefined) { return; }
   if (typeof label !== 'string') {
     throw new QueryError('label must be a string', {
-      code: 'E_QUERY_LABEL_TYPE',
+      code: QueryError.E_QUERY_LABEL_TYPE,
       context: { receivedType: typeof label },
     });
   }
@@ -114,7 +114,7 @@ function normalizeDepth(depth: number | [number, number] | undefined): [number, 
   if (typeof depth === 'number') {
     if (!Number.isInteger(depth) || depth < 0) {
       throw new QueryError('depth must be a non-negative integer', {
-        code: 'E_QUERY_DEPTH_TYPE',
+        code: QueryError.E_QUERY_DEPTH_TYPE,
         context: { value: depth },
       });
     }
@@ -124,20 +124,20 @@ function normalizeDepth(depth: number | [number, number] | undefined): [number, 
     const [min, max] = depth;
     if (!Number.isInteger(min) || !Number.isInteger(max) || min < 0 || max < 0) {
       throw new QueryError('depth values must be non-negative integers', {
-        code: 'E_QUERY_DEPTH_TYPE',
+        code: QueryError.E_QUERY_DEPTH_TYPE,
         context: { value: depth },
       });
     }
     if (min > max) {
       throw new QueryError('depth min must be <= max', {
-        code: 'E_QUERY_DEPTH_RANGE',
+        code: QueryError.E_QUERY_DEPTH_RANGE,
         context: { min, max },
       });
     }
     return [min, max];
   }
   throw new QueryError('depth must be a number or [min, max] array', {
-    code: 'E_QUERY_DEPTH_TYPE',
+    code: QueryError.E_QUERY_DEPTH_TYPE,
     context: { receivedType: typeof depth, value: depth },
   });
 }
@@ -195,7 +195,7 @@ export default class QueryBuilder {
   outgoing(label?: string, options?: { depth?: number | [number, number] }): QueryBuilder {
     if (this._aggregate) {
       throw new QueryError('outgoing() cannot be called after aggregate()', {
-        code: 'E_QUERY_AGGREGATE_TERMINAL',
+        code: QueryError.E_QUERY_AGGREGATE_TERMINAL,
       });
     }
     assertLabel(label);
@@ -207,7 +207,7 @@ export default class QueryBuilder {
   incoming(label?: string, options?: { depth?: number | [number, number] }): QueryBuilder {
     if (this._aggregate) {
       throw new QueryError('incoming() cannot be called after aggregate()', {
-        code: 'E_QUERY_AGGREGATE_TERMINAL',
+        code: QueryError.E_QUERY_AGGREGATE_TERMINAL,
       });
     }
     assertLabel(label);
@@ -219,7 +219,7 @@ export default class QueryBuilder {
   select(fields?: string[]): QueryBuilder {
     if (this._aggregate) {
       throw new QueryError('select() cannot be called after aggregate()', {
-        code: 'E_QUERY_AGGREGATE_TERMINAL',
+        code: QueryError.E_QUERY_AGGREGATE_TERMINAL,
       });
     }
     if (fields === undefined) {
@@ -228,7 +228,7 @@ export default class QueryBuilder {
     }
     if (!Array.isArray(fields)) {
       throw new QueryError('select() expects an array of fields', {
-        code: 'E_QUERY_SELECT_TYPE',
+        code: QueryError.E_QUERY_SELECT_TYPE,
         context: { receivedType: typeof fields },
       });
     }
@@ -242,14 +242,14 @@ export default class QueryBuilder {
       const value = spec[key];
       if (value !== undefined && typeof value !== 'string') {
         throw new QueryError(`aggregate() expects ${key} to be a string path`, {
-          code: 'E_QUERY_AGGREGATE_TYPE',
+          code: QueryError.E_QUERY_AGGREGATE_TYPE,
           context: { key, receivedType: typeof value },
         });
       }
     }
     if (spec.count !== undefined && typeof spec.count !== 'boolean') {
       throw new QueryError('aggregate() expects count to be boolean', {
-        code: 'E_QUERY_AGGREGATE_TYPE',
+        code: QueryError.E_QUERY_AGGREGATE_TYPE,
         context: { key: 'count', receivedType: typeof spec.count },
       });
     }

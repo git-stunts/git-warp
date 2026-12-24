@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
-import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngest from '../../../../src/domain/services/cone/ConeIngest.ts';
 import ConeRecordKey from '../../../../src/domain/services/cone/ConeRecordKey.ts';
@@ -11,13 +10,14 @@ import NodeAdd from '../../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../../src/domain/types/ops/NodeRemove.ts';
 import type { PatchOp } from '../../../../src/domain/types/ops/unions.ts';
 import GraphOrdinal from '../../../../src/domain/retained/GraphOrdinal.ts';
-import IdentifierDictionary from '../../../../src/domain/retained/IdentifierDictionary.ts';
-import OrdinalAddressResolver from '../../../../src/domain/retained/OrdinalAddressResolver.ts';
+import IdentifierDictionary from '../../../helpers/retained/IdentifierDictionary.ts';
+import OrdinalAddressResolver from '../../../helpers/retained/OrdinalAddressResolver.ts';
 import OrdinalGeometry from '../../../../src/domain/retained/OrdinalGeometry.ts';
 import RetainedGraphManifest from '../../../../src/domain/retained/RetainedGraphManifest.ts';
-import RetainedGraphManifestReader from '../../../../src/domain/retained/RetainedGraphManifestReader.ts';
+import RetainedGraphManifestReader from '../../../helpers/retained/RetainedGraphManifestReader.ts';
 import InMemoryConeRecordStore, { IN_MEMORY_CONE_LAYOUT } from '../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../helpers/MemoryConeFeed.ts';
+import coneBasisFixture from '../../../helpers/coneBasisFixture.ts';
 
 const LANE = 'events';
 const HEAD = ConeBasisHead.forLane(LANE);
@@ -210,7 +210,7 @@ describe('ordinal stability across successor manifests (#815; case F-2, F-3, F-4
     if (honest === null || other === null) {
       throw new Error('the fixture published no basis');
     }
-    const foreignRoot = new RetainedGraphManifest({ layout: honest.layout, geometry: honest.geometry, basis: new ConeBasis(other.basis.root, honest.basis.frontier) });
+    const foreignRoot = new RetainedGraphManifest({ layout: honest.layout, geometry: honest.geometry, basis: coneBasisFixture(other.basis.root, honest.basis.frontier) });
     expect(foreignRoot.basis.root.equals(honest.basis.root)).toBe(false);
     expect(foreignRoot.commitment.equals(honest.commitment)).toBe(true);
     const address = await new OrdinalAddressResolver(store).resolvePinned(foreignRoot, honest.pin(node('w1', 1)));

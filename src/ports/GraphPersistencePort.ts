@@ -6,7 +6,7 @@ import type {
   NodeInfo,
   PingResult,
 } from './CommitPort.ts';
-import type { ListRefsOptions } from './RefPort.ts';
+import type { ListRefsOptions, RefTargetsOptions } from './RefPort.ts';
 
 /**
  * Abstract port for graph persistence operations.
@@ -36,6 +36,9 @@ export default abstract class GraphPersistencePort {
 
   /** Gets full commit metadata for a node. */
   abstract getNodeInfo(_sha: string): Promise<NodeInfo>;
+
+  /** Gets the metadata of every commit named, from one read; rejects when any id cannot be answered (#1228). */
+  abstract getNodeInfos(_shas: readonly string[]): Promise<ReadonlyMap<string, NodeInfo>>;
 
   /** Returns raw git log output for a ref. */
   abstract logNodes(_options: LogNodesOptions): Promise<string>;
@@ -68,6 +71,9 @@ export default abstract class GraphPersistencePort {
    * When `limit` is omitted or 0, all matching refs are returned.
    */
   abstract listRefs(_prefix: string, _options?: ListRefsOptions): Promise<string[]>;
+
+  /** Reads every ref under a prefix with the OID it points to, as one listing: ref name → OID (#1228). */
+  abstract readRefTargets(_prefix: string, _options?: RefTargetsOptions): Promise<ReadonlyMap<string, string>>;
 
   /**
    * Atomically updates a ref using compare-and-swap semantics.

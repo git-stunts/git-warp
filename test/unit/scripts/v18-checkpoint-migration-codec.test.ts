@@ -22,4 +22,17 @@ describe('v18 checkpoint migration codec', () => {
       'exceeds migration limit 64',
     );
   });
+
+  it('keeps its code and the validator reason for a structure-bound refusal', () => {
+    // 200 nested one-element arrays around an empty array: 201 bytes, far below maxBytes.
+    const nested = new Uint8Array(201).fill(0x81);
+    nested[200] = 0x80;
+
+    expect(() => new V18CheckpointMigrationCodec().decode(nested)).toThrow(
+      expect.objectContaining({
+        code: 'E_V18_CHECKPOINT_CBOR_BOUNDS',
+        context: { reason: 'nesting depth exceeds the configured maximum' },
+      }),
+    );
+  });
 });

@@ -72,7 +72,7 @@ export default class OpRecord {
     if (!(target instanceof ConflictTarget)) {
       throw new StrandError(
         `${CTX}: target must be a ConflictTarget instance`,
-        { code: 'E_OP_RECORD_INVALID_TARGET' },
+        { code: StrandError.E_OP_RECORD_INVALID_TARGET },
       );
     }
     this.target = target;
