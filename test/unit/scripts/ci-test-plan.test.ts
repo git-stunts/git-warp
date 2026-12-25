@@ -14,7 +14,42 @@ const SOURCES: readonly UnitTestSource[] = Object.freeze([
 describe('CiTestPlan', () => {
   it('runs everything for an event that is not a pull request', () => {
     expect(CiTestPlan.full().mode).toBe('full');
-    expect(CiTestPlan.full().toOutputLines()).toEqual(['mode=full', 'unit_tests=']);
+    expect(CiTestPlan.full().needsWesley).toBe(true);
+    expect(CiTestPlan.full().needsDockerSmoke).toBe(true);
+    expect(CiTestPlan.full().toOutputLines()).toEqual([
+      'mode=full',
+      'unit_tests=',
+      'needs_wesley=true',
+      'needs_docker_smoke=true',
+    ]);
+  });
+
+  it('skips Wesley and Docker smoke surfaces on docs-only and pure-test PRs', () => {
+    const docs = CiTestPlan.fromChangedPaths(['docs/topics/sync.md'], SOURCES);
+    expect(docs.needsWesley).toBe(false);
+    expect(docs.needsDockerSmoke).toBe(false);
+
+    const testOnly = CiTestPlan.fromChangedPaths(['test/unit/domain/reducer.test.ts'], SOURCES);
+    expect(testOnly.mode).toBe('full');
+    expect(testOnly.needsWesley).toBe(false);
+    expect(testOnly.needsDockerSmoke).toBe(false);
+  });
+
+  it('enables Wesley and Docker smoke gates when relevant surfaces change', () => {
+    const srcChange = CiTestPlan.fromChangedPaths(['src/domain/services/JoinReducer.ts'], SOURCES);
+    expect(srcChange.needsWesley).toBe(false);
+    expect(srcChange.needsDockerSmoke).toBe(true);
+
+    const schemaChange = CiTestPlan.fromChangedPaths(['schema/vocabulary.graphql'], SOURCES);
+    expect(schemaChange.needsWesley).toBe(true);
+
+    const lockChange = CiTestPlan.fromChangedPaths(['package-lock.json'], SOURCES);
+    expect(lockChange.needsWesley).toBe(true);
+    expect(lockChange.needsDockerSmoke).toBe(true);
+
+    const workflowChange = CiTestPlan.fromChangedPaths(['.github/workflows/ci.yml'], SOURCES);
+    expect(workflowChange.needsWesley).toBe(true);
+    expect(workflowChange.needsDockerSmoke).toBe(true);
   });
 
   it('runs only the unit tests that read a changed document', () => {
