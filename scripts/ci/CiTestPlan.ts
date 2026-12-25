@@ -12,6 +12,8 @@ const MARKDOWN_SUFFIX = '.md';
 const TEST_ROOT = 'test/';
 const QUOTES = Object.freeze(["'", '"', '`']);
 const MARKDOWN_GLOB_PATTERN = /(?:\*|['"`])\.md['"`]/u;
+const WESLEY_PATH_PATTERN = /(?:schema|wesley|sdk|vocabulary|capabilit|v19|package\.json|package-lock\.json|tsconfig|index\.js|index\.d\.ts|\.github\/workflows\/|scripts\/ci\/)/u;
+const DOCKER_SMOKE_PATH_PATTERN = /(?:^docker\/|Dockerfile|scripts\/smoke-|scripts\/SmokeTest|scripts\/run-in-docker\.sh|^src\/|^bin\/|package\.json|package-lock\.json|index\.js|index\.d\.ts|\.github\/workflows\/|scripts\/ci\/)/u;
 
 /**
  * Plans the CI test jobs from the paths a change touches.
@@ -24,19 +26,29 @@ const MARKDOWN_GLOB_PATTERN = /(?:\*|['"`])\.md['"`]/u;
  * helper that runs a recipe from it, for example) gets mode `full`, and so does any other
  * path, an unknown one, or an empty change. The plan never narrows when a path is added.
  */
+type SurfaceFlags = { readonly needsWesley: boolean; readonly needsDockerSmoke: boolean };
+
 export default class CiTestPlan {
   readonly mode: CiTestMode;
   readonly unitTests: readonly string[];
+  readonly needsWesley: boolean;
+  readonly needsDockerSmoke: boolean;
 
-  private constructor(mode: CiTestMode, unitTests: readonly string[]) {
+  private constructor(
+    mode: CiTestMode,
+    unitTests: readonly string[],
+    surfaces: SurfaceFlags,
+  ) {
     this.mode = mode;
     this.unitTests = Object.freeze([...unitTests]);
+    this.needsWesley = surfaces.needsWesley;
+    this.needsDockerSmoke = surfaces.needsDockerSmoke;
     Object.freeze(this);
   }
 
   /** The plan for an event that always runs everything (push, tag, merge queue). */
   static full(): CiTestPlan {
-    return new CiTestPlan('full', []);
+    return new CiTestPlan('full', [], { needsWesley: true, needsDockerSmoke: true });
   }
 
   /**
@@ -50,17 +62,24 @@ export default class CiTestPlan {
     otherTestSources: readonly UnitTestSource[] = [],
   ): CiTestPlan {
     const changed = paths.filter((path) => path.length > 0);
-    if (changed.length === 0 || !changed.every((path) => CiTestPlan.isDocument(path))) {
+    if (changed.length === 0) {
       return CiTestPlan.full();
     }
+    const surfaces: SurfaceFlags = {
+      needsWesley: changed.some((path) => WESLEY_PATH_PATTERN.test(path)),
+      needsDockerSmoke: changed.some((path) => DOCKER_SMOKE_PATH_PATTERN.test(path)),
+    };
+    if (!changed.every((path) => CiTestPlan.isDocument(path))) {
+      return new CiTestPlan('full', [], surfaces);
+    }
     if (otherTestSources.some((source) => CiTestPlan.readsAnyDocument(source.text, changed))) {
-      return CiTestPlan.full();
+      return new CiTestPlan('full', [], surfaces);
     }
     const selected = unitTestSources
       .filter((source) => CiTestPlan.readsAnyDocument(source.text, changed))
       .map((source) => source.path)
       .sort();
-    return new CiTestPlan('docs', selected);
+    return new CiTestPlan('docs', selected, { needsWesley: false, needsDockerSmoke: false });
   }
 
   /** Whether `path` is a document that no runtime code reads. */
@@ -73,7 +92,12 @@ export default class CiTestPlan {
 
   /** The `GITHUB_OUTPUT` lines for this plan. */
   toOutputLines(): readonly string[] {
-    return [`mode=${this.mode}`, `unit_tests=${this.unitTests.join(' ')}`];
+    return [
+      `mode=${this.mode}`,
+      `unit_tests=${this.unitTests.join(' ')}`,
+      `needs_wesley=${String(this.needsWesley)}`,
+      `needs_docker_smoke=${String(this.needsDockerSmoke)}`,
+    ];
   }
 
   private static readsAnyDocument(text: string, documents: readonly string[]): boolean {

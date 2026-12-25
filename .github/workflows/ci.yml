@@ -35,6 +35,8 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       unit_tests: ${{ steps.plan.outputs.unit_tests }}
+      needs_wesley: ${{ steps.plan.outputs.needs_wesley }}
+      needs_docker_smoke: ${{ steps.plan.outputs.needs_docker_smoke }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -105,6 +107,12 @@ jobs:
       - name: 'Gate 4c: Anti-sludge shell checks (junk-drawer filenames)'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint:sludge
+      - name: 'Gate 4d: Cache pip for semgrep'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: pip-semgrep-${{ runner.os }}-${{ runner.arch }}
       - name: 'Gate 4d: Install semgrep'
         id: semgrep
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -204,14 +212,20 @@ jobs:
   # If a job fails with a cache backend error, the runner image no longer has
   # the containerd image store: remove `driver: docker` to go back.
   type-firewall-docker:
+    needs: changes
     runs-on: ubuntu-latest
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
+      - name: Report skipped surfaces
+        if: ${{ needs.changes.outputs.needs_wesley != 'true' && needs.changes.outputs.needs_docker_smoke != 'true' }}
+        run: echo "Skipping Wesley and Docker smoke gates (no schema/SDK/src/docker/packaging changes in PR)."
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        if: ${{ needs.changes.outputs.needs_wesley == 'true' || needs.changes.outputs.needs_docker_smoke == 'true' }}
         with:
           persist-credentials: false
       - name: Set up Docker Buildx
+        if: ${{ needs.changes.outputs.needs_docker_smoke == 'true' }}
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           cleanup: false
@@ -219,40 +233,50 @@ jobs:
           # No pull request run can test that write, so it keeps the container builder.
           driver: ${{ github.ref == 'refs/heads/main' && 'docker-container' || 'docker' }}
       - name: Expose the Actions cache to Docker builds
+        if: ${{ needs.changes.outputs.needs_docker_smoke == 'true' }}
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Use Node.js
+        if: ${{ needs.changes.outputs.needs_wesley == 'true' || needs.changes.outputs.needs_docker_smoke == 'true' }}
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
           node-version: '22'
           cache: 'npm'
       - name: Install dependencies
         id: install
+        if: ${{ needs.changes.outputs.needs_wesley == 'true' || needs.changes.outputs.needs_docker_smoke == 'true' }}
         run: npm ci
+      - name: 'Gate 5a: Cache pinned Wesley generator binary'
+        id: wesley_cache
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.changes.outputs.needs_wesley == 'true' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wesley
+          key: wesley-cli-0.3.0-alpha.1-${{ runner.os }}-${{ runner.arch }}
       - name: 'Gate 5a: Install pinned Wesley generator'
         id: wesley
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.changes.outputs.needs_wesley == 'true' && steps.wesley_cache.outputs.cache-hit != 'true' }}
         run: >-
           cargo install
           wesley-cli
           --version 0.3.0-alpha.1
           --locked
       - name: 'Gate 5b: Wesley vocabulary IR drift'
-        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.changes.outputs.needs_wesley == 'true' && (steps.wesley_cache.outputs.cache-hit == 'true' || steps.wesley.outcome == 'success') }}
         run: npm run check:vocabulary-ir
       - name: 'Gate 5c: v19 capability artifact drift'
-        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.changes.outputs.needs_wesley == 'true' && (steps.wesley_cache.outputs.cache-hit == 'true' || steps.wesley.outcome == 'success') }}
         run: npm run check:capabilities
       - name: 'Gate 5d: Generated SDK source and reference drift'
-        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.changes.outputs.needs_wesley == 'true' && (steps.wesley_cache.outputs.cache-hit == 'true' || steps.wesley.outcome == 'success') }}
         run: npm run check:sdk-fixture
       - name: 'Gate 5e: Packed generated SDK with disposable real Git'
-        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.changes.outputs.needs_wesley == 'true' && (steps.wesley_cache.outputs.cache-hit == 'true' || steps.wesley.outcome == 'success') }}
         run: npm run test:sdk-fixture
       - name: 'Gate 5f: All twelve v19 acceptance gates'
-        if: ${{ !cancelled() && steps.wesley.outcome == 'success' }}
+        if: ${{ !cancelled() && needs.changes.outputs.needs_wesley == 'true' && (steps.wesley_cache.outputs.cache-hit == 'true' || steps.wesley.outcome == 'success') }}
         run: npm run test:v19-acceptance
       - name: Installed-package public API and attachment consumer gate
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && needs.changes.outputs.needs_docker_smoke == 'true' }}
         env:
           GIT_WARP_DOCKER_GHA_CACHE_WRITE: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
         run: |
