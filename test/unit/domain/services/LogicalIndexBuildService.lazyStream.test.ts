@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EdgeShard } from '../../../../src/domain/artifacts/EdgeShard.ts';
 import type { IndexShard } from '../../../../src/domain/artifacts/IndexShard.ts';
+import { MetaShard } from '../../../../src/domain/artifacts/MetaShard.ts';
 import { PropertyShard } from '../../../../src/domain/artifacts/PropertyShard.ts';
 import { ReceiptShard } from '../../../../src/domain/artifacts/ReceiptShard.ts';
 import LogicalBitmapIndexBuilder from '../../../../src/domain/services/index/LogicalBitmapIndexBuilder.ts';
@@ -167,5 +168,15 @@ describe('LogicalIndexBuildService.buildStream output', () => {
     expect([...streamed.filter((shard) => !isProperty(shard)), ...streamed.filter(isProperty)]).toEqual(built.shards);
     expect(streamed.filter((shard) => shard instanceof ReceiptShard)).toEqual([receipt]);
     expect(receipt).toEqual(built.receipt);
+  });
+
+  it('counts only the shards that it emits when an earlier build left an empty meta shard', async () => {
+    const existingMeta = { ee: { nodeToGlobal: [], nextLocalId: 0 } };
+
+    const { stream, receipt } = new LogicalIndexBuildService().buildStream(ringState(), { existingMeta });
+    const metaShards = (await stream.collect()).filter((shard) => shard instanceof MetaShard);
+
+    expect(metaShards.map(nameOf)).toEqual(['MetaShard:aa', 'MetaShard:bb', 'MetaShard:cc', 'MetaShard:dd']);
+    expect(receipt.shardCount).toBe(metaShards.length);
   });
 });
