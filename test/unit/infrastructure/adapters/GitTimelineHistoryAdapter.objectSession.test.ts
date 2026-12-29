@@ -13,6 +13,7 @@ import {
   refTargetListingArgs,
 } from '../../../../src/infrastructure/adapters/GitRefTargetListing.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import { MAX_REF_LISTING_ENTRIES } from '../../../../src/ports/ConePatchFeedPort.ts';
 import OperationPolicyPort, { type OperationPolicyExecuteOptions } from '../../../../src/ports/OperationPolicyPort.ts';
 
 class RecordingPolicy extends OperationPolicyPort {
@@ -99,6 +100,13 @@ describe('ref target listing', () => {
     const oid = 'a'.repeat(40);
     expect(parseRefTargetListing(`${oid} refs/x\n\n${'b'.repeat(64)} refs/y\n`, 'refs/')).toEqual(new Map([['refs/x', oid], ['refs/y', 'b'.repeat(64)]]));
     expect(() => parseRefTargetListing('refs/x', 'refs/')).toThrow(expect.objectContaining({ code: E_REF_LISTING_MALFORMED }));
+  });
+
+  it('accepts a cap up to the ref listing limit and refuses one above it (#1500)', () => {
+    expect(refTargetListingArgs('refs/x/', MAX_REF_LISTING_ENTRIES)).toContain(`--count=${String(MAX_REF_LISTING_ENTRIES)}`);
+    for (const invalid of [MAX_REF_LISTING_ENTRIES + 1, Number.MAX_SAFE_INTEGER]) {
+      expect(() => refTargetListingArgs('refs/x/', invalid)).toThrow(AdapterValidationError);
+    }
   });
 });
 
