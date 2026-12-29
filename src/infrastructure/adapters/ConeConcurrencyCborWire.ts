@@ -1,4 +1,5 @@
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
+import WarpError from '../../domain/errors/WarpError.ts';
 import ConeConcurrency, { type ConeConcurrencySets } from '../../domain/services/cone/ConeConcurrency.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import ConeConcurrentSet, { type ConeConcurrentMember } from '../../domain/services/cone/ConeConcurrentSet.ts';
@@ -47,8 +48,24 @@ export function decodeConcurrency(wire: unknown, codec: CodecPort): ConeConcurre
   }
   return new ConeConcurrency({
     hint: { racedKeys: requireArray(fields['k']).map(requireString), lifecycleRaced: requireBoolean(fields['l']) },
-    load: () => decodeSets(codec.decode<unknown>(bytes)),
+    load: () => loadSets(bytes, codec),
   });
+}
+
+/**
+ * Loads the deferred sets. This runs after the record store has decoded the record, so it names the
+ * damage itself: sets that do not decode are a corrupt cone record, not corrupt patch history
+ * (#1111). A defect stays a defect.
+ */
+function loadSets(bytes: Uint8Array, codec: CodecPort): ConeConcurrencySets {
+  try {
+    return decodeSets(codec.decode<unknown>(bytes));
+  } catch (error) {
+    if (error instanceof WarpError && !(error instanceof ConeRecordError)) {
+      throw corrupt();
+    }
+    throw error;
+  }
 }
 
 /** Decodes stored sets, validating by hand. */

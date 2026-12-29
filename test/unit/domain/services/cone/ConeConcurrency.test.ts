@@ -216,6 +216,14 @@ describe('cone concurrency fold (#1039)', () => {
         expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }),
       );
     }
+    const badEvent = codec.encode({ ...good, l: { ...good.l, m: [[[0, 'alice', 'a'.repeat(40), 0], true, 'edit']] } });
+    for (const bytes of [new Uint8Array([0x1c, 0x1c]), new Uint8Array(), badEvent]) {
+      const record = records.decode(codec.encode({ ...wire, conc: { k: [], l: false, b: bytes } }));
+      // A write must not take this damage to a derived record for corrupt patch history (#1111).
+      expect(() => (record instanceof ConeNodeRecord ? record.concurrency.lifecycle : null)).toThrowError(
+        expect.objectContaining({ name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT' }),
+      );
+    }
     for (const conc of [{ k: [], l: false, b: 'not bytes' }, { k: [1], l: false, b: codec.encode(good) }, { k: [], l: 'no', b: codec.encode(good) }]) {
       expect(() => records.decode(codec.encode({ ...wire, conc }))).toThrowError(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
     }
