@@ -208,6 +208,38 @@ async function openRetained(): Promise<{
   return { ...folded, stored };
 }
 
+/** Both orders of one marked and one unmarked retained basis, oldest first. */
+const RETAINED_ORDERS: readonly { readonly order: string; readonly marks: readonly ConeOwnedReferenceMark[] }[] = [
+  { order: 'unmarked then marked', marks: [ConeOwnedReferenceMark.NONE, ConeOwnedReferenceMark.HELD] },
+  { order: 'marked then unmarked', marks: [ConeOwnedReferenceMark.HELD, ConeOwnedReferenceMark.NONE] },
+];
+
+/**
+ * A store that retains two bases of LANE with `marks`, oldest first: the lane's
+ * own basis, which holds an owned attach, and the basis a strand was forked
+ * from before that attach. Both captures share the lane's one retained list.
+ */
+async function openRetainedBoth(marks: readonly ConeOwnedReferenceMark[]): Promise<{
+  readonly store: InMemoryConeRecordStore;
+  readonly feed: MemoryConeFeed;
+  readonly marked: StoredConeBasis;
+}> {
+  const { store, feed, basis } = await openFolded();
+  const lane = cone(store, feed, OPEN_ADMISSION);
+  const baseFrontier = new Map([['seed', basis.writerHeads().get('seed') ?? '']]);
+  const strandBase = ConeLaneBasis.ofStrandBase({ store, feed, lane: LANE, strandId: 'a'.repeat(64), baseFrontier });
+  for (const mark of marks) {
+    await (mark.holdsOwnedFacts ? lane : strandBase).capture();
+  }
+  const retained = await store.readRetainedBases(LANE);
+  expect(retained.map((stored) => stored.basis.ownedReferences)).toEqual(marks);
+  const marked = retained.find((stored) => stored.basis.ownedReferences.holdsOwnedFacts);
+  if (marked === undefined) {
+    throw new Error('expected a marked retained basis');
+  }
+  return { store, feed, marked };
+}
+
 /** The name the readers give the retained basis `stored` of LANE. */
 function retainedName(stored: StoredConeBasis): string {
   return `retained cone basis ${stored.revision} of ${buildConeRetainedRef(LANE)}`;
@@ -234,26 +266,22 @@ describe('retained-basis readers and the owned-reference mark (#1352)', () => {
     expect(store.recordReads).toBe(readsBefore);
   });
 
-  it('refuses the whole listing when a later retained basis is marked, and names that basis', async () => {
-    const store = new InMemoryConeRecordStore();
-    const feed = new MemoryConeFeed(LANE);
-    const seed = writer('seed', WarpState.empty()).addNode(ITEM).addNode(OTHER);
-    feed.append('seed', [...seed.build().ops]);
-    await cone(store, feed, OPEN_ADMISSION).capture();
-    const base = apply(WarpState.empty(), written(seed));
-    feed.append('mallory', [...writer('mallory', base).attachReference(node(ITEM), SLOT_NAME, owned('team/child')).build().ops]);
-    await cone(store, feed, OPEN_ADMISSION).capture();
-    const [unmarked, marked] = await store.readRetainedBases(LANE);
-    if (unmarked === undefined || marked === undefined) {
-      throw new Error('expected the open cone to retain both bases');
-    }
-    expect(unmarked.basis.ownedReferences).toBe(ConeOwnedReferenceMark.NONE);
-    expect(marked.basis.ownedReferences).toBe(ConeOwnedReferenceMark.HELD);
+  it.each(RETAINED_ORDERS)('refuses the whole listing over $order retained bases while closed, and names the marked one', async ({ marks }) => {
+    const { store, feed, marked } = await openRetainedBoth(marks);
 
     const listed = await cone(store, feed).retainedBases();
 
     expect(listed).toBeInstanceOf(ConeOwnedReferenceObstruction);
     expect(listed instanceof ConeOwnedReferenceObstruction ? listed.describe() : null).toContain(retainedName(marked));
+  });
+
+  it.each(RETAINED_ORDERS)('refuses every manifest over $order retained bases while closed, and names the marked one', async ({ marks }) => {
+    const { store, marked } = await openRetainedBoth(marks);
+
+    await expect(new RetainedGraphManifestReader({ store }).retained(LANE)).rejects.toMatchObject({
+      code: ADMISSION_CLOSED,
+      message: expect.stringContaining(retainedName(marked)),
+    });
   });
 
   it('lists a marked retained basis for an open cone', async () => {
