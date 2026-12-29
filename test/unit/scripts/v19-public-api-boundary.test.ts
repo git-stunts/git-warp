@@ -37,6 +37,7 @@ const ROOT_VALUE_EXPORTS = [
   'RefusedObservationReceipt',
   'ReplicaIdentity',
   'RetainedWriteReceipt',
+  'RetentionStoreOpenError',
   'Runtime',
   'TraversalAperture',
   'TraversalDirection',

@@ -1,10 +1,12 @@
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitRepositoryLockedError } from '@git-stunts/plumbing/errors';
 import { intent } from '../../../advanced.ts';
-import { WarpWriteGrant, WriteHistoryCorruptError, WriteHistoryUnavailableError, type Warp } from '../../../index.ts';
+import { RetentionStoreOpenError, WarpWriteGrant, WriteHistoryCorruptError, WriteHistoryUnavailableError, type Warp } from '../../../index.ts';
 import OperationPolicyExhaustedError from '../../../src/domain/errors/OperationPolicyExhaustedError.ts';
 import WriteAttemptJournalUnavailableError from '../../../src/domain/errors/WriteAttemptJournalUnavailableError.ts';
-import { buildWriterRef, buildWritersPrefix } from '../../../src/domain/utils/RefLayout.ts';
+import { buildAllocationFloorRef, buildWriterRef, buildWritersPrefix } from '../../../src/domain/utils/RefLayout.ts';
 import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import GitWriteAttemptJournalAdapter from '../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import { GRAPH, TestAccess, attemptRefs, disposeWarpFixtures, git, open, repository, retained, tip, unpublished } from '../../helpers/WarpWriteFixture.ts';
@@ -116,5 +118,78 @@ describe('execute() rejections a caller identifies from the package root (#1111)
     expect(finalize).toHaveBeenCalledTimes(1);
     expect(receipt.cause).toBe('authority-changed');
     expect(tip(path, 'bob')).toBeNull();
+  });
+});
+
+/** The ref of the retention ledger, which is the same for this graph in every repository. */
+async function ledgerRef(): Promise<string> {
+  return git(await seeded(), ['for-each-ref', '--format=%(refname)', 'refs/cas/reservations/']);
+}
+
+/** Holds the lock of `ref` as a running Git process does, and answers how to release it. */
+function heldLock(path: string, ref: string): () => void {
+  const lock = join(path, '.git', `${ref}.lock`);
+  mkdirSync(dirname(lock), { recursive: true });
+  writeFileSync(lock, '');
+  return () => {
+    expect(existsSync(lock)).toBe(true);
+    unlinkSync(lock);
+  };
+}
+
+/*
+ * No spy and no injected failure: Git or the retention store itself fails on what each test did to
+ * the repository. The real fault of the corruption class, a writer ref that names the patch of
+ * another writer, is in the first test above.
+ */
+describe('execute() rejections from a real fault in the repository (#1111)', () => {
+  it('rejects with WriteHistoryUnavailableError while a lock stops the runtime host of the writer, then writes once it clears', async () => {
+    const path = await seeded();
+    const warp = await open(path);
+    retained(await warp.as('alice').execute(intent.node.add({ subject: 'the write path is open' })));
+    const floor = buildAllocationFloorRef(GRAPH, 'bob');
+    const release = heldLock(path, floor);
+
+    const rejection = await rejectionOf(warp);
+    release();
+
+    expect(rejection).toBeInstanceOf(WriteHistoryUnavailableError);
+    expect(rejection).not.toBeInstanceOf(WriteHistoryCorruptError);
+    expect(rejection).toMatchObject({ code: 'E_WRITE_HISTORY_UNAVAILABLE', cause: { details: { stderr: expect.stringContaining(`${floor}.lock`) } } });
+    expect(tip(path, 'bob')).toBeNull();
+    expect(attemptRefs(path)).toEqual([]);
+    retained(await warp.as('bob').execute(intent.node.add({ subject: 'y' })));
+  });
+
+  it('rejects every retry with RetentionStoreOpenError when the graph keeps another retention capacity', async () => {
+    const path = await repository();
+    const other = await open(path, { limit: 3 });
+    retained(await other.as('alice').execute(intent.node.add({ subject: 'x' })));
+    await other.close();
+    const warp = await open(path);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const rejection = await rejectionOf(warp);
+      expect(rejection).toBeInstanceOf(RetentionStoreOpenError);
+      expect(rejection).toMatchObject({ code: 'E_WARP_RETENTION_OPEN', refusal: 'policy-mismatch' });
+    }
+    expect(tip(path, 'bob')).toBeNull();
+  });
+
+  it('rejects with RetentionStoreOpenError while a lock holds the retention ledger, then writes once it clears', async () => {
+    const ledger = await ledgerRef();
+    const path = await repository();
+    const warp = await open(path);
+    const release = heldLock(path, ledger);
+
+    const rejection = await rejectionOf(warp);
+    release();
+
+    expect(rejection).toBeInstanceOf(RetentionStoreOpenError);
+    expect(rejection).not.toBeInstanceOf(WriteHistoryUnavailableError);
+    expect(rejection).toMatchObject({ code: 'E_WARP_RETENTION_OPEN', refusal: null });
+    expect(rejection?.cause).toMatchObject({ message: expect.stringContaining(`${ledger}.lock`) });
+    expect(tip(path, 'bob')).toBeNull();
+    retained(await warp.as('bob').execute(intent.node.add({ subject: 'y' })));
   });
 });
