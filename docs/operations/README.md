@@ -284,7 +284,10 @@ Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares re
 
 `E_CONE_RECORD_CORRUPT` is not a finding about the patch history. The cone is clone-local, and git-warp derives it from the writer chains. The code covers each stored part of the cone: a record, the frontier and the witness. If the damage is in the cone head of the lane, delete the ref `refs/warp/<graph>/cone/head` and keep the writer refs. The next write then rebuilds the cone from the writer chains.
 
-There is one exception to the last row. The first granted call also opens the write path, and a lock that it meets there outside the retention store rejects with an error that the package does not export. Nothing was published, and you can call again. [Garbage collection](#garbage-collection) describes these rejections.
+There are two exceptions to the last row. In both, `execute` rejects with an error that the package does not export, and nothing was published:
+
+- The first granted call also opens the write path. If it meets a lock there outside the retention store, you can call again. [Garbage collection](#garbage-collection) describes these rejections.
+- With replica isolation, each granted write first finds the replica identity of this clone. That step reads refs and the files in `$GIT_DIR/warp/`. If a held lock or a file permission stops it, correct that cause, then call again. A file there that it cannot read or use gives the code `E_REPLICA_ID_STORAGE`. If the file holds an invalid value, a retry gives the same result: report it.
 
 An attempt journal that is not available does not reject. If it is not available for the initial save of the attempt, the result is an `UnpublishedWriteReceipt` with the cause `attempt-journal-unavailable`. Only that save gives this cause. If the journal cannot keep the final outcome after a retained publication, the receipt stays a `RetainedWriteReceipt` and the attempt stays pending. A later recovery sweep or `reconcile` finalizes it.
 
