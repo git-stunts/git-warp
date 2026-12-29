@@ -1,6 +1,7 @@
 import DerivedBasisRebuildRequiredError from '../../domain/errors/DerivedBasisRebuildRequiredError.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import type MaterializationRoot from '../../domain/materialization/MaterializationRoot.ts';
+import MessageCodecError from '../../domain/errors/MessageCodecError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
 import type BundleHandle from '../../domain/storage/BundleHandle.ts';
 import {
@@ -16,6 +17,30 @@ export function retainedRootHandle(
   root: MaterializationRoot,
 ): BundleHandle | null {
   return root.status === 'retained' ? root.handle : null;
+}
+
+/**
+ * Decodes the message of a checkpoint commit. A commit that is not a checkpoint, or lacks its
+ * trailers, is refused as checkpoint storage this build cannot read: a checkpoint is derived, so
+ * a bare codec error would read as corrupt patch history (#1111). A defect stays a defect.
+ */
+export function decodedCheckpoint(
+  checkpointSha: string,
+  codec: Pick<CommitMessageCodecPort, 'decodeCheckpoint'>,
+  message: string,
+): ReturnType<CommitMessageCodecPort['decodeCheckpoint']> {
+  try {
+    return codec.decodeCheckpoint(message);
+  } catch (error) {
+    if (error instanceof MessageCodecError) {
+      throw new PersistenceError(
+        `Checkpoint ${checkpointSha} does not decode as a checkpoint: ${error.message}`,
+        'E_CHECKPOINT_UNSUPPORTED_STORAGE',
+        { cause: error, context: { checkpointSha } },
+      );
+    }
+    throw error;
+  }
 }
 
 export function requireCurrentCheckpointBundle(

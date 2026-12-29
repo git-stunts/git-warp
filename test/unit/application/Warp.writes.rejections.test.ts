@@ -6,10 +6,10 @@ import { intent } from '../../../advanced.ts';
 import { RetentionStoreOpenError, WarpWriteGrant, WriteHistoryCorruptError, WriteHistoryUnavailableError, type Warp } from '../../../index.ts';
 import OperationPolicyExhaustedError from '../../../src/domain/errors/OperationPolicyExhaustedError.ts';
 import WriteAttemptJournalUnavailableError from '../../../src/domain/errors/WriteAttemptJournalUnavailableError.ts';
-import { buildAllocationFloorRef, buildWriterRef, buildWritersPrefix } from '../../../src/domain/utils/RefLayout.ts';
+import { buildAllocationFloorRef, buildCheckpointRef, buildWriterRef, buildWritersPrefix } from '../../../src/domain/utils/RefLayout.ts';
 import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import GitWriteAttemptJournalAdapter from '../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
-import { GRAPH, TestAccess, attemptRefs, disposeWarpFixtures, git, open, repository, retained, tip, unpublished } from '../../helpers/WarpWriteFixture.ts';
+import { GRAPH, TestAccess, attemptRefs, checkpointed, disposeWarpFixtures, git, materialized, open, repository, retained, tip, unpublished } from '../../helpers/WarpWriteFixture.ts';
 
 /*
  * #1111: a caller tells a corruption rejection of `execute()` from a possibly transient one with
@@ -183,6 +183,38 @@ describe('execute() rejections from a real fault in the repository (#1111)', () 
     expect(tip(path, 'alice')).toBe(history);
     expect(git(path, ['rev-parse', floor])).toBe(damaged);
     retained(await warp.as('bob').execute(intent.node.add({ subject: 'y' })));
+  });
+
+  it.each([
+    ['is not a checkpoint', ['-m', 'not a checkpoint']],
+    ['lacks its trailers', ['-m', 'warp:checkpoint', '-m', 'eg-kind: checkpoint']],
+  ])('does not call a checkpoint that %s corrupt patch history, and writes again without that checkpoint', async (_name, message) => {
+    const path = await seeded();
+    await checkpointed(path);
+    const checkpoint = buildCheckpointRef(GRAPH);
+    const damaged = git(path, ['commit-tree', git(path, ['rev-parse', `${checkpoint}^{tree}`]), ...message]);
+    git(path, ['update-ref', checkpoint, damaged]);
+    const history = tip(path, 'alice');
+    const warp = await open(path);
+
+    // Each writer opens a host, and each host reads the checkpoint, so no writer gets past it.
+    for (const writer of ['alice', 'alice', 'bob']) {
+      const rejection = await warp.as(writer).execute(intent.node.add({ subject: 'y' })).then(() => null, (error: Error) => error);
+      expect(rejection).toMatchObject({
+        name: 'PersistenceError', code: 'E_CHECKPOINT_UNSUPPORTED_STORAGE', message: expect.stringContaining(damaged), cause: { code: 'E_MESSAGE_CODEC' },
+      });
+      expect(rejection).not.toBeInstanceOf(WriteHistoryCorruptError);
+      expect(rejection).not.toBeInstanceOf(WriteHistoryUnavailableError);
+    }
+    expect(tip(path, 'alice')).toBe(history);
+    expect(tip(path, 'bob')).toBeNull();
+
+    // The operations guide gives this repair.
+    git(path, ['update-ref', '-d', checkpoint, damaged]);
+    retained(await warp.as('alice').execute(intent.node.add({ subject: 'y' })));
+    retained(await warp.as('bob').execute(intent.node.add({ subject: 'z' })));
+    await checkpointed(path);
+    expect((await materialized(path)).nodes).toEqual(['x', 'y', 'z']);
   });
 
   it('rejects every retry with RetentionStoreOpenError when the graph keeps another retention capacity', async () => {
