@@ -75,14 +75,14 @@ function decodeSignature(base64: string): Buffer {
   // that the text is canonical.
   if (raw.toString('base64') !== base64) {
     throw new TrustError('Malformed base64 in signature', {
-      code: 'E_TRUST_INVALID_SIGNATURE',
+      code: TrustError.E_TRUST_INVALID_SIGNATURE,
     });
   }
 
   if (raw.length !== ED25519_SIGNATURE_LENGTH) {
     throw new TrustError(
       `Ed25519 signature must be ${ED25519_SIGNATURE_LENGTH} bytes, got ${raw.length}`,
-      { code: 'E_TRUST_INVALID_SIGNATURE' },
+      { code: TrustError.E_TRUST_INVALID_SIGNATURE },
     );
   }
 

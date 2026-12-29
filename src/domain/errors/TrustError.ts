@@ -16,6 +16,8 @@ import WarpError, { type WarpErrorOptions } from './WarpError.ts';
  * | `TRUST_ERROR` | Generic/default trust error |
  */
 export default class TrustError extends WarpError {
+  static readonly E_TRUST_INVALID_SIGNATURE = 'E_TRUST_INVALID_SIGNATURE';
+
   constructor(message: string, options: WarpErrorOptions = {}) {
     super(message, 'TRUST_ERROR', options);
   }
