@@ -118,6 +118,15 @@ describe('PatchDiscovery parent selection for a writer ref', () => {
 
       expect(persistence.showNode).not.toHaveBeenCalled();
     });
+
+    it('lists no patch and no tick for the writer', async () => {
+      const persistence = persistenceReplying(reply);
+      persistence.listRefs.mockResolvedValue([WRITER_REF]);
+      const discovery = discoveryOver(persistence, 0);
+
+      expect(await discovery.loadWriterPatches(WRITER)).toEqual([]);
+      expect((await discovery.discoverTicks()).perWriter.get(WRITER)).toEqual({ ticks: [], tipSha: null, tickShas: {} });
+    });
   });
 
   it('answers an empty reply exactly as it answers a null reply', async () => {

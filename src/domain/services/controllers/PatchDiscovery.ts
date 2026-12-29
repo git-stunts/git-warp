@@ -11,6 +11,7 @@
 import { buildWriterRef, buildWritersPrefix, parseWriterIdFromRef } from '../../utils/RefLayout.ts';
 import PatchError from '../../errors/PatchError.ts';
 import GitLogParser from '../GitLogParser.ts';
+import readWriterTip from '../readWriterTip.ts';
 import type Patch from '../../types/Patch.ts';
 import type { CorePersistence } from '../../types/WarpPersistence.ts';
 import type LoggerPort from '../../../ports/LoggerPort.ts';
@@ -150,11 +151,7 @@ export class PatchDiscovery {
     maxObservedLamport: number,
     persistence: CorePersistence,
   ): Promise<LamportResult> {
-    // A writer with no history has one representation here: a null tip. A
-    // persistence may answer a missing ref with null or with an empty string;
-    // the commit lookup and the returned parent must agree on which it was.
-    const refReply = await persistence.readRef(writerRef);
-    const currentRefSha = typeof refReply === 'string' && refReply.length > 0 ? refReply : null;
+    const currentRefSha = await readWriterTip(persistence, writerRef);
 
     let ownTick = 0;
 
@@ -361,9 +358,9 @@ export class PatchDiscovery {
    */
   async loadWriterPatches(writerId: string, stopAtSha: string | null = null): Promise<PatchEntry[]> {
     const writerRef = buildWriterRef(this._host._graphName, writerId);
-    const tipSha = await this._host._persistence.readRef(writerRef);
+    const tipSha = await readWriterTip(this._host._persistence, writerRef);
 
-    if (typeof tipSha !== 'string' || tipSha.length === 0) {
+    if (tipSha === null) {
       return [];
     }
 
@@ -399,11 +396,11 @@ export class PatchDiscovery {
 
     for (const writerId of writerIds) {
       const writerRef = buildWriterRef(h._graphName, writerId);
-      const tipSha = await h._persistence.readRef(writerRef);
+      const tipSha = await readWriterTip(h._persistence, writerRef);
       const writerTicks: number[] = [];
       const tickShas: Record<number, string> = {};
 
-      if (typeof tipSha === 'string' && tipSha.length > 0) {
+      if (tipSha !== null) {
         let lastLamport = Infinity;
 
         for await (const node of this._chainNodes(tipSha, null)) {
@@ -428,7 +425,7 @@ export class PatchDiscovery {
 
       perWriter.set(writerId, {
         ticks: writerTicks.reverse(),
-        tipSha: typeof tipSha === 'string' && tipSha.length > 0 ? tipSha : null,
+        tipSha,
         tickShas,
       });
     }

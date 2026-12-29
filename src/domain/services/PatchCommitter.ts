@@ -12,6 +12,7 @@ import VersionVector from '../crdt/VersionVector.ts';
 import Patch from '../types/Patch.ts';
 import type { PatchCommitResult } from '../types/PatchCommitResult.ts';
 import { lowerCanonicalOp } from './OpNormalizer.ts';
+import readWriterTip from './readWriterTip.ts';
 import { buildWriterRef } from '../utils/RefLayout.ts';
 import WriterError from '../errors/WriterError.ts';
 import PatchError from '../errors/PatchError.ts';
@@ -75,7 +76,7 @@ export async function commitPatch(state: CommitState): Promise<PatchCommitResult
   let {lamport} = state;
   let parentCommit: string | null = null;
 
-  if (currentRefSha !== null && currentRefSha !== undefined && currentRefSha !== '') {
+  if (currentRefSha !== null) {
     parentCommit = currentRefSha;
     const commitMessage = await state.persistence.showNode(currentRefSha);
     const kind = state.commitMessageCodec.detectKind(commitMessage);
@@ -165,12 +166,6 @@ async function publishPatch(
     }
     throw error;
   }
-}
-
-/** Reads the writer tip. An empty reply is a missing ref, the same as null (#1434). */
-async function readWriterTip(persistence: WarpKernelPort, writerRef: string): Promise<string | null> {
-  const reply = await persistence.readRef(writerRef);
-  return reply === '' ? null : reply;
 }
 
 /** Builds a WriterError that preserves expected and actual writer-ref heads. */
