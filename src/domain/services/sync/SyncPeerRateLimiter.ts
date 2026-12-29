@@ -26,8 +26,9 @@ export const MAX_TRACKED_PEERS = 1_000_000;
 /** Largest `Retry-After`; it sets the smallest accepted `refillTokensPerSecond`. */
 export const MAX_RETRY_AFTER_SECONDS = 86_400;
 
-const IPV4_MAPPED = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
 const IPV6_TEXT = /^[\da-f:.]+(?:%.*)?$/isu;
+const ZONE_IDENTIFIER = /%.*$/su;
+const CANONICAL_IPV4_MAPPED = /^::ffff:([\da-f]+):([\da-f]+)$/u;
 const IPV6_GROUPS = 8;
 const PREFIX_GROUPS = 4;
 
@@ -38,21 +39,33 @@ const PREFIX_GROUPS = 4;
  * text itself. Never throws.
  */
 export function peerBucketKey(address: string): string {
-  return IPV4_MAPPED.exec(address)?.[1] ?? ipv6Prefix(address) ?? address;
+  const canonical = IPV6_TEXT.test(address) ? canonicalIpv6(address.replace(ZONE_IDENTIFIER, '')) : null;
+  return canonical === null ? address : mappedIpv4(canonical) ?? ipv6Prefix(canonical);
 }
 
-/** The /64 prefix of an IPv6 address, from the WHATWG URL parser's canonical form. */
-function ipv6Prefix(address: string): string | null {
-  const canonical = IPV6_TEXT.test(address) ? canonicalIpv6(address.replace(/%.*$/su, '')) : null;
-  return canonical === null ? null : `${expandedGroups(canonical).slice(0, PREFIX_GROUPS).join(':')}::/64`;
-}
-
+/** The WHATWG URL parser's canonical form: lower case, hexadecimal groups, longest zero run compressed. */
 function canonicalIpv6(address: string): string | null {
   try {
     return new URL(`http://[${address}]`).hostname.slice(1, -1);
   } catch {
     return null;
   }
+}
+
+/** The dotted IPv4 address inside a canonical IPv4-mapped address, or null for any other address. */
+function mappedIpv4(canonical: string): string | null {
+  const mapped = CANONICAL_IPV4_MAPPED.exec(canonical);
+  return mapped === null ? null : mapped.slice(1).flatMap(groupOctets).join('.');
+}
+
+function groupOctets(group: string): [high: number, low: number] {
+  const value = Number.parseInt(group, 16);
+  return [value >>> 8, value & 0xff];
+}
+
+/** The first 64 bits of a canonical IPv6 address. */
+function ipv6Prefix(canonical: string): string {
+  return `${expandedGroups(canonical).slice(0, PREFIX_GROUPS).join(':')}::/64`;
 }
 
 function expandedGroups(canonical: string): string[] {
@@ -94,11 +107,11 @@ function checked(limit: SyncPeerRateLimit, field: keyof SyncPeerRateLimit): numb
 /**
  * Pre-authentication admission gate for the sync endpoint.
  *
- * One token bucket for each socket peer address, refilled from the injected
+ * One token bucket for each peer key (`peerBucketKey`), refilled from the injected
  * clock. The peer table holds at most `maxTrackedPeers` buckets; a new peer
  * evicts the least recently seen one, and a refused attempt counts as recent
  * use. Requests without a peer address share one bucket, keyed by `null` so
- * that no address text can collide with it. Address text is not normalized.
+ * that no address text can collide with it.
  */
 export default class SyncPeerRateLimiter {
   private readonly _limit: SyncPeerRateLimit;

@@ -191,6 +191,23 @@ describe('SyncPeerRateLimiter peer identity', () => {
     expect(limiter.admit('2001:db8:1:2:ffff:ffff:ffff:ffff').admitted).toBe(false);
     expect(limiter.admit('2001:db8:1:3::1')).toEqual(ADMITTED);
   });
+
+  it('refuses one IPv6 host that rotates more addresses than the table tracks', () => {
+    const limiter = subject(new ManualClock(), { maxTrackedPeers: 2 });
+    const admitted = Array.from({ length: LIMIT.capacity + 5 }, (_, host) =>
+      limiter.admit(`2001:db8:1:2::${(host + 1).toString(16)}`).admitted);
+    expect(admitted.filter(Boolean)).toHaveLength(LIMIT.capacity);
+    expect(limiter.admit('2001:db8:1:2::ffff')).toEqual({
+      admitted: false, retryAfterSeconds: 1, peer: '2001:db8:1:2::/64',
+    });
+  });
+
+  it('does not give an address a second budget through a zone identifier', () => {
+    const limiter = subject(new ManualClock());
+    spend(limiter, 'fe80::1%eth0', LIMIT.capacity);
+    expect(limiter.admit('fe80::1%eth1').admitted).toBe(false);
+    expect(limiter.admit('fe80::1').admitted).toBe(false);
+  });
 });
 
 describe('SyncPeerRateLimiter bounded peer table', () => {
@@ -263,6 +280,12 @@ describe('peerBucketKey', () => {
   it.each([
     ['::ffff:192.0.2.1', '192.0.2.1'],
     ['::FFFF:192.0.2.1', '192.0.2.1'],
+    ['::ffff:c000:201', '192.0.2.1'],
+    ['0:0:0:0:0:ffff:192.0.2.1', '192.0.2.1'],
+    ['::ffff:192.0.2.1%eth0', '192.0.2.1'],
+    ['::ffff:0.0.0.0', '0.0.0.0'],
+    ['::ffff:255.255.255.255', '255.255.255.255'],
+    ['::ffff:0:192.0.2.1', '0:0:0:0::/64'],
     ['192.0.2.1', '192.0.2.1'],
     ['2001:db8:1:2::1', '2001:db8:1:2::/64'],
     ['2001:0DB8:0001:0002:ffff:0000:0000:0002', '2001:db8:1:2::/64'],
@@ -272,6 +295,7 @@ describe('peerBucketKey', () => {
     ['2001:db8::', '2001:db8:0:0::/64'],
     ['2001:db8:1:3::1', '2001:db8:1:3::/64'],
     ['::1', '0:0:0:0::/64'],
+    ['::', '0:0:0:0::/64'],
     ['64:ff9b::192.0.2.1', '64:ff9b:0:0::/64'],
   ])('keys %s as %s', (address, key) => {
     expect(peerBucketKey(address)).toBe(key);
@@ -280,6 +304,7 @@ describe('peerBucketKey', () => {
   it.each([
     'not an address', '', ':', ':::', '1::2::3', '1:2:3', '1:2:3:4:5:6:7:8:9', '12345::', 'g::1',
     '1.2.3.4::', '::1.2.3', '1:2:3:4:5:6:7::8', '%eth0', '::ffff:1.2.3.4.5',
+    '::ffff:999.0.2.1',
   ])('keys the unparsable text %j as itself without throwing', (text) => {
     expect(peerBucketKey(text)).toBe(text);
   });
