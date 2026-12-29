@@ -396,13 +396,17 @@ describe('GitConeRecordStoreAdapter', () => {
     // BP-F-1 (R-34): Non-tree OID (blob) at cone/retained throws ConeRecordError(E_CONE_RECORD_CORRUPT), not CasError(TREE_PARSE_ERROR).
     const blobOid = await history.writeBlob('not-a-tree');
     await history.updateRef(`refs/warp/${LANE}/cone/retained`, blobOid);
-    await expect(store.hasRetainedRevision(LANE, current.revision)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
+    await expect(store.hasRetainedRevision(LANE, current.revision)).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: `Retained cone bases tree ${blobOid} is not a tree`,
+    });
 
     // #1500: a non-tree object at a basis ref is corruption, not a raw git-cas TREE_PARSE_ERROR.
     await history.updateRef(HEAD, blobOid);
     const refusal = await store.readBasis(HEAD_OF_LANE).catch((error: Error) => error);
     expect(refusal).toBeInstanceOf(ConeRecordError);
-    expect(refusal).toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', context: { tree: blobOid } });
+    expect(refusal).toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: `Cone basis tree ${blobOid} is not a tree`, context: { tree: blobOid },
+    });
   });
   it('refuses heads of an unknown layout or without a frontier, and surfaces ref failures', async () => {
     const { history, store } = await fixture();

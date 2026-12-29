@@ -1,6 +1,6 @@
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
-import { MAX_REF_LISTING_ENTRIES } from '../../ports/ConePatchFeedPort.ts';
+import { MAX_REF_LISTING_ENTRIES } from '../../domain/services/cone/RefListingLimit.ts';
 
 /** One `for-each-ref --format='%(objectname) %(refname)'` line. */
 const REF_TARGET_LINE = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/u;

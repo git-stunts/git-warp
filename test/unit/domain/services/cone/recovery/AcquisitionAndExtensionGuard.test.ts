@@ -9,7 +9,7 @@ import AcquisitionAndExtensionGuard, {
 } from '../../../../../../src/domain/services/cone/recovery/AcquisitionAndExtensionGuard.ts';
 import { CONE_INGEST_ATTEMPTS } from '../../../../../../src/domain/services/cone/ConeIngest.ts';
 import NodeAdd from '../../../../../../src/domain/types/ops/NodeAdd.ts';
-import { MAX_REF_LISTING_ENTRIES } from '../../../../../../src/ports/ConePatchFeedPort.ts';
+import { MAX_REF_LISTING_ENTRIES } from '../../../../../../src/domain/services/cone/RefListingLimit.ts';
 import MemoryConeFeed from '../../../../../helpers/MemoryConeFeed.ts';
 
 describe('AcquisitionAndExtensionGuard', () => {

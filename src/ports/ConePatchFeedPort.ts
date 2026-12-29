@@ -4,12 +4,6 @@ import type ConeRecoveryObstruction from '../domain/services/cone/ConeRecoveryOb
 import type PatchEntry from '../domain/artifacts/PatchEntry.ts';
 import type { EventId } from '../domain/utils/EventId.ts';
 
-/**
- * The largest `maxEntries` a ref-target listing accepts (#1500). It is Git's
- * `for-each-ref --count` limit, the largest signed 32-bit integer.
- */
-export const MAX_REF_LISTING_ENTRIES = 2_147_483_647;
-
 /** Optional enumeration cap for `writerTips` ref-target listings (#1484); at most `MAX_REF_LISTING_ENTRIES`. */
 export type WriterTipsOptions = Readonly<{
   readonly maxEntries?: number;

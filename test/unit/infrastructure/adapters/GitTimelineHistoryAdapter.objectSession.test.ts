@@ -13,7 +13,7 @@ import {
   refTargetListingArgs,
 } from '../../../../src/infrastructure/adapters/GitRefTargetListing.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
-import { MAX_REF_LISTING_ENTRIES } from '../../../../src/ports/ConePatchFeedPort.ts';
+import { MAX_REF_LISTING_ENTRIES } from '../../../../src/domain/services/cone/RefListingLimit.ts';
 import OperationPolicyPort, { type OperationPolicyExecuteOptions } from '../../../../src/ports/OperationPolicyPort.ts';
 
 class RecordingPolicy extends OperationPolicyPort {

@@ -3,9 +3,10 @@ import RecoveryBudgetError, {
   type RecoveryBudgetLimits,
   type RecoveryBudgetUsage,
 } from '../../../errors/RecoveryBudgetError.ts';
-import { type default as ConePatchFeedPort, MAX_REF_LISTING_ENTRIES } from '../../../../ports/ConePatchFeedPort.ts';
+import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import { CONE_INGEST_ATTEMPTS } from '../ConeIngest.ts';
 import { requireCount } from '../ConeRecordValidation.ts';
+import { MAX_REF_LISTING_ENTRIES } from '../RefListingLimit.ts';
 import MeteredConePatchFeed from './MeteredConePatchFeed.ts';
 import RecoveryBudgetTracker, {
   type RecoveryBudgetOptions,
