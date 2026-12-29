@@ -90,6 +90,7 @@ export interface SyncWithOptions {
   retries?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
+  /** Longest wait in milliseconds for an HTTP or direct peer to answer one attempt. Default: 10,000. */
   timeoutMs?: number;
   signal?: AbortSignal;
   onStatus?: (event: SyncStatusEvent) => void;

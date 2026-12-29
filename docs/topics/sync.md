@@ -181,6 +181,13 @@ This basis is the Node 22 string limit. Bun has a higher ceiling: on Bun 1.2 a s
 
 A lower limit refuses honest syncs of large histories. For example, 64 MiB holds about 8,600 patches with short values, or about 1,800 patches with 1 KiB values. Paging the sync protocol, so that one response holds a bounded part of the history, is the route to a lower limit.
 
+## Sync timeout
+
+Inside the package, `syncWith` waits at most `timeoutMs` milliseconds for a peer to answer one attempt. The default is 10,000 (10 seconds), for an HTTP peer and for a direct peer in the same process ([#1429](https://github.com/git-stunts/git-warp/issues/1429)). After that time, the attempt fails with a `SyncError` whose code is `E_SYNC_TIMEOUT`.
+
+- For an HTTP peer, the wait ends when the response headers arrive. `syncWith` retries a timeout, up to its `retries` option.
+- For a direct peer, the wait ends when the peer returns its response. `syncWith` does not retry. It cannot stop the work of the peer; it discards an answer that arrives late. Set a larger `timeoutMs` for a peer that needs more than 10 seconds to read its history.
+
 ## Verify
 
 Run bounded diagnostics against the same Lane on both clones:
