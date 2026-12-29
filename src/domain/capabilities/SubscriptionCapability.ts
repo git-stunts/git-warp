@@ -6,10 +6,22 @@
 
 import type { StateDiffResult } from '../services/state/StateDiff.ts';
 
-/** Options for subscribe(). */
+/**
+ * Options for subscribe().
+ *
+ * Replay timing: with `replay: true` and cached state, `onChange` runs
+ * synchronously inside `subscribe()`, before it returns. Without cached state,
+ * the replay is delivered with the next materialization.
+ */
 export type SubscribeOptions = {
   onChange: (_diff: StateDiffResult) => void;
   onError?: (_error: unknown) => void; // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+  /**
+   * Receives the subscription handle once, before any delivery. Use it to
+   * unsubscribe from the first `onChange` or `onError` call. If it throws,
+   * no subscriber stays registered.
+   */
+  onSubscribe?: (_subscription: SubscriptionHandle) => void;
   replay?: boolean;
 };
 
