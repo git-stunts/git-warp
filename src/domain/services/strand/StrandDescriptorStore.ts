@@ -205,14 +205,24 @@ export default class StrandDescriptorStore {
   }
 
   private parseDescriptor(strandId: string, buf: Uint8Array): ParsedStrandDescriptor {
+    const descriptor = this.decodeDescriptor(strandId, buf);
+    // A well-formed descriptor of another graph is not corrupt: keep its own code.
+    if (descriptor.graphName !== this._graph._graphName) {
+      throw new StrandError(`Strand '${strandId}' belongs to another graph`, {
+        code: StrandError.E_STRAND_GRAPH_MISMATCH,
+        context: {
+          graphName: this._graph._graphName,
+          strandId,
+          descriptorGraphName: descriptor.graphName,
+        },
+      });
+    }
+    return descriptor;
+  }
+
+  private decodeDescriptor(strandId: string, buf: Uint8Array): ParsedStrandDescriptor {
     try {
-      const descriptor = parseStrandBlob(buf, `strand '${strandId}'`);
-      if (descriptor.graphName !== this._graph._graphName) {
-        throw new StrandError('descriptor graphName does not match the current graph', {
-          code: StrandError.E_STRAND_GRAPH_MISMATCH,
-        });
-      }
-      return descriptor;
+      return parseStrandBlob(buf, `strand '${strandId}'`);
     } catch (err) {
       throw new StrandError(`Strand '${strandId}' is corrupt`, {
         code: StrandError.E_STRAND_CORRUPT,
