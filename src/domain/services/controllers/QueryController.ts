@@ -13,6 +13,7 @@ import WorldlineOptic from '../optic/WorldlineOptic.ts';
 import type CheckpointTailOpticSource from '../optic/CheckpointTailOpticSource.ts';
 import { computeTranslationCost } from '../TranslationCost.ts';
 import { toInternalStrandShape } from '../../utils/strandPublicShape.ts';
+import { isMatchPattern } from '../../utils/isMatchPattern.ts';
 import type { DetachedGraphInternalReadSurface } from '../../capabilities/DetachedGraphFactory.ts';
 import WorldlineSelector from '../../types/WorldlineSelector.ts';
 import LiveSelector from '../../types/LiveSelector.ts';
@@ -240,11 +241,6 @@ function normalizeObserverArgs(nameOrConfig: string | ObserverConfig, configOrOp
   };
 }
 
-function isValidMatch(m: string | string[]): boolean {
-  if (typeof m === 'string') { return true; }
-  return Array.isArray(m) && m.length > 0 && m.every((i) => typeof i === 'string');
-}
-
 // ── Controller class ────────────────────────────────────────────────
 
 export default class QueryController {
@@ -390,8 +386,8 @@ wire('worldline', function (this: QueryController, options?: ObserverOptions) {
 
 wire('observer', async function (this: QueryController, nameOrConfig: string | ObserverConfig, configOrOptions?: ObserverConfig | ObserverOptions, maybeOptions?: ObserverOptions) {
   const { name, config, options } = normalizeObserverArgs(nameOrConfig, configOrOptions, maybeOptions);
-  if (!config || !isValidMatch(config.match)) {
-    throw new QueryError('observer config.match must be a non-empty string or non-empty array of strings', {
+  if (!config || !isMatchPattern(config.match)) {
+    throw new QueryError('observer config.match must be a non-empty string or non-empty array of strings; no pattern may be empty', {
       code: QueryError.E_OBSERVER_MATCH_TYPE,
     });
   }

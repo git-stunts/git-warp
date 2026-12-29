@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import OperationAbortedError from '../../../../src/domain/errors/OperationAbortedError.ts';
 import WarpStream from '../../../../src/domain/stream/WarpStream.ts';
 
@@ -135,6 +135,38 @@ describe('WarpStream.mux() input lifecycle', () => {
     await expect(collected).rejects.toBe(failure);
     // Vitest also fails this file if the second rejection is left unhandled.
     expect(cleaned).toEqual(['late']);
+  });
+
+  it('waits for the cleanup of a sibling with a pull in flight before it reports the failure', async () => {
+    vi.useFakeTimers();
+    try {
+      const failure = new Error('input failed');
+      const events: string[] = [];
+      let settlePull: (value: string) => void = () => undefined;
+      const pull = new Promise<string>((resolve) => { settlePull = resolve; });
+      async function* pending(): AsyncGenerator<string> {
+        events.push('pulled');
+        try {
+          yield await pull;
+        } finally {
+          events.push('cleaned');
+        }
+      }
+      const failing = new RecordedSource([], { failure });
+
+      const outcome = WarpStream.mux(new WarpStream(failing), new WarpStream(pending())).collect()
+        .catch((error: Error) => { events.push('rejected'); return error; });
+      // Drains the microtasks: a merge that does not wait has rejected by now.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(events).toEqual(['pulled']);
+
+      settlePull('late');
+
+      await expect(outcome).resolves.toBe(failure);
+      expect(events).toEqual(['pulled', 'cleaned', 'rejected']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('closes the inputs when a downstream signal cancels the stream', async () => {

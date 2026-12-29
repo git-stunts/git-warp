@@ -74,6 +74,10 @@ export type SyncWithOptions = {
   retries?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
+  /**
+   * Longest wait in milliseconds for the answer to one attempt: the response
+   * headers of an HTTP peer, or the response of a direct peer. Default: 10,000.
+   */
   timeoutMs?: number;
   signal?: AbortSignal;
   onStatus?: (_event: {
