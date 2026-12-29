@@ -3,17 +3,24 @@ import { checkAborted } from '../utils/cancellation.ts';
 import type Transform from './Transform.ts';
 import type Sink from './Sink.ts';
 
-/** Validates that a source is a valid iterable. */
-function _validateSource(source: unknown): void { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+/** Admits only sources that implement the async iteration protocol. */
+function _requireAsyncIterable<T>(source: AsyncIterable<T>): AsyncIterable<T> {
   if (source === null || source === undefined) {
     throw new WarpError('WarpStream requires an async iterable source', 'E_INVALID_SOURCE');
   }
-  const s = source as Record<string | symbol, unknown>; // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-  const hasAsync = typeof s[Symbol.asyncIterator] === 'function';
-  const hasSync = typeof s[Symbol.iterator] === 'function';
-  if (!hasAsync && !hasSync) {
-    throw new WarpError('WarpStream source must implement Symbol.asyncIterator or Symbol.iterator', 'E_INVALID_SOURCE');
+  if (typeof source[Symbol.asyncIterator] !== 'function') {
+    throw new WarpError(
+      'WarpStream source must implement Symbol.asyncIterator; use WarpStream.from() for a synchronous iterable',
+      'E_INVALID_SOURCE',
+    );
   }
+  return source;
+}
+
+/** Reports whether an iterable implements the async iteration protocol. */
+function _isAsyncIterable<T>(source: AsyncIterable<T> | Iterable<T>): source is AsyncIterable<T> {
+  const candidate: Partial<AsyncIterable<T> & Iterable<T>> = source;
+  return typeof candidate[Symbol.asyncIterator] === 'function';
 }
 
 interface WarpStreamOptions {
@@ -40,10 +47,11 @@ export default class WarpStream<T> {
 
   /**
    * Creates a WarpStream wrapping an async iterable source.
+   *
+   * A synchronous iterable is rejected here; `WarpStream.from()` adapts one.
    */
   constructor(source: AsyncIterable<T>, options?: WarpStreamOptions) {
-    _validateSource(source);
-    this._source = source;
+    this._source = _requireAsyncIterable(source);
     this._signal = options?.signal;
   }
 
@@ -56,13 +64,13 @@ export default class WarpStream<T> {
     if (iterable instanceof WarpStream) {
       return iterable as WarpStream<V>;
     }
-    // Wrap sync iterables as async
-    const src = iterable as unknown as Record<string | symbol, unknown>; // nosemgrep: ts-no-double-cast -- 0025A; nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-    if (typeof src[Symbol.asyncIterator] === 'function') {
-      return new WarpStream(iterable as AsyncIterable<V>, options);
-    }
-    if (typeof src[Symbol.iterator] === 'function') {
-      return new WarpStream(_syncToAsync(iterable as Iterable<V>), options);
+    if (iterable !== null && iterable !== undefined) {
+      if (_isAsyncIterable(iterable)) {
+        return new WarpStream(iterable, options);
+      }
+      if (typeof iterable[Symbol.iterator] === 'function') {
+        return new WarpStream(_syncToAsync(iterable), options);
+      }
     }
     throw new WarpError('WarpStream.from() requires an iterable or async iterable', 'E_INVALID_SOURCE');
   }
