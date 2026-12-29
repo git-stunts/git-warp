@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import GraphTraversal from '../../../../src/domain/services/query/GraphTraversal.ts';
 import AdjacencyNeighborProvider from '../../../../src/domain/services/query/AdjacencyNeighborProvider.ts';
+import DelegatingAsyncNeighborProvider from '../../../helpers/DelegatingAsyncNeighborProvider.ts';
 
 /**
  * Helper: build adjacency maps + provider from edge list.
@@ -869,17 +870,27 @@ describe('GraphTraversal.weightedLongestPath', () => {
 
 describe('GraphTraversal stats', () => {
   it('tracks cache hits/misses for async providers', async () => {
-    // Create a mock async provider
-    const inner = diamondProvider();
-        const asyncProvider = {
-      getNeighbors: (/** @type {string} */ nodeId, /** @type {*} */ opts) => inner.getNeighbors(nodeId, opts),
-      hasNode: (/** @type {string} */ nodeId) => inner.hasNode(nodeId),
-      get latencyClass() { return 'async-local'; },
-    };
+    const provider = new DelegatingAsyncNeighborProvider(diamondProvider());
 
-    const engine = new GraphTraversal({ provider: (asyncProvider as any) });
+    const engine = new GraphTraversal({ provider });
     const { stats } = await engine.bfs({ start: 'a' });
     // First calls are all misses
+    expect(stats.cacheMisses).toBeGreaterThan(0);
+  });
+
+  it('passes direction and labels through an async provider', async () => {
+    const inner = labeledProvider();
+    const getNeighbors = vi.spyOn(inner, 'getNeighbors');
+    const engine = new GraphTraversal({ provider: new DelegatingAsyncNeighborProvider(inner) });
+
+    const { nodes, stats } = await engine.bfs({
+      start: 'c',
+      direction: 'in',
+      options: { labels: new Set(['knows']) },
+    });
+
+    expect(getNeighbors).toHaveBeenCalledWith('c', 'in', { labels: new Set(['knows']) });
+    expect(nodes).toEqual(['c', 'b', 'a']);
     expect(stats.cacheMisses).toBeGreaterThan(0);
   });
 
