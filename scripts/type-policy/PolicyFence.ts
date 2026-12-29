@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { PolicyInputError } from './PolicyInputError.ts';
+import { readPolicyInput } from './readPolicyInput.ts';
 
 const fenceDocumentSchema = z.object({ wildcardCount: z.number().int().nonnegative() });
 
@@ -13,12 +14,10 @@ export class PolicyFence {
     Object.freeze(this);
   }
 
-  static parse(path: string, text: string): PolicyFence {
-    let document;
-    try {
-      document = fenceDocumentSchema.safeParse(JSON.parse(text));
-    } catch (cause) {
-      throw PolicyInputError.fromCause(path, cause instanceof Error ? cause : null);
+  static async parse(path: string, text: string): Promise<PolicyFence> {
+    const document = await readPolicyInput(path, () => fenceDocumentSchema.safeParse(JSON.parse(text)));
+    if (document instanceof PolicyInputError) {
+      throw document;
     }
     if (!document.success) {
       throw new PolicyInputError(path, '"wildcardCount" must be a finite, nonnegative integer');

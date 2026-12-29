@@ -19,7 +19,8 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PolicyFence } from './type-policy/PolicyFence.ts';
-import { isAbsentPath, PolicyInputError } from './type-policy/PolicyInputError.ts';
+import { PolicyInputError } from './type-policy/PolicyInputError.ts';
+import { readPolicyInput } from './type-policy/readPolicyInput.ts';
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -38,34 +39,33 @@ export function isPolicySourceFile(fileName: string): boolean {
 }
 
 async function listDirectory(dir: string, optional: boolean) {
-  try {
-    return await readdir(dir, { withFileTypes: true });
-  } catch (cause) {
-    if (optional && cause instanceof Error && isAbsentPath(cause)) {
-      return [];
-    }
-    throw PolicyInputError.fromCause(dir, cause instanceof Error ? cause : null);
+  const entries = await readPolicyInput(dir, () => readdir(dir, { withFileTypes: true }));
+  if (!(entries instanceof PolicyInputError)) {
+    return entries;
   }
+  if (optional && entries.absent) {
+    return [];
+  }
+  throw entries;
 }
 
 async function readInput(path: string): Promise<string> {
-  try {
-    return await readFile(path, 'utf8');
-  } catch (cause) {
-    throw PolicyInputError.fromCause(path, cause instanceof Error ? cause : null);
+  const text = await readPolicyInput(path, () => readFile(path, 'utf8'));
+  if (text instanceof PolicyInputError) {
+    throw text;
   }
+  return text;
 }
 
 async function isPresent(path: string): Promise<boolean> {
-  try {
-    await stat(path);
+  const found = await readPolicyInput(path, () => stat(path));
+  if (!(found instanceof PolicyInputError)) {
     return true;
-  } catch (cause) {
-    if (cause instanceof Error && isAbsentPath(cause)) {
-      return false;
-    }
-    throw PolicyInputError.fromCause(path, cause instanceof Error ? cause : null);
   }
+  if (found.absent) {
+    return false;
+  }
+  throw found;
 }
 
 /** Only a scan root is optional; a directory listed by its parent must be readable. */

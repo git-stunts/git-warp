@@ -1,20 +1,13 @@
-/** A gate input that exists but cannot be read, listed, or validated. */
+/** A gate input that cannot be read, listed, or validated. */
 export class PolicyInputError extends Error {
   readonly path: string;
+  /** True only when `path` does not exist. Every other failure must be reported. */
+  readonly absent: boolean;
 
-  constructor(path: string, reason: string) {
+  constructor(path: string, reason: string, state: { readonly absent: boolean } = { absent: false }) {
     super(`Failed to load ${path}: ${reason}`);
     this.name = 'PolicyInputError';
     this.path = path;
+    this.absent = state.absent;
   }
-
-  /** The failure to load `path`; `cause` is null when the thrown value was not an Error. */
-  static fromCause(path: string, cause: Error | null): PolicyInputError {
-    return new PolicyInputError(path, cause === null ? 'the thrown value is not an Error' : cause.message);
-  }
-}
-
-/** True only for a path that does not exist. Every other failure must be reported. */
-export function isAbsentPath(cause: Error): boolean {
-  return 'code' in cause && cause.code === 'ENOENT';
 }

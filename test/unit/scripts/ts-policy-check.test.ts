@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { PolicyFence } from '../../../scripts/type-policy/PolicyFence.ts';
-import { PolicyInputError } from '../../../scripts/type-policy/PolicyInputError.ts';
 import {
   checkSourceFiles,
   findDeclarationAnyViolations,
@@ -429,30 +428,24 @@ describe('scripts/ts-policy-check.ts refuses invalid inputs and incomplete scans
     const broken = join(root, path);
     mkdirSync(join(root, 'bin'));
     damage(broken);
-    const out: string[] = [];
-    const errors: string[] = [];
+    const io = { log: vi.fn(), error: vi.fn() };
 
-    const code = await runPolicyCli(root, { log: (line) => out.push(line), error: (line) => errors.push(line) });
+    const code = await runPolicyCli(root, io);
 
     expect(code).toBe(1);
-    expect(errors).toEqual([expect.stringContaining(`IRONCLAD M9 — cannot run the gate: Failed to load ${broken}: `)]);
-    expect(out).toEqual([]);
+    expect(io.error.mock.calls).toEqual([[expect.stringContaining(`IRONCLAD M9 — cannot run the gate: Failed to load ${broken}: `)]]);
+    expect(io.log).not.toHaveBeenCalled();
   });
 
   it('does not report a defect of the gate itself as an input failure', async () => {
     const defect = new Error('gate defect');
-    const parse = vi.spyOn(PolicyFence, 'parse').mockImplementation(() => { throw defect; });
+    const parse = vi.spyOn(PolicyFence, 'parse').mockRejectedValue(defect);
+    const io = { log: vi.fn(), error: vi.fn() };
     try {
-      await expect(runPolicyCli(createPolicyFixture([]), { log: () => undefined, error: () => undefined })).rejects.toBe(defect);
+      await expect(runPolicyCli(createPolicyFixture([]), io)).rejects.toBe(defect);
+      expect(io.error).not.toHaveBeenCalled();
     } finally {
       parse.mockRestore();
     }
-  });
-
-  it('names the path when the thrown value is not an Error', () => {
-    const failure = PolicyInputError.fromCause('contracts/any-fence.json', null);
-
-    expect(failure.path).toBe('contracts/any-fence.json');
-    expect(failure.message).toBe('Failed to load contracts/any-fence.json: the thrown value is not an Error');
   });
 });
