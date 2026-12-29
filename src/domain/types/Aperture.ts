@@ -5,7 +5,10 @@
  * through glob-based matching and property whitelisting/blacklisting.
  */
 export interface Aperture {
-  /** Glob pattern or array of patterns for visible nodes (e.g. 'user:*' or ['user:*', 'team:*']) */
+  /**
+   * Glob pattern or array of patterns for visible nodes (e.g. 'user:*' or ['user:*', 'team:*']).
+   * The array must not be empty, and no pattern may be the empty string.
+   */
   match: string | string[];
   /** Property keys to include (whitelist). If omitted, all non-redacted properties are visible. */
   expose?: string[];

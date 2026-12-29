@@ -343,7 +343,17 @@ describe('the sync guide describes the response limit at the read boundary (#137
       .toEqual({ result: TOO_LARGE, pulledBytes: accepted.byteLength + crossing.byteLength, cancelled: true });
   });
 
+  it('receives one whole chunk above the limit when the kept chunks fill it exactly', async () => {
+    const source = new BodySource([new Uint8Array(LIMIT), new Uint8Array(LIMIT / 2), new Uint8Array(LIMIT / 2)]);
+    respondWith(new Response(source.stream));
+
+    const result = await exchangeWithLimit();
+
+    expect({ result, excess: source.pulledBytes - LIMIT }).toEqual({ result: TOO_LARGE, excess: LIMIT / 2 });
+  });
+
   it.each([
+    { fact: 'the largest excess', text: 'A refused streamed response can pass the limit by up to one chunk, and the platform sets the chunk size' },
     { fact: 'the Content-Length refusal', text: 'decimal `Content-Length` over the limit, the client refuses the response and reads no chunk of the body' },
     { fact: 'what the streaming limit bounds', text: 'The limit bounds the body bytes that the client keeps and parses, not the bytes that it receives' },
     { fact: 'the crossing chunk', text: 'discards that chunk and the chunks that it kept, cancels the body, and parses nothing' },

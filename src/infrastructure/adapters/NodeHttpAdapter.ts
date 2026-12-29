@@ -1,21 +1,13 @@
 import HttpServerPort, { HttpRequest, HttpResponse, type HttpServerHandle } from '../../ports/HttpServerPort.ts';
-import { MAX_BODY_BYTES, PayloadTooLargeError, noopLogger } from './httpAdapterUtils.ts';
+import { MAX_BODY_BYTES, MAX_DISCARDED_BODY_BYTES, PayloadTooLargeError, noopLogger } from './httpAdapterUtils.ts';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import WarpError from '../../domain/errors/WarpError.ts';
-
-/**
- * How many bytes past `MAX_BODY_BYTES` the server reads and discards before it
- * answers 413. A client that is still sending its body when the server closes
- * the connection gets a socket reset instead of the 413, so the server reads
- * the rest of a moderately oversized body first. A body larger than both
- * limits closes the connection without a response.
- */
-const MAX_DISCARDED_BODY_BYTES = MAX_BODY_BYTES;
 
 /**
  * Reads the request body from a Node.js IncomingMessage stream, enforcing a size limit.
  * An oversized body is read to its end and discarded, up to
  * `MAX_DISCARDED_BODY_BYTES` more, so the 413 response reaches the client.
+ * A longer body closes the connection without a response.
  */
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];

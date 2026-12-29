@@ -388,10 +388,21 @@ describe('SubscriptionController', () => {
         }
       });
 
-      it('accepts an empty string pattern (matches only empty-string node IDs)', () => {
-        // Empty string is a valid non-empty-type string; isValidPattern returns true
-        expect(() => ctrl.watch('', { onChange: vi.fn() })).not.toThrow();
-      });
+      it.each([[''], [['']], [['user:*', '']]])(
+        'refuses the empty pattern %j and creates no subscription',
+        (pattern) => {
+          expect(() => ctrl.watch(pattern, { onChange: vi.fn() })).toThrow('no pattern may be empty');
+          expect(host._subscribers).toHaveLength(0);
+        },
+      );
+
+      it.each([['user:alice'], ['user:*'], ['*'], [['user:alice', 'org:*']]])(
+        'accepts the pattern %j',
+        (pattern) => {
+          ctrl.watch(pattern, { onChange: vi.fn() });
+          expect(host._subscribers).toHaveLength(1);
+        },
+      );
     });
 
     describe('glob filtering', () => {
