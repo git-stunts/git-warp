@@ -91,6 +91,40 @@ describe('LogicalIndexBuildService.buildStream production', () => {
     expect(produced()).toBe(16);
   });
 
+  it('produces nothing more after the consumer stops early, also on a second read', async () => {
+    const produced = countProducedShards();
+    const { stream } = new LogicalIndexBuildService().buildStream(ringState());
+    let consumed = 0;
+
+    for await (const shard of stream) {
+      expect(shard.shardKey).not.toBe('');
+      consumed += 1;
+      if (consumed === 3) { break; }
+    }
+    const producedAtStop = produced();
+
+    expect(producedAtStop).toBeLessThanOrEqual(consumed + 1);
+    expect(await stream.collect()).toEqual([]);
+    expect(produced()).toBe(producedAtStop);
+  });
+
+  it('gives a mid-stream source failure to the consumer after the shards before it', async () => {
+    const failure = new RangeError('shard production failed');
+    const original = LogicalBitmapIndexBuilder.prototype.yieldShards;
+    vi.spyOn(LogicalBitmapIndexBuilder.prototype, 'yieldShards').mockImplementation(function* failing(this: LogicalBitmapIndexBuilder) {
+      const shards = original.call(this);
+      yield shards.next().value;
+      yield shards.next().value;
+      throw failure;
+    });
+    const { stream } = new LogicalIndexBuildService().buildStream(ringState());
+    const delivered: string[] = [];
+
+    await expect(stream.forEach((shard) => { delivered.push(nameOf(shard)); })).rejects.toBe(failure);
+
+    expect(delivered.filter((name) => name.startsWith('MetaShard'))).toEqual(['MetaShard:aa', 'MetaShard:bb']);
+  });
+
   it('serializes only the bitmaps of the edge shard that the consumer pulls', () => {
     const builder = new LogicalIndexBuildService().buildLogicalIndexBuilder(ringState());
     const serialized = countSerializedBitmaps();
