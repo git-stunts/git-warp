@@ -7,7 +7,7 @@ import { buildStrandRef } from '../../../src/domain/utils/RefLayout.ts';
 import GitCasStrandStoreAdapter from '../../../src/infrastructure/adapters/GitCasStrandStoreAdapter.ts';
 import { disposeWarpFixtures, git, GRAPH, open, repository, storedStrand, withStrandHost } from '../../helpers/WarpWriteFixture.ts';
 
-/** #1403: every reader reports a well-formed descriptor of another graph with one code, never as corruption. */
+/** #1403: every reader that opens a well-formed descriptor of another graph reports it with one code, never as corruption. */
 const MISMATCH = 'E_STRAND_GRAPH_MISMATCH';
 
 afterEach(async () => {
