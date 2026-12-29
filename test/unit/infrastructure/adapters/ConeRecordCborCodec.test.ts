@@ -87,6 +87,14 @@ describe('ConeFrontierCborCodec', () => {
   it('refuses bytes that are not a frontier', () => {
     expect(() => frontiers.decode(cbor.encode({ kind: 'other' }))).toThrow('Stored cone frontier does not decode');
   });
+
+  it.each([
+    ['invalid CBOR', new Uint8Array([0x1c, 0x1c])],
+    ['no bytes', new Uint8Array()],
+    ['a writer id that is not a mint id', cbor.encode({ kind: 'cone-frontier', writers: [['@w.only', SHA, 1]] })],
+  ])('refuses a frontier of %s as a corrupt cone record, not as corrupt patch history (#1111)', (_damage, bytes) => {
+    expect(() => frontiers.decode(bytes)).toThrowError(expect.objectContaining({ name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT' }));
+  });
 });
 
 /** A record's observable content; an admission compares by its retained fields, not its Intent object. */
