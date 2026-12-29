@@ -413,7 +413,7 @@ export default class GitConeRecordStoreAdapter extends ConeRecordStorePort {
   /** The basis a basis tree names; `ref` and `lane` name where it was found, for refusals. */
   async #readBasisTree(revision: string, ref: string, lane: string): Promise<StoredConeBasis> {
     const at: BasisLocation = { ref, lane };
-    const entries = new Map((await this.#history.readTreeObjectEntries(revision)).map((entry) => [entry.name, entry]));
+    const entries = new Map((await trieTreeEntries(this.#history, revision)).map((entry) => [entry.name, entry]));
     await this.#requireLayout(at, entries.get(LAYOUT_ENTRY));
     const frontierOid = frontierBlobOid(entries.get(FRONTIER_ENTRY), at);
     const root = recordsRoot(entries.get(RECORDS_ENTRY), at);
