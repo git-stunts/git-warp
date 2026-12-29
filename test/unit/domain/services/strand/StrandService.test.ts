@@ -984,13 +984,14 @@ describe('StrandService', () => {
       await expect(service.get('ghost')).rejects.toThrow(StrandError);
     });
 
-    it('throws E_STRAND_CORRUPT when descriptor graphName differs', async () => {
+    it('throws E_STRAND_GRAPH_MISMATCH when descriptor graphName differs', async () => {
       const desc = buildValidDescriptor({ name: 'alpha', graphName: 'other-graph' });
       const oid = nextOid();
       blobs.set(oid, textEncode(JSON.stringify(desc)));
       refs.set(descriptorRef('alpha'), oid);
 
-      await expect(service.get('alpha')).rejects.toThrow(StrandError);
+      await expect(service.get('alpha')).rejects.toBeInstanceOf(StrandError);
+      await expect(service.get('alpha')).rejects.toMatchObject({ code: StrandError.E_STRAND_GRAPH_MISMATCH });
     });
 
     it('throws E_STRAND_CORRUPT for invalid JSON', async () => {
@@ -2126,19 +2127,16 @@ describe('StrandService', () => {
       }
     });
 
-    it('throws E_STRAND_CORRUPT when graphName does not match', async () => {
+    it('throws E_STRAND_GRAPH_MISMATCH, not corruption, when graphName does not match', async () => {
       const desc = buildValidDescriptor({ name: 'alpha', graphName: 'other-graph' });
       const oid = nextOid();
       blobs.set(oid, textEncode(JSON.stringify(desc)));
       refs.set(descriptorRef('alpha'), oid);
 
-      try {
-        await service._descriptorStore.readDescriptor('alpha');
-        expect.unreachable('should have thrown');
-      } catch (err) {
-        // Wraps the graph mismatch as corrupt since the inner error is re-thrown
-        expect(requireStrandError(err).code).toBe('E_STRAND_CORRUPT');
-      }
+      await expect(service._descriptorStore.readDescriptor('alpha')).rejects.toMatchObject({
+        code: StrandError.E_STRAND_GRAPH_MISMATCH,
+        context: { graphName: 'test-graph', strandId: sid('alpha'), descriptorGraphName: 'other-graph' },
+      });
     });
   });
 
