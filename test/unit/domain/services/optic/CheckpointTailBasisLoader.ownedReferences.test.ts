@@ -10,6 +10,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import SavedOwnedReferenceMark from '../../../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import CheckpointTailAdmissionBinding from '../../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
 import CheckpointTailBasisLoader from '../../../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
@@ -54,15 +55,17 @@ class BasisOnlyCheckpointStore extends InMemoryCheckpointStore {
   }
 }
 
+/** A source bound to `admission` when it is built, as a production source is; the closed production policy by default (#1324). */
 class Source extends CheckpointTailOpticSource {
   readonly graphName = 'owned-basis';
   readonly _codec: CodecPort = defaultCodec;
   readonly _checkpointStore: BasisOnlyCheckpointStore;
   readonly _indexStore = new MockIndexStorage();
 
-  constructor(ownedReferences: SavedOwnedReferenceMark) {
+  constructor(ownedReferences: SavedOwnedReferenceMark, admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT) {
     super();
     this._checkpointStore = new BasisOnlyCheckpointStore(ownedReferences);
+    CheckpointTailAdmissionBinding.bind(this, admission);
   }
 
   discoverWriters(): Promise<string[]> {
@@ -109,8 +112,7 @@ describe.each(READERS)('checkpoint-tail basis %s owned-references mark (#1310)',
   });
 
   it('admits a marked checkpoint when the source is bound to an open gate', async () => {
-    const source = new Source(SavedOwnedReferenceMark.HELD);
-    CheckpointTailAdmissionBinding.bind(source, OPEN_ADMISSION);
+    const source = new Source(SavedOwnedReferenceMark.HELD, OPEN_ADMISSION);
     expect((await read(source)).checkpointSha).toBe(CHECKPOINT_SHA);
   });
 

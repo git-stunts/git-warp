@@ -280,8 +280,6 @@ export default class RuntimeHost {
   _materializations: MaterializationStorePort;
   _retainedMaterialization: MaterializationHandle | null;
   _syncReplayProtection: SyncReplayProtectionPort | null;
-  /** Owned-reference admission for every saved state and patch this runtime admits (#819, F-8, F-14, F-15). */
-  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   _closePromise: Promise<void> | null;
 
   /**
@@ -376,7 +374,7 @@ export default class RuntimeHost {
     this._trustConfig = normalizeTrustConfig(trust);
     this._stateHashService = stateHashService;
     this._syncReplayProtection = syncReplayProtection ?? null;
-    this._referenceAdmission = referenceAdmission;
+    // The binding is the one holder of the policy; `_referenceAdmission` reads it (#1324, F-36).
     CheckpointTailAdmissionBinding.bind(this, referenceAdmission);
 
     this._createSyncTrustGate = (override) => {
@@ -885,6 +883,16 @@ export default class RuntimeHost {
   /** Gets the current GC policy. */
   get gcPolicy(): GCPolicy {
     return this._gcPolicy;
+  }
+
+  /**
+   * Owned-reference admission for every saved state and patch this runtime
+   * admits (#819, F-8, F-14, F-15). The checkpoint-tail binding of this host
+   * is its one holder (#1324, F-36), so the tail reads and the sync,
+   * checkpoint and materialize admission of one runtime read one policy.
+   */
+  get _referenceAdmission(): ReferenceAdmissionPolicy {
+    return CheckpointTailAdmissionBinding.of(this);
   }
 
   /**
