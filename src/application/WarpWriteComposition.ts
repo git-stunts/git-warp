@@ -32,12 +32,14 @@ import GitCasObservationSupportAdapter from '../infrastructure/adapters/GitCasOb
 import openGitStrandReadBasis from '../infrastructure/adapters/GitStrandReadBasis.ts';
 import GitConePatchFeedAdapter from '../infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import GitConeRecordStoreAdapter from '../infrastructure/adapters/GitConeRecordStoreAdapter.ts';
+import GitGeometricRepackAdapter from '../infrastructure/adapters/GitGeometricRepackAdapter.ts';
 import GitReplicaIdentityAdapter from '../infrastructure/adapters/GitReplicaIdentityAdapter.ts';
 import GitWriteAttemptJournalAdapter from '../infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import GitWritePublicationHistoryAdapter from '../infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import ObservationCustodyCborCodec from '../infrastructure/adapters/ObservationCustodyCborCodec.ts';
 import type CryptoPort from '../ports/CryptoPort.ts';
 import type LoggerPort from '../ports/LoggerPort.ts';
+import type PackMaintenancePort from '../ports/PackMaintenancePort.ts';
 import type WarpAccessPort from '../ports/WarpAccessPort.ts';
 import GitStorage from './GitStorage.ts';
 import GuardedLogger from './GuardedLogger.ts';
@@ -146,7 +148,8 @@ function composeOverStorage(run: WarpStorageComposition): WarpWrites {
   const streams = new ObservedContentStreams(new GitCasAssetStorageAdapter({ cas: git }), access, logger);
   const readCone = onFirstUse(async () => await openCone({ graph, git, ports, storage, directory: overrides.selectionDirectory }));
   const retention = new RetainedConeRead({ open: openCustody, crypto: ports.crypto, record: new RetainedReadingCodec(ports.codec), logger });
-  const executor = new ConeWriteExecutor({ graph, access, path: async () => (await opened()).path, ...(replicaIdentity === undefined ? {} : { replicaIdentity }), ...(logger === undefined ? {} : { logger }) });
+  const maintenance = new GitGeometricRepackAdapter({ plumbing: git.history.plumbing, packs: git.packs, logger });
+  const executor = new ConeWriteExecutor({ graph, access, maintenance, path: async () => (await opened()).path, ...(replicaIdentity === undefined ? {} : { replicaIdentity }), ...(logger === undefined ? {} : { logger }) });
   return {
     openCustody: async () => (await opened()).custody,
     replicaIsolation,
@@ -155,8 +158,14 @@ function composeOverStorage(run: WarpStorageComposition): WarpWrites {
     mintId: (prefix?: string) => ids.mint(prefix),
     stage: composeStage({ graph, content, hosts, replicaIdentity }),
     closeStreams: async () => await streams.close(),
-    close: async () => await storage.close(),
+    close: async () => await closeAfterMaintenance(maintenance, storage),
   };
+}
+
+/** Storage closes only once no repack still runs in it, so a process that saves once and closes is maintained too (#1041). */
+async function closeAfterMaintenance(maintenance: PackMaintenancePort, storage: GitStorage): Promise<void> {
+  await maintenance.settled();
+  await storage.close();
 }
 
 function composeStage(fields: {

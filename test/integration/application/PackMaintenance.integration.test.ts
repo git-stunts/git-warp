@@ -1,0 +1,124 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import handleDoctor from '../../../bin/cli/commands/doctor-v19.ts';
+import { CODES } from '../../../bin/cli/commands/doctor/codes.ts';
+import { intent } from '../../../advanced.ts';
+import GitGeometricRepackAdapter from '../../../src/infrastructure/adapters/GitGeometricRepackAdapter.ts';
+import GitPackDirectory, { PACK_COUNT_THRESHOLD } from '../../../src/infrastructure/adapters/GitPackDirectory.ts';
+import { openDefaultGitPlumbing } from '../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
+import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import { keepImportPacks, objectContents, objectIds, packFiles, writePacks } from '../../helpers/GitPackFixture.ts';
+import { disposeWarpFixtures, git, GRAPH, materialized, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
+
+const TIMEOUT_MS = 180_000;
+/** Saves of one bulk load. Under `keepImportPacks` each save leaves several packs; the test asserts the total. */
+const BULK_SAVES = 25;
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await disposeWarpFixtures();
+});
+
+async function maintenanceOf(path: string): Promise<GitGeometricRepackAdapter> {
+  const plumbing = await openDefaultGitPlumbing(path);
+  return new GitGeometricRepackAdapter({ plumbing, packs: new GitPackDirectory({ plumbing }) });
+}
+
+async function maintain(path: string): Promise<void> {
+  const maintenance = await maintenanceOf(path);
+  maintenance.afterSave();
+  await maintenance.settled();
+}
+
+async function packCountFinding(path: string): Promise<unknown> {
+  const { human } = await handleDoctor({
+    options: { repo: path, lane: GRAPH, json: true, jsonl: false, writer: 'doctor', writerExplicit: false, help: false },
+    args: [],
+  });
+  const payload: { findings: Array<{ id: string }> } = JSON.parse(human);
+  return payload.findings.find((finding) => finding.id === 'pack-count');
+}
+
+describe('pack maintenance on real Git (#1041)', () => {
+  it('bounds the packs a bulk load left, loses no object, and doctor reports both states', { timeout: TIMEOUT_MS }, async () => {
+    const path = await repository();
+    keepImportPacks(path);
+    const paused = vi.spyOn(GitGeometricRepackAdapter.prototype, 'afterSave').mockImplementation(() => {});
+    const warp = await open(path);
+    for (let index = 0; index < BULK_SAVES; index += 1) {
+      retained(await warp.as('alice').execute(intent.node.add({ subject: `node:${String(index)}` })));
+    }
+    expect(packFiles(path).length).toBeGreaterThan(PACK_COUNT_THRESHOLD);
+    expect(await packCountFinding(path)).toMatchObject({ status: 'warn', code: CODES.PACK_COUNT_EXCEEDED });
+    const ids = objectIds(path);
+    const contents = objectContents(path, ids);
+
+    paused.mockRestore();
+    retained(await warp.as('alice').execute(intent.node.add({ subject: 'node:last' })));
+    await warp.close();
+
+    expect(packFiles(path).length).toBeLessThanOrEqual(PACK_COUNT_THRESHOLD);
+    expect(objectContents(path, ids)).toBe(contents);
+    git(path, ['fsck', '--full', '--strict']);
+    expect((await materialized(path)).nodes).toHaveLength(BULK_SAVES + 1);
+    expect(await packCountFinding(path)).toMatchObject({ status: 'ok', code: CODES.PACK_COUNT_OK });
+  });
+
+  it('serves a reader session that is open across the repack', { timeout: TIMEOUT_MS }, async () => {
+    const path = await repository();
+    writePacks(path, PACK_COUNT_THRESHOLD + 1);
+    const blobs = Array.from({ length: PACK_COUNT_THRESHOLD + 1 }, (_unused, index) => git(path, ['rev-parse', `fixture-${String(index)}:fixture.txt`]));
+    const history = new GitTimelineHistoryAdapter({ plumbing: await openDefaultGitPlumbing(path) });
+    const read = async (): Promise<string[]> => {
+      const contents: string[] = [];
+      for (const blob of blobs) { contents.push(Buffer.from(await history.readBlob(blob)).toString('utf8')); }
+      return contents;
+    };
+    try {
+      const expected = blobs.map((_blob, index) => `fixture-${String(index)}`);
+      expect(await read()).toEqual(expected);
+      const [, during] = await Promise.all([maintain(path), read()]);
+      expect(during).toEqual(expected);
+      expect(packFiles(path).length).toBeLessThanOrEqual(PACK_COUNT_THRESHOLD);
+      expect(await read()).toEqual(expected);
+    } finally {
+      await history.close();
+    }
+  });
+
+  it('converges over repeated import bursts', { timeout: TIMEOUT_MS }, async () => {
+    const path = await repository();
+    for (const burst of ['first', 'second', 'third']) {
+      writePacks(path, PACK_COUNT_THRESHOLD + 1, burst);
+      const ids = objectIds(path);
+      const contents = objectContents(path, ids);
+      await maintain(path);
+      expect(packFiles(path).length).toBeLessThanOrEqual(PACK_COUNT_THRESHOLD);
+      expect(objectContents(path, ids)).toBe(contents);
+    }
+  });
+
+  it('keeps the garbage of an operator cruft pack in a repository registered with git maintenance', { timeout: TIMEOUT_MS }, async () => {
+    const path = await repository();
+    git(path, ['config', 'maintenance.auto', 'false']);
+    git(path, ['config', 'maintenance.strategy', 'incremental']);
+    writePacks(path, 1, 'garbage');
+    git(path, ['update-ref', '-d', 'refs/heads/garbage-0']);
+    git(path, ['gc', '--cruft', '--prune=never', '--quiet']);
+    writePacks(path, PACK_COUNT_THRESHOLD + 1);
+    const ids = objectIds(path);
+    const contents = objectContents(path, ids);
+
+    await maintain(path);
+
+    expect(packFiles(path).length).toBeLessThanOrEqual(PACK_COUNT_THRESHOLD);
+    expect(objectContents(path, ids)).toBe(contents);
+    git(path, ['gc', '--cruft', '--prune=never', '--quiet']);
+    expect(objectContents(path, ids)).toBe(contents);
+  });
+
+  it('leaves a repository with no pack alone', async () => {
+    const path = await repository();
+    await maintain(path);
+    expect(packFiles(path)).toEqual([]);
+  });
+});

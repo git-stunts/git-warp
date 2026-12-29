@@ -1,0 +1,162 @@
+import { describe, expect, it, vi } from 'vitest';
+import LoggerPort from '../../../../src/ports/LoggerPort.ts';
+import GitGeometricRepackAdapter from '../../../../src/infrastructure/adapters/GitGeometricRepackAdapter.ts';
+import { PACK_COUNT_THRESHOLD } from '../../../../src/infrastructure/adapters/GitPackDirectory.ts';
+
+const REPACK = ['repack', '--geometric=2', '-d'];
+const FAILED = 'Pack maintenance failed; the existing packs are unchanged';
+const ABOVE = PACK_COUNT_THRESHOLD + 1;
+
+class RecordingLogger extends LoggerPort {
+  readonly warnings: Array<readonly [string, unknown]> = [];
+  override debug(): void {}
+  override info(): void {}
+  override warn(message: string, context?: unknown): void { this.warnings.push([message, context]); }
+  override error(): void {}
+  override child(): LoggerPort { return this; }
+}
+
+/** A repository whose pack count a test sets, and whose repack does what the test says. */
+class FakeRepository {
+  packs: number;
+  repack: () => Promise<void>;
+  readonly execute = vi.fn(async (_call: { args: string[] }): Promise<string> => { await this.repack(); return ''; });
+  readonly count = vi.fn(async (): Promise<number> => await Promise.resolve(this.packs));
+  readonly #path: string;
+
+  constructor(path: string, packs: number, after = 1) {
+    this.#path = path;
+    this.packs = packs;
+    this.repack = async () => { this.packs = after; await Promise.resolve(); };
+  }
+
+  path = async (): Promise<string> => await Promise.resolve(this.#path);
+
+  maintenance(options: { logger?: LoggerPort; saveReturned?: () => Promise<void> } = {}): GitGeometricRepackAdapter {
+    return new GitGeometricRepackAdapter({ plumbing: { execute: this.execute }, packs: this, ...options });
+  }
+}
+
+async function saved(maintenance: GitGeometricRepackAdapter): Promise<void> {
+  maintenance.afterSave();
+  await maintenance.settled();
+}
+
+describe('GitGeometricRepackAdapter (#1041)', () => {
+  it('runs one geometric repack when the pack count passes the threshold', async () => {
+    const repository = new FakeRepository('/over', ABOVE);
+    await saved(repository.maintenance());
+    expect(repository.execute.mock.calls).toEqual([[{ args: REPACK }]]);
+  });
+
+  it.each([0, 1, PACK_COUNT_THRESHOLD])('counts but does not repack at %i packs', async (packs) => {
+    const repository = new FakeRepository('/under', packs);
+    await saved(repository.maintenance());
+    expect(repository.count).toHaveBeenCalledTimes(1);
+    expect(repository.execute).not.toHaveBeenCalled();
+  });
+
+  it('does nothing in the call that notes the save, and starts only once the save returned', async () => {
+    const returned = Promise.withResolvers<void>();
+    const repository = new FakeRepository('/deferred', ABOVE);
+    const maintenance = repository.maintenance({ saveReturned: async () => { await returned.promise; } });
+
+    maintenance.afterSave();
+    await Promise.resolve();
+    expect(repository.count).not.toHaveBeenCalled();
+
+    returned.resolve();
+    await maintenance.settled();
+    expect(repository.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs one repack at a time, and counts again once for the saves that ended meanwhile', async () => {
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const repository = new FakeRepository('/busy', ABOVE);
+    repository.repack = async () => { started.resolve(); await finish.promise; repository.packs = 1; };
+    const maintenance = repository.maintenance();
+
+    maintenance.afterSave();
+    await started.promise;
+    maintenance.afterSave();
+    maintenance.afterSave();
+    expect(repository.execute).toHaveBeenCalledTimes(1);
+    finish.resolve();
+    await maintenance.settled();
+
+    // One count before the repack, one after it, and one for the two later saves together.
+    expect(repository.count).toHaveBeenCalledTimes(3);
+    expect(repository.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts no second repack of a repository that another opening is repacking', async () => {
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const first = new FakeRepository('/shared', ABOVE);
+    first.repack = async () => { started.resolve(); await finish.promise; };
+    const second = new FakeRepository('/shared', ABOVE);
+    const running = first.maintenance();
+    running.afterSave();
+    await started.promise;
+
+    const other = second.maintenance();
+    await saved(other);
+    expect(second.execute).not.toHaveBeenCalled();
+
+    finish.resolve();
+    await running.settled();
+    await saved(other);
+    expect(second.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a refused or failed repack as a warning, and never rejects', async () => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/failing', ABOVE);
+    repository.repack = async () => await Promise.reject(new Error('repack refused'));
+    const maintenance = repository.maintenance({ logger });
+
+    await expect(saved(maintenance)).resolves.toBeUndefined();
+
+    expect(logger.warnings).toEqual([[FAILED, { reason: 'repack refused' }]]);
+  });
+
+  it('waits for another threshold of packs after a repack that left too many, then goes back to the threshold', async () => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/stuck', ABOVE);
+    repository.repack = async () => await Promise.reject(new Error('read-only repository'));
+    const maintenance = repository.maintenance({ logger });
+    await saved(maintenance);
+
+    repository.packs = ABOVE + PACK_COUNT_THRESHOLD;
+    await saved(maintenance);
+    expect(repository.execute).toHaveBeenCalledTimes(1);
+
+    repository.packs += 1;
+    await saved(maintenance);
+    expect(repository.execute).toHaveBeenCalledTimes(2);
+
+    repository.packs = 1;
+    await saved(maintenance);
+    repository.packs = ABOVE;
+    await saved(maintenance);
+    expect(repository.execute).toHaveBeenCalledTimes(3);
+  });
+
+  it('reports a failed pack count as a warning and runs no repack', async () => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/uncounted', ABOVE);
+    repository.count.mockRejectedValueOnce('count failed');
+
+    await saved(repository.maintenance({ logger }));
+
+    expect(repository.execute).not.toHaveBeenCalled();
+    expect(logger.warnings).toEqual([[FAILED, { reason: 'count failed' }]]);
+  });
+
+  it('stays silent when no logger is given', async () => {
+    const repository = new FakeRepository('/silent', ABOVE);
+    repository.count.mockRejectedValueOnce(new Error('count failed'));
+    await expect(saved(repository.maintenance())).resolves.toBeUndefined();
+  });
+});
