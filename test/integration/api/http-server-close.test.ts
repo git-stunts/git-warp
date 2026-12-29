@@ -25,7 +25,8 @@ describe(`close of a server with an open request (${ADAPTER_NAME})`, () => {
     await new Promise<void>((resolve, reject) => {
       server.listen(0, '127.0.0.1', (error) => { if (error) { reject(error); } else { resolve(); } });
     });
-    const response = fetch(`http://127.0.0.1:${server.address()?.port}/sync`);
+    // A kept-alive connection would hold a Node server open until the client drops it.
+    const response = fetch(`http://127.0.0.1:${server.address()?.port}/sync`, { headers: { connection: 'close' } });
     await arrived.promise;
 
     const closed = new Promise<void>((resolve, reject) => {
