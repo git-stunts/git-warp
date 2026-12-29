@@ -153,7 +153,7 @@ async function otherHolders(
   });
 }
 
-function corrupt(message: string, context: Readonly<Record<string, string>>): ConeRecordError {
+function corrupt(message: string, context: Readonly<Record<string, string | number>>): ConeRecordError {
   return new ConeRecordError(message, { code: 'E_CONE_RECORD_CORRUPT', context });
 }
 
@@ -173,11 +173,26 @@ function livenessChange(stored: ConeRecordSnapshot, empty: OrdinalBitmapBlock, p
 
 /**
  * The block with its replaced representatives removed and its new ones
- * added. A replaced representative was a member, so its block has a record;
- * a store without it fails the directory check (E_CONE_RECORD_CORRUPT).
+ * added.
+ *
+ * It refuses one case (E_CONE_RECORD_CORRUPT): the fold replaces a
+ * representative of the block and the block has no record. A replaced
+ * representative was a member, so the block had a record and the store lost
+ * it. The refusal does not read the directory, so it also holds when the
+ * directory is lost with the block (#1317); the directory, without an entry
+ * for the chunk, would take the block for the chunk's first.
+ *
+ * It refuses nothing else. A block without a record that only gains members
+ * is a first write here: the fold holds no evidence that the block existed.
+ * The directory then refuses it only if its entry marks the block live.
  */
 function membershipChange(stored: ConeRecordSnapshot, { empty, added, replaced }: BlockMembers): ConeSelectionBlockChange {
   const before = stored.selectionBlock(empty.index, empty.chunk, empty.block);
+  if (before === null && replaced.length > 0) {
+    throw corrupt('Selection fold replaces a representative whose block has no record', {
+      index: empty.index.toString(), chunk: empty.chunk.toString(), block: empty.block,
+    });
+  }
   const kept = replaced.reduce((block, ordinal) => block.withoutOrdinal(ordinal), before ?? empty);
   return { empty, before, after: added.reduce((block, ordinal) => block.withOrdinal(ordinal), kept) };
 }
