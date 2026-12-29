@@ -41,12 +41,17 @@ export const MAX_DISCARDED_BODY_BYTES = MAX_BODY_BYTES;
  * client (#1562). A longer body is cancelled there, and its client can still
  * see a reset.
  *
+ * `kept` is the only place that holds body chunks. A caller that passes its own
+ * empty list can read what the server holds while the body streams.
+ *
  * Used by BunHttpAdapter and DenoHttpAdapter (which receive Web ReadableStream bodies).
  * NodeHttpAdapter uses its own Node.js stream-based body reading.
  */
-export async function readStreamBody(bodyStream: ReadableStream<Uint8Array>): Promise<Uint8Array | undefined> {
+export async function readStreamBody(
+  bodyStream: ReadableStream<Uint8Array>,
+  kept: Uint8Array[] = [],
+): Promise<Uint8Array | undefined> {
   const reader = bodyStream.getReader();
-  const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
     const result = await reader.read();
@@ -59,27 +64,28 @@ export async function readStreamBody(bodyStream: ReadableStream<Uint8Array>): Pr
       await reader.cancel();
       throw new PayloadTooLargeError(total);
     }
-    retainWithinLimit(chunks, chunk, total);
+    retainWithinLimit(kept, chunk, total);
   }
-  if (total > MAX_BODY_BYTES) {
-    throw new PayloadTooLargeError(total);
-  }
-  return assembleChunks(chunks, total);
+  return assembleChunks(kept, total);
 }
 
 /**
  * Keeps `chunk` while the body of `total` bytes is within the limit, and drops
  * every kept chunk once it is not.
  */
-function retainWithinLimit(chunks: Uint8Array[], chunk: Uint8Array, total: number): void {
-  chunks.push(chunk);
-  if (total > MAX_BODY_BYTES) { chunks.length = 0; }
+function retainWithinLimit(kept: Uint8Array[], chunk: Uint8Array, total: number): void {
+  kept.push(chunk);
+  if (total > MAX_BODY_BYTES) { kept.length = 0; }
 }
 
 /**
  * Assembles an array of Uint8Array chunks into a single Uint8Array.
+ * Refuses a body of `total` bytes over the limit, whose chunks were dropped.
  */
 function assembleChunks(chunks: Uint8Array[], total: number): Uint8Array | undefined {
+  if (total > MAX_BODY_BYTES) {
+    throw new PayloadTooLargeError(total);
+  }
   if (total === 0) {
     return undefined;
   }

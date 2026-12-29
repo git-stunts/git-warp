@@ -158,10 +158,11 @@ class OversizedBody {
   cancelled = false;
   readonly stream: ReadableStream<Uint8Array>;
 
-  constructor(chunkCount: number) {
+  constructor(chunkCount: number, onPull: () => void = () => {}) {
     let sent = 0;
     this.stream = new ReadableStream<Uint8Array>({
       pull: (controller) => {
+        onPull();
         if (sent === chunkCount) { this.ended = true; controller.close(); return; }
         sent += 1;
         this.pulledBytes += BODY_CHUNK.byteLength;
@@ -188,6 +189,18 @@ describe('an oversized body is read to its end before the 413 (#1562)', () => {
     await expect(readStreamBody(body.stream)).rejects.toMatchObject(PAYLOAD_TOO_LARGE);
 
     expect({ ended: body.ended, cancelled: body.cancelled }).toEqual({ ended: true, cancelled: false });
+  });
+
+  it('holds at most the limit while it reads twice the limit, and nothing at the end', async () => {
+    const kept: Uint8Array[] = [];
+    const heldBytes = (): number => kept.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+    const heldAtPull: number[] = [];
+    const body = new OversizedBody(8, () => { heldAtPull.push(heldBytes()); });
+
+    await expect(readStreamBody(body.stream, kept)).rejects.toMatchObject(PAYLOAD_TOO_LARGE);
+
+    expect({ mostHeld: Math.max(...heldAtPull), heldAtEnd: heldBytes(), pulledBytes: body.pulledBytes })
+      .toEqual({ mostHeld: MAX_BODY_BYTES, heldAtEnd: 0, pulledBytes: 2 * MAX_BODY_BYTES });
   });
 
   it('stops one chunk past twice the limit and cancels the body', async () => {
