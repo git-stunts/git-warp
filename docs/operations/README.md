@@ -283,7 +283,7 @@ Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares re
 
 There is one exception to the last row. The first granted call also opens the write path, and a lock that it meets there rejects with an error that the package does not export. Nothing was published, and you can call again. [Garbage collection](#garbage-collection) describes these rejections and the code `E_WARP_RETENTION_OPEN`.
 
-An attempt journal that is not available does not reject. It gives an `UnpublishedWriteReceipt` with the cause `attempt-journal-unavailable`.
+An attempt journal that is not available does not reject. If it is not available for the initial save of the attempt, the result is an `UnpublishedWriteReceipt` with the cause `attempt-journal-unavailable`. Only that save gives this cause. If the journal cannot keep the final outcome after a retained publication, the receipt stays a `RetainedWriteReceipt` and the attempt stays pending. A later recovery sweep or `reconcile` finalizes it.
 
 ### How long `reconcile` keeps an answer
 
