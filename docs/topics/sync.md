@@ -159,7 +159,7 @@ The client checks the size before it parses the response:
 
 A refused response makes `syncWith` reject with a `SyncError` whose code is `E_SYNC_RESPONSE_TOO_LARGE`. Its context holds the HTTP `status` and the `maxBytes` limit. `syncWith` does not retry the refusal, because the same request gets the same response. The limit applies to bytes, not to time: `timeoutMs` stops when the response headers arrive, so it does not limit the body read.
 
-The limit bounds the body bytes that the client keeps and parses, not the bytes that it receives. A refused streamed response can pass the limit by up to one chunk, less one byte, and the platform sets the chunk size. The platform can also buffer bytes that the client never reads. Peak memory while the client decodes an accepted response can be several times the response size, so size the process heap for the largest response that you accept.
+The limit bounds the body bytes that the client keeps and parses, not the bytes that it receives. A refused streamed response can pass the limit by up to one chunk, and the platform sets the chunk size. The platform can also buffer bytes that the client never reads. Peak memory while the client decodes an accepted response can be several times the response size, so size the process heap for the largest response that you accept.
 
 ### Basis for the limit
 
@@ -180,6 +180,13 @@ Before this limit, the only bound was the JavaScript string limit. On Node 22 a 
 This basis is the Node 22 string limit. Bun has a higher ceiling: on Bun 1.2 a string holds at most 2,147,483,647 code units, about 2 GiB. On Bun, the 512 MiB limit is therefore stricter than the runtime needs.
 
 A lower limit refuses honest syncs of large histories. For example, 64 MiB holds about 8,600 patches with short values, or about 1,800 patches with 1 KiB values. Paging the sync protocol, so that one response holds a bounded part of the history, is the route to a lower limit.
+
+## Sync timeout
+
+Inside the package, `syncWith` waits at most `timeoutMs` milliseconds for a peer to answer one attempt. The default is 10,000 (10 seconds), for an HTTP peer and for a direct peer in the same process ([#1429](https://github.com/git-stunts/git-warp/issues/1429)). After that time, the attempt fails with a `SyncError` whose code is `E_SYNC_TIMEOUT`.
+
+- For an HTTP peer, the wait ends when the response headers arrive. `syncWith` retries a timeout, up to its `retries` option.
+- For a direct peer, the wait ends when the peer returns its response. `syncWith` does not retry. It cannot stop the work of the peer; it discards an answer that arrives late. Set a larger `timeoutMs` for a peer that needs more than 10 seconds to read its history.
 
 ## Verify
 
