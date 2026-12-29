@@ -33,9 +33,14 @@ export default class AuthoredWarp {
    * retried for you. An unavailable store while it fixes the basis or reads its records
    * returns an unpublished receipt. At those steps it rejects, having published nothing, when
    * the input is not a valid intent sequence, when the injected access port throws, or when the
-   * failure is a defect, a broken invariant or corruption rather than an unavailable store. The
-   * attempt-journal and custody-support steps still give an unpublished receipt for any failure,
-   * until #1109 classifies them by type.
+   * failure is not an unavailable store. Two of those rejections are classes the package root
+   * exports (#1111): `WriteHistoryCorruptError` for corrupt patch history, which must never be
+   * retried, and `WriteHistoryUnavailableError` for a failure of the patch feed or the writer's
+   * runtime host that a retry can clear. Any other rejection there is a defect, a broken
+   * invariant, other corruption or a failure not identified as transient: report it, and do not
+   * retry it (`docs/operations/README.md`, "When `execute` rejects"). An unavailable attempt
+   * journal or custody support gives an unpublished receipt; any other failure of those steps
+   * rejects (#1109).
    * Before those steps, a granted call opens this Warp's write path (cone and custody) if no
    * earlier call has (#1078). If the path cannot open, the call rejects, having published nothing,
    * and that includes an unavailable store. Every granted `execute` or `reconcile` rejects so until
