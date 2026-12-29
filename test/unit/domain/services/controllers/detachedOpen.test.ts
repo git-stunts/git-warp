@@ -4,6 +4,7 @@ import { openDetachedGraph } from '../../../../../src/domain/services/controller
 import GCPolicy from '../../../../../src/domain/services/GCPolicy.ts';
 import { createMockLogger } from '../../../../helpers/mockPorts.ts';
 import SequenceRandomPort from '../../../../helpers/SequenceRandomPort.ts';
+import { OPEN_ADMISSION } from '../../graph/reference/referenceAttachHarness.ts';
 
 /** Mirrors the structural host used by strandAndRuntimeSeams.test.ts. */
 function host(overrides) {
@@ -30,6 +31,14 @@ describe('openDetachedGraph', () => {
     await openDetachedGraph(graph, recordingOpener(async (options) => { seen = options; return {}; }));
 
     expect(seen).toMatchObject({ logger, random: graph._random, trust: graph._trustConfig, autoMaterialize: false });
+  });
+
+  it('forwards the host owned-reference admission policy, so a detached graph admits what its host admits (#1313)', async () => {
+    let seen;
+
+    await openDetachedGraph(host({ _referenceAdmission: OPEN_ADMISSION }), recordingOpener(async (options) => { seen = options; return {}; }));
+
+    expect(seen.referenceAdmission).toBe(OPEN_ADMISSION);
   });
 
   it('omits trust when the host has none configured', async () => {

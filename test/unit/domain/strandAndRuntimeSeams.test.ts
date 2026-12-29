@@ -13,6 +13,7 @@ import MemoryRuntimeStorageAdapter from '../../../test/helpers/MemoryRuntimeStor
 import defaultCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
 import defaultCodec from '../../../src/infrastructure/codecs/CborCodec.ts';
 import GCPolicy from '../../../src/domain/services/GCPolicy.ts';
+import ReferenceAdmissionPolicy from '../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 
 import type {
   DetachedGraphOpen,
@@ -129,6 +130,7 @@ describe('strand and runtime host seams', () => {
       codec: defaultCodec,
       audit: false,
     });
+    expect(options.referenceAdmission).toBe(host._referenceAdmission);
     expect(options.trust).toEqual({ mode: 'off', pin: null });
     expect(options.checkpointPolicy).toBeNull();
   });
@@ -172,6 +174,7 @@ function createDetachedHost(): DetachedOpenHost {
     _random: new SequenceRandomPort(),
     _clock: clock,
     _codec: defaultCodec,
+    _referenceAdmission: ReferenceAdmissionPolicy.CURRENT,
   };
 }
 
