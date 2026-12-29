@@ -50,6 +50,8 @@ const ROOT_VALUE_EXPORTS = [
   'WarpReadGrant',
   'WarpTraversalReadGrant',
   'WarpWriteGrant',
+  'WriteHistoryCorruptError',
+  'WriteHistoryUnavailableError',
 ] as const;
 
 const ROOT_TYPE_EXPORTS = [

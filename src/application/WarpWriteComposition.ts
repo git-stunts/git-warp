@@ -34,6 +34,7 @@ import GitConePatchFeedAdapter from '../infrastructure/adapters/GitConePatchFeed
 import GitConeRecordStoreAdapter from '../infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import GitGeometricRepackAdapter from '../infrastructure/adapters/GitGeometricRepackAdapter.ts';
 import GitReplicaIdentityAdapter from '../infrastructure/adapters/GitReplicaIdentityAdapter.ts';
+import { isTransientRetriedGitFailure } from '../infrastructure/adapters/GitTransientFailure.ts';
 import GitWriteAttemptJournalAdapter from '../infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import GitWritePublicationHistoryAdapter from '../infrastructure/adapters/GitWritePublicationHistoryAdapter.ts';
 import ObservationCustodyCborCodec from '../infrastructure/adapters/ObservationCustodyCborCodec.ts';
@@ -249,7 +250,7 @@ async function openPath(fields: {
   const { graph, git, ports, overrides, storage, content, hosts, logger, retention } = fields;
   const cone = await openCone({ graph, git, ports, storage, directory: overrides.selectionDirectory });
   const heard = logger === undefined ? {} : { logger };
-  const lowering = new ConeWriteLowering({ graph, cone: cone.basis, content, crypto: ports.crypto, writers: new WriterFrontierLimit(overrides.writers ?? WARP_WRITER_LIMIT), openPatch: async (writer) => await (await hosts(writer)).createPatch(), ...heard });
+  const lowering = new ConeWriteLowering({ graph, cone: cone.basis, content, crypto: ports.crypto, writers: new WriterFrontierLimit(overrides.writers ?? WARP_WRITER_LIMIT), openPatch: async (writer) => await (await hosts(writer)).createPatch(), transientHostFailure: isTransientRetriedGitFailure, ...heard });
   const custody = await custodyOrRelease(cone, fields.openCustody);
   const journal = createAttemptJournal({ graph, git, ports, retention });
   const probe = new WritePublicationProbe({ graph, history: new GitWritePublicationHistoryAdapter(git.history), messages: ports.commitMessageCodec });

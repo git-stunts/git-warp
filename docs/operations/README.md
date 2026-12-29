@@ -271,6 +271,20 @@ bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=100000 WARP_WRI
 
 Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares remained stable (`rest` 65.4% to 66.1%, `settle` 12.7% to 12.9%, `prepare` 9.2% to 9.5%, `arm` 8.1% to 8.2%, `reserve` 3.8% to 4.0%). All 14 measured sample lines are recorded on [#1320](https://github.com/git-stunts/git-warp/issues/1320), and deeper latency diagnosis is tracked in [#1321](https://github.com/git-stunts/git-warp/issues/1321). PR #1071 measured 190 to 225 ms for each write in an earlier environment; do not compare those figures directly.
 
+### When `execute` rejects
+
+`warp.as(writer).execute(intent)` returns a receipt for each failure that it can put in one. For any other failure it rejects. The package root exports a class for the first two rejections in this table, so a caller can tell them apart with `instanceof` ([#1111](https://github.com/git-stunts/git-warp/issues/1111)):
+
+| Rejection | What it means | Retry? | What the caller does |
+| --- | --- | --- | --- |
+| `WriteHistoryCorruptError` (`E_WRITE_HISTORY_CORRUPT`) | A patch in the history of the graph does not decode, is malformed, or contradicts its writer ref. The `cause` is the failure that the write met. Nothing was published. | Never. Each retry meets the same history. | Stop the writes to this graph. Report the error with its `cause`. Keep the refs and objects as they are, and read [Storage incidents](#storage-incidents). |
+| `WriteHistoryUnavailableError` (`E_WRITE_HISTORY_UNAVAILABLE`) | Git could not read the patch history, or could not open the runtime host of the writer, because of a held lock or a ref that it could not lock or open. The `cause` is the Git failure. Nothing was reserved or published. | Yes, it can succeed. | Submit the intent again after a delay, with a limit on the number of tries. If it continues, look for a stale `.lock` file or incorrect file permissions in the Git directory. |
+| Any other rejection | A defect, invalid input, an error from your access port, other corruption (for example a cone record that does not decode), or a failure that git-warp cannot identify as transient. | No. | Report it. If an attempt was saved, `attempts()` lists it and `reconcile` answers it. |
+
+There is one exception to the last row. The first granted call also opens the write path, and a lock that it meets there rejects with an error that the package does not export. Nothing was published, and you can call again. [Garbage collection](#garbage-collection) describes these rejections and the code `E_WARP_RETENTION_OPEN`.
+
+An attempt journal that is not available does not reject. It gives an `UnpublishedWriteReceipt` with the cause `attempt-journal-unavailable`.
+
 ### How long `reconcile` keeps an answer
 
 `warp.as(writer).reconcile(attempt)` does not consume its answer ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer rulings of [2026-12-02](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7371560558) and [2026-12-03](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7384841037)). Ask as many times as you like, from the same `Warp` or after you reopen it. An unresolved attempt gives an indeterminate answer, or an unretained answer that names the attempt, until it is resolved. A final answer comes back the same on every ask. A final answer is one of these receipts:
