@@ -193,6 +193,10 @@ export default class StrandDescriptorStore {
         strandId,
       );
     } catch (err) {
+      // The store read the publication and found another graph: that is not an unreadable object.
+      if (err instanceof StrandError && err.code === StrandError.E_STRAND_GRAPH_MISMATCH) {
+        throw err;
+      }
       throw new StrandError(`Strand '${strandId}' descriptor could not be read`, {
         code: StrandError.E_STRAND_MISSING_OBJECT,
         context: {
