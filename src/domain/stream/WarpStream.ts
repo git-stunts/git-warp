@@ -3,6 +3,8 @@ import { checkAborted } from '../utils/cancellation.ts';
 import type Transform from './Transform.ts';
 import type Sink from './Sink.ts';
 import MuxInput from './MuxInput.ts';
+import TeeBranch from './TeeBranch.ts';
+import TeeBuffer from './TeeBuffer.ts';
 
 /** Admits only sources that implement the async iteration protocol. */
 function _requireAsyncIterable<T>(source: AsyncIterable<T>): AsyncIterable<T> {
@@ -120,16 +122,24 @@ export default class WarpStream<T> {
   /**
    * Splits this stream into two independent branches.
    *
-   * Both branches receive all elements. Elements are buffered for the
-   * slower branch (one element at a time via the pull protocol).
+   * Both branches receive all elements in source order. An element stays
+   * buffered until every active branch has read it.
+   *
+   * A branch retires when its iterator is returned, as `for await` does on an
+   * early exit. Retirement ends the branch and releases its backlog; the other
+   * branch continues. The source closes when the last branch retires.
+   *
+   * The backlog of a branch that is never read grows with the reads of the
+   * other branch, so its owner must retire it. When this stream has a signal,
+   * a branch can retire only after its first pull or on an abort.
    */
   tee(): [WarpStream<T>, WarpStream<T>] {
     const source = this._withCancellation();
-    const [a, b] = _teeImpl(source);
+    const buffer = new TeeBuffer(source);
     const opts: WarpStreamOptions = this._signal !== undefined ? { signal: this._signal } : {};
     return [
-      new WarpStream(a, opts),
-      new WarpStream(b, opts),
+      new WarpStream(new TeeBranch(buffer), opts),
+      new WarpStream(new TeeBranch(buffer), opts),
     ];
   }
 
@@ -251,6 +261,11 @@ async function* _empty<T>(): AsyncIterable<T> {
 
 /** Wraps an async iterable with AbortSignal cancellation. */
 async function* _cancelable<T>(source: AsyncIterable<T>, signal: AbortSignal): AsyncIterable<T> {
+  if (signal.aborted && source instanceof TeeBranch) {
+    // A cancelled branch is never pulled, so it cannot retire through the loop.
+    // A cleanup failure does not replace the abort.
+    await Promise.allSettled([source.return()]);
+  }
   checkAborted(signal);
   for await (const item of source) {
     checkAborted(signal);
@@ -293,85 +308,6 @@ async function _closeMuxInputs<T>(inputs: readonly MuxInput<T>[], failed: boolea
   if (!failed) {
     await Promise.all(closings);
   }
-}
-
-/** Tees an async iterable into two independent branches. */
-function _teeImpl<T>(source: AsyncIterable<T>): [AsyncIterable<T>, AsyncIterable<T>] {
-  const iterator = source[Symbol.asyncIterator]();
-  /** Shared cache of items pulled from source, trimmed from the front. */
-  const cache: T[] = [];
-  /** Offset: the absolute index of cache[0]. */
-  let cacheOffset = 0;
-  let finished = false;
-  let error: Error | null = null;
-  /** In-flight pull to prevent concurrent pulls. */
-  let inflight: Promise<IteratorResult<T>> | null = null;
-  /** Absolute consumed index per branch. */
-  const consumed: [number, number] = [0, 0];
-
-  /** Trims cache entries that both branches have consumed. */
-  function trimCache(): void {
-    const minConsumed = Math.min(consumed[0], consumed[1]);
-    const trimCount = minConsumed - cacheOffset;
-    if (trimCount > 0) {
-      cache.splice(0, trimCount);
-      cacheOffset += trimCount;
-    }
-  }
-
-  /**
-   * Ensures the cache covers absolute index `needed - 1`, or source is done.
-   * Serializes concurrent pulls via the inflight promise.
-   */
-  async function ensureCached(needed: number): Promise<void> {
-    while (cacheOffset + cache.length < needed && !finished && error === null) {
-      if (inflight !== null) {
-        await inflight;
-        continue;
-      }
-      inflight = iterator.next();
-      try {
-        const result = await inflight;
-        if (result.done === true) {
-          finished = true;
-        } else {
-          cache.push(result.value);
-        }
-      } catch (err) {
-        error = err as Error;
-        finished = true;
-      } finally {
-        inflight = null;
-      }
-    }
-  }
-
-  /**
-   * Creates a branch that reads from the shared cache by absolute index.
-   */
-  function makeBranch(branchId: number): AsyncIterable<T> {
-    let index = 0;
-    return {
-      [Symbol.asyncIterator]() {
-        return {
-          async next(): Promise<IteratorResult<T>> {
-            await ensureCached(index + 1);
-            if (error !== null) { throw error; }
-            if (index >= cacheOffset + cache.length) {
-              return { value: undefined as T, done: true };
-            }
-            const value = cache[index - cacheOffset] as T;
-            index++;
-            consumed[branchId] = index;
-            trimCache();
-            return { value, done: false };
-          },
-        };
-      },
-    };
-  }
-
-  return [makeBranch(0), makeBranch(1)];
 }
 
 /** Demuxes an async iterable into named branches. */
