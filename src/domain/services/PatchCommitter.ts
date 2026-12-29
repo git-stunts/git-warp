@@ -65,7 +65,7 @@ export async function commitPatch(state: CommitState): Promise<PatchCommitResult
   const writerRef = (state.targetRefPath !== null && state.targetRefPath !== '')
     ? state.targetRefPath
     : buildWriterRef(state.graphName, state.writerId);
-  const currentRefSha = await state.persistence.readRef(writerRef);
+  const currentRefSha = await readWriterTip(state.persistence, writerRef);
 
   if (currentRefSha !== state.expectedParentSha) {
     throw buildWriterCasConflict(state.expectedParentSha, currentRefSha);
@@ -158,13 +158,19 @@ async function publishPatch(
       ...(state.publicationAttempt === undefined ? {} : { publicationAttempt: state.publicationAttempt }),
     });
   } catch (error) {
-    const actualSha = await state.persistence.readRef(writerRef);
+    const actualSha = await readWriterTip(state.persistence, writerRef);
     if (actualSha !== state.expectedParentSha
       || error instanceof PatchPublicationConflictError) {
       throw buildWriterCasConflict(state.expectedParentSha, actualSha);
     }
     throw error;
   }
+}
+
+/** Reads the writer tip. An empty reply is a missing ref, the same as null (#1434). */
+async function readWriterTip(persistence: WarpKernelPort, writerRef: string): Promise<string | null> {
+  const reply = await persistence.readRef(writerRef);
+  return reply === '' ? null : reply;
 }
 
 /** Builds a WriterError that preserves expected and actual writer-ref heads. */

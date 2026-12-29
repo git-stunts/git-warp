@@ -109,6 +109,31 @@ describe('PatchBuilder causal publication conflicts', () => {
       parent,
     });
   });
+
+  it('commits onto no parent when the writer ref reply is empty (#1434)', async () => {
+    const persistence = createMockPersistence();
+    persistence.readRef.mockResolvedValue('');
+    const patchJournal = createPatchJournal(persistence);
+    const builder = createBuilder({ persistence, patchJournal, expectedParentSha: null });
+    builder.addNode('node:a');
+
+    await builder.commit();
+
+    expect(persistence.showNode).not.toHaveBeenCalled();
+    expect(patchJournal.requests[0]).toMatchObject({ expectedHead: null, parent: null });
+  });
+
+  it('preserves a storage failure when the head stays an empty reply (#1434)', async () => {
+    const persistence = createMockPersistence();
+    persistence.readRef.mockResolvedValue('');
+    const patchJournal = createPatchJournal(persistence);
+    const failure = new Error('storage offline');
+    patchJournal.failure = failure;
+    const builder = createBuilder({ persistence, patchJournal, expectedParentSha: null });
+    builder.addNode('node:a');
+
+    await expect(builder.commit()).rejects.toBe(failure);
+  });
 });
 
 function createBuilder(options: {
