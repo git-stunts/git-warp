@@ -14,13 +14,13 @@
 
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import TrustError from '../../domain/errors/TrustError.ts';
+import requireEd25519SignatureText from '../../domain/trust/requireEd25519SignatureText.ts';
 import TrustCryptoPort, { type TrustSignatureVerification } from '../../ports/TrustCryptoPort.ts';
 
 /** Algorithms supported by this module. */
 export const SUPPORTED_ALGORITHMS = new Set(['ed25519']);
 
 const ED25519_PUBLIC_KEY_LENGTH = 32;
-const ED25519_SIGNATURE_LENGTH = 64;
 
 /**
  * DER-encoded SPKI prefix for Ed25519 public keys (RFC 8410, Section 4).
@@ -62,34 +62,6 @@ function decodePublicKey(base64: string): Buffer {
 }
 
 /**
- * Decodes an Ed25519 signature and validates its serialized form.
- *
- * The one supported encoding is canonical base64 (RFC 4648, Section 4): the
- * standard alphabet, with padding, without whitespace, and with the unused
- * trailing bits set to zero. One signature thus has exactly one text form.
- */
-function decodeSignature(base64: string): Buffer {
-  const raw = Buffer.from(base64, 'base64');
-
-  // Buffer.from ignores what it cannot decode, so only the round trip shows
-  // that the text is canonical.
-  if (raw.toString('base64') !== base64) {
-    throw new TrustError('Malformed base64 in signature', {
-      code: TrustError.E_TRUST_INVALID_SIGNATURE,
-    });
-  }
-
-  if (raw.length !== ED25519_SIGNATURE_LENGTH) {
-    throw new TrustError(
-      `Ed25519 signature must be ${ED25519_SIGNATURE_LENGTH} bytes, got ${raw.length}`,
-      { code: TrustError.E_TRUST_INVALID_SIGNATURE },
-    );
-  }
-
-  return raw;
-}
-
-/**
  * Verifies an Ed25519 signature against a payload.
  *
  * Returns `false` when a well-formed signature does not match the payload and
@@ -112,7 +84,8 @@ export function verifySignature({
   }
 
   const raw = decodePublicKey(publicKeyBase64);
-  const sig = decodeSignature(signatureBase64);
+  requireEd25519SignatureText(signatureBase64);
+  const sig = Buffer.from(signatureBase64, 'base64');
 
   const keyObject = createPublicKey({
     key: Buffer.concat([ED25519_SPKI_PREFIX, raw]),
