@@ -18,7 +18,7 @@ export class PolicyFence {
     try {
       document = fenceDocumentSchema.safeParse(JSON.parse(text));
     } catch (cause) {
-      throw PolicyInputError.fromCause(path, cause);
+      throw PolicyInputError.fromCause(path, cause instanceof Error ? cause : null);
     }
     if (!document.success) {
       throw new PolicyInputError(path, '"wildcardCount" must be a finite, nonnegative integer');

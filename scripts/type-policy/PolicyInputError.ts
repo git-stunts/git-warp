@@ -8,12 +8,13 @@ export class PolicyInputError extends Error {
     this.path = path;
   }
 
-  static fromCause(path: string, cause: unknown): PolicyInputError {
-    return new PolicyInputError(path, cause instanceof Error ? cause.message : String(cause));
+  /** The failure to load `path`; `cause` is null when the thrown value was not an Error. */
+  static fromCause(path: string, cause: Error | null): PolicyInputError {
+    return new PolicyInputError(path, cause === null ? 'the thrown value is not an Error' : cause.message);
   }
 }
 
 /** True only for a path that does not exist. Every other failure must be reported. */
-export function isAbsentPath(cause: unknown): boolean {
-  return cause instanceof Error && 'code' in cause && cause.code === 'ENOENT';
+export function isAbsentPath(cause: Error): boolean {
+  return 'code' in cause && cause.code === 'ENOENT';
 }

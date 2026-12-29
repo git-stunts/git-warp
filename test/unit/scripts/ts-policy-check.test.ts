@@ -3,7 +3,9 @@ import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { PolicyFence } from '../../../scripts/type-policy/PolicyFence.ts';
+import { PolicyInputError } from '../../../scripts/type-policy/PolicyInputError.ts';
 import {
   checkSourceFiles,
   findDeclarationAnyViolations,
@@ -412,5 +414,44 @@ describe('scripts/ts-policy-check.ts refuses invalid inputs and incomplete scans
     expect(run.stderr).toContain('IRONCLAD M9 — cannot run the gate');
     expect(run.stderr).toContain(join(realpathSync(root), 'index.d.ts'));
     expect(run.stdout).not.toContain('type policy gate passed.');
+  });
+
+  const brokenInputs: readonly { readonly input: string; readonly path: string; readonly damage: (path: string) => void }[] = [
+    { input: 'a scan root that is not a directory', path: 'src', damage: (path) => writeFileSync(path, 'not a directory\n') },
+    { input: 'a listed source file that cannot be read', path: join('bin', 'lib.ts'), damage: (path) => symlinkSync('missing.ts', path) },
+    { input: 'a declaration file whose existence check fails', path: 'index.d.ts', damage: (path) => symlinkSync('index.d.ts', path) },
+    { input: 'a malformed fence', path: join('contracts', 'any-fence.json'), damage: (path) => writeFileSync(path, '{malformed-json') },
+  ];
+
+  it.each(brokenInputs)('returns 1, names the path and prints no result for $input in-process', async ({ path, damage }) => {
+    const root = createPolicyFixture([]);
+    const broken = join(root, path);
+    mkdirSync(join(root, 'bin'));
+    damage(broken);
+    const out: string[] = [];
+    const errors: string[] = [];
+
+    const code = await runPolicyCli(root, { log: (line) => out.push(line), error: (line) => errors.push(line) });
+
+    expect(code).toBe(1);
+    expect(errors).toEqual([expect.stringContaining(`IRONCLAD M9 — cannot run the gate: Failed to load ${broken}: `)]);
+    expect(out).toEqual([]);
+  });
+
+  it('does not report a defect of the gate itself as an input failure', async () => {
+    const defect = new Error('gate defect');
+    const parse = vi.spyOn(PolicyFence, 'parse').mockImplementation(() => { throw defect; });
+    try {
+      await expect(runPolicyCli(createPolicyFixture([]), { log: () => undefined, error: () => undefined })).rejects.toBe(defect);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('names the path when the thrown value is not an Error', () => {
+    const failure = PolicyInputError.fromCause('contracts/any-fence.json', null);
+
+    expect(failure.path).toBe('contracts/any-fence.json');
+    expect(failure.message).toBe('Failed to load contracts/any-fence.json: the thrown value is not an Error');
   });
 });

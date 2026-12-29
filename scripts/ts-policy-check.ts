@@ -41,10 +41,10 @@ async function listDirectory(dir: string, optional: boolean) {
   try {
     return await readdir(dir, { withFileTypes: true });
   } catch (cause) {
-    if (optional && isAbsentPath(cause)) {
+    if (optional && cause instanceof Error && isAbsentPath(cause)) {
       return [];
     }
-    throw PolicyInputError.fromCause(dir, cause);
+    throw PolicyInputError.fromCause(dir, cause instanceof Error ? cause : null);
   }
 }
 
@@ -52,7 +52,7 @@ async function readInput(path: string): Promise<string> {
   try {
     return await readFile(path, 'utf8');
   } catch (cause) {
-    throw PolicyInputError.fromCause(path, cause);
+    throw PolicyInputError.fromCause(path, cause instanceof Error ? cause : null);
   }
 }
 
@@ -61,10 +61,10 @@ async function isPresent(path: string): Promise<boolean> {
     await stat(path);
     return true;
   } catch (cause) {
-    if (isAbsentPath(cause)) {
+    if (cause instanceof Error && isAbsentPath(cause)) {
       return false;
     }
-    throw PolicyInputError.fromCause(path, cause);
+    throw PolicyInputError.fromCause(path, cause instanceof Error ? cause : null);
   }
 }
 
