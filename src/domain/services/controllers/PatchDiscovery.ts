@@ -150,11 +150,15 @@ export class PatchDiscovery {
     maxObservedLamport: number,
     persistence: CorePersistence,
   ): Promise<LamportResult> {
-    const currentRefSha = await persistence.readRef(writerRef);
+    // A writer with no history has one representation here: a null tip. A
+    // persistence may answer a missing ref with null or with an empty string;
+    // the commit lookup and the returned parent must agree on which it was.
+    const refReply = await persistence.readRef(writerRef);
+    const currentRefSha = typeof refReply === 'string' && refReply.length > 0 ? refReply : null;
 
     let ownTick = 0;
 
-    if (typeof currentRefSha === 'string' && currentRefSha.length > 0) {
+    if (currentRefSha !== null) {
       const commitMessage = await persistence.showNode(currentRefSha);
       const kind = this._host._commitMessageCodec.detectKind(commitMessage);
 
@@ -181,7 +185,7 @@ export class PatchDiscovery {
 
     return {
       lamport: Math.max(ownTick, maxObservedLamport) + 1,
-      parentSha: currentRefSha ?? null,
+      parentSha: currentRefSha,
     };
   }
 

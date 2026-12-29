@@ -197,6 +197,24 @@ describe('PatchController', () => {
       expect(materialize).not.toHaveBeenCalled();
     });
 
+    it('opens a patch on a null parent when the writer ref reply is empty', async () => {
+      const persistence = (host['_persistence'] as ReturnType<typeof createMockPersistence>);
+      persistence.readRef.mockResolvedValue('');
+
+      patchBuilderMock.mockImplementation(function () {
+        return {};
+      });
+
+      await ctrl.createPatch();
+
+      // The builder commits onto no parent, and the dot mint reads no commit for the empty reply (#1434).
+      const constructorArgs = patchBuilderMock.mock.calls[0]?.[0];
+      expect(constructorArgs.expectedParentSha).toBeNull();
+      expect(constructorArgs.lamport).toBe(1);
+      expect(persistence.showNode).not.toHaveBeenCalled();
+      expect(persistence.getNodeInfo).not.toHaveBeenCalled();
+    });
+
     it('reads lamport from existing writer ref and increments', async () => {
       const persistence = (host['_persistence'] as ReturnType<typeof createMockPersistence>);
       persistence.readRef.mockResolvedValue('abc123');
@@ -686,8 +704,8 @@ describe('PatchController', () => {
       const result = await ctrl._nextLamport();
 
       expect(result.lamport).toBe(1);
-      // readRef returns '' which is falsy but ?? null only triggers for null/undefined
-      expect(result.parentSha).toBe('');
+      // An empty reply means the writer has no history: the parent is null, as for a null reply (#1434).
+      expect(result.parentSha).toBeNull();
     });
 
     it('skips lamport parsing for non-patch commits', async () => {
