@@ -64,3 +64,15 @@ it('keeps the corruption code for a stored descriptor that does not decode', asy
 
   await expect(withStrandHost(path, async host => await host.getStrand(strandId))).rejects.toMatchObject({ code: 'E_STRAND_CORRUPT' });
 });
+
+it('passes only the graph mismatch through: a stored publication of another strand stays an unreadable descriptor', async () => {
+  const path = await repository();
+  const strandId = await storedStrand(path, 'own');
+  const otherId = await storedStrand(path, 'neighbour');
+  git(path, ['update-ref', buildStrandRef(GRAPH, strandId), buildStrandRef(GRAPH, otherId)]);
+
+  await expect(withStrandHost(path, async host => await host.getStrand(strandId))).rejects.toMatchObject({
+    code: 'E_STRAND_MISSING_OBJECT',
+    context: { graphName: GRAPH, strandId, cause: 'strand descriptor publication identity mismatch' },
+  });
+});
