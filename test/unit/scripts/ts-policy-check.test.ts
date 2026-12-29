@@ -421,6 +421,7 @@ describe('scripts/ts-policy-check.ts refuses invalid inputs and incomplete scans
     { input: 'a listed source file that cannot be read', path: join('bin', 'lib.ts'), damage: (path) => symlinkSync('missing.ts', path) },
     { input: 'a declaration file whose existence check fails', path: 'index.d.ts', damage: (path) => symlinkSync('index.d.ts', path) },
     { input: 'a malformed fence', path: join('contracts', 'any-fence.json'), damage: (path) => writeFileSync(path, '{malformed-json') },
+    { input: 'a fence without a ceiling', path: join('contracts', 'any-fence.json'), damage: (path) => writeFileSync(path, '{}') },
   ];
 
   it.each(brokenInputs)('returns 1, names the path and prints no result for $input in-process', async ({ path, damage }) => {
