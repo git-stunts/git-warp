@@ -1,11 +1,9 @@
 import ContinuumArtifactDescriptor, {
   type ContinuumArtifactDescriptorFields,
 } from '../../domain/continuum/ContinuumArtifactDescriptor.ts';
-import ContinuumArtifactIngestionPolicy, {
-  ContinuumArtifactRefused,
-  type ContinuumArtifactAdmission,
-} from '../../domain/continuum/ContinuumArtifactIngestionPolicy.ts';
+import ContinuumArtifactIngestionPolicy from '../../domain/continuum/ContinuumArtifactIngestionPolicy.ts';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
+import ContinuumArtifactAuthorityError from '../../domain/errors/ContinuumArtifactAuthorityError.ts';
 import type { ContinuumArtifactJsonLoadContext } from './ContinuumArtifactJsonLoadContext.ts';
 import type { DescriptorFieldSource } from './DescriptorFieldSource.ts';
 import type { JsonObject } from './JsonObject.ts';
@@ -40,20 +38,21 @@ export function admitContinuumArtifactJson(
   raw: string,
   context: ContinuumArtifactJsonLoadContext,
   policy: ContinuumArtifactIngestionPolicy,
-): ContinuumArtifactAdmission {
+): ContinuumArtifactDescriptor | ContinuumArtifactAuthorityError {
   validateLoadContext(context);
   const descriptor = new ContinuumArtifactDescriptor(parseDescriptorFields(parseJson(raw), context));
   const admission = policy.admit(descriptor);
-  if (!(admission instanceof ContinuumArtifactRefused)) {
-    requireShapeAuthority(descriptor);
+  if (admission instanceof ContinuumArtifactAuthorityError) {
+    return admission;
   }
-  return admission;
+  requireShapeAuthority(descriptor);
+  return descriptor;
 }
 
 /** Backstop: an injected policy may refuse more, but it cannot admit an authority that does not fit the shape. */
 function requireShapeAuthority(descriptor: ContinuumArtifactDescriptor): void {
   const admission = SHAPE_AUTHORITY_POLICY.admit(descriptor);
-  if (admission instanceof ContinuumArtifactRefused) {
+  if (admission instanceof ContinuumArtifactAuthorityError) {
     throw new AdapterValidationError(admission.message);
   }
 }

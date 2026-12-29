@@ -12,11 +12,7 @@ export { default as PluralAdmission } from './domain/admission/PluralAdmission.t
 export { default as PluralityWitness } from './domain/admission/PluralityWitness.ts';
 export { default as ContinuumArtifactAuthority } from './domain/continuum/ContinuumArtifactAuthority.ts';
 export { default as ContinuumArtifactDescriptor } from './domain/continuum/ContinuumArtifactDescriptor.ts';
-export {
-  default as ContinuumArtifactIngestionPolicy,
-  ContinuumArtifactAdmitted,
-  ContinuumArtifactRefused,
-} from './domain/continuum/ContinuumArtifactIngestionPolicy.ts';
+export { default as ContinuumArtifactIngestionPolicy } from './domain/continuum/ContinuumArtifactIngestionPolicy.ts';
 export { default as ContinuumEvidenceAccess } from './domain/continuum/ContinuumEvidenceAccess.ts';
 export { default as ContinuumEvidenceClaim } from './domain/continuum/ContinuumEvidenceClaim.ts';
 export { default as ContinuumEvidenceCompleteness } from './domain/continuum/ContinuumEvidenceCompleteness.ts';
@@ -46,14 +42,11 @@ export { default as GitWarpWitnessedSuffixSourceFacts } from './domain/continuum
 export {
   default as createCurrentContinuumGeneratedFamilyInventory,
 } from './domain/continuum/createCurrentContinuumGeneratedFamilyInventory.ts';
+export { default as ContinuumArtifactAuthorityError } from './domain/errors/ContinuumArtifactAuthorityError.ts';
 export { default as ContinuumArtifactJsonFileAdapter } from './infrastructure/adapters/ContinuumArtifactJsonFileAdapter.ts';
 
 export type { ContinuumArtifactAuthorityValue } from './domain/continuum/ContinuumArtifactAuthority.ts';
 export type { ContinuumArtifactDescriptorFields } from './domain/continuum/ContinuumArtifactDescriptor.ts';
-export type {
-  ContinuumArtifactAdmission,
-  ContinuumArtifactRefusalReason,
-} from './domain/continuum/ContinuumArtifactIngestionPolicy.ts';
 export type { ContinuumEvidenceAccessValue } from './domain/continuum/ContinuumEvidenceAccess.ts';
 export type { ContinuumEvidenceClaimFields } from './domain/continuum/ContinuumEvidenceClaim.ts';
 export type { ContinuumEvidenceCompletenessValue } from './domain/continuum/ContinuumEvidenceCompleteness.ts';
