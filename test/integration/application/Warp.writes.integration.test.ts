@@ -78,6 +78,21 @@ describe('Warp.open and as(writer).execute', () => {
     expect(await materialized(path)).toEqual({ nodes: ['a', 'b'], edges: [] });
   });
 
+  it('retains edge.remove by a writer that did not add the edge, from a later Warp (#1037)', async () => {
+    const path = await repository();
+    const first = await open(path);
+    retained(await first.as('alice').execute([intent.node.add({ subject: 'a' }), intent.node.add({ subject: 'b' }), intent.edge.add({ from: 'a', to: 'b', label: 'links' })]));
+    await first.close();
+    expect((await materialized(path)).edges).toHaveLength(1);
+
+    const second = await open(path);
+    const removed = retained(await second.as('bob').execute(intent.edge.remove({ from: 'a', to: 'b', label: 'links' })));
+
+    expect(removed.outcome.kind).toBe('derived');
+    expect(removed.writer).toBe('bob');
+    expect(await materialized(path)).toEqual({ nodes: ['a', 'b'], edges: [] });
+  });
+
   it('converges three writers on one Warp, each on its own linear chain', async () => {
     const path = await repository();
     const warp = await open(path);
