@@ -16,6 +16,7 @@
 import { decodeEdgeKey } from './KeyCodec.ts';
 import NodePropertyProjection from './NodePropertyProjection.ts';
 import { matchGlob } from '../utils/matchGlob.ts';
+import { isMatchPattern } from '../utils/isMatchPattern.ts';
 import QueryError from '../errors/QueryError.ts';
 import type WarpState from './state/WarpState.ts';
 
@@ -254,7 +255,7 @@ export function computeTranslationCost(
 function validateObserverConfigs(configA: unknown, configB: unknown): void { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   if (!isValidMatchConfig(configA) || !isValidMatchConfig(configB)) {
     throw new QueryError(
-      'configA.match and configB.match must be non-empty strings or non-empty arrays of strings',
+      'configA.match and configB.match must be non-empty strings or non-empty arrays of strings; no pattern may be empty',
       { code: QueryError.E_TRANSLATION_COST_INVALID_MATCH },
     );
   }
@@ -272,21 +273,8 @@ function isValidMatchConfig(config: unknown): boolean { // nosemgrep: ts-no-unkn
 }
 
 /**
- * Checks whether a match value is a non-empty string or non-empty string array.
+ * Checks whether a match value is a valid observer pattern.
  */
 function isValidMatch(m: unknown): boolean { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-  if (typeof m === 'string') {
-    return true;
-  }
-  if (!Array.isArray(m) || m.length === 0) {
-    return false;
-  }
-  return m.every(isString);
-}
-
-/**
- * Checks whether a value is a string.
- */
-function isString(value: unknown): boolean { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-  return typeof value === 'string';
+  return (typeof m === 'string' || Array.isArray(m)) && isMatchPattern(m);
 }

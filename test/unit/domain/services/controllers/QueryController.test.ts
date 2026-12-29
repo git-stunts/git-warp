@@ -613,9 +613,19 @@ describe('QueryController', () => {
       );
     });
 
-    it('accepts an empty string match without throwing validation error', async () => {
-      // Empty string is still typeof 'string', so it passes the match check.
-      await expect(ctrl.observer({ match: '' })).resolves.toBeDefined();
+    it.each([[''], [['']], [['alice', '']]])(
+      'refuses the empty pattern %j before snapshot work',
+      async (match) => {
+        await expect(ctrl.observer({ match }, { source: { kind: 'live' } })).rejects.toMatchObject({
+          code: 'E_OBSERVER_MATCH_TYPE',
+          message: expect.stringContaining('no pattern may be empty'),
+        });
+        expect(host.getFrontier).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([['alice'], ['a*'], ['*'], [['alice', 'b*']]])('accepts the pattern %j', async (match) => {
+      await expect(ctrl.observer({ match })).resolves.toBeDefined();
     });
 
     it('creates default live observers without full graph materialization', async () => {
