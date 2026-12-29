@@ -4,7 +4,7 @@ import GitGeometricRepackAdapter from '../../../../src/infrastructure/adapters/G
 import { PACK_COUNT_THRESHOLD } from '../../../../src/infrastructure/adapters/GitPackDirectory.ts';
 
 const REPACK = ['repack', '--geometric=2', '-d'];
-const FAILED = 'Pack maintenance failed; the existing packs are unchanged';
+const FAILED = 'Pack maintenance ended with an error';
 const ABOVE = PACK_COUNT_THRESHOLD + 1;
 
 class RecordingLogger extends LoggerPort {
@@ -118,7 +118,38 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
 
     await expect(saved(maintenance)).resolves.toBeUndefined();
 
-    expect(logger.warnings).toEqual([[FAILED, { reason: 'repack refused' }]]);
+    expect(logger.warnings).toEqual([[FAILED, { reason: 'repack refused', packsBefore: ABOVE, packsAfter: ABOVE }]]);
+  });
+
+  it('reports the packs before and after a repack that Git finished past the time limit', async () => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/slow', ABOVE);
+    repository.repack = async () => {
+      repository.packs = 1;
+      await Promise.reject(new Error('Total operation timeout exceeded after 31065ms'));
+    };
+
+    await saved(repository.maintenance({ logger }));
+
+    expect(logger.warnings).toEqual([[FAILED, {
+      reason: 'Total operation timeout exceeded after 31065ms', packsBefore: ABOVE, packsAfter: 1,
+    }]]);
+  });
+
+  it('keeps the reason of a failed repack when the packs cannot be counted after it', async () => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/lost', ABOVE);
+    repository.repack = async () => {
+      repository.count.mockRejectedValueOnce(new Error('count failed'));
+      await Promise.reject(new Error('repack refused'));
+    };
+
+    await saved(repository.maintenance({ logger }));
+
+    expect(logger.warnings).toEqual([
+      [FAILED, { reason: 'repack refused', packsBefore: ABOVE, packsAfter: null }],
+      [FAILED, { reason: 'count failed' }],
+    ]);
   });
 
   it('waits for another threshold of packs after a repack that left too many, then goes back to the threshold', async () => {

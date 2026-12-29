@@ -8,15 +8,21 @@ import { PACK_COUNT_THRESHOLD, type default as GitPackDirectory } from './GitPac
 /** The only repack form `@git-stunts/plumbing` allows (#1100). */
 const REPACK = Object.freeze(['repack', '--geometric=2', '-d']);
 
+/** An error does not say what Git did: plumbing also refuses a repack that Git finished after 30 s. */
+const ENDED_WITH_ERROR = 'Pack maintenance ended with an error';
+
 /**
  * Runs `git repack --geometric=2 -d` when a save leaves more than
  * {@link PACK_COUNT_THRESHOLD} packs (#1041).
  *
  * The repack rolls the small packs up into one new pack and keeps every object of them,
  * unreachable objects too. Git deletes an old pack only after the new pack is in place, so a
- * failed repack leaves the old packs as they were. Saves that end while maintenance runs
+ * repack that stops early loses no object. Saves that end while maintenance runs
  * share one more count after it. One process runs at most one repack of a repository at a
  * time; separate processes are not coordinated, and Git keeps their repacks safe.
+ *
+ * Plumbing reports a repack that takes more than 30 s as an error, also when Git finished it, and
+ * stops one at 120 s. The warning therefore gives the pack count before and after the repack.
  *
  * A repack can leave more packs than the threshold: it failed, or the packs are marked
  * `.keep`. The next repack then waits for another threshold of new packs, so that a
@@ -65,9 +71,7 @@ export default class GitGeometricRepackAdapter extends PackMaintenancePort {
       try {
         await this.#maintain();
       } catch (error) {
-        this.#logger.warn('Pack maintenance failed; the existing packs are unchanged', {
-          reason: error instanceof Error ? error.message : String(error),
-        });
+        this.#logger.warn(ENDED_WITH_ERROR, failureOf(error));
       }
     }
     this.#running = null;
@@ -83,14 +87,36 @@ export default class GitGeometricRepackAdapter extends PackMaintenancePort {
     if (count <= this.#limit || GitGeometricRepackAdapter.#repacking.has(directory)) {
       return;
     }
+    const failure = await this.#repack(directory);
+    let packsAfter: number | null = null;
+    try {
+      packsAfter = await this.#packs.count();
+      this.#limit = limitAfterRepack(packsAfter);
+    } finally {
+      if (failure !== null) {
+        this.#logger.warn(ENDED_WITH_ERROR, { ...failure, packsBefore: count, packsAfter });
+      }
+    }
+  }
+
+  /** Runs the repack, and returns how it failed or null. */
+  async #repack(directory: string): Promise<MaintenanceFailure | null> {
     GitGeometricRepackAdapter.#repacking.add(directory);
     try {
       await this.#plumbing.execute({ args: [...REPACK] });
+      return null;
+    } catch (error) {
+      return failureOf(error);
     } finally {
       GitGeometricRepackAdapter.#repacking.delete(directory);
-      this.#limit = limitAfterRepack(await this.#packs.count());
     }
   }
+}
+
+type MaintenanceFailure = Readonly<{ reason: string }>;
+
+function failureOf(error: unknown): MaintenanceFailure {
+  return { reason: error instanceof Error ? error.message : String(error) };
 }
 
 /** The pack count the next repack must pass, given the packs that the last one left. */

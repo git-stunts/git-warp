@@ -1,3 +1,5 @@
+import { readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import handleDoctor from '../../../bin/cli/commands/doctor-v19.ts';
 import { CODES } from '../../../bin/cli/commands/doctor/codes.ts';
@@ -114,6 +116,20 @@ describe('pack maintenance on real Git (#1041)', () => {
     expect(objectContents(path, ids)).toBe(contents);
     git(path, ['gc', '--cruft', '--prune=never', '--quiet']);
     expect(objectContents(path, ids)).toBe(contents);
+  });
+
+  it('leaves the partial pack of a stopped repack to a git gc after gc.pruneExpire', async () => {
+    const path = await repository();
+    writePacks(path, PACK_COUNT_THRESHOLD + 1);
+    const packs = join(path, '.git', 'objects', 'pack');
+    writeFileSync(join(packs, 'tmp_pack_fresh'), 'partial');
+    writeFileSync(join(packs, 'tmp_pack_old'), 'partial');
+    utimesSync(join(packs, 'tmp_pack_old'), 1, 1);
+
+    await maintain(path);
+    expect(readdirSync(packs)).toEqual(expect.arrayContaining(['tmp_pack_fresh', 'tmp_pack_old']));
+    git(path, ['gc', '--cruft', '--quiet']);
+    expect(readdirSync(packs).filter((file) => file.startsWith('tmp_pack_'))).toEqual(['tmp_pack_fresh']);
   });
 
   it('leaves a repository with no pack alone', async () => {
