@@ -266,8 +266,9 @@ class AdmissionCountingHost extends SyncHostDouble {
 /** A direct peer that answers only when the test settles it. */
 class DeferredPeer {
   requests = 0;
-  answer: () => void = () => {};
-  fail: (error: Error) => void = () => {};
+  // Set by each request; a test settles only a peer that was asked.
+  answer!: () => void;
+  fail!: (error: Error) => void;
 
   processSyncRequest(): Promise<SyncResponse> {
     this.requests += 1;
