@@ -1,5 +1,6 @@
 import type WriteAttemptJournalPort from '../../../ports/WriteAttemptJournalPort.ts';
 import type { WriteAttemptOwnerFilter } from '../../../ports/WriteAttemptJournalPort.ts';
+import type LoggerPort from '../../../ports/LoggerPort.ts';
 import type { WriteReceipt } from '../../api/WriteReceipt.ts';
 import IndeterminateWriteReceipt from '../../api/IndeterminateWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../api/UnpublishedWriteReceipt.ts';
@@ -22,6 +23,7 @@ import RetainedWriteReceipt from '../../api/RetainedWriteReceipt.ts';
 import RetainedWriteCoreMismatchError from '../../errors/RetainedWriteCoreMismatchError.ts';
 import WriteOutcomeEvidenceMismatchError from '../../errors/WriteOutcomeEvidenceMismatchError.ts';
 import UnsupportedWriteAttemptLayoutError from '../../errors/UnsupportedWriteAttemptLayoutError.ts';
+import nullLogger from '../../utils/nullLogger.ts';
 import type FinalizedWriteAttempt from './FinalizedWriteAttempt.ts';
 import FinalWriteOutcomeVerifier from './FinalWriteOutcomeVerifier.ts';
 import RetainedWriteOutcome from './RetainedWriteOutcome.ts';
@@ -34,6 +36,7 @@ import { publishedWriteCore } from './writeReceiptCore.ts';
 import type WriteAttemptRecord from './WriteAttemptRecord.ts';
 import { PUBLICATION_PROBE_READS, type default as WritePublicationProbe } from './WritePublicationProbe.ts';
 import WriteReadBudget from './WriteReadBudget.ts';
+import WriteSweepReport from './WriteSweepReport.ts';
 
 /** How old an unarmed attempt must be before a sweep assumes its owner is gone. A live owner that loses this race only refuses. */
 export const UNARMED_ATTEMPT_GRACE_MS = 60 * 60 * 1000;
@@ -73,6 +76,7 @@ export default class ConeWriteRecovery {
   readonly #clock: () => number;
   readonly #sweepLimit: number;
   readonly #verifier: FinalWriteOutcomeVerifier;
+  readonly #report: WriteSweepReport;
 
   /** `sweepLimit` replaces {@link SWEEP_LIMIT} only where a test composes a smaller page (#1341). */
   constructor(fields: {
@@ -83,6 +87,7 @@ export default class ConeWriteRecovery {
     readonly settlement: ConeWriteSettlement;
     readonly clock: () => number;
     readonly sweepLimit?: number | undefined;
+    readonly logger?: LoggerPort;
   }) {
     this.#fields = fields;
     this.#graph = fields.graph;
@@ -93,6 +98,7 @@ export default class ConeWriteRecovery {
     this.#clock = fields.clock;
     this.#sweepLimit = fields.sweepLimit ?? SWEEP_LIMIT;
     this.#verifier = new FinalWriteOutcomeVerifier({ graph: fields.graph, custody: fields.custody, probe: fields.probe });
+    this.#report = new WriteSweepReport({ graph: fields.graph, logger: fields.logger ?? nullLogger });
     Object.freeze(this);
   }
 
@@ -105,17 +111,30 @@ export default class ConeWriteRecovery {
    * a spent read budget: a sweep stops once it could not afford another full probe. It is
    * graph-wide housekeeping run under whichever writer's operation was granted first: it
    * abandons only unarmed attempts older than the grace period, and none whose predecessor
-   * is out of a probe's reach (#1075, #1078).
+   * is out of a probe's reach (#1075, #1078). The logger hears once of the refs it cannot
+   * read and of the records custody contradicts, since no later sweep clears either (#1107).
    */
   async sweep(): Promise<void> {
+    const { records, unsupportedRefs } = await this.#listed();
+    this.#report.unsupported(unsupportedRefs);
+    this.#report.mismatched(await this.#sweptPage(records));
+  }
+
+  /** Sweeps the page within one read budget, and returns the refusal of each record custody contradicts. */
+  async #sweptPage(records: readonly WriteAttemptRecord[]): Promise<readonly RetainedWriteCoreMismatchError[]> {
     const budget = new WriteReadBudget(SWEEP_READ_BUDGET);
     const sweeping = new ConeWriteRecovery({ ...this.#fields, probe: this.#probe.within(budget) });
-    for (const record of (await this.#listed()).records) {
+    const mismatches: RetainedWriteCoreMismatchError[] = [];
+    for (const record of records) {
       if (!budget.affords(PUBLICATION_PROBE_READS)) {
-        return;
+        break;
       }
-      await sweeping.#swept(record);
+      const mismatch = await sweeping.#swept(record);
+      if (mismatch !== null) {
+        mismatches.push(mismatch);
+      }
     }
+    return mismatches;
   }
 
   async #listed(): Promise<WriteAttemptListing> {
@@ -126,6 +145,17 @@ export default class ConeWriteRecovery {
     }
   }
 
+  /** Returns the refusal of a record that custody's retained core contradicts, for the sweep to report (#1107). */
+  async #swept(record: WriteAttemptRecord): Promise<RetainedWriteCoreMismatchError | null> {
+    try {
+      await this.#finished(record);
+      return null;
+    } catch (error) {
+      // Everything unresolved is still saved, and the next Warp to compose custody tries again.
+      return error instanceof RetainedWriteCoreMismatchError ? error : null;
+    }
+  }
+
   /**
    * A pending record whose attempt is already finalized only outlived an interrupted finalization,
    * so it goes, but only once the evidence establishes that outcome: an altered ledger entry must
@@ -133,16 +163,12 @@ export default class ConeWriteRecovery {
    * to its owner's `reconcile`, unless it names a commit: then its answer is kept in the ledger
    * either way, and a final answer whose finalization failed has no other way to be kept (review F-27).
    */
-  async #swept(record: WriteAttemptRecord): Promise<void> {
-    try {
-      const finalized = await this.#journal.readOutcome(record.attemptId);
-      if (finalized !== null) {
-        await this.#forgetEstablished(finalized);
-      } else if (!record.reported || record.commit !== null) {
-        await this.#recover(record);
-      }
-    } catch {
-      // Everything unresolved is still saved, and the next Warp to compose custody tries again.
+  async #finished(record: WriteAttemptRecord): Promise<void> {
+    const finalized = await this.#journal.readOutcome(record.attemptId);
+    if (finalized !== null) {
+      await this.#forgetEstablished(finalized);
+    } else if (!record.reported || record.commit !== null) {
+      await this.#recover(record);
     }
   }
 

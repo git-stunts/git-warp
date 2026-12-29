@@ -32,6 +32,7 @@ import ConeObstruction from '../cone/ConeObstruction.ts';
 import type { AcquisitionAndExtensionGuardOptions } from '../cone/recovery/AcquisitionAndExtensionGuard.ts';
 import ConeExactReader from './ConeExactReader.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
+import obstructedReadReceipt from './obstructedReadReceipt.ts';
 import readOperationalFailure from './ReadOperationalFailure.ts';
 import readQuestionTarget, { type AnswerableQuestion } from './ReadQuestionTarget.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
@@ -49,7 +50,6 @@ import {
   type AdmittedCapture,
   CAPTURE_UNAVAILABLE,
   captureTraversalOutcome,
-  coneObstructionReceipt,
   DeferredCaptureFailure,
   readingFailure,
   resolveTraversalCapture,
@@ -113,7 +113,7 @@ export default class ConeReadExecutor {
   readonly #logger: LoggerPort;
   readonly #sessions = new ReadPageSessions();
 
-  /** `logger` hears defects on reads nobody iterates (#1052); without one they are not reported. */
+  /** `logger` hears defects on reads nobody iterates (#1052) and the detail of each obstruction (#1520); without one they are not reported. */
   constructor(fields: {
     readonly retention?: RetainedConeRead;
     readonly createId?: CreateOpaqueId;
@@ -202,7 +202,7 @@ export default class ConeReadExecutor {
     try {
       const capture = await resolveTraversalCapture(run.capture);
       const result = await retentionBasis(cone, capture, this.#acquisitionGuard);
-      return result instanceof ConeObstruction ? coneObstructionReceipt(result, run.receipt) : result;
+      return result instanceof ConeObstruction ? obstructedReadReceipt({ ...run, logger: this.#logger, obstruction: result }) : result;
     } catch (error) {
       if (!(error instanceof Error)) { throw error; }
       return readingFailure(error, run.receipt);
@@ -391,7 +391,7 @@ export default class ConeReadExecutor {
     }
     const basis = await this.#advance(cone, run);
     if (basis instanceof ConeObstruction) {
-      return new OpticObservation(coneObstructionReceipt(basis, receipt), onSettled);
+      return new OpticObservation(obstructedReadReceipt({ ...run, logger: this.#logger, obstruction: basis }), onSettled);
     }
     return basis instanceof OpticReceipt ? new OpticObservation(basis, onSettled) : { cone, basis };
   }

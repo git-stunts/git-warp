@@ -41,6 +41,7 @@ import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 import { createPatchBuilderMockPersistence, RecordingPatchJournal } from '../PatchBuilderTestHarness.ts';
 import coneBasisFixture from '../../../../helpers/coneBasisFixture.ts';
+import CapturingLogger from '../../../../helpers/CapturingLogger.ts';
 
 const GRAPH = 'g';
 const GRANT = new WarpWriteGrant({ authority: 'a', budget: { records: 9, bytes: 9999, work: 9 } });
@@ -70,7 +71,7 @@ function builder(options: { readonly journaled: boolean } = { journaled: true })
   });
 }
 
-function lowering(fields: { readonly premise?: Premise; readonly patch?: PatchBuilder; readonly openPatch?: () => Promise<PatchBuilder> }): ConeWriteLowering {
+function lowering(fields: { readonly premise?: Premise; readonly patch?: PatchBuilder; readonly openPatch?: () => Promise<PatchBuilder>; readonly logger?: CapturingLogger }): ConeWriteLowering {
   const patch = fields.patch ?? builder();
   return new ConeWriteLowering({
     graph: GRAPH,
@@ -80,6 +81,7 @@ function lowering(fields: { readonly premise?: Premise; readonly patch?: PatchBu
     writers: new WriterFrontierLimit(WARP_WRITER_LIMIT),
     transientHostFailure: isTransientRetriedGitFailure,
     openPatch: fields.openPatch ?? (async () => await Promise.resolve(patch)),
+    ...(fields.logger === undefined ? {} : { logger: fields.logger }),
   });
 }
 
@@ -139,6 +141,25 @@ describe('ConeWriteLowering', () => {
 
     expect(lowered).toBeInstanceOf(UnpublishedWriteReceipt);
     expect(causeOf(lowered)).toBe('write-premise-unavailable');
+  });
+
+  it('tells the logger which store failure is behind an unavailable basis or premise, which the receipt does not carry (#1107)', async () => {
+    const logger = new CapturingLogger();
+    await lowering({ logger, premise: async () => await Promise.reject(unavailable()) }).lower(request);
+    await lowering({ logger, patch: failingPremiseRead(unavailable()) }).lower(request);
+
+    const failure = { graph: GRAPH, writer: 'alice', code: 'E_CONE_STORE_UNAVAILABLE', error: expect.stringContaining('could not read a blob: EIO: i/o error') };
+    expect(logger.heard).toEqual([
+      { level: 'warn', message: expect.stringContaining('did not publish'), fields: { ...failure, cause: 'write-basis-unavailable' } },
+      { level: 'warn', message: expect.stringContaining('did not publish'), fields: { ...failure, cause: 'write-premise-unavailable' } },
+    ]);
+  });
+
+  it('tells the logger nothing about an expected refusal, whose receipt already carries its cause (#1107)', async () => {
+    const logger = new CapturingLogger();
+    await lowering({ logger, patch: failingPremiseRead(new WarpError('attached data', 'E_PATCH_DELETE_WITH_DATA')) }).lower(request);
+
+    expect(logger.heard).toEqual([]);
   });
 
   it('rejects defects, broken invariants and corruption met while reading the premise records', async () => {

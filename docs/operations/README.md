@@ -343,6 +343,18 @@ A rejection is not a path to `null`. `reconcile` rejects when it cannot read wha
 - the record of this writer is in a layout that this build does not read (`E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`), or the record names no writer that this build can read, which refuses every writer;
 - the record does not match what custody retained and names no commit that the writer chain verifies (`E_WRITE_CORE_MISMATCH`).
 
+### Warnings from the write path
+
+The logger that you give to `Warp.open` hears these warnings ([#1107](https://github.com/git-stunts/git-warp/issues/1107)). Without a logger, git-warp prints nothing. The `code` field tells you which warning it is.
+
+| `code` | What happened | What to do |
+| --- | --- | --- |
+| `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED` | The recovery sweep skipped attempt records in a layout that this build does not read. `count` and `refs` name them. | Find the layout version of each ref: call `reconcile` with its attempt id, as the writer of that attempt. The error message gives the version and the action. For version 1, delete the ref with `git update-ref -d <ref>` in the repository that holds the graph. This abandons the answer of that attempt and cannot be undone; the write may have published. For a newer version, keep the ref and finish the attempt with the build that wrote it. For any other version, keep the ref and report it. |
+| `E_WRITE_CORE_MISMATCH` | The recovery sweep met attempt records that do not match the receipt core that custody retained for them. `count` and `refs` name them. The records are altered or corrupt. | Keep the refs and report the warning. |
+| `E_CONE_STORE_UNAVAILABLE` | `execute` returned an `UnpublishedWriteReceipt` with `cause` `write-basis-unavailable` or `write-premise-unavailable`. `error` gives the store failure behind it. | Correct the failure that `error` names, for example a held Git lock. Then submit the intent again. |
+
+A `Warp` gives each of the two sweep warnings at most once. One warning names at most 64 refs, because a sweep reads a bounded page. If the clone holds more, a later `Warp` names others. The `E_CONE_STORE_UNAVAILABLE` warning comes with each write that meets the failure.
+
 ## Failure model: process termination, not power loss
 
 A `Warp` write recovers from the termination of its process. It is not hardened against power loss or an operating-system crash (maintainer ruling on [#1077](https://github.com/git-stunts/git-warp/issues/1077), 2026-12-04). These terms do not mean the same thing:
@@ -455,7 +467,7 @@ A failed Optic read gives the cause of a cone obstruction and no storage instruc
   - The patch is available, but it does not match the evidence that the lane recorded for the evicted value. Fetching the same patch does not change the result, and a retry gives the same obstruction. Keep the writer refs and the last published lane head, and report the lane and the read so the cause can be diagnosed.
 - **`cone_writer_diverged`:** a writer chain no longer extends what this clone folded. Delete the clone-local cone head ref of the lane so that the lane folds again from the writer chains. Keep the writer refs. Close every open `Warp` handle on the repository, reopen it, and then retry. A retry on an open handle can reuse the cached fold and repeat the obstruction. Follow [Prepare a bounded basis](#prepare-a-bounded-basis) and keep the refs inside the [Git GC maintenance envelope](#git-gc-maintenance-envelope).
 
-The read receipt does not name the writer, commit, dot, or patch of the obstruction ([#1520](https://github.com/git-stunts/git-warp/issues/1520)).
+The read receipt does not name the writer, commit, dot, or patch of the obstruction. For each obstructed read, the logger given to the `Warp` gets one record at warn level with the message `A read was obstructed` ([#1520](https://github.com/git-stunts/git-warp/issues/1520)). Its `cause` is the cause on the receipt, and its `detail` names the instance: for example the writer id and commit ids, or the dot and the patch. The record also names the graph, observer, purpose, and question. A host that sends its logs off the machine sends these identifiers too. If no logger is configured, the detail is not recorded.
 
 ### A removed element is alive again after sync
 
