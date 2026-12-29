@@ -12,15 +12,12 @@ import {
   readRequiredString,
   readStringArray,
   rejectUnknownKeys,
-  requireContextAuthority,
   requireJsonObject,
 } from './continuumArtifactJsonValidation.ts';
 import { readOptionalFootprints } from './continuumFamilyFixtureValidation.ts';
 
 const WESLEY_REALIZATION_MANIFEST_KIND = 'wesley.realization.manifest.v1';
-const WESLEY_REALIZATION_MANIFEST_AUTHORITY = 'generated-artifact';
 const CONTINUUM_FIXTURE_KIND = 'continuum.family.fixture';
-const CONTINUUM_FIXTURE_AUTHORITY = 'generated-fixture';
 const CONTINUUM_FIXTURE_GENERATOR = 'continuum/wesley fixture';
 const CONTINUUM_FIXTURE_TARGET = 'continuum-fixture';
 
@@ -63,7 +60,6 @@ function parseWesleyRealizationManifest(
   source: JsonObject,
   context: ContinuumArtifactJsonLoadContext,
 ): ContinuumArtifactDescriptorFields {
-  requireContextAuthority(context, WESLEY_REALIZATION_MANIFEST_AUTHORITY, 'Wesley realization manifest');
   validateWesleyManifestEnvelope(source);
   const integrity = readSealedIntegrity(source);
   const legs = readGeneratedLegs(source);
@@ -120,7 +116,6 @@ function parseContinuumFamilyFixture(
   source: JsonObject,
   context: ContinuumArtifactJsonLoadContext,
 ): ContinuumArtifactDescriptorFields {
-  requireContextAuthority(context, CONTINUUM_FIXTURE_AUTHORITY, 'Continuum family fixture');
   rejectUnknownKeys(
     source,
     ['objectTypes', 'enumTypes', 'ops', 'invariants', 'footprints', 'types'],
