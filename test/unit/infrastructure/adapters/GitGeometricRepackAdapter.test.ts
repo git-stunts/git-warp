@@ -161,7 +161,8 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
 
   it.each([
     ['what Git said', 'fatal: no\n', 'fatal: no'],
-    ['only the last 2,000 characters of a long text', `${'x'.repeat(3000)}fatal: no`, `${'x'.repeat(1991)}fatal: no`],
+    ['only the last 2,000 UTF-16 code units of a long text', `${'x'.repeat(3000)}fatal: no`, `${'x'.repeat(1991)}fatal: no`],
+    ['no half of a character that the limit cuts', `\u{1F600}${'x'.repeat(1999)}`, 'x'.repeat(1999)],
   ])('adds %s to the warning', async (_name, stderr, logged) => {
     const logger = new RecordingLogger();
     const repository = new FakeRepository('/refused', ABOVE);

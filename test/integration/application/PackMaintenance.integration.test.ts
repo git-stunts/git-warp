@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -166,6 +166,25 @@ describe('pack maintenance on real Git (#1041)', () => {
     }]]);
     expect(await packCountFinding(path)).toMatchObject({ fix: expect.stringContaining('then run `git gc --cruft`') });
     git(path, ['gc', '--cruft', '--quiet']);
+    expect(packFiles(path).length).toBeLessThanOrEqual(PACK_COUNT_THRESHOLD);
+    expect(objectContents(path, ids)).toBe(contents);
+  });
+
+  it('cannot reduce kept packs with either command of doctor until their .keep files are gone', { timeout: TIMEOUT_MS }, async () => {
+    const path = await repository();
+    writePacks(path, PACK_COUNT_THRESHOLD + 1);
+    const packs = packFiles(path);
+    const ids = objectIds(path);
+    const contents = objectContents(path, ids);
+    const keeps = packs.map((pack) => join(path, '.git', 'objects', 'pack', pack.replace(/\.pack$/u, '.keep')));
+    for (const keep of keeps) { writeFileSync(keep, ''); }
+
+    git(path, ['repack', '--geometric=2', '-d']);
+    git(path, ['gc', '--cruft', '--quiet']);
+    expect(packFiles(path)).toEqual(expect.arrayContaining(packs));
+
+    for (const keep of keeps) { unlinkSync(keep); }
+    git(path, ['repack', '--geometric=2', '-d']);
     expect(packFiles(path).length).toBeLessThanOrEqual(PACK_COUNT_THRESHOLD);
     expect(objectContents(path, ids)).toBe(contents);
   });

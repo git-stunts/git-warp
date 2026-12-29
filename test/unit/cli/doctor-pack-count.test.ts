@@ -21,7 +21,7 @@ describe('doctor pack-count check (#1041)', () => {
     await expect(checkPackCount(counted(packs))).resolves.toEqual({
       id: 'pack-count', status: 'warn', code: CODES.PACK_COUNT_EXCEEDED, impact: 'operability',
       message: `Repository has ${String(packs)} pack(s) (threshold: ${String(PACK_COUNT_THRESHOLD)}); every Git process searches every pack`,
-      fix: 'Run `git repack --geometric=2 -d` in the repository. Git refuses that command in a partial clone, and while '
+      fix: 'Run `git repack --geometric=2 -d` in the repository. Git 2.39.5 refuses that command in a partial clone, and while '
         + '`repack.writeBitmaps` or `pack.writeBitmaps` is true: then run `git gc --cruft` when no git-warp process writes',
       evidence: { packs, threshold: PACK_COUNT_THRESHOLD },
     });

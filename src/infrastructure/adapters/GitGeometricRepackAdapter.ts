@@ -11,8 +11,10 @@ const REPACK = Object.freeze(['repack', '--geometric=2', '-d']);
 /** An error does not say what Git did: plumbing also refuses a repack that Git finished after 30 s. */
 const ENDED_WITH_ERROR = 'Pack maintenance ended with an error';
 
-/** The most characters of Git's stderr that a warning carries: the last ones, where Git says why it stopped. */
+/** The most UTF-16 code units of Git's stderr that a warning carries: the last ones, where Git says why it stopped. */
 const STDERR_LIMIT = 2_000;
+/** The second half of a character that the limit cut in two. */
+const LEADING_LOW_SURROGATE = /^[\uDC00-\uDFFF]/;
 
 /**
  * Runs `git repack --geometric=2 -d` when a save leaves more than
@@ -124,7 +126,7 @@ function failureOf(error: unknown): MaintenanceFailure {
   }
   const { message, details }: GitError = error;
   const stderr = (details?.stderr ?? '').trim();
-  return stderr === '' ? { reason: message } : { reason: message, stderr: stderr.slice(-STDERR_LIMIT) };
+  return stderr === '' ? { reason: message } : { reason: message, stderr: stderr.slice(-STDERR_LIMIT).replace(LEADING_LOW_SURROGATE, '') };
 }
 
 /** The pack count the next repack must pass, given the packs that the last one left. */

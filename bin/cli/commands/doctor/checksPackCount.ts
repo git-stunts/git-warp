@@ -23,7 +23,7 @@ export async function checkPackCount(ctx: Pick<DoctorContext, 'packs'>): Promise
 }
 
 /** The second command also works where Git refuses the first; the integration test runs both (#1041). */
-const FIX = 'Run `git repack --geometric=2 -d` in the repository. Git refuses that command in a partial clone, and while '
+const FIX = 'Run `git repack --geometric=2 -d` in the repository. Git 2.39.5 refuses that command in a partial clone, and while '
   + '`repack.writeBitmaps` or `pack.writeBitmaps` is true: then run `git gc --cruft` when no git-warp process writes';
 
 function packCountFinding(packs: number): DoctorFinding {
