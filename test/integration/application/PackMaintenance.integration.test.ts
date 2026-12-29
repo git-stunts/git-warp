@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import handleDoctor from '../../../bin/cli/commands/doctor-v19.ts';
 import { CODES } from '../../../bin/cli/commands/doctor/codes.ts';
 import { intent } from '../../../advanced.ts';
+import { LoggerPort } from '../../../index.ts';
 import GitGeometricRepackAdapter from '../../../src/infrastructure/adapters/GitGeometricRepackAdapter.ts';
 import GitPackDirectory, { PACK_COUNT_THRESHOLD } from '../../../src/infrastructure/adapters/GitPackDirectory.ts';
 import { openDefaultGitPlumbing } from '../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
@@ -15,18 +16,27 @@ const TIMEOUT_MS = 180_000;
 /** Saves of one bulk load. Under `keepImportPacks` each save leaves several packs; the test asserts the total. */
 const BULK_SAVES = 25;
 
+class RecordingLogger extends LoggerPort {
+  readonly warnings: Array<readonly [string, unknown]> = [];
+  override debug(): void {}
+  override info(): void {}
+  override warn(message: string, context?: unknown): void { this.warnings.push([message, context]); }
+  override error(): void {}
+  override child(): LoggerPort { return this; }
+}
+
 afterEach(async () => {
   vi.restoreAllMocks();
   await disposeWarpFixtures();
 });
 
-async function maintenanceOf(path: string): Promise<GitGeometricRepackAdapter> {
+async function maintenanceOf(path: string, logger?: LoggerPort): Promise<GitGeometricRepackAdapter> {
   const plumbing = await openDefaultGitPlumbing(path);
-  return new GitGeometricRepackAdapter({ plumbing, packs: new GitPackDirectory({ plumbing }) });
+  return new GitGeometricRepackAdapter({ plumbing, packs: new GitPackDirectory({ plumbing }), logger });
 }
 
-async function maintain(path: string): Promise<void> {
-  const maintenance = await maintenanceOf(path);
+async function maintain(path: string, logger?: LoggerPort): Promise<void> {
+  const maintenance = await maintenanceOf(path, logger);
   maintenance.afterSave();
   await maintenance.settled();
 }
@@ -116,6 +126,21 @@ describe('pack maintenance on real Git (#1041)', () => {
     expect(objectContents(path, ids)).toBe(contents);
     git(path, ['gc', '--cruft', '--prune=never', '--quiet']);
     expect(objectContents(path, ids)).toBe(contents);
+  });
+
+  it.each(['repack.writeBitmaps', 'pack.writeBitmaps'])('cannot repack while %s is true, and warns with what Git said', async (key) => {
+    const path = await repository();
+    writePacks(path, PACK_COUNT_THRESHOLD + 1);
+    git(path, ['config', key, 'true']);
+    const logger = new RecordingLogger();
+
+    await maintain(path, logger);
+
+    const packs = PACK_COUNT_THRESHOLD + 1;
+    expect(packFiles(path)).toHaveLength(packs);
+    expect(logger.warnings).toEqual([['Pack maintenance ended with an error', {
+      reason: 'Git command failed with code 128', stderr: expect.stringContaining('fatal: '), packsBefore: packs, packsAfter: packs,
+    }]]);
   });
 
   it('leaves the partial pack of a stopped repack to a git gc after gc.pruneExpire', async () => {

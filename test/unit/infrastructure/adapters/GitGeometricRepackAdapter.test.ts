@@ -16,6 +16,15 @@ class RecordingLogger extends LoggerPort {
   override child(): LoggerPort { return this; }
 }
 
+/** What `@git-stunts/plumbing` rejects with when Git exits with an error. */
+class FailedGitCommand extends Error {
+  readonly details: { readonly stderr: string };
+  constructor(stderr: string) {
+    super('Git command failed with code 128');
+    this.details = { stderr };
+  }
+}
+
 /** A repository whose pack count a test sets, and whose repack does what the test says. */
 class FakeRepository {
   packs: number;
@@ -134,6 +143,31 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     expect(logger.warnings).toEqual([[FAILED, {
       reason: 'Total operation timeout exceeded after 31065ms', packsBefore: ABOVE, packsAfter: 1,
     }]]);
+  });
+
+  it.each([
+    ['what Git said', 'fatal: no\n', 'fatal: no'],
+    ['only the last 2,000 characters of a long text', `${'x'.repeat(3000)}fatal: no`, `${'x'.repeat(1991)}fatal: no`],
+  ])('adds %s to the warning', async (_name, stderr, logged) => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/refused', ABOVE);
+    repository.repack = async () => await Promise.reject(new FailedGitCommand(stderr));
+
+    await saved(repository.maintenance({ logger }));
+
+    expect(logger.warnings).toEqual([[FAILED, {
+      reason: 'Git command failed with code 128', stderr: logged, packsBefore: ABOVE, packsAfter: ABOVE,
+    }]]);
+  });
+
+  it('adds no stderr when Git said nothing', async () => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/quiet', ABOVE);
+    repository.count.mockRejectedValueOnce(new FailedGitCommand(' \n'));
+
+    await saved(repository.maintenance({ logger }));
+
+    expect(logger.warnings).toEqual([[FAILED, { reason: 'Git command failed with code 128' }]]);
   });
 
   it('keeps the reason of a failed repack when the packs cannot be counted after it', async () => {

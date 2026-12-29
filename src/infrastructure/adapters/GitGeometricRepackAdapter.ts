@@ -2,7 +2,7 @@ import { setImmediate } from 'node:timers/promises';
 import nullLogger from '../../domain/utils/nullLogger.ts';
 import type LoggerPort from '../../ports/LoggerPort.ts';
 import PackMaintenancePort from '../../ports/PackMaintenancePort.ts';
-import type { GitPlumbing } from './gitErrorClassification.ts';
+import type { GitError, GitPlumbing } from './gitErrorClassification.ts';
 import { PACK_COUNT_THRESHOLD, type default as GitPackDirectory } from './GitPackDirectory.ts';
 
 /** The only repack form `@git-stunts/plumbing` allows (#1100). */
@@ -10,6 +10,9 @@ const REPACK = Object.freeze(['repack', '--geometric=2', '-d']);
 
 /** An error does not say what Git did: plumbing also refuses a repack that Git finished after 30 s. */
 const ENDED_WITH_ERROR = 'Pack maintenance ended with an error';
+
+/** The most characters of Git's stderr that a warning carries: the last ones, where Git says why it stopped. */
+const STDERR_LIMIT = 2_000;
 
 /**
  * Runs `git repack --geometric=2 -d` when a save leaves more than
@@ -113,10 +116,15 @@ export default class GitGeometricRepackAdapter extends PackMaintenancePort {
   }
 }
 
-type MaintenanceFailure = Readonly<{ reason: string }>;
+type MaintenanceFailure = Readonly<{ reason: string; stderr?: string }>;
 
 function failureOf(error: unknown): MaintenanceFailure {
-  return { reason: error instanceof Error ? error.message : String(error) };
+  if (!(error instanceof Error)) {
+    return { reason: String(error) };
+  }
+  const { message, details }: GitError = error;
+  const stderr = (details?.stderr ?? '').trim();
+  return stderr === '' ? { reason: message } : { reason: message, stderr: stderr.slice(-STDERR_LIMIT) };
 }
 
 /** The pack count the next repack must pass, given the packs that the last one left. */
