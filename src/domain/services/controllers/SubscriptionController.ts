@@ -9,6 +9,7 @@
 
 import { diffStates, isEmptyDiff, type StateDiffResult, type EdgeChange, type PropSet, type PropRemoved } from '../state/StateDiff.ts';
 import { matchGlob } from '../../utils/matchGlob.ts';
+import { isMatchPattern } from '../../utils/isMatchPattern.ts';
 import WarpError from '../../errors/WarpError.ts';
 import QueryError from '../../errors/QueryError.ts';
 import type { WarpState } from '../JoinReducer.ts';
@@ -133,12 +134,9 @@ export default class SubscriptionController {
       poll?: number;
     },
   ): { unsubscribe: () => void } {
-    const isValidPattern = (p: string | string[]): boolean =>
-      typeof p === 'string' || (Array.isArray(p) && p.length > 0 && p.every(i => typeof i === 'string'));
-
-    if (!isValidPattern(pattern)) {
+    if (!isMatchPattern(pattern)) {
       throw new WarpError(
-        'pattern must be a non-empty string or non-empty array of strings',
+        'pattern must be a non-empty string or non-empty array of strings; no pattern may be empty',
         'E_WATCH_INVALID_PATTERN',
       );
     }
