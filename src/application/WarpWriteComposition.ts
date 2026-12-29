@@ -239,13 +239,14 @@ async function openPath(fields: {
 }): Promise<OpenedPath> {
   const { graph, git, ports, overrides, storage, content, hosts, logger, retention } = fields;
   const cone = await openCone({ graph, git, ports, storage, directory: overrides.selectionDirectory });
-  const lowering = new ConeWriteLowering({ graph, cone: cone.basis, content, crypto: ports.crypto, writers: new WriterFrontierLimit(overrides.writers ?? WARP_WRITER_LIMIT), openPatch: async (writer) => await (await hosts(writer)).createPatch() });
+  const heard = logger === undefined ? {} : { logger };
+  const lowering = new ConeWriteLowering({ graph, cone: cone.basis, content, crypto: ports.crypto, writers: new WriterFrontierLimit(overrides.writers ?? WARP_WRITER_LIMIT), openPatch: async (writer) => await (await hosts(writer)).createPatch(), ...heard });
   const custody = await custodyOrRelease(cone, fields.openCustody);
   const journal = createAttemptJournal({ graph, git, ports, retention });
   const probe = new WritePublicationProbe({ graph, history: new GitWritePublicationHistoryAdapter(git.history), messages: ports.commitMessageCodec });
-  const settlement = new ConeWriteSettlement({ graph, custody, journal, ...(logger === undefined ? {} : { logger }) });
+  const settlement = new ConeWriteSettlement({ graph, custody, journal, ...heard });
   const clock = overrides.clock ?? (() => Date.now());
-  const recovery = new ConeWriteRecovery({ graph, custody, journal, probe, settlement, clock, sweepLimit: overrides.sweepPage });
+  const recovery = new ConeWriteRecovery({ graph, custody, journal, probe, settlement, clock, sweepLimit: overrides.sweepPage, ...heard });
   const publisher = new ConeWritePublisher({ graph, custody, journal, probe, settlement, clock, attempts: overrides.attempts ?? new EntropyObservationAttemptSource() });
   await recovery.sweep();
   return { custody, path: new ConeWritePath({ lowering, publisher, recovery }) };
