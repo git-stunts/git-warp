@@ -62,8 +62,8 @@ function isChunkedVariant(path: string, basePath: string): boolean {
  * at the storage layer.
  *
  * @example
- * const reader = new BitmapIndexReader({ storage });
- * reader.setup(shardOids);
+ * const reader = new BitmapIndexReader({ indexStore, codec });
+ * reader.setup(shardHandles);
  * const parents = await reader.getParents('abc123...');
  */
 export default class BitmapIndexReader {
