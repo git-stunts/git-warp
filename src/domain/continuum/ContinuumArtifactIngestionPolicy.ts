@@ -1,6 +1,7 @@
 import ContinuumArtifactAuthorityError from '../errors/ContinuumArtifactAuthorityError.ts';
 import type { ContinuumArtifactAuthorityValue } from './ContinuumArtifactAuthority.ts';
 import type ContinuumArtifactDescriptor from './ContinuumArtifactDescriptor.ts';
+import type { ContinuumFamilyIdValue } from './ContinuumFamilyId.ts';
 
 const GENERATED_AUTHORITY_BY_KIND: ReadonlyMap<string, ContinuumArtifactAuthorityValue> = new Map([
   ['wesley.realization.manifest.v1', 'generated-artifact'],
@@ -20,27 +21,36 @@ export class ContinuumArtifactAdmitted {
   }
 }
 
-/** Admission outcome for a valid descriptor that the ingestion policy does not accept. */
+/**
+ * Admission outcome for a valid descriptor that the ingestion policy does not accept.
+ *
+ * It names what was offered and never carries the descriptor, so a refused artifact cannot
+ * be used as an admitted one.
+ */
 export class ContinuumArtifactRefused {
-  readonly descriptor: ContinuumArtifactDescriptor;
+  readonly familyId: ContinuumFamilyIdValue;
+  readonly artifactKind: string;
+  readonly claimedAuthority: ContinuumArtifactAuthorityValue;
   /** Authority the artifact kind requires, or undefined for an unrecognized kind. */
-  readonly expectedAuthority: ContinuumArtifactAuthorityValue | undefined;
+  readonly requiredAuthority: ContinuumArtifactAuthorityValue | undefined;
   readonly reason: ContinuumArtifactRefusalReason;
   readonly message: string;
 
   constructor(
     descriptor: ContinuumArtifactDescriptor,
-    expectedAuthority: ContinuumArtifactAuthorityValue | undefined,
+    requiredAuthority: ContinuumArtifactAuthorityValue | undefined,
   ) {
-    const subject = `Continuum family ${descriptor.familyId.toString()} artifact kind ${descriptor.artifactKind}`;
-    this.descriptor = descriptor;
-    this.expectedAuthority = expectedAuthority;
-    if (expectedAuthority === undefined) {
+    this.familyId = descriptor.familyId.value;
+    this.artifactKind = descriptor.artifactKind;
+    this.claimedAuthority = descriptor.authority.value;
+    this.requiredAuthority = requiredAuthority;
+    const subject = `Continuum family ${this.familyId} artifact kind ${this.artifactKind}`;
+    if (requiredAuthority === undefined) {
       this.reason = 'unrecognized-artifact-kind';
       this.message = `${subject} is not a recognized generated Continuum artifact shape`;
     } else {
       this.reason = 'authority-mismatch';
-      this.message = `${subject} must use authority ${expectedAuthority}, not ${descriptor.authority.toString()}`;
+      this.message = `${subject} must use authority ${requiredAuthority}, not ${this.claimedAuthority}`;
     }
     Object.freeze(this);
   }
@@ -50,11 +60,11 @@ export class ContinuumArtifactRefused {
 export default class ContinuumArtifactIngestionPolicy {
   /** Decides admission and returns an expected policy refusal as a value. */
   admit(descriptor: ContinuumArtifactDescriptor): ContinuumArtifactAdmission {
-    const expectedAuthority = GENERATED_AUTHORITY_BY_KIND.get(descriptor.artifactKind);
-    if (descriptor.authority.value === expectedAuthority) {
+    const requiredAuthority = GENERATED_AUTHORITY_BY_KIND.get(descriptor.artifactKind);
+    if (descriptor.authority.value === requiredAuthority) {
       return new ContinuumArtifactAdmitted(descriptor);
     }
-    return new ContinuumArtifactRefused(descriptor, expectedAuthority);
+    return new ContinuumArtifactRefused(descriptor, requiredAuthority);
   }
 
   /** Accepts generated artifacts and documented fixtures, throwing on a refusal. */

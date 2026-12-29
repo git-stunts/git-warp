@@ -1,4 +1,10 @@
-import type { ContinuumArtifactDescriptorFields } from '../../domain/continuum/ContinuumArtifactDescriptor.ts';
+import ContinuumArtifactDescriptor, {
+  type ContinuumArtifactDescriptorFields,
+} from '../../domain/continuum/ContinuumArtifactDescriptor.ts';
+import ContinuumArtifactIngestionPolicy, {
+  ContinuumArtifactRefused,
+  type ContinuumArtifactAdmission,
+} from '../../domain/continuum/ContinuumArtifactIngestionPolicy.ts';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import type { ContinuumArtifactJsonLoadContext } from './ContinuumArtifactJsonLoadContext.ts';
 import type { DescriptorFieldSource } from './DescriptorFieldSource.ts';
@@ -13,6 +19,7 @@ import {
   readStringArray,
   rejectUnknownKeys,
   requireJsonObject,
+  validateLoadContext,
 } from './continuumArtifactJsonValidation.ts';
 import { readOptionalFootprints } from './continuumFamilyFixtureValidation.ts';
 
@@ -21,12 +28,34 @@ const CONTINUUM_FIXTURE_KIND = 'continuum.family.fixture';
 const CONTINUUM_FIXTURE_GENERATOR = 'continuum/wesley fixture';
 const CONTINUUM_FIXTURE_TARGET = 'continuum-fixture';
 
-/** Converts untrusted JSON text into descriptor fields. */
-export function parseContinuumArtifactDescriptorFields(
+/** Checks authority against artifact shape whatever policy the caller injects. */
+const SHAPE_AUTHORITY_POLICY = new ContinuumArtifactIngestionPolicy();
+
+/**
+ * Converts untrusted JSON text into the policy's admission of the artifact it describes.
+ *
+ * This is the module's only way out: no caller gets descriptor fields that no policy judged.
+ */
+export function admitContinuumArtifactJson(
   raw: string,
   context: ContinuumArtifactJsonLoadContext,
-): ContinuumArtifactDescriptorFields {
-  return parseDescriptorFields(parseJson(raw), context);
+  policy: ContinuumArtifactIngestionPolicy,
+): ContinuumArtifactAdmission {
+  validateLoadContext(context);
+  const descriptor = new ContinuumArtifactDescriptor(parseDescriptorFields(parseJson(raw), context));
+  const admission = policy.admit(descriptor);
+  if (!(admission instanceof ContinuumArtifactRefused)) {
+    requireShapeAuthority(descriptor);
+  }
+  return admission;
+}
+
+/** Backstop: an injected policy may refuse more, but it cannot admit an authority that does not fit the shape. */
+function requireShapeAuthority(descriptor: ContinuumArtifactDescriptor): void {
+  const admission = SHAPE_AUTHORITY_POLICY.admit(descriptor);
+  if (admission instanceof ContinuumArtifactRefused) {
+    throw new AdapterValidationError(admission.message);
+  }
 }
 
 /** Parses untrusted descriptor JSON without leaking platform SyntaxError. */

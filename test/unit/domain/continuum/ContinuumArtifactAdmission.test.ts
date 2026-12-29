@@ -31,7 +31,7 @@ describe('ContinuumArtifactIngestionPolicy.admit', () => {
     const descriptor = makeDescriptor(kind, authority);
     const admission = new ContinuumArtifactIngestionPolicy().admit(descriptor);
 
-    expect(admission).toBeInstanceOf(ContinuumArtifactAdmitted);
+    if (!(admission instanceof ContinuumArtifactAdmitted)) { throw new Error('expected an admission'); }
     expect(admission.descriptor).toBe(descriptor);
     expect(Object.isFrozen(admission)).toBe(true);
   });
@@ -43,13 +43,19 @@ describe('ContinuumArtifactIngestionPolicy.admit', () => {
     [MANIFEST_KIND, 'generated-fixture', 'generated-artifact'],
     [MANIFEST_KIND, 'local-mirror', 'generated-artifact'],
     [MANIFEST_KIND, 'handwritten-mirror', 'generated-artifact'],
-  ])('returns a refusal for kind %s with authority %s', (kind, authority, expectedAuthority) => {
-    const descriptor = makeDescriptor(kind, authority);
-    const admission = new ContinuumArtifactIngestionPolicy().admit(descriptor);
+  ])('returns a refusal for kind %s with authority %s', (kind, authority, requiredAuthority) => {
+    const admission = new ContinuumArtifactIngestionPolicy().admit(makeDescriptor(kind, authority));
 
     expect(admission).toBeInstanceOf(ContinuumArtifactRefused);
-    expect(admission).toMatchObject({ reason: 'authority-mismatch', expectedAuthority });
-    expect(admission.descriptor).toBe(descriptor);
+    // The whole refusal: identity facts only, and nothing a projection or evidence claim accepts.
+    expect({ ...admission }).toEqual({
+      familyId: 'receipt-family',
+      artifactKind: kind,
+      claimedAuthority: authority,
+      requiredAuthority,
+      reason: 'authority-mismatch',
+      message: `Continuum family receipt-family artifact kind ${kind} must use authority ${requiredAuthority}, not ${authority}`,
+    });
     expect(Object.isFrozen(admission)).toBe(true);
   });
 
@@ -58,7 +64,7 @@ describe('ContinuumArtifactIngestionPolicy.admit', () => {
     const admission = new ContinuumArtifactIngestionPolicy().admit(descriptor);
 
     expect(admission).toBeInstanceOf(ContinuumArtifactRefused);
-    expect(admission).toMatchObject({ reason: 'unrecognized-artifact-kind', expectedAuthority: undefined });
+    expect(admission).toMatchObject({ reason: 'unrecognized-artifact-kind', requiredAuthority: undefined });
   });
 
   it('keeps the authority error and its diagnostics on the throwing methods', () => {

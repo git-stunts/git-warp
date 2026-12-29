@@ -1,14 +1,13 @@
 import { readFile } from 'node:fs/promises';
 
-import ContinuumArtifactDescriptor from '../../domain/continuum/ContinuumArtifactDescriptor.ts';
+import type ContinuumArtifactDescriptor from '../../domain/continuum/ContinuumArtifactDescriptor.ts';
 import ContinuumArtifactIngestionPolicy, {
   ContinuumArtifactRefused,
   type ContinuumArtifactAdmission,
 } from '../../domain/continuum/ContinuumArtifactIngestionPolicy.ts';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import type { ContinuumArtifactJsonLoadContext } from './ContinuumArtifactJsonLoadContext.ts';
-import { parseContinuumArtifactDescriptorFields } from './continuumArtifactJsonParser.ts';
-import { validateLoadContext } from './continuumArtifactJsonValidation.ts';
+import { admitContinuumArtifactJson } from './continuumArtifactJsonParser.ts';
 
 export type { ContinuumArtifactJsonLoadContext } from './ContinuumArtifactJsonLoadContext.ts';
 
@@ -31,9 +30,7 @@ export default class ContinuumArtifactJsonFileAdapter {
 
   /** Returns the admission for artifact JSON text; invalid input throws. */
   admitString(raw: string, context: ContinuumArtifactJsonLoadContext): ContinuumArtifactAdmission {
-    validateLoadContext(context);
-    const fields = parseContinuumArtifactDescriptorFields(raw, context);
-    return this.policy.admit(new ContinuumArtifactDescriptor(fields));
+    return admitContinuumArtifactJson(raw, context, this.policy);
   }
 
   /** Reads and ingests a generated artifact descriptor from disk, rejecting on a refusal. */

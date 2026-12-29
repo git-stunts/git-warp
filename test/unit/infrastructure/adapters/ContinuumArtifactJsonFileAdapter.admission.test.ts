@@ -4,8 +4,11 @@ import { fileURLToPath } from 'node:url';
 import {
   ContinuumArtifactAdmitted,
   ContinuumArtifactAuthority,
+  ContinuumArtifactIngestionPolicy,
   ContinuumArtifactJsonFileAdapter,
   ContinuumArtifactRefused,
+  type ContinuumArtifactAdmission,
+  type ContinuumArtifactDescriptor,
   type ContinuumArtifactJsonLoadContext,
 } from '../../../../src/continuumExports.ts';
 import AdapterValidationError from '../../../../src/domain/errors/AdapterValidationError.ts';
@@ -17,6 +20,13 @@ const manifestPath = fileURLToPath(
   new URL('../../../fixtures/continuum/receipt-family-wesley-realization-manifest.json', import.meta.url),
 );
 const fixtureJson = '{"objectTypes":["Receipt"],"ops":[{"name":"receipts","resultType":"Receipt"}]}';
+
+/** A policy double without an authority rule. */
+class AdmitEverythingPolicy extends ContinuumArtifactIngestionPolicy {
+  override admit(descriptor: ContinuumArtifactDescriptor): ContinuumArtifactAdmission {
+    return new ContinuumArtifactAdmitted(descriptor);
+  }
+}
 
 /** Builds a receipt-family load context for one authority. */
 function contextFor(authority: string | ContinuumArtifactAuthority): ContinuumArtifactJsonLoadContext {
@@ -31,7 +41,7 @@ describe('ContinuumArtifactJsonFileAdapter admission', () => {
     const admission = await new ContinuumArtifactJsonFileAdapter().admitFile(path, contextFor(authority));
 
     expect(admission).toBeInstanceOf(ContinuumArtifactAdmitted);
-    expect(admission.descriptor.artifactKind).toBe(artifactKind);
+    expect(admission).toMatchObject({ descriptor: { artifactKind } });
   });
 
   it.each([
@@ -41,11 +51,12 @@ describe('ContinuumArtifactJsonFileAdapter admission', () => {
     [manifestPath, 'generated-fixture', 'generated-artifact'],
     [manifestPath, 'local-mirror', 'generated-artifact'],
     [manifestPath, 'handwritten-mirror', 'generated-artifact'],
-  ])('returns a refusal for %s with authority %s', async (path, authority, expectedAuthority) => {
+  ])('returns a refusal for %s with authority %s', async (path, authority, requiredAuthority) => {
     const admission = await new ContinuumArtifactJsonFileAdapter().admitFile(path, contextFor(authority));
 
     expect(admission).toBeInstanceOf(ContinuumArtifactRefused);
-    expect(admission).toMatchObject({ reason: 'authority-mismatch', expectedAuthority });
+    expect(admission).toMatchObject({ reason: 'authority-mismatch', claimedAuthority: authority, requiredAuthority });
+    expect(admission).not.toHaveProperty('descriptor');
   });
 
   it('accepts a runtime-backed authority carrier', () => {
@@ -80,5 +91,36 @@ describe('ContinuumArtifactJsonFileAdapter admission', () => {
       .toThrow(new AdapterValidationError(
         'Continuum family receipt-family artifact kind continuum.family.fixture must use authority generated-fixture, not local-mirror',
       ));
+  });
+
+  it('gives no descriptor to a caller that has not checked the outcome', () => {
+    const admission = new ContinuumArtifactJsonFileAdapter().admitString(fixtureJson, contextFor('generated-artifact'));
+
+    // @ts-expect-error a refusal has no descriptor, so the union does not expose one before an instanceof check
+    expect(admission.descriptor).toBeUndefined();
+  });
+
+  it.each([
+    [fixturePath, 'generated-artifact', 'generated-fixture'],
+    [fixturePath, 'local-mirror', 'generated-fixture'],
+    [manifestPath, 'generated-fixture', 'generated-artifact'],
+    [manifestPath, 'handwritten-mirror', 'generated-artifact'],
+  ])('refuses %s with authority %s even when the injected policy admits it', async (path, authority, requiredAuthority) => {
+    const adapter = new ContinuumArtifactJsonFileAdapter(new AdmitEverythingPolicy());
+    const refusal = {
+      name: 'AdapterValidationError',
+      code: 'E_ADAPTER_VALIDATION',
+      message: expect.stringContaining(`must use authority ${requiredAuthority}, not ${authority}`),
+    };
+
+    await expect(adapter.admitFile(path, contextFor(authority))).rejects.toMatchObject(refusal);
+    await expect(adapter.loadFile(path, contextFor(authority))).rejects.toMatchObject(refusal);
+  });
+
+  it('keeps an admission from an injected policy when the authority fits the shape', async () => {
+    const adapter = new ContinuumArtifactJsonFileAdapter(new AdmitEverythingPolicy());
+
+    expect(await adapter.admitFile(manifestPath, contextFor('generated-artifact'))).toBeInstanceOf(ContinuumArtifactAdmitted);
+    expect(await adapter.admitFile(fixturePath, contextFor('generated-fixture'))).toBeInstanceOf(ContinuumArtifactAdmitted);
   });
 });
