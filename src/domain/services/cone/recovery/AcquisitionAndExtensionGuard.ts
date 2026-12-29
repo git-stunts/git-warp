@@ -3,7 +3,7 @@ import RecoveryBudgetError, {
   type RecoveryBudgetLimits,
   type RecoveryBudgetUsage,
 } from '../../../errors/RecoveryBudgetError.ts';
-import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
+import { type default as ConePatchFeedPort, MAX_REF_LISTING_ENTRIES } from '../../../../ports/ConePatchFeedPort.ts';
 import { CONE_INGEST_ATTEMPTS } from '../ConeIngest.ts';
 import { requireCount } from '../ConeRecordValidation.ts';
 import MeteredConePatchFeed from './MeteredConePatchFeed.ts';
@@ -14,6 +14,13 @@ import RecoveryBudgetTracker, {
 
 /** Default finite ceiling on total writer-ref entries scanned across all attempts of one current read (#1484). */
 export const DEFAULT_MAX_REF_ENTRIES_SCANNED = 65_536;
+
+/**
+ * The largest `maxRefEntriesScanned` a guard accepts (#1500). A current read asks each
+ * ref-target listing for one entry more than the remaining allowance, and that request
+ * must fit `MAX_REF_LISTING_ENTRIES`.
+ */
+export const MAX_REF_ENTRIES_SCANNED = MAX_REF_LISTING_ENTRIES - 1;
 
 /** Default finite ceiling on total base-history entries traversed during older-watermark lookup (#1484). */
 export const DEFAULT_MAX_BASE_HISTORY_WALK_ENTRIES = 256;
@@ -50,9 +57,7 @@ export default class AcquisitionAndExtensionGuard {
 
   constructor(options: AcquisitionAndExtensionGuardOptions = {}) {
     this.maxAttempts = requireAttempts(options.maxAttempts);
-    this.maxRefEntriesScanned = requireGuardLimit(
-      options.maxRefEntriesScanned, DEFAULT_MAX_REF_ENTRIES_SCANNED, 'maxRefEntriesScanned',
-    );
+    this.maxRefEntriesScanned = requireRefScanLimit(options.maxRefEntriesScanned);
     this.maxBaseHistoryWalkEntries = requireGuardLimit(
       options.maxBaseHistoryWalkEntries, DEFAULT_MAX_BASE_HISTORY_WALK_ENTRIES, 'maxBaseHistoryWalkEntries',
     );
@@ -131,6 +136,17 @@ function requireAttempts(value: number | undefined): number {
     );
   }
   return attempts;
+}
+
+function requireRefScanLimit(value: number | undefined): number {
+  const field = 'maxRefEntriesScanned';
+  const limit = requireGuardLimit(value, DEFAULT_MAX_REF_ENTRIES_SCANNED, field);
+  if (limit > MAX_REF_ENTRIES_SCANNED) {
+    throw new ConeRecordError(`Acquisition guard ${field} must be at most ${String(MAX_REF_ENTRIES_SCANNED)}`, {
+      context: { field, value: limit, max: MAX_REF_ENTRIES_SCANNED },
+    });
+  }
+  return limit;
 }
 
 function requireGuardLimit(value: number | undefined, fallback: number, field: string): number {

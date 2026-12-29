@@ -5,9 +5,11 @@ import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../../../src/domain/errors
 import AcquisitionAndExtensionGuard, {
   DEFAULT_MAX_BASE_HISTORY_WALK_ENTRIES,
   DEFAULT_MAX_REF_ENTRIES_SCANNED,
+  MAX_REF_ENTRIES_SCANNED,
 } from '../../../../../../src/domain/services/cone/recovery/AcquisitionAndExtensionGuard.ts';
 import { CONE_INGEST_ATTEMPTS } from '../../../../../../src/domain/services/cone/ConeIngest.ts';
 import NodeAdd from '../../../../../../src/domain/types/ops/NodeAdd.ts';
+import { MAX_REF_LISTING_ENTRIES } from '../../../../../../src/ports/ConePatchFeedPort.ts';
 import MemoryConeFeed from '../../../../../helpers/MemoryConeFeed.ts';
 
 describe('AcquisitionAndExtensionGuard', () => {
@@ -91,5 +93,30 @@ describe('AcquisitionAndExtensionGuard', () => {
     }
     expect(() => defaults.chargeRefScan(-1)).toThrow(ConeRecordError);
     expect(() => defaults.chargeBaseHistoryWalk(-1)).toThrow(ConeRecordError);
+  });
+});
+
+describe('AcquisitionAndExtensionGuard ref-scan ceiling (#1500)', () => {
+  it('accepts a ref-scan bound whose +1 sentinel fits the ref listing cap', () => {
+    for (const bound of [0, 10_000, MAX_REF_LISTING_ENTRIES - 1]) {
+      const guard = new AcquisitionAndExtensionGuard({ maxRefEntriesScanned: bound });
+      expect(guard.maxRefEntriesScanned).toBe(bound);
+      expect(guard.remainingRefScanAllowance() + 1).toBeLessThanOrEqual(MAX_REF_LISTING_ENTRIES);
+    }
+  });
+
+  it('refuses a ref-scan bound whose +1 sentinel exceeds the ref listing cap', () => {
+    for (const bound of [MAX_REF_LISTING_ENTRIES, Number.MAX_SAFE_INTEGER]) {
+      expect(() => new AcquisitionAndExtensionGuard({ maxRefEntriesScanned: bound })).toThrow(ConeRecordError);
+    }
+  });
+
+  it('names the field, the refused value and the ceiling in the refusal', () => {
+    expect(MAX_REF_ENTRIES_SCANNED).toBe(2_147_483_646);
+    expect(() => new AcquisitionAndExtensionGuard({ maxRefEntriesScanned: MAX_REF_LISTING_ENTRIES })).toThrow(
+      expect.objectContaining({
+        context: { field: 'maxRefEntriesScanned', value: MAX_REF_LISTING_ENTRIES, max: MAX_REF_ENTRIES_SCANNED },
+      }),
+    );
   });
 });

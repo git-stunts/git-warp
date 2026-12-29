@@ -1,17 +1,28 @@
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
+import { MAX_REF_LISTING_ENTRIES } from '../../ports/ConePatchFeedPort.ts';
 
 /** One `for-each-ref --format='%(objectname) %(refname)'` line. */
 const REF_TARGET_LINE = /^([0-9a-f]{40}|[0-9a-f]{64}) (\S+)$/u;
 /** `for-each-ref` printed a line that is not an object id and a ref name. */
 export const E_REF_LISTING_MALFORMED = 'E_REF_LISTING_MALFORMED';
 
-/** Validates an optional ref-target listing cap as a non-negative safe integer (#1484). */
+/**
+ * Validates an optional ref-target listing cap as an integer from 0 to
+ * `MAX_REF_LISTING_ENTRIES`, the largest `--count` that `for-each-ref` accepts (#1484, #1500).
+ */
 export function validateRefListingMaxEntries(maxEntries: number | undefined): number | undefined {
-  if (maxEntries !== undefined && (!Number.isSafeInteger(maxEntries) || maxEntries < 0)) {
-    throw new AdapterValidationError('maxEntries must be a non-negative safe integer');
+  if (maxEntries !== undefined && !isRefListingCap(maxEntries)) {
+    throw new AdapterValidationError(
+      `maxEntries must be an integer from 0 to ${String(MAX_REF_LISTING_ENTRIES)}`,
+      { context: { maxEntries } },
+    );
   }
   return maxEntries;
+}
+
+function isRefListingCap(maxEntries: number): boolean {
+  return Number.isSafeInteger(maxEntries) && maxEntries >= 0 && maxEntries <= MAX_REF_LISTING_ENTRIES;
 }
 
 /** The `for-each-ref` arguments that list refs under `prefix` with their targets, optionally bounded (#1484). */
