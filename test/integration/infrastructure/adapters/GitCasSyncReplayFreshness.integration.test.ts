@@ -21,10 +21,17 @@ const CRYPTO = new NodeCryptoAdapter();
 const stores: ContentAddressableStore[] = [];
 const directories: string[] = [];
 const latches: CallLatch[] = [];
+let hostNowMs = MANUAL_CLOCK_EPOCH_MS;
+
+/** Moves host time: the faked `Date` that git-cas reads, and the `host` adapter clock. */
+function setHostTime(nowMs: number): void {
+  hostNowMs = nowMs;
+  vi.setSystemTime(nowMs);
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(MANUAL_CLOCK_EPOCH_MS);
+  setHostTime(MANUAL_CLOCK_EPOCH_MS);
 });
 
 afterEach(async () => {
@@ -46,7 +53,7 @@ async function createRepository(): Promise<string> {
   return directory;
 }
 
-/** `host` leaves the adapter on its default clock, which the fake system `Date` drives. */
+/** `host` gives the adapter the git-cas store's host time, which `setHostTime` moves. */
 type StoreTime = 'injected' | 'host';
 
 async function openServer(directory: string, clock: ManualClock, graph: SyncInbox, latch?: CallLatch, storeTime: StoreTime = 'injected') {
@@ -55,7 +62,7 @@ async function openServer(directory: string, clock: ManualClock, graph: SyncInbo
   stores.push(store);
   const gates: SyncReplaySweepGate[] = [];
   const replay = new GitCasSyncReplayProtectionAdapter({
-    graphName: 'events', ...(storeTime === 'injected' ? { wallClockMs: clock.read } : {}),
+    graphName: 'events', wallClockMs: storeTime === 'injected' ? clock.read : () => hostNowMs,
     cas: { expiringSets: { open: async options => {
       const set = await store.expiringSets.open(options);
       if (latch === undefined) { return set; }
@@ -96,7 +103,7 @@ describe('durable replay freshness while storage awaits', () => {
     stores.splice(stores.indexOf(first.store), 1);
 
     clock.advance(2 * SYNC_CLOCK_SKEW_ALLOWANCE_MS);
-    vi.setSystemTime(clock.nowMs());
+    setHostTime(clock.nowMs());
     const latch = new CallLatch('before');
     latches.push(latch);
     const restarted = await openServer(directory, clock, graph, latch);
@@ -107,7 +114,7 @@ describe('durable replay freshness while storage awaits', () => {
       ])).toBe('sweep entered');
       expect(graph.requests).toHaveLength(1);
       clock.advance(row.advanceMs);
-      vi.setSystemTime(clock.nowMs());
+      setHostTime(clock.nowMs());
     } finally {
       latch.release();
       await response;
@@ -130,7 +137,7 @@ describe('durable replay freshness while storage awaits', () => {
     await first.store.close();
     stores.splice(stores.indexOf(first.store), 1);
     clock.advance(2 * SYNC_CLOCK_SKEW_ALLOWANCE_MS + 1);
-    vi.setSystemTime(clock.nowMs());
+    setHostTime(clock.nowMs());
     const latch = new CallLatch('before');
     latches.push(latch);
     const restarted = await openServer(directory, clock, graph, latch);
@@ -151,7 +158,7 @@ describe('durable replay freshness while storage awaits', () => {
     await first.store.close();
     stores.splice(stores.indexOf(first.store), 1);
     clock.advance(2 * SYNC_CLOCK_SKEW_ALLOWANCE_MS + 1);
-    vi.setSystemTime(clock.nowMs());
+    setHostTime(clock.nowMs());
     const restarted = await openServer(directory, clock, graph);
     expect(await restarted.http.request(await signed(clock, 1090), BODY)).toMatchObject({
       status: 200, body: '{"frontier":{},"patches":[],"type":"sync-response"}',
@@ -171,7 +178,7 @@ describe('durable replay freshness while storage awaits', () => {
     await first.store.close();
     stores.splice(stores.indexOf(first.store), 1);
 
-    vi.setSystemTime(MANUAL_CLOCK_EPOCH_MS + 2 * SYNC_CLOCK_SKEW_ALLOWANCE_MS + 1);
+    setHostTime(MANUAL_CLOCK_EPOCH_MS + 2 * SYNC_CLOCK_SKEW_ALLOWANCE_MS + 1);
     const restarted = await openServer(directory, clock, graph, undefined, 'host');
     const result = await restarted.http.request(headers, BODY);
     const outcome = { status: result.status, body: result.body, graphRequests: graph.requests.length };
@@ -193,14 +200,14 @@ describe('durable replay freshness while storage awaits', () => {
     await first.store.close();
     stores.splice(stores.indexOf(first.store), 1);
 
-    vi.setSystemTime(MANUAL_CLOCK_EPOCH_MS + 2 * SYNC_CLOCK_SKEW_ALLOWANCE_MS);
+    setHostTime(MANUAL_CLOCK_EPOCH_MS + 2 * SYNC_CLOCK_SKEW_ALLOWANCE_MS);
     const latch = new CallLatch('before');
     latches.push(latch);
     const restarted = await openServer(directory, clock, graph, latch, 'host');
     const response = restarted.http.request(headers, BODY);
     try {
       await latch.arrived();
-      vi.setSystemTime(MANUAL_CLOCK_EPOCH_MS + 2 * SYNC_CLOCK_SKEW_ALLOWANCE_MS + 1);
+      setHostTime(MANUAL_CLOCK_EPOCH_MS + 2 * SYNC_CLOCK_SKEW_ALLOWANCE_MS + 1);
     } finally {
       latch.release();
       await response;
@@ -222,7 +229,7 @@ describe('durable replay freshness while storage awaits', () => {
     const pending = server.replay.reserve({ keyId: 'default', nonce: 'store-time-readings', ttlMs: 60_000 });
     try {
       await latch.arrived();
-      vi.setSystemTime(MANUAL_CLOCK_EPOCH_MS + 7);
+      setHostTime(MANUAL_CLOCK_EPOCH_MS + 7);
     } finally {
       latch.release();
       await pending;
