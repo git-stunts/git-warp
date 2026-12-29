@@ -159,7 +159,7 @@ The client checks the size before it parses the response:
 
 A refused response makes `syncWith` reject with a `SyncError` whose code is `E_SYNC_RESPONSE_TOO_LARGE`. Its context holds the HTTP `status` and the `maxBytes` limit. `syncWith` does not retry the refusal, because the same request gets the same response. The limit applies to bytes, not to time: `timeoutMs` stops when the response headers arrive, so it does not limit the body read.
 
-The limit bounds the body bytes that the client keeps and parses, not the bytes that it receives. A refused streamed response can pass the limit by up to one chunk, less one byte, and the platform sets the chunk size. The platform can also buffer bytes that the client never reads. Peak memory while the client decodes an accepted response can be several times the response size, so size the process heap for the largest response that you accept.
+The limit bounds the body bytes that the client keeps and parses, not the bytes that it receives. A refused streamed response can pass the limit by up to one chunk, and the platform sets the chunk size. The platform can also buffer bytes that the client never reads. Peak memory while the client decodes an accepted response can be several times the response size, so size the process heap for the largest response that you accept.
 
 ### Basis for the limit
 
