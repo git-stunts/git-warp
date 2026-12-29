@@ -91,6 +91,10 @@ export default class LogicalIndexBuildService {
    * and ReceiptShard instances in builder order. Pipe through
    * IndexShardEncodeTransform → GitBlobWriteTransform → TreeAssemblerSink
    * to persist.
+   *
+   * Shards are produced when the consumer pulls them, at most one per
+   * builder ahead. The stream can therefore be consumed only once. The
+   * receipt comes from the builder's counts and needs no shard.
    */
   buildStream(
     state: WarpState,
@@ -100,15 +104,12 @@ export default class LogicalIndexBuildService {
     } = {},
   ): { stream: WarpStream<IndexShard>; receipt: ReceiptShard } {
     const { indexBuilder, propBuilder } = this._populateBuilders(state, options);
-    const indexShards = [...indexBuilder.yieldShards()];
-    const receiptShardBase = findReceiptShard(indexShards);
-    // Merge both builders' shard streams
     const stream = WarpStream.mux(
-      WarpStream.from(indexShards),
-      WarpStream.from(propBuilder.yieldShards()),
+      WarpStream.from<IndexShard>(indexBuilder.yieldShards()),
+      WarpStream.from<IndexShard>(propBuilder.yieldShards()),
     );
 
-    return { stream, receipt: receiptShardBase };
+    return { stream, receipt: indexBuilder.buildReceipt() };
   }
 
   private _populateBuilders(
