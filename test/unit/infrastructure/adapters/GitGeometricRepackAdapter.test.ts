@@ -79,6 +79,20 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     expect(repository.execute).toHaveBeenCalledTimes(1);
   });
 
+  it('by default starts only after every promise callback of the save ran', async () => {
+    const repository = new FakeRepository('/default-hook', ABOVE);
+    const path = vi.spyOn(repository, 'path');
+    const maintenance = repository.maintenance();
+
+    maintenance.afterSave();
+    // The event loop runs no immediate before this chain of promise callbacks ends.
+    for (let callback = 0; callback < 100; callback += 1) { await Promise.resolve(); }
+    expect(path).not.toHaveBeenCalled();
+
+    await maintenance.settled();
+    expect(repository.execute).toHaveBeenCalledTimes(1);
+  });
+
   it('runs one repack at a time, and counts again once for the saves that ended meanwhile', async () => {
     const started = Promise.withResolvers<void>();
     const finish = Promise.withResolvers<void>();
