@@ -127,7 +127,7 @@ describe('pack maintenance on real Git (#1041)', () => {
     }
   });
 
-  it('keeps the garbage of an operator cruft pack in a repository registered with git maintenance', { timeout: TIMEOUT_MS }, async () => {
+  it('keeps garbage through an operator cruft GC, then a repack, then a second cruft GC', { timeout: TIMEOUT_MS }, async () => {
     const path = await repository();
     git(path, ['config', 'maintenance.auto', 'false']);
     git(path, ['config', 'maintenance.strategy', 'incremental']);
