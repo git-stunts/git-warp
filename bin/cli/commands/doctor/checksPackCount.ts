@@ -22,6 +22,10 @@ export async function checkPackCount(ctx: Pick<DoctorContext, 'packs'>): Promise
   }
 }
 
+/** The second command also works where Git refuses the first; the integration test runs both (#1041). */
+const FIX = 'Run `git repack --geometric=2 -d` in the repository. Git refuses that command in a partial clone, and while '
+  + '`repack.writeBitmaps` or `pack.writeBitmaps` is true: then run `git gc --cruft` when no git-warp process writes';
+
 function packCountFinding(packs: number): DoctorFinding {
   const message = `Repository has ${packs} pack(s) (threshold: ${PACK_COUNT_THRESHOLD})`;
   const evidence = { packs, threshold: PACK_COUNT_THRESHOLD };
@@ -31,7 +35,7 @@ function packCountFinding(packs: number): DoctorFinding {
   return {
     id: 'pack-count', status: 'warn', code: CODES.PACK_COUNT_EXCEEDED, impact: 'operability',
     message: `${message}; every Git process searches every pack`,
-    fix: 'Run `git repack --geometric=2 -d` in the repository',
+    fix: FIX,
     evidence,
   };
 }

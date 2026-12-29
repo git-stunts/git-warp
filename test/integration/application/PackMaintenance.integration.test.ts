@@ -1,4 +1,5 @@
-import { readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import handleDoctor from '../../../bin/cli/commands/doctor-v19.ts';
@@ -39,6 +40,23 @@ async function maintain(path: string, logger?: LoggerPort): Promise<void> {
   const maintenance = await maintenanceOf(path, logger);
   maintenance.afterSave();
   await maintenance.settled();
+}
+
+/** A clone that left the blobs at its remote, with one promisor pack and no automatic GC. */
+async function partialClone(): Promise<string> {
+  const source = await repository();
+  writePacks(source, 1, 'remote');
+  git(source, ['config', 'uploadpack.allowFilter', 'true']);
+  const clone = join(mkdtempSync(join(tmpdir(), 'pack-maintenance-partial-')), 'clone');
+  git(source, ['clone', '--quiet', '--no-checkout', '--filter=blob:none', `file://${source}`, clone]);
+  git(clone, ['config', 'gc.auto', '0']);
+  return clone;
+}
+
+async function repositoryWith(key: string): Promise<string> {
+  const path = await repository();
+  git(path, ['config', key, 'true']);
+  return path;
 }
 
 async function packCountFinding(path: string): Promise<unknown> {
@@ -128,19 +146,28 @@ describe('pack maintenance on real Git (#1041)', () => {
     expect(objectContents(path, ids)).toBe(contents);
   });
 
-  it.each(['repack.writeBitmaps', 'pack.writeBitmaps'])('cannot repack while %s is true, and warns with what Git said', async (key) => {
-    const path = await repository();
+  it.each([
+    ['in a partial clone', partialClone],
+    ['while repack.writeBitmaps is true', async () => await repositoryWith('repack.writeBitmaps')],
+    ['while pack.writeBitmaps is true', async () => await repositoryWith('pack.writeBitmaps')],
+  ])('cannot repack %s, warns with what Git said, and doctor names a command that works', { timeout: TIMEOUT_MS }, async (_name, prepare) => {
+    const path = await prepare();
     writePacks(path, PACK_COUNT_THRESHOLD + 1);
-    git(path, ['config', key, 'true']);
+    const packs = packFiles(path).length;
+    const ids = objectIds(path);
+    const contents = objectContents(path, ids);
     const logger = new RecordingLogger();
 
     await maintain(path, logger);
 
-    const packs = PACK_COUNT_THRESHOLD + 1;
     expect(packFiles(path)).toHaveLength(packs);
     expect(logger.warnings).toEqual([['Pack maintenance ended with an error', {
       reason: 'Git command failed with code 128', stderr: expect.stringContaining('fatal: '), packsBefore: packs, packsAfter: packs,
     }]]);
+    expect(await packCountFinding(path)).toMatchObject({ fix: expect.stringContaining('then run `git gc --cruft`') });
+    git(path, ['gc', '--cruft', '--quiet']);
+    expect(packFiles(path).length).toBeLessThanOrEqual(PACK_COUNT_THRESHOLD);
+    expect(objectContents(path, ids)).toBe(contents);
   });
 
   it('leaves the partial pack of a stopped repack to a git gc after gc.pruneExpire', async () => {
