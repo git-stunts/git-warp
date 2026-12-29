@@ -8,12 +8,18 @@
  *
  * Zero-tolerance rules: @ts-ignore, z.any(), TODO(ts-cleanup), `any` in index.d.ts.
  * Ratcheted rules (contracts/any-fence.json): JSDoc `{any}`, `{*}`, embedded `*`.
+ *
+ * Absent optional inputs: a missing scan root, fence, or index.d.ts is skipped.
+ * An input that exists but cannot be read, listed, or validated fails the gate.
  */
 
 import { realpathSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { PolicyFence } from './type-policy/PolicyFence.ts';
+import { isAbsentPath, PolicyInputError } from './type-policy/PolicyInputError.ts';
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -31,17 +37,44 @@ export function isPolicySourceFile(fileName: string): boolean {
   return SOURCE_EXTENSIONS.some((ext) => fileName.endsWith(ext));
 }
 
-async function* walkSourceFiles(dir: string): AsyncGenerator<string> {
-  let entries;
+async function listDirectory(dir: string, optional: boolean) {
   try {
-    entries = await readdir(dir, { withFileTypes: true });
-  } catch {
-    return;
+    return await readdir(dir, { withFileTypes: true });
+  } catch (cause) {
+    if (optional && isAbsentPath(cause)) {
+      return [];
+    }
+    throw PolicyInputError.fromCause(dir, cause);
   }
+}
+
+async function readInput(path: string): Promise<string> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (cause) {
+    throw PolicyInputError.fromCause(path, cause);
+  }
+}
+
+async function isPresent(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (cause) {
+    if (isAbsentPath(cause)) {
+      return false;
+    }
+    throw PolicyInputError.fromCause(path, cause);
+  }
+}
+
+/** Only a scan root is optional; a directory listed by its parent must be readable. */
+async function* walkSourceFiles(dir: string, optional: boolean): AsyncGenerator<string> {
+  const entries = await listDirectory(dir, optional);
   for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      yield* walkSourceFiles(full);
+      yield* walkSourceFiles(full, false);
     } else if (isPolicySourceFile(entry.name)) {
       yield full;
     }
@@ -84,16 +117,12 @@ export type PolicyCheckRun = SourceScanResult & {
   readonly stderr: string[];
 };
 
-async function loadFence(root: string): Promise<{ wildcardCount: number } | null> {
+async function loadFence(root: string): Promise<PolicyFence | null> {
   const fencePath = join(root, 'contracts', 'any-fence.json');
-  try {
-    return JSON.parse(await readFile(fencePath, 'utf8'));
-  } catch (err) {
-    if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return null;
-    }
-    throw new Error(`Failed to load ${fencePath}: ${err instanceof Error ? err.message : String(err)}`);
+  if (!(await isPresent(fencePath))) {
+    return null;
   }
+  return PolicyFence.parse(fencePath, await readInput(fencePath));
 }
 
 export async function checkSourceFiles(root: string): Promise<SourceScanResult> {
@@ -109,7 +138,7 @@ export async function checkSourceFiles(root: string): Promise<SourceScanResult> 
   let jsdocEmbeddedStar = 0;
 
   for (const dir of DIRS) {
-    for await (const filePath of walkSourceFiles(join(root, dir))) {
+    for await (const filePath of walkSourceFiles(join(root, dir), true)) {
       const rel = relative(root, filePath);
       if (rel === SELF) {
         continue;
@@ -118,7 +147,7 @@ export async function checkSourceFiles(root: string): Promise<SourceScanResult> 
       if (isTypeScriptSourceFile(rel)) {
         tsFiles += 1;
       }
-      const lines = (await readFile(filePath, 'utf8')).split('\n');
+      const lines = (await readInput(filePath)).split('\n');
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i] ?? '';
         const loc = `${rel}:${i + 1}`;
@@ -191,12 +220,10 @@ export function findDeclarationAnyViolations(content: string, fileName = 'index.
 
 async function checkDeclarations(root: string): Promise<string[]> {
   const dtsPath = join(root, 'index.d.ts');
-  try {
-    await stat(dtsPath);
-  } catch {
+  if (!(await isPresent(dtsPath))) {
     return [];
   }
-  return findDeclarationAnyViolations(await readFile(dtsPath, 'utf8'), 'index.d.ts');
+  return findDeclarationAnyViolations(await readInput(dtsPath), 'index.d.ts');
 }
 
 export async function runPolicyCheck(root: string): Promise<PolicyCheckRun> {
@@ -265,7 +292,16 @@ export function isMainModule(invokedPath: string | undefined): boolean {
 }
 
 export async function runPolicyCli(root: string, io: PolicyCliIo): Promise<number> {
-  const result = await runPolicyCheck(root);
+  let result: PolicyCheckRun;
+  try {
+    result = await runPolicyCheck(root);
+  } catch (cause) {
+    if (!(cause instanceof PolicyInputError)) {
+      throw cause;
+    }
+    io.error(`IRONCLAD M9 — cannot run the gate: ${cause.message}`);
+    return 1;
+  }
   for (const line of result.stdout) {
     io.log(line);
   }

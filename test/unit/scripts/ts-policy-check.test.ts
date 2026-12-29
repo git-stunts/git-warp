@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,8 @@ function createPolicyFixture(files: readonly FixtureFile[]): string {
   mkdirSync(join(root, 'scripts'), { recursive: true });
   mkdirSync(join(root, 'contracts'), { recursive: true });
   copyFileSync(repoPolicyScript, join(root, 'scripts', 'ts-policy-check.ts'));
+  // A symlinked directory is importable but not walked, so fixtures count only their own files.
+  symlinkSync(join(repoRoot, 'scripts', 'type-policy'), join(root, 'scripts', 'type-policy'));
   copyFileSync(repoFenceFile, join(root, 'contracts', 'any-fence.json'));
   writeFileSync(join(root, 'package.json'), '{"type":"module"}\n', 'utf8');
 
@@ -361,5 +363,54 @@ describe('scripts/ts-policy-check.ts source selection', () => {
     ]);
 
     await expect(runPolicyCheck(badFenceRoot)).rejects.toThrow('Failed to load');
+  });
+});
+
+describe('scripts/ts-policy-check.ts refuses invalid inputs and incomplete scans', () => {
+  const invalidFences: readonly (readonly [string, string])[] = [
+    ['a missing ceiling', '{}'],
+    ['a null document', 'null'],
+    ['a string ceiling', '{"wildcardCount":"0"}'],
+    ['a negative ceiling', '{"wildcardCount":-1}'],
+    ['a fractional ceiling', '{"wildcardCount":0.5}'],
+    ['a non-finite ceiling', '{"wildcardCount":1e400}'],
+    ['malformed JSON', '{malformed-json'],
+  ];
+
+  it.each(invalidFences)('exits nonzero and names the fence file for %s', (_label, content) => {
+    const root = createPolicyFixture([
+      { path: 'src/clean.ts', content: 'export const ok = true;\n' },
+      { path: 'contracts/any-fence.json', content: `${content}\n` },
+    ]);
+
+    const run = runPolicyScript(root);
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('IRONCLAD M9 — cannot run the gate');
+    expect(run.stderr).toContain(join('contracts', 'any-fence.json'));
+    expect(run.stdout).not.toContain('type policy gate passed.');
+  });
+
+  it('exits nonzero and names a scan root that is not a directory', () => {
+    const root = createPolicyFixture([{ path: 'src', content: 'not a directory\n' }]);
+
+    const run = runPolicyScript(root);
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('IRONCLAD M9 — cannot run the gate');
+    expect(run.stderr).toContain(join(realpathSync(root), 'src'));
+    expect(run.stdout).not.toContain('type policy gate passed.');
+  });
+
+  it('exits nonzero and names a declaration file whose existence check fails', () => {
+    const root = createPolicyFixture([{ path: 'src/clean.ts', content: 'export const ok = true;\n' }]);
+    symlinkSync('index.d.ts', join(root, 'index.d.ts'));
+
+    const run = runPolicyScript(root);
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('IRONCLAD M9 — cannot run the gate');
+    expect(run.stderr).toContain(join(realpathSync(root), 'index.d.ts'));
+    expect(run.stdout).not.toContain('type policy gate passed.');
   });
 });
