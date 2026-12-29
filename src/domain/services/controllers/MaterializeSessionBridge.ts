@@ -27,7 +27,8 @@ import type { PatchDiff } from "../../types/PatchDiff.ts";
 import type { TickReceipt } from "../../types/TickReceipt.ts";
 import WarpStateClass from "../state/WarpState.ts";
 import ReferenceState from "../../graph/reference/ReferenceState.ts";
-import ReferenceAdmissionPolicy from "../ReferenceAdmissionPolicy.ts";
+import type ReferenceAdmissionPolicy from "../ReferenceAdmissionPolicy.ts";
+import ReferenceAdmissionStep from "../ReferenceAdmissionStep.ts";
 import { copyNodeLifecycle } from "../state/NodeLifecycle.ts";
 import {
   ReducerSessionFrame,
@@ -72,7 +73,7 @@ export async function reduceSessionBackedState(args: {
   readonly roots?: MaterializeSessionOpen;
   readonly receipts: boolean;
   readonly wantDiff: boolean;
-  /** Owned-reference admission run on the base state and on each patch before any op (#819, F-8, F-14); the production policy when absent. */
+  /** The injected policy of the admission step, which runs on the base state and on each patch before any op (#819 F-8, F-14; #1313). */
   readonly admission?: ReferenceAdmissionPolicy;
 }): Promise<{
   readonly state: WarpStateClass;
@@ -83,10 +84,11 @@ export async function reduceSessionBackedState(args: {
   readonly receipts?: TickReceipt[];
   readonly diff?: PatchDiff;
 }> {
-  const admission = args.admission ?? ReferenceAdmissionPolicy.CURRENT;
+  const step = ReferenceAdmissionStep.under(args.admission);
+  const admission = step.policy;
   // A saved base (checkpoint, replay basis, cached snapshot) is admitted before any workspace opens (#819, F-14).
   if (args.baseState !== undefined) {
-    admission.requireState(args.baseState.references);
+    step.admitState(args.baseState.references);
   }
   const workspace = await args.materializations.openWorkspace(args.coordinate);
   try {

@@ -23,7 +23,8 @@ import ConeOwnedReferenceMark from './ConeOwnedReferenceMark.ts';
 import ConeOwnedReferenceObstruction from './ConeOwnedReferenceObstruction.ts';
 import ConeWriterPosition from './ConeWriterPosition.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
-import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
 
 /** Publication attempts before an advance reports contention. */
 export const CONE_INGEST_ATTEMPTS = 4;
@@ -84,14 +85,14 @@ export default class ConeIngest {
     readonly feed: ConePatchFeedPort;
     readonly scope: ConeBasisScope;
     readonly attempts?: number;
-    /** Owned-reference admission each fold runs (#819, F-8); the production policy when absent. */
+    /** The injected policy of the admission step each fold runs (#819 F-8, #1313). */
     readonly admission?: ReferenceAdmissionPolicy;
   }) {
     this.#store = options.store;
     this.#feed = options.feed;
     this.#scope = options.scope;
     this.#attempts = options.attempts ?? CONE_INGEST_ATTEMPTS;
-    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#admission = ReferenceAdmissionStep.under(options.admission).policy;
     this.#directory = resolveDirectoryLayout(options.directory);
     if (!Number.isSafeInteger(this.#attempts) || this.#attempts < 1) {
       throw new ConeRecordError('Cone ingest needs at least one attempt');
@@ -215,7 +216,7 @@ export default class ConeIngest {
     if (!basis.ownedReferences.holdsOwnedFacts) {
       return null;
     }
-    const refusal = this.#admission.markObstruction(`cone basis ${this.#scope.head.ref()}`);
+    const refusal = ReferenceAdmissionStep.under(this.#admission).refusedMark(`cone basis ${this.#scope.head.ref()}`);
     return refusal === null ? null : new ConeOwnedReferenceObstruction(refusal);
   }
 

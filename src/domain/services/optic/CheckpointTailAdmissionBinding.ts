@@ -1,5 +1,6 @@
 import WarpError from '../../errors/WarpError.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
 import SavedOwnedReferenceMark from '../SavedOwnedReferenceMark.ts';
 import type CheckpointTailOpticSource from './CheckpointTailOpticSource.ts';
 
@@ -13,9 +14,9 @@ import type CheckpointTailOpticSource from './CheckpointTailOpticSource.ts';
  * policy member on it would publish the policy and its refusal types. The
  * source that owns the policy binds it here; the tail scan reads it here.
  *
- * An unbound source reads under `ReferenceAdmissionPolicy.CURRENT`, the
- * closed production gate: a missing binding can refuse more history, never
- * admit more.
+ * An unbound source reads under the policy that the admission step
+ * resolves for an absent one (#1313), the closed production gate: a missing
+ * binding can refuse more history, never admit more.
  */
 export default class CheckpointTailAdmissionBinding {
   static readonly #bindings = new WeakMap<CheckpointTailOpticSource, ReferenceAdmissionPolicy>();
@@ -34,7 +35,12 @@ export default class CheckpointTailAdmissionBinding {
 
   /** The admission bound to `source`; the closed production gate when nothing is bound. */
   static of(source: CheckpointTailOpticSource): ReferenceAdmissionPolicy {
-    return CheckpointTailAdmissionBinding.#bindings.get(source) ?? ReferenceAdmissionPolicy.CURRENT;
+    return CheckpointTailAdmissionBinding.stepOf(source).policy;
+  }
+
+  /** The admission step that the tail patches and the basis mark of `source` pass (#1313). */
+  static stepOf(source: CheckpointTailOpticSource): ReferenceAdmissionStep {
+    return ReferenceAdmissionStep.under(CheckpointTailAdmissionBinding.#bindings.get(source));
   }
 
   /**
@@ -55,7 +61,7 @@ export default class CheckpointTailAdmissionBinding {
     if (!mark.holdsOwnedFacts) {
       return;
     }
-    const refusal = CheckpointTailAdmissionBinding.of(source).markObstruction(`checkpoint ${checkpointSha}`);
+    const refusal = CheckpointTailAdmissionBinding.stepOf(source).refusedMark(`checkpoint ${checkpointSha}`);
     if (refusal !== null) {
       throw refusal.toError();
     }

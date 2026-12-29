@@ -19,6 +19,7 @@ import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
 import ConeSelectionIndexer, { type ConeFoldedEdges } from './ConeSelectionIndexer.ts';
 import ConeEdgePostingIndexer from './ConeEdgePostingIndexer.ts';
 import ConeWorkspace from './ConeWorkspace.ts';
+import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
 
 /** What one fold returns: the folded patch, or the obstruction that stopped it. */
 type ConeFoldOutcome = ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstruction | ConeOwnedReferenceObstruction | ConeDirectoryCapacityObstruction;
@@ -26,7 +27,7 @@ type ConeFoldOutcome = ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstr
 /**
  * Folds one patch into a cone session.
  *
- * Owned-reference admission (#819, F-8) runs first: a patch with an owned
+ * The owned-reference admission step (#819 F-8, #1313) runs first: a patch with an owned
  * attach, or records that already hold an owned fact, stop the fold with a
  * `ConeOwnedReferenceObstruction` while the gate is closed. The fold then
  * reads only the records the patch's footprint names, settles its dot claims, applies the patch through the reducer over a workspace of
@@ -46,7 +47,7 @@ type ConeFoldOutcome = ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstr
 export default class ConeFold {
   /** Folds `entry`, or returns the obstruction that stops it without staging anything. */
   static async fold(session: ConeFoldSession, entry: PatchEntry): Promise<ConeFoldOutcome> {
-    const refusedPatch = session.admission.patchObstruction(entry.patch, entry.sha);
+    const refusedPatch = ReferenceAdmissionStep.under(session.admission).refusedPatch(entry.patch, entry.sha);
     return refusedPatch === null ? await ConeFold.#foldAdmitted(session, entry) : new ConeOwnedReferenceObstruction(refusedPatch);
   }
 
@@ -108,7 +109,7 @@ function admittedWorkspace(
   fold: { readonly snapshot: ConeRecordSnapshot; readonly footprint: ConeFootprint; readonly entry: PatchEntry },
 ): ConeWorkspace | ConeOwnedReferenceObstruction {
   const workspace = ConeWorkspace.hydrate(fold.snapshot, fold.footprint);
-  const refusedRecords = session.admission.stateObstruction(workspace.references());
+  const refusedRecords = ReferenceAdmissionStep.under(session.admission).refusedState(workspace.references());
   if (refusedRecords !== null) {
     return new ConeOwnedReferenceObstruction(refusedRecords);
   }

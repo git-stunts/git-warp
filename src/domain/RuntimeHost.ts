@@ -79,7 +79,8 @@ import type MaterializationStorePort from '../ports/MaterializationStorePort.ts'
 import type MaterializationHandle from './materialization/MaterializationHandle.ts';
 import type RuntimeStorageProviderPort from '../ports/RuntimeStorageProviderPort.ts';
 import type SyncReplayProtectionPort from '../ports/SyncReplayProtectionPort.ts';
-import ReferenceAdmissionPolicy from './services/ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from './services/ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from './services/ReferenceAdmissionStep.ts';
 import CheckpointTailAdmissionBinding from './services/optic/CheckpointTailAdmissionBinding.ts';
 import type { EffectPipeline } from './services/EffectPipeline.ts';
 import type WarpState from './services/state/WarpState.ts';
@@ -328,7 +329,7 @@ export default class RuntimeHost {
       effectPipeline,
       openStateSession,
       scheduler,
-      referenceAdmission = ReferenceAdmissionPolicy.CURRENT,
+      referenceAdmission,
       httpClient,
       operationPolicy,
     } = options;
@@ -376,8 +377,9 @@ export default class RuntimeHost {
     this._trustConfig = normalizeTrustConfig(trust);
     this._stateHashService = stateHashService;
     this._syncReplayProtection = syncReplayProtection ?? null;
-    this._referenceAdmission = referenceAdmission;
-    CheckpointTailAdmissionBinding.bind(this, referenceAdmission);
+    // The admission step resolves the host policy once (#1313); every ingress of this runtime runs under it.
+    this._referenceAdmission = ReferenceAdmissionStep.under(referenceAdmission).policy;
+    CheckpointTailAdmissionBinding.bind(this, this._referenceAdmission);
 
     this._createSyncTrustGate = (override) => {
       const config = normalizeTrustConfig(override ?? this._trustConfig);
@@ -910,6 +912,7 @@ export default class RuntimeHost {
           if (!ck) { return null; }
           return { state: ck.state, maxLamport: this._maxLamportFromState(ck.state) };
         },
+        admission: this._referenceAdmission,
       });
     }
     return this._temporalQuery;

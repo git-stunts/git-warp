@@ -12,7 +12,8 @@ import ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import type ConeRoot from './ConeRoot.ts';
 import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
 import SelectionGeometry from '../../retained/SelectionGeometry.ts';
-import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
 
 /** Staged records a session holds before writing them through to the trie. */
 export const CONE_SESSION_FLUSH_RECORDS = 4096;
@@ -49,12 +50,12 @@ export default class ConeFoldSession {
     /** How selection chunks and blocks cut ordinal segments (#816); the record trie stores only version 1. */
     readonly selection?: SelectionGeometry;
     readonly directory?: SelectionDirectoryLayout;
-    /** Owned-reference admission each fold runs before it reads records (#819, F-8); the production policy when absent. */
+    /** The injected policy of the admission step each fold runs before it reads records (#819 F-8, #1313). */
     readonly admission?: ReferenceAdmissionPolicy;
   }) {
     this.selection = selectionGeometry(options.selection);
     this.directory = directoryLayout(options.directory);
-    this.admission = admissionPolicy(options.admission);
+    this.admission = ReferenceAdmissionStep.under(options.admission).policy;
     this.#store = options.store;
     this.#root = options.root;
     this.#source = options.source === undefined ? null : Object.freeze({ ...options.source });
@@ -132,11 +133,6 @@ export default class ConeFoldSession {
     this.#staged.clear();
     this.#known.clear();
   }
-}
-
-/** The owned-reference admission a session folds with: the production policy unless one is injected. */
-function admissionPolicy(admission: ReferenceAdmissionPolicy | undefined): ReferenceAdmissionPolicy {
-  return admission ?? ReferenceAdmissionPolicy.CURRENT;
 }
 
 /** The selection geometry a session folds with: the stored version 1 unless a test asks for another. */

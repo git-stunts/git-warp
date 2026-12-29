@@ -60,7 +60,8 @@ import {
   resolveMaterializationRetention,
 } from './MaterializationRetention.ts';
 import type { MaterializeDeps } from './MaterializeDeps.ts';
-import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
 
 export type { MaterializeDeps, MaterializePersistence } from './MaterializeDeps.ts';
 
@@ -134,7 +135,7 @@ export default class MaterializeController {
 
   constructor(deps: MaterializeDeps) {
     this._deps = deps;
-    this._admission = deps.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this._admission = ReferenceAdmissionStep.under(deps.admission).policy;
     const runtime = this._createStrategyRuntime();
     this._liveStrategy = new MaterializeLiveStrategy(runtime);
     this._coordinateStrategy = new MaterializeCoordinateStrategy(runtime);

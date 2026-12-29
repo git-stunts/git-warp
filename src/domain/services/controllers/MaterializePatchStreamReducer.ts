@@ -10,7 +10,8 @@ import {
   MaterializePatchSummaryAccumulator,
   type MaterializePatchSummary,
 } from './MaterializePatchSummary.ts';
-import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
 import type WarpState from '../state/WarpState.ts';
 import type { PatchWithSha } from '../../capabilities/PatchCollector.ts';
 import type { TickReceipt } from '../../types/TickReceipt.ts';
@@ -32,7 +33,7 @@ export type MaterializePatchStreamReduceInput = {
   readonly base: WarpState | undefined;
   readonly options: MaterializePatchStreamOptions;
   readonly provenanceBase?: ProvenanceIndex;
-  /** Owned-reference admission for the base and each patch (#819, F-8, F-14); the production policy when absent. */
+  /** The injected policy of the admission step for the base and each patch (#819 F-8, F-14; #1313). */
   readonly admission?: ReferenceAdmissionPolicy;
 };
 
@@ -43,12 +44,12 @@ type StreamReduction = {
   readonly admission: ReferenceAdmissionPolicy;
 };
 
-function initialState(base: WarpState | undefined, admission: ReferenceAdmissionPolicy): WarpState {
+function initialState(base: WarpState | undefined, step: ReferenceAdmissionStep): WarpState {
   if (base === undefined) {
     return createEmptyState();
   }
   // A saved base (checkpoint, replay basis, cached snapshot) is admitted before the stream is read.
-  admission.requireState(base.references);
+  step.admitState(base.references);
   return cloneState(base);
 }
 
@@ -82,12 +83,12 @@ async function reducePlain(run: StreamReduction): Promise<MaterializePatchStream
 
 export default class MaterializePatchStreamReducer {
   static async reduce(input: MaterializePatchStreamReduceInput): Promise<MaterializePatchStreamReduction> {
-    const admission = input.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    const step = ReferenceAdmissionStep.under(input.admission);
     const run: StreamReduction = {
       source: input.source,
-      state: initialState(input.base, admission),
+      state: initialState(input.base, step),
       summary: new MaterializePatchSummaryAccumulator(input.provenanceBase),
-      admission,
+      admission: step.policy,
     };
 
     if (input.options.receipts) {

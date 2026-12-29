@@ -3,6 +3,7 @@ import type PatchJournalPort from '../../ports/PatchJournalPort.ts';
 import type PatchEntry from '../artifacts/PatchEntry.ts';
 import WarpError from '../errors/WarpError.ts';
 import ReferenceAdmissionPolicy from '../services/ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from '../services/ReferenceAdmissionStep.ts';
 import WarpStream from '../stream/WarpStream.ts';
 import {
   completeCleanupSteps,
@@ -33,9 +34,9 @@ type WriterAdmissionSource = Readonly<{
 export default class PatchJournalEntityAdmissionInventory
 extends EntityAdmissionInventoryPort {
   readonly #journal: PatchJournalPort;
-  readonly #admission: ReferenceAdmissionPolicy;
+  readonly #admission: ReferenceAdmissionStep;
 
-  /** `admission` is the runtime's owned-reference policy; the production policy when absent. */
+  /** `admission` is the runtime's owned-reference policy; the admission step resolves an absent one (#1313). */
   constructor(options: { readonly journal: PatchJournalPort; readonly admission?: ReferenceAdmissionPolicy }) {
     super();
     if (options.journal === null || options.journal === undefined) {
@@ -44,15 +45,14 @@ extends EntityAdmissionInventoryPort {
         'E_ENTITY_ADMISSION_INVENTORY_JOURNAL',
       );
     }
-    const admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
-    if (!(admission instanceof ReferenceAdmissionPolicy)) {
+    if (options.admission !== undefined && !(options.admission instanceof ReferenceAdmissionPolicy)) {
       throw new WarpError(
         'Entity admission inventory requires a reference admission policy',
         'E_ENTITY_ADMISSION_INVENTORY_ADMISSION',
       );
     }
     this.#journal = options.journal;
-    this.#admission = admission;
+    this.#admission = ReferenceAdmissionStep.under(options.admission);
   }
 
   override scan(
@@ -155,14 +155,14 @@ extends EntityAdmissionInventoryPort {
 
 async function* admissionsFromPatchHistory(
   patches: AsyncIterator<PatchEntry>,
-  admission: ReferenceAdmissionPolicy,
+  admission: ReferenceAdmissionStep,
 ): AsyncIterable<RetainedEntityAdmission> {
   while (true) {
     const next = await patches.next();
     if (next.done === true) {
       return;
     }
-    admission.requirePatch(next.value.patch, next.value.sha);
+    admission.admitPatch(next.value.patch, next.value.sha);
     yield* reverseAdmissions(next.value);
   }
 }

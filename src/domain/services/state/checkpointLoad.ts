@@ -15,7 +15,8 @@ import VersionVector from '../../crdt/VersionVector.ts';
 import { LWWRegister } from '../../crdt/LWW.ts';
 import { EventId } from '../../utils/EventId.ts';
 import { reducePatches } from '../JoinReducer.ts';
-import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
 import WarpState from './WarpState.ts';
 import ReferenceState from '../../graph/reference/ReferenceState.ts';
 import { unlessStaleCheckpoint } from './StaleCheckpointMaterialization.ts';
@@ -53,7 +54,7 @@ export type LoadedCheckpoint = {
  * Retired schemas are not supported by shipped runtime and will throw an
  * explicit upgrade error.
  *
- * Owned-reference admission (#819, F-8) refuses a checkpoint whose state
+ * The owned-reference admission step (#819 F-8, #1313) refuses a checkpoint whose state
  * holds an owned graph reference fact while the gate is closed. The
  * checkpoint itself is not changed.
  *
@@ -64,10 +65,10 @@ export async function loadCheckpoint(
   checkpointStore: CheckpointStorePort,
   checkpointSha: string,
   expectedGraphName?: string,
-  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
+  admission?: ReferenceAdmissionPolicy,
 ): Promise<LoadedCheckpoint> {
   const checkpoint = await checkpointStore.loadCheckpoint(checkpointSha, expectedGraphName);
-  admission.requireState(checkpoint.state.references);
+  ReferenceAdmissionStep.under(admission).admitState(checkpoint.state.references);
   return {
     state: checkpoint.state,
     frontier: checkpoint.frontier,
@@ -93,7 +94,7 @@ export type MaterializeIncrementalOptions = {
     fromSha: string | null,
     toSha: string,
   ) => Promise<Array<{ patch: Patch; sha: string }>>;
-  /** Owned-reference admission for the checkpoint state and each patch (#819, F-8); the production policy when absent. */
+  /** The injected policy of the admission step for the checkpoint state and each patch (#819 F-8, #1313). */
   admission?: ReferenceAdmissionPolicy;
 };
 
@@ -118,8 +119,9 @@ export async function materializeIncremental({
   checkpointSha,
   targetFrontier,
   patchLoader,
-  admission = ReferenceAdmissionPolicy.CURRENT,
+  admission: injected,
 }: MaterializeIncrementalOptions): Promise<WarpState> {
+  const admission = ReferenceAdmissionStep.under(injected).policy;
   const checkpoint = await unlessStaleCheckpoint(loadCheckpoint(checkpointStore, checkpointSha, graphName, admission));
   const checkpointFrontier = checkpoint?.frontier ?? new Map<string, string>();
 

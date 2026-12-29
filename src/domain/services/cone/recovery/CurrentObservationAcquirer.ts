@@ -2,7 +2,8 @@ import ConeRecordError from '../../../errors/ConeRecordError.ts';
 import SelectionDirectoryLayout from '../../../retained/SelectionDirectoryLayout.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
-import ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from '../../ReferenceAdmissionStep.ts';
 import ConeBasis from '../ConeBasis.ts';
 import type ConeBasisScope from '../ConeBasisScope.ts';
 import ConeContendedObstruction from '../ConeContendedObstruction.ts';
@@ -90,7 +91,7 @@ export default class CurrentObservationAcquirer {
     this.#store = options.store;
     this.#feed = options.feed;
     this.#scope = options.scope;
-    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#admission = ReferenceAdmissionStep.under(options.admission).policy;
     this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     this.#derivation = options.scope instanceof LaneConeScope
       ? new FrontierDerivationService({
@@ -199,7 +200,7 @@ export default class CurrentObservationAcquirer {
     if (!basis.ownedReferences.holdsOwnedFacts) {
       return null;
     }
-    const refusal = this.#admission.markObstruction(`cone basis ${this.#scope.head.ref()}`);
+    const refusal = ReferenceAdmissionStep.under(this.#admission).refusedMark(`cone basis ${this.#scope.head.ref()}`);
     return refusal === null ? null : new ConeOwnedReferenceObstruction(refusal);
   }
 

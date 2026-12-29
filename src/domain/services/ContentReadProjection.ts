@@ -17,7 +17,8 @@ import { type default as ContentReadBasis, contentReadLimit } from './ContentRea
 import ContentAttachmentProjection from './ContentAttachmentProjection.ts';
 import WarpState from './state/WarpState.ts';
 import { applyPatchOp } from './JoinReducer.ts';
-import ReferenceAdmissionPolicy from './ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from './ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from './ReferenceAdmissionStep.ts';
 import { encodeLegacyEdgePropNode, CONTENT_PROPERTY_KEY, CONTENT_SIZE_PROPERTY_KEY, CONTENT_MIME_PROPERTY_KEY } from './KeyCodec.ts';
 
 export const MAX_CONTENT_READ_PATCHES = 10_000;
@@ -35,12 +36,12 @@ export default class ContentReadProjection {
   #text = 0;
   #members = 0;
 
-  readonly #admission: ReferenceAdmissionPolicy;
+  readonly #admission: ReferenceAdmissionStep;
 
-  /** `admission` is the owned-reference policy each whole patch passes before any op is read (#819, F-16). */
-  constructor(owner: ContentOwner, admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT) {
+  /** Each whole patch passes the admission step before any op is read (#819 F-16, #1313); `admission` is the injected policy. */
+  constructor(owner: ContentOwner, admission?: ReferenceAdmissionPolicy) {
     this.#owner = owner;
-    this.#admission = admission;
+    this.#admission = ReferenceAdmissionStep.under(admission);
   }
 
   async read(journal: PatchJournalPort, basis: ContentReadBasis): Promise<ContentAttachmentRecord | null> {
@@ -67,7 +68,7 @@ export default class ContentReadProjection {
 
   #apply(entry: PatchEntry): void {
     // The canonical fold refuses a patch with an owned attach whole; so does this projection, before it reads any op.
-    this.#admission.requirePatch(entry.patch, entry.sha);
+    this.#admission.admitPatch(entry.patch, entry.sha);
     this.#patches++;
     this.#operations += entry.patch.ops.length;
     if (this.#patches > MAX_CONTENT_READ_PATCHES || this.#operations > MAX_CONTENT_READ_OPERATIONS) {
@@ -96,7 +97,7 @@ export default class ContentReadProjection {
       this.#state.nodeAlive.remove(new Set(op.observedDots));
     } else if (op instanceof EdgeRemove && !this.#edge(op)) {
       this.#state.edgeAlive.remove(new Set(op.observedDots));
-    } else { applyPatchOp(this.#state, op, event); }
+    } else { applyPatchOp(this.#state, op, event, this.#admission.policy); }
   }
 
   #property(op: PatchOp): boolean {

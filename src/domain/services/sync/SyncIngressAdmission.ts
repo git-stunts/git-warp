@@ -20,6 +20,7 @@ import SchemaUnsupportedError from '../../errors/SchemaUnsupportedError.ts';
 import PatchError from '../../errors/PatchError.ts';
 import type Patch from '../../types/Patch.ts';
 import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
 import { normalizePatch, type DecodedPatch } from './syncPatchLoader.ts';
 import hydrateSyncIngressPatch from './SyncIngressOps.ts';
 
@@ -61,14 +62,16 @@ export function readSyncIngressPatch(received: ReceivedPatch): Patch {
 
 /**
  * Throws the typed admission error (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`)
- * when `admission` refuses any received patch. Nothing is accepted from a
- * refused response: one refused patch refuses the whole response.
+ * when the admission step refuses any received patch. The step runs under
+ * `admission`, the host policy (#1313). Nothing is accepted from a refused
+ * response: one refused patch refuses the whole response.
  */
 export function requireAdmittedSyncPatches(
   patches: ReadonlyArray<ReceivedPatch>,
   admission: ReferenceAdmissionPolicy,
 ): void {
+  const step = ReferenceAdmissionStep.under(admission);
   for (const received of patches) {
-    admission.requirePatch(readSyncIngressPatch(received), received.sha);
+    step.admitPatch(readSyncIngressPatch(received), received.sha);
   }
 }

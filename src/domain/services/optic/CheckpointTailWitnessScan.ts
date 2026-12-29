@@ -82,16 +82,16 @@ export default class CheckpointTailWitnessScan {
   }
 
   /**
-   * Runs owned-reference admission on every patch of the writer tail before
+   * Runs the owned-reference admission step (#1313) on every patch of the writer tail before
    * the read selects any entry or reads any op (#819, F-23). Canonical
    * materialization refuses the whole history when one patch carries an
    * owned attach, so the bounded read refuses with the same typed error,
    * also when the refused patch does not touch the read's subject.
    */
   private _admitWriterTail(writerTail: readonly CheckpointTailPatchEntry[]): void {
-    const admission = CheckpointTailAdmissionBinding.of(this._source);
+    const admission = CheckpointTailAdmissionBinding.stepOf(this._source);
     for (const entry of writerTail) {
-      admission.requirePatch(entry.patch, entry.sha);
+      admission.admitPatch(entry.patch, entry.sha);
     }
   }
 
