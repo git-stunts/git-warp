@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OperationAbortedError from '../../../../../src/domain/errors/OperationAbortedError.ts';
 import OperationPolicyExhaustedError from '../../../../../src/domain/errors/OperationPolicyExhaustedError.ts';
 import SyncError from '../../../../../src/domain/errors/SyncError.ts';
@@ -10,6 +10,7 @@ import type SnapshotWarpState from '../../../../../src/domain/services/snapshot/
 import { SHARED_SECRET_HMAC_SYNC_AUTH_SCHEME } from '../../../../../src/domain/services/sync/SyncAuthService.ts';
 import type { SyncResponse } from '../../../../../src/domain/services/sync/SyncProtocol.ts';
 import SyncSecret from '../../../../../src/domain/services/sync/SyncSecret.ts';
+import AlfredOperationPolicyAdapter from '../../../../../src/infrastructure/adapters/AlfredOperationPolicyAdapter.ts';
 import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import OperationPolicyPort, { type OperationPolicyExecuteOptions } from '../../../../../src/ports/OperationPolicyPort.ts';
@@ -242,5 +243,174 @@ describe('SyncController.syncWith transport and policy options', () => {
     });
 
     await expect(controller.syncWith(REMOTE)).rejects.toBeInstanceOf(OperationAbortedError);
+  });
+});
+
+/** A host that counts the states a sync installs, which is the admission of a response. */
+class AdmissionCountingHost extends SyncHostDouble {
+  admissions = 0;
+
+  constructor() {
+    super(createEmptyState());
+  }
+
+  override _setMaterializedState(state: WarpState): Promise<object> {
+    this.admissions += 1;
+    return super._setMaterializedState(state);
+  }
+}
+
+/** A direct peer that answers only when the test settles it. */
+class DeferredPeer {
+  requests = 0;
+  answer: () => void = () => {};
+  fail: (error: Error) => void = () => {};
+
+  processSyncRequest(): Promise<SyncResponse> {
+    this.requests += 1;
+    return new Promise((resolve, reject) => {
+      this.answer = (): void => { resolve(EMPTY); };
+      this.fail = reject;
+    });
+  }
+}
+
+/** One direct sync with every event it reports, over the production operation policy. */
+class DirectSync {
+  readonly host = new AdmissionCountingHost();
+  readonly peer = new DeferredPeer();
+  readonly caller = new AbortController();
+  readonly events: string[] = [];
+  readonly settled: Promise<object>;
+
+  constructor(options: { readonly timeoutMs?: number } = {}) {
+    const controller = new SyncController(this.host, { operationPolicy: new AlfredOperationPolicyAdapter() });
+    this.settled = controller.syncWith(this.peer, {
+      ...options, signal: this.caller.signal, onStatus: ({ type }) => { this.events.push(type); },
+    }).catch((error: Error) => error);
+  }
+
+  /** Lets the sync reach the peer, or finish what the last step started. */
+  async flush(): Promise<void> {
+    await vi.advanceTimersByTimeAsync(0);
+  }
+}
+
+const REQUEST_EVENTS = ['connecting', 'requestBuilt', 'requestSent'];
+
+describe('SyncController.syncWith bounds the wait for a direct peer (#1429)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    { name: 'the caller timeout', options: { timeoutMs: 50 }, timeoutMs: 50 },
+    { name: 'the default timeout of an HTTP sync', options: {}, timeoutMs: 10_000 },
+  ])('times out after $name without a retry', async ({ options, timeoutMs }) => {
+    const sync = new DirectSync(options);
+
+    await vi.advanceTimersByTimeAsync(timeoutMs - 1);
+    expect(sync.events).toEqual(REQUEST_EVENTS);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(sync.events).toEqual([...REQUEST_EVENTS, 'failed']);
+    await expect(sync.settled).resolves.toMatchObject({ name: SyncError.name, code: 'E_SYNC_TIMEOUT', context: { timeoutMs } });
+    expect(sync.peer.requests).toBe(1);
+  });
+
+  it('stops waiting when the caller aborts a request in flight', async () => {
+    const sync = new DirectSync();
+    await sync.flush();
+
+    sync.caller.abort();
+    await sync.flush();
+
+    expect(sync.events).toEqual([...REQUEST_EVENTS, 'failed']);
+    await expect(sync.settled).resolves.toBeInstanceOf(OperationAbortedError);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not ask the peer when the caller aborts while the request is built', async () => {
+    const host = new SyncHostDouble(null);
+    const peer = new DeferredPeer();
+    const caller = new AbortController();
+    const controller = new SyncController(host, { operationPolicy: new AlfredOperationPolicyAdapter() });
+
+    const settled = controller.syncWith(peer, {
+      signal: caller.signal, onStatus: ({ type }) => { if (type === 'requestBuilt') { caller.abort(); } },
+    }).catch((error: Error) => error);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(peer.requests).toBe(0);
+    await expect(settled).resolves.toBeInstanceOf(OperationAbortedError);
+  });
+
+  it.each([
+    { name: 'response', settle: (peer: DeferredPeer): void => { peer.answer(); } },
+    { name: 'failure', settle: (peer: DeferredPeer): void => { peer.fail(new Error('late peer failure')); } },
+  ])('discards a $name that arrives after the timeout', async ({ settle }) => {
+    const sync = new DirectSync({ timeoutMs: 50 });
+    await vi.advanceTimersByTimeAsync(50);
+
+    settle(sync.peer);
+    await sync.flush();
+
+    expect(sync.events).toEqual([...REQUEST_EVENTS, 'failed']);
+    expect(sync.host.admissions).toBe(0);
+    await expect(sync.settled).resolves.toMatchObject({ code: 'E_SYNC_TIMEOUT' });
+  });
+
+  it('discards a response that arrives after the caller aborts', async () => {
+    const sync = new DirectSync();
+    await sync.flush();
+    sync.caller.abort();
+    await sync.flush();
+
+    sync.peer.answer();
+    await sync.flush();
+
+    expect(sync.events).toEqual([...REQUEST_EVENTS, 'failed']);
+    expect(sync.host.admissions).toBe(0);
+  });
+
+  it('applies a response that arrives in time, once, and leaves no timer or abort listener', async () => {
+    const sync = new DirectSync({ timeoutMs: 50 });
+    const removed = vi.spyOn(sync.caller.signal, 'removeEventListener');
+    await vi.advanceTimersByTimeAsync(49);
+
+    sync.peer.answer();
+    await sync.flush();
+    sync.caller.abort();
+    await vi.advanceTimersByTimeAsync(50);
+
+    await expect(sync.settled).resolves.toMatchObject({ applied: 0, attempts: 1 });
+    expect(sync.events).toEqual([...REQUEST_EVENTS, 'responseReceived', 'applied', 'complete']);
+    expect(sync.host.admissions).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(removed).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+
+  it('releases the caller signal when a peer that never answers times out', async () => {
+    const sync = new DirectSync({ timeoutMs: 50 });
+    const removed = vi.spyOn(sync.caller.signal, 'removeEventListener');
+
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(removed).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+
+  it('reports the failure of a peer as it is', async () => {
+    const sync = new DirectSync();
+    await sync.flush();
+    const failure = new SyncError('peer refused', { code: 'E_SYNC_REMOTE' });
+
+    sync.peer.fail(failure);
+
+    await expect(sync.settled).resolves.toBe(failure);
+    expect(sync.events).toEqual([...REQUEST_EVENTS, 'failed']);
   });
 });

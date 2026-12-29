@@ -219,6 +219,10 @@ export async function addAndListTodos(at: string): Promise<string[]> {
 }
 ```
 
+## Empty observer and watch patterns
+
+v21 refuses the empty string as a pattern, alone or inside an array ([#1404](https://github.com/git-stunts/git-warp/issues/1404)). This applies to `StructuralObserver.fold()`, and to `observer()`, `translationCost()` and `watch()` on the runtime host. Empty arrays stay refused. No node can have an empty ID, so an empty pattern never matched anything: remove it, or remove the call if it was the only pattern.
+
 ## Testing harness
 
 `@git-stunts/git-warp/testing` keeps `createRuntimeHarness` and `createRuntimeHarnessWithHost` in v21. Test suites can rely on this: each harness has its own real-Git repository at `harness.at`; `harness.runtime` is a `Runtime` open on it; `harness.close()` closes the runtime and then removes the repository; and a runtime that does not open leaves no repository behind. The repository location and its Git configuration are not part of the contract ([#1250](https://github.com/git-stunts/git-warp/issues/1250)). Writes in a test go through `Warp`, as in the example above, opened at `harness.at`.

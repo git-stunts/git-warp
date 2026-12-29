@@ -27,7 +27,7 @@ import type OperationPolicyPort from '../../ports/OperationPolicyPort.ts';
 import AlfredOperationPolicyAdapter from './AlfredOperationPolicyAdapter.ts';
 
 /**
- * The most response-body bytes the client reads: 512 MiB (536,870,912 bytes).
+ * The most response-body bytes the client keeps and parses: 512 MiB (536,870,912 bytes).
  *
  * A sync server sends every patch that the request frontier does not have
  * in one response, so an honest response has no bound of its own (#1135).
@@ -160,7 +160,8 @@ async function readBoundedBody(
 
 /**
  * Collects the streamed chunks until the body ends, or cancels the body
- * and returns the refusal once the count passes `refusal.maxBytes`.
+ * and returns the refusal once the count passes `refusal.maxBytes`. The
+ * chunk that crosses the limit is received whole, then discarded unparsed.
  */
 async function readCountedBody(
   reader: ReadableStreamDefaultReader<Uint8Array>,
