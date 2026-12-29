@@ -1,25 +1,44 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { IntentAdmissionReceipt } from '../../../src/domain/admission/IntentAdmissionReceipt.ts';
+import WarpError from '../../../src/domain/errors/WarpError.ts';
 import type { WarpIntentDescriptor } from '../../../src/domain/types/WarpIntentDescriptor.ts';
-import type WarpWorldline from '../../../src/domain/WarpWorldline.ts';
+import WarpWorldline from '../../../src/domain/WarpWorldline.ts';
+import ProjectionHandle from '../../../src/domain/services/ProjectionHandle.ts';
 import WasmVerifiedAdmissionService from '../../../src/domain/services/admission/WasmVerifiedAdmissionService.ts';
 import {
   testDerivedIntentAdmissionReceipt,
   testObstructedIntentAdmissionReceipt,
 } from '../../helpers/intentAdmission.ts';
 
-function createMockWarpWorldline(outcome: IntentAdmissionReceipt): WarpWorldline {
-  return {
+const TRUSTED_WASM_DIGEST = 'sha256:synthetic-trusted-lowerer';
+const OTHER_WASM_DIGEST = 'sha256:synthetic-other-lowerer';
+
+type AdmitIntent = (descriptor: WarpIntentDescriptor) => Promise<IntentAdmissionReceipt>;
+
+function createStubWorldline(admitIntent: AdmitIntent): WarpWorldline {
+  return new WarpWorldline({
     worldlineName: 'events',
     writerId: 'agent-1',
-    admitIntent: async () => outcome,
-  } as unknown as WarpWorldline;
+    commitPatch: async () => 'patch-sha',
+    createWorldline: () => new ProjectionHandle({
+      graph: {
+        observer: async () => {
+          throw new Error('unused observer path');
+        },
+      },
+    }),
+    admitIntent,
+  });
 }
 
-function createService(worldline: WarpWorldline): WasmVerifiedAdmissionService {
+function createService(
+  admitIntent: AdmitIntent,
+  trustedWasmDigest = TRUSTED_WASM_DIGEST,
+): WasmVerifiedAdmissionService {
   return new WasmVerifiedAdmissionService({
-    worldline,
+    worldline: createStubWorldline(admitIntent),
     readAdmissionBasis: async () => 'frontier:intent-journal:test',
+    verifierPolicy: { trustedWasmDigest },
   });
 }
 
@@ -46,9 +65,9 @@ describe('WasmVerifiedAdmissionPort & WasmVerifiedAdmissionService', () => {
     },
   };
 
-  const validReport = {
+  const trustedReport = {
     reportDigest: 'sha256:validReportDigest',
-    wasmDigest: 'sha256:7f8a9b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a',
+    wasmDigest: TRUSTED_WASM_DIGEST,
     verified: true,
   };
 
@@ -58,27 +77,27 @@ describe('WasmVerifiedAdmissionPort & WasmVerifiedAdmissionService', () => {
     verified: false,
   };
 
-  it('admits through the worldline when the verifier report is trusted', async () => {
-    const mockWorldline = createMockWarpWorldline(
-      testDerivedIntentAdmissionReceipt(validIntentDescriptor.intentId, 'blob:intent:sha123')
-    );
+  function derivedAdmission() {
+    return vi.fn<AdmitIntent>(async (descriptor) =>
+      testDerivedIntentAdmissionReceipt(descriptor.intentId, 'blob:intent:sha123'));
+  }
 
-    const service = createService(mockWorldline);
-    const outcome = await service.admitWasmIntent(validIntentDescriptor, validReport);
+  it('admits through the worldline when the configured policy trusts the report', async () => {
+    const admitIntent = derivedAdmission();
+    const service = createService(admitIntent);
+
+    const outcome = await service.admitWasmIntent(validIntentDescriptor, trustedReport);
 
     expect(outcome.outcome.kind).toBe('derived');
     expect(outcome).toMatchObject({
       intentId: 'intent:xyph:quest:claim:001',
       publicationRef: 'blob:intent:sha123',
     });
+    expect(admitIntent.mock.calls).toEqual([[validIntentDescriptor]]);
   });
 
   it('should reject admission if verifier report is invalid or untrusted', async () => {
-    const mockWorldline = createMockWarpWorldline(
-      testDerivedIntentAdmissionReceipt(validIntentDescriptor.intentId)
-    );
-
-    const service = createService(mockWorldline);
+    const service = createService(derivedAdmission());
     const outcome = await service.admitWasmIntent(validIntentDescriptor, invalidReport);
     const admission = outcome.outcome;
 
@@ -101,16 +120,65 @@ describe('WasmVerifiedAdmissionPort & WasmVerifiedAdmissionService', () => {
     );
   });
 
-  it('should reflect precommit guard obstructions encountered during worldline admission', async () => {
-    const mockWorldline = createMockWarpWorldline(
-      testObstructedIntentAdmissionReceipt(
-        validIntentDescriptor.intentId,
-        'git-warp.quest-not-ready',
-      )
-    );
+  it.each([
+    ['an unverified report and an unknown module', invalidReport],
+    ['an unverified report for the trusted module', { ...trustedReport, verified: false }],
+    ['a verified report for an untrusted module', { ...trustedReport, wasmDigest: OTHER_WASM_DIGEST }],
+  ])('refuses %s without calling worldline admission', async (_label, report) => {
+    const admitIntent = derivedAdmission();
+    const service = createService(admitIntent);
 
-    const service = createService(mockWorldline);
-    const outcome = await service.admitWasmIntent(validIntentDescriptor, validReport);
+    const outcome = await service.admitWasmIntent(validIntentDescriptor, report);
+
+    expect(outcome.outcome.kind).toBe('obstruction');
+    expect(admitIntent).not.toHaveBeenCalled();
+  });
+
+  it('evaluates the same report under each isolated configured policy', async () => {
+    const report = { ...trustedReport, wasmDigest: OTHER_WASM_DIGEST };
+    const refusingAdmission = derivedAdmission();
+    const trustingAdmission = derivedAdmission();
+    const refusing = createService(refusingAdmission, TRUSTED_WASM_DIGEST);
+    const trusting = createService(trustingAdmission, OTHER_WASM_DIGEST);
+
+    const refused = await refusing.admitWasmIntent(validIntentDescriptor, report);
+    const admitted = await trusting.admitWasmIntent(validIntentDescriptor, report);
+
+    expect(refused.outcome).toMatchObject({
+      kind: 'obstruction',
+      witness: {
+        requiredEvidenceRefs: [
+          `warp:wasm-module:${encodeURIComponent(TRUSTED_WASM_DIGEST)}`,
+          'warp:wasm-report:verified',
+        ],
+      },
+    });
+    expect(refusingAdmission).not.toHaveBeenCalled();
+    expect(admitted.outcome.kind).toBe('derived');
+    expect(trustingAdmission).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not compose without a verifier policy', () => {
+    expect(() => {
+      // @ts-expect-error The policy is required: the service has no built-in trust anchor.
+      const service = new WasmVerifiedAdmissionService({
+        worldline: createStubWorldline(derivedAdmission()),
+        readAdmissionBasis: async () => 'frontier:intent-journal:test',
+      });
+      return service;
+    }).toThrow();
+  });
+
+  it.each(['', '   '])('refuses composition with the blank trusted digest %j', (digest) => {
+    expect(() => createService(derivedAdmission(), digest)).toThrow(
+      expect.objectContaining({ constructor: WarpError, code: 'E_VALIDATION' }),
+    );
+  });
+
+  it('should reflect precommit guard obstructions encountered during worldline admission', async () => {
+    const service = createService(async (descriptor) =>
+      testObstructedIntentAdmissionReceipt(descriptor.intentId, 'git-warp.quest-not-ready'));
+    const outcome = await service.admitWasmIntent(validIntentDescriptor, trustedReport);
     const admission = outcome.outcome;
 
     expect(admission.kind).toBe('obstruction');
