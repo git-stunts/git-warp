@@ -112,13 +112,11 @@ describe('WarpCore Query API', () => {
       state.prop.set(propKey, { value: 'Alice', lamport: 1, writerId: 'w1' });
 
       (graph)._logicalIndex = { isAlive: () => true };
-      (graph)._propertyReader = {
-        getNodeProps: async () => {
-          throw new Error('simulated index failure');
-        },
-      };
+      const indexedRead = vi.fn().mockRejectedValue(new Error('simulated index failure'));
+      (graph)._propertyReader = { getNodeProps: indexedRead };
 
       const props = await graph.getNodeProps('user:alice');
+      expect(indexedRead).toHaveBeenCalledExactlyOnceWith('user:alice');
       expect(props.name).toBe('Alice');
     });
   });
@@ -241,15 +239,11 @@ describe('WarpCore Query API', () => {
       state.edgeAlive.add(encodeEdgeKey('user:alice', 'user:bob', 'follows'), Dot.create('w1', 3));
 
       (graph)._logicalIndex = { isAlive: () => true };
-      (graph)._materializedGraph = {
-        provider: {
-          getNeighbors: async () => {
-            throw new Error('simulated provider failure');
-          },
-        },
-      };
+      const indexedRead = vi.fn().mockRejectedValue(new Error('simulated provider failure'));
+      (graph)._materializedGraph = { provider: { getNeighbors: indexedRead } };
 
       const result = await graph.neighbors('user:alice', 'outgoing');
+      expect(indexedRead).toHaveBeenCalledExactlyOnceWith('user:alice', 'out', undefined);
       expect(result).toEqual([{
         nodeId: 'user:bob',
         label: 'follows',
