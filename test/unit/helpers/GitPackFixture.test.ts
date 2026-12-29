@@ -1,0 +1,37 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { packFiles, writePacks } from '../../helpers/GitPackFixture.ts';
+import { disposeWarpFixtures, repository } from '../../helpers/WarpWriteFixture.ts';
+
+/** Every path in the Git directory, and the configuration that the fixture sets. */
+function gitDirectoryState(path: string): { readonly files: readonly string[]; readonly config: string } {
+  const gitDirectory = join(path, '.git');
+  return {
+    files: readdirSync(gitDirectory, { recursive: true, encoding: 'utf8' }).sort(),
+    config: readFileSync(join(gitDirectory, 'config'), 'utf8'),
+  };
+}
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await disposeWarpFixtures();
+});
+
+describe('GitPackFixture', () => {
+  it.each([
+    ['GIT_DIR', '.git'],
+    ['GIT_OBJECT_DIRECTORY', join('.git', 'objects')],
+  ])('writes only the named repository when %s names another one', async (variable, location) => {
+    const target = await repository();
+    const other = await repository();
+    const before = gitDirectoryState(other);
+    vi.stubEnv(variable, join(other, location));
+
+    writePacks(target, 2);
+
+    expect(gitDirectoryState(other)).toEqual(before);
+    expect(packFiles(target)).toHaveLength(2);
+    expect(gitDirectoryState(target).config).toMatch(/unpackLimit = 1/u);
+  });
+});
