@@ -289,6 +289,7 @@ describe('ConeWriteRecovery sweep reports refs in another layout (#1107)', () =>
 
     expect(logger.heard).toHaveLength(1);
     expect(logger.heard[0]?.fields).toMatchObject({ count: SWEEP_LIMIT });
+    expect(logger.heard[0]?.message).toContain('`count` covers only the refs that this sweep read; the clone can hold more');
     expect(logger.heard[0]?.fields['refs']).toHaveLength(SWEEP_LIMIT);
   });
 

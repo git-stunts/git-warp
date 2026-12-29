@@ -333,6 +333,7 @@ describe('a settled write reports the races its core binds', () => {
       message: expect.stringContaining('keep'),
       fields: { graph: 'g', code: 'E_WRITE_CORE_MISMATCH', count: 1, refs: [`refs/warp-local/g/write-attempts/${ATTEMPT.value}`] },
     }]);
+    expect(logger.heard[0]?.message).toContain('`count` covers only the refs that this sweep read; the clone can hold more');
     expect(await fixture.journal.read(ATTEMPT)).toEqual(saved);
   });
 

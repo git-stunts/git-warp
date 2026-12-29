@@ -362,11 +362,11 @@ The logger that you give to `Warp.open` hears these warnings ([#1107](https://gi
 
 | `code` | What happened | What to do |
 | --- | --- | --- |
-| `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED` | The recovery sweep skipped attempt records in a layout that this build does not read. `count` and `refs` name them. | Find the layout version of each ref: call `reconcile` with its attempt id, as the writer of that attempt. The error message gives the version and the action. For version 1, delete the ref with `git update-ref -d <ref>` in the repository that holds the graph. This abandons the answer of that attempt and cannot be undone; the write may have published. For a newer version, keep the ref and finish the attempt with the build that wrote it. For any other version, keep the ref and report it. |
-| `E_WRITE_CORE_MISMATCH` | The recovery sweep met attempt records that do not match the receipt core that custody retained for them. `count` and `refs` name them. The records are altered or corrupt. | Keep the refs and report the warning. |
+| `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED` | The recovery sweep skipped attempt records in a layout that this build does not read. `count` and `refs` cover the ones that this sweep read. | Find the layout version of each ref: call `reconcile` with its attempt id, as the writer of that attempt. The error message gives the version and the action. For version 1, delete the ref with `git update-ref -d <ref>` in the repository that holds the graph. This abandons the answer of that attempt and cannot be undone; the write may have published. For a newer version, keep the ref and finish the attempt with the build that wrote it. For any other version, keep the ref and report it. |
+| `E_WRITE_CORE_MISMATCH` | The recovery sweep met attempt records that do not match the receipt core that custody retained for them. `count` and `refs` cover the ones that this sweep read. The records are altered or corrupt. | Keep the refs and report the warning. |
 | `E_CONE_STORE_UNAVAILABLE` | `execute` returned an `UnpublishedWriteReceipt` with `cause` `write-basis-unavailable` or `write-premise-unavailable`. `error` gives the store failure behind it. | Correct the failure that `error` names, for example a held Git lock. Then submit the intent again. |
 
-A `Warp` gives each of the two sweep warnings at most once. One warning names at most 64 refs, because a sweep reads a bounded page. If the clone holds more, a later `Warp` names others. The `E_CONE_STORE_UNAVAILABLE` warning comes with each write that meets the failure.
+A `Warp` gives each of the two sweep warnings at most once. One warning counts and names at most 64 refs, because a sweep reads a bounded page. `count` is not the total in the clone. If the clone holds more, a later `Warp` names others. The `E_CONE_STORE_UNAVAILABLE` warning comes with each write that meets the failure.
 
 ## Failure model: process termination, not power loss
 
