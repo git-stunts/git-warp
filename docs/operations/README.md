@@ -453,7 +453,7 @@ A failed Optic read gives the cause of a cone obstruction and no storage instruc
   - The patch is available, but it does not match the evidence that the lane recorded for the evicted value. Fetching the same patch does not change the result, and a retry gives the same obstruction. Keep the writer refs and the last published lane head, and report the lane and the read so the cause can be diagnosed.
 - **`cone_writer_diverged`:** a writer chain no longer extends what this clone folded. Delete the clone-local cone head ref of the lane so that the lane folds again from the writer chains. Keep the writer refs. Close every open `Warp` handle on the repository, reopen it, and then retry. A retry on an open handle can reuse the cached fold and repeat the obstruction. Follow [Prepare a bounded basis](#prepare-a-bounded-basis) and keep the refs inside the [Git GC maintenance envelope](#git-gc-maintenance-envelope).
 
-The read receipt does not name the writer, commit, dot, or patch of the obstruction ([#1520](https://github.com/git-stunts/git-warp/issues/1520)).
+The read receipt does not name the writer, commit, dot, or patch of the obstruction. For each obstructed read, the logger given to the `Warp` gets one record at warn level with the message `A read was obstructed` ([#1520](https://github.com/git-stunts/git-warp/issues/1520)). Its `cause` is the cause on the receipt, and its `detail` names the instance: for example the writer id and commit ids, or the dot and the patch. The record also names the graph, observer, purpose, and question. A host that sends its logs off the machine sends these identifiers too. If no logger is configured, the detail is not recorded.
 
 ### A removed element is alive again after sync
 
