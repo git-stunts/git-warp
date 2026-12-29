@@ -5,6 +5,7 @@ import {
   NODE_LIFECYCLE_SHARD_SCHEMA_VERSION,
   READABLE_NODE_LIFECYCLE_SCHEMA_VERSIONS,
 } from './NodeLifecycleShard.ts';
+import requireShardCount from './ShardCount.ts';
 
 /**
  * Marks a checkpoint index root that carries node lifecycle records. A read
@@ -37,8 +38,8 @@ export class NodeLifecycleReceipt extends IndexShard {
     floatingTombstones: readonly string[];
   }) {
     super({ shardKey: 'receipt', schemaVersion: requireReadableSchemaVersion(schemaVersion) });
-    this.nodeCount = requireCount(nodeCount, 'nodeCount');
-    this.shardCount = requireCount(shardCount, 'shardCount');
+    this.nodeCount = requireShardCount(nodeCount, 'Node lifecycle receipt nodeCount');
+    this.shardCount = requireShardCount(shardCount, 'Node lifecycle receipt shardCount');
     this.floatingTombstones = requireAscendingDots(floatingTombstones);
     Object.freeze(this);
   }
@@ -51,13 +52,6 @@ function requireReadableSchemaVersion(schemaVersion: number): number {
     });
   }
   return schemaVersion;
-}
-
-function requireCount(value: number, field: string): number {
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new WarpError(`Node lifecycle receipt ${field} must be a non-negative integer`, 'E_INVALID_SHARD');
-  }
-  return value;
 }
 
 function requireAscendingDots(dots: readonly string[]): readonly string[] {
