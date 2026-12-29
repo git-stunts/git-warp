@@ -62,7 +62,7 @@ describe('dependency hygiene', () => {
       '@eslint/config-array': { minimatch: '11.0.10' },
       '@typescript-eslint/typescript-estree': { minimatch: '11.0.10' },
       '@vercel/nft': { glob: '14.0.7' },
-      '@mapbox/node-pre-gyp': { tar: '8.0.4' },
+      '@mapbox/node-pre-gyp': { tar: '8.2.3' },
       'markdownlint-cli': { minimatch: '11.0.10', 'js-yaml': '5.4.2', 'smol-toml': '1.9.0' },
       katex: '0.18.2',
     });
