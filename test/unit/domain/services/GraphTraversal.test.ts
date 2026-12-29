@@ -316,6 +316,37 @@ describe('GraphTraversal.isReachable', () => {
     expect(reachable).toBe(true);
   });
 
+  it('keeps a present self endpoint reachable at zero depth without reading edges', async () => {
+    const provider = diamondProvider();
+    const getNeighbors = vi.spyOn(provider, 'getNeighbors');
+    const engine = new GraphTraversal({ provider });
+
+    const { reachable, stats } = await engine.isReachable({ start: 'a', goal: 'a', maxDepth: 0 });
+
+    expect(reachable).toBe(true);
+    expect(stats.nodesVisited).toBe(1);
+    expect(getNeighbors).not.toHaveBeenCalled();
+  });
+
+  it('reports an absent self endpoint unreachable without reading edges', async () => {
+    const provider = diamondProvider();
+    const hasNode = vi.spyOn(provider, 'hasNode');
+    const getNeighbors = vi.spyOn(provider, 'getNeighbors');
+    const engine = new GraphTraversal({ provider });
+
+    const { reachable } = await engine.isReachable({ start: 'ghost', goal: 'ghost' });
+
+    expect(reachable).toBe(false);
+    expect(hasNode).toHaveBeenCalledWith('ghost');
+    expect(getNeighbors).not.toHaveBeenCalled();
+  });
+
+  it('reports an absent start with a present goal unreachable', async () => {
+    const engine = new GraphTraversal({ provider: diamondProvider() });
+    const { reachable } = await engine.isReachable({ start: 'ghost', goal: 'a' });
+    expect(reachable).toBe(false);
+  });
+
   it('returns false for unreachable', async () => {
     const engine = new GraphTraversal({ provider: diamondProvider() });
     const { reachable } = await engine.isReachable({ start: 'd', goal: 'a' });
