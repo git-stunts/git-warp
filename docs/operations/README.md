@@ -18,7 +18,7 @@ Run the bounded Runtime diagnostic for each affected Lane:
 git warp doctor --repo ./team-repo --lane users
 ```
 
-Doctor reports structural, audit, hook, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
+Doctor reports structural, audit, hook, pack-count, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
 
 ## Upgrade v19 to v20
 
@@ -137,7 +137,7 @@ When upgrading `@git-stunts/git-cas` (such as the 7.2.0 compressed reservation i
 
 ## Garbage collection
 
-git-warp stores its graph in the repository that `GitStorage.root()` names, which is normally your own source repository. The git-warp runtime does not run garbage collection there. Its read and write paths use only Git plumbing commands, and plumbing commands never start `git gc --auto`. The one exception is the one-off `git-warp-v18-to-v19` migrator: its `git fetch` can start Git's automatic maintenance, as any fetch can.
+git-warp stores its graph in the repository that `GitStorage.root()` names, which is normally your own source repository. The git-warp runtime does not run garbage collection there: it never deletes an object. Its read and write paths never start `git gc --auto`. It does run one maintenance command, the [automatic geometric repack](#automatic-geometric-repack). The one exception is the one-off `git-warp-v18-to-v19` migrator: its `git fetch` can start Git's automatic maintenance, as any fetch can.
 
 Other Git commands in the same repository can collect git-warp's objects:
 
@@ -160,6 +160,17 @@ A concurrent GC holds Git ref locks for a short time. A write that meets one of 
 The first granted `execute` or `reconcile` of a `Warp` also opens the write path. A ref lock met during that step rejects the call instead of returning a receipt. Nothing was published. Call the operation again: every granted operation tries the open again until it succeeds. When the lock is on the retention ledger, the rejection has code `E_WARP_RETENTION_OPEN`, its `refusal` is `null`, and its `cause` is the Git failure. The same code with `refusal` set to `policy-mismatch` is not a lock: the graph's saved retention capacity differs from the capacity that this build uses, and no retry clears it.
 
 If nothing collects garbage, disk use grows by about 230 KiB for each retained write, with no upper limit. The default threshold is passed after about 115 retained writes. These figures include the 3 objects that the outcome ledger adds for each write ([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
+
+### Automatic geometric repack
+
+Each bulk `git fast-import` can leave one more pack, and every Git process searches every pack. After a granted write through `Warp` ends, git-warp counts the packs of the repository. When there are more than 50, it runs `git repack --geometric=2 -d` ([#1041](https://github.com/git-stunts/git-warp/issues/1041)). The threshold is an internal constant, not a setting. All packs count, so packs that your own Git commands made can start a repack too.
+
+- **When it runs.** The write returns first; the repack then runs in the background of the same process. A later write does not wait for it. `warp.close()` waits for it, so a process that writes once and closes can take longer to close.
+- **What it keeps.** The repack combines small packs and loose objects into one new pack, and deletes only the packs and loose objects that the new pack replaces. It removes no object, reachable or not.
+- **When it fails.** The write keeps its receipt, the existing packs stay as they are, and the `logger` of the `Warp` gets the warning `Pack maintenance failed; the existing packs are unchanged`. After a repack that leaves more than 50 packs, for example in a repository with many `.keep` packs, git-warp waits for 50 more packs before it tries again.
+- **With your own GC.** The repack does not replace `git gc --cruft`, because it never removes garbage. Garbage that the repack puts in a new pack gets the age of that pack, so a later GC can remove it later than it would otherwise. Do not let the repack overlap your scheduled GC: run the GC when no git-warp process writes to the repository. git-warp runs one repack of a repository at a time in one process, but it does not coordinate with other processes.
+
+`git warp doctor` reports the pack count as the `pack-count` finding. Its code is `PACK_COUNT_OK`, or `PACK_COUNT_EXCEEDED` with a warning when the count is above the threshold. To reduce the packs yourself, run `git repack --geometric=2 -d` in the repository.
 
 ### Schedule `git gc --cruft`
 
