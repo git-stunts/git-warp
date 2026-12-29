@@ -162,3 +162,37 @@ describe('WriteReadBudget', () => {
     expect(budget.affords(1)).toBe(false);
   });
 });
+
+/** A chain whose writer ref is missing, seen through a port that answers `reply` for it. */
+class MissingRefChain extends CountedChain {
+  readonly #reply: string | null;
+
+  constructor(reply: string | null) {
+    super(1, () => OWN_PATCH);
+    this.#reply = reply;
+  }
+
+  override readRef(): Promise<string | null> {
+    this.reads += 1;
+    return Promise.resolve(this.#reply);
+  }
+}
+
+describe.each([
+  { label: 'a null reply', reply: null },
+  { label: 'an empty reply', reply: '' },
+])('WritePublicationProbe on a missing writer ref (#1434): $label', ({ reply }) => {
+  it('finds no publication and lists no chain', async () => {
+    const chain = new MissingRefChain(reply);
+
+    expect(await probeOver(chain).locate(recordAfter(null))).toEqual({ kind: 'none' });
+    expect(chain.reads).toBe(1);
+  });
+
+  it('contradicts saved evidence without an ancestry read', async () => {
+    const chain = new MissingRefChain(reply);
+
+    expect(await probeOver(chain).published(shaAt(0), recordAfter(null))).toBe('contradicted');
+    expect(chain.reads).toBe(2);
+  });
+});

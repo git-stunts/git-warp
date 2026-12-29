@@ -140,3 +140,11 @@ it('returns null when PropertyClear clears the node _content register (#1451, F-
   const cleared = entry([new PropertyClear('n', '_content')], HEAD, 2);
   expect(await read([cleared, attached])).toBeNull();
 });
+
+it.each([null, ''])('captures no head for a writer whose ref answers %j (#1434)', async (reply) => {
+  const { refs } = fixture([]);
+  refs.listRefs.mockResolvedValue(['refs/warp/documents/writers/a']);
+  refs.readRef.mockResolvedValue(reply);
+
+  expect((await ContentReadBasis.capture(refs, 'documents')).entries).toEqual([]);
+});

@@ -21,6 +21,7 @@ import { isStrandId } from '../../crdt/StrandId.ts';
 import { parseStrandBlob, type StrandDescriptor as ParsedStrandDescriptor } from '../../utils/parseStrandBlob.ts';
 import { textEncode } from '../../utils/bytes.ts';
 import AssetHandle from '../../storage/AssetHandle.ts';
+import readWriterTip from '../readWriterTip.ts';
 import {
   isRawBag,
   normalizeReadOverlays,
@@ -322,8 +323,8 @@ export default class StrandDescriptorStore {
   }
 
   private async _readChain(ref: string): Promise<{ headPatchSha: string | null; patchCount: number }> {
-    const headPatchSha = await this._graph._persistence.readRef(ref);
-    if (headPatchSha === null || headPatchSha === undefined) {
+    const headPatchSha = await readWriterTip(this._graph._persistence, ref);
+    if (headPatchSha === null) {
       return { headPatchSha: null, patchCount: 0 };
     }
     const patches = await this._graph._loadPatchChainFromSha(headPatchSha);
