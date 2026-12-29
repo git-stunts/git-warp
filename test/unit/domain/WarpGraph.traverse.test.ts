@@ -146,6 +146,15 @@ describe('WarpCore logical traversal', () => {
     expect(result).toEqual({ reachable: false });
   });
 
+  it('isReachable distinguishes a present self endpoint from an absent one', async () => {
+    setupGraphState(graph, (/** @type {any} */ state) => {
+      addNodeToState(state, 'node:a', 1);
+    });
+
+    expect(await graph.traverse.isReachable('node:a', 'node:a')).toEqual({ reachable: true });
+    expect(await graph.traverse.isReachable('node:ghost', 'node:ghost')).toEqual({ reachable: false });
+  });
+
   it('weightedShortestPath finds path with weightFn', async () => {
     setupGraphState(graph, (/** @type {any} */ state) => {
       addNodeToState(state, 'node:a', 1);
