@@ -20,6 +20,9 @@ type DirectPeerExchangeLimits = {
   readonly signal: AbortSignal | undefined;
 };
 
+/** One request to the peer, with its answer once that answer has failed. */
+type PeerAttempt = { failure: Promise<SyncResponse> | null };
+
 /** The error of a sync exchange that no transport answered within `timeoutMs`. */
 export function syncTimeoutError(timeoutMs: number): SyncError {
   return new SyncError('Sync request timed out', { code: 'E_SYNC_TIMEOUT', context: { timeoutMs } });
@@ -35,9 +38,10 @@ export default class DirectPeerSyncClient {
   }
 
   /**
-   * Asks the peer once and waits for the first of its answer, the timeout
-   * and the caller's abort. The timer and the abort listener are released
-   * whichever comes first.
+   * Asks the peer, once for each attempt of the policy, and waits for the
+   * first of its answer, the timeout and the caller's abort. The timer and the
+   * abort listener are released whichever comes first. A timeout inside the
+   * peer's own work is reported as the peer's failure, not as `timeoutMs`.
    */
   async exchange(request: SyncRequest, { timeoutMs, signal }: DirectPeerExchangeLimits): Promise<SyncResponse> {
     checkAborted(signal, 'syncWith');
@@ -46,16 +50,31 @@ export default class DirectPeerSyncClient {
       onAbort = (): void => { reject(new OperationAbortedError('syncWith', { reason: 'Signal received' })); };
     });
     signal?.addEventListener('abort', onAbort);
+    let attempt: PeerAttempt = { failure: null };
     try {
-      return await this._policy.execute(
-        async () => await Promise.race([this._peer.processSyncRequest(request), aborted]),
-        { timeoutMs },
-      );
+      return await this._policy.execute(async () => {
+        attempt = { failure: null };
+        return await Promise.race([this._ask(request, attempt), aborted]);
+      }, { timeoutMs });
     } catch (err) {
-      if (err instanceof OperationPolicyTimeoutError) { throw syncTimeoutError(timeoutMs); }
+      if (err instanceof OperationPolicyTimeoutError) {
+        await attempt.failure; // Rejects with the error of the peer when the peer failed first.
+        throw syncTimeoutError(timeoutMs);
+      }
       throw err;
     } finally {
       signal?.removeEventListener('abort', onAbort);
+    }
+  }
+
+  /** Requests one answer and records it on `attempt` when it fails. */
+  private async _ask(request: SyncRequest, attempt: PeerAttempt): Promise<SyncResponse> {
+    const answer = this._peer.processSyncRequest(request);
+    try {
+      return await answer;
+    } catch (err) {
+      attempt.failure = answer;
+      throw err;
     }
   }
 }

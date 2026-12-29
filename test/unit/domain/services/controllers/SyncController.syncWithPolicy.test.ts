@@ -1,7 +1,10 @@
+import { TimeoutError } from '@git-stunts/alfred';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import OperationAbortedError from '../../../../../src/domain/errors/OperationAbortedError.ts';
 import OperationPolicyExhaustedError from '../../../../../src/domain/errors/OperationPolicyExhaustedError.ts';
+import OperationPolicyTimeoutError from '../../../../../src/domain/errors/OperationPolicyTimeoutError.ts';
 import SyncError from '../../../../../src/domain/errors/SyncError.ts';
+import DirectPeerSyncClient from '../../../../../src/domain/services/sync/DirectPeerSyncClient.ts';
 import SyncController from '../../../../../src/domain/services/controllers/SyncController.ts';
 import type { SyncHost } from '../../../../../src/domain/services/controllers/SyncControllerTypes.ts';
 import type { SyncStatusEvent } from '../../../../../src/domain/services/controllers/SyncControllerTypes.ts';
@@ -275,6 +278,22 @@ class DeferredPeer {
   }
 }
 
+/** Starts a second attempt, lets the first one fail late, then reports that the second ran out of time. */
+class OverlappingAttemptsPolicy extends ImmediateRetryPolicy {
+  constructor(private readonly peer: DeferredPeer) {
+    super();
+  }
+
+  override async execute<T>(operation: () => Promise<T>): Promise<T> {
+    const first = operation();
+    const failFirst = this.peer.fail;
+    void operation();
+    failFirst(new Error('late failure of the first attempt'));
+    await first.catch(() => undefined);
+    throw new OperationPolicyTimeoutError(50, 50);
+  }
+}
+
 /** One direct sync with every event it reports, over the production operation policy. */
 class DirectSync {
   readonly host = new AdmissionCountingHost();
@@ -412,5 +431,35 @@ describe('SyncController.syncWith bounds the wait for a direct peer (#1429)', ()
 
     await expect(sync.settled).resolves.toBe(failure);
     expect(sync.events).toEqual([...REQUEST_EVENTS, 'failed']);
+  });
+
+  it('reports a timeout inside the peer as the failure of the peer, not as its own deadline', async () => {
+    const sync = new DirectSync();
+    await sync.flush();
+    const failure = new OperationPolicyTimeoutError(5, 6);
+
+    sync.peer.fail(failure);
+
+    await expect(sync.settled).resolves.toBe(failure);
+    expect(sync.events).toEqual([...REQUEST_EVENTS, 'failed']);
+  });
+
+  it('keeps the time limit of a storage timeout that the peer did not translate', async () => {
+    const sync = new DirectSync();
+    await sync.flush();
+
+    // git-cas limits its Git calls with alfred, so a peer can fail with alfred's own error.
+    sync.peer.fail(new TimeoutError(5, 6));
+
+    await expect(sync.settled).resolves.toMatchObject({ name: OperationPolicyTimeoutError.name, timeoutMs: 5 });
+  });
+
+  it('reports its own deadline although an earlier attempt of a retrying policy fails late', async () => {
+    const peer = new DeferredPeer();
+    const client = new DirectPeerSyncClient(peer, new OverlappingAttemptsPolicy(peer));
+
+    await expect(client.exchange({ type: 'sync-request', frontier: {} }, { timeoutMs: 50, signal: undefined }))
+      .rejects.toMatchObject({ code: 'E_SYNC_TIMEOUT', context: { timeoutMs: 50 } });
+    expect(peer.requests).toBe(2);
   });
 });
