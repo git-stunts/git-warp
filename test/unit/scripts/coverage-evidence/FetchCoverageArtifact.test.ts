@@ -17,6 +17,7 @@ import PullRequestHead from '../../../../scripts/coverage-evidence/PullRequestHe
 
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
+const BASE = 'c'.repeat(40);
 const directories: string[] = [];
 
 afterEach(() => {
@@ -42,7 +43,7 @@ class FakeHost implements CoverageArtifactHost {
   constructor(
     private readonly artifacts: readonly CoverageArtifact[],
     private readonly conclusions: ReadonlyMap<number, string | null> = new Map([[70, 'success'], [71, 'success']]),
-    private readonly pullRequest: PullRequestHead = new PullRequestHead({ headSha: HEAD, baseRef: 'main' }),
+    private readonly pullRequest: PullRequestHead = new PullRequestHead({ headSha: HEAD, baseSha: BASE }),
   ) {}
   listArtifacts(name: string): readonly CoverageArtifact[] {
     this.requests.push(name);
@@ -154,15 +155,15 @@ describe('fetchCoverageArtifact', () => {
         + 'Rerun all CI jobs for this head to regenerate the report.');
   });
 
-  it('diffs against the pull request base when the head is the pull request head', () => {
-    const host = new FakeHost([artifact()], undefined, new PullRequestHead({ headSha: HEAD, baseRef: 'release/v21' }));
+  it('diffs against the base commit that GitHub reports when the head is the pull request head', () => {
+    const host = new FakeHost([artifact()], undefined, new PullRequestHead({ headSha: HEAD, baseSha: BASE }));
     const result = fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD, pullRequest: 12 }), scratch());
 
-    expect(result).toMatchObject({ base: 'origin/release/v21' });
+    expect(result).toMatchObject({ base: BASE });
   });
 
   it('refuses a head that is not the current pull request head', () => {
-    const host = new FakeHost([artifact()], undefined, new PullRequestHead({ headSha: OTHER, baseRef: 'main' }));
+    const host = new FakeHost([artifact()], undefined, new PullRequestHead({ headSha: OTHER, baseSha: BASE }));
 
     expect(refusalOf(fetchCoverageArtifact(host, new CoverageArtifactRequest({ head: HEAD, pullRequest: 12 }), scratch())))
       .toBe(`pull request #${12} head is ${OTHER}, not ${HEAD}`);
@@ -182,7 +183,7 @@ describe('coverage artifact values', () => {
   it('refuses an artifact with an invalid identity', () => {
     expect(() => artifact({ id: 0 })).toThrow('coverage-artifact: invalid artifact');
     expect(() => artifact({ name: '' })).toThrow('coverage-artifact: invalid artifact');
-    expect(() => new PullRequestHead({ headSha: HEAD, baseRef: '' })).toThrow('coverage-artifact: invalid pull request head');
+    expect(() => new PullRequestHead({ headSha: HEAD, baseSha: 'origin/main' })).toThrow('coverage-artifact: invalid pull request head');
   });
 
   it('refuses a download without a directory or a base and a refusal without a reason', () => {

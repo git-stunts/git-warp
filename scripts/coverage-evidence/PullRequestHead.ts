@@ -2,21 +2,21 @@
 
 import { FULL_SHA } from './CoverageArtifactRequest.ts';
 
-/** The options of a pull request's current head. */
-export type PullRequestHeadOptions = { readonly headSha: string; readonly baseRef: string };
+/** The options of a pull request's current head and base commits. */
+export type PullRequestHeadOptions = { readonly headSha: string; readonly baseSha: string };
 
-/** A pull request's current head commit and the branch that it merges into. */
+/** A pull request's current head commit and the base commit that GitHub reports for it. */
 export default class PullRequestHead {
   readonly headSha: string;
-  readonly baseRef: string;
+  readonly baseSha: string;
 
   constructor(options: PullRequestHeadOptions) {
-    const { headSha, baseRef } = options;
-    if (!FULL_SHA.test(headSha) || baseRef.length === 0 || baseRef.startsWith('-')) {
+    const { headSha, baseSha } = options;
+    if (!FULL_SHA.test(headSha) || !FULL_SHA.test(baseSha)) {
       throw new Error('coverage-artifact: invalid pull request head');
     }
     this.headSha = headSha;
-    this.baseRef = baseRef;
+    this.baseSha = baseSha;
     Object.freeze(this);
   }
 }

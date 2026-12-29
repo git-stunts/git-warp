@@ -6,7 +6,7 @@ import type CoverageArtifact from './CoverageArtifact.ts';
 export type CoverageArtifactDownloadOptions = {
   readonly artifact: CoverageArtifact;
   readonly directory: string;
-  /** The ref whose merge base with the head starts the touched-line diff, for example `origin/main`. */
+  /** The revision whose merge base with the head starts the touched-line diff: a commit SHA or `origin/main`. */
   readonly base: string;
 };
 
