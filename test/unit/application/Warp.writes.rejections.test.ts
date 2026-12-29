@@ -161,6 +161,30 @@ describe('execute() rejections from a real fault in the repository (#1111)', () 
     retained(await warp.as('bob').execute(intent.node.add({ subject: 'y' })));
   });
 
+  it.each([
+    ['a counter above the safe integer range', /^counter: .*$/mu, 'counter: 99999999999999999999'],
+    ['an empty writer', /^writer: .*$/mu, 'writer: '],
+  ])('does not call %s in the allocation floor corrupt patch history, and only that writer stops', async (_name, line, damage) => {
+    const path = await seeded();
+    const floor = buildAllocationFloorRef(GRAPH, 'alice');
+    const history = tip(path, 'alice');
+    const record = join(path, 'floor.txt');
+    writeFileSync(record, `${git(path, ['cat-file', 'blob', floor])}\n`.replace(line, damage));
+    const damaged = git(path, ['hash-object', '-w', record]);
+    git(path, ['update-ref', floor, damaged]);
+    const warp = await open(path);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const rejection = await warp.as('alice').execute(intent.node.add({ subject: 'y' })).then(() => null, (error: Error) => error);
+      expect(rejection).toMatchObject({ code: 'E_ALLOCATION_FLOOR_CORRUPT', message: expect.stringContaining(floor) });
+      expect(rejection).not.toBeInstanceOf(WriteHistoryCorruptError);
+      expect(rejection).not.toBeInstanceOf(WriteHistoryUnavailableError);
+    }
+    expect(tip(path, 'alice')).toBe(history);
+    expect(git(path, ['rev-parse', floor])).toBe(damaged);
+    retained(await warp.as('bob').execute(intent.node.add({ subject: 'y' })));
+  });
+
   it('rejects every retry with RetentionStoreOpenError when the graph keeps another retention capacity', async () => {
     const path = await repository();
     const other = await open(path, { limit: 3 });
