@@ -52,7 +52,7 @@ Releases move through a standard lifecycle:
 For this repo, the default flow is branch -> PR -> merge -> automated tag -> manual registry publish:
 
 1. Create a release-prep branch named `release/vX.Y.Z`.
-2. Prepare release content on that branch.
+2. Prepare release content on that branch, and generate the changelog section from the merged pull requests (see [Changelog](#changelog)).
 3. Open a normal PR to `main` with the body that the release-PR helper writes (see [Release PR](#release-pr)); do not open a draft PR for release prep.
 4. Merge the PR after review and green CI.
 5. The `Main Push Release Branch Check` workflow runs on the merge commit, proves the commit came from a release-prep PR, runs final preflight, creates the `vX.Y.Z` tag at that exact commit, and prints the manual publish command.
@@ -69,7 +69,7 @@ Planned minor and major releases require a milestone thesis, scoped issues, goal
 
 ### Patch Release
 
-Patch releases require a short patch thesis, a changelog entry, validation, publication evidence, and at least a lightweight retrospective in the release tracking issue.
+Patch releases require a short patch thesis, a generated changelog section, validation, publication evidence, and at least a lightweight retrospective in the release tracking issue.
 
 Patch milestones are parking lots for maintenance opportunities, not feature trains. A patch milestone becomes active only when it has a patch thesis and at least one must-ship fix.
 
@@ -186,7 +186,7 @@ Required metadata comes from `.continuum/release.yml`. For the current profile, 
 
 Required release signposts:
 
-- `CHANGELOG.md` gets a dated `## [X.Y.Z] - YYYY-MM-DD` entry.
+- `CHANGELOG.md` gets a dated `## [X.Y.Z] - YYYY-MM-DD` section from the generator (see [Changelog](#changelog)).
 - `README.md` updates the latest-release section when the current version or front-door positioning changes.
 - `ARCHITECTURE.md` updates release posture when architecture, boundaries, ports, adapters, storage, or read model posture changes.
 - `docs/topics/README.md` updates the current-release summary when the learning shelf changed.
@@ -205,6 +205,25 @@ git log --oneline vPREVIOUS..HEAD
 
 Use that diff to decide which signposts need edits. Do not rely on version bumping alone.
 
+### Changelog
+
+Only the release PR changes `CHANGELOG.md`. Every other PR puts its entries in the `## Changelog` section of its body ([contributor guide](CONTRIBUTING.md#changelog-entries)), and CI Gate 4m fails it when it changes the file. On the release-prep branch, after the version bump, generate the section:
+
+```bash
+git fetch origin --tags
+VERSION=$(node -p "require('./package.json').version")
+node scripts/release-changelog/GenerateReleaseChangelog.ts --tag "v$VERSION"
+```
+
+The generator reads the pull requests whose merge commit is on this branch and not in the previous release tag. It needs `gh` with read access to the repository. It moves the text under `## [Unreleased]` into the dated section, and adds each pull request entry under the heading of its section. The date is today in UTC, or the value of `--date YYYY-MM-DD`. Released sections do not change: the generator refuses a tag that exists.
+
+- When an entry names an unknown section or has another form, the generator names the pull request, writes nothing, and exits with status 1. Correct the body of that pull request and run it again.
+- The generator lists the pull requests that have no `## Changelog` section. It adds nothing for them: before #1232, a pull request wrote its entry by hand under `## [Unreleased]`, and that text moves into the dated section as it is. Read the list, and add a section to the body only of a pull request whose entry is missing from the file. A section for an entry that the file already holds in other words gives a second entry.
+- You can write an introduction and `### Release notes` prose in the dated section by hand. A second run keeps that text and the date, and adds only the entries that the section does not hold.
+- To change the words of a generated entry, or to remove it, change the body of its pull request and the section. A change to the section only comes back as a second entry at the next run.
+
+Review the section, commit it, and push it before you open the release PR.
+
 ## Local and PR Validation
 
 Run the branch-local release guard before pushing when possible:
@@ -219,7 +238,9 @@ CI also runs release-prep validation on PRs. The PR preview comment reports the 
 
 Open the release-prep PR with a body from the release-PR helper, `scripts/release-pr/ComposeReleasePullRequest.ts`. The required `PR Issue Reference` check (`.github/workflows/pr-issue-reference.yml`) runs when the PR opens. It fails unless the PR title or body references an issue in this repository. The helper writes a reference to the release goalpost into the body, so the check passes the first time.
 
-The goalpost is the issue in this repository that tracks the release, such as the release tracking issue. The helper does not query GitHub, so first confirm that the number is an open issue and not a pull request:
+Before it writes the body, the helper runs the [changelog generator](#changelog) again, so entries that merged after the release-prep step are not lost. When `CHANGELOG.md` then differs from the last commit, the helper writes no body and exits with status 1: review, commit and push the file, and run the command again.
+
+The goalpost is the issue in this repository that tracks the release, such as the release tracking issue. The helper does not check the number, so first confirm that the number is an open issue and not a pull request:
 
 ```bash
 GOALPOST="${GOALPOST:?set GOALPOST to the goalpost issue number}"
@@ -248,6 +269,10 @@ For `--tag v21.0.0 --goalpost 804`, the helper writes this body:
 Goalpost: #804
 
 The goalpost stays open until the registry verification and the retrospective are recorded.
+
+## Changelog
+
+none
 
 ## Test plan
 
@@ -365,7 +390,7 @@ Do not move the tag. Deprecate, yank, or annotate the registry artifact only whe
 
 ### GitHub Release Notes Are Wrong
 
-Update the GitHub Release for the same tag. Do not retag. If the synopsis is wrong, fix the version's `CHANGELOG.md` section on `main` and edit the release by hand; a workflow rerun recomposes the synopsis from the tagged `CHANGELOG.md`, so it cannot pick up a later fix.
+Update the GitHub Release for the same tag. Do not retag. If the synopsis is wrong, edit the release by hand, and correct the version's `CHANGELOG.md` section in the next release PR, the only PR that changes the file. A workflow rerun recomposes the synopsis from the tagged `CHANGELOG.md`, so it cannot pick up a later fix.
 
 ### Wrong Commit Tagged But Not Published
 
