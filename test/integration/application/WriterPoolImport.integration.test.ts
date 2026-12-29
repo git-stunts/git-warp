@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { afterAll, expect, it } from 'vitest';
+import { afterAll, assert, expect, it } from 'vitest';
 import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
 import { gitProcesses, withEnvironment } from '../../helpers/GitProcessCount.ts';
 import { createRng } from '../../helpers/seededRng.ts';
@@ -62,9 +62,7 @@ it.each(['sha1', 'sha256'])('imports the pool chains the patch journal appends, 
 function writerInsideItsPatchDigest(): string {
   const ids = Array.from({ length: 0x1000 }, (_unused, index) => index.toString(16).padStart(3, '0'));
   const found = ids.find((id) => createHash('sha256').update(seeds.poolWriter(id).patch).digest('hex').includes(id));
-  if (found === undefined) {
-    throw new Error('No three-digit hexadecimal writer ID occurs in its own patch digest');
-  }
+  assert(found !== undefined, 'a three-digit hexadecimal writer ID occurs in its own patch digest');
   return found;
 }
 
