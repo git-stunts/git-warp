@@ -6,7 +6,7 @@
  * behind, and the check reads no records. An open cone still reads it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
 import type { OpticAnswer } from '../../../../../src/domain/api/OpticAnswer.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
@@ -202,9 +202,7 @@ async function openRetained(): Promise<{
   const folded = await openFolded();
   await cone(folded.store, folded.feed, OPEN_ADMISSION).capture();
   const [stored] = await folded.store.readRetainedBases(LANE);
-  if (stored === undefined) {
-    throw new Error('expected the open cone to retain its basis');
-  }
+  assert(stored !== undefined, 'the open cone retains its basis');
   return { ...folded, stored };
 }
 
@@ -226,7 +224,7 @@ async function openRetainedBoth(marks: readonly ConeOwnedReferenceMark[]): Promi
 }> {
   const { store, feed, basis } = await openFolded();
   const lane = cone(store, feed, OPEN_ADMISSION);
-  const baseFrontier = new Map([['seed', basis.writerHeads().get('seed') ?? '']]);
+  const baseFrontier = new Map([...basis.writerHeads()].filter(([writerId]) => writerId === 'seed'));
   const strandBase = ConeLaneBasis.ofStrandBase({ store, feed, lane: LANE, strandId: 'a'.repeat(64), baseFrontier });
   for (const mark of marks) {
     await (mark.holdsOwnedFacts ? lane : strandBase).capture();
@@ -234,9 +232,7 @@ async function openRetainedBoth(marks: readonly ConeOwnedReferenceMark[]): Promi
   const retained = await store.readRetainedBases(LANE);
   expect(retained.map((stored) => stored.basis.ownedReferences)).toEqual(marks);
   const marked = retained.find((stored) => stored.basis.ownedReferences.holdsOwnedFacts);
-  if (marked === undefined) {
-    throw new Error('expected a marked retained basis');
-  }
+  assert(marked !== undefined, 'one retained basis is marked');
   return { store, feed, marked };
 }
 
@@ -258,11 +254,10 @@ describe('retained-basis readers and the owned-reference mark (#1352)', () => {
 
     const listed = await cone(store, feed).retainedBases();
 
-    expect(listed).toBeInstanceOf(ConeOwnedReferenceObstruction);
-    const obstruction = listed instanceof ConeOwnedReferenceObstruction ? listed : null;
-    expect(obstruction?.code).toBe(ADMISSION_CLOSED);
-    expect(obstruction?.refusal).toBeInstanceOf(OwnedReferenceMarkObstruction);
-    expect(obstruction?.describe()).toContain(`${retainedName(stored)} holds owned graph reference facts`);
+    assert(listed instanceof ConeOwnedReferenceObstruction);
+    expect(listed.code).toBe(ADMISSION_CLOSED);
+    expect(listed.refusal).toBeInstanceOf(OwnedReferenceMarkObstruction);
+    expect(listed.describe()).toContain(`${retainedName(stored)} holds owned graph reference facts`);
     expect(store.recordReads).toBe(readsBefore);
   });
 
@@ -271,8 +266,8 @@ describe('retained-basis readers and the owned-reference mark (#1352)', () => {
 
     const listed = await cone(store, feed).retainedBases();
 
-    expect(listed).toBeInstanceOf(ConeOwnedReferenceObstruction);
-    expect(listed instanceof ConeOwnedReferenceObstruction ? listed.describe() : null).toContain(retainedName(marked));
+    assert(listed instanceof ConeOwnedReferenceObstruction);
+    expect(listed.describe()).toContain(retainedName(marked));
   });
 
   it.each(RETAINED_ORDERS)('refuses every manifest over $order retained bases while closed, and names the marked one', async ({ marks }) => {
@@ -289,7 +284,8 @@ describe('retained-basis readers and the owned-reference mark (#1352)', () => {
 
     const listed = await cone(store, feed, OPEN_ADMISSION).retainedBases();
 
-    expect(listed instanceof ConeOwnedReferenceObstruction ? null : listed.map((entry) => entry.equals(basis))).toEqual([true]);
+    assert(!(listed instanceof ConeOwnedReferenceObstruction));
+    expect(listed.map((entry) => entry.equals(basis))).toEqual([true]);
   });
 
   it('lists an unmarked retained basis while closed', async () => {
@@ -299,7 +295,8 @@ describe('retained-basis readers and the owned-reference mark (#1352)', () => {
 
     const listed = await closed.retainedBases();
 
-    expect(listed instanceof ConeOwnedReferenceObstruction ? null : listed.map((entry) => entry.ownedReferences)).toEqual([ConeOwnedReferenceMark.NONE]);
+    assert(!(listed instanceof ConeOwnedReferenceObstruction));
+    expect(listed.map((entry) => entry.ownedReferences)).toEqual([ConeOwnedReferenceMark.NONE]);
   });
 
   it('refuses to open a manifest over a marked head basis while closed, and reads no records', async () => {
