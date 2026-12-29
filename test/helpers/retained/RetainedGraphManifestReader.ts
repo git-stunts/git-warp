@@ -43,28 +43,21 @@ export default class RetainedGraphManifestReader {
   /** The manifest of the basis published under `head`, or null when the clone has none. */
   async open(head: ConeBasisHead): Promise<RetainedGraphManifest | null> {
     const stored = await this.#store.readBasis(head);
-    return stored === null ? null : this.#manifestOf(stored, () => `cone basis ${head.ref()}`);
+    return stored === null ? null : this.#manifestOf(stored, `cone basis ${head.ref()}`);
   }
 
   /** The manifests of the bases `lane` retains, oldest first. */
   async retained(lane: string): Promise<readonly RetainedGraphManifest[]> {
     return (await this.#store.readRetainedBases(lane))
-      .map((stored) => this.#manifestOf(stored, () => `retained cone basis ${stored.revision} of ${buildConeRetainedRef(lane)}`));
+      .map((stored) => this.#manifestOf(stored, `retained cone basis ${stored.revision} of ${buildConeRetainedRef(lane)}`));
   }
 
   /** The manifest of `stored`; `saved` names the basis in a refusal. */
-  #manifestOf(stored: StoredConeBasis, saved: () => string): RetainedGraphManifest {
-    this.#requireAdmittedMark(stored, saved);
-    return new RetainedGraphManifest({ layout: this.#store.recordLayout(), geometry: this.#geometry, basis: stored.basis });
-  }
-
-  #requireAdmittedMark(stored: StoredConeBasis, saved: () => string): void {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) {
-      return;
-    }
-    const refusal = this.#admission.markObstruction(saved());
+  #manifestOf(stored: StoredConeBasis, saved: string): RetainedGraphManifest {
+    const refusal = this.#admission.storedBasisObstruction(stored.basis.ownedReferences, saved);
     if (refusal !== null) {
       throw refusal.toError();
     }
+    return new RetainedGraphManifest({ layout: this.#store.recordLayout(), geometry: this.#geometry, basis: stored.basis });
   }
 }

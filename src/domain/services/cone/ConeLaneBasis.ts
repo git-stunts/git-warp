@@ -248,21 +248,15 @@ export default class ConeLaneBasis {
   async retainedBases(): Promise<readonly ConeBasis[] | ConeOwnedReferenceObstruction> {
     const bases: ConeBasis[] = [];
     for (const stored of await this.#store.readRetainedBases(this.lane)) {
-      const obstruction = this.#retainedMarkObstruction(stored);
-      if (obstruction !== null) {
-        return obstruction;
+      const refusal = this.#admission.storedBasisObstruction(
+        stored.basis.ownedReferences, `retained cone basis ${stored.revision} of ${buildConeRetainedRef(this.lane)}`,
+      );
+      if (refusal !== null) {
+        return new ConeOwnedReferenceObstruction(refusal);
       }
       bases.push(stored.basis);
     }
     return bases;
-  }
-
-  #retainedMarkObstruction(stored: StoredConeBasis): ConeOwnedReferenceObstruction | null {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) {
-      return null;
-    }
-    const refusal = this.#admission.markObstruction(`retained cone basis ${stored.revision} of ${buildConeRetainedRef(this.lane)}`);
-    return refusal === null ? null : new ConeOwnedReferenceObstruction(refusal);
   }
 
   /** Folds a patch this clone just committed on top of `parentSha`. */

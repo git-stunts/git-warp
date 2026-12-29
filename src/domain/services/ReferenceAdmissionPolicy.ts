@@ -5,6 +5,7 @@ import OwnedReferenceAdmissionClosed from '../graph/reference/OwnedReferenceAdmi
 import ReferenceState from '../graph/reference/ReferenceState.ts';
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import type { EventId } from '../utils/EventId.ts';
+import type ConeOwnedReferenceMark from './cone/ConeOwnedReferenceMark.ts';
 import OwnedReferenceMarkObstruction from './OwnedReferenceMarkObstruction.ts';
 import OwnedReferencePatchObstruction from './OwnedReferencePatchObstruction.ts';
 import OwnedReferenceStateObstruction from './OwnedReferenceStateObstruction.ts';
@@ -96,6 +97,15 @@ export default class ReferenceAdmissionPolicy {
    */
   markObstruction(basis: string): OwnedReferenceMarkObstruction | null {
     return this.#activation.isOpen ? null : new OwnedReferenceMarkObstruction({ basis });
+  }
+
+  /**
+   * The whole mark check of a stored cone basis: the obstruction when `mark`
+   * says that the basis holds owned facts and the gate is closed; null when
+   * the basis is unmarked or admitted (#1352). `basis` names it in a refusal.
+   */
+  storedBasisObstruction(mark: ConeOwnedReferenceMark, basis: string): OwnedReferenceMarkObstruction | null {
+    return mark.holdsOwnedFacts ? this.markObstruction(basis) : null;
   }
 
   /** Whether `patch` attaches an owned reference, whatever the gate; a fold that admits it holds an owned fact (#1310). */
