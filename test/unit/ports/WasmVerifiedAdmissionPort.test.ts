@@ -19,7 +19,7 @@ function createStubWorldline(admitIntent: AdmitIntent): WarpWorldline {
   return new WarpWorldline({
     worldlineName: 'events',
     writerId: 'agent-1',
-    commitPatch: async () => 'patch-sha',
+    commitPatch: vi.fn<() => Promise<string>>(),
     createWorldline: vi.fn<() => ProjectionHandle>(),
     admitIntent,
   });
@@ -157,7 +157,7 @@ describe('WasmVerifiedAdmissionPort & WasmVerifiedAdmissionService', () => {
       // @ts-expect-error The policy is required: the service has no built-in trust anchor.
       const service = new WasmVerifiedAdmissionService({
         worldline: createStubWorldline(derivedAdmission()),
-        readAdmissionBasis: async () => 'frontier:intent-journal:test',
+        readAdmissionBasis: vi.fn<() => Promise<string>>(),
       });
       return service;
     }).toThrow();

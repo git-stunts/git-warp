@@ -81,6 +81,20 @@ describe('WarpStream.tee() branch retirement', () => {
     expect([source.pulled, source.closed]).toEqual([2, 1]);
   });
 
+  it('counts a branch that is returned twice as one retirement', async () => {
+    const source = new CountingSource(3);
+    const [left, right] = new WarpStream(source).tee();
+    const stopped = left[Symbol.asyncIterator]();
+
+    await stopped.return?.();
+    await stopped.return?.();
+    expect(source.closed).toBe(0);
+    expect(await take(right, 1)).toEqual([1]);
+    await stopped.return?.();
+
+    expect(source.closed).toBe(1);
+  });
+
   it('does not close a source that completed by itself', async () => {
     const source = new CountingSource(2);
     const [left, right] = new WarpStream(source).tee();

@@ -61,9 +61,7 @@ export default class TeeBuffer<T> {
 
   /** Releases the items held for a branch, and closes an unread source. */
   async retire(branch: TeeBranch<T>): Promise<void> {
-    if (!this._active.delete(branch)) {
-      return;
-    }
+    this._active.delete(branch);
     this._trim();
     if (this._active.size === 0 && !this._finished) {
       this._finished = true;
