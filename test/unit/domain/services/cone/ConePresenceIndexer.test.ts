@@ -205,9 +205,12 @@ describe('presence folds fail closed (#1293, #1317)', () => {
   it('refuses a stored block whose position the shared directory does not mark', async () => {
     const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')])]);
     const unmarked = await store.writeRecords(root, oneBucketDirectory({ index: TITLE, set: 'node' }, [entryOfChunk(chunkOf('w1'), 0n)]));
-    await expect(foldSelection(store, [selectionEntry('w1', [new PropertyClear('a', 'title'), nodeProp('a', 'score', 1)])], unmarked)).rejects.toMatchObject({
-      code: 'E_CONE_RECORD_CORRUPT', message: UNMARKED,
-    });
+    const clearing = [new PropertyClear('a', 'title'), nodeProp('a', 'score', 1)];
+    // The new node has no prior record, so only the stored `title` block proves the mark.
+    const joining = [nodeAdd('b', 'w1', 2), nodeProp('b', 'title', 'y'), nodeProp('b', 'score', 1)];
+    for (const ops of [clearing, joining]) {
+      await expect(foldSelection(store, [selectionEntry('w1', ops)], unmarked)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: UNMARKED });
+    }
   });
 
   it('refuses the first block of another key when the whole shared directory is lost, and publishes no new directory', async () => {
