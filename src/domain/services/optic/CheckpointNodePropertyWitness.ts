@@ -4,6 +4,7 @@ import type { PropValue } from '../../types/PropValue.ts';
 import type { EventId } from '../../utils/EventId.ts';
 import type { NodeLifecycleSource } from '../state/NodeLifecycle.ts';
 import type CheckpointShardFactReader from './CheckpointShardFactReader.ts';
+import type { CheckpointNodeLifecycleRecord } from './CheckpointShardFactReader.ts';
 import type { CheckpointTailIndexBasis } from './CheckpointTailBasisLoader.ts';
 import type { CheckpointNodeLifecycle } from './CheckpointTailFactReducer.ts';
 import type { ReadIdentityIndexShard } from './ReadIdentity.ts';
@@ -21,6 +22,12 @@ type CheckpointNodePropertyReadOptions = Readonly<{
   nodeId: string;
   propertyKey: string;
   shardReader: CheckpointShardFactReader;
+}>;
+
+type WitnessedPropertyRead = Readonly<{
+  baseValue: PropValue | undefined;
+  propertyShards: readonly ReadIdentityIndexShard[];
+  lifecycle: Extract<CheckpointNodeLifecycleRecord, { kind: 'witnessed' }>;
 }>;
 
 /**
@@ -42,35 +49,28 @@ export async function readCheckpointNodeProperty(
       checkpointIndexShards: propertyShards,
     });
   }
-  return await witnessedProperty(options, {
-    baseValue,
-    propertyShards,
-    record: lifecycle.record,
-    floatingTombstones: lifecycle.floatingTombstones,
-  });
+  return await witnessedProperty(options, { baseValue, propertyShards, lifecycle });
 }
 
 async function witnessedProperty(
   options: CheckpointNodePropertyReadOptions,
-  read: Readonly<{
-    baseValue: PropValue | undefined;
-    propertyShards: readonly ReadIdentityIndexShard[];
-    record: NodeLifecycleRecord | null;
-    floatingTombstones: ReadonlySet<string>;
-  }>,
+  read: WitnessedPropertyRead,
 ): Promise<CheckpointNodePropertyWitness> {
-  const { basis, nodeId, shardReader } = options;
-  const register = readRegisterWitness(read.record, options.propertyKey);
-  assertConsistentRegisterWitness({ graphName: options.graphName, nodeId, baseValue: read.baseValue, register });
+  const { basis, graphName, nodeId, shardReader } = options;
+  const { record, floatingTombstones, tombstonedDotLimits, liveDots } = read.lifecycle;
+  const register = readRegisterWitness(record, options.propertyKey);
+  assertConsistentRegisterWitness({ graphName, nodeId, baseValue: read.baseValue, register });
   return Object.freeze({
     baseValue: read.baseValue,
     checkpointLifecycle: Object.freeze({
       kind: 'witnessed',
-      lifecycle: lifecycleSource(nodeId, read.record),
+      lifecycle: lifecycleSource(nodeId, record),
       baseRegisterEvent: register.event,
       baseRegisterCleared: register.cleared,
       baseAlive: await shardReader.readNodeAlive(basis, nodeId),
-      floatingTombstones: read.floatingTombstones,
+      floatingTombstones,
+      tombstonedDotLimits,
+      liveDots,
     }),
     checkpointIndexShards: Object.freeze([
       ...read.propertyShards,

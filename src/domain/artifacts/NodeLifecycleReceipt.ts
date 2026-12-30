@@ -6,6 +6,7 @@ import {
   READABLE_NODE_LIFECYCLE_SCHEMA_VERSIONS,
 } from './NodeLifecycleShard.ts';
 import requireShardCount from './ShardCount.ts';
+import TombstonedDotLimits from './TombstonedDotLimits.ts';
 
 /**
  * Marks a checkpoint index root that carries node lifecycle records. A read
@@ -22,6 +23,11 @@ import requireShardCount from './ShardCount.ts';
  * came before its add (#1119), is listed in that node's NodeLifecycleRecord
  * instead, so this list does not grow with the graph's removed nodes.
  *
+ * `tombstonedDotLimits` bounds the tombstoned dots that the node entries
+ * hold: see TombstonedDotLimits. A receipt of the current schema always has
+ * it. A receipt of an earlier schema has null, which means "not known" and
+ * never "no tombstones".
+ *
  * `schemaVersion` is the schema the receipt was written under: the current
  * one for a receipt this runtime builds, or a schema it still reads for a
  * decoded one.
@@ -30,19 +36,35 @@ export class NodeLifecycleReceipt extends IndexShard {
   readonly nodeCount: number;
   readonly shardCount: number;
   readonly floatingTombstones: readonly string[];
+  readonly tombstonedDotLimits: TombstonedDotLimits | null;
 
-  constructor({ schemaVersion = NODE_LIFECYCLE_SHARD_SCHEMA_VERSION, nodeCount, shardCount, floatingTombstones }: {
+  constructor({
+    schemaVersion = NODE_LIFECYCLE_SHARD_SCHEMA_VERSION, nodeCount, shardCount, floatingTombstones, tombstonedDotLimits,
+  }: {
     schemaVersion?: number;
     nodeCount: number;
     shardCount: number;
     floatingTombstones: readonly string[];
+    tombstonedDotLimits: TombstonedDotLimits | null;
   }) {
     super({ shardKey: 'receipt', schemaVersion: requireReadableSchemaVersion(schemaVersion) });
     this.nodeCount = requireShardCount(nodeCount, 'Node lifecycle receipt nodeCount');
     this.shardCount = requireShardCount(shardCount, 'Node lifecycle receipt shardCount');
     this.floatingTombstones = requireAscendingDots(floatingTombstones);
+    this.tombstonedDotLimits = requireLimits(tombstonedDotLimits, schemaVersion);
     Object.freeze(this);
   }
+}
+
+/** The current schema needs the limits, and an earlier schema cannot carry them. */
+function requireLimits(limits: TombstonedDotLimits | null, schemaVersion: number): TombstonedDotLimits | null {
+  const hasLimits = limits instanceof TombstonedDotLimits;
+  if (hasLimits !== (schemaVersion === NODE_LIFECYCLE_SHARD_SCHEMA_VERSION)) {
+    throw new WarpError('Node lifecycle receipt tombstoned dot limits do not match its schema', 'E_INVALID_SHARD', {
+      context: { schemaVersion },
+    });
+  }
+  return limits;
 }
 
 function requireReadableSchemaVersion(schemaVersion: number): number {

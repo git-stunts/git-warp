@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import NodeLiveDots from '../../../../../src/domain/artifacts/NodeLiveDots.ts';
+import TombstonedDotLimits from '../../../../../src/domain/artifacts/TombstonedDotLimits.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import CheckpointTailFactReducer from '../../../../../src/domain/services/optic/CheckpointTailFactReducer.ts';
 import type { CheckpointTailPatchEntry } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
@@ -19,7 +21,7 @@ function entry(ops: Patch['ops'], lamport = 1): CheckpointTailPatchEntry {
 function witnessed(tailEntries: readonly CheckpointTailPatchEntry[], baseValue: PropValue | undefined) {
   return reducer.reduceProperty({ nodeId: 'n', propertyKey: 'key', baseValue, tailEntries,
     checkpointLifecycle: { kind: 'witnessed', lifecycle: {}, baseAlive: true,
-      baseRegisterEvent: new LegacyEventId(7), floatingTombstones: new Set() } });
+      baseRegisterEvent: new LegacyEventId(7), floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: null } });
 }
 
 it('scopes lifecycle and property scans to the requested node and key', () => {
@@ -29,7 +31,9 @@ it('scopes lifecycle and property scans to the requested node and key', () => {
   expect(reducer.includesNodeLiveness(property, 'n')).toBe(false);
   const removal = entry([new NodeRemove('n', ['A:1'])]);
   expect(reducer.includesNodeLiveness(removal, 'n')).toBe(true);
-  expect(reducer.includesNodeLiveness(removal, 'other')).toBe(false);
+  // A remove deletes the dots that it lists, whichever node holds them (#1648).
+  expect(reducer.includesNodeLiveness(removal, 'other')).toBe(true);
+  expect(reducer.includesNodeLiveness(entry([new NodeRemove('n', [])]), 'other')).toBe(false);
   expect(reducer.includesProperty(entry([new NodeRemove('n', [])]), 'n', 'key')).toBe(false);
 });
 
@@ -74,12 +78,17 @@ it('refuses a sparse runtime patch instead of returning a checkpoint answer', ()
   expect(() => witnessed([entry(new Array<Patch['ops'][number]>(1))], 'old')).toThrow();
 });
 
-it('refuses target node removals during bounded liveness reads while ignoring other nodes', () => {
-  const lifecycle: CheckpointNodeLifecycleRecord = { kind: 'unwitnessed' };
+it('decides a tail remove by the stored live dots, and refuses when the basis does not store them', () => {
+  const lifecycle: CheckpointNodeLifecycleRecord = { kind: 'witnessed', record: null, floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: NodeLiveDots.of(['A:2']) };
   const options = { nodeId: 'n', baseAlive: true, lifecycle };
-  expect(reducer.reduceNodeLiveness({ ...options,
-    tailEntries: [entry([new NodeRemove('other', ['A:1'])])] })).toBe(true);
-  expect(() => reducer.reduceNodeLiveness({ ...options,
-    tailEntries: [entry([new NodeRemove('n', ['A:1'])])] }))
-    .toThrow(expect.objectContaining({ code: 'E_OPTIC_NO_BOUNDED_BASIS' }));
+  const removesOther = [entry([new NodeRemove('other', ['A:1'])])];
+  expect(reducer.reduceNodeLiveness({ ...options, tailEntries: removesOther })).toBe(true);
+  // An earlier record stores no live dots, and a live node with an empty list is a damaged basis: neither reads as dead.
+  for (const undecided of [{ ...lifecycle, liveDots: null }, { ...lifecycle, liveDots: NodeLiveDots.of([]) }, { kind: 'unwitnessed' } as const]) {
+    expect(() => reducer.reduceNodeLiveness({ ...options, lifecycle: undecided, tailEntries: removesOther }))
+      .toThrow(expect.objectContaining({ code: 'E_OPTIC_NO_BOUNDED_BASIS' }));
+  }
+  expect(reducer.reduceNodeLiveness({ ...options, baseAlive: false, tailEntries: removesOther })).toBe(false);
+  expect(reducer.reduceNodeLiveness({ ...options, tailEntries: [entry([new NodeRemove('n', ['A:1'])])] })).toBe(true);
+  expect(reducer.reduceNodeLiveness({ ...options, tailEntries: [entry([new NodeRemove('n', ['A:2'])])] })).toBe(false);
 });

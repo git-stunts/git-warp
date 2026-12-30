@@ -30,6 +30,13 @@ async function write(at, writer, subject, title) {
   });
 }
 
+async function remove(at, writer, subject) {
+  return await withLane(at, writer, async (lane) => {
+    const receipt = await lane.write(intent.node.remove({ subject }));
+    return { outcome: receipt.outcome.kind };
+  });
+}
+
 async function read(at, subject) {
   return await withLane(at, 'reader', async (lane) => {
     const observation = lane.observe(createObserver('v20-title', reading.property({ subject, key: 'title' }), (value) => value));
@@ -69,6 +76,7 @@ const [operation, ...args] = process.argv.slice(2);
 const operations = {
   version: async () => JSON.parse(readFileSync(new URL('./node_modules/@git-stunts/git-warp/package.json', import.meta.url), 'utf8')).version,
   write: async () => await write(args[0], args[1], args[2], args[3]),
+  remove: async () => await remove(args[0], args[1], args[2]),
   read: async () => await read(args[0], args[1]),
   repair: async () => repair(args[0]),
   decode: async () => decode(args[0]),

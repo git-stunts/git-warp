@@ -175,7 +175,9 @@ export default class CheckpointTailWitnessLocator {
     const baseAlive = await this._shardReader.readNodeAlive(basis, nodeId);
     const tail = await this._scanTailForNode(basis, nodeId);
     const lifecycle = await this._shardReader.readNodeLifecycle(basis, nodeId);
-    const alive = this._factReducer.reduceNodeLiveness({ baseAlive, lifecycle, tailEntries: tail.entries, nodeId });
+    const alive = this._factReducer.reduceNodeLiveness({
+      baseAlive, lifecycle, tailEntries: tail.entries, nodeId,
+    });
     return new NodeOpticReadResult({
       nodeId,
       alive,

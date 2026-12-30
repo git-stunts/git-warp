@@ -111,15 +111,15 @@ async function largestLifecycleShard(shape: Shape): Promise<LargestShard> {
 }
 
 describe('node lifecycle shard size at 10,000 nodes', () => {
-  // A live record is 26 CBOR items and a removed one 17 (its tombstoned-dot
-  // list holds the node's one removed dot), plus 5 for the
+  // A live record is 28 CBOR items (its live-dot list holds one dot) and a
+  // removed one 18 (its tombstoned-dot list holds one dot), plus 5 for the
   // shard envelope; the largest shard holds 50 of the 10,000 nodes.
   it('pins the largest lifecycle shard when every node is live', async () => {
-    await expect(largestLifecycleShard('once')).resolves.toEqual({ bytes: 8_878, nodes: 50, items: 1_305 });
+    await expect(largestLifecycleShard('once')).resolves.toEqual({ bytes: 9_275, nodes: 50, items: 1_405 });
   });
 
   it('pins the largest lifecycle shard when every node was removed and never added again', async () => {
-    await expect(largestLifecycleShard('removed')).resolves.toEqual({ bytes: 6_125, nodes: 50, items: 855 });
+    await expect(largestLifecycleShard('removed')).resolves.toEqual({ bytes: 6_175, nodes: 50, items: 905 });
   });
 
   it('pins the largest logical meta shard of the same live graph', async () => {
@@ -132,7 +132,7 @@ describe('node lifecycle shard ceiling', () => {
   /*
    * Invariant: a lifecycle shard is admitted up to the item limit and refused one record past
    * it, before it is written. One record fills the injected item limit. At production scale,
-   * a shard of 117,646 records leaves 13 items of slack (#1341). The production limit at full scale, the 18,411,322-byte shard,
+   * a shard of 111,110 records leaves 15 items of slack (#1341). The production limit at full scale
    * runs in the scale-verification lane (test/scale/IndexShardNodeLifecycleCeiling.scale.test.ts).
    */
   const RECORDS = 1;
@@ -150,7 +150,7 @@ describe('node lifecycle shard ceiling', () => {
     });
   });
 
-  // The full-scale witness leaves 13 items of slack under its limit; here the limit is exact,
+  // The full-scale witness leaves 15 items of slack under its limit; here the limit is exact,
   // so one item short of the shard refuses it.
   it('refuses the same shard at an item limit one item short of it', async () => {
     await expect(lifecycleShardSizes(removedNodesInOneShard(RECORDS), MAX_ITEMS - 1)).rejects.toMatchObject({
@@ -169,11 +169,15 @@ describe('node lifecycle tombstones at 10,000 removed nodes', () => {
     ]));
   }
 
-  it('keeps the receipt bytes of the live graph: no removed node dot reaches the receipt', async () => {
+  it('adds one dot for each writer to the receipt of the live graph, however many nodes were removed', async () => {
     const live = await encoded(NodeLifecycleIndexBuilder.fromState(build('once')).yieldShards());
     const removed = await encoded(NodeLifecycleIndexBuilder.fromState(build('removed')).yieldShards());
 
-    expect(removed.get(NODE_LIFECYCLE_RECEIPT_PATH)).toEqual(live.get(NODE_LIFECYCLE_RECEIPT_PATH));
+    const receiptOf = (members: ReadonlyMap<string, Uint8Array>) =>
+      codec.decode<{ tombstonedDotLimits: string[] }>(members.get(NODE_LIFECYCLE_RECEIPT_PATH) ?? new Uint8Array());
+
+    expect(receiptOf(live).tombstonedDotLimits).toEqual([]);
+    expect(receiptOf(removed)).toEqual({ ...receiptOf(live), tombstonedDotLimits: [`w:${String(NODES)}`] });
   });
 
   it('lists each removed node dot in that node record and nowhere else', async () => {

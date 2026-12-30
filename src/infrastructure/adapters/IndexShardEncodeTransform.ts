@@ -5,10 +5,7 @@ import { LabelShard } from '../../domain/artifacts/LabelShard.ts';
 import { PropertyShard } from '../../domain/artifacts/PropertyShard.ts';
 import { ReceiptShard } from '../../domain/artifacts/ReceiptShard.ts';
 import { NodeLifecycleReceipt } from '../../domain/artifacts/NodeLifecycleReceipt.ts';
-import {
-  NODE_LIFECYCLE_SHARD_SCHEMA_VERSION,
-  NodeLifecycleShard,
-} from '../../domain/artifacts/NodeLifecycleShard.ts';
+import { NodeLifecycleShard } from '../../domain/artifacts/NodeLifecycleShard.ts';
 import {
   NODE_LIFECYCLE_RECEIPT_PATH,
   nodeLifecycleShardPathForKey,
@@ -148,15 +145,16 @@ function propertyShardPayload(
 /**
  * The receipt payload. A receipt is written only under the schema that this
  * runtime writes. A receipt of an earlier schema can be decoded, but writing
- * it would mark a root whose shards carry schema-3 records as schema 2.
+ * it would mark a root whose shards carry current records as an earlier one.
  */
 function nodeLifecycleReceiptPayload(receipt: NodeLifecycleReceipt): {
   readonly schemaVersion: number;
   readonly nodeCount: number;
   readonly shardCount: number;
   readonly floatingTombstones: readonly string[];
+  readonly tombstonedDotLimits: readonly string[];
 } {
-  if (receipt.schemaVersion !== NODE_LIFECYCLE_SHARD_SCHEMA_VERSION) {
+  if (receipt.tombstonedDotLimits === null) {
     throw new WarpError(
       `Unsupported node lifecycle receipt schema version for writing: ${String(receipt.schemaVersion)}`,
       'E_INDEX_SHARD_SCHEMA',
@@ -168,6 +166,7 @@ function nodeLifecycleReceiptPayload(receipt: NodeLifecycleReceipt): {
     nodeCount: receipt.nodeCount,
     shardCount: receipt.shardCount,
     floatingTombstones: receipt.floatingTombstones,
+    tombstonedDotLimits: receipt.tombstonedDotLimits.dots,
   };
 }
 

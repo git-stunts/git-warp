@@ -4,12 +4,19 @@ import { NodeLifecycleRecord } from './NodeLifecycleRecord.ts';
 
 /**
  * The node lifecycle shard and receipt schema that this runtime writes. Its
- * records carry the tombstoned dots that the node's entry holds (#1119).
+ * records carry the tombstoned dots that the node's entry holds (#1119) and
+ * the dots that keep the node live (#1648), and its receipt carries the tombstoned dot limits of each writer (#1648).
  */
-export const NODE_LIFECYCLE_SHARD_SCHEMA_VERSION = 3;
+export const NODE_LIFECYCLE_SHARD_SCHEMA_VERSION = 4;
 
 /**
- * The earlier schema, read but no longer written. Its records carry no
+ * An earlier schema, read but no longer written: its records have no live
+ * dots, and its receipt has no tombstoned dot limits. No release wrote it.
+ */
+export const NODE_LIFECYCLE_SHARD_SCHEMA_WITHOUT_DOT_LIMITS = 3;
+
+/**
+ * The earliest schema, read but no longer written. Its records carry no
  * tombstoned dots: its writers never reserved a dot under a node, so a
  * tombstone whose add a checkpoint did not hold was always one that no
  * entry held, and its receipt lists those.
@@ -19,6 +26,7 @@ export const NODE_LIFECYCLE_SHARD_SCHEMA_WITHOUT_TOMBSTONED_DOTS = 2;
 /** The node lifecycle shard and receipt schemas that this runtime reads. */
 export const READABLE_NODE_LIFECYCLE_SCHEMA_VERSIONS: ReadonlySet<number> = new Set([
   NODE_LIFECYCLE_SHARD_SCHEMA_VERSION,
+  NODE_LIFECYCLE_SHARD_SCHEMA_WITHOUT_DOT_LIMITS,
   NODE_LIFECYCLE_SHARD_SCHEMA_WITHOUT_TOMBSTONED_DOTS,
 ]);
 

@@ -2,9 +2,10 @@
  * Builds the node lifecycle shard family of a checkpoint index root.
  *
  * One `life_XX.cbor` shard per index shard key holds a NodeLifecycleRecord
- * for every node with a lifecycle record, a register that is not stale, or a
- * tombstoned dot that its entry holds. One `life_receipt.cbor` marks the root
- * as carrying the family and lists the node tombstones that no entry holds.
+ * for every live node, and for every other node with a lifecycle record, a
+ * register that is not stale, or a tombstoned dot that its entry holds. One `life_receipt.cbor` marks the root
+ * as carrying the family, lists the node tombstones that no entry holds, and
+ * gives the highest counter of each writer among the ones that an entry holds.
  * Every tombstoned dot is thus listed once, with the node that holds it or,
  * when no node does, in the receipt.
  *
@@ -15,6 +16,8 @@ import type { IndexShard } from '../../artifacts/IndexShard.ts';
 import { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
 import { NodeLifecycleShard } from '../../artifacts/NodeLifecycleShard.ts';
+import NodeLiveDots from '../../artifacts/NodeLiveDots.ts';
+import TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
 import { EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
@@ -31,13 +34,16 @@ type NodeRegisterBucket = Readonly<{
 export default class NodeLifecycleIndexBuilder {
   private readonly _recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>;
   private readonly _floatingTombstones: readonly string[];
+  private readonly _tombstonedDotLimits: TombstonedDotLimits;
 
   private constructor(
     recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>,
     floatingTombstones: readonly string[],
+    tombstonedDotLimits: TombstonedDotLimits,
   ) {
     this._recordsByShard = recordsByShard;
     this._floatingTombstones = Object.freeze([...floatingTombstones]);
+    this._tombstonedDotLimits = tombstonedDotLimits;
     Object.freeze(this);
   }
 
@@ -45,12 +51,14 @@ export default class NodeLifecycleIndexBuilder {
     const nodesByShard = new Map<string, Map<string, NodeRegisterBucket>>();
     const bucketOf = (nodeId: string): NodeRegisterBucket => ensureNodeBucket(nodesByShard, nodeId);
     const heldTombstones = heldTombstonedDots(state);
-    for (const nodeId of [...lifecycleNodeIds(state), ...heldTombstones.keys()]) {
+    for (const nodeId of [...lifecycleNodeIds(state), ...heldTombstones.keys(), ...state.nodeAlive.elements()]) {
       bucketOf(nodeId);
     }
     recordNonStaleRegisters(state, bucketOf);
     return new NodeLifecycleIndexBuilder(
-      NodeLifecycleIndexBuilder.captureRecords(state, nodesByShard, heldTombstones), floatingNodeTombstones(state),
+      NodeLifecycleIndexBuilder.captureRecords(state, nodesByShard, heldTombstones),
+      floatingNodeTombstones(state),
+      TombstonedDotLimits.of([...heldTombstones.values()].flat()),
     );
   }
 
@@ -72,6 +80,7 @@ export default class NodeLifecycleIndexBuilder {
               .sort(([left], [right]) => compareStrings(left, right)),
             clearedRegisters: [...bucket.cleared].sort(compareStrings),
             tombstonedDots: heldTombstones.get(nodeId) ?? [],
+            liveDots: NodeLiveDots.of(state.nodeAlive.getDots(nodeId)),
           })),
       ));
     }
@@ -94,6 +103,7 @@ export default class NodeLifecycleIndexBuilder {
       nodeCount,
       shardCount: this._recordsByShard.size,
       floatingTombstones: this._floatingTombstones,
+      tombstonedDotLimits: this._tombstonedDotLimits,
     });
   }
 

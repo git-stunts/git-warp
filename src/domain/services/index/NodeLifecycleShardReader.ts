@@ -8,23 +8,29 @@
  * in ascending key order, and tombstoned dots in ascending order. Anything
  * else is a malformed shard.
  *
- * Payload, schema 3 (written):
+ * Payload, schema 4 (written):
+ *   { schemaVersion: 4, entries: [[nodeId, [birth, clear, [], [[key, event]...], [dot...], [liveDot...]]]...] }
+ * A record that leaves live dots out has one more field, `true` (see NodeLiveDots).
+ * Payload, schema 3 (read only; its records carry no live dots):
  *   { schemaVersion: 3, entries: [[nodeId, [birth, clear, [], [[key, event]...], [dot...]]]...] }
  * Payload, schema 2 (read only; its records carry no tombstoned dots):
  *   { schemaVersion: 2, entries: [[nodeId, [birth, clear, [], [[key, event]...]]]...] }
  * where each event is [lamport, writerId, patchSha, opIndex], birth and
- * clear are null when absent, and each dot is an encoded dot. The receipt
- * has the same keys under both schemas.
+ * clear are null when absent, and each dot is an encoded dot. The schema-4
+ * receipt also has `tombstonedDotLimits`, one encoded dot for each writer.
  *
  * @module domain/services/index/NodeLifecycleShardReader
  */
 
 import { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
+import NodeLiveDots from '../../artifacts/NodeLiveDots.ts';
 import {
   NODE_LIFECYCLE_SHARD_SCHEMA_VERSION,
+  NODE_LIFECYCLE_SHARD_SCHEMA_WITHOUT_TOMBSTONED_DOTS,
   READABLE_NODE_LIFECYCLE_SCHEMA_VERSIONS,
 } from '../../artifacts/NodeLifecycleShard.ts';
+import TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
 import IndexError from '../../errors/IndexError.ts';
 import WarpError from '../../errors/WarpError.ts';
 import type CodecValue from '../../types/codec/CodecValue.ts';
@@ -39,9 +45,11 @@ export const NODE_LIFECYCLE_RECEIPT_PATH = 'life_receipt.cbor';
 const NODE_LIFECYCLE_PATH_PREFIX = 'life_';
 const NODE_LIFECYCLE_SHARD_PATH = /^life_[0-9a-f]{2}\.cbor$/u;
 const ENVELOPE_KEYS = 'entries,schemaVersion';
-const RECEIPT_KEYS = 'floatingTombstones,nodeCount,schemaVersion,shardCount';
+const RECEIPT_KEYS = 'floatingTombstones,nodeCount,schemaVersion,shardCount,tombstonedDotLimits';
+const RECEIPT_KEYS_WITHOUT_DOT_LIMITS = 'floatingTombstones,nodeCount,schemaVersion,shardCount';
 const PAIR_FIELDS = 2;
-const RECORD_FIELDS = 5;
+const RECORD_FIELDS = 6;
+const RECORD_FIELDS_WITHOUT_LIVE_DOTS = 5;
 const RECORD_FIELDS_WITHOUT_TOMBSTONED_DOTS = 4;
 const EVENT_FIELDS = 4;
 
@@ -93,15 +101,18 @@ export function decodeNodeLifecycleReceipt(
   memberPaths: readonly string[],
 ): NodeLifecycleReceipt {
   const path = NODE_LIFECYCLE_RECEIPT_PATH;
-  if (!isCodecRecord(decoded) || Object.keys(decoded).sort().join(',') !== RECEIPT_KEYS) {
+  if (!isCodecRecord(decoded)) {
     throw malformed(path, 'invalid receipt envelope');
   }
   const schemaVersion = requireReadableSchemaVersion(decoded['schemaVersion'], path, 'receipt');
+  const hasLimits = schemaVersion === NODE_LIFECYCLE_SHARD_SCHEMA_VERSION;
+  requireReceiptKeys(decoded, hasLimits ? RECEIPT_KEYS : RECEIPT_KEYS_WITHOUT_DOT_LIMITS);
   const receipt = validated(path, () => new NodeLifecycleReceipt({
     schemaVersion,
     nodeCount: requireNumber(decoded['nodeCount'], path),
     shardCount: requireNumber(decoded['shardCount'], path),
-    floatingTombstones: requireArray(decoded['floatingTombstones'], path).map((dot) => requireString(dot, path)),
+    floatingTombstones: requireDots(decoded['floatingTombstones'], path),
+    tombstonedDotLimits: hasLimits ? new TombstonedDotLimits(requireDots(decoded['tombstonedDotLimits'], path)) : null,
   }));
   const present = memberPaths.filter(isNodeLifecycleShardPath).length;
   if (present !== receipt.shardCount) {
@@ -111,6 +122,16 @@ export function decodeNodeLifecycleReceipt(
     );
   }
   return receipt;
+}
+
+function requireReceiptKeys(decoded: CodecRecord, keys: string): void {
+  if (Object.keys(decoded).sort().join(',') !== keys) {
+    throw malformed(NODE_LIFECYCLE_RECEIPT_PATH, 'invalid receipt envelope');
+  }
+}
+
+function requireDots(value: CodecValue | undefined, path: string): readonly string[] {
+  return requireArray(value, path).map((dot) => requireString(dot, path));
 }
 
 function requireEnvelope(
@@ -131,13 +152,20 @@ function requireReadableSchemaVersion(value: CodecValue | undefined, path: strin
   return value;
 }
 
-/** A schema-3 record has five fields; a schema-2 record has no tombstoned dots. */
+/** A schema-3 record has no live dots, and a schema-2 record has no tombstoned dots either. */
+function recordFieldCount(schemaVersion: number): number {
+  if (schemaVersion === NODE_LIFECYCLE_SHARD_SCHEMA_VERSION) {
+    return RECORD_FIELDS;
+  }
+  return schemaVersion === NODE_LIFECYCLE_SHARD_SCHEMA_WITHOUT_TOMBSTONED_DOTS
+    ? RECORD_FIELDS_WITHOUT_TOMBSTONED_DOTS
+    : RECORD_FIELDS_WITHOUT_LIVE_DOTS;
+}
+
 function decodeRecord(entry: CodecValue, path: string, schemaVersion: number): NodeLifecycleRecord {
   const [nodeId, fields] = requireTuple(entry, PAIR_FIELDS, path);
-  const fieldCount = schemaVersion === NODE_LIFECYCLE_SHARD_SCHEMA_VERSION
-    ? RECORD_FIELDS
-    : RECORD_FIELDS_WITHOUT_TOMBSTONED_DOTS;
-  const [birth, clear, pending, registers, dots] = requireTuple(fields, fieldCount, path);
+  const fieldCount = recordFieldCount(schemaVersion);
+  const { values: [birth, clear, pending, registers, dots, live], complete } = recordFields(fields, fieldCount, path);
   const decodedRegisters = requireArray(registers, path).map((register) => decodeRegister(register, path));
   return validated(path, () => new NodeLifecycleRecord({
     nodeId: requireString(nodeId, path),
@@ -146,10 +174,20 @@ function decodeRecord(entry: CodecValue, path: string, schemaVersion: number): N
     pendingRemoves: requireArray(pending, path).map((removal) => decodeEvent(removal, path)),
     registers: decodedRegisters.map(({ key, event }) => [key, event]),
     clearedRegisters: decodedRegisters.filter(({ cleared }) => cleared).map(({ key }) => key),
-    tombstonedDots: fieldCount === RECORD_FIELDS
-      ? requireArray(dots, path).map((dot) => requireString(dot, path))
-      : [],
+    tombstonedDots: fieldCount === RECORD_FIELDS_WITHOUT_TOMBSTONED_DOTS ? [] : requireDots(dots, path),
+    liveDots: fieldCount === RECORD_FIELDS ? new NodeLiveDots({ dots: requireDots(live, path), complete }) : null,
   }));
+}
+
+/** The fields of a record. Only a record with live dots can have the marker that some are left out. */
+function recordFields(
+  value: CodecValue | undefined,
+  count: number,
+  path: string,
+): { readonly values: readonly CodecValue[]; readonly complete: boolean } {
+  const fields = requireArray(value, path);
+  const marked = count === RECORD_FIELDS && fields.length === RECORD_FIELDS + 1 && fields[RECORD_FIELDS] === true;
+  return { values: marked ? fields : requireTuple(fields, count, path), complete: !marked };
 }
 
 function decodeRegister(

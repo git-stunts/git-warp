@@ -21,6 +21,8 @@ type OlderDescriptor = Readonly<{ schemaVersion: number; hasAdmissionEpoch: bool
 const SCHEMA_5: OlderDescriptor = { schemaVersion: 5, hasAdmissionEpoch: false };
 /** An unreleased v21 build wrote schema 7 with the current epoch (#1120). */
 const SCHEMA_7: OlderDescriptor = { schemaVersion: 7, hasAdmissionEpoch: true };
+/** An unreleased v21 build wrote schema 8, without tombstoned dot limits (#1648). */
+const SCHEMA_8: OlderDescriptor = { schemaVersion: 8, hasAdmissionEpoch: true };
 const DESCRIPTOR_PATH = 'meta/descriptor';
 const REPLAY_BASIS_MEMBER = 'roots/replay-basis';
 const REPLAY_BASIS_ASSET = 'state.cbor';
@@ -182,7 +184,7 @@ describe('API: checkpoint written under an earlier descriptor schema', () => {
     await repo?.cleanup();
   });
 
-  it.each([SCHEMA_5, SCHEMA_7])('refuses schema $schemaVersion state until explicit repair replays the lifecycle history', async (older) => {
+  it.each([SCHEMA_5, SCHEMA_7, SCHEMA_8])('refuses schema $schemaVersion state until explicit repair replays the lifecycle history', async (older) => {
     if (repo === null) {
       throw new Error('Test repository is not initialized');
     }
