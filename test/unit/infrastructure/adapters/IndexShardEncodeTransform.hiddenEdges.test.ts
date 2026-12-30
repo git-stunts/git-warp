@@ -121,6 +121,7 @@ describe('hidden edge shards (#1663)', () => {
     expect(new HiddenEdgeShard({ shardKey: 'aa', records: [record('a'), record('b')] }).records).toHaveLength(2);
     expect(() => new HiddenEdgeShard({ shardKey: 'aa', records: [record('b'), record('a')] })).toThrow(invalid);
     expect(() => new HiddenEdgeShard({ shardKey: 'aa', records: [record('a'), record('a')] })).toThrow(invalid);
+    expect(() => Reflect.construct(HiddenEdgeShard, [{ shardKey: 'aa', records: [{ nodeId: 'a', edges: null }] }])).toThrow(invalid);
   });
 
   it('refuses a receipt whose hidden edge count is not a count', () => {

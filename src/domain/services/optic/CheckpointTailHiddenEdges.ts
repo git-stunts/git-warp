@@ -3,17 +3,16 @@ import QueryError from '../../errors/QueryError.ts';
 import type { KnownHiddenEdges } from './CheckpointShardFactReader.ts';
 import type CheckpointShardFactReader from './CheckpointShardFactReader.ts';
 import type { CheckpointTailIndexBasis } from './CheckpointTailBasisLoader.ts';
-import CheckpointTailNodeScan from './CheckpointTailNodeScan.ts';
+import type CheckpointTailNodeDots from './CheckpointTailNodeDots.ts';
 import type { OpticReadFailureCauseValue } from './OpticReadFailureCause.ts';
 import type { ReadIdentityIndexShard } from './ReadIdentity.ts';
-import type { TailWitnessScan } from './CheckpointTailWitnessScan.ts';
 
 type HiddenEdgeRequest = Readonly<{
   graphName: string;
   basis: CheckpointTailIndexBasis;
   shardReader: CheckpointShardFactReader;
-  /** The tail patches that add a node or remove a node dot. */
-  tail: TailWitnessScan;
+  /** The node dots that the tail adds and removes. */
+  tailDots: CheckpointTailNodeDots;
 }>;
 
 type HiddenEdgeEvidence = Readonly<{ known: KnownHiddenEdges | null; shards: readonly ReadIdentityIndexShard[] }>;
@@ -49,7 +48,7 @@ export default class CheckpointTailHiddenEdges {
   }
 
   static async read(request: HiddenEdgeRequest): Promise<CheckpointTailHiddenEdges> {
-    const addedNodes = CheckpointTailNodeScan.addedNodes(request.tail.entries);
+    const addedNodes = request.tailDots.addedNodes();
     const added = addedNodes.size === 0
       ? NOTHING_ADDED
       : await request.shardReader.readHiddenEdges(request.basis, addedNodes);

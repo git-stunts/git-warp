@@ -2,9 +2,8 @@ import QueryError from '../../errors/QueryError.ts';
 import type { CheckpointNodeLifecycleRecord } from './CheckpointShardFactReader.ts';
 import type CheckpointShardFactReader from './CheckpointShardFactReader.ts';
 import type { CheckpointTailIndexBasis } from './CheckpointTailBasisLoader.ts';
-import CheckpointTailNodeScan from './CheckpointTailNodeScan.ts';
+import type CheckpointTailNodeDots from './CheckpointTailNodeDots.ts';
 import type { ReadIdentityIndexShard } from './ReadIdentity.ts';
-import type { TailWitnessScan } from './CheckpointTailWitnessScan.ts';
 
 type WitnessedLifecycle = Extract<CheckpointNodeLifecycleRecord, { kind: 'witnessed' }>;
 
@@ -12,8 +11,8 @@ type EndpointRequest = Readonly<{
   basis: CheckpointTailIndexBasis;
   /** The nodes that a page's edges join. Each one is live at the checkpoint. */
   endpoints: ReadonlySet<string>;
-  /** The tail patches that add a node or remove a node dot. */
-  tail: TailWitnessScan;
+  /** The node dots that the tail adds and removes. */
+  tailDots: CheckpointTailNodeDots;
 }>;
 
 /**
@@ -26,8 +25,9 @@ type EndpointRequest = Readonly<{
  * remove them, so the tail can hide an edge without an edge operation.
  *
  * Without a node remove in the tail the endpoints stay live, and nothing is
- * read. Otherwise the lifecycle record of each endpoint must
- * list a live dot that the tail did not remove (#1648). When the read finds none, it refuses.
+ * read. Otherwise the lifecycle record of each endpoint must list a
+ * live dot that the tail did not remove (#1648). When the read finds none, it
+ * refuses.
  */
 export default class CheckpointTailEndpointLiveness {
   readonly #graphName: string;
@@ -40,13 +40,13 @@ export default class CheckpointTailEndpointLiveness {
   }
 
   /** The shards that show the endpoints live. Throws when one endpoint is not shown live. */
-  async requireLive({ basis, endpoints, tail }: EndpointRequest): Promise<readonly ReadIdentityIndexShard[]> {
-    if (CheckpointTailNodeScan.removedDots(tail.entries).size === 0) {
+  async requireLive({ basis, endpoints, tailDots }: EndpointRequest): Promise<readonly ReadIdentityIndexShard[]> {
+    if (!tailDots.removesDots()) {
       return [];
     }
     const shards: ReadIdentityIndexShard[] = [];
     for (const [nodeId, lifecycle] of await this.#shardReader.readNodeLifecycles(basis, endpoints)) {
-      if (lifecycle.kind === 'unwitnessed' || !staysLive(nodeId, lifecycle, tail)) {
+      if (lifecycle.kind === 'unwitnessed' || !staysLive(nodeId, lifecycle, tailDots)) {
         this.#refuse();
       }
       shards.push(...this.#shardReader.nodeLifecycleShardIdentities(basis, nodeId));
@@ -62,8 +62,8 @@ export default class CheckpointTailEndpointLiveness {
   }
 }
 
-function staysLive(nodeId: string, lifecycle: WitnessedLifecycle, tail: TailWitnessScan): boolean {
-  return CheckpointTailNodeScan.scan(tail.entries, nodeId).livenessAfter({
+function staysLive(nodeId: string, lifecycle: WitnessedLifecycle, tailDots: CheckpointTailNodeDots): boolean {
+  return tailDots.livenessOf(nodeId, {
     alive: true,
     tombstones: lifecycle.floatingTombstones,
     dotLimits: lifecycle.tombstonedDotLimits,

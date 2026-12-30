@@ -2,7 +2,7 @@ import { Dot } from '../crdt/Dot.ts';
 import WarpError from '../errors/WarpError.ts';
 import { EventId } from '../utils/EventId.ts';
 import LegacyEventId from '../utils/LegacyEventId.ts';
-import type NodeLiveDots from './NodeLiveDots.ts';
+import NodeLiveDots from './NodeLiveDots.ts';
 
 /**
  * One node's lifecycle records at a checkpoint, with the EventId of every
@@ -126,7 +126,13 @@ function requireTombstonedDots(dots: readonly string[]): readonly string[] {
 
 /** A tombstoned dot is never live. */
 function requireLiveDots(liveDots: NodeLiveDots | null, tombstonedDots: readonly string[]): NodeLiveDots | null {
-  if (liveDots !== null && tombstonedDots.some((dot) => liveDots.dots.includes(dot))) {
+  if (liveDots === null) {
+    return null;
+  }
+  if (!(liveDots instanceof NodeLiveDots)) {
+    throw recordError('liveDots must be a NodeLiveDots or null');
+  }
+  if (tombstonedDots.some((dot) => liveDots.dots.includes(dot))) {
     throw recordError('liveDots must not hold a tombstoned dot');
   }
   return liveDots;

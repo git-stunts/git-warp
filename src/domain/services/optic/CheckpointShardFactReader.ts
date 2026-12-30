@@ -180,8 +180,8 @@ export default class CheckpointShardFactReader {
     basis: CheckpointTailIndexBasis,
     nodeId: string,
   ): Promise<CheckpointNodeLifecycleRecord> {
-    const lifecycles = await this.readNodeLifecycles(basis, [nodeId]);
-    return lifecycles.get(nodeId) ?? UNWITNESSED_NODE_LIFECYCLE;
+    const lifecycleOf = await this._nodeLifecycleReader(basis);
+    return await lifecycleOf(nodeId);
   }
 
   /** The lifecycle records of several nodes. Each shard is read once. */
@@ -189,20 +189,33 @@ export default class CheckpointShardFactReader {
     basis: CheckpointTailIndexBasis,
     nodeIds: Iterable<string>,
   ): Promise<ReadonlyMap<string, CheckpointNodeLifecycleRecord>> {
+    const lifecycleOf = await this._nodeLifecycleReader(basis);
+    const lifecycles = new Map<string, CheckpointNodeLifecycleRecord>();
+    for (const nodeId of nodeIds) {
+      lifecycles.set(nodeId, await lifecycleOf(nodeId));
+    }
+    return lifecycles;
+  }
+
+  /** Reads the receipt once, and each shard once, for all the nodes that the caller asks for. */
+  private async _nodeLifecycleReader(
+    basis: CheckpointTailIndexBasis,
+  ): Promise<(nodeId: string) => Promise<CheckpointNodeLifecycleRecord>> {
     const receiptToken = basis.manifest.livenessRoots.get(NODE_LIFECYCLE_RECEIPT_PATH);
     if (receiptToken === undefined) {
-      return new Map([...nodeIds].map((nodeId) => [nodeId, UNWITNESSED_NODE_LIFECYCLE]));
+      return async () => await Promise.resolve(UNWITNESSED_NODE_LIFECYCLE);
     }
     const receipt = await this._requireNodeLifecycleReceipt(basis, receiptToken);
     const shards = new Map<string, ReadonlyMap<string, NodeLifecycleRecord>>();
-    const lifecycles = new Map<string, CheckpointNodeLifecycleRecord>();
-    for (const nodeId of nodeIds) {
+    return async (nodeId) => {
       const path = nodeLifecycleShardPath(nodeId);
-      const shard = shards.get(path) ?? await this._nodeLifecycleShardAt(basis, path);
-      shards.set(path, shard);
-      lifecycles.set(nodeId, witnessedLifecycle(receipt, shard.get(nodeId) ?? null));
-    }
-    return lifecycles;
+      let shard = shards.get(path);
+      if (shard === undefined) {
+        shard = await this._nodeLifecycleShardAt(basis, path);
+        shards.set(path, shard);
+      }
+      return witnessedLifecycle(receipt, shard.get(nodeId) ?? null);
+    };
   }
 
   /**

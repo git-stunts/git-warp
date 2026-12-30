@@ -18,6 +18,7 @@ import { getDefaultRuntimeHostNodePorts } from '../../../src/application/Runtime
 import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import { openDefaultGitPlumbing } from '../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import type { PropValue } from '../../../src/domain/types/PropValue.ts';
 import { withGitStorageHost } from '../../helpers/GitStorageJournalFixture.ts';
 
 const FIXTURE = resolve(import.meta.dirname, '../../fixtures/v20-reader');
@@ -28,8 +29,16 @@ function git(at: string, args: readonly string[]): string {
   return execFileSync('git', [...args], { cwd: at, encoding: 'utf8' }).trim();
 }
 
+type V20Result =
+  | Readonly<{ outcome: string }>
+  | Readonly<{ repaired: boolean }>
+  | Readonly<{ error: string }>
+  | Readonly<{ status: string; reason: string | null; values: readonly string[] }>;
+type NodeReading = Readonly<{ kind: string; alive: boolean; title: PropValue | null }>;
+type Basis = Awaited<ReturnType<ReturnType<GitCasRepositoryAdapter['createMigrationStorageServices']>['checkpoints']['loadBasis']>>;
+
 /** Runs one operation of the released v20 package in its own process. */
-function v20(args: readonly string[]): object {
+function v20(args: readonly string[]): V20Result {
   return JSON.parse(execFileSync(process.execPath, [join(FIXTURE, 'V20Reader.mjs'), ...args], { cwd: FIXTURE, encoding: 'utf8' }));
 }
 
@@ -53,9 +62,9 @@ async function v20Repository(): Promise<string> {
   return at;
 }
 
-async function reads(at: string, nodes: readonly string[]): Promise<object> {
+async function reads(at: string, nodes: readonly string[]): Promise<Readonly<Record<string, NodeReading>>> {
   return await withGitStorageHost(at, 'reader', async (host) => {
-    const seen: Record<string, object> = {};
+    const seen: Record<string, NodeReading> = {};
     for (const node of nodes) {
       const { alive, readIdentity } = await host.worldline().optic().node(node).read();
       const title = await host.worldline().optic().node(node).prop('title').read();
@@ -66,7 +75,7 @@ async function reads(at: string, nodes: readonly string[]): Promise<object> {
 }
 
 /** Loads the checkpoint head as a basis with the services of the migration, which have no substrate gate. */
-async function loadCheckpointBasis(at: string): Promise<object> {
+async function loadCheckpointBasis(at: string): Promise<Basis> {
   const { codec, crypto, commitMessageCodec, clock } = getDefaultRuntimeHostNodePorts();
   const plumbing = await openDefaultGitPlumbing(at);
   const history = new GitTimelineHistoryAdapter({ plumbing });

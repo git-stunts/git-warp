@@ -48,7 +48,9 @@ async function linkInOrder(chains: MemoryConeFeed['chains'], writers: readonly s
   const feed = new MemoryConeFeed(LANE);
   const cone = ConeLaneBasis.ofLane({ store: new InMemoryConeRecordStore(), feed, lane: LANE });
   for (const writer of writers) {
-    feed.chains.set(writer, chains.get(writer) as PatchEntry[]);
+    const chain = chains.get(writer);
+    if (chain === undefined) { throw new Error(`expected a chain of ${writer}`); }
+    feed.chains.set(writer, chain);
     await cone.advance();
   }
   expect(feed.ranges.map((range) => range.writerId)).toEqual(writers);

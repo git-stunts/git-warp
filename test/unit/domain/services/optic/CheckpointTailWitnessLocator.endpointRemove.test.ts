@@ -20,7 +20,9 @@ import {
   stepsOf,
   tailNeighborhood,
   tailWalk,
+  type HarnessEdges,
   type HarnessPatch,
+  type HarnessWalk,
 } from '../../../../helpers/CheckpointTailLifecycleHarness.ts';
 
 const REFUSED = { kind: 'refused', reason: 'tail-node-remove-needs-raw-liveness-witnesses' };
@@ -39,7 +41,9 @@ const CHECKPOINT = [
   patch('A', 3, edge('n', 'm', 4), edge('m', 'far', 5)),
 ];
 
-async function reads(tail: readonly HarnessPatch[], checkpoint: readonly HarnessPatch[] = CHECKPOINT): Promise<object> {
+type Reads = Readonly<{ out: HarnessEdges; in: HarnessEdges; walk: HarnessWalk }>;
+
+async function reads(tail: readonly HarnessPatch[], checkpoint: readonly HarnessPatch[] = CHECKPOINT): Promise<Reads> {
   const scenario = { checkpoint, tail };
   return {
     out: await tailNeighborhood(scenario, 'out'),
