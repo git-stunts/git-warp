@@ -5,7 +5,10 @@ import type { CodeToken } from './SourceCode.ts';
 import type SourceRange from './SourceRange.ts';
 
 export type CoveredStatement = { readonly range: SourceRange; readonly hits: number };
-/** One arm of a branch. `range` is null for an arm without code of its own, such as a missing `else`. */
+/**
+ * One arm of a branch. `range` is null for an arm without code of its own, such as a missing `else`.
+ * Only such an arm can have `hits` below zero; it counts as not run.
+ */
 export type CoveredArm = { readonly range: SourceRange | null; readonly hits: number };
 export type CoveredBranch = { readonly type: string; readonly range: SourceRange; readonly arms: readonly CoveredArm[] };
 
@@ -53,6 +56,7 @@ function lineOf(number: number, hits: readonly number[], arms: readonly CoveredA
     hits: hits.length === 0 ? Math.max(...arms.map((arm) => arm.hits)) : Math.min(...hits),
     coveredBranches: arms.filter((arm) => arm.hits > 0).length,
     totalBranches: arms.length,
+    undercounted: arms.some((arm) => arm.hits < 0),
   });
 }
 
