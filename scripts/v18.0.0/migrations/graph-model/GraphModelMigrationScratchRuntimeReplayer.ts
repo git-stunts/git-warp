@@ -2,7 +2,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-
 import GraphModelMigrationRuntimeReplayRequest
   from '../../../../src/domain/migrations/GraphModelMigrationRuntimeReplayRequest.ts';
 import {
@@ -234,7 +233,6 @@ function sortedOperations(
     .filter((operation) => operation.kind === kind)
     .sort((left, right) => compareStrings(left.targetKey, right.targetKey)));
 }
-
 
 export function isGraphModelMigrationContentMetadataProperty(propertyKey: string): boolean {
   return propertyKey === CONTENT_MIME_PROPERTY_KEY || propertyKey === CONTENT_SIZE_PROPERTY_KEY;
