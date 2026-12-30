@@ -74,6 +74,118 @@ describe('TeeBuffer source pulls', () => {
 
     expect(await retired.next()).toEqual({ value: undefined, done: true });
   });
+
+  it.each([null, undefined])('raises the source failure %s at each read of both branches', async (reason) => {
+    const source = new ManualSource();
+    const buffer = new TeeBuffer(source);
+    const left = new TeeBranch(buffer);
+    const right = new TeeBranch(buffer);
+
+    const waiting = [left.next(), right.next()];
+    source.pulls[0]?.reject(reason);
+
+    const rejected = { status: 'rejected', reason };
+    expect(await Promise.allSettled(waiting)).toEqual([rejected, rejected]);
+    expect(await Promise.allSettled([left.next(), right.next()])).toEqual([rejected, rejected]);
+    expect(source.pulls).toHaveLength(1);
+  });
+
+  it('raises the failure of a source that throws from next()', async () => {
+    const failure = new Error('next() threw');
+    const source: AsyncIterable<string> = {
+      [Symbol.asyncIterator]: () => ({ next: () => { throw failure; } }),
+    };
+
+    await expect(new TeeBranch(new TeeBuffer(source)).next()).rejects.toBe(failure);
+  });
+
+  it('does not close a source that failed', async () => {
+    let closed = 0;
+    const source: AsyncIterable<string> = {
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.reject(new Error('source failed')),
+        return: async () => {
+          closed++;
+          return { value: undefined, done: true };
+        },
+      }),
+    };
+    const failed = new TeeBranch(new TeeBuffer(source));
+    const unread = new TeeBranch(new TeeBuffer(source));
+
+    await expect(failed.next()).rejects.toThrow('source failed');
+    await failed.return();
+    expect(closed).toBe(0);
+
+    await unread.return();
+    expect(closed).toBe(1);
+  });
+
+  it('delivers an undefined item to both branches', async () => {
+    const buffer = new TeeBuffer(WarpStream.of(undefined, 'b'));
+    const left = new TeeBranch(buffer);
+    const right = new TeeBranch(buffer);
+
+    const expected = [{ value: undefined, done: false }, { value: 'b', done: false }, { value: undefined, done: true }];
+    expect([await left.next(), await left.next(), await left.next()]).toEqual(expected);
+    expect([await right.next(), await right.next(), await right.next()]).toEqual(expected);
+  });
+});
+
+/** Lets microtasks run. The await of the call itself is the first one. */
+async function microtasks(count: number): Promise<void> {
+  for (let turn = 1; turn < count; turn++) {
+    await Promise.resolve();
+  }
+}
+
+describe('TeeBuffer call order of staggered reads', () => {
+  const GAPS = [1, 2, 3, 4, 5, 6, 7];
+
+  it.each(GAPS)('gives the first item to the first of two reads of one branch, %i microtasks apart', async (gap) => {
+    const branch = new TeeBranch(new TeeBuffer(WarpStream.of('a', 'b')));
+
+    const first = branch.next();
+    await microtasks(gap);
+    const second = branch.next();
+
+    expect(await Promise.all([first, second])).toEqual([{ value: 'a', done: false }, { value: 'b', done: false }]);
+  });
+
+  it.each(GAPS)('answers a chain of reads on both branches in call order, %i microtasks apart', async (gap) => {
+    const buffer = new TeeBuffer(WarpStream.of(1, 2, 3, 4));
+    const left = new TeeBranch(buffer);
+    const right = new TeeBranch(buffer);
+    const leftReads: Promise<IteratorResult<number>>[] = [];
+    const rightReads: Promise<IteratorResult<number>>[] = [];
+
+    for (let read = 0; read < 5; read++) {
+      leftReads.push(left.next());
+      await microtasks(gap);
+      rightReads.push(right.next());
+    }
+
+    const expected = [...[1, 2, 3, 4].map((value) => ({ value, done: false })), { value: undefined, done: true }];
+    expect(await Promise.all(leftReads)).toEqual(expected);
+    expect(await Promise.all(rightReads)).toEqual(expected);
+  });
+
+  it('retires a branch at once while its reads wait, and answers the other branch', async () => {
+    const source = new ManualSource();
+    const buffer = new TeeBuffer(source);
+    const stopped = new TeeBranch(buffer);
+    const active = new TeeBranch(buffer);
+
+    const abandoned = [stopped.next(), stopped.next()];
+    const kept = active.next();
+    const done = { value: undefined, done: true };
+
+    expect(await stopped.return()).toEqual(done);
+    expect(await Promise.all(abandoned)).toEqual([done, done]);
+    source.pulls[0]?.resolve({ value: 'a', done: false });
+    expect(await kept).toEqual({ value: 'a', done: false });
+    expect([source.pulls.length, buffer.size]).toEqual([1, 0]);
+  });
 });
 
 describe('TeeBuffer ownership', () => {

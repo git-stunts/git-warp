@@ -1,5 +1,8 @@
 import type TeeBuffer from './TeeBuffer.ts';
 
+/** Settles one `next()` call. A rejected promise passes on its original failure. */
+type TeeRead<T> = (outcome: IteratorResult<T> | Promise<IteratorResult<T>>) => void;
+
 /**
  * One reading position over a shared TeeBuffer.
  *
@@ -9,6 +12,8 @@ import type TeeBuffer from './TeeBuffer.ts';
 export default class TeeBranch<T> implements AsyncIterableIterator<T> {
   private readonly _buffer: TeeBuffer<T>;
   private _position = 0;
+  /** Reads that have no answer yet, in call order. */
+  private readonly _reads: TeeRead<T>[] = [];
 
   constructor(buffer: TeeBuffer<T>) {
     this._buffer = buffer;
@@ -20,9 +25,24 @@ export default class TeeBranch<T> implements AsyncIterableIterator<T> {
     return this._position;
   }
 
+  /** The read that gets the next answer. */
+  get oldestRead(): TeeRead<T> | undefined {
+    return this._reads[0];
+  }
+
   /** Moves this branch past the item it just read. */
   advance(): void {
     this._position++;
+  }
+
+  /** Puts a read behind the reads that already wait. */
+  wait(read: TeeRead<T>): void {
+    this._reads.push(read);
+  }
+
+  /** Removes the oldest read, which now has its answer. */
+  finishRead(): void {
+    this._reads.shift();
   }
 
   async next(): Promise<IteratorResult<T>> {

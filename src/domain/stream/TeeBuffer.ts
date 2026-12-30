@@ -6,17 +6,22 @@ import type TeeBranch from './TeeBranch.ts';
  * The buffer holds an item only while an active branch has still to read it.
  * It owns the source iterator, and closes it when the last branch retires
  * before the source ended.
+ *
+ * A read that finds no item waits on its branch. The buffer answers the waiting
+ * reads in call order, in the same step that stores an item, so a later read
+ * never takes the item of an earlier one.
  */
 export default class TeeBuffer<T> {
   private readonly _iterator: AsyncIterator<T>;
   private readonly _active = new Set<TeeBranch<T>>();
-  private readonly _items: T[] = [];
+  /** Stored as results, so that an `undefined` item differs from no item. */
+  private readonly _items: IteratorYieldResult<T>[] = [];
   /** Absolute index of the first buffered item. */
   private _offset = 0;
   private _finished = false;
-  private _error: Error | null = null;
-  /** The pull in flight, shared by the branches that wait for it. */
-  private _pull: Promise<void> | null = null;
+  /** The pull that the source rejected. It keeps the original failure value. */
+  private _failedPull: Promise<IteratorResult<T>> | null = null;
+  private _pulling = false;
 
   constructor(source: AsyncIterable<T>) {
     this._iterator = source[Symbol.asyncIterator]();
@@ -33,35 +38,20 @@ export default class TeeBuffer<T> {
   }
 
   /** Reads the next item for a branch, and pulls the source when needed. */
-  async read(branch: TeeBranch<T>): Promise<IteratorResult<T>> {
-    while (this._isStarved(branch)) {
-      this._pull ??= this._advance();
-      await this._pull;
-    }
-    // No await between the check and the take: concurrent reads of one branch
-    // must not take the same item.
-    return this._take(branch);
-  }
-
-  private _take(branch: TeeBranch<T>): IteratorResult<T> {
-    if (!this._active.has(branch)) {
-      return { value: undefined, done: true };
-    }
-    if (this._error !== null) {
-      throw this._error;
-    }
-    if (branch.position >= this._end) {
-      return { value: undefined, done: true };
-    }
-    const value = this._items[branch.position - this._offset] as T;
-    branch.advance();
-    this._trim();
-    return { value, done: false };
+  read(branch: TeeBranch<T>): Promise<IteratorResult<T>> {
+    return new Promise((resolve) => {
+      branch.wait(resolve);
+      this._answer(branch);
+      if (!this._pulling) {
+        void this._pullWhileAwaited();
+      }
+    });
   }
 
   /** Releases the items held for a branch, and closes an unread source. */
   async retire(branch: TeeBranch<T>): Promise<void> {
     this._active.delete(branch);
+    this._answer(branch);
     this._trim();
     if (this._active.size === 0 && !this._finished) {
       this._finished = true;
@@ -69,34 +59,73 @@ export default class TeeBuffer<T> {
     }
   }
 
-  /** Absolute index one past the last buffered item. */
-  private get _end(): number {
-    return this._offset + this._items.length;
+  /** Answers the waiting reads of a branch until one has to wait for the source. */
+  private _answer(branch: TeeBranch<T>): void {
+    for (let read = branch.oldestRead; read !== undefined; read = branch.oldestRead) {
+      const outcome = this._take(branch);
+      if (outcome === null) {
+        return;
+      }
+      branch.finishRead();
+      read(outcome);
+    }
   }
 
-  private _isStarved(branch: TeeBranch<T>): boolean {
-    return this._active.has(branch) && !this._finished && branch.position >= this._end;
+  /** Takes what a branch reads next, or null when only the source can tell. */
+  private _take(branch: TeeBranch<T>): IteratorResult<T> | Promise<IteratorResult<T>> | null {
+    if (!this._active.has(branch)) {
+      return { value: undefined, done: true };
+    }
+    if (this._failedPull !== null) {
+      return this._failedPull;
+    }
+    const item = this._items[branch.position - this._offset];
+    if (item === undefined) {
+      return this._finished ? { value: undefined, done: true } : null;
+    }
+    branch.advance();
+    this._trim();
+    return { value: item.value, done: false };
   }
 
-  private async _advance(): Promise<void> {
+  /** Pulls the source, one pull at a time, while an active branch has a waiting read. */
+  private async _pullWhileAwaited(): Promise<void> {
+    this._pulling = true;
+    while (this._isAwaited()) {
+      await this._store(this._pull());
+      for (const branch of this._active) {
+        this._answer(branch);
+      }
+    }
+    this._pulling = false;
+  }
+
+  private _isAwaited(): boolean {
+    return [...this._active].some((branch) => branch.oldestRead !== undefined);
+  }
+
+  /** Turns a source that throws from `next()` into a rejected pull. */
+  private async _pull(): Promise<IteratorResult<T>> {
+    return await this._iterator.next();
+  }
+
+  private async _store(pull: Promise<IteratorResult<T>>): Promise<void> {
     try {
-      const result = await this._iterator.next();
+      const result = await pull;
       if (result.done === true) {
         this._finished = true;
       } else if (this._active.size > 0) {
-        this._items.push(result.value);
+        this._items.push(result);
       }
-    } catch (err) {
-      this._error = err as Error;
+    } catch {
+      this._failedPull = pull;
       this._finished = true;
-    } finally {
-      this._pull = null;
     }
   }
 
   /** Drops the items that no active branch has still to read. */
   private _trim(): void {
-    let oldest = this._end;
+    let oldest = this._offset + this._items.length;
     for (const branch of this._active) {
       oldest = Math.min(oldest, branch.position);
     }
