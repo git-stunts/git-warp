@@ -117,13 +117,11 @@ describe('ConeFrontierCborCodec', () => {
 
   it('keeps a defect in the check of a decoded frontier as it is', () => {
     const defect = new TypeError('a defect');
-    const spelling = vi.spyOn(MintId, 'isSpelling').mockReturnValue(true);
     const check = vi.spyOn(MintId, 'decode').mockImplementation(() => { throw defect; });
     try {
       expect(() => frontiers.decode(cbor.encode({ kind: 'cone-frontier', writers: [['w1', SHA, 1]] }))).toThrow(defect);
     } finally {
       check.mockRestore();
-      spelling.mockRestore();
     }
   });
 

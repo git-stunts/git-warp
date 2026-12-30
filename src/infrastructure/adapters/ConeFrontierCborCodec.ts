@@ -1,5 +1,4 @@
 import z from 'zod';
-import MintId from '../../domain/crdt/MintId.ts';
 import ConeRecordError from '../../domain/errors/ConeRecordError.ts';
 import ConeFrontier from '../../domain/services/cone/ConeFrontier.ts';
 import ConeWriterPosition from '../../domain/services/cone/ConeWriterPosition.ts';
@@ -11,7 +10,7 @@ const REFUSAL = 'Stored cone frontier does not decode';
 const STORED = new StoredConePart(REFUSAL);
 const FRONTIER_WIRE = z.object({
   kind: z.literal(FRONTIER_KIND),
-  writers: z.array(z.tuple([z.string().refine((spelling) => MintId.isSpelling(spelling)), z.string(), z.number()])),
+  writers: z.array(z.tuple([z.string(), z.string(), z.number()])),
 });
 
 /**
