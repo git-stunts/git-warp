@@ -169,11 +169,15 @@ describe('node lifecycle tombstones at 10,000 removed nodes', () => {
     ]));
   }
 
-  it('keeps the receipt bytes of the live graph: no removed node dot reaches the receipt', async () => {
+  it('adds one dot for each writer to the receipt of the live graph, however many nodes were removed', async () => {
     const live = await encoded(NodeLifecycleIndexBuilder.fromState(build('once')).yieldShards());
     const removed = await encoded(NodeLifecycleIndexBuilder.fromState(build('removed')).yieldShards());
 
-    expect(removed.get(NODE_LIFECYCLE_RECEIPT_PATH)).toEqual(live.get(NODE_LIFECYCLE_RECEIPT_PATH));
+    const receiptOf = (members: ReadonlyMap<string, Uint8Array>) =>
+      codec.decode<{ tombstonedDotLimits: string[] }>(members.get(NODE_LIFECYCLE_RECEIPT_PATH) ?? new Uint8Array());
+
+    expect(receiptOf(live).tombstonedDotLimits).toEqual([]);
+    expect(receiptOf(removed)).toEqual({ ...receiptOf(live), tombstonedDotLimits: [`w:${String(NODES)}`] });
   });
 
   it('lists each removed node dot in that node record and nowhere else', async () => {

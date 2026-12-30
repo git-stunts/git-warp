@@ -1,3 +1,4 @@
+import type TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
 import { encodeDot } from '../../crdt/Dot.ts';
 import NodeAdd from '../../types/ops/NodeAdd.ts';
 import NodeRemove from '../../types/ops/NodeRemove.ts';
@@ -13,14 +14,21 @@ import {
 } from '../state/NodeLifecycle.ts';
 import type { CheckpointTailPatchEntry } from './CheckpointTailOpticSource.ts';
 
-/** How liveness stands after the tail: known, or dependent on dots the checkpoint does not show. */
-export type TailNodeLiveness = 'alive' | 'dead' | 'undecided';
+/**
+ * How liveness stands after the tail: known, or dependent on what the
+ * checkpoint does not show. `undecided-remove` depends on the checkpoint's
+ * other dots of the node, and `undecided-add` on a tombstone that another
+ * node can hold for the dot of a tail add.
+ */
+export type TailNodeLiveness = 'alive' | 'dead' | 'undecided-remove' | 'undecided-add';
 
 /** What the checkpoint says about the node's liveness. */
 export type CheckpointNodeLiveness = Readonly<{
   alive: boolean;
   /** The checkpoint's tombstoned dots that the read can see. */
   tombstones: ReadonlySet<string>;
+  /** Which dots a tombstone under another node can cover; null when not known. */
+  dotLimits: TombstonedDotLimits | null;
   /** One dot that the checkpoint holds for the node, or null when the read does not have it. */
   birthDot: string | null;
 }>;
@@ -103,21 +111,25 @@ export default class CheckpointTailNodeScan {
    * checkpoint stays live when the tail removes no dot, or when the birth dot
    * survives. If the tail removed the birth dot, only the checkpoint's other
    * dots decide, and the read does not have them.
+   *
+   * A tail add whose dot is at or below the limit of its writer can have a
+   * tombstone under another node, so it does not decide.
    */
   livenessAfter(checkpoint: CheckpointNodeLiveness): TailNodeLiveness {
     const survives = (dot: string): boolean => !this.#removedDots.has(dot) && !checkpoint.tombstones.has(dot);
-    if (this.#knownDots(checkpoint.birthDot).some(survives)) {
+    const added = [...this.#addedDots].filter(survives);
+    if (this.#staysAlive(checkpoint, survives) || added.some((dot) => checkpoint.dotLimits?.covers(dot) === false)) {
       return 'alive';
     }
-    if (!checkpoint.alive) {
-      return 'dead';
+    if (checkpoint.alive) {
+      return 'undecided-remove';
     }
-    return this.removesDots() ? 'undecided' : 'alive';
+    return added.length === 0 ? 'dead' : 'undecided-add';
   }
 
-  /** The dots that the read knows the node holds: the tail's adds and the birth dot. */
-  #knownDots(birthDot: string | null): readonly string[] {
-    return birthDot === null ? [...this.#addedDots] : [...this.#addedDots, birthDot];
+  /** Whether the node was live at the checkpoint and is known to keep a dot of it. */
+  #staysAlive({ alive, birthDot }: CheckpointNodeLiveness, survives: (dot: string) => boolean): boolean {
+    return alive && (!this.removesDots() || (birthDot !== null && survives(birthDot)));
   }
 }
 

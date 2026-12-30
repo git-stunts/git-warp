@@ -9,13 +9,15 @@
  * its floating tombstones. Every value was pinned again for schema 3 (#1119),
  * whose records carry the tombstoned dots that the node's entry holds: for
  * this fixture `readded` carries `w:1` and `w:2`, and the receipt lists no
- * dot, which the cases below assert.
+ * dot, which the cases below assert. Every value was pinned again for schema
+ * 4 (#1648), whose receipt carries the tombstoned dot limits: here `w:2`.
  */
 
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { IndexShard } from '../../../../src/domain/artifacts/IndexShard.ts';
 import { NodeLifecycleReceipt } from '../../../../src/domain/artifacts/NodeLifecycleReceipt.ts';
+import TombstonedDotLimits from '../../../../src/domain/artifacts/TombstonedDotLimits.ts';
 import { NodeLifecycleShard } from '../../../../src/domain/artifacts/NodeLifecycleShard.ts';
 import { Dot, encodeDot } from '../../../../src/domain/crdt/Dot.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
@@ -134,10 +136,10 @@ describe('node lifecycle shards', () => {
 });
 
 const PINNED_SHA256: Readonly<Record<string, string>> = {
-  'life_67.cbor': '4efada71d0124b4b61e495527978a2482d4a5c93a9f73fa797814b3ae4486045',
-  'life_9c.cbor': 'c99110d66169080606908ef630b698145bd162f5d2286438e2b370a53027a131',
-  'life_b2.cbor': '1729c7f86e23d344a4f582db20221d836065f458b1072ab55da2d775e842fd5d',
-  'life_receipt.cbor': '2901d13558a22b7e34d12d92c1e2cc03235add132b56ac4a375b9e98c065cab6',
+  'life_67.cbor': 'a6631b48bf4fe5cb0f1b90e0b4b7a3c2691430f150841b5b58b49e0d620efb21',
+  'life_9c.cbor': '58d00144f681b6fc2429d8a9760a530e282e1437d847c25722361c0fbb8be06d',
+  'life_b2.cbor': '444d04b271b4cb38a71092a3f84d0167ecec282f1941d57e2f5acee572c97768',
+  'life_receipt.cbor': '548f6e8db81d8d8171ba537e12c5b6bb4586f92a9d6238c4e118ad9e2089c7f4',
 };
 
 describe('node lifecycle receipt', () => {
@@ -156,6 +158,7 @@ describe('node lifecycle receipt', () => {
       nodeCount: 3,
       shardCount: 3,
       floatingTombstones: ['y:1'],
+      tombstonedDotLimits: { dots: ['w:2'] },
     });
   });
 
@@ -201,7 +204,9 @@ describe('node lifecycle shards written before records carried tombstoned dots (
   });
 
   it('refuses a receipt under a schema this runtime does not read', () => {
-    expect(() => new NodeLifecycleReceipt({ schemaVersion: 4, nodeCount: 0, shardCount: 0, floatingTombstones: [] }))
+    expect(() => new NodeLifecycleReceipt({
+      schemaVersion: 5, nodeCount: 0, shardCount: 0, floatingTombstones: [], tombstonedDotLimits: null,
+    }))
       .toThrow(expect.objectContaining({ code: 'E_INVALID_SHARD' }));
   });
 
@@ -211,17 +216,48 @@ describe('node lifecycle shards written before records carried tombstoned dots (
 
     expect(() => new NodeLifecycleShard({ shardKey: '67', schemaVersion: 2, records: [] })).toThrow(WarpError);
     expect(() => new NodeLifecycleShard({ shardKey: '67', schemaVersion: 2, records: [] })).toThrow(unsupported);
-    expect(() => new NodeLifecycleShard({ shardKey: '67', schemaVersion: 4, records: [] }))
+    expect(() => new NodeLifecycleShard({ shardKey: '67', schemaVersion: 5, records: [] }))
       .toThrow(expect.objectContaining({ code: 'E_INDEX_SHARD_SCHEMA' }));
-    expect(new NodeLifecycleShard({ shardKey: '67', schemaVersion: 3, records: [] }).schemaVersion).toBe(3);
+    expect(new NodeLifecycleShard({ shardKey: '67', schemaVersion: 4, records: [] }).schemaVersion).toBe(4);
   });
 
   it('refuses to encode a receipt under a schema this runtime reads but does not write', () => {
-    const receipt = new NodeLifecycleReceipt({ schemaVersion: 2, nodeCount: 1, shardCount: 1, floatingTombstones: ['y:1'] });
+    const receipt = new NodeLifecycleReceipt({
+      schemaVersion: 2, nodeCount: 1, shardCount: 1, floatingTombstones: ['y:1'], tombstonedDotLimits: null,
+    });
     const encodeReceipt = () => new IndexShardEncodeTransform(codec).encodeShard(receipt);
 
     expect(encodeReceipt).toThrow(WarpError);
     expect(encodeReceipt).toThrow(expect.objectContaining({ code: 'E_INDEX_SHARD_SCHEMA', context: { schemaVersion: 2 } }));
+  });
+
+  it.each([2, 3])('reads a schema-%i receipt as one that does not know its tombstoned dot limits', (schemaVersion) => {
+    const payload = { schemaVersion, nodeCount: 1, shardCount: 1, floatingTombstones: [] };
+
+    expect(decodeNodeLifecycleReceipt(payload, [path]).tombstonedDotLimits).toBeNull();
+    expect(() => decodeNodeLifecycleReceipt({ ...payload, tombstonedDotLimits: [] }, [path]))
+      .toThrow(expect.objectContaining({ code: 'E_INDEX_SHARD_MALFORMED' }));
+  });
+
+  it('refuses a current receipt without its tombstoned dot limits, or with limits that are not canonical', () => {
+    const payload = { schemaVersion: 4, nodeCount: 1, shardCount: 1, floatingTombstones: [] };
+    const malformed = expect.objectContaining({ code: 'E_INDEX_SHARD_MALFORMED' });
+
+    expect(() => decodeNodeLifecycleReceipt(payload, [path])).toThrow(malformed);
+    for (const tombstonedDotLimits of [null, ['w:1', 'w:2'], ['x:1', 'w:1'], ['not-a-dot'], [1]]) {
+      expect(() => decodeNodeLifecycleReceipt({ ...payload, tombstonedDotLimits }, [path])).toThrow(malformed);
+    }
+    expect(decodeNodeLifecycleReceipt({ ...payload, tombstonedDotLimits: ['w:2', 'x:1'] }, [path]).tombstonedDotLimits)
+      .toMatchObject({ dots: ['w:2', 'x:1'] });
+  });
+
+  it('refuses to build a receipt whose limits do not match its schema', () => {
+    const fields = { nodeCount: 0, shardCount: 0, floatingTombstones: [] };
+    const invalid = expect.objectContaining({ code: 'E_INVALID_SHARD' });
+
+    expect(() => new NodeLifecycleReceipt({ ...fields, tombstonedDotLimits: null })).toThrow(invalid);
+    expect(() => new NodeLifecycleReceipt({ ...fields, schemaVersion: 3, tombstonedDotLimits: TombstonedDotLimits.of([]) }))
+      .toThrow(invalid);
   });
 
   it('refuses a schema-3 record without its tombstoned dots', () => {

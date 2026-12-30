@@ -5,7 +5,8 @@
  * lifecycle visibility rule. Schema 7 adds node-wide property clears. Schema 8
  * is the first whose node and edge trie roots hold a removed dot dead on every
  * element (#1120): a schema 7 trie can hold it live beside a replay basis that
- * holds it dead. So the current runtime must miss an entry of an earlier
+ * holds it dead. Schema 9 is the first whose node lifecycle receipt carries the
+ * tombstoned dot limits (#1648). So the current runtime must miss an entry of an earlier
  * schema, and a direct read of its bundle must require a rebuild.
  */
 import { describe, expect, it } from 'vitest';
@@ -72,7 +73,7 @@ describe('materialization cache entries across a descriptor schema bump', () => 
     await adapter.close();
   });
 
-  it.each([5, 6, 7])('does not serve an entry written under descriptor schema %s', async (olderSchema) => {
+  it.each([5, 6, 7, 8])('does not serve an entry written under descriptor schema %s', async (olderSchema) => {
     const cas = new InMemoryGitCasFacade({ history: new InMemoryGraphAdapter(), storage: new InMemoryBlobStorageAdapter() });
     const crypto = new NodeCryptoAdapter();
     const adapter = new GitCasMaterializationStoreAdapter({ cas, codec: defaultCodec, crypto, laneName: LANE });

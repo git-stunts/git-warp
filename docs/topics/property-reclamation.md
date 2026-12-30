@@ -51,8 +51,8 @@ The same equivalence must hold after subsequent valid operations. Property sweep
 | Artifact | Current interpretation marker |
 | --- | --- |
 | Full state | `full-v7` |
-| Materialization/cache descriptor | schema 8 |
-| Lifecycle shard and receipt | schema 3 (schema 2 still read) |
+| Materialization/cache descriptor | schema 9 |
+| Lifecycle shard and receipt | schema 4 (schemas 2 and 3 can be decoded, but their checkpoints need a rebuild) |
 | Public read receipt `reducerVersion` | `observed-remove/node-lww-clear` |
 | Bounded read identity `reducerVersion` | `checkpoint-tail-locator/observed-remove/node-lww-clear` |
 

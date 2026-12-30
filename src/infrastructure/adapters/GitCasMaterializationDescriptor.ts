@@ -14,10 +14,11 @@ import WarpError from '../../domain/errors/WarpError.ts';
 /**
  * Descriptor schema 8: a removed dot is dead on every element of the node and
  * edge trie roots, as it is in the replay basis (#1120). A schema 7 trie can
- * hold such a dot live. A cache entry of an earlier schema is a miss, and a
+ * hold such a dot live. Schema 9: the node lifecycle receipt of the index root
+ * carries the tombstoned dot limits of each writer (#1648). A cache entry of an earlier schema is a miss, and a
  * checkpoint of an earlier schema requires a rebuild from patches.
  */
-export const MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION = 8;
+export const MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION = 9;
 export const MATERIALIZATION_DESCRIPTOR_MAX_BYTES = 1024 * 1024;
 
 export type DecodedMaterializationDescriptor = Readonly<{

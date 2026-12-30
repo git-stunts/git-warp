@@ -28,6 +28,12 @@ import type WarpState from '../../../src/domain/services/state/WarpState.ts';
 import Patch from '../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
+import GitCheckpointRebuild from '../../../src/infrastructure/adapters/GitCheckpointRebuild.ts';
+import GitBasisRefPublication from '../../../src/infrastructure/adapters/GitBasisRefPublication.ts';
+import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
+import { openDefaultGitPlumbing } from '../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
+import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
 import {
   appendJournalPatch,
   inGitRepo,
@@ -52,6 +58,31 @@ const zedAddsN3 = new Patch({
   writer: 'zed', lamport: 3, context: {},
   ops: [new NodeAdd('n3', new Dot('zed', 3))],
 });
+
+const zedAddsN1 = new Patch({ writer: 'zed', lamport: 1, context: {}, ops: [new NodeAdd('n1', new Dot('zed', 1))] });
+/** Malformed history (#1022): `n2` repeats the dot of the removed `n1`. `n3` has the dot after it. */
+const zedAddsOthers = new Patch({
+  writer: 'zed', lamport: 3, context: {},
+  ops: [new NodeAdd('n2', new Dot('zed', 1)), new NodeAdd('n3', new Dot('zed', 2))],
+});
+
+/** Makes the checkpoint as the bounded-basis repair does. */
+async function rebuildCheckpoint(cwd: string, tips: ReadonlyMap<string, string>): Promise<void> {
+  const { codec, crypto, commitMessageCodec, clock } = getDefaultRuntimeHostNodePorts();
+  const plumbing = await openDefaultGitPlumbing(cwd);
+  const history = new GitTimelineHistoryAdapter({ plumbing });
+  const repository = new GitCasRepositoryAdapter({ plumbing, history, clock });
+  try {
+    const storage = await repository.createBasisRebuildServices({ timelineName: JOURNAL_GRAPH, codec, crypto, commitMessageCodec });
+    const publication = new GitBasisRefPublication(history);
+    await new GitCheckpointRebuild({ storage, codec, crypto, publication }).run({
+      graph: JOURNAL_GRAPH, frontier: new Map(tips), previous: await storage.checkpoints.resolveHead(JOURNAL_GRAPH),
+    });
+  } finally {
+    await repository.close();
+    await history.close();
+  }
+}
 
 function reducerAlive(patches: readonly Patch[], nodeId: string): boolean {
   const entries = patches.map((patch, index) => ({ patch, sha: String(index + 1).repeat(40) }));
@@ -156,6 +187,34 @@ describe('checkpoint-tail node read after an early remove on Git storage (#1119)
   it('reads a node removed when the add its checkpoint remove observed arrives as tail', { timeout: 60000 }, async () => {
     expect(reducerAlive([abeRemovesN1, zedAdds], 'n1')).toBe(false);
     expect(await readAfterCheckpointAndTail([abeRemovesN1], [zedAdds], 'n1')).toEqual(REMOVED);
+  });
+
+  it.each(['checkpoint', 'rebuild'] as const)('refuses a tail add whose dot the %s holds tombstoned under another node (#1648)', { timeout: 60000 }, async (producer) => {
+    expect(reducerAlive([zedAddsN1, abeRemovesN1, zedAddsOthers], 'n2')).toBe(false);
+    expect(reducerAlive([zedAddsN1, abeRemovesN1, zedAddsOthers], 'n3')).toBe(true);
+    await inGitRepo('checkpoint-tail-dot-limits', async (cwd) => {
+      await withHost(cwd, 'init', async () => { /* writes the substrate marker */ });
+      const zed = await appendJournalPatch(cwd, zedAddsN1);
+      const tips = new Map([['abe', await appendJournalPatch(cwd, abeRemovesN1)], ['zed', zed]]);
+      if (producer === 'rebuild') {
+        await rebuildCheckpoint(cwd, tips);
+      } else {
+        await withHost(cwd, 'reader', async (host) => {
+          await host.materialize();
+          await host.createCheckpoint();
+        });
+      }
+      await appendJournalPatch(cwd, zedAddsOthers, zed);
+      await withHost(cwd, 'reader', async (host) => {
+        await expect(host.worldline().optic().node('n2').read()).rejects.toMatchObject({
+          code: 'E_OPTIC_NO_BOUNDED_BASIS',
+          context: { reason: 'tail-node-add-needs-checkpoint-lifecycle-witnesses' },
+        });
+        expect(await host.worldline().optic().node('n3').read()).toMatchObject({
+          alive: true, readIdentity: { kind: 'checkpoint-tail-read' },
+        });
+      });
+    });
   });
 
   it('agrees with materialize on node and property reads after the removing writer is fetched and checkpointed first', { timeout: 120000 }, async () => {

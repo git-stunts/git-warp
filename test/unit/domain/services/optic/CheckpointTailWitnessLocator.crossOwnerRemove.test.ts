@@ -25,6 +25,7 @@ import {
 } from '../../../../helpers/CheckpointTailLifecycleHarness.ts';
 
 const REFUSED = { kind: 'refused', reason: 'tail-node-remove-needs-raw-liveness-witnesses' };
+const ADD_REFUSED = { kind: 'refused', reason: 'tail-node-add-needs-checkpoint-lifecycle-witnesses' };
 const sha = (writer: string, lamport: number): string => `${writer === 'A' ? 'aaaa' : 'bbbb'}${String(lamport).padStart(4, '0')}`;
 const patch = (writer: string, lamport: number, ...ops: HarnessPatch['ops']): HarnessPatch =>
   ({ writer, lamport, sha: sha(writer, lamport), ops });
@@ -112,6 +113,27 @@ describe('a tail remove that names another node (#1648)', () => {
     for (const checkpoint of replaced) {
       expect(await tailLiveness({ checkpoint, tail }, { checkpointState })).toEqual(REFUSED);
       expect(await tailRead({ checkpoint, tail }, { checkpointState })).toEqual(REFUSED);
+    }
+  });
+
+  it('refuses a tail add whose dot the checkpoint can hold tombstoned under another node', async () => {
+    // The first patch adds and removes `other` with the dot that the tail add of the read node repeats.
+    const removed = [patch('A', 1, add('other', 'A', 2)), patch('B', 2, remove('other', ['A', 2]))];
+    const tail = [patch('A', 3, add(NODE, 'A', 2), new PropSet(NODE, KEY, 'v'))];
+    expect(materializedValue({ checkpoint: removed, tail })).toBeNull();
+
+    expect(await reads({ checkpoint: removed, tail })).toEqual([ADD_REFUSED, ADD_REFUSED]);
+  });
+
+  it('answers a tail add above the highest tombstoned dot of its writer, and refuses it under an earlier receipt schema', async () => {
+    const checkpoint = [patch('A', 1, add('other', 'A', 2)), patch('B', 2, remove('other', ['A', 2]))];
+    const tail = [patch('A', 3, add(NODE, 'A', 3), new PropSet(NODE, KEY, 'v'))];
+    expect(materializedValue({ checkpoint, tail })).toBe('v');
+
+    expect(await reads({ checkpoint, tail })).toEqual(alive);
+    for (const damage of ['receipt-schema-2', 'receipt-schema-3'] as const) {
+      expect(await tailLiveness({ checkpoint, tail }, { damage })).toEqual(ADD_REFUSED);
+      expect(await tailRead({ checkpoint, tail }, { damage })).toEqual(ADD_REFUSED);
     }
   });
 

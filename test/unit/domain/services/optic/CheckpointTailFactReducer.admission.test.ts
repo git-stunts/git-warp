@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import TombstonedDotLimits from '../../../../../src/domain/artifacts/TombstonedDotLimits.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import CheckpointTailFactReducer from '../../../../../src/domain/services/optic/CheckpointTailFactReducer.ts';
 import type { CheckpointTailPatchEntry } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
@@ -19,7 +20,7 @@ function entry(ops: Patch['ops'], lamport = 1): CheckpointTailPatchEntry {
 function witnessed(tailEntries: readonly CheckpointTailPatchEntry[], baseValue: PropValue | undefined) {
   return reducer.reduceProperty({ nodeId: 'n', propertyKey: 'key', baseValue, tailEntries,
     checkpointLifecycle: { kind: 'witnessed', lifecycle: {}, baseAlive: true,
-      baseRegisterEvent: new LegacyEventId(7), floatingTombstones: new Set(), birthDot: null } });
+      baseRegisterEvent: new LegacyEventId(7), floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), birthDot: null } });
 }
 
 it('scopes lifecycle and property scans to the requested node and key', () => {
@@ -77,7 +78,7 @@ it('refuses a sparse runtime patch instead of returning a checkpoint answer', ()
 });
 
 it('refuses target node removals during bounded liveness reads, and answers for other nodes when a dot survives', () => {
-  const lifecycle: CheckpointNodeLifecycleRecord = { kind: 'witnessed', record: null, floatingTombstones: new Set() };
+  const lifecycle: CheckpointNodeLifecycleRecord = { kind: 'witnessed', record: null, floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]) };
   const options = { nodeId: 'n', baseAlive: true, lifecycle, birthDot: 'A:2' };
   const removesOther = [entry([new NodeRemove('other', ['A:1'])])];
   expect(reducer.reduceNodeLiveness({ ...options, tailEntries: removesOther })).toBe(true);

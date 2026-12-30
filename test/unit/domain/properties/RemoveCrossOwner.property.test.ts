@@ -80,7 +80,10 @@ const GIT_TIMEOUT = { timeout: 120_000 };
 /** Skewed clocks and reused dots both take random clocks. */
 const SHAPES = Object.freeze(['causal clocks', 'skewed clocks', 'reused dots'] as const);
 
-type Shape = (typeof SHAPES)[number];
+/** What a release wrote: each remove names the node that holds the dots, and the history arrives in causal order. */
+const ORDINARY = 'ordinary history';
+
+type Shape = (typeof SHAPES)[number] | typeof ORDINARY;
 type Rng = ReturnType<typeof createRng>;
 type Entry = { readonly patch: Patch; readonly sha: string };
 type Membership = { readonly nodes: string[]; readonly edges: string[] };
@@ -184,7 +187,7 @@ class Generator {
   /** More than half of the removes name an element other than the one that holds the dots. */
   #namedOwner(holder: string, candidates: readonly string[]): string {
     const others = candidates.filter((candidate) => candidate !== holder);
-    if (others.length > 0 && this.rng.next() < 0.6) {
+    if (this.shape !== ORDINARY && others.length > 0 && this.rng.next() < 0.6) {
       this.crossOwnerRemoves += 1;
       return this.rng.pick(others);
     }
@@ -206,7 +209,7 @@ function generate(seed: number, shape: Shape): History {
   const patchCount = rng.nextInt(10, 18);
   for (let i = 0; i < patchCount; i += 1) {
     const writer = rng.pick([...WRITERS]);
-    const lamport = shape === 'causal clocks' ? i + 1 : rng.nextInt(1, 6);
+    const lamport = shape === 'causal clocks' || shape === ORDINARY ? i + 1 : rng.nextInt(1, 6);
     const sha = (i + 1).toString(16).padStart(40, '0');
     entries.push({ patch: new Patch({ writer, lamport, context: {}, ops: [generator.op(writer), generator.property(i)] }), sha });
   }
@@ -390,28 +393,15 @@ describe('cross-owner removes delete the element that holds the dot (#1120)', ()
   }
 });
 
-type TailTally = { answered: number; refused: number; knownDifference: number };
+type TailTally = { answered: number; refused: number };
 
 function harnessPatches(entries: readonly Entry[]): readonly HarnessPatch[] {
   return entries.map(({ patch, sha }) => ({ writer: patch.writer, lamport: patch.lamport, sha, ops: patch.ops }));
 }
 
-/**
- * The placement that a bounded read cannot see yet (#1648): the tail adds the
- * node with a dot that the checkpoint holds tombstoned under other nodes only.
- */
-function tombstonedUnderAnotherNode(state: WarpState, tail: readonly Entry[], node: string): boolean {
-  const held = new Set(state.nodeAlive.entryDotsIter());
-  return tail.some(({ patch }) => patch.ops.some((op) => {
-    if (!(op instanceof NodeAdd) || op.node !== node) { return false; }
-    const dot = encodeDot(op.dot);
-    return held.has(dot) && state.nodeAlive.isTombstoned(dot) && !state.nodeAlive.hasDot(node, dot);
-  }));
-}
-
 /** Reads every node through a checkpoint of `state` and a tail; an answer must be the spec's. */
 async function tailReads(order: readonly Entry[], cut: number, state: WarpState, label: string): Promise<TailTally> {
-  const tally = { answered: 0, refused: 0, knownDifference: 0 };
+  const tally = { answered: 0, refused: 0 };
   const full = projectState(reducePatches(order));
   const scenario = { checkpoint: harnessPatches(order.slice(0, cut)), tail: harnessPatches(order.slice(cut)) };
   for (const node of NODES) {
@@ -424,11 +414,9 @@ async function tailReads(order: readonly Entry[], cut: number, state: WarpState,
     for (const { read, spec } of reads) {
       if (read.kind === 'refused') {
         tally.refused += 1;
-      } else if (!tombstonedUnderAnotherNode(state, order.slice(cut), node)) {
+      } else {
         expect(read, `${label} ${node}`).toEqual(spec);
         tally.answered += 1;
-      } else if (JSON.stringify(read) !== JSON.stringify(spec)) {
-        tally.knownDifference += 1;
       }
     }
   }
@@ -438,7 +426,7 @@ async function tailReads(order: readonly Entry[], cut: number, state: WarpState,
 describe('a bounded checkpoint-tail read answers by dot or refuses (#1648)', () => {
   for (const shape of SHAPES) {
     it(`${shape}: every order, cut at three places, over both checkpoint states`, async () => {
-      const total = { answered: 0, refused: 0, knownDifference: 0 };
+      const total = { answered: 0, refused: 0 };
       for (const seed of SEEDS) {
         const { entries } = generate(seed, shape);
         for (const [index, order] of orders(createRng(seed ^ 0x5eed), entries).entries()) {
@@ -449,7 +437,6 @@ describe('a bounded checkpoint-tail read answers by dot or refuses (#1648)', () 
               const tally = await tailReads(order, cut, state, `seed ${String(seed)} order ${String(index)} cut ${String(cut)} ${kind}`);
               total.answered += tally.answered;
               total.refused += tally.refused;
-              total.knownDifference += tally.knownDifference;
             }
           }
         }
@@ -457,6 +444,32 @@ describe('a bounded checkpoint-tail read answers by dot or refuses (#1648)', () 
       expect(total.answered).toBeGreaterThan(total.refused);
     });
   }
+
+  it('ordinary history refuses only when the tail removes the node that is read', async () => {
+    const nodes = { untouched: 0, removed: 0, refused: 0 };
+    for (const seed of SEEDS) {
+      const { entries } = generate(seed, ORDINARY);
+      for (let cut = 1; cut < entries.length; cut += 1) {
+        const checkpointState = reducePatches(entries.slice(0, cut));
+        const scenario = { checkpoint: harnessPatches(entries.slice(0, cut)), tail: harnessPatches(entries.slice(cut)) };
+        const full = projectState(reducePatches(entries));
+        const removed = new Set(entries.slice(cut).flatMap(({ patch }) => patch.ops)
+          .flatMap((op) => op instanceof NodeRemove ? [op.node] : []));
+        for (const node of NODES) {
+          const read = await tailLiveness(scenario, { node, checkpointState });
+          nodes[removed.has(node) ? 'removed' : 'untouched'] += 1;
+          if (read.kind === 'refused') {
+            expect(removed.has(node), `seed ${String(seed)} cut ${String(cut)} ${node}`).toBe(true);
+            nodes.refused += 1;
+          } else {
+            expect(read.alive, `seed ${String(seed)} cut ${String(cut)} ${node}`).toBe(full.nodes.includes(node));
+          }
+        }
+      }
+    }
+    expect(nodes.untouched).toBeGreaterThan(nodes.removed);
+    expect(nodes.refused).toBeGreaterThan(0);
+  });
 });
 
 describe('a Git host agrees on materialize and hasNode for a cross-owner remove (#1120)', () => {

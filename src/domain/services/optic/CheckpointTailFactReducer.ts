@@ -1,5 +1,6 @@
 import type { OpticReadFailureCauseValue } from './OpticReadFailureCause.ts';
 import type { CheckpointNodeLifecycleRecord } from './CheckpointShardFactReader.ts';
+import type TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
 import { LWWRegister } from '../../crdt/LWW.ts';
 import QueryError from '../../errors/QueryError.ts';
 import NodeAdd from '../../types/ops/NodeAdd.ts';
@@ -24,7 +25,8 @@ import type { CheckpointTailPatchEntry } from './CheckpointTailOpticSource.ts';
  * `floatingTombstones` the checkpoint's tombstoned node dots that a tail add
  * of the node can carry: the receipt's tombstones that no entry holds and
  * the tombstoned dots of the node's own record (see NodeLifecycleReceipt
- * and NodeLifecycleRecord). `birthDot` is the dot of the node's latest
+ * and NodeLifecycleRecord). `tombstonedDotLimits` tells which other dots can
+ * be tombstoned under another node. `birthDot` is the dot of the node's latest
  * checkpoint add; without it, a tail that removes a dot can leave the read
  * undecided (see CheckpointNodeBirthDot).
  */
@@ -35,11 +37,12 @@ export type WitnessedCheckpointNodeLifecycle = {
   readonly baseRegisterCleared?: boolean;
   readonly baseAlive: boolean;
   readonly floatingTombstones: ReadonlySet<string>;
+  readonly tombstonedDotLimits: TombstonedDotLimits | null;
   readonly birthDot: string | null;
 };
 
-/** A basis without lifecycle records shows no tombstones. */
-const NO_TOMBSTONES: ReadonlySet<string> = new Set();
+/** A basis without lifecycle records shows no tombstone, and does not tell which dots can have one. */
+const UNKNOWN_TOMBSTONES = Object.freeze({ tombstones: new Set<string>(), dotLimits: null });
 
 /**
  * `unwitnessed` means the basis carries no lifecycle records or register
@@ -121,7 +124,7 @@ export default class CheckpointTailFactReducer {
     }
     return this._decidedLiveness(tail, {
       alive: options.baseAlive,
-      tombstones: options.lifecycle.kind === 'witnessed' ? options.lifecycle.floatingTombstones : NO_TOMBSTONES,
+      ...tombstoneWitness(options.lifecycle),
       birthDot: options.birthDot,
     }) === 'alive';
   }
@@ -141,7 +144,7 @@ export default class CheckpointTailFactReducer {
     }
     const liveness = this._decidedLiveness(tailNode, {
       alive: checkpointLifecycle.baseAlive,
-      tombstones: checkpointLifecycle.floatingTombstones,
+      ...tombstoneWitness(checkpointLifecycle),
       birthDot: checkpointLifecycle.birthDot,
     });
     if (liveness === 'dead') {
@@ -195,14 +198,17 @@ export default class CheckpointTailFactReducer {
     if (tailRegister !== null || tailNode.touchesLifecycle()) {
       throwNoBoundedBasis(this._graphName, 'tail-property-needs-checkpoint-lifecycle-witnesses');
     }
-    this._decidedLiveness(tailNode, { alive: baseValue !== undefined, tombstones: NO_TOMBSTONES, birthDot: null });
+    this._decidedLiveness(tailNode, { alive: baseValue !== undefined, ...UNKNOWN_TOMBSTONES, birthDot: null });
     return baseValue;
   }
 
   private _decidedLiveness(tailNode: CheckpointTailNodeScan, checkpoint: CheckpointNodeLiveness): 'alive' | 'dead' {
     const liveness = tailNode.livenessAfter(checkpoint);
-    if (liveness === 'undecided') {
+    if (liveness === 'undecided-remove') {
       throwNoBoundedBasis(this._graphName, 'tail-node-remove-needs-raw-liveness-witnesses');
+    }
+    if (liveness === 'undecided-add') {
+      throwNoBoundedBasis(this._graphName, 'tail-node-add-needs-checkpoint-lifecycle-witnesses');
     }
     return liveness;
   }
@@ -282,6 +288,15 @@ export default class CheckpointTailFactReducer {
       : new LWWRegister(eventId, readScalarTailPropertyValue(options.op, this._graphName));
     return LWWRegister.max(options.current, incoming);
   }
+}
+
+/** What the basis shows of the checkpoint's node tombstones. */
+function tombstoneWitness(
+  lifecycle: CheckpointNodeLifecycleRecord | CheckpointNodeLifecycle,
+): Pick<CheckpointNodeLiveness, 'tombstones' | 'dotLimits'> {
+  return lifecycle.kind === 'unwitnessed'
+    ? UNKNOWN_TOMBSTONES
+    : { tombstones: lifecycle.floatingTombstones, dotLimits: lifecycle.tombstonedDotLimits };
 }
 
 function isTargetPropertyOp(

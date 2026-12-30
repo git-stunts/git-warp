@@ -10,6 +10,7 @@
  * checkpoint frontier, as `CheckpointTailWitnessScan` expects.
  */
 
+import TombstonedDotLimits from '../../src/domain/artifacts/TombstonedDotLimits.ts';
 import ContinuumEvidencePosture from '../../src/domain/continuum/ContinuumEvidencePosture.ts';
 import PersistenceError from '../../src/domain/errors/PersistenceError.ts';
 import QueryError from '../../src/domain/errors/QueryError.ts';
@@ -118,11 +119,17 @@ export function materializedValue(scenario: HarnessScenario): PropValue | null {
  * Damage applied to the index root after the checkpoint writer wrote it:
  * `drop-node-lifecycle-shard` removes the harness node's `life_XX` member and
  * keeps the receipt; `receipt-schema-version` replaces the receipt with one
- * whose schema version this runtime does not read.
+ * whose schema version this runtime does not read. `receipt-schema-2` and
+ * `receipt-schema-3` replace it with the receipt that an earlier runtime wrote,
+ * which has no tombstoned dot limits.
  */
-export type HarnessRootDamage = 'drop-node-lifecycle-shard' | 'receipt-schema-version';
+export type HarnessRootDamage = 'drop-node-lifecycle-shard' | 'receipt-schema-version' | 'receipt-schema-2' | 'receipt-schema-3';
 
-const UNREAD_RECEIPT_SCHEMA_VERSION = 4;
+const DAMAGED_RECEIPT_SCHEMAS: Readonly<Partial<Record<HarnessRootDamage, number>>> = Object.freeze({
+  'receipt-schema-version': 5,
+  'receipt-schema-2': 2,
+  'receipt-schema-3': 3,
+});
 
 /**
  * `node` is the node to read, HARNESS_NODE when absent. `checkpointState` is
@@ -207,6 +214,7 @@ export function reducerReadsInEveryTailOrder(scenario: HarnessScenario): readonl
             : register.eventId,
           baseAlive: checkpoint.nodeAlive.contains(HARNESS_NODE),
           floatingTombstones: checkpointTombstonesOf(checkpoint, HARNESS_NODE),
+          tombstonedDotLimits: TombstonedDotLimits.of(checkpoint.nodeAlive.tombstonesIter()),
           birthDot: null,
         },
         tailEntries: order.map(tailEntry),
@@ -274,12 +282,13 @@ async function damageRoot(
     throw new Error(`harness damage expected member ${target}`);
   }
   const kept = Object.fromEntries(Object.entries(members).filter(([path]) => path !== target));
-  if (damage === 'receipt-schema-version') {
+  const schemaVersion = DAMAGED_RECEIPT_SCHEMAS[damage];
+  if (schemaVersion !== undefined) {
     const receipt = defaultCodec.decode<{ nodeCount: number; shardCount: number; floatingTombstones: string[] }>(
       await readAll(store.openShard(handle)),
     );
     kept[target] = await store.writeBlob(defaultCodec.encode({
-      schemaVersion: UNREAD_RECEIPT_SCHEMA_VERSION,
+      schemaVersion,
       nodeCount: receipt.nodeCount,
       shardCount: receipt.shardCount,
       floatingTombstones: receipt.floatingTombstones,

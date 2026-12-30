@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import TombstonedDotLimits from '../../../../../src/domain/artifacts/TombstonedDotLimits.ts';
 import { NodeLifecycleShard } from '../../../../../src/domain/artifacts/NodeLifecycleShard.ts';
 import NodeLifecycleIndexBuilder from '../../../../../src/domain/services/index/NodeLifecycleIndexBuilder.ts';
 import { decodeNodeLifecycleReceipt, decodeNodeLifecycleShard, nodeLifecycleShardPath } from '../../../../../src/domain/services/index/NodeLifecycleShardReader.ts';
@@ -41,7 +42,7 @@ describe.each([
     const value = new CheckpointTailFactReducer({ graphName: 'events' }).reduceProperty({
       nodeId: 'n', propertyKey: 'key', baseValue: 'retained', tailEntries: [],
       checkpointLifecycle: { kind: 'witnessed', lifecycle: {}, baseRegisterEvent: event,
-        baseAlive: true, floatingTombstones: new Set(), birthDot: null },
+        baseAlive: true, floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), birthDot: null },
     });
     expect(value).toBe('retained');
     state.mutatePropLWW('n\0key', new EventId(1, 'A', 'aaaa', 0), 'modern');
@@ -51,7 +52,7 @@ describe.each([
       tailEntries: [{ sha: 'aaaa', patch: new Patch({ schema: 3, writer: 'A', lamport: 1,
         context: {}, ops: [new PropSet('n', 'key', 'modern')] }) }],
       checkpointLifecycle: { kind: 'witnessed', lifecycle: {}, baseRegisterEvent: event,
-        baseAlive: true, floatingTombstones: new Set(), birthDot: null },
+        baseAlive: true, floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), birthDot: null },
     })).toBe(state.getEncodedProp('n\0key')?.value);
   });
 });
@@ -77,7 +78,7 @@ it('admits validated modern snapshot records without accepting historical node b
 });
 
 it('refuses unsupported receipt versions and invalid transport prototypes', () => {
-  const receipt = { schemaVersion: 4, nodeCount: 0, shardCount: 0, floatingTombstones: [] };
+  const receipt = { schemaVersion: 5, nodeCount: 0, shardCount: 0, floatingTombstones: [] };
   expect(() => decodeNodeLifecycleReceipt(receipt, []))
     .toThrow(expect.objectContaining({ code: 'E_INDEX_SHARD_MALFORMED' }));
   const envelope = { schemaVersion: 2, entries: [] };

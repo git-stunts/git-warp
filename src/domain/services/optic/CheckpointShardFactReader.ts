@@ -14,6 +14,7 @@ import {
 } from '../index/NodeLifecycleShardReader.ts';
 import type { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import type { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
+import type TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
 import type CodecValue from '../../types/codec/CodecValue.ts';
 import CheckpointNeighborhoodPageReader, {
   type CheckpointShardNeighborhoodPage,
@@ -38,10 +39,17 @@ export type {
  * tombstones that decide a tail add of the node, or `unwitnessed` when the
  * basis does not carry records. `floatingTombstones` joins the receipt's
  * tombstones that no entry holds with the tombstoned dots of the node's own
- * record: a tail add of the node can carry only those dots.
+ * record. `tombstonedDotLimits` tells which other dots a tail add of the node
+ * can carry that are tombstoned under another node (#1648); it is null when
+ * the receipt has an earlier schema, and then any dot can be.
  */
 export type CheckpointNodeLifecycleRecord =
-  | Readonly<{ kind: 'witnessed'; record: NodeLifecycleRecord | null; floatingTombstones: ReadonlySet<string> }>
+  | Readonly<{
+      kind: 'witnessed';
+      record: NodeLifecycleRecord | null;
+      floatingTombstones: ReadonlySet<string>;
+      tombstonedDotLimits: TombstonedDotLimits | null;
+    }>
   | Readonly<{ kind: 'unwitnessed' }>;
 
 const UNWITNESSED_NODE_LIFECYCLE: CheckpointNodeLifecycleRecord = Object.freeze({ kind: 'unwitnessed' });
@@ -174,7 +182,12 @@ export default class CheckpointShardFactReader {
     const record = token === undefined
       ? null
       : (await this._readNodeLifecycleShard(basis, path, token)).get(nodeId) ?? null;
-    return Object.freeze({ kind: 'witnessed', record, floatingTombstones: nodeTombstones(receipt, record) });
+    return Object.freeze({
+      kind: 'witnessed',
+      record,
+      floatingTombstones: nodeTombstones(receipt, record),
+      tombstonedDotLimits: receipt.tombstonedDotLimits,
+    });
   }
 
   nodeLifecycleShardIdentities(
