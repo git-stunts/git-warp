@@ -46,7 +46,7 @@ export default class ConeWriteExecutor {
   }
 
   async execute(actor: string, input: WriteIntentInput): Promise<WriteReceipt> {
-    const sequence = IntentSequence.from(input);
+    const sequence = IntentSequence.admit(input);
     const request = new WarpWriteRequest({ graph: this.#graph, writer: actor, actor, purpose: WRITE_PURPOSE, intents: sequence.intents });
     const grant = await this.#access.authorizeWrite(request);
     if (!(grant instanceof WarpWriteGrant)) {

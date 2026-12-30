@@ -171,7 +171,7 @@ export default class Timeline {
     if (this.#writeIntent === null) {
       throw new WarpError('Timeline was not opened by openWarp', 'E_TIMELINE_RUNTIME_UNAVAILABLE');
     }
-    return await this.#writeIntent(IntentSequence.from(intent).input);
+    return await this.#writeIntent(IntentSequence.admit(intent).input);
   }
 }
 

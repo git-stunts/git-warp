@@ -56,6 +56,20 @@ export default class IntentSequence {
     return sequence;
   }
 
+  /**
+   * Normalizes a new write and holds it to the descriptor ceiling. An atomic array is measured
+   * when it is built; a single Intent is measured here, exactly as an array of one. Every write
+   * ingress calls this. {@link IntentSequence.from} does not measure a single Intent, because it
+   * also rebuilds retained patches, and one stored before this ceiling must stay replayable.
+   */
+  static admit(input: WriteIntentInput, budget = new AtomicDescriptorByteBudgetReader()): IntentSequence {
+    const sequence = IntentSequence.from(input);
+    if (!sequence.atomic) {
+      atomicDescriptor(sequence.intents, budget);
+    }
+    return sequence;
+  }
+
   /** Copies and freezes array inputs while preserving their normalized public type. */
   static snapshot<TInput extends WriteIntentInput>(
     input: TInput,
@@ -153,8 +167,10 @@ function requireIntent(candidate: WriteIntentMember | undefined, index: number):
   );
 }
 
-function atomicDescriptor(intents: AtomicIntentArray): AtomicIntentDescriptor {
-  const budget = new AtomicDescriptorByteBudgetReader();
+function atomicDescriptor(
+  intents: AtomicIntentArray,
+  budget = new AtomicDescriptorByteBudgetReader(),
+): AtomicIntentDescriptor {
   const descriptors: IntentDescriptor[] = [];
   for (const intent of intents) {
     const descriptor = intent.descriptorWithinAtomicBudget(budget);
