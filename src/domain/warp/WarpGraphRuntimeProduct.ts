@@ -73,7 +73,7 @@ export function buildWarpGraphRuntimeSurface(runtime: RuntimeGraphHostProduct): 
     analyzeConflicts: runtime.analyzeConflicts.bind(runtime),
     admitIntent: runtime.admitIntent.bind(runtime),
     queueIntent: runtime.queueIntent.bind(runtime),
-    getWriterIntents: runtime.getWriterIntents.bind(runtime),
+    getStrandQueuedIntents: runtime.getStrandQueuedIntents.bind(runtime),
     createCheckpoint: runtime.createCheckpoint.bind(runtime),
     syncCoverage: runtime.syncCoverage.bind(runtime),
     maybeRunGC: runtime.maybeRunGC.bind(runtime),

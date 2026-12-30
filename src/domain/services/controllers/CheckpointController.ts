@@ -55,6 +55,7 @@ import {
 import { releaseWorkspaceAfterFailure } from './MaterializationWorkspaceCleanup.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import hasSchema1WriterTip from '../hasSchema1WriterTip.ts';
+import readWriterTip from '../readWriterTip.ts';
 
 type CheckpointFrontier = Pick<LoadedCheckpoint, 'schema' | 'frontier'>;
 
@@ -125,8 +126,8 @@ export default class CheckpointController {
 
     for (const writerId of writers) {
       const writerRef = buildWriterRef(h._graphName, writerId);
-      const sha = await h._persistence.readRef(writerRef);
-      if (typeof sha === 'string' && sha.length > 0) {
+      const sha = await readWriterTip(h._persistence, writerRef);
+      if (sha !== null) {
         updateFrontier(frontier, writerId, sha);
         parents.push(sha);
       }
@@ -296,8 +297,8 @@ export default class CheckpointController {
     const parents: string[] = [];
     for (const writerId of writers) {
       const writerRef = buildWriterRef(h._graphName, writerId);
-      const sha = await h._persistence.readRef(writerRef);
-      if (typeof sha === 'string' && sha.length > 0) {
+      const sha = await readWriterTip(h._persistence, writerRef);
+      if (sha !== null) {
         parents.push(sha);
       }
     }

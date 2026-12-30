@@ -12,6 +12,7 @@ import ConeIngestAdvanced from './ConeIngestAdvanced.ts';
 import ConeIngestCurrent from './ConeIngestCurrent.ts';
 import type ConeIngestOutcome from './ConeIngestOutcome.ts';
 import ConeObstruction from './ConeObstruction.ts';
+import ConeOwnedReferenceObstruction from './ConeOwnedReferenceObstruction.ts';
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import ConeReader from './ConeReader.ts';
 import type ConeTipSource from './ConeTipSource.ts';
@@ -20,12 +21,13 @@ import StrandBaseConeScope from './StrandBaseConeScope.ts';
 import StrandConeScope from './StrandConeScope.ts';
 import type StoredConeBasis from './StoredConeBasis.ts';
 import SelectionDirectoryLayout from '../../retained/SelectionDirectoryLayout.ts';
+import { buildConeRetainedRef } from '../../utils/ConeRefLayout.ts';
 import AcquisitionAndExtensionGuard, {
   type AcquisitionAndExtensionGuardOptions,
 } from './recovery/AcquisitionAndExtensionGuard.ts';
 import CapturedWorldlineAcquirer from './recovery/CapturedWorldlineAcquirer.ts';
 import CurrentObservationAcquirer from './recovery/CurrentObservationAcquirer.ts';
-import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** The cone's ports, and the owned-reference admission its folds run (#819, F-8; the production policy when absent). */
 type ConePorts = { readonly store: ConeRecordStorePort; readonly feed: ConePatchFeedPort; readonly admission?: ReferenceAdmissionPolicy; readonly directory?: SelectionDirectoryLayout };
@@ -48,6 +50,7 @@ export default class ConeLaneBasis {
   readonly directory: SelectionDirectoryLayout;
   readonly #store: ConeRecordStorePort;
   readonly #feed: ConePatchFeedPort;
+  readonly #admission: ReferenceAdmissionPolicy;
   readonly #ingest: ConeIngest;
   readonly #acquirer: CurrentObservationAcquirer;
   readonly #captured: CapturedWorldlineAcquirer | null;
@@ -59,17 +62,16 @@ export default class ConeLaneBasis {
     this.reader = new ConeReader(options.store, this.directory);
     this.#store = options.store;
     this.#feed = options.feed;
+    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
     this.#head = options.scope.head;
     const shared = {
-      store: options.store, feed: options.feed, scope: options.scope, directory: this.directory,
-      ...(options.admission === undefined ? {} : { admission: options.admission }),
+      store: options.store, feed: options.feed, scope: options.scope, directory: this.directory, admission: this.#admission,
     };
     this.#ingest = new ConeIngest(shared);
     this.#acquirer = new CurrentObservationAcquirer(shared);
     this.#captured = options.scope instanceof LaneConeScope
       ? new CapturedWorldlineAcquirer({
-        lane: this.lane, store: options.store, feed: options.feed, directory: this.directory,
-        ...(options.admission === undefined ? {} : { admission: options.admission }),
+        lane: this.lane, store: options.store, feed: options.feed, directory: this.directory, admission: this.#admission,
       })
       : null;
     Object.freeze(this);
@@ -236,9 +238,25 @@ export default class ConeLaneBasis {
     return new ConeWritePremise({ from, stored, reader: this.reader });
   }
 
-  /** The bases this lane's captures retained, oldest first. */
-  async retainedBases(): Promise<readonly ConeBasis[]> {
-    return (await this.#store.readRetainedBases(this.lane)).map((stored) => stored.basis);
+  /**
+   * The bases this lane's captures retained, oldest first. A retained basis
+   * marked as holding owned facts is refused while owned-reference admission
+   * is closed (#1352), as an advance refuses a marked published basis (#1310):
+   * the answer is then the obstruction for the first marked basis and no
+   * basis, and the check reads no record.
+   */
+  async retainedBases(): Promise<readonly ConeBasis[] | ConeOwnedReferenceObstruction> {
+    const bases: ConeBasis[] = [];
+    for (const stored of await this.#store.readRetainedBases(this.lane)) {
+      const refusal = this.#admission.storedBasisObstruction(
+        stored.basis.ownedReferences, `retained cone basis ${stored.revision} of ${buildConeRetainedRef(this.lane)}`,
+      );
+      if (refusal !== null) {
+        return new ConeOwnedReferenceObstruction(refusal);
+      }
+      bases.push(stored.basis);
+    }
+    return bases;
   }
 
   /** Folds a patch this clone just committed on top of `parentSha`. */

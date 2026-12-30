@@ -61,13 +61,18 @@ export async function appendChains(path: string, writers: readonly string[], ext
   }
 }
 
+/** `writer` as a pool import reads it: its ref, its ID, and its root patch as the codec encodes it. */
+export function poolWriter(writer: string): PoolWriter {
+  return { ref: buildWriterRef(fixture.GRAPH, writer), writer, patch: codec.encode(rootPatch(writer)) };
+}
+
 /**
  * The chains {@link appendChains} appends for `pool`, every writer ID as long as the first, at
  * a cost in Git processes that does not grow with the pool: the journal appends the first
  * writer's chain in a scratch repository, and one `git fast-import` writes every chain from it.
  */
 export async function appendPool(path: string, pool: readonly string[]): Promise<void> {
-  const writers = pool.map((writer): PoolWriter => ({ ref: buildWriterRef(fixture.GRAPH, writer), writer, patch: codec.encode(rootPatch(writer)) }));
+  const writers = pool.map(poolWriter);
   const [first] = writers;
   if (first === undefined) {
     return;

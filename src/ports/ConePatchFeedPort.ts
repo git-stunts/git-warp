@@ -4,7 +4,7 @@ import type ConeRecoveryObstruction from '../domain/services/cone/ConeRecoveryOb
 import type PatchEntry from '../domain/artifacts/PatchEntry.ts';
 import type { EventId } from '../domain/utils/EventId.ts';
 
-/** Optional enumeration cap for `writerTips` ref-target listings (#1484). */
+/** Optional enumeration cap for `writerTips` ref-target listings (#1484); at most `MAX_REF_LISTING_ENTRIES`. */
 export type WriterTipsOptions = Readonly<{
   readonly maxEntries?: number;
 }>;

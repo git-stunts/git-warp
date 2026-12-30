@@ -12,6 +12,7 @@ import VersionVector from '../crdt/VersionVector.ts';
 import Patch from '../types/Patch.ts';
 import type { PatchCommitResult } from '../types/PatchCommitResult.ts';
 import { lowerCanonicalOp } from './OpNormalizer.ts';
+import readWriterTip from './readWriterTip.ts';
 import { buildWriterRef } from '../utils/RefLayout.ts';
 import WriterError from '../errors/WriterError.ts';
 import PatchError from '../errors/PatchError.ts';
@@ -65,7 +66,7 @@ export async function commitPatch(state: CommitState): Promise<PatchCommitResult
   const writerRef = (state.targetRefPath !== null && state.targetRefPath !== '')
     ? state.targetRefPath
     : buildWriterRef(state.graphName, state.writerId);
-  const currentRefSha = await state.persistence.readRef(writerRef);
+  const currentRefSha = await readWriterTip(state.persistence, writerRef);
 
   if (currentRefSha !== state.expectedParentSha) {
     throw buildWriterCasConflict(state.expectedParentSha, currentRefSha);
@@ -75,7 +76,7 @@ export async function commitPatch(state: CommitState): Promise<PatchCommitResult
   let {lamport} = state;
   let parentCommit: string | null = null;
 
-  if (currentRefSha !== null && currentRefSha !== undefined && currentRefSha !== '') {
+  if (currentRefSha !== null) {
     parentCommit = currentRefSha;
     const commitMessage = await state.persistence.showNode(currentRefSha);
     const kind = state.commitMessageCodec.detectKind(commitMessage);
@@ -158,7 +159,7 @@ async function publishPatch(
       ...(state.publicationAttempt === undefined ? {} : { publicationAttempt: state.publicationAttempt }),
     });
   } catch (error) {
-    const actualSha = await state.persistence.readRef(writerRef);
+    const actualSha = await readWriterTip(state.persistence, writerRef);
     if (actualSha !== state.expectedParentSha
       || error instanceof PatchPublicationConflictError) {
       throw buildWriterCasConflict(state.expectedParentSha, actualSha);

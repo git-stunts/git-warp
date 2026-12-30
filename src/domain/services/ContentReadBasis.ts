@@ -3,6 +3,7 @@ import { compareStrings } from '../utils/StringComparison.ts';
 import WarpError from '../errors/WarpError.ts';
 import { buildWritersPrefix, parseWriterIdFromRef } from '../utils/RefLayout.ts';
 import { requireNonEmptyString } from '../utils/scalarValidation.ts';
+import readWriterTip from './readWriterTip.ts';
 
 export const MAX_CONTENT_READ_WRITERS = 1024;
 
@@ -27,7 +28,7 @@ export default class ContentReadBasis {
     const frontier = new Map<string, string>();
     for (const name of names.sort()) {
       const writer = parseWriterIdFromRef(name);
-      const head = await refs.readRef(name);
+      const head = await readWriterTip(refs, name);
       if (writer !== null && head !== null) { frontier.set(writer, head); }
     }
     return new ContentReadBasis(frontier);

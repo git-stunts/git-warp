@@ -203,3 +203,17 @@ it('inspects one immutable head per ordinary writer without borrowing the remova
   expect(refs.listRefs).toHaveBeenCalledOnce();
   expect(refs.readRef).toHaveBeenCalledTimes(writers.length);
 });
+
+it.each([null, ''])('leaves out a writer whose ref answers %j (#1434)', async (reply) => {
+  const refs = createPatchBuilderMockPersistence();
+  refs.listRefs.mockResolvedValue([ref('a')]);
+  refs.readRef.mockResolvedValue(reply);
+  const journal = new ObservationJournal(new Map());
+
+  const basis = await captureObservedWriteBasis({
+    refs, journal, graphName: 'L', writerId: 'b', expectedParentSha: null, ownCandidate: 1, context: VersionVector.empty(),
+  });
+
+  expect(basis.observation.heads).toEqual([]);
+  expect(journal.scans).toEqual([]);
+});

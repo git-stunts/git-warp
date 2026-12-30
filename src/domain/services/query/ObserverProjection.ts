@@ -1,4 +1,5 @@
 import QueryError from '../../errors/QueryError.ts';
+import { isMatchPattern } from '../../utils/isMatchPattern.ts';
 import ObserverBasis from './ObserverBasis.ts';
 
 export type ObserverProjectionFields = {
@@ -42,11 +43,11 @@ export default class ObserverProjection {
 }
 
 function normalizeMatch(match: string | readonly string[]): string | readonly string[] {
-  if (typeof match === 'string') {
+  if (typeof match === 'string' && isMatchPattern(match)) {
     return match;
   }
   if (!Array.isArray(match) || match.length === 0) {
-    throw new QueryError('observer plan match must be a string or non-empty string array', {
+    throw new QueryError('observer plan match must be a non-empty string or non-empty string array', {
       code: QueryError.E_OBSERVER_PLAN_MATCH,
       context: { field: 'match' },
     });

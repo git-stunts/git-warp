@@ -9,6 +9,7 @@
 
 import { diffStates, isEmptyDiff, type StateDiffResult, type EdgeChange, type PropSet, type PropRemoved } from '../state/StateDiff.ts';
 import { matchGlob } from '../../utils/matchGlob.ts';
+import { isMatchPattern } from '../../utils/isMatchPattern.ts';
 import WarpError from '../../errors/WarpError.ts';
 import QueryError from '../../errors/QueryError.ts';
 import type { WarpState } from '../JoinReducer.ts';
@@ -61,13 +62,22 @@ export default class SubscriptionController {
     return this._scheduler;
   }
 
-  subscribe({ onChange, onError, replay = false }: {
+  /**
+   * Registers a subscriber. `onSubscribe` receives the handle before any
+   * delivery, so the first callback can cancel, including the warm replay that
+   * runs synchronously before `subscribe()` returns.
+   */
+  subscribe({ onChange, onError, onSubscribe, replay = false }: {
     onChange: SubscriberChangeHandler;
     onError?: SubscriberErrorHandler;
+    onSubscribe?: (subscription: { unsubscribe: () => void }) => void;
     replay?: boolean;
   }): { unsubscribe: () => void } {
     if (typeof onChange !== 'function') {
       throw new WarpError('onChange must be a function', 'E_SUBSCRIBE_INVALID_CALLBACK');
+    }
+    if (onSubscribe !== undefined && typeof onSubscribe !== 'function') {
+      throw new WarpError('onSubscribe must be a function', 'E_SUBSCRIBE_INVALID_CALLBACK');
     }
 
     const host = this._host;
@@ -78,7 +88,25 @@ export default class SubscriptionController {
     };
     host._subscribers.push(subscriber);
 
-    if (replay && host._cachedState) {
+    const subscription = {
+      unsubscribe: (): void => {
+        const index = host._subscribers.indexOf(subscriber);
+        if (index !== -1) {
+          host._subscribers.splice(index, 1);
+        }
+      },
+    };
+
+    if (onSubscribe !== undefined) {
+      try {
+        onSubscribe(subscription);
+      } catch (err) {
+        subscription.unsubscribe();
+        throw err;
+      }
+    }
+
+    if (replay && host._cachedState && host._subscribers.includes(subscriber)) {
       const diff = diffStates(null, host._cachedState);
       if (!isEmptyDiff(diff)) {
         try {
@@ -95,14 +123,7 @@ export default class SubscriptionController {
       }
     }
 
-    return {
-      unsubscribe: () => {
-        const index = host._subscribers.indexOf(subscriber);
-        if (index !== -1) {
-          host._subscribers.splice(index, 1);
-        }
-      },
-    };
+    return subscription;
   }
 
   watch(
@@ -113,12 +134,9 @@ export default class SubscriptionController {
       poll?: number;
     },
   ): { unsubscribe: () => void } {
-    const isValidPattern = (p: string | string[]): boolean =>
-      typeof p === 'string' || (Array.isArray(p) && p.length > 0 && p.every(i => typeof i === 'string'));
-
-    if (!isValidPattern(pattern)) {
+    if (!isMatchPattern(pattern)) {
       throw new WarpError(
-        'pattern must be a non-empty string or non-empty array of strings',
+        'pattern must be a non-empty string or non-empty array of strings; no pattern may be empty',
         'E_WATCH_INVALID_PATTERN',
       );
     }
