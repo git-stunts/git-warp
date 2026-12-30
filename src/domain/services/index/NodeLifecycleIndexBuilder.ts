@@ -2,11 +2,13 @@
  * Builds the node lifecycle shard family of a checkpoint index root.
  *
  * One `life_XX.cbor` shard per index shard key holds a NodeLifecycleRecord
- * for every node with a lifecycle record, a register that is not stale, or a
- * tombstoned dot that its entry holds. One `life_receipt.cbor` marks the root
- * as carrying the family and lists the node tombstones that no entry holds.
+ * for every live node, and for every other node with a lifecycle record, a
+ * register that is not stale, or a tombstoned dot that its entry holds. One `life_receipt.cbor` marks the root
+ * as carrying the family, lists the node tombstones that no entry holds, and
+ * gives the highest counter of each writer among the ones that an entry holds.
  * Every tombstoned dot is thus listed once, with the node that holds it or,
- * when no node does, in the receipt.
+ * when no node does, in the receipt. The family also holds the hidden edge
+ * shards, which HiddenEdgeIndexBuilder makes, and the receipt counts them.
  *
  * @module domain/services/index/NodeLifecycleIndexBuilder
  */
@@ -15,10 +17,13 @@ import type { IndexShard } from '../../artifacts/IndexShard.ts';
 import { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
 import { NodeLifecycleShard } from '../../artifacts/NodeLifecycleShard.ts';
+import NodeLiveDots from '../../artifacts/NodeLiveDots.ts';
+import TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
 import { EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import computeShardKey from '../../utils/shardKey.ts';
+import HiddenEdgeIndexBuilder from './HiddenEdgeIndexBuilder.ts';
 import type WarpState from '../state/WarpState.ts';
 
 const NODE_LIFECYCLE_RECEIPT_SHARDS = 1;
@@ -31,13 +36,19 @@ type NodeRegisterBucket = Readonly<{
 export default class NodeLifecycleIndexBuilder {
   private readonly _recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>;
   private readonly _floatingTombstones: readonly string[];
+  private readonly _tombstonedDotLimits: TombstonedDotLimits;
+  private readonly _hiddenEdges: HiddenEdgeIndexBuilder;
 
-  private constructor(
-    recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>,
-    floatingTombstones: readonly string[],
-  ) {
-    this._recordsByShard = recordsByShard;
-    this._floatingTombstones = Object.freeze([...floatingTombstones]);
+  private constructor(fields: Readonly<{
+    recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>;
+    floatingTombstones: readonly string[];
+    tombstonedDotLimits: TombstonedDotLimits;
+    hiddenEdges: HiddenEdgeIndexBuilder;
+  }>) {
+    this._recordsByShard = fields.recordsByShard;
+    this._floatingTombstones = Object.freeze([...fields.floatingTombstones]);
+    this._tombstonedDotLimits = fields.tombstonedDotLimits;
+    this._hiddenEdges = fields.hiddenEdges;
     Object.freeze(this);
   }
 
@@ -45,13 +56,16 @@ export default class NodeLifecycleIndexBuilder {
     const nodesByShard = new Map<string, Map<string, NodeRegisterBucket>>();
     const bucketOf = (nodeId: string): NodeRegisterBucket => ensureNodeBucket(nodesByShard, nodeId);
     const heldTombstones = heldTombstonedDots(state);
-    for (const nodeId of [...lifecycleNodeIds(state), ...heldTombstones.keys()]) {
+    for (const nodeId of [...lifecycleNodeIds(state), ...heldTombstones.keys(), ...state.nodeAlive.elements()]) {
       bucketOf(nodeId);
     }
     recordNonStaleRegisters(state, bucketOf);
-    return new NodeLifecycleIndexBuilder(
-      NodeLifecycleIndexBuilder.captureRecords(state, nodesByShard, heldTombstones), floatingNodeTombstones(state),
-    );
+    return new NodeLifecycleIndexBuilder({
+      recordsByShard: NodeLifecycleIndexBuilder.captureRecords(state, nodesByShard, heldTombstones),
+      floatingTombstones: floatingNodeTombstones(state),
+      tombstonedDotLimits: TombstonedDotLimits.of([...heldTombstones.values()].flat()),
+      hiddenEdges: HiddenEdgeIndexBuilder.fromState(state),
+    });
   }
 
   private static captureRecords(
@@ -72,15 +86,16 @@ export default class NodeLifecycleIndexBuilder {
               .sort(([left], [right]) => compareStrings(left, right)),
             clearedRegisters: [...bucket.cleared].sort(compareStrings),
             tombstonedDots: heldTombstones.get(nodeId) ?? [],
+            liveDots: NodeLiveDots.of(state.nodeAlive.getDots(nodeId)),
           })),
       ));
     }
     return recordsByShard;
   }
 
-  /** Record shards plus the receipt. */
+  /** Record shards and hidden edge shards plus the receipt. */
   shardCount(): number {
-    return this._recordsByShard.size + NODE_LIFECYCLE_RECEIPT_SHARDS;
+    return this._recordsByShard.size + this._hiddenEdges.shards.length + NODE_LIFECYCLE_RECEIPT_SHARDS;
   }
 
   *yieldShards(): Generator<IndexShard> {
@@ -90,10 +105,13 @@ export default class NodeLifecycleIndexBuilder {
       nodeCount += records.length;
       yield new NodeLifecycleShard({ shardKey, records });
     }
+    yield* this._hiddenEdges.shards;
     yield new NodeLifecycleReceipt({
       nodeCount,
       shardCount: this._recordsByShard.size,
       floatingTombstones: this._floatingTombstones,
+      tombstonedDotLimits: this._tombstonedDotLimits,
+      hiddenEdgeShardCount: this._hiddenEdges.shards.length,
     });
   }
 

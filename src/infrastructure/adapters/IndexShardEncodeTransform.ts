@@ -4,16 +4,15 @@ import { EdgeShard } from '../../domain/artifacts/EdgeShard.ts';
 import { LabelShard } from '../../domain/artifacts/LabelShard.ts';
 import { PropertyShard } from '../../domain/artifacts/PropertyShard.ts';
 import { ReceiptShard } from '../../domain/artifacts/ReceiptShard.ts';
+import { HiddenEdgeShard } from '../../domain/artifacts/HiddenEdgeShard.ts';
 import { NodeLifecycleReceipt } from '../../domain/artifacts/NodeLifecycleReceipt.ts';
-import {
-  NODE_LIFECYCLE_SHARD_SCHEMA_VERSION,
-  NodeLifecycleShard,
-} from '../../domain/artifacts/NodeLifecycleShard.ts';
+import { NodeLifecycleShard } from '../../domain/artifacts/NodeLifecycleShard.ts';
 import {
   NODE_LIFECYCLE_RECEIPT_PATH,
   nodeLifecycleShardPathForKey,
 } from '../../domain/services/index/NodeLifecycleShardReader.ts';
-import { nodeLifecycleShardPayload } from './NodeLifecycleShardPayload.ts';
+import { hiddenEdgeShardPathForKey } from '../../domain/services/index/HiddenEdgeShardReader.ts';
+import { hiddenEdgeShardPayload, nodeLifecycleShardPayload } from './NodeLifecycleShardPayload.ts';
 import type { IndexShard } from '../../domain/artifacts/IndexShard.ts';
 import type CodecPort from '../../ports/CodecPort.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
@@ -95,6 +94,9 @@ export class IndexShardEncodeTransform extends Transform<IndexShard, [string, Ui
         nodeLifecycleShardPayload(shard),
       );
     }
+    if (shard instanceof HiddenEdgeShard) {
+      return this._encodePayload(hiddenEdgeShardPathForKey(shard.shardKey), hiddenEdgeShardPayload(shard));
+    }
     if (shard instanceof NodeLifecycleReceipt) {
       return this._encodePayload(NODE_LIFECYCLE_RECEIPT_PATH, nodeLifecycleReceiptPayload(shard));
     }
@@ -148,15 +150,17 @@ function propertyShardPayload(
 /**
  * The receipt payload. A receipt is written only under the schema that this
  * runtime writes. A receipt of an earlier schema can be decoded, but writing
- * it would mark a root whose shards carry schema-3 records as schema 2.
+ * it would mark a root whose shards carry current records as an earlier one.
  */
 function nodeLifecycleReceiptPayload(receipt: NodeLifecycleReceipt): {
   readonly schemaVersion: number;
   readonly nodeCount: number;
   readonly shardCount: number;
   readonly floatingTombstones: readonly string[];
+  readonly tombstonedDotLimits: readonly string[];
+  readonly hiddenEdgeShardCount: number;
 } {
-  if (receipt.schemaVersion !== NODE_LIFECYCLE_SHARD_SCHEMA_VERSION) {
+  if (receipt.tombstonedDotLimits === null || receipt.hiddenEdgeShardCount === null) {
     throw new WarpError(
       `Unsupported node lifecycle receipt schema version for writing: ${String(receipt.schemaVersion)}`,
       'E_INDEX_SHARD_SCHEMA',
@@ -168,6 +172,8 @@ function nodeLifecycleReceiptPayload(receipt: NodeLifecycleReceipt): {
     nodeCount: receipt.nodeCount,
     shardCount: receipt.shardCount,
     floatingTombstones: receipt.floatingTombstones,
+    tombstonedDotLimits: receipt.tombstonedDotLimits.dots,
+    hiddenEdgeShardCount: receipt.hiddenEdgeShardCount,
   };
 }
 

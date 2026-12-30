@@ -14,6 +14,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import TombstonedDotLimits from '../../../../../src/domain/artifacts/TombstonedDotLimits.ts';
 import { Dot, encodeDot } from '../../../../../src/domain/crdt/Dot.ts';
 import QueryError from '../../../../../src/domain/errors/QueryError.ts';
 import { applyPatchOp, createEmptyState } from '../../../../../src/domain/services/JoinReducer.ts';
@@ -92,7 +93,7 @@ describe('checkpoint-tail property read with a pending remove in the checkpoint'
         lifecycle: checkpoint,
         baseRegisterEvent: checkpoint.getNodeProp(NODE, KEY)?.eventId ?? null,
         baseAlive: checkpoint.nodeAlive.contains(NODE),
-        floatingTombstones: new Set<string>(),
+        floatingTombstones: new Set<string>(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: null,
       },
       tailEntries: TAIL_ENTRIES,
       nodeId: NODE,
@@ -182,7 +183,7 @@ describe('checkpoint-tail property read with a concurrent remove and re-add in t
         lifecycle: checkpoint,
         baseRegisterEvent: checkpoint.getNodeProp(NODE, KEY)?.eventId ?? null,
         baseAlive: checkpoint.nodeAlive.contains(NODE),
-        floatingTombstones: new Set<string>(),
+        floatingTombstones: new Set<string>(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: null,
       },
       tailEntries: CONCURRENT_TAIL_ENTRIES,
       nodeId: NODE,

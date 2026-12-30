@@ -30,12 +30,39 @@ async function write(at, writer, subject, title) {
   });
 }
 
+async function addEdge(at, writer, from, to) {
+  return await withLane(at, writer, async (lane) => {
+    const receipt = await lane.write(intent.edge.add({ from, to, label: 'rel' }));
+    return { outcome: receipt.outcome.kind };
+  });
+}
+
+async function remove(at, writer, subject) {
+  return await withLane(at, writer, async (lane) => {
+    const receipt = await lane.write(intent.node.remove({ subject }));
+    return { outcome: receipt.outcome.kind };
+  });
+}
+
 async function read(at, subject) {
   return await withLane(at, 'reader', async (lane) => {
     const observation = lane.observe(createObserver('v20-title', reading.property({ subject, key: 'title' }), (value) => value));
     const values = [];
     for await (const entry of observation) {
       values.push(entry.value);
+    }
+    const receipt = await observation.receipt;
+    return { status: receipt.status, reason: receipt.reason ?? null, values };
+  });
+}
+
+/** The nodes that v20 lists one outgoing edge away from the subject. */
+async function neighbors(at, subject) {
+  return await withLane(at, 'reader', async (lane) => {
+    const observation = lane.observe(createObserver('v20-neighbors', reading.neighborhood({ subject, direction: 'out' }), (value) => value));
+    const values = [];
+    for await (const entry of observation) {
+      values.push(...entry.value.edges.map((edge) => edge.neighborId));
     }
     const receipt = await observation.receipt;
     return { status: receipt.status, reason: receipt.reason ?? null, values };
@@ -69,6 +96,9 @@ const [operation, ...args] = process.argv.slice(2);
 const operations = {
   version: async () => JSON.parse(readFileSync(new URL('./node_modules/@git-stunts/git-warp/package.json', import.meta.url), 'utf8')).version,
   write: async () => await write(args[0], args[1], args[2], args[3]),
+  edge: async () => await addEdge(args[0], args[1], args[2], args[3]),
+  neighbors: async () => await neighbors(args[0], args[1]),
+  remove: async () => await remove(args[0], args[1], args[2]),
   read: async () => await read(args[0], args[1]),
   repair: async () => repair(args[0]),
   decode: async () => decode(args[0]),

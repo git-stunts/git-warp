@@ -31,7 +31,7 @@ Before merging a change to a covered invariant, run the lane on the candidate br
 | Witness | Invariant | Pull request CI checks |
 | --- | --- | --- |
 | `test/scale/ObservationFrontierAnchors.scale.test.ts` | When the last of 70,000 writer heads changes, retaining the frontier adds 3 commits: one leaf anchor, one branch anchor and the carrier (#1197, D2). | The same invariant at 64 and 4,096 heads. |
-| `test/scale/IndexShardNodeLifecycleCeiling.scale.test.ts` | The encoder accepts a lifecycle shard of 117,646 removed-node records within its 2,000,000-item limit and refuses one with 117,647 records. The accepted encoding is 18,411,322 bytes and exceeds the writer’s separate 16 MiB limit. | The same edge at an injected item limit that fits one record. |
+| `test/scale/IndexShardNodeLifecycleCeiling.scale.test.ts` | The encoder accepts a lifecycle shard of 111,110 removed-node records within its 2,000,000-item limit and refuses one with 111,111 records. The accepted encoding is 17,489,744 bytes and exceeds the writer’s separate 16 MiB limit. | The same edge at an injected item limit that fits one record. |
 
 ## Add a witness
 

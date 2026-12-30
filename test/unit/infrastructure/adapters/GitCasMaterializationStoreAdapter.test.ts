@@ -74,7 +74,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
     expect(members.map(([path]) => path)).toEqual(['meta/descriptor', ...ROOT_PATHS]);
     const cacheKeys = harness.cas.readCacheKeys(CACHE_NAMESPACE);
     expect(cacheKeys).toHaveLength(1);
-    expect(cacheKeys[0]).toMatch(/^v8:[0-9a-f]{64}:[0-9a-f]{64}$/u);
+    expect(cacheKeys[0]).toMatch(/^v9:[0-9a-f]{64}:[0-9a-f]{64}$/u);
     expect(cacheKeys[0]?.length).toBeLessThan(1024);
     expect(harness.cas.readActiveCacheAcquisitionCount()).toBe(1);
     await acquisition?.release();
@@ -337,7 +337,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
 
   it.each([
     ['non-object descriptor', null, 'descriptor must be an object'],
-    ['newer schema', { schemaVersion: 9, basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH }, 'schema is unsupported'],
+    ['newer schema', { schemaVersion: 10, basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH }, 'schema is unsupported'],
     [
       'coordinate object',
       descriptor({ coordinate: null }),
@@ -734,7 +734,7 @@ function exactCoordinate(): MaterializationCoordinate {
 
 function descriptor(overrides: Record<string, object | string | number | null> = {}): object {
   return {
-    schemaVersion: 8,
+    schemaVersion: 9,
     ownedReferences: 'none',
     basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     laneName: 'events',

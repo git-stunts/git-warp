@@ -10,11 +10,15 @@
  * checkpoint frontier, as `CheckpointTailWitnessScan` expects.
  */
 
+import NodeLiveDots from '../../src/domain/artifacts/NodeLiveDots.ts';
+import TombstonedDotLimits from '../../src/domain/artifacts/TombstonedDotLimits.ts';
 import ContinuumEvidencePosture from '../../src/domain/continuum/ContinuumEvidencePosture.ts';
+import PersistenceError from '../../src/domain/errors/PersistenceError.ts';
 import QueryError from '../../src/domain/errors/QueryError.ts';
 import { applyPatchOp, createEmptyState } from '../../src/domain/services/JoinReducer.ts';
 import { MaterializationIndexRootPlan } from '../../src/domain/services/controllers/MaterializationIndexRoots.ts';
 import LogicalIndexBuildService from '../../src/domain/services/index/LogicalIndexBuildService.ts';
+import { isHiddenEdgeShardPath } from '../../src/domain/services/index/HiddenEdgeShardReader.ts';
 import {
   NODE_LIFECYCLE_RECEIPT_PATH,
   nodeLifecycleShardPath,
@@ -27,6 +31,10 @@ import CheckpointTailOpticSource, {
 import CheckpointTailFactReducer from '../../src/domain/services/optic/CheckpointTailFactReducer.ts';
 import CheckpointTailWitnessLocator from '../../src/domain/services/optic/CheckpointTailWitnessLocator.ts';
 import Optic from '../../src/domain/services/optic/Optic.ts';
+import type { Direction } from '../../src/ports/NeighborProviderPort.ts';
+import type NeighborhoodOpticReadResult from '../../src/domain/services/optic/NeighborhoodOpticReadResult.ts';
+import type { NeighborhoodOpticEdge } from '../../src/domain/services/optic/NeighborhoodOpticReadResult.ts';
+import OpticSupportRule from '../../src/domain/services/optic/OpticSupportRule.ts';
 import type NodeOpticReadResult from '../../src/domain/services/optic/NodeOpticReadResult.ts';
 import OpticAperturePosture from '../../src/domain/services/optic/OpticAperturePosture.ts';
 import OpticBasisPosture from '../../src/domain/services/optic/OpticBasisPosture.ts';
@@ -71,6 +79,10 @@ export type HarnessRead =
   | Readonly<{ kind: 'value'; value: PropValue | null }>
   | Readonly<{ kind: 'refused'; reason: string }>;
 
+export type HarnessLiveness =
+  | Readonly<{ kind: 'liveness'; alive: boolean }>
+  | Readonly<{ kind: 'refused'; reason: string }>;
+
 type Step = readonly [PatchOp, EventId];
 
 /** Every operation of the patches, with the EventId the reducer gives it. */
@@ -112,25 +124,46 @@ export function materializedValue(scenario: HarnessScenario): PropValue | null {
  * Damage applied to the index root after the checkpoint writer wrote it:
  * `drop-node-lifecycle-shard` removes the harness node's `life_XX` member and
  * keeps the receipt; `receipt-schema-version` replaces the receipt with one
- * whose schema version this runtime does not read.
+ * whose schema version this runtime does not read. `receipt-schema-2` and
+ * `receipt-schema-3` replace it with the receipt that an earlier runtime wrote,
+ * which has no tombstoned dot limits. `drop-hidden-edge-shard` drops the first
+ * hidden edge shard, and `receipt-without-hidden-edge-count` replaces a receipt
+ * that counts none with one of the same schema that does not know its hidden edges.
  */
-export type HarnessRootDamage = 'drop-node-lifecycle-shard' | 'receipt-schema-version';
+export type HarnessRootDamage = 'drop-node-lifecycle-shard' | 'receipt-schema-version' | 'receipt-schema-2' | 'receipt-schema-3'
+  | 'drop-hidden-edge-shard' | 'receipt-without-hidden-edge-count';
 
-const UNREAD_RECEIPT_SCHEMA_VERSION = 4;
+const DAMAGED_RECEIPT_SCHEMAS: Readonly<Partial<Record<HarnessRootDamage, number>>> = Object.freeze({
+  'receipt-schema-version': 5,
+  'receipt-schema-2': 2,
+  'receipt-schema-3': 3,
+});
+
+/**
+ * `node` is the node to read, HARNESS_NODE when absent. `checkpointState` is
+ * the state that the checkpoint stores, when it is not the in-memory replay
+ * of the checkpoint patches.
+ */
+export type HarnessReadOptions = Readonly<{
+  recordsAbsent?: boolean;
+  damage?: HarnessRootDamage;
+  node?: string;
+  checkpointState?: WarpState;
+}>;
 
 /** Reads the property through CheckpointTailWitnessLocator over a written basis. */
 export async function tailRead(
   scenario: HarnessScenario,
-  options: Readonly<{ recordsAbsent?: boolean; damage?: HarnessRootDamage }> = {},
+  options: HarnessReadOptions = {},
 ): Promise<HarnessRead> {
-  const checkpoint = replay(stepsOf(scenario.checkpoint));
+  const checkpoint = options.checkpointState ?? replay(stepsOf(scenario.checkpoint));
   const indexStore = new MockIndexStorage();
   const written = await writeBasis(checkpoint, indexStore, options.recordsAbsent ?? false);
   const roots = options.damage === undefined ? written : await damageRoot(written, indexStore, options.damage);
   const source = new HarnessSource({ indexStore, scenario, roots });
   const locator = new CheckpointTailWitnessLocator({ source });
   try {
-    const result = await locator.readNodeProperty(propertyOptic());
+    const result = await locator.readNodeProperty(propertyOptic(options.node ?? HARNESS_NODE));
     return { kind: 'value', value: result.value ?? null };
   } catch (error) {
     if (!(error instanceof QueryError)) { throw error; }
@@ -141,10 +174,11 @@ export async function tailRead(
 /** Reads node membership through the production locator over checkpoint-writer roots. */
 export async function tailNodeRead(
   scenario: HarnessScenario,
-  options: Readonly<{ recordsAbsent?: boolean; damage?: HarnessRootDamage }> = {},
+  options: HarnessReadOptions = {},
 ): Promise<NodeOpticReadResult> {
   const indexStore = new MockIndexStorage();
-  const written = await writeBasis(replay(stepsOf(scenario.checkpoint)), indexStore, options.recordsAbsent ?? false);
+  const checkpoint = options.checkpointState ?? replay(stepsOf(scenario.checkpoint));
+  const written = await writeBasis(checkpoint, indexStore, options.recordsAbsent ?? false);
   const roots = options.damage === undefined ? written : await damageRoot(written, indexStore, options.damage);
   const locator = new CheckpointTailWitnessLocator({ source: new HarnessSource({ indexStore, scenario, roots }) });
   return await locator.readNode(Optic.node({
@@ -152,8 +186,96 @@ export async function tailNodeRead(
     aperturePosture: OpticAperturePosture.defaultFullRead(),
     basisPosture: OpticBasisPosture.checkpointTailBasisVerified(),
     evidencePosture: ContinuumEvidencePosture.translatedGitWarpEvidence(),
-    nodeId: HARNESS_NODE,
+    nodeId: options.node ?? HARNESS_NODE,
   }));
+}
+
+export type HarnessEdges =
+  | Readonly<{ kind: 'edges'; edges: readonly string[] }>
+  | Readonly<{ kind: 'refused'; reason: string }>;
+
+export type HarnessWalk =
+  | Readonly<{ kind: 'nodes'; nodes: readonly string[] }>
+  | Readonly<{ kind: 'refused'; reason: string }>;
+
+/** `direction from to label` of one edge, as `edgesOf` writes the full state. */
+function edgeText(subject: string, edge: NeighborhoodOpticEdge): string {
+  return [edge.direction, subject, edge.neighborId, edge.label].join(' ');
+}
+
+/** The edges of a node in the full state. */
+export function edgesOf(state: WarpState, node: string, direction: Direction): readonly string[] {
+  return projectState(state).edges.flatMap(({ from, to, label }) => [
+    ...(direction !== 'in' && from === node ? [['out', from, to, label].join(' ')] : []),
+    ...(direction !== 'out' && to === node ? [['in', to, from, label].join(' ')] : []),
+  ]).sort();
+}
+
+/** Reads every page of a neighborhood, or gives the cause of the refusal. */
+export async function tailNeighborhood(
+  scenario: HarnessScenario,
+  direction: Direction,
+  options: HarnessReadOptions & Readonly<{ limit?: number }> = {},
+): Promise<HarnessEdges> {
+  const subject = options.node ?? HARNESS_NODE;
+  const locator = await locatorOver(scenario, options);
+  const optic = Optic.neighborhood({ ...POSTURE, nodeId: subject });
+  const edges: string[] = [];
+  let cursor: string | null = null;
+  try {
+    do {
+      const page: NeighborhoodOpticReadResult = await locator.readNeighborhood(optic, {
+        direction, limit: options.limit ?? 50, ...(cursor === null ? {} : { cursor }),
+      });
+      edges.push(...page.edges.map((edge) => edgeText(subject, edge)));
+      cursor = page.cursor;
+    } while (cursor !== null);
+    return { kind: 'edges', edges: edges.sort() };
+  } catch (error) {
+    if (!(error instanceof QueryError)) { throw error; }
+    return { kind: 'refused', reason: refusalReason(error) };
+  }
+}
+
+/** The nodes that a breadth-first walk visits from a node, or the cause of the refusal. */
+export async function tailWalk(scenario: HarnessScenario, options: HarnessReadOptions = {}): Promise<HarnessWalk> {
+  const locator = await locatorOver(scenario, options);
+  const optic = Optic.traversal({
+    ...POSTURE, startNodeId: options.node ?? HARNESS_NODE, supportRule: OpticSupportRule.traversalWindow(),
+  });
+  try {
+    const walk = await locator.readTraversal(optic, { direction: 'out', maxDepth: 5, maxNodes: 50, maxEdges: 50 });
+    return { kind: 'nodes', nodes: walk.visitedNodeIds };
+  } catch (error) {
+    if (!(error instanceof QueryError)) { throw error; }
+    return { kind: 'refused', reason: refusalReason(error) };
+  }
+}
+
+const POSTURE = Object.freeze({
+  coordinatePosture: OpticCoordinatePosture.capturedCoordinate(),
+  aperturePosture: OpticAperturePosture.defaultFullRead(),
+  basisPosture: OpticBasisPosture.checkpointTailBasisVerified(),
+  evidencePosture: ContinuumEvidencePosture.translatedGitWarpEvidence(),
+});
+
+async function locatorOver(scenario: HarnessScenario, options: HarnessReadOptions): Promise<CheckpointTailWitnessLocator> {
+  const indexStore = new MockIndexStorage();
+  const checkpoint = options.checkpointState ?? replay(stepsOf(scenario.checkpoint));
+  const written = await writeBasis(checkpoint, indexStore, options.recordsAbsent ?? false);
+  const roots = options.damage === undefined ? written : await damageRoot(written, indexStore, options.damage);
+  return new CheckpointTailWitnessLocator({ source: new HarnessSource({ indexStore, scenario, roots }) });
+}
+
+/** Whether the node is live, or the cause of the refusal. */
+export async function tailLiveness(scenario: HarnessScenario, options: HarnessReadOptions = {}): Promise<HarnessLiveness> {
+  try {
+    const { alive } = await tailNodeRead(scenario, options);
+    return { kind: 'liveness', alive };
+  } catch (error) {
+    if (!(error instanceof QueryError)) { throw error; }
+    return { kind: 'refused', reason: refusalReason(error) };
+  }
 }
 
 /**
@@ -177,6 +299,8 @@ export function reducerReadsInEveryTailOrder(scenario: HarnessScenario): readonl
             : register.eventId,
           baseAlive: checkpoint.nodeAlive.contains(HARNESS_NODE),
           floatingTombstones: checkpointTombstonesOf(checkpoint, HARNESS_NODE),
+          tombstonedDotLimits: TombstonedDotLimits.of(checkpoint.nodeAlive.tombstonesIter()),
+          liveDots: NodeLiveDots.of(checkpoint.nodeAlive.getDots(HARNESS_NODE)),
         },
         tailEntries: order.map(tailEntry),
         nodeId: HARNESS_NODE,
@@ -235,26 +359,37 @@ async function damageRoot(
     throw new Error('harness damage needs an index root');
   }
   const members = await store.readShardHandles(roots.indexRoot);
-  const target = damage === 'drop-node-lifecycle-shard'
-    ? nodeLifecycleShardPath(HARNESS_NODE)
-    : NODE_LIFECYCLE_RECEIPT_PATH;
+  const target = damagedMember(damage, Object.keys(members));
   const handle = members[target];
   if (handle === undefined) {
     throw new Error(`harness damage expected member ${target}`);
   }
   const kept = Object.fromEntries(Object.entries(members).filter(([path]) => path !== target));
-  if (damage === 'receipt-schema-version') {
+  if (damage === 'receipt-without-hidden-edge-count') {
+    const { hiddenEdgeShardCount, ...receipt } = defaultCodec.decode<{ hiddenEdgeShardCount: number }>(await readAll(store.openShard(handle)));
+    if (hiddenEdgeShardCount !== 0) { throw new Error('harness damage needs a receipt that counts no hidden edge shard'); }
+    kept[target] = await store.writeBlob(defaultCodec.encode(receipt));
+  }
+  const schemaVersion = DAMAGED_RECEIPT_SCHEMAS[damage];
+  if (schemaVersion !== undefined) {
     const receipt = defaultCodec.decode<{ nodeCount: number; shardCount: number; floatingTombstones: string[] }>(
       await readAll(store.openShard(handle)),
     );
     kept[target] = await store.writeBlob(defaultCodec.encode({
-      schemaVersion: UNREAD_RECEIPT_SCHEMA_VERSION,
+      schemaVersion,
       nodeCount: receipt.nodeCount,
       shardCount: receipt.shardCount,
       floatingTombstones: receipt.floatingTombstones,
     }));
   }
   return { indexRoot: store.writeIndex(kept), propertyRoot: roots.propertyRoot };
+}
+
+function damagedMember(damage: HarnessRootDamage, paths: readonly string[]): string {
+  if (damage === 'drop-node-lifecycle-shard') {
+    return nodeLifecycleShardPath(HARNESS_NODE);
+  }
+  return (damage === 'drop-hidden-edge-shard' ? paths.find(isHiddenEdgeShardPath) : undefined) ?? NODE_LIFECYCLE_RECEIPT_PATH;
 }
 
 async function readAll(source: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
@@ -271,13 +406,13 @@ async function readAll(source: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
   return bytes;
 }
 
-function propertyOptic(): Optic {
+function propertyOptic(nodeId: string): Optic {
   return Optic.nodeProperty({
     coordinatePosture: OpticCoordinatePosture.capturedCoordinate(),
     aperturePosture: OpticAperturePosture.defaultFullRead(),
     basisPosture: OpticBasisPosture.checkpointTailBasisVerified(),
     evidencePosture: ContinuumEvidencePosture.translatedGitWarpEvidence(),
-    nodeId: HARNESS_NODE,
+    nodeId,
     propertyKey: HARNESS_KEY,
   });
 }

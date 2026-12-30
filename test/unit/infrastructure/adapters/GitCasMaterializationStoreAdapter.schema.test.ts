@@ -5,10 +5,11 @@
  * lifecycle visibility rule. Schema 7 adds node-wide property clears. Schema 8
  * is the first whose node and edge trie roots hold a removed dot dead on every
  * element (#1120): a schema 7 trie can hold it live beside a replay basis that
- * holds it dead. So the current runtime must miss an entry of an earlier
- * schema, and a direct read of its bundle must require a rebuild.
+ * holds it dead. Schema 9 is the first whose node lifecycle receipt carries the
+ * tombstoned dot limits (#1648). So the current runtime must miss an entry of an
+ * earlier schema, and a direct read of its bundle must require a rebuild.
  *
- * Schema 8 also records whether the history behind the roots holds an owned
+ * The descriptor also records whether the history behind the roots holds an owned
  * reference (#1657). An entry of an unreleased build without that mark is
  * missed the same way; it is never read as a clean one.
  */
@@ -78,7 +79,7 @@ describe('materialization cache entries across a descriptor schema bump', () => 
     await adapter.close();
   });
 
-  it.each([5, 6, 7])('does not serve an entry written under descriptor schema %s', async (olderSchema) => {
+  it.each([5, 6, 7, 8])('does not serve an entry written under descriptor schema %s', async (olderSchema) => {
     const cas = new InMemoryGitCasFacade({ history: new InMemoryGraphAdapter(), storage: new InMemoryBlobStorageAdapter() });
     const crypto = new NodeCryptoAdapter();
     const adapter = new GitCasMaterializationStoreAdapter({ cas, codec: defaultCodec, crypto, laneName: LANE });
@@ -126,12 +127,12 @@ describe('materialization cache entries across a descriptor schema bump', () => 
     expect(retained.holdsOwnedFacts).toBe(held);
     expect(acquisition?.materialization.holdsOwnedFacts).toBe(held);
     const page = requireMember(cas.readBundleMembers(retained.bundle.toString()), 'meta/descriptor');
-    expect(defaultCodec.decode(await cas.pages.get({ handle: page }))).toMatchObject({ schemaVersion: 8, ownedReferences: expected });
+    expect(defaultCodec.decode(await cas.pages.get({ handle: page }))).toMatchObject({ schemaVersion: 9, ownedReferences: expected });
     await acquisition?.release();
     await adapter.close();
   });
 
-  it('misses a schema 8 entry that an earlier build stored without the mark, and requires a rebuild of its bundle', async () => {
+  it('misses an entry of the current schema that an earlier build stored without the mark, and requires a rebuild of its bundle', async () => {
     const cas = new InMemoryGitCasFacade({ history: new InMemoryGraphAdapter(), storage: new InMemoryBlobStorageAdapter() });
     const crypto = new NodeCryptoAdapter();
     const adapter = new GitCasMaterializationStoreAdapter({ cas, codec: defaultCodec, crypto, laneName: LANE });
@@ -144,8 +145,8 @@ describe('materialization cache entries across a descriptor schema bump', () => 
 
     // The key of that build: the same schema and epoch, with no word of the mark.
     const digest = async (value: object): Promise<string> => await crypto.hash('sha256', defaultCodec.encode(value));
-    const lane = await digest({ schemaVersion: 8, admissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH, laneName: LANE });
-    const entry = await digest({ schemaVersion: 8, laneName: LANE, coordinate: materializationCoordinateData(coordinate) });
+    const lane = await digest({ schemaVersion: 9, admissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH, laneName: LANE });
+    const entry = await digest({ schemaVersion: 9, laneName: LANE, coordinate: materializationCoordinateData(coordinate) });
     const cache = await cas.caches.open({ namespace: CACHE_NAMESPACE });
     const [currentKey] = cas.readCacheKeys(CACHE_NAMESPACE);
     const hit = currentKey === undefined ? null : await cache.get(currentKey);
@@ -153,9 +154,9 @@ describe('materialization cache entries across a descriptor schema bump', () => 
       throw new Error('Expected the retained materialization in the cache');
     }
     await cache.remove(currentKey);
-    await cache.put(`v8:${lane}:${entry}`, hit.handle);
+    await cache.put(`v9:${lane}:${entry}`, hit.handle);
 
-    expect(currentKey).not.toBe(`v8:${lane}:${entry}`);
+    expect(currentKey).not.toBe(`v9:${lane}:${entry}`);
     expect(await adapter.acquireExact(coordinate)).toBeNull();
     const later = new MaterializationCoordinate({ frontier: new Map([['writer-a', 'patch-b']]), ceiling: 6 });
     expect(await adapter.acquireBestCompatiblePredecessor(later, () => Promise.resolve(true))).toBeNull();

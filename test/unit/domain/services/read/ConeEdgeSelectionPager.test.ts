@@ -215,8 +215,10 @@ describe('ConeSelectionPager over edges: it selects each present edge once (#816
 describe('ConeSelectionPager over edges: its work follows the members (#816 S4)', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
+  type Work = { readonly ids: number; readonly records: number; readonly scans: number };
+
   /** What one read asked for: records, and scans of a whole edge record. */
-  async function work(fixture: Fixture, criteria: EdgeSelectionCriteria, size: number): Promise<{ readonly ids: number; readonly records: number; readonly scans: number }> {
+  async function work(fixture: Fixture, criteria: EdgeSelectionCriteria, size: number): Promise<Work> {
     using scans = vi.spyOn(ConeEdgeRecord.prototype, 'representatives');
     const { store } = fixture;
     const before = store.recordReads;
@@ -225,7 +227,7 @@ describe('ConeSelectionPager over edges: its work follows the members (#816 S4)'
   }
 
   it.each([1, 64])('does the same work however often one writer added an edge again, at page size %i', async (size) => {
-    const measured: object[] = [];
+    const measured: Work[] = [];
     for (const adds of [300, 900]) {
       const fixture = await folded(
         ['w1', nodeAdd('hub', 'w1', 1), nodeAdd('a', 'w1', 2), nodeAdd('b', 'w1', 3), ...Array.from({ length: adds }, (_unused, position) => link('a', 'w1', position + 10))],

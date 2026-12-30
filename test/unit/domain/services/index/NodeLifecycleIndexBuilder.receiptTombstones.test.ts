@@ -68,8 +68,23 @@ describe('NodeLifecycleIndexBuilder tombstone placement', () => {
     state.nodeAlive.add('live', A_1);
     state.nodeAlive.remove(new Set([encodeDot(B_1), encodeDot(A_2)]));
     expect(Object.fromEntries(recordTombstonesOf(state))).toEqual({
-      n: [encodeDot(A_2), encodeDot(B_1)],
+      n: [encodeDot(A_2), encodeDot(B_1)], live: [],
     });
+  });
+
+  it('gives in the receipt the highest held tombstone of each writer, without live and floating dots', () => {
+    const state = WarpState.empty();
+    state.nodeAlive.add('n', A_1);
+    state.nodeAlive.add('m', A_2);
+    state.nodeAlive.add('m', new Dot('A', 7));
+    state.nodeAlive.add('m', B_1);
+    state.nodeAlive.remove(new Set([A_1, A_2, B_1, new Dot('C', 9)].map(encodeDot)));
+    const receipt = [...NodeLifecycleIndexBuilder.fromState(state).yieldShards()]
+      .find((shard) => shard instanceof NodeLifecycleReceipt);
+    const limits = receipt instanceof NodeLifecycleReceipt ? receipt.tombstonedDotLimits : null;
+
+    expect(limits?.dots).toEqual(['A:2', 'B:1']);
+    expect(['A:1', 'A:2', 'A:3', 'B:1', 'C:1'].map((dot) => limits?.covers(dot))).toEqual([true, true, false, true, false]);
   });
 
   it('lists a held tombstone only in the record of the node whose entry holds it', () => {

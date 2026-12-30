@@ -40,7 +40,24 @@ type Write = { readonly sha: string; readonly past: ReadonlySet<string>; readonl
 type Clone = { readonly feed: MemoryConeFeed; readonly seen: Set<string> };
 
 async function link(feed: MemoryConeFeed): Promise<readonly EventId[]> {
+  return await linkAt(ConeLaneBasis.ofLane({ store: new InMemoryConeRecordStore(), feed, lane: LANE }));
+}
+
+/** The link after a fold of whole chains in the order of `writers`: one advance folds its writers in name order, so each chain gets its own. */
+async function linkInOrder(chains: MemoryConeFeed['chains'], writers: readonly string[]): Promise<readonly EventId[]> {
+  const feed = new MemoryConeFeed(LANE);
   const cone = ConeLaneBasis.ofLane({ store: new InMemoryConeRecordStore(), feed, lane: LANE });
+  for (const writer of writers) {
+    const chain = chains.get(writer);
+    if (chain === undefined) { throw new Error(`expected a chain of ${writer}`); }
+    feed.chains.set(writer, chain);
+    await cone.advance();
+  }
+  expect(feed.ranges.map((range) => range.writerId)).toEqual(writers);
+  return await linkAt(cone);
+}
+
+async function linkAt(cone: ConeLaneBasis): Promise<readonly EventId[]> {
   const basis = await cone.advance();
   if (!(basis instanceof ConeBasis)) { throw new Error('expected a basis'); }
   const captured = await ConeWriteBasis.capture({ reader: cone.reader, basis, targets: TARGETS, policy: 'warn' });
@@ -85,13 +102,14 @@ function bases(writes: ReadonlyMap<string, Write>): ReadonlySet<string>[] {
   return pasts.flatMap((left) => pasts.map((right) => new Set([...left, ...right])));
 }
 
-/** One clone that holds every chain of `clones`, and one that folds the chains in the reverse order. */
-function merged(clones: readonly Clone[]): { readonly forward: Clone; readonly reverse: Clone } {
-  const forward: Clone = { feed: new MemoryConeFeed(LANE), seen: new Set() };
-  clones.forEach((clone) => { pull(forward, clone); });
-  const reverse: Clone = { feed: new MemoryConeFeed(LANE), seen: new Set(forward.seen) };
-  [...forward.feed.chains].reverse().forEach(([writer, chain]) => reverse.feed.chains.set(writer, chain));
-  return { forward, reverse };
+/** The link over every chain of `clones`, which a fold in writer order and a fold in the reverse order give alike. */
+async function mergedLink(clones: readonly Clone[]): Promise<readonly EventId[]> {
+  const all: Clone = { feed: new MemoryConeFeed(LANE), seen: new Set() };
+  clones.forEach((clone) => { pull(all, clone); });
+  const writers = [...all.feed.chains.keys()].sort();
+  const forward = await linkInOrder(all.feed.chains, writers);
+  expect(await linkInOrder(all.feed.chains, [...writers].reverse())).toEqual(forward);
+  return forward;
 }
 
 async function history(seed: number, clearing = false): Promise<{ writes: Map<string, Write>; clones: Clone[] }> {
@@ -164,9 +182,7 @@ describe('previous events of concurrent histories', () => {
     let throughClear = 0;
     for (const seed of SEEDS) {
       const { writes, clones } = await history(seed, true);
-      const { forward, reverse } = merged(clones);
-      const from = await link(forward.feed);
-      expect(await link(reverse.feed)).toEqual(from);
+      const from = await mergedLink(clones);
       throughClear += from.filter((event) => writes.get(event.patchSha)?.clears === true).length;
       for (const basis of bases(writes)) {
         expect(lastOf(walk(from, basis, writes), writes)).toBe(lastOf(basis, writes));
@@ -178,9 +194,7 @@ describe('previous events of concurrent histories', () => {
   it.each([false, true])('reaches every version from the last ones, never loops, and does not depend on the fold order (clears: %s)', async (clearing) => {
     for (const seed of SEEDS) {
       const { writes, clones } = await history(seed, clearing);
-      const { forward, reverse } = merged(clones);
-      const last = await link(forward.feed);
-      expect(await link(reverse.feed)).toEqual(last);
+      const last = await mergedLink(clones);
       const reached = new Set<string>();
       let level = last.map((event) => event.patchSha);
       for (let step = 0; level.length > 0; step += 1) {

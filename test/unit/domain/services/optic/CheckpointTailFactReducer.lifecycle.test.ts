@@ -8,6 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import TombstonedDotLimits from '../../../../../src/domain/artifacts/TombstonedDotLimits.ts';
 import { Dot, encodeDot } from '../../../../../src/domain/crdt/Dot.ts';
 import CheckpointTailFactReducer, {
   type CheckpointNodeLifecycle,
@@ -33,7 +34,7 @@ const CHECKPOINT_LIFECYCLE: CheckpointNodeLifecycle = {
   lifecycle: { nodeBirthEvent: new Map([[NODE, new EventId(1, 'writer-a', 'abcdef01', 0)]]) },
   baseRegisterEvent: new EventId(2, 'writer-a', 'abcdef02', 0),
   baseAlive: true,
-  floatingTombstones: new Set<string>(),
+  floatingTombstones: new Set<string>(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: null,
 };
 
 function read(baseValue: string | undefined, tailEntries: readonly CheckpointTailPatchEntry[]) {
