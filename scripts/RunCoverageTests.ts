@@ -7,6 +7,7 @@ import { coverageRunCompleted } from './coverage-ratchet.ts';
 import { applyLineRatchet } from './coverage-runner/ApplyLineRatchet.ts';
 import CoverageShardBlobs, { COVERAGE_SHARD_DIRECTORY } from './coverage-runner/CoverageShardBlobs.ts';
 import { COVERAGE_TEST_WEIGHTS, DEFAULT_COVERAGE_WEIGHT } from './test-shards/CoverageTestWeights.ts';
+import { DISTRIBUTION_BUILD_SECONDS, DISTRIBUTION_TESTS } from './test-shards/DistributionTests.ts';
 import PeakMemory from './test-shards/PeakMemory.ts';
 import { plannedOrderSequencer } from './test-shards/PlannedOrderSequencer.ts';
 import PlannedShard from './test-shards/PlannedShard.ts';
@@ -106,6 +107,7 @@ async function planShard(selection: ShardSelection, filter: readonly string[], o
     return PlannedShard.select(await listing.getRelevantTestSpecifications([...filter]), {
       root: listing.config.root, selection, workersPerShard: WORKERS_PER_SHARD,
       weights: COVERAGE_TEST_WEIGHTS, defaultWeight: DEFAULT_COVERAGE_WEIGHT,
+      firstShard: { paths: DISTRIBUTION_TESTS, preparation: DISTRIBUTION_BUILD_SECONDS },
     });
   } finally {
     await listing.close();

@@ -14,6 +14,15 @@ export type TestShardPlanOptions = {
   readonly weights: ReadonlyMap<string, number>;
   /** The weight of a path that `weights` does not name. */
   readonly defaultWeight: number;
+  /** The files that only the first shard can run, if any. */
+  readonly firstShard?: FirstShardFiles;
+};
+
+/** Files that need a preparation that only the first shard does. */
+export type FirstShardFiles = {
+  readonly paths: ReadonlySet<string>;
+  /** How much later the first shard starts when it has one of `paths`, in the unit of the weights. */
+  readonly preparation: number;
 };
 
 /** A path with its weight. */
@@ -25,12 +34,13 @@ class ShardLoad {
   readonly #workers: number[];
   #total = 0;
 
-  constructor(workers: number) {
-    this.#workers = Array.from({ length: workers }, () => 0);
+  constructor(workers: number, start: number) {
+    this.#workers = Array.from({ length: workers }, () => start);
   }
 
-  /** Whether the next file starts earlier here than in `other`, or at the same time in the less loaded shard. */
+  /** Whether the next file goes here and not to `other`: to an empty shard, then to the earlier start, then to the lower load. */
   startsBefore(other: ShardLoad): boolean {
+    if ((this.paths.length === 0) !== (other.paths.length === 0)) return this.paths.length === 0;
     const difference = Math.min(...this.#workers) - Math.min(...other.#workers);
     return difference < 0 || (difference === 0 && this.#total < other.#total);
   }
@@ -51,7 +61,8 @@ class ShardLoad {
  * least load. A tie goes to the shard with the least total load, then to the lowest shard and
  * worker, so each shard gets a file before a shard gets its second one. Within a shard, files
  * are ordered heaviest first, which is the order the runner hands them to Vitest. With equal
- * weights and one worker per shard, the plan deals the files out in path order.
+ * weights and one worker per shard, the plan deals the files out in path order. Shard 1 gets each
+ * file of `firstShard`, and fewer other files, because its workers start after the preparation.
  *
  * The plan refuses a duplicate path, a non-positive weight, and fewer files than shards. A weight
  * for a path that `paths` does not hold does not count: a filtered run plans only the files
@@ -66,7 +77,7 @@ export default class TestShardPlan {
   }
 
   static partition(options: TestShardPlanOptions): TestShardPlan {
-    const { paths, count, workersPerShard, weights, defaultWeight } = options;
+    const { paths, count, workersPerShard, weights, defaultWeight, firstShard } = options;
     if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(workersPerShard) || workersPerShard < 1) {
       throw new Error('test-shard-plan: the shard and worker counts must be positive integers');
     }
@@ -74,12 +85,16 @@ export default class TestShardPlan {
     if (weighted.length < count) {
       throw new Error(`test-shard-plan: ${String(weighted.length)} files cannot fill ${String(count)} shards`);
     }
-    const shards = Array.from({ length: count }, () => new ShardLoad(workersPerShard));
+    const prepared = firstShard !== undefined && paths.some((path) => firstShard.paths.has(path));
+    const first = new ShardLoad(workersPerShard, prepared ? firstShard.preparation : 0);
+    const shards = [first, ...Array.from({ length: count - 1 }, () => new ShardLoad(workersPerShard, 0))];
     for (const entry of weighted) {
-      shards.reduce((best, shard) => (shard.startsBefore(best) ? shard : best)).add(entry);
+      const free = shards.reduce((best, shard) => (shard.startsBefore(best) ? shard : best));
+      (firstShard?.paths.has(entry.path) === true ? first : free).add(entry);
     }
     const plan = new TestShardPlan(shards.map((shard) => shard.paths));
     plan.verifyCovers(paths);
+    plan.verifyFilled();
     return plan;
   }
 
@@ -99,6 +114,12 @@ export default class TestShardPlan {
     if (planned.length !== expected.size || !planned.every((path) => expected.delete(path)) || expected.size > 0) {
       throw new Error('test-shard-plan: the shards do not hold every file exactly once');
     }
+  }
+
+  /** A runner without a filter runs the whole suite, so a shard must not be empty. */
+  private verifyFilled(): void {
+    const empty = this.shards.findIndex((shard) => shard.length === 0);
+    if (empty >= 0) throw new Error(`test-shard-plan: shard ${String(empty + 1)} has no file; plan fewer shards`);
   }
 
   /** The paths with their weights, heaviest first, then in path order. */

@@ -115,6 +115,16 @@ describe('Docker test image layer cache', () => {
     expect(steps[3]).toContain("if: ${{ steps.plan.outputs.mode != 'docs' && matrix.shard == 1 && steps.dependencies.outputs.cache-hit != 'true' }}\n");
   });
 
+  // Oracle: git-stunts/git-warp#1662. The plan gives shard 1 the coverage tests that read dist/, so only that job builds it.
+  it('builds the distribution in each test container but those of coverage shards 2 and up', () => {
+    const workflow = repositoryText(CI_WORKFLOW);
+    const shard = workflow.split(/^ {2}(?=[a-z0-9-]+:\n)/mu).find((job) => job.startsWith('coverage-shard:\n')) ?? '';
+
+    expect(workflow.match(/GIT_WARP_DOCKER_DISTRIBUTION:/gu)).toHaveLength(1);
+    expect(shard).toContain("          GIT_WARP_DOCKER_DISTRIBUTION: ${{ matrix.shard == 1 && '1' || '0' }}\n");
+    expect(repositoryText('scripts/RunDockerTestContainer.sh')).toContain('sh -euf -s "${GIT_WARP_DOCKER_DISTRIBUTION:-1}" <<');
+  });
+
   // Oracle: the last 30 pull_request runs of CI on 2026-12-22. The post step of
   // `docker/setup-buildx-action` took 10 to 13 s on average in each of the 10 Docker jobs. It
   // runs `docker buildx rm`, which stops the BuildKit container (8.8 s in job test-convergence

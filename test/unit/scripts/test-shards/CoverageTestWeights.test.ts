@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { COVERAGE_TEST_WEIGHTS, DEFAULT_COVERAGE_WEIGHT } from '../../../../scripts/test-shards/CoverageTestWeights.ts';
+import { DISTRIBUTION_BUILD_SECONDS, DISTRIBUTION_TESTS } from '../../../../scripts/test-shards/DistributionTests.ts';
 import TestShardPlan from '../../../../scripts/test-shards/TestShardPlan.ts';
 
 // Oracle: git-stunts/git-warp#1662. `npm run test:weights` writes the table from the blob reports of CI runs, and the
@@ -56,11 +57,14 @@ describe('coverage test weights', () => {
     const plan = TestShardPlan.partition({
       paths: lane, count: SHARDS, workersPerShard: WORKERS_PER_SHARD,
       weights: COVERAGE_TEST_WEIGHTS, defaultWeight: DEFAULT_COVERAGE_WEIGHT,
+      firstShard: { paths: DISTRIBUTION_TESTS, preparation: DISTRIBUTION_BUILD_SECONDS },
     });
     const weightOf = (path: string): number => COVERAGE_TEST_WEIGHTS.get(path) ?? DEFAULT_COVERAGE_WEIGHT;
     const shardTimes = plan.shards.map((shard) => shard.reduce((sum, path) => sum + weightOf(path), 0));
 
     expect(plan.shards.flat().sort()).toEqual(lane);
+    // Only shard 1 builds dist/. A listed path that names no file would hide a rename.
+    expect(plan.shards[0]).toEqual(expect.arrayContaining([...DISTRIBUTION_TESTS]));
     const equal = shardTimes.reduce((sum, seconds) => sum + seconds, 0) / SHARDS;
     expect(Math.max(...shardTimes) / equal).toBeLessThanOrEqual(1 + MAXIMUM_IMBALANCE);
   });

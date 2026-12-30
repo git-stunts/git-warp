@@ -535,6 +535,8 @@ jobs:
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         env:
           GIT_WARP_DOCKER_SAVE_DEPENDENCIES: ${{ matrix.shard == 1 && '1' || '0' }}
+          # scripts/test-shards/DistributionTests.ts: only shard 1 runs tests that read dist/.
+          GIT_WARP_DOCKER_DISTRIBUTION: ${{ matrix.shard == 1 && '1' || '0' }}
         run: npm run test:coverage:shard -- ${{ matrix.shard }}/10
       - name: Hand the shard report to coverage-threshold
         if: ${{ steps.plan.outputs.mode != 'docs' }}

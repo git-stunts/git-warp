@@ -49,6 +49,24 @@ describe('TestShardPlan', () => {
     expect(shards).toEqual([['z', 'a', 'b']]);
   });
 
+  it('gives shard 1 the files that need its preparation, and less other work for the time that it takes', () => {
+    const paths = ['a', 'b', 'c', 'd', 'e', 'y', 'z'];
+    const firstShard = { paths: new Set(['y', 'z', 'not-selected']), preparation: 3 };
+    const shards = TestShardPlan.partition({ paths, count: 2, workersPerShard: 1, weights: NONE, defaultWeight: 1, firstShard }).shards;
+
+    // Each shard gets a file first. Shard 1 then starts its next file later than shard 2 does.
+    expect(shards).toEqual([['b', 'y', 'z'], ['a', 'c', 'd', 'e']]);
+  });
+
+  it('leaves no shard empty, and refuses files that only shard 1 can run when there are more shards', () => {
+    const options = { workersPerShard: 2, weights: NONE, defaultWeight: 1, firstShard: { paths: new Set(['y', 'z']), preparation: 25 } };
+
+    expect(TestShardPlan.partition({ ...options, paths: ['a', 'b', 'c', 'y'], count: 2 }).shards).toEqual([['b', 'y'], ['a', 'c']]);
+    // No file needs the preparation, so the plan is the plan without it.
+    expect(TestShardPlan.partition({ ...options, paths: ['a', 'b', 'c'], count: 2 }).shards).toEqual([['a', 'c'], ['b']]);
+    expect(() => TestShardPlan.partition({ ...options, paths: ['y', 'z'], count: 2 })).toThrow('shard 2 has no file');
+  });
+
   it('returns the files of a selection that matches the plan', () => {
     const shards = plan(['a', 'b', 'c'], 3);
 

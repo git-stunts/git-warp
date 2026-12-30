@@ -213,14 +213,15 @@ EOF_DEPS
 }
 
 # The next two do the steps of the `test` stage of docker/Dockerfile.node22-slim.
-# Copies the source to the container $1 and builds the distribution there.
+# Copies the source to the container $1 and builds the distribution there. A job whose tests do not
+# read dist/ sets GIT_WARP_DOCKER_DISTRIBUTION=0; a test that reads it then fails.
 build_source() {
   local target=$1
   COPYFILE_DISABLE=1 tar -C "$context" --exclude=node_modules -cf - . 2>/dev/null \
     | docker exec -i "$target" tar --no-same-owner --warning=no-unknown-keyword -C /app -xf -
-  docker exec -i "$target" sh -euf -s <<'EOF_BUILD'
+  docker exec -i "$target" sh -euf -s "${GIT_WARP_DOCKER_DISTRIBUTION:-1}" <<'EOF_BUILD'
     find /app -path /app/node_modules -prune -o -exec chmod a+rX {} +
-    npm run build --silent
+    if [ "$1" = 1 ]; then npm run build --silent; fi
 EOF_BUILD
 }
 
