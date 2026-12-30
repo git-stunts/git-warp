@@ -135,6 +135,63 @@ describe('TeeBuffer source pulls', () => {
   });
 });
 
+/** An iterator that writes each number from 1 to 3 into one result object. */
+class ReusingIterator {
+  private readonly _result = { value: 0, done: false };
+
+  next(): IteratorResult<number> {
+    this._result.value++;
+    this._result.done = this._result.value > 3;
+    return this._result;
+  }
+}
+
+/** A source that answers every pull with the given result. */
+function answering(result: IteratorResult<number>): AsyncIterable<number> {
+  return { [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve(result) }) };
+}
+
+describe('TeeBuffer source results', () => {
+  const synchronous: Iterable<number> = { [Symbol.iterator]: () => new ReusingIterator() };
+  const asynchronous: AsyncIterable<number> = {
+    [Symbol.asyncIterator]: () => {
+      const iterator = new ReusingIterator();
+      return { next: async () => iterator.next() };
+    },
+  };
+
+  it.each([
+    ['an async source', new WarpStream(asynchronous)],
+    ['WarpStream.from() on a synchronous source', WarpStream.from(synchronous)],
+  ])('gives a slower branch each item of %s that reuses one result object', async (_label, stream) => {
+    const [fast, slow] = stream.tee();
+
+    expect(await fast.collect()).toEqual([1, 2, 3]);
+    expect(await slow.collect()).toEqual([1, 2, 3]);
+  });
+
+  const failure = new Error('getter threw');
+  it.each([
+    ['value', { done: false as const, get value(): number { throw failure; } }],
+    ['done', { value: 1, get done(): false { throw failure; } }],
+  ])('raises the failure of a result whose %s getter throws, at each read of both branches', async (_label, result) => {
+    const buffer = new TeeBuffer(answering(result));
+    const left = new TeeBranch(buffer);
+    const right = new TeeBranch(buffer);
+
+    const rejected = { status: 'rejected', reason: failure };
+    expect(await Promise.allSettled([left.next(), right.next(), left.next()])).toEqual([rejected, rejected, rejected]);
+  });
+
+  it.each([null, undefined])('raises a TypeError for the result %s, which is not an object', async (result) => {
+    // @ts-expect-error A source that breaks the protocol must fail, not end or yield.
+    const branch = new TeeBranch(new TeeBuffer(answering(result)));
+
+    await expect(branch.next()).rejects.toThrow(TypeError);
+    await expect(branch.next()).rejects.toThrow(TypeError);
+  });
+});
+
 /** Lets microtasks run. The await of the call itself is the first one. */
 async function microtasks(count: number): Promise<void> {
   for (let turn = 1; turn < count; turn++) {
@@ -188,6 +245,29 @@ describe('TeeBuffer call order of staggered reads', () => {
     source.pulls[0]?.resolve({ value: 'a', done: false });
     expect(await kept).toEqual({ value: 'a', done: false });
     expect([source.pulls.length, buffer.size]).toEqual([1, 0]);
+  });
+
+  it('ends a waiting read before the source has closed, and returns after it', async () => {
+    const closing = Promise.withResolvers<IteratorResult<string>>();
+    const buffer = new TeeBuffer<string>({
+      [Symbol.asyncIterator]: () => ({
+        next: () => Promise.withResolvers<IteratorResult<string>>().promise,
+        return: () => closing.promise,
+      }),
+    });
+    const waiting = new TeeBranch(buffer);
+    const sibling = new TeeBranch(buffer);
+    const events: string[] = [];
+
+    const read = waiting.next().then((result) => { events.push(`read done: ${String(result.done)}`); });
+    await sibling.return();
+    const returned = waiting.return().then(() => { events.push('returned'); });
+    await nextTurn();
+    expect(events).toEqual(['read done: true']);
+
+    closing.resolve({ value: undefined, done: true });
+    await Promise.all([read, returned]);
+    expect(events).toEqual(['read done: true', 'returned']);
   });
 });
 

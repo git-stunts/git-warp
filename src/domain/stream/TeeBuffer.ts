@@ -104,9 +104,15 @@ export default class TeeBuffer<T> {
     return [...this._active].some((branch) => branch.oldestRead !== undefined);
   }
 
-  /** Turns a source that throws from `next()` into a rejected pull. */
+  /**
+   * Pulls one result and copies it, because a source may reuse its result object.
+   * A throw from `next()`, or from reading the result, rejects the pull.
+   */
   private async _pull(): Promise<IteratorResult<T>> {
-    return await this._iterator.next();
+    const result = await this._iterator.next();
+    return result.done === true
+      ? { value: undefined, done: true }
+      : { value: result.value, done: false };
   }
 
   private async _store(pull: Promise<IteratorResult<T>>): Promise<void> {
