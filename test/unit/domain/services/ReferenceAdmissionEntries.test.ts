@@ -1,17 +1,19 @@
 /**
- * #1313: every reduction entry of the reducer modules runs the admission
- * step. The inventory below names each exported function of `JoinReducer.ts`
- * and `JoinReducerSession.ts` as a reduction entry or as not a reduction.
+ * #1313: every reduction entry of the reducer modules asks the owned-reference
+ * policy, and an absent policy is a closed one. The inventory below names each
+ * exported function of `JoinReducer.ts` and `JoinReducerSession.ts` as a reduction entry or as not a reduction.
  * An export that the inventory does not name fails the test, so a new
  * reduction entry cannot be added without a driver. Each driver gives the
  * entry a patch with an owned attach and no injected policy; the entry must
- * refuse it with `E_GRAPH_REFERENCE_ADMISSION_CLOSED`.
+ * refuse it with `E_GRAPH_REFERENCE_ADMISSION_CLOSED`. The production gate is
+ * open here, as it will be after #821, so an entry that falls back to the production
+ * policy fails this suite.
  *
  * Oracle: ruling M6 of #1200 and F-8 of #819. While owned admission is
  * closed, no production path admits an owned attach.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import StateSession from '../../../../src/domain/orset/session/StateSession.ts';
 import TrieGeometry from '../../../../src/domain/orset/trie/TrieGeometry.ts';
@@ -23,6 +25,13 @@ import cborCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import { owned } from '../../../helpers/graphReferenceFixtures.ts';
 import { InMemoryTrieStore } from '../../../helpers/trieHelpers.ts';
 import { apply, node, OPEN_ADMISSION, SLOT_NAME, writer, written, type Written } from '../graph/reference/referenceAttachHarness.ts';
+
+vi.mock('../../../../src/domain/graph/reference/OwnedReferenceActivation.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../src/domain/graph/reference/OwnedReferenceActivation.ts')>();
+  // #821 sets the constant; the production gate is built from it when the module loads.
+  Object.defineProperty(actual.default, 'CURRENT', { value: actual.default.forState({ open: true }) });
+  return { ...actual, OWNED_REFERENCE_ADMISSION_OPEN: true };
+});
 
 const ALICE = node('user:alice');
 const ADMISSION_CLOSED = { code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED', kind: 'admission-closed' };
@@ -63,8 +72,7 @@ async function seededFrame(seed: Written): Promise<JoinReducerSession.ReducerSes
 /** Runs one entry over the owned attach: `closed` injects no policy, `open` injects the open policy. */
 type EntryDriver = {
   readonly closed: (given: History) => unknown;
-  /** Absent for an entry that takes no policy: it always runs under the production policy. */
-  readonly open?: (given: History) => unknown;
+  readonly open: (given: History) => unknown;
 };
 
 const IN_MEMORY_ENTRIES: Readonly<Record<string, EntryDriver>> = {
@@ -86,6 +94,7 @@ const IN_MEMORY_ENTRIES: Readonly<Record<string, EntryDriver>> = {
   },
   join: {
     closed: ({ base, attach }) => JoinReducer.join(base.clone(), attach.patch, attach.sha),
+    open: ({ base, attach }) => JoinReducer.join(base.clone(), attach.patch, attach.sha, false, OPEN_ADMISSION),
   },
   reducePatches: {
     closed: ({ base, attach }) => JoinReducer.reducePatches([attach], base),
@@ -161,22 +170,20 @@ describe('the reduction entry inventory names every export of the reducer module
 
 describe('every reduction entry refuses an owned attach when no policy is injected (#1313)', () => {
   for (const [name, driver] of Object.entries({ ...IN_MEMORY_ENTRIES, ...SESSION_ENTRIES })) {
-    it(`${name} runs the admission step before it applies an op`, async () => {
+    it(`${name} refuses before it applies an op`, async () => {
       await expect((async () => await driver.closed(history()))()).rejects.toMatchObject(ADMISSION_CLOSED);
     });
   }
 
   for (const [name, driver] of Object.entries({ ...IN_MEMORY_ENTRIES, ...SESSION_ENTRIES })) {
-    const { open } = driver;
-    if (open !== undefined) {
-      it(`${name} admits the same patch under an injected open policy`, async () => {
-        await expect((async () => { await open(history()); return 'admitted'; })()).resolves.toBe('admitted');
-      });
-    }
+    it(`${name} admits the same patch under an injected open policy`, async () => {
+      await expect((async () => { await driver.open(history()); return 'admitted'; })()).resolves.toBe('admitted');
+    });
   }
 
   it('join refuses in receipt mode too', () => {
     const { base, attach } = history();
     expect(() => JoinReducer.join(base.clone(), attach.patch, attach.sha, true)).toThrow(expect.objectContaining(ADMISSION_CLOSED));
+    expect(() => JoinReducer.join(base.clone(), attach.patch, attach.sha, true, OPEN_ADMISSION)).not.toThrow();
   });
 });

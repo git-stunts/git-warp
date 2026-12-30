@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { RuntimeHostProduct } from '../../../src/domain/warp/RuntimeHostProduct.ts';
 import ProvenanceController from '../../../src/domain/services/controllers/ProvenanceController.ts';
 import type { ProvenanceReadHost } from '../../../src/domain/services/controllers/ReadGraphHost.ts';
+import ReferenceAdmissionPolicy from '../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { createEmptyState } from '../../../src/domain/services/JoinReducer.ts';
 import { DEFAULT_COMMIT_MESSAGE_CODEC } from '../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import { openMemoryRuntimeHostProduct as openRuntimeHostProduct } from '../../helpers/MemoryRuntimeHost.ts';
@@ -21,6 +22,7 @@ function createProvenanceReadHost(options: { provenanceDegraded: boolean }): Pro
     },
     _provenanceDegraded: options.provenanceDegraded,
     _provenanceIndex: null,
+    _referenceAdmission: ReferenceAdmissionPolicy.CURRENT,
   };
 }
 

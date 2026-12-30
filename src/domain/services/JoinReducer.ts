@@ -39,8 +39,7 @@ import OpValidator from './OpValidator.ts';
 import ReceiptBuilder from './ReceiptBuilder.ts';
 import Op from '../types/ops/Op.ts';
 import type { OpLike } from './OpLike.ts'; // nosemgrep: ts-no-like-types -- 0025C
-import type ReferenceAdmissionPolicy from './ReferenceAdmissionPolicy.ts';
-import ReferenceAdmissionStep from './ReferenceAdmissionStep.ts';
+import ReferenceAdmissionPolicy from './ReferenceAdmissionPolicy.ts';
 // -------------------------------------------------------------------
 // Re-exports kept during the incremental split. Consumers will migrate
 // to the direct import paths in a follow-up pass and these go away.
@@ -124,8 +123,7 @@ export function joinStates(a: WarpState, b: WarpState): WarpState {
 /**
  * Applies a single patch operation to the given state. Mutates `state`
  * in place. Unknown op types fail closed instead of becoming silent
- * data loss. The owned-reference admission step (#819 F-8, #1313) runs on
- * the op first, under `admission` when the caller injects a policy.
+ * data loss. Owned-reference admission (#819, F-8) runs on the op first.
  */
 export function applyPatchOp(
   state: WarpState,
@@ -133,7 +131,7 @@ export function applyPatchOp(
   eventId: EventId,
   admission?: ReferenceAdmissionPolicy,
 ): void {
-  ReferenceAdmissionStep.under(admission).admitOp(op, eventId);
+  ReferenceAdmissionPolicy.orClosed(admission).requireOp(op, eventId);
   const type = readReducerOpType(op);
   assertKnownReducerOp(op, type);
   const canonOp = normalizeRawOp(op);
@@ -168,9 +166,8 @@ function assertKnownReducerOp(op: OpLike, type: string): void { // nosemgrep: ts
 }
 
 /**
- * Applies a patch to state without receipt or diff collection. The
- * owned-reference admission step (#819 F-8, #1313) refuses the whole patch
- * before any op is applied.
+ * Applies a patch to state without receipt or diff collection. Owned-reference
+ * admission (#819, F-8) refuses the whole patch before any op is applied.
  */
 export function applyFast(
   state: WarpState,
@@ -178,7 +175,7 @@ export function applyFast(
   patchSha: string,
   admission?: ReferenceAdmissionPolicy,
 ): WarpState {
-  ReferenceAdmissionStep.under(admission).admitPatch(patch, patchSha);
+  ReferenceAdmissionPolicy.orClosed(admission).requirePatch(patch, patchSha);
   for (let i = 0; i < patch.ops.length; i++) {
     const op = patch.ops[i];
     if (op === undefined) { continue; }
@@ -204,7 +201,7 @@ export function applyWithDiff(
   patchSha: string,
   admission?: ReferenceAdmissionPolicy,
 ): { state: WarpState; diff: PatchDiff } {
-  ReferenceAdmissionStep.under(admission).admitPatch(patch, patchSha);
+  ReferenceAdmissionPolicy.orClosed(admission).requirePatch(patch, patchSha);
   const diff = createPatchDiffAccumulator();
   const nodesCleared: string[] = [];
   for (let i = 0; i < patch.ops.length; i++) {
@@ -258,7 +255,7 @@ export function applyWithReceipt(
   patchSha: string,
   admission?: ReferenceAdmissionPolicy,
 ): { state: WarpState; receipt: TickReceipt } {
-  ReferenceAdmissionStep.under(admission).admitPatch(patch, patchSha);
+  ReferenceAdmissionPolicy.orClosed(admission).requirePatch(patch, patchSha);
   const opResults: OpOutcome[] = [];
   for (let i = 0; i < patch.ops.length; i++) {
     const rawOp = patch.ops[i];
@@ -308,13 +305,14 @@ export function join(
   patch: PatchLike, // nosemgrep: ts-no-like-types -- 0025C
   patchSha: string,
   collectReceipts?: boolean,
+  admission?: ReferenceAdmissionPolicy,
 ): WarpState | { state: WarpState; receipt: TickReceipt } {
   return collectReceipts === true
-    ? applyWithReceipt(state, patch, patchSha)
-    : applyFast(state, patch, patchSha);
+    ? applyWithReceipt(state, patch, patchSha, admission)
+    : applyFast(state, patch, patchSha, admission);
 }
 
-/** The policy a runtime injects for the admission step of a reduction (#819 F-8, #1313); the step resolves an absent policy. */
+/** The admission policy a reduction runs before each patch; the closed policy when absent (#819, F-8). */
 type ReductionAdmission = { readonly admission?: ReferenceAdmissionPolicy };
 
 /**
@@ -358,10 +356,10 @@ export function reducePatches(
   initialState?: WarpState,
   options?: { readonly receipts?: boolean; readonly trackDiff?: boolean } & ReductionAdmission,
 ): WarpState | { state: WarpState; receipts: TickReceipt[] } | { state: WarpState; diff: PatchDiff } {
-  const admission = options?.admission;
+  const admission = ReferenceAdmissionPolicy.orClosed(options?.admission);
   // A saved base (checkpoint, replay basis, cached snapshot) is admitted like a patch (#819, F-14).
   if (initialState !== undefined) {
-    ReferenceAdmissionStep.under(admission).admitState(initialState.references);
+    admission.requireState(initialState.references);
   }
   const state = initialState ? cloneState(initialState) : createEmptyState();
 

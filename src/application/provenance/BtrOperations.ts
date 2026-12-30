@@ -41,7 +41,7 @@ type CreateBTROptions = {
   readonly crypto: CryptoPort;
   readonly btrCodec: BoundaryTransitionRecordCodecPort;
   readonly stateCodec?: CodecPort;
-  /** Owned-reference admission for the replay (#819, F-8); the production policy when absent. */
+  /** Owned-reference admission for the replay (#819, F-8); the closed policy when absent. */
   readonly admission?: ReferenceAdmissionPolicy;
 };
 
@@ -55,7 +55,7 @@ type VerifyBTROptions = {
 type ReplayBTROptions = {
   readonly crypto?: CryptoPort;
   readonly stateCodec?: CodecPort;
-  /** Owned-reference admission for U_0 and each patch (#819, F-8); the production policy when absent. */
+  /** Owned-reference admission for U_0 and each patch (#819, F-8); the closed policy when absent. */
   readonly admission?: ReferenceAdmissionPolicy;
 };
 

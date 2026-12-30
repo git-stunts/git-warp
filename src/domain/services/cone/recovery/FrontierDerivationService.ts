@@ -4,8 +4,7 @@ import SelectionDirectoryLayout from '../../../retained/SelectionDirectoryLayout
 import { validateGraphName } from '../../../utils/RefLayout.ts';
 import type ConePatchFeedPort from '../../../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../../../ports/ConeRecordStorePort.ts';
-import type ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
-import ReferenceAdmissionStep from '../../ReferenceAdmissionStep.ts';
+import ReferenceAdmissionPolicy from '../../ReferenceAdmissionPolicy.ts';
 import requireAddDotOwnership from '../../requireAddDotOwnership.ts';
 import ConeBasis from '../ConeBasis.ts';
 import type ConeBasisWitness from '../ConeBasisWitness.ts';
@@ -79,7 +78,7 @@ export default class FrontierDerivationService {
     this.#lane = options.lane;
     this.#store = options.store;
     this.#feed = options.feed;
-    this.#admission = ReferenceAdmissionStep.under(options.admission).policy;
+    this.#admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     this.#directory = options.directory ?? SelectionDirectoryLayout.CURRENT;
     this.#anchorDerivation = options.anchorDerivation ?? null;
     Object.freeze(this);

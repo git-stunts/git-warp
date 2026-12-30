@@ -380,7 +380,7 @@ export async function processSyncRequest(
  * the refused patch.
  *
  * @param frontier - Current frontier mapping writer IDs to SHAs
- * @param admission - The policy a runtime injects for the admission step; the step resolves an absent policy (#1313)
+ * @param admission - Owned-reference admission policy; the closed policy when absent
  * @returns New state, frontier, and count of applied patches
  * @throws {SchemaUnsupportedError} If a patch contains unsupported op types
  * @throws {GraphReferenceError} If owned-reference admission refuses a patch

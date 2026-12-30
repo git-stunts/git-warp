@@ -1,5 +1,5 @@
 /**
- * #1313: the temporal query replay runs the owned-reference admission step
+ * #1313: the temporal query replay runs owned-reference admission
  * under the policy that its runtime injects. Before, the replay always used
  * the production policy, whatever policy the host had.
  *

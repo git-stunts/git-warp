@@ -45,7 +45,7 @@ export default class ConeWorkspace {
     return new ConeWorkspace(footprint, snapshot);
   }
 
-  /** Applies the patch through the reducer, whose admission step admits it as a whole under `admission` (#819 F-8, #1313). */
+  /** Applies the patch through the reducer, after `admission` admits it as a whole (#819, F-8). */
   apply(entry: PatchEntry, admission?: ReferenceAdmissionPolicy): void {
     applyFast(this.#state, entry.patch, entry.sha, admission);
   }

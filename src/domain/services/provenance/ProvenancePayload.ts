@@ -9,8 +9,7 @@
 
 import { reducePatches, createEmptyState, cloneState, type WarpState } from '../JoinReducer.ts';
 import WarpError from '../../errors/WarpError.ts';
-import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
-import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import BoundaryTransitionProvenance, { type PatchEntry } from './BoundaryTransitionProvenance.ts';
 
 class ProvenancePayload {
@@ -48,20 +47,19 @@ class ProvenancePayload {
   }
 
   /**
-   * Replays the payload over `initialState`. The owned-reference admission
-   * step (#819 F-8, #1313) refuses an initial state that holds an owned fact
-   * and each patch that carries an owned attach while the gate is closed.
-   * It runs under `admission` when the caller injects a policy.
+   * Replays the payload over `initialState`. Owned-reference admission
+   * (#819, F-8) refuses an initial state that holds an owned fact and each
+   * patch that carries an owned attach while the gate is closed.
    */
-  replay(initialState?: WarpState, admission?: ReferenceAdmissionPolicy): WarpState {
-    const step = ReferenceAdmissionStep.under(admission);
+  replay(initialState?: WarpState, injected?: ReferenceAdmissionPolicy): WarpState {
+    const admission = ReferenceAdmissionPolicy.orClosed(injected);
     if (initialState !== undefined) {
-      step.admitState(initialState.references);
+      admission.requireState(initialState.references);
     }
     if (this.#provenance.length === 0) {
       return initialState ? cloneState(initialState) : createEmptyState();
     }
-    return reducePatches(this.#provenance.entries(), initialState, { admission: step.policy });
+    return reducePatches(this.#provenance.entries(), initialState, { admission });
   }
 
   [Symbol.iterator](): Iterator<PatchEntry> {

@@ -3,6 +3,7 @@ import SelectionDirectoryLayout from '../../domain/retained/SelectionDirectoryLa
 import StrandError from '../../domain/errors/StrandError.ts';
 import StrandConeScope from '../../domain/services/cone/StrandConeScope.ts';
 import ConeLaneBasis from '../../domain/services/cone/ConeLaneBasis.ts';
+import type ReferenceAdmissionPolicy from '../../domain/services/ReferenceAdmissionPolicy.ts';
 import { parseStrandBlob } from '../../domain/utils/parseStrandBlob.ts';
 import type ConePatchFeedPort from '../../ports/ConePatchFeedPort.ts';
 import type ConeRecordStorePort from '../../ports/ConeRecordStorePort.ts';
@@ -21,15 +22,17 @@ export default function openGitStrandReadBasis(fields: {
   readonly store: ConeRecordStorePort;
   readonly feed: ConePatchFeedPort;
   readonly directory?: SelectionDirectoryLayout;
+  /** The owned-reference policy that the folds of the strand cone and of its base run (#1313). */
+  readonly admission: ReferenceAdmissionPolicy;
 }): ConeLaneBasis {
-  const { graph, strandId, descriptors, history, store, feed } = fields;
+  const { graph, strandId, descriptors, history, store, feed, admission } = fields;
   const directory = fields.directory ?? SelectionDirectoryLayout.CURRENT;
   const snapshot = descriptorSnapshot(descriptors, graph, strandId);
   const base = {
     advance: async (meteredFeed?: ConePatchFeedPort) => {
       const baseFrontier = baseFrontierOf(await snapshot());
       return await ConeLaneBasis.ofStrandBase({
-        lane: graph, strandId, baseFrontier, store, feed, directory,
+        lane: graph, strandId, baseFrontier, store, feed, directory, admission,
       }).advance(meteredFeed);
     },
   };
@@ -37,7 +40,7 @@ export default function openGitStrandReadBasis(fields: {
     graph, strandId, history,
     readPinnedTips: async () => pinnedStrandTips(await snapshot()),
   });
-  return new ConeLaneBasis({ store, feed, directory, scope: new StrandConeScope({ lane: graph, strandId, tips, base }) });
+  return new ConeLaneBasis({ store, feed, directory, admission, scope: new StrandConeScope({ lane: graph, strandId, tips, base }) });
 }
 
 function descriptorSnapshot(descriptors: StrandStorePort, graph: string, strandId: string) {

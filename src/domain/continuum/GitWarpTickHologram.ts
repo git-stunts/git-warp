@@ -1,5 +1,6 @@
 import GitWarpTickWitnessLadder from './GitWarpTickWitnessLadder.ts';
 import ProvenancePayload from '../services/provenance/ProvenancePayload.ts';
+import ReferenceAdmissionPolicy from '../services/ReferenceAdmissionPolicy.ts';
 import type WarpState from '../services/state/WarpState.ts';
 import type Patch from '../types/Patch.ts';
 import type { TickReceipt } from '../types/TickReceipt.ts';
@@ -35,6 +36,6 @@ export default class GitWarpTickHologram {
 
   /** Deterministically materializes the successor state for this tick. */
   materializeFrom(initialState?: WarpState): WarpState {
-    return this.payload.replay(initialState);
+    return this.payload.replay(initialState, ReferenceAdmissionPolicy.CURRENT);
   }
 }

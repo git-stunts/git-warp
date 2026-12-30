@@ -12,8 +12,7 @@ import ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import type ConeRoot from './ConeRoot.ts';
 import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
 import SelectionGeometry from '../../retained/SelectionGeometry.ts';
-import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
-import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 
 /** Staged records a session holds before writing them through to the trie. */
 export const CONE_SESSION_FLUSH_RECORDS = 4096;
@@ -50,12 +49,12 @@ export default class ConeFoldSession {
     /** How selection chunks and blocks cut ordinal segments (#816); the record trie stores only version 1. */
     readonly selection?: SelectionGeometry;
     readonly directory?: SelectionDirectoryLayout;
-    /** The injected policy of the admission step each fold runs before it reads records (#819 F-8, #1313). */
+    /** Owned-reference admission each fold runs before it reads records (#819, F-8); the closed policy when absent. */
     readonly admission?: ReferenceAdmissionPolicy;
   }) {
     this.selection = selectionGeometry(options.selection);
     this.directory = directoryLayout(options.directory);
-    this.admission = ReferenceAdmissionStep.under(options.admission).policy;
+    this.admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     this.#store = options.store;
     this.#root = options.root;
     this.#source = options.source === undefined ? null : Object.freeze({ ...options.source });

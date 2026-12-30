@@ -6,7 +6,14 @@ import WarpError from '../../../src/domain/errors/WarpError.ts';
 import ContentOwner from '../../../src/domain/api/ContentOwner.ts';
 import { createNodeContentObserver } from '../../../src/domain/api/ContentObserverRuntime.ts';
 import { createTimeline } from '../../../src/domain/api/TimelineRuntime.ts';
-import { bindContentReadRuntime, captureContentReadBasis } from '../../../src/domain/services/ContentReadRuntime.ts';
+import { bindContentReadRuntime, captureContentReadBasis, projectContent } from '../../../src/domain/services/ContentReadRuntime.ts';
+import PatchEntry from '../../../src/domain/artifacts/PatchEntry.ts';
+import ContentReadBasis from '../../../src/domain/services/ContentReadBasis.ts';
+import ReferenceAdmissionPolicy from '../../../src/domain/services/ReferenceAdmissionPolicy.ts';
+import WarpState from '../../../src/domain/services/state/WarpState.ts';
+import WarpStream from '../../../src/domain/stream/WarpStream.ts';
+import { owned } from '../../helpers/graphReferenceFixtures.ts';
+import { apply, node, OPEN_ADMISSION, SLOT_NAME, writer, written } from '../domain/graph/reference/referenceAttachHarness.ts';
 import { createPatchBuilderMockPersistence, RecordingPatchJournal } from '../domain/services/PatchBuilderTestHarness.ts';
 
 function fixture() {
@@ -23,7 +30,7 @@ function fixture() {
   const activity = new RuntimeActivity();
   const observer = createNodeContentObserver({ subject: 'n' });
   const owner = new ContentOwner({ kind: 'node', subject: 'n' });
-  return { runtime, context, timeline, activity, observer, owner, refs, journal, prepareStrandOptic };
+  return { runtime, context, timeline, activity, observer, owner, refs, journal, admission: OPEN_ADMISSION, prepareStrandOptic };
 }
 
 it('refuses absent and duplicate content bindings', async () => {
@@ -53,4 +60,18 @@ it('preserves unexpected storage failures and reports typed refusal without clai
   fields.refs.listRefs.mockRejectedValueOnce(new WarpError('bounded refusal', 'E_CONTENT_READ_LIMIT'));
   expect(await (await startContentObservation(fields)).receipt)
     .toMatchObject({ status: 'obstructed', reason: 'E_CONTENT_READ_LIMIT' });
+});
+
+it('reads content under the admission policy of the binding (#1313)', async () => {
+  const added = written(writer('alice', WarpState.empty()).addNode('n'));
+  const attach = written(writer('alice', apply(WarpState.empty(), added)).attachReference(node('n'), SLOT_NAME, owned('team/child')));
+  const project = async (admission: ReferenceAdmissionPolicy) => {
+    const fields = fixture();
+    vi.spyOn(fields.journal, 'scanPatchHistory').mockImplementation(() => WarpStream.from([new PatchEntry(attach), new PatchEntry(added)]));
+    bindContentReadRuntime(fields.runtime, { ...fields, admission });
+    return await projectContent(fields.runtime, fields.owner, new ContentReadBasis(new Map([['alice', attach.sha]])));
+  };
+
+  await expect(project(ReferenceAdmissionPolicy.CURRENT)).rejects.toMatchObject({ code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED' });
+  expect(await project(OPEN_ADMISSION)).toBeNull();
 });

@@ -103,7 +103,7 @@ export default class HistoricalConeReadExecutor {
     this.#reader = new ConeReader(options.store, this.#directory);
     this.#access = options.access;
     this.#resolver = options.resolver;
-    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     this.#createId = options.createId;
     this.#openContent = options.openContent;
     this.#logger = options.logger ?? nullLogger;

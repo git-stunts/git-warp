@@ -6,8 +6,7 @@ import OperationAbortedError from '../../errors/OperationAbortedError.ts';
 import QueryError from '../../errors/QueryError.ts';
 import { validateSyncResponse } from '../sync/SyncPayloadSchema.ts';
 import { requireAdmittedSyncPatches } from '../sync/SyncIngressAdmission.ts';
-import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
-import ReferenceAdmissionStep from '../ReferenceAdmissionStep.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import {
   createSyncRequest as createSyncRequestImpl,
   processSyncRequest as processSyncRequestImpl,
@@ -294,9 +293,8 @@ export default class SyncController {
     };
   }
 
-  /** The policy that the admission step resolves for this host; sync ingress runs under it (#819 F-15, #1313). */
   private _admission(): ReferenceAdmissionPolicy {
-    return ReferenceAdmissionStep.under(this._host._referenceAdmission).policy;
+    return ReferenceAdmissionPolicy.orClosed(this._host._referenceAdmission);
   }
 
   private async _applySyncResponseWithGate(

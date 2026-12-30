@@ -30,6 +30,6 @@ export type MaterializeDeps = {
   patches: PatchCollector;
   graphCloner: DetachedGraphFactory;
   graphName: string;
-  /** Owned-reference admission for every saved base and patch this runtime reduces (#819, F-14); the production policy when absent. */
+  /** Owned-reference admission for every saved base and patch this runtime reduces (#819, F-14); the closed policy when absent. */
   admission?: ReferenceAdmissionPolicy;
 };

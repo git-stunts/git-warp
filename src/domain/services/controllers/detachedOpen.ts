@@ -30,7 +30,7 @@ export type DetachedOpenOptions = {
   clock: ClockPort;
   codec: CodecPort;
   audit: false;
-  /** The host's owned-reference admission policy: a detached graph admits what its host admits (#1313). */
+  /** The host's owned-reference admission policy: a detached graph admits what its host admits (#1643). */
   referenceAdmission: ReferenceAdmissionPolicy;
   checkpointPolicy?: CheckpointPolicy | null;
   logger?: LoggerPort;
