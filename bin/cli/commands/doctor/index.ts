@@ -91,26 +91,24 @@ function assemblePayload({ repo, graph, policy, findings, checksRun, startMs }: 
 
 /** Executes a single check and returns its findings. */
 async function executeCheck(check: { id: string; fn: (ctx: DoctorContext) => Promise<DoctorFinding | DoctorFinding[] | null> }, ctx: DoctorContext): Promise<DoctorFinding[]> {
-  let checkDuration;
+  const checkStart = Date.now();
+  let findings: DoctorFinding[];
   try {
-    const checkStart = Date.now();
-    const result = await check.fn(ctx);
-    checkDuration = Date.now() - checkStart;
-    const resultArray = normalizeResult(result);
-    for (const f of resultArray) {
-      f.durationMs = checkDuration;
-    }
-    return resultArray;
+    findings = normalizeResult(await check.fn(ctx));
   } catch (err) {
-    return [{
+    findings = [{
       id: check.id,
-      status: 'fail' as const,
+      status: 'fail',
       code: CODES.CHECK_INTERNAL_ERROR,
-      impact: 'data_integrity' as const,
+      impact: 'data_integrity',
       message: `Internal error in ${check.id}: ${err instanceof Error ? err.message : String(err)}`,
-      durationMs: checkDuration ?? 0,
     }];
   }
+  const durationMs = Date.now() - checkStart;
+  for (const f of findings) {
+    f.durationMs = durationMs;
+  }
+  return findings;
 }
 
 /** Runs all checks with global deadline enforcement. */

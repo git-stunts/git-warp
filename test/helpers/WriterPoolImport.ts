@@ -67,6 +67,15 @@ function substituted(bytes: Buffer, substitutions: readonly Substitution[]): Buf
   return result;
 }
 
+/** How many times `value` occurs in `bytes`, overlapping occurrences included. */
+function occurrences(bytes: Buffer, value: string): number {
+  let count = 0;
+  for (let found = bytes.indexOf(value); found !== -1; found = bytes.indexOf(value, found + 1)) {
+    count += 1;
+  }
+  return count;
+}
+
 /** The encoding a manifest's hash covers: the manifest without its `manifestHash`, as git-cas encodes it. */
 function hashedManifest(manifest: Buffer): { readonly hash: string; readonly hashed: Buffer } {
   const decoded = MANIFEST_CODEC.decode(manifest);
@@ -132,6 +141,32 @@ export class PoolChainPattern {
     this.#names = { digest, chunk: objectId(this.#format, 'blob', pool.patch), hash, slot };
     if (this.#slotTree(manifest.content, this.#names) !== slot) {
       throw new Error('The pattern chain\'s patch directory is not its manifest and its patch alone');
+    }
+    this.#requireWriterInItsFieldsOnly();
+  }
+
+  /**
+   * Refuses a writer ID that {@link substituted} would also replace outside the writer fields.
+   * The journal names the writer once in the commit message (its `eg-writer` trailer) and once
+   * in the manifest (its slug). The patch is not searched: an import never substitutes in it.
+   */
+  #requireWriterInItsFieldsOnly(): void {
+    const places: readonly { readonly name: string; readonly bytes: Buffer; readonly fields: number }[] = [
+      { name: 'the patch digest', bytes: Buffer.from(this.#names.digest), fields: 0 },
+      { name: 'the commit message', bytes: this.#message, fields: 1 },
+      { name: 'the manifest', bytes: this.#manifest.content, fields: 1 },
+      ...this.#files.map((file) => ({ name: `the path ${file.path}`, bytes: Buffer.from(file.path), fields: 0 })),
+      ...this.#files.filter((file) => file !== this.#manifest && file.path !== this.#patchPath)
+        .map((file) => ({ name: `the file ${file.path}`, bytes: file.content, fields: 0 })),
+    ];
+    const counted = places.map((place) => ({ ...place, count: occurrences(place.bytes, this.#writer) }));
+    const missing = counted.filter((place) => place.count < place.fields);
+    if (missing.length > 0) {
+      throw new Error(`The pattern chain does not name its writer "${this.#writer}" in ${missing.map(({ name }) => name).join(', ')}`);
+    }
+    const colliding = counted.filter((place) => place.count > place.fields);
+    if (colliding.length > 0) {
+      throw new Error(`The template writer ID "${this.#writer}" occurs outside the writer fields, in ${colliding.map(({ name }) => name).join(', ')}: an import would change those bytes too`);
     }
   }
 

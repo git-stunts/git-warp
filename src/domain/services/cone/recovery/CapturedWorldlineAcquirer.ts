@@ -140,8 +140,7 @@ export default class CapturedWorldlineAcquirer {
   }
 
   #checkMark(stored: StoredConeBasis): StoredConeBasis | ConeOwnedReferenceObstruction {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) { return stored; }
-    const refusal = this.#admission.markObstruction(`cone basis ${this.#head.ref()}`);
+    const refusal = this.#admission.storedBasisObstruction(stored.basis.ownedReferences, `cone basis ${this.#head.ref()}`);
     return refusal === null ? stored : new ConeOwnedReferenceObstruction(refusal);
   }
 
