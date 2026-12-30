@@ -6,6 +6,7 @@ import ConeConcurrentValue from '../../domain/services/cone/ConeConcurrentValue.
 import type { ConeEvictedMember } from '../../domain/services/cone/ConeEvictedMember.ts';
 import ConeEvictedValue from '../../domain/services/cone/ConeEvictedValue.ts';
 import ConeLifecycleEvent from '../../domain/services/cone/ConeLifecycleEvent.ts';
+import ConeOverruledClears from '../../domain/services/cone/ConeOverruledClears.ts';
 import { isPropValue } from '../../domain/types/PropValue.ts';
 import { EventId } from '../../domain/utils/EventId.ts';
 import { requireIdentity } from '../../domain/services/cone/ConeRecordValidation.ts';
@@ -26,7 +27,9 @@ type ClocksWire = Array<[string, number]>;
  * string (`b`): reading the record decodes the hint only, and the sets are
  * decoded when a fold, a write check or a raced Reading needs them. Sets
  * encode members newest first and clocks in writer order, so equal sets
- * always yield equal bytes.
+ * always yield equal bytes. The overruled clears (`c`, #1669) are a field of
+ * the sets only when a register has one: per register key its events, or null
+ * when they passed their limit.
  */
 export function encodeConcurrency(concurrency: ConeConcurrency, codec: CodecPort): { readonly conc?: object } {
   if (concurrency.isEmpty()) {
@@ -36,6 +39,7 @@ export function encodeConcurrency(concurrency: ConeConcurrency, codec: CodecPort
   const sets = {
     r: [...concurrency.registers].map(([key, set]) => [key, encodeSet(set, (member) => member.value)]),
     l: encodeSet(concurrency.lifecycle, (member) => member.role),
+    ...encodeOverruledClears(concurrency.allOverruledClears),
   };
   return { conc: { k: [...hint.racedKeys], l: hint.lifecycleRaced, b: codec.encode(sets) } };
 }
@@ -73,7 +77,28 @@ function decodeSets(wire: unknown): ConeConcurrencySets {
     const [key, set] = requireTuple(entry, 2);
     return [requireIdentity(requireString(key), 'register key'), decodeSet(set, valueMember, valueEviction)];
   }));
-  return { registers, lifecycle: decodeSet(fields['l'], lifecycleMember, lifecycleMember) };
+  return { registers, lifecycle: decodeSet(fields['l'], lifecycleMember, lifecycleMember), overruledClears: decodeOverruledClears(fields['c']) };
+}
+
+function encodeOverruledClears(clears: ReadonlyMap<string, ConeOverruledClears>): { readonly c?: object } {
+  return clears.size === 0 ? {} : {
+    c: [...clears].map(([key, held]) => [key, held.limitPassed ? null : held.events.map(encodeEvent)]),
+  };
+}
+
+function decodeOverruledClears(wire: unknown): Map<string, ConeOverruledClears> {
+  return new Map(wire === undefined ? [] : requireArray(wire).map((entry) => {
+    const [key, events] = requireTuple(entry, 2);
+    return [requireIdentity(requireString(key), 'register key'), decodeClearsOf(events)];
+  }));
+}
+
+function decodeClearsOf(wire: unknown): ConeOverruledClears {
+  const clears = new ConeOverruledClears(wire === null ? null : requireArray(wire).map(decodeEvent));
+  if (clears.isEmpty()) {
+    throw corrupt();
+  }
+  return clears;
 }
 
 function valueMember(event: EventId, causal: boolean, value: unknown): ConeConcurrentValue {

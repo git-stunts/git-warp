@@ -9,6 +9,8 @@ import { LWWRegister } from '../../../../../src/domain/crdt/LWW.ts';
 import DotMint from '../../../../../src/domain/crdt/DotMint.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
+import ConeOverruledClears from '../../../../../src/domain/services/cone/ConeOverruledClears.ts';
+import ConePluralityReader from '../../../../../src/domain/services/cone/ConePluralityReader.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeConcurrentSet, { CONE_CONCURRENT_SET_CAP } from '../../../../../src/domain/services/cone/ConeConcurrentSet.ts';
 import ConeConcurrentValue from '../../../../../src/domain/services/cone/ConeConcurrentValue.ts';
@@ -156,14 +158,18 @@ describe('ConeWriteBasis property previous events', () => {
         concurrency: new ConeConcurrency({ registers: new Map([['k', set]]), lifecycle: ConeConcurrentSet.empty() }),
       });
     };
-    const linkOf = async (writers: number): Promise<readonly EventId[] | undefined> => {
+    const linkOf = async (record: ConeNodeRecord): Promise<readonly EventId[] | undefined> => {
       const store = new InMemoryConeRecordStore();
-      const root = await store.writeRecords(ConeRoot.empty(), [nodeWith(writers)]);
+      const root = await store.writeRecords(ConeRoot.empty(), [record]);
       const basis = new ConeBasis({ root, frontier: ConeBasis.empty().frontier, witness: ConeBasis.empty().witness });
       return (await ConeWriteBasis.capture({ reader: new ConeReader(store), basis, targets: REGISTERS_OF_X, policy: 'warn' })).nodePropertyPrevious('x', 'k');
     };
-    expect(await linkOf(PREVIOUS_EVENTS_LIMIT)).toHaveLength(PREVIOUS_EVENTS_LIMIT);
-    expect(await linkOf(PREVIOUS_EVENTS_LIMIT + 1)).toBeUndefined();
+    expect(await linkOf(nodeWith(PREVIOUS_EVENTS_LIMIT))).toHaveLength(PREVIOUS_EVENTS_LIMIT);
+    expect(await linkOf(nodeWith(PREVIOUS_EVENTS_LIMIT + 1))).toBeUndefined();
+    const one = nodeWith(1);
+    const passed = one.concurrency.withOverruledClears('k', new ConeOverruledClears(null));
+    expect(await linkOf(one)).toHaveLength(1);
+    expect(await linkOf(one.withConcurrency(passed))).toBeUndefined();
   });
 
   it.each(['warn', 'cascade'] as const)('names the versions of a node that the write reads to attach content (%s)', async (policy) => {
@@ -259,7 +265,7 @@ describe('previous events of a property clear (#1652)', () => {
     expect(first.patch.ops[1]).toMatchObject({ previous: [] });
   });
 
-  it('names both sides of a set and a clear that wins over it, and only the set when the clear loses', async () => {
+  it('names both sides of a set and a concurrent clear, whichever wins', async () => {
     const wins = seeded().feed;
     const rivalSet = wins.append('w2', [new NodePropSet('x', 'k', 9)]);
     const lastClear = wins.append('w3', [new PropertyClear('x', 'k')]);
@@ -268,9 +274,26 @@ describe('previous events of a property clear (#1652)', () => {
 
     const loses = new MemoryConeFeed(GRAPH);
     loses.append('w1', [new NodeAdd('x', new Dot('w1', 1))]);
-    loses.append('w2', [new PropertyClear('x', 'k')]);
+    const lost = loses.append('w2', [new PropertyClear('x', 'k')]);
     const winner = loses.append('w3', [new NodePropSet('x', 'k', 9)]);
-    expect((await clearOf(loses, 'k'))?.previous).toEqual([eventOf(winner, 0)]);
+    expect((await clearOf(loses, 'k'))?.previous).toEqual([eventOf(lost, 0), eventOf(winner, 0)]);
+  });
+
+  it('names a clear that a later set overruled, so a walk at the basis before the clear finds the first set (#1669)', async () => {
+    const feed = new MemoryConeFeed(GRAPH);
+    const set = feed.append('w1', [new NodeAdd('x', new Dot('w1', 1)), new NodePropSet({ node: 'x', key: 'k', value: 'A', previous: [] })]);
+    const cleared = feed.append('w1', [new PropertyClear({ node: 'x', key: 'k', previous: [eventOf(set, 1)] })]);
+    feed.append('w2', [new NodeAdd('y', new Dot('w2', 1))]);
+    feed.append('w2', [new NodeAdd('z', new Dot('w2', 2))]);
+    const rival = feed.append('w2', [new NodePropSet({ node: 'x', key: 'k', value: 'B', previous: [] })]);
+    expect((await clearOf(feed, 'k'))?.previous).toEqual([eventOf(cleared, 0), eventOf(rival, 0)]);
+    const cone = laneOf(feed);
+    const basis = await cone.advance();
+    if (!(basis instanceof ConeBasis)) { throw new Error('expected a basis'); }
+    const record = await cone.reader.node(basis.root, 'x');
+    expect(record.concurrency.overruledClears('k').events).toEqual([eventOf(cleared, 0)]);
+    expect(record.concurrency.register('k').members.map((member) => member.value)).toEqual(['B']);
+    expect(ConePluralityReader.register(record, 'k')).toBeNull();
   });
 
   it('names every version of a plural register', async () => {

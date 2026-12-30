@@ -119,7 +119,8 @@ export default class ConeWriteBasis {
    * the events of the versions that this basis holds for the register. They
    * are the register the record holds (its last-writer-wins winner, also when
    * it is a clear or belongs to a removed node) and each concurrent version
-   * whose event the record keeps, also when it evicted the value. The write
+   * whose event the record keeps, also when it evicted the value or when it is
+   * a clear that a concurrent write overruled (#1669). The write
    * can race a version it names: its observed frontier decides that, not the
    * link. An empty link is a first write. `undefined` means
    * that the write did not capture the node's record, so it records no link.
@@ -175,16 +176,18 @@ async function observeNode(
  * The events of the versions that `record` holds for the register `key`, in
  * event order. Past the limit of a link the answer is `undefined`: a missing
  * link is honest, and a shortened one is not. Only a graph that synced past its
- * writer limit can hold that many.
+ * writer limit can hold that many, and the record says when its overruled
+ * clears passed that limit.
  */
 function heldVersions(record: ConeNodeRecord | ConeEdgeRecord, key: string): readonly EventId[] | undefined {
   const versions = record.concurrency.register(key);
-  const events = [...versions.members, ...versions.evicted.values()].map((version) => version.event);
+  const overruled = record.concurrency.overruledClears(key);
+  const events = [...[...versions.members, ...versions.evicted.values()].map((version) => version.event), ...overruled.events];
   const winner = record.registerEvent(key);
   // A clear is a winner and not a member: without it, a set after a clear would look like a first write.
   const known = winner === null || events.some((event) => compareEventIds(event, winner) === 0);
   const held = known ? events : [...events, winner];
-  return held.length > PREVIOUS_EVENTS_LIMIT ? undefined : canonicalPreviousEvents(held);
+  return overruled.limitPassed || held.length > PREVIOUS_EVENTS_LIMIT ? undefined : canonicalPreviousEvents(held);
 }
 
 /** The nodes and edges whose reference records the targets read. */
