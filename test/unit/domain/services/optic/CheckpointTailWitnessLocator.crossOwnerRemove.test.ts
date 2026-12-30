@@ -40,9 +40,9 @@ const CHECKPOINT = [
   patch('A', 2, new PropSet(NODE, KEY, 'v')),
 ];
 
-async function reads(scenario: HarnessScenario, recordsAbsent = false): Promise<readonly [
+async function reads(scenario: HarnessScenario, options: Readonly<{ recordsAbsent?: boolean }> = {}): Promise<readonly [
   Awaited<ReturnType<typeof tailLiveness>>, Awaited<ReturnType<typeof tailRead>>]> {
-  return [await tailLiveness(scenario, { recordsAbsent }), await tailRead(scenario, { recordsAbsent })];
+  return [await tailLiveness(scenario, options), await tailRead(scenario, options)];
 }
 
 const alive = [{ kind: 'liveness', alive: true }, { kind: 'value', value: 'v' }];
@@ -152,7 +152,7 @@ describe('a tail remove that names another node (#1648)', () => {
   it('refuses a live node, and answers for a dead one, when the index root has no lifecycle records', async () => {
     const tail = [patch('B', 9, remove('other', ['A', 1]))];
 
-    expect(await reads({ checkpoint: CHECKPOINT, tail }, true)).toEqual([REFUSED, REFUSED]);
-    expect(await reads({ checkpoint: [patch('A', 1, add('other', 'A', 1))], tail }, true)).toEqual(dead);
+    expect(await reads({ checkpoint: CHECKPOINT, tail }, { recordsAbsent: true })).toEqual([REFUSED, REFUSED]);
+    expect(await reads({ checkpoint: [patch('A', 1, add('other', 'A', 1))], tail }, { recordsAbsent: true })).toEqual(dead);
   });
 });

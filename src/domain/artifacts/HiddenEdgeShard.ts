@@ -1,5 +1,5 @@
 import WarpError from '../errors/WarpError.ts';
-import { type HiddenEdgeRecord } from './HiddenEdgeRecord.ts';
+import { HiddenEdgeRecord } from './HiddenEdgeRecord.ts';
 import { IndexShard } from './IndexShard.ts';
 import { NODE_LIFECYCLE_SHARD_SCHEMA_VERSION } from './NodeLifecycleShard.ts';
 
@@ -22,6 +22,9 @@ export class HiddenEdgeShard extends IndexShard {
 function requireAscending(records: readonly HiddenEdgeRecord[]): readonly HiddenEdgeRecord[] {
   let previous: string | null = null;
   for (const record of records) {
+    if (!(record instanceof HiddenEdgeRecord)) {
+      throw new WarpError('Hidden edge shard records must be HiddenEdgeRecord values', 'E_INVALID_SHARD');
+    }
     if (previous !== null && previous >= record.nodeId) {
       throw new WarpError('Hidden edge shard records must be unique and ascending', 'E_INVALID_SHARD');
     }

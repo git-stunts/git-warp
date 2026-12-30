@@ -37,9 +37,9 @@ export default class NodeLiveDots {
     });
   }
 
-  /** Whether the node keeps a dot when `removed` is deleted, or 'unknown' when only dots that are left out can tell. */
-  survives(removed: ReadonlySet<string>): boolean | 'unknown' {
-    return this.dots.some((dot) => !removed.has(dot)) || (this.complete ? false : 'unknown');
+  /** Whether the node keeps a dot when `removed` is deleted, or 'undecided' when only dots that are left out can tell. */
+  survives(removed: ReadonlySet<string>): boolean | 'undecided' {
+    return this.dots.some((dot) => !removed.has(dot)) || (this.complete ? false : 'undecided');
   }
 }
 

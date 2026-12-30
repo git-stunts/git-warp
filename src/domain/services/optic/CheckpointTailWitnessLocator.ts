@@ -7,6 +7,7 @@ import CheckpointShardFactReader, {
 import { readCheckpointNodeProperty } from './CheckpointNodePropertyWitness.ts';
 import CheckpointTailEndpointLiveness from './CheckpointTailEndpointLiveness.ts';
 import CheckpointTailHiddenEdges from './CheckpointTailHiddenEdges.ts';
+import CheckpointTailNodeDots from './CheckpointTailNodeDots.ts';
 import CheckpointTailFactReducer from './CheckpointTailFactReducer.ts';
 import CheckpointTailReadFailure from './CheckpointTailReadFailure.ts';
 import CheckpointTailReadIdentityBuilder from './CheckpointTailReadIdentityBuilder.ts';
@@ -40,6 +41,7 @@ type TraversalReadContext = {
   readonly tailByNode: ReadonlyMap<string, TailWitnessScan>;
   readonly nodeTail: TailWitnessScan;
   readonly hiddenEdges: CheckpointTailHiddenEdges;
+  readonly nodeDots: CheckpointTailNodeDots;
 };
 
 type TailWitnessScanDraft = {
@@ -54,6 +56,7 @@ type NeighborhoodReadSupport = {
   /** The tail patches that add a node or remove a node dot. */
   readonly nodeTail: TailWitnessScan;
   readonly hiddenEdges: CheckpointTailHiddenEdges;
+  readonly nodeDots: CheckpointTailNodeDots;
 };
 
 type AddTraversalTailEntryOptions = {
@@ -257,7 +260,7 @@ export default class CheckpointTailWitnessLocator {
   ): Promise<WitnessedNeighborhoodPage> {
     const direction = normalizeDirection(options.direction);
     const labels = normalizeLabels(options.labels ?? []);
-    const { basis, tail, nodeTail, hiddenEdges } = await this._neighborhoodReadSupport({
+    const { basis, tail, nodeTail, hiddenEdges, nodeDots } = await this._neighborhoodReadSupport({
       direction,
       labels,
       nodeId,
@@ -275,21 +278,21 @@ export default class CheckpointTailWitnessLocator {
     return witnessedNeighborhoodPage({
       basis, direction, labels, nodeId,
       readIdentityBuilder: this._readIdentityBuilder,
-      page: await this._withEndpointEvidence({ basis, nodeId, page, nodeTail, hiddenEdges }),
+      page: await this._withEndpointEvidence({ basis, nodeId, page, nodeDots, hiddenEdges }),
       tail: nodeTail,
     });
   }
 
   /** The page with the evidence that the tail left its endpoints live and shows no hidden edge. */
-  private async _withEndpointEvidence({ basis, nodeId, page, nodeTail, hiddenEdges }: Readonly<{
+  private async _withEndpointEvidence({ basis, nodeId, page, nodeDots, hiddenEdges }: Readonly<{
     basis: CheckpointTailIndexBasis;
     nodeId: string;
     page: CheckpointShardNeighborhoodPage;
-    nodeTail: TailWitnessScan;
+    nodeDots: CheckpointTailNodeDots;
     hiddenEdges: CheckpointTailHiddenEdges;
   }>): Promise<CheckpointShardNeighborhoodPage> {
     const shards = await this._endpointLiveness.requireLive({
-      basis, endpoints: pageEndpoints(nodeId, page), tail: nodeTail,
+      basis, endpoints: pageEndpoints(nodeId, page), tailDots: nodeDots,
     });
     return {
       ...page,
@@ -309,6 +312,7 @@ export default class CheckpointTailWitnessLocator {
         tail: options.traversal.tailByNode.get(options.nodeId) ?? EMPTY_TAIL_WITNESS_SCAN,
         nodeTail: options.traversal.nodeTail,
         hiddenEdges: options.traversal.hiddenEdges,
+        nodeDots: options.traversal.nodeDots,
       };
     }
     const basis = await this._basisLoader.load();
@@ -324,12 +328,13 @@ export default class CheckpointTailWitnessLocator {
   private async _nodeChanges(
     basis: CheckpointTailIndexBasis,
     scanned: TailWitnessScan,
-  ): Promise<Pick<NeighborhoodReadSupport, 'nodeTail' | 'hiddenEdges'>> {
+  ): Promise<Pick<NeighborhoodReadSupport, 'nodeTail' | 'hiddenEdges' | 'nodeDots'>> {
     const nodeTail = selectEntries(scanned, (entry) => this._factReducer.includesNodeMembership(entry));
+    const nodeDots = CheckpointTailNodeDots.of(nodeTail.entries);
     const hiddenEdges = await CheckpointTailHiddenEdges.read({
-      graphName: this._graphName, basis, shardReader: this._shardReader, tail: nodeTail,
+      graphName: this._graphName, basis, shardReader: this._shardReader, tailDots: nodeDots,
     });
-    return { nodeTail, hiddenEdges };
+    return { nodeTail, hiddenEdges, nodeDots };
   }
 
   private async _readTraversalResult(

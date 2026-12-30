@@ -57,7 +57,7 @@ it('stores the live dots of a node up to the limit, and says when it leaves some
   expect(full).toMatchObject({ dots: dots(NODE_LIVE_DOT_LIMIT), complete: true });
   expect(over).toMatchObject({ dots: dots(NODE_LIVE_DOT_LIMIT), complete: false });
   expect([full, over].map((stored) => stored.survives(new Set(dots(1))))).toEqual([true, true]);
-  expect([full, over].map((stored) => stored.survives(new Set(dots(NODE_LIVE_DOT_LIMIT))))).toEqual([false, 'unknown']);
+  expect([full, over].map((stored) => stored.survives(new Set(dots(NODE_LIVE_DOT_LIMIT))))).toEqual([false, 'undecided']);
 });
 
 it('refuses live dots that are not canonical', () => {
@@ -66,4 +66,11 @@ it('refuses live dots that are not canonical', () => {
   }
   expect(() => new NodeLiveDots({ dots: ['A:1'], complete: false })).toThrow(/left out/u);
   expect(() => new NodeLiveDots({ dots: Array.from({ length: 17 }, (_, index) => `A:${String(index + 10)}`), complete: true })).toThrow(/at most 16/u);
+});
+
+it('refuses live dots that are not a NodeLiveDots', () => {
+  const lookAlike = { dots: ['A:2'], complete: true };
+  const construct = () => Reflect.construct(NodeLifecycleRecord, [{ ...fields, liveDots: lookAlike }]);
+
+  expect(construct).toThrow(/liveDots must be a NodeLiveDots or null/u);
 });

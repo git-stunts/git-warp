@@ -15,7 +15,8 @@ import { compareEventIds, EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
 import { normalizeRawOp } from '../OpNormalizer.ts';
 import { isStaleNodeRegisterIn, type NodeLifecycleSource } from '../state/NodeLifecycle.ts';
-import CheckpointTailNodeScan, { isObservedNodeRemove, type CheckpointNodeLiveness } from './CheckpointTailNodeScan.ts';
+import type { CheckpointNodeLiveness } from './CheckpointTailNodeDots.ts';
+import CheckpointTailNodeScan, { isObservedNodeRemove } from './CheckpointTailNodeScan.ts';
 import type { CheckpointTailPatchEntry } from './CheckpointTailOpticSource.ts';
 
 /**
