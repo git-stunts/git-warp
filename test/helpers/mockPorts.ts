@@ -6,8 +6,10 @@
  * sensible defaults that can be overridden per-test.
  */
 import { vi, type Mock } from 'vitest';
+import MessageCodecError from '../../src/domain/errors/MessageCodecError.ts';
 import WarpStream from '../../src/domain/stream/WarpStream.ts';
 import type CodecValue from '../../src/domain/types/codec/CodecValue.ts';
+import { compareStrings } from '../../src/domain/utils/StringComparison.ts';
 import CodecPort from '../../src/ports/CodecPort.ts';
 import type { CommitLogChunk } from '../../src/ports/CommitPort.ts';
 import type WarpKernelPort from '../../src/ports/WarpKernelPort.ts';
@@ -108,6 +110,20 @@ function encodeText(value: string): Uint8Array {
   return concatBytes([encodeLength(text.length), text]);
 }
 
+type MapKeys = Map<string | number | boolean | object, CodecValue>;
+
+/** A map as the record that the production codec writes for it, which admits string keys only. */
+function recordOfMap(map: MapKeys): Record<string, CodecValue> {
+  return Object.fromEntries([...map].map(([key, value]) => {
+    if (typeof key !== 'string') {
+      throw new MessageCodecError(`Map keys must be strings for CBOR encoding, got ${typeof key}`, {
+        code: 'E_CBOR_MAP_KEY_TYPE', context: { actual: typeof key },
+      });
+    }
+    return [key, value];
+  }));
+}
+
 function fakeEncode(value: CodecValue): Uint8Array {
   if (value === undefined) {
     return tagged('u');
@@ -136,7 +152,14 @@ function fakeEncode(value: CodecValue): Uint8Array {
   if (Array.isArray(value)) {
     return tagged('a', encodeLength(value.length), ...value.map(fakeEncode));
   }
-  const entries = Object.entries(value).sort(([left], [right]) => left.localeCompare(right));
+  if (value instanceof Set || value instanceof RegExp) {
+    return tagged('x');
+  }
+  if (typeof value === 'function' || typeof value === 'symbol') {
+    throw new Error(`Unknown type: ${typeof value}`);
+  }
+  const record = value instanceof Map ? recordOfMap(value as MapKeys) : value;
+  const entries = Object.entries(record).sort(([left], [right]) => compareStrings(left, right));
   return tagged(
     'o',
     encodeLength(entries.length),
@@ -216,6 +239,9 @@ function fakeDecodeValue(bytes: Uint8Array, cursor: DecodeCursor): CodecValue {
     }
     return record;
   }
+  if (tag === 'x') {
+    throw new MessageCodecError('CBOR decode rejected: tag is not in the allowed tag set', { code: 'E_CBOR_DECODE_BOUNDS' });
+  }
   throw new Error(`Unknown fake codec tag: ${tag}`);
 }
 
@@ -223,6 +249,11 @@ function fakeDecode(bytes: Uint8Array): CodecValue {
   return fakeDecodeValue(bytes, { offset: 0 });
 }
 
+/**
+ * A codec with its own byte format and the value admission of the production `CborCodec`
+ * (#1377): what it admits, the shape and key order it gives back, and the step that refuses.
+ * `test/unit/helpers/FakeCodecPort.parity.test.ts` compares the two.
+ */
 export class FakeCodecPort extends CodecPort {
   encode<TEncoded = CodecValue>(data: TEncoded): Uint8Array {
     return fakeEncode(data as CodecValue);
