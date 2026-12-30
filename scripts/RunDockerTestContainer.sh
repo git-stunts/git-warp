@@ -254,7 +254,10 @@ EOF
 # Installs and builds in the volume that becomes /app of the test container. This needs only
 # Node.js, so it does not wait for the image with the system tools.
 prepare_tree() {
-  docker run --detach --init --name "$preparation" --volume "$project-app:/app" --workdir /app \
+  local cache=()
+  # setup-node restored the npm download cache of the hosted runner. It holds published packages only.
+  if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && -d "$HOME/.npm" ]]; then cache=(--volume "$HOME/.npm:/root/.npm"); fi
+  docker run --detach --init --name "$preparation" --volume "$project-app:/app" ${cache[@]+"${cache[@]}"} --workdir /app \
     --env GIT_STUNTS_DOCKER=1 --env PUPPETEER_SKIP_DOWNLOAD=true node:22-slim sleep infinity >/dev/null
   install_dependencies "$preparation"
   build_source "$preparation"

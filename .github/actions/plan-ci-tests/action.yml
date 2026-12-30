@@ -17,8 +17,9 @@ runs:
       uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
       with:
         node-version: '22'
-        # The plan has no dependencies. package.json names npm, which would restore the npm cache.
-        package-manager-cache: false
+        # The plan has no dependencies. scripts/RunDockerTestContainer.sh gives this npm download
+        # cache to the container in which it installs them.
+        cache: npm
     - name: Plan the test jobs
       id: plan
       shell: bash

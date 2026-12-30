@@ -86,7 +86,7 @@ describe('CI Node test lanes', () => {
   });
 
   it('runs the unit suite once, in the coverage shards', () => {
-    expect(WORKFLOW).toContain('run: npm run test:coverage:shard -- ${{ matrix.shard }}/8');
+    expect(WORKFLOW).toContain('run: npm run test:coverage:shard -- ${{ matrix.shard }}/9');
     expect(WORKFLOW).not.toContain('run: npm run test:coverage:ci');
     expect(WORKFLOW).not.toContain('run: npm run test:node22:ci');
     expect(WORKFLOW).not.toContain('run: npm run test:local');
@@ -98,17 +98,17 @@ describe('CI Node test lanes', () => {
     const shards = jobSection('coverage-shard');
     const merge = jobSection('coverage-threshold');
 
-    expect(shards).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8]\n');
+    expect(shards).toContain('shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]\n');
     expect(shards).toContain('fail-fast: false');
     expect(shards).toContain('name: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}');
-    expect(shards).toContain('path: coverage-shards/blob-${{ matrix.shard }}-8.json');
+    expect(shards).toContain('path: coverage-shards/blob-${{ matrix.shard }}-9.json');
     expect(shards).toContain('ref: ${{ github.event.pull_request.head.sha || github.sha }}');
     expect(merge).toContain('needs: [changes, coverage-shard]');
     expect(merge).toContain("if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}");
     expect(merge).toContain('test "$SHARDS" = success');
     expect(merge).toMatch(/uses: actions\/download-artifact@[0-9a-f]{40}\b/u);
     expect(merge).toContain('pattern: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-*');
-    expect(merge).toContain('run: npm run test:coverage:merge -- 8 --installed-dependencies');
+    expect(merge).toContain('run: npm run test:coverage:merge -- 9 --installed-dependencies');
     expect(packageJson.scripts['test:coverage:shard']).toContain('node scripts/RunCoverageTests.ts shard');
     expect(packageJson.scripts['test:coverage:merge']).toBe('bash scripts/run-coverage-merge.sh');
   });
@@ -171,7 +171,7 @@ describe('CI Node test lanes', () => {
     expect(gate).not.toContain('continue-on-error');
     expect(job).toContain('fetch-depth: 0\n');
     // The gate reads the changed files with the TypeScript parser.
-    expect(job).toContain('run: npm ci --ignore-scripts\n');
+    expect(job).toContain('\n          docker pull --quiet node:22-slim &\n          npm ci --ignore-scripts\n          wait "$!"\n');
     const position = job.indexOf('CheckTouchedLineCoverage.ts');
     expect(position).toBeGreaterThan(job.indexOf('git rev-parse HEAD > coverage/measured-commit.txt'));
     expect(position).toBeLessThan(job.indexOf('uses: actions/upload-artifact@'));

@@ -56,5 +56,6 @@ docker start "$container" >/dev/null
 cd "$ROOT"
 { git ls-files -z; printf 'node_modules\0'; printf '%s\0' "${expected[@]}"; } \
   | tar --null -T - -cf - | docker exec --interactive "$container" tar --no-same-owner -C /app -xf -
+echo 'run-coverage-merge: the container holds the tree, its dependencies and the shard reports'
 docker exec "$container" node scripts/RunCoverageTests.ts merge "$count"
 docker exec "$container" tar -C /app -cf - coverage | tar -xf -

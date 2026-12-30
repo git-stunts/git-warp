@@ -100,7 +100,7 @@ describe('sharded coverage runs', () => {
     const second = run(root, 'shard', '2/2');
     const merged = mergeThroughShell(root);
 
-    expect(first.output).toContain('instrumented workers=2; processing concurrency=2');
+    expect(first.output).toContain('instrumented workers=2; processing concurrency=4');
     expect(first.output).toMatch(/^test-memory: peak \d+\.\d\d GiB of /mu);
     expect(first.output).toContain('shard 1/2 complete (2 of 3 files); zero errors; blob coverage-shards/blob-1-2.json');
     expect(second.output).toContain('shard 2/2 complete (1 of 3 files); zero errors; blob coverage-shards/blob-2-2.json');

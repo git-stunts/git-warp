@@ -23,6 +23,8 @@ const INSTRUMENTED_WORKERS = 1;
  * With three workers, a test that takes 35 to 47 s went over its limit of 60 s (CI run 52810222763).
  */
 const WORKERS_PER_SHARD = 2;
+/** The coverage is processed after the last test, when every CPU of the runner is idle. */
+const SHARD_PROCESSING_CONCURRENCY = 4;
 const COVERAGE_PROCESSING_CONCURRENCY = 1;
 const FULL_REPORTERS = ['text', 'html', 'clover', 'json', 'json-summary'];
 /** A shard measures part of the suite; only the merged report applies the threshold. */
@@ -79,9 +81,9 @@ async function runShard(selection: ShardSelection, args: readonly string[]): Pro
     ...base, maxWorkers: WORKERS_PER_SHARD, fileParallelism: true,
     sequence: { ...options.sequence, sequencer: plannedOrderSequencer(shard.moduleIds) },
     reporters: ['default', ['blob', { outputFile: blob }]],
-    coverage: { ...base.coverage, processingConcurrency: WORKERS_PER_SHARD, thresholds: { ...base.coverage?.thresholds, lines: NO_THRESHOLD } },
+    coverage: { ...base.coverage, processingConcurrency: SHARD_PROCESSING_CONCURRENCY, thresholds: { ...base.coverage?.thresholds, lines: NO_THRESHOLD } },
   });
-  logWorkers(WORKERS_PER_SHARD, WORKERS_PER_SHARD);
+  logWorkers(WORKERS_PER_SHARD, SHARD_PROCESSING_CONCURRENCY);
   const memory = PeakMemory.start();
   try {
     const result = await vitest.start([...shard.moduleIds]);
