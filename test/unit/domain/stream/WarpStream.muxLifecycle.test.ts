@@ -45,10 +45,12 @@ class RecordedSource implements AsyncIterable<string> {
 }
 
 async function takeFirst(stream: WarpStream<string>): Promise<string | undefined> {
+  let first: string | undefined;
   for await (const item of stream) {
-    return item;
+    first = item;
+    break;
   }
-  return undefined;
+  return first;
 }
 
 describe('WarpStream.mux() input lifecycle', () => {
@@ -56,8 +58,7 @@ describe('WarpStream.mux() input lifecycle', () => {
     const cleaned: string[] = [];
     async function* input(name: string): AsyncGenerator<string> {
       try {
-        yield `${name}1`;
-        yield `${name}2`;
+        yield `${name}1`; // The consumer stops while both inputs are suspended here.
       } finally {
         cleaned.push(name);
       }
@@ -73,8 +74,7 @@ describe('WarpStream.mux() input lifecycle', () => {
     const cleaned: string[] = [];
     function* input(name: string): Generator<string> {
       try {
-        yield `${name}1`;
-        yield `${name}2`;
+        yield `${name}1`; // The consumer stops while both inputs are suspended here.
       } finally {
         cleaned.push(name);
       }

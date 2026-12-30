@@ -90,9 +90,11 @@ export default class WarpStream<T> {
    * next gets emitted next. All sources are consumed concurrently.
    *
    * When the merged stream stops early (consumer exit, cancellation, or a
-   * failing source), it closes every unfinished source before it settles, and
-   * waits for the pulls in flight. A cleanup failure is reported only when no
-   * earlier failure exists.
+   * failing source), it closes every unfinished source and waits for each close
+   * before it settles. An async generator closes only after its pull in flight
+   * settles, so the merge waits for that pull too; a source with its own
+   * `return()` method can close at once. A cleanup failure is reported only when
+   * no earlier failure exists.
    */
   static mux<V>(...streams: WarpStream<V>[]): WarpStream<V> {
     if (streams.length === 0) {

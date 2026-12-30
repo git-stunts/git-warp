@@ -31,23 +31,22 @@ class RecordingReplayProtection extends InMemorySyncReplayProtection {
 
 /** Holds the first response, so its client can give up while the server still works. */
 class HeldFirstInbox extends SyncInbox {
-  private _release: () => void = () => {};
-  private _enter: () => void = () => {};
-  private readonly _held = new Promise<void>((resolve) => { this._release = resolve; });
+  private readonly _hold = Promise.withResolvers<void>();
+  private readonly _entry = Promise.withResolvers<void>();
   /** Resolves when the first request reaches graph sync, after its nonce is reserved. */
-  readonly entered = new Promise<void>((resolve) => { this._enter = resolve; });
+  readonly entered = this._entry.promise;
 
   override async processSyncRequest(request: SyncRequest): Promise<SyncResponse> {
     const response = await super.processSyncRequest(request);
     if (this.requests.length === 1) {
-      this._enter();
-      await this._held;
+      this._entry.resolve();
+      await this._hold.promise;
     }
     return response;
   }
 
   release(): void {
-    this._release();
+    this._hold.resolve();
   }
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import Transform from '../../../../src/domain/stream/Transform.ts';
 import WarpStream from '../../../../src/domain/stream/WarpStream.ts';
@@ -9,29 +9,23 @@ async function* countTo(limit: number): AsyncGenerator<number> {
   }
 }
 
-function admissionError(admit: () => WarpStream<number>): WarpError {
-  try {
-    admit();
-  } catch (error) {
-    if (error instanceof WarpError) {
-      return error;
-    }
-    throw error;
+function expectRefusal(admit: () => WarpStream<number>, ...messageParts: string[]): void {
+  expect(admit).toThrow(WarpError);
+  expect(admit).toThrow(expect.objectContaining({ code: 'E_INVALID_SOURCE' }));
+  for (const part of messageParts) {
+    expect(admit).toThrow(part);
   }
-  throw new Error('expected WarpStream admission to fail');
 }
 
 describe('WarpStream source admission', () => {
   describe('constructor', () => {
     it('rejects a synchronous iterable and names the factory that accepts it', () => {
-      const error = admissionError(
+      expectRefusal(
         // @ts-expect-error -- the declared contract admits only AsyncIterable
         () => new WarpStream([1, 2, 3]),
+        'must implement Symbol.asyncIterator',
+        'WarpStream.from()',
       );
-
-      expect(error.code).toBe('E_INVALID_SOURCE');
-      expect(error.message).toContain('must implement Symbol.asyncIterator');
-      expect(error.message).toContain('WarpStream.from()');
     });
 
     it('iterates and composes an admitted async iterable', async () => {
@@ -43,13 +37,16 @@ describe('WarpStream source admission', () => {
     });
 
     it('admits a source that implements both iteration protocols', async () => {
+      const nine = [9];
+      const synchronous = vi.fn(nine[Symbol.iterator].bind(nine));
       const source = {
-        [Symbol.iterator]: () => [9][Symbol.iterator](),
+        [Symbol.iterator]: synchronous,
         [Symbol.asyncIterator]: () => countTo(2),
       };
 
       expect(await new WarpStream(source).collect()).toEqual([1, 2]);
       expect(await WarpStream.from(source).collect()).toEqual([1, 2]);
+      expect(synchronous).not.toHaveBeenCalled();
     });
   });
 
@@ -59,12 +56,10 @@ describe('WarpStream source admission', () => {
         apply: (): number[] => [1],
       };
 
-      const error = admissionError(
+      expectRefusal(
         // @ts-expect-error -- the declared contract returns AsyncIterable from apply()
         () => WarpStream.of(1).pipe<number>(synchronousTransform),
       );
-
-      expect(error.code).toBe('E_INVALID_SOURCE');
     });
   });
 
@@ -87,10 +82,7 @@ describe('WarpStream source admission', () => {
       // @ts-expect-error -- a plain object is outside the declared contract
       { name: 'a plain object', admit: () => WarpStream.from<number>({}) },
     ])('rejects $name with a domain diagnostic', ({ admit }) => {
-      const error = admissionError(admit);
-
-      expect(error.code).toBe('E_INVALID_SOURCE');
-      expect(error.message).toContain('requires an iterable or async iterable');
+      expectRefusal(admit, 'requires an iterable or async iterable');
     });
   });
 });
