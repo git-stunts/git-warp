@@ -13,13 +13,22 @@
  * 4. A module that constructs a patch builder or a writer gives it a gate, so
  *    a host refuses a write before it publishes it (#1643).
  *
- * The rules follow a renamed import, a namespace import, and an entry or a
- * `mutate` that is used as a value. They read one module at a time, so they do
- * not see these forms: an entry that another module exports under a new name,
- * a computed member name, a policy variable that holds `undefined`, and what
- * `options` holds when a call spreads it. To follow them needs the type
- * checker over the whole program. Each of them ends in a refusal, not in an
- * admission, because an absent policy is a closed one.
+ * The rules follow a renamed import, a namespace import, an entry or a
+ * `mutate` that is used as a value, and a member that is named by a string or
+ * by a string constant of the module. A call of a member whose name the module
+ * computes trips outside `COMPUTED_CALLS`, because it can be any member.
+ *
+ * The rules read one module at a time, without the type checker, so they do
+ * not see these forms:
+ *
+ * - An omission that ends in a refusal, because an absent policy is a closed
+ *   one: an entry that another module exports under a new name, a policy
+ *   variable that holds `undefined`, and what `options` holds when a call
+ *   spreads it.
+ * - A use that does NOT end in a refusal, so review must find it: a `mutate`
+ *   that is read by a computed name and called later, or by reflection, applies
+ *   an op that no policy admitted; and a `CURRENT` that is read that way, or
+ *   that another module exports under a new name, is the production policy.
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
@@ -47,6 +56,16 @@ const PRODUCTION_POLICY_USERS: readonly string[] = [
   'src/infrastructure/adapters/GitCheckpointRebuild.ts',
 ];
 
+/**
+ * Modules that call a member by a computed name, none of which is `mutate`:
+ * the hydrator calls the normalizer of an op type, and the bridge calls a
+ * level of the logger.
+ */
+const COMPUTED_CALLS: readonly string[] = [
+  'src/domain/services/PatchHydrator.ts',
+  'src/infrastructure/adapters/LoggerObservabilityBridge.ts',
+];
+
 /** Entries that take the policy as an argument, and its position. */
 const POSITIONAL: Readonly<Record<string, number>> = {
   applyPatchOp: 3, applyFast: 3, applyWithDiff: 3, applyWithReceipt: 3, 'JoinReducer.join': 4,
@@ -70,8 +89,12 @@ const WRITERS: readonly string[] = ['new PatchBuilder', 'new Writer.Writer'];
 
 type Call = ts.CallExpression | ts.NewExpression;
 
-/** What the module's local names stand for in the modules that it imports them from. */
-type Imports = { readonly names: ReadonlyMap<string, string>; readonly namespaces: ReadonlyMap<string, string> };
+/** What the module's local names stand for: exports of the modules that it imports, and its own string constants. */
+type Names = {
+  readonly imported: ReadonlyMap<string, string>;
+  readonly namespaces: ReadonlyMap<string, string>;
+  readonly constants: ReadonlyMap<string, string>;
+};
 
 /** What one module does that the tripwire cares about. */
 type ModuleFacts = {
@@ -82,6 +105,8 @@ type ModuleFacts = {
   /** Names of the entries that the module calls, with and without a policy. */
   readonly entries: ReadonlySet<string>;
   readonly withoutPolicy: readonly string[];
+  /** Calls of a member whose name the module computes. */
+  readonly computedCalls: readonly string[];
   /** Whether the module constructs a writer, and whether it gives one a gate. */
   readonly constructsWriter: boolean;
   readonly namesGate: boolean;
@@ -94,14 +119,28 @@ function exportedName(name: string, moduleName: string): string {
   return AMBIGUOUS.includes(name) ? `${moduleName}.${name}` : name;
 }
 
-function importsOf(source: ts.SourceFile): Imports {
-  const names = new Map<string, string>();
+/** Each string constant of the module, `const NAME = 'text'`, at any depth. */
+function constantsOf(source: ts.SourceFile): ReadonlyMap<string, string> {
+  const constants = new Map<string, string>();
+  function visit(node: ts.Node): void {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer !== undefined) {
+      const value = ts.isAsExpression(node.initializer) ? node.initializer.expression : node.initializer;
+      if (ts.isStringLiteralLike(value)) { constants.set(node.name.text, value.text); }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return constants;
+}
+
+function namesOf(source: ts.SourceFile): Names {
+  const imported = new Map<string, string>();
   const namespaces = new Map<string, string>();
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) { continue; }
     const moduleName = basename(statement.moduleSpecifier.text, '.ts');
     const clause = statement.importClause;
-    if (clause?.name !== undefined) { names.set(clause.name.text, moduleName); }
+    if (clause?.name !== undefined) { imported.set(clause.name.text, moduleName); }
     const bindings = clause?.namedBindings;
     if (bindings === undefined) { continue; }
     if (ts.isNamespaceImport(bindings)) {
@@ -109,27 +148,63 @@ function importsOf(source: ts.SourceFile): Imports {
       continue;
     }
     for (const element of bindings.elements) {
-      names.set(element.name.text, exportedName((element.propertyName ?? element.name).text, moduleName));
+      imported.set(element.name.text, exportedName((element.propertyName ?? element.name).text, moduleName));
     }
   }
-  return { names, namespaces };
+  return { imported, namespaces, constants: constantsOf(source) };
 }
 
-/** The name that the exporting module gives `expression`: `reducePatches`, `ConeLaneBasis.ofLane` or `ProvenancePayload.replay`. */
-function canonicalName(expression: ts.Expression, imports: Imports): string | null {
-  if (ts.isIdentifier(expression)) { return imports.names.get(expression.text) ?? expression.text; }
-  if (!ts.isPropertyAccessExpression(expression)) { return null; }
-  const member = expression.name.text;
+/** The text of a name that is written as a string or as a string constant; null for a name that the module computes. */
+function constantText(expression: ts.Expression, names: Names): string | null {
+  if (ts.isStringLiteralLike(expression)) { return expression.text; }
+  return ts.isIdentifier(expression) ? names.constants.get(expression.text) ?? null : null;
+}
+
+/** The member name that `node` reads: `a.name`, `a['name']`, `a[NAME]`, `const { name } = a` or `const { [NAME]: run } = a`. */
+function memberName(node: ts.Node, names: Names): string | null {
+  if (ts.isPropertyAccessExpression(node)) { return node.name.text; }
+  if (ts.isElementAccessExpression(node)) { return constantText(node.argumentExpression, names); }
+  if (!ts.isBindingElement(node) || !ts.isObjectBindingPattern(node.parent)) { return null; }
+  const key = node.propertyName ?? node.name;
+  if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) { return key.text; }
+  return ts.isComputedPropertyName(key) ? constantText(key.expression, names) : null;
+}
+
+/** The name of the object that `node` reads a member of, when that object has a name. */
+function ownerName(node: ts.Node): string | null {
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    return ts.isIdentifier(node.expression) ? node.expression.text : null;
+  }
+  const declaration = ts.isBindingElement(node) ? node.parent.parent : node;
+  return ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined && ts.isIdentifier(declaration.initializer)
+    ? declaration.initializer.text : null;
+}
+
+/** The name that the exporting module gives the member that `node` reads: `ConeLaneBasis.ofLane` or `ProvenancePayload.replay`. */
+function memberOfExport(node: ts.Node, names: Names): string | null {
+  const member = memberName(node, names);
   // The only `replay` method in src is the one of a provenance payload.
   if (member === 'replay') { return 'ProvenancePayload.replay'; }
-  if (!ts.isIdentifier(expression.expression)) { return null; }
-  const owner = expression.expression.text;
-  const namespace = imports.namespaces.get(owner);
-  return namespace === undefined ? `${imports.names.get(owner) ?? owner}.${member}` : exportedName(member, namespace);
+  const owner = ownerName(node);
+  if (member === null || owner === null) { return null; }
+  const namespace = names.namespaces.get(owner);
+  return namespace === undefined ? `${names.imported.get(owner) ?? owner}.${member}` : exportedName(member, namespace);
 }
 
-function entryName(call: Call, imports: Imports): string | null {
-  const name = canonicalName(call.expression, imports);
+/** The name that the exporting module gives `expression`: `reducePatches`, or the member of an export. */
+function canonicalName(expression: ts.Expression, names: Names): string | null {
+  return ts.isIdentifier(expression) ? names.imported.get(expression.text) ?? expression.text : memberOfExport(expression, names);
+}
+
+/** Whether `call` calls a member whose name the module computes; the well-known symbols, as in `a[Symbol.iterator]()`, are not computed. */
+function callsComputedMember(call: Call, names: Names): boolean {
+  const callee = call.expression;
+  return ts.isElementAccessExpression(callee) && memberName(callee, names) === null
+    && ownerName(callee.argumentExpression) !== 'Symbol';
+}
+
+function entryName(call: Call, names: Names): string | null {
+  const name = canonicalName(call.expression, names);
   return name !== null && ts.isNewExpression(call) ? `new ${name}` : name;
 }
 
@@ -138,8 +213,8 @@ function isEntry(name: string): boolean {
 }
 
 /** Whether `node` is an imported entry that is named but not called, as in `const reduce = reducePatches`: its calls cannot be checked. */
-function isEntryValue(node: ts.Identifier, imports: Imports): boolean {
-  const name = imports.names.get(node.text);
+function isEntryValue(node: ts.Identifier, names: Names): boolean {
+  const name = names.imported.get(node.text);
   if (name === undefined || !isEntry(name)) { return false; }
   const { parent } = node;
   const called = ts.isCallExpression(parent) && parent.expression === node;
@@ -201,29 +276,23 @@ function passesPolicy(call: Call, name: string, source: ts.SourceFile): boolean 
     && literal.properties.some((property) => handsOverPolicy(property, source));
 }
 
-/** The member name that `node` reads, when it reads one by a constant name. */
-function memberName(node: ts.Node, source: ts.SourceFile): string | null {
-  if (ts.isPropertyAccessExpression(node)) { return node.name.text; }
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) { return node.argumentExpression.text; }
-  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) { return (node.propertyName ?? node.name).getText(source); }
-  return null;
-}
-
 /** Reads code only: a comment that names a policy member is not a use of it. */
 function factsOf(path: string, text: string): ModuleFacts {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const imports = importsOf(source);
+  const names = namesOf(source);
   const accesses = new Set<string>();
   const members = new Set<string>();
   const entries = new Set<string>();
   const withoutPolicy: string[] = [];
+  const computedCalls: string[] = [];
   let constructsWriter = false;
   let namesGate = false;
   function report(node: ts.Node, finding: string): void {
     withoutPolicy.push(`${path}:${String(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)} ${finding}`);
   }
   function visitCall(call: Call): void {
-    const name = entryName(call, imports);
+    if (callsComputedMember(call, names)) { computedCalls.push(call.expression.getText(source)); }
+    const name = entryName(call, names);
     if (name === null) { return; }
     if (WRITERS.includes(name)) { constructsWriter = true; }
     if (!isEntry(name) || isParameter(call, name)) { return; }
@@ -231,17 +300,17 @@ function factsOf(path: string, text: string): ModuleFacts {
     if (!passesPolicy(call, name, source)) { report(call, name); }
   }
   function visit(node: ts.Node): void {
-    const member = memberName(node, source);
+    const member = memberName(node, names);
     if (member !== null) { members.add(member); }
-    const access = ts.isPropertyAccessExpression(node) ? canonicalName(node, imports) : null;
+    const access = memberOfExport(node, names);
     if (access !== null) { accesses.add(access); }
     if (ts.isObjectLiteralElementLike(node) && givesProperty(node, 'referenceActivation', source)) { namesGate = true; }
-    if (ts.isIdentifier(node) && isEntryValue(node, imports)) { report(node, `${node.text} as a value`); }
+    if (ts.isIdentifier(node) && isEntryValue(node, names)) { report(node, `${node.text} as a value`); }
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) { visitCall(node); }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  return { path, accesses, members, entries, withoutPolicy, constructsWriter, namesGate };
+  return { path, accesses, members, entries, withoutPolicy, computedCalls, constructsWriter, namesGate };
 }
 
 function sourceFilesUnder(directory: string): readonly string[] {
@@ -282,6 +351,10 @@ describe('no owned-reference admission is implied in src (#1313)', () => {
     expect(modules.filter(appliesOpsWithoutPolicy).map((module) => module.path)).toEqual([]);
     expect(modules.filter((module) => module.members.has(OP_APPLICATION) && module.accesses.has(RESOLVER)).map((module) => module.path).sort())
       .toEqual(['src/domain/services/JoinReducer.ts', 'src/domain/services/JoinReducerSession.ts']);
+  });
+
+  it('only the listed modules call a member by a computed name, which can be any member', () => {
+    expect(modules.filter((module) => module.computedCalls.length > 0).map((module) => module.path)).toEqual(COMPUTED_CALLS);
   });
 
   it('each module that constructs a patch builder or a writer gives it a gate', () => {
@@ -350,9 +423,21 @@ describe('the tripwire trips (#1313)', () => {
   });
 
   it('on a module that applies ops through a bound, quoted or destructured `mutate`', () => {
-    for (const text of ['const run = op.mutate.bind(op); run(state);', "op['mutate'](state);", 'const { mutate } = op; mutate.call(op, state);', 'const { mutate: run } = op; run.call(op, state);']) {
+    const readings = [
+      'const run = op.mutate.bind(op); run(state);', "op['mutate'](state);", 'const { mutate } = op; mutate.call(op, state);',
+      'const { mutate: run } = op; run.call(op, state);', "const { 'mutate': run } = op; run.call(op, state);",
+      "const NAME = 'mutate'; op[NAME](state);", "const NAME = 'mutate' as const; const { [NAME]: run } = op; run.call(op, state);",
+    ];
+    for (const text of readings) {
       expect(appliesOpsWithoutPolicy(factsOf(NEW_ENTRY, text)), text).toBe(true);
     }
+  });
+
+  it('on a call of a member by a name that the module computes, and not on a well-known symbol', () => {
+    const calls = (text: string): readonly string[] => factsOf(NEW_ENTRY, text).computedCalls;
+    expect(calls('op[nameOf(op)](state, event);')).toEqual(['op[nameOf(op)]']);
+    expect(calls("import { NAME } from './names.ts'; op[NAME]?.(state, event);")).toEqual(['op[NAME]']);
+    expect(calls("const NAME = 'apply'; op[NAME](state); op['apply'](state); op.apply(state); source[Symbol.iterator]();")).toEqual([]);
   });
 
   it('on a writer without a gate', () => {
@@ -373,5 +458,21 @@ describe('the tripwire trips (#1313)', () => {
     expect(comment.accesses.has(PRODUCTION_POLICY)).toBe(false);
     const renamed = factsOf(NEW_ENTRY, "import Policy from './ReferenceAdmissionPolicy.ts'; use(Policy.CURRENT);");
     expect(renamed.accesses.has(PRODUCTION_POLICY)).toBe(true);
+  });
+
+  it('on the production policy or gate that is quoted, named by a constant, or destructured', () => {
+    const imports = "import Policy from './ReferenceAdmissionPolicy.ts'; import Gate from '../graph/reference/OwnedReferenceActivation.ts';";
+    const accessesOf = (use: string): ReadonlySet<string> => factsOf(NEW_ENTRY, `${imports} ${use}`).accesses;
+    for (const use of ["use(Policy['CURRENT']);", "const NAME = 'CURRENT'; use(Policy[NAME]);", 'const { CURRENT } = Policy;', 'const { CURRENT: policy } = Policy;']) {
+      expect(accessesOf(use).has(PRODUCTION_POLICY), use).toBe(true);
+      expect(accessesOf(use).has(PRODUCTION_GATE), use).toBe(false);
+    }
+    expect(accessesOf('const { CURRENT } = Gate;').has(PRODUCTION_GATE)).toBe(true);
+    expect(accessesOf('const { CURRENT } = Other;').has(PRODUCTION_POLICY)).toBe(false);
+  });
+
+  it('on an entry call through a quoted member', () => {
+    expect(omissions(`import * as Reducer ${REDUCER} Reducer['applyFast'](state, patch, sha);`)).toEqual([`${NEW_ENTRY}:1 applyFast`]);
+    expect(omissions("payload['replay'](base);")).toHaveLength(1);
   });
 });
