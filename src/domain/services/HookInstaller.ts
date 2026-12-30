@@ -8,13 +8,16 @@
  */
 
 import WarpError from '../errors/WarpError.ts';
+import { textDecode } from '../utils/bytes.ts';
+import ExistingHook from './ExistingHook.ts';
+import { classifyExistingHook, VERSION_PLACEHOLDER } from './HookClassification.ts';
 import HookErrorCodes from './HookErrorCodes.ts';
 import type HookPathPort from '../../ports/HookPathPort.ts';
 
 export interface FsAdapter {
-  writeFileSync(path: string, content: string | Uint8Array, options?: { mode?: number }): void;
+  writeFileSync(path: string, content: string | Uint8Array, options?: { mode?: number; flag?: string }): void;
   chmodSync(path: string, mode: number): void;
-  readFileSync(path: string, encoding?: string): string;
+  readFileSync(path: string): Uint8Array;
   existsSync(path: string): boolean;
   mkdirSync(path: string, options?: { recursive?: boolean }): void;
 }
@@ -24,64 +27,11 @@ export interface PathUtils {
   resolve(...segments: string[]): string;
 }
 
-const DELIMITER_START_PREFIX = '# --- @git-stunts/git-warp post-merge hook';
-const DELIMITER_END = '# --- end @git-stunts/git-warp ---';
-const VERSION_MARKER_PREFIX = '# warp-hook-version:';
-const VERSION_PLACEHOLDER = '__WARP_HOOK_VERSION__';
-
-export type HookKind = 'none' | 'ours' | 'foreign';
-
-export interface HookClassification {
-  kind: HookKind;
-  version?: string;
-  appended?: boolean;
-}
-
-/**
- * Classifies an existing hook file's content.
- *
- * Determines whether the hook is absent, ours (with version), or foreign (third-party).
- *
- * @param content - File content or null if missing
- * @returns Classification result
- */
-export function classifyExistingHook(content: string | null | undefined): HookClassification {
-  if (content === null || content === undefined || content.trim() === '') {
-    return { kind: 'none' };
-  }
-
-  const versionMatch = extractVersion(content);
-  if (versionMatch !== null) {
-    const appended = content.includes(DELIMITER_START_PREFIX);
-    return { kind: 'ours', version: versionMatch, appended };
-  }
-
-  return { kind: 'foreign' };
-}
-
-/**
- * Extracts the warp hook version from a hook file's content.
- *
- * @param content - File content to search
- * @returns The version string, or null if not found
- */
-function extractVersion(content: string): string | null {
-  for (const line of content.split('\n')) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith(VERSION_MARKER_PREFIX)) {
-      const version = trimmed.slice(VERSION_MARKER_PREFIX.length).trim();
-      if (version.length > 0 && version !== VERSION_PLACEHOLDER) {
-        return version;
-      }
-    }
-  }
-  return null;
-}
-
 export type InstallStrategy = 'install' | 'upgrade' | 'append' | 'replace';
 
 export interface InstallResult {
-  action: string;
+  /** What was done. `unchanged` means that the hook was current already and nothing was written. */
+  action: 'installed' | 'upgraded' | 'appended' | 'replaced' | 'unchanged';
   hookPath: string;
   version: string;
   backupPath?: string;
@@ -137,8 +87,8 @@ export class HookInstaller {
    */
   async getHookStatus(repoPath: string): Promise<HookStatus> {
     const hookPath = await this._resolveHookPath(repoPath);
-    const content = this._readFile(hookPath);
-    const classification = classifyExistingHook(content);
+    const bytes = this._readFile(hookPath);
+    const classification = classifyExistingHook(bytes === null ? null : textDecode(bytes));
 
     if (classification.kind === 'none') {
       return { installed: false, hookPath };
@@ -158,7 +108,8 @@ export class HookInstaller {
   }
 
   /**
-   * Installs the post-merge hook.
+   * Installs the post-merge hook. No strategy loses or changes what another owner wrote in an existing hook: it
+   * keeps those bytes in the hook, copies them to a backup, or refuses and writes nothing (#1656, #1658).
    *
    * @param repoPath - Path to git repo
    * @param opts - Install options
@@ -170,20 +121,19 @@ export class HookInstaller {
     const template = this._loadTemplate();
     const stamped = this._stampVersion(template);
 
-    this._refuseUnreadableHook(hookPath, strategy);
-    this._ensureDir(hooksDir);
+    const existing = this._existingHook(hookPath, strategy);
 
     if (strategy === 'install') {
-      return this._freshInstall(hookPath, stamped);
+      return this._freshInstall(hookPath, stamped, existing);
     }
     if (strategy === 'upgrade') {
-      return this._upgradeInstall(hookPath, stamped);
+      return this._upgradeInstall(hookPath, stamped, existing);
     }
     if (strategy === 'append') {
-      return this._appendInstall(hookPath, stamped);
+      return this._appendInstall(hookPath, stamped, existing);
     }
     if (strategy === 'replace') {
-      return this._replaceInstall(hookPath, stamped);
+      return this._replaceInstall(hookPath, stamped, existing);
     }
 
     const unsupportedStrategy: never = strategy;
@@ -194,97 +144,79 @@ export class HookInstaller {
     );
   }
 
-  /** Refuses an existing hook that cannot be read: no strategy could keep it or back it up (#1656). */
-  private _refuseUnreadableHook(hookPath: string, strategy: InstallStrategy): void {
-    if (this._readFile(hookPath) === null && this._fs.existsSync(hookPath)) {
+  /** The hook file, empty when there is none. A hook that cannot be read is refused: nothing could keep it. */
+  private _existingHook(hookPath: string, strategy: InstallStrategy): ExistingHook {
+    const bytes = this._readFile(hookPath);
+    if (bytes === null && this._fs.existsSync(hookPath)) {
       throw hookWouldBeLost(hookPath, strategy, 'unreadable');
     }
+    return new ExistingHook(bytes ?? new Uint8Array());
   }
 
-  /**
-   * Writes a fresh hook file with no pre-existing content. The caller chose this from an earlier status, and a
-   * hook can have come since, so an existing hook is refused (#1656).
-   */
-  private _freshInstall(hookPath: string, content: string): InstallResult {
-    const { kind } = classifyExistingHook(this._readFile(hookPath));
-    if (kind !== 'none') {
-      throw hookWouldBeLost(hookPath, 'install', kind);
+  /** Writes a fresh hook file, only where there is none. */
+  private _freshInstall(hookPath: string, stamped: string, existing: ExistingHook): InstallResult {
+    if (existing.kind !== 'none') {
+      throw hookWouldBeLost(hookPath, 'install', existing.kind);
     }
+    return this._write(hookPath, stamped, 'installed');
+  }
+
+  /** Upgrades the part of git-warp in an existing hook, and leaves the rest as it is. */
+  private _upgradeInstall(hookPath: string, stamped: string, existing: ExistingHook): InstallResult {
+    if (existing.kind === 'none') {
+      return this._write(hookPath, stamped, 'upgraded');
+    }
+    if (existing.kind === 'foreign') {
+      throw hookWouldBeLost(hookPath, 'upgrade', 'foreign');
+    }
+    const text = requireText(hookPath, 'upgrade', existing);
+    const upgraded = ExistingHook.upgrade(text, stamped);
+    if (upgraded === null) {
+      throw hookWouldBeLost(hookPath, 'upgrade', 'damaged-markers');
+    }
+    return upgraded === text ? this._result(hookPath, 'unchanged') : this._write(hookPath, upgraded, 'upgraded');
+  }
+
+  /** Appends the part of git-warp to an existing hook. */
+  private _appendInstall(hookPath: string, stamped: string, existing: ExistingHook): InstallResult {
+    const text = requireText(hookPath, 'append', existing);
+    return this._write(hookPath, ExistingHook.append(text, stripShebang(stamped)), 'appended');
+  }
+
+  /** Replaces an existing hook, after a copy of its bytes to a backup with a new name. */
+  private _replaceInstall(hookPath: string, stamped: string, existing: ExistingHook): InstallResult {
+    if (existing.bytes.length === 0) {
+      return this._write(hookPath, stamped, 'replaced');
+    }
+    if (existing.text === stamped) {
+      return this._result(hookPath, 'unchanged');
+    }
+    const backupPath = this._freeBackupPath(hookPath);
+    // `wx` fails when the name was taken in the meantime. The hook is still in place then.
+    this._fs.writeFileSync(backupPath, existing.bytes, { mode: 0o755, flag: 'wx' });
+    this._fs.chmodSync(backupPath, 0o755);
+    return { ...this._write(hookPath, stamped, 'replaced'), backupPath };
+  }
+
+  /** `<hook>.backup`, or the first of `<hook>.backup.1`, `.2` and so on that no file has. */
+  private _freeBackupPath(hookPath: string): string {
+    const first = `${hookPath}.backup`;
+    let candidate = first;
+    for (let index = 1; this._fs.existsSync(candidate); index += 1) {
+      candidate = `${first}.${String(index)}`;
+    }
+    return candidate;
+  }
+
+  private _write(hookPath: string, content: string, action: InstallResult['action']): InstallResult {
+    this._ensureDir(this._path.resolve(hookPath, '..'));
     this._fs.writeFileSync(hookPath, content, { mode: 0o755 });
     this._fs.chmodSync(hookPath, 0o755);
-    return {
-      action: 'installed',
-      hookPath,
-      version: this._version,
-    };
+    return this._result(hookPath, action);
   }
 
-  /**
-   * Upgrades an existing warp hook, preserving appended third-party content when possible.
-   */
-  private _upgradeInstall(hookPath: string, stamped: string): InstallResult {
-    const existing = this._readFile(hookPath);
-    const classification = classifyExistingHook(existing);
-    if (classification.kind === 'foreign') {
-      throw hookWouldBeLost(hookPath, 'upgrade', classification.kind);
-    }
-
-    if (classification.appended === true) {
-      const updated = replaceDelimitedSection(existing as string, stamped);
-      // If delimiters were corrupted, replaceDelimitedSection returns unchanged content — fall back to overwrite
-      if (updated === existing) {
-        this._fs.writeFileSync(hookPath, stamped, { mode: 0o755 });
-      } else {
-        this._fs.writeFileSync(hookPath, updated, { mode: 0o755 });
-      }
-    } else {
-      this._fs.writeFileSync(hookPath, stamped, { mode: 0o755 });
-    }
-    this._fs.chmodSync(hookPath, 0o755);
-
-    return {
-      action: 'upgraded',
-      hookPath,
-      version: this._version,
-    };
-  }
-
-  /**
-   * Appends the warp hook body to an existing third-party hook file.
-   */
-  private _appendInstall(hookPath: string, stamped: string): InstallResult {
-    const existing = this._readFile(hookPath) ?? '';
-    const body = stripShebang(stamped);
-    const appended = buildAppendedContent(existing, body);
-    this._fs.writeFileSync(hookPath, appended, { mode: 0o755 });
-    this._fs.chmodSync(hookPath, 0o755);
-    return {
-      action: 'appended',
-      hookPath,
-      version: this._version,
-    };
-  }
-
-  /**
-   * Replaces an existing hook file, creating a backup of the original.
-   */
-  private _replaceInstall(hookPath: string, stamped: string): InstallResult {
-    const existing = this._readFile(hookPath);
-    let backupPath: string | undefined;
-    if (existing !== null && existing.length > 0) {
-      backupPath = `${hookPath}.backup`;
-      this._fs.writeFileSync(backupPath, existing);
-      this._fs.chmodSync(backupPath, 0o755);
-    }
-
-    this._fs.writeFileSync(hookPath, stamped, { mode: 0o755 });
-    this._fs.chmodSync(hookPath, 0o755);
-    return {
-      action: 'replaced',
-      hookPath,
-      version: this._version,
-      ...(backupPath !== undefined ? { backupPath } : {}),
-    };
+  private _result(hookPath: string, action: InstallResult['action']): InstallResult {
+    return { action, hookPath, version: this._version };
   }
 
   /**
@@ -292,7 +224,7 @@ export class HookInstaller {
    */
   private _loadTemplate(): string {
     const templatePath = this._path.join(this._templateDir, 'post-merge.sh');
-    return this._fs.readFileSync(templatePath, 'utf8');
+    return textDecode(this._fs.readFileSync(templatePath));
   }
 
   /**
@@ -320,9 +252,9 @@ export class HookInstaller {
   /**
    * Reads a file, returning null if it does not exist or cannot be read.
    */
-  private _readFile(filePath: string): string | null {
+  private _readFile(filePath: string): Uint8Array | null {
     try {
-      return this._fs.readFileSync(filePath, 'utf8');
+      return this._fs.readFileSync(filePath);
     } catch {
       return null;
     }
@@ -338,10 +270,18 @@ export class HookInstaller {
   }
 }
 
-/** The refusal of a strategy that would overwrite an existing hook with no backup. */
+/** The text that a strategy edits. A hook that is not text would not keep its bytes. */
+function requireText(hookPath: string, strategy: InstallStrategy, { text }: ExistingHook): string {
+  if (text === null) {
+    throw hookWouldBeLost(hookPath, strategy, 'not-text');
+  }
+  return text;
+}
+
+/** The refusal of a strategy that would lose or damage what another owner wrote. */
 function hookWouldBeLost(hookPath: string, strategy: InstallStrategy, existing: string): WarpError {
   return new WarpError(
-    `The strategy '${strategy}' would overwrite the hook at ${hookPath}`,
+    `The strategy '${strategy}' would lose or damage the hook at ${hookPath} (${existing})`,
     HookErrorCodes.E_HOOK_WOULD_BE_LOST,
     { context: { hookPath, strategy, existing } },
   );
@@ -359,44 +299,4 @@ function stripShebang(content: string): string {
     return lines.slice(1).join('\n');
   }
   return content;
-}
-
-/**
- * Builds content by appending the warp hook body to existing hook content.
- *
- * @param existing - Existing hook file content
- * @param body - Warp hook body to append (without shebang)
- * @returns Combined hook content
- */
-function buildAppendedContent(existing: string, body: string): string {
-  const trimmed = existing.trimEnd();
-  return `${trimmed}\n\n${body}`;
-}
-
-/**
- * Replaces the delimited warp section in an existing hook file.
- *
- * Returns the original content unchanged if delimiters are not found.
- *
- * @param existing - Existing hook file content
- * @param stamped - New version-stamped hook content
- * @returns Updated content with replaced section, or original if delimiters missing
- */
-function replaceDelimitedSection(existing: string, stamped: string): string {
-  const body = stripShebang(stamped);
-  const startIdx = existing.indexOf(DELIMITER_START_PREFIX);
-  const endIdx = existing.indexOf(DELIMITER_END);
-
-  if (startIdx === -1 || endIdx === -1) {
-    return existing;
-  }
-
-  const endOfEnd = endIdx + DELIMITER_END.length;
-  const before = existing.slice(0, startIdx).trimEnd();
-  const after = existing.slice(endOfEnd).trimStart();
-  const parts = [before, '', body];
-  if (after) {
-    parts.push(after);
-  }
-  return parts.join('\n');
 }

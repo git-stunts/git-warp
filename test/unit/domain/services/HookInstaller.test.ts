@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi } from 'vitest';
-import { HookInstaller, classifyExistingHook } from '../../../../src/domain/services/HookInstaller.ts';
+import { classifyExistingHook } from '../../../../src/domain/services/HookClassification.ts';
+import { HookInstaller } from '../../../../src/domain/services/HookInstaller.ts';
 
 const VERSION = '7.1.0';
 const REAL_TEMPLATE = readFileSync(
@@ -10,14 +11,14 @@ const REAL_TEMPLATE = readFileSync(
   'utf8',
 );
 
-function makeFs(files = {}) {
+function makeFs(files: Readonly<Record<string, string>> = {}) {
   const store = new Map(Object.entries(files));
   return {
-    readFileSync: vi.fn((p, _enc) => {
+    readFileSync: vi.fn((p) => {
       if (!store.has(p)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
-      return store.get(p);
+      return Buffer.from(store.get(p) ?? '');
     }),
-    writeFileSync: vi.fn((p, content) => { store.set(p, content); }),
+    writeFileSync: vi.fn((p, content) => { store.set(p, typeof content === 'string' ? content : Buffer.from(content).toString('utf8')); }),
     existsSync: vi.fn((p) => store.has(p) || [...store.keys()].some(k => k.startsWith(p + '/'))),
     mkdirSync: vi.fn(),
     chmodSync: vi.fn(),
@@ -250,7 +251,7 @@ describe('HookInstaller.install', () => {
       const { installer, fs } = makeInstaller({ '/tmpl/post-merge.sh': TEMPLATE, [hookPath]: FOREIGN });
       fs.readFileSync.mockImplementation((file) => {
         if (file === hookPath) { throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); }
-        return TEMPLATE;
+        return Buffer.from(TEMPLATE);
       });
 
       await expect(installer.install('/repo', { strategy }))
