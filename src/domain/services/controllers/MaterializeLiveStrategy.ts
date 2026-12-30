@@ -3,6 +3,7 @@ import type {
   MaterializeLiveOptions,
   MaterializeStrategyRuntime,
 } from './MaterializeStrategyRuntime.ts';
+import isProvenPredecessor from './CandidateAncestry.ts';
 import type { MaterializeResult } from './MaterializeController.ts';
 import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import MaterializationCoordinate from '../../materialization/MaterializationCoordinate.ts';
@@ -250,18 +251,7 @@ export default class MaterializeLiveStrategy {
     if (!isNonEmptyPatchSha(checkpointTip) || !isNonEmptyPatchSha(targetTip)) {
       return false;
     }
-    return checkpointTip === targetTip || await this.checkpointTipPrecedesTarget(checkpointTip, targetTip);
-  }
-
-  private async checkpointTipPrecedesTarget(
-    checkpointTip: string,
-    targetTip: string,
-  ): Promise<boolean> {
-    const { patches } = this.runtime.deps;
-    if (typeof patches.isAncestor !== 'function') {
-      return false;
-    }
-    return await patches.isAncestor(checkpointTip, targetTip);
+    return checkpointTip === targetTip || await isProvenPredecessor(this.runtime.deps.patches, checkpointTip, targetTip);
   }
 
   private async fromCheckpoint(

@@ -47,6 +47,9 @@ function toBytes(chunk: Uint8Array | string): Uint8Array {
  */
 export const RECORD_SEPARATOR = '\x00';
 
+/** The `git log` format of the record that this parser reads. */
+export const COMMIT_LOG_FORMAT = '%H%n%an <%ae>%n%aI%n%P%n%B';
+
 /**
  * Parser for git log output streams.
  *
