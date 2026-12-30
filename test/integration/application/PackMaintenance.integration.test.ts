@@ -1,9 +1,9 @@
-import { mkdtempSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import handleDoctor from '../../../bin/cli/commands/doctor-v19.ts';
 import { CODES } from '../../../bin/cli/commands/doctor/codes.ts';
+import type { DoctorFinding, DoctorPayload } from '../../../bin/cli/commands/doctor/types.ts';
 import { intent } from '../../../advanced.ts';
 import type { LoggerPort } from '../../../index.ts';
 import GitGeometricRepackAdapter from '../../../src/infrastructure/adapters/GitGeometricRepackAdapter.ts';
@@ -55,7 +55,8 @@ async function partialClone(): Promise<string> {
   const source = await repository();
   writePacks(source, 1, 'remote');
   git(source, ['config', 'uploadpack.allowFilter', 'true']);
-  const clone = join(mkdtempSync(join(tmpdir(), 'pack-maintenance-partial-')), 'clone');
+  // The fixture removes this directory, and the clone with it.
+  const clone = join(await repository(), 'clone');
   git(source, ['clone', '--quiet', '--no-checkout', '--filter=blob:none', `file://${source}`, clone]);
   git(clone, ['config', 'gc.auto', '0']);
   return clone;
@@ -77,12 +78,12 @@ async function repositoryWith(key: string): Promise<string> {
   return path;
 }
 
-async function packCountFinding(path: string): Promise<unknown> {
+async function packCountFinding(path: string): Promise<DoctorFinding | undefined> {
   const { human } = await handleDoctor({
     options: { repo: path, lane: GRAPH, json: true, jsonl: false, writer: 'doctor', writerExplicit: false, help: false },
     args: [],
   });
-  const payload: { findings: Array<{ id: string }> } = JSON.parse(human);
+  const payload: DoctorPayload = JSON.parse(human);
   return payload.findings.find((finding) => finding.id === 'pack-count');
 }
 
