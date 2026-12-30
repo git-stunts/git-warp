@@ -45,6 +45,8 @@ export default class ShadowTrieORSet {
   readonly #flusher: TrieFlusher;
   readonly #tombstones = new Set<string>();
   readonly #unsettled = new Set<string>();
+  /** The elements that a settle has ended so far; a complete settle returns them. */
+  readonly #ended: string[] = [];
   readonly #added = new AddedDotWatermark();
   #dotsCanRepeat: boolean;
   #tombstonesKnown: boolean;
@@ -192,32 +194,23 @@ export default class ShadowTrieORSet {
    * and returns the elements that this leaves without a live dot. It scans
    * the leaves once, and only when a dot is unsettled. It can dirty pages, so
    * the caller settles before it counts the dirty pages of a final flush.
+   *
+   * The scan keeps no clean page. It calls `afterChangedLeaf` after each leaf
+   * that it changes, so that the caller can flush the dirty pages and
+   * `acceptFlush` them before the scan goes on (#1655). A settle that failed
+   * can run again, and still returns the elements that the first run ended.
    */
-  async settle(): Promise<readonly string[]> {
+  async settle(afterChangedLeaf: () => Promise<void> = keepDirtyPages): Promise<readonly string[]> {
     if (this.#unsettled.size === 0) {
       return [];
     }
-    // The scan ends before the first change, so it reads one stable trie.
-    const holders = await this.#unsettledHolders();
-    for (const { element } of holders) {
-      await this.#cursor.removeElement(element, this.#unsettled);
+    for await (const emptied of this.#cursor.tombstoneLeaves(this.#unsettled)) {
+      this.#ended.push(...emptied);
+      await afterChangedLeaf();
     }
-    const emptied = holders.filter((seen) => !seen.hasLiveDots()).map(({ element }) => element);
     this.#unsettled.clear();
     this.#leafScans += 1;
-    return emptied;
-  }
-
-  /** The entries that hold an unsettled dot live in the trie, as a read sees them. */
-  async #unsettledHolders(): Promise<readonly ORSetElementState[]> {
-    const holders: ORSetElementState[] = [];
-    for await (const stored of this.#cursor.scanElementStates()) {
-      const seen = this.#withUnsettledTombstones(stored);
-      if (seen !== stored) {
-        holders.push(seen);
-      }
-    }
-    return holders;
+    return this.#ended.splice(0);
   }
 
   /**
@@ -255,6 +248,11 @@ export default class ShadowTrieORSet {
     return this.#cursor.dirtyPageCount();
   }
 
+  /** Pages in memory: see `TrieCursor.residentPageCount`. */
+  residentPageCount(): number {
+    return this.#cursor.residentPageCount();
+  }
+
   /** Flushes the pages as they are. It does not settle: see `settle`. */
   async prepareFlush(staging?: ArtifactStagingPort): Promise<FlushResult> {
     return await this.#flusher.flush(this.#cursor.snapshot(), staging);
@@ -276,7 +274,7 @@ export default class ShadowTrieORSet {
     if (this.#tombstonesKnown || !this.#dotsCanRepeat) {
       return;
     }
-    for await (const state of this.#cursor.scanElementStates()) {
+    for await (const state of this.#cursor.drainElementStates()) {
       for (const encodedDot of state.tombstonedDots) {
         this.#tombstones.add(encodedDot);
       }
@@ -301,6 +299,11 @@ export default class ShadowTrieORSet {
       tombstonedDots: new Set([...state.tombstonedDots, ...unsettled]),
     });
   }
+}
+
+/** A settle without a checkpoint: the dirty pages stay until the flush. */
+function keepDirtyPages(): Promise<void> {
+  return Promise.resolve();
 }
 
 /** The live and tombstoned dots of an entry, read once: each getter copies its set. */

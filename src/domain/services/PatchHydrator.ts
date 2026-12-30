@@ -12,6 +12,8 @@ import GraphIdentity from '../graph/reference/GraphIdentity.ts';
 import GraphReferenceWireBoundary, { LIVE_REFERENCE_KIND, OWNED_REFERENCE_KIND, type GraphReferenceWire } from '../graph/reference/GraphReferenceWireBoundary.ts';
 import type { ReferenceOwner } from '../graph/reference/OwnershipFact.ts';
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
+import { EventId } from '../utils/EventId.ts';
+import { requirePreviousEventsCount } from '../utils/previousEvents.ts';
 
 type DecodedRecord = { readonly [key: string]: unknown };
 type ContextValue = VersionVector | Record<string, number>;
@@ -268,6 +270,34 @@ function normalizeDecodedEdgeRemove(record: DecodedRecord): OpLike { // nosemgre
   };
 }
 
+/** One event of a previous-version link: a record of the four fields of an `EventId`. */
+function readPreviousEvent(entry: DecodedRecord[string], opType: string): EventId {
+  const record = expectRecord(entry, `${opType}.previous entry`);
+  return new EventId(
+    readRequiredInteger(record['lamport'], 'previous.lamport'),
+    readRequiredString(record['writerId'], 'previous.writerId'),
+    readRequiredString(record['patchSha'], 'previous.patchSha'),
+    readRequiredInteger(record['opIndex'], 'previous.opIndex'),
+  );
+}
+
+/**
+ * The previous-version link of a decoded property set or clear (#1334). A record
+ * without the field is an old patch: the link stays absent, and it is never
+ * read as an empty one. Any value but an array of event records is refused.
+ */
+function readPreviousEvents(record: DecodedRecord, opType: string): { readonly previous?: readonly EventId[] } {
+  const { previous } = record;
+  if (previous === undefined) {
+    return {};
+  }
+  if (!isUnknownArray(previous)) {
+    return failPatch(`${opType} field 'previous' must be an array of events`, { opType, actual: typeof previous });
+  }
+  requirePreviousEventsCount(previous.length);
+  return { previous: previous.map((entry) => readPreviousEvent(entry, opType)) };
+}
+
 function normalizeDecodedPropSet(record: DecodedRecord): OpLike { // nosemgrep: ts-no-like-types -- 0025C
   const node = readOptionalString(record, 'node');
   const key = readOptionalString(record, 'key');
@@ -276,6 +306,7 @@ function normalizeDecodedPropSet(record: DecodedRecord): OpLike { // nosemgrep: 
     ...(node !== undefined ? { node } : {}),
     ...(key !== undefined ? { key } : {}),
     value: record['value'],
+    ...readPreviousEvents(record, 'PropSet'),
   };
 }
 
@@ -286,6 +317,7 @@ function normalizeDecodedPropertyClear(record: DecodedRecord): OpLike { // nosem
     type: 'PropertyClear',
     ...(node !== undefined ? { node } : {}),
     ...(key !== undefined ? { key } : {}),
+    ...readPreviousEvents(record, 'PropertyClear'),
   };
 }
 
@@ -297,6 +329,7 @@ function normalizeDecodedNodePropSet(record: DecodedRecord): OpLike { // nosemgr
     ...(node !== undefined ? { node } : {}),
     ...(key !== undefined ? { key } : {}),
     value: record['value'],
+    ...readPreviousEvents(record, 'NodePropSet'),
   };
 }
 
@@ -312,6 +345,7 @@ function normalizeDecodedEdgePropSet(record: DecodedRecord): OpLike { // nosemgr
     ...(label !== undefined ? { label } : {}),
     ...(key !== undefined ? { key } : {}),
     value: record['value'],
+    ...readPreviousEvents(record, 'EdgePropSet'),
   };
 }
 

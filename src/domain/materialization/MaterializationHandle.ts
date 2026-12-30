@@ -18,6 +18,8 @@ export default class MaterializationHandle {
    * snapshot.
    */
   readonly stateHash: string | null;
+  /** Whether the history behind the roots holds an owned reference; a closed host refuses such a root (#1657). */
+  readonly holdsOwnedFacts: boolean;
   readonly retention: StorageRetentionWitness;
 
   constructor(options: {
@@ -26,6 +28,7 @@ export default class MaterializationHandle {
     readonly coordinate: MaterializationCoordinate;
     readonly roots: MaterializationRoots;
     readonly stateHash: string | null;
+    readonly holdsOwnedFacts: boolean;
     readonly retention: StorageRetentionWitness;
   }) {
     requireOptions(options);
@@ -38,6 +41,7 @@ export default class MaterializationHandle {
     );
     this.roots = requireInstance(options.roots, MaterializationRoots, 'roots');
     this.stateHash = requireOptionalStateHash(options.stateHash);
+    this.holdsOwnedFacts = requireOwnedFactsAnswer(options.holdsOwnedFacts);
     this.retention = requireInstance(
       options.retention,
       StorageRetentionWitness,
@@ -55,6 +59,13 @@ type RuntimeClass<T> = abstract new (...args: never[]) => T;
 function requireInstance<T>(value: T, runtimeClass: RuntimeClass<T>, field: string): T {
   if (!(value instanceof runtimeClass)) {
     throw handleError(`${field} has an invalid runtime identity`);
+  }
+  return value;
+}
+
+function requireOwnedFactsAnswer(value: boolean): boolean {
+  if (typeof value !== 'boolean') {
+    throw handleError('must say whether its history holds owned facts');
   }
   return value;
 }

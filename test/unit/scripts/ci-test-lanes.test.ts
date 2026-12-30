@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import packageJson from '../../../package.json' with { type: 'json' };
+import CoverageArtifactRequest from '../../../scripts/coverage-evidence/CoverageArtifactRequest.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
@@ -176,6 +177,23 @@ describe('CI Node test lanes', () => {
     const position = job.indexOf('CheckTouchedLineCoverage.ts');
     expect(position).toBeGreaterThan(job.indexOf('git rev-parse HEAD > coverage/measured-commit.txt'));
     expect(position).toBeLessThan(job.indexOf('uses: actions/upload-artifact@'));
+  });
+
+  // Oracle: git-stunts/git-warp#1653. The report that the gate refused is kept to find the cause.
+  // Its name is not the one that the coverage commands ask for, so it never passes for evidence.
+  it('keeps the report that the touched-line gate refused, under a name that no coverage command reads', () => {
+    const steps = jobSection('coverage-threshold').split(/\n {6}- /u);
+    const gate = steps.findIndex((step) => step.includes('CheckTouchedLineCoverage.ts'));
+    const kept = steps.findIndex((step) => step.includes("if: ${{ failure() && steps.touched-lines.outcome == 'failure' }}\n"));
+    const head = 'a'.repeat(40);
+    const name = /\n {10}name: (.+)\n/u.exec(steps[kept] ?? '')?.[1]
+      ?.replace('${{ github.event.pull_request.head.sha || github.sha }}', head).replace('${{ github.run_attempt }}', '1');
+
+    expect(steps[gate]).toContain('        id: touched-lines\n');
+    expect(kept).toBeGreaterThan(gate);
+    expect(steps[kept]).toContain('coverage/coverage-final.json\n');
+    expect(name).toBe(`refused-coverage-${head}-1`);
+    expect(name).not.toBe(new CoverageArtifactRequest({ head }).artifactName);
   });
 
   // Oracle: git-stunts/git-warp#1297 review finding F-2. A rerun of coverage-threshold must

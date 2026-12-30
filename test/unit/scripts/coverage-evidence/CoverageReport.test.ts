@@ -47,6 +47,21 @@ describe('CoverageReport', () => {
     }
   });
 
+  // Oracle: git-stunts/git-warp#1653. The converter subtracts two counts only for a missing else.
+  it('accepts a count below zero only for an arm without code of its own', () => {
+    const range = { start: { line: 1, column: 0 }, end: { line: 1, column: 4 } };
+    const none = { start: {}, end: {} };
+    const read = (b: readonly number[], s = 1) => CoverageReport.fromJson(broken({
+      statementMap: { 0: range }, s: { 0: s }, branchMap: { 0: { type: 'if', loc: range, locations: [range, none] } }, b: { 0: b },
+    }), new Set(['src/a.ts'])).fileFor('src/a.ts')?.lineAt(1, []);
+
+    expect(read([2, -2])).toMatchObject({ coveredBranches: 1, totalBranches: 2, undercounted: true });
+    expect(read([2, 0])).toMatchObject({ coveredBranches: 1, totalBranches: 2, undercounted: false });
+    expect(() => read([-1, 0])).toThrow('coverage-report: branch arm with a count below zero in /app/src/a.ts');
+    expect(() => read([1, 0], -1)).toThrow();
+    expect(() => read([1, -0.5])).toThrow();
+  });
+
   it('refuses a report whose root the tracked paths do not settle', () => {
     const two = ['/one/src/a.ts', '/two/src/a.ts'];
 

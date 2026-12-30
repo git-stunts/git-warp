@@ -6,6 +6,7 @@ import type {
 } from '@git-stunts/git-cas';
 import type MaterializationCoordinate from '../../domain/materialization/MaterializationCoordinate.ts';
 import MaterializationHandle from '../../domain/materialization/MaterializationHandle.ts';
+import MaterializationOwnedReferenceMark from '../../domain/materialization/MaterializationOwnedReferenceMark.ts';
 import type WarpState from '../../domain/services/state/WarpState.ts';
 import BundleHandle from '../../domain/storage/BundleHandle.ts';
 import type StorageRetentionWitness from '../../domain/storage/StorageRetentionWitness.ts';
@@ -197,6 +198,7 @@ export default class GitCasMaterializationStoreAdapter extends MaterializationSt
       coordinate: request.coordinate,
       roots: staged.roots,
       stateHash,
+      holdsOwnedFacts: MaterializationOwnedReferenceMark.forRetention(request).holdsOwnedFacts,
       retention,
     });
   }
@@ -412,6 +414,7 @@ export default class GitCasMaterializationStoreAdapter extends MaterializationSt
       coordinate: descriptor.coordinate,
       roots: materializationRootsFromDescriptor(descriptor, members.retainedRoots),
       stateHash: descriptor.stateHash,
+      holdsOwnedFacts: descriptor.ownedReferences.holdsOwnedFacts,
       retention: adaptGitCasRetentionWitness(retention.toJSON()),
     });
   }

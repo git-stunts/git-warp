@@ -1,4 +1,5 @@
 import MaterializationHandle from '../../src/domain/materialization/MaterializationHandle.ts';
+import MaterializationOwnedReferenceMark from '../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import type MaterializationCoordinate from '../../src/domain/materialization/MaterializationCoordinate.ts';
 import BundleHandle from '../../src/domain/storage/BundleHandle.ts';
 import StorageRetentionWitness, {
@@ -171,6 +172,7 @@ export default class InMemoryMaterializationStore extends MaterializationStorePo
       coordinate: request.coordinate,
       roots: request.roots,
       stateHash: request.stateHash,
+      holdsOwnedFacts: MaterializationOwnedReferenceMark.forRetention(request).holdsOwnedFacts,
       retention: retentionWitness(bundle),
     });
     this.#handles.set(coordinateKey(request.coordinate), handle);

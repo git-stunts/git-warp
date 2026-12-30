@@ -4,12 +4,14 @@ import ConeFolded from '../../../src/domain/services/cone/ConeFolded.ts';
 import ConeFoldSession from '../../../src/domain/services/cone/ConeFoldSession.ts';
 import type { ConeRecord } from '../../../src/domain/services/cone/ConeRecord.ts';
 import type ConeRecordKey from '../../../src/domain/services/cone/ConeRecordKey.ts';
+import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
 import ConeRecordSnapshot from '../../../src/domain/services/cone/ConeRecordSnapshot.ts';
 import ConeRoot from '../../../src/domain/services/cone/ConeRoot.ts';
 import ConeRecordCborCodec from '../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryConeRecordStore from '../../helpers/InMemoryConeRecordStore.ts';
 import itemAt from './ListItem.ts';
+import withPreviousVersionLinks from './PreviousVersionLinks.ts';
 import RootCost from './RootCost.ts';
 import type SelectionWorkload from './SelectionWorkload.ts';
 import WorkloadCost from './WorkloadCost.ts';
@@ -128,13 +130,16 @@ class CountingStore extends InMemoryConeRecordStore {
  */
 export async function measureWorkload(workload: SelectionWorkload, clock: MeasurementClock): Promise<WorkloadCost> {
   const store = new CountingStore(clock);
+  const reader = new ConeReader(store);
   let root = ConeRoot.empty();
   const writes: WriteSample[] = [];
   for (const entry of workload.patches()) {
+    // The link reads its versions before the write, so it adds no read or time to the sample.
+    const linked = await withPreviousVersionLinks(entry, reader);
     store.reset();
     const started = clock();
     const session = new ConeFoldSession({ store, root });
-    const outcome = await ConeFold.fold(session, entry);
+    const outcome = await ConeFold.fold(session, linked);
     if (!(outcome instanceof ConeFolded)) {
       throw new RangeError(`Workload ${workload.name}: patch ${entry.sha} was obstructed`);
     }

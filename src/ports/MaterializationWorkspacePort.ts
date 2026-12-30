@@ -1,5 +1,6 @@
 import type MaterializationCoordinate from '../domain/materialization/MaterializationCoordinate.ts';
 import type MaterializationHandle from '../domain/materialization/MaterializationHandle.ts';
+import type MaterializationOwnedReferenceMark from '../domain/materialization/MaterializationOwnedReferenceMark.ts';
 import type MaterializationRoots from '../domain/materialization/MaterializationRoots.ts';
 import type StorageRetentionWitness from '../domain/storage/StorageRetentionWitness.ts';
 import type WarpState from '../domain/services/state/WarpState.ts';
@@ -18,6 +19,8 @@ export type PromoteMaterializationRequest = Readonly<{
   roots: MaterializationRoots;
   stateHash: string | null;
   replayBasis?: WarpState;
+  /** What the replayed history held; required when no `replayBasis` shows it (#1657). */
+  ownedReferences?: MaterializationOwnedReferenceMark;
   provenanceSupport?: ProvenanceIndex;
 }>;
 

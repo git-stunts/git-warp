@@ -10,7 +10,7 @@
 
 import ORSet from '../../crdt/ORSet.ts';
 import VersionVector from '../../crdt/VersionVector.ts';
-import { LWWRegister, lwwMax, lwwSet } from '../../crdt/LWW.ts';
+import { LWWRegister, lwwMax } from '../../crdt/LWW.ts';
 import type { EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
 import { isStaleEdgeRegisterIn } from './ElementLifecycle.ts';
@@ -180,21 +180,23 @@ export default class WarpState {
 
   /**
    * LWW-max write: updates the register for an already-encoded key if the
-   * incoming event wins the last-writer-wins comparison.
+   * incoming event wins the last-writer-wins comparison. `previous` is the
+   * previous-version link of the write (#1334); the register keeps it.
    */
-  mutatePropLWW(encodedKey: string, eventId: EventId, value: PropValue): void {
+  mutatePropLWW(encodedKey: string, eventId: EventId, value: PropValue, previous?: readonly EventId[]): void {
     const current = this.prop.get(encodedKey);
-    const winner = lwwMax(current, lwwSet(eventId, value));
+    const winner = lwwMax(current, LWWRegister.set(eventId, value, previous));
     this.prop.set(encodedKey, winner);
   }
 
   /**
    * LWW-max clear: records a cleared register tombstone for an already-encoded
-   * key if the incoming event wins the last-writer-wins comparison.
+   * key if the incoming event wins the last-writer-wins comparison. The
+   * tombstone keeps `previous`, the previous-version link of the clear (#1652).
    */
-  clearPropLWW(encodedKey: string, eventId: EventId): void {
+  clearPropLWW(encodedKey: string, eventId: EventId, previous?: readonly EventId[]): void {
     const current = this.prop.get(encodedKey);
-    const winner = lwwMax(current, LWWRegister.clear<PropValue>(eventId));
+    const winner = lwwMax(current, LWWRegister.clear<PropValue>(eventId, previous));
     this.prop.set(encodedKey, winner);
   }
 
