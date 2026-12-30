@@ -1,12 +1,17 @@
-import type {
-  CollectableStream,
-  GitPlumbing,
-  GitPlumbingStreamOptions,
+import {
+  getExitCode,
+  toGitError,
+  type CollectableStream,
+  type GitPlumbing,
+  type GitPlumbingStreamOptions,
 } from './gitErrorClassification.ts';
 
 /** Deterministic non-personal Git identity injected only when no identity is configured. */
 export const FALLBACK_GIT_NAME = 'git-warp';
 export const FALLBACK_GIT_EMAIL = 'warp@git-warp.local';
+
+/** The exit code of `git config --get` for a key that is not set. */
+const KEY_NOT_SET = 1;
 
 export type GitConfigReader = (key: string) => Promise<string | null>;
 export type GitEnv = Readonly<Record<string, string | undefined>>;
@@ -115,13 +120,20 @@ function isNonEmpty(value: string | null | undefined): boolean {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
+/**
+ * The value of `key`, or `null` when Git says that it is not set. Every other failure rejects: a commit with
+ * the fallback identity cannot be corrected later, so a read that gave no answer must stop it (#1645).
+ */
 async function readGitConfigValue(
   execute: GitPlumbing['execute'],
   key: string,
 ): Promise<string | null> {
   try {
     return (await execute({ args: ['config', '--get', key] })).trim();
-  } catch {
-    return null;
+  } catch (error) {
+    if (getExitCode(toGitError(error)) === KEY_NOT_SET) {
+      return null;
+    }
+    throw error;
   }
 }
