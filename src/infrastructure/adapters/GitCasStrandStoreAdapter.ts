@@ -232,7 +232,13 @@ function requireDescriptorIdentity(
   trailers: { readonly graphName: string; readonly strandId: string },
   expected: { readonly graphName: string; readonly strandId: string; readonly revision: string },
 ): void {
-  if (trailers.graphName === expected.graphName && trailers.strandId === expected.strandId) {
+  if (trailers.graphName !== expected.graphName) {
+    throw new StrandError('strand descriptor publication belongs to another graph', {
+      code: StrandError.E_STRAND_GRAPH_MISMATCH,
+      context: { ...expected, descriptorGraphName: trailers.graphName },
+    });
+  }
+  if (trailers.strandId === expected.strandId) {
     return;
   }
   throw new StrandError('strand descriptor publication identity mismatch', {

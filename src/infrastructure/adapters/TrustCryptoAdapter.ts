@@ -14,6 +14,7 @@
 
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import TrustError from '../../domain/errors/TrustError.ts';
+import requireEd25519SignatureText from '../../domain/trust/requireEd25519SignatureText.ts';
 import TrustCryptoPort, { type TrustSignatureVerification } from '../../ports/TrustCryptoPort.ts';
 
 /** Algorithms supported by this module. */
@@ -62,6 +63,12 @@ function decodePublicKey(base64: string): Buffer {
 
 /**
  * Verifies an Ed25519 signature against a payload.
+ *
+ * Returns `false` when a well-formed signature does not match the payload and
+ * key.
+ *
+ * @throws {TrustError} When the algorithm is unsupported, or when the public key
+ *   or the signature is not canonical base64 of the correct length.
  */
 export function verifySignature({
   algorithm,
@@ -77,14 +84,14 @@ export function verifySignature({
   }
 
   const raw = decodePublicKey(publicKeyBase64);
+  requireEd25519SignatureText(signatureBase64);
+  const sig = Buffer.from(signatureBase64, 'base64');
 
   const keyObject = createPublicKey({
     key: Buffer.concat([ED25519_SPKI_PREFIX, raw]),
     format: 'der',
     type: 'spki',
   });
-
-  const sig = Buffer.from(signatureBase64, 'base64');
 
   return verify(null, payload, keyObject, sig);
 }

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  Frontier,
   createFrontier,
   updateFrontier,
   getFrontierEntry,
@@ -341,6 +342,44 @@ describe('Frontier', () => {
       expect(merged.get('writer2')).toBe('b2'); // b overwrites a
       expect(merged.get('writer3')).toBe('b3'); // b overwrites a
       expect(merged.get('writer4')).toBe('b4'); // Only in b
+    });
+  });
+
+  describe('codec requirement', () => {
+    const omittedCodec = { code: 'E_CODEC_REQUIRED' };
+
+    it('rejects an omitted codec at type-check time and at runtime', () => {
+      const bytes = serializeFrontier(createFrontier(), { codec: defaultCodec });
+      const omissions: ReadonlyArray<() => void> = [
+        // @ts-expect-error -- the options object is required
+        () => serializeFrontier(createFrontier()),
+        // @ts-expect-error -- the codec option is required
+        () => serializeFrontier(createFrontier(), {}),
+        // @ts-expect-error -- the options object is required
+        () => deserializeFrontier(bytes),
+        // @ts-expect-error -- the codec option is required
+        () => deserializeFrontier(bytes, {}),
+        // @ts-expect-error -- the codec parameter is required
+        () => new Frontier().serialize(),
+        // @ts-expect-error -- the codec parameter is required
+        () => Frontier.deserialize(bytes),
+      ];
+
+      for (const omit of omissions) {
+        expect(omit).toThrowError(expect.objectContaining(omittedCodec));
+      }
+    });
+
+    it('encodes supported class and function calls identically', () => {
+      const frontier = new Frontier([['bob', 'sha2'], ['alice', 'sha1']]);
+      const expected = defaultCodec.encode({ alice: 'sha1', bob: 'sha2' });
+
+      const fromClass = frontier.serialize(defaultCodec);
+      const fromFunction = serializeFrontier(new Map(frontier.entries()), { codec: defaultCodec });
+
+      expect(fromClass).toEqual(expected);
+      expect(fromFunction).toEqual(expected);
+      expect(Frontier.deserialize(fromClass, defaultCodec).fingerprint()).toBe(frontier.fingerprint());
     });
   });
 });

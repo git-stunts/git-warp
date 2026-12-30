@@ -7,6 +7,8 @@
 import { concatBytes, hexDecode, textEncode } from '../../src/domain/utils/bytes.ts';
 import PersistenceError from '../../src/domain/errors/PersistenceError.ts';
 import WarpError from '../../src/domain/errors/WarpError.ts';
+import AdapterValidationError from '../../src/domain/errors/AdapterValidationError.ts';
+import { validateOid } from '../../src/infrastructure/adapters/adapterValidation.ts';
 
 // ---------------------------------------------------------------------------
 // Input coercion
@@ -113,5 +115,19 @@ export function parseMktreeEntry(line: string): TreeEntry {
   const meta = line.slice(0, tabIdx);
   const path = line.slice(tabIdx + 1);
   const [mode = '', , oid = ''] = meta.split(' ');
+  validateTreeEntryOid(oid);
   return { mode, path, oid };
+}
+
+/** Hex width of a SHA-1 object ID, the only object format these fixtures hash. */
+const SHA1_HEX_LENGTH = 40;
+
+/** A tree stores each object ID as raw bytes, so an abbreviated ID is not enough. */
+function validateTreeEntryOid(oid: string): void {
+  validateOid(oid);
+  if (oid.length !== SHA1_HEX_LENGTH) {
+    throw new AdapterValidationError(
+      `Tree entry OID must be ${SHA1_HEX_LENGTH} hex characters, got ${oid.length}`,
+    );
+  }
 }

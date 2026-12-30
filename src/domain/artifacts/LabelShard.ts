@@ -1,4 +1,5 @@
 import { IndexShard } from './IndexShard.ts';
+import requireShardIdEntries from './ShardIdEntries.ts';
 
 /** Label registry (append-only label-to-ID mapping). */
 export class LabelShard extends IndexShard {
@@ -10,7 +11,7 @@ export class LabelShard extends IndexShard {
     labels: Array<[string, number]>;
   }) {
     super({ shardKey, schemaVersion });
-    this.labels = labels;
+    this.labels = requireShardIdEntries(labels, 'LabelShard labels');
     Object.freeze(this);
   }
 }

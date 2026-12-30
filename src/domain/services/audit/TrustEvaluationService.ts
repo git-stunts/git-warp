@@ -12,7 +12,7 @@ import type { TrustRecord } from '../../trust/TrustRecord.ts';
 import { evaluateWriters } from '../../trust/TrustEvaluator.ts';
 import { TrustAssessment, type TrustSource } from '../../trust/TrustAssessment.ts';
 import { buildState } from '../../trust/TrustStateBuilder.ts';
-import { TRUST_REASON_CODES } from '../../trust/reasonCodes.ts';
+import { TRUST_REASON_CODES, type TrustReasonCode } from '../../trust/reasonCodes.ts';
 import TrustError from '../../errors/TrustError.ts';
 import type TrustCryptoPort from '../../../ports/TrustCryptoPort.ts';
 
@@ -112,7 +112,11 @@ export default class TrustEvaluationService {
 
     const readResult = await this._readRecords(graphName, options.pin);
     if (readResult.error !== null) {
-      return this._failWith(resolved, `Trust chain read failed: ${readResult.error}`);
+      return this._failWith(
+        resolved,
+        TRUST_REASON_CODES.TRUST_RECORD_CHAIN_INVALID,
+        `Trust chain read failed: ${readResult.error}`,
+      );
     }
     if (readResult.records.length === 0) {
       return this._buildNotConfiguredAssessment();
@@ -123,19 +127,24 @@ export default class TrustEvaluationService {
   }
 
   private _checkPreconditions(resolved: ResolvedSource): TrustAssessment | null {
+    const { TRUST_PORT_NOT_CONFIGURED } = TRUST_REASON_CODES;
     if (!this._trustChain) {
-      return this._failWith(resolved, 'Trust chain port not configured');
+      return this._failWith(resolved, TRUST_PORT_NOT_CONFIGURED, 'Trust chain port not configured');
     }
     if (this._trustCrypto === null) {
-      return this._failWith(resolved, 'Trust crypto port not configured');
+      return this._failWith(resolved, TRUST_PORT_NOT_CONFIGURED, 'Trust crypto port not configured');
     }
     return null;
   }
 
-  private _failWith(resolved: ResolvedSource, reason: string): TrustAssessment {
+  private _failWith(
+    resolved: ResolvedSource,
+    reasonCode: TrustReasonCode,
+    reason: string,
+  ): TrustAssessment {
     return buildFailureAssessment({
       status: 'error', source: resolved.source, sourceDetail: resolved.sourceDetail,
-      reasonCode: TRUST_REASON_CODES.TRUST_RECORD_CHAIN_INVALID, reason,
+      reasonCode, reason,
     });
   }
 

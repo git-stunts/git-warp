@@ -223,7 +223,7 @@ describe('ConeReadExecutor operational failures', () => {
     expect(await (await executor.read(REQUEST)).receipt).toMatchObject({ status: 'failed', cause: 'E_CONE_RECORD_CORRUPT' });
   });
 
-  it.each(['E_STRAND_NOT_FOUND', 'E_STRAND_CORRUPT', 'E_STRAND_CONE_CEILING'])(
+  it.each(['E_STRAND_NOT_FOUND', 'E_STRAND_CORRUPT', 'E_STRAND_GRAPH_MISMATCH', 'E_STRAND_CONE_CEILING'])(
     'settles an unavailable strand basis with its stable code %s', async code => {
       const executor = new ConeReadExecutor({
         graph: 'graph', strandId: 'a'.repeat(64), access: access(GRANT),
