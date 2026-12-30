@@ -139,10 +139,12 @@ describe('ConeReadExecutor answers edgesWith in pages (#816 S4)', () => {
 });
 
 describe('an edge selection shows nothing about labels and keys it does not name (#816 S4)', () => {
+  type TracedPage = Pick<OpticReceipt, 'status' | 'cause' | 'records' | 'bytes' | 'aggregate'> & { readonly readings: OpticEdgeReading[]; readonly continues: boolean };
+
   /** The public trace of one session, without the identity of a continuation. */
-  async function trace(feed: MemoryConeFeed, asked: { readonly records: number; readonly size: number; readonly criteria: EdgeSelectionCriteria }): Promise<object[]> {
+  async function trace(feed: MemoryConeFeed, asked: { readonly records: number; readonly size: number; readonly criteria: EdgeSelectionCriteria }): Promise<TracedPage[]> {
     const executor = setup(feed, new Access(asked.records));
-    const pages: object[] = [];
+    const pages: TracedPage[] = [];
     let next: PageContinuation | null = null;
     do {
       const { readings, receipt }: Page = await page(executor, asking(asked.criteria, asked.size), next);
