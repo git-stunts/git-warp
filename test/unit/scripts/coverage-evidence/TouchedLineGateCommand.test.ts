@@ -34,14 +34,14 @@ afterEach(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-/** Runs the gate on a change of lines 1 and 2, with `file` as its entry in the report. */
-function run(file: ReportFile, argv?: readonly string[]) {
+/** Runs the gate on a change of lines 1 and 2 of `src/Value.ts`, with `file` as the entry of `reported` in the report. */
+function run(file: ReportFile, argv?: readonly string[], reported = 'src/Value.ts') {
   const report = join(directory, 'coverage-final.json');
-  writeFileSync(report, reportJson({ '/app/src/Value.ts': file }));
+  writeFileSync(report, reportJson({ [`/app/${reported}`]: file }));
   const output = new OutputDouble();
   const errors = new OutputDouble();
   const commands = new FakeCommandRunner((line) => {
-    if (line.startsWith('git ls-tree')) return 'src/Value.ts\0';
+    if (line.startsWith('git ls-tree')) return 'src/Value.ts\0src/Other.ts\0';
     if (line.startsWith('git cat-file')) return 'one\ntwo\nthree\n';
     return line.startsWith('git merge-base') ? `${MERGE_BASE}\n` : DIFF;
   });
@@ -76,6 +76,34 @@ describe('runTouchedLineGate', () => {
 
   it('passes when only an untouched line has no coverage', () => {
     expect(run({ statements: [FIRST, [3, 0, null, 0]] }).code).toBe(0);
+  });
+
+  // Oracle: git-stunts/git-warp#1653.
+  it('names the file, the line and the remedy for a count below zero on a touched line', () => {
+    const { code, output, errors } = run(withBranch(-1));
+
+    expect(code).toBe(1);
+    expect(output).toContain('| `src/Value.ts` | 2 | 2 | none | 1/2 |');
+    expect(output).toContain('- `src/Value.ts` line 2\n');
+    expect(errors).toContain('a missing else has a count below zero at src/Value.ts:2. ');
+    expect(errors).toContain('Put the `await` in a statement of its own.');
+  });
+
+  it('passes with a count below zero on an untouched line', () => {
+    const { code, output, errors } = run({ statements: [FIRST], branches: [{ type: 'if', at: [3, 0, null, 1], arms: [[3, 0, null, 1], -1] }] });
+
+    expect(code).toBe(0);
+    expect(output).not.toContain('below zero');
+    expect(errors).toBe('');
+  });
+
+  it('fails when the report misses a touched file that the coverage run measures', () => {
+    const { code, output, errors } = run(COVERED, undefined, 'src/Other.ts');
+
+    expect(code).toBe(1);
+    expect(output).toContain('missing from the report:\n\n- `src/Value.ts`\n');
+    expect(errors).toBe('touched-line gate: the report has no src/Value.ts, which the coverage run measures. '
+      + 'Remove a comment that makes the coverage run ignore the file.\n');
   });
 
   it.each([

@@ -61,9 +61,27 @@ A rerun of `coverage-threshold` can replace the report for the same head while a
 
 On a pull request and in a merge-queue run, `coverage-threshold` runs `scripts/coverage-evidence/CheckTouchedLineCoverage.ts` on the report that it merged (#1644). The gate maps `git diff -U0` from the merge base to the head onto `coverage-final.json`, writes the table to the job summary, and fails when an added or changed executable line or branch has no coverage. The diff starts at the merge base of the head and the current tip of the base branch, so commits of `main` that the head merged do not count as its change. A merge-queue entry starts at the commit it was built on. A push to `main` or a tag has no gate, because its lines passed it before the merge.
 
-The report holds `src/**/*.ts` without `src/ports/**/*.ts` and `src/**/*.d.ts`. The table lists every other touched file by path, and the gate does not check those files. A failed gate uploads no `coverage-<head SHA>` artifact; its table in the job summary names the uncovered lines.
+The report holds `src/**/*.ts` without `src/ports/**/*.ts` and `src/**/*.d.ts`. The table lists every other touched file by path, and the gate does not check those files. `scripts/coverage-evidence/CoverageFiles.ts` holds these patterns for Vitest and for the gate. A touched file that they include, and that is missing from the report, fails the gate: for example, a file with the comment `/* v8 ignore file */`.
 
-The gate reads the statement and branch ranges of the Istanbul report, not the lines of the Clover report: Clover has no entry for a line on which no statement starts, so it cannot show a changed ternary arm, a `??` or `&&` operand, or a property of a returned object. For each code token of a changed line, the innermost statement decides whether the line ran. A token also counts the branch arm that it is in, or every arm when it is in the test of the branch. A change of only comments, types or punctuation needs no coverage. V8 counts a default argument as run when its function ran, so the gate cannot show one that no test uses. `test/unit/scripts/coverage-evidence/CoveredLine.test.ts` holds each case with a real report.
+A failed gate uploads no `coverage-<head SHA>` artifact; its table in the job summary names the uncovered lines. It keeps the merged report as `refused-coverage-<head SHA>-<attempt>` for seven days, to find the cause. The host commands below never read that artifact.
+
+The gate reads the statement and branch ranges of the Istanbul report, not the lines of the Clover report: Clover has no entry for a line on which no statement starts, so it cannot show a changed ternary arm, a `??` or `&&` operand, or a property of a returned object. For each code token of a changed line, the innermost statement decides whether the line ran. A token also counts the branch arm that it is in, or every arm when it is in the test of the branch. A change of only comments, types or punctuation needs no coverage; an empty `[]` or `{}` value is code. Two limits of V8 let a line pass that no test runs: V8 counts a default argument as run when its function ran, and it counts the arguments of an optional call (`listener?.(value)`) as run when the statement ran, also when the call never happened. `test/unit/scripts/coverage-evidence/CoveredLine.test.ts` holds each case with a real report.
+
+V8 also counts some code too low. After `x ?? await y`, and also after `||` or `&&` with an `await` on the right, it counts the code that follows only for the runs that awaited. Two results are possible, and no test can repair them:
+
+- The code after the `await` has the count 0, although a test ran it. The gate cannot tell this from code that no test ran.
+- A missing `else` has a count below zero, because the report computes it as the count of the `if` minus the count of its body. On a touched line, it counts as not run, and the gate names the file and the line. On other lines, it has no effect. The gate refuses any other count below zero.
+
+The remedy for both is an `await` in a statement of its own:
+
+```ts
+let value = known;
+if (value === null) {
+  value = await read();
+}
+```
+
+_Listing 2. The form of `known ?? await read()` that V8 counts correctly._
 
 ### Host commands
 
@@ -73,7 +91,7 @@ npm run coverage:touched -- --head <full SHA> --pr <N>
 npm run coverage:ratchet-from-ci -- --head <full SHA> --pr <N>
 ```
 
-_Listing 2. The two host commands that read the CI coverage artifact, after a fetch of the commits that they use. The commands need `gh` with access to the repository and `unzip`. They do not fetch commits._
+_Listing 3. The two host commands that read the CI coverage artifact, after a fetch of the commits that they use. The commands need `gh` with access to the repository and `unzip`. They do not fetch commits._
 
 `--pr` is optional for both commands. With it, the head must be the pull request's current head. `coverage:touched` needs the head commit and the diff base in the local repository. With `--pr`, the diff base is the base commit that GitHub reports for the pull request (`baseRefOid`), so a stale local base branch does not change the table. Without `--pr`, the diff base is the local `origin/main`: run `git fetch origin main` first, because a stale `origin/main` can add files to the table.
 
