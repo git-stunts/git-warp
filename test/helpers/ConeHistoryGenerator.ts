@@ -36,6 +36,8 @@ export type ConeHistoryShape = {
   readonly counterBase?: number;
   /** Also generate byte-content values, malformed ones included, and property clears (#1293). Off, the history of a seed is unchanged. */
   readonly presence?: boolean;
+  /** Also tag a new add with the last dot of the writer in the same OR-Set (#1022). No remove names such a dot, because the fold refuses that. Off, the history of a seed is unchanged. */
+  readonly sharedAdds?: boolean;
 };
 
 /** A generated history: each writer's chain in order, plus the element universe. */
@@ -56,6 +58,8 @@ type Writer = {
   readonly observed: Map<string, number>;
   clock: number;
   counter: number;
+  /** The writer's last dot in each OR-Set, which a shared add tags again. */
+  readonly last: Map<'node' | 'edge', Dot>;
 };
 
 const LABELS = ['links', 'cites'];
@@ -64,6 +68,8 @@ const ENTITY_CHANCE = 0.3;
 const KEYS = ['title', 'score'];
 /** Probability that an operation of a `presence` history is a content write or a clear. */
 const PRESENCE_CHANCE = 0.35;
+/** Probability that an add of a `sharedAdds` history tags the writer's last dot. */
+const SHARED_CHANCE = 0.4;
 /** Values of `_content`: two handles, then values that name no byte content. */
 const CONTENT_VALUES = ['h-1', 'h-2', '', 'bad\0handle', null, 7];
 
@@ -82,6 +88,10 @@ export default class ConeHistoryGenerator {
   readonly #seed: number;
   readonly #nodeIds: readonly string[];
   readonly #opCounts = new Map<string, number>();
+  /** The dots that more than one add tagged, which no remove may name. */
+  readonly #shared = new Set<string>();
+  /** The dots that a remove named, which no add may tag again. */
+  readonly #removed = new Set<string>();
   #writers: readonly Writer[] = [];
   #shas = 0;
 
@@ -94,7 +104,7 @@ export default class ConeHistoryGenerator {
 
   generate(): ConeHistory {
     const writers = Array.from({ length: this.#shape.writers }, (_unused, index): Writer => ({
-      id: `w${index}`, view: WarpState.empty(), seen: new Set(), chain: [], observed: new Map(), clock: 0, counter: this.#shape.counterBase ?? 0,
+      id: `w${index}`, view: WarpState.empty(), seen: new Set(), chain: [], observed: new Map(), clock: 0, counter: this.#shape.counterBase ?? 0, last: new Map(),
     }));
     this.#writers = writers;
     for (let index = 0; index < this.#shape.patches; index += 1) {
@@ -177,12 +187,12 @@ export default class ConeHistoryGenerator {
     const kind = this.#rng.pick(kinds);
     this.#opCounts.set(kind, (this.#opCounts.get(kind) ?? 0) + 1);
     if (kind === 'nodeAdd') {
-      writer.counter += 1;
-      return new NodeAdd(this.#node(), new Dot(writer.id, writer.counter));
+      const dot = this.#addDot(writer, 'node');
+      return new NodeAdd(this.#node(), dot);
     }
     if (kind === 'nodeRemove') {
       const node = this.#node();
-      return new NodeRemove(node, [...writer.view.nodeAlive.getDots(node)]);
+      return new NodeRemove(node, this.#removable(writer.view.nodeAlive.getDots(node)));
     }
     if (kind === 'edgeAdd' || kind === 'edgeRemove') {
       return this.#edgeOp(writer, kind);
@@ -194,6 +204,26 @@ export default class ConeHistoryGenerator {
       return this.#edgeProp();
     }
     return new BlobValue(this.#node(), 'b'.repeat(40));
+  }
+
+  /** The dot of the writer's next add: a new one, or the last one again when the shape shares adds. */
+  #addDot(writer: Writer, set: 'node' | 'edge'): Dot {
+    const last = writer.last.get(set);
+    if (this.#shape.sharedAdds === true && this.#rng.next() < SHARED_CHANCE && last !== undefined && !this.#removed.has(Dot.encode(last))) {
+      this.#shared.add(Dot.encode(last));
+      return last;
+    }
+    writer.counter += 1;
+    const dot = new Dot(writer.id, writer.counter);
+    writer.last.set(set, dot);
+    return dot;
+  }
+
+  /** The dots that a remove names: all it saw, without the shared ones. */
+  #removable(dots: Iterable<string>): string[] {
+    const named = [...dots].filter((dot) => !this.#shared.has(dot));
+    named.forEach((dot) => this.#removed.add(dot));
+    return named;
   }
 
   /** A clear of one node register, or a `_content` write on a node or an edge. */
@@ -214,10 +244,9 @@ export default class ConeHistoryGenerator {
   #edgeOp(writer: Writer, kind: string): PatchOp {
     const [from, to, label] = this.#edge();
     if (kind === 'edgeAdd') {
-      writer.counter += 1;
-      return new EdgeAdd({ from, to, label, dot: new Dot(writer.id, writer.counter) });
+      return new EdgeAdd({ from, to, label, dot: this.#addDot(writer, 'edge') });
     }
-    const observedDots = [...writer.view.edgeAlive.getDots(encodeEdgeKey(from, to, label))];
+    const observedDots = this.#removable(writer.view.edgeAlive.getDots(encodeEdgeKey(from, to, label)));
     return new EdgeRemove({ from, to, label, observedDots });
   }
 

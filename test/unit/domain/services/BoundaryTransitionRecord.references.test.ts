@@ -57,6 +57,13 @@ describe('boundary transition records with graph references (#819)', () => {
     expect(refused.reason).toContain('until referenced manifests are retained (#821)');
   });
 
+  it('does not verify a replay without an injected state codec, and says why', async () => {
+    const btr = await createBTR(seeded(['user:alice']), ProvenancePayload.identity(), { key: 'k', crypto, timestamp: TIMESTAMP, btrCodec, stateCodec: defaultCodec });
+    const result = await verifyBTR(btr, 'k', { crypto, btrCodec, verifyReplay: true });
+    expect(result).toMatchObject({ valid: false });
+    expect(result.reason).toContain('requires an injected CodecPort');
+  });
+
   it('refuses to hash the state without an injected state codec', async () => {
     await expect(createBTR(seeded(['user:alice']), ProvenancePayload.identity(), { key: 'k', crypto, timestamp: TIMESTAMP, btrCodec }))
       .rejects.toThrow(/requires an injected CodecPort/);

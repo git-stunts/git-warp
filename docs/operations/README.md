@@ -18,7 +18,7 @@ Run the bounded Runtime diagnostic for each affected Lane:
 git warp doctor --repo ./team-repo --lane users
 ```
 
-Doctor reports structural, audit, hook, pack-count, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
+Doctor reports structural, audit, hook, pack-count, shallow-history, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
 
 ## Upgrade v19 to v20
 
@@ -32,7 +32,7 @@ The upgrade changes interpretation, not authoritative Git history. Node membersh
 4. Regenerate derived materializations/checkpoints from immutable patch history. Use the explicit [bounded-basis repair](#prepare-a-bounded-basis) for each affected Lane, then verify bounded reads, a write and its Receipt, restart and backup. An unavailable lifecycle/checkpoint basis is a refusal, not permission to use a whole-graph fallback or relabel old evidence.
 5. Resume shared operation after those checks. Keep recovery/retention anchors until a separate verified retention decision permits their removal.
 
-Current state is `full-v7`; materialization descriptors use schema 8 and lifecycle shards/receipts schema 2. An unreleased v21 build wrote schema 7: its cache entries miss, and its checkpoints refuse with `E_DERIVED_BASIS_REBUILD_REQUIRED` until the bounded-basis repair replays the patches. Direct `full-v6` decoding is refused. Legacy `full-v5` decoding does not reconstruct lifecycle witnesses. Membership compaction retains all evidence; property GC does not establish constant total metadata memory and remains disabled by default. See [Property reclamation](../topics/property-reclamation.md) and the [shipped upgrade guide](../migrations/v19/README.md#upgrade-v19-to-v20).
+Current state is `full-v7`; materialization descriptors use schema 8 and lifecycle shards/receipts schema 2. An unreleased v21 build wrote schema 7, or schema 8 without the owned-reference mark ([#1657](https://github.com/git-stunts/git-warp/issues/1657)): its cache entries miss, and its checkpoints refuse with `E_DERIVED_BASIS_REBUILD_REQUIRED` until the bounded-basis repair replays the patches. Direct `full-v6` decoding is refused. Legacy `full-v5` decoding does not reconstruct lifecycle witnesses. Membership compaction retains all evidence; property GC does not establish constant total metadata memory and remains disabled by default. See [Property reclamation](../topics/property-reclamation.md) and the [shipped upgrade guide](../migrations/v19/README.md#upgrade-v19-to-v20).
 
 ## Migrate retained v18 state
 
@@ -302,7 +302,7 @@ Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares re
 | `RetentionStoreOpenError` (`E_WARP_RETENTION_OPEN`) | The retention store of the graph did not open, so the write path did not open. `refusal` gives the reason: `policy-mismatch` (the saved retention capacity of the graph differs from the capacity that this build uses), `contention` (other processes kept winning the ledger), or `null` (the store could not answer, for example because of a held lock, and `cause` is its failure). Nothing was published. | For `policy-mismatch`, not before you correct the mismatch: each retry meets the same capacity. For `contention` or `null`, a retry can succeed. | For `policy-mismatch`, use a git-warp build that opens the graph with its saved capacity. For `contention` or `null`, submit the intent again after a delay, with a limit on the number of tries. If it continues, report the error with its `cause`. |
 | Any other rejection | A defect, invalid input, an error from your access port, other corruption (for example a cone record that does not decode, `E_CONE_RECORD_CORRUPT`, a damaged allocation floor, `E_ALLOCATION_FLOOR_CORRUPT`, or a checkpoint that does not decode, `E_CHECKPOINT_UNSUPPORTED_STORAGE`), or a failure that git-warp cannot identify as transient. | No. | Report it. If an attempt was saved, `attempts()` lists it and `reconcile` answers it. |
 
-`E_CONE_RECORD_CORRUPT` is not a finding about the patch history. The cone is clone-local, and git-warp derives it from the writer chains. The code covers each stored part of the cone: a record (also the concurrency data inside it), the frontier and the witness. If the damage is in the cone head of the lane, delete the ref `refs/warp/<graph>/cone/head` and keep the writer refs. The next write then rebuilds the cone from the writer chains.
+`E_CONE_RECORD_CORRUPT` is not a finding about the patch history. The cone is clone-local, and git-warp derives it from the writer chains. The code covers each stored part of the cone: a record (also the concurrency data inside it), the frontier and the witness. A paged read also reports it when the process has no permission to read the Git object of the records root, because Git prints only `is corrupt` in both cases. Check the permissions of the files under `.git/objects` before you treat the object as damaged. If the damage is in the cone head of the lane, delete the ref `refs/warp/<graph>/cone/head` and keep the writer refs. The next write then rebuilds the cone from the writer chains.
 
 `E_ALLOCATION_FLOOR_CORRUPT` is not a finding about the patch history either. The allocation floor of a writer, at `refs/warp/<graph>/allocation/<writer>`, records the highest counter that the writer used or reserved. The package exports no class for this rejection, so read its `code`; the message names the ref. Nothing was published, and each retry meets the same floor. Only that writer stops: other writers can continue. Keep the ref as it is, because the floor can hold reserved counters that the writer chain does not show. Report the error.
 
@@ -426,6 +426,35 @@ Derived materialization repair may remove invalid entries; it cannot recreate mi
 
 Do not move an authoritative writer ref backward without an isolated rehearsal, an additive recovery ref, and an exact replay plan.
 
+### A read fails with `E_SHALLOW_HISTORY`
+
+The repository is a shallow clone (`git fetch --depth` or `git clone --depth`), and the read or write needs a patch below its cut ([#1677](https://github.com/git-stunts/git-warp/issues/1677)). The error names the last commit that the clone has, the parent that it does not have, and the command that fetches the rest. Put your remote in place of `<remote>`:
+
+```bash
+git fetch --unshallow <remote> refs/warp/<lane>/writers/<writer>
+```
+
+The command moves no local ref. `git warp doctor` reports the same cut as the `whole-history` finding, with the code `HISTORY_SHALLOW`.
+
+A shallow clone can still do what does not need the older patches:
+
+- read from a checkpoint above the cut, or from a cone basis that came with the clone;
+- answer a sync request for patches above the cut;
+- write as a `Warp` writer, when the clone also has the cone basis and the allocation floor of that writer.
+
+It writes no checkpoint, coverage anchor, cone basis, or audit record from a cut history.
+
+v20.0.0 and earlier do not have this check. They read a cut history as a whole one, and `repair` saves a checkpoint from it. That checkpoint stays wrong after the rest is fetched. If you ran v20.0.0 in a shallow clone, fetch the whole history first. Then do one of these:
+
+- Migrate the clone to v21. The [migration](../migrations/v21/README.md) builds the checkpoint again from the whole history, and refuses a clone that is still shallow.
+- To stay on v20.0.0, remove the two derived refs, then repair. The second ref is the materialization cache of every Lane in the repository, so repair each Lane:
+
+  ```bash
+  git update-ref -d refs/warp/<lane>/checkpoints/head
+  git update-ref -d refs/cas/caches/git-warp/materializations
+  git warp repair --repo . --lane <lane> --action materialization
+  ```
+
 ### A cone write refuses with `E_CONE_LAYOUT_UNSUPPORTED`
 
 A clone that ran unreleased v21 code can hold a cone head in a record-trie layout that this build does not read. A write to that lane then throws `E_CONE_LAYOUT_UNSUPPORTED` and stores nothing. Reads through that head also refuse. Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293)) adds the presence blocks of property keys and byte content. It replaces the unreleased layouts 7, 8 and 9 without a compatibility reader: a layout-9 head has no presence blocks and a layout-8 head also has no edge posting lists, so this build does not read them.
@@ -499,6 +528,18 @@ One page of a positive-depth traversal opened 100,000 cone records ([#1437](http
 The grant's budget is charged for readings only, so a page can do storage work that the budget does not count. An edge to a removed node costs two record reads and gives no reading. A request with many labels opens one list for each label, direction and expanded node.
 
 Ask for a smaller page, fewer labels or a smaller depth. If a small page of a plain request still fails, report the lane, the origin, the request and the basis so the lists can be diagnosed. Do not rebuild the cone for this failure: a rebuild writes the same lists.
+
+### A selection fails with `selection-physical-guard-exceeded`
+
+One page of `nodesWith` or `edgesWith` opened 100,000 cone records ([#816](https://github.com/git-stunts/git-warp/issues/816)). The read fails and does not complete. Readings that the page gave before the failure are not a whole answer. No option sets the limit, and no receipt reports the count.
+
+A page walks the marked positions until it has its nodes and one more. At each position it probes one block for each key, and it reads the address pages of every add of a node that it finds. A graph with very many writers or nodes, and keys that few nodes share, can use the limit before the page is full. A smaller page does not help in that case, because the walk to the next node stays the same. It helps only when a page returns tens of thousands of nodes.
+
+Nodes that were added again in turn can also use the limit. A page keeps what it decided about recent nodes, up to 65,536 adds together. When the nodes in turn hold more adds than that, the page reads and scans their records again. A page over 5,000 nodes that were each added 24 times in turn reached the limit. Two nodes with 33,000 adds each, in turn, stayed below it but took 27 seconds. An edge is met once for each writer that added it. When one writer adds an edge again, that costs nothing more, but edges that many writers added in turn have the same effect. A page over 5,000 edges that 24 writers each added reached the limit; with 12 writers it completed.
+
+An `edgesWith` page that names only a label opens the record of each removed edge with that label. It also reads the nodes of each edge that it meets. So tens of thousands of removed edges, or of edges that lost a node, between two present ones can use the limit. A property key or `content` in the selection skips the removed edges, but not the edges that lost a node.
+
+Report the lane, the request and the basis. Do not rebuild the cone for this failure: a rebuild writes the same blocks.
 
 ### A read reports `cone_shared_dot`, `cone_recovery`, or `cone_writer_diverged`
 

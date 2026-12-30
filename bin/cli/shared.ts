@@ -146,7 +146,7 @@ export async function openGraph(options: CliOptions): Promise<{ graph: WarpGraph
 /**
  * Create a HookInstaller wired with real filesystem dependencies.
  */
-export function createHookInstaller(hookPathPort: HookPathPort): HookInstaller {
+export function createHookInstaller(hookPathPort: HookPathPort, platform: string = process.platform): HookInstaller {
   const packageRoot = findPackageRoot(fileURLToPath(new URL('.', import.meta.url)));
   const templateDir = path.join(packageRoot, 'scripts', 'hooks');
   const rawJson = fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8');
@@ -157,6 +157,8 @@ export function createHookInstaller(hookPathPort: HookPathPort): HookInstaller {
     version,
     templateDir,
     path,
+    // Node reports no executable bit on Windows, and Git for Windows runs a hook without one.
+    hostHasExecutableBits: platform !== 'win32',
   });
 }
 

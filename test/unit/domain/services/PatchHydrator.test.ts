@@ -5,6 +5,7 @@ import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import PatchError from '../../../../src/domain/errors/PatchError.ts';
 import {
   hydrateDecodedPatch as hydrateDomainPatch,
+  hydrateReferenceAttach,
 } from '../../../../src/domain/services/PatchHydrator.ts';
 import Patch from '../../../../src/domain/types/Patch.ts';
 import EntityAdmissionBoundary from '../../../../src/domain/types/EntityAdmissionBoundary.ts';
@@ -17,6 +18,9 @@ import NodeAdd from '../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../../../src/domain/types/ops/NodeRemove.ts';
 import PropSet from '../../../../src/domain/types/ops/PropSet.ts';
+import ReferenceAttach from '../../../../src/domain/types/ops/ReferenceAttach.ts';
+import { owned } from '../../../helpers/graphReferenceFixtures.ts';
+import { node, seeded, SLOT_NAME, writer } from '../graph/reference/referenceAttachHarness.ts';
 
 describe('PatchHydrator', () => {
   it('hydrates supported decoded ops into runtime-backed patch objects', () => {
@@ -242,6 +246,21 @@ describe('PatchHydrator', () => {
       lamport: 1,
       ops: [{ type: 'NodeRemove', node: 'user:alice', observedDots: [7] }],
     })).toThrow("NodeRemove op requires 'observedDots' to be iterable");
+  });
+});
+
+describe('hydrateReferenceAttach', () => {
+  const [attach] = writer('carol', seeded(['user:alice'])).attachReference(node('user:alice'), SLOT_NAME, owned('team/child')).build().ops;
+
+  it('returns an attach that has its class as it is', () => {
+    expect(attach).toBeInstanceOf(ReferenceAttach);
+    expect(hydrateReferenceAttach(attach!)).toBe(attach);
+  });
+
+  it('gives a plain attach its class back', () => {
+    const hydrated = hydrateReferenceAttach({ ...attach });
+    expect(hydrated).toBeInstanceOf(ReferenceAttach);
+    expect(hydrated).toEqual(attach);
   });
 });
 

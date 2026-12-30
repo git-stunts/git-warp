@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoot from '../../../../src/domain/materialization/MaterializationRoot.ts';
 import MaterializationRoots from '../../../../src/domain/materialization/MaterializationRoots.ts';
 import { createEmptyState } from '../../../../src/domain/services/JoinReducer.ts';
@@ -20,7 +21,15 @@ describe('GitCasMaterializationStoreValidation', () => {
         nodeAlive: MaterializationRoot.retained(new BundleHandle('node-root')),
       }),
       stateHash: null,
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).not.toThrow();
+  });
+
+  it('rejects a materialization without a replay basis that does not say whether its history holds an owned reference (#1657)', () => {
+    const roots = rootsWith({ nodeAlive: MaterializationRoot.retained(new BundleHandle('node-root')) });
+
+    expect(() => requireRetainRequest({ coordinate, roots, stateHash: null }))
+      .toThrowError(/must say whether its history holds an owned reference/u);
   });
 
   it('rejects a materialization that cannot answer any read', () => {
@@ -59,6 +68,7 @@ describe('GitCasMaterializationStoreValidation', () => {
         replayBasis: MaterializationRoot.retained(new BundleHandle('basis-root')),
       }),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).not.toThrow();
   });
 

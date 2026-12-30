@@ -6,6 +6,7 @@ import PatchCollector, {
 } from '../../../../../src/domain/capabilities/PatchCollector.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import MaterializationCoordinate from '../../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoot, {
   type MaterializationRootStatus,
 } from '../../../../../src/domain/materialization/MaterializationRoot.ts';
@@ -19,6 +20,7 @@ import Patch from '../../../../../src/domain/types/Patch.ts';
 import EdgeAdd from '../../../../../src/domain/types/ops/EdgeAdd.ts';
 import EdgePropSet from '../../../../../src/domain/types/ops/EdgePropSet.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
+import { OPEN_ADMISSION } from '../../graph/reference/referenceAttachHarness.ts';
 import cborCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import InMemoryCheckpointStore from '../../../../helpers/InMemoryCheckpointStore.ts';
 import InMemoryMaterializationStore, {
@@ -164,6 +166,28 @@ describe('MaterializeController live retained reads', () => {
     })).resolves.toBeNull();
 
     expect(fixture.materializations.workspaces).toHaveLength(0);
+  });
+
+  it('refuses a retained root over owned history under a closed policy, and releases it (#1657)', async () => {
+    const fixture = await createFixture({ ownedReferences: MaterializationOwnedReferenceMark.HELD });
+    const reads = [
+      async () => await fixture.controller.readLiveNodePresence('node:retained'),
+      async () => await fixture.controller.readLiveNodeProperties('node:retained'),
+      async () => await fixture.controller.readLiveEdgeProperties({ from: 'node:a', to: 'node:b', label: 'knows' }),
+    ];
+    for (const read of reads) {
+      await expect(read()).rejects.toMatchObject({ code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED' });
+    }
+
+    expect(fixture.materializationRead.hasNode).not.toHaveBeenCalled();
+    expect(fixture.materializations.acquisitions.map((acquisition) => acquisition.releaseCalls)).toEqual([1, 1, 1]);
+  });
+
+  it('reads a retained root over owned history under an open policy (#1657)', async () => {
+    const fixture = await createFixture({ ownedReferences: MaterializationOwnedReferenceMark.HELD });
+    const controller = new MaterializeController({ ...fixture.deps, admission: OPEN_ADMISSION });
+
+    await expect(controller.readLiveNodePresence('node:retained')).resolves.toBe(true);
   });
 
   it('falls back and releases when the retained node root is unavailable', async () => {
@@ -459,6 +483,7 @@ async function createFixture(
     readonly propertyReadUnsupported?: boolean;
     readonly propertyRootStatus?: MaterializationRootStatus;
     readonly readFailure?: Error;
+    readonly ownedReferences?: MaterializationOwnedReferenceMark;
     readonly retain?: boolean;
     readonly rootStatus?: MaterializationRootStatus;
   } = {}
@@ -483,6 +508,7 @@ async function createFixture(
         propertyRoot,
       }),
       stateHash: null,
+      ownedReferences: options.ownedReferences ?? MaterializationOwnedReferenceMark.NONE,
     });
   }
   const hasNode = vi.fn<(nodeAliveRoot: BundleHandle, nodeId: string) => Promise<boolean>>();

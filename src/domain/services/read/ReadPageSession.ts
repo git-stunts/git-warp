@@ -1,6 +1,7 @@
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
 import type PageSize from '../../api/PageSize.ts';
+import PresenceCriteria from '../../api/PresenceCriteria.ts';
 import type ReadAccounting from '../../api/ReadAccounting.ts';
 import type ReadBudget from '../../api/ReadBudget.ts';
 import TraversalAperture from '../../api/TraversalAperture.ts';
@@ -74,22 +75,27 @@ export default abstract class ReadPageSession {
 
   /**
    * Whether a resumed request asks the same question, as the same observer, for the same
-   * purpose. A traversal's aperture is part of its question: a resume cannot change its
-   * origin, depth, direction or labels.
+   * purpose. A traversal's aperture and a selection are part of their question: a resume
+   * cannot change the origin, depth, direction or labels, or what each selected element must show.
    */
   binds(request: WarpReadRequest): boolean {
     const first = this.request;
     return sameReadScope(request, first)
       && request.retention === first.retention
       && request.question === first.question
-      && request.subject === first.subject
-      && TraversalAperture.same(request.aperture, first.aperture);
+      && sameTarget(request, first);
   }
 
   /** The next page of this session. */
   abstract releasePin(sessions: ReadPageSessions): Promise<void>;
 
   abstract execution(run: SessionPageRun): OpticExecution;
+}
+
+function sameTarget(request: WarpReadRequest, first: WarpReadRequest): boolean {
+  return request.subject === first.subject
+    && TraversalAperture.same(request.aperture, first.aperture)
+    && PresenceCriteria.same(request.selection, first.selection);
 }
 
 function sameReadScope(request: WarpReadRequest, first: WarpReadRequest): boolean {

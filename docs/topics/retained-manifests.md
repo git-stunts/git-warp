@@ -10,7 +10,7 @@ created: 2026-11-08T04:17:15-08:00
 
 > **Status:** Internal in the unreleased v21.0.0 line ([#815](https://github.com/git-stunts/git-warp/issues/815), [#816](https://github.com/git-stunts/git-warp/issues/816)). No public API exposes these types yet. This page is the contract for their consumers, such as the Roaring selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) and recursive graph references ([#819](https://github.com/git-stunts/git-warp/issues/819)).
 >
-> No production code reads a manifest yet. The three readers, `RetainedGraphManifestReader`, `OrdinalAddressResolver` and `IdentifierDictionary`, are test-support verifiers in `test/helpers/retained/` ([#1517](https://github.com/git-stunts/git-warp/issues/1517)). The tests use them to check the address pages that the cone fold writes. They move back to `src/domain/retained/` when the selection query plane of [#816](https://github.com/git-stunts/git-warp/issues/816) connects them ([#1527](https://github.com/git-stunts/git-warp/issues/1527)).
+> No production code reads a manifest yet. The three readers, `RetainedGraphManifestReader`, `OrdinalAddressResolver` and `IdentifierDictionary`, are test-support verifiers in `test/helpers/retained/` ([#1517](https://github.com/git-stunts/git-warp/issues/1517)). The tests use them to check the address pages that the cone fold writes. The node selection read does not need them, because it resolves its members through the address pages directly ([#1527](https://github.com/git-stunts/git-warp/issues/1527)).
 
 A retained graph manifest is the cone basis seen as the one retained representation of a graph at a writer frontier. It adds no second persisted format. The selection plane is one more record family of the same record trie (since layout 8, see [Selection blocks](#selection-blocks)), not a second root. The edge posting lists (since layout 9) are one more family of that trie (see [Edge posting lists](#edge-posting-lists)). Layout 10 adds the [presence blocks](#presence-blocks) to the selection family.
 
@@ -247,7 +247,7 @@ A selection plane that refuses is corrupt or of an unknown geometry; a normal fo
 
 ### Presence blocks
 
-Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293), S3 of [#816](https://github.com/git-stunts/git-warp/issues/816)) adds one index for each property key and one index for byte content. No production code reads them yet: S4 of #816 adds the query. The tests read them with `test/helpers/retained/PresenceSelectionReader.ts`. They hold which elements show a key, never a property value.
+Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293), S3 of [#816](https://github.com/git-stunts/git-warp/issues/816)) adds one index for each property key and one index for byte content. `Optic(view).nodesWith()` reads the node blocks, see [Select nodes by what they have](optic-reads.md#select-nodes-by-what-they-have). `Optic(view).edgesWith()` reads the edge blocks and the `label` blocks, see [Select edges by what they have](optic-reads.md#select-edges-by-what-they-have). The tests read both with `test/helpers/retained/PresenceSelectionReader.ts`. They hold which elements show a key, never a property value.
 
 **Members.** An element holds a register from its first write, and shows it while the register is not cleared and not older than the element's removal or re-add. Table 9c gives the members for the `_content` register, which feeds two indexes.
 
@@ -261,7 +261,7 @@ _Table 9c. The two indexes of the `_content` register. Size and MIME registers a
 
 - A node is a member on every add-dot, also a removed one, whether or not the node is alive. A read intersects the block with the `live` block. So a node removal writes no edge block, and a register that is newer than the removal needs no second write when the node comes back.
 - An edge is a member on its representatives, only while the edge itself is alive. A read must not intersect these with the `live` block, because a representative can be dead while its edge lives. The read checks both endpoints before it opens the edge record.
-- A legacy dot that two elements tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) stays a member while one of them shows the key. A read that needs one owner refuses such a member with `E_RETAINED_ADDRESS_DUPLICATE`.
+- A legacy dot that two elements tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) stays a member while one of them shows the key. A selection read decides each of them from its record. It rules out an edge with another label by its key. The test reader needs one owner, so it refuses such a member with `E_RETAINED_ADDRESS_DUPLICATE`.
 
 **Which blocks exist.** An element that holds a register gives that index a block at each of its add-dots, also when the register is cleared. The registers and the add-dots only grow, so the blocks that exist do not depend on fold order. A set and a clear that wins over it write the same keys, the same bytes and the same records root in both fold orders. The block that shows nothing stays as an empty record.
 
@@ -313,19 +313,26 @@ A read of one key opens the directory, probes one block for each marked position
 
 _Table 9g. Read cost of a presence selection. The work before the owner records follows the marked positions, not the number of nodes._
 
-**Refusals.** The fold checks only the presence blocks that its patch moves. The prior record of the changed element proves which of those blocks exist, and at which positions the shared directory has a mark. The fold refuses with `E_CONE_RECORD_CORRUPT` in these cases:
+**Refusals.** The fold checks only the presence blocks that its patch moves. The proof comes from the node and edge records that the fold reads for the elements that the patch names, as they were before the patch. An element that had a register and an add-dot proves that the shared directory of its OR-Set exists, that the directory marks the position of the add-dot, and that each block of its registers exists there. The fold reads no other record for this proof. The fold refuses with `E_CONE_RECORD_CORRUPT` in these cases:
 
-- A block that the element's prior record proves has no record, also when the shared directory is lost with it.
-- The patch makes the first record of a block, and the shared directory has no mark at a position that a stored block of the patch or the element's prior record proves. So the first `score` of an element that already shows `title` does not replace a lost directory with a new one.
+- A moved block that one of those records proves has no record, also when the shared directory is lost with it.
+- The patch makes the first record of a block, both roots of the shared directory are absent, and one of those records proves that the directory exists. So the first `score` of an element that already shows `title`, or a new add-dot of it in another block, does not replace a lost directory with a new one.
+- The patch makes the first record of a block, and the shared directory has no mark at the position of a moved block that is stored or that one of those records proves.
 - The fold clears a member that its dot page does not claim, or another owner of a cleared shared dot has no record.
 
 A mark without a block of the same key is legal and not a refusal.
 
-The fold does not find these losses:
+**Limit.** The fold does not find a loss that those records cannot prove, or that is outside the blocks that the patch moves:
 
-- A lost block or directory that the patch does not need, for example when a patch only gives a shown key another value.
-- A lost mark or directory when the patch makes no first record, because the fold then does not open the directory.
-- A lost block or directory when the only change is the first register of an element that held none. The fold has no evidence that the block or the mark existed, so it takes them for a first write.
+- No element of the patch had a register and an add-dot at the damaged place. The fold takes the lost block, mark or directory for a first write. For example, `a` shows `title`, the shared directory is lost, and a patch gives `bare`, a node without a register, its first `score`. The fold writes a new directory that marks only the block of `bare`. If `a` is in another block, a read of `title` then omits `a` and reports no error.
+- The patch makes no first record. The fold then does not open the directory, so it does not see a lost directory or mark.
+- The patch moves no block at the damaged place, for example when it only gives a shown key another value, or when it adds `a` again in one block and the mark of another block is lost.
+
+A check of the whole presence plane against the element records belongs to repair, not to the fold. git-warp has no such check today. The recovery is the one for `E_CONE_RECORD_CORRUPT` in the [operations guide](../operations/README.md#when-execute-rejects): a rebuild of the lane head from the writer chains makes the plane again.
+
+A selection refuses with `E_CONE_RECORD_CORRUPT` when a block, a directory record or an address page that it opens is damaged, when only one root of the directory is there, and when no record supports a member. A node selection also refuses when a member has no `live` block. An edge selection also refuses when the directory of its label marks a block that is absent or empty. It does not open an edge that lost a node, or an edge with another label that shares an add with a member. So it cannot check the bits of the first, and of the second it checks only the label. A lost Git object also refuses: with `E_MISSING_OBJECT`, or with `E_CONE_STORE_UNAVAILABLE` when it is the tree of the records root.
+
+**Limit of the read.** A read trusts the content of each record that it can open. A record that was itself written wrongly can therefore give a short answer with complete coverage. Examples are a missing block or directory, a lost `live` or presence bit, and a cleared bit in a directory mask. The read cannot tell these from a key that no node has. An edge selection also takes a missing node record as a node that is not alive, and a missing property or content block as a key that no edge has there. Only a commitment over the records can show such damage to a read ([#1044](https://github.com/git-stunts/git-warp/issues/1044)). The repair check for it is [#1660](https://github.com/git-stunts/git-warp/issues/1660).
 
 ### Consistency checks
 

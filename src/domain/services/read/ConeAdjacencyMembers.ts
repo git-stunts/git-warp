@@ -5,19 +5,15 @@ import OrdinalAddressPage from '../../retained/OrdinalAddressPage.ts';
 import OrdinalBitmapBlock from '../../retained/OrdinalBitmapBlock.ts';
 import OrdinalGeometry from '../../retained/OrdinalGeometry.ts';
 import OrdinalChunk from '../../retained/OrdinalChunk.ts';
-import SelectionDirectoryAddress from '../../retained/SelectionDirectoryAddress.ts';
-import SelectionDirectoryBranch from '../../retained/SelectionDirectoryBranch.ts';
 import type SelectionDirectoryEntry from '../../retained/SelectionDirectoryEntry.ts';
-import SelectionDirectoryRoute from '../../retained/SelectionDirectoryRoute.ts';
 import SelectionGeometry from '../../retained/SelectionGeometry.ts';
 import type SelectionIndex from '../../retained/SelectionIndex.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import type ConeRecordKey from '../cone/ConeRecordKey.ts';
-import type { ConeSelectionDirectoryAddress } from '../cone/ConeRecordKey.ts';
 import type ConeRecordSnapshot from '../cone/ConeRecordSnapshot.ts';
-import { readNode, requireMatchingRootCounts, requireNode, type ConeSelectionDirectoryRecord } from '../cone/ConeSelectionTree.ts';
 import ConeSelectionMembership from '../cone/ConeSelectionMembership.ts';
+import ConeDirectoryChunks, { type DirectoryChunk } from './ConeDirectoryChunks.ts';
 import type ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
 import type ReadMeter from './ReadMeter.ts';
@@ -35,19 +31,12 @@ export type ConeAdjacencyMember = {
 /** The members to step over when a walk resumes: everything before the cursor's member. */
 type Resume = { readonly cursor: ConeNeighbourhoodCursor; readonly member: GraphOrdinal };
 
-type Directory = { readonly ordered: ConeSelectionDirectoryRecord; readonly hash: ConeSelectionDirectoryRecord };
 type ResumeState = { pending: Resume | null };
-type Walk = { readonly hash: ConeSelectionDirectoryRecord; readonly resume: Resume | null; readonly start: string; readonly state: ResumeState };
+type Walk = { readonly resume: Resume | null; readonly state: ResumeState };
 
 type MemberGenerator = AsyncGenerator<ConeAdjacencyMember, ReadBudgetExhausted | null, undefined>;
 
-const ONE_RECORD = 1;
-/** Both directory roots must be charged before either is read. */
-const HEAD_RECORDS = 2;
-/** Keep at most this many hash nodes for one direction of one page. */
-const HASH_NODE_CACHE_LIMIT = 64;
-
-/** Visits ordered directory buckets and fetches their block masks from the hash tree as needed. */
+/** Visits the members of an adjacency index, chunk by chunk, and charges each record before it reads it. */
 export default class ConeAdjacencyMembers {
   readonly #cone: Pick<ConeLaneBasis, 'reader' | 'directory'>;
   readonly #basis: ConeBasis;
@@ -55,7 +44,6 @@ export default class ConeAdjacencyMembers {
   readonly #meter: ReadMeter;
   readonly #addresses: Map<string, OrdinalAddressPage>;
   readonly #geometry = OrdinalGeometry.dotPages();
-  readonly #hashNodes = new Map<string, ConeSelectionDirectoryRecord>();
 
   constructor(scope: {
     readonly cone: Pick<ConeLaneBasis, 'reader' | 'directory'>;
@@ -74,64 +62,23 @@ export default class ConeAdjacencyMembers {
 
   async *from(from: ConeNeighbourhoodCursor): MemberGenerator {
     const resume = resumeOf(from);
-    const directory = await this.#directory(resume);
-    if (directory === null || directory instanceof ReadBudgetExhausted) {
-      return directory;
-    }
-    const start = resume === null ? '' : SelectionDirectoryRoute.of(OrdinalChunk.of(resume.member, SelectionGeometry.chunks()), 'ordinal');
-    const state: ResumeState = { pending: resume };
-    return yield* this.#walk(directory.ordered, { hash: directory.hash, resume, start, state });
-  }
-
-  async #directory(resume: Resume | null): Promise<Directory | ReadBudgetExhausted | null> {
-    if (!this.#meter.charge(HEAD_RECORDS)) {
-      return ReadBudgetExhausted.INSTANCE;
-    }
-    const address: ConeSelectionDirectoryAddress = { index: this.#index, set: 'edge' };
-    const hash = SelectionDirectoryAddress.root(address, this.#cone.directory, 'hash');
-    const ordered = SelectionDirectoryAddress.root(address, this.#cone.directory, 'ordinal');
-    const head = await this.#records([hash.key(), ordered.key()]);
-    const hashRoot = readNode(head, hash);
-    const orderedRoot = readNode(head, ordered);
-    return requireDirectory({ hash: hashRoot, ordered: orderedRoot, resume }, this.#index);
-  }
-
-  async *#walk(node: ConeSelectionDirectoryRecord, walk: Walk): MemberGenerator {
-    if (!(node instanceof SelectionDirectoryBranch)) {
-      return yield* this.#entries(node.address.path, node.entries, walk);
-    }
-    verifyResumeBranch(node, walk);
-    const children = node.children().filter((child) => advances(child.path, walk.start));
-    for (const child of children) {
-      const next = await this.#readChild(child, node.countFor(child));
-      if (next instanceof ReadBudgetExhausted) {
-        return next;
-      }
-      const end = yield* this.#walk(next, walk);
+    const chunks = new ConeDirectoryChunks({
+      directory: { index: this.#index, set: 'edge' }, layout: this.#cone.directory,
+      read: async (keys) => await this.#records(keys), cursor: 'Neighbourhood cursor',
+    }).from(resume === null ? null : { chunk: OrdinalChunk.of(resume.member, SelectionGeometry.chunks()), path: resume.cursor.path });
+    const walk: Walk = { resume, state: { pending: resume } };
+    let next = await chunks.next();
+    while (next.done !== true) {
+      const end = yield* this.#blocks(next.value, walk);
       if (end !== null) {
         return end;
       }
+      next = await chunks.next();
     }
-    return null;
+    return next.value;
   }
 
-  async *#entries(path: string, ordered: readonly SelectionDirectoryEntry[], walk: Walk): MemberGenerator {
-    const entries = ordered.filter((entry) => SelectionDirectoryRoute.of(entry.chunk, 'ordinal') >= walk.start);
-    verifyResumeChunk(entries[0], path, walk);
-    for (const entry of entries) {
-      const current = await this.#mask(walk.hash, entry);
-      if (current instanceof ReadBudgetExhausted) {
-        return current;
-      }
-      const end = yield* this.#blocks(path, current, walk);
-      if (end !== null) {
-        return end;
-      }
-    }
-    return null;
-  }
-
-  async *#blocks(path: string, current: SelectionDirectoryEntry, walk: Walk): MemberGenerator {
+  async *#blocks({ path, entry: current }: DirectoryChunk, walk: Walk): MemberGenerator {
     verifyResumeBlock({ path, index: this.#index, current }, walk.state);
     const blocks = current.blocks().map((index) => OrdinalBitmapBlock.empty(this.#index, current.chunk, index));
     for (const block of blocks.filter((record) => !before(record, walk.resume))) {
@@ -143,50 +90,12 @@ export default class ConeAdjacencyMembers {
     return null;
   }
 
-  async #mask(
-    root: ConeSelectionDirectoryRecord, entry: SelectionDirectoryEntry,
-  ): Promise<SelectionDirectoryEntry | ReadBudgetExhausted> {
-    const route = SelectionDirectoryRoute.of(entry.chunk, 'hash');
-    let node = root;
-    while (node instanceof SelectionDirectoryBranch) {
-      const address = maskChild(node, route);
-      const child = await this.#readHashChild(address, node.countFor(address));
-      if (child instanceof ReadBudgetExhausted) {
-        return child;
-      }
-      node = child;
-    }
-    const found = node.entries.find((candidate) => candidate.chunk.equals(entry.chunk));
-    if (found === undefined) {
-      throw corrupt('Selection directory is missing the mask for an ordered chunk', { chunk: entry.chunk.toString() });
-    }
-    return found;
-  }
-
-  async #readHashChild(address: SelectionDirectoryAddress, count: number): Promise<ConeSelectionDirectoryRecord | ReadBudgetExhausted> {
-    const cached = this.#hashNodes.get(address.path);
-    if (cached !== undefined) {
-      return cached;
-    }
-    const child = await this.#readChild(address, count);
-    if (!(child instanceof ReadBudgetExhausted) && this.#hashNodes.size < HASH_NODE_CACHE_LIMIT) {
-      this.#hashNodes.set(address.path, child);
-    }
-    return child;
-  }
-
-  async #readChild(address: SelectionDirectoryAddress, count: number): Promise<ConeSelectionDirectoryRecord | ReadBudgetExhausted> {
-    if (!this.#meter.charge(ONE_RECORD)) {
-      return ReadBudgetExhausted.INSTANCE;
-    }
-    return requireNode(await this.#records([address.key()]), address, count);
-  }
-
   async *#block(path: string, empty: OrdinalBitmapBlock, walk: Walk): MemberGenerator {
-    if (!this.#meter.charge(ONE_RECORD)) {
-      return ReadBudgetExhausted.INSTANCE;
+    const blocks = await this.#records([empty.key()]);
+    if (blocks instanceof ReadBudgetExhausted) {
+      return blocks;
     }
-    const members = ConeSelectionMembership.members(await this.#records([empty.key()]), empty);
+    const members = ConeSelectionMembership.members(blocks, empty);
     verifyResumeMember({ path, empty, members }, walk.state);
     for (const ordinal of members.filter((member) => !precedes(member, walk.resume))) {
       const page = await this.#addressPage(ordinal);
@@ -205,57 +114,21 @@ export default class ConeAdjacencyMembers {
     if (known !== undefined) {
       return known;
     }
-    if (!this.#meter.charge(ONE_RECORD)) {
-      return ReadBudgetExhausted.INSTANCE;
-    }
     const records = await this.#records([key]);
+    if (records instanceof ReadBudgetExhausted) {
+      return records;
+    }
     const page = new OrdinalAddressPage(this.#geometry, records.dotPage('edge', ordinal.writerId, this.#geometry.pageIndexOf(ordinal.counter)));
     this.#addresses.set(key.toString(), page);
     return page;
   }
 
-  async #records(keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
+  /** Reads the records at `keys`, charging one for each before the read; it reads none when the charge does not fit. */
+  async #records(keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot | ReadBudgetExhausted> {
+    if (!this.#meter.charge(keys.length)) {
+      return ReadBudgetExhausted.INSTANCE;
+    }
     return await this.#cone.reader.records(this.#basis.root, keys);
-  }
-}
-
-function requireDirectory(
-  { hash, ordered, resume }: { readonly hash: ConeSelectionDirectoryRecord | null; readonly ordered: ConeSelectionDirectoryRecord | null; readonly resume: Resume | null },
-  index: SelectionIndex,
-): Directory | null {
-  if (hash !== null && ordered !== null) {
-    requireMatchingRootCounts(hash, ordered);
-    return { hash, ordered };
-  }
-  if (resume === null && hash === ordered) {
-    return null;
-  }
-  throw corrupt('Selection directory is missing a required root', { index: index.toString() });
-}
-
-function advances(prefix: string, start: string): boolean {
-  return prefix >= start || start.startsWith(prefix);
-}
-
-function verifyResumeChunk(first: SelectionDirectoryEntry | undefined, path: string, { start, state }: Walk): void {
-  const { pending } = state;
-  if (pending === null) {
-    return;
-  }
-  if (first === undefined || SelectionDirectoryRoute.of(first.chunk, 'ordinal') !== start) {
-    throw corrupt('Neighbourhood cursor names a missing directory chunk', { path });
-  }
-  if (pending.cursor.path !== path) {
-    throw corrupt('Neighbourhood cursor names a different directory bucket', { path, chunk: first.chunk.toString() });
-  }
-}
-
-function verifyResumeBranch(branch: SelectionDirectoryBranch, { start, state }: Walk): void {
-  if (state.pending === null) {
-    return;
-  }
-  if (!start.startsWith(branch.fork.path) || !branch.has(Number(start[branch.fork.path.length]))) {
-    throw corrupt('Neighbourhood cursor names a missing directory chunk', { path: branch.address.path });
   }
 }
 
@@ -285,14 +158,6 @@ function verifyResumeMember(
     throw corrupt('Neighbourhood cursor names an absent selection member', { path: target.path, chunk: target.empty.chunk.toString() });
   }
   state.pending = null;
-}
-
-function maskChild(branch: SelectionDirectoryBranch, route: string): SelectionDirectoryAddress {
-  const digit = route[branch.fork.path.length];
-  if (!route.startsWith(branch.fork.path) || digit === undefined || !branch.has(Number(digit))) {
-    throw corrupt('Selection directory is missing the mask for an ordered chunk', { key: branch.key().toString() });
-  }
-  return branch.fork.child(Number(digit));
 }
 
 function resumeOf(cursor: ConeNeighbourhoodCursor): Resume | null {

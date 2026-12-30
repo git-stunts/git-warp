@@ -4,6 +4,7 @@ import type {
   MaterializeStrategyRuntime,
 } from './MaterializeStrategyRuntime.ts';
 import type { MaterializeResult } from './MaterializeController.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import MaterializationCoordinate from '../../materialization/MaterializationCoordinate.ts';
 import LiveMaterializationResolution from '../../materialization/LiveMaterializationResolution.ts';
 import WarpError from '../../errors/WarpError.ts';
@@ -141,11 +142,19 @@ export default class MaterializeLiveStrategy {
     return properties;
   }
 
+  /** Refuses a root whose history this host refuses: another host with an open policy may have retained it (#1657). */
+  private requireAdmittedRoot(retained: MaterializationAcquisition): void {
+    const { materialization } = retained;
+    ReferenceAdmissionPolicy.orClosed(this.runtime.deps.admission)
+      .requireStoredBasis(materialization, `retained materialization ${materialization.bundle.toString()}`);
+  }
+
   private async resolveRetainedMaterialization(
     retained: MaterializationAcquisition,
     coordinate: MaterializationCoordinate,
   ): Promise<LiveMaterializationResolution> {
     try {
+      this.requireAdmittedRoot(retained);
       return retainedResolution(retained, coordinate);
     } catch (raw) {
       await releaseAcquisitionAfterFailure(retained, this.runtime.deps.logger);

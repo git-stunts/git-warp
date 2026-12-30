@@ -42,6 +42,8 @@ export { default as PageSizeContinuedCoverage } from './src/domain/api/PageSizeC
 export { default as GrantLimitedContinuedCoverage } from './src/domain/api/GrantLimitedContinuedCoverage.ts';
 export type { default as PageContinuation } from './src/domain/api/PageContinuation.ts';
 export type { default as ReadAccounting } from './src/domain/api/ReadAccounting.ts';
+export type { default as NodeSelection, NodeSelectionCriteria } from './src/domain/api/NodeSelection.ts';
+export type { default as EdgeSelection, EdgeSelectionCriteria } from './src/domain/api/EdgeSelection.ts';
 export { default as TraversalAperture } from './src/domain/api/TraversalAperture.ts';
 export type { TraversalBounds } from './src/domain/api/TraversalAperture.ts';
 export { default as TraversalDirection } from './src/domain/api/TraversalDirection.ts';

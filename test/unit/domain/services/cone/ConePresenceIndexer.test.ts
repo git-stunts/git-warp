@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
@@ -172,9 +172,13 @@ describe('presence folds fail closed (#1293, #1317)', () => {
   const ADD = new Dot('w1', 1);
   const TITLE_BLOCK = OrdinalBitmapBlock.emptyOfOrdinal(TITLE, GraphOrdinal.fromDot('node', ADD), SelectionGeometry.chunks());
 
-  /** A node that shows `title`, in a store that lost the records at `lost`. */
-  async function damaged(lost: (store: InMemoryConeRecordStore, root: ConeRoot) => Promise<readonly ConeRecordKey[]>): Promise<{ store: InMemoryConeRecordStore; root: ConeRoot }> {
-    const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')])]);
+  const SHOWN = [selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')])];
+
+  /** The fold of `entries`, by default a node that shows `title`, in a store that lost the records at `lost`. */
+  async function damaged(
+    lost: (store: InMemoryConeRecordStore, root: ConeRoot) => Promise<readonly ConeRecordKey[]>, entries: readonly PatchEntry[] = SHOWN,
+  ): Promise<{ store: InMemoryConeRecordStore; root: ConeRoot }> {
+    const { store, root } = await folded(entries);
     const gone = new Set((await lost(store, root)).map(String));
     const copy = new InMemoryConeRecordStore();
     const kept = store.allRecords(root).filter((record) => !gone.has(record.key().toString()));
@@ -185,7 +189,11 @@ describe('presence folds fail closed (#1293, #1317)', () => {
   const directoryKeys = async (store: InMemoryConeRecordStore, root: ConeRoot): Promise<readonly ConeRecordKey[]> =>
     (await ConeSelectionDirectory.read((keys) => store.readRecords(root, keys), { index: TITLE, set: 'node' })).keys;
 
-  const UNMARKED = 'Presence directory does not mark a position that a stored block or the element record proves';
+  const UNMARKED = 'Presence directory does not mark a position that a stored block or an element record proves';
+  const LOST = {
+    code: 'E_CONE_RECORD_CORRUPT',
+    message: 'Selection directory is lost: an element record of the patch proves that it exists',
+  };
   const PROVEN = {
     code: 'E_CONE_RECORD_CORRUPT',
     message: 'Presence fold needs a block that the element record proves, and the block has no record',
@@ -216,9 +224,76 @@ describe('presence folds fail closed (#1293, #1317)', () => {
   it('refuses the first block of another key when the whole shared directory is lost, and publishes no new directory', async () => {
     // Read as absent, the directory would come back with this one position, and `title` would silently omit the owners at every other one.
     const { store, root } = await damaged(directoryKeys);
-    await expect(foldSelection(store, [selectionEntry('w1', [nodeProp('a', 'score', 1)])], root)).rejects.toMatchObject({
-      code: 'E_CONE_RECORD_CORRUPT', message: 'Presence directory does not list a chunk that the element record proves', context: { chunk: 'node/w1/0/0', block: 0 },
+    await expect(foldSelection(store, [selectionEntry('w1', [nodeProp('a', 'score', 1)])], root)).rejects.toMatchObject(LOST);
+  });
+
+  /** `a` and `b` show `title` in block 0, and `bare` has no register there. */
+  const pair = [
+    selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')]),
+    selectionEntry('w1', [nodeAdd('b', 'w1', 2), nodeProp('b', 'title', 'x')]),
+    selectionEntry('w1', [nodeAdd('bare', 'w1', 3)]),
+  ];
+
+  it.each([
+    ['is added again in another block', [nodeAdd('a', 'w1', 9_000)]],
+    ['is added again by another writer', [nodeAdd('a', 'w2', 1)]],
+    ['gets another value while another node gets its first register', [nodeProp('b', 'title', 'y'), nodeProp('bare', 'score', 1)]],
+    ['gets another value while a new node shows the key in another chunk', [nodeProp('b', 'title', 'y'), nodeAdd('new', 'w2', 1), nodeProp('new', 'title', 'z')]],
+  ])('refuses a lost shared directory when a node that holds a register %s', async (_what, ops) => {
+    const { store, root } = await damaged(directoryKeys, pair);
+    await expect(foldSelection(store, [selectionEntry('w1', ops)], root)).rejects.toMatchObject(LOST);
+  });
+
+  it('refuses a lost edge directory, and takes the node directory of the same patch as new', async () => {
+    const entries = [selectionEntry('w1', [edgeAdd('a', 'b', 'l', ADD), edgeProp('b', 'x')])];
+    const { store, root } = await folded(entries);
+    const first = await foldSelection(store, [selectionEntry('w1', [nodeAdd('a', 'w1', 2), nodeProp('a', 'title', 'x'), edgeProp('b', 'y')])], root);
+    expect(await directoryOf(store, first, 'node')).toEqual(['node/w1/0/0:0']);
+    const lost = await damaged(async (from, at) => (await ConeSelectionDirectory.read((keys) => from.readRecords(at, keys), { index: TITLE, set: 'edge' })).keys, entries);
+    await expect(foldSelection(lost.store, [selectionEntry('w1', [edgeAdd('a', 'b', 'l', new Dot('w2', 1))])], lost.root)).rejects.toMatchObject(LOST);
+  });
+
+  it('refuses a lost block that another node of the patch proves', async () => {
+    const { store, root } = await damaged(async () => [TITLE_BLOCK.key()], pair);
+    await expect(foldSelection(store, [selectionEntry('w1', [nodeProp('b', 'title', 'y'), nodeProp('bare', 'title', 'z')])], root)).rejects.toMatchObject(PROVEN);
+  });
+
+  it('refuses a lost block that one of several nodes at its position proves', async () => {
+    const entry = selectionEntry('w1', [
+      nodeAdd('l', 'w1', 1), nodeProp('l', 'other', 1), nodeAdd('m', 'w1', 2), nodeProp('m', 'title', 'x'), nodeAdd('n', 'w1', 3), nodeProp('n', 'other', 1), nodeAdd('bare', 'w1', 4),
+    ]);
+    const { store, root } = await damaged(async () => [TITLE_BLOCK.key()], [entry]);
+    const patch = selectionEntry('w1', [nodeProp('l', 'other', 2), nodeProp('m', 'title', 'y'), nodeProp('n', 'other', 2), nodeProp('bare', 'title', 'z')]);
+    await expect(foldSelection(store, [patch], root)).rejects.toMatchObject(PROVEN);
+  });
+
+  it('refuses a lost mark that another node of the patch proves', async () => {
+    const { store, root } = await folded(pair);
+    const unmarked = await store.writeRecords(root, oneBucketDirectory({ index: TITLE, set: 'node' }, [entryOfChunk(chunkOf('w1'), 0n)]));
+    await expect(foldSelection(store, [selectionEntry('w1', [nodeProp('b', 'title', 'y'), nodeProp('bare', 'score', 1)])], unmarked))
+      .rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: UNMARKED });
+  });
+
+  it('refuses a chunk that the shared directory no longer lists and an element record proves', async () => {
+    const { store, root } = await folded(pair);
+    const unlisted = await store.writeRecords(root, oneBucketDirectory({ index: TITLE, set: 'node' }, [entryOfChunk(chunkOf('w2'), 1n)]));
+    await expect(foldSelection(store, [selectionEntry('w1', [nodeProp('a', 'score', 1)])], unlisted)).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Presence directory does not list a chunk that an element record proves', context: { chunk: 'node/w1/0/0', block: 0 },
     });
+  });
+
+  it('takes a lost directory for a new one when no element of the patch held a register (stated limit)', async () => {
+    const { store, root } = await damaged(directoryKeys, [...pair, selectionEntry('w2', [nodeAdd('far', 'w2', 1), nodeProp('far', 'title', 'x')])]);
+    const next = await foldSelection(store, [selectionEntry('w1', [nodeProp('bare', 'score', 1)])], root);
+    expect(await directoryOf(store, next, 'node')).toEqual(['node/w1/0/0:0']);
+  });
+
+  it('proves with the records that the patch names, and reads no record of another element', async () => {
+    const { store, root } = await folded(pair);
+    const reads = vi.spyOn(store, 'readRecords');
+    await foldSelection(store, [selectionEntry('w1', [nodeAdd('a', 'w1', 9_000)])], root);
+    const read = new Set(reads.mock.calls.flatMap(([, keys]) => keys.map(String)));
+    expect(['a', 'b', 'bare'].filter((id) => read.has(ConeRecordKey.forNode(id).toString()))).toEqual(['a']);
   });
 
   it.each(['A', 'z'])('refuses the first block of another key at an unmarked position, also when the new node %s marks it in the same patch', async (added) => {

@@ -10,6 +10,7 @@ import type { ConeElementRecord } from './ConeFoldedElements.ts';
 import type ConeFoldedElements from './ConeFoldedElements.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import type { ConeDotSet } from './ConeRecordKey.ts';
+import ConePresenceProof from './ConePresenceProof.ts';
 import type ConeRecordSnapshot from './ConeRecordSnapshot.ts';
 import type { ConeSelectionBlockChange } from './ConeSelectionDirectory.ts';
 
@@ -18,10 +19,6 @@ type PresenceBlock = {
   readonly empty: OrdinalBitmapBlock;
   readonly added: GraphOrdinal[];
   readonly removed: GraphOrdinal[];
-  /** Add-dots that an element already had in the block, with the register, before the patch: proof that the block has a record. */
-  readonly prior: GraphOrdinal[];
-  /** Add-dots that an element already had in the block, with any register, before the patch: proof that the shared directory marks the position. */
-  readonly placed: GraphOrdinal[];
 };
 
 /** The dots whose bit a patch takes out of one index. */
@@ -51,11 +48,13 @@ type ElementMove = {
  * write that changes neither the membership nor the allocation opens and
  * writes no presence record.
  *
- * It refuses with E_CONE_RECORD_CORRUPT when the element's prior record
- * proves that a block had a record and the store has none, also when the
- * shared directory is lost with it (#1317). It also tells the directory
- * which positions that record proves to be marked, so a lost directory does
- * not pass as a new one. Blocks that the patch does not move are not checked.
+ * It refuses with E_CONE_RECORD_CORRUPT when the prior record of an element
+ * of the patch proves that a moved block had a record and the store has
+ * none, also when the shared directory is lost with it (#1317). It also
+ * tells the directory what those records prove about it, so a lost directory
+ * does not pass as a new one. `ConePresenceProof` states the limit: records
+ * that the fold does not read for the patch prove nothing here, and blocks
+ * that the patch does not move are not checked.
  */
 export default class ConePresenceIndexer {
   static async changes(session: ConeFoldSession, folded: ConeFoldedElements): Promise<readonly ConeSelectionBlockChange[]> {
@@ -69,7 +68,8 @@ export default class ConePresenceIndexer {
       return [];
     }
     const stored = await session.read([...blocks.values()].map(({ empty }) => empty.key()));
-    return [...blocks.values()].map((block) => changeOf(stored, block));
+    const proof = new ConePresenceProof(folded.before, session.selection);
+    return [...blocks.values()].map((block) => changeOf(stored, block, proof));
   }
 }
 
@@ -108,8 +108,11 @@ async function losses(move: ElementMove, folded: ConeFoldedElements): Promise<re
     const lost: Dot[] = [];
     for (const dot of dropped(move, index)) {
       const encoded = Dot.encode(dot);
-      const owners = others.get(encoded) ?? await otherPresences(dot, move, folded);
-      others.set(encoded, owners);
+      let owners = others.get(encoded);
+      if (owners === undefined) {
+        owners = await otherPresences(dot, move, folded);
+        others.set(encoded, owners);
+      }
       if (!owners.some((owner) => owner.carries(index, dot))) {
         lost.push(dot);
       }
@@ -146,47 +149,28 @@ function collect(
   change: { readonly index: SelectionIndex; readonly move: ElementMove; readonly lost: readonly Dot[]; readonly geometry: SelectionGeometry },
 ): void {
   const { index, move, lost, geometry } = change;
-  const touched = new Set<PresenceBlock>();
   const blockOf = (ordinal: GraphOrdinal): PresenceBlock => {
     const empty = OrdinalBitmapBlock.emptyOfOrdinal(index, ordinal, geometry);
     const key = empty.key().toString();
-    const block = blocks.get(key) ?? { empty, added: [], removed: [], prior: [], placed: [] };
+    const block = blocks.get(key) ?? { empty, added: [], removed: [] };
     blocks.set(key, block);
-    touched.add(block);
     return block;
   };
   const ordinalOf = (dot: Dot): GraphOrdinal => GraphOrdinal.fromDot(move.set, dot);
-  const retained = move.before.retains(index);
   // Allocation: every add-dot under a register the element did not have, and every new add-dot under one it had.
-  (retained ? move.gained.addDots : move.after.addDots).map(ordinalOf).forEach(blockOf);
+  (move.before.retains(index) ? move.gained.addDots : move.after.addDots).map(ordinalOf).forEach(blockOf);
   added(move, index).map(ordinalOf).forEach((ordinal) => blockOf(ordinal).added.push(ordinal));
   lost.map(ordinalOf).forEach((ordinal) => blockOf(ordinal).removed.push(ordinal));
-  touched.forEach((block) => { prove(block, index, move); });
 }
 
-/** Records what the element's record before the patch proves about a block and its position. */
-function prove(block: PresenceBlock, index: SelectionIndex, { set, before }: ElementMove): void {
-  if (before.indexes().length === 0) {
-    return;
-  }
-  const held = before.addDots.map((dot) => GraphOrdinal.fromDot(set, dot)).filter((ordinal) => covers(block.empty, ordinal));
-  block.placed.push(...held);
-  block.prior.push(...(before.retains(index) ? held : []));
-}
-
-/** True when `ordinal` lies in `block`. */
-function covers({ chunk, block }: OrdinalBitmapBlock, ordinal: GraphOrdinal): boolean {
-  return chunk.holds(ordinal) && Math.floor(chunk.offsetOf(ordinal) / chunk.geometry.blockSpan) === block;
-}
-
-function changeOf(stored: ConeRecordSnapshot, { empty, added: gained, removed, prior, placed }: PresenceBlock): ConeSelectionBlockChange {
+function changeOf(stored: ConeRecordSnapshot, { empty, added: gained, removed }: PresenceBlock, proof: ConePresenceProof): ConeSelectionBlockChange {
   const before = stored.selectionBlock(empty.index, empty.chunk, empty.block);
-  if (before === null && prior.length > 0) {
+  if (before === null && proof.provesBlock(empty)) {
     throw new ConeRecordError('Presence fold needs a block that the element record proves, and the block has no record', {
       code: 'E_CONE_RECORD_CORRUPT',
       context: { index: empty.index.toString(), chunk: empty.chunk.toString(), block: empty.block },
     });
   }
   const kept = removed.reduce((block, ordinal) => block.withoutOrdinal(ordinal), before ?? empty);
-  return { empty, before, after: gained.reduce((block, ordinal) => block.withOrdinal(ordinal), kept), mark: placed.length > 0 ? 'proven' : 'unproven' };
+  return { empty, before, after: gained.reduce((block, ordinal) => block.withOrdinal(ordinal), kept), proof: proof.ofDirectory(empty) };
 }

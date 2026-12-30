@@ -2,11 +2,14 @@ import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../src/domain/services/s
 import { describe, expect, it, vi } from 'vitest';
 import { RetentionWitness } from '@git-stunts/git-cas';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
+import ShallowHistoryError from '../../../../src/domain/errors/ShallowHistoryError.ts';
+import { buildCoverageRef } from '../../../../src/domain/utils/RefLayout.ts';
 import { LWWRegister } from '../../../../src/domain/crdt/LWW.ts';
 import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import ReferenceState from '../../../../src/domain/graph/reference/ReferenceState.ts';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationHandle from '../../../../src/domain/materialization/MaterializationHandle.ts';
 import MaterializationRoot from '../../../../src/domain/materialization/MaterializationRoot.ts';
 import MaterializationRoots from '../../../../src/domain/materialization/MaterializationRoots.ts';
@@ -218,7 +221,7 @@ describe('bounded checkpoint reachability', () => {
     const roots = retained.roots.withRoot('provenance-support', MaterializationRoot.unavailable());
     const descriptor = await fixture.cas.pages.put({
       source: fixture.codec.encode(materializationDescriptorData({
-        coordinate: retained.coordinate, laneName: 'test', roots, stateHash: input.stateHash,
+        coordinate: retained.coordinate, laneName: 'test', roots, stateHash: input.stateHash, ownedReferences: MaterializationOwnedReferenceMark.NONE,
       })),
     });
     const bundle = await fixture.cas.bundles.putOrdered({
@@ -535,6 +538,7 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
       }),
       roots: retained.roots,
       stateHash: retained.stateHash,
+      holdsOwnedFacts: retained.holdsOwnedFacts,
       retention: retained.retention,
     });
     await expect(fixture.checkpoints.publishCheckpoint({
@@ -673,6 +677,7 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
         laneName: 'test',
         roots,
         stateHash,
+        ownedReferences: MaterializationOwnedReferenceMark.NONE,
       })),
     });
     const bundle = await fixture.cas.bundles.putOrdered({
@@ -761,6 +766,15 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
     expect(DEFAULT_COMMIT_MESSAGE_CODEC.detectKind(
       (await fixture.history.getNodeInfo(anchor)).message,
     )).toBe('anchor');
+  });
+
+  it('publishes no coverage of a writer history that a shallow clone cut (#1677)', async () => {
+    const fixture = createFixture();
+    const parents = await seedParents(fixture, 1);
+    const refusal = new ShallowHistoryError({ commit: 'b'.repeat(40), parent: 'a'.repeat(40), ref: null });
+    vi.spyOn(fixture.history, 'writerHistoryCut').mockResolvedValue(refusal as never);
+    await expect(fixture.checkpoints.publishCoverage({ graphName: 'test', parents })).rejects.toBe(refusal);
+    expect(await fixture.history.readRef(buildCoverageRef('test'))).toBeNull();
   });
 });
 

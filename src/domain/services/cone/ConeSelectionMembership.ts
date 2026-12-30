@@ -30,7 +30,7 @@ export default class ConeSelectionMembership {
    * for one of them, so a member that tagged none is corrupt.
    */
   static incidentOwners(page: OrdinalAddressPage, ordinal: GraphOrdinal, index: SelectionIndex): readonly string[] {
-    const owners = addressedOwners(page, ordinal, index);
+    const owners = ConeSelectionMembership.taggedOwners(page, ordinal, index);
     const incident = owners.filter((edgeKey) => index.selects(edgeKey));
     if (incident.length === 0) {
       throw new ConeRecordError('Selection index names a member whose edges its subject does not select', {
@@ -38,6 +38,22 @@ export default class ConeSelectionMembership {
       });
     }
     return incident;
+  }
+
+  /** Every element `ordinal` tagged; an address refusal is a corrupt index, with the refusal kept as its cause. */
+  static taggedOwners(page: OrdinalAddressPage, ordinal: GraphOrdinal, index: SelectionIndex): readonly string[] {
+    try {
+      return page.owners(ordinal);
+    } catch (error) {
+      if (!(error instanceof RetainedGraphError)) {
+        throw error;
+      }
+      const corrupt = new ConeRecordError('Selection index names a member its address page does not resolve', {
+        code: 'E_CONE_RECORD_CORRUPT', context: { index: index.toString(), ordinal: ordinal.toString(), cause: error.code },
+      });
+      corrupt.cause = error;
+      throw corrupt;
+    }
   }
 
   /** The record of an edge the index names. The fold took each member from that record, so a store without it is corrupt. */
@@ -49,21 +65,5 @@ export default class ConeSelectionMembership {
       });
     }
     return edge;
-  }
-}
-
-/** Every edge `ordinal` tagged; an address refusal is a corrupt index, with the refusal kept as its cause. */
-function addressedOwners(page: OrdinalAddressPage, ordinal: GraphOrdinal, index: SelectionIndex): readonly string[] {
-  try {
-    return page.owners(ordinal);
-  } catch (error) {
-    if (!(error instanceof RetainedGraphError)) {
-      throw error;
-    }
-    const corrupt = new ConeRecordError('Selection index names a member its address page does not resolve', {
-      code: 'E_CONE_RECORD_CORRUPT', context: { index: index.toString(), ordinal: ordinal.toString(), cause: error.code },
-    });
-    corrupt.cause = error;
-    throw corrupt;
   }
 }

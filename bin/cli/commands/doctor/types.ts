@@ -8,6 +8,7 @@ import type { Persistence } from '../../types.ts';
 import type WarpStateCachePort from '../../../../src/ports/WarpStateCachePort.ts';
 import type HookPathPort from '../../../../src/ports/HookPathPort.ts';
 import type GitPackDirectory from '../../../../src/infrastructure/adapters/GitPackDirectory.ts';
+import type GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import type MaterializationCacheDiagnosticsPort
   from '../../../../src/ports/MaterializationCacheDiagnosticsPort.ts';
 
@@ -77,6 +78,8 @@ export interface DoctorContext {
   hookPaths: HookPathPort;
   /** Counts the packs of the repository; null when the storage cannot. */
   packs: Pick<GitPackDirectory, 'count'> | null;
+  /** Finds a writer history that a shallow clone cut; null when the storage cannot. */
+  history: Pick<GitTimelineHistoryAdapter, 'writerHistoryCut'> | null;
 }
 
 export type DoctorCheck = (ctx: DoctorContext) => Promise<DoctorFinding | DoctorFinding[] | null>;

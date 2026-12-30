@@ -1,5 +1,5 @@
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
-import GitLogParser from '../../domain/services/GitLogParser.ts';
+import GitLogParser, { COMMIT_LOG_FORMAT } from '../../domain/services/GitLogParser.ts';
 import type { NodeInfo } from '../../ports/CommitPort.ts';
 import { validateOid } from './adapterValidation.ts';
 import decodeGitCommitNodeInfo from './GitCommitNodeInfoDecoder.ts';
@@ -10,9 +10,6 @@ type GitRun = (options: { args: string[]; input?: string }) => Promise<string>;
 
 /** One `git show` record: the fields of {@link NodeInfo}, separated by NUL. */
 const SHOW_FORMAT = '%H%x00%an <%ae>%x00%aI%x00%P%x00%B';
-
-/** One `git log -z` record, as `GitLogParser` reads it: four header lines, then the message. */
-const LOG_FORMAT = '%H%n%an <%ae>%n%aI%n%P%n%B';
 
 const RECORD_END = '\x00';
 
@@ -31,7 +28,9 @@ export async function readGitCommitNodeInfo(run: GitRun, sha: string): Promise<N
 /**
  * The metadata of every commit named, from one `git log` that walks no history (#1228).
  *
- * Each answer equals what {@link readGitCommitNodeInfo} answers for the same commit. That
+ * Each answer equals what {@link readGitCommitNodeInfo} answers for the same commit. So at the
+ * cut of a shallow clone it has no parent: `GitTimelineHistoryAdapter.getNodeInfo` is the read
+ * for a walk (#1677). That
  * read loses the whitespace at the end of the message, because it is the end of its output;
  * this one removes it from each record.
  *
@@ -67,7 +66,7 @@ export async function readGitCommitNodeInfos(
 async function logWithoutWalk(run: GitRun, shas: readonly string[]): Promise<string> {
   try {
     return await run({
-      args: ['log', '--no-walk=unsorted', '--stdin', '-z', `--format=${LOG_FORMAT}`],
+      args: ['log', '--no-walk=unsorted', '--stdin', '-z', `--format=${COMMIT_LOG_FORMAT}`],
       input: `${shas.join('\n')}\n`,
     });
   } catch (raw) {

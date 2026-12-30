@@ -67,6 +67,8 @@ export default class StateSession {
   readonly #edgeAlive: ShadowTrieORSet;
   readonly #workspace: MaterializationWorkspacePort | null;
   readonly #maxDirtyPages: number;
+  /** Nodes that a settle ended before its edges failed; the next settle reports them (#1664). */
+  readonly #endedNodes: string[] = [];
   #workspaceCheckpointPending = false;
   #closePrepared = false;
   #closed = false;
@@ -223,6 +225,14 @@ export default class StateSession {
   }
 
   /**
+   * Pages in memory, dirty and clean. A tombstone scan adds at most the clean
+   * pages of one path, and the dirty pages below `maxDirtyPages` (#1655).
+   */
+  residentPageCount(): number {
+    return this.#nodeAlive.residentPageCount() + this.#edgeAlive.residentPageCount();
+  }
+
+  /**
    * Gives the session every tombstoned dot of the state that it starts
    * from (#1120). A remove is by dot, and the trie can hold a tombstone
    * under the element that the remove named while the add arrives under
@@ -244,7 +254,8 @@ export default class StateSession {
    * dot, and returns the elements that this leaves without a live dot
    * (#1120). `close` and `prepareClose` settle by themselves. A caller that
    * bounds a flush admission from `dirtyPageCount()` settles first, because
-   * a settle can dirty pages.
+   * a settle can dirty pages. A settle checkpoints the dirty pages as an add
+   * does, when they reach `maxDirtyPages` (#1655).
    */
   async settle(): Promise<SettledRemovals> {
     this.#assertOpen();
@@ -282,7 +293,9 @@ export default class StateSession {
     this.#assertOpen();
     this.#closePrepared = true;
     try {
-      await this.#settle();
+      // A caller with a staging scope is inside a workspace admission, and a
+      // checkpoint there would wait for that admission to end. It settles first.
+      await (staging === undefined ? this.#settle() : this.#settleWithoutCheckpoint());
       const prepared = staging === undefined
         ? await this.#prepareFlush()
         : await this.#prepareFlushWithStaging(staging);
@@ -310,9 +323,15 @@ export default class StateSession {
 
   /** Settles both tries before the dirty pages of the final flush are counted. */
   async #settle(): Promise<SettledRemovals> {
-    const nodes = await this.#nodeAlive.settle();
-    const edges = await this.#edgeAlive.settle();
-    return Object.freeze({ nodes, edges });
+    const checkpoint = async (): Promise<void> => { await this.#checkpointIfNeeded(); };
+    this.#endedNodes.push(...await this.#nodeAlive.settle(checkpoint));
+    const edges = await this.#edgeAlive.settle(checkpoint);
+    return Object.freeze({ nodes: this.#endedNodes.splice(0), edges });
+  }
+
+  async #settleWithoutCheckpoint(): Promise<void> {
+    await this.#nodeAlive.settle();
+    await this.#edgeAlive.settle();
   }
 
   async #checkpointIfNeeded(): Promise<void> {
