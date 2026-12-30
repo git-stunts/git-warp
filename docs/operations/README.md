@@ -434,7 +434,7 @@ The repository is a shallow clone (`git fetch --depth` or `git clone --depth`), 
 git fetch --unshallow --refmap= <remote> refs/warp/<lane>/writers/<writer>
 ```
 
-Keep the empty `--refmap=`. With it, the command moves no local ref. Without it, Git also updates the refs that `remote.<remote>.fetch` maps. If that refspec starts with `+`, for example `+refs/warp/*:refs/warp/*`, Git moves the writer ref back to the one of the remote, and the patches that you did not push are lost.
+Keep the empty refmap option of this command. With it, the command moves no local ref. Without it, Git also updates the refs that `remote.<remote>.fetch` maps. If that refspec starts with `+`, for example `+refs/warp/*:refs/warp/*`, Git moves the writer ref back to the one of the remote, and the patches that you did not push are lost.
 
 `git warp doctor` reports the same cut as the `whole-history` finding, with the code `HISTORY_SHALLOW`.
 
