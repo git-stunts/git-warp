@@ -7,6 +7,7 @@ import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import ReferenceState from '../../../../src/domain/graph/reference/ReferenceState.ts';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationHandle from '../../../../src/domain/materialization/MaterializationHandle.ts';
 import MaterializationRoot from '../../../../src/domain/materialization/MaterializationRoot.ts';
 import MaterializationRoots from '../../../../src/domain/materialization/MaterializationRoots.ts';
@@ -218,7 +219,7 @@ describe('bounded checkpoint reachability', () => {
     const roots = retained.roots.withRoot('provenance-support', MaterializationRoot.unavailable());
     const descriptor = await fixture.cas.pages.put({
       source: fixture.codec.encode(materializationDescriptorData({
-        coordinate: retained.coordinate, laneName: 'test', roots, stateHash: input.stateHash,
+        coordinate: retained.coordinate, laneName: 'test', roots, stateHash: input.stateHash, ownedReferences: MaterializationOwnedReferenceMark.NONE,
       })),
     });
     const bundle = await fixture.cas.bundles.putOrdered({
@@ -535,6 +536,7 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
       }),
       roots: retained.roots,
       stateHash: retained.stateHash,
+      holdsOwnedFacts: retained.holdsOwnedFacts,
       retention: retained.retention,
     });
     await expect(fixture.checkpoints.publishCheckpoint({
@@ -673,6 +675,7 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
         laneName: 'test',
         roots,
         stateHash,
+        ownedReferences: MaterializationOwnedReferenceMark.NONE,
       })),
     });
     const bundle = await fixture.cas.bundles.putOrdered({

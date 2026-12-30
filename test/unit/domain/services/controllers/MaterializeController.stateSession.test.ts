@@ -16,6 +16,7 @@ import InMemoryMaterializationStore, {
   InMemoryMaterializationWorkspace,
 } from "../../../../helpers/InMemoryMaterializationStore.ts";
 import MaterializationCoordinate from "../../../../../src/domain/materialization/MaterializationCoordinate.ts";
+import MaterializationOwnedReferenceMark from "../../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts";
 import MaterializationHandle from "../../../../../src/domain/materialization/MaterializationHandle.ts";
 import type { RetainMaterializationRequest } from "../../../../../src/ports/MaterializationStorePort.ts";
 import MockIndexStorage from "../../../../helpers/MockIndexStorage.ts";
@@ -111,6 +112,7 @@ async function createMismatchedAcquisition(
       coordinate: retained.coordinate,
       roots: retained.roots,
       stateHash: retained.stateHash,
+      ownedReferences: MaterializationOwnedReferenceMark.of({ held: retained.holdsOwnedFacts }),
     })
     : new MaterializationHandle({
       laneName: retained.laneName,
@@ -125,6 +127,7 @@ async function createMismatchedAcquisition(
       stateHash: changedField === "stateHash"
         ? `${retained.stateHash}-changed`
         : retained.stateHash,
+      holdsOwnedFacts: retained.holdsOwnedFacts,
       retention: retained.retention,
     });
   const acquisition = new InMemoryMaterializationAcquisition(mismatched);
