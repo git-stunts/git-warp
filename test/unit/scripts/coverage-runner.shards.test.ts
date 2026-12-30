@@ -93,7 +93,7 @@ describe('sharded coverage runs', () => {
     const root = fixture();
     const single = run(root, 'report');
     expect(single.status, single.output).toBe(0);
-    const expected = { clover: report(root, 'clover.xml'), summary: report(root, 'coverage-summary.json') };
+    const expected = { clover: report(root, 'clover.xml'), ranges: report(root, 'coverage-final.json'), summary: report(root, 'coverage-summary.json') };
     rmSync(join(root, 'coverage'), { recursive: true, force: true });
 
     const first = run(root, 'shard', '1/2');
@@ -107,6 +107,7 @@ describe('sharded coverage runs', () => {
     expect(merged.output).toContain('coverage-tests: merged 2 shards; complete (3 files); zero errors');
     expect(merged.output).toContain('coverage-tests: reporting only; coverage ratchet unchanged');
     expect(report(root, 'clover.xml')).toBe(expected.clover);
+    expect(JSON.parse(report(root, 'coverage-final.json'))).toEqual(JSON.parse(expected.ranges));
     expect(report(root, 'coverage-summary.json')).toBe(expected.summary);
     expect(JSON.parse(expected.summary).total.lines.pct).toBeGreaterThan(0);
     expect(JSON.parse(expected.summary).total.lines.pct).toBeLessThan(100);

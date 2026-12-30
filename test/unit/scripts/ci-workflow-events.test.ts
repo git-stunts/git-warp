@@ -101,6 +101,16 @@ describe('workflows that are not required checks', () => {
     expect(pathsOf(document)).toEqual(expect.arrayContaining([`.github/workflows/${name}`, 'package-lock.json']));
   });
 
+  it('runs the platform matrix for each module that its verifier imports', () => {
+    const verifier = readFileSync(join(WORKFLOWS, '../../scripts/ci/VerifyCrossPlatformAdmission1132.mjs'), 'utf8');
+    const imports = [...verifier.matchAll(/dist\('([^']+)\.js'\)/gu)].map(([, path]) => `${path ?? ''}.ts`);
+    const paths = pathsOf(workflow('cross-platform-admission.yml'));
+
+    expect(imports).toContain('src/application/GitStorage.ts');
+    expect(imports.filter((path) => !paths.includes(path) && !path.startsWith('src/infrastructure/adapters/'))).toEqual([]);
+    expect(paths).toContain('src/infrastructure/adapters/**');
+  });
+
   it('keeps the platform matrix in the merge queue', () => {
     expect(Object.keys(workflow('cross-platform-admission.yml').on)).toContain('merge_group');
   });

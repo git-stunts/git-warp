@@ -127,6 +127,7 @@ describe('CI Node test lanes', () => {
     expect(upload).toContain('ET.parse("coverage/clover.xml")');
     expect(upload).toContain('name: coverage-${{ github.event.pull_request.head.sha || github.sha }}');
     expect(upload).toContain('coverage/clover.xml');
+    expect(upload).toContain('coverage/coverage-final.json');
     expect(upload).toContain('coverage/coverage-summary.json');
     expect(upload).toContain('if-no-files-found: error');
     expect(upload).toMatch(/retention-days: \d+/u);
@@ -167,9 +168,11 @@ describe('CI Node test lanes', () => {
     expect(gate).toContain('        shell: bash\n');
     expect(gate).toContain("BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}\n");
     expect(gate).toContain('HEAD: ${{ github.event.pull_request.head.sha || github.sha }}\n');
-    expect(gate).toContain('--base "$BASE" --head "$HEAD" --clover coverage/clover.xml | tee -a "$GITHUB_STEP_SUMMARY"');
+    expect(gate).toContain('--base "$BASE" --head "$HEAD" --report coverage/coverage-final.json | tee -a "$GITHUB_STEP_SUMMARY"');
     expect(gate).not.toContain('continue-on-error');
     expect(job).toContain('fetch-depth: 0\n');
+    // The gate reads the changed files with the TypeScript parser.
+    expect(job).toContain('run: npm ci --ignore-scripts\n');
     const position = job.indexOf('CheckTouchedLineCoverage.ts');
     expect(position).toBeGreaterThan(job.indexOf('git rev-parse HEAD > coverage/measured-commit.txt'));
     expect(position).toBeLessThan(job.indexOf('uses: actions/upload-artifact@'));

@@ -7,7 +7,7 @@ import { formatFailure } from '../formatFailure.ts';
 import type { CoverageCommandContext } from './CoverageCommandContext.ts';
 import TouchedLineComparison from './TouchedLineComparison.ts';
 
-const USAGE = 'usage: CheckTouchedLineCoverage.ts --base <commit-or-branch> --head <commit> --clover <file>';
+const USAGE = 'usage: CheckTouchedLineCoverage.ts --base <commit-or-branch> --head <commit> --report <coverage-final.json>';
 
 /** The gate reads a report on disk, so it needs no artifact host. */
 export type TouchedLineGateContext = Omit<CoverageCommandContext, 'host'>;
@@ -27,8 +27,8 @@ export default function runTouchedLineGate(argv: readonly string[], context: Tou
 }
 
 function gate(argv: readonly string[], { repository, output, errors }: TouchedLineGateContext): number {
-  const { base, head, clover } = gateArguments(argv);
-  const { mergeBase, table } = new TouchedLineComparison({ repository, cloverXml: readFileSync(clover, 'utf8'), head, base });
+  const { base, head, report } = gateArguments(argv);
+  const { mergeBase, table } = new TouchedLineComparison({ repository, reportJson: readFileSync(report, 'utf8'), head, base });
   output.write(`Touched-line coverage of ${head}, diff from ${mergeBase}, the merge base with ${base}.\n\n`);
   output.write(table.toMarkdown());
   if (table.incompleteRows.length === 0) return 0;
@@ -37,12 +37,12 @@ function gate(argv: readonly string[], { repository, output, errors }: TouchedLi
   return 1;
 }
 
-function gateArguments(argv: readonly string[]): { readonly base: string; readonly head: string; readonly clover: string } {
-  const { base, head, clover } = parseArgs({
+function gateArguments(argv: readonly string[]): { readonly base: string; readonly head: string; readonly report: string } {
+  const { base, head, report } = parseArgs({
     args: [...argv],
-    options: { base: { type: 'string' }, head: { type: 'string' }, clover: { type: 'string' } },
+    options: { base: { type: 'string' }, head: { type: 'string' }, report: { type: 'string' } },
   }).values;
   // An empty commit name would mean HEAD to Git, and the gate would compare a commit with itself.
-  if (!base || !head || !clover) throw new Error(USAGE);
-  return { base, head, clover };
+  if (!base || !head || !report) throw new Error(USAGE);
+  return { base, head, report };
 }

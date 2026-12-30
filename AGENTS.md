@@ -403,7 +403,9 @@ need to in order to speed this up. your primary job is to keep this moving fast
 but safe." #1644 records it with these rules:
 
 1. **One run.** The six required checks are green in one CI run of the exact
-   head. An edit of the title or body does not start CI again.
+   head, and the latest `Pull Request Body` and `PR Issue Reference` runs of the
+   pull request are green. An edit of the title or body starts only those two.
+   GitHub does not require them, so look at them before each merge.
 2. **Stacking.** Ready changes can be combined on one train branch by merge
    commits. One CI run and one review of the combination cover all of them. A
    reviewed change with the same `git patch-id --stable` in the train needs no
@@ -413,7 +415,8 @@ but safe." #1644 records it with these rules:
    checks and the tests of the changed area. The CI run of `main` tests the
    merged tree. If it fails, its repair comes before every other merge. In all
    other cases, merge `main` into the branch with a merge commit and run CI
-   again. Report each conflict and how you resolved it.
+   again. Report each conflict and how you resolved it. This rule is for an admin
+   merge by the coordinator. A change in the merge queue always gets a queue run.
 4. **Review.** Each change has one independent review, with the decision READY.
    After a repair, the same reviewer checks the difference. A merge of `main`
    without a conflict needs no new review.
@@ -425,7 +428,8 @@ but safe." #1644 records it with these rules:
 [`docs/operations/README.md`](docs/operations/README.md#where-each-check-runs)
 says where each check runs.
 
-- `main` uses a GitHub merge queue (#1231): up to five pull requests build
+- The merge queue is the other way to merge, for a merge without admin rights.
+  `main` uses a GitHub merge queue (#1231): up to five pull requests build
   and merge together, by merge commit, once each head is green
   (`HEADGREEN`). The CI and link-check workflows run on `merge_group`. Add a
   ready pull request to the queue with GitHub's `enqueuePullRequest`

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type CloverReport from './CloverReport.ts';
+import type CoverageReport from './CoverageReport.ts';
+import type SourceCode from './SourceCode.ts';
 import TouchedFileCoverage from './TouchedFileCoverage.ts';
 import type TouchedLines from './TouchedLines.ts';
 
@@ -26,13 +27,13 @@ export default class TouchedLineTable {
     Object.freeze(this);
   }
 
-  static from(touched: TouchedLines, report: CloverReport): TouchedLineTable {
+  static from(touched: TouchedLines, report: CoverageReport, sourceOf: (path: string) => SourceCode): TouchedLineTable {
     const rows: TouchedFileCoverage[] = [];
     const outside: string[] = [];
     for (const path of touched.paths()) {
       const file = report.fileFor(path);
       if (file === null) outside.push(path);
-      else rows.push(TouchedFileCoverage.of(file, touched.linesOf(path)));
+      else rows.push(TouchedFileCoverage.of(file, sourceOf(path), touched.linesOf(path)));
     }
     return new TouchedLineTable(rows, outside);
   }

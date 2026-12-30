@@ -88,9 +88,10 @@ jobs:
       - name: Install dependencies
         id: install
         run: npm ci
-      - name: 'Gate 1: TypeScript compiler (advisory — JSDoc JS produces false positives across module boundaries)'
+      # No job or step of this workflow may use `continue-on-error`: a type error once passed
+      # every required check that way (#1644).
+      - name: 'Gate 1: TypeScript compiler, source, bin and scripts'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        continue-on-error: true
         run: npm run typecheck:src
       - name: 'Gate 2: IRONCLAD policy checker (any/wildcard/ts-ignore ban)'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -185,9 +186,8 @@ jobs:
       - name: 'Gate 8s: Full locked dependency audit'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run audit:locked
-      - name: 'Advisory: JS test checkJs surface'
+      - name: 'Gate 1b: TypeScript compiler, tests'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        continue-on-error: true
         run: npm run typecheck:test
 
   type-firewall-path-hygiene:
@@ -555,7 +555,13 @@ jobs:
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
         with:
           node-version: '22'
-          package-manager-cache: false
+          cache: 'npm'
+      # The gate reads the changed files with the TypeScript parser.
+      - name: Install dependencies
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: npm ci --ignore-scripts
       # A pull request starts at its merge base with the current tip of its base branch, so
       # commits of main that the head merged are not its change. A merge-queue entry starts at
       # the commit it was built on. A push has no change to compare: its lines were gated before.
@@ -567,7 +573,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           node scripts/coverage-evidence/CheckTouchedLineCoverage.ts \
-            --base "$BASE" --head "$HEAD" --clover coverage/clover.xml | tee -a "$GITHUB_STEP_SUMMARY"
+            --base "$BASE" --head "$HEAD" --report coverage/coverage-final.json | tee -a "$GITHUB_STEP_SUMMARY"
       # npm run coverage:touched and npm run coverage:ratchet-from-ci read this report (#1297).
       # A rerun of this job replaces the report; the commands download it by its verified ID.
       - name: Retain the coverage report of this head
@@ -577,6 +583,7 @@ jobs:
           name: coverage-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             coverage/clover.xml
+            coverage/coverage-final.json
             coverage/coverage-summary.json
             coverage/measured-commit.txt
           if-no-files-found: error

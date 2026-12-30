@@ -569,11 +569,13 @@ Three workflows are not required checks and cost runner time on each pull reques
 
 | Workflow | Measured | Place |
 | --- | --- | --- |
-| `performance.yml` | About 5 min in one job; 5 failures in 1,622 runs. The latest one was a heap ratio of 1.254 against a limit of 1.250. | Push to `main`, by hand, and pull requests that change the measurement, its limits or corpus, or the locked dependencies. No later push cancels a run on `main`, because a release needs the result of its exact commit. |
-| `cross-platform-admission.yml` | 9 jobs of 28 to 105 s, median 5 min for the run; 24 failures in 373 runs. The 8 of them that were examined held no failed step: a macOS cell for the self-hosted runner was cancelled before its first step. | Push to `main`, merge queue, by hand, and pull requests that change an infrastructure adapter, the verifier or the locked dependencies. |
+| `performance.yml` | About 5 min in one job; 5 failures in 1,622 runs. The latest was a heap ratio of 1.254 against a limit of 1.250. Run 50985013710 failed because `scripts/` did not compile. | Push to `main`, by hand, and pull requests that change the measurement, its limits or corpus, or the locked dependencies. No later push cancels a run on `main`, because a release needs the result of its exact commit. |
+| `cross-platform-admission.yml` | 9 jobs of 28 to 105 s, median 5 min for the run; 24 failures in 373 runs. In 8 of the 9 that were examined, a macOS cell for the self-hosted runner was cancelled before its first step. Run 50985013759 failed because `scripts/` did not compile. | Push to `main`, merge queue, by hand, and pull requests that change an infrastructure adapter, the verifier or the locked dependencies. |
 | `axio-shadow.yml` | About 1 min; it only observes. | Each new head and each submitted or dismissed review, not an edit. |
 
 _Table 2. Workflows that are not required checks._
+
+The two compile errors are of the same head, and its `CI` run was green, because the compiler step in `type-firewall-static` had `continue-on-error`. Gates 1 and 1b now compile the source, the scripts and the tests, and a type error fails `type-firewall`. No step of `CI` may use `continue-on-error`.
 
 ## Superseded CI runs
 

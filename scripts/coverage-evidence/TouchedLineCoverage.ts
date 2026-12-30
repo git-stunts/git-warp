@@ -6,7 +6,7 @@
 //   npm run coverage:touched -- --head <full-sha> [--pr <number>]
 //
 // It reads `coverage-<head>` from the coverage-threshold job of `.github/workflows/ci.yml`,
-// maps `git diff -U0 $(git merge-base <base> <head>) <head>` onto its clover.xml, and
+// maps `git diff -U0 $(git merge-base <base> <head>) <head>` onto its coverage-final.json, and
 // refuses when no report of exactly that head exists. `<base>` is the base commit of the pull
 // request with --pr, and otherwise the local origin/main. Fetch the head and the base first.
 // It needs `gh` with access to the repository, and `unzip`.

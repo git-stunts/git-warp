@@ -6,7 +6,7 @@
 // `.github/workflows/ci.yml` runs it on the report that it merged. To print the table of an
 // earlier head from its CI artifact, use `npm run coverage:touched`.
 //
-//   node scripts/coverage-evidence/CheckTouchedLineCoverage.ts --base <commit-or-branch> --head <commit> --clover <file>
+//   node scripts/coverage-evidence/CheckTouchedLineCoverage.ts --base <commit-or-branch> --head <commit> --report <coverage-final.json>
 
 import GitCoverageRepository from './GitCoverageRepository.ts';
 import ProcessCommandRunner from './ProcessCommandRunner.ts';

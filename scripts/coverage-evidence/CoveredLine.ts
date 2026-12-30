@@ -1,29 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** The options of one executable line in a clover report. */
-export type CloverLineOptions = {
+/** The options of one executable line. */
+export type CoveredLineOptions = {
   readonly number: number;
+  /** The lowest hit count of the innermost statements of the line's code. */
   readonly hits: number;
   readonly coveredBranches: number;
   readonly totalBranches: number;
 };
 
-/**
- * One executable line of a clover report: a `stmt` line, or a `cond` line with its branches.
- * A `stmt` line has no branches.
- */
-export default class CloverLine {
+/** The coverage of one executable line: its statements, and the branch arms that its code decides or belongs to. */
+export default class CoveredLine {
   readonly number: number;
   readonly hits: number;
   readonly coveredBranches: number;
   readonly totalBranches: number;
 
-  constructor(options: CloverLineOptions) {
+  constructor(options: CoveredLineOptions) {
     const { number, hits, coveredBranches, totalBranches } = options;
     const counts = [hits, coveredBranches, totalBranches];
     if (!Number.isSafeInteger(number) || number < 1 || !counts.every((count) => Number.isSafeInteger(count) && count >= 0)
       || coveredBranches > totalBranches) {
-      throw new Error('clover-report: invalid line entry');
+      throw new Error('coverage-report: invalid line');
     }
     this.number = number;
     this.hits = hits;

@@ -12,13 +12,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
 const FIREWALL_JOBS = ['type-firewall-static', 'type-firewall-path-hygiene', 'type-firewall-docker'];
 const STATIC_GATES = [
+  'npm run typecheck:src', 'npm run typecheck:test',
   'npm run typecheck:policy', 'npm run typecheck:consumer', 'npm run lint', 'npm run lint:ratchet',
   'npm run lint:sludge', 'npm run lint:semgrep', 'npm run lint:contamination', 'npm run lint:quarantine-graduate',
   'scripts/public-surface/check-history.ts', 'scripts/source-reachability/check-source-history.ts',
   'npm run typecheck:surface', 'npm run lint:md', 'npm run lint:md:code', 'npm run lint:docs-topology',
   'npm run audit:locked', 'scripts/release-changelog/CheckChangelogEdits.ts',
 ];
-const ADVISORY = ['npm run typecheck:src', 'npm run typecheck:test'];
 const DOCKER_GATES = [
   'npm run check:vocabulary-ir', 'npm run check:capabilities', 'npm run check:sdk-fixture',
   'npm run test:sdk-fixture', 'npm run test:v19-acceptance', 'bash scripts/smoke-packed-artifact.sh',
@@ -54,8 +54,13 @@ describe('CI firewall jobs', () => {
       expect(step, command).not.toContain('continue-on-error');
       expect(step, command).toContain('if: ${{ !cancelled() && steps.');
     }
-    for (const command of ADVISORY) expect(stepRunning(job, command), command).toContain('continue-on-error: true');
     expect(job).toContain('fetch-depth: 0');
+  });
+
+  // Oracle: review case 1644-1, finding F1. A type error in `scripts/` passed the six required
+  // checks, because the compiler step had `continue-on-error`.
+  it('hides no failure of any job or step', () => {
+    expect(WORKFLOW).not.toMatch(/^ *continue-on-error:/mu);
   });
 
   it('runs every Docker gate in the Docker firewall job', () => {
