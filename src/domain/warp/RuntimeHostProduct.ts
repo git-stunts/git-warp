@@ -206,7 +206,6 @@ export type RuntimeHostProduct = RuntimeGraphHostProduct & {
     checkpoint: RuntimeHostCheckpointFrontier | null | undefined,
   ): Promise<void>;
   _extractTrustedWriters(assessment: RuntimeHostTrustAssessment): { trusted: Set<string> };
-  _maxLamportFromState(state: WarpState): number;
 };
 
 export async function openRuntimeHostProduct(

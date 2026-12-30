@@ -16,8 +16,10 @@
  * ## Implementation
  *
  * Both operators collect all patches, sort them by causal order (same as
- * materialization), then apply patches one at a time. After each patch
- * application, a node snapshot is extracted and passed to the predicate.
+ * materialization), then apply patches one at a time from an empty state.
+ * After each patch application, a node snapshot is extracted and passed to
+ * the predicate, also when several patches have one Lamport timestamp. This
+ * plain replay is the only answer: no saved state starts it (#1336).
  *
  * The "tick" corresponds to a patch's Lamport timestamp. The `since` option
  * filters out patches with Lamport timestamps below the threshold.
@@ -26,13 +28,13 @@
  *
  * The replay runs owned-reference admission (#819, #1313) under the
  * policy that the runtime injects: on each patch before any of its ops is
- * applied, and on a checkpoint state before the replay starts from it.
+ * applied, also on a patch before `since`.
  *
  * @module domain/services/TemporalQuery
  * @see Paper IV - Echo and the WARP Core (CTL* temporal logic on histories)
  */
 
-import { createEmptyState, cloneState, applyFast } from './JoinReducer.ts';
+import { createEmptyState, applyFast } from './JoinReducer.ts';
 import ReferenceAdmissionPolicy from './ReferenceAdmissionPolicy.ts';
 import WarpState from './state/WarpState.ts';
 import type Patch from '../types/Patch.ts';
@@ -53,31 +55,6 @@ interface PatchEntry {
   patch: Patch;
   sha: string;
 }
-
-/**
- * A checkpoint that can be used to start replay from a known-good state.
- */
-interface Checkpoint {
-  state: WarpState;
-  maxLamport: number;
-}
-
-/**
- * Parameters shared by both replay functions.
- */
-interface ReplayParams {
-  state: WarpState;
-  allPatches: PatchEntry[];
-  startIdx: number;
-  since: number;
-  nodeId: string;
-  predicate: (snapshot: NodeSnapshot) => boolean;
-  /** The owned-reference policy that each replayed patch passes (#1313). */
-  admission: ReferenceAdmissionPolicy;
-}
-
-/** Where a replay starts: an empty state, or a checkpoint state and the first patch after it. */
-type ReplayStart = { state: WarpState; startIdx: number; checkpointMaxLamport: number | null };
 
 /**
  * Checks if a value is a non-null object.
@@ -137,117 +114,6 @@ function isVisibleSnapshotProperty(
 }
 
 /**
- * Evaluates checkpoint boundary semantics for `always()`.
- */
-function evaluateAlwaysCheckpointBoundary(params: {
-  state: WarpState;
-  nodeId: string;
-  predicate: (snapshot: NodeSnapshot) => boolean;
-  checkpointMaxLamport: number | null;
-  since: number;
-}): { nodeEverExisted: boolean; shouldReturn: boolean; returnValue: boolean } {
-  const { state, nodeId, predicate, checkpointMaxLamport, since } = params;
-  if (checkpointMaxLamport !== since) {
-    return { nodeEverExisted: false, shouldReturn: false, returnValue: false };
-  }
-  const snapshot = extractNodeSnapshot(state, nodeId);
-  if (!snapshot.exists) {
-    return { nodeEverExisted: false, shouldReturn: false, returnValue: false };
-  }
-  if (!predicate(snapshot)) {
-    return { nodeEverExisted: true, shouldReturn: true, returnValue: false };
-  }
-  return { nodeEverExisted: true, shouldReturn: false, returnValue: false };
-}
-
-/**
- * Evaluates checkpoint boundary semantics for `eventually()`.
- */
-function evaluateEventuallyCheckpointBoundary(params: {
-  state: WarpState;
-  nodeId: string;
-  predicate: (snapshot: NodeSnapshot) => boolean;
-  checkpointMaxLamport: number | null;
-  since: number;
-}): boolean {
-  const { state, nodeId, predicate, checkpointMaxLamport, since } = params;
-  if (checkpointMaxLamport !== since) {
-    return false;
-  }
-  const snapshot = extractNodeSnapshot(state, nodeId);
-  return snapshot.exists && predicate(snapshot);
-}
-
-/**
- * Attempts to resume from a checkpoint for temporal replay.
- */
-async function _tryCheckpointStart(
-  loadCheckpoint: () => Promise<Checkpoint | null>,
-  allPatches: PatchEntry[],
-  since: number,
-): Promise<ReplayStart> {
-  const ck = await loadCheckpoint();
-  const usable = ck !== null && ck.maxLamport <= since;
-  if (!usable) {
-    return { state: createEmptyState(), startIdx: 0, checkpointMaxLamport: null };
-  }
-  const idx = allPatches.findIndex(({ patch }) => (patch as { lamport: number }).lamport > ck.maxLamport);
-  const startIdx = idx < 0 ? allPatches.length : idx;
-  return { state: cloneState(ck.state), startIdx, checkpointMaxLamport: ck.maxLamport };
-}
-
-/**
- * Extracts the lamport timestamp from a patch safely.
- */
-function patchLamport(patch: Patch): number {
-  return (patch as unknown as { lamport: number }).lamport; // nosemgrep: ts-no-double-cast -- 0025A; nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-}
-
-/**
- * Replays patches for the `always` operator, checking the predicate at each tick.
- */
-function _replayAlways(opts: ReplayParams & { nodeEverExisted: boolean }): boolean {
-  const { state, allPatches, startIdx, since, nodeId, predicate, admission } = opts;
-  let seen = opts.nodeEverExisted;
-  for (const { patch, sha } of allPatches.slice(startIdx)) {
-    applyFast(state, patch, sha, admission);
-
-    if (patchLamport(patch) < since) {
-      continue;
-    }
-
-    const snapshot = extractNodeSnapshot(state, nodeId);
-    if (snapshot.exists) {
-      seen = true;
-      if (!predicate(snapshot)) {
-        return false;
-      }
-    }
-  }
-  return seen;
-}
-
-/**
- * Replays patches for the `eventually` operator, short-circuiting on first match.
- */
-function _replayEventually(opts: ReplayParams): boolean {
-  const { state, allPatches, startIdx, since, nodeId, predicate, admission } = opts;
-  for (const { patch, sha } of allPatches.slice(startIdx)) {
-    applyFast(state, patch, sha, admission);
-
-    if (patchLamport(patch) < since) {
-      continue;
-    }
-
-    const snapshot = extractNodeSnapshot(state, nodeId);
-    if (snapshot.exists && predicate(snapshot)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * TemporalQuery provides temporal logic operators over graph history.
  *
  * Constructed by WarpRuntime and exposed via `graph.temporal`.
@@ -255,29 +121,26 @@ function _replayEventually(opts: ReplayParams): boolean {
  */
 export class TemporalQuery {
   private readonly _loadAllPatches: () => Promise<PatchEntry[]>;
-  private readonly _loadCheckpoint: (() => Promise<Checkpoint | null>) | null;
   private readonly _admission: ReferenceAdmissionPolicy;
 
   /**
-   * Creates a TemporalQuery with patch-loading and optional checkpoint functions.
+   * Creates a TemporalQuery over the patches that `loadAllPatches` gives in causal order.
    * `admission` is the runtime's owned-reference policy; the replay runs
    * admission under it (#1313); an absent policy is a closed one.
    */
   constructor(options: {
     loadAllPatches: () => Promise<PatchEntry[]>;
-    loadCheckpoint?: () => Promise<Checkpoint | null>;
     admission?: ReferenceAdmissionPolicy;
   }) {
     this._loadAllPatches = options.loadAllPatches;
-    this._loadCheckpoint = options.loadCheckpoint ?? null;
     this._admission = ReferenceAdmissionPolicy.orClosed(options.admission);
   }
 
   /**
    * Tests whether a predicate holds at every tick since `since`.
    *
-   * Replays patches from `since` to current. At each tick boundary,
-   * builds the node snapshot and tests the predicate. Returns true only
+   * Replays every patch. After each patch at or after `since`, builds the
+   * node snapshot and tests the predicate. Returns true only
    * if the predicate returned true at every tick where the node existed.
    *
    * Returns false if the node never existed in the range.
@@ -299,28 +162,21 @@ export class TemporalQuery {
     predicate: (snapshot: NodeSnapshot) => boolean,
     options: { since?: number } = {},
   ): Promise<boolean> {
-    const since = options.since ?? 0;
-    const allPatches = await this._loadAllPatches();
-
-    const { state, startIdx, checkpointMaxLamport } = await this._resolveStart(allPatches, since);
-    const boundary = evaluateAlwaysCheckpointBoundary({
-      state, nodeId, predicate, checkpointMaxLamport, since,
-    });
-    if (boundary.shouldReturn) {
-      return boundary.returnValue;
+    let existed = false;
+    for await (const snapshot of this._snapshots(nodeId, options.since ?? 0)) {
+      existed = true;
+      if (!predicate(snapshot)) {
+        return false;
+      }
     }
-
-    return _replayAlways({
-      state, allPatches, startIdx, since, nodeId, predicate,
-      admission: this._admission, nodeEverExisted: boundary.nodeEverExisted,
-    });
+    return existed;
   }
 
   /**
    * Tests whether a predicate holds at some tick since `since`.
    *
-   * Replays patches from `since` to current. At each tick boundary,
-   * builds the node snapshot and tests the predicate. Returns true as
+   * Replays every patch. After each patch at or after `since`, builds the
+   * node snapshot and tests the predicate. Returns true as
    * soon as the predicate returns true at any tick.
    *
    * @param nodeId - The node ID to evaluate
@@ -340,59 +196,23 @@ export class TemporalQuery {
     predicate: (snapshot: NodeSnapshot) => boolean,
     options: { since?: number } = {},
   ): Promise<boolean> {
-    const since = options.since ?? 0;
-    const allPatches = await this._loadAllPatches();
-
-    const { state, startIdx, checkpointMaxLamport } = await this._resolveStart(allPatches, since);
-
-    if (evaluateEventuallyCheckpointBoundary({
-      state, nodeId, predicate, checkpointMaxLamport, since,
-    })) {
-      return true;
+    for await (const snapshot of this._snapshots(nodeId, options.since ?? 0)) {
+      if (predicate(snapshot)) {
+        return true;
+      }
     }
-
-    return _replayEventually({ state, allPatches, startIdx, since, nodeId, predicate, admission: this._admission });
+    return false;
   }
 
-  /**
-   * Resolves the initial state and start index for temporal replay.
-   *
-   * When `since > 0` and a checkpoint is available with
-   * `maxLamport <= since`, uses the checkpoint state and skips
-   * patches already covered by it. Otherwise falls back to an
-   * empty state starting from index 0.
-   *
-   * **Checkpoint `maxLamport` invariant**: The checkpoint's `maxLamport` value
-   * MUST represent a fully-closed Lamport tick — i.e. ALL patches with
-   * `lamport <= maxLamport` are included in the checkpoint state. The
-   * `findIndex` below uses strict `>` to locate the first patch *after* the
-   * checkpoint boundary. If a checkpoint were created mid-tick (some but not
-   * all patches at a given Lamport value included), this would silently skip
-   * the remaining same-tick patches. Checkpoint creators MUST guarantee the
-   * all-or-nothing inclusion property for any given Lamport tick.
-   *
-   * A start that comes from a checkpoint passes owned-reference
-   * admission as a saved state (#819 F-14, #1313).
-   *
-   * @param allPatches - All patches in causal order
-   * @param since - Minimum Lamport tick
-   * @returns Start state, start index, and checkpoint max lamport
-   */
-  private async _resolveStart(
-    allPatches: PatchEntry[],
-    since: number,
-  ): Promise<ReplayStart> {
-    if (since > 0 && this._loadCheckpoint !== null) {
-      return this._admittedStart(await _tryCheckpointStart(this._loadCheckpoint, allPatches, since));
+  /** The node after each patch at or after `since` where it exists; a caller that stops early applies no later patch. */
+  private async *_snapshots(nodeId: string, since: number): AsyncGenerator<NodeSnapshot, void, undefined> {
+    const state = createEmptyState();
+    for (const { patch, sha } of await this._loadAllPatches()) {
+      applyFast(state, patch, sha, this._admission);
+      const snapshot = patch.lamport >= since ? extractNodeSnapshot(state, nodeId) : null;
+      if (snapshot?.exists === true) {
+        yield snapshot;
+      }
     }
-    return { state: createEmptyState(), startIdx: 0, checkpointMaxLamport: null };
-  }
-
-  /** Admits the state of a start that a checkpoint gave; a start with no checkpoint is empty and holds no fact. */
-  private _admittedStart(start: ReplayStart): ReplayStart {
-    if (start.checkpointMaxLamport !== null) {
-      this._admission.requireState(start.state.references);
-    }
-    return start;
   }
 }
