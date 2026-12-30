@@ -29,6 +29,7 @@ import { Dot, encodeDot } from '../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
 import StateSession from '../../../../src/domain/orset/session/StateSession.ts';
+import type StateSessionCloseResult from '../../../../src/domain/orset/session/StateSessionCloseResult.ts';
 import TrieCursor from '../../../../src/domain/orset/trie/TrieCursor.ts';
 import TrieGeometry from '../../../../src/domain/orset/trie/TrieGeometry.ts';
 import {
@@ -56,7 +57,7 @@ import type { PatchDiff } from '../../../../src/domain/types/PatchDiff.ts';
 import { decodeWarpFullState, encodeWarpFullState } from '../../../../src/infrastructure/adapters/WarpStateCborCodec.ts';
 import cborCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import type MaterializationWorkspacePort from '../../../../src/ports/MaterializationWorkspacePort.ts';
-import InMemoryMaterializationStore from '../../../helpers/InMemoryMaterializationStore.ts';
+import InMemoryMaterializationStore, { InMemoryMaterializationWorkspace } from '../../../helpers/InMemoryMaterializationStore.ts';
 import { createRng } from '../../../helpers/seededRng.ts';
 import { InMemoryTrieStore } from '../../../helpers/trieHelpers.ts';
 import {
@@ -226,11 +227,13 @@ async function collect(source: AsyncIterable<string>): Promise<string[]> {
   return out.sort();
 }
 
-function openSession(store: InMemoryTrieStore, roots?: MaterializeSessionOpen): Promise<StateSession> {
+function openSession(store: InMemoryTrieStore, roots?: MaterializeSessionOpen, workspace?: InMemoryMaterializationWorkspace): Promise<StateSession> {
   return StateSession.open({
     nodeAliveRootOid: roots?.nodeAliveRootOid ?? null,
     edgeAliveRootOid: roots?.edgeAliveRootOid ?? null,
     store, codec: cborCodec, geometry: GEOMETRY,
+    // Two dirty pages: a settle then checkpoints after almost every leaf that it changes (#1655).
+    ...(workspace === undefined ? {} : { workspace, maxDirtyPages: 2 }),
   });
 }
 
@@ -256,16 +259,16 @@ async function pointMembership(store: InMemoryTrieStore, roots: MaterializeSessi
   };
 }
 
-async function sessionReplay(order: readonly Entry[]): Promise<{ readonly beforeClose: Membership; readonly points: Membership }> {
+async function sessionReplay(order: readonly Entry[], workspace?: InMemoryMaterializationWorkspace): Promise<{ readonly beforeClose: Membership; readonly points: Membership; readonly roots: StateSessionCloseResult }> {
   const store = new InMemoryTrieStore();
-  const session = await openSession(store);
+  const session = await openSession(store, undefined, workspace);
   const frame = new ReducerSessionFrame({
     session, prop: new Map(), observedFrontier: VersionVector.empty(), edgeBirthEvent: new Map(),
   });
   await reducePatchesInSession(order, frame, { receipts: true });
   const beforeClose = { nodes: await collect(session.scanNodes()), edges: await collect(session.scanEdges()) };
   const roots = await session.close();
-  return { beforeClose, points: await pointMembership(store, roots) };
+  return { beforeClose, points: await pointMembership(store, roots), roots };
 }
 
 /** Two sessions each replay one half of the order, and the second joins into the first. */
@@ -355,7 +358,10 @@ describe('cross-owner removes delete the element that holds the dot (#1120)', ()
           expect(stateMembership(reducePatches(order)), `${label} in-memory`).toEqual(spec);
           const { diff } = reducePatches(order, undefined, { trackDiff: true });
           expect(afterDiff({ nodes: [], edges: [] }, diff), `${label} in-memory diff`).toEqual(spec);
-          expect(await sessionReplay(order), `${label} session replay`).toEqual({ beforeClose: spec, points: spec });
+          const replayed = await sessionReplay(order);
+          expect(replayed, `${label} session replay`).toMatchObject({ beforeClose: spec, points: spec });
+          const bounded = await sessionReplay(order, new InMemoryMaterializationWorkspace(() => Promise.reject(new Error('this test does not promote'))));
+          expect(bounded, `${label} session replay with two dirty pages`).toEqual(replayed);
           expect(await livenessReplay(order), `${label} liveness replay`).toEqual({ beforeClose: spec, points: spec });
 
           expect(await joinedSessions(order), `${label} joined sessions`).toEqual(spec);
