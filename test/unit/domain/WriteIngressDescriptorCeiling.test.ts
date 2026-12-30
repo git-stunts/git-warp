@@ -68,11 +68,13 @@ describe('the write ingress refuses one intent over the ceiling before anything 
   const oversized = title('x'.repeat(MAX_ATOMIC_WRITE_DESCRIPTOR_BYTES));
 
   it('Warp.execute refuses it under a grant four times the ceiling, without opening the write path', async () => {
-    const path = vi.fn();
+    const path = vi.fn().mockRejectedValue(new Error('the write path opened'));
     const executor = new ConeWriteExecutor({ graph: 'g', access: new WideGrantAccess(), path });
 
     await expect(executor.execute('alice', oversized)).rejects.toMatchObject(SIZE_REFUSAL);
     expect(path).not.toHaveBeenCalled();
+    // The control: the same grant lets a small intent through to the write path.
+    await expect(executor.execute('alice', title('x'))).rejects.toThrow('the write path opened');
   });
 
   it('Timeline.write refuses it without calling the writer', async () => {
