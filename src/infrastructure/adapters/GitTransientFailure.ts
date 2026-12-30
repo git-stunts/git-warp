@@ -1,4 +1,5 @@
 import { GitRepositoryLockedError } from '@git-stunts/plumbing/errors';
+import OperationPolicyExhaustedError from '../../domain/errors/OperationPolicyExhaustedError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
 
 /**
@@ -21,4 +22,14 @@ export function isTransientGitFailure(error: Error): boolean {
     return TRANSIENT_PERSISTENCE_CODES.has(error.code);
   }
   return TRANSIENT_HOST_ERRORS.some((transient) => error instanceof transient);
+}
+
+/**
+ * The shared list, or the history adapter's retry wrapper whose typed cause is on it (#1109
+ * decision D1): a held lock can outlast the adapter's retries, so it arrives as
+ * `OperationPolicyExhaustedError` around `GitRepositoryLockedError`. The write-attempt journal
+ * and the write's patch feed and runtime host (#1111) give this verdict.
+ */
+export function isTransientRetriedGitFailure(error: Error): boolean {
+  return isTransientGitFailure(error) || (error instanceof OperationPolicyExhaustedError && isTransientGitFailure(error.cause));
 }

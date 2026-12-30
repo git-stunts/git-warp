@@ -3,7 +3,7 @@ import { CasError } from '@git-stunts/git-cas';
 import { GitPlumbingError, GitProtocolError, GitRepositoryLockedError } from '@git-stunts/plumbing/errors';
 import OperationPolicyExhaustedError from '../../../../src/domain/errors/OperationPolicyExhaustedError.ts';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
-import { isTransientGitFailure } from '../../../../src/infrastructure/adapters/GitTransientFailure.ts';
+import { isTransientGitFailure, isTransientRetriedGitFailure } from '../../../../src/infrastructure/adapters/GitTransientFailure.ts';
 
 const LOCKED = new GitRepositoryLockedError('Git command failed: repository is locked', 'ExecutionOrchestrator.orchestrate', { code: 128, stderr: 'fatal: Unable to create index.lock' });
 
@@ -43,5 +43,24 @@ describe('isTransientGitFailure is exactly the #1079 list', () => {
 
   it.each(WRAPPING)('does not count %s as transient', (_name, failure) => {
     expect(isTransientGitFailure(failure)).toBe(false);
+  });
+});
+
+describe('isTransientRetriedGitFailure also counts a listed failure that outlasted the retries (#1109 D1, #1111)', () => {
+  it.each([
+    ['a held lock', LOCKED],
+    ['a ref I/O failure', new PersistenceError('Ref I/O error', PersistenceError.E_REF_IO)],
+    ['a retry wrapper around a held lock', new OperationPolicyExhaustedError(4, LOCKED)],
+  ])('counts %s as transient', (_name, failure) => {
+    expect(isTransientRetriedGitFailure(failure)).toBe(true);
+  });
+
+  it.each([
+    ['an error whose cause is a held lock', new Error('wrapped', { cause: LOCKED })],
+    ['a missing object', new PersistenceError('Missing Git object', PersistenceError.E_MISSING_OBJECT)],
+    ['a retry wrapper around a defect', new OperationPolicyExhaustedError(4, new TypeError('a defect'))],
+    ['a retry wrapper around a missing object', new OperationPolicyExhaustedError(4, new PersistenceError('Missing Git object', PersistenceError.E_MISSING_OBJECT))],
+  ])('does not count %s as transient', (_name, failure) => {
+    expect(isTransientRetriedGitFailure(failure)).toBe(false);
   });
 });

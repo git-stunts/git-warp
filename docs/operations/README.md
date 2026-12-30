@@ -18,7 +18,7 @@ Run the bounded Runtime diagnostic for each affected Lane:
 git warp doctor --repo ./team-repo --lane users
 ```
 
-Doctor reports structural, audit, hook, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
+Doctor reports structural, audit, hook, pack-count, and retained-materialization findings. It does not mutate authoritative history or silently repair git-cas.
 
 ## Upgrade v19 to v20
 
@@ -137,7 +137,7 @@ When upgrading `@git-stunts/git-cas` (such as the 7.2.0 compressed reservation i
 
 ## Garbage collection
 
-git-warp stores its graph in the repository that `GitStorage.root()` names, which is normally your own source repository. The git-warp runtime does not run garbage collection there. Its read and write paths use only Git plumbing commands, and plumbing commands never start `git gc --auto`. The one exception is the one-off `git-warp-v18-to-v19` migrator: its `git fetch` can start Git's automatic maintenance, as any fetch can.
+git-warp stores its graph in the repository that `GitStorage.root()` names, which is normally your own source repository. The git-warp runtime does not run garbage collection there: it never deletes an object. Its read and write paths never start `git gc --auto`. It does run one maintenance command, the [automatic geometric repack](#automatic-geometric-repack). The one exception is the one-off `git-warp-v18-to-v19` migrator: its `git fetch` can start Git's automatic maintenance, as any fetch can.
 
 Other Git commands in the same repository can collect git-warp's objects:
 
@@ -160,6 +160,17 @@ A concurrent GC holds Git ref locks for a short time. A write that meets one of 
 The first granted `execute` or `reconcile` of a `Warp` also opens the write path. A ref lock met during that step rejects the call instead of returning a receipt. Nothing was published. Call the operation again: every granted operation tries the open again until it succeeds. When the lock is on the retention ledger, the rejection has code `E_WARP_RETENTION_OPEN`, its `refusal` is `null`, and its `cause` is the Git failure. The same code with `refusal` set to `policy-mismatch` is not a lock: the graph's saved retention capacity differs from the capacity that this build uses, and no retry clears it.
 
 If nothing collects garbage, disk use grows by about 230 KiB for each retained write, with no upper limit. The default threshold is passed after about 115 retained writes. These figures include the 3 objects that the outcome ledger adds for each write ([#1074](https://github.com/git-stunts/git-warp/issues/1074)).
+
+### Automatic geometric repack
+
+Each bulk `git fast-import` can leave one more pack, and every Git process searches every pack. After a granted write through `Warp` ends, git-warp counts the packs of the repository. When there are more than 50, it runs `git repack --geometric=2 -d` ([#1041](https://github.com/git-stunts/git-warp/issues/1041)). The threshold is an internal constant, not a setting. All packs count, so packs that your own Git commands made can start a repack too.
+
+- **When it runs.** The write returns first; the repack then runs in the background of the same process. A later write does not wait for it. `warp.close()` waits for it, so a process that writes once and closes can take longer to close.
+- **What it keeps.** The repack combines small packs and loose objects into one new pack, and deletes only the packs and loose objects that the new pack replaces. It removes no object, reachable or not.
+- **When it fails.** The write keeps its receipt, the existing packs stay as they are, and the `logger` of the `Warp` gets the warning `Pack maintenance failed; the existing packs are unchanged`. After a repack that leaves more than 50 packs, for example in a repository with many `.keep` packs, git-warp waits for 50 more packs before it tries again.
+- **With your own GC.** The repack does not replace `git gc --cruft`, because it never removes garbage. Garbage that the repack puts in a new pack gets the age of that pack, so a later GC can remove it later than it would otherwise. Do not let the repack overlap your scheduled GC: run the GC when no git-warp process writes to the repository. git-warp runs one repack of a repository at a time in one process, but it does not coordinate with other processes.
+
+`git warp doctor` reports the pack count as the `pack-count` finding. Its code is `PACK_COUNT_OK`, or `PACK_COUNT_EXCEEDED` with a warning when the count is above the threshold. To reduce the packs yourself, run `git repack --geometric=2 -d` in the repository.
 
 ### Schedule `git gc --cruft`
 
@@ -260,6 +271,20 @@ bash scripts/run-in-docker.sh -- sh -c 'WARP_WRITE_GROWTH_WRITES=100000 WARP_WRI
 
 Across all nine 10,000-write windows (writes 10,001 to 100,000), phase shares remained stable (`rest` 65.4% to 66.1%, `settle` 12.7% to 12.9%, `prepare` 9.2% to 9.5%, `arm` 8.1% to 8.2%, `reserve` 3.8% to 4.0%). All 14 measured sample lines are recorded on [#1320](https://github.com/git-stunts/git-warp/issues/1320), and deeper latency diagnosis is tracked in [#1321](https://github.com/git-stunts/git-warp/issues/1321). PR #1071 measured 190 to 225 ms for each write in an earlier environment; do not compare those figures directly.
 
+### When `execute` rejects
+
+`warp.as(writer).execute(intent)` returns a receipt for each failure that it can put in one. For any other failure it rejects. The package root exports a class for the first two rejections in this table, so a caller can tell them apart with `instanceof` ([#1111](https://github.com/git-stunts/git-warp/issues/1111)):
+
+| Rejection | What it means | Retry? | What the caller does |
+| --- | --- | --- | --- |
+| `WriteHistoryCorruptError` (`E_WRITE_HISTORY_CORRUPT`) | A patch in the history of the graph does not decode, is malformed, or contradicts its writer ref. The `cause` is the failure that the write met. Nothing was published. | Never. Each retry meets the same history. | Stop the writes to this graph. Report the error with its `cause`. Keep the refs and objects as they are, and read [Storage incidents](#storage-incidents). |
+| `WriteHistoryUnavailableError` (`E_WRITE_HISTORY_UNAVAILABLE`) | Git could not read the patch history, or could not open the runtime host of the writer, because of a held lock or a ref that it could not lock or open. The `cause` is the Git failure. Nothing was reserved or published. | Yes, it can succeed. | Submit the intent again after a delay, with a limit on the number of tries. If it continues, look for a stale `.lock` file or incorrect file permissions in the Git directory. |
+| Any other rejection | A defect, invalid input, an error from your access port, other corruption (for example a cone record that does not decode), or a failure that git-warp cannot identify as transient. | No. | Report it. If an attempt was saved, `attempts()` lists it and `reconcile` answers it. |
+
+There is one exception to the last row. The first granted call also opens the write path, and a lock that it meets there rejects with an error that the package does not export. Nothing was published, and you can call again. [Garbage collection](#garbage-collection) describes these rejections and the code `E_WARP_RETENTION_OPEN`.
+
+An attempt journal that is not available does not reject. It gives an `UnpublishedWriteReceipt` with the cause `attempt-journal-unavailable`.
+
 ### How long `reconcile` keeps an answer
 
 `warp.as(writer).reconcile(attempt)` does not consume its answer ([#1074](https://github.com/git-stunts/git-warp/issues/1074), maintainer rulings of [2026-12-02](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7371560558) and [2026-12-03](https://github.com/git-stunts/git-warp/issues/1074#issuecomment-7384841037)). Ask as many times as you like, from the same `Warp` or after you reopen it. An unresolved attempt gives an indeterminate answer, or an unretained answer that names the attempt, until it is resolved. A final answer comes back the same on every ask. A final answer is one of these receipts:
@@ -328,6 +353,18 @@ A rejection is not a path to `null`. `reconcile` rejects when it cannot read wha
 - a store read fails;
 - the record of this writer is in a layout that this build does not read (`E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED`), or the record names no writer that this build can read, which refuses every writer;
 - the record does not match what custody retained and names no commit that the writer chain verifies (`E_WRITE_CORE_MISMATCH`).
+
+### Warnings from the write path
+
+The logger that you give to `Warp.open` hears these warnings ([#1107](https://github.com/git-stunts/git-warp/issues/1107)). Without a logger, git-warp prints nothing. The `code` field tells you which warning it is.
+
+| `code` | What happened | What to do |
+| --- | --- | --- |
+| `E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED` | The recovery sweep skipped attempt records in a layout that this build does not read. `count` and `refs` name them. | Find the layout version of each ref: call `reconcile` with its attempt id, as the writer of that attempt. The error message gives the version and the action. For version 1, delete the ref with `git update-ref -d <ref>` in the repository that holds the graph. This abandons the answer of that attempt and cannot be undone; the write may have published. For a newer version, keep the ref and finish the attempt with the build that wrote it. For any other version, keep the ref and report it. |
+| `E_WRITE_CORE_MISMATCH` | The recovery sweep met attempt records that do not match the receipt core that custody retained for them. `count` and `refs` name them. The records are altered or corrupt. | Keep the refs and report the warning. |
+| `E_CONE_STORE_UNAVAILABLE` | `execute` returned an `UnpublishedWriteReceipt` with `cause` `write-basis-unavailable` or `write-premise-unavailable`. `error` gives the store failure behind it. | Correct the failure that `error` names, for example a held Git lock. Then submit the intent again. |
+
+A `Warp` gives each of the two sweep warnings at most once. One warning names at most 64 refs, because a sweep reads a bounded page. If the clone holds more, a later `Warp` names others. The `E_CONE_STORE_UNAVAILABLE` warning comes with each write that meets the failure.
 
 ## Failure model: process termination, not power loss
 
@@ -441,7 +478,7 @@ A failed Optic read gives the cause of a cone obstruction and no storage instruc
   - The patch is available, but it does not match the evidence that the lane recorded for the evicted value. Fetching the same patch does not change the result, and a retry gives the same obstruction. Keep the writer refs and the last published lane head, and report the lane and the read so the cause can be diagnosed.
 - **`cone_writer_diverged`:** a writer chain no longer extends what this clone folded. Delete the clone-local cone head ref of the lane so that the lane folds again from the writer chains. Keep the writer refs. Close every open `Warp` handle on the repository, reopen it, and then retry. A retry on an open handle can reuse the cached fold and repeat the obstruction. Follow [Prepare a bounded basis](#prepare-a-bounded-basis) and keep the refs inside the [Git GC maintenance envelope](#git-gc-maintenance-envelope).
 
-The read receipt does not name the writer, commit, dot, or patch of the obstruction ([#1520](https://github.com/git-stunts/git-warp/issues/1520)).
+The read receipt does not name the writer, commit, dot, or patch of the obstruction. For each obstructed read, the logger given to the `Warp` gets one record at warn level with the message `A read was obstructed` ([#1520](https://github.com/git-stunts/git-warp/issues/1520)). Its `cause` is the cause on the receipt, and its `detail` names the instance: for example the writer id and commit ids, or the dot and the patch. The record also names the graph, observer, purpose, and question. A host that sends its logs off the machine sends these identifiers too. If no logger is configured, the detail is not recorded.
 
 ### A removed element is alive again after sync
 

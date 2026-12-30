@@ -19,6 +19,7 @@ import {
   NODE_LIFECYCLE_RECEIPT_PATH,
   nodeLifecycleShardPath,
 } from '../../src/domain/services/index/NodeLifecycleShardReader.ts';
+import CheckpointTailAdmissionBinding from '../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
 import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
@@ -30,6 +31,7 @@ import type NodeOpticReadResult from '../../src/domain/services/optic/NodeOpticR
 import OpticAperturePosture from '../../src/domain/services/optic/OpticAperturePosture.ts';
 import OpticBasisPosture from '../../src/domain/services/optic/OpticBasisPosture.ts';
 import OpticCoordinatePosture from '../../src/domain/services/optic/OpticCoordinatePosture.ts';
+import ReferenceAdmissionPolicy from '../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../src/domain/services/state/checkpointHelpers.ts';
 import { projectState } from '../../src/domain/services/state/StateSerializer.ts';
 import type WarpState from '../../src/domain/services/state/WarpState.ts';
@@ -345,6 +347,8 @@ class HarnessSource extends CheckpointTailOpticSource {
       propertyRoot: options.roots.propertyRoot,
       ownedReferences: SavedOwnedReferenceMark.NONE,
     });
+    // A source binds its admission when it is built, as a production source does (#1324).
+    CheckpointTailAdmissionBinding.bind(this, ReferenceAdmissionPolicy.CURRENT);
   }
 
   discoverWriters(): Promise<string[]> {

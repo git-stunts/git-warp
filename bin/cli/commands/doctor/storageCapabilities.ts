@@ -28,7 +28,7 @@ export async function createDoctorContext(
   policy: DoctorPolicy,
   suppliedStorage?: CliStorageBinding,
 ): Promise<DoctorContext> {
-  const { persistence, runtimeStorage, hookPaths } =
+  const { persistence, runtimeStorage, hookPaths, packs } =
     suppliedStorage ?? await createPersistence(options.repo);
   const graphName = await resolveGraphName(persistence, options.lane);
   const storage = await resolveStorageCapabilities(runtimeStorage, graphName);
@@ -41,6 +41,7 @@ export async function createDoctorContext(
     policy,
     repoPath: options.repo,
     hookPaths,
+    packs: packs ?? null,
   };
 }
 

@@ -35,11 +35,13 @@ import ConeWritePremiseRecord from '../../../../../src/domain/services/cone/Cone
 import ConeWriterPosition from '../../../../../src/domain/services/cone/ConeWriterPosition.ts';
 import StoredConeBasis from '../../../../../src/domain/services/cone/StoredConeBasis.ts';
 import { EventId } from '../../../../../src/domain/utils/EventId.ts';
+import { isTransientRetriedGitFailure } from '../../../../../src/infrastructure/adapters/GitTransientFailure.ts';
 import NodeCryptoAdapter from '../../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 import { createPatchBuilderMockPersistence, RecordingPatchJournal } from '../PatchBuilderTestHarness.ts';
 import coneBasisFixture from '../../../../helpers/coneBasisFixture.ts';
+import CapturingLogger from '../../../../helpers/CapturingLogger.ts';
 
 const GRAPH = 'g';
 const GRANT = new WarpWriteGrant({ authority: 'a', budget: { records: 9, bytes: 9999, work: 9 } });
@@ -69,7 +71,7 @@ function builder(options: { readonly journaled: boolean } = { journaled: true })
   });
 }
 
-function lowering(fields: { readonly premise?: Premise; readonly patch?: PatchBuilder; readonly openPatch?: () => Promise<PatchBuilder> }): ConeWriteLowering {
+function lowering(fields: { readonly premise?: Premise; readonly patch?: PatchBuilder; readonly openPatch?: () => Promise<PatchBuilder>; readonly logger?: CapturingLogger }): ConeWriteLowering {
   const patch = fields.patch ?? builder();
   return new ConeWriteLowering({
     graph: GRAPH,
@@ -77,8 +79,15 @@ function lowering(fields: { readonly premise?: Premise; readonly patch?: PatchBu
     content: new ContentStagingAuthority(),
     crypto: new NodeCryptoAdapter(),
     writers: new WriterFrontierLimit(WARP_WRITER_LIMIT),
+    transientHostFailure: isTransientRetriedGitFailure,
     openPatch: fields.openPatch ?? (async () => await Promise.resolve(patch)),
+    ...(fields.logger === undefined ? {} : { logger: fields.logger }),
   });
+}
+
+/** What a lowering rejects with, or null when it does not. */
+async function rejectionOf(run: ConeWriteLowering): Promise<Error | null> {
+  return await run.lower(request).then(() => null, (error: Error) => error);
 }
 
 /** A builder whose premise read fails with `failure`. */
@@ -134,6 +143,25 @@ describe('ConeWriteLowering', () => {
     expect(causeOf(lowered)).toBe('write-premise-unavailable');
   });
 
+  it('tells the logger which store failure is behind an unavailable basis or premise, which the receipt does not carry (#1107)', async () => {
+    const logger = new CapturingLogger();
+    await lowering({ logger, premise: async () => await Promise.reject(unavailable()) }).lower(request);
+    await lowering({ logger, patch: failingPremiseRead(unavailable()) }).lower(request);
+
+    const failure = { graph: GRAPH, writer: 'alice', code: 'E_CONE_STORE_UNAVAILABLE', error: expect.stringContaining('could not read a blob: EIO: i/o error') };
+    expect(logger.heard).toEqual([
+      { level: 'warn', message: expect.stringContaining('did not publish'), fields: { ...failure, cause: 'write-basis-unavailable' } },
+      { level: 'warn', message: expect.stringContaining('did not publish'), fields: { ...failure, cause: 'write-premise-unavailable' } },
+    ]);
+  });
+
+  it('tells the logger nothing about an expected refusal, whose receipt already carries its cause (#1107)', async () => {
+    const logger = new CapturingLogger();
+    await lowering({ logger, patch: failingPremiseRead(new WarpError('attached data', 'E_PATCH_DELETE_WITH_DATA')) }).lower(request);
+
+    expect(logger.heard).toEqual([]);
+  });
+
   it('rejects defects, broken invariants and corruption met while reading the premise records', async () => {
     const failures = [
       new Error('untyped host failure'),
@@ -166,6 +194,26 @@ describe('ConeWriteLowering', () => {
       const rejected = await lowering({ patch: failingPremiseRead(failure) }).lower(request).then(() => null, (error: Error) => error);
       expect(rejected).toMatchObject({ code: 'E_WRITE_HISTORY_CORRUPT', cause: failure });
     }
+  });
+
+  it('names corrupt patch history met while fixing the basis or opening the patch (#1111)', async () => {
+    const failure = new SyncError('patch history is broken', { code: 'E_SYNC_PATCH_HISTORY' });
+    const failing = async (): Promise<never> => await Promise.reject(failure);
+
+    for (const run of [lowering({ premise: failing }), lowering({ openPatch: failing })]) {
+      expect(await rejectionOf(run)).toMatchObject({ code: 'E_WRITE_HISTORY_CORRUPT', cause: failure });
+    }
+  });
+
+  it('names a host failure a retry can clear, at each step before anything is reserved (#1111)', async () => {
+    const failure = new PersistenceError('Ref I/O error', PersistenceError.E_REF_IO);
+    const failing = async (): Promise<never> => await Promise.reject(failure);
+
+    for (const run of [lowering({ premise: failing }), lowering({ openPatch: failing })]) {
+      expect(await rejectionOf(run)).toMatchObject({ code: 'E_WRITE_HISTORY_UNAVAILABLE', cause: failure, context: { operation: 'open its basis' } });
+    }
+    expect(await rejectionOf(lowering({ patch: failingPremiseRead(failure) })))
+      .toMatchObject({ code: 'E_WRITE_HISTORY_UNAVAILABLE', cause: failure, context: { operation: 'read its premise' } });
   });
 
   it('keeps the missing-basis refusal for a writer with no history to observe', async () => {

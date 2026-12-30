@@ -12,6 +12,7 @@ import { CODES } from './codes.ts';
 import {
   checkMaterializationCache,
 } from './checksMaterializationCache.ts';
+import { checkPackCount } from './checksPackCount.ts';
 import {
   createDoctorContext,
 } from './storageCapabilities.ts';
@@ -116,12 +117,11 @@ async function executeCheck(check: { id: string; fn: (ctx: DoctorContext) => Pro
 async function runChecks(ctx: DoctorContext, startMs: number): Promise<{ findings: DoctorFinding[]; checksRun: number }> {
   const findings: DoctorFinding[] = [];
   let checksRun = 0;
-  const checks = ctx.materializationCacheDiagnostics === null
-    ? ALL_CHECKS
-    : [...ALL_CHECKS, {
-        id: 'materialization-cache',
-        fn: checkMaterializationCache,
-      }];
+  const checks = [
+    ...ALL_CHECKS,
+    ...(ctx.packs === null ? [] : [{ id: 'pack-count', fn: checkPackCount }]),
+    ...(ctx.materializationCacheDiagnostics === null ? [] : [{ id: 'materialization-cache', fn: checkMaterializationCache }]),
+  ];
 
   for (const check of checks) {
     const elapsed = Date.now() - startMs;
