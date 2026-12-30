@@ -574,7 +574,7 @@ says where each check runs.
   tests and runs only the unit tests that name a changed document
   (`scripts/ci/CiTestPlan.ts`). Each of those jobs makes that plan itself, so
   none waits for the `changes` job. Pushes to `main`, tags, and merge-queue runs
-  always run every job. The seven `coverage-shard` jobs run the unit suite
+  always run every job. The eight `coverage-shard` jobs run the unit suite
   once per change, and `coverage-threshold` merges their reports. PR jobs
   measure the pull request head. Merge-queue jobs measure the queue head.
   A docs-only PR runs its selected units in `test-docs-units`. A document

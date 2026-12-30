@@ -179,58 +179,30 @@ compute_deps_hash() {
   { for file in "${files[@]}"; do printf '%s\0' "$file"; cat "$context/$file"; done; } | sha256_stream
 }
 
-ensure_deps_image() {
-  local image=$1 hash=$2
-  docker image inspect "$image" >/dev/null 2>&1 && return 0
-  local lock_dir="${TMPDIR:-/tmp}/git-warp-deps-${hash}.lock" waited=0 owner_pid
-  while ! mkdir "$lock_dir" 2>/dev/null; do
-    if [[ -f "$lock_dir/pid" ]]; then
-      owner_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
-      if [[ -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
-        rm -rf "$lock_dir" 2>/dev/null || true
-        continue
-      fi
-    fi
-    ((waited += 1))
-    if [[ "$waited" -ge 600 ]]; then
-      echo "Timed out waiting for dependency image lock: $lock_dir" >&2
-      exit 1
-    fi
-    sleep 1
+# Copies the files that decide the installed dependencies, and no other file, to a new directory.
+write_deps_context() {
+  local target=$1 file
+  mkdir -p "$target"
+  for file in "${DEPS_FILES[@]}"; do
+    if [[ -f "$context/$file" ]]; then mkdir -p "$target/$(dirname "$file")"; cp "$context/$file" "$target/$file"; fi
   done
-  deps_lock="$lock_dir"
-  printf '%s\n' "$$" > "$deps_lock/pid" 2>/dev/null || true
-  if ! docker image inspect "$image" >/dev/null 2>&1; then
-    local deps_ctx="$scratch/deps-context" file
-    mkdir -p "$deps_ctx"
-    for file in "${DEPS_FILES[@]}"; do
-      if [[ -f "$context/$file" ]]; then mkdir -p "$deps_ctx/$(dirname "$file")"; cp "$context/$file" "$deps_ctx/$file"; fi
-    done
-    if [[ -d "$context/patches" ]]; then mkdir -p "$deps_ctx/patches"; cp -R "$context/patches/." "$deps_ctx/patches/"; fi
-    docker build --target deps --file "$deps_ctx/docker/Dockerfile.node22-slim" --tag "$image" "$deps_ctx" >/dev/null
-  fi
-  rm -rf "$deps_lock" 2>/dev/null || true
-  deps_lock=''
+  if [[ -d "$context/patches" ]]; then mkdir -p "$target/patches"; cp -R "$context/patches/." "$target/patches/"; fi
 }
 
-if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
-  compose=(docker compose --progress plain --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
-  # CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
-  compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
-  if [[ "${GIT_WARP_DOCKER_GHA_CACHE_WRITE:-0}" == 1 ]]; then
-    compose+=(--file "$ROOT/docker/docker-compose.gha-cache-write.yml")
-  fi
-  orchestration_started=1
-  # `run --build` hides the build steps; a separate build prints each step, CACHED or not (#1227).
-  "${compose[@]}" build test
-  "${compose[@]}" run --detach --no-deps --name "$container" test sleep infinity >/dev/null
-  created=1
-else
-  deps_hash=$(compute_deps_hash)
-  deps_image="git-warp-deps:${deps_hash:0:16}"
-  ensure_deps_image "$deps_image" "${deps_hash:0:16}"
-  docker run --detach --init --name "$container" -e GIT_STUNTS_DOCKER=1 "$deps_image" sleep infinity >/dev/null
-  created=1
+# Does the steps of the `deps` stage of docker/Dockerfile.node22-slim in the container.
+install_dependencies() {
+  write_deps_context "$scratch/deps-context"
+  tar -C "$scratch/deps-context" -cf - . | docker exec -i "$container" tar --no-same-owner -C /app -xf -
+  docker exec -i "$container" sh -euf -s <<'EOF_DEPS'
+    npm ci
+    npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund
+    rm -rf /app/scripts /app/patches /app/package.json /app/package-lock.json
+    rm -f /app/test/fixtures/v20-reader/package.json /app/test/fixtures/v20-reader/package-lock.json
+EOF_DEPS
+}
+
+# Does the steps of the `test` stage of docker/Dockerfile.node22-slim in the container.
+install_source() {
   COPYFILE_DISABLE=1 tar -C "$context" --exclude=node_modules -cf - . 2>/dev/null \
     | docker exec -i "$container" tar --no-same-owner --warning=no-unknown-keyword -C /app -xf -
   docker exec -i "$container" sh -euf -s <<'EOF'
@@ -258,6 +230,66 @@ else
     fi
     rm -f "$found"
 EOF
+}
+
+ensure_deps_image() {
+  local image=$1 hash=$2
+  docker image inspect "$image" >/dev/null 2>&1 && return 0
+  local lock_dir="${TMPDIR:-/tmp}/git-warp-deps-${hash}.lock" waited=0 owner_pid
+  while ! mkdir "$lock_dir" 2>/dev/null; do
+    if [[ -f "$lock_dir/pid" ]]; then
+      owner_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
+      if [[ -n "$owner_pid" ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
+        rm -rf "$lock_dir" 2>/dev/null || true
+        continue
+      fi
+    fi
+    ((waited += 1))
+    if [[ "$waited" -ge 600 ]]; then
+      echo "Timed out waiting for dependency image lock: $lock_dir" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  deps_lock="$lock_dir"
+  printf '%s\n' "$$" > "$deps_lock/pid" 2>/dev/null || true
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    local deps_ctx="$scratch/deps-context"
+    write_deps_context "$deps_ctx"
+    docker build --target deps --file "$deps_ctx/docker/Dockerfile.node22-slim" --tag "$image" "$deps_ctx" >/dev/null
+  fi
+  rm -rf "$deps_lock" 2>/dev/null || true
+  deps_lock=''
+}
+
+if [[ "${GIT_WARP_DOCKER_GHA_CACHE:-0}" == 1 ]]; then
+  compose=(docker compose --progress plain --project-name "$project" --file "$ROOT/docker/docker-compose.yml")
+  # CI sets this after configuring Buildx and the Actions cache runtime; see the override file.
+  compose+=(--file "$ROOT/docker/docker-compose.gha-cache.yml")
+  if [[ "${GIT_WARP_DOCKER_GHA_CACHE_WRITE:-0}" == 1 ]]; then
+    compose+=(--file "$ROOT/docker/docker-compose.gha-cache-write.yml")
+  fi
+  # A job that starts one container has no use for a test image: it installs the dependencies and
+  # builds in the container, and saves the time that Docker takes to pack them into image layers.
+  if [[ "${GIT_WARP_DOCKER_SINGLE_RUN:-0}" == 1 ]]; then
+    compose+=(--file "$ROOT/docker/docker-compose.system-stage.yml")
+  fi
+  orchestration_started=1
+  # `run --build` hides the build steps; a separate build prints each step, CACHED or not (#1227).
+  "${compose[@]}" build test
+  "${compose[@]}" run --detach --no-deps --name "$container" test sleep infinity >/dev/null
+  created=1
+  if [[ "${GIT_WARP_DOCKER_SINGLE_RUN:-0}" == 1 ]]; then
+    install_dependencies
+    install_source
+  fi
+else
+  deps_hash=$(compute_deps_hash)
+  deps_image="git-warp-deps:${deps_hash:0:16}"
+  ensure_deps_image "$deps_image" "${deps_hash:0:16}"
+  docker run --detach --init --name "$container" -e GIT_STUNTS_DOCKER=1 "$deps_image" sleep infinity >/dev/null
+  created=1
+  install_source
 fi
 if [[ "$source_history" == 1 ]]; then
   # Copy source refs only; graph-data refs and host Git configuration never enter the image.

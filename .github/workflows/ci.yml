@@ -200,7 +200,13 @@ jobs:
       - name: 'Gate 4p: Exact committed-tree machine-path hygiene'
         run: node scripts/check-machine-local-paths.ts --tree "$GITHUB_SHA"
 
-  # Docker jobs note: each Buildx setup step in this file has `cleanup: false`.
+  # Docker jobs note: a job that starts one test container sets
+  # GIT_WARP_DOCKER_SINGLE_RUN. It builds only the system tools as an image and
+  # installs the dependencies and the source in the container, because Docker
+  # takes 20 to 40 s to pack them into layers (#1662). type-firewall-docker
+  # starts three containers, so it builds the full test image once.
+  #
+  # Each Buildx setup step in this file has `cleanup: false`.
   # The default post step removes the builder with `docker buildx rm`, which
   # took 10 to 13 s per job. GitHub deletes a hosted runner when its job ends,
   # so there is nothing to clean. Turn the cleanup on again for any job that
@@ -321,6 +327,7 @@ jobs:
         shard: [1, 2, 3, 4]
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_SINGLE_RUN: '1'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -356,6 +363,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_SINGLE_RUN: '1'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -383,6 +391,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_SINGLE_RUN: '1'
       UNIT_TESTS: ${{ needs.changes.outputs.unit_tests }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -456,10 +465,10 @@ jobs:
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         run: docker compose -f docker/docker-compose.test.yml run --rm test-deno
 
-  # The one unit-suite run: every unit test, with coverage, in 7 shards of three
+  # The one unit-suite run: every unit test, with coverage, in 8 shards of three
   # instrumented workers each. A shard has the 4 CPUs of its runner to itself;
   # the bound of one worker (#882, #939) is for a full run in a small container.
-  # Each shard writes a Vitest blob report; coverage-threshold merges the 7
+  # Each shard writes a Vitest blob report; coverage-threshold merges the 8
   # reports, refuses an incomplete shard or file set, and applies the threshold
   # to the merged report (#1327). The shards are planned from measured file durations
   # (scripts/test-shards/CoverageTestWeights.ts), so they take about the same
@@ -469,9 +478,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
+      GIT_WARP_DOCKER_SINGLE_RUN: '1'
     steps:
       # Measure the pull request head itself, not refs/pull/N/merge: the artifact is named
       # for the head, and coverage:touched maps the head's diff onto it (#1297).
@@ -492,15 +502,15 @@ jobs:
       - name: Expose the Actions cache to Docker builds
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 7'
+      - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 8'
         if: ${{ steps.plan.outputs.mode != 'docs' }}
-        run: npm run test:coverage:shard -- ${{ matrix.shard }}/7
+        run: npm run test:coverage:shard -- ${{ matrix.shard }}/8
       - name: Hand the shard report to coverage-threshold
         if: ${{ steps.plan.outputs.mode != 'docs' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}
-          path: coverage-shards/blob-${{ matrix.shard }}-7.json
+          path: coverage-shards/blob-${{ matrix.shard }}-8.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -546,7 +556,7 @@ jobs:
           path: coverage-shards
           merge-multiple: true
       - name: 'Gate 9: Merge the coverage shards and apply the V18 optic coverage threshold'
-        run: npm run test:coverage:merge -- 7 --installed-dependencies
+        run: npm run test:coverage:merge -- 8 --installed-dependencies
       # The commands refuse an artifact whose measured commit is not the requested head.
       - name: Validate the merged report and record its measured commit
         env:

@@ -583,10 +583,11 @@ The goal is less than 5 minutes from the start of a run to its last required che
 
 - No test job waits for the `changes` job. Each test job runs `.github/actions/plan-ci-tests` first and leaves out its work when the change is docs-only. A failed plan fails the job. `test-node (22)` and `coverage-threshold` read the plan of `changes`.
 - The coverage and integration shards are planned from measured file times. [Coverage runs and threshold updates](coverage.md#measure-the-test-weights-again) tells how to measure again.
+- A job that starts one test container builds only the system tools as an image. It installs the dependencies and the source in the container, because Docker takes longer to pack them into image layers.
 - `coverage-threshold` merges the reports without the test image, because it runs no test.
 - `npm run build` emits the JavaScript and the declarations at the same time. The declaration pass checks the types.
 
-The account runs at most 20 hosted jobs at the same time, and all runs of all its repositories share them. One full CI run starts 18 jobs. So a second run at the same time waits for runners, and its time includes that wait. When you measure a run, report the wait of each job, which is the time from its creation to its start.
+The account runs at most 20 hosted jobs at the same time, and all runs of all its repositories share them. One full CI run starts 18 jobs at once. So a second run at the same time waits for runners, and its time includes that wait. When you measure a run, report the wait of each job, which is the time from its creation to its start.
 
 ## Superseded CI runs
 

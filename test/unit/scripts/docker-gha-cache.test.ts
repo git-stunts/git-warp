@@ -70,6 +70,32 @@ describe('Docker test image layer cache', () => {
     }
   });
 
+  // Oracle: git-stunts/git-warp#1662, CI run 52802256970. When package.json changed, Docker took 20 s to
+  // pack node_modules into a layer and 4 to 10 s to unpack the image, in each of 12 jobs. A job that starts
+  // one container needs no image of its tree, so it does the steps of the later stages in the container.
+  it('installs the dependencies in the container of a job that starts only one', () => {
+    const jobs = repositoryText(CI_WORKFLOW).split(/^ {2}(?=[a-z0-9-]+:\n)/mu)
+      .filter((job) => job.includes("GIT_WARP_DOCKER_GHA_CACHE: '1'"));
+    const singleRun = jobs.filter((job) => job.includes("      GIT_WARP_DOCKER_SINGLE_RUN: '1'\n")).map((job) => job.slice(0, job.indexOf(':')));
+    const runner = repositoryText('scripts/RunDockerTestContainer.sh');
+    const override = repositoryText('docker/docker-compose.system-stage.yml');
+    const dockerfile = repositoryText('docker/Dockerfile.node22-slim');
+
+    // type-firewall-docker starts three containers from one image, and it writes the layer cache.
+    expect(jobs.length - singleRun.length).toBe(1);
+    expect(singleRun).toEqual(['test-integration', 'test-attachment-bats', 'test-docs-units', 'coverage-shard']);
+    expect(runner).toContain('compose+=(--file "$ROOT/docker/docker-compose.system-stage.yml")');
+    expect(runner).toMatch(/\n {4}install_dependencies\n {4}install_source\n/u);
+    expect(override).toMatch(/\n {6}target: system\n/u);
+    expect(dockerfile).toContain('\nFROM node:22-slim AS system\n');
+    expect(dockerfile).toContain('\nFROM system AS deps\n');
+    // Both routes install the same dependencies, in the same order, before the source arrives.
+    for (const command of ['npm ci', 'npm --prefix test/fixtures/v20-reader ci --ignore-scripts --no-audit --no-fund']) {
+      expect(dockerfile).toContain(`\nRUN ${command}\n`);
+      expect(runner).toContain(`\n    ${command}\n`);
+    }
+  });
+
   // Oracle: the last 30 pull_request runs of CI on 2026-12-22. The post step of
   // `docker/setup-buildx-action` took 10 to 13 s on average in each of the 10 Docker jobs. It
   // runs `docker buildx rm`, which stops the BuildKit container (8.8 s in job test-convergence

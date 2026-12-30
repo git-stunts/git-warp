@@ -1,0 +1,7 @@
+# CI-only override for docker/docker-compose.yml: builds the system tools without the dependencies.
+# scripts/RunDockerTestContainer.sh adds this file when GIT_WARP_DOCKER_SINGLE_RUN=1 and then
+# installs the dependencies and the source in the started container.
+services:
+  test:
+    build:
+      target: system
