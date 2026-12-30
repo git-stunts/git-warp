@@ -124,6 +124,31 @@ describe('findJsDocTypeHits', () => {
     expect(hits(`/** @type ${type} */`, 'export const x = 1;')).toEqual(expected);
   });
 
+  // The parser recovers from the error in each of these and takes the closing brace.
+  it.each([
+    '(x: ...any) => string',
+    '(any=|number)',
+    '(...any|string)',
+    '(any, string)',
+    '(x: a is any) => string',
+    'any.',
+    '<any>',
+  ])('reports the wildcard in the malformed type {%s}', (type) => {
+    expect(hits(`/** @type {${type}} */`, 'export const x = 1;')).toEqual(['1 jsdocAny']);
+  });
+
+  it.each([
+    '(any: string) => void',
+    '(...any) => string',
+    '{any: string}',
+    'any is string',
+    'typeof any',
+    'Object.any',
+    "'any'",
+  ])('ignores any as a name or a string in the valid type {%s}', (type) => {
+    expect(hits(`/** @type {${type}} */`, 'export const x = 1;')).toEqual([]);
+  });
+
   it('scans a malformed type up to the last token of its comment', () => {
     expect(hits('/** @type {a:**/', 'export const x = 1;')).toEqual(['1 jsdocEmbeddedStar']);
   });

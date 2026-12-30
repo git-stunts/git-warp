@@ -52,14 +52,26 @@ function ruleFor(node: ts.Node): JsDocTypeRule | null {
   return isBareStar(node) ? 'jsdocBareStar' : 'jsdocEmbeddedStar';
 }
 
-/** True when the parser gave up before the closing brace, as in `{a: any}` or `{string, any}`. */
-function isMalformed(expression: ts.JSDocTypeExpression, text: string): boolean {
-  return text.startsWith('{', expression.pos) && !text.slice(expression.type.end, expression.end).includes('}');
+/** True when the parser reported an error in the syntax, also one that it recovered from. */
+function hasSyntaxError(syntax: ts.Node): boolean {
+  let found = false;
+  visitSyntax(syntax, (node) => {
+    found ||= (node.flags & ts.NodeFlags.ThisNodeHasError) !== 0;
+  });
+  return found;
 }
 
 /**
- * Reports the wildcard tokens of a malformed type up to its closing brace. The parser drops the
- * rest of such a type, and a wildcard that it drops must not pass.
+ * True for a type in braces that is not valid. The parser drops the rest of the type, as in
+ * `{a: any}`, or it recovers and takes the closing brace, as in `{(any, string)}`.
+ */
+function isMalformed(expression: ts.JSDocTypeExpression, text: string): boolean {
+  return text.startsWith('{', expression.pos) && hasSyntaxError(expression);
+}
+
+/**
+ * Reports the wildcard tokens of a malformed type up to its closing brace. The parser drops a
+ * part of such a type or reads it as a name, and a wildcard in that part must not pass.
  */
 function scanMalformedType(text: string, open: number, report: (rule: JsDocTypeRule, position: number) => void): void {
   const end = text.lastIndexOf('*/');
