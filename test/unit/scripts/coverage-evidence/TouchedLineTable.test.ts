@@ -59,6 +59,12 @@ describe('TouchedLineTable', () => {
     expect(rows[0]?.complete).toBe(true);
   });
 
+  it('names the files with an uncovered touched line or branch', () => {
+    const table = TouchedLineTable.from(TOUCHED, CloverReport.fromXml(CLOVER, TRACKED_PATHS));
+
+    expect(table.incompleteRows.map((row) => row.path)).toEqual(['src/domain/Value.ts']);
+  });
+
   it('lists touched files that the coverage report does not include', () => {
     expect(TouchedLineTable.from(TOUCHED, CloverReport.fromXml(CLOVER, TRACKED_PATHS)).outsideReport)
       .toEqual(['CHANGELOG.md', 'src/ports/ClockPort.ts']);

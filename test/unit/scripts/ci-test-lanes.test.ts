@@ -87,7 +87,7 @@ describe('CI Node test lanes', () => {
   });
 
   it('runs the unit suite once, in the coverage shards', () => {
-    expect(WORKFLOW).toContain('run: npm run test:coverage:shard -- ${{ matrix.shard }}/4');
+    expect(WORKFLOW).toContain('run: npm run test:coverage:shard -- ${{ matrix.shard }}/6');
     expect(WORKFLOW).not.toContain('run: npm run test:coverage:ci');
     expect(WORKFLOW).not.toContain('run: npm run test:node22:ci');
     expect(WORKFLOW).not.toContain('run: npm run test:local');
@@ -99,17 +99,17 @@ describe('CI Node test lanes', () => {
     const shards = jobSection('coverage-shard');
     const merge = jobSection('coverage-threshold');
 
-    expect(shards).toContain('shard: [1, 2, 3, 4]\n');
+    expect(shards).toContain('shard: [1, 2, 3, 4, 5, 6]\n');
     expect(shards).toContain('fail-fast: false');
     expect(shards).toContain('name: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}');
-    expect(shards).toContain('path: coverage-shards/blob-${{ matrix.shard }}-4.json');
+    expect(shards).toContain('path: coverage-shards/blob-${{ matrix.shard }}-6.json');
     expect(shards).toContain('ref: ${{ github.event.pull_request.head.sha || github.sha }}');
     expect(merge).toContain('needs: [changes, coverage-shard]');
     expect(merge).toContain("if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}");
     expect(merge).toContain('test "$SHARDS" = success');
     expect(merge).toMatch(/uses: actions\/download-artifact@[0-9a-f]{40}\b/u);
     expect(merge).toContain('pattern: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-*');
-    expect(merge).toContain('run: npm run test:coverage:merge -- 4');
+    expect(merge).toContain('run: npm run test:coverage:merge -- 6');
     expect(packageJson.scripts['test:coverage:shard']).toContain('node scripts/RunCoverageTests.ts shard');
     expect(packageJson.scripts['test:coverage:merge']).toBe('bash scripts/run-coverage-merge.sh');
   });
@@ -155,6 +155,24 @@ describe('CI Node test lanes', () => {
     expect(upload).toContain('git rev-parse HEAD > coverage/measured-commit.txt');
     expect(upload).toContain('coverage/measured-commit.txt\n');
     expect(upload.indexOf('measured-commit.txt')).toBeLessThan(upload.indexOf('uses: actions/upload-artifact@'));
+  });
+
+  // Oracle: git-stunts/git-warp#1644. The gate reads the report that this job merged, after the
+  // check of its commit, and a change without coverage publishes no report.
+  it('gates the touched lines of a pull request and of a merge-queue run on the merged report', () => {
+    const job = jobSection('coverage-threshold');
+    const gate = job.split(/\n {6}- /u).filter((step) => step.includes('CheckTouchedLineCoverage.ts')).join('\n');
+
+    expect(gate).toContain("if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}\n");
+    expect(gate).toContain('        shell: bash\n');
+    expect(gate).toContain("BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}\n");
+    expect(gate).toContain('HEAD: ${{ github.event.pull_request.head.sha || github.sha }}\n');
+    expect(gate).toContain('--base "$BASE" --head "$HEAD" --clover coverage/clover.xml | tee -a "$GITHUB_STEP_SUMMARY"');
+    expect(gate).not.toContain('continue-on-error');
+    expect(job).toContain('fetch-depth: 0\n');
+    const position = job.indexOf('CheckTouchedLineCoverage.ts');
+    expect(position).toBeGreaterThan(job.indexOf('git rev-parse HEAD > coverage/measured-commit.txt'));
+    expect(position).toBeLessThan(job.indexOf('uses: actions/upload-artifact@'));
   });
 
   // Oracle: git-stunts/git-warp#1297 review finding F-2. A rerun of coverage-threshold must

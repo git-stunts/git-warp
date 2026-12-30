@@ -25,11 +25,22 @@
 # both cache inputs are off when `runner.environment` is not `github-hosted`.
 # `package-manager-cache` must be off too: `package.json` names npm in
 # `packageManager`, which turns on the cache when `cache` is empty.
+#
+# When it runs: each push to main, each merge-queue run, by hand, and a pull request only when
+# it changes a path below: the code that talks to Git and the file system, the verifier, or the
+# locked dependencies. It is not a required check. See "Where each check runs" in
+# docs/operations/README.md (#1644).
 name: Cross-Platform Admission Gate (#1132)
 
 on:
   pull_request:
     branches: [main]
+    paths:
+      - '.github/workflows/cross-platform-admission.yml'
+      - 'package-lock.json'
+      - 'scripts/ci/VerifyCrossPlatformAdmission1132.mjs'
+      - 'src/infrastructure/adapters/**'
+      - 'tsconfig.maintainer.json'
   push:
     branches: [main]
   merge_group:
