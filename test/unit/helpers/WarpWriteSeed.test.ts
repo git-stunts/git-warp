@@ -15,6 +15,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   await disposeWarpFixtures();
   await rm(scratch, { recursive: true, force: true });
 });
@@ -26,8 +27,10 @@ describe('Warp write repository seeds', () => {
     vi.stubEnv('GIT_CONFIG_COUNT', '1');
     vi.stubEnv('GIT_CONFIG_KEY_0', 'core.bare');
     vi.stubEnv('GIT_CONFIG_VALUE_0', undefined);
+    const stderr = vi.spyOn(process.stderr, 'write');
 
     await expect(seed.copy()).rejects.toThrow('missing config value GIT_CONFIG_VALUE_0');
+    expect(stderr).not.toHaveBeenCalled();
     expect(await readdir(scratch)).toEqual([]);
     await seed.dispose();
   });

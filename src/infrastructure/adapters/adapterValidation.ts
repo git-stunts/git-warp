@@ -127,6 +127,20 @@ export function validateLimit(limit: number): void {
   assertLimitRange(limit);
 }
 
+/**
+ * Admits the optional bound of a ref listing: absent or 0 means no bound.
+ * An untyped caller can pass null or a string, so every other value is validated.
+ * @returns The bound, or null when the listing has none
+ * @throws {AdapterValidationError} If a supplied nonzero limit is invalid
+ */
+export function admitListingLimit(limit: number | undefined): number | null {
+  if (limit === undefined || limit === 0) {
+    return null;
+  }
+  validateLimit(limit);
+  return limit;
+}
+
 function assertConfigKeyType(key: string): void {
   if (typeof key !== 'string' || key.length === 0) {
     throw new AdapterValidationError('Config key must be a non-empty string');

@@ -170,7 +170,7 @@
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
     "typecheck:consumer": "tsc --noEmit -p test/type-check/tsconfig.json",
     "typecheck:policy": "node scripts/ts-policy-check.ts",
-    "typecheck:surface": "npm run build --silent && node scripts/check-dts-surface.ts",
+    "typecheck:surface": "npm run build --silent && node scripts/check-dts-surface.ts && node scripts/type-policy/CheckGeneratedDeclarations.ts",
     "ratchet:snapshot": "bash scripts/run-in-docker.sh --snapshot -- sh -c 'node scripts/ratchet-snapshot.ts \"$@\"' --",
     "ratchet:delta": "node scripts/ratchet-delta.ts",
     "test:attachment-memory": "bash scripts/RunAttachmentMemoryWitness.sh",

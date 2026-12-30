@@ -31,7 +31,8 @@ export default class GitCasSyncReplayProtectionAdapter implements SyncReplayProt
   constructor(options: {
     readonly cas: GitCasSyncReplayFacade;
     readonly graphName: string;
-    readonly wallClockMs?: () => number;
+    /** The same time that the git-cas store expires markers on. */
+    readonly wallClockMs: () => number;
   }) {
     const replaySet = options.cas.expiringSets.open({
       namespace: REPLAY_NAMESPACE,
@@ -39,7 +40,7 @@ export default class GitCasSyncReplayProtectionAdapter implements SyncReplayProt
     // Mark an eager open failure handled until a reserve or sweep caller awaits it.
     replaySet.catch(() => {});
     this._set = replaySet;
-    this._wallClockMs = options.wallClockMs ?? Date.now;
+    this._wallClockMs = options.wallClockMs;
     this._graphName = options.graphName;
   }
 
