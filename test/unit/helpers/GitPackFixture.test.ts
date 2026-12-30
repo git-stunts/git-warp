@@ -38,10 +38,11 @@ describe('GitPackFixture', () => {
   it('lists every object of a repository, and shows a lost object as missing', async () => {
     const path = await repository();
     writePacks(path, 1);
-    const [commit, tree, blob] = ['fixture-0', 'fixture-0^{tree}', 'fixture-0:fixture.txt'].map((name) => git(path, ['rev-parse', name]));
+    const idOf = (name: string): string => git(path, ['rev-parse', name]);
+    const blob = idOf('fixture-0:fixture.txt');
     const lost = '0'.repeat(40);
 
-    expect(objectIds(path)).toEqual(expect.arrayContaining([commit, tree, blob]));
-    expect(objectContents(path, [blob ?? '', lost])).toBe(`${blob ?? ''} blob 9\nfixture-0\n${lost} missing\n`);
+    expect(objectIds(path)).toEqual(expect.arrayContaining([idOf('fixture-0'), idOf('fixture-0^{tree}'), blob]));
+    expect(objectContents(path, [blob, lost])).toBe(`${blob} blob 9\nfixture-0\n${lost} missing\n`);
   });
 });

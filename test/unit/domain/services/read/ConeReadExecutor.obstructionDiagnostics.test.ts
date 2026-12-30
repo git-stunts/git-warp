@@ -57,8 +57,9 @@ const OWNED = new ConeOwnedReferenceObstruction(new OwnedReferencePatchObstructi
 }));
 
 // Each kind with the cause and the read hint codes its receipt carries (#1039, #819, #1052).
+const SHARED_DOT = new ConeSharedDotObstruction({ set: 'node', dot: new Dot('alice', 1), elements: ['note:keep', 'note:drop'], patchSha: SHA_A });
 const KINDS: ReadonlyArray<readonly [string, ConeObstruction, string, readonly string[]]> = [
-  ['a shared dot', new ConeSharedDotObstruction({ set: 'node', dot: new Dot('alice', 1), elements: ['note:keep', 'note:drop'], patchSha: SHA_A }), 'cone_shared_dot', []],
+  ['a shared dot', SHARED_DOT, 'cone_shared_dot', []],
   ['contended folds', new ConeContendedObstruction('events', 4), 'cone_contended', ['retry_read']],
   ['an unrecoverable value', RECOVERY, 'cone_recovery', []],
   ['an unavailable historical patch', new HistoricalPatchUnavailableObstruction(RECOVERY), 'E_HISTORICAL_PATCH_UNAVAILABLE', []],
@@ -132,7 +133,7 @@ describe('ConeReadExecutor records the instance detail of an obstruction (#1520)
   });
 
   it('still returns its receipt when no logger is configured', async () => {
-    using acquire = vi.spyOn(ConeLaneBasis.prototype, 'acquireCurrentObservation').mockResolvedValueOnce(KINDS[0]?.[1] ?? OWNED);
+    using acquire = vi.spyOn(ConeLaneBasis.prototype, 'acquireCurrentObservation').mockResolvedValueOnce(SHARED_DOT);
     const executor = new ConeReadExecutor({ graph: 'graph', access: access(), cone: () => Promise.resolve(cone()) });
 
     const receipt = await (await executor.read(REQUEST)).receipt;

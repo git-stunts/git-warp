@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeConcurrency from '../../../../../src/domain/services/cone/ConeConcurrency.ts';
@@ -219,8 +219,9 @@ describe('cone concurrency fold (#1039)', () => {
     const badEvent = codec.encode({ ...good, l: { ...good.l, m: [[[0, 'alice', 'a'.repeat(40), 0], true, 'edit']] } });
     for (const bytes of [new Uint8Array([0x1c, 0x1c]), new Uint8Array(), badEvent]) {
       const record = records.decode(codec.encode({ ...wire, conc: { k: [], l: false, b: bytes } }));
+      assert.instanceOf(record, ConeNodeRecord);
       // A write must not take this damage to a derived record for corrupt patch history (#1111).
-      expect(() => (record instanceof ConeNodeRecord ? record.concurrency.lifecycle : null)).toThrowError(
+      expect(() => record.concurrency.lifecycle).toThrowError(
         expect.objectContaining({ name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT' }),
       );
     }

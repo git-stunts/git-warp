@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { GitRepositoryLockedError } from '@git-stunts/plumbing/errors';
 import { intent } from '../../../advanced.ts';
 import { RetentionStoreOpenError, WarpWriteGrant, WriteHistoryCorruptError, WriteHistoryUnavailableError, type Warp } from '../../../index.ts';
@@ -39,7 +39,9 @@ async function rejectionOf(warp: Warp): Promise<Error | null> {
 describe('execute() rejections a caller identifies from the package root (#1111)', () => {
   it('rejects every retry with WriteHistoryCorruptError when a writer ref names the patch of another writer', async () => {
     const path = await seeded();
-    git(path, ['update-ref', buildWriterRef(GRAPH, 'mallory'), tip(path, 'alice') ?? '']);
+    const foreign = tip(path, 'alice');
+    assert.isNotNull(foreign);
+    git(path, ['update-ref', buildWriterRef(GRAPH, 'mallory'), foreign]);
     const warp = await open(path);
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
