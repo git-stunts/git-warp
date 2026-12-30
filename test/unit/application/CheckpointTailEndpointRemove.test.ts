@@ -35,6 +35,12 @@ async function checkpoint(cwd: string): Promise<void> {
   });
 }
 
+/** Makes the checkpoint of alice's patches as the bounded-basis repair does. */
+async function rebuild(cwd: string): Promise<void> {
+  const tip = execFileSync('git', ['-C', cwd, 'rev-parse', `refs/warp/${JOURNAL_GRAPH}/writers/alice`], { encoding: 'utf8' }).trim();
+  await rebuildCheckpoint(cwd, new Map([['alice', tip]]));
+}
+
 async function expectRefusedAndHidden(cwd: string): Promise<void> {
   await withGitStorageHost(cwd, 'reader', async (host) => {
     await expect(host.worldline().optic().neighborhood('a').read({ direction: 'out' })).rejects.toMatchObject(REFUSAL);
@@ -87,8 +93,7 @@ describe('a bounded neighborhood read after the tail removes an endpoint, on Git
       await write(cwd, 'alice', (patch) => { patch.addNode('a').addNode('b').addNode('c').addEdge('a', 'b', 'rel').addEdge('c', 'a', 'rel'); });
       await write(cwd, 'alice', (patch) => { patch.removeNode('b'); });
       if (producer === 'rebuild') {
-        const tip = execFileSync('git', ['-C', cwd, 'rev-parse', `refs/warp/${JOURNAL_GRAPH}/writers/alice`], { encoding: 'utf8' }).trim();
-        await rebuildCheckpoint(cwd, new Map([['alice', tip]]));
+        await rebuild(cwd);
       } else {
         await checkpoint(cwd);
       }
@@ -100,6 +105,36 @@ describe('a bounded neighborhood read after the tail removes an endpoint, on Git
         expect(await host.worldline().optic().neighborhood('a').read({ direction: 'in' })).toMatchObject({ edges: [{ neighborId: 'c' }] });
         await host.materialize();
         expect(await host.getEdges()).toHaveLength(2);
+      });
+    });
+  });
+
+  it.each(['checkpoint', 'rebuild'] as const)('refuses only the hub and its neighbors when a hub over the limit comes back, after a %s (#1682)', { timeout: 120_000 }, async (producer) => {
+    await inGitRepo('hidden-edge-hub', async (cwd) => {
+      await write(cwd, 'alice', (patch) => {
+        patch.addNode('hub').addNode('a').addNode('b').addEdge('a', 'b', 'rel');
+        for (let far = 0; far < 5; far += 1) {
+          patch.addNode(`far${String(far)}`);
+          for (let label = 0; label < 205; label += 1) { patch.addEdge('hub', `far${String(far)}`, `rel${String(label)}`); }
+        }
+      });
+      await write(cwd, 'alice', (patch) => { patch.removeNode('hub'); });
+      await (producer === 'rebuild' ? rebuild(cwd) : checkpoint(cwd));
+      await write(cwd, 'bob', (patch) => { patch.addNode('hub'); });
+      await withGitStorageHost(cwd, 'reader', async (host) => {
+        const read = async (node: string) => await host.worldline().optic().neighborhood(node).read({ direction: 'both' });
+        expect(await read('a')).toMatchObject({ edges: [{ neighborId: 'b' }] });
+        expect(await read('b')).toMatchObject({ edges: [{ neighborId: 'a' }] });
+        for (const node of ['hub', 'far0', 'far4']) {
+          await expect(read(node)).rejects.toMatchObject({
+            code: 'E_OPTIC_NO_BOUNDED_BASIS',
+            message: expect.stringMatching(/"hub".*limit of 1024.*git warp repair --lane \S+ --action materialization/u),
+          });
+        }
+      });
+      await checkpoint(cwd);
+      await withGitStorageHost(cwd, 'reader', async (host) => {
+        expect((await host.worldline().optic().neighborhood('far0').read({ direction: 'in', labels: ['rel0'] })).edges).toMatchObject([{ neighborId: 'hub' }]);
       });
     });
   });

@@ -159,8 +159,9 @@ function nodeLifecycleReceiptPayload(receipt: NodeLifecycleReceipt): {
   readonly floatingTombstones: readonly string[];
   readonly tombstonedDotLimits: readonly string[];
   readonly hiddenEdgeShardCount: number;
+  readonly hiddenEdgeLimit: number;
 } {
-  if (receipt.tombstonedDotLimits === null || receipt.hiddenEdgeShardCount === null) {
+  if (receipt.tombstonedDotLimits === null || receipt.hiddenEdgeShardCount === null || receipt.hiddenEdgeLimit === null) {
     throw new WarpError(
       `Unsupported node lifecycle receipt schema version for writing: ${String(receipt.schemaVersion)}`,
       'E_INDEX_SHARD_SCHEMA',
@@ -174,6 +175,7 @@ function nodeLifecycleReceiptPayload(receipt: NodeLifecycleReceipt): {
     floatingTombstones: receipt.floatingTombstones,
     tombstonedDotLimits: receipt.tombstonedDotLimits.dots,
     hiddenEdgeShardCount: receipt.hiddenEdgeShardCount,
+    hiddenEdgeLimit: receipt.hiddenEdgeLimit,
   };
 }
 

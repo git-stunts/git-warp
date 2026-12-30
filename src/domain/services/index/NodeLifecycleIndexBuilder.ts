@@ -14,6 +14,7 @@
  */
 
 import type { IndexShard } from '../../artifacts/IndexShard.ts';
+import { HIDDEN_EDGE_LIMIT } from '../../artifacts/HiddenEdgeRecord.ts';
 import { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
 import { NodeLifecycleShard } from '../../artifacts/NodeLifecycleShard.ts';
@@ -38,21 +39,24 @@ export default class NodeLifecycleIndexBuilder {
   private readonly _floatingTombstones: readonly string[];
   private readonly _tombstonedDotLimits: TombstonedDotLimits;
   private readonly _hiddenEdges: HiddenEdgeIndexBuilder;
+  private readonly _hiddenEdgeLimit: number;
 
   private constructor(fields: Readonly<{
     recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>;
     floatingTombstones: readonly string[];
     tombstonedDotLimits: TombstonedDotLimits;
     hiddenEdges: HiddenEdgeIndexBuilder;
+    hiddenEdgeLimit: number;
   }>) {
     this._recordsByShard = fields.recordsByShard;
     this._floatingTombstones = Object.freeze([...fields.floatingTombstones]);
     this._tombstonedDotLimits = fields.tombstonedDotLimits;
     this._hiddenEdges = fields.hiddenEdges;
+    this._hiddenEdgeLimit = fields.hiddenEdgeLimit;
     Object.freeze(this);
   }
 
-  static fromState(state: WarpState): NodeLifecycleIndexBuilder {
+  static fromState(state: WarpState, hiddenEdgeLimit: number = HIDDEN_EDGE_LIMIT): NodeLifecycleIndexBuilder {
     const nodesByShard = new Map<string, Map<string, NodeRegisterBucket>>();
     const bucketOf = (nodeId: string): NodeRegisterBucket => ensureNodeBucket(nodesByShard, nodeId);
     const heldTombstones = heldTombstonedDots(state);
@@ -64,7 +68,8 @@ export default class NodeLifecycleIndexBuilder {
       recordsByShard: NodeLifecycleIndexBuilder.captureRecords(state, nodesByShard, heldTombstones),
       floatingTombstones: floatingNodeTombstones(state),
       tombstonedDotLimits: TombstonedDotLimits.of([...heldTombstones.values()].flat()),
-      hiddenEdges: HiddenEdgeIndexBuilder.fromState(state),
+      hiddenEdges: HiddenEdgeIndexBuilder.fromState(state, hiddenEdgeLimit),
+      hiddenEdgeLimit,
     });
   }
 
@@ -112,6 +117,7 @@ export default class NodeLifecycleIndexBuilder {
       floatingTombstones: this._floatingTombstones,
       tombstonedDotLimits: this._tombstonedDotLimits,
       hiddenEdgeShardCount: this._hiddenEdges.shards.length,
+      hiddenEdgeLimit: this._hiddenEdgeLimit,
     });
   }
 

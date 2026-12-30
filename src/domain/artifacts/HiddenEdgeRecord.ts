@@ -14,7 +14,7 @@ type HiddenEdges = Readonly<{ out: readonly HiddenEdgeEnd[]; in: readonly Hidden
 const REVERSED = Object.freeze({ in: 'out', out: 'in', both: 'both' } as const);
 
 /**
- * The hidden edges of one node that is absent at a checkpoint (#1663).
+ * The hidden edges of one node at a checkpoint (#1663).
  *
  * An edge is hidden when it is live and one of its endpoints is absent. A
  * node remove can leave the edges of the node in place, and an edge can come
@@ -24,6 +24,11 @@ const REVERSED = Object.freeze({ in: 'out', out: 'in', both: 'both' } as const);
  * `out` lists the edges that start at the node, `in` the edges that end at
  * it. `edges` is null when the node has more than HIDDEN_EDGE_LIMIT of them:
  * then the record means "not known" and never "none".
+ *
+ * The record of an absent node covers all its hidden edges. A live node has a
+ * record only for the hidden edges that it shares with nodes over the limit,
+ * whose own records list nothing (#1682). A read of the live node then still
+ * knows whether such a node joins it.
  */
 export class HiddenEdgeRecord {
   readonly nodeId: string;
@@ -35,9 +40,9 @@ export class HiddenEdgeRecord {
     Object.freeze(this);
   }
 
-  /** Whether an edge in scope starts or ends at the node; true when the record does not know. */
-  hasEdge({ direction, labels }: HiddenEdgeScope): boolean {
-    return this.#some(direction, labels, null);
+  /** Whether an edge in scope starts or ends at the node, or joins it to `neighborId`; true when the record does not know. */
+  hasEdge({ direction, labels }: HiddenEdgeScope, neighborId: string | null = null): boolean {
+    return this.#some(direction, labels, neighborId);
   }
 
   /** Whether an edge in scope, seen from `neighborId`, joins it to the node; true when the record does not know. */
