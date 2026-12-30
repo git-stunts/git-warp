@@ -2,7 +2,7 @@
  * #1656 and #1658: no strategy of the hook installer loses or changes what another owner wrote in a hook.
  * Every case runs the real installer on real files.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -23,7 +23,7 @@ const AFTER = '\n\n  echo "team, after git-warp"  \n\n';
 const COMPILED = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0xff, 0xfe, 0x80, 0x0a, 0xc3]);
 const LATIN = Buffer.concat([Buffer.from('#!/bin/sh\n# caf'), Buffer.from([0xe9]), Buffer.from('\necho team\n')]);
 
-type Outcome = InstallResult['action'] | 'foreign' | 'ours' | 'not-text' | 'damaged-markers';
+type Outcome = InstallResult['action'] | 'empty' | 'not-executable' | 'foreign' | 'ours' | 'not-text' | 'damaged-markers';
 type Kind = Readonly<{
   name: string;
   /** What is in the hook file, or `null` for no file. */
@@ -45,7 +45,8 @@ const BINARY = ['foreign', 'foreign', 'not-text', 'replaced'] as const;
 
 const KINDS: readonly Kind[] = [
   kind('no hook', null, [], ['installed', 'upgraded', 'appended', 'replaced']),
-  kind('an empty file', '', [], ['installed', 'upgraded', 'appended', 'replaced']),
+  kind('an empty file', '', [], ['empty', 'upgraded', 'appended', 'replaced']),
+  kind('a file with only white space', ' \n', [], ['empty', 'upgraded', 'appended', 'replaced']),
   kind('a team hook', TEAM, [TEAM], FOREIGN),
   kind('a team hook with no last newline', TEAM.trimEnd(), [TEAM.trimEnd()], FOREIGN),
   kind('a team hook with white space at its end', `${TEAM}\n  \n\n`, [`${TEAM}\n  \n\n`], FOREIGN),
@@ -68,15 +69,31 @@ const KINDS: readonly Kind[] = [
   kind('two damaged markers around the team text', `${part(OLD).replace(END, '')}\n${TEAM}${part(OLD).replace(START, '# ---')}\n`, [TEAM], DAMAGED),
 ];
 const STRATEGIES: readonly InstallStrategy[] = ['install', 'upgrade', 'append', 'replace'];
+const MODES = [0o755, 0o700, 0o555, 0o644] as const;
+const octal = (mode: number): string => mode.toString(8).padStart(4, '0');
+
+/** The outcome for a hook that Git does not run. Only a file with nothing of another owner may be switched on. */
+function whenNotExecutable(from: Kind, strategy: InstallStrategy): Outcome {
+  const outcome = from[strategy];
+  const isEdit = outcome === 'upgraded' || outcome === 'appended' || outcome === 'unchanged';
+  if (strategy === 'append') {
+    return outcome === 'appended' && (from.content ?? Buffer.alloc(0)).toString().trim() !== '' ? 'not-executable' : outcome;
+  }
+  if (strategy === 'upgrade' && isEdit && from.team.length > 0) { return 'not-executable'; }
+  return outcome === 'unchanged' ? ACTION_THAT_SWITCHES_ON[strategy] : outcome;
+}
+const ACTION_THAT_SWITCHES_ON: Readonly<Record<InstallStrategy, Outcome>> = { install: 'installed', upgrade: 'upgraded', append: 'appended', replace: 'replaced' };
 
 const directories: string[] = [];
 afterEach(() => { for (const directory of directories.splice(0)) { rmSync(directory, { recursive: true }); } });
+
+type HookFile = Readonly<{ bytes: Buffer; mode: string }>;
 
 class HookDirectory {
   readonly path: string;
   readonly hook: string;
 
-  constructor(content: Buffer | null) {
+  constructor(content: Buffer | null, mode = 0o755) {
     const root = mkdtempSync(join(tmpdir(), 'warp-hooks-'));
     directories.push(root);
     this.path = join(root, 'hooks');
@@ -84,6 +101,7 @@ class HookDirectory {
     if (content !== null) {
       mkdirSync(this.path);
       writeFileSync(this.hook, content);
+      chmodSync(this.hook, mode);
     }
   }
 
@@ -95,9 +113,11 @@ class HookDirectory {
       if (action === 'unchanged') { expect(this.files()).toEqual(before); }
       return action;
     } catch (error) {
-      expect(error).toMatchObject({ code: 'E_HOOK_WOULD_BE_LOST', context: { hookPath: this.hook, strategy } });
       expect(this.files()).toEqual(before);
-      return Reflect.get(Reflect.get(Object(error), 'context'), 'existing');
+      const existing = Reflect.get(Reflect.get(Object(error), 'context'), 'existing');
+      const code = existing === 'not-executable' ? 'E_HOOK_NOT_EXECUTABLE' : 'E_HOOK_WOULD_BE_LOST';
+      expect(error).toMatchObject({ code, context: { hookPath: this.hook, strategy } });
+      return existing;
     }
   }
 
@@ -106,9 +126,9 @@ class HookDirectory {
   }
 
   /** The hook and its backups, by name. */
-  files(): ReadonlyMap<string, Buffer> {
+  files(): ReadonlyMap<string, HookFile> {
     try {
-      return new Map(readdirSync(this.path).map((name) => [name, readFileSync(join(this.path, name))]));
+      return new Map(readdirSync(this.path).map((name) => [name, { bytes: readFileSync(join(this.path, name)), mode: octal(statSync(join(this.path, name)).mode & 0o7777) }]));
     } catch {
       return new Map();
     }
@@ -116,19 +136,27 @@ class HookDirectory {
 
   /** One file, the hook or a backup, holds every part of the other owner. */
   keeps(team: readonly Buffer[]): boolean {
-    return [...this.files().values()].some((file) => team.every((bytes) => file.includes(bytes))) || team.length === 0;
+    return [...this.files().values()].some((file) => team.every((bytes) => file.bytes.includes(bytes))) || team.length === 0;
   }
 }
 
 describe('each strategy on each kind of hook', () => {
-  const cases = KINDS.flatMap((from) => STRATEGIES.map((strategy) => ({ from, strategy, name: from.name, outcome: from[strategy] })));
+  const cases = MODES.flatMap((mode) => KINDS.flatMap((from) => STRATEGIES.map((strategy) => ({
+    from, strategy, mode, modeName: octal(mode), name: from.name, outcome: mode === 0o644 ? whenNotExecutable(from, strategy) : from[strategy],
+  }))));
 
-  it.each(cases)('$strategy on $name: $outcome', async ({ from, strategy, outcome }) => {
-    const hooks = new HookDirectory(from.content);
+  it.each(cases)('$strategy on $name, mode $modeName: $outcome', async ({ from, strategy, mode, modeName, outcome }) => {
+    const hooks = new HookDirectory(from.content, mode);
 
     expect(await hooks.run(strategy)).toBe(outcome);
 
     expect(hooks.keeps(from.team)).toBe(true);
+    const files = hooks.files();
+    const switchedOn = mode === 0o644 && outcome === ACTION_THAT_SWITCHES_ON[strategy];
+    if (from.content !== null) { expect(files.get('post-merge')?.mode).toBe(switchedOn ? '0755' : modeName); }
+    if (from.content === null) { expect(files.get('post-merge')?.mode).toBe('0755'); }
+    const backup = files.get('post-merge.backup');
+    if (backup !== undefined) { expect(backup).toEqual({ bytes: from.content, mode: modeName }); }
   });
 });
 
@@ -136,11 +164,11 @@ describe('each pair of strategies in a row', () => {
   const pairs = STRATEGIES.flatMap((first) => STRATEGIES.map((second) => ({ first, second })));
 
   it.each(pairs)('$first, then $second, keeps every hook of another owner', async ({ first, second }) => {
-    for (const from of KINDS) {
-      const hooks = new HookDirectory(from.content);
+    for (const { from, mode } of MODES.flatMap((mode) => KINDS.map((from) => ({ from, mode })))) {
+      const hooks = new HookDirectory(from.content, mode);
       for (const strategy of [first, second]) {
         await hooks.run(strategy);
-        expect(hooks.keeps(from.team), `${from.name}, after ${strategy}`).toBe(true);
+        expect(hooks.keeps(from.team), `${from.name}, mode ${octal(mode)}, after ${strategy}`).toBe(true);
       }
     }
   });
@@ -188,6 +216,29 @@ describe('what the strategies write', () => {
 
     await expect(hooks.install('replace')).rejects.toMatchObject({ code: 'EEXIST' });
     expect(readFileSync(hooks.hook, 'utf8')).toBe(TEAM);
+  });
+
+  it.each(['append', 'upgrade'] as const)('the refusal of %s on a hook that is not executable says what to do', async (strategy) => {
+    const hooks = new HookDirectory(Buffer.from(`${TEAM}\n${part(OLD)}\n`), 0o600);
+
+    await expect(hooks.install(strategy)).rejects.toThrow(/make it executable \(chmod \+x\).*use the strategy 'replace'/u);
+  });
+
+  it.each([[0o600, '0700'], [0o640, '0750'], [0o444, '0555']])('a hook of git-warp with the mode %o gets executable bits only where it can be read', async (mode, expected) => {
+    const hooks = new HookDirectory(Buffer.from(own(CURRENT)), mode);
+
+    expect(await hooks.install('replace')).toMatchObject({ action: 'replaced' });
+    expect([...hooks.files()]).toEqual([['post-merge', { bytes: Buffer.from(own(CURRENT)), mode: expected }]]);
+  });
+
+  it.each(STRATEGIES)('%s creates the hook only where there is no file', async (strategy) => {
+    const hooks = new HookDirectory(null);
+    mkdirSync(hooks.path);
+    // Not there for a read, but there for an exclusive write, as a hook that appears in between.
+    symlinkSync('missing', hooks.hook);
+
+    await expect(hooks.install(strategy)).rejects.toMatchObject({ code: 'EEXIST' });
+    expect(existsSync(join(hooks.path, 'missing'))).toBe(false);
   });
 
   it.each(STRATEGIES)('%s refuses a hook that cannot be read', async (strategy) => {

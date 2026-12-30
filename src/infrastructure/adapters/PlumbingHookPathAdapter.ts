@@ -12,6 +12,12 @@ type PathUtils = {
  */
 const ANY_HOOK = 'post-merge';
 
+/**
+ * Plumbing trims the answer, and a path can start with a space. `--is-bare-repository` prints one word on a line
+ * before the path, so that the path is not at the start.
+ */
+const ANSWER = /^(?:true|false)\r?\n(?<hookPath>.+?)(?:\r?\n)?$/su;
+
 export default class PlumbingHookPathAdapter extends HookPathPort {
   private readonly _plumbing: GitPlumbing;
   private readonly _path: PathUtils;
@@ -33,10 +39,10 @@ export default class PlumbingHookPathAdapter extends HookPathPort {
    * finds the shared directory of a linked worktree. When Git gives no answer, this rejects (#1656).
    */
   override async resolveHooksDir(repoPath: string): Promise<string> {
-    const printed = await this._plumbing.execute({ args: ['rev-parse', '--git-path', `hooks/${ANY_HOOK}`] });
-    const hookPath = printed.replace(/\r?\n$/u, '');
-    if (hookPath === '' || hookPath === `/${ANY_HOOK}`) {
-      throw new AdapterValidationError('core.hooksPath is empty, so it names no hooks directory');
+    const printed = await this._plumbing.execute({ args: ['rev-parse', '--is-bare-repository', '--git-path', `hooks/${ANY_HOOK}`] });
+    const hookPath = ANSWER.exec(printed)?.groups?.['hookPath'];
+    if (hookPath === undefined || hookPath === `/${ANY_HOOK}`) {
+      throw new AdapterValidationError('Git names no hooks directory: core.hooksPath is empty, or the answer has no path');
     }
     return this._path.resolve(repoPath, hookPath, '..');
   }

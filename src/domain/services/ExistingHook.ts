@@ -7,6 +7,13 @@ const MARKERS = /^# --- (?:@git-stunts\/git-warp post-merge hook|end @git-stunts
 const PARTS = /^# --- @git-stunts\/git-warp post-merge hook.*$[\s\S]*?^# --- end @git-stunts\/git-warp ---(?=[ \t]*$)/gmu;
 const VERSION_LINES = /^[ \t]*# warp-hook-version:/gmu;
 
+/** The permission bits of a file mode, without the file type. */
+const PERMISSIONS = 0o7777;
+const OWNER_EXECUTE = 0o100;
+const ALL_READ = 0o444;
+/** From a read bit to the executable bit of the same class. */
+const READ_TO_EXECUTE = 2;
+
 /**
  * The hook file that an installer found. Another owner can have written all of it or a part, so its bytes are
  * kept, and it has text only when the text gives the same bytes back (#1658).
@@ -17,12 +24,25 @@ export default class ExistingHook {
   readonly kind: HookKind;
   /** The text of the hook, or `null` for a compiled hook or another encoding than UTF-8. */
   readonly text: string | null;
+  /** The permission bits. */
+  readonly mode: number;
 
-  constructor(bytes: Uint8Array) {
+  constructor(bytes: Uint8Array, mode: number) {
     this.bytes = bytes;
     this.kind = classifyExistingHook(textDecode(bytes)).kind;
     this.text = exactText(bytes);
+    this.mode = mode & PERMISSIONS;
     Object.freeze(this);
+  }
+
+  /** Whether its owner can execute it. Git ignores a hook that it cannot execute. */
+  get executable(): boolean {
+    return (this.mode & OWNER_EXECUTE) !== 0;
+  }
+
+  /** The mode, executable for its owner and for each class that can read it. */
+  get executableMode(): number {
+    return this.mode | OWNER_EXECUTE | ((this.mode & ALL_READ) >> READ_TO_EXECUTE);
   }
 
   /** The text with `body` after it. Every byte of the hook stays. */

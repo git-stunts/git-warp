@@ -22,6 +22,7 @@ function makeFs(files: Readonly<Record<string, string>> = {}) {
     existsSync: vi.fn((p) => store.has(p) || [...store.keys()].some(k => k.startsWith(p + '/'))),
     mkdirSync: vi.fn(),
     chmodSync: vi.fn(),
+    statSync: vi.fn(() => ({ mode: 0o100755 })),
     _store: store,
   };
 }
@@ -259,6 +260,17 @@ describe('HookInstaller.install', () => {
       expect(fs.writeFileSync).not.toHaveBeenCalled();
     },
   );
+
+  it('gives a read-only hook its mode back when the write fails', async () => {
+    const hookPath = '/repo/.git/hooks/post-merge';
+    const { installer, fs } = makeInstaller({ '/tmpl/post-merge.sh': TEMPLATE, [hookPath]: FOREIGN });
+    fs.statSync.mockReturnValue({ mode: 0o100555 });
+    const failure = Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+    fs.writeFileSync.mockImplementation(() => { throw failure; });
+
+    await expect(installer.install('/repo', { strategy: 'append' })).rejects.toBe(failure);
+    expect(fs.chmodSync.mock.calls).toEqual([[hookPath, 0o755], [hookPath, 0o555]]);
+  });
 
   it('throws on unsupported strategy', async () => {
     const { installer } = makeInstaller({
