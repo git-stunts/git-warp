@@ -255,7 +255,7 @@ async function mixedStore(retired: number): Promise<{ readonly fixture: WriteRec
   const logger = new CapturingLogger();
   const fixture = new WriteRecoveryFixture(new ObservationCustodyService({
     custody: ledger, support: new ScriptedSupport(), codec: new ObservationCustodyCborCodec(codec), crypto: new NodeCryptoAdapter(),
-    attempts: { next: () => new ObservationAttemptId('9'.repeat(32)) },
+    attempts: { next: vi.fn<() => ObservationAttemptId>() },
   }), logger);
   await fixture.journal.save(recordOf(0, TIP));
   const oid = await fixture.history.writeBlob(codec.encode({ version: 1 }));

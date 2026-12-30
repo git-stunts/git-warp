@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { packFiles, writePacks } from '../../helpers/GitPackFixture.ts';
-import { disposeWarpFixtures, repository } from '../../helpers/WarpWriteFixture.ts';
+import { objectContents, objectIds, packFiles, writePacks } from '../../helpers/GitPackFixture.ts';
+import { disposeWarpFixtures, git, repository } from '../../helpers/WarpWriteFixture.ts';
 
 /** Every path in the Git directory, and the configuration that the fixture sets. */
 function gitDirectoryState(path: string): { readonly files: readonly string[]; readonly config: string } {
@@ -33,5 +33,15 @@ describe('GitPackFixture', () => {
     expect(gitDirectoryState(other)).toEqual(before);
     expect(packFiles(target)).toHaveLength(2);
     expect(gitDirectoryState(target).config).toMatch(/unpackLimit = 1/u);
+  });
+
+  it('lists every object of a repository, and shows a lost object as missing', async () => {
+    const path = await repository();
+    writePacks(path, 1);
+    const [commit, tree, blob] = ['fixture-0', 'fixture-0^{tree}', 'fixture-0:fixture.txt'].map((name) => git(path, ['rev-parse', name]));
+    const lost = '0'.repeat(40);
+
+    expect(objectIds(path)).toEqual(expect.arrayContaining([commit, tree, blob]));
+    expect(objectContents(path, [blob ?? '', lost])).toBe(`${blob ?? ''} blob 9\nfixture-0\n${lost} missing\n`);
   });
 });

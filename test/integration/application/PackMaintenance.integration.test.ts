@@ -5,27 +5,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import handleDoctor from '../../../bin/cli/commands/doctor-v19.ts';
 import { CODES } from '../../../bin/cli/commands/doctor/codes.ts';
 import { intent } from '../../../advanced.ts';
-import { LoggerPort } from '../../../index.ts';
+import type { LoggerPort } from '../../../index.ts';
 import GitGeometricRepackAdapter from '../../../src/infrastructure/adapters/GitGeometricRepackAdapter.ts';
 import GitPackDirectory, { PACK_COUNT_THRESHOLD } from '../../../src/infrastructure/adapters/GitPackDirectory.ts';
 import type { GitPlumbing } from '../../../src/infrastructure/adapters/gitErrorClassification.ts';
 import { openDefaultGitPlumbing } from '../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
+import CapturingLogger from '../../helpers/CapturingLogger.ts';
 import { keepImportPacks, objectContents, objectIds, packFiles, writePacks } from '../../helpers/GitPackFixture.ts';
 import { disposeWarpFixtures, git, GRAPH, materialized, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
 
 const TIMEOUT_MS = 180_000;
 /** Saves of one bulk load. Under `keepImportPacks` each save leaves several packs; the test asserts the total. */
 const BULK_SAVES = 25;
-
-class RecordingLogger extends LoggerPort {
-  readonly warnings: Array<readonly [string, unknown]> = [];
-  override debug(): void {}
-  override info(): void {}
-  override warn(message: string, context?: unknown): void { this.warnings.push([message, context]); }
-  override error(): void {}
-  override child(): LoggerPort { return this; }
-}
 
 afterEach(async () => {
   vi.useRealTimers();
@@ -182,7 +174,7 @@ describe('pack maintenance on real Git (#1041)', () => {
     const packs = packFiles(path).length;
     const ids = objectIds(path);
     const contents = objectContents(path, ids);
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
 
     await maintain(path, logger);
 
@@ -236,7 +228,7 @@ describe('pack maintenance on real Git (#1041)', () => {
     const path = await repository();
     writePacks(path, PACK_COUNT_THRESHOLD + 1);
     const { plumbing, starts } = await plumbingWhoseRepack(path, () => result);
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
 
     await maintainWith(plumbing, logger);
 
@@ -249,7 +241,7 @@ describe('pack maintenance on real Git (#1041)', () => {
     writePacks(path, PACK_COUNT_THRESHOLD + 1);
     vi.useFakeTimers({ toFake: ['performance'] });
     const { plumbing, starts } = await plumbingWhoseRepack(path, () => { vi.advanceTimersByTime(31_000); return { code: 0, stderr: '' }; });
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
 
     await maintainWith(plumbing, logger);
 

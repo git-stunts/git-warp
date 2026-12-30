@@ -14,6 +14,11 @@ export default class CapturingLogger extends LoggerPort {
     this.#fails = options.fails;
   }
 
+  /** The message and the fields of each warning. */
+  get warnings(): ReadonlyArray<readonly [string, LogFields]> {
+    return this.heard.filter((log) => log.level === 'warn').map((log) => [log.message, log.fields]);
+  }
+
   override debug(message: string, fields: LogFields = {}): void {
     this.#keep({ level: 'debug', message, fields });
   }

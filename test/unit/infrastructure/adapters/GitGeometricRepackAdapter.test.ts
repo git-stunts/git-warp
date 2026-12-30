@@ -1,8 +1,9 @@
 import { GitPlumbingError } from '@git-stunts/plumbing/errors';
 import { describe, expect, it, vi } from 'vitest';
-import LoggerPort from '../../../../src/ports/LoggerPort.ts';
+import type LoggerPort from '../../../../src/ports/LoggerPort.ts';
 import GitGeometricRepackAdapter from '../../../../src/infrastructure/adapters/GitGeometricRepackAdapter.ts';
 import { PACK_COUNT_THRESHOLD } from '../../../../src/infrastructure/adapters/GitPackDirectory.ts';
+import CapturingLogger from '../../../helpers/CapturingLogger.ts';
 
 const PREFLIGHT_FAILED = 'E_PACK_PREFLIGHT_FAILED';
 const REPACK_UNCERTAIN = 'E_PACK_REPACK_UNCERTAIN';
@@ -14,15 +15,6 @@ const UNCERTAIN = 'The repack command ended with an error, and what it did to th
 const DEADLINE = 'The repack command passed a deadline: it may have completed, or may still run';
 const UNCOUNTED = 'The repack completed, but the packs could not be counted after it';
 const ABOVE = PACK_COUNT_THRESHOLD + 1;
-
-class RecordingLogger extends LoggerPort {
-  readonly warnings: Array<readonly [string, unknown]> = [];
-  override debug(): void {}
-  override info(): void {}
-  override warn(message: string, context?: unknown): void { this.warnings.push([message, context]); }
-  override error(): void {}
-  override child(): LoggerPort { return this; }
-}
 
 /** What `@git-stunts/plumbing` rejects with when Git exits with an error. */
 class FailedGitCommand extends Error {
@@ -142,7 +134,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   });
 
   it('reports a refused or failed repack as a warning, and never rejects', async () => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/failing', ABOVE);
     repository.repack = async () => await Promise.reject(new Error('repack refused'));
     const maintenance = repository.maintenance({ logger });
@@ -156,7 +148,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     ['process', { timedOut: true }],
     ['total', { elapsedTotal: 150_001, totalTimeout: 150_000 }],
   ])('says that the outcome is open when the command passes the %s deadline, and does not run it again', async (_name, details) => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/slow', ABOVE);
     repository.repack = async () => {
       repository.packs = 1;
@@ -174,7 +166,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     ['another error with the details of a deadline', Object.assign(new Error('Git command timed out'), { details: { timedOut: true, totalTimeout: 1 } })],
     ['a plumbing error without a deadline', new GitPlumbingError('Git command timed out', 'execute', { timedOut: false })],
   ])('names no deadline from %s', async (_name, error) => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/no-deadline', ABOVE);
     repository.repack = async () => await Promise.reject(error);
     await saved(repository.maintenance({ logger }));
@@ -187,7 +179,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     ['no half of a character that the limit cuts', `\u{1F600}${'x'.repeat(1999)}`, 'x'.repeat(1999)],
     ['a whole character at the start of a short text', '\u{1F600} fatal: no', '\u{1F600} fatal: no'],
   ])('adds %s to the warning', async (_name, stderr, logged) => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/refused', ABOVE);
     repository.repack = async () => await Promise.reject(new FailedGitCommand(stderr));
 
@@ -203,7 +195,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     ['an error whose stderr is not text', Object.assign(new Error('repack refused'), { details: { stderr: 128 } }), 'repack refused'],
     ['a plumbing error without details', Object.assign(new GitPlumbingError('repack refused', 'execute'), { details: null }), 'repack refused'],
   ])('reports a repack that fails with %s, does not reject, and releases the repository', async (_name, failure, reason) => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/malformed', ABOVE);
     repository.repack = async () => await Promise.reject(failure);
 
@@ -217,7 +209,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   });
 
   it('adds no stderr when Git said nothing', async () => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/quiet', ABOVE);
     repository.count.mockRejectedValueOnce(new FailedGitCommand(' \n'));
 
@@ -227,7 +219,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   });
 
   it('reports a failed repack first and a failed recount beside it, in one warning', async () => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/lost', ABOVE);
     repository.repack = async () => {
       repository.count.mockRejectedValueOnce(new FailedGitCommand('fatal: no count'));
@@ -243,7 +235,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   });
 
   it('says that the repack completed when only the count after it fails', async () => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/done', ABOVE);
     repository.repack = async () => { repository.count.mockRejectedValueOnce(new Error('count failed')); await Promise.resolve(); };
 
@@ -271,13 +263,13 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   });
 
   it('logs nothing about a repack that completed', async () => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     await saved(new FakeRepository('/fine', ABOVE).maintenance({ logger }));
     expect(logger.warnings).toEqual([]);
   });
 
   it('waits for another threshold of packs after a repack that left too many, then goes back to the threshold', async () => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/stuck', ABOVE);
     repository.repack = async () => await Promise.reject(new Error('read-only repository'));
     const maintenance = repository.maintenance({ logger });
@@ -299,7 +291,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   });
 
   it('says that no repack started when the packs cannot be counted', async () => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/uncounted', ABOVE);
     repository.count.mockRejectedValueOnce('count failed');
 
@@ -310,7 +302,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   });
 
   it('says that no repack started when the pack directory cannot be found', async () => {
-    const logger = new RecordingLogger();
+    const logger = new CapturingLogger();
     const repository = new FakeRepository('/pathless', ABOVE);
     vi.spyOn(repository, 'path').mockRejectedValueOnce(new Error('no directory'));
     await saved(repository.maintenance({ logger }));
