@@ -10,8 +10,11 @@ type SelectionDecisionFields<Reading> = {
   readonly id: string;
   /** The adds this decision keeps in memory. */
   readonly adds: number;
-  /** The adds that carry the element's bit in each index, by index name. Null when its record was not read, so the walk cannot check them. */
-  readonly carriers: ReadonlyMap<string, ReadonlySet<string>> | null;
+  /**
+   * The adds that carry the element's bit in each index, by index name; an index that is not here
+   * has none. Null for an index that the decision cannot check, because it read no record.
+   */
+  readonly carriers: ReadonlyMap<string, ReadonlySet<string> | null>;
   /** Null when the element is not selected. */
   readonly emission: Emission<Reading> | null;
 };
@@ -23,7 +26,7 @@ type SelectionDecisionFields<Reading> = {
 export default class SelectionDecision<Reading> {
   readonly id: string;
   readonly adds: number;
-  readonly #carriers: ReadonlyMap<string, ReadonlySet<string>> | null;
+  readonly #carriers: ReadonlyMap<string, ReadonlySet<string> | null>;
   readonly #first: Dot | null;
   readonly #emission: Emission<Reading> | null;
 
@@ -38,7 +41,8 @@ export default class SelectionDecision<Reading> {
 
   /** True when the add `dot` carries the element's bit in `index`, or when nothing was read that could deny it. */
   carries(index: SelectionIndex, dot: string): boolean {
-    return this.#carriers === null || this.#carriers.get(index.toString())?.has(dot) === true;
+    const carriers = this.#carriers.get(index.toString());
+    return carriers === null || carriers?.has(dot) === true;
   }
 
   /** What the walk emits at `dot`: the reading of a selected element at the first of its places, null anywhere else. */
