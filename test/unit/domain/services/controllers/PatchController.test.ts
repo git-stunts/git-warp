@@ -729,22 +729,14 @@ describe('PatchController', () => {
   // ────────────────────────────────────────────────────────────────────────
 
   describe('_loadWriterPatches()', () => {
-    it('returns empty array when writer has no ref', async () => {
+    it.each([null, ''])('returns no patches and reads no commit when the writer ref answers %j', async (reply) => {
       const persistence = (host['_persistence'] as ReturnType<typeof createMockPersistence>);
-      persistence.readRef.mockResolvedValue(null);
+      persistence.readRef.mockResolvedValue(reply);
 
       const result = await ctrl._loadWriterPatches('alice');
 
       expect(result).toEqual([]);
-    });
-
-    it('returns empty array when writer ref is empty string', async () => {
-      const persistence = (host['_persistence'] as ReturnType<typeof createMockPersistence>);
-      persistence.readRef.mockResolvedValue('');
-
-      const result = await ctrl._loadWriterPatches('alice');
-
-      expect(result).toEqual([]);
+      expect(persistence.getNodeInfo).not.toHaveBeenCalled();
     });
 
     it('walks the commit chain and returns patches in chronological order', async () => {
