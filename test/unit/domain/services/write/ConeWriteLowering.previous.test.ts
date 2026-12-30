@@ -1,6 +1,7 @@
 /** #1334: a lowered property write records the events of the versions its captured basis holds. */
 import { describe, expect, it } from 'vitest';
 import { intent } from '../../../../../advanced.ts';
+import Intent from '../../../../../src/domain/api/Intent.ts';
 import IntentSequence from '../../../../../src/domain/api/IntentSequence.ts';
 import WarpWriteGrant from '../../../../../src/domain/api/WarpWriteGrant.ts';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
@@ -184,6 +185,90 @@ describe('ConeWriteBasis property previous events', () => {
     expect(basis.edgePropertyPrevious({ ...EDGE, key: 'w' })).toEqual([eventOf(written, 3)]);
     expect(basis.edgePropertyPrevious({ ...EDGE, key: 'other' })).toEqual([]);
     expect(basis.edgePropertyPrevious({ from: 'b', to: 'a', label: 'rel', key: 'w' })).toBeUndefined();
+  });
+});
+
+describe('previous events of a property clear (#1652)', () => {
+  /** What a node put or patch of `x` captures: the node, and its registers. */
+  const NODE_X = new ConeWriteTargets({ nodes: ['x'], edges: [], registerNodes: ['x'] });
+
+  /** The clear that `alice` writes for `x.key` from the lane as `feed` holds it. */
+  async function clearOf(feed: MemoryConeFeed, key: string): Promise<PropertyClear | undefined> {
+    const builder = (await captured(feed, NODE_X)).patchNode('x', { [key]: Intent.unset() });
+    return builder.ops.find((op): op is PropertyClear => op instanceof PropertyClear);
+  }
+
+  it('names the set before it, and a clear of a key that was never set is a first write', async () => {
+    const { feed, first } = seeded();
+    expect(await clearOf(feed, 'k')).toMatchObject({ node: 'x', key: 'k', previous: [eventOf(first, 1)] });
+    expect(await clearOf(feed, 'never')).toMatchObject({ node: 'x', key: 'never', previous: [] });
+  });
+
+  it('names a clear before it, and an older clear without a link still counts as a version', async () => {
+    const { feed } = seeded();
+    const cleared = feed.append('w1', [new PropertyClear('x', 'k')]);
+    expect((await clearOf(feed, 'k'))?.previous).toEqual([eventOf(cleared, 0)]);
+  });
+
+  it('links set, clear and set as 3 to 2 to 1 to none, and the record keeps the link of the clear', async () => {
+    const { feed, first } = seeded();
+    const clear = await clearOf(feed, 'k');
+    if (clear === undefined) { throw new Error('expected a clear'); }
+    const cleared = feed.append('w1', [clear]);
+    const cone = laneOf(feed);
+    const basis = await cone.advance();
+    if (!(basis instanceof ConeBasis)) { throw new Error('expected a basis'); }
+    expect((await cone.reader.node(basis.root, 'x')).props.get('k')).toMatchObject({ cleared: true, previous: [eventOf(first, 1)] });
+    expect((await lowered(feed, 'k'))[0]?.previous).toEqual([eventOf(cleared, 0)]);
+    expect(first.patch.ops[1]).toMatchObject({ previous: [] });
+  });
+
+  it('names both sides of a set and a clear that wins over it, and only the set when the clear loses', async () => {
+    const wins = seeded().feed;
+    const rivalSet = wins.append('w2', [new NodePropSet('x', 'k', 9)]);
+    const lastClear = wins.append('w3', [new PropertyClear('x', 'k')]);
+    const both = (await clearOf(wins, 'k'))?.previous ?? [];
+    expect(both).toEqual(expect.arrayContaining([eventOf(rivalSet, 0), eventOf(lastClear, 0)]));
+
+    const loses = new MemoryConeFeed(GRAPH);
+    loses.append('w1', [new NodeAdd('x', new Dot('w1', 1))]);
+    loses.append('w2', [new PropertyClear('x', 'k')]);
+    const winner = loses.append('w3', [new NodePropSet('x', 'k', 9)]);
+    expect((await clearOf(loses, 'k'))?.previous).toEqual([eventOf(winner, 0)]);
+  });
+
+  it('names every version of a plural register', async () => {
+    const { feed, first } = seeded();
+    const rival = feed.append('w2', [new NodePropSet('x', 'k', 9)]);
+    const previous = (await clearOf(feed, 'k'))?.previous ?? [];
+    expect(previous).toHaveLength(2);
+    expect(previous).toEqual(expect.arrayContaining([eventOf(first, 1), eventOf(rival, 0)]));
+  });
+
+  it('links the clear of each key that a node put leaves out', async () => {
+    const { feed, first } = seeded();
+    const { ops } = (await captured(feed, NODE_X)).putNode('x', { other: 1 });
+    expect(ops.filter((op) => op instanceof PropertyClear)).toMatchObject([{ key: 'k', previous: [eventOf(first, 1)] }]);
+  });
+
+  it('links the clear of edge content, which writes null to each edge register', async () => {
+    const feed = new MemoryConeFeed(GRAPH);
+    const added = feed.append('w1', [
+      new NodeAdd('a', new Dot('w1', 1)), new NodeAdd('b', new Dot('w1', 2)), new EdgeAdd({ ...EDGE, dot: new Dot('w1', 3) }),
+      new EdgePropSet({ ...EDGE, key: '_content', value: 'asset:one' }),
+    ]);
+    const builder = await captured(feed, new ConeWriteTargets({ nodes: [], edges: [EDGE] }));
+    builder.clearEdgeContent(EDGE.from, EDGE.to, EDGE.label);
+    const sets = builder.ops.filter((op): op is EdgePropSet => op instanceof EdgePropSet);
+    expect(sets.map((op) => [op.value, op.previous])).toEqual([[null, [eventOf(added, 3)]], [null, []], [null, []]]);
+  });
+
+  it('records no link when the write captured no cone basis', () => {
+    const builder = builderOf('alice');
+    builder.addNode('x').clearProperty('x', 'k');
+    const clear = builder.ops.find((op) => op instanceof PropertyClear);
+    expect(clear).toBeDefined();
+    expect(clear).not.toHaveProperty('previous');
   });
 });
 

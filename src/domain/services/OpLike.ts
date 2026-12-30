@@ -19,6 +19,6 @@ export type OpLike = { // nosemgrep: ts-no-like-types -- 0025C
   readonly key?: string;
   readonly value?: unknown; // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   readonly oid?: string;
-  /** The previous-version link of a property set (#1334); absent when the write records none. */
+  /** The previous-version link of a property set or clear (#1334); absent when the write records none. */
   readonly previous?: readonly PreviousEventWire[];
 };

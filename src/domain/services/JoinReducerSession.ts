@@ -313,7 +313,7 @@ async function mutateInSession(
     return;
   }
   if (op instanceof PropertyClear) {
-    clearProperty(frame.prop, encodePropKey(op.node, op.key), eventId);
+    clearProperty(frame.prop, encodePropKey(op.node, op.key), eventId, op);
     return;
   }
   if (op instanceof EdgePropSet) {
@@ -366,9 +366,10 @@ function clearProperty(
   prop: Map<string, LWWRegister<ReducerPropValue>>,
   storageKey: string,
   eventId: EventId,
+  clear: PropertyClear,
 ): void {
   const current = prop.get(storageKey);
-  const next = LWWRegister.max(current, LWWRegister.clear<ReducerPropValue>(eventId));
+  const next = LWWRegister.max(current, LWWRegister.clear<ReducerPropValue>(eventId, clear.previous));
   prop.set(storageKey, next);
 }
 
