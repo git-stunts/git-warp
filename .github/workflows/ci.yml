@@ -438,7 +438,10 @@ jobs:
             test "$ATTACHMENT_BATS" = success
           fi
 
+  # The Bun and Deno jobs are short, so they start after the plan. That leaves the runners of the
+  # first seconds to the long jobs: the account runs at most 20 hosted jobs at a time (#1662).
   test-bun:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -453,6 +456,7 @@ jobs:
         run: docker compose -f docker/docker-compose.test.yml run --rm test-bun
 
   test-deno:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -546,13 +550,20 @@ jobs:
           cache: 'npm'
       # The merge copies this tree into its container, and Gate 9b reads the changed files with
       # the TypeScript parser. No test runs here, so the job does not build the test image (#1662).
+      - name: Restore the installed dependencies of this lockfile
+        id: modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules
+          key: coverage-merge-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
         env:
           PUPPETEER_SKIP_DOWNLOAD: 'true'
+          RESTORED: ${{ steps.modules.outputs.cache-hit }}
         shell: bash
         run: |
           docker pull --quiet node:22-slim &
-          npm ci --ignore-scripts
+          if [ "$RESTORED" != true ]; then npm ci --ignore-scripts; fi
           wait "$!"
       - name: Collect the shard reports of this head
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
