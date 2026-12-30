@@ -307,6 +307,16 @@ class SignallessTimeoutPolicy extends AlfredOperationPolicyAdapter {
   }
 }
 
+/** A policy that ends its attempt with a signal whose reason is not an `Error`, and reports that reason. */
+class ReasonPolicy extends ImmediateRetryPolicy {
+  override async execute<T>(operation: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+    const limit = new AbortController();
+    void operation(limit.signal);
+    limit.abort('deadline');
+    return await Promise.reject<T>(limit.signal.reason);
+  }
+}
+
 /** The production policy, as an application injects it to retry: three attempts, 10 ms apart. */
 const retryingPolicy = (): AlfredOperationPolicyAdapter =>
   new AlfredOperationPolicyAdapter({ retryOptions: { retries: 2, delay: 10, backoff: 'constant' } });
@@ -491,6 +501,17 @@ describe('SyncController.syncWith bounds the wait for a direct peer (#1429)', ()
     await expect(sync.settled).resolves.toMatchObject({
       code: 'E_SYNC_TIMEOUT', context: { timeoutMs: 50 }, cause: { name: OperationPolicyTimeoutError.name, timeoutMs: 50 },
     });
+  });
+
+  it('reports its own deadline without a cause when the policy reports a value that is not an error', async () => {
+    const client = new DirectPeerSyncClient(new DeferredPeer(), new ReasonPolicy());
+
+    const failure = await client.exchange({ type: 'sync-request', frontier: {} }, { timeoutMs: 50, signal: undefined })
+      .catch((error: Error) => error);
+
+    expect(failure).toBeInstanceOf(SyncError);
+    expect(failure).toMatchObject({ code: 'E_SYNC_TIMEOUT', context: { timeoutMs: 50 } });
+    expect(failure).not.toHaveProperty('cause');
   });
 
   it('reports the limit of one attempt when every attempt of a retrying policy times out', async () => {
