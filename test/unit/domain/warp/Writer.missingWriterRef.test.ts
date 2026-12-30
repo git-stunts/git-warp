@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import PatchPublicationConflictError from '../../../../src/domain/errors/PatchPublicationConflictError.ts';
@@ -51,7 +51,7 @@ function writerOver(missingReply: string | null, expectedArrivals = 1) {
     graphName: 'events',
     writerId: 'alice',
     versionVector: VersionVector.empty(),
-    getCurrentState: () => null,
+    getCurrentState: vi.fn().mockReturnValue(null),
     patchJournal: journal,
     commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC,
   });

@@ -99,10 +99,11 @@ describe('ContinuumArtifactIngestionPolicy.admit', () => {
 
 /** Returns what `action` throws. */
 function thrownBy(action: () => void): unknown {
+  let thrown: unknown;
   try {
     action();
   } catch (error) {
-    return error;
+    thrown = error;
   }
-  return undefined;
+  return thrown;
 }

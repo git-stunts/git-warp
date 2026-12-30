@@ -4,15 +4,12 @@ import {
   PatchDiscovery,
   type PatchDiscoveryHost,
 } from '../../../../../src/domain/services/controllers/PatchDiscovery.ts';
-import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import { buildWriterRef } from '../../../../../src/domain/utils/RefLayout.ts';
-import CommitMessageCodecPort, {
-  createGitCasPatchStorage,
-  type AnchorCommitMessage,
-  type CheckpointCommitMessage,
-  type CommitMessageKind,
-  type PatchCommitMessage,
-} from '../../../../../src/ports/CommitMessageCodecPort.ts';
+import {
+  DEFAULT_COMMIT_MESSAGE_CODEC,
+  encodeAnchorMessage,
+  encodePatchMessage,
+} from '../../../../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
 import { createMockPersistence, type MockPersistence } from '../../../../helpers/mockPorts.ts';
 
 /**
@@ -30,47 +27,9 @@ const WRITER = 'writer-a';
 const WRITER_REF = buildWriterRef(GRAPH, WRITER);
 const TIP_SHA = 'a'.repeat(40);
 const TIP_LAMPORT = 7;
-const PATCH_PREFIX = 'patch:';
-const UNIMPLEMENTED = 'not implemented in this test double';
-
-/** Codec double for `patch:<lamport>` messages; any other message is a checkpoint. */
-class TickCodec extends CommitMessageCodecPort {
-  detectKind(message: string): CommitMessageKind | null {
-    return message.startsWith(PATCH_PREFIX) ? 'patch' : 'checkpoint';
-  }
-
-  decodePatch(message: string): PatchCommitMessage {
-    return {
-      kind: 'patch',
-      graph: GRAPH,
-      writer: WRITER,
-      lamport: Number(message.slice(PATCH_PREFIX.length)),
-      schema: 2,
-      patchHandle: new AssetHandle('asset-tip'),
-      storage: createGitCasPatchStorage({ encrypted: false }),
-    };
-  }
-
-  encodePatch(_message: PatchCommitMessage): string {
-    throw new Error(UNIMPLEMENTED);
-  }
-
-  encodeCheckpoint(_message: CheckpointCommitMessage): string {
-    throw new Error(UNIMPLEMENTED);
-  }
-
-  decodeCheckpoint(_message: string): CheckpointCommitMessage {
-    throw new Error(UNIMPLEMENTED);
-  }
-
-  encodeAnchor(_message: AnchorCommitMessage): string {
-    throw new Error(UNIMPLEMENTED);
-  }
-
-  decodeAnchor(_message: string): AnchorCommitMessage {
-    throw new Error(UNIMPLEMENTED);
-  }
-}
+const TIP_PATCH_MESSAGE = encodePatchMessage({
+  graph: GRAPH, writer: WRITER, lamport: TIP_LAMPORT, patchOid: 'b'.repeat(40), schema: 2,
+});
 
 /** A persistence double whose writer ref read answers `reply`. */
 function persistenceReplying(reply: string | null): MockPersistence {
@@ -86,7 +45,7 @@ function discoveryOver(persistence: MockPersistence, maxObservedLamport: number)
     _maxObservedLamport: maxObservedLamport,
     _logger: null,
     _patchJournal: null,
-    _commitMessageCodec: new TickCodec(),
+    _commitMessageCodec: DEFAULT_COMMIT_MESSAGE_CODEC,
   };
   return new PatchDiscovery(host);
 }
@@ -139,7 +98,7 @@ describe('PatchDiscovery parent selection for a writer ref', () => {
   describe('existing writer history: a nonempty ref', () => {
     it('keeps the ref target as the parent and continues from the tip tick', async () => {
       const persistence = persistenceReplying(TIP_SHA);
-      persistence.showNode.mockResolvedValue(`${PATCH_PREFIX}${TIP_LAMPORT}`);
+      persistence.showNode.mockResolvedValue(TIP_PATCH_MESSAGE);
 
       const next = await discoveryOver(persistence, 3).nextLamportFor(WRITER_REF);
 
@@ -149,7 +108,7 @@ describe('PatchDiscovery parent selection for a writer ref', () => {
 
     it('keeps the observed Lamport floor when it is above the tip tick', async () => {
       const persistence = persistenceReplying(TIP_SHA);
-      persistence.showNode.mockResolvedValue(`${PATCH_PREFIX}${TIP_LAMPORT}`);
+      persistence.showNode.mockResolvedValue(TIP_PATCH_MESSAGE);
 
       const next = await discoveryOver(persistence, 12).nextLamportFor(WRITER_REF);
 
@@ -158,7 +117,7 @@ describe('PatchDiscovery parent selection for a writer ref', () => {
 
     it('keeps a non-patch tip as the parent and takes the tick from the floor alone', async () => {
       const persistence = persistenceReplying(TIP_SHA);
-      persistence.showNode.mockResolvedValue('checkpoint');
+      persistence.showNode.mockResolvedValue(encodeAnchorMessage({ graph: GRAPH }));
 
       const next = await discoveryOver(persistence, 4).nextLamportFor(WRITER_REF);
 
