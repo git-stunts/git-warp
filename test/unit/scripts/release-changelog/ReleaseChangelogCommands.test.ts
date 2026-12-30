@@ -1,97 +1,17 @@
-import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { renameSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import ReleaseGoalpost from '../../../../scripts/release-pr/ReleaseGoalpost.ts';
 import ReleasePullRequest from '../../../../scripts/release-pr/ReleasePullRequest.ts';
+import ReleaseBranch, { CHANGELOG, ROOT } from './ReleaseBranch.ts';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 const TAG = 'v21.0.0';
-const CHANGELOG = '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- An older fix.\n\n## [20.0.0] - 2026-10-03\n\n- Released.\n';
-const COMPOSE = ['scripts/release-pr/ComposeReleasePullRequest.ts', '--tag', TAG, '--goalpost', '804'];
-
-/** A release branch in a scratch repository, with a stub `gh` that lists one merged pull request. */
-class ReleaseBranch {
-  readonly directory: string;
-  readonly bin: string;
-
-  constructor() {
-    this.directory = mkdtempSync(join(tmpdir(), 'git-warp-release-branch-'));
-    this.bin = mkdtempSync(join(tmpdir(), 'git-warp-release-bin-'));
-    writeFileSync(join(this.directory, 'CHANGELOG.md'), CHANGELOG);
-    writeFileSync(join(this.directory, 'package.json'), '{ "version": "21.0.0" }\n');
-    writeFileSync(join(this.directory, 'jsr.json'), '{ "version": "21.0.0" }\n');
-    mkdirSync(join(this.directory, 'scripts'));
-    for (const script of ['release-preflight.sh', 'release-guard.sh']) {
-      copyFileSync(join(ROOT, 'scripts', script), join(this.directory, 'scripts', script));
-    }
-    this.git('init', '--quiet', '--initial-branch=main');
-    this.commit('release v20.0.0');
-    this.git('tag', 'v20.0.0');
-    writeFileSync(join(this.directory, 'source.txt'), 'a change\n');
-    this.commit('Merge pull request #41');
-    this.stub('npm', 'exit 1');
-    this.listPullRequest('## Changelog\n\nAdded: A new page.\n');
-  }
-
-  /** Makes `gh pr list` report one pull request, merged by the current commit. */
-  listPullRequest(body: string): void {
-    writeFileSync(join(this.bin, 'pull-requests.json'),
-      JSON.stringify([{ number: 41, body, mergeCommit: { oid: this.head() } }]));
-    this.stub('gh', `[ "$1 $2" = "pr list" ] || exit 9\ncat "${join(this.bin, 'pull-requests.json')}"`);
-  }
-
-  head(): string {
-    return this.git('rev-parse', 'HEAD').trim();
-  }
-
-  changelog(): string {
-    return readFileSync(join(this.directory, 'CHANGELOG.md'), 'utf8');
-  }
-
-  commit(message: string): void {
-    this.git('add', '.');
-    this.git('commit', '--quiet', '-m', message);
-  }
-
-  node(script: string, ...args: readonly string[]) {
-    return this.run(process.execPath, [join(ROOT, script), ...args]);
-  }
-
-  run(command: string, args: readonly string[]) {
-    return spawnSync(command, args, {
-      cwd: this.directory,
-      encoding: 'utf8',
-      env: {
-        PATH: `${this.bin}:${process.env['PATH'] ?? ''}`,
-        HOME: this.bin,
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',
-        GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
-      },
-    });
-  }
-
-  remove(): void {
-    rmSync(this.directory, { force: true, recursive: true });
-    rmSync(this.bin, { force: true, recursive: true });
-  }
-
-  private git(...args: readonly string[]): string {
-    const result = this.run('git', args);
-    if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
-    return result.stdout;
-  }
-
-  private stub(name: string, script: string): void {
-    writeFileSync(join(this.bin, name), `#!/bin/sh\n${script}\n`);
-    chmodSync(join(this.bin, name), 0o755);
-  }
-}
+const GENERATE = 'scripts/release-changelog/GenerateReleaseChangelog.ts';
+const CHECK = 'scripts/release-changelog/CheckReleaseChangelog.ts';
+const GATE = 'scripts/release-changelog/CheckChangelogEdits.ts';
+const COMPOSE = 'scripts/release-pr/ComposeReleasePullRequest.ts';
 
 let branch: ReleaseBranch;
 
@@ -103,14 +23,41 @@ afterEach(() => {
   branch.remove();
 });
 
+const generate = () => branch.command(GENERATE, '--tag', TAG, '--date', '2027-01-05');
+const compose = () => branch.command(COMPOSE, '--tag', TAG, '--goalpost', '804');
+const check = () => branch.command(CHECK, '--tag', TAG);
+
+/** Generates the section, commits it, and merges the release pull request as #50. */
+async function release(beforeMerge: () => void = () => {}): Promise<void> {
+  expect((await generate()).status).toBe(0);
+  branch.commit('chore: release changelog');
+  beforeMerge();
+  branch.mergeRelease(50);
+}
+
+describe('entry scripts', () => {
+  it.each([
+    [GENERATE, 'usage: GenerateReleaseChangelog.ts --tag vX.Y.Z'],
+    [CHECK, 'usage: CheckReleaseChangelog.ts --tag vX.Y.Z'],
+    [GATE, 'usage: CheckChangelogEdits.ts --branch'],
+    [COMPOSE, 'usage: ComposeReleasePullRequest.ts --tag vX.Y.Z'],
+  ])('%s runs under Node without a build and names its arguments', async (script, usage) => {
+    const child = branch.run(process.execPath, [join(ROOT, script)]);
+
+    expect(child.status).toBe(1);
+    expect(child.stderr).toContain(usage);
+    expect(await branch.command(script)).toMatchObject({ status: 1, stdout: '', stderr: expect.stringContaining(usage) });
+  });
+});
+
 describe('GenerateReleaseChangelog.ts', () => {
-  it('writes a section that release-preflight.sh and release-guard.sh accept', () => {
+  it('writes a section that release-preflight.sh and release-guard.sh accept', async () => {
     const preflight = () => branch.run('bash', ['scripts/release-preflight.sh', '--stage', 'prep-pr']).stdout;
     const before = preflight();
     expect(before).toContain('FAIL REL-DOC-CHANGELOG-DATED');
     expect(before).toContain('no dated entry for 21.0.0 in CHANGELOG.md');
 
-    const generated = branch.node('scripts/release-changelog/GenerateReleaseChangelog.ts', '--tag', TAG, '--date', '2027-01-05');
+    const generated = await generate();
 
     expect(generated.status, generated.stderr).toBe(0);
     expect(branch.changelog()).toBe('# Changelog\n\n## [Unreleased]\n\n## [21.0.0] - 2027-01-05\n\n### Fixed\n\n'
@@ -120,29 +67,34 @@ describe('GenerateReleaseChangelog.ts', () => {
     expect(after).toContain('found dated entry for 21.0.0');
   });
 
-  it('fails with the pull request number and leaves the file unchanged', () => {
-    branch.listPullRequest('## Changelog\n\nBetter: A new page.\n');
+  it('fails with the pull request number and leaves the file unchanged', async () => {
+    branch.record(41, '## Changelog\n\nBetter: A new page.\n');
 
-    const generated = branch.node('scripts/release-changelog/GenerateReleaseChangelog.ts', '--tag', TAG);
+    const generated = await generate();
 
     expect(generated.status).toBe(1);
     expect(generated.stderr).toContain('pull request #41');
     expect(branch.changelog()).toBe(CHANGELOG);
   });
 
-  it('refuses to run without a tag', () => {
-    const generated = branch.node('scripts/release-changelog/GenerateReleaseChangelog.ts');
+  it('refuses a release branch that does not contain a pull request on main, until main is merged', async () => {
+    branch.merge(42, '## Changelog\n\nBreaking: A late break.\n');
 
-    expect(generated.status).toBe(1);
-    expect(generated.stderr).toContain('usage: GenerateReleaseChangelog.ts --tag vX.Y.Z');
+    const refused = await generate();
+
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('merge origin/main into the release branch');
+    expect(branch.changelog()).toBe(CHANGELOG);
+
+    branch.git('merge', '--quiet', '--no-edit', 'origin/main');
+    expect((await generate()).status).toBe(0);
+    expect(branch.changelog()).toContain('### Breaking\n\n- A late break.\n');
   });
 });
 
 describe('ComposeReleasePullRequest.ts', () => {
-  const [script = '', ...args] = COMPOSE;
-
-  it('generates the changelog first and writes no body until that change is committed', () => {
-    const first = branch.node(script, ...args);
+  it('generates the changelog first and writes no body until that change is committed', async () => {
+    const first = await compose();
 
     expect(first.status).toBe(1);
     expect(first.stdout).toBe('');
@@ -150,47 +102,127 @@ describe('ComposeReleasePullRequest.ts', () => {
     expect(branch.changelog()).toContain('- A new page.');
 
     branch.commit('chore: release changelog');
-    const second = branch.node(script, ...args);
+    const second = await compose();
 
     expect(second.status, second.stderr).toBe(0);
     expect(second.stdout).toBe(new ReleasePullRequest({ tag: TAG, goalpost: new ReleaseGoalpost('804') }).body());
   });
+
+  it('writes no body when a pull request merged to main after the generator ran', async () => {
+    await generate();
+    branch.commit('chore: release changelog');
+    branch.merge(42, '## Changelog\n\nBreaking: A late break.\n');
+
+    const composed = await compose();
+
+    expect(composed).toMatchObject({ status: 1, stdout: '' });
+    expect(composed.stderr).toContain('merge origin/main into the release branch');
+  });
+});
+
+describe('the pre-tag check', () => {
+  const guard = (stage: string) => branch.run('bash', ['scripts/release-guard.sh', '--stage', stage, '--tag', TAG]).stdout;
+
+  it('passes the merged release and lets release-guard.sh pass its final stage', async () => {
+    await release();
+
+    expect(await check()).toEqual({ status: 0, stdout: 'CHANGELOG.md accounts for the 2 pull requests in v21.0.0\n', stderr: '' });
+    expect(guard('final-local')).toContain('PASS REL-DOC-CHANGELOG-COMPLETE CHANGELOG.md accounts for the 2 pull requests');
+  });
+
+  it('fails and names a pull request whose entry merged after the section was generated', async () => {
+    await release(() => { branch.merge(42, '## Changelog\n\nBreaking: A late break.\n'); });
+
+    const checked = await check();
+
+    expect(checked.status).toBe(1);
+    expect(checked.stderr).toContain('#42 has an entry that the v21.0.0 section does not hold');
+    expect(checked.stderr).not.toContain('#41');
+    const guarded = guard('final-local');
+    expect(guarded).toContain('FAIL REL-DOC-CHANGELOG-COMPLETE');
+    expect(guarded).toContain('    #42 has an entry');
+  });
+
+  it('fails on a late pull request without a section, and accepts it once its body says none', async () => {
+    await release(() => { branch.merge(42, 'No section.\n'); });
+
+    expect((await check()).stderr).toContain('#42 merged after the last change to CHANGELOG.md and has no "## Changelog" section');
+
+    branch.record(42, '## Changelog\n\nnone\n');
+    expect((await check()).status).toBe(0);
+  });
+
+  it('accepts a pull request without a section that the generator listed', async () => {
+    branch.record(41, 'It wrote its entry by hand.\n');
+    await release();
+
+    expect((await check()).status).toBe(0);
+  });
+
+  it('passes after the operator follows the runbook', async () => {
+    await release(() => { branch.merge(42, '## Changelog\n\nBreaking: A late break.\n'); });
+    branch.git('checkout', '--quiet', 'release/v21.0.0');
+    branch.git('merge', '--quiet', '--no-edit', 'origin/main');
+
+    expect((await generate()).status).toBe(0);
+    branch.commit('chore: release changelog');
+    branch.mergeRelease(51);
+
+    expect((await check()).status).toBe(0);
+  });
+
+  it('leaves the entries of a release branch to the final stage', () => {
+    expect(guard('prep-pr')).toContain('PASS REL-DOC-CHANGELOG-COMPLETE prep-pr leaves');
+  });
 });
 
 describe('CheckChangelogEdits.ts', () => {
-  it('fails a CHANGELOG.md change outside a release branch, and passes the same change on one', () => {
-    const base = branch.head();
-    writeFileSync(join(branch.directory, 'CHANGELOG.md'), `${CHANGELOG}\n`);
-    branch.commit('docs: changelog');
-    const check = (name: string, from: string) => branch.node('scripts/release-changelog/CheckChangelogEdits.ts',
-      '--branch', name, '--base', from, '--head', branch.head());
+  const gate = (name: string, base: string, head = branch.head()) =>
+    branch.command(GATE, '--branch', name, '--base', base, '--head', head);
 
-    const refused = check('feature/page', base);
+  it('fails a CHANGELOG.md change outside a release branch, and passes the same change on one', async () => {
+    const base = branch.head();
+    branch.write('CHANGELOG.md', `${CHANGELOG}\n`);
+    branch.commit('docs: changelog');
+
+    const refused = await gate('feature/page', base);
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain('CHANGELOG.md');
-    expect(check('release/v21.0.0', base).status).toBe(0);
-    expect(check('feature/page', branch.head()).status).toBe(0);
+    expect(await gate('release/v21.0.0', base)).toEqual({ status: 0, stdout: 'changelog edits: PASS\n', stderr: '' });
+    expect((await gate('feature/page', branch.head())).status).toBe(0);
   });
 
-  it('passes an ordinary pull request that is behind a release on main', () => {
-    const git = (...args: readonly string[]) => expect(branch.run('git', args).status).toBe(0);
-    git('checkout', '--quiet', '-b', 'feature/page');
-    writeFileSync(join(branch.directory, 'page.txt'), 'a page\n');
+  it('fails a pull request that renames CHANGELOG.md', async () => {
+    const base = branch.head();
+    renameSync(join(branch.directory, 'CHANGELOG.md'), join(branch.directory, 'HISTORY.md'));
+    branch.commit('docs: rename the changelog');
+
+    expect((await gate('feature/page', base)).status).toBe(1);
+  });
+
+  it('passes an ordinary pull request that is behind a release on main', async () => {
+    branch.git('checkout', '--quiet', '-b', 'feature/page');
+    branch.write('page.txt', 'a page\n');
     branch.commit('feat: page');
-    git('checkout', '--quiet', 'main');
-    writeFileSync(join(branch.directory, 'CHANGELOG.md'), `${CHANGELOG}\n`);
+    branch.git('checkout', '--quiet', 'main');
+    branch.write('CHANGELOG.md', `${CHANGELOG}\n`);
     branch.commit('chore: release changelog');
 
-    const checked = branch.node('scripts/release-changelog/CheckChangelogEdits.ts',
-      '--branch', 'feature/page', '--base', 'main', '--head', 'feature/page');
+    const checked = await gate('feature/page', 'main', 'feature/page');
 
     expect(checked.status, checked.stderr).toBe(0);
   });
 
-  it('fails when it cannot read the change, or has no change to read', () => {
-    const script = 'scripts/release-changelog/CheckChangelogEdits.ts';
-
-    expect(branch.node(script, '--branch', 'feature/page', '--base', 'missing', '--head', 'HEAD').status).toBe(1);
-    expect(branch.node(script, '--branch', 'feature/page').stderr).toContain('usage: CheckChangelogEdits.ts');
+  it('fails when it cannot read the change', async () => {
+    expect((await gate('feature/page', 'missing')).status).toBe(1);
   });
+
+  it.each([['branch', ['', 'HEAD', 'HEAD']], ['base', ['feature/page', '', 'HEAD']], ['head', ['feature/page', 'HEAD', '']]] as const)(
+    'refuses an empty --%s', async (_name, [name, base, head]) => {
+      const refused = await gate(name, base, head);
+
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('usage: CheckChangelogEdits.ts');
+    },
+  );
 });

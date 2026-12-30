@@ -1,11 +1,10 @@
 import ChangelogEntry from './ChangelogEntry.ts';
+import PullRequestBodyLines from './PullRequestBodyLines.ts';
 import ReleaseChangelogError from './ReleaseChangelogError.ts';
 
-const COMMENT = /<!--[\s\S]*?-->/gu;
 const HEADING = /^## Changelog\s*$/iu;
 /** The next heading of the same or a higher level, or a thematic break before a footer. */
 const END = /^(?:#{1,2} |(?:-{3,}|\*{3,}|_{3,})\s*$)/u;
-const FENCE = /^ {0,3}(?:`{3,}|~{3,})/u;
 const NO_ENTRY = /^none\.?$/iu;
 
 /** The `## Changelog` section of a pull request body: entry lines, or the single line `none`. */
@@ -21,21 +20,18 @@ export default class PullRequestChangelog {
     Object.freeze(this);
   }
 
-  /** The nonblank lines of the section without comments and code fences, or null when there is no section. */
+  /** The nonblank lines of the section, or null when there is no section. */
   static #sectionLines(body: string): readonly string[] | null {
     const kept: string[] = [];
     let found = false;
     let inside = false;
-    let fenced = false;
-    for (const line of body.replace(COMMENT, '').split(/\r?\n/u)) {
-      if (FENCE.test(line)) {
-        fenced = !fenced;
-      } else if (!fenced && HEADING.test(line)) {
+    for (const line of new PullRequestBodyLines(body).prose) {
+      if (HEADING.test(line)) {
         found = true;
         inside = true;
-      } else if (!fenced && END.test(line)) {
+      } else if (END.test(line)) {
         inside = false;
-      } else if (!fenced && inside && line.trim().length > 0) {
+      } else if (inside && line.trim().length > 0) {
         kept.push(line.trim());
       }
     }

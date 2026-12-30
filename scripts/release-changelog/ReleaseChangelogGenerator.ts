@@ -23,6 +23,11 @@ export default class ReleaseChangelogGenerator implements ReleaseChangelogStep {
   generate(tag: string): string {
     const composer = new ReleaseChangelogComposer({ tag, date: this.#date });
     if (this.#history.isReleased(tag)) { throw new ReleaseChangelogError(`${tag} is already released`); }
+    const behind = this.#history.commitsBehindMain();
+    if (behind > 0) {
+      throw new ReleaseChangelogError(`this branch is behind origin/main by ${String(behind)} commit(s), and the entries that merged there would be lost; `
+        + 'merge origin/main into the release branch and run this command again');
+    }
     const previous = this.#history.previousReleaseTag();
     const pullRequests = this.#history.pullRequestsMergedSince(previous);
     const changelog = readFileSync(this.#path, 'utf8');

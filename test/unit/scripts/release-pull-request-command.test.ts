@@ -130,5 +130,11 @@ describe('release runbook', () => {
     const prep = runbook.slice(runbook.indexOf('## Release Prep Checklist'), runbook.indexOf('## Local and PR Validation'));
 
     expect(prep).toContain('node scripts/release-changelog/GenerateReleaseChangelog.ts --tag "v$VERSION"');
+    expect(runbookBlock('GenerateReleaseChangelog.ts')).toContain('git merge origin/main');
+  });
+
+  it('gives the pre-tag check a section that the check names', () => {
+    expect(readFileSync(RUNBOOK, 'utf8')).toMatch(/^#### When the pre-tag changelog check fails$/mu);
+    expect(readFileSync('scripts/release-changelog/ReleaseChangelogCheck.ts', 'utf8')).toContain('"When the pre-tag changelog check fails"');
   });
 });

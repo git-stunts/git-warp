@@ -1,5 +1,6 @@
 import { RELEASE_TAG } from '../release-pr/ReleasePullRequest.ts';
 import ChangelogEntry from './ChangelogEntry.ts';
+import ChangelogSectionText from './ChangelogSectionText.ts';
 import type MergedPullRequest from './MergedPullRequest.ts';
 import ReleaseChangelogError from './ReleaseChangelogError.ts';
 
@@ -36,7 +37,7 @@ export default class ReleaseChangelogComposer {
     const lines = changelog.split('\n');
     const start = lines.indexOf(UNRELEASED);
     if (start < 0) { throw new ReleaseChangelogError(`CHANGELOG.md has no "${UNRELEASED}" heading`); }
-    const end = sectionEnd(lines, start);
+    const end = ChangelogSectionText.endOf(lines, start);
     const unreleased = trimBlankLines(lines.slice(start + 1, end));
     const dated = lines.findIndex((line) => line.startsWith(`## [${this.version}]`));
     if (dated >= 0 && unreleased.length > 0) {
@@ -48,7 +49,7 @@ export default class ReleaseChangelogComposer {
   }
 
   #recompose(lines: readonly string[], dated: number, pullRequests: readonly MergedPullRequest[]): string {
-    const end = sectionEnd(lines, dated);
+    const end = ChangelogSectionText.endOf(lines, dated);
     const body = this.#withEntries(trimBlankLines(lines.slice(dated + 1, end)), pullRequests);
     return joinBlocks([lines.slice(0, dated + 1), body, lines.slice(end)]);
   }
@@ -68,20 +69,15 @@ export default class ReleaseChangelogComposer {
     const entries = [...pullRequests]
       .sort((left, right) => left.number - right.number)
       .flatMap((pullRequest) => pullRequest.changelog().entries);
+    const held = new ChangelogSectionText(body);
     let text = body;
     for (const section of ChangelogEntry.SECTIONS) {
-      const bullets = new Set(entries.filter((entry) => entry.section === section).map((entry) => entry.bullet()));
-      text = withBullets(text, section, [...bullets].filter((bullet) => !body.includes(bullet)));
+      const bullets = new Set(entries.filter((entry) => entry.section === section && !held.holds(entry)).map((entry) => entry.bullet()));
+      text = withBullets(text, section, [...bullets]);
     }
     if (text.length === 0) { throw new ReleaseChangelogError(`there is no changelog text for ${this.version}`); }
     return text;
   }
-}
-
-/** The index of the version heading after `start`, or the end of the file. */
-function sectionEnd(lines: readonly string[], start: number): number {
-  const next = lines.findIndex((line, index) => index > start && line.startsWith('## '));
-  return next < 0 ? lines.length : next;
 }
 
 function trimBlankLines(lines: readonly string[]): readonly string[] {

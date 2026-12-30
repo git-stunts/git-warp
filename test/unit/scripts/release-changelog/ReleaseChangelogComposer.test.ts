@@ -141,6 +141,12 @@ ${RELEASED}`);
     });
   });
 
+  it('keeps the same text in another section as an entry of its own', () => {
+    const composed = compose(`${PREAMBLE}\n## [Unreleased]\n\n### Added\n\n- Same text.\n\n${RELEASED}`, '## Changelog\n\nRemoved: Same text.\nAdded: Same text.\n');
+
+    expect(composed).toContain('### Added\n\n- Same text.\n\n### Removed\n\n- Same text.\n\n## [20.0.0]');
+  });
+
   it('leaves its own output unchanged, also on a later day', () => {
     const later = new ReleaseChangelogComposer({ tag: 'v21.0.0', date: '2027-01-09' });
 

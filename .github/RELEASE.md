@@ -142,6 +142,8 @@ A release normally comes from a commit already on `main`. A maintenance line can
 
 Fixes that apply to both lines land on `main` first, then get backported. A backport PR opened against `main` for review purposes only must be closed rather than merged, and say so in its description.
 
+The [changelog generator](#changelog) serves `main` only: it refuses a branch that does not contain `origin/main`, which a maintenance branch never does. Write the dated section of a maintenance release by hand on its release-prep branch. CI Gate 4m runs only for PRs to `main`, so it does not refuse that change.
+
 ## Release Thesis
 
 Every planned, versioned release must have a thesis before implementation work starts against that milestone.
@@ -207,22 +209,32 @@ Use that diff to decide which signposts need edits. Do not rely on version bumpi
 
 ### Changelog
 
-Only the release PR changes `CHANGELOG.md`. Every other PR puts its entries in the `## Changelog` section of its body ([contributor guide](CONTRIBUTING.md#changelog-entries)), and CI Gate 4m fails it when it changes the file. On the release-prep branch, after the version bump, generate the section:
+Only the release PR changes `CHANGELOG.md`. Every other PR puts its entries in the `## Changelog` section of its body ([contributor guide](CONTRIBUTING.md#changelog-entries)), and CI Gate 4m fails it when it changes the file. On the release-prep branch, after the version bump, merge `main` and generate the section:
 
 ```bash
 git fetch origin --tags
+git merge origin/main
 VERSION=$(node -p "require('./package.json').version")
 node scripts/release-changelog/GenerateReleaseChangelog.ts --tag "v$VERSION"
 ```
 
-The generator reads the pull requests whose merge commit is on this branch and not in the previous release tag. It needs `gh` with read access to the repository. It moves the text under `## [Unreleased]` into the dated section, and adds each pull request entry under the heading of its section. The date is today in UTC, or the value of `--date YYYY-MM-DD`. Released sections do not change: the generator refuses a tag that exists.
+The generator reads the pull requests whose merge commit is on this branch and not in the previous release tag. The next release starts at the new tag, so an entry that is not in the section at the tag is lost. For that reason the generator refuses a branch that does not contain the local `origin/main`, and names the merge to make. It does not fetch, so run `git fetch origin` first. It needs `gh` with read access to the repository. It moves the text under `## [Unreleased]` into the dated section, and adds each pull request entry under the heading of its section. The date is today in UTC, or the value of `--date YYYY-MM-DD`. Released sections do not change: the generator refuses a tag that exists.
 
 - When an entry names an unknown section or has another form, the generator names the pull request, writes nothing, and exits with status 1. Correct the body of that pull request and run it again.
-- The generator lists the pull requests that have no `## Changelog` section. It adds nothing for them: before #1232, a pull request wrote its entry by hand under `## [Unreleased]`, and that text moves into the dated section as it is. Read the list, and add a section to the body only of a pull request whose entry is missing from the file. A section for an entry that the file already holds in other words gives a second entry.
-- You can write an introduction and `### Release notes` prose in the dated section by hand. A second run keeps that text and the date, and adds only the entries that the section does not hold.
+- The generator lists the pull requests that have no `## Changelog` section. It adds nothing for them: before #1232, a pull request wrote its entry by hand under `## [Unreleased]`, and that text moves into the dated section as it is. Read the list, and add a section to the body only of a pull request whose entry is missing from the file, or that merged after the last commit that changed `CHANGELOG.md`. A section for an entry that the file already holds in other words gives a second entry.
+- You can write an introduction and `### Release notes` prose in the dated section by hand. A second run keeps that text and the date, and adds only the entries that the section does not hold. It looks for an entry under the headings of the entry's own section, so keep a generated entry there.
 - To change the words of a generated entry, or to remove it, change the body of its pull request and the section. A change to the section only comes back as a second entry at the next run.
 
 Review the section, commit it, and push it before you open the release PR.
+
+#### When the pre-tag changelog check fails
+
+Other PRs can merge between the last generator run and the merge of the release PR. The final preflight, which runs on `main` before the tag is created, therefore checks the section again (`REL-DOC-CHANGELOG-COMPLETE` in `scripts/release-guard.sh`, which runs `scripts/release-changelog/CheckReleaseChangelog.ts`). It creates no tag, and names each PR that has an entry that the section does not hold, and each PR without a `## Changelog` section that merged after the last commit that changed `CHANGELOG.md`. Do not create the tag by hand to get past it.
+
+1. For each PR that has no `## Changelog` section, or that the check refuses because of a malformed line, correct its body. Write its entries, or `none`.
+2. Merge `origin/main` into the `release/vX.Y.Z` branch, and run the generator again.
+3. If `CHANGELOG.md` changed, commit and push it, and open and merge another release PR from that branch. The `Main Push Release Branch Check` workflow then runs on the new merge commit.
+4. If `CHANGELOG.md` did not change, rerun the failed workflow run. When `main` has moved since that run, the rerun fails the exact `origin/main` match: run `npm run release:preflight` on the current `main` instead, and use the manual fallback that it prints when it passes.
 
 ## Local and PR Validation
 
@@ -238,7 +250,7 @@ CI also runs release-prep validation on PRs. The PR preview comment reports the 
 
 Open the release-prep PR with a body from the release-PR helper, `scripts/release-pr/ComposeReleasePullRequest.ts`. The required `PR Issue Reference` check (`.github/workflows/pr-issue-reference.yml`) runs when the PR opens. It fails unless the PR title or body references an issue in this repository. The helper writes a reference to the release goalpost into the body, so the check passes the first time.
 
-Before it writes the body, the helper runs the [changelog generator](#changelog) again, so entries that merged after the release-prep step are not lost. When `CHANGELOG.md` then differs from the last commit, the helper writes no body and exits with status 1: review, commit and push the file, and run the command again.
+Before it writes the body, the helper runs the [changelog generator](#changelog) again. When the branch does not contain the local `origin/main`, the helper writes no body and exits with status 1: merge `origin/main` and run the command again. When `CHANGELOG.md` differs from the last commit after the run, the helper also writes no body and exits with status 1: review, commit and push the file, and run the command again. The helper cannot see a PR that merges after it runs; the [pre-tag check](#when-the-pre-tag-changelog-check-fails) finds that one.
 
 The goalpost is the issue in this repository that tracks the release, such as the release tracking issue. The helper does not check the number, so first confirm that the number is an open issue and not a pull request:
 
@@ -252,6 +264,7 @@ It must print `open issue`. It prints `closed issue` for a closed issue and `pul
 
 ```bash
 GOALPOST="${GOALPOST:?set GOALPOST to the goalpost issue number}"
+git fetch origin
 VERSION=$(node -p "require('./package.json').version")
 body=$(node scripts/release-pr/ComposeReleasePullRequest.ts --tag "v$VERSION" --goalpost "$GOALPOST") &&
   gh pr create --base main --head "release/v$VERSION" --title "Release v$VERSION" --body "$body"
@@ -281,7 +294,7 @@ none
 
 The helper requires the exact issue number, such as `804`. When `--goalpost` is missing, or its value has another form, such as `#804` or `GH-804`, the helper writes no body and exits with status 1. The `&&` then stops `gh pr create`. The helper writes the bare `#804` form, which GitHub and the hosted check resolve in this repository. The body has no closing keyword such as `Closes`, so the merge does not close the goalpost. The goalpost stays open until the registry verification and the retrospective are recorded.
 
-Replace the summary after the PR opens, and keep the `## Issue` section. Each edit of the PR body runs the check again.
+Replace the summary after the PR opens, and keep the `## Issue` and `## Changelog` sections. Each edit of the PR body runs the check again.
 
 `test/unit/scripts/release-pull-request.test.ts` runs the hosted check's own script, read from the workflow file, against the generated body. The local test therefore accepts the same reference forms as the hosted check: `#123`, `GH-123`, `git-stunts/git-warp#123` and `https://github.com/git-stunts/git-warp/issues/123`. The test runs only that script. It refuses a workflow with a YAML error, and it checks the policy job `require-issue-reference`: the names of the job's settings, the names of its one step's settings, that step's `shell` and `env` values, and the shell wrapper of the step's run block (`set -euo pipefail` and the `node <<'NODE'` heredoc, with no other line). A change to those, such as a job `if`, a second step, `NODE_OPTIONS` in the `env`, or another shell command, fails the local test until the test models it. The test does not refuse a change to the Node program inside the heredoc: it runs the changed program against its test cases, so such a change fails the test only when it changes a tested outcome. The test does not check other setting values, such as the value of `runs-on`, the top-level keys of the workflow, such as `on` and `permissions`, or any other job.
 
@@ -345,6 +358,7 @@ If a workspace publish or registry check fails, correct the registry configurati
 - clean worktree;
 - exact `origin/main` match for final/tag stages;
 - dated changelog entry;
+- in the final stage, a dated changelog section that accounts for every merged PR in the tag;
 - release profile and consolidated documentation topology;
 - zero open `priority:asap` issues;
 - zero open non-release-operation issues in the target release milestone;

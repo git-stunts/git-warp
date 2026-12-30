@@ -16,7 +16,8 @@ function main(argv: readonly string[]): void {
     args: [...argv],
     options: { branch: { type: 'string' }, base: { type: 'string' }, head: { type: 'string' } },
   }).values;
-  if (branch === undefined || base === undefined || head === undefined) { throw new ReleaseChangelogError(USAGE); }
+  // An empty commit name would mean HEAD to Git, and the gate would compare a commit with itself.
+  if (!branch || !base || !head) { throw new ReleaseChangelogError(USAGE); }
   // Three dots: the change since the merge base, so the changelog of a release on main is not this branch's change.
   const changed = new ProcessCommandRunner().text('git', ['diff', '--name-only', '--no-renames', `${base}...${head}`]);
   const refusal = new ChangelogEditGate(branch).refusal(changed.split('\n'));

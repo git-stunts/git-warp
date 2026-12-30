@@ -400,6 +400,20 @@ check_changelog() {
   fi
 }
 
+check_changelog_complete() {
+  if [ "$STAGE" != "final-local" ]; then
+    pass "REL-DOC-CHANGELOG-COMPLETE" "$STAGE leaves the merged pull request entries to the check before the tag"
+    return
+  fi
+  local report
+  if report="$(node scripts/release-changelog/CheckReleaseChangelog.ts --tag "$TAG" 2>&1)"; then
+    pass "REL-DOC-CHANGELOG-COMPLETE" "$report"
+  else
+    printf '%s\n' "$report" | sed 's/^/    /'
+    fail "REL-DOC-CHANGELOG-COMPLETE" "CHANGELOG does not account for every pull request in $TAG"
+  fi
+}
+
 check_release_evidence() {
   local missing=0
   local retired=0
@@ -528,6 +542,7 @@ check_versions
 check_clean_tree
 check_stage_git_posture
 check_changelog
+check_changelog_complete
 check_release_evidence
 check_stage_issue_gates
 
