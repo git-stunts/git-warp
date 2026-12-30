@@ -502,6 +502,22 @@ describe('MaterializeController', () => {
       expect(result.provenanceIndex.size).toBe(0);
       expect(result.provenanceDegraded).toBe(true);
     });
+
+    it.each([null, '', undefined])('loads no patches of a writer whose ref answers %j (#1434)', async (reply) => {
+      const checkpointStore = {
+        loadCheckpoint: vi.fn().mockResolvedValue({
+          state: emptyState(), frontier: new Map(), stateHash: 'checkpoint-hash', schema: 5,
+          appliedVV: null, provenanceIndex: null, indexShardHandles: null,
+        }),
+      };
+      const { ctrl, patches, persistence } = setup({ depsOverrides: { checkpointStore } });
+      patches.discoverWriters.mockResolvedValue(['alice', 'bob']);
+      persistence.readRef.mockResolvedValueOnce(reply).mockResolvedValueOnce('tip-bob');
+
+      await ctrl.materializeAt('checkpoint-sha');
+
+      expect(patches.loadPatchChain).toHaveBeenCalledExactlyOnceWith('tip-bob', null);
+    });
   });
 
   // ─────────────────────────────────────────────────────────────────────────

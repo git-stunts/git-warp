@@ -258,6 +258,20 @@ describe('CheckpointController', () => {
       );
     });
 
+    it.each([null, '', undefined])('leaves out a writer whose ref answers %j (#1434)', async (reply) => {
+      host['_cachedState'] = stubState();
+      host['discoverWriters'] = vi.fn().mockResolvedValue(['alice', 'bob']);
+      ((host['_persistence'] as any).readRef as any)
+        .mockResolvedValueOnce(reply)
+        .mockResolvedValueOnce('sha-bob');
+      createCheckpointCommitMock.mockResolvedValue('cp-sha');
+
+      await ctrl.createCheckpoint();
+
+      expect(updateFrontierMock).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'bob', 'sha-bob');
+      expect(createCheckpointCommitMock).toHaveBeenCalledWith(expect.objectContaining({ parents: ['sha-bob'] }));
+    });
+
     it('publishes the exact retained materialization without rebuilding an index tree', async () => {
       const state = stubState();
       const retained = { bundle: 'retained-materialization' };
@@ -410,9 +424,9 @@ describe('CheckpointController', () => {
       expect((host['_checkpointStore'] as any).publishCoverage).not.toHaveBeenCalled();
     });
 
-    it('returns early when no writer SHAs are found', async () => {
+    it.each([null, '', undefined])('returns early when every writer ref answers %j', async (reply) => {
       host['discoverWriters'] = vi.fn().mockResolvedValue(['alice']);
-      ((host['_persistence'] as any).readRef as any).mockResolvedValue('');
+      ((host['_persistence'] as any).readRef as any).mockResolvedValue(reply);
 
       await ctrl.syncCoverage();
 

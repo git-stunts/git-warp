@@ -21,6 +21,7 @@ import { graphFrontierCoordinateRef } from './admission/GraphCoordinateRef.ts';
 import { decodeEdgeKey, encodeEdgeKey } from './KeyCodec.ts';
 import { compareStrings } from '../utils/StringComparison.ts';
 import NodeRemovalObservation from './NodeRemovalObservation.ts';
+import readWriterTip from './readWriterTip.ts';
 import { emptyNodeLifecycle, isStaleNodeRegisterIn, recordNodeAdd, recordNodeRemove } from './state/NodeLifecycle.ts';
 import type ObservedWriteFrontier from '../types/ObservedWriteFrontier.ts';
 
@@ -244,7 +245,7 @@ async function captureFrontier(fields: {
   if (refs.length > MAX_REMOVAL_BASIS_WRITERS) { throw budgetExceeded(); }
   for (const ref of refs.sort()) {
     const writer = parseWriterIdFromRef(ref);
-    const sha = await fields.refs.readRef(ref);
+    const sha = await readWriterTip(fields.refs, ref);
     if (writer !== null && sha !== null) { frontier.set(writer, sha); }
   }
   // Our immutable parent is the CAS basis; foreign additions after capture

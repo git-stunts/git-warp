@@ -1,41 +1,34 @@
 import ContinuumArtifactAuthorityError from '../errors/ContinuumArtifactAuthorityError.ts';
+import type { ContinuumArtifactAuthorityValue } from './ContinuumArtifactAuthority.ts';
 import type ContinuumArtifactDescriptor from './ContinuumArtifactDescriptor.ts';
 
-const WESLEY_REALIZATION_MANIFEST_KIND = 'wesley.realization.manifest.v1';
-const WESLEY_REALIZATION_MANIFEST_AUTHORITY = 'generated-artifact';
-const CONTINUUM_FIXTURE_KIND = 'continuum.family.fixture';
-const CONTINUUM_FIXTURE_AUTHORITY = 'generated-fixture';
+const GENERATED_AUTHORITY_BY_KIND: ReadonlyMap<string, ContinuumArtifactAuthorityValue> = new Map([
+  ['wesley.realization.manifest.v1', 'generated-artifact'],
+  ['continuum.family.fixture', 'generated-fixture'],
+]);
 
 /** Policy gate for admitting generated Continuum family artifacts. */
 export default class ContinuumArtifactIngestionPolicy {
-  /** Accepts generated artifacts and documented fixtures, rejecting mirrors. */
+  /** Returns the admitted descriptor, or the refusal as a value. */
+  admit(descriptor: ContinuumArtifactDescriptor): ContinuumArtifactDescriptor | ContinuumArtifactAuthorityError {
+    const requiredAuthority = GENERATED_AUTHORITY_BY_KIND.get(descriptor.artifactKind);
+    if (descriptor.authority.value === requiredAuthority) {
+      return descriptor;
+    }
+    return new ContinuumArtifactAuthorityError(descriptor, requiredAuthority);
+  }
+
+  /** Accepts generated artifacts and documented fixtures, throwing on a refusal. */
   ingest(descriptor: ContinuumArtifactDescriptor): ContinuumArtifactDescriptor {
     this.assertGeneratedAuthority(descriptor);
     return descriptor;
   }
 
-  /** Rejects descriptors whose authority would make local mirrors canonical. */
+  /** Throws for descriptors whose authority would make local mirrors canonical. */
   assertGeneratedAuthority(descriptor: ContinuumArtifactDescriptor): void {
-    const expectedAuthority = expectedGeneratedAuthority(descriptor);
-    const actualAuthority = descriptor.authority.toString();
-    if (descriptor.hasGeneratedAuthority() && actualAuthority === expectedAuthority) {
-      return;
+    const admission = this.admit(descriptor);
+    if (admission instanceof ContinuumArtifactAuthorityError) {
+      throw admission;
     }
-    throw new ContinuumArtifactAuthorityError(
-      `Continuum family ${descriptor.familyId.toString()} artifact kind ${descriptor.artifactKind} must use authority ${expectedAuthority}, not ${actualAuthority}`,
-    );
   }
-}
-
-/** Returns the generated authority required for the descriptor's artifact kind. */
-function expectedGeneratedAuthority(descriptor: ContinuumArtifactDescriptor): string {
-  if (descriptor.artifactKind === WESLEY_REALIZATION_MANIFEST_KIND) {
-    return WESLEY_REALIZATION_MANIFEST_AUTHORITY;
-  }
-  if (descriptor.artifactKind === CONTINUUM_FIXTURE_KIND) {
-    return CONTINUUM_FIXTURE_AUTHORITY;
-  }
-  throw new ContinuumArtifactAuthorityError(
-    `Continuum family ${descriptor.familyId.toString()} artifact kind ${descriptor.artifactKind} is not a recognized generated Continuum artifact shape`,
-  );
 }

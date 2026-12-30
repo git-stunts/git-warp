@@ -3,6 +3,7 @@ import type CommitMessageCodecPort from '../../../ports/CommitMessageCodecPort.t
 import MessageCodecError from '../../errors/MessageCodecError.ts';
 import WarpError from '../../errors/WarpError.ts';
 import { buildWriterRef } from '../../utils/RefLayout.ts';
+import readWriterTip from '../readWriterTip.ts';
 import type WriteAttemptRecord from './WriteAttemptRecord.ts';
 import type WriteReadBudget from './WriteReadBudget.ts';
 
@@ -112,7 +113,7 @@ export default class WritePublicationProbe {
   }
 
   async #read(commit: string, record: WriteAttemptRecord, holds: (info: NodeInfo) => boolean): Promise<WriteChainEvidence> {
-    const tip = await this.#history.readRef(buildWriterRef(this.#graph, record.premise.writerId));
+    const tip = await readWriterTip(this.#history, buildWriterRef(this.#graph, record.premise.writerId));
     if (!holds(await this.#history.getNodeInfo(commit)) || tip === null) {
       return 'contradicted';
     }
@@ -122,7 +123,7 @@ export default class WritePublicationProbe {
   /** Finds the commit that followed the attempt's predecessor on its writer's chain. */
   async locate(record: WriteAttemptRecord): Promise<WritePublicationFinding> {
     const { writerId, predecessor } = record.premise;
-    const tip = await this.#history.readRef(buildWriterRef(this.#graph, writerId));
+    const tip = await readWriterTip(this.#history, buildWriterRef(this.#graph, writerId));
     return tip === null || tip === predecessor ? NONE : await this.#successor(tip, record);
   }
 
