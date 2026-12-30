@@ -422,6 +422,28 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
     expect(await reader.resolveHead('test')).toBe(published.checkpointSha);
   });
 
+  it('refuses a commit that does not decode as a checkpoint, on every read', async () => {
+    const fixture = createFixture();
+    const other = await fixture.history.commitNode({ parents: [], message: 'not a checkpoint' });
+    const refusal = {
+      name: 'PersistenceError', code: 'E_CHECKPOINT_UNSUPPORTED_STORAGE',
+      context: { checkpointSha: other }, cause: { name: 'MessageCodecError' },
+    };
+
+    await expect(fixture.checkpoints.readMetadata(other)).rejects.toMatchObject(refusal);
+    await expect(fixture.checkpoints.loadBasis(other)).rejects.toMatchObject(refusal);
+    await expect(fixture.checkpoints.loadCheckpoint(other)).rejects.toMatchObject(refusal);
+  });
+
+  it('keeps a defect of the message codec as it is', async () => {
+    const fixture = createFixture();
+    const published = await fixture.checkpoints.publishCheckpoint(await record(fixture));
+    const defect = new TypeError('codec defect');
+    vi.spyOn(DEFAULT_COMMIT_MESSAGE_CODEC, 'decodeCheckpoint').mockImplementationOnce(() => { throw defect; });
+
+    await expect(fixture.checkpoints.readMetadata(published.checkpointSha)).rejects.toBe(defect);
+  });
+
   it('exposes retained logical and property roots as the bounded basis', async () => {
     const fixture = createFixture();
     const input = await record(fixture, { indexes: true });

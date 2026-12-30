@@ -10,7 +10,7 @@
 import { decodeEdgeKey } from './KeyCodec.ts';
 import { drawEntropy } from '../utils/EntropyDraw.ts';
 import type WarpState from './state/WarpState.ts';
-import type { LogicalIndex } from './index/logicalIndexHelpers.ts';
+import type { EdgeLookupDirection, LogicalIndex } from './index/logicalIndexHelpers.ts';
 import type RandomPort from '../../ports/RandomPort.ts';
 
 // ── Public types ──────────────────────────────────────────────────────────────
@@ -61,6 +61,11 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** A rate of 1 or more names every node, so the verification can also look for extra ones. */
+function isFullCoverage(sampleRate: number): boolean {
+  return sampleRate >= 1;
+}
+
 /**
  * Selects a deterministic sample of nodes using a seeded PRNG.
  *
@@ -69,7 +74,7 @@ function mulberry32(seed: number): () => number {
  * @param seed - PRNG seed for determinism.
  */
 function sampleNodes(allNodes: string[], sampleRate: number, seed: number): string[] {
-  if (sampleRate >= 1) {
+  if (isFullCoverage(sampleRate)) {
     return allNodes;
   }
   if (sampleRate <= 0 || allNodes.length === 0) {
@@ -143,7 +148,7 @@ function canonicalizeNeighborSignatures(edges: AdjacencyEntry[]): string[] {
  */
 function compareNodeDirection(params: {
   nodeId: string;
-  direction: string;
+  direction: EdgeLookupDirection;
   logicalIndex: LogicalIndex;
   truthMap: AdjacencyMap;
 }): VerifyError | null {
@@ -168,12 +173,14 @@ interface VerifyCtx {
   acc: { passed: number; errors: VerifyError[] };
 }
 
+const VERIFIED_DIRECTIONS: readonly EdgeLookupDirection[] = Object.freeze(['out', 'in']);
+
 function verifyOneNode(nodeId: string, logicalIndex: LogicalIndex, ctx: VerifyCtx): void {
   if (!logicalIndex.isAlive(nodeId)) {
     ctx.acc.errors.push({ nodeId, direction: 'alive', expected: ['true'], actual: ['false'] });
     return;
   }
-  for (const direction of ['out', 'in']) {
+  for (const direction of VERIFIED_DIRECTIONS) {
     const truthMap = direction === 'out' ? ctx.truth.outgoing : ctx.truth.incoming;
     const err = compareNodeDirection({ nodeId, direction, logicalIndex, truthMap });
     if (err) {
@@ -184,17 +191,23 @@ function verifyOneNode(nodeId: string, logicalIndex: LogicalIndex, ctx: VerifyCt
   }
 }
 
-function verifySampledNodes(
-  sampled: string[],
-  logicalIndex: LogicalIndex,
-  truth: GroundTruth,
-): { passed: number; errors: VerifyError[] } {
-  const acc = { passed: 0, errors: [] as VerifyError[] };
-  const ctx: VerifyCtx = { truth, acc };
+function verifySampledNodes(sampled: string[], logicalIndex: LogicalIndex, ctx: VerifyCtx): void {
   for (const nodeId of sampled) {
     verifyOneNode(nodeId, logicalIndex, ctx);
   }
-  return acc;
+}
+
+/** Reports each node that the index holds alive and the state does not, in ascending id order. */
+function verifyNoExtraNodes(state: WarpState, logicalIndex: LogicalIndex, ctx: VerifyCtx): void {
+  const extra: string[] = [];
+  for (const nodeId of logicalIndex.aliveNodeIds()) {
+    if (!state.nodeAlive.contains(nodeId)) {
+      extra.push(nodeId);
+    }
+  }
+  for (const nodeId of extra.sort()) {
+    ctx.acc.errors.push({ nodeId, direction: 'alive', expected: ['false'], actual: ['true'] });
+  }
 }
 
 // ── Injected-entropy seed ─────────────────────────────────────────────────
@@ -218,16 +231,33 @@ export interface VerifyIndexParams {
 }
 
 /**
- * Verifies index integrity by sampling alive nodes and comparing
- * bitmap neighbor queries against adjacency-based ground truth.
+ * Verifies index integrity against the state.
+ *
+ * Each checked node must be alive in the index, and its neighbors in both
+ * directions must match the adjacency of the state. `sampleRate` (default 0.1)
+ * sets the coverage:
+ * - 1 or more checks every live node of the state, and reports each node that
+ *   only the index holds alive.
+ * - Less than 1 checks a sample of the live nodes of the state, and at least
+ *   one node when the rate is above 0. It never reports an extra node. The
+ *   same seed selects the same nodes.
+ *
+ * `passed` counts matching node directions. Each entry of `errors` is one
+ * discrepancy; direction `alive` means that the state (`expected`) and the
+ * index (`actual`) disagree about the node itself.
  */
 export function verifyIndex({ state, logicalIndex, random, options = {} }: VerifyIndexParams): VerifyResult {
   const seed = options.seed ?? entropySeed(random);
   const sampleRate = options.sampleRate ?? 0.1;
   const allNodes = [...state.nodeAlive.elements()].sort();
   const sampled = sampleNodes(allNodes, sampleRate, seed);
-  const truth = buildGroundTruthAdjacency(state);
+  const acc: VerifyCtx['acc'] = { passed: 0, errors: [] };
+  const ctx: VerifyCtx = { truth: buildGroundTruthAdjacency(state), acc };
 
-  const { passed, errors } = verifySampledNodes(sampled, logicalIndex, truth);
+  verifySampledNodes(sampled, logicalIndex, ctx);
+  if (isFullCoverage(sampleRate)) {
+    verifyNoExtraNodes(state, logicalIndex, ctx);
+  }
+  const { passed, errors } = acc;
   return { passed, failed: errors.length, errors, seed };
 }

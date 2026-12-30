@@ -67,10 +67,10 @@ const READ_VERSIONS: ReadonlySet<string> = new Set([LEGACY_FULL_STATE_VERSION, F
  */
 export function serializeFullState(
   state: WarpStateType,
-  { codec, referenceCodec }: { codec?: CodecPort; referenceCodec?: GraphReferenceCodecPort } = {},
+  options: { codec: CodecPort; referenceCodec?: GraphReferenceCodecPort },
 ): Uint8Array {
-  const c = requireCodec(codec, 'serializeFullState');
-  const references = state.references.isEmpty ? {} : { references: ReferenceStateWireBoundary.wireOf(state.references, requireReferenceCodec(referenceCodec)) };
+  const c = requireCodec(options?.codec, 'serializeFullState');
+  const references = state.references.isEmpty ? {} : { references: ReferenceStateWireBoundary.wireOf(state.references, requireReferenceCodec(options.referenceCodec)) };
   return c.encode({
     ...references,
     version: state.references.isEmpty ? FULL_STATE_VERSION : REFERENCE_FULL_STATE_VERSION,
@@ -131,7 +131,7 @@ function serializeEventArray(
  */
 export function deserializeFullState(
   buffer: Uint8Array,
-  { codec: codecOpt, lifecycle }: { codec?: CodecPort; lifecycle?: FullStateLifecycleDecoderPort } = {},
+  options: { codec: CodecPort; lifecycle?: FullStateLifecycleDecoderPort },
 ): WarpStateType {
   if (buffer === null || buffer === undefined) {
     throw new WarpError(
@@ -139,7 +139,7 @@ export function deserializeFullState(
       'E_CHECKPOINT_STATE_BUFFER_MISSING',
     );
   }
-  const codec = requireCodec(codecOpt, 'deserializeFullState');
+  const codec = requireCodec(options?.codec, 'deserializeFullState');
   const obj = codec.decode<DeserializedFullState | null | undefined>(buffer);
   if (obj === null || obj === undefined) {
     throw new WarpError(
@@ -164,7 +164,7 @@ export function deserializeFullState(
     // full-v5 predates graph references (#819).
     return new WarpState({ ...legacyFields, references: ReferenceState.empty() });
   }
-  const records = requireLifecycleDecoder(lifecycle).decode(buffer);
+  const records = requireLifecycleDecoder(options.lifecycle).decode(buffer);
   return new WarpState({
     ...legacyFields,
     ...mergeNodeLifecycles({}, records),
@@ -221,9 +221,9 @@ export type CheckpointStateEnvelopeBuffers = {
 
 export function serializeCheckpointStateEnvelope(
   state: WarpStateType,
-  { codec }: { codec?: CodecPort } = {},
+  options: { codec: CodecPort },
 ): CheckpointStateEnvelopeBuffers {
-  const c = requireCodec(codec, 'serializeCheckpointStateEnvelope');
+  const c = requireCodec(options?.codec, 'serializeCheckpointStateEnvelope');
   return {
     nodeAlive: c.encode(serializeORSet(state.nodeAlive)),
     edgeAlive: c.encode(serializeORSet(state.edgeAlive)),
@@ -235,9 +235,9 @@ export function serializeCheckpointStateEnvelope(
 
 export function deserializeCheckpointStateEnvelope(
   buffers: CheckpointStateEnvelopeBuffers,
-  { codec }: { codec?: CodecPort } = {},
+  options: { codec: CodecPort },
 ): WarpState {
-  const c = requireCodec(codec, 'deserializeCheckpointStateEnvelope');
+  const c = requireCodec(options?.codec, 'deserializeCheckpointStateEnvelope');
   const emptyORSet = { entries: [], tombstones: [] };
   return new WarpState({
     nodeAlive: deserializeORSet(decodeEnvelopeBlob(c, buffers.nodeAlive, emptyORSet)),
@@ -299,9 +299,9 @@ export function computeAppliedVV(state: WarpStateType): VersionVector {
  */
 export function serializeAppliedVV(
   vv: VersionVector,
-  { codec }: { codec?: CodecPort } = {},
+  options: { codec: CodecPort },
 ): Uint8Array {
-  const c = requireCodec(codec, 'serializeAppliedVV');
+  const c = requireCodec(options?.codec, 'serializeAppliedVV');
   const obj = VersionVector.serialize(vv);
   return c.encode(obj);
 }
@@ -311,9 +311,9 @@ export function serializeAppliedVV(
  */
 export function deserializeAppliedVV(
   buffer: Uint8Array,
-  { codec }: { codec?: CodecPort } = {},
+  options: { codec: CodecPort },
 ): VersionVector {
-  const c = requireCodec(codec, 'deserializeAppliedVV');
+  const c = requireCodec(options?.codec, 'deserializeAppliedVV');
   const obj = c.decode<Record<string, number>>(buffer);
   return VersionVector.from(obj);
 }

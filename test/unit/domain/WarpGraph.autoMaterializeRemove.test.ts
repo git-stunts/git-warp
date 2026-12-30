@@ -17,7 +17,7 @@ describe('Remove operations require a reading basis', { timeout: 15000 }, () => 
       await (await graph.createPatch()).addNode('alice').commit();
 
       const patch = await graph.createPatch();
-      expect(() => patch.removeNode('alice')).toThrow('must be materialized');
+      expect(() => patch.removeNode('alice')).toThrow(expect.objectContaining({ code: 'E_PATCH_NO_STATE', name: 'PatchError' }));
     } finally {
       await repo.cleanup();
     }

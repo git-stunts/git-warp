@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import IndeterminateWriteReceipt from '../../../../../src/domain/api/IndeterminateWriteReceipt.ts';
 import UnpublishedWriteReceipt from '../../../../../src/domain/api/UnpublishedWriteReceipt.ts';
+import PersistenceError from '../../../../../src/domain/errors/PersistenceError.ts';
+import WriteAttemptJournalUnavailableError from '../../../../../src/domain/errors/WriteAttemptJournalUnavailableError.ts';
 import CustodyAcknowledged from '../../../../../src/domain/services/custody/CustodyAcknowledged.ts';
 import type { CustodyTransition } from '../../../../../src/domain/services/custody/CustodyOutcome.ts';
 import CustodyRefused from '../../../../../src/domain/services/custody/CustodyRefused.ts';
@@ -14,7 +16,7 @@ import ObservationDigest from '../../../../../src/domain/services/custody/Observ
 import ObservationPreparation from '../../../../../src/domain/services/custody/ObservationPreparation.ts';
 import ObservationQuestion from '../../../../../src/domain/services/custody/ObservationQuestion.ts';
 import ObservationWritePremise from '../../../../../src/domain/services/custody/ObservationWritePremise.ts';
-import ConeWriteRecovery, { SWEEP_READ_BUDGET, UNARMED_ATTEMPT_GRACE_MS } from '../../../../../src/domain/services/write/ConeWriteRecovery.ts';
+import ConeWriteRecovery, { SWEEP_LIMIT, SWEEP_READ_BUDGET, UNARMED_ATTEMPT_GRACE_MS } from '../../../../../src/domain/services/write/ConeWriteRecovery.ts';
 import ConeWriteSettlement from '../../../../../src/domain/services/write/ConeWriteSettlement.ts';
 import WriteAttemptRecord from '../../../../../src/domain/services/write/WriteAttemptRecord.ts';
 import WritePublicationProbe, {
@@ -30,6 +32,8 @@ import type { NodeInfo } from '../../../../../src/ports/CommitPort.ts';
 import { createGitCasPatchStorage } from '../../../../../src/ports/CommitMessageCodecPort.ts';
 import MemoryJournal from '../../../../helpers/MemoryWriteAttemptJournal.ts';
 import { ScriptedCustody, ScriptedSupport } from '../../../../helpers/ScriptedObservationPorts.ts';
+import CapturingLogger from '../../../../helpers/CapturingLogger.ts';
+import WriteRecoveryFixture from '../../../../helpers/WriteRecoveryFixture.ts';
 
 const TIP = 'c'.repeat(40);
 /** A real patch commit message by `alice` that names an attempt no record here has. */
@@ -242,5 +246,74 @@ describe('ConeWriteRecovery of an unarmed attempt past its grace (#1075)', () =>
     expect(answer instanceof UnpublishedWriteReceipt ? answer.cause : '').toBe('attempt-cancelled');
     expect(journal.records.has(record.attemptId.value)).toBe(false);
     expect(ledger.cancels).toBe(1);
+  });
+});
+
+const attemptRef = (index: number): string => `refs/warp-local/g/write-attempts/${index.toString(16).padStart(32, '0')}`;
+
+/** Recovery over the real journal, holding one readable record and `retired` refs in the layout before #1072. */
+async function mixedStore(retired: number): Promise<{ readonly fixture: WriteRecoveryFixture; readonly logger: CapturingLogger; readonly ledger: CountedCustody; readonly refs: readonly string[] }> {
+  const ledger = unarmedLedger();
+  const logger = new CapturingLogger();
+  const fixture = new WriteRecoveryFixture(new ObservationCustodyService({
+    custody: ledger, support: new ScriptedSupport(), codec: new ObservationCustodyCborCodec(codec), crypto: new NodeCryptoAdapter(),
+    attempts: { next: vi.fn<() => ObservationAttemptId>() },
+  }), logger);
+  await fixture.journal.save(recordOf(0, TIP));
+  const oid = await fixture.history.writeBlob(codec.encode({ version: 1 }));
+  const refs = Array.from({ length: retired }, (_, index) => attemptRef(index + 1));
+  for (const ref of refs) {
+    await fixture.history.updateRef(ref, oid);
+  }
+  return { fixture, logger, ledger, refs };
+}
+
+describe('ConeWriteRecovery sweep reports refs in another layout (#1107)', () => {
+  it('warns once per open with their count and names, however many sweeps meet them, and still sweeps the readable record', async () => {
+    const { fixture, logger, ledger, refs } = await mixedStore(2);
+
+    await fixture.recovery.sweep();
+    await fixture.recovery.sweep();
+
+    expect(logger.heard).toEqual([{
+      level: 'warn',
+      message: expect.stringContaining('git update-ref -d'),
+      fields: { graph: 'g', code: 'E_WRITE_ATTEMPT_LAYOUT_UNSUPPORTED', count: 2, refs: expect.arrayContaining([...refs]) },
+    }]);
+    expect(ledger.reserves).toBe(2);
+    expect([...(await fixture.history.readRefTargets('refs/warp-local/g/write-attempts/')).keys()].sort()).toEqual([attemptRef(0), ...refs]);
+  });
+
+  it('gives one message that names at most a sweep page of refs, however many the clone holds', async () => {
+    const { fixture, logger } = await mixedStore(3 * SWEEP_LIMIT);
+
+    await fixture.recovery.sweep();
+
+    expect(logger.heard).toHaveLength(1);
+    expect(logger.heard[0]?.fields).toMatchObject({ count: SWEEP_LIMIT });
+    expect(logger.heard[0]?.message).toContain('`count` covers only the refs that this sweep read; the clone can hold more');
+    expect(logger.heard[0]?.fields['refs']).toHaveLength(SWEEP_LIMIT);
+  });
+
+  it('does not call a record altered or corrupt when only a transient failure stops its recovery, and keeps it', async () => {
+    const { fixture, logger } = await mixedStore(0);
+    const readOutcome = vi.spyOn(fixture.journal, 'readOutcome').mockRejectedValue(
+      new WriteAttemptJournalUnavailableError('read an outcome', new PersistenceError('Ref I/O error', PersistenceError.E_REF_IO)),
+    );
+
+    await fixture.recovery.sweep();
+
+    expect(readOutcome).toHaveBeenCalledTimes(1);
+    expect(logger.heard).toEqual([]);
+    expect([...(await fixture.history.readRefTargets('refs/warp-local/g/write-attempts/')).keys()]).toEqual([attemptRef(0)]);
+  });
+
+  it('says nothing when every record is in a layout it reads', async () => {
+    const { fixture, logger, ledger } = await mixedStore(0);
+
+    await fixture.recovery.sweep();
+
+    expect(ledger.reserves).toBe(1);
+    expect(logger.heard).toEqual([]);
   });
 });
