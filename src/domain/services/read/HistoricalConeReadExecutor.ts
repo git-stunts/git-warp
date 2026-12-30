@@ -209,10 +209,7 @@ export default class HistoricalConeReadExecutor {
   }
 
   #ownedReferencesAdmitted(stored: StoredConeBasis): boolean {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) {
-      return true;
-    }
-    return this.#admission.markObstruction(`historical cone basis ${stored.revision}`) === null;
+    return this.#admission.storedBasisObstruction(stored.basis.ownedReferences, `historical cone basis ${stored.revision}`) === null;
   }
 
   async #grantPage(
@@ -280,10 +277,7 @@ export default class HistoricalConeReadExecutor {
   }
 
   #admitOwnedReferences(stored: StoredConeBasis, receipt: ObservationReceipts): ConeBasis | OpticReceipt {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) {
-      return stored.basis;
-    }
-    const refusal = this.#admission.markObstruction(`historical cone basis ${stored.revision}`);
+    const refusal = this.#admission.storedBasisObstruction(stored.basis.ownedReferences, `historical cone basis ${stored.revision}`);
     if (refusal === null) {
       return stored.basis;
     }
