@@ -1,598 +1,67 @@
-import { describe, it, expect, vi } from 'vitest';
-import { TemporalQuery } from '../../../../src/domain/services/TemporalQuery.ts';
-import { createEmptyState, join as joinPatch } from '../../../../src/domain/services/JoinReducer.ts';
+/**
+ * #1336: a temporal query takes no checkpoint. These cases once started from a
+ * checkpoint; the replay of every patch is now their one answer. The host test
+ * `warp/RuntimeHostTemporal.test.ts` covers a graph that has a checkpoint.
+ */
+import { describe, expect, it } from 'vitest';
+import { type NodeSnapshot, TemporalQuery } from '../../../../src/domain/services/TemporalQuery.ts';
 import {
-  createNodeAddV2,
-  createPropSetV2,
-  createPatch,
-  Dot,
-  createInlineValue,
+  createInlineValue, createNodeAddV2, createPatch, createPropSetV2, Dot,
 } from '../../../helpers/warpGraphTestUtils.ts';
 
-/**
- * @typedef {import('../../../../src/domain/types/Patch.ts').default} TestPatch
- */
+type Write = readonly [writer: string, lamport: number, status: string];
 
-/**
- * Creates a patch that adds a node and sets a property on it.
- *
- * @param {Object} options
- * @param {string} options.nodeId - Node ID
- * @param {string} options.writer - Writer ID
- * @param {number} options.lamport - Lamport timestamp
- * @param {string} options.propKey - Property key
- * @param {unknown} options.propValue - Property value
- * @param {string} options.sha - Patch SHA
- * @param {boolean} [options.addNode] - Whether to include a NodeAdd op
- * @returns {{patch: TestPatch, sha: string}}
- */
-function createNodeWithPropPatch({
-  nodeId,
-  writer,
-  lamport,
-  propKey,
-  propValue,
-  sha,
-  addNode = true,
-}) {
-  const ops: any[] = [];
-  if (addNode) {
-    ops.push(createNodeAddV2(nodeId, Dot.create(writer, lamport)));
-  }
-  ops.push(createPropSetV2(nodeId, propKey, createInlineValue(propValue)));
-  return {
-    patch: createPatch({ writer, lamport, ops }),
-    sha,
-  };
-}
-
-/**
- * Creates a property-only patch (no NodeAdd).
- *
- * @param {Object} options
- * @param {string} options.nodeId
- * @param {string} options.writer
- * @param {number} options.lamport
- * @param {string} options.propKey
- * @param {unknown} options.propValue
- * @param {string} options.sha
- * @returns {{patch: TestPatch, sha: string}}
- */
-function createPropOnlyPatch({ nodeId, writer, lamport, propKey, propValue, sha }) {
-  return {
+/** One patch per write, in causal order. The first write also adds node X. */
+function temporalOver(writes: readonly Write[]): TemporalQuery {
+  const patches = writes.map(([writer, lamport, status], index) => ({
+    sha: String(index + 1).repeat(40),
     patch: createPatch({
       writer,
       lamport,
-      ops: [createPropSetV2(nodeId, propKey, createInlineValue(propValue))],
+      ops: [
+        ...(index === 0 ? [createNodeAddV2('X', Dot.create(writer, lamport))] : []),
+        createPropSetV2('X', 'status', createInlineValue(status)),
+      ],
     }),
-    sha,
-  };
+  }));
+  return new TemporalQuery({ loadAllPatches: () => Promise.resolve(patches) });
 }
 
-/**
- * Builds a checkpoint state by replaying patches through JoinReducer.
- *
- * @param {Array<{patch: TestPatch, sha: string}>} patches - Patches to replay
- * @returns {import('../../../../src/domain/services/JoinReducer.ts').WarpState}
- */
-function buildStateFromPatches(patches) {
-  const state = createEmptyState();
-  for (const { patch, sha } of patches) {
-    joinPatch(state, patch, sha);
-  }
-  return state;
-}
+const is = (status: string) => (snapshot: NodeSnapshot): boolean => snapshot.props['status'] === status;
 
-describe('TemporalQuery checkpoint acceleration', () => {
-  describe('always() with checkpoint', () => {
-    it('skips patches covered by checkpoint when since > 0', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'draft',
-          sha: 'a'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 2,
-          propKey: 'status', propValue: 'active',
-          sha: 'b'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 3,
-          propKey: 'status', propValue: 'active',
-          sha: 'c'.repeat(40),
-        }),
-      ];
-
-      // Checkpoint covers lamport 1 (maxLamport=1)
-      const ckState = buildStateFromPatches(patches.slice(0, 1));
-      const loadCheckpoint = vi.fn().mockResolvedValue({
-        state: ckState,
-        maxLamport: 1,
-      });
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint,
-      });
-
-      // since=2 and checkpoint maxLamport=1 <= 2 => use checkpoint
-      const result = await tq.always(
-        'X',
-        (n: any) => n.props.status === 'active',
-        { since: 2 },
-      );
-
-      expect(result).toBe(true);
-      expect(loadCheckpoint).toHaveBeenCalledOnce();
-    });
-
-    it('produces identical results with and without checkpoint', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'draft',
-          sha: 'a'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 2,
-          propKey: 'status', propValue: 'active',
-          sha: 'b'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 3,
-          propKey: 'status', propValue: 'active',
-          sha: 'c'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 4,
-          propKey: 'status', propValue: 'inactive',
-          sha: 'd'.repeat(40),
-        }),
-      ];
-
-      // Without checkpoint
-      const tqPlain = new TemporalQuery({
-        loadAllPatches: async () => patches,
-      });
-
-      // With checkpoint covering lamport 1
-      const ckState = buildStateFromPatches(patches.slice(0, 1));
-      const tqAccel = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint: async () => ({ state: ckState, maxLamport: 1 }),
-      });
-
-      for (const since of [0, 1, 2, 3, 4, 5]) {
-        const plain = await tqPlain.always(
-          'X',
-          (n: any) => n.props.status === 'active',
-          { since },
-        );
-        const accel = await tqAccel.always(
-          'X',
-          (n: any) => n.props.status === 'active',
-          { since },
-        );
-        expect(accel).toBe(plain);
-      }
-    });
-
-    it('falls back gracefully when loadCheckpoint returns null', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'active',
-          sha: 'a'.repeat(40),
-        }),
-      ];
-
-      const loadCheckpoint = vi.fn().mockResolvedValue(null);
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint,
-      });
-
-      const result = await tq.always(
-        'X',
-        (n: any) => n.props.status === 'active',
-        { since: 1 },
-      );
-
-      expect(result).toBe(true);
-      expect(loadCheckpoint).toHaveBeenCalledOnce();
-    });
-
-    it('does not consult checkpoint when since === 0', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'active',
-          sha: 'a'.repeat(40),
-        }),
-      ];
-
-      const loadCheckpoint = vi.fn().mockResolvedValue({
-        state: buildStateFromPatches(patches),
-        maxLamport: 1,
-      });
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint,
-      });
-
-      await tq.always(
-        'X',
-        (n: any) => n.props.status === 'active',
-        { since: 0 },
-      );
-
-      expect(loadCheckpoint).not.toHaveBeenCalled();
-    });
-
-    it('does not consult checkpoint when loadCheckpoint is absent', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'active',
-          sha: 'a'.repeat(40),
-        }),
-      ];
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-      });
-
-      const result = await tq.always(
-        'X',
-        (n: any) => n.props.status === 'active',
-        { since: 1 },
-      );
-
-      expect(result).toBe(true);
-    });
+describe('TemporalQuery replays every patch and tests from since', () => {
+  it.each([
+    [0, false], [1, false], [2, true], [3, true], [4, false],
+  ])('always(active) over draft, active, active, since %i, is %s', async (since, expected) => {
+    const temporal = temporalOver([['W', 1, 'draft'], ['W', 2, 'active'], ['W', 3, 'active']]);
+    expect(await temporal.always('X', is('active'), { since })).toBe(expected);
   });
 
-  describe('eventually() with checkpoint', () => {
-    it('skips patches covered by checkpoint when since > 0', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'draft',
-          sha: 'a'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 2,
-          propKey: 'status', propValue: 'review',
-          sha: 'b'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 3,
-          propKey: 'status', propValue: 'merged',
-          sha: 'c'.repeat(40),
-        }),
-      ];
-
-      const ckState = buildStateFromPatches(patches.slice(0, 1));
-      const loadCheckpoint = vi.fn().mockResolvedValue({
-        state: ckState,
-        maxLamport: 1,
-      });
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint,
-      });
-
-      const result = await tq.eventually(
-        'X',
-        (n: any) => n.props.status === 'merged',
-        { since: 2 },
-      );
-
-      expect(result).toBe(true);
-      expect(loadCheckpoint).toHaveBeenCalledOnce();
-    });
-
-    it('produces identical results with and without checkpoint', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'draft',
-          sha: 'a'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 2,
-          propKey: 'status', propValue: 'review',
-          sha: 'b'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 3,
-          propKey: 'status', propValue: 'merged',
-          sha: 'c'.repeat(40),
-        }),
-      ];
-
-      const tqPlain = new TemporalQuery({
-        loadAllPatches: async () => patches,
-      });
-
-      const ckState = buildStateFromPatches(patches.slice(0, 1));
-      const tqAccel = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint: async () => ({ state: ckState, maxLamport: 1 }),
-      });
-
-      for (const since of [0, 1, 2, 3, 4]) {
-        const plain = await tqPlain.eventually(
-          'X',
-          (n: any) => n.props.status === 'merged',
-          { since },
-        );
-        const accel = await tqAccel.eventually(
-          'X',
-          (n: any) => n.props.status === 'merged',
-          { since },
-        );
-        expect(accel).toBe(plain);
-      }
-    });
-
-    it('falls back gracefully when loadCheckpoint returns null', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'merged',
-          sha: 'a'.repeat(40),
-        }),
-      ];
-
-      const loadCheckpoint = vi.fn().mockResolvedValue(null);
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint,
-      });
-
-      const result = await tq.eventually(
-        'X',
-        (n: any) => n.props.status === 'merged',
-        { since: 1 },
-      );
-
-      expect(result).toBe(true);
-      expect(loadCheckpoint).toHaveBeenCalledOnce();
-    });
-
-    it('does not consult checkpoint when since === 0', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'merged',
-          sha: 'a'.repeat(40),
-        }),
-      ];
-
-      const loadCheckpoint = vi.fn().mockResolvedValue({
-        state: buildStateFromPatches(patches),
-        maxLamport: 1,
-      });
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint,
-      });
-
-      await tq.eventually(
-        'X',
-        (n: any) => n.props.status === 'merged',
-        { since: 0 },
-      );
-
-      expect(loadCheckpoint).not.toHaveBeenCalled();
-    });
+  it.each([
+    [0, true], [1, true], [2, false], [3, false], [4, false],
+  ])('eventually(draft) over draft, review, merged, since %i, is %s', async (since, expected) => {
+    const temporal = temporalOver([['W', 1, 'draft'], ['W', 2, 'review'], ['W', 3, 'merged']]);
+    expect(await temporal.eventually('X', is('draft'), { since })).toBe(expected);
   });
 
-  describe('checkpoint maxLamport boundary', () => {
-    it('does not mutate reused checkpoint state across independent queries', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'draft',
-          sha: 'a'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 2,
-          propKey: 'status', propValue: 'active',
-          sha: 'b'.repeat(40),
-        }),
-      ];
+  it('gives the same answer again: a query keeps no state for the next one', async () => {
+    const temporal = temporalOver([['W', 1, 'draft'], ['W', 2, 'active']]);
+    for (let run = 0; run < 2; run += 1) {
+      expect(await temporal.eventually('X', is('active'), { since: 2 })).toBe(true);
+      expect(await temporal.eventually('X', is('draft'), { since: 1 })).toBe(true);
+      expect(await temporal.eventually('X', is('draft'), { since: 2 })).toBe(false);
+    }
+  });
 
-      const checkpoint = {
-        state: buildStateFromPatches(patches.slice(0, 1)),
-        maxLamport: 1,
-      };
-      const loadCheckpoint = vi.fn().mockResolvedValue(checkpoint);
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint,
-      });
+  it('tests each patch of one Lamport timestamp, not only the last one', async () => {
+    const temporal = temporalOver([['a', 1, 'active'], ['a', 2, 'draft'], ['b', 2, 'active'], ['a', 3, 'active']]);
+    expect(await temporal.always('X', is('active'), { since: 2 })).toBe(false);
+    expect(await temporal.eventually('X', is('draft'), { since: 2 })).toBe(true);
+  });
 
-      // First query replays lamport 2 and must not mutate shared checkpoint state.
-      await expect(tq.eventually(
-        'X',
-        (n: any) => n.props.status === 'active',
-        { since: 2 },
-      )).resolves.toBe(true);
-
-      // Second query depends on checkpoint boundary snapshot still being "draft".
-      await expect(tq.eventually(
-        'X',
-        (n: any) => n.props.status === 'draft',
-        { since: 1 },
-      )).resolves.toBe(true);
-
-      expect(loadCheckpoint).toHaveBeenCalledTimes(2);
-    });
-
-    it('skips checkpoint when maxLamport > since', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'active',
-          sha: 'a'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 2,
-          propKey: 'status', propValue: 'active',
-          sha: 'b'.repeat(40),
-        }),
-      ];
-
-      // Checkpoint covers up to lamport 2, but since=1
-      // maxLamport(2) > since(1) => cannot use checkpoint
-      const loadCheckpoint = vi.fn().mockResolvedValue({
-        state: buildStateFromPatches(patches),
-        maxLamport: 2,
-      });
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint,
-      });
-
-      const result = await tq.always(
-        'X',
-        (n: any) => n.props.status === 'active',
-        { since: 1 },
-      );
-
-      expect(result).toBe(true);
-      // loadCheckpoint was called but its result was not used (maxLamport > since)
-      expect(loadCheckpoint).toHaveBeenCalledOnce();
-    });
-
-    it('always() evaluates predicate at checkpoint boundary when maxLamport === since', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'draft',
-          sha: 'a'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 2,
-          propKey: 'status', propValue: 'active',
-          sha: 'b'.repeat(40),
-        }),
-      ];
-
-      const loadCheckpoint = vi.fn().mockResolvedValue({
-        state: buildStateFromPatches(patches.slice(0, 1)),
-        maxLamport: 1,
-      });
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint,
-      });
-
-      const result = await tq.always(
-        'X',
-        (n: any) => n.props.status === 'active',
-        { since: 1 },
-      );
-
-      expect(result).toBe(false);
-      expect(loadCheckpoint).toHaveBeenCalledOnce();
-    });
-
-    it('always() evaluates checkpoint when allPatches is empty (startIdx===0)', async () => {
-      // Checkpoint covers all patches — allPatches is empty after filtering
-      // so findIndex returns -1, startIdx = allPatches.length = 0.
-      // The checkpoint state must still be evaluated.
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'active',
-          sha: 'a'.repeat(40),
-        }),
-      ];
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => [],
-        loadCheckpoint: async () => ({
-          state: buildStateFromPatches(patches),
-          maxLamport: 1,
-        }),
-      });
-
-      // since=1 matches checkpoint maxLamport; node exists with status=active
-      const result = await tq.always(
-        'X',
-        (n: any) => n.props.status === 'active',
-        { since: 1 },
-      );
-
-      expect(result).toBe(true);
-    });
-
-    it('eventually() evaluates checkpoint when allPatches is empty (startIdx===0)', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'found',
-          sha: 'a'.repeat(40),
-        }),
-      ];
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => [],
-        loadCheckpoint: async () => ({
-          state: buildStateFromPatches(patches),
-          maxLamport: 1,
-        }),
-      });
-
-      const result = await tq.eventually(
-        'X',
-        (n: any) => n.props.status === 'found',
-        { since: 1 },
-      );
-
-      expect(result).toBe(true);
-    });
-
-    it('eventually() evaluates checkpoint boundary state when maxLamport === since', async () => {
-      const patches = [
-        createNodeWithPropPatch({
-          nodeId: 'X', writer: 'W', lamport: 1,
-          propKey: 'status', propValue: 'draft',
-          sha: 'a'.repeat(40),
-        }),
-        createPropOnlyPatch({
-          nodeId: 'X', writer: 'W', lamport: 2,
-          propKey: 'status', propValue: 'active',
-          sha: 'b'.repeat(40),
-        }),
-      ];
-
-      const tq = new TemporalQuery({
-        loadAllPatches: async () => patches,
-        loadCheckpoint: async () => ({
-          state: buildStateFromPatches(patches.slice(0, 1)),
-          maxLamport: 1,
-        }),
-      });
-
-      const result = await tq.eventually(
-        'X',
-        (n: any) => n.props.status === 'draft',
-        { since: 1 },
-      );
-
-      expect(result).toBe(true);
-    });
+  it('answers false for both operators when there is no patch', async () => {
+    const temporal = temporalOver([]);
+    expect(await temporal.always('X', () => true, { since: 1 })).toBe(false);
+    expect(await temporal.eventually('X', () => true, { since: 1 })).toBe(false);
   });
 });

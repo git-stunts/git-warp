@@ -145,7 +145,7 @@ it('refuses the retained replay basis and checkpoint of an open-gate producer on
   expect(opened._cachedState?.references.facts().facts()).toHaveLength(1);
 });
 
-it('refuses a state-cache exact hit (seek) and a cached checkpoint head (temporal) holding an owned fact (#819, F-14)', async () => {
+it('refuses a state-cache exact hit (seek) that holds an owned fact, and a temporal replay of its patch (#819, F-14; #1336)', async () => {
   const cache = new SharedStateCache();
   const { repository, producer } = await producedRepository('graph-reference-saved-cache', cache);
   await producer.materialize({ ceiling: OWNED_LAMPORT });
@@ -161,6 +161,7 @@ it('refuses a state-cache exact hit (seek) and a cached checkpoint head (tempora
   const opened = await gitRuntime(repository, 'reader-open', { admission: OPEN_ADMISSION, stateCache: cache });
   await opened.materialize({ ceiling: OWNED_LAMPORT });
   expect(opened._cachedState?.references.facts().facts()).toHaveLength(1);
+  expect(await opened.temporal.always('user:alice', (snapshot) => snapshot.exists, { since: OWNED_LAMPORT })).toBe(true);
 });
 
 it('accepts only a real admission policy as an injected runtime option', () => {

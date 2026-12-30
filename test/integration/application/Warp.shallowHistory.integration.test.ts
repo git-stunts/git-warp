@@ -13,6 +13,7 @@ import { intent } from '../../../advanced.ts';
 import { GitStorage, ObserverIdentity, Optic, Purpose } from '../../../index.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
 import { resolveWarpStorage } from '../../../src/application/WarpStorageRegistry.ts';
+import type { NodeSnapshot } from '../../../src/domain/services/TemporalQuery.ts';
 import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import { openRuntimeHostProduct, type RuntimeHostProduct } from '../../../src/domain/warp/RuntimeHostProduct.ts';
 import {
@@ -204,6 +205,30 @@ describe('a shallow clone that does not need the cut (#1677)', () => {
     const clone = await fetched(source, DERIVED, 4);
     expect(cutOf(clone).parent).toMatch(/^[0-9a-f]{40}$/u);
     expect(await nodeProperties(clone, 'n')).toEqual({ v1: 1, v2: 2, v3: 3, v4: 4, v5: 5, v6: 9, v7: 9 });
+  });
+
+  it('refuses a temporal query, which replays each patch, also with a checkpoint above the cut (#1336)', async () => {
+    const source = await chain(4);
+    await checkpointed(source);
+    const alice = (await open(source)).as('alice');
+    for (const value of [1, 2, 1]) {
+      retained(await alice.execute(intent.property.set({ subject: 'n', key: 'v1', value })));
+    }
+    const clone = await fetched(source, DERIVED, 4);
+    expect(await nodeProperties(clone, 'n')).toMatchObject({ v1: 1, v3: 3 });
+    const isOne = ({ props }: NodeSnapshot): boolean => props['v1'] === 1;
+    const isUnset = ({ props }: NodeSnapshot): boolean => props['v1'] === undefined;
+    const asked = async (path: string, since: number) => await withHost(path, async (host) =>
+      [await host.temporal.always('n', isOne, { since }), await host.temporal.eventually('n', isUnset, { since })]);
+    for (const since of [0, 4, 7]) {
+      await expect(asked(clone, since)).rejects.toMatchObject({ code: 'E_SHALLOW_HISTORY', cut: cutOf(clone) });
+    }
+    git(clone, ['fetch', '--quiet', '--unshallow', 'origin', WRITER]);
+    expect(await asked(clone, 0)).toEqual([false, true]);
+    expect(await asked(clone, 7)).toEqual([true, false]);
+    for (const since of [0, 4, 7]) {
+      expect(await asked(clone, since)).toEqual(await asked(source, since));
+    }
   });
 
   it('lets a writer append when the clone has its cone basis and allocation floor, and the hub gets one whole chain', async () => {
