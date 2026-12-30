@@ -3,6 +3,7 @@ import {
   findStorageOwnershipViolations,
   forbiddenCasManagementImplementations,
   forbiddenDomainStorageReferences,
+  forbiddenPlumbingOpenings,
   forbiddenPlumbingReflection,
   forbiddenRawGitObjectWrites,
   forbiddenRemovedReferences,
@@ -124,6 +125,44 @@ describe('storage ownership boundary', () => {
     ));
 
     expect(violations).toEqual(['plumbing-reflection-fixture.ts reflects over Git plumbing']);
+  });
+
+  describe('a second place that opens plumbing (#1041)', () => {
+    const IMPORTS = 'fixture.ts imports what opens plumbing; use openGitPlumbing';
+    const OPENS = 'fixture.ts lets git-cas open plumbing; give it openGitPlumbing';
+    const check = (path: string, text: string): string[] =>
+      forbiddenPlumbingOpenings(StorageOwnershipSource.parse(REPO_ROOT, `${REPO_ROOT}${path}`, text));
+
+    it.each([
+      ['the default export', "import Plumbing from '@git-stunts/plumbing';", IMPORTS],
+      ['the default by name', "import { default as P } from '@git-stunts/plumbing';", IMPORTS],
+      ['a namespace', "import * as plumbing from '@git-stunts/plumbing';", IMPORTS],
+      ['a runner beside a passive export', "import { CommandRetryPolicy, ShellRunnerFactory } from '@git-stunts/plumbing';", IMPORTS],
+      ['a dynamic import', "const { default: P } = await import('@git-stunts/plumbing');", IMPORTS],
+      ['a new export of it', "export { default } from '@git-stunts/plumbing';", IMPORTS],
+      ['the open of git-cas', "import Store from '@git-stunts/git-cas';\nawait Store.open({ cwd });", OPENS],
+      ['the open of git-cas by another name', "import { ContentAddressableStore as S } from '@git-stunts/git-cas';\nconst open = S.open;", OPENS],
+      ['the open of git-cas in a namespace', "import * as cas from '@git-stunts/git-cas';\nawait cas.default.open({ cwd });", OPENS],
+    ])('refuses %s', (_name, text, violation) => {
+      expect(check('fixture.ts', text)).toEqual([violation]);
+    });
+
+    it.each([
+      ['a type import', "import type Plumbing from '@git-stunts/plumbing';"],
+      ['a type by name', "import { type GitCatFileSession } from '@git-stunts/plumbing';"],
+      ['a type export', "export type { GitCatFileSession } from '@git-stunts/plumbing';"],
+      ['a type query', "type P = import('@git-stunts/plumbing').default;"],
+      ['the retry policy', "import { CommandRetryPolicy } from '@git-stunts/plumbing';"],
+      ['an import without names', "import '@git-stunts/plumbing';"],
+      ['a store on shared plumbing', "import Store from '@git-stunts/git-cas';\nnew Store({ plumbing });\nassets.open({ handle });"],
+      ['another open', "import Store from './Store.ts';\nawait Store.open({ cwd });"],
+    ])('admits %s', (_name, text) => {
+      expect(check('fixture.ts', text)).toEqual([]);
+    });
+
+    it('admits the one shared opener', () => {
+      expect(check('src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts', "import P from '@git-stunts/plumbing';")).toEqual([]);
+    });
   });
 
   it('keeps the production tree inside the no-CAS-management boundary', () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import CheckpointTailAdmissionBinding from '../../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
 import CheckpointTailBasisVerifier from '../../../../../src/domain/services/optic/CheckpointTailBasisVerifier.ts';
 import CheckpointTailReadFailure from '../../../../../src/domain/services/optic/CheckpointTailReadFailure.ts';
 import QueryError from '../../../../../src/domain/errors/QueryError.ts';
@@ -11,6 +12,7 @@ import CheckpointTailOpticSource, {
 import { CURRENT_CHECKPOINT_SCHEMA } from '../../../../../src/domain/services/state/checkpointHelpers.ts';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
 import BundleHandle from '../../../../../src/domain/storage/BundleHandle.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import SavedOwnedReferenceMark from '../../../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
 import type {
@@ -62,6 +64,8 @@ class TestCheckpointTailOpticSource extends CheckpointTailOpticSource {
     super();
     this._checkpointSha = options.checkpointSha === undefined ? CHECKPOINT_SHA : options.checkpointSha;
     this._checkpointStore = new BasisCheckpointStore(options.result);
+    // A source binds its admission when it is built, as a production source does (#1324).
+    CheckpointTailAdmissionBinding.bind(this, ReferenceAdmissionPolicy.CURRENT);
   }
 
   discoverWriters(): Promise<string[]> {

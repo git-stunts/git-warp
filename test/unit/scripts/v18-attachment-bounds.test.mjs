@@ -2,8 +2,7 @@ import { Buffer } from 'node:buffer';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-import ContentAddressableStore from '@git-stunts/git-cas';
+import { describe, expect, it } from 'vitest';
 import { runV18MigrationGit, v18MigrationGitText } from '../../../scripts/v18-to-v19/V18MigrationGit.ts';
 import { V18MigrationGitObjectReader } from '../../../scripts/v18-to-v19/V18MigrationGitObjectReader.ts';
 import V18PatchTranslator from '../../../scripts/v18-to-v19/V18PatchTranslator.ts';
@@ -33,30 +32,26 @@ describe('legacy migration attachment bounds', () => {
     let finalized = false;
     const part = new Uint8Array(LIMIT / 2 + 1);
     async function* source() { try { yield part; yield part; } finally { finalized = true; } }
-    const open = vi.spyOn(ContentAddressableStore, 'open').mockResolvedValue({
+    const createStore = () => ({
       assets: { adopt: async () => ({ handle: 'adopted' }), open: () => source() },
       close: async () => undefined,
     });
+    const translator = await V18PatchTranslator.open({ objectReader: {}, repositoryPath: '.', createStore });
     try {
-      const translator = await V18PatchTranslator.open({ objectReader: {}, repositoryPath: '.' });
-      try {
-        await expect(translator.translate({ storage: { kind: 'v18-git-cas', encrypted: false, oid: 'fixture' }, commit: { sha: 'fixture' } }))
-          .rejects.toMatchObject({ code: 'E_BYTE_COLLECTION_LIMIT' });
-        expect(finalized).toBe(true);
-      } finally { await translator.close(); }
-    } finally { open.mockRestore(); }
+      await expect(translator.translate({ storage: { kind: 'v18-git-cas', encrypted: false, oid: 'fixture' }, commit: { sha: 'fixture' } }))
+        .rejects.toMatchObject({ code: 'E_BYTE_COLLECTION_LIMIT' });
+      expect(finalized).toBe(true);
+    } finally { await translator.close(); }
   });
 
   it('opens the legacy store with a codec that refuses out-of-bounds CBOR', async () => {
     let codec = null;
-    const open = vi.spyOn(ContentAddressableStore, 'open').mockImplementation(async (options) => {
+    const createStore = (options) => {
       codec = options.codec;
       return { close: async () => undefined };
-    });
-    try {
-      const translator = await V18PatchTranslator.open({ objectReader: {}, repositoryPath: '.' });
-      await translator.close();
-    } finally { open.mockRestore(); }
+    };
+    const translator = await V18PatchTranslator.open({ objectReader: {}, repositoryPath: '.', createStore });
+    await translator.close();
 
     const refusals = OUT_OF_BOUNDS_CBOR.map(({ name, bytes }) => {
       try {

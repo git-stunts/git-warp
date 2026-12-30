@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import SavedOwnedReferenceMark from '../../../../../src/domain/services/SavedOwnedReferenceMark.ts';
 import AssetHandle from '../../../../../src/domain/storage/AssetHandle.ts';
+import CheckpointTailAdmissionBinding from '../../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
 import CheckpointTailBasisLoader from '../../../../../src/domain/services/optic/CheckpointTailBasisLoader.ts';
 import type CheckpointTailOpticSource from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
 
@@ -31,6 +33,7 @@ describe('CheckpointTailBasisLoader', () => {
       _readCheckpointSha: readCheckpointSha,
       graphName: 'captured-basis-cache',
     } as unknown as CheckpointTailOpticSource;
+    CheckpointTailAdmissionBinding.bind(source, ReferenceAdmissionPolicy.CURRENT);
     const captured = new CheckpointTailBasisLoader({
       cache: true,
       source,

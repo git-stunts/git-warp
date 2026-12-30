@@ -55,7 +55,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   it('runs one geometric repack when the pack count passes the threshold', async () => {
     const repository = new FakeRepository('/over', ABOVE);
     await saved(repository.maintenance());
-    expect(repository.execute.mock.calls).toEqual([[{ args: REPACK, retryPolicy: expect.objectContaining({ maxAttempts: 1, totalTimeout: 150_000 }) }]]);
+    expect(repository.execute.mock.calls).toEqual([[{ args: REPACK, retryPolicy: expect.objectContaining({ maxAttempts: 1, totalTimeout: 0 }), timeout: 1_800_000 }]]);
   });
 
   it.each([0, 1, PACK_COUNT_THRESHOLD])('counts but does not repack at %i packs', async (packs) => {
@@ -144,15 +144,12 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     expect(logger.warnings).toEqual([[UNCERTAIN, { code: REPACK_UNCERTAIN, reason: 'repack refused', packsBefore: ABOVE, packsAfter: ABOVE }]]);
   });
 
-  it.each([
-    ['process', { timedOut: true }],
-    ['total', { elapsedTotal: 150_001, totalTimeout: 150_000 }],
-  ])('says that the outcome is open when the command passes the %s deadline, and does not run it again', async (_name, details) => {
+  it('says that the outcome is open when the command passes its deadline, and does not run it again', async () => {
     const logger = new CapturingLogger();
     const repository = new FakeRepository('/slow', ABOVE);
     repository.repack = async () => {
       repository.packs = 1;
-      await Promise.reject(new GitPlumbingError('stopped', 'execute', details));
+      await Promise.reject(new GitPlumbingError('stopped', 'execute', { timedOut: true }));
     };
 
     await saved(repository.maintenance({ logger }));
@@ -165,6 +162,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     ['the text of another error', new Error('Git command timed out')],
     ['another error with the details of a deadline', Object.assign(new Error('Git command timed out'), { details: { timedOut: true, totalTimeout: 1 } })],
     ['a plumbing error without a deadline', new GitPlumbingError('Git command timed out', 'execute', { timedOut: false })],
+    ['a plumbing error that names only a retry budget', new GitPlumbingError('Git command timed out', 'execute', { totalTimeout: 1 })],
   ])('names no deadline from %s', async (_name, error) => {
     const logger = new CapturingLogger();
     const repository = new FakeRepository('/no-deadline', ABOVE);
