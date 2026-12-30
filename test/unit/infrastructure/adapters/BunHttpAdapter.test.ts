@@ -236,7 +236,8 @@ describe('BunHttpAdapter', () => {
       server.close(cb);
       await nextTurn();
 
-      expect(mockServer.stop).toHaveBeenCalledOnce();
+      // No argument: `stop(true)` would cut the open requests.
+      expect(mockServer.stop.mock.calls).toEqual([[]]);
       expect(cb).toHaveBeenCalledOnce();
     });
 

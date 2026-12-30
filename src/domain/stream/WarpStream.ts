@@ -133,7 +133,9 @@ export default class WarpStream<T> {
    *
    * The backlog of a branch that is never read grows with the reads of the
    * other branch, so its owner must retire it. A branch that has a signal, or
-   * that is behind pipe(), can retire only after its first pull or on an abort.
+   * that is behind pipe(), cannot retire before its first pull. There is one
+   * exception: a branch that is read directly retires when its first read finds
+   * an abort. A branch behind pipe() or a second tee() does not.
    *
    * When the source fails, each branch raises the failure at its next read, and
    * a slower branch does not get its backlog.

@@ -141,13 +141,17 @@ describe('GitCasSyncReplayProtectionAdapter', () => {
     }
   });
 
-  it('does not type-check a construction without a clock', () => {
+  it('does not type-check without a clock, and then reserves nothing', async () => {
+    const addIfAbsent = vi.fn().mockResolvedValue({ admitted: true, generation: 'generation-add' });
+    const sweep = vi.fn().mockResolvedValue({ removed: 0, generation: null });
     // @ts-expect-error The clock is required: a host-time default would be a second time source.
     const adapter = new GitCasSyncReplayProtectionAdapter({
-      cas: { expiringSets: { open: vi.fn().mockResolvedValue({}) } },
+      cas: { expiringSets: { open: vi.fn().mockResolvedValue({ addIfAbsent, sweep }) } },
       graphName: 'events',
     });
-    expect(adapter).toBeInstanceOf(GitCasSyncReplayProtectionAdapter);
+
+    await expect(adapter.reserve({ keyId: 'default', nonce: 'nonce', ttlMs: 60_000 })).rejects.toThrow(TypeError);
+    expect(addIfAbsent).not.toHaveBeenCalled();
   });
 
   it('handles eager open rejection without hiding it from callers', async () => {
