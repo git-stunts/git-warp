@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LabelShard } from '../../../../src/domain/artifacts/LabelShard.ts';
 import { MetaShard } from '../../../../src/domain/artifacts/MetaShard.ts';
+import { NodeLifecycleReceipt } from '../../../../src/domain/artifacts/NodeLifecycleReceipt.ts';
 import { NodeLifecycleShard } from '../../../../src/domain/artifacts/NodeLifecycleShard.ts';
 import { PropertyShard } from '../../../../src/domain/artifacts/PropertyShard.ts';
 import { ReceiptShard } from '../../../../src/domain/artifacts/ReceiptShard.ts';
+import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import type CodecValue from '../../../../src/domain/types/codec/CodecValue.ts';
 
 const RECEIPT = { version: 1, nodeCount: 2, labelCount: 1, shardCount: 3 };
+const LIFECYCLE_RECEIPT = { nodeCount: 2, shardCount: 1, floatingTombstones: [] };
 const META = { shardKey: 'aa', nodeToGlobal: [], nextLocalId: 1, alive: new Uint8Array(0) };
 
 function invalidShard(message: string): object {
@@ -118,6 +121,28 @@ describe('PropertyShard payload', () => {
   ])('refuses entries that are or hold %s', (_name, value) => {
     expect(() => build(PropertyShard, { shardKey: 'aa', entries: value }))
       .toThrow(invalidShard('PropertyShard entries must be a list of [nodeId, properties] entries'));
+  });
+});
+
+describe('NodeLifecycleReceipt payload', () => {
+  it('keeps zero lifecycle counts and positive lifecycle counts', () => {
+    expect(new NodeLifecycleReceipt({ nodeCount: 0, shardCount: 0, floatingTombstones: [] }))
+      .toMatchObject({ nodeCount: 0, shardCount: 0 });
+    expect(new NodeLifecycleReceipt(LIFECYCLE_RECEIPT)).toMatchObject(LIFECYCLE_RECEIPT);
+  });
+
+  it.each(NOT_COUNTS)('refuses %s as the lifecycle nodeCount', (_name, value) => {
+    const construct = () => build(NodeLifecycleReceipt, { ...LIFECYCLE_RECEIPT, nodeCount: value });
+
+    expect(construct).toThrow(WarpError);
+    expect(construct).toThrow(invalidShard('Node lifecycle receipt nodeCount must be a non-negative integer'));
+  });
+
+  it.each(NOT_COUNTS)('refuses %s as the lifecycle shardCount', (_name, value) => {
+    const construct = () => build(NodeLifecycleReceipt, { ...LIFECYCLE_RECEIPT, shardCount: value });
+
+    expect(construct).toThrow(WarpError);
+    expect(construct).toThrow(invalidShard('Node lifecycle receipt shardCount must be a non-negative integer'));
   });
 });
 
