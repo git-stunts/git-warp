@@ -38,11 +38,21 @@ export interface CollectableStream extends AsyncIterable<Uint8Array> {
   readonly finished?: Promise<{ readonly code?: number | null; readonly stderr?: string }>;
 }
 
+/** The part of plumbing's `CommandRetryPolicy` that git-warp sets. */
+export interface GitCommandRetryPolicy {
+  /** How many times plumbing may start the command. */
+  readonly maxAttempts: number;
+  /** The budget of all attempts together, in milliseconds. */
+  readonly totalTimeout: number;
+}
+
 /** Options accepted by Git plumbing command execution. */
 export interface GitPlumbingExecuteOptions {
   readonly args: string[];
   readonly input?: string | Buffer;
   readonly env?: Readonly<Record<string, string>>;
+  /** Without it, plumbing makes up to three attempts in 30 seconds. */
+  readonly retryPolicy?: GitCommandRetryPolicy;
 }
 
 /** Options accepted by Git plumbing streaming command execution. */

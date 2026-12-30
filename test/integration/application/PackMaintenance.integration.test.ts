@@ -8,6 +8,7 @@ import { intent } from '../../../advanced.ts';
 import { LoggerPort } from '../../../index.ts';
 import GitGeometricRepackAdapter from '../../../src/infrastructure/adapters/GitGeometricRepackAdapter.ts';
 import GitPackDirectory, { PACK_COUNT_THRESHOLD } from '../../../src/infrastructure/adapters/GitPackDirectory.ts';
+import type { GitPlumbing } from '../../../src/infrastructure/adapters/gitErrorClassification.ts';
 import { openDefaultGitPlumbing } from '../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import { keepImportPacks, objectContents, objectIds, packFiles, writePacks } from '../../helpers/GitPackFixture.ts';
@@ -27,19 +28,34 @@ class RecordingLogger extends LoggerPort {
 }
 
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await disposeWarpFixtures();
 });
 
-async function maintenanceOf(path: string, logger?: LoggerPort): Promise<GitGeometricRepackAdapter> {
-  const plumbing = await openDefaultGitPlumbing(path);
-  return new GitGeometricRepackAdapter({ plumbing, packs: new GitPackDirectory({ plumbing }), logger });
+async function maintain(path: string, logger?: LoggerPort): Promise<void> {
+  await maintainWith(await openDefaultGitPlumbing(path), logger);
 }
 
-async function maintain(path: string, logger?: LoggerPort): Promise<void> {
-  const maintenance = await maintenanceOf(path, logger);
+async function maintainWith(plumbing: GitPlumbing, logger?: LoggerPort): Promise<void> {
+  const maintenance = new GitGeometricRepackAdapter({ plumbing, packs: new GitPackDirectory({ plumbing }), logger });
   maintenance.afterSave();
   await maintenance.settled();
+}
+
+type RepackResult = Readonly<{ code: number; stderr: string; timedOut?: boolean }>;
+
+/** Real plumbing whose repack process only ends as the test says. Returns the starts of that process. */
+async function plumbingWhoseRepack(path: string, ends: () => RepackResult): Promise<{ plumbing: GitPlumbing; starts: () => number }> {
+  const plumbing = await openDefaultGitPlumbing(path);
+  const real = plumbing.executeStream.bind(plumbing);
+  let starts = 0;
+  vi.spyOn(plumbing, 'executeStream').mockImplementation(async (options) => {
+    if (options.args[0] !== 'repack') { return await real(options); }
+    starts += 1;
+    return { async *[Symbol.asyncIterator]() {}, collect: async () => await Promise.resolve(''), finished: Promise.resolve(ends()) };
+  });
+  return { plumbing, starts: () => starts };
 }
 
 /** A clone that left the blobs at its remote, with one promisor pack and no automatic GC. */
@@ -52,6 +68,13 @@ async function partialClone(): Promise<string> {
   git(clone, ['config', 'gc.auto', '0']);
   return clone;
 }
+
+/**
+ * How plumbing reports a repack that Git refuses. `git repack` still writes the pack names to its child
+ * process when that process has stopped, so now and then SIGPIPE ends it before it can exit with 128
+ * (3 of 1,500 runs in a partial clone, Git 2.39.5). Plumbing gives a process without an exit code the code 1.
+ */
+const REFUSED = /^Git command failed with code (?:128|1)$/;
 
 async function repositoryWith(key: string): Promise<string> {
   const path = await repository();
@@ -161,8 +184,8 @@ describe('pack maintenance on real Git (#1041)', () => {
     await maintain(path, logger);
 
     expect(packFiles(path)).toHaveLength(packs);
-    expect(logger.warnings).toEqual([['Pack maintenance ended with an error', {
-      reason: 'Git command failed with code 128', stderr: expect.stringContaining('fatal: '), packsBefore: packs, packsAfter: packs,
+    expect(logger.warnings).toEqual([['The repack command ended with an error, and what it did to the packs is not certain', {
+      reason: expect.stringMatching(REFUSED), stderr: expect.stringContaining('fatal: '), packsBefore: packs, packsAfter: packs,
     }]]);
     expect(await packCountFinding(path)).toMatchObject({ fix: expect.stringContaining('then run `git gc --cruft`') });
     git(path, ['gc', '--cruft', '--quiet']);
@@ -201,6 +224,34 @@ describe('pack maintenance on real Git (#1041)', () => {
     expect(readdirSync(packs)).toEqual(expect.arrayContaining(['tmp_pack_fresh', 'tmp_pack_old']));
     git(path, ['gc', '--cruft', '--quiet']);
     expect(readdirSync(packs).filter((file) => file.startsWith('tmp_pack_'))).toEqual(['tmp_pack_fresh']);
+  });
+
+  it.each([
+    ['a held lock', { code: 128, stderr: "fatal: Unable to create 'x.lock': File exists." }, 'The repack command ended with an error, and what it did to the packs is not certain'],
+    ['the process deadline', { code: 137, stderr: '', timedOut: true }, 'The repack command passed a deadline: it may have completed, or may still run'],
+  ])('starts the repack process once when it ends with %s', async (_name, result, warning) => {
+    const path = await repository();
+    writePacks(path, PACK_COUNT_THRESHOLD + 1);
+    const { plumbing, starts } = await plumbingWhoseRepack(path, () => result);
+    const logger = new RecordingLogger();
+
+    await maintainWith(plumbing, logger);
+
+    expect(starts()).toBe(1);
+    expect(logger.warnings).toEqual([[warning, expect.objectContaining({ packsBefore: PACK_COUNT_THRESHOLD + 1 })]]);
+  });
+
+  it('takes a repack that ends after 31 seconds, before the process deadline, as completed', async () => {
+    const path = await repository();
+    writePacks(path, PACK_COUNT_THRESHOLD + 1);
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const { plumbing, starts } = await plumbingWhoseRepack(path, () => { vi.advanceTimersByTime(31_000); return { code: 0, stderr: '' }; });
+    const logger = new RecordingLogger();
+
+    await maintainWith(plumbing, logger);
+
+    expect(starts()).toBe(1);
+    expect(logger.warnings).toEqual([]);
   });
 
   it('leaves a repository with no pack alone', async () => {

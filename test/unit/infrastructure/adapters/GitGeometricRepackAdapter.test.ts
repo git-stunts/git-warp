@@ -1,10 +1,14 @@
+import { GitPlumbingError } from '@git-stunts/plumbing/errors';
 import { describe, expect, it, vi } from 'vitest';
 import LoggerPort from '../../../../src/ports/LoggerPort.ts';
 import GitGeometricRepackAdapter from '../../../../src/infrastructure/adapters/GitGeometricRepackAdapter.ts';
 import { PACK_COUNT_THRESHOLD } from '../../../../src/infrastructure/adapters/GitPackDirectory.ts';
 
 const REPACK = ['repack', '--geometric=2', '-d'];
-const FAILED = 'Pack maintenance ended with an error';
+const NOT_STARTED = 'Pack maintenance started no repack: the packs could not be counted';
+const UNCERTAIN = 'The repack command ended with an error, and what it did to the packs is not certain';
+const DEADLINE = 'The repack command passed a deadline: it may have completed, or may still run';
+const UNCOUNTED = 'The repack completed, but the packs could not be counted after it';
 const ABOVE = PACK_COUNT_THRESHOLD + 1;
 
 class RecordingLogger extends LoggerPort {
@@ -55,7 +59,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
   it('runs one geometric repack when the pack count passes the threshold', async () => {
     const repository = new FakeRepository('/over', ABOVE);
     await saved(repository.maintenance());
-    expect(repository.execute.mock.calls).toEqual([[{ args: REPACK }]]);
+    expect(repository.execute.mock.calls).toEqual([[{ args: REPACK, retryPolicy: expect.objectContaining({ maxAttempts: 1, totalTimeout: 150_000 }) }]]);
   });
 
   it.each([0, 1, PACK_COUNT_THRESHOLD])('counts but does not repack at %i packs', async (packs) => {
@@ -141,22 +145,35 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
 
     await expect(saved(maintenance)).resolves.toBeUndefined();
 
-    expect(logger.warnings).toEqual([[FAILED, { reason: 'repack refused', packsBefore: ABOVE, packsAfter: ABOVE }]]);
+    expect(logger.warnings).toEqual([[UNCERTAIN, { reason: 'repack refused', packsBefore: ABOVE, packsAfter: ABOVE }]]);
   });
 
-  it('reports the packs before and after a repack that Git finished past the time limit', async () => {
+  it.each([
+    ['process', { timedOut: true }],
+    ['total', { elapsedTotal: 150_001, totalTimeout: 150_000 }],
+  ])('says that the outcome is open when the command passes the %s deadline, and does not run it again', async (_name, details) => {
     const logger = new RecordingLogger();
     const repository = new FakeRepository('/slow', ABOVE);
     repository.repack = async () => {
       repository.packs = 1;
-      await Promise.reject(new Error('Total operation timeout exceeded after 31065ms'));
+      await Promise.reject(new GitPlumbingError('stopped', 'execute', details));
     };
 
     await saved(repository.maintenance({ logger }));
 
-    expect(logger.warnings).toEqual([[FAILED, {
-      reason: 'Total operation timeout exceeded after 31065ms', packsBefore: ABOVE, packsAfter: 1,
-    }]]);
+    expect(logger.warnings).toEqual([[DEADLINE, { reason: 'stopped', packsBefore: ABOVE, packsAfter: 1 }]]);
+    expect(repository.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the text of another error', new Error('Git command timed out')],
+    ['a plumbing error without a deadline', new GitPlumbingError('Git command timed out', 'execute', { timedOut: false })],
+  ])('names no deadline from %s', async (_name, error) => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/no-deadline', ABOVE);
+    repository.repack = async () => await Promise.reject(error);
+    await saved(repository.maintenance({ logger }));
+    expect(logger.warnings).toEqual([[UNCERTAIN, { reason: 'Git command timed out', packsBefore: ABOVE, packsAfter: ABOVE }]]);
   });
 
   it.each([
@@ -171,7 +188,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
 
     await saved(repository.maintenance({ logger }));
 
-    expect(logger.warnings).toEqual([[FAILED, {
+    expect(logger.warnings).toEqual([[UNCERTAIN, {
       reason: 'Git command failed with code 128', stderr: logged, packsBefore: ABOVE, packsAfter: ABOVE,
     }]]);
   });
@@ -183,23 +200,57 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
 
     await saved(repository.maintenance({ logger }));
 
-    expect(logger.warnings).toEqual([[FAILED, { reason: 'Git command failed with code 128' }]]);
+    expect(logger.warnings).toEqual([[NOT_STARTED, { reason: 'Git command failed with code 128' }]]);
   });
 
-  it('keeps the reason of a failed repack when the packs cannot be counted after it', async () => {
+  it('reports a failed repack first and a failed recount beside it, in one warning', async () => {
     const logger = new RecordingLogger();
     const repository = new FakeRepository('/lost', ABOVE);
     repository.repack = async () => {
-      repository.count.mockRejectedValueOnce(new Error('count failed'));
+      repository.count.mockRejectedValueOnce(new FailedGitCommand('fatal: no count'));
       await Promise.reject(new Error('repack refused'));
     };
 
     await saved(repository.maintenance({ logger }));
 
-    expect(logger.warnings).toEqual([
-      [FAILED, { reason: 'repack refused', packsBefore: ABOVE, packsAfter: null }],
-      [FAILED, { reason: 'count failed' }],
-    ]);
+    expect(logger.warnings).toEqual([[UNCERTAIN, {
+      reason: 'repack refused', packsBefore: ABOVE, packsAfter: null,
+      recount: { reason: 'Git command failed with code 128', stderr: 'fatal: no count' },
+    }]]);
+  });
+
+  it('says that the repack completed when only the count after it fails', async () => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/done', ABOVE);
+    repository.repack = async () => { repository.count.mockRejectedValueOnce(new Error('count failed')); await Promise.resolve(); };
+
+    await saved(repository.maintenance({ logger }));
+
+    expect(logger.warnings).toEqual([[UNCOUNTED, { reason: 'count failed', packsBefore: ABOVE, packsAfter: null }]]);
+  });
+
+  it.each([
+    ['completed', async () => { await Promise.resolve(); }],
+    ['was refused', async () => await Promise.reject(new Error('repack refused'))],
+  ])('waits for another threshold above the count before a repack that %s, when the count after it is not known', async (_name, outcome) => {
+    const repository = new FakeRepository('/unknown', ABOVE);
+    repository.repack = async () => { repository.count.mockRejectedValueOnce(new Error('count failed')); await outcome(); };
+    const maintenance = repository.maintenance();
+    await saved(maintenance);
+
+    repository.packs = ABOVE + PACK_COUNT_THRESHOLD;
+    await saved(maintenance);
+    expect(repository.execute).toHaveBeenCalledTimes(1);
+
+    repository.packs += 1;
+    await saved(maintenance);
+    expect(repository.execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs nothing about a repack that completed', async () => {
+    const logger = new RecordingLogger();
+    await saved(new FakeRepository('/fine', ABOVE).maintenance({ logger }));
+    expect(logger.warnings).toEqual([]);
   });
 
   it('waits for another threshold of packs after a repack that left too many, then goes back to the threshold', async () => {
@@ -224,7 +275,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     expect(repository.execute).toHaveBeenCalledTimes(3);
   });
 
-  it('reports a failed pack count as a warning and runs no repack', async () => {
+  it('says that no repack started when the packs cannot be counted', async () => {
     const logger = new RecordingLogger();
     const repository = new FakeRepository('/uncounted', ABOVE);
     repository.count.mockRejectedValueOnce('count failed');
@@ -232,7 +283,16 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     await saved(repository.maintenance({ logger }));
 
     expect(repository.execute).not.toHaveBeenCalled();
-    expect(logger.warnings).toEqual([[FAILED, { reason: 'count failed' }]]);
+    expect(logger.warnings).toEqual([[NOT_STARTED, { reason: 'count failed' }]]);
+  });
+
+  it('says that no repack started when the pack directory cannot be found', async () => {
+    const logger = new RecordingLogger();
+    const repository = new FakeRepository('/pathless', ABOVE);
+    vi.spyOn(repository, 'path').mockRejectedValueOnce(new Error('no directory'));
+    await saved(repository.maintenance({ logger }));
+    expect(repository.execute).not.toHaveBeenCalled();
+    expect(logger.warnings).toEqual([[NOT_STARTED, { reason: 'no directory' }]]);
   });
 
   it('stays silent when no logger is given', async () => {

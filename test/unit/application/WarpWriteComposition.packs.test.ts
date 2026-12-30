@@ -44,7 +44,7 @@ describe('Pack maintenance of a composed Warp (#1041)', () => {
     fixture.retained(await warp.as('alice').execute(intent.node.add({ subject: 'n' })));
     await warp.close();
 
-    expect(logger.warnings).toEqual(['Pack maintenance ended with an error']);
+    expect(logger.warnings).toEqual(['Pack maintenance started no repack: the packs could not be counted']);
   });
 
   it('notes no save for a denied writer', async () => {
