@@ -31,6 +31,19 @@ import { costCategory, measureWorkload } from '../../performance/selection-cost/
 import SelectionWorkload from '../../performance/selection-cost/SelectionWorkload.ts';
 import EdgeUpsertHistory, { EDGE_UPSERT_SHARES, edgeUpsertOperation } from '../../performance/selection-cost/EdgeUpsertHistory.ts';
 import EdgeRemove from '../../../src/domain/types/ops/EdgeRemove.ts';
+import EdgePropSet from '../../../src/domain/types/ops/EdgePropSet.ts';
+import PropSet from '../../../src/domain/types/ops/PropSet.ts';
+import type { PatchOp } from '../../../src/domain/types/ops/unions.ts';
+import type { PropValue } from '../../../src/domain/types/PropValue.ts';
+import { LWWRegister } from '../../../src/domain/crdt/LWW.ts';
+import ConeEdgeRecord from '../../../src/domain/services/cone/ConeEdgeRecord.ts';
+import type { ConeRecord } from '../../../src/domain/services/cone/ConeRecord.ts';
+import type ConeRecordKey from '../../../src/domain/services/cone/ConeRecordKey.ts';
+import type ConeRecordSnapshot from '../../../src/domain/services/cone/ConeRecordSnapshot.ts';
+import ConeRoot from '../../../src/domain/services/cone/ConeRoot.ts';
+import { encodeEdgeKey } from '../../../src/domain/services/KeyCodec.ts';
+import { lowerCanonicalOp } from '../../../src/domain/services/OpNormalizer.ts';
+import { EventId } from '../../../src/domain/utils/EventId.ts';
 import { selectionWorkloads } from '../../performance/selection-cost/SelectionWorkloadCatalog.ts';
 
 const byName = (name: string, f1Count = 60): SelectionWorkload => {
@@ -44,23 +57,39 @@ const byName = (name: string, f1Count = 60): SelectionWorkload => {
 /** A clock that never moves: the bytes and pages measure the same, and every latency is 0. */
 const still = (): number => 0;
 
-/** The bytes that the link of `last` adds to its write, after one set of `x.k`. */
-async function linkCost(last: NodePropSet | PropertyClear): Promise<number> {
+/** The bytes that the link of `last` adds to its write, after `first` set the same register. */
+async function linkCost(first: PatchOp, last: PatchOp): Promise<number> {
   const rewrite = new SelectionWorkload({
     name: 'rewrite', role: 'representative', window: 1,
     patches: () => {
       const minted = new PatchMint();
-      return [minted.patch('a', [new NodeAdd('x', minted.dot('a'))]), minted.patch('a', [new NodePropSet('x', 'k', 1)]), minted.patch('a', [last])];
+      return [minted.patch('a', [new NodeAdd('x', minted.dot('a'))]), minted.patch('a', [first]), minted.patch('a', [last])];
     },
   });
   const withLink = await measureWorkload(rewrite, still);
-  const unlinked = vi.spyOn(ConeWriteBasis.prototype, 'nodePropertyPrevious').mockReturnValue(undefined);
+  const unlinked = [
+    vi.spyOn(ConeWriteBasis.prototype, 'nodePropertyPrevious').mockReturnValue(undefined),
+    vi.spyOn(ConeWriteBasis.prototype, 'edgePropertyPrevious').mockReturnValue(undefined),
+  ];
   try {
     const withoutLink = await measureWorkload(rewrite, still);
-    expect(unlinked).toHaveBeenCalled();
     return withLink.total - withoutLink.total;
   } finally {
-    unlinked.mockRestore();
+    unlinked.forEach((spy) => { spy.mockRestore(); });
+  }
+}
+
+/** A store that answers for the records written last, whatever root it is asked for, as the ledger's store does. */
+class LatestRecordStore extends InMemoryConeRecordStore {
+  #root = ConeRoot.empty();
+
+  override async readRecords(_root: ConeRoot, keys: readonly ConeRecordKey[]): Promise<ConeRecordSnapshot> {
+    return await super.readRecords(this.#root, keys);
+  }
+
+  override async writeRecords(root: ConeRoot, records: readonly ConeRecord[]): Promise<ConeRoot> {
+    this.#root = await super.writeRecords(root, records);
+    return this.#root;
   }
 }
 
@@ -284,11 +313,34 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(linked.patch.ops[0]).toMatchObject({ value: 0, previous: [] });
 
     // A link to one event holds its commit id (40 bytes), and its other fields and framing stay below 24 bytes.
-    for (const last of [new NodePropSet('x', 'k', 2), new PropertyClear('x', 'k')]) {
-      const cost = await linkCost(last);
+    const nodeSet = new NodePropSet('x', 'k', 1);
+    const edgeSet = new EdgePropSet({ from: 'x', to: 'y', label: 'l', key: 'k', value: 1 });
+    for (const [set, last] of [[nodeSet, nodeSet], [nodeSet, new PropertyClear('x', 'k')], [edgeSet, edgeSet], [lowerCanonicalOp(edgeSet), lowerCanonicalOp(edgeSet)]] as const) {
+      const cost = await linkCost(set, last);
       expect(cost).toBeGreaterThan(40);
       expect(cost).toBeLessThan(64);
     }
+  });
+
+  it('gives each form of a property write the link of its own register (#1665)', async () => {
+    const event = (writer: string): EventId => new EventId(1, writer, 'c'.repeat(40), 0);
+    const store = new LatestRecordStore();
+    const members = { addDots: new Set(['w1:1']), tombstones: new Set<string>(), birth: null };
+    const held = (writer: string) => new Map([['k', LWWRegister.set<PropValue>(event(writer), 1)]]);
+    await store.writeRecords(ConeRoot.empty(), [
+      new ConeNodeRecord({ ...members, nodeId: 'x', clear: null, props: held('node') }),
+      new ConeEdgeRecord({ ...members, edgeKey: encodeEdgeKey('x', 'y', 'l'), remove: null, props: held('edge') }),
+    ]);
+    const edge = { from: 'x', to: 'y', label: 'l' };
+    const written = [
+      new NodePropSet('x', 'k', 2), new PropSet('x', 'k', 2), new PropertyClear('x', 'k'), new EdgePropSet({ ...edge, key: 'k', value: 2 }),
+      lowerCanonicalOp(new EdgePropSet({ ...edge, key: 'k', value: 2 })), new EdgePropSet({ ...edge, key: 'fresh', value: 2 }), new PropSet('x', 'fresh', 2),
+    ];
+    const linked = await withPreviousVersionLinks(new PatchMint().patch('w1', written), new ConeReader(store));
+    const [node, edgeEvent] = [[event('node')], [event('edge')]];
+    expect(linked.patch.ops.map((op) => ('previous' in op ? op.previous : null))).toEqual([node, node, node, edgeEvent, edgeEvent, [], []]);
+    expect(linked.patch.ops.map(({ type }) => type)).toEqual(written.map(({ type }) => type));
+    expect(linked.patch.ops[4]).toMatchObject({ ...written[4] });
   });
 
   it('measures only the last window of writes, the same bytes on every run', async () => {

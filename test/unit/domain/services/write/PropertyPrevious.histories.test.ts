@@ -61,14 +61,37 @@ function maximal(seen: ReadonlySet<string>, writes: ReadonlyMap<string, Write>):
   return [...seen].filter((sha) => ![...seen].some((other) => writes.get(other)?.past.has(sha) === true)).sort();
 }
 
-/**
- * The versions that a register keeps of `seen`: each set that no other write of
- * `seen` saw, and the last write in event order, which can be a clear. A clear
- * that loses to a concurrent write is not kept.
- */
-function kept(seen: ReadonlySet<string>, writes: ReadonlyMap<string, Write>): string[] {
-  const last = [...seen].map((sha) => writes.get(sha) as Write).sort((left, right) => compareEventIds(right.event, left.event))[0];
-  return maximal(seen, writes).filter((sha) => writes.get(sha)?.clears === false || sha === last?.sha);
+/** The write of `shas` that is last in event order: the one a replay of them ends with. */
+function lastOf(shas: Iterable<string>, writes: ReadonlyMap<string, Write>): string | undefined {
+  return [...shas].map((sha) => writes.get(sha) as Write).sort((left, right) => compareEventIds(right.event, left.event))[0]?.sha;
+}
+
+/** The first writes in `basis` that a walk over the links from `from` meets on each path. */
+function walk(from: readonly EventId[], basis: ReadonlySet<string>, writes: ReadonlyMap<string, Write>): Set<string> {
+  const met = new Set<string>();
+  let level = from.map((event) => event.patchSha);
+  for (let step = 0; level.length > 0; step += 1) {
+    expect(step).toBeLessThanOrEqual(WRITES);
+    level.filter((sha) => basis.has(sha)).forEach((sha) => met.add(sha));
+    const outside = level.filter((sha) => !basis.has(sha));
+    level = [...new Set(outside.flatMap((sha) => (writes.get(sha) as Write).previous.map((event) => event.patchSha)))];
+  }
+  return met;
+}
+
+/** Every causal past that a write or two writes together give. */
+function bases(writes: ReadonlyMap<string, Write>): ReadonlySet<string>[] {
+  const pasts = [...writes.values()].map((write) => new Set([...write.past, write.sha]));
+  return pasts.flatMap((left) => pasts.map((right) => new Set([...left, ...right])));
+}
+
+/** One clone that holds every chain of `clones`, and one that folds the chains in the reverse order. */
+function merged(clones: readonly Clone[]): { readonly forward: Clone; readonly reverse: Clone } {
+  const forward: Clone = { feed: new MemoryConeFeed(LANE), seen: new Set() };
+  clones.forEach((clone) => { pull(forward, clone); });
+  const reverse: Clone = { feed: new MemoryConeFeed(LANE), seen: new Set(forward.seen) };
+  [...forward.feed.chains].reverse().forEach(([writer, chain]) => reverse.feed.chains.set(writer, chain));
+  return { forward, reverse };
 }
 
 async function history(seed: number, clearing = false): Promise<{ writes: Map<string, Write>; clones: Clone[] }> {
@@ -120,34 +143,44 @@ describe('previous events of concurrent histories', () => {
     expect(Math.max(...sizes)).toBeGreaterThan(1);
   });
 
-  it('names in histories with clears each set that no other write saw, and a clear only when it is the last write', async () => {
+  it('names in histories with clears each set and each clear that no other write saw (#1669)', async () => {
     let named = 0;
-    let lost = 0;
+    let overruled = 0;
     for (const seed of SEEDS) {
       const { writes } = await history(seed, true);
       for (const write of writes.values()) {
         const link = write.previous.map((event) => event.patchSha).sort();
-        expect(link).toEqual(kept(write.past, writes));
-        named += link.filter((sha) => writes.get(sha)?.clears === true).length;
-        lost += maximal(write.past, writes).length - link.length;
+        expect(link).toEqual(maximal(write.past, writes));
+        const clears = link.filter((sha) => writes.get(sha)?.clears === true);
+        named += clears.length;
+        overruled += clears.filter((sha) => sha !== lastOf(link, writes)).length;
       }
     }
     expect(named).toBeGreaterThan(0);
-    expect(lost).toBeGreaterThan(0);
+    expect(overruled).toBeGreaterThan(0);
   });
 
-  it('reaches every version from the last ones, never loops, and does not depend on the fold order', async () => {
+  it('gives at every basis the value that a replay gives, in both fold orders (#1669)', async () => {
+    let throughClear = 0;
     for (const seed of SEEDS) {
-      const { writes, clones } = await history(seed);
-      const merged: Clone = { feed: new MemoryConeFeed(LANE), seen: new Set() };
-      const reversed: Clone = { feed: new MemoryConeFeed(LANE), seen: new Set() };
-      clones.forEach((clone) => { pull(merged, clone); });
-      [...clones].reverse().forEach((clone) => { pull(reversed, clone); });
-      const order = [...reversed.feed.chains].reverse();
-      reversed.feed.chains.clear();
-      order.forEach(([writer, chain]) => reversed.feed.chains.set(writer, chain));
-      const last = await link(merged.feed);
-      expect(await link(reversed.feed)).toEqual(last);
+      const { writes, clones } = await history(seed, true);
+      const { forward, reverse } = merged(clones);
+      const from = await link(forward.feed);
+      expect(await link(reverse.feed)).toEqual(from);
+      throughClear += from.filter((event) => writes.get(event.patchSha)?.clears === true).length;
+      for (const basis of bases(writes)) {
+        expect(lastOf(walk(from, basis, writes), writes)).toBe(lastOf(basis, writes));
+      }
+    }
+    expect(throughClear).toBeGreaterThan(0);
+  });
+
+  it.each([false, true])('reaches every version from the last ones, never loops, and does not depend on the fold order (clears: %s)', async (clearing) => {
+    for (const seed of SEEDS) {
+      const { writes, clones } = await history(seed, clearing);
+      const { forward, reverse } = merged(clones);
+      const last = await link(forward.feed);
+      expect(await link(reverse.feed)).toEqual(last);
       const reached = new Set<string>();
       let level = last.map((event) => event.patchSha);
       for (let step = 0; level.length > 0; step += 1) {

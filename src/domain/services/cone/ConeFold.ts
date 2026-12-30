@@ -65,7 +65,7 @@ export default class ConeFold {
       return workspace;
     }
     const concurrency = ConeConcurrencyFold.of(entry, session.implicitObservation(entry.patch.writer));
-    const prepared = await ConePreparedRecords.of(workspace, concurrency, session);
+    const prepared = await ConePreparedRecords.of({ workspace, before: snapshot }, concurrency, session);
     if (prepared instanceof ConeRecoveryObstruction) {
       return prepared;
     }

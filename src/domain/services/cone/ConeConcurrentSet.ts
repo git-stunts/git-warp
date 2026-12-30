@@ -1,6 +1,6 @@
 import ConeRecordError from '../../errors/ConeRecordError.ts';
 import { propValuesEqual } from '../../types/PropValue.ts';
-import { compareEventIds } from '../../utils/EventId.ts';
+import { compareEventIds, type EventId } from '../../utils/EventId.ts';
 import ConeConcurrentValue from './ConeConcurrentValue.ts';
 import type { ConeEvictedMember } from './ConeEvictedMember.ts';
 import ConeEvictedValue from './ConeEvictedValue.ts';
@@ -73,12 +73,16 @@ export default class ConeConcurrentSet<T extends ConeConcurrentMember> {
   with(member: T, observation: ConeObservation): ConeConcurrentSet<T> {
     const kept = this.members.filter((existing) => !observation.observes(existing.event));
     const evicted = new Map([...this.#evicted].filter(([, evidence]) => !observation.observes(evidence.event)));
-    const known = (this.#observed.get(member.event.writerId) ?? -1) >= member.event.lamport;
-    const members = (known ? kept : [...kept, member]).sort((left, right) => compareEventIds(right.event, left.event));
+    const members = (this.knows(member.event) ? kept : [...kept, member]).sort((left, right) => compareEventIds(right.event, left.event));
     for (const spilled of members.splice(CONE_CONCURRENT_SET_CAP)) {
       evicted.set(spilled.event.writerId, spilled instanceof ConeConcurrentValue ? new ConeEvictedValue(spilled) : spilled);
     }
     return new ConeConcurrentSet<T>({ members, observed: observation.joined(this.#observed), evicted });
+  }
+
+  /** Whether an event folded earlier observed `event`. */
+  knows(event: EventId): boolean {
+    return (this.#observed.get(event.writerId) ?? -1) >= event.lamport;
   }
 
   /** Retires every member and eviction observed by `observation` without inserting a new value. */

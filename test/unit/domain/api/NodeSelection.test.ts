@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import NodeSelection from '../../../../src/domain/api/NodeSelection.ts';
 import NodeSelectionQuestion from '../../../../src/domain/api/NodeSelectionQuestion.ts';
 import PageSize from '../../../../src/domain/api/PageSize.ts';
+import EdgeSelection from '../../../../src/domain/api/EdgeSelection.ts';
+import PresenceCriteria from '../../../../src/domain/api/PresenceCriteria.ts';
 import OpticQuestionError from '../../../../src/domain/errors/OpticQuestionError.ts';
 
 describe('NodeSelection (#816 S4)', () => {
@@ -29,13 +31,14 @@ describe('NodeSelection (#816 S4)', () => {
 
   it('is the same as a selection that asks the same, in any key order', () => {
     const title = NodeSelection.of({ properties: ['title', 'owner'] });
-    expect(NodeSelection.same(title, NodeSelection.of({ properties: ['owner', 'title'] }))).toBe(true);
-    expect(NodeSelection.same(title, NodeSelection.of({ properties: ['owner', 'title'], content: true }))).toBe(false);
-    expect(NodeSelection.same(title, NodeSelection.of({ properties: ['title'] }))).toBe(false);
-    expect(NodeSelection.same(title, NodeSelection.of({ properties: ['owner', 'zone'] }))).toBe(false);
-    expect(NodeSelection.same(title, null)).toBe(false);
-    expect(NodeSelection.same(null, title)).toBe(false);
-    expect(NodeSelection.same(null, null)).toBe(true);
+    expect(PresenceCriteria.same(title, NodeSelection.of({ properties: ['owner', 'title'] }))).toBe(true);
+    expect(PresenceCriteria.same(title, NodeSelection.of({ properties: ['owner', 'title'], content: true }))).toBe(false);
+    expect(PresenceCriteria.same(title, NodeSelection.of({ properties: ['title'] }))).toBe(false);
+    expect(PresenceCriteria.same(title, NodeSelection.of({ properties: ['owner', 'zone'] }))).toBe(false);
+    expect(PresenceCriteria.same(title, EdgeSelection.of({ properties: ['owner', 'title'] }))).toBe(false);
+    expect(PresenceCriteria.same(title, null)).toBe(false);
+    expect(PresenceCriteria.same(null, title)).toBe(false);
+    expect(PresenceCriteria.same(null, null)).toBe(true);
   });
 
   it('is asked by a paged question that keeps it when the page size changes', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import ObserverIdentity from '../../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../../src/domain/api/ReadBudget.ts';
+import EdgeSelection from '../../../../src/domain/api/EdgeSelection.ts';
 import NodeSelection from '../../../../src/domain/api/NodeSelection.ts';
 import TraversalAperture from '../../../../src/domain/api/TraversalAperture.ts';
 import TraversalDirection from '../../../../src/domain/api/TraversalDirection.ts';
@@ -176,7 +177,7 @@ describe('WarpReadRequest for a traversal question (#1052, traversal ruling 4)',
   });
 });
 
-describe('WarpReadRequest for a node selection (#816 S4)', () => {
+describe('WarpReadRequest for a node or edge selection (#816 S4)', () => {
   const observer = ObserverIdentity.of('audit', 'agent-1');
   const purpose = Purpose.of('audit', 'incident-investigation', 1);
   const selection = NodeSelection.of({ properties: ['title'], content: true });
@@ -193,5 +194,15 @@ describe('WarpReadRequest for a node selection (#816 S4)', () => {
     expect(() => new WarpReadRequest({ ...asked, question: 'entity.inventory/v1' })).toThrow(WarpReadRequestError);
     expect(() => new WarpReadRequest({ ...asked, subject: 'n1' })).toThrow(WarpReadRequestError);
     expect(new WarpReadRequest({ ...asked, question: 'entity.inventory/v1', selection: null }).selection).toBeNull();
+  });
+
+  it('pairs an edge selection with its own question only', () => {
+    const edges = { ...asked, question: 'edge.selection/v1', selection: EdgeSelection.of({ label: 'links' }) };
+    expect(new WarpReadRequest(edges)).toMatchObject({ subject: null, key: null, edge: null, aperture: null, selection: { label: 'links', properties: [], content: false } });
+    expect(() => new WarpReadRequest({ ...edges, question: 'node.selection/v1' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...edges, question: 'entity.inventory/v1' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...edges, selection })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...edges, selection: null })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...edges, edge: { from: 'a', to: 'b', label: 'links' } })).toThrow(WarpReadRequestError);
   });
 });

@@ -76,15 +76,15 @@ export class LWWRegister<T> {
   readonly value: T;
   readonly cleared: boolean;
   /**
-   * The previous-version link of the write (#1334). Only `set` and `withValue`
-   * give it a value, on a register that they construct and have not returned yet.
+   * The previous-version link of the write (#1334). Only `set`, `clear` and
+   * `withValue` give it a value, on a register that they construct and have not returned yet.
    */
   #previous: readonly EventId[] | undefined = undefined;
 
   /**
    * The events of the versions that the basis of this write held (#1334). An empty
    * array is a first write. `undefined` is a write that recorded no link (an
-   * old patch, a clear, or a register that a checkpoint restored): the earlier
+   * old patch, or a register that a checkpoint restored): the earlier
    * versions are then found by replay, and the absence proves nothing.
    */
   get previous(): readonly EventId[] | undefined {

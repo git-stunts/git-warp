@@ -5,7 +5,7 @@ import type { EventId } from '../../utils/EventId.ts';
 import ConeConcurrency from './ConeConcurrency.ts';
 import ConeRecordKey from './ConeRecordKey.ts';
 import { sameEvent, sameMembers, sameRegisters } from './ConeRecordEquality.ts';
-import { requireDots, requireEventOrNull, requireIdentity, requireRegisters } from './ConeRecordValidation.ts';
+import { registerClearOf, requireAdmittedEvent, requireDots, requireEventOrNull, requireIdentity, requireRegisters } from './ConeRecordValidation.ts';
 
 /** Constructor fields of a node record. */
 export type ConeNodeRecordFields = {
@@ -53,6 +53,16 @@ export default class ConeNodeRecord {
   /** Detached registers, including their composite property values. */
   get props(): ReadonlyMap<string, LWWRegister<PropValue>> {
     return requireRegisters(this.#props);
+  }
+
+  /** The event of the write that register `key` holds, or null when it holds none; it copies no register (#1665). */
+  registerEvent(key: string): EventId | null {
+    return requireAdmittedEvent(this.#props.get(key)?.eventId, 'property register');
+  }
+
+  /** The event of the clear that register `key` holds, or null when its last write is no clear. */
+  registerClear(key: string): EventId | null {
+    return registerClearOf(this.#props.get(key));
   }
 
   constructor(fields: ConeNodeRecordFields) {
