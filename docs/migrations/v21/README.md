@@ -150,7 +150,7 @@ A `WarpAccessPort` that reads `request.subject` must handle a null subject. An e
 
 ### Single-intent size ceiling
 
-A write of one intent now obeys the 16 MiB canonical descriptor ceiling that atomic intent arrays already had ([#1322](https://github.com/git-stunts/git-warp/issues/1322)). A larger intent is refused with `E_INTENT_SEQUENCE_SIZE`, also when the write grant allows more bytes. Store large values as [content](../../topics/content-and-cas.md) instead.
+A write of one intent now obeys the 16 MiB canonical descriptor ceiling that atomic intent arrays already had ([#1322](https://github.com/git-stunts/git-warp/issues/1322)). A larger intent is refused with `E_INTENT_SEQUENCE_SIZE`, also when the write grant allows more bytes. Store large values as [content](https://github.com/git-stunts/git-warp/blob/f7935c4b4714ae8e661f715faa3ece30c68f1a7b/docs/topics/content-and-cas.md#content-attachments) instead.
 
 ### Write attempt recovery
 
