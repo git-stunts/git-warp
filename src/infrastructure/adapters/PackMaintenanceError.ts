@@ -42,8 +42,7 @@ function endOfStderr({ details }: GitError): string {
   return (details?.stderr ?? '').trim().slice(-STDERR_LIMIT).replace(LEADING_LOW_SURROGATE, '');
 }
 
-/** Plumbing marks a process that it stopped with `timedOut`, and a call past its total budget with `totalTimeout`. */
+/** Plumbing marks a process that it stopped at its time limit with `timedOut`. */
 function passedDeadline(details: unknown): boolean {
-  if (typeof details !== 'object' || details === null) { return false; }
-  return ('timedOut' in details && details.timedOut === true) || 'totalTimeout' in details;
+  return typeof details === 'object' && details !== null && 'timedOut' in details && details.timedOut === true;
 }

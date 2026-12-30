@@ -1,4 +1,3 @@
-import Plumbing from '@git-stunts/plumbing';
 import RuntimeHost from '../../src/domain/RuntimeHost.ts';
 import type MaterializationCoordinate
   from '../../src/domain/materialization/MaterializationCoordinate.ts';
@@ -7,6 +6,8 @@ import type MaterializationHandle
 import type WarpState from '../../src/domain/services/state/WarpState.ts';
 import GitCasRepositoryAdapter
   from '../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
+import { openGitPlumbing }
+  from '../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import GitTimelineHistoryAdapter, {
   type CollectableStream,
   type GitPlumbing,
@@ -30,12 +31,13 @@ import type {
   RuntimeStorageServices,
 } from '../../src/ports/RuntimeStorageProviderPort.ts';
 import type { MaterializationEvidence } from './PerformanceModel.ts';
-import type {
-  PerformanceCatFileSession,
-  PerformanceFastImportSession,
-  PerformanceGitPlumbing,
-  PerformanceMktreeSession,
-  PerformanceUpdateRefSession,
+import {
+  requireSessions,
+  type PerformanceCatFileSession,
+  type PerformanceFastImportSession,
+  type PerformanceGitPlumbing,
+  type PerformanceMktreeSession,
+  type PerformanceUpdateRefSession,
 } from './PerformanceGitPlumbing.ts';
 import RecordingMaterializationWorkspace
   from './RecordingMaterializationWorkspace.ts';
@@ -54,8 +56,7 @@ export type OpenPerformanceRuntime = Readonly<{
 export async function openPerformanceRuntime(
   repositoryPath: string,
 ): Promise<OpenPerformanceRuntime> {
-  const rawPlumbing = await Plumbing.createDefault({ cwd: repositoryPath });
-  const plumbing = new CountingPlumbing(rawPlumbing);
+  const plumbing = new CountingPlumbing(requireSessions(await openGitPlumbing(repositoryPath)));
   await plumbing.execute({ args: ['init'] });
   await plumbing.execute({
     args: ['config', 'user.email', 'performance@git-warp.invalid'],

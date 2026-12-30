@@ -14,12 +14,15 @@ import PackRepackFailure from './PackRepackFailure.ts';
 /** The only repack form `@git-stunts/plumbing` allows (#1100). */
 const REPACK = Object.freeze(['repack', '--geometric=2', '-d']);
 
+/** Plumbing stops the repack process after 30 minutes. Its default for a command is 120 seconds. */
+const REPACK_TIME_LIMIT_MS = 1_800_000;
+
 /**
  * One attempt: a repack changes the repository, so git-warp never runs it again after an error.
- * Plumbing stops the process at 120 s. The total budget is above that, because plumbing also
- * refuses a command that completed after the total budget, 30 s by default.
+ * There is no retry budget, because no second attempt exists: {@link REPACK_TIME_LIMIT_MS} is the
+ * only time limit of the repack.
  */
-const RUN_ONCE = Object.freeze(new CommandRetryPolicy({ maxAttempts: 1, totalTimeout: 150_000 }));
+const RUN_ONCE = Object.freeze(new CommandRetryPolicy({ maxAttempts: 1, totalTimeout: 0 }));
 
 /**
  * Runs `git repack --geometric=2 -d` when a save leaves more than
@@ -119,7 +122,7 @@ export default class GitGeometricRepackAdapter extends PackMaintenancePort {
   async #repack(directory: string): Promise<string> {
     GitGeometricRepackAdapter.#repacking.add(directory);
     try {
-      return await this.#plumbing.execute({ args: [...REPACK], retryPolicy: RUN_ONCE });
+      return await this.#plumbing.execute({ args: [...REPACK], retryPolicy: RUN_ONCE, timeout: REPACK_TIME_LIMIT_MS });
     } finally {
       GitGeometricRepackAdapter.#repacking.delete(directory);
     }

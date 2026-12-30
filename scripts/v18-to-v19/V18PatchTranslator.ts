@@ -2,6 +2,7 @@ import { collectAsyncIterable } from '../../src/domain/utils/streamUtils.ts';
 import { MAX_BUFFERED_ARTIFACT_BYTES } from '../../src/domain/storage/BufferedArtifactLimit.ts';
 import ContentAddressableStore, {
   AssetHandle as GitCasAssetHandle,
+  type ContentAddressableStoreOptions,
 } from '@git-stunts/git-cas';
 
 import { hydratePatchAtDecodeBoundary }
@@ -12,6 +13,7 @@ import {
 } from '../../src/ports/CommitMessageCodecPort.ts';
 import warpCborCodec from '../../src/infrastructure/codecs/CborCodec.ts';
 import BoundedGitCasCborCodec from '../../src/infrastructure/adapters/BoundedGitCasCborCodec.ts';
+import { openGitPlumbing } from '../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import {
   TrailerCommitMessageCodecAdapter,
 } from '../../src/infrastructure/adapters/TrailerCommitMessageCodecAdapter.ts';
@@ -55,9 +57,12 @@ export default class V18PatchTranslator {
     objectReader: V18MigrationGitObjectReader;
     passphrase?: string;
     repositoryPath: string;
+    /** Makes the store from its options. The default is the git-cas store. */
+    createStore?: (options: ContentAddressableStoreOptions) => ContentAddressableStore;
   }>): Promise<V18PatchTranslator> {
-    const cas = await ContentAddressableStore.open({
-      cwd: options.repositoryPath,
+    const createStore = options.createStore ?? ((store) => new ContentAddressableStore(store));
+    const cas = createStore({
+      plumbing: await openGitPlumbing(options.repositoryPath),
       codec: new BoundedGitCasCborCodec(),
       applicationRefPrefixes: ['refs/warp/'],
     });

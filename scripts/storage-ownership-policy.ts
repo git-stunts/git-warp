@@ -9,6 +9,11 @@ export const PRODUCTION_ENTRYPOINTS = [
 export const DOMAIN_STORAGE_ROOTS = ['src/domain', 'src/ports'] as const;
 export const STORAGE_ADAPTER_ROOT = 'src/infrastructure/adapters/';
 export const FORBIDDEN_STORAGE_MODULES = new Set(['@git-stunts/git-cas', '@git-stunts/plumbing']);
+/** The maintained roots whose files open plumbing only through `GIT_PLUMBING_OPENER` (#1041). */
+export const PLUMBING_ROOTS = [...PRODUCTION_ROOTS, 'scripts'] as const;
+export const GIT_PLUMBING_OPENER = 'src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
+/** The value exports of plumbing that open nothing. */
+export const PASSIVE_PLUMBING_EXPORTS = new Set(['CommandRetryPolicy']);
 export const FORBIDDEN_DOMAIN_STORAGE_IDENTIFIERS = new Set([
   'BlobPort',
   'BlobStoragePort',

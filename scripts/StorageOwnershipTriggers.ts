@@ -50,6 +50,11 @@ export default class StorageOwnershipTriggers {
     ]));
   }
 
+  /** The tokens of the check that finds a second place that opens plumbing. */
+  static plumbing(): StorageOwnershipTriggers {
+    return new StorageOwnershipTriggers(FORBIDDEN_STORAGE_MODULES);
+  }
+
   /** Whether `text` can hold a violation, so the scan must parse it. */
   selects(text: string): boolean {
     return this.tokens.some((token) => text.includes(token));

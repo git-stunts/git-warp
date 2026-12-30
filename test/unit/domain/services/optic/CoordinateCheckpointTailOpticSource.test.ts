@@ -52,9 +52,16 @@ class TestCheckpointTailOpticSource extends CheckpointTailOpticSource {
   }
 }
 
+/** A source bound to `admission`, as every production source is at construction (#1324). */
+function boundSource(admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT): TestCheckpointTailOpticSource {
+  const source = new TestCheckpointTailOpticSource();
+  CheckpointTailAdmissionBinding.bind(source, admission);
+  return source;
+}
+
 describe('CoordinateCheckpointTailOpticSource', () => {
   it('captures a sorted frontier and reuses the source semantic ports', async () => {
-    const source = new TestCheckpointTailOpticSource();
+    const source = boundSource();
     const frontier = new Map([
       ['writer-b', 'patch-b'],
       ['writer-a', 'patch-a'],
@@ -76,17 +83,25 @@ describe('CoordinateCheckpointTailOpticSource', () => {
   });
 
   it('reads under the owned-reference admission bound to its source (#819, F-23)', () => {
-    const open = new TestCheckpointTailOpticSource();
-    CheckpointTailAdmissionBinding.bind(open, OPEN_ADMISSION);
     const coordinate = (source: CheckpointTailOpticSource): CoordinateCheckpointTailOpticSource =>
       new CoordinateCheckpointTailOpticSource({ source, checkpointSha: 'checkpoint-sha', frontier: new Map() });
 
-    expect(CheckpointTailAdmissionBinding.of(coordinate(open))).toBe(OPEN_ADMISSION);
-    expect(CheckpointTailAdmissionBinding.of(coordinate(new TestCheckpointTailOpticSource()))).toBe(ReferenceAdmissionPolicy.CURRENT);
+    expect(CheckpointTailAdmissionBinding.of(coordinate(boundSource(OPEN_ADMISSION)))).toBe(OPEN_ADMISSION);
+    expect(CheckpointTailAdmissionBinding.of(coordinate(boundSource()))).toBe(ReferenceAdmissionPolicy.CURRENT);
+  });
+
+  it('refuses an unbound source instead of reading it under the production policy (#1324, F-34)', () => {
+    const coordinate = (): CoordinateCheckpointTailOpticSource =>
+      new CoordinateCheckpointTailOpticSource({ source: new TestCheckpointTailOpticSource(), checkpointSha: 'checkpoint-sha', frontier: new Map() });
+
+    expect(coordinate).toThrow(WarpError);
+    expect(coordinate).toThrow(expect.objectContaining({
+      code: 'E_COORDINATE_CHECKPOINT_TAIL_OPTIC_SOURCE', context: { field: 'admission', reason: 'unbound' },
+    }));
   });
 
   it('loads writer patches from the captured coordinate tip', async () => {
-    const source = new TestCheckpointTailOpticSource();
+    const source = boundSource();
     const coordinate = new CoordinateCheckpointTailOpticSource({
       source,
       checkpointSha: 'coordinate-checkpoint-sha',
@@ -103,7 +118,7 @@ describe('CoordinateCheckpointTailOpticSource', () => {
   });
 
   it('delegates explicit chain loads and checkpoint validation', async () => {
-    const source = new TestCheckpointTailOpticSource();
+    const source = boundSource();
     const coordinate = new CoordinateCheckpointTailOpticSource({
       source,
       checkpointSha: 'coordinate-checkpoint-sha',
@@ -135,7 +150,7 @@ describe('CoordinateCheckpointTailOpticSource', () => {
     expect(
       () =>
         new CoordinateCheckpointTailOpticSource({
-          source: new TestCheckpointTailOpticSource(),
+          source: boundSource(),
           checkpointSha: '   ',
           frontier: new Map([['writer-1', 'patch-sha']]),
         }),
@@ -144,7 +159,7 @@ describe('CoordinateCheckpointTailOpticSource', () => {
     expect(
       () =>
         new CoordinateCheckpointTailOpticSource({
-          source: new TestCheckpointTailOpticSource(),
+          source: boundSource(),
           checkpointSha: 'checkpoint-sha',
           frontier: new Map([['writer-1', '   ']]),
         }),

@@ -186,7 +186,7 @@ describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
     // Trailing space in $GIT_DIR is preserved (only trailing newline stripped), including Buffer collect output.
     const { fs: spaceFs, files: spaceFiles } = memoryFs();
     const spaceAdapter = new GitReplicaIdentityAdapter({
-      plumbing: fakePlumbing(Buffer.from('/repo/bare space \r\n', 'utf8'), Promise.resolve({ code: null })),
+      plumbing: fakePlumbing(Buffer.from('/repo/bare space \r\n', 'utf8'), Promise.resolve({ code: 0 })),
       cwd: '/repo',
       history: fakeHistory(),
       random: fixedRandom([new Uint8Array(16).fill(0x11)]),
@@ -195,7 +195,7 @@ describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
     await spaceAdapter.resolveForWrite({ graph: 'tasks', actor: 'james', fenceDivergence: false });
     expect(spaceFiles.has('/repo/bare space /warp/replica-id')).toBe(true);
 
-    // Stream without `finished` succeeds; empty output, non-zero exit code, and stream throw fail closed.
+    // Stream without `finished` succeeds; empty output, non-zero exit code, no exit code, and stream throw fail closed.
     const noFinished = new GitReplicaIdentityAdapter({
       plumbing: fakePlumbing('.git'),
       cwd: '/repo',
@@ -208,6 +208,7 @@ describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {
     for (const plumbing of [
       fakePlumbing(''),
       fakePlumbing('.git', Promise.resolve({ code: 128, stderr: 'fatal' })),
+      fakePlumbing('.git', Promise.resolve({ code: null, stderr: '' })),
       fakePlumbing(new Error('not a git repo')),
     ]) {
       const bad = new GitReplicaIdentityAdapter({
