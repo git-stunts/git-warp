@@ -23,7 +23,9 @@ describe('findJsDocTypeHits', () => {
     expect(hits(
       "export const doc = '/** @param {any} value */';",
       '// @type {*}',
-      '/* @type {any} */',
+      '/*',
+      ' * @type {any}',
+      ' */',
       'export const re = /[/]** @type {any} /;',
     )).toEqual([]);
   });
@@ -31,6 +33,7 @@ describe('findJsDocTypeHits', () => {
   it.each([
     ['any', 'jsdocAny'],
     ['any[]', 'jsdocAny'],
+    ["'}' | any", 'jsdocAny'],
     ['{ a: { b: string }, c: any }', 'jsdocAny'],
     ['*', 'jsdocBareStar'],
     [' * ', 'jsdocBareStar'],
