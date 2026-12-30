@@ -10,7 +10,7 @@ created: 2026-11-08T04:17:15-08:00
 
 > **Status:** Internal in the unreleased v21.0.0 line ([#815](https://github.com/git-stunts/git-warp/issues/815), [#816](https://github.com/git-stunts/git-warp/issues/816)). No public API exposes these types yet. This page is the contract for their consumers, such as the Roaring selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) and recursive graph references ([#819](https://github.com/git-stunts/git-warp/issues/819)).
 >
-> No production code reads a manifest yet. The three readers, `RetainedGraphManifestReader`, `OrdinalAddressResolver` and `IdentifierDictionary`, are test-support verifiers in `test/helpers/retained/` ([#1517](https://github.com/git-stunts/git-warp/issues/1517)). The tests use them to check the address pages that the cone fold writes. They move back to `src/domain/retained/` when the selection query plane of [#816](https://github.com/git-stunts/git-warp/issues/816) connects them ([#1527](https://github.com/git-stunts/git-warp/issues/1527)).
+> No production code reads a manifest yet. The three readers, `RetainedGraphManifestReader`, `OrdinalAddressResolver` and `IdentifierDictionary`, are test-support verifiers in `test/helpers/retained/` ([#1517](https://github.com/git-stunts/git-warp/issues/1517)). The tests use them to check the address pages that the cone fold writes. The node selection read does not need them, because it resolves its members through the address pages directly ([#1527](https://github.com/git-stunts/git-warp/issues/1527)).
 
 A retained graph manifest is the cone basis seen as the one retained representation of a graph at a writer frontier. It adds no second persisted format. The selection plane is one more record family of the same record trie (since layout 8, see [Selection blocks](#selection-blocks)), not a second root. The edge posting lists (since layout 9) are one more family of that trie (see [Edge posting lists](#edge-posting-lists)). Layout 10 adds the [presence blocks](#presence-blocks) to the selection family.
 
@@ -247,7 +247,7 @@ A selection plane that refuses is corrupt or of an unknown geometry; a normal fo
 
 ### Presence blocks
 
-Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293), S3 of [#816](https://github.com/git-stunts/git-warp/issues/816)) adds one index for each property key and one index for byte content. No production code reads them yet: S4 of #816 adds the query. The tests read them with `test/helpers/retained/PresenceSelectionReader.ts`. They hold which elements show a key, never a property value.
+Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293), S3 of [#816](https://github.com/git-stunts/git-warp/issues/816)) adds one index for each property key and one index for byte content. `Optic(view).nodesWith()` reads the node blocks, see [Select nodes by what they have](optic-reads.md#select-nodes-by-what-they-have). No production code reads the edge blocks yet. The tests read both with `test/helpers/retained/PresenceSelectionReader.ts`. They hold which elements show a key, never a property value.
 
 **Members.** An element holds a register from its first write, and shows it while the register is not cleared and not older than the element's removal or re-add. Table 9c gives the members for the `_content` register, which feeds two indexes.
 
@@ -261,7 +261,7 @@ _Table 9c. The two indexes of the `_content` register. Size and MIME registers a
 
 - A node is a member on every add-dot, also a removed one, whether or not the node is alive. A read intersects the block with the `live` block. So a node removal writes no edge block, and a register that is newer than the removal needs no second write when the node comes back.
 - An edge is a member on its representatives, only while the edge itself is alive. A read must not intersect these with the `live` block, because a representative can be dead while its edge lives. The read checks both endpoints before it opens the edge record.
-- A legacy dot that two elements tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) stays a member while one of them shows the key. A read that needs one owner refuses such a member with `E_RETAINED_ADDRESS_DUPLICATE`.
+- A legacy dot that two elements tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) stays a member while one of them shows the key. The node selection read opens the records of both and selects each one that shows the keys. The test reader needs one owner, so it refuses such a member with `E_RETAINED_ADDRESS_DUPLICATE`.
 
 **Which blocks exist.** An element that holds a register gives that index a block at each of its add-dots, also when the register is cleared. The registers and the add-dots only grow, so the blocks that exist do not depend on fold order. A set and a clear that wins over it write the same keys, the same bytes and the same records root in both fold orders. The block that shows nothing stays as an empty record.
 
@@ -326,6 +326,8 @@ The fold does not find these losses:
 - A lost block or directory that the patch does not need, for example when a patch only gives a shown key another value.
 - A lost mark or directory when the patch makes no first record, because the fold then does not open the directory.
 - A lost block or directory when the only change is the first register of an element that held none. The fold has no evidence that the block or the mark existed, so it takes them for a first write.
+
+A node selection refuses with `E_CONE_RECORD_CORRUPT` when a block, a directory record or an address page that it opens is damaged, when only one root of the directory is there, when a member has no `live` block, and when no node record supports a member. A Git object that is missing refuses with `E_MISSING_OBJECT`. A records root that was written without a block or without the whole directory is different: the read cannot tell it from a key that no node has, because a miss is legal. It then selects too few nodes. Only a commitment over the records can show this loss ([#1044](https://github.com/git-stunts/git-warp/issues/1044)).
 
 ### Consistency checks
 

@@ -47,8 +47,8 @@ type Page = {
   emitted: number;
 };
 
-/** The members of one block that every index read so far shares, as offsets in the block; null before the first index. */
-type SharedBlock = { readonly block: number; readonly offsets: readonly number[] | null };
+/** The members of one block that every index read so far shares, as offsets in the block. */
+type SharedBlock = { readonly block: number; readonly offsets: readonly number[] };
 
 /** One add of the intersection, and the record and presence of each node it tagged. */
 type Member = { readonly ordinal: GraphOrdinal; readonly owners: readonly Owner[] };
@@ -57,6 +57,10 @@ type Owner = { readonly record: ConeNodeRecord; readonly presence: ConeElementPr
 type Selected = AsyncGenerator<OpticReading, PageEnd<NodeSelectionCursor> | null, undefined>;
 
 const READING_RECORDS = 1;
+/** The presence indexes of an OR-Set share one directory, so any of them names it. */
+const PRESENCE_DIRECTORY = SelectionIndex.content();
+/** What is shared before the first index is read. */
+const EVERY_OFFSET: readonly number[] = Object.freeze(Array.from({ length: SelectionGeometry.chunks().blockSpan }, (_unused, offset) => offset));
 /** The adds whose address pages and node records one step reads together. */
 const MEMBER_BATCH = 64;
 
@@ -88,7 +92,7 @@ const MEMBER_BATCH = 64;
  */
 export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCursor> {
   readonly #scope: Scope;
-  readonly #indexes: readonly [SelectionIndex, ...SelectionIndex[]];
+  readonly #indexes: readonly SelectionIndex[];
   readonly #addresses = OrdinalGeometry.dotPages();
 
   constructor(scope: Scope) {
@@ -104,7 +108,7 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
     const page: Page = { size, meter, guard, from, position: from, emitted: 0 };
     const start = from.chunk(SelectionGeometry.chunks());
     const chunks = new ConeDirectoryChunks({
-      directory: { index: this.#indexes[0], set: 'node' }, layout: this.#scope.cone.directory,
+      directory: { index: PRESENCE_DIRECTORY, set: 'node' }, layout: this.#scope.cone.directory,
       read: async (keys) => await this.#records(page, keys), cursor: 'Node selection cursor',
     }).from(start === null ? null : { chunk: start, path: null });
     let next = await chunks.next();
@@ -145,7 +149,7 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
     const { chunk } = entry;
     const span = chunk.geometry.blockSpan;
     const first = page.from.firstOffset(chunk);
-    let shared: readonly SharedBlock[] = entry.blocks().filter((block) => (block + 1) * span > first).map((block) => ({ block, offsets: null }));
+    let shared: readonly SharedBlock[] = entry.blocks().filter((block) => (block + 1) * span > first).map((block) => ({ block, offsets: EVERY_OFFSET }));
     for (const index of [...this.#indexes, LIVENESS_INDEX]) {
       if (shared.length === 0) {
         return [];
@@ -157,7 +161,7 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
       }
       shared = shared.flatMap((block) => sharedWith(block, blockOf(stored, { index, chunk, block: block.block })));
     }
-    return shared.flatMap(({ block, offsets }) => (offsets ?? []).map((offset) => block * span + offset)).filter((offset) => offset >= first);
+    return shared.flatMap(({ block, offsets }) => offsets.map((offset) => block * span + offset)).filter((offset) => offset >= first);
   }
 
   /** The nodes each ordinal's add tagged. It reads the address pages of the batch, and then the record of each node once. */
@@ -176,7 +180,7 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
 
   #nodeIds(pages: ConeRecordSnapshot, ordinal: GraphOrdinal): readonly string[] {
     const page = pages.dotPage('node', ordinal.writerId, this.#addresses.pageIndexOf(ordinal.counter));
-    return ConeSelectionMembership.taggedOwners(new OrdinalAddressPage(this.#addresses, page), ordinal, this.#indexes[0]);
+    return ConeSelectionMembership.taggedOwners(new OrdinalAddressPage(this.#addresses, page), ordinal, LIVENESS_INDEX);
   }
 
   /** The member at `ordinal`. The fold set each of its bits for a node that the add tagged, so a bit that no record supports is corrupt. */
@@ -213,7 +217,7 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
 
   /** True when the node meets the whole selection and `ordinal` is its first live add. */
   #selects({ record, presence }: Owner, ordinal: GraphOrdinal): boolean {
-    return firstLiveAdd(record) === Dot.encode(ordinal.dot()) && this.#indexes.every((index) => presence.shows(index));
+    return firstLiveAdd(record, ordinal.dot()) && this.#indexes.every((index) => presence.shows(index));
   }
 
   /** Reads cone records at the session's basis, unless the read was cancelled. The guard counts them first. */
@@ -227,15 +231,11 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
 }
 
 /** The presence indexes of a selection: one for each property key, then byte content. */
-function indexesOf(selection: NodeSelection): readonly [SelectionIndex, ...SelectionIndex[]] {
-  const [first, ...rest] = [
+function indexesOf(selection: NodeSelection): readonly SelectionIndex[] {
+  return Object.freeze([
     ...selection.properties.map((key) => SelectionIndex.property(key)),
     ...(selection.content ? [SelectionIndex.content()] : []),
-  ];
-  if (first === undefined) {
-    throw new ConeRecordError('A node selection names at least one presence index');
-  }
-  return Object.freeze([first, ...rest]);
+  ]);
 }
 
 /**
@@ -254,9 +254,8 @@ function blockOf(stored: ConeRecordSnapshot, at: { readonly index: SelectionInde
 
 /** The offsets both hold, or nothing when they share none. */
 function sharedWith({ block, offsets }: SharedBlock, stored: OrdinalBitmapBlock | null): readonly SharedBlock[] {
-  const members = stored?.offsets() ?? [];
-  const held = new Set(offsets ?? members);
-  const both = members.filter((offset) => held.has(offset));
+  const held = new Set(offsets);
+  const both = (stored?.offsets() ?? []).filter((offset) => held.has(offset));
   return both.length === 0 ? [] : [{ block, offsets: both }];
 }
 
@@ -272,11 +271,11 @@ function requireNode(records: ConeRecordSnapshot, nodeId: string, ordinal: Graph
   return record;
 }
 
-/** The first live add of a node in walk order, encoded; undefined for a node that is not alive. */
-function firstLiveAdd(record: ConeNodeRecord): string | undefined {
-  const [first] = [...record.liveDots()].map((encoded) => Dot.decode(encoded))
-    .sort((left, right) => compareStrings(left.writerId, right.writerId) || left.counter - right.counter);
-  return first === undefined ? undefined : Dot.encode(first);
+/** True when `dot` is a live add of the node and the walk reaches no other live add before it. */
+function firstLiveAdd(record: ConeNodeRecord, dot: Dot): boolean {
+  const live = record.liveDots();
+  return live.has(Dot.encode(dot)) && ![...live].map((encoded) => Dot.decode(encoded))
+    .some((other) => (compareStrings(other.writerId, dot.writerId) || other.counter - dot.counter) < 0);
 }
 
 /** The reading that the node question gives for a live node. */

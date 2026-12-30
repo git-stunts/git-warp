@@ -4,7 +4,7 @@ import NodeSelection, { type NodeSelectionCriteria } from '../../../../../src/do
 import type OpticReading from '../../../../../src/domain/api/OpticReading.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
-import SelectionPhysicalGuardError, { E_SELECTION_PHYSICAL_GUARD } from '../../../../../src/domain/errors/SelectionPhysicalGuardError.ts';
+import SelectionPhysicalGuardError from '../../../../../src/domain/errors/SelectionPhysicalGuardError.ts';
 import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalChunk from '../../../../../src/domain/retained/OrdinalChunk.ts';
@@ -175,6 +175,15 @@ describe('ConeNodeSelectionPager opens only what the selection needs (#816 S4)',
     }
   });
 
+  it('starts a resumed page at the block of its cursor', async () => {
+    const fixture = await folded(['w1', ...[1, 2_000, 2_001].flatMap((counter) => [nodeAdd(String(counter), 'w1', counter), set(String(counter), 'title')])]);
+    const opened = watch(fixture, ['2000', '2001']);
+    const from = NodeSelectionCursor.past(GraphOrdinal.fromDot('node', new Dot('w1', 2_000)), '2000');
+    expect((await page(pagerOf(fixture, { properties: ['title'] }), { from })).ids).toEqual(['2001']);
+    // The two roots, and the title and live block of one position.
+    expect(count(opened, 'selection')).toBe(4);
+  });
+
   it('selects through a directory of more than 256 chunks, and a resumed page opens only its part', async () => {
     const writers = Array.from({ length: 300 }, (_unused, position) => `w${String(position).padStart(3, '0')}`);
     const fixture = await folded(...writers.map((writer, position) =>
@@ -260,7 +269,7 @@ describe('ConeNodeSelectionPager accounting (#816 S4)', () => {
     expect((await page(pagerOf(fixture, { properties: ['sparse'] }, { guard: 9 }))).ids).toHaveLength(3);
     await expect(page(pagerOf(fixture, { properties: ['sparse'] }, { guard: 8 }))).rejects.toBeInstanceOf(SelectionPhysicalGuardError);
     const refusal = new SelectionPhysicalGuardError();
-    expect(refusal).toMatchObject({ code: E_SELECTION_PHYSICAL_GUARD });
+    expect(refusal).toMatchObject({ code: 'E_SELECTION_PHYSICAL_GUARD' });
     expect(readOperationalFailure(refusal, 'reading')).toBe('selection-physical-guard-exceeded');
   });
 });

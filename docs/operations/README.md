@@ -500,6 +500,12 @@ The grant's budget is charged for readings only, so a page can do storage work t
 
 Ask for a smaller page, fewer labels or a smaller depth. If a small page of a plain request still fails, report the lane, the origin, the request and the basis so the lists can be diagnosed. Do not rebuild the cone for this failure: a rebuild writes the same lists.
 
+### A node selection fails with `selection-physical-guard-exceeded`
+
+One page of `nodesWith` opened 100,000 cone records ([#816](https://github.com/git-stunts/git-warp/issues/816)). The read fails and does not complete. Readings that the page gave before the failure are not a whole answer. No option sets the limit, and no receipt reports the count.
+
+A page probes one block for each marked position until it has its nodes. A graph with many writers or many nodes, and keys that few nodes share, can use the limit before the page is full. Ask for a smaller page. If a page of one node still fails, report the lane, the request and the basis. Do not rebuild the cone for this failure: a rebuild writes the same blocks.
+
 ### A read reports `cone_shared_dot`, `cone_recovery`, or `cone_writer_diverged`
 
 A failed Optic read gives the cause of a cone obstruction and no storage instruction. The same obstruction on a write gives the cause and a repair hint. Use the cause to find the entry below.

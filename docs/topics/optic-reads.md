@@ -133,6 +133,34 @@ console.log(receipt.status);
 A null attachment means the owner has no visible attachment. MIME type and size can each be null even when the attachment exists. Iterating `attachment.open()` asks the access port for permission to read the captured identity. A revoked grant prevents storage from opening. Replacing or clearing the attachment preserves the identity an authorized stream reads. After iterating the stream, await its own `receipt` to check whether the byte read completed. The observation receipt above covers the metadata read.
 
 
+## Select nodes by what they have
+
+`nodesWith({ properties, content })` gives the live nodes that have every property key in `properties` and, when `content` is `true`, a content attachment. Name at least one of the two.
+
+```ts
+const query = Optic(view)
+  .forPurpose(purpose)
+  .nodesWith({ properties: ['title', 'owner'], content: true })
+  .page(PageSize.of(50));
+
+const observation = await query.read();
+for await (const answer of observation) {
+  // An OpticReading: the node ID in `subject`, `present: true` and no value.
+}
+const receipt = await observation.receipt;
+```
+
+Read `receipt` before you treat the list as whole: only a completed receipt with `CompleteCoverage` says that no node is missing from the pages. Resume a `ContinuedCoverage` with `query.resume(receipt.coverage.continuation).read()`. Every page reads the basis of the first page.
+
+- **What it selects.** A property that is set to `null` counts. A cleared property does not. It compares no values: [#1286](https://github.com/git-stunts/git-warp/issues/1286) owns selection by value.
+- **Order.** Nodes come by the writer ID and then the counter of their earliest live add. The order is the same for every fold order, and it is not the order of the node IDs.
+- **What it reads.** The read intersects stored [selection blocks](retained-manifests.md#selection-blocks) and then opens only the records of the nodes in the intersection.
+- **What it costs.** Each reading costs 1 record and the canonical bytes of `{ subject, present }`. Nothing else is charged, so the receipt shows nothing about other keys or nodes. An internal guard fails a page that opens 100,000 cone records, with the cause `selection-physical-guard-exceeded`.
+- **What the access port sees.** The question `node.selection/v1` and the whole `selection`, with no `subject`. A grant discloses the ID of every live node that meets the selection. A port that decides on `subject` alone must decide on `question` too.
+- **How it fails.** A damaged index fails the read with `E_CONE_RECORD_CORRUPT` or `E_MISSING_OBJECT`, and an index of an older layout with `E_CONE_LAYOUT_UNSUPPORTED`. One damage is not visible to it: see [Presence blocks](retained-manifests.md#presence-blocks).
+
+A historical read does not answer this question yet.
+
 ## Entity inventory
 
 Ask `entities()` on an observer-bound Optic to read admitted entity occurrences. Each `EntityAdmission` carries the occurrence ID, subject, initial properties, origin and deterministic ordering key. `page(PageSize.of(n))` limits the number of admissions returned by one read. Each writer tally and admission index record costs one record and one unit of work when fetched. The byte budget covers the complete canonical admission, including its occurrence ID, representation, initial properties, origin and ordering key. An admission with empty initial properties still costs bytes. A resume can narrow the page grant and cannot exceed the first grant's remaining budget. For an empty inventory, the page yields no admissions and its completed receipt has `CompleteCoverage`.
