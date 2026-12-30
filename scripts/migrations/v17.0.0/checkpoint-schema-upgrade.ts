@@ -255,7 +255,7 @@ async function readIndexTree(
 async function readProvenanceIndex(
   persistence: CheckpointMigrationHistory,
   treeOids: Record<string, string>,
-  codecOpt: { readonly codec?: CodecPort },
+  codecOpt: { readonly codec: CodecPort },
 ): Promise<ProvenanceIndex | undefined> {
   const provenanceIndexOid = treeOids['provenanceIndex.cbor'];
   if (provenanceIndexOid === undefined) {
