@@ -4,7 +4,7 @@ import { assert, describe, expect, it } from 'vitest';
 import MessageCodecError from '../../../src/domain/errors/MessageCodecError.ts';
 import { INDEX_SHARD_LIMITS } from '../../../src/domain/materialization/IndexShardLimits.ts';
 import { getRoaringBitmap32 } from '../../../src/domain/utils/roaring.ts';
-import { DEFAULT_SYNC_PEER_RATE_LIMIT } from '../../../src/domain/services/sync/SyncPeerRateLimiter.ts';
+import { DEFAULT_SYNC_PEER_RATE_LIMIT, peerBucketKey } from '../../../src/domain/services/sync/SyncPeerRateLimiter.ts';
 import { SYNC_REPLAY_ACCEPTANCE_WINDOW_MS } from '../../../src/domain/services/sync/SyncRequestFreshness.ts';
 import BoundedGitCasCborCodec from '../../../src/infrastructure/adapters/BoundedGitCasCborCodec.ts';
 import RoaringShardBounds from '../../../src/infrastructure/adapters/RoaringShardBounds.ts';
@@ -26,6 +26,7 @@ const RESIDUAL_ACCEPTANCE = 'accepted by the maintainer on 2026-11-11';
 const RESIDUAL_REVIEW_DATE = '2027-02-16';
 const CLOSED_EXPIRY = 'Not applicable: closed';
 const BITMAP_READ_RISK = 'One admitted edge bitmap can be expanded in full on some in-process reads, and a writer can store an index shard file that the default codec refuses to read';
+const GLOBAL_FLOOD_RISK = 'A sender with more distinct peer keys (IPv4 addresses and IPv6 /64 prefixes) than `maxTrackedPeers` is not limited by the peer admission limit, and the server has no global bound on unauthenticated work';
 
 type RiskRow = {
   readonly risk: string;
@@ -158,9 +159,9 @@ const CLOSED_RISKS: readonly ClosedRisk[] = [
 
 const RESIDUAL_RISKS: readonly ResidualRisk[] = [
   {
-    risk: 'A sender with more distinct socket addresses than `maxTrackedPeers` is not limited by the peer admission limit, and the server has no global bound on unauthenticated work',
+    risk: GLOBAL_FLOOD_RISK,
     severity: 'Low',
-    issues: ['#1165', '#1164'],
+    issues: ['#1164'],
   },
 ];
 
@@ -352,11 +353,24 @@ describe('the limits that the closed rows state', () => {
   });
 
   it('states the request body limit that the HTTP adapters read before the peer limit', () => {
-    const evidence = evidenceOf(
-      'A sender with more distinct socket addresses than `maxTrackedPeers` is not limited by the peer admission limit, and the server has no global bound on unauthenticated work',
-    );
+    const evidence = evidenceOf(GLOBAL_FLOOD_RISK);
 
     expect(statedCount(evidence, /up to (\d+) MiB \(`MAX_BODY_BYTES`\)/u) * MIB).toBe(MAX_BODY_BYTES);
+  });
+
+  it('no longer lists address rotation inside one IPv6 /64 as an open gap', () => {
+    const row = rowFor(riskRows(SECURITY_DOCUMENT), GLOBAL_FLOOD_RISK);
+
+    expect(`${row.status} ${row.evidence}`).not.toContain('#1165');
+    expect(SECURITY_DOCUMENT).not.toContain('address-rotation');
+  });
+
+  it('states the peer key of each address form as SyncPeerRateLimiter derives it', () => {
+    const [mapped, key] = ['::ffff:203.0.113.10', '203.0.113.10'];
+
+    expect(peerBucketKey(mapped)).toBe(key);
+    expect(SECURITY_DOCUMENT).toContain(`An IPv4-mapped IPv6 address such as \`${mapped}\` keys as its IPv4 address, \`${key}\``);
+    expect(SECURITY_DOCUMENT).toContain('The server limits a host per IPv4 address and per IPv6 /64 prefix');
   });
 });
 
@@ -390,13 +404,13 @@ describe('the bitmap read and shard size row that #1159 closes', () => {
 });
 
 describe('statements that depend on the register', () => {
-  it('limits the unreleased bitmap changelog to candidate visits', () => {
-    const unreleased = section(readFileSync('CHANGELOG.md', 'utf8'), '## [Unreleased]')
-      .replace(/\s+/gu, ' ');
+  // The entry moves from the unreleased section to a dated one at the release, so the test reads the whole file.
+  it('limits the bitmap changelog entry to candidate visits', () => {
+    const changelog = readFileSync('CHANGELOG.md', 'utf8').replace(/\s+/gu, ' ');
 
-    expect(unreleased).toContain('The budget bounds only stored-candidate visits, not total page work.');
-    expect(unreleased).toContain('Whole shards are decoded before candidate selection.');
-    expect(unreleased).not.toContain('A checkpoint neighbourhood page does bounded work');
+    expect(changelog).toContain('The budget bounds only stored-candidate visits, not total page work.');
+    expect(changelog).toContain('Whole shards are decoded before candidate selection.');
+    expect(changelog).not.toContain('A checkpoint neighbourhood page does bounded work');
   });
 
   it('no longer defers the register update to #1032', () => {

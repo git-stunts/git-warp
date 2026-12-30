@@ -1,18 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { PolicyFence } from '../../../scripts/type-policy/PolicyFence.ts';
 import {
   checkSourceFiles,
-  findDeclarationAnyViolations,
   isMainModule,
   isPolicySourceFile,
   isTypeScriptSourceFile,
   runPolicyCheck,
   runPolicyCli,
-  stripInlineComments,
 } from '../../../scripts/ts-policy-check.ts';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -43,6 +42,8 @@ function createPolicyFixture(files: readonly FixtureFile[]): string {
   mkdirSync(join(root, 'scripts'), { recursive: true });
   mkdirSync(join(root, 'contracts'), { recursive: true });
   copyFileSync(repoPolicyScript, join(root, 'scripts', 'ts-policy-check.ts'));
+  // A symlinked directory is importable but not walked, so fixtures count only their own files.
+  symlinkSync(join(repoRoot, 'scripts', 'type-policy'), join(root, 'scripts', 'type-policy'));
   copyFileSync(repoFenceFile, join(root, 'contracts', 'any-fence.json'));
   writeFileSync(join(root, 'package.json'), '{"type":"module"}\n', 'utf8');
 
@@ -74,52 +75,6 @@ function runPolicyScript(root: string): {
     stderr: result.stderr,
   };
 }
-
-describe('stripInlineComments', () => {
-  it('removes trailing double-slash comments', () => {
-    expect(stripInlineComments('export type Safe = string; // any in comment')).toBe('export type Safe = string; ');
-  });
-
-  it('removes same-line block comments', () => {
-    expect(stripInlineComments('export type Safe = string; /* any in comment */')).toBe('export type Safe = string; ');
-  });
-});
-
-describe('findDeclarationAnyViolations', () => {
-  it('ignores any that only appears in trailing comments', () => {
-    const src = `
-      export type SafeAlias = string; // any
-      export type AlsoSafe = string; /* any */
-    `;
-
-    expect(findDeclarationAnyViolations(src, 'fixture.d.ts')).toEqual([]);
-  });
-
-  it('reports any in actual declaration code even with trailing comments', () => {
-    const src = `
-      export type UnsafeAlias = any; // still unsafe
-      export interface UnsafeShape { value: any; /* still unsafe */ }
-    `;
-
-    expect(findDeclarationAnyViolations(src, 'fixture.d.ts')).toEqual([
-      "fixture.d.ts:2: 'any' in type declaration",
-      "fixture.d.ts:3: 'any' in type declaration",
-    ]);
-  });
-
-  it('ignores block-comment lines entirely', () => {
-    const src = `
-      /**
-       * any inside doc comment should not count
-       */
-      export interface SafeShape {
-        value: string;
-      }
-    `;
-
-    expect(findDeclarationAnyViolations(src, 'fixture.d.ts')).toEqual([]);
-  });
-});
 
 describe('scripts/ts-policy-check.ts source selection', () => {
   it('reports a non-zero wildcard count on a .ts fixture with a ratcheted JSDoc violation', () => {
@@ -266,6 +221,17 @@ describe('scripts/ts-policy-check.ts source selection', () => {
     expect(failingRun.stderr.join('\n')).toContain('RATCHET BREACH');
   });
 
+  it('fails on an explicit any in a hand-written index.d.ts, and names its line', async () => {
+    const root = createPolicyFixture([
+      { path: 'index.d.ts', content: "export type Mode = 'any'; // any\nexport declare const leaked: any;\n" },
+    ]);
+
+    const run = await runPolicyCheck(root);
+
+    expect(run.dtsViolations).toEqual(["index.d.ts:2: 'any' in type declaration"]);
+    expect(run.exitCode).toBe(1);
+  });
+
   it('handles clean, reduced-ratchet, missing-fence, and declaration scans in-process', async () => {
     const cleanRoot = createPolicyFixture([
       { path: 'src/clean.ts', content: 'export const ok = true;\n' },
@@ -361,5 +327,88 @@ describe('scripts/ts-policy-check.ts source selection', () => {
     ]);
 
     await expect(runPolicyCheck(badFenceRoot)).rejects.toThrow('Failed to load');
+  });
+});
+
+describe('scripts/ts-policy-check.ts refuses invalid inputs and incomplete scans', () => {
+  const invalidFences: readonly (readonly [string, string])[] = [
+    ['a missing ceiling', '{}'],
+    ['a null document', 'null'],
+    ['a string ceiling', '{"wildcardCount":"0"}'],
+    ['a negative ceiling', '{"wildcardCount":-1}'],
+    ['a fractional ceiling', '{"wildcardCount":0.5}'],
+    ['a non-finite ceiling', '{"wildcardCount":1e400}'],
+    ['malformed JSON', '{malformed-json'],
+  ];
+
+  it.each(invalidFences)('exits nonzero and names the fence file for %s', (_label, content) => {
+    const root = createPolicyFixture([
+      { path: 'src/clean.ts', content: 'export const ok = true;\n' },
+      { path: 'contracts/any-fence.json', content: `${content}\n` },
+    ]);
+
+    const run = runPolicyScript(root);
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('IRONCLAD M9 — cannot run the gate');
+    expect(run.stderr).toContain(join('contracts', 'any-fence.json'));
+    expect(run.stdout).not.toContain('type policy gate passed.');
+  });
+
+  it('exits nonzero and names a scan root that is not a directory', () => {
+    const root = createPolicyFixture([{ path: 'src', content: 'not a directory\n' }]);
+
+    const run = runPolicyScript(root);
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('IRONCLAD M9 — cannot run the gate');
+    expect(run.stderr).toContain(join(realpathSync(root), 'src'));
+    expect(run.stdout).not.toContain('type policy gate passed.');
+  });
+
+  it('exits nonzero and names a declaration file whose existence check fails', () => {
+    const root = createPolicyFixture([{ path: 'src/clean.ts', content: 'export const ok = true;\n' }]);
+    symlinkSync('index.d.ts', join(root, 'index.d.ts'));
+
+    const run = runPolicyScript(root);
+
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('IRONCLAD M9 — cannot run the gate');
+    expect(run.stderr).toContain(join(realpathSync(root), 'index.d.ts'));
+    expect(run.stdout).not.toContain('type policy gate passed.');
+  });
+
+  const brokenInputs: readonly { readonly input: string; readonly path: string; readonly damage: (path: string) => void }[] = [
+    { input: 'a scan root that is not a directory', path: 'src', damage: (path) => writeFileSync(path, 'not a directory\n') },
+    { input: 'a listed source file that cannot be read', path: join('bin', 'lib.ts'), damage: (path) => symlinkSync('missing.ts', path) },
+    { input: 'a declaration file whose existence check fails', path: 'index.d.ts', damage: (path) => symlinkSync('index.d.ts', path) },
+    { input: 'a malformed fence', path: join('contracts', 'any-fence.json'), damage: (path) => writeFileSync(path, '{malformed-json') },
+    { input: 'a fence without a ceiling', path: join('contracts', 'any-fence.json'), damage: (path) => writeFileSync(path, '{}') },
+  ];
+
+  it.each(brokenInputs)('returns 1, names the path and prints no result for $input in-process', async ({ path, damage }) => {
+    const root = createPolicyFixture([]);
+    const broken = join(root, path);
+    mkdirSync(join(root, 'bin'));
+    damage(broken);
+    const io = { log: vi.fn(), error: vi.fn() };
+
+    const code = await runPolicyCli(root, io);
+
+    expect(code).toBe(1);
+    expect(io.error.mock.calls).toEqual([[expect.stringContaining(`IRONCLAD M9 — cannot run the gate: Failed to load ${broken}: `)]]);
+    expect(io.log).not.toHaveBeenCalled();
+  });
+
+  it('does not report a defect of the gate itself as an input failure', async () => {
+    const defect = new Error('gate defect');
+    const parse = vi.spyOn(PolicyFence, 'parse').mockRejectedValue(defect);
+    const io = { log: vi.fn(), error: vi.fn() };
+    try {
+      await expect(runPolicyCli(createPolicyFixture([]), io)).rejects.toBe(defect);
+      expect(io.error).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
   });
 });

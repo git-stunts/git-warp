@@ -8,8 +8,9 @@ import CloverReport from '../../../../scripts/coverage-evidence/CloverReport.ts'
 // line is one executable line; `count` is its hit count; on a `cond` line `truecount` is
 // the number of covered branches and `falsecount` the number of uncovered branches.
 // A `method` line reports a function, not a line, so it is not an executable line.
-// Report paths are absolute on the machine that measured them; the report root is the one
-// prefix that turns the first report path into a path that the head tracks.
+// Report paths are absolute on the machine that measured them; the report root is the
+// prefix that turns the most report paths into paths that the head tracks (#1304). No
+// single file, the first one included, decides it.
 
 const CLOVER = `<?xml version="1.0" encoding="UTF-8"?>
 <coverage generated="1" clover="3.2.0">
@@ -102,6 +103,43 @@ describe('CloverReport', () => {
     expect(() => CloverReport.fromXml(wrap('<file path="/one/src/a.ts"/><file path="/one/src/a.ts"/>'), new Set(['src/a.ts'])))
       .toThrow('clover-report: duplicate file src/a.ts');
   });
+
+  // Oracle: git-stunts/git-warp#1304 (review finding F-8 on PR #1301). The report settles its
+  // own root; the position of a file in the report does not.
+  it('maps a report whose first file has another root', () => {
+    const report = CloverReport.fromXml(wrap('<file path="/opt/tool/runtime.ts"><line num="1" count="9" type="stmt"/></file>'
+      + '<file path="/app/src/a.ts"><line num="4" count="2" type="stmt"/></file><file path="/app/src/b.ts"/>'),
+    new Set(['src/a.ts', 'src/b.ts']));
+
+    expect(report.fileFor('src/a.ts')?.lineAt(4)?.hits).toBe(2);
+    expect(report.fileFor('src/b.ts')?.executableLineNumbers()).toEqual([]);
+    expect(report.fileFor('runtime.ts')).toBeNull();
+    expect(report.fileFor('/opt/tool/runtime.ts')).toBeNull();
+  });
+
+  it('settles a first file that fits two roots with the other files of the report', () => {
+    const report = CloverReport.fromXml(wrap('<file path="/app/src/index.ts"/><file path="/app/src/a.ts"/>'),
+      new Set(['index.ts', 'src/index.ts', 'src/a.ts']));
+
+    expect(report.fileFor('src/index.ts')).not.toBeNull();
+    expect(report.fileFor('index.ts')).toBeNull();
+  });
+
+  it('refuses a tracked file that the report also places under a less common root, in any position', () => {
+    const tracked = new Set(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+    const stray = '<file path="/two/src/c.ts"/>';
+    const common = '<file path="/one/src/a.ts"/><file path="/one/src/b.ts"/>';
+
+    for (const files of [`${stray}${common}`, `${common}${stray}`]) {
+      expect(() => CloverReport.fromXml(wrap(files), tracked)).toThrow('clover-report: /two/src/c.ts is outside the report root /one/');
+    }
+  });
+
+  it('refuses a nested pair of roots that the same number of files support', () => {
+    const nested = wrap('<file path="/one/a.ts"/><file path="/one/src/b.ts"/>');
+
+    expect(() => CloverReport.fromXml(nested, new Set(['a.ts', 'b.ts']))).toThrow('clover-report: ambiguous root for /one/a.ts');
+  });
 });
 
 describe('clover report values', () => {
@@ -119,6 +157,12 @@ describe('clover report values', () => {
 
   it('refuses a report file without a path attribute', () => {
     const report = wrap('<file name="a.ts" path="src/a.ts"/><file name="b.ts"/>');
+
+    expect(() => CloverReport.fromXml(report, new Set(['src/a.ts']))).toThrow('clover-report: file without a path');
+  });
+
+  it('refuses a report file with an empty path, which fits no root', () => {
+    const report = wrap('<file path="/app/src/a.ts"/><file path=""/>');
 
     expect(() => CloverReport.fromXml(report, new Set(['src/a.ts']))).toThrow('clover-report: file without a path');
   });

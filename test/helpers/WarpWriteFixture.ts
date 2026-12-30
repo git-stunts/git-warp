@@ -66,8 +66,9 @@ export async function disposeWarpFixtures(): Promise<void> {
   await Promise.all(directories.splice(0).map(async (path) => await rm(path, { recursive: true, force: true })));
 }
 
+/** Runs Git. Its stderr stays out of the test log; a failed call carries it in the thrown error. */
 export function git(path: string, args: readonly string[]): string {
-  return execFileSync('git', [...args], { cwd: path, encoding: 'utf8' }).trim();
+  return execFileSync('git', [...args], { cwd: path, encoding: 'utf8', stdio: 'pipe' }).trim();
 }
 
 export async function repository(): Promise<string> {
@@ -217,13 +218,13 @@ export async function unseen(path: string, writer: string, build: (patch: Patch)
 }
 
 /** Reads the graph through the legacy whole-state path, which #1052 replaces. */
-async function withReader<T>(path: string, read: (reader: RuntimeHostProduct) => Promise<T>): Promise<T> {
+async function withReader<T>(path: string, read: (reader: RuntimeHostProduct) => Promise<T>, graphName = GRAPH): Promise<T> {
   const storage = await GitStorage.open({ cwd: path });
   try {
     const ports = getDefaultRuntimeHostNodePorts();
     const binding = resolveWarpStorage(storage);
     return await read(await openRuntimeHostProduct({
-      persistence: binding.history, runtimeStorage: binding.runtimeStorage, graphName: GRAPH, writerId: 'test-reader',
+      persistence: binding.history, runtimeStorage: binding.runtimeStorage, graphName, writerId: 'test-reader',
       codec: ports.codec, crypto: ports.crypto, trustCrypto: ports.trustCrypto, commitMessageCodec: ports.commitMessageCodec,
     }));
   } finally {
@@ -288,7 +289,7 @@ export async function storedStrand(path: string, name: string): Promise<string> 
   return await withReader(path, async host => (await host.createStrand({ strandId: name })).strandId);
 }
 
-/** Runs a strand management operation on the fixture repository. */
-export async function withStrandHost<T>(path: string, run: (host: RuntimeHostProduct) => Promise<T>): Promise<T> {
-  return await withReader(path, run);
+/** Runs a strand management operation on the fixture repository, in the fixture graph unless the test names another. */
+export async function withStrandHost<T>(path: string, run: (host: RuntimeHostProduct) => Promise<T>, graphName = GRAPH): Promise<T> {
+  return await withReader(path, run, graphName);
 }

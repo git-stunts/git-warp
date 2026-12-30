@@ -55,16 +55,19 @@ A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI a
 
 If the job fails, look for `diagnostics-coverage-<head SHA>-<attempt>` (kept for seven days). Its `coverage-failure.txt` lists the requested commit, plan and shard results, and a link to that attempt’s logs. It does not claim the commit was measured. A failed rerun does not replace a previous report.
 
-A rerun of `coverage-threshold` can replace the report for the same head while all four shard artifacts are available. If a shard failed, use **Re-run failed jobs** while the already successful shards still have their artifacts. GitHub also reruns the dependent merge job. If a required shard artifact expired, use **Re-run all jobs** on the original CI run. This regenerates all four shard artifacts and the merged report for the original head SHA.
+A rerun of `coverage-threshold` can replace the report for the same head while all four shard artifacts are available. If a shard failed, use **Re-run failed jobs** while the already successful shards still have their artifacts. GitHub also reruns the dependent merge job. If a required shard artifact expired, use **Re-run all jobs** on the original CI run. This regenerates all four shard artifacts and the merged report for the original head SHA. GitHub permits a rerun only in the 30 days after the original run. After that, push a new head to get a report.
 
 ```bash
+git fetch origin <base branch> pull/<N>/head
 npm run coverage:touched -- --head <full SHA> --pr <N>
-npm run coverage:ratchet-from-ci -- --head <full SHA>
+npm run coverage:ratchet-from-ci -- --head <full SHA> --pr <N>
 ```
 
-_Listing 2. The two host commands that read the CI coverage artifact. They need `gh` with access to the repository, `unzip`, and the head commit fetched locally._
+_Listing 2. The two host commands that read the CI coverage artifact, after a fetch of the commits that they use. The commands need `gh` with access to the repository and `unzip`. They do not fetch commits._
 
-`coverage:touched` downloads the artifact of exactly that head, maps `git diff -U0` from the merge base of the head and `origin/main` (with `--pr`, the pull request's base branch) onto `clover.xml`, and prints a Markdown table: touched executable lines, covered lines, uncovered line ranges and touched branches for each file in the report, then the touched files outside the report. With `--pr`, the head must be the pull request's current head.
+`--pr` is optional for both commands. With it, the head must be the pull request's current head. `coverage:touched` needs the head commit and the diff base in the local repository. With `--pr`, the diff base is the base commit that GitHub reports for the pull request (`baseRefOid`), so a stale local base branch does not change the table. Without `--pr`, the diff base is the local `origin/main`: run `git fetch origin main` first, because a stale `origin/main` can add files to the table.
+
+`coverage:touched` downloads the artifact of exactly that head, maps `git diff -U0` from the merge base of the head and the diff base onto `clover.xml`, and prints a Markdown table: touched executable lines, covered lines, uncovered line ranges and touched branches for each file in the report, then the touched files outside the report.
 
 `coverage:ratchet-from-ci` raises the line threshold from the artifact's `coverage-summary.json` with the rule above. It refuses unless the checkout is at that head and `vitest.config.ts` has no local changes. Raising the ratchet is optional. The pull request author runs the command on the pull request branch when they want to keep a coverage gain, after `coverage-threshold` succeeded on the head, and commits the changed `vitest.config.ts` as a new commit. That commit is a new head: CI runs again, and the touched-line table in the pull request body must come from the artifact of the new head.
 
@@ -72,7 +75,7 @@ Both commands select the newest unexpired artifact named for the head, check it,
 
 | Refusal | What to do |
 | --- | --- |
-| No unexpired artifact `coverage-<head>` | Push the head and wait for `coverage-threshold`. To regenerate an expired report for the same SHA, choose **Re-run all jobs** on the original run. |
+| No unexpired artifact `coverage-<head>` | Push the head and wait for `coverage-threshold`. To regenerate an expired report for the same SHA, choose **Re-run all jobs** on the original run within 30 days of that run. After that, push a new head. |
 | The artifact's workflow run measured another SHA | Use the head that the run measured, or push the head you mean. |
 | `coverage-threshold` has not concluded | Wait for the job to finish, then run the command again. |
 | `coverage-threshold` concluded failure or cancelled | Fix the failure and push a new head. For a flaky failure, rerun the failed jobs while the successful shard artifacts are available. Rerun all jobs if a shard artifact expired. |

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import GitCoverageRepository from '../../../../scripts/coverage-evidence/GitCoverageRepository.ts';
 import runTouchedLineCoverage from '../../../../scripts/coverage-evidence/TouchedLineCoverageCommand.ts';
-import ArtifactHostDouble from './ArtifactHostDouble.ts';
+import ArtifactHostDouble, { PULL_REQUEST_BASE } from './ArtifactHostDouble.ts';
 import FakeCommandRunner from './FakeCommandRunner.ts';
 import OutputDouble from './OutputDouble.ts';
 
@@ -32,8 +32,9 @@ function run(argv: readonly string[], files: ReadonlyMap<string, string>) {
   const host = new ArtifactHostDouble(HEAD, files);
   const output = new OutputDouble();
   const errors = new OutputDouble();
-  const repository = new GitCoverageRepository(new FakeCommandRunner(git));
-  return { host, output, errors, code: runTouchedLineCoverage(argv, { host, repository, output, errors }) };
+  const commands = new FakeCommandRunner(git);
+  const repository = new GitCoverageRepository(commands);
+  return { host, output, errors, commands, code: runTouchedLineCoverage(argv, { host, repository, output, errors }) };
 }
 
 const ARTIFACT = new Map([['clover.xml', CLOVER], ['measured-commit.txt', `${HEAD}\n`]]);
@@ -44,10 +45,21 @@ describe('runTouchedLineCoverage', () => {
 
     expect(await code).toBe(0);
     expect(output.text).toContain(`Touched-line coverage of ${HEAD} from CI run 70 (artifact coverage-${HEAD}), `
-      + `diff from ${BASE}, the merge base with origin/main.`);
+      + `diff from ${BASE}, the merge base with ${PULL_REQUEST_BASE}.`);
     expect(output.text).toContain('| `src/domain/Value.ts` | 2 | 1 | 2 | none |');
     expect(errors.text).toBe('');
     expect(existsSync(host.downloads[0] ?? '')).toBe(false);
+  });
+
+  // Oracle: git-stunts/git-warp#1304. A stale local base branch cannot change the pull request's diff.
+  it.each([
+    ['the pull request base commit', ['--pr', '1301'], PULL_REQUEST_BASE],
+    ['origin/main without a pull request', [], 'origin/main'],
+  ])('takes the merge base with %s', async (_label, pullRequest, base) => {
+    const { commands, code } = run(['--head', HEAD, ...pullRequest], ARTIFACT);
+
+    expect(await code).toBe(0);
+    expect(commands.calls).toContain(`git merge-base ${base}^{commit} ${HEAD}^{commit}`);
   });
 
   it('exits 1 with the refusal when the artifact measured another commit', async () => {

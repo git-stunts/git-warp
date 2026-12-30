@@ -1,4 +1,3 @@
-import { coneObstructionFailure } from '../../api/ConeObstructionFailure.ts';
 import type { CreateOpaqueId } from '../../api/createOpaqueId.ts';
 import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import EntityInventoryQuestion from '../../api/EntityInventoryQuestion.ts';
@@ -42,8 +41,9 @@ import {
   snapshotHistoricalTarget,
 } from './HistoricalTargetBinding.ts';
 import ObservationReceipts from './ObservationReceipts.ts';
+import obstructedReadReceipt from './obstructedReadReceipt.ts';
 import PagerSession from './PagerSession.ts';
-import readOperationalFailure, { readObstructionHints } from './ReadOperationalFailure.ts';
+import readOperationalFailure from './ReadOperationalFailure.ts';
 import ReadPageRefusal from './ReadPageRefusal.ts';
 import type ReadPageSession from './ReadPageSession.ts';
 import ReadPageSessions from './ReadPageSessions.ts';
@@ -148,7 +148,7 @@ export default class HistoricalConeReadExecutor {
       });
       return new OpticObservation(execution, onSettled);
     }
-    const basis = await this.#resolveBasis(target, receipt);
+    const basis = await this.#resolveBasis(target, request, receipt);
     if (basis instanceof OpticReceipt) {
       return new OpticObservation(basis, onSettled);
     }
@@ -209,10 +209,7 @@ export default class HistoricalConeReadExecutor {
   }
 
   #ownedReferencesAdmitted(stored: StoredConeBasis): boolean {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) {
-      return true;
-    }
-    return this.#admission.markObstruction(`historical cone basis ${stored.revision}`) === null;
+    return this.#admission.storedBasisObstruction(stored.basis.ownedReferences, `historical cone basis ${stored.revision}`) === null;
   }
 
   async #grantPage(
@@ -266,10 +263,10 @@ export default class HistoricalConeReadExecutor {
       : receipt.refused('access-denied: the access boundary gave no grant', spent);
   }
 
-  async #resolveBasis(target: HistoricalReadTarget, receipt: ObservationReceipts): Promise<ConeBasis | OpticReceipt> {
+  async #resolveBasis(target: HistoricalReadTarget, request: WarpReadRequest, receipt: ObservationReceipts): Promise<ConeBasis | OpticReceipt> {
     try {
       const stored = await resolveTarget(this.#resolver, target);
-      return this.#admitOwnedReferences(stored, receipt);
+      return this.#admitOwnedReferences(stored, request, receipt);
     } catch (error) {
       const cause = error instanceof Error ? readOperationalFailure(error, 'opening') : null;
       if (cause === null) {
@@ -279,16 +276,12 @@ export default class HistoricalConeReadExecutor {
     }
   }
 
-  #admitOwnedReferences(stored: StoredConeBasis, receipt: ObservationReceipts): ConeBasis | OpticReceipt {
-    if (!stored.basis.ownedReferences.holdsOwnedFacts) {
-      return stored.basis;
-    }
-    const refusal = this.#admission.markObstruction(`historical cone basis ${stored.revision}`);
+  #admitOwnedReferences(stored: StoredConeBasis, request: WarpReadRequest, receipt: ObservationReceipts): ConeBasis | OpticReceipt {
+    const refusal = this.#admission.storedBasisObstruction(stored.basis.ownedReferences, `historical cone basis ${stored.revision}`);
     if (refusal === null) {
       return stored.basis;
     }
-    const obstruction = new ConeOwnedReferenceObstruction(refusal);
-    return receipt.failed(coneObstructionFailure(obstruction).reason, { repairHints: readObstructionHints(obstruction) });
+    return obstructedReadReceipt({ logger: this.#logger, request, receipt, obstruction: new ConeOwnedReferenceObstruction(refusal) });
   }
 
   async #execute(run: Readonly<{

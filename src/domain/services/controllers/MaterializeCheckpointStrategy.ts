@@ -1,6 +1,7 @@
 import { materializeIncremental } from '../state/checkpointLoad.ts';
 import { createFrontier, updateFrontier } from '../Frontier.ts';
 import { buildWriterRef } from '../../utils/RefLayout.ts';
+import readWriterTip from '../readWriterTip.ts';
 import SchemaUnsupportedError from '../../errors/SchemaUnsupportedError.ts';
 import type { MaterializeResult } from './MaterializeController.ts';
 import type { MaterializeStrategyRuntime } from './MaterializeStrategyRuntime.ts';
@@ -39,8 +40,8 @@ export default class MaterializeCheckpointStrategy {
     const frontier = createFrontier();
     for (const writerId of writers) {
       const ref = buildWriterRef(this.runtime.deps.graphName, writerId);
-      const tipSha = await this.runtime.deps.persistence.readRef(ref);
-      if (typeof tipSha === 'string' && tipSha.length > 0) {
+      const tipSha = await readWriterTip(this.runtime.deps.persistence, ref);
+      if (tipSha !== null) {
         updateFrontier(frontier, writerId, tipSha);
       }
     }

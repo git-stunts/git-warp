@@ -190,12 +190,14 @@ describe('ForkController', () => {
       expect(err.code).toBe('E_FORK_PATCH_NOT_FOUND');
     });
 
-    it('throws E_FORK_WRITER_NOT_FOUND when writer ref has no commits', async () => {
-      host._persistence.readRef.mockResolvedValue(null);
+    it.each([null, '', undefined])('throws E_FORK_WRITER_NOT_FOUND when the writer ref answers %j', async (reply) => {
+      host._persistence.readRef.mockResolvedValue(reply);
 
       const err = await ctrl.fork({ from: 'alice', at: 'sha-abc' }).catch((e) => e);
       expect(err).toBeInstanceOf(ForkError);
       expect(err.code).toBe('E_FORK_WRITER_NOT_FOUND');
+      expect(err.message).toBe("Writer 'alice' has no commits");
+      expect(host._persistence.getNodeInfo).not.toHaveBeenCalled();
     });
 
     it('throws E_FORK_PATCH_NOT_IN_CHAIN when at is not ancestor of tip', async () => {

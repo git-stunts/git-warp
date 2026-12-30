@@ -616,6 +616,11 @@ they do not repeat these rules.
   versions. Labels remain query axes only.
 - Releases require matching versions in `package.json`, `package-lock.json`,
   `jsr.json`, and private workspace package metadata.
-- Update `CHANGELOG.md`, the README latest-release section, architecture
-  posture, topic docs, and operator docs when the diff since the previous tag
-  changes their truth.
+- A pull request puts its changelog entry in the `## Changelog` section of its
+  body and does not edit `CHANGELOG.md`. Write one line for each entry,
+  `<Section>: <text>`, or the single line `none`. The section names are in
+  [`.github/CONTRIBUTING.md`](.github/CONTRIBUTING.md#changelog-entries). Only the
+  release pull request changes the file: the release task generates the dated
+  section from the merged pull requests.
+- Update the README latest-release section, architecture posture, topic docs,
+  and operator docs when the diff since the previous tag changes their truth.

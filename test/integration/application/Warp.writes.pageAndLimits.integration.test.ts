@@ -178,12 +178,15 @@ describe('the execute byte ceiling', () => {
     expect(armed.hits).toEqual([]);
   });
 
-  it('refuses an atomic intent array over the 16 MiB descriptor ceiling whatever the grant, and writes nothing', async () => {
+  it.each([
+    { shape: 'an atomic intent array', input: () => [intent.node.add({ subject: 'doc' }), title(MAX_ATOMIC_WRITE_DESCRIPTOR_BYTES)] },
+    { shape: 'a single intent (#1322)', input: () => title(MAX_ATOMIC_WRITE_DESCRIPTOR_BYTES) },
+  ])('refuses $shape over the 16 MiB descriptor ceiling whatever the grant, and writes nothing', async ({ input }) => {
     const path = await repository();
     const warp = await open(path, {}, new ByteBudgetAccess(4 * MAX_ATOMIC_WRITE_DESCRIPTOR_BYTES));
     const armed = armTraps();
 
-    await expect(async () => await warp.as('alice').execute([intent.node.add({ subject: 'doc' }), title(MAX_ATOMIC_WRITE_DESCRIPTOR_BYTES)]))
+    await expect(async () => await warp.as('alice').execute(input()))
       .rejects.toMatchObject({ code: 'E_INTENT_SEQUENCE_SIZE' });
     expect(tip(path, 'alice')).toBeNull();
     expect(attemptRefs(path)).toEqual([]);

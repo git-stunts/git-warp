@@ -18,7 +18,7 @@ import TreeEntryPath from '../../src/domain/tree/TreeEntryPath.ts';
 import TreeEntryPrefixBatch from '../../src/domain/tree/TreeEntryPrefixBatch.ts';
 import type { TreeEntryProbeResult } from '../../src/domain/tree/TreeEntryProbeResult.ts';
 import type { GitTreeCommitOptions } from '../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
-import { validateOid, validateRef, validateLimit, validateConfigKey } from '../../src/infrastructure/adapters/adapterValidation.ts';
+import { admitListingLimit, validateOid, validateRef, validateLimit, validateConfigKey } from '../../src/infrastructure/adapters/adapterValidation.ts';
 import {
   type HashFn,
   type TreeEntry,
@@ -363,13 +363,9 @@ export default class InMemoryGraphAdapter extends GraphPersistencePort {
 
   async listRefs(prefix: string, options?: ListRefsOptions): Promise<string[]> {
     validateRef(prefix);
+    const bound = admitListingLimit(options?.limit);
     const sorted = this._filterRefsByPrefix(prefix);
-    const limit = options?.limit;
-    if (typeof limit === 'number' && limit > 0) {
-      validateLimit(limit);
-      return sorted.slice(0, limit);
-    }
-    return sorted;
+    return bound === null ? sorted : sorted.slice(0, bound);
   }
 
   /** Every ref under `prefix` with its target, as one listing (the cone feed reads tips this way). */

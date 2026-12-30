@@ -4,7 +4,7 @@
 
 - GitHub Issues are the live work tracker, triage surface, and release-gate input.
 - GitHub Milestones own release targeting.
-- `CHANGELOG.md` records externally meaningful changes.
+- `CHANGELOG.md` records externally meaningful changes. Only the release pull request edits it (see [Changelog entries](#changelog-entries)).
 - Current public docs live in `README.md`, `ARCHITECTURE.md`, `CHANGELOG.md`, `docs/topics/`, and `docs/operations/`.
 - Release process instructions live in `.github/RELEASE.md`; repo-specific release facts live in `.continuum/release.yml`.
 
@@ -25,6 +25,21 @@ Every open issue should carry one label from each axis:
 `status:blocked` means blocked by something outside the dependency graph (an external party, a decision, an outage), with the reason in the issue body. Dependency blocking is computed from the graph and is never labeled. `status:parked` means started and stopped, with the branch pushed to `origin`. These labels are query indexes. The planner, Taskalisk, builds its dependency graph only from the `issue-dag/2` frontmatter block at the top of each issue; see the [task plan house format](../docs/plans/README.md#task-plan-house-format).
 
 Use GitHub Milestones for release targeting. Do not create release labels for new work.
+
+## Changelog entries
+
+Do not edit `CHANGELOG.md`. Put the entry in the `## Changelog` section of the pull request body: one line for each entry, in the form `<Section>: <text>`, or the single line `none`. Write the link to the issue in full, because the text goes into the file as you wrote it:
+
+```markdown
+## Changelog
+
+Added: `Example.read()` reads one page ([#123](https://github.com/git-stunts/git-warp/issues/123)).
+Fixed: A page no longer repeats an edge ([#123](https://github.com/git-stunts/git-warp/issues/123)).
+```
+
+The section names are `Release notes`, `Compatibility`, `Breaking`, `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Performance`, `Security`, `Packaging` and `Documentation`.
+
+At release time, `scripts/release-changelog/GenerateReleaseChangelog.ts` writes the entries of all merged pull requests into the dated section of the release. CI fails a pull request that changes `CHANGELOG.md`, unless its branch is `release/vX.Y.Z`. To correct an entry after the merge, edit the body of the merged pull request before the release.
 
 ## Documentation changes
 

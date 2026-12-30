@@ -14,17 +14,25 @@ import { textEncode } from '../utils/bytes.ts';
 import { requireCrypto } from '../services/crypto/CryptoRequirement.ts';
 
 type CryptoDeps = {
-  readonly crypto?: CryptoPort;
+  readonly crypto: CryptoPort;
 };
+
+/**
+ * Resolves the crypto port. The type requires it, but an untyped caller can
+ * omit it, or the whole argument, and must get the typed refusal.
+ */
+function resolveCrypto(deps: CryptoDeps | undefined, context: string): CryptoPort {
+  return requireCrypto(deps?.crypto, context);
+}
 
 /**
  * Computes the record ID (SHA-256 hex digest) for a trust record.
  */
 async function computeRecordId(
   record: TrustRecordFields,
-  deps: CryptoDeps = {},
+  deps: CryptoDeps,
 ): Promise<string> {
-  const c = requireCrypto(deps.crypto, 'computeRecordId');
+  const c = resolveCrypto(deps, 'computeRecordId');
   return await c.hash('sha256', recordIdPayload(record));
 }
 
@@ -40,7 +48,7 @@ function computeSignaturePayload(record: TrustRecordFields): Uint8Array {
  */
 async function verifyRecordId(
   record: TrustRecordFields,
-  deps: CryptoDeps = {},
+  deps: CryptoDeps,
 ): Promise<boolean> {
   return record['recordId'] === await computeRecordId(record, deps);
 }

@@ -92,6 +92,14 @@ describe('TranslationCost', () => {
         .toThrow('non-empty');
     });
 
+    it.each([[''], [['']], [['user:*', '']]])('rejects the empty match pattern %j on either side', (match) => {
+      const state = createEmptyState();
+      expect(() => computeTranslationCost({ match }, { match: 'user:*' }, state))
+        .toThrow('no pattern may be empty');
+      expect(() => computeTranslationCost({ match: 'user:*' }, { match }, state))
+        .toThrow('no pattern may be empty');
+    });
+
     it('completely disjoint match patterns produce cost 1', () => {
       const state = createEmptyState();
       addNode(state, 'user:alice', 1);

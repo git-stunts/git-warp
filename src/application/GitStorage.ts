@@ -1,6 +1,7 @@
 import path from 'node:path';
 import AdapterValidationError from '../domain/errors/AdapterValidationError.ts';
 import GitCasRepositoryAdapter from '../infrastructure/adapters/GitCasRepositoryAdapter.ts';
+import GitPackDirectory from '../infrastructure/adapters/GitPackDirectory.ts';
 import GitTimelineHistoryAdapter, {
   type GitPlumbing,
 } from '../infrastructure/adapters/GitTimelineHistoryAdapter.ts';
@@ -139,7 +140,7 @@ function bindGitStorage(
     runtimeStorage: repository,
     createTrustChain: (crypto) => repository.createTrustChain(crypto),
     hookPaths: new PlumbingHookPathAdapter({ plumbing, path }),
-    coneWrites: { history, ...repository.observationStorage() },
+    coneWrites: { history, packs: new GitPackDirectory({ plumbing }), ...repository.observationStorage() },
   });
   return storage;
 }

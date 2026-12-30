@@ -20,11 +20,17 @@ const SHORT_ESCAPE_CODES = new Set([8, 9, 10, 12, 13, 34, 92]);
 
 /** Size-only canonical boundary reader; never creates an encoded string or buffer. */
 export default class AtomicDescriptorByteBudgetReader {
-  #remaining = MAX_ATOMIC_WRITE_DESCRIPTOR_BYTES - EMPTY_SEQUENCE_BYTES;
+  readonly #limit: number;
+  #remaining: number;
   #members = 0;
   readonly #activeReferences = new WeakSet<object>();
 
-  constructor() { Object.freeze(this); }
+  /** `limit` bounds the whole canonical sequence descriptor, its envelope included. */
+  constructor(limit = MAX_ATOMIC_WRITE_DESCRIPTOR_BYTES) {
+    this.#limit = limit;
+    this.#remaining = limit - EMPTY_SEQUENCE_BYTES;
+    Object.freeze(this);
+  }
 
   get remainingBytes(): number { return this.#remaining; }
 
@@ -46,9 +52,10 @@ export default class AtomicDescriptorByteBudgetReader {
   }
 
   #charge(bytes: number): void {
-    if (bytes > this.#remaining) {
+    // Written so that a limit that is not a number refuses instead of admitting everything.
+    if (!(bytes <= this.#remaining)) {
       throw new WarpError(
-        `Atomic intent descriptor exceeds ${String(MAX_ATOMIC_WRITE_DESCRIPTOR_BYTES)} bytes`,
+        `Intent descriptor exceeds ${String(this.#limit)} bytes`,
         'E_INTENT_SEQUENCE_SIZE',
       );
     }

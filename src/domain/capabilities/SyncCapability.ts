@@ -74,6 +74,10 @@ export type SyncWithOptions = {
   retries?: number;
   baseDelayMs?: number;
   maxDelayMs?: number;
+  /**
+   * Longest wait in milliseconds for the answer to one attempt: the response
+   * headers of an HTTP peer, or the response of a direct peer. Default: 10,000.
+   */
   timeoutMs?: number;
   signal?: AbortSignal;
   onStatus?: (_event: {
@@ -117,7 +121,8 @@ export type ServeOptions = {
   unsafeAllowUnauthenticatedLocalhost?: boolean;
   allowedWriters?: string[];
   /**
-   * Pre-authentication limit for each socket peer address. On by default
+   * Pre-authentication limit for each socket peer: one budget for each IPv4
+   * address and for each IPv6 /64 prefix. On by default
    * with DEFAULT_SYNC_PEER_RATE_LIMIT (a burst of 60 requests, a refill of 10
    * requests per second, at most 4096 tracked peers); it cannot be turned off.
    */

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GitRepositoryLockedError } from '@git-stunts/plumbing/errors';
 import { intent } from '../../../advanced.ts';
-import { Coordinate, GitStorage, UnretainedWriteReceipt, Warp, WarpAccessDenied, WarpAccessPort, WarpAddress, WarpWriteGrant } from '../../../index.ts';
+import { Coordinate, FailedObservationReceipt, GitStorage, ObserverIdentity, Optic, Purpose, UnretainedWriteReceipt, Warp, WarpAccessDenied, WarpAccessPort, WarpAddress, WarpWriteGrant } from '../../../index.ts';
 import MessageCodecError from '../../../src/domain/errors/MessageCodecError.ts';
 import PatchError from '../../../src/domain/errors/PatchError.ts';
 import ConeRecordKey from '../../../src/domain/services/cone/ConeRecordKey.ts';
@@ -369,10 +369,26 @@ describe('a store that fails before publication is permitted', () => {
 
   it('rejects every retry when the cone head names a blob, not a basis tree (W-P-1)', async () => {
     const path = await seeded();
-    git(path, ['update-ref', CONE_HEAD, literal(path, 'blob', 'not a basis tree')]);
+    const blob = literal(path, 'blob', 'not a basis tree');
+    git(path, ['update-ref', CONE_HEAD, blob]);
     expect(git(path, ['cat-file', '-t', CONE_HEAD])).toBe('blob');
 
     await rejectsEveryRetry(path);
+    await expect((await open(path)).as('alice').execute(intent.node.remove({ subject: 'x' }))).rejects.toMatchObject({
+      name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', message: `Cone basis tree ${blob} is not a tree`,
+    });
+  });
+
+  it('settles a read as failed when the cone head names a blob, not a basis tree (#1500)', async () => {
+    const path = await seeded();
+    git(path, ['update-ref', CONE_HEAD, literal(path, 'blob', 'not a basis tree')]);
+    const query = Optic((await open(path)).forObserver(ObserverIdentity.of('person', 'reader')))
+      .forPurpose(Purpose.of('tasks', 'display', 1)).node('x');
+
+    const receipt = await (await query.read()).receipt;
+
+    expect(receipt).toBeInstanceOf(FailedObservationReceipt);
+    expect(receipt).toMatchObject({ status: 'failed', cause: 'E_CONE_RECORD_CORRUPT' });
   });
 
   it('rejects every retry when the basis names a malformed records tree (W-P-2)', async () => {

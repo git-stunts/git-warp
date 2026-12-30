@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Plumbing from '@git-stunts/plumbing';
 import { GitPlumbingError, GitRepositoryLockedError } from '@git-stunts/plumbing/errors';
+import ConeRecordError from '../../../../src/domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../../../src/domain/errors/ConeStoreUnavailableError.ts';
+import MessageCodecError from '../../../../src/domain/errors/MessageCodecError.ts';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisWitness from '../../../../src/domain/services/cone/ConeBasisWitness.ts';
@@ -387,6 +389,7 @@ describe('GitConeRecordStoreAdapter', () => {
     if (current === null) { throw new Error('expected published basis'); }
     await store.retainBasis(LANE, current);
     expect(await store.hasRetainedRevision(LANE, current.revision)).toBe(true);
+    expect(await store.hasRetainedRevision(LANE, legacyBasisTree)).toBe(true);
     expect(await store.hasRetainedRevision(LANE, '0'.repeat(40))).toBe(false);
     expect(await store.hasRetainedRevision('other-lane', current.revision)).toBe(false);
     await expect(store.readRetainedBases(LANE)).rejects.toMatchObject({ code: 'E_DERIVED_BASIS_REBUILD_REQUIRED' });
@@ -394,7 +397,17 @@ describe('GitConeRecordStoreAdapter', () => {
     // BP-F-1 (R-34): Non-tree OID (blob) at cone/retained throws ConeRecordError(E_CONE_RECORD_CORRUPT), not CasError(TREE_PARSE_ERROR).
     const blobOid = await history.writeBlob('not-a-tree');
     await history.updateRef(`refs/warp/${LANE}/cone/retained`, blobOid);
-    await expect(store.hasRetainedRevision(LANE, current.revision)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT' });
+    await expect(store.hasRetainedRevision(LANE, current.revision)).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: `Retained cone bases tree ${blobOid} is not a tree`,
+    });
+
+    // #1500: a non-tree object at a basis ref is corruption, not a raw git-cas TREE_PARSE_ERROR.
+    await history.updateRef(HEAD, blobOid);
+    const refusal = await store.readBasis(HEAD_OF_LANE).catch((error: Error) => error);
+    expect(refusal).toBeInstanceOf(ConeRecordError);
+    expect(refusal).toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: `Cone basis tree ${blobOid} is not a tree`, context: { tree: blobOid },
+    });
   });
   it('refuses heads of an unknown layout or without a frontier, and surfaces ref failures', async () => {
     const { history, store } = await fixture();
@@ -664,6 +677,28 @@ describe('GitConeRecordStoreAdapter host failures (#1079)', () => {
     // Cone records decode under the bound the write check uses (#1292 F-15), through `decodeWithin`.
     vi.spyOn(CborCodec.prototype, 'decodeWithin').mockImplementationOnce(() => { throw defect; });
     await expect(store.readRecords(forged, [ConeRecordKey.forNode('b')])).rejects.toBe(defect);
+  });
+
+  it('keeps the refusal of the codec as the cause of the corruption, on a read by key and on a walk', async () => {
+    const { history, store } = await fixture();
+    const truncated = await history.writeBlob(new CborCodec().encode({ kind: 'node', id: 'b' }).slice(0, -1));
+    const family = await history.writeTree([`100644 blob ${truncated}\t${ConeRecordKey.forNode('b').route}`]);
+    const root = ConeRoot.at(await history.writeTree([`040000 tree ${family}\tn`]));
+    const corrupt = { name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', cause: expect.any(MessageCodecError) };
+
+    await expect(store.readRecords(root, [ConeRecordKey.forNode('b')])).rejects.toMatchObject({ ...corrupt, context: { key: ConeRecordKey.forNode('b').toString() } });
+    await expect(store.walkFamily(root, 'node', () => true).next()).rejects.toMatchObject({ ...corrupt, context: { oid: truncated } });
+  });
+
+  it('refuses a stored record that its own class refuses as corruption, on a read by key and on a walk', async () => {
+    const { history, store } = await fixture();
+    const nameless = await history.writeBlob(new CborCodec().encode({ kind: 'node', id: '', adds: [], tombs: [], birth: null, clear: null, props: [] }));
+    const family = await history.writeTree([`100644 blob ${nameless}\t${ConeRecordKey.forNode('b').route}`]);
+    const root = ConeRoot.at(await history.writeTree([`040000 tree ${family}\tn`]));
+    const corrupt = { name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', cause: { code: 'E_CONE_RECORD_INVALID' } };
+
+    await expect(store.readRecords(root, [ConeRecordKey.forNode('b')])).rejects.toMatchObject({ ...corrupt, context: { key: ConeRecordKey.forNode('b').toString() } });
+    await expect(store.walkFamily(root, 'node', () => true).next()).rejects.toMatchObject({ ...corrupt, context: { oid: nameless } });
   });
 
   it('reports a held lock beneath a write as unavailable, and rejects a Git process failure it cannot identify', async () => {

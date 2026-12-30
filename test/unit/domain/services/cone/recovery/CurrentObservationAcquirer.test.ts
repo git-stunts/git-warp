@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../../src/domain/crdt/Dot.ts';
 import ConeRecordError from '../../../../../../src/domain/errors/ConeRecordError.ts';
@@ -398,7 +398,9 @@ describe('CurrentObservationAcquirer', () => {
     const closedAcquirer = new CurrentObservationAcquirer({
       store: refStore, feed: refFeed, scope: new LaneConeScope(LANE), admission: ReferenceAdmissionPolicy.CURRENT,
     });
-    expect(await closedAcquirer.acquire()).toBeInstanceOf(ConeOwnedReferenceObstruction);
+    const refusedMarked = await closedAcquirer.acquire();
+    assert(refusedMarked instanceof ConeOwnedReferenceObstruction, 'the closed acquirer refuses the marked basis');
+    expect(refusedMarked.describe()).toContain(`cone basis ${ConeBasisHead.forLane(LANE).ref()} holds owned graph reference facts`);
 
     // Owned reference folded in delta path marks ownedReferences as HELD under open policy.
     const ref2Store = new InMemoryConeRecordStore();
