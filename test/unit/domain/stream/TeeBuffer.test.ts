@@ -192,6 +192,131 @@ describe('TeeBuffer source results', () => {
   });
 });
 
+/** A source that gives the numbers from 1 to a limit and then fails in the given way. */
+class FailingSource implements AsyncIterable<number> {
+  pulled = 0;
+  closed = 0;
+  private readonly _limit: number;
+  private readonly _fail: () => Promise<IteratorResult<number>>;
+
+  constructor(limit: number, fail: () => Promise<IteratorResult<number>>) {
+    this._limit = limit;
+    this._fail = fail;
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<number> {
+    return {
+      next: () => {
+        this.pulled++;
+        return this.pulled > this._limit ? this._fail() : Promise.resolve({ value: this.pulled, done: false });
+      },
+      return: async () => {
+        this.closed++;
+        return { value: undefined, done: true };
+      },
+    };
+  }
+}
+
+/** Reads one branch the given number of times, one read after the other. */
+async function readTimes(branch: TeeBranch<number>, count: number): Promise<PromiseSettledResult<IteratorResult<number>>[]> {
+  const outcomes: PromiseSettledResult<IteratorResult<number>>[] = [];
+  for (let read = 0; read < count; read++) {
+    outcomes.push(...await Promise.allSettled([branch.next()]));
+  }
+  return outcomes;
+}
+
+/** The outcomes of reads that get each item in the range. */
+function delivered(first: number, last: number): PromiseSettledResult<IteratorResult<number>>[] {
+  return Array.from({ length: last - first + 1 }, (_, index) => (
+    { status: 'fulfilled', value: { value: first + index, done: false } }
+  ));
+}
+
+describe('TeeBuffer source failure with items still to read', () => {
+  const failure = new Error('source failed');
+  const rejected = { status: 'rejected', reason: failure };
+  const rejects = (): Promise<IteratorResult<number>> => Promise.reject(failure);
+  const forms: [string, () => Promise<IteratorResult<number>>, unknown][] = [
+    ['a rejection', rejects, failure],
+    ['a rejection with null', () => Promise.reject(null), null],
+    ['a rejection with undefined', () => Promise.reject(undefined), undefined],
+    ['a synchronous throw of next()', () => { throw failure; }, failure],
+    ['a throwing value getter', async () => ({ done: false, get value(): number { throw failure; } }), failure],
+    ['a throwing done getter', async () => ({ value: 1, get done(): false { throw failure; } }), failure],
+    // @ts-expect-error A result that is not an object breaks the protocol, and must fail.
+    ['a result that is not an object', async () => null, expect.any(TypeError)],
+  ];
+
+  it.each(forms)('delivers 0, 1 or many items to the slower branch before %s', async (_label, fail, reason) => {
+    for (const behind of [0, 1, 40]) {
+      const source = new FailingSource(40, fail);
+      const buffer = new TeeBuffer(source);
+      const fast = new TeeBranch(buffer);
+      const slow = new TeeBranch(buffer);
+      const raised = [{ status: 'rejected', reason }, { status: 'rejected', reason }];
+
+      expect(await readTimes(slow, 40 - behind)).toEqual(delivered(1, 40 - behind));
+      expect(await readTimes(fast, 42)).toEqual([...delivered(1, 40), ...raised]);
+      expect(buffer.size).toBe(behind);
+      expect(await readTimes(slow, behind + 2)).toEqual([...delivered(41 - behind, 40), ...raised]);
+
+      await Promise.all([fast.return(), slow.return()]);
+      expect([buffer.size, source.pulled, source.closed]).toEqual([0, 41, 0]);
+    }
+  });
+
+  it('raises the failure for each read that waits, and then delivers the backlog of the slower branch', async () => {
+    const source = new ManualSource();
+    const buffer = new TeeBuffer(source);
+    const fast = new TeeBranch(buffer);
+    const slow = new TeeBranch(buffer);
+
+    const waiting = [fast.next(), fast.next(), fast.next()];
+    source.pulls[0]?.resolve({ value: 'a', done: false });
+    await waiting[0];
+    await nextTurn();
+    source.pulls[1]?.reject(failure);
+
+    const item = { status: 'fulfilled', value: { value: 'a', done: false } };
+    expect(await Promise.allSettled(waiting)).toEqual([item, rejected, rejected]);
+    expect(await Promise.allSettled([slow.next(), slow.next(), slow.next()])).toEqual([item, rejected, rejected]);
+    expect(source.pulls).toHaveLength(2);
+  });
+
+  it('delivers the backlogs of branches that are behind by different amounts', async () => {
+    const source = new FailingSource(4, rejects);
+    const buffer = new TeeBuffer(source);
+    const [fast, near, far] = [new TeeBranch(buffer), new TeeBranch(buffer), new TeeBranch(buffer)];
+    await readTimes(near, 3);
+    await readTimes(far, 1);
+    await readTimes(fast, 5);
+
+    expect(await readTimes(far, 2)).toEqual(delivered(2, 3));
+    expect(await readTimes(near, 2)).toEqual([...delivered(4, 4), rejected]);
+    expect(await readTimes(far, 2)).toEqual([...delivered(4, 4), rejected]);
+    expect([buffer.size, source.pulled]).toEqual([0, 5]);
+  });
+
+  it('releases the backlog of a branch that retires after the failure', async () => {
+    const source = new FailingSource(4, rejects);
+    const buffer = new TeeBuffer(source);
+    const [fast, near, far] = [new TeeBranch(buffer), new TeeBranch(buffer), new TeeBranch(buffer)];
+    await readTimes(near, 3);
+    await readTimes(fast, 5);
+    expect(buffer.size).toBe(4);
+
+    await far.return();
+    expect(buffer.size).toBe(1);
+    expect(await far.next()).toEqual({ value: undefined, done: true });
+    expect(await readTimes(near, 2)).toEqual([...delivered(4, 4), rejected]);
+
+    await Promise.all([near.return(), fast.return()]);
+    expect([buffer.size, source.pulled, source.closed]).toEqual([0, 5, 0]);
+  });
+});
+
 /** Lets microtasks run. The await of the call itself is the first one. */
 async function microtasks(count: number): Promise<void> {
   for (let turn = 1; turn < count; turn++) {

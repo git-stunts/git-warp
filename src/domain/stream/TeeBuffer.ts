@@ -10,6 +10,9 @@ import type TeeBranch from './TeeBranch.ts';
  * A read that finds no item waits on its branch. The buffer answers the waiting
  * reads in call order, in the same step that stores an item, so a later read
  * never takes the item of an earlier one.
+ *
+ * When the source fails, each branch first reads the items that it still owns.
+ * Then each of its reads raises the original failure.
  */
 export default class TeeBuffer<T> {
   private readonly _iterator: AsyncIterator<T>;
@@ -76,16 +79,16 @@ export default class TeeBuffer<T> {
     if (!this._active.has(branch)) {
       return { value: undefined, done: true };
     }
+    const item = this._items[branch.position - this._offset];
+    if (item !== undefined) {
+      branch.advance();
+      this._trim();
+      return { value: item.value, done: false };
+    }
     if (this._failedPull !== null) {
       return this._failedPull;
     }
-    const item = this._items[branch.position - this._offset];
-    if (item === undefined) {
-      return this._finished ? { value: undefined, done: true } : null;
-    }
-    branch.advance();
-    this._trim();
-    return { value: item.value, done: false };
+    return this._finished ? { value: undefined, done: true } : null;
   }
 
   /** Pulls the source, one pull at a time, while an active branch has a waiting read. */

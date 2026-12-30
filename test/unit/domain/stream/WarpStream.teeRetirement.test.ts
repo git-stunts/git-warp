@@ -216,4 +216,22 @@ describe('WarpStream.tee() branch retirement', () => {
       { status: 'rejected', reason: failure },
     ]);
   });
+
+  it('gives a slower branch every item of a synchronous generator before its failure', async () => {
+    const failure = new Error('source failed');
+    function* failing(): Generator<number> {
+      yield 1;
+      yield 2;
+      throw failure;
+    }
+    const branches = WarpStream.from(failing()).tee();
+    const received: number[][] = [[], []];
+
+    for (const [index, branch] of branches.entries()) {
+      const reading = branch.forEach((item) => { received[index]?.push(item); });
+      await expect(reading).rejects.toBe(failure);
+    }
+
+    expect(received).toEqual([[1, 2], [1, 2]]);
+  });
 });

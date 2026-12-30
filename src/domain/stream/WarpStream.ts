@@ -137,8 +137,8 @@ export default class WarpStream<T> {
    * exception: a branch that is read directly retires when its first read finds
    * an abort. A branch behind pipe() or a second tee() does not.
    *
-   * When the source fails, each branch raises the failure at its next read, and
-   * a slower branch does not get its backlog.
+   * When the source fails, each branch first delivers its backlog, in order, and
+   * then raises that failure.
    */
   tee(): [WarpStream<T>, WarpStream<T>] {
     const source = this._withCancellation();
