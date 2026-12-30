@@ -52,21 +52,16 @@ function ruleFor(node: ts.Node): JsDocTypeRule | null {
   return isBareStar(node) ? 'jsdocBareStar' : 'jsdocEmbeddedStar';
 }
 
-/** True when the parser reported an error in the syntax, also one that it recovered from. */
-function hasSyntaxError(syntax: ts.Node): boolean {
+/**
+ * True when the parser reported an error in the type. It then drops the rest of the type, as in
+ * `{a: any}`, or it recovers and takes the closing brace, as in `{(any, string)}`.
+ */
+function isMalformed(expression: ts.JSDocTypeExpression): boolean {
   let found = false;
-  visitSyntax(syntax, (node) => {
+  visitSyntax(expression, (node) => {
     found ||= (node.flags & ts.NodeFlags.ThisNodeHasError) !== 0;
   });
   return found;
-}
-
-/**
- * True for a type in braces that is not valid. The parser drops the rest of the type, as in
- * `{a: any}`, or it recovers and takes the closing brace, as in `{(any, string)}`.
- */
-function isMalformed(expression: ts.JSDocTypeExpression, text: string): boolean {
-  return text.startsWith('{', expression.pos) && hasSyntaxError(expression);
 }
 
 /**
@@ -111,7 +106,7 @@ function findCommentHits(comment: string, firstLine: number): readonly JsDocType
       if (rule !== null) {
         report(rule, node.getStart(parsed));
       }
-      if (ts.isJSDocTypeExpression(node) && isMalformed(node, parsed.text)) {
+      if (ts.isJSDocTypeExpression(node) && isMalformed(node)) {
         scanMalformedType(parsed.text, node.pos, report);
       }
     });
