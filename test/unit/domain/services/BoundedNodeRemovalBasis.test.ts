@@ -258,3 +258,13 @@ it('tracks PropertyClear tombstones in BoundedNodeRemovalBasis and omits cleared
   const basis = await BoundedNodeRemovalBasis.capture(fields);
   expect(basis.visibleNodeKeys('n')).toEqual(['keep']);
 });
+
+it.each([null, ''])('reads no history for a writer whose ref answers %j (#1434)', async (reply) => {
+  const fields = fixture([entry([new NodeAdd('n', new Dot('alice', 1))])]);
+  fields.refs.readRef.mockResolvedValue(reply);
+
+  const basis = await BoundedNodeRemovalBasis.capture(fields);
+
+  expect(basis.containsNode('n')).toBe(false);
+  expect(fields.journal.scanPatchHistory).not.toHaveBeenCalled();
+});

@@ -42,6 +42,7 @@ export { default as GitWarpWitnessedSuffixSourceFacts } from './domain/continuum
 export {
   default as createCurrentContinuumGeneratedFamilyInventory,
 } from './domain/continuum/createCurrentContinuumGeneratedFamilyInventory.ts';
+export { default as ContinuumArtifactAuthorityError } from './domain/errors/ContinuumArtifactAuthorityError.ts';
 export { default as ContinuumArtifactJsonFileAdapter } from './infrastructure/adapters/ContinuumArtifactJsonFileAdapter.ts';
 
 export type { ContinuumArtifactAuthorityValue } from './domain/continuum/ContinuumArtifactAuthority.ts';

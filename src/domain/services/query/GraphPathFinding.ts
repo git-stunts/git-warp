@@ -82,6 +82,13 @@ export default class GraphPathFinding {
     return { found: false, path: [], length: -1, stats: this._ctx.stats(visited.size, rs) };
   }
 
+  /**
+   * Checks whether goal can be reached from start within the traversal bounds.
+   *
+   * A start node that is absent from the provider's view reaches nothing, not
+   * even itself: the result is `reachable: false`, never an INVALID_START
+   * error. A present start reaches itself at any bound, without an edge read.
+   */
   async isReachable(params: {
     start: string;
     goal: string;
@@ -97,7 +104,8 @@ export default class GraphPathFinding {
     const { signal } = params;
     const rs = this._ctx.newRunStats();
     if (start === goal) {
-      return { reachable: true, stats: this._ctx.stats(1, rs) };
+      const reachable = await this._ctx.provider.hasNode(start);
+      return { reachable, stats: this._ctx.stats(1, rs) };
     }
 
     const visited = new Set([start]);

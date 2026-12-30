@@ -211,6 +211,119 @@ describe('SubscriptionController', () => {
     });
   });
 
+  // ── cancelling from the first delivery ────────────────────────────────
+
+  describe('subscribe() onSubscribe handle', () => {
+    type Handle = { unsubscribe: () => void };
+
+    function oneShot() {
+      const held: Handle[] = [];
+      return {
+        onSubscribe: vi.fn((handle: Handle) => { held.push(handle); }),
+        cancel: (): void => { held[0]?.unsubscribe(); },
+      };
+    }
+
+    function warmCache(): void {
+      host._cachedState = fakeState();
+      mockDiffStates.mockReturnValue(makeDiff({ nodesAdded: ['node:a'] }));
+    }
+
+    it('lets the first warm replay callback cancel, synchronously inside subscribe', () => {
+      warmCache();
+      const once = oneShot();
+      const onChange = vi.fn(() => { once.cancel(); });
+
+      ctrl.subscribe({ onChange, onSubscribe: once.onSubscribe, replay: true });
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(host._subscribers).toHaveLength(0);
+      ctrl._notifySubscribers(makeDiff({ nodesAdded: ['node:b'] }), fakeState());
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('lets the first cold replay callback cancel', () => {
+      const once = oneShot();
+      const onChange = vi.fn(() => { once.cancel(); });
+      ctrl.subscribe({ onChange, onSubscribe: once.onSubscribe, replay: true });
+      expect(once.onSubscribe).toHaveBeenCalledTimes(1);
+      expect(onChange).not.toHaveBeenCalled();
+      mockDiffStates.mockReturnValue(makeDiff({ nodesAdded: ['node:a'] }));
+
+      ctrl._notifySubscribers(emptyDiff(), fakeState());
+      ctrl._notifySubscribers(makeDiff({ nodesAdded: ['node:b'] }), fakeState());
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(host._subscribers).toHaveLength(0);
+    });
+
+    it('lets the first ordinary delivery cancel without affecting other subscribers', () => {
+      const once = oneShot();
+      const onChange = vi.fn(() => { once.cancel(); });
+      const other = vi.fn();
+      ctrl.subscribe({ onChange, onSubscribe: once.onSubscribe });
+      ctrl.subscribe({ onChange: other });
+
+      ctrl._notifySubscribers(makeDiff({ nodesAdded: ['node:a'] }), fakeState());
+      ctrl._notifySubscribers(makeDiff({ nodesAdded: ['node:b'] }), fakeState());
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(other).toHaveBeenCalledTimes(2);
+      expect(host._subscribers).toHaveLength(1);
+    });
+
+    it('lets the error callback cancel after a failed warm replay', () => {
+      warmCache();
+      const once = oneShot();
+      const onError = vi.fn(() => { once.cancel(); });
+
+      ctrl.subscribe({
+        onChange: () => { throw new Error('replay boom'); },
+        onError,
+        onSubscribe: once.onSubscribe,
+        replay: true,
+      });
+
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(host._subscribers).toHaveLength(0);
+    });
+
+    it('skips the warm replay when onSubscribe itself unsubscribes', () => {
+      warmCache();
+      const onChange = vi.fn();
+
+      ctrl.subscribe({ onChange, onSubscribe: (handle: Handle) => { handle.unsubscribe(); }, replay: true });
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(host._subscribers).toHaveLength(0);
+    });
+
+    it('leaves no subscriber registered when onSubscribe throws', () => {
+      warmCache();
+      const onChange = vi.fn();
+      const failure = new Error('setup boom');
+
+      expect(() => ctrl.subscribe({ onChange, onSubscribe: () => { throw failure; }, replay: true }))
+        .toThrow(failure);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(host._subscribers).toHaveLength(0);
+    });
+
+    it('rejects an onSubscribe that is not a function before registering', () => {
+      expect(() => ctrl.subscribe({ onChange: vi.fn(), onSubscribe: 'nope' as never }))
+        .toThrow('onSubscribe must be a function');
+      expect(host._subscribers).toHaveLength(0);
+    });
+
+    it('passes the same handle that subscribe returns', () => {
+      const once = oneShot();
+
+      const returned = ctrl.subscribe({ onChange: vi.fn(), onSubscribe: once.onSubscribe });
+
+      expect(once.onSubscribe).toHaveBeenCalledWith(returned);
+    });
+  });
+
   // ── watch() ───────────────────────────────────────────────────────────
 
   describe('watch()', () => {
@@ -275,10 +388,21 @@ describe('SubscriptionController', () => {
         }
       });
 
-      it('accepts an empty string pattern (matches only empty-string node IDs)', () => {
-        // Empty string is a valid non-empty-type string; isValidPattern returns true
-        expect(() => ctrl.watch('', { onChange: vi.fn() })).not.toThrow();
-      });
+      it.each([[''], [['']], [['user:*', '']]])(
+        'refuses the empty pattern %j and creates no subscription',
+        (pattern) => {
+          expect(() => ctrl.watch(pattern, { onChange: vi.fn() })).toThrow('no pattern may be empty');
+          expect(host._subscribers).toHaveLength(0);
+        },
+      );
+
+      it.each([['user:alice'], ['user:*'], ['*'], [['user:alice', 'org:*']]])(
+        'accepts the pattern %j',
+        (pattern) => {
+          ctrl.watch(pattern, { onChange: vi.fn() });
+          expect(host._subscribers).toHaveLength(1);
+        },
+      );
     });
 
     describe('glob filtering', () => {

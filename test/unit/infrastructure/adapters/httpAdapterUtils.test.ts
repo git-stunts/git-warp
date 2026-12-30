@@ -145,3 +145,96 @@ describe('shared constants', () => {
     expect(() => { noopLogger.error(); }).not.toThrow();
   });
 });
+
+// ── oversized bodies (#1562) ─────────────────────────────────────────────────
+
+const BODY_CHUNK = new Uint8Array(MAX_BODY_BYTES / 4);
+const PAYLOAD_TOO_LARGE = { code: 'E_PAYLOAD_TOO_LARGE', status: 413 };
+
+/** A pull-only body of `chunkCount` quarter-limit chunks that records how the server read it. */
+class OversizedBody {
+  pulledBytes = 0;
+  ended = false;
+  cancelled = false;
+  readonly stream: ReadableStream<Uint8Array>;
+
+  constructor(chunkCount: number, onPull: () => void = () => {}) {
+    let sent = 0;
+    this.stream = new ReadableStream<Uint8Array>({
+      pull: (controller) => {
+        onPull();
+        if (sent === chunkCount) { this.ended = true; controller.close(); return; }
+        sent += 1;
+        this.pulledBytes += BODY_CHUNK.byteLength;
+        controller.enqueue(BODY_CHUNK);
+      },
+      cancel: () => { this.cancelled = true; },
+    }, { highWaterMark: 0 });
+  }
+
+  request(headers: Record<string, string>): Request {
+    // Node requires `duplex` for a stream body; the DOM RequestInit type does not name it.
+    const init = { method: 'POST', body: this.stream, headers, duplex: 'half' };
+    return new Request('http://localhost:3000/sync', init);
+  }
+}
+
+describe('an oversized body is read to its end before the 413 (#1562)', () => {
+  it.each([
+    { name: '1.5 times the limit', chunkCount: 6 },
+    { name: 'twice the limit', chunkCount: 8 },
+  ])('reads and discards a streamed body of $name', async ({ chunkCount }) => {
+    const body = new OversizedBody(chunkCount);
+
+    await expect(readStreamBody(body.stream)).rejects.toMatchObject(PAYLOAD_TOO_LARGE);
+
+    expect({ ended: body.ended, cancelled: body.cancelled }).toEqual({ ended: true, cancelled: false });
+  });
+
+  it('holds at most the limit while it reads twice the limit, and nothing at the end', async () => {
+    const kept: Uint8Array[] = [];
+    const heldBytes = (): number => kept.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+    const heldAtPull: number[] = [];
+    const body = new OversizedBody(8, () => { heldAtPull.push(heldBytes()); });
+
+    await expect(readStreamBody(body.stream, kept)).rejects.toMatchObject(PAYLOAD_TOO_LARGE);
+
+    expect({ mostHeld: Math.max(...heldAtPull), heldAtEnd: heldBytes(), pulledBytes: body.pulledBytes })
+      .toEqual({ mostHeld: MAX_BODY_BYTES, heldAtEnd: 0, pulledBytes: 2 * MAX_BODY_BYTES });
+  });
+
+  it('stops one chunk past twice the limit and cancels the body', async () => {
+    const body = new OversizedBody(1024);
+
+    await expect(readStreamBody(body.stream)).rejects.toMatchObject(PAYLOAD_TOO_LARGE);
+
+    expect({ pulledBytes: body.pulledBytes, cancelled: body.cancelled })
+      .toEqual({ pulledBytes: 2 * MAX_BODY_BYTES + BODY_CHUNK.byteLength, cancelled: true });
+  });
+
+  it('reads and discards a body whose Content-Length declares 1.5 times the limit', async () => {
+    const body = new OversizedBody(6);
+
+    await expect(toPortRequest(body.request({ 'content-length': String(1.5 * MAX_BODY_BYTES) }), undefined))
+      .rejects.toMatchObject(PAYLOAD_TOO_LARGE);
+
+    expect(body.ended).toBe(true);
+  });
+
+  it('refuses a body whose Content-Length is over twice the limit without reading it', async () => {
+    const body = new OversizedBody(1024);
+
+    await expect(toPortRequest(body.request({ 'content-length': String(2 * MAX_BODY_BYTES + 1) }), undefined))
+      .rejects.toMatchObject(PAYLOAD_TOO_LARGE);
+
+    expect(body.pulledBytes).toBe(0);
+  });
+
+  it('refuses an oversized Content-Length on a request that carries no body', async () => {
+    const request = new Request('http://localhost:3000/sync', {
+      method: 'POST', headers: { 'content-length': String(MAX_BODY_BYTES + 1) },
+    });
+
+    await expect(toPortRequest(request, undefined)).rejects.toMatchObject(PAYLOAD_TOO_LARGE);
+  });
+});

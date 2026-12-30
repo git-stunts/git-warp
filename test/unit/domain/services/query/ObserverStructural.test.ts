@@ -152,6 +152,13 @@ describe('Observer structural surface', () => {
       match: [],
       basis,
       source: { kind: 'live' },
-    })).toThrow('observer plan match must be a string or non-empty string array');
+    })).toThrow('observer plan match must be a non-empty string or non-empty string array');
+
+    expect(() => new ObserverPlan({
+      name: 'invalid',
+      match: '',
+      basis,
+      source: { kind: 'live' },
+    })).toThrow('observer plan match must be a non-empty string or non-empty string array');
   });
 });
