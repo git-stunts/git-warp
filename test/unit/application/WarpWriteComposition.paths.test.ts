@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { GitStorage, LoggerPort, WarpAddress } from '../../../index.ts';
+import { GitStorage, LoggerPort, WarpAddress, WarpWriteGrant } from '../../../index.ts';
 import {
   composeWarpWrites,
   type WarpWrites,
@@ -8,11 +8,13 @@ import {
 import { resolveConeWrites } from '../../../src/application/WarpStorageRegistry.ts';
 import StagedContent from '../../../src/domain/api/StagedContent.ts';
 import ConeStoreUnavailableError from '../../../src/domain/errors/ConeStoreUnavailableError.ts';
+import WriteAttemptJournalUnavailableError from '../../../src/domain/errors/WriteAttemptJournalUnavailableError.ts';
 import ConeLaneBasis from '../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ObservationCustodyService from '../../../src/domain/services/custody/ObservationCustodyService.ts';
 import { buildCheckpointRef } from '../../../src/domain/utils/RefLayout.ts';
 import { buildWriteAttemptRef } from '../../../src/domain/utils/WriteAttemptRefLayout.ts';
 import GitCasMaterializationStoreAdapter from '../../../src/infrastructure/adapters/GitCasMaterializationStoreAdapter.ts';
+import GitWriteAttemptJournalAdapter from '../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
 import type ObservationCustodyPort from '../../../src/ports/ObservationCustodyPort.ts';
 import type { WarpCompositionOverrideOptions } from '../../../testing.ts';
@@ -170,6 +172,26 @@ describe('what a Warp tells its logger of the write path (#1107)', () => {
     fixture.retained(await warp.as('alice').execute(add('b')));
 
     expect(logger.heard).toHaveLength(2);
+  });
+
+  it('names an attempt that stays pending because its final outcome could not be kept', async () => {
+    const logger = new CapturingLogger();
+    const access = new fixture.TestAccess();
+    const budget = { records: 9, bytes: 9999, work: 9 };
+    vi.spyOn(access, 'authorizeWrite')
+      .mockResolvedValueOnce(new WarpWriteGrant({ authority: 'first', budget }))
+      .mockResolvedValue(new WarpWriteGrant({ authority: 'second', budget }));
+    const warp = await fixture.open(await fixture.repository(), {}, access, { logger });
+    vi.spyOn(GitWriteAttemptJournalAdapter.prototype, 'finalize')
+      .mockRejectedValueOnce(new WriteAttemptJournalUnavailableError('finalize a record', new Error('EIO')));
+
+    expect(fixture.unpublished(await warp.as('alice').execute(add('a'))).cause).toBe('authority-changed');
+
+    expect(logger.heard).toEqual([{
+      level: 'warn',
+      message: expect.stringContaining('stays pending'),
+      fields: { graph: fixture.GRAPH, attempt: expect.any(String), code: 'E_WRITE_ATTEMPT_JOURNAL_UNAVAILABLE' },
+    }]);
   });
 
   it('prints nothing when it has no logger', async () => {

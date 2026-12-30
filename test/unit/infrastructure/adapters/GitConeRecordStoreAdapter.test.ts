@@ -7,6 +7,7 @@ import Plumbing from '@git-stunts/plumbing';
 import { GitPlumbingError, GitRepositoryLockedError } from '@git-stunts/plumbing/errors';
 import ConeRecordError from '../../../../src/domain/errors/ConeRecordError.ts';
 import ConeStoreUnavailableError from '../../../../src/domain/errors/ConeStoreUnavailableError.ts';
+import MessageCodecError from '../../../../src/domain/errors/MessageCodecError.ts';
 import PersistenceError from '../../../../src/domain/errors/PersistenceError.ts';
 import ConeBasis from '../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisWitness from '../../../../src/domain/services/cone/ConeBasisWitness.ts';
@@ -676,6 +677,17 @@ describe('GitConeRecordStoreAdapter host failures (#1079)', () => {
     // Cone records decode under the bound the write check uses (#1292 F-15), through `decodeWithin`.
     vi.spyOn(CborCodec.prototype, 'decodeWithin').mockImplementationOnce(() => { throw defect; });
     await expect(store.readRecords(forged, [ConeRecordKey.forNode('b')])).rejects.toBe(defect);
+  });
+
+  it('keeps the refusal of the codec as the cause of the corruption, on a read by key and on a walk', async () => {
+    const { history, store } = await fixture();
+    const truncated = await history.writeBlob(new CborCodec().encode({ kind: 'node', id: 'b' }).slice(0, -1));
+    const family = await history.writeTree([`100644 blob ${truncated}\t${ConeRecordKey.forNode('b').route}`]);
+    const root = ConeRoot.at(await history.writeTree([`040000 tree ${family}\tn`]));
+    const corrupt = { name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', cause: expect.any(MessageCodecError) };
+
+    await expect(store.readRecords(root, [ConeRecordKey.forNode('b')])).rejects.toMatchObject({ ...corrupt, context: { key: ConeRecordKey.forNode('b').toString() } });
+    await expect(store.walkFamily(root, 'node', () => true).next()).rejects.toMatchObject({ ...corrupt, context: { oid: truncated } });
   });
 
   it('refuses a stored record that its own class refuses as corruption, on a read by key and on a walk', async () => {
