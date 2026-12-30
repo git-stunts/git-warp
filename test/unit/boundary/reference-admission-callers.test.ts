@@ -18,8 +18,9 @@
  * by a string constant of the module. A call of a member whose name the module
  * computes trips outside `COMPUTED_CALLS`, because it can be any member.
  *
- * The rules read one module at a time, without the type checker, so they do
- * not see these forms:
+ * This test is a tripwire and not a proof. The rules read one module at a
+ * time, without the type checker, so they do not see each form of a use. The
+ * forms in this list are examples, and the list is not complete:
  *
  * - An omission that ends in a refusal, because an absent policy is a closed
  *   one: an entry that another module exports under a new name, a policy
@@ -29,6 +30,8 @@
  *   that is read by a computed name and called later, or by reflection, applies
  *   an op that no policy admitted; and a `CURRENT` that is read that way, or
  *   that another module exports under a new name, is the production policy.
+ * - Other spellings of a member or of the policy, such as `(op[NAME])(...)`,
+ *   `const Q = Policy`, `(Policy).CURRENT` and `import { default as P }`.
  */
 
 import { readdirSync, readFileSync } from 'node:fs';
