@@ -1,4 +1,5 @@
 /** Resolve optional storage capabilities used by `git warp doctor`. */
+import readWriterTip from '../../../../src/domain/services/readWriterTip.ts';
 import { buildWritersPrefix } from '../../../../src/domain/utils/RefLayout.ts';
 import type WarpStateCachePort from '../../../../src/ports/WarpStateCachePort.ts';
 import type MaterializationCacheDiagnosticsPort
@@ -85,7 +86,7 @@ async function writerHead(
   if (writerId.length === 0) { return null; }
   let sha: string | null = null;
   try {
-    sha = await persistence.readRef(ref);
+    sha = await readWriterTip(persistence, ref);
   } catch {
     // Include dangling heads so downstream checks can explain them.
   }

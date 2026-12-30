@@ -1,4 +1,6 @@
-import ContinuumArtifactAuthority from '../../domain/continuum/ContinuumArtifactAuthority.ts';
+import ContinuumArtifactAuthority, {
+  CONTINUUM_ARTIFACT_AUTHORITIES,
+} from '../../domain/continuum/ContinuumArtifactAuthority.ts';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import type { ContinuumArtifactJsonLoadContext } from './ContinuumArtifactJsonLoadContext.ts';
 import type { JsonObject } from './JsonObject.ts';
@@ -21,18 +23,7 @@ export function validateLoadContext(context: ContinuumArtifactJsonLoadContext): 
     LOAD_CONTEXT_KEYS,
     'Continuum artifact load context',
   );
-}
-
-/** Requires the context authority that matches the parsed artifact shape. */
-export function requireContextAuthority(
-  context: ContinuumArtifactJsonLoadContext,
-  expected: string,
-  label: string,
-): void {
-  const actual = readContextAuthority(context.authority);
-  if (actual !== expected) {
-    throw new AdapterValidationError(`${label} load context authority must be ${expected}`);
-  }
+  requireContextAuthority(context.authority);
 }
 
 /** Requires a non-array JSON object. */
@@ -135,15 +126,16 @@ function readOptionalNumber(source: JsonObject, key: string): number | undefined
   return readRequiredNumber(source, key);
 }
 
-/** Reads a context authority carrier as a string. */
-function readContextAuthority(value: string | ContinuumArtifactAuthority): string {
-  if (typeof value === 'string') {
-    return value;
-  }
+/** Requires a known authority; the ingestion policy decides whether it is admissible. */
+function requireContextAuthority(value: string | ContinuumArtifactAuthority): void {
   if (value instanceof ContinuumArtifactAuthority) {
-    return value.toString();
+    return;
   }
-  throw new AdapterValidationError('Continuum artifact load context field "authority" must be an authority carrier');
+  if (!CONTINUUM_ARTIFACT_AUTHORITIES.some((authority) => authority === value)) {
+    throw new AdapterValidationError(
+      `Continuum artifact load context field "authority" must be one of: ${CONTINUUM_ARTIFACT_AUTHORITIES.join(', ')}`,
+    );
+  }
 }
 
 /** Reads one string array entry. */

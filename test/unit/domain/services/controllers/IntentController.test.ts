@@ -346,7 +346,7 @@ describe('IntentController', () => {
         `warp:intent-journal/events/queued/draft-admin/publication/${encodeURIComponent(sha)}`,
       retention: testRetentionWitness(sha),
     });
-    await expect(controller.getWriterIntents(strandId)).resolves.toEqual([descriptor]);
-    await expect(controller.getWriterIntents('missing')).resolves.toEqual([]);
+    await expect(controller.getStrandQueuedIntents({ strandId })).resolves.toEqual([descriptor]);
+    await expect(controller.getStrandQueuedIntents({ strandId: 'missing' })).resolves.toEqual([]);
   });
 });

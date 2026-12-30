@@ -13,6 +13,7 @@ import { validateGraphName, validateWriterId, buildWriterRef, buildWritersPrefix
 import { generateWriterId } from '../../utils/WriterId.ts';
 import { drawEntropy } from '../../utils/EntropyDraw.ts';
 import { createWormhole as createWormholeImpl } from '../WormholeService.ts';
+import readWriterTip from '../readWriterTip.ts';
 import {
   openRuntimeHostProduct,
   type RuntimeHostOpenOptions,
@@ -109,9 +110,9 @@ export default class ForkController {
     }
 
     const writerRef = buildWriterRef(host._graphName, from);
-    const tipSha = await host._persistence.readRef(writerRef);
+    const tipSha = await readWriterTip(host._persistence, writerRef);
 
-    if (tipSha === null || tipSha === undefined || tipSha === '') {
+    if (tipSha === null) {
       throw new ForkError(`Writer '${from}' has no commits`, {
         code: 'E_FORK_WRITER_NOT_FOUND',
         context: { writerId: from },

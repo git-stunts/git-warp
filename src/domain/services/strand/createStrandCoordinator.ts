@@ -10,6 +10,7 @@ import StrandPatchService from './StrandPatchService.ts';
 import StrandIntentService from './StrandIntentService.ts';
 import StrandCoordinator from './StrandCoordinator.ts';
 import { reserveAllocation } from '../openDotMint.ts';
+import readWriterTip from '../readWriterTip.ts';
 import { buildWriterRef } from '../../utils/RefLayout.ts';
 import { frontierRecordsEqual } from './StrandDescriptorValidation.ts';
 import { buildIntentId, buildTickId } from './strandShared.ts';
@@ -144,7 +145,7 @@ async function reserveCreation(graph: StrandCoordinatorGraphRuntime): Promise<nu
     commits: graph._persistence,
     codec: graph._commitMessageCodec,
     journal: graph._patchJournal,
-    headSha: await graph._persistence.readRef(buildWriterRef(graph._graphName, graph._writerId)),
+    headSha: await readWriterTip(graph._persistence, buildWriterRef(graph._graphName, graph._writerId)),
     floors: graph._allocationFloors,
   });
 }

@@ -264,6 +264,25 @@ describe('doctor command', () => {
     expect(checkpointFinding.status).toBe('warn');
   });
 
+  it.each([null, ''])('takes a writer ref that answers %j as no head when it compares cached coordinates (#1434)', async (reply) => {
+    const cached = {
+      key: 'before-alice', handle: 'bundle:before-alice', status: 'live', retention: 'evictable', expiresAt: null,
+      createdAt: DOCTOR_NOW_ISO, accessedAt: DOCTOR_NOW_ISO, logicalBytes: 1, collectible: true,
+      coordinate: { ceiling: null, frontier: [] }, stateHash: 'state', issue: null,
+    };
+    mockPersistence.readRef.mockResolvedValue(reply);
+    mockRuntimeStorage.createRuntimeStorageServices.mockResolvedValue({
+      materializationCacheDiagnostics: { inspectCache: async () => ({ ...cacheInspection(), entries: [cached] }) },
+    });
+
+    const result = await handleDoctor({ options: CLI_OPTIONS });
+
+    expect(result.payload.findings).toContainEqual(expect.objectContaining({
+      code: CODES.MATERIALIZATION_CACHE_OK, evidence: expect.objectContaining({ staleEntries: [] }),
+    }));
+    expect(result.payload.findings).toContainEqual(expect.objectContaining({ code: CODES.REFS_DANGLING_OBJECT }));
+  });
+
   it('sorts findings by status > impact > id', async () => {
     // Targeted mock: only break nodeExists for writer refs so that
     // checkRefsConsistent emits a fail, without accidentally affecting
