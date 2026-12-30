@@ -269,7 +269,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     expect(logger.warnings).toEqual([]);
   });
 
-  it('waits for another threshold of packs after a repack that left too many, then goes back to the threshold', async () => {
+  it.each([1, PACK_COUNT_THRESHOLD])('waits for another threshold of packs after a repack that left too many, until a save finds %i packs', async (few) => {
     const logger = new CapturingLogger();
     const repository = new FakeRepository('/stuck', ABOVE);
     repository.repack = async () => await Promise.reject(new Error('read-only repository'));
@@ -284,7 +284,7 @@ describe('GitGeometricRepackAdapter (#1041)', () => {
     await saved(maintenance);
     expect(repository.execute).toHaveBeenCalledTimes(2);
 
-    repository.packs = 1;
+    repository.packs = few;
     await saved(maintenance);
     repository.packs = ABOVE;
     await saved(maintenance);
