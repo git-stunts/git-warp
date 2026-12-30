@@ -60,7 +60,8 @@ export default class IntentSequence {
    * Normalizes a new write and holds it to the descriptor ceiling. An atomic array is measured
    * when it is built; a single Intent is measured here, exactly as an array of one. Every write
    * ingress calls this. {@link IntentSequence.from} does not measure a single Intent, because it
-   * also rebuilds retained patches, and one stored before this ceiling must stay replayable.
+   * also rebuilds the retained patches of a draft, and one stored before this ceiling must rebuild.
+   * A retained `createNode` or `putNode` of several operations rebuilds as an array, which is measured.
    */
   static admit(input: WriteIntentInput, budget = new AtomicDescriptorByteBudgetReader()): IntentSequence {
     const sequence = IntentSequence.from(input);
