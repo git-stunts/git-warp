@@ -20,6 +20,7 @@ import { createFrontier } from '../Frontier.ts';
 import readWriterTips from '../readWriterTips.ts';
 import GCMetrics from '../GCMetrics.ts';
 import SyncTrustGate from '../sync/SyncTrustGate.ts';
+import DirectPeerSyncClient, { syncTimeoutError } from '../sync/DirectPeerSyncClient.ts';
 import { launchSyncServer, type ServerHandle } from './SyncServerLauncher.ts';
 import type { ServeOptions } from '../../capabilities/SyncCapability.ts';
 import { isError } from '../../types/WarpErrors.ts';
@@ -112,7 +113,7 @@ function interpretHttpResult(
     return result.response;
   }
   if (result.kind === 'timeout') {
-    throw new SyncError('Sync request timed out', { code: 'E_SYNC_TIMEOUT', context: { timeoutMs } });
+    throw syncTimeoutError(timeoutMs);
   }
   if (result.kind === 'aborted') {
     throw new OperationAbortedError('syncWith', { reason: 'Signal received' });
@@ -372,7 +373,8 @@ export default class SyncController {
       let response: SyncResponse;
       if (target.kind === 'peer') {
         emit('requestSent');
-        response = await target.peer.processSyncRequest(request);
+        response = await new DirectPeerSyncClient(target.peer, this._requireOperationPolicy())
+          .exchange(request, { timeoutMs, signal });
         emit('responseReceived');
       } else {
         response = await this._fetchSyncResponse(request, target.targetUrl, timeoutMs, signal, auth, emit);

@@ -70,13 +70,15 @@ describe('StructuralObserver', () => {
     const doubleStar = StructuralObserver.fold({ ...fields, match: '**', distinctions: [] });
     const prefix = StructuralObserver.fold({ ...fields, match: 'task:*', distinctions: [] });
     const pair = StructuralObserver.fold({ ...fields, match: ['task:*', 'note:*'], distinctions: [] });
-    const empty = StructuralObserver.fold({ ...fields, match: '', distinctions: [] });
     expect(allSingle.plan.matchesAllSubjects()).toBe(true);
     expect(allList.plan.matchesAllSubjects()).toBe(true);
     expect(doubleStar.plan.matchesAllSubjects()).toBe(false);
     expect(prefix.plan.matchesAllSubjects()).toBe(false);
     expect(pair.plan.matchesAllSubjects()).toBe(false);
-    expect(empty.plan.matchesAllSubjects()).toBe(false);
+  });
+
+  it.each([[''], [['']], [['task:*', '']]])('refuses the empty subject pattern %j', (match) => {
+    expect(() => StructuralObserver.fold({ ...fields, match, distinctions: [] })).toThrow('non-empty');
   });
 
   it('orders projected property keys canonically regardless of insertion order', () => {
