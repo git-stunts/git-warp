@@ -195,11 +195,11 @@ async function loadRetiredCheckpointPayload(options: {
   readonly persistence: CheckpointMigrationHistory;
   readonly rootTreeOid: string;
   readonly checkpointSha: string;
-  readonly codec?: CodecPort;
+  readonly codec: CodecPort;
 }): Promise<CheckpointUpgradePayload> {
   const rawTreeOids = await options.persistence.readTreeOids(options.rootTreeOid);
   const { treeOids, indexShardOids } = partitionTreeOids(rawTreeOids);
-  const codecOpt = options.codec === undefined ? {} : { codec: options.codec, lifecycle: new CborFullStateLifecycleDecoder(options.codec) };
+  const codecOpt = { codec: options.codec, lifecycle: new CborFullStateLifecycleDecoder(options.codec) };
   const stateOid = requireTreeOid(options.checkpointSha, treeOids, 'state.cbor');
   const frontierOid = requireTreeOid(options.checkpointSha, treeOids, 'frontier.cbor');
 

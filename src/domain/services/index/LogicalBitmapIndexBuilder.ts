@@ -22,6 +22,7 @@ import { EdgeShard } from '../../artifacts/EdgeShard.ts';
 import { LabelShard } from '../../artifacts/LabelShard.ts';
 import { ReceiptShard } from '../../artifacts/ReceiptShard.ts';
 import type { IndexShard } from '../../artifacts/IndexShard.ts';
+import type { EdgeShardBuckets } from '../../artifacts/EdgeShardBuckets.ts';
 
 /** Maximum local IDs per shard (2^24). */
 const MAX_LOCAL_ID = 1 << 24;
@@ -196,6 +197,20 @@ export default class LogicalBitmapIndexBuilder {
   }
 
   /**
+   * Returns the build receipt from the registered nodes and labels, without
+   * producing any shard. `yieldShards()` emits an equal receipt as its last
+   * shard when nothing is registered in between.
+   */
+  buildReceipt(): ReceiptShard {
+    return new ReceiptShard({
+      version: 1,
+      nodeCount: this._nodeToGlobal.size,
+      labelCount: this._labelToId.size,
+      shardCount: this._shardNextLocal.size,
+    });
+  }
+
+  /**
    * Yields IndexShard instances without encoding.
    *
    * Pipe the output through the adapter's encode → blobWrite → treeAssemble
@@ -233,12 +248,7 @@ export default class LogicalBitmapIndexBuilder {
     yield* this._yieldEdgeShards('rev', this._revBitmaps);
 
     // Receipt
-    yield new ReceiptShard({
-      version: 1,
-      nodeCount: this._nodeToGlobal.size,
-      labelCount: this._labelToId.size,
-      shardCount: allShardKeys.size,
-    });
+    yield this.buildReceipt();
   }
 
   /** Exact number of logical shards that yieldShards will emit. */
@@ -249,31 +259,13 @@ export default class LogicalBitmapIndexBuilder {
       FIXED_LOGICAL_INDEX_SHARDS;
   }
 
+  /** Serializes the bitmaps of one edge shard at a time, when that shard is pulled. */
   private *_yieldEdgeShards(
     direction: 'fwd' | 'rev',
     bitmaps: Map<string, RoaringBitmapSubset>,
   ): Generator<EdgeShard> {
-    const byShardKey = new Map<string, Record<string, Record<string, Uint8Array>>>();
-
-    for (const [key, bitmap] of bitmaps) {
-      const firstColon = key.indexOf(':');
-      const secondColon = key.indexOf(':', firstColon + 1);
-      const shardKey = bitmapShardKey(key);
-      const bucketName = key.substring(firstColon + 1, secondColon);
-      const globalIdStr = key.substring(secondColon + 1);
-
-      if (!byShardKey.has(shardKey)) {
-        byShardKey.set(shardKey, {});
-      }
-      const shardData = byShardKey.get(shardKey)!;
-      if (!shardData[bucketName]) {
-        shardData[bucketName] = {};
-      }
-      shardData[bucketName][globalIdStr] = bitmap.serialize(true);
-    }
-
-    for (const [shardKey, shardData] of byShardKey) {
-      yield new EdgeShard({ shardKey, direction, buckets: shardData });
+    for (const [shardKey, entries] of groupByShardKey(bitmaps)) {
+      yield new EdgeShard({ shardKey, direction, buckets: serializeBuckets(entries) });
     }
   }
 
@@ -291,6 +283,37 @@ export default class LogicalBitmapIndexBuilder {
     }
     bitmap.add(target);
   }
+}
+
+type BitmapEntry = readonly [key: string, bitmap: RoaringBitmapSubset];
+
+/** Groups bitmaps by shard key in first-seen order; no bitmap is serialized or copied. */
+function groupByShardKey(bitmaps: ReadonlyMap<string, RoaringBitmapSubset>): Map<string, BitmapEntry[]> {
+  const groups = new Map<string, BitmapEntry[]>();
+  for (const entry of bitmaps) {
+    const shardKey = bitmapShardKey(entry[0]);
+    const group = groups.get(shardKey);
+    if (group === undefined) {
+      groups.set(shardKey, [entry]);
+    } else {
+      group.push(entry);
+    }
+  }
+  return groups;
+}
+
+/** Serializes the `shard:bucket:owner` bitmaps of one shard into its buckets. */
+function serializeBuckets(entries: readonly BitmapEntry[]): EdgeShardBuckets {
+  const buckets: EdgeShardBuckets = {};
+  for (const [key, bitmap] of entries) {
+    const firstColon = key.indexOf(':');
+    const secondColon = key.indexOf(':', firstColon + 1);
+    const bucketName = key.substring(firstColon + 1, secondColon);
+    const owners = buckets[bucketName] ?? {};
+    owners[key.substring(secondColon + 1)] = bitmap.serialize(true);
+    buckets[bucketName] = owners;
+  }
+  return buckets;
 }
 
 function bitmapShardCount(bitmaps: ReadonlyMap<string, RoaringBitmapSubset>): number {

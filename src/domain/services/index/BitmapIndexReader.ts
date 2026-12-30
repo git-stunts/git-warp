@@ -62,8 +62,8 @@ function isChunkedVariant(path: string, basePath: string): boolean {
  * at the storage layer.
  *
  * @example
- * const reader = new BitmapIndexReader({ storage });
- * reader.setup(shardOids);
+ * const reader = new BitmapIndexReader({ indexStore, codec });
+ * reader.setup(shardHandles);
  * const parents = await reader.getParents('abc123...');
  */
 export default class BitmapIndexReader {
@@ -244,8 +244,10 @@ export default class BitmapIndexReader {
   }
 
   private _decodeShard(buffer: Uint8Array, path: string, oid: string): LoadedShard {
+    // Outside the try: a missing codec is a configuration error, not corruption.
+    const codec = requireCodec(this._codec, 'BitmapIndexReader');
     try {
-      const data = requireCodec(this._codec, 'BitmapIndexReader').decodeWithin<LoadedShard>(buffer, INDEX_SHARD_LIMITS);
+      const data = codec.decodeWithin<LoadedShard>(buffer, INDEX_SHARD_LIMITS);
       if (!isPlainLoadedShard(data)) {
         return this._handleInvalidShardShape(path, oid, 'shard_not_object');
       }

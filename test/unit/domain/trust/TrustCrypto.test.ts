@@ -86,6 +86,55 @@ describe('verifySignature — tamper detection', () => {
   });
 });
 
+describe('verifySignature — signature encoding', () => {
+  const payload = Buffer.from('encoded payload');
+
+  /** Asserts that the verifier refuses the text with a trust error of the signature code and the given message. */
+  function expectRefusal(signatureBase64: string, message: string): void {
+    const verify = () => verifySignature({ algorithm: 'ed25519', publicKeyBase64, signatureBase64, payload });
+
+    expect(verify).toThrow(TrustError);
+    expect(verify).toThrow(expect.objectContaining({ code: 'E_TRUST_INVALID_SIGNATURE', message }));
+  }
+
+  const nonCanonicalVariants: ReadonlyArray<readonly [string, (sig: string) => string]> = [
+    ['missing padding', (sig) => sig.replace(/=+$/, '')],
+    ['trailing newline', (sig) => `${sig}\n`],
+    ['embedded whitespace', (sig) => `${sig.slice(0, 10)} ${sig.slice(10)}`],
+    ['characters outside the alphabet', (sig) => `${sig.slice(0, 10)}!${sig.slice(10)}`],
+    ['data after the padding', (sig) => `${sig}AAAA`],
+  ];
+
+  for (const [name, encode] of nonCanonicalVariants) {
+    it(`refuses a valid signature re-encoded with ${name}`, () => {
+      expectRefusal(encode(signPayload(payload)), 'Malformed base64 in signature');
+    });
+  }
+
+  it('refuses a valid signature whose unused trailing bits are set', () => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const canonical = signPayload(payload);
+    const last = canonical.charAt(canonical.length - 3);
+    const twin = `${canonical.slice(0, -3)}${alphabet.charAt(alphabet.indexOf(last) + 1)}==`;
+
+    expect(Buffer.from(twin, 'base64')).toEqual(Buffer.from(canonical, 'base64'));
+    expectRefusal(twin, 'Malformed base64 in signature');
+  });
+
+  it('refuses the base64url alphabet', () => {
+    const urlSafe = Buffer.alloc(64, 0xfb).toString('base64').replaceAll('+', '-').replaceAll('/', '_');
+
+    expect(urlSafe).toContain('-_');
+    expectRefusal(urlSafe, 'Malformed base64 in signature');
+  });
+
+  for (const length of [0, 63, 65]) {
+    it(`refuses canonical base64 that decodes to ${length} bytes`, () => {
+      expectRefusal(Buffer.alloc(length, 1).toString('base64'), `Ed25519 signature must be 64 bytes, got ${length}`);
+    });
+  }
+});
+
 describe('computeKeyFingerprint', () => {
   it('returns ed25519: prefix + 64-char hex', () => {
     const fp = computeKeyFingerprint(publicKeyBase64);

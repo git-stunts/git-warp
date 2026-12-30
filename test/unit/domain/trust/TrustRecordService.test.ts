@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import TrustError from '../../../../src/domain/errors/TrustError.ts';
 import { TrustRecord } from '../../../../src/domain/trust/TrustRecord.ts';
 import { TrustRecordService } from '../../../../src/domain/trust/TrustRecordService.ts';
+import { verifySignature } from '../../../../src/infrastructure/adapters/TrustCryptoAdapter.ts';
 import { MockTrustChainPort } from '../../../helpers/MockTrustChainPort.ts';
+
+/** Canonical base64 of `length` bytes. Append checks the form of a signature, not its cryptography. */
+function signatureText(length: number): string {
+  return Buffer.alloc(length, 7).toString('base64');
+}
 
 function record(recordId: string, prev: string | null = null): TrustRecord {
   return TrustRecord.fromDecoded({
@@ -15,7 +21,7 @@ function record(recordId: string, prev: string | null = null): TrustRecord {
     prev,
     subject: { keyId: `key-${recordId}`, publicKey: `public-${recordId}` },
     meta: {},
-    signature: { alg: 'ed25519', sig: `signature-${recordId}` },
+    signature: { alg: 'ed25519', sig: signatureText(64) },
     signaturePayload: new Uint8Array([1, 2, 3]),
   });
 }
@@ -76,6 +82,31 @@ describe('TrustRecordService', () => {
     await expect(service.appendRecord('events', invalid)).rejects.toThrow(message);
     await expect(service.appendRecord('events', invalid, { skipSignatureVerify: true }))
       .resolves.toMatchObject({ commitSha: expect.any(String) });
+  });
+
+  it.each([
+    ['text that is not base64', 'not base64!', 'Malformed base64 in signature'],
+    ['text without its padding', signatureText(64).replace('==', ''), 'Malformed base64 in signature'],
+    ['text with a trailing newline', `${signatureText(64)}\n`, 'Malformed base64 in signature'],
+    ['base64url text', signatureText(64).replace('B', '-'), 'Malformed base64 in signature'],
+    ['two-pad text with nonzero unused bits', signatureText(64).replace('w==', 'x=='), 'Malformed base64 in signature'],
+    ['one-pad text with nonzero unused bits', signatureText(65).replace('c=', 'd='), 'Malformed base64 in signature'],
+    ['a signature of 63 bytes', signatureText(63), 'Ed25519 signature must be 64 bytes, got 63'],
+    ['a signature of 65 bytes', signatureText(65), 'Ed25519 signature must be 64 bytes, got 65'],
+  ])('refuses to append %s, with the refusal that verification gives', async (_case, sig, message) => {
+    const chain = new MockTrustChainPort();
+    const persist = vi.spyOn(chain, 'persistRecord');
+    const refusal = { code: TrustError.E_TRUST_INVALID_SIGNATURE, message };
+    const invalid = counterfeitSignature(record('record-1'), { alg: 'ed25519', sig });
+
+    expect(() => verifySignature({
+      algorithm: 'ed25519',
+      publicKeyBase64: Buffer.alloc(32, 1).toString('base64'),
+      signatureBase64: sig,
+      payload: invalid.signaturePayload,
+    })).toThrow(expect.objectContaining(refusal));
+    await expect(new TrustRecordService(chain).appendRecord('events', invalid)).rejects.toMatchObject(refusal);
+    expect(persist).not.toHaveBeenCalled();
   });
 
   it('retries CAS conflicts and invokes the caller-owned re-signing boundary', async () => {

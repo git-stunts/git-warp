@@ -1,5 +1,7 @@
 import { IndexShard } from './IndexShard.ts';
 import requireRoaringShardBytes from './RoaringShardBytes.ts';
+import requireShardCount from './ShardCount.ts';
+import requireShardIdEntries from './ShardIdEntries.ts';
 
 /** Node-to-global-ID mappings + alive bitmap for a shard. */
 export class MetaShard extends IndexShard {
@@ -15,8 +17,8 @@ export class MetaShard extends IndexShard {
     alive: Uint8Array;
   }) {
     super({ shardKey, schemaVersion });
-    this.nodeToGlobal = nodeToGlobal;
-    this.nextLocalId = nextLocalId;
+    this.nodeToGlobal = requireShardIdEntries(nodeToGlobal, 'MetaShard nodeToGlobal');
+    this.nextLocalId = requireShardCount(nextLocalId, 'MetaShard nextLocalId');
     this.alive = requireRoaringShardBytes(alive);
     Object.freeze(this);
   }
