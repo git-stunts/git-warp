@@ -1,10 +1,11 @@
 /** #1334: a lowered property write records the events of the versions its captured basis holds. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../../../advanced.ts';
 import Intent from '../../../../../src/domain/api/Intent.ts';
 import IntentSequence from '../../../../../src/domain/api/IntentSequence.ts';
 import WarpWriteGrant from '../../../../../src/domain/api/WarpWriteGrant.ts';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
+import { LWWRegister } from '../../../../../src/domain/crdt/LWW.ts';
 import DotMint from '../../../../../src/domain/crdt/DotMint.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
@@ -185,6 +186,41 @@ describe('ConeWriteBasis property previous events', () => {
     expect(basis.edgePropertyPrevious({ ...EDGE, key: 'w' })).toEqual([eventOf(written, 3)]);
     expect(basis.edgePropertyPrevious({ ...EDGE, key: 'other' })).toEqual([]);
     expect(basis.edgePropertyPrevious({ from: 'b', to: 'a', label: 'rel', key: 'w' })).toBeUndefined();
+  });
+});
+
+describe('cost of a previous-version link (#1665)', () => {
+  const HELD = 50;
+
+  /** The registers that `write` copies from a node and an edge that each hold `HELD` registers. */
+  async function copiedRegisters(write: (builder: PatchBuilder) => void): Promise<number> {
+    const keys = Array.from({ length: HELD }, (_, index) => `k${String(index)}`);
+    const feed = new MemoryConeFeed(GRAPH);
+    feed.append('w1', [
+      new NodeAdd('a', new Dot('w1', 1)), new NodeAdd('b', new Dot('w1', 2)), new EdgeAdd({ ...EDGE, dot: new Dot('w1', 3) }),
+      ...keys.flatMap((key) => [new NodePropSet('a', key, 1), new EdgePropSet({ ...EDGE, key, value: 1 })]),
+    ]);
+    const builder = await captured(feed, new ConeWriteTargets({ nodes: [], edges: [EDGE], registerNodes: ['a'] }));
+    const copies = vi.spyOn(LWWRegister.prototype, 'withValue');
+    try {
+      write(builder);
+      return copies.mock.calls.length;
+    } finally {
+      copies.mockRestore();
+    }
+  }
+
+  it.each([1, 20])('copies no register to link a write of %i properties of a node and an edge', async (written) => {
+    const copied = await copiedRegisters((builder) => {
+      for (let index = 0; index < written; index += 1) {
+        const key = `k${String(index)}`;
+        builder.setProperty('a', key, 2).setEdgeProperty(EDGE.from, EDGE.to, EDGE.label, key, 2);
+        builder.clearProperty('a', key);
+      }
+      expect(builder.ops).toHaveLength(3 * written);
+      expect(builder.ops.every((op) => 'previous' in op && op.previous?.length === 1)).toBe(true);
+    });
+    expect(copied).toBe(0);
   });
 });
 

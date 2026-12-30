@@ -13,7 +13,6 @@ import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import type ConeNodeRecord from './ConeNodeRecord.ts';
 import ConeRecordKey from './ConeRecordKey.ts';
 import type ConeReader from './ConeReader.ts';
-import { requireAdmittedEvent } from './ConeRecordValidation.ts';
 import { hydrateConeState } from './ConeStateHydration.ts';
 import type ConeWriteTargets from './ConeWriteTargets.ts';
 
@@ -181,7 +180,7 @@ async function observeNode(
 function heldVersions(record: ConeNodeRecord | ConeEdgeRecord, key: string): readonly EventId[] | undefined {
   const versions = record.concurrency.register(key);
   const events = [...versions.members, ...versions.evicted.values()].map((version) => version.event);
-  const winner = requireAdmittedEvent(record.props.get(key)?.eventId, 'property register');
+  const winner = record.registerEvent(key);
   // A clear is a winner and not a member: without it, a set after a clear would look like a first write.
   const known = winner === null || events.some((event) => compareEventIds(event, winner) === 0);
   const held = known ? events : [...events, winner];
