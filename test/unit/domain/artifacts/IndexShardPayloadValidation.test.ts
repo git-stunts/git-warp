@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LabelShard } from '../../../../src/domain/artifacts/LabelShard.ts';
 import { MetaShard } from '../../../../src/domain/artifacts/MetaShard.ts';
 import { NodeLifecycleShard } from '../../../../src/domain/artifacts/NodeLifecycleShard.ts';
@@ -96,14 +96,12 @@ describe('LabelShard payload', () => {
 describe('PropertyShard payload', () => {
   it('keeps property records, with or without a prototype, and does not read their values', () => {
     const bare = Object.assign(Object.create(null), { name: 'Bob' });
-    const guarded = {
-      get name(): string {
-        throw new RangeError('a shard constructor must not read a property value');
-      },
-    };
+    const readValue = vi.fn();
+    const guarded = Object.defineProperty({}, 'name', { enumerable: true, get: readValue });
     const entries: PropertyShard['entries'] = [['A', guarded], ['B', bare], ['C', {}]];
 
     expect(new PropertyShard({ shardKey: 'aa', entries }).entries).toBe(entries);
+    expect(readValue).not.toHaveBeenCalled();
   });
 
   it.each<[string, CodecValue]>([
