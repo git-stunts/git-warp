@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+import type PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
+import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
+import GraphOrdinal from '../../../../../src/domain/retained/GraphOrdinal.ts';
+import OrdinalBitmapBlock from '../../../../../src/domain/retained/OrdinalBitmapBlock.ts';
+import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
+import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
+import ConeFold from '../../../../../src/domain/services/cone/ConeFold.ts';
+import ConeFolded from '../../../../../src/domain/services/cone/ConeFolded.ts';
+import ConeFoldSession from '../../../../../src/domain/services/cone/ConeFoldSession.ts';
+import ConeRecordKey, { type ConeDotSet } from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
+import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
+import ConeSelectionDirectory from '../../../../../src/domain/services/cone/ConeSelectionDirectory.ts';
+import { encodeEdgeKey } from '../../../../../src/domain/services/KeyCodec.ts';
+import EdgePropSet from '../../../../../src/domain/types/ops/EdgePropSet.ts';
+import EdgeRemove from '../../../../../src/domain/types/ops/EdgeRemove.ts';
+import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
+import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
+import PropertyClear from '../../../../../src/domain/types/ops/PropertyClear.ts';
+import { edgeAdd, foldSelection, indexMembers, nodeAdd, selectionEntry } from '../../../../helpers/coneSelectionFolds.ts';
+import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
+import { chunkOf, entryOfChunk, oneBucketDirectory } from '../../../../helpers/selectionDirectoryFixtures.ts';
+
+const TITLE = SelectionIndex.property('title');
+const CONTENT = SelectionIndex.content();
+const CONTENT_KEY = SelectionIndex.property('_content');
+const BLOCK = 1_024;
+
+const nodeProp = (id: string, key: string, value: string | number | null): NodePropSet => new NodePropSet(id, key, value);
+const edgeProp = (to: string, value: string | null, key = 'title'): EdgePropSet => new EdgePropSet({ from: 'a', to, label: 'l', key, value });
+
+async function folded(entries: readonly PatchEntry[]): Promise<{ store: InMemoryConeRecordStore; root: ConeRoot }> {
+  const store = new InMemoryConeRecordStore();
+  return { store, root: await foldSelection(store, entries) };
+}
+
+/** The block of `index` that holds `dot`, or null when it has no record. */
+async function blockOf(store: InMemoryConeRecordStore, root: ConeRoot, index: SelectionIndex, dot: Dot, set: ConeDotSet = 'node'): Promise<OrdinalBitmapBlock | null> {
+  const empty = OrdinalBitmapBlock.emptyOfOrdinal(index, GraphOrdinal.fromDot(set, dot), SelectionGeometry.chunks());
+  return (await store.readRecords(root, [empty.key()])).selectionBlock(index, empty.chunk, empty.block);
+}
+
+async function directoryOf(store: InMemoryConeRecordStore, root: ConeRoot, set: ConeDotSet): Promise<string[]> {
+  const read = await ConeSelectionDirectory.read((keys) => store.readRecords(root, keys), { index: TITLE, set });
+  return read.entries.map((entry) => `${entry.chunk.toString()}:${entry.blocks().join(',')}`);
+}
+
+/** The records that a fold of one patch stages. */
+async function staged(store: InMemoryConeRecordStore, root: ConeRoot, patch: PatchEntry): Promise<string[]> {
+  const before = new Map(store.allRecords(root).map((record) => [record.key().toString(), record]));
+  const next = await foldSelection(store, [patch], root);
+  return store.allRecords(next).filter((record) => before.get(record.key().toString()) !== record).map((record) => record.key().toString()).sort();
+}
+
+describe('presence members (#816 S3, #1293)', () => {
+  it.each([
+    ['a handle', 'handle', ['w1:1'], ['w1:1']],
+    ['null', null, ['w1:1'], []],
+    ['an empty string', '', ['w1:1'], []],
+    ['a string with a NUL', 'a\0b', ['w1:1'], []],
+    ['a number', 7, ['w1:1'], []],
+  ])('_content holding %s shows the property, and byte content only for a handle', async (_name, value, property, content) => {
+    const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', '_content', value)])]);
+    expect(indexMembers(store, root, CONTENT_KEY)).toEqual(property.map((dot) => `node/${dot}`));
+    expect(indexMembers(store, root, CONTENT)).toEqual(content.map((dot) => `node/${dot}`));
+    // The retained register gives both indexes their block, with or without members.
+    expect(await blockOf(store, root, CONTENT, new Dot('w1', 1))).not.toBeNull();
+  });
+
+  it('size and MIME registers alone show no byte content and allocate no content block', async () => {
+    const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', '_content.size', 3), nodeProp('a', '_content.mime', 'text/plain')])]);
+    expect(indexMembers(store, root, SelectionIndex.property('_content.size'))).toEqual(['node/w1:1']);
+    expect(await blockOf(store, root, CONTENT, new Dot('w1', 1))).toBeNull();
+  });
+
+  it('a cleared register shows neither index and keeps both empty blocks', async () => {
+    const { store, root } = await folded([
+      selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', '_content', 'handle')]),
+      selectionEntry('w1', [new PropertyClear('a', '_content')]),
+    ]);
+    for (const index of [CONTENT_KEY, CONTENT]) {
+      expect((await blockOf(store, root, index, new Dot('w1', 1)))?.cardinality).toBe(0);
+    }
+    expect(await directoryOf(store, root, 'node')).toEqual(['node/w1/0/0:0']);
+  });
+
+  it('a node is a member on every add-dot, also a removed one, and a node removal makes its registers stale', async () => {
+    const { store, root } = await folded([
+      selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')]),
+      selectionEntry('w1', [nodeAdd('a', 'w1', BLOCK + 1)]),
+    ]);
+    expect(indexMembers(store, root, TITLE)).toEqual(['node/w1:1', `node/w1:${String(BLOCK + 1)}`]);
+    const removed = await foldSelection(store, [selectionEntry('w1', [new NodeRemove('a', ['w1:1', `w1:${String(BLOCK + 1)}`])])], root);
+    expect(indexMembers(store, removed, TITLE)).toEqual([]);
+    // A new write shows the key again on all the add-dots, while the node stays dead: the read intersects with liveness.
+    const rewritten = await foldSelection(store, [selectionEntry('w1', [nodeProp('a', 'title', 'y')])], removed);
+    expect(indexMembers(store, rewritten, TITLE)).toEqual(['node/w1:1', `node/w1:${String(BLOCK + 1)}`]);
+  });
+
+  it('an edge is a member on its least add-dot of each writer while it is alive, and a removal takes the bit out', async () => {
+    const { store, root } = await folded([
+      selectionEntry('w1', [edgeAdd('a', 'b', 'l', new Dot('w1', 1)), edgeAdd('a', 'b', 'l', new Dot('w1', 2)), edgeProp('b', 'x')]),
+      selectionEntry('w2', [edgeAdd('a', 'b', 'l', new Dot('w2', 5)), edgeProp('b', 'y')]),
+    ]);
+    expect(indexMembers(store, root, TITLE)).toEqual(['edge/w1:1', 'edge/w2:5']);
+    // The representative w1:1 dies, but the edge lives through w1:2.
+    const half = await foldSelection(store, [selectionEntry('w1', [new EdgeRemove({ from: 'a', to: 'b', label: 'l', observedDots: ['w1:1', 'w2:5'] }), edgeProp('b', 'z')])], root);
+    expect(indexMembers(store, half, TITLE)).toEqual(['edge/w1:1', 'edge/w2:5']);
+    const dead = await foldSelection(store, [selectionEntry('w1', [new EdgeRemove({ from: 'a', to: 'b', label: 'l', observedDots: ['w1:2'] })])], half);
+    expect(indexMembers(store, dead, TITLE)).toEqual([]);
+  });
+
+  it('a re-add that changes no representative still makes an older edge register stale', async () => {
+    const { store, root } = await folded([selectionEntry('w1', [edgeAdd('a', 'b', 'l', new Dot('w1', 1)), edgeProp('b', 'x')])]);
+    const readded = await foldSelection(store, [
+      selectionEntry('w1', [new EdgeRemove({ from: 'a', to: 'b', label: 'l', observedDots: ['w1:1'] })]),
+      selectionEntry('w1', [edgeAdd('a', 'b', 'l', new Dot('w1', 2))]),
+    ], root);
+    expect(indexMembers(store, readded, SelectionIndex.label('l'))).toEqual(['edge/w1:1']);
+    expect(indexMembers(store, readded, TITLE)).toEqual([]);
+  });
+});
+
+describe('presence writes (#1293)', () => {
+  it('stages no presence record when neither the members nor the allocation change', async () => {
+    const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')])]);
+    expect(await staged(store, root, selectionEntry('w1', [nodeProp('a', 'title', 'y')]))).toEqual([ConeRecordKey.forNode('a').toString()]);
+  });
+
+  it('a second key at a marked position writes its block and no directory record', async () => {
+    const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')])]);
+    const block = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.property('score'), GraphOrdinal.fromDot('node', new Dot('w1', 1)), SelectionGeometry.chunks());
+    expect(await staged(store, root, selectionEntry('w1', [nodeProp('a', 'score', 1)])))
+      .toEqual([ConeRecordKey.forNode('a').toString(), block.key().toString()].sort());
+  });
+
+  it('keeps the bit of a shared legacy dot (#1022) while one owner shows the key, and clears it with the last', async () => {
+    const shared = new Dot('w1', 9);
+    const { store, root } = await folded([
+      selectionEntry('w1', [edgeAdd('a', 'b', 'l', shared), edgeAdd('a', 'c', 'l', shared), edgeProp('b', 'x', '_content'), edgeProp('c', 'y', '_content')]),
+    ]);
+    const one = await foldSelection(store, [selectionEntry('w1', [edgeProp('b', null, '_content')])], root);
+    expect(indexMembers(store, one, CONTENT)).toEqual(['edge/w1:9']);
+    const none = await foldSelection(store, [selectionEntry('w1', [edgeProp('c', null, '_content')])], one);
+    expect(indexMembers(store, none, CONTENT)).toEqual([]);
+    const both = await foldSelection(store, [selectionEntry('w1', [edgeProp('b', null, '_content'), edgeProp('c', null, '_content')])], root);
+    expect(indexMembers(store, both, CONTENT)).toEqual([]);
+  });
+
+  it('keeps the bit of a shared legacy node dot (#1022) while the other node shows the key', async () => {
+    const { store, root } = await folded([
+      selectionEntry('w1', [nodeAdd('a', 'w1', 9), nodeAdd('b', 'w1', 9), nodeProp('a', 'title', 'x'), nodeProp('b', 'title', 'y')]),
+    ]);
+    const one = await foldSelection(store, [selectionEntry('w1', [new PropertyClear('a', 'title')])], root);
+    expect(indexMembers(store, one, TITLE)).toEqual(['node/w1:9']);
+    const none = await foldSelection(store, [selectionEntry('w1', [new PropertyClear('b', 'title')])], one);
+    expect(indexMembers(store, none, TITLE)).toEqual([]);
+  });
+});
+
+describe('presence folds fail closed (#1293, #1317)', () => {
+  const ADD = new Dot('w1', 1);
+  const TITLE_BLOCK = OrdinalBitmapBlock.emptyOfOrdinal(TITLE, GraphOrdinal.fromDot('node', ADD), SelectionGeometry.chunks());
+
+  /** A node that shows `title`, in a store that lost the records at `lost`. */
+  async function damaged(lost: (store: InMemoryConeRecordStore, root: ConeRoot) => Promise<readonly ConeRecordKey[]>): Promise<{ store: InMemoryConeRecordStore; root: ConeRoot }> {
+    const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')])]);
+    const gone = new Set((await lost(store, root)).map(String));
+    const copy = new InMemoryConeRecordStore();
+    const kept = store.allRecords(root).filter((record) => !gone.has(record.key().toString()));
+    expect(kept).toHaveLength(store.allRecords(root).length - gone.size);
+    return { store: copy, root: await copy.writeRecords(ConeRoot.empty(), kept) };
+  }
+
+  const directoryKeys = async (store: InMemoryConeRecordStore, root: ConeRoot): Promise<readonly ConeRecordKey[]> =>
+    (await ConeSelectionDirectory.read((keys) => store.readRecords(root, keys), { index: TITLE, set: 'node' })).keys;
+
+  const PROVEN = {
+    code: 'E_CONE_RECORD_CORRUPT',
+    message: 'Presence fold needs a block that the element record proves, and the block has no record',
+    context: { index: 'property/title', chunk: 'node/w1/0/0', block: 0 },
+  };
+
+  it('refuses a lost block that the prior record proves', async () => {
+    const { store, root } = await damaged(async () => [TITLE_BLOCK.key()]);
+    await expect(foldSelection(store, [selectionEntry('w1', [new PropertyClear('a', 'title')])], root)).rejects.toMatchObject(PROVEN);
+  });
+
+  it('refuses a lost block when the whole shared directory is lost with it', async () => {
+    const { store, root } = await damaged(async (from, at) => [TITLE_BLOCK.key(), ...await directoryKeys(from, at)]);
+    await expect(foldSelection(store, [selectionEntry('w1', [nodeAdd('a', 'w1', 2)])], root)).rejects.toMatchObject(PROVEN);
+  });
+
+  it('refuses a stored block whose position the shared directory does not mark', async () => {
+    const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')])]);
+    const unmarked = await store.writeRecords(root, oneBucketDirectory({ index: TITLE, set: 'node' }, [entryOfChunk(chunkOf('w1'), 0n)]));
+    await expect(foldSelection(store, [selectionEntry('w1', [new PropertyClear('a', 'title'), nodeProp('a', 'score', 1)])], unmarked)).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Presence block exists but the shared directory does not mark its position',
+    });
+  });
+
+  it('refuses to clear a member whose dot page is lost', async () => {
+    const { store, root } = await damaged(async () => [ConeRecordKey.forDotPage('node', 'w1', 0)]);
+    await expect(foldSelection(store, [selectionEntry('w1', [new PropertyClear('a', 'title')])], root)).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Presence fold clears a member that its dot page does not claim for the node', context: { nodeId: 'a', dot: 'w1:1' },
+    });
+  });
+
+  it('refuses to clear a shared dot whose other owner has no record', async () => {
+    const shared = new Dot('w1', 9);
+    const { store, root } = await folded([selectionEntry('w1', [edgeAdd('a', 'b', 'l', shared), edgeAdd('a', 'c', 'l', shared), edgeProp('b', 'x', '_content')])]);
+    const lost = ConeRecordKey.forEdge(encodeEdgeKey('a', 'c', 'l')).toString();
+    const copy = new InMemoryConeRecordStore();
+    const at = await copy.writeRecords(ConeRoot.empty(), store.allRecords(root).filter((record) => record.key().toString() !== lost));
+    const session = new ConeFoldSession({ store: copy, root: at });
+    await expect(ConeFold.fold(session, selectionEntry('w1', [edgeProp('b', null, '_content')]))).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Presence fold clears a member whose other holder has no edge record',
+      context: { edgeKey: encodeEdgeKey('a', 'b', 'l'), dot: 'w1:9', owner: encodeEdgeKey('a', 'c', 'l') },
+    });
+    expect(await ConeFold.fold(new ConeFoldSession({ store, root }), selectionEntry('w1', [edgeProp('b', null, '_content')]))).toBeInstanceOf(ConeFolded);
+  });
+});

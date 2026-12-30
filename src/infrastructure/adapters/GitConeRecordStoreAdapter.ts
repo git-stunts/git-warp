@@ -96,7 +96,7 @@ const RETAIN_ATTEMPTS = 4;
 const ABSENT_OBJECT_EXIT_CODE = 1;
 
 /**
- * Stores cone records as a Git tree trie (layout 9). The records root holds
+ * Stores cone records as a Git tree trie (layout 10). The records root holds
  * one directory per family (`n`, `e`, `d`, `i`, `s`, `g`, `p`); each is an adaptive 16-way
  * trie on the record key's BLAKE3 route (`GitConeRecordTrie`), with record
  * blobs named by their full route.
@@ -116,7 +116,7 @@ const ABSENT_OBJECT_EXIT_CODE = 1;
  * the `frontier` blob, the `layout` marker blob, the canonical CBOR `witness`
  * blob (#1501), the `owned-references` mark blob when the records hold an
  * owned graph reference fact (#1310) and, once anything is folded, the
- * `records` trie. A head with another layout or none is refused; a layout-9
+ * `records` trie. A head with another layout or none is refused; a layout-10
  * head without `witness` triggers `DerivedBasisRebuildRequiredError`.
  * `refs/warp/<lane>/cone/retained` points at a tree whose `r/` directory
  * names the last {@link CONE_RETAINED_BASES} captured basis trees, keeping

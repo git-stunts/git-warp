@@ -25,7 +25,14 @@ type WritingChange = ConeSelectionBlockChange & { readonly after: OrdinalBitmapB
 type DirectoryGroup = ConeSelectionDirectoryAddress & { readonly changes: WritingChange[] };
 type DirectoryRead = { readonly entries: SelectionDirectoryEntry[]; readonly keys: ConeRecordKey[] };
 
-/** Maintains the hash directory of block masks and the ordered view of its occupied chunks. */
+/**
+ * Maintains the hash directory of block masks and the ordered view of its occupied chunks.
+ *
+ * Presence indexes (#1293) share one directory for each OR-Set. Its mask
+ * marks every position where any of them stores a record, so all the new
+ * blocks of a fold go into one update, and a new block at a marked position
+ * changes nothing.
+ */
 export default class ConeSelectionDirectory {
   static async records(session: ConeFoldSession, changes: readonly ConeSelectionBlockChange[]): Promise<ConeSelectionDirectoryRecord[] | ConeRecordOverBound> {
     const records: ConeSelectionDirectoryRecord[] = [];
@@ -120,22 +127,43 @@ async function collect(source: SelectionRecordSource, node: ConeSelectionDirecto
 
 const hasMembers = (block: OrdinalBitmapBlock): boolean => block.cardinality > 0;
 
-function movesDirectory(change: ConeSelectionBlockChange): change is WritingChange {
-  return change.after !== null && (change.before === null || hasMembers(change.before) !== hasMembers(change.after));
+function writes(change: ConeSelectionBlockChange): change is WritingChange {
+  return change.after !== null;
 }
 
-/** The moving changes by index and OR-Set, in a stable order. */
+const isFirstRecord = (change: WritingChange): boolean => change.before === null;
+
+function movesDirectory(change: WritingChange): boolean {
+  return change.before === null || hasMembers(change.before) !== hasMembers(change.after);
+}
+
+/**
+ * The changes of one directory that its update applies. A shared presence
+ * directory moves only for a block's first record. Its update then also
+ * checks the stored blocks of the same fold, before the first records mark
+ * their positions.
+ */
+function movingChanges({ index, changes }: DirectoryGroup): WritingChange[] {
+  if (!index.isPresence()) {
+    return changes.filter(movesDirectory);
+  }
+  const first = changes.filter(isFirstRecord);
+  return first.length === 0 ? [] : [...changes.filter((change) => !isFirstRecord(change)), ...first];
+}
+
+/** The moving changes by directory and OR-Set, in a stable order. */
 function groups(changes: readonly ConeSelectionBlockChange[]): DirectoryGroup[] {
   const byDirectory = new Map<string, DirectoryGroup>();
-  for (const change of changes.filter(movesDirectory)) {
+  for (const change of changes.filter(writes)) {
     const { index } = change.empty;
     const set = change.empty.chunk.segment.kind;
-    const key = `${index.toString()}\0${set}`;
+    const key = [...index.directory(), set].join('\0');
     const group = byDirectory.get(key) ?? { index, set, changes: [] };
     group.changes.push(change);
     byDirectory.set(key, group);
   }
-  return [...byDirectory].sort(([left], [right]) => (left < right ? -1 : 1)).map(([, group]) => group);
+  return [...byDirectory].sort(([left], [right]) => (left < right ? -1 : 1))
+    .map(([, group]) => ({ ...group, changes: movingChanges(group) })).filter((group) => group.changes.length > 0);
 }
 
 /**
@@ -145,6 +173,11 @@ function groups(changes: readonly ConeSelectionBlockChange[]): DirectoryGroup[] 
  * and a store that lost both look the same here, so the indexer refuses the
  * lost case that it can prove, a replaced representative, before the change
  * reaches the directory (#1317).
+ *
+ * In a presence directory a mark can come from another key, so an absent
+ * record at a marked position is no evidence of a loss; the presence indexer
+ * proves a loss from the element's prior record. A stored record at an
+ * unmarked position is corrupt: a mark is never cleared.
  */
 function requireConsistent(listed: SelectionDirectoryEntry | null, change: ConeSelectionBlockChange): SelectionDirectoryEntry {
   const { chunk, block } = change.empty;
@@ -154,14 +187,30 @@ function requireConsistent(listed: SelectionDirectoryEntry | null, change: ConeS
     }
     return new SelectionDirectoryEntry({ chunk, liveBlocks: 0n });
   }
+  return change.empty.index.isPresence() ? requireMarked(listed, change) : requireStored(listed, change);
+}
+
+/** A mark of an unshared directory names a block that has a record. */
+function requireStored(listed: SelectionDirectoryEntry, change: ConeSelectionBlockChange): SelectionDirectoryEntry {
+  const { chunk, block } = change.empty;
   if (change.before === null && listed.hasLiveBlock(block)) {
     throw corrupt('Selection directory marks a block live whose record is absent', { chunk: chunk.toString(), block });
   }
   return listed;
 }
 
+/** Every stored block of a presence index has its mark in the shared directory. */
+function requireMarked(listed: SelectionDirectoryEntry, change: ConeSelectionBlockChange): SelectionDirectoryEntry {
+  const { chunk, block } = change.empty;
+  if (change.before !== null && !listed.hasLiveBlock(block)) {
+    throw corrupt('Presence block exists but the shared directory does not mark its position', { chunk: chunk.toString(), block });
+  }
+  return listed;
+}
+
 function markBlock(entry: SelectionDirectoryEntry, change: WritingChange): SelectionDirectoryEntry {
-  return hasMembers(change.after) ? entry.withLiveBlock(change.empty.block) : entry.withoutLiveBlock(change.empty.block);
+  return change.empty.index.isPresence() || hasMembers(change.after)
+    ? entry.withLiveBlock(change.empty.block) : entry.withoutLiveBlock(change.empty.block);
 }
 
 function corrupt(message: string, context: Readonly<Record<string, string | number>>): ConeRecordError {

@@ -6,6 +6,7 @@ import ConeDotLedger from './ConeDotLedger.ts';
 import type ConeDotPage from './ConeDotPage.ts';
 import ConeFolded from './ConeFolded.ts';
 import ConeOwnedReferenceObstruction from './ConeOwnedReferenceObstruction.ts';
+import ConeFoldedElements from './ConeFoldedElements.ts';
 import type ConeFoldSession from './ConeFoldSession.ts';
 import ConeFootprint from './ConeFootprint.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
@@ -16,7 +17,7 @@ import ConeRecordOverBound from './ConeRecordOverBound.ts';
 import ConeSharedDotObstruction from './ConeSharedDotObstruction.ts';
 import ConePreparedRecords from './ConePreparedRecords.ts';
 import ConeRecoveryObstruction from './ConeRecoveryObstruction.ts';
-import ConeSelectionIndexer, { type ConeFoldedEdges } from './ConeSelectionIndexer.ts';
+import ConeSelectionIndexer from './ConeSelectionIndexer.ts';
 import ConeEdgePostingIndexer from './ConeEdgePostingIndexer.ts';
 import ConeWorkspace from './ConeWorkspace.ts';
 
@@ -35,7 +36,8 @@ type ConeFoldOutcome = ConeFolded | ConeSharedDotObstruction | ConeRecoveryObstr
  * directly addressed patches, keeps the graph-reference records of attached
  * owners (#819), indexes its entity admissions, keeps the liveness selection
  * blocks of its changed dot pages and the adjacency and edge-label blocks of
- * its edges' representatives current (#816), keeps the posting lists of the
+ * its edges' representatives current (#816), keeps the presence blocks of
+ * the property keys and byte content of its nodes and edges current (#1293), keeps the posting lists of the
  * edges whose listing or liveness it moves current (#1437), and stages exactly the records
  * that changed. A selection directory or edge posting record that the store's reader would
  * refuse stops the fold with a `ConeDirectoryCapacityObstruction` before
@@ -81,7 +83,7 @@ export default class ConeFold {
     readonly prepared: ConePreparedRecords;
   }): Promise<ConeFolded | ConeDirectoryCapacityObstruction> {
     const { snapshot, workspace, dots, prepared: { nodes, edges } } = fold;
-    const indexed = await indexRecords(session, dots, { before: snapshot, after: edges });
+    const indexed = await indexRecords(session, new ConeFoldedElements({ session, before: snapshot, nodes, edges, dots }));
     if (indexed instanceof ConeRecordOverBound) {
       return new ConeDirectoryCapacityObstruction({ patchSha: entry.sha, overBound: indexed });
     }
@@ -125,13 +127,11 @@ function changedEdges(snapshot: ConeRecordSnapshot, edges: readonly ConeEdgeReco
 }
 
 /** The selection and edge posting records of one fold, or the first of them that the store's reader would refuse. */
-async function indexRecords(
-  session: ConeFoldSession, dots: readonly ConeDotPage[], edges: ConeFoldedEdges,
-): Promise<readonly ConeRecord[] | ConeRecordOverBound> {
-  const selection = await ConeSelectionIndexer.index(session, dots, edges);
+async function indexRecords(session: ConeFoldSession, folded: ConeFoldedElements): Promise<readonly ConeRecord[] | ConeRecordOverBound> {
+  const selection = await ConeSelectionIndexer.index(session, folded);
   if (selection instanceof ConeRecordOverBound) {
     return selection;
   }
-  const postings = await ConeEdgePostingIndexer.index(session, edges);
+  const postings = await ConeEdgePostingIndexer.index(session, folded);
   return postings instanceof ConeRecordOverBound ? postings : [...selection, ...postings];
 }
