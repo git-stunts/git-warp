@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   createBTR as createBTRUseCase,
   verifyBTR as verifyBTRUseCase,
@@ -22,6 +22,8 @@ import { lwwValue } from '../../../../src/domain/crdt/LWW.ts';
 import defaultCodec, { encode } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import NodeCryptoAdapter from '../../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
 import BtrCodecAdapter from '../../../../src/infrastructure/adapters/BtrCodecAdapter.ts';
+import type CodecPort from '../../../../src/ports/CodecPort.ts';
+import { createFakeCodecPort } from '../../../helpers/mockPorts.ts';
 
 const crypto = new NodeCryptoAdapter();
 const btrCodec = new BtrCodecAdapter();
@@ -38,11 +40,12 @@ describe('BoundaryTransitionRecord', () => {
   const testKey = 'test-secret-key-for-hmac';
 
   type CreateBTRArgs = Parameters<typeof createBTRUseCase>;
-  type TestCreateBTROptions = Omit<CreateBTRArgs[2], 'btrCodec'>;
+  type TestStateCodec = { readonly stateCodec?: CodecPort | undefined };
+  type TestCreateBTROptions = Omit<CreateBTRArgs[2], 'btrCodec' | 'stateCodec'> & TestStateCodec;
   type VerifyBTRArgs = Parameters<typeof verifyBTRUseCase>;
-  type TestVerifyBTROptions = Omit<NonNullable<VerifyBTRArgs[2]>, 'btrCodec'>;
+  type TestVerifyBTROptions = Omit<NonNullable<VerifyBTRArgs[2]>, 'btrCodec' | 'stateCodec'> & TestStateCodec;
   type ReplayBTRArgs = Parameters<typeof replayBTRUseCase>;
-  type TestReplayBTROptions = NonNullable<ReplayBTRArgs[1]>;
+  type TestReplayBTROptions = Omit<NonNullable<ReplayBTRArgs[1]>, 'stateCodec'> & TestStateCodec;
   type BtrDecodeResult = ReturnType<BtrCodecAdapter['decodeRecord']>;
 
   function createBTR(
@@ -51,8 +54,8 @@ describe('BoundaryTransitionRecord', () => {
     opts: TestCreateBTROptions,
   ): ReturnType<typeof createBTRUseCase> {
     return createBTRUseCase(initialState, payload, {
-      stateCodec: opts.stateCodec ?? defaultCodec,
       ...opts,
+      stateCodec: opts.stateCodec ?? defaultCodec,
       btrCodec,
     });
   }
@@ -63,8 +66,8 @@ describe('BoundaryTransitionRecord', () => {
     opts: TestVerifyBTROptions = {},
   ): ReturnType<typeof verifyBTRUseCase> {
     return verifyBTRUseCase(btr, key, {
-      stateCodec: opts.stateCodec ?? defaultCodec,
       ...opts,
+      stateCodec: opts.stateCodec ?? defaultCodec,
       btrCodec,
     });
   }
@@ -74,8 +77,8 @@ describe('BoundaryTransitionRecord', () => {
     opts: TestReplayBTROptions = {},
   ): ReturnType<typeof replayBTRUseCase> {
     return replayBTRUseCase(btr, {
-      stateCodec: opts.stateCodec ?? defaultCodec,
       ...opts,
+      stateCodec: opts.stateCodec ?? defaultCodec,
     });
   }
 
@@ -99,6 +102,35 @@ describe('BoundaryTransitionRecord', () => {
     }
     return result.record;
   }
+
+  describe('the state codec of the test helpers', () => {
+    const options = { key: testKey, crypto, timestamp: '2025-01-15T12:00:00.000Z' };
+    const payload = (): ProvenancePayload => {
+      const { patchA, patchB } = createSamplePatches();
+      return new ProvenancePayload([patchA, patchB]);
+    };
+
+    it.each([['omitted', {}], ['undefined', { stateCodec: undefined }], ['the default', { stateCodec: defaultCodec }]])('is the default when the option is %s', async (_name, selected) => {
+      const btr = await createBTR(createEmptyState(), payload(), { ...options, ...selected });
+      expect(btr.U_0).toEqual((await createBTRUseCase(createEmptyState(), payload(), { ...options, stateCodec: defaultCodec, btrCodec })).U_0);
+      expect(await verifyBTR(btr, testKey, { crypto, verifyReplay: true, ...selected })).toMatchObject({ valid: true });
+      expect((await replayBTR(btr, { crypto, ...selected })).h_out).toBe(btr.h_out);
+    });
+
+    it('is the codec that the caller supplies', async () => {
+      const stateCodec = createFakeCodecPort();
+      const byDefault = await createBTR(createEmptyState(), payload(), options);
+      const btr = await createBTR(createEmptyState(), payload(), { ...options, stateCodec });
+      expect(btr.U_0).not.toEqual(byDefault.U_0);
+
+      const decode = vi.spyOn(stateCodec, 'decode');
+      expect(await verifyBTR(btr, testKey, { crypto, verifyReplay: true, stateCodec })).toMatchObject({ valid: true });
+      expect(decode).toHaveBeenCalled();
+      decode.mockClear();
+      expect((await replayBTR(btr, { crypto, stateCodec })).h_out).toBe(btr.h_out);
+      expect(decode).toHaveBeenCalled();
+    });
+  });
 
   describe('createBTR', () => {
     it('creates a BTR from empty state and empty payload', async () => {

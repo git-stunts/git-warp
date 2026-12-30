@@ -2,6 +2,7 @@ import PatchEntry from '../../domain/artifacts/PatchEntry.ts';
 import type GraphNode from '../../domain/entities/GraphNode.ts';
 import InvalidWriterRefNamespaceError from '../../domain/errors/InvalidWriterRefNamespaceError.ts';
 import PersistenceError from '../../domain/errors/PersistenceError.ts';
+import SchemaUnsupportedError from '../../domain/errors/SchemaUnsupportedError.ts';
 import SyncError from '../../domain/errors/SyncError.ts';
 import ConeWriterDivergedObstruction from '../../domain/services/cone/ConeWriterDivergedObstruction.ts';
 import ConeWriterPatches from '../../domain/services/cone/ConeWriterPatches.ts';
@@ -97,7 +98,8 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
         return new ConeRecoveryObstruction(event, 'inconsistent');
       }
       return new PatchEntry({ patch, sha: event.patchSha });
-    } catch {
+    } catch (raw) {
+      requireUnreadable(raw);
       return new ConeRecoveryObstruction(event, 'unavailable');
     }
   }
@@ -283,6 +285,13 @@ export default class GitConePatchFeedAdapter extends ConePatchFeedPort {
       throw historyError(`Patch payload ${pending.sha} contradicts its history trailer`, { writerId });
     }
     return patch;
+  }
+}
+
+/** A retired patch is readable and refused, so its refusal must not become an obstruction that reports it missing (#1433). */
+function requireUnreadable(raw: unknown): void {
+  if (raw instanceof SchemaUnsupportedError) {
+    throw raw;
   }
 }
 
