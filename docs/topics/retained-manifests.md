@@ -313,7 +313,19 @@ A read of one key opens the directory, probes one block for each marked position
 
 _Table 9g. Read cost of a presence selection. The work before the owner records follows the marked positions, not the number of nodes._
 
-**Refusals.** The prior record of an element proves which presence blocks exist. When such a block has no record, the fold refuses with `E_CONE_RECORD_CORRUPT`, also when the shared directory is lost with it. The fold refuses in the same way when a stored block has no mark in the shared directory, when it clears a member that its dot page does not claim, and when another owner of a cleared shared dot has no record. A mark without a block of the same key is legal and not a refusal.
+**Refusals.** The fold checks only the presence blocks that its patch moves. The prior record of the changed element proves which of those blocks exist, and at which positions the shared directory has a mark. The fold refuses with `E_CONE_RECORD_CORRUPT` in these cases:
+
+- A block that the element's prior record proves has no record, also when the shared directory is lost with it.
+- The patch makes the first record of a block, and the shared directory has no mark at a position that a stored block of the patch or the element's prior record proves. So the first `score` of an element that already shows `title` does not replace a lost directory with a new one.
+- The fold clears a member that its dot page does not claim, or another owner of a cleared shared dot has no record.
+
+A mark without a block of the same key is legal and not a refusal.
+
+The fold does not find these losses:
+
+- A lost block or directory that the patch does not need, for example when a patch only gives a shown key another value.
+- A lost mark or directory when the patch makes no first record, because the fold then does not open the directory.
+- A lost block or directory when the only change is the first register of an element that held none. The fold has no evidence that the block or the mark existed, so it takes them for a first write.
 
 ### Consistency checks
 

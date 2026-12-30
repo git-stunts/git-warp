@@ -56,7 +56,7 @@ export default class ContentAttachmentProjection {
     return Object.freeze(records);
   }
 
-  /** Returns true when a `_content` register value names byte content; a cleared or malformed value does not. */
+  /** Returns true when the value of a content handle's register names byte content; a cleared or malformed value does not. */
   static isHandle(value: PropValue): value is string {
     return typeof value === 'string' && value.length > 0 && !value.includes('\0');
   }

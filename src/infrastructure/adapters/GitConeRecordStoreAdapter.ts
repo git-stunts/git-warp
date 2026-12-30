@@ -83,6 +83,8 @@ const GIT_CAS_TREE_PARSE_ERROR = 'TREE_PARSE_ERROR';
  * An absent mark reads as no owned fact. A closed fold refuses owned attaches.
  * Layout 8 bases have no edge posting lists (`p`, #1437), so a read of a
  * posting list over them would find no edge.
+ * Layout 9 bases have no presence blocks (#1293), so a selection by property
+ * key or byte content over them would find no element.
  */
 /** Captured bases a clone keeps reachable under its retained ref, most recent first to survive. */
 export const CONE_RETAINED_BASES = 64;

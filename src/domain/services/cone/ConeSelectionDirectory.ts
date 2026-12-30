@@ -14,8 +14,13 @@ import ConeSelectionTree, {
 
 export type { ConeSelectionDirectoryRecord } from './ConeSelectionTree.ts';
 
-/** What one fold does to one selection block. */
+/**
+ * What one fold does to one selection block. `mark` is `proven` when the
+ * records before the patch prove that the directory already marked the
+ * block's position, whether or not this index has a record there.
+ */
 export type ConeSelectionBlockChange = {
+  readonly mark: 'proven' | 'unproven';
   readonly empty: OrdinalBitmapBlock;
   readonly before: OrdinalBitmapBlock | null;
   readonly after: OrdinalBitmapBlock | null;
@@ -137,18 +142,20 @@ function movesDirectory(change: WritingChange): boolean {
   return change.before === null || hasMembers(change.before) !== hasMembers(change.after);
 }
 
+/** True when the directory must already mark the position of the change. */
+const needsMark = (change: ConeSelectionBlockChange): boolean => change.before !== null || change.mark === 'proven';
+
 /**
  * The changes of one directory that its update applies. A shared presence
- * directory moves only for a block's first record. Its update then also
- * checks the stored blocks of the same fold, before the first records mark
- * their positions.
+ * directory moves only for a block's first record. Its update then applies
+ * every change that needs a mark first, before another change can set that
+ * mark and hide its loss.
  */
 function movingChanges({ index, changes }: DirectoryGroup): WritingChange[] {
   if (!index.isPresence()) {
     return changes.filter(movesDirectory);
   }
-  const first = changes.filter(isFirstRecord);
-  return first.length === 0 ? [] : [...changes.filter((change) => !isFirstRecord(change)), ...first];
+  return changes.some(isFirstRecord) ? [...changes.filter(needsMark), ...changes.filter((change) => !needsMark(change))] : [];
 }
 
 /** The moving changes by directory and OR-Set, in a stable order. */
@@ -176,18 +183,27 @@ function groups(changes: readonly ConeSelectionBlockChange[]): DirectoryGroup[] 
  *
  * In a presence directory a mark can come from another key, so an absent
  * record at a marked position is no evidence of a loss; the presence indexer
- * proves a loss from the element's prior record. A stored record at an
- * unmarked position is corrupt: a mark is never cleared.
+ * proves a loss from the element's prior record. That record also proves the
+ * mark of each position where the element had a register and an add-dot. A
+ * mark is never cleared, so a proven position without its mark, or without
+ * an entry for its chunk, is a lost directory.
  */
 function requireConsistent(listed: SelectionDirectoryEntry | null, change: ConeSelectionBlockChange): SelectionDirectoryEntry {
-  const { chunk, block } = change.empty;
   if (listed === null) {
-    if (change.before !== null) {
-      throw corrupt('Selection block exists but the directory does not list its chunk', { chunk: chunk.toString(), block });
-    }
-    return new SelectionDirectoryEntry({ chunk, liveBlocks: 0n });
+    return firstEntry(change);
   }
   return change.empty.index.isPresence() ? requireMarked(listed, change) : requireStored(listed, change);
+}
+
+function firstEntry(change: ConeSelectionBlockChange): SelectionDirectoryEntry {
+  const { chunk, block } = change.empty;
+  if (change.before !== null) {
+    throw corrupt('Selection block exists but the directory does not list its chunk', { chunk: chunk.toString(), block });
+  }
+  if (needsMark(change)) {
+    throw corrupt('Presence directory does not list a chunk that the element record proves', { chunk: chunk.toString(), block });
+  }
+  return new SelectionDirectoryEntry({ chunk, liveBlocks: 0n });
 }
 
 /** A mark of an unshared directory names a block that has a record. */
@@ -199,11 +215,11 @@ function requireStored(listed: SelectionDirectoryEntry, change: ConeSelectionBlo
   return listed;
 }
 
-/** Every stored block of a presence index has its mark in the shared directory. */
+/** Every stored block of a presence index, and every position that an element record proves, has its mark in the shared directory. */
 function requireMarked(listed: SelectionDirectoryEntry, change: ConeSelectionBlockChange): SelectionDirectoryEntry {
   const { chunk, block } = change.empty;
-  if (change.before !== null && !listed.hasLiveBlock(block)) {
-    throw corrupt('Presence block exists but the shared directory does not mark its position', { chunk: chunk.toString(), block });
+  if (needsMark(change) && !listed.hasLiveBlock(block)) {
+    throw corrupt('Presence directory does not mark a position that a stored block or the element record proves', { chunk: chunk.toString(), block });
   }
   return listed;
 }
