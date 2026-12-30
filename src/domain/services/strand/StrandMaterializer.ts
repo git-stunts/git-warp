@@ -1,5 +1,6 @@
 import { createEmptyState, reducePatches, type WarpState } from '../JoinReducer.ts';
 import { isNonEmptyString } from './strandShared.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type Patch from '../../types/Patch.ts';
 import type { TickReceipt } from '../../types/TickReceipt.ts';
 import type { StrandDescriptor } from './strandTypes.ts';
@@ -7,6 +8,8 @@ import type { StrandDescriptor } from './strandTypes.ts';
 type ParentBasisMode = 'pinned' | 'live';
 
 type WarpRuntime = {
+  /** The host's owned-reference policy; a strand replay admits what its host admits (#1643). */
+  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   _loadPatchChainFromSha(sha: string): Promise<Array<{ patch: Patch; sha: string }>>;
   getFrontier?: () => Promise<Map<string, string>>;
 };
@@ -167,11 +170,11 @@ export default class StrandMaterializer {
       return reducePatches(
         allPatches,
         undefined,
-        { receipts: true },
+        { receipts: true, admission: this._graph._referenceAdmission },
       );
     }
     return {
-      state: reducePatches(allPatches),
+      state: reducePatches(allPatches, undefined, { admission: this._graph._referenceAdmission }),
       receipts: [],
     };
   }

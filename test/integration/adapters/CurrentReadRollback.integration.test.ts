@@ -28,6 +28,7 @@ import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
 import { buildStrandRef, buildStrandWritersPrefix, buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
 import captureGitStrandTraversal from '../../../src/infrastructure/adapters/captureGitStrandTraversal.ts';
 import GitStrandConeTips from '../../../src/infrastructure/adapters/GitStrandConeTips.ts';
+import ReferenceAdmissionPolicy from '../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import openGitStrandReadBasis from '../../../src/infrastructure/adapters/GitStrandReadBasis.ts';
 import StrandStorePort from '../../../src/ports/StrandStorePort.ts';
 import NodeCryptoAdapter from '../../../src/infrastructure/adapters/NodeCryptoAdapter.ts';
@@ -405,6 +406,7 @@ describe('Real-Git Round 5 rollback & strand traversal capture hardening (#1484 
     })();
     const strandCone = openGitStrandReadBasis({
       graph: LANE, strandId, descriptors, history: repo.history, store: repo.store, feed: repo.feed,
+      admission: ReferenceAdmissionPolicy.CURRENT,
     });
     await expect(strandCone.acquireCurrentObservation({ maxPatchDecodes: 1, maxRefEntriesScanned: 0 }))
       .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });

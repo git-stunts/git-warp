@@ -32,7 +32,7 @@ export type MaterializePatchStreamReduceInput = {
   readonly base: WarpState | undefined;
   readonly options: MaterializePatchStreamOptions;
   readonly provenanceBase?: ProvenanceIndex;
-  /** Owned-reference admission for the base and each patch (#819, F-8, F-14); the production policy when absent. */
+  /** Owned-reference admission for the base and each patch (#819, F-8, F-14); the closed policy when absent. */
   readonly admission?: ReferenceAdmissionPolicy;
 };
 
@@ -82,7 +82,7 @@ async function reducePlain(run: StreamReduction): Promise<MaterializePatchStream
 
 export default class MaterializePatchStreamReducer {
   static async reduce(input: MaterializePatchStreamReduceInput): Promise<MaterializePatchStreamReduction> {
-    const admission = input.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    const admission = ReferenceAdmissionPolicy.orClosed(input.admission);
     const run: StreamReduction = {
       source: input.source,
       state: initialState(input.base, admission),

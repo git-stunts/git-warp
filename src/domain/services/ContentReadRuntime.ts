@@ -3,10 +3,11 @@ import type PatchJournalPort from '../../ports/PatchJournalPort.ts';
 import type WarpWorldline from '../WarpWorldline.ts';
 import WarpError from '../errors/WarpError.ts';
 import type ContentOwner from '../api/ContentOwner.ts';
+import type ReferenceAdmissionPolicy from './ReferenceAdmissionPolicy.ts';
 import ContentReadBasis from './ContentReadBasis.ts';
 import ContentReadProjection from './ContentReadProjection.ts';
 
-type ContentReadBinding = Readonly<{ refs: RefPort; journal: PatchJournalPort }>;
+type ContentReadBinding = Readonly<{ refs: RefPort; journal: PatchJournalPort; admission: ReferenceAdmissionPolicy }>;
 const bindings = new WeakMap<WarpWorldline, ContentReadBinding>();
 
 export function bindContentReadRuntime(runtime: WarpWorldline, binding: ContentReadBinding): void {
@@ -19,7 +20,8 @@ export async function captureContentReadBasis(runtime: WarpWorldline): Promise<C
 }
 
 export async function projectContent(runtime: WarpWorldline, owner: ContentOwner, basis: ContentReadBasis) {
-  return await new ContentReadProjection(owner).read(requireBinding(runtime).journal, basis);
+  const { journal, admission } = requireBinding(runtime);
+  return await new ContentReadProjection(owner, admission).read(journal, basis);
 }
 
 function requireBinding(runtime: WarpWorldline): ContentReadBinding {

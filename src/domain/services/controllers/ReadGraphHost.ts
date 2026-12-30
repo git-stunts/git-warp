@@ -8,6 +8,7 @@ import type WarpState from '../state/WarpState.ts';
 import type PropertyIndexReader from '../index/PropertyIndexReader.ts';
 import type { LogicalIndex } from '../index/logicalIndexHelpers.ts';
 import type { ProvenanceIndex } from '../provenance/ProvenanceIndex.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type Patch from '../../types/Patch.ts';
 import type { PropValue } from '../../types/PropValue.ts';
 
@@ -56,4 +57,6 @@ export type ProvenanceReadHost = FreshStateHost &
   PatchReadHost & {
     _provenanceDegraded: boolean;
     _provenanceIndex: ProvenanceIndex | null;
+    /** The host's owned-reference policy; a slice replay admits what its host admits (#1643). */
+    readonly _referenceAdmission: ReferenceAdmissionPolicy;
   };

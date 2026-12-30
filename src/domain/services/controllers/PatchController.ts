@@ -30,6 +30,7 @@ import {
 } from './PatchDiscovery.ts';
 import type AdjacencyMap from '../../capabilities/AdjacencyMap.ts';
 import VersionVector from '../../crdt/VersionVector.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type Patch from '../../types/Patch.ts';
 import type AssetStoragePort from '../../../ports/AssetStoragePort.ts';
 import type CommitMessageCodecPort from '../../../ports/CommitMessageCodecPort.ts';
@@ -70,6 +71,8 @@ type SetMaterializedState = (
 export interface PatchHost extends PatchDiscoveryHost {
   _allocationFloors: AllocationFloorStorePort | null;
   _dotRepairs: DotRepairStorePort | null;
+  /** The host's owned-reference policy, for the committed patch that the cached state takes (#1313). */
+  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   _writerId: string;
   _random: RandomPort;
   _versionVector: VersionVector;
@@ -297,10 +300,10 @@ export default class PatchController {
       let tickReceipt: TickReceipt | null = null;
       let diff: PatchDiff | null = null;
       if (h._auditService) {
-        const result = applyWithReceipt(h._cachedState, committed, sha);
+        const result = applyWithReceipt(h._cachedState, committed, sha, h._referenceAdmission);
         tickReceipt = result.receipt;
       } else {
-        const result = applyWithDiff(h._cachedState, committed, sha);
+        const result = applyWithDiff(h._cachedState, committed, sha, h._referenceAdmission);
         diff = result.diff;
       }
       const materializedFrontier = h._cachedFrontier === null || h._cachedFrontier === undefined

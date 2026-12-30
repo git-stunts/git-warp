@@ -1,5 +1,6 @@
 import ProvenancePayload from '../services/provenance/ProvenancePayload.ts';
 import WarpError from '../errors/WarpError.ts';
+import ReferenceAdmissionPolicy from '../services/ReferenceAdmissionPolicy.ts';
 import type WarpState from '../services/state/WarpState.ts';
 
 export type GitWarpSuffixTransformHologramFields = {
@@ -35,7 +36,7 @@ export default class GitWarpSuffixTransformHologram {
 
   /** Deterministically materializes the target frontier from the local basis. */
   materializeFrom(basis?: WarpState): WarpState {
-    return this.payload.replay(basis);
+    return this.payload.replay(basis, ReferenceAdmissionPolicy.CURRENT);
   }
 }
 

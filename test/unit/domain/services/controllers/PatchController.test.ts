@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import PatchController from '../../../../../src/domain/services/controllers/PatchController.ts';
 import { PatchDiscovery } from '../../../../../src/domain/services/controllers/PatchDiscovery.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
@@ -78,6 +79,7 @@ function createMockHost(overrides = {}) {
   const host = {
     _writerId: 'alice',
     _graphName: 'test-graph',
+    _referenceAdmission: ReferenceAdmissionPolicy.CURRENT,
     _persistence: createMockPersistence(),
     _cachedState: null,
     _stateDirty: false,
@@ -553,7 +555,7 @@ describe('PatchController', () => {
       const patch = committedPatch(1);
       await ctrl._onPatchCommitted('alice', { patch, sha: 'sha-1' });
 
-      expect(applyWithDiffMock).toHaveBeenCalledWith(state, patch, 'sha-1');
+      expect(applyWithDiffMock).toHaveBeenCalledWith(state, patch, 'sha-1', host['_referenceAdmission']);
       const setMat = (host['_setMaterializedState'] as any);
       expect(setMat).toHaveBeenCalledWith(state, {
         diff,
@@ -583,7 +585,7 @@ describe('PatchController', () => {
       const patch = committedPatch(1);
       await ctrl._onPatchCommitted('alice', { patch, sha: 'sha-1' });
 
-      expect(applyWithReceiptMock).toHaveBeenCalledWith(state, patch, 'sha-1');
+      expect(applyWithReceiptMock).toHaveBeenCalledWith(state, patch, 'sha-1', host['_referenceAdmission']);
       expect(auditService.commit).toHaveBeenCalledWith(receipt);
     });
 

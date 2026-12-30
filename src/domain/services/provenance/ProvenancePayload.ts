@@ -51,7 +51,8 @@ class ProvenancePayload {
    * (#819, F-8) refuses an initial state that holds an owned fact and each
    * patch that carries an owned attach while the gate is closed.
    */
-  replay(initialState?: WarpState, admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT): WarpState {
+  replay(initialState?: WarpState, injected?: ReferenceAdmissionPolicy): WarpState {
+    const admission = ReferenceAdmissionPolicy.orClosed(injected);
     if (initialState !== undefined) {
       admission.requireState(initialState.references);
     }

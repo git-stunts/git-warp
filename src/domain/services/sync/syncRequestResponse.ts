@@ -16,7 +16,7 @@ import { cloneFrontier, updateFrontier } from '../Frontier.ts';
 import { computeSyncDelta } from './syncDelta.ts';
 import { loadPatchRange, type DecodedPatch } from './syncPatchLoader.ts';
 import { readSyncIngressPatch } from './SyncIngressAdmission.ts';
-import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import {
   appendPatchForPage,
   estimateResponsePayloadBytes,
@@ -380,7 +380,7 @@ export async function processSyncRequest(
  * the refused patch.
  *
  * @param frontier - Current frontier mapping writer IDs to SHAs
- * @param admission - Owned-reference admission policy; the production policy by default
+ * @param admission - Owned-reference admission policy; the closed policy when absent
  * @returns New state, frontier, and count of applied patches
  * @throws {SchemaUnsupportedError} If a patch contains unsupported op types
  * @throws {GraphReferenceError} If owned-reference admission refuses a patch
@@ -396,7 +396,7 @@ export function applySyncResponse(
   response: SyncResponse,
   state: Parameters<typeof cloneState>[0],
   frontier: Map<string, string>,
-  admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT,
+  admission?: ReferenceAdmissionPolicy,
 ): ApplySyncResponseResult {
   // Clone state and frontier to avoid mutating inputs
   const newState = cloneState(state);

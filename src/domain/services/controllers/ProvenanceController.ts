@@ -81,7 +81,7 @@ export default class ProvenanceController {
     const sortedPatches = this._sortPatchesCausally(patchEntries);
 
     if (collectReceipts) {
-      const result = reducePatches(sortedPatches, undefined, { receipts: true });
+      const result = reducePatches(sortedPatches, undefined, { receipts: true, admission: host._referenceAdmission });
       return {
         state: result.state,
         patchCount: sortedPatches.length,
@@ -91,7 +91,7 @@ export default class ProvenanceController {
 
     const payload = new ProvenancePayload(sortedPatches);
     return {
-      state: payload.replay(),
+      state: payload.replay(undefined, host._referenceAdmission),
       patchCount: sortedPatches.length,
     };
   }

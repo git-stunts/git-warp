@@ -51,6 +51,7 @@ import GitMigrationProvenanceAdapter from './GitMigrationProvenanceAdapter.ts';
 import GitDotRepairStoreAdapter from './GitDotRepairStoreAdapter.ts';
 import SubstrateVersionGate from './SubstrateVersionGate.ts';
 import FrontierDerivationService from '../../domain/services/cone/recovery/FrontierDerivationService.ts';
+import ReferenceAdmissionPolicy from '../../domain/services/ReferenceAdmissionPolicy.ts';
 import HistoricalBasisResolver, {
   type HistoricalBasisCustody,
 } from '../../domain/services/cone/recovery/HistoricalBasisResolver.ts';
@@ -215,6 +216,7 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
     });
     const derivation = new FrontierDerivationService({
       lane: request.timelineName, store, feed,
+      admission: ReferenceAdmissionPolicy.CURRENT,
       anchorDerivation: async (id, stored) => await store.anchorDerivation(request.timelineName, id, stored),
     });
     const promoter = new GitConeDerivationPromoter({
@@ -246,7 +248,8 @@ export default class GitCasRepositoryAdapter implements RuntimeStorageProviderPo
       access: Pick<WarpAccessPort, 'authorizeRead'>,
       options?: Pick<HistoricalConeReadExecutorOptions, 'createId' | 'openContent'>,
     ): HistoricalConeReadExecutor => new HistoricalConeReadExecutor({
-      graph: lane, store, access, resolver: historicalBasis, ...optionalHistoricalReaderFields(options),
+      graph: lane, store, access, resolver: historicalBasis, admission: ReferenceAdmissionPolicy.CURRENT,
+      ...optionalHistoricalReaderFields(options),
     });
     return { historicalBasis, openHistoricalReader };
   }

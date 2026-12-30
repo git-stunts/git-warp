@@ -39,6 +39,9 @@ export default class ReferenceAdmissionPolicy {
   /** The production policy: the activation gate of `OWNED_REFERENCE_ADMISSION_OPEN`. */
   static readonly CURRENT: ReferenceAdmissionPolicy = new ReferenceAdmissionPolicy(OwnedReferenceActivation.CURRENT);
 
+  /** The policy that refuses every owned reference, whatever the production gate says. */
+  static readonly #CLOSED: ReferenceAdmissionPolicy = new ReferenceAdmissionPolicy(OwnedReferenceActivation.forState({ open: false }));
+
   private constructor(activation: OwnedReferenceActivation) {
     this.#activation = activation;
     Object.freeze(this);
@@ -50,6 +53,17 @@ export default class ReferenceAdmissionPolicy {
       throw new GraphReferenceError('A reference admission policy needs an owned-reference activation gate', 'E_GRAPH_REFERENCE_INVALID');
     }
     return new ReferenceAdmissionPolicy(activation);
+  }
+
+  /**
+   * The policy that a reduction entry runs under: `injected`, or the closed
+   * policy when its caller passed none (#1313). This is the only place that
+   * resolves an absent policy. It never answers the production policy, so a
+   * caller that forgets its host policy is refused after #821 opens the
+   * production gate; it does not admit by accident.
+   */
+  static orClosed(injected: ReferenceAdmissionPolicy | undefined): ReferenceAdmissionPolicy {
+    return injected ?? ReferenceAdmissionPolicy.#CLOSED;
   }
 
   get isOpen(): boolean {
