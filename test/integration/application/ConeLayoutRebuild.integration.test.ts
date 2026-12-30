@@ -2,12 +2,14 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
-import { GitStorage, ObserverIdentity, Optic, Purpose } from '../../../index.ts';
+import { GitStorage, ObserverIdentity, Optic, Purpose, WarpAccessDenied } from '../../../index.ts';
 import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
 import { resolveConeWrites, resolveWarpStorage } from '../../../src/application/WarpStorageRegistry.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
 import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalAddressResolver from '../../helpers/retained/OrdinalAddressResolver.ts';
+import PresenceSelectionReader from '../../helpers/retained/PresenceSelectionReader.ts';
+import OrdinalBitmapBlock from '../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import OrdinalGeometry from '../../../src/domain/retained/OrdinalGeometry.ts';
 import RetainedGraphManifest from '../../../src/domain/retained/RetainedGraphManifest.ts';
 import SelectionDirectoryBranch from '../../../src/domain/retained/SelectionDirectoryBranch.ts';
@@ -29,18 +31,18 @@ import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import { buildConeRetainedRef } from '../../../src/domain/utils/ConeRefLayout.ts';
 import { buildWriterRef } from '../../../src/domain/utils/RefLayout.ts';
+import ConeRecordCborCodec from '../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
+import { CborCodec } from '../../../src/infrastructure/codecs/CborCodec.ts';
 import GitConePatchFeedAdapter from '../../../src/infrastructure/adapters/GitConePatchFeedAdapter.ts';
 import GitConeRecordStoreAdapter, { CONE_TRIE_LAYOUT } from '../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
 import { composed, disposeWarpFixtures, git, GRAPH, open, repository, retained } from '../../helpers/WarpWriteFixture.ts';
+import { LAYOUT_7_MARKER, LAYOUT_8_MARKER, LAYOUT_9_MARKER } from '../../helpers/coneLayoutMarkers.ts';
 import { directoryRoots } from '../../helpers/selectionDirectoryFixtures.ts';
 import { appendChains, copyOf, disposeWriterChainSeeds, poolOf } from '../../helpers/WriterChainSeed.ts';
 
 const HEAD = ConeBasisHead.forLane(GRAPH);
 const ARCHIVE = `refs/warp-recovery/${GRAPH}/cone-head`;
 const RETAINED_ARCHIVE = `refs/warp-recovery/${GRAPH}/cone-retained`;
-const LAYOUT_7 = 'git-warp cone record trie\nlayout 7: 16-way route digits, buckets of 32 records; entity admission index; concurrent siblings; '
-  + 'ordinal liveness, adjacency and edge-label selection blocks of 1024 ordinals in chunks of 65536; no adjacency pages; '
-  + 'selection directories in content-defined leaves of 16 entries on average under a root\n';
 const INTERRUPTED = new Error('interrupted before publishing the rebuilt cone head');
 
 afterEach(async () => {
@@ -81,7 +83,7 @@ async function replaceLayoutMarker(path: string): Promise<string> {
   try {
     const { history } = resolveConeWrites(storage);
     const entries = git(path, ['ls-tree', HEAD.ref()]).split('\n').filter((entry) => !entry.endsWith('\tlayout'));
-    const marker = await history.writeBlob(LAYOUT_7);
+    const marker = await history.writeBlob(LAYOUT_7_MARKER);
     const legacyHead = await history.writeTree([...entries, `100644 blob ${marker}\tlayout`]);
     await history.updateRef(HEAD.ref(), legacyHead);
     return legacyHead;
@@ -102,7 +104,7 @@ function evidenceRefs(path: string): string[] {
 /** The published archive transaction, with `REHEARSAL` and `LANE` bound to its two arguments. */
 async function archiveTransaction(): Promise<string> {
   const operations = await readFile(new URL('../../../docs/operations/README.md', import.meta.url), 'utf8');
-  const block = /<!-- cone-layout-9-archive-head -->\n```bash\n([\s\S]+?)\n```/.exec(operations)?.[1];
+  const block = /<!-- cone-layout-10-archive-head -->\n```bash\n([\s\S]+?)\n```/.exec(operations)?.[1];
   if (block === undefined) {
     throw new Error('the operator instructions must provide the exact archive transaction');
   }
@@ -111,12 +113,12 @@ async function archiveTransaction(): Promise<string> {
 
 /** Execute the published transaction on this disposable copy. */
 async function archiveDerivedHead(path: string): Promise<void> {
-  execFileSync('bash', ['-c', await archiveTransaction(), 'cone-layout-9-archive-head', path, GRAPH], { cwd: path });
+  execFileSync('bash', ['-c', await archiveTransaction(), 'cone-layout-10-archive-head', path, GRAPH], { cwd: path });
 }
 
 /** Runs the published transaction and returns its exit status and its own output, without the script text. */
 async function attemptArchive(path: string): Promise<Readonly<{ status: number | null; stdout: string; stderr: string }>> {
-  const run = spawnSync('bash', ['-c', await archiveTransaction(), 'cone-layout-9-archive-head', path, GRAPH], {
+  const run = spawnSync('bash', ['-c', await archiveTransaction(), 'cone-layout-10-archive-head', path, GRAPH], {
     cwd: path, encoding: 'utf8',
   });
   return { status: run.status, stdout: run.stdout, stderr: run.stderr };
@@ -164,13 +166,13 @@ it('rebuilds an unsupported lane head from real writer history while keeping evi
   const retainedTarget = target(source, buildConeRetainedRef(GRAPH));
   expect(retainedTarget).toMatch(/^[0-9a-f]+$/);
   const legacyHead = await replaceLayoutMarker(source);
-  const legacyPin = new RetainedGraphManifest({ layout: LAYOUT_7, geometry: OrdinalGeometry.dotPages(), basis: seed.basis }).pin(seed.ordinal);
+  const legacyPin = new RetainedGraphManifest({ layout: LAYOUT_7_MARKER, geometry: OrdinalGeometry.dotPages(), basis: seed.basis }).pin(seed.ordinal);
   const sameLayoutPin = new RetainedGraphManifest({ layout: CONE_TRIE_LAYOUT, geometry: OrdinalGeometry.dotPages(), basis: seed.basis }).pin(seed.ordinal);
   const first = await copyOf(source);
   const second = await copyOf(source);
 
   await expect(withCone(first, advance)).rejects.toMatchObject({
-    code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { layout: LAYOUT_7, ref: HEAD.ref() },
+    code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { layout: LAYOUT_7_MARKER, ref: HEAD.ref() },
   });
   await archiveDerivedHead(first);
   await archiveDerivedHead(second);
@@ -493,7 +495,7 @@ it('recovers an epoch-bearing current-layout head without a witness blob through
   const refused = await attemptArchive(healthy);
   expect(refused.status).toBe(1);
   expect(refused.stdout).toBe('');
-  expect(refused.stderr).toBe(`Refusing to archive ${HEAD.ref()}: the head is not layout 6/7/8, pre-epoch layout 9, or layout 9 without a witness blob\n`);
+  expect(refused.stderr).toBe(`Refusing to archive ${HEAD.ref()}: the head is not layout 6/7/8/9, pre-epoch layout 10, or layout 10 without a witness blob\n`);
   expect(target(healthy, HEAD.ref())).toBe(healthyHead);
   expect(git(healthy, ['for-each-ref', 'refs/warp-recovery/'])).toBe('');
 }, 120_000);
@@ -511,7 +513,7 @@ async function replaceWithLayoutEight(path: string): Promise<string> {
     const families = git(path, ['ls-tree', `${HEAD.ref()}:records`]).split('\n');
     expect(families.some((entry) => entry.endsWith('\tp'))).toBe(true);
     const records = await history.writeTree(families.filter((entry) => !entry.endsWith('\tp')));
-    const marker = await history.writeBlob(CONE_TRIE_LAYOUT.replace('layout 9: ', 'layout 8: ').replace(/; ordered radix-4 edge posting lists[^\n]*/u, ''));
+    const marker = await history.writeBlob(LAYOUT_8_MARKER);
     const layoutEight = await history.writeTree([...kept, `100644 blob ${marker}\tlayout`, `040000 tree ${records}\trecords`]);
     await history.updateRef(HEAD.ref(), layoutEight);
     return layoutEight;
@@ -552,7 +554,7 @@ it('refuses a complete layout-8 head, which has no edge posting lists, and rebui
   expect((await recoveredObs.receipt).status).toBe('completed');
   await recoveredWarp.close();
 
-  // One rebuild from the writer chains gives the records that a layout-9 fold wrote, posting lists included.
+  // One rebuild from the writer chains gives the records that a layout-10 fold wrote, posting lists included.
   const rebuiltHead = target(source, HEAD.ref());
   expect(git(source, ['cat-file', 'blob', `${rebuiltHead}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
   expect(git(source, ['rev-parse', `${rebuiltHead}:records`])).toBe(currentRecords);
@@ -563,4 +565,97 @@ it('refuses a complete layout-8 head, which has no edge posting lists, and rebui
   expect(await Array.fromAsync(againObs)).toHaveLength(1);
   await againWarp.close();
   expect(target(source, HEAD.ref())).toBe(rebuiltHead);
+}, 120_000);
+
+const RECORD_CODEC = new ConeRecordCborCodec(new CborCodec());
+const PRESENCE_ROOTS: ReadonlySet<string> = new Set((['node', 'edge'] as const)
+  .flatMap((set) => directoryRoots({ index: SelectionIndex.content(), set })).map((address) => address.key().toString()));
+
+/** True for a record that only layout 10 writes: a presence block or a record of a shared presence directory. */
+function isPresenceEntry(path: string, entry: string): boolean {
+  const oid = entry.split('\t')[0]?.split(' ')[2] ?? '';
+  const record = RECORD_CODEC.decode(new Uint8Array(execFileSync('git', ['cat-file', 'blob', oid], { cwd: path })));
+  return record instanceof OrdinalBitmapBlock ? record.index.isPresence() : PRESENCE_ROOTS.has(record.key().toString());
+}
+
+/**
+ * Rewrites the lane head as layout 9 wrote it (#1437): the layout-9 marker
+ * with the admission epoch, the witness blob, and a records tree that has
+ * every record except the presence blocks and the shared presence directories.
+ */
+async function replaceWithLayoutNine(path: string): Promise<string> {
+  const storage = await GitStorage.open({ cwd: path });
+  try {
+    const { history } = resolveConeWrites(storage);
+    const kept = git(path, ['ls-tree', HEAD.ref()]).split('\n').filter((entry) => !entry.endsWith('\tlayout') && !entry.endsWith('\trecords'));
+    const families = git(path, ['ls-tree', `${HEAD.ref()}:records`]).split('\n');
+    const selection = git(path, ['ls-tree', `${HEAD.ref()}:records/s`]).split('\n');
+    const withoutPresence = selection.filter((entry) => !isPresenceEntry(path, entry));
+    // Node: two keys, byte content and a pair of directory roots; the edge has no property.
+    expect(selection.length - withoutPresence.length).toBeGreaterThanOrEqual(5);
+    const plane = await history.writeTree(withoutPresence);
+    const records = await history.writeTree([...families.filter((entry) => !entry.endsWith('\ts')), `040000 tree ${plane}\ts`]);
+    const marker = await history.writeBlob(LAYOUT_9_MARKER);
+    const layoutNine = await history.writeTree([...kept, `100644 blob ${marker}\tlayout`, `040000 tree ${records}\trecords`]);
+    await history.updateRef(HEAD.ref(), layoutNine);
+    return layoutNine;
+  } finally {
+    await storage.close();
+  }
+}
+
+it('refuses a complete layout-9 head, which has no presence blocks, and rebuilds the same records after an interrupted recovery (#1293)', async () => {
+  const source = await repository();
+  const warp = await open(source);
+  const alice = warp.as('alice');
+  const content = await alice.stage('hello', { mime: 'text/plain' });
+  assert(!(content instanceof WarpAccessDenied), 'expected staged content');
+  const written = retained(await alice.execute([
+    intent.node.add({ subject: 'source' }),
+    intent.node.add({ subject: 'target' }),
+    intent.edge.add({ from: 'source', to: 'target', label: 'links' }),
+    intent.property.set({ subject: 'source', key: 'title', value: 'one' }),
+    intent.node.attachContent({ subject: 'source', content }),
+  ]));
+  const coordinate = ObservationCoordinate.parse(written.coordinate.toString());
+  assert(coordinate !== null, 'expected a retained write coordinate');
+  await warp.close();
+  await withCone(source, async (lane) => { await lane.capture(); });
+  const currentRecords = git(source, ['rev-parse', `${HEAD.ref()}:records`]);
+  const layoutNine = await replaceWithLayoutNine(source);
+  expect(git(source, ['rev-parse', `${layoutNine}:records`])).not.toBe(currentRecords);
+  const evidence = evidenceRefs(source);
+  const writer = target(source, buildWriterRef(GRAPH, 'alice'));
+  const retainedTarget = target(source, buildConeRetainedRef(GRAPH));
+  const core = await resolveReceiptCore(source, coordinate);
+
+  await expect(withCone(source, advance)).rejects.toMatchObject({
+    code: 'E_CONE_LAYOUT_UNSUPPORTED', context: { ref: HEAD.ref(), layout: LAYOUT_9_MARKER },
+  });
+  expect(target(source, HEAD.ref())).toBe(layoutNine);
+
+  await archiveDerivedHead(source);
+  const publish = vi.spyOn(GitConeRecordStoreAdapter.prototype, 'publishBasis').mockRejectedValueOnce(INTERRUPTED);
+  try {
+    await expect(withCone(source, advance)).rejects.toBe(INTERRUPTED);
+  } finally {
+    publish.mockRestore();
+  }
+  expect(target(source, HEAD.ref())).toBe('');
+  expect(target(source, ARCHIVE)).toBe(layoutNine);
+
+  // The repeated fold gives the records that the uninterrupted layout-10 folds wrote, presence records included.
+  await withCone(source, async (lane, store) => {
+    const basis = await advance(lane);
+    const reader = new PresenceSelectionReader(store);
+    for (const index of [SelectionIndex.property('title'), SelectionIndex.content()]) {
+      expect((await reader.select(basis.root, 'node', index)).owners).toEqual(['source']);
+    }
+  });
+  expect(git(source, ['cat-file', 'blob', `${HEAD.ref()}:layout`])).toBe(CONE_TRIE_LAYOUT.trimEnd());
+  expect(git(source, ['rev-parse', `${HEAD.ref()}:records`])).toBe(currentRecords);
+  expect(evidenceRefs(source)).toEqual(evidence);
+  expect(target(source, buildWriterRef(GRAPH, 'alice'))).toBe(writer);
+  expect(target(source, RETAINED_ARCHIVE)).toBe(retainedTarget);
+  expect(await resolveReceiptCore(source, coordinate)).toEqual(core);
 }, 120_000);

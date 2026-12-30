@@ -1,7 +1,7 @@
 import PatchEntry from '../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../src/domain/crdt/Dot.ts';
 import { applyFast } from '../../src/domain/services/JoinReducer.ts';
-import { encodeEdgeKey, encodeLegacyEdgePropNode } from '../../src/domain/services/KeyCodec.ts';
+import { CONTENT_PROPERTY_KEY, encodeEdgeKey, encodeLegacyEdgePropNode } from '../../src/domain/services/KeyCodec.ts';
 import WarpState from '../../src/domain/services/state/WarpState.ts';
 import BlobValue from '../../src/domain/types/ops/BlobValue.ts';
 import EdgeAdd from '../../src/domain/types/ops/EdgeAdd.ts';
@@ -10,6 +10,7 @@ import EdgeRemove from '../../src/domain/types/ops/EdgeRemove.ts';
 import NodeAdd from '../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../src/domain/types/ops/NodePropSet.ts';
 import NodeRemove from '../../src/domain/types/ops/NodeRemove.ts';
+import PropertyClear from '../../src/domain/types/ops/PropertyClear.ts';
 import PropSet from '../../src/domain/types/ops/PropSet.ts';
 import type { PatchOp } from '../../src/domain/types/ops/unions.ts';
 import EntityAdmissionBoundary from '../../src/domain/types/EntityAdmissionBoundary.ts';
@@ -33,6 +34,8 @@ export type ConeHistoryShape = {
   readonly graph?: string;
   /** The counter each writer's first dot follows; 0 when omitted. A high base crosses chunk and segment bounds. */
   readonly counterBase?: number;
+  /** Also generate byte-content values, malformed ones included, and property clears (#1293). Off, the history of a seed is unchanged. */
+  readonly presence?: boolean;
 };
 
 /** A generated history: each writer's chain in order, plus the element universe. */
@@ -59,6 +62,10 @@ const LABELS = ['links', 'cites'];
 /** Probability that a generated patch also admits one entity (a NodeAdd plus its payload, with its boundary). */
 const ENTITY_CHANCE = 0.3;
 const KEYS = ['title', 'score'];
+/** Probability that an operation of a `presence` history is a content write or a clear. */
+const PRESENCE_CHANCE = 0.35;
+/** Values of `_content`: two handles, then values that name no byte content. */
+const CONTENT_VALUES = ['h-1', 'h-2', '', 'bad\0handle', null, 7];
 
 /**
  * Generates multi-writer histories the way independent clones produce them.
@@ -163,6 +170,9 @@ export default class ConeHistoryGenerator {
   }
 
   #op(writer: Writer): PatchOp {
+    if (this.#shape.presence === true && this.#rng.next() < PRESENCE_CHANCE) {
+      return this.#presenceOp();
+    }
     const kinds = ['nodeAdd', 'nodeAdd', 'nodeRemove', 'edgeAdd', 'edgeAdd', 'edgeRemove', 'nodeProp', 'nodeProp', 'edgeProp', 'blob'];
     const kind = this.#rng.pick(kinds);
     this.#opCounts.set(kind, (this.#opCounts.get(kind) ?? 0) + 1);
@@ -184,6 +194,21 @@ export default class ConeHistoryGenerator {
       return this.#edgeProp();
     }
     return new BlobValue(this.#node(), 'b'.repeat(40));
+  }
+
+  /** A clear of one node register, or a `_content` write on a node or an edge. */
+  #presenceOp(): PatchOp {
+    const kind = this.#rng.pick(['clear', 'nodeContent', 'edgeContent']);
+    this.#opCounts.set(kind, (this.#opCounts.get(kind) ?? 0) + 1);
+    if (kind === 'clear') {
+      return new PropertyClear(this.#node(), this.#rng.pick([...KEYS, CONTENT_PROPERTY_KEY]));
+    }
+    const value = CONTENT_VALUES[this.#rng.nextInt(0, CONTENT_VALUES.length)] ?? null;
+    if (kind === 'nodeContent') {
+      return new NodePropSet(this.#node(), CONTENT_PROPERTY_KEY, value);
+    }
+    const [from, to, label] = this.#edge();
+    return new EdgePropSet({ from, to, label, key: CONTENT_PROPERTY_KEY, value });
   }
 
   #edgeOp(writer: Writer, kind: string): PatchOp {

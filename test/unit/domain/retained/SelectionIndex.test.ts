@@ -58,6 +58,33 @@ describe('SelectionIndex (#816 S2)', () => {
     expect(() => SelectionIndex.label(untyped<string>('7'))).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
   });
 
+  it('names the presence indexes, which hold both kinds and share one directory for each OR-Set (#1293)', () => {
+    const title = SelectionIndex.property('title');
+    expect(title.parts()).toEqual(['property', 'title']);
+    expect(SelectionIndex.content().parts()).toEqual(['content']);
+    expect(SelectionIndex.content().equals(SelectionIndex.property('_content'))).toBe(false);
+    expect([title, SelectionIndex.content()].map((index) => [index.isPresence(), index.holds('node'), index.holds('edge')]))
+      .toEqual([[true, true, true], [true, true, true]]);
+    expect([LIVENESS_INDEX, out, SelectionIndex.label('x')].some((index) => index.isPresence())).toBe(false);
+    const roots = (index: SelectionIndex, set: 'node' | 'edge'): string[] => directoryRoots({ index, set }).map((address) => address.key().toString());
+    expect(roots(title, 'node')).toEqual(roots(SelectionIndex.content(), 'node'));
+    expect(roots(title, 'node')).toEqual(roots(SelectionIndex.property('score'), 'node'));
+    expect(roots(title, 'node')).not.toEqual(roots(title, 'edge'));
+    expect(roots(title, 'edge')).not.toEqual(roots(SelectionIndex.label('title'), 'edge'));
+    // The blocks stay separate: each key routes to its own record.
+    const keys = [title, SelectionIndex.property('score'), SelectionIndex.property('_content'), SelectionIndex.content()]
+      .map((index) => OrdinalBitmapBlock.emptyOfOrdinal(index, edge(3), V1).key().toString());
+    expect(new Set(keys).size).toBe(4);
+  });
+
+  it('refuses a property index without a key, and an edge key as the subject of a presence index', () => {
+    expect(() => SelectionIndex.property('')).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    expect(() => SelectionIndex.property(untyped<string>('7'))).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    for (const index of [SelectionIndex.property('title'), SelectionIndex.content()]) {
+      expect(() => index.selects(encodeEdgeKey('a', 'b', 'x'))).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    }
+  });
+
   it('routes adjacency block and directory keys on the index parts', () => {
     const block = OrdinalBitmapBlock.emptyOfOrdinal(out, edge(3), V1);
     expect(block.key().route).toBe(RouteKey.fromElement(['block', 'out', 'a', 'edge', 'w1', '0', '0', '0'].join('\u0000')).toHex());

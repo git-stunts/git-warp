@@ -21,6 +21,7 @@ import EdgeRemove from '../../../../src/domain/types/ops/EdgeRemove.ts';
 import NodeAdd from '../../../../src/domain/types/ops/NodeAdd.ts';
 import { compareStrings } from '../../../../src/domain/utils/StringComparison.ts';
 import GitConeRecordStoreAdapter, { CONE_TRIE_LAYOUT } from '../../../../src/infrastructure/adapters/GitConeRecordStoreAdapter.ts';
+import { LAYOUT_8_MARKER } from '../../../helpers/coneLayoutMarkers.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import { CborCodec, MAX_CBOR_DECODE_BYTES } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import MemoryConeFeed from '../../../helpers/MemoryConeFeed.ts';
@@ -186,7 +187,7 @@ describe('GitConeRecordStoreAdapter edge posting records (#1437)', () => {
     const lane = ConeLaneBasis.ofLane({ store, feed, lane: LANE });
     const current = await advance(lane);
     const entries = (await plumbing.execute({ args: ['ls-tree', HEAD.ref()] })).trim().split('\n').filter((entry) => !entry.endsWith('\tlayout') && !entry.endsWith('\trecords'));
-    const layoutEight = await history.writeBlob(CONE_TRIE_LAYOUT.replace('layout 9: ', 'layout 8: ').replace(/; ordered radix-4 edge posting lists[^\n]*/u, ''));
+    const layoutEight = await history.writeBlob(LAYOUT_8_MARKER);
     // A layout-8 records tree is the same tree without the `p` directory.
     const families = (await plumbing.execute({ args: ['ls-tree', current.root.revision()] })).trim().split('\n').filter((entry) => !entry.endsWith('\tp'));
     const records = await history.writeTree(families);

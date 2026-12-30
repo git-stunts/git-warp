@@ -4,7 +4,7 @@ import OrdinalChunk from './OrdinalChunk.ts';
 /** Constructor fields of a selection directory entry. */
 export type SelectionDirectoryEntryFields = {
   readonly chunk: OrdinalChunk;
-  /** Bit `b` is set when block `b` of the chunk has a live member. */
+  /** Bit `b` is set when block `b` of the chunk has a live member; in a presence directory, when any presence index stores a record at that position. */
   readonly liveBlocks: bigint;
 };
 
@@ -13,6 +13,11 @@ export type SelectionDirectoryEntryFields = {
  * a 64-bit mask of its blocks that have a live member. A reader opens only
  * the blocks the mask names. The chunk is listed once it has a dot with an
  * owner (E1); its mask can be zero when every dot of it is removed.
+ *
+ * The presence directory (#1293) is shared by every property key and by byte
+ * content. There a bit says that at least one of those indexes stores a
+ * block record at the position, with or without members, and it is never
+ * cleared. A probe for one key can miss where another key has a block.
  */
 export default class SelectionDirectoryEntry {
   readonly chunk: OrdinalChunk;

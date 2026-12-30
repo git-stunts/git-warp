@@ -20,6 +20,8 @@ const INDEX_WIRE = z.union([
   z.tuple([z.literal('live')]),
   z.tuple([z.enum(['out', 'in']), z.string()]),
   z.tuple([z.literal('label'), z.string()]),
+  z.tuple([z.literal('property'), z.string()]),
+  z.tuple([z.literal('content')]),
 ]);
 const BLOCK_WIRE = z.object({
   kind: z.literal('selection-block'), index: INDEX_WIRE, set: z.enum(['node', 'edge']), writer: z.string(),
@@ -187,8 +189,11 @@ function maskOf(bytes: Uint8Array): bigint {
 
 /** The selection index a wire tuple names. */
 function indexOf(wire: z.infer<typeof INDEX_WIRE>): SelectionIndex {
-  if (wire[0] === 'live') {
-    return SelectionIndex.liveness();
+  if (wire.length === 1) {
+    return wire[0] === 'live' ? SelectionIndex.liveness() : SelectionIndex.content();
+  }
+  if (wire[0] === 'property') {
+    return SelectionIndex.property(wire[1]);
   }
   return wire[0] === 'label' ? SelectionIndex.label(wire[1]) : SelectionIndex.adjacency(wire[0], wire[1]);
 }

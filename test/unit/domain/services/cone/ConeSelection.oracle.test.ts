@@ -94,11 +94,11 @@ function firstPerWriter(dots: ReadonlySet<string>): ReadonlySet<string> {
   return new Set([...first.values()].map((dot) => Dot.encode(dot)));
 }
 
-/** The members of every stored edge index block, by index. */
+/** The members of every stored adjacency and label block, by index. The presence oracle checks the property and content blocks (#1293). */
 function edgeIndexMembers(selection: readonly ConeRecord[]): Map<string, string[]> {
   const indexes = new Map<string, string[]>();
   for (const record of selection) {
-    if (record instanceof OrdinalBitmapBlock && !record.index.equals(LIVENESS_INDEX)) {
+    if (record instanceof OrdinalBitmapBlock && !record.index.equals(LIVENESS_INDEX) && !record.index.isPresence()) {
       const members = record.ordinals().map((ordinal) => `edge/${Dot.encode(ordinal.dot())}`);
       indexes.set(record.index.toString(), [...(indexes.get(record.index.toString()) ?? []), ...members]);
     }
