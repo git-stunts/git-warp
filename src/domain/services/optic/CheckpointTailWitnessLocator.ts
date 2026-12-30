@@ -5,6 +5,8 @@ import CheckpointShardFactReader, {
   type CheckpointShardNeighborhoodPage,
 } from './CheckpointShardFactReader.ts';
 import { readCheckpointNodeProperty } from './CheckpointNodePropertyWitness.ts';
+import CheckpointTailEndpointLiveness from './CheckpointTailEndpointLiveness.ts';
+import CheckpointTailHiddenEdges from './CheckpointTailHiddenEdges.ts';
 import CheckpointTailFactReducer from './CheckpointTailFactReducer.ts';
 import CheckpointTailReadFailure from './CheckpointTailReadFailure.ts';
 import CheckpointTailReadIdentityBuilder from './CheckpointTailReadIdentityBuilder.ts';
@@ -36,6 +38,8 @@ type WitnessedNeighborhoodPage = TraversalNeighborhoodReadResult & {
 type TraversalReadContext = {
   readonly basis: CheckpointTailIndexBasis;
   readonly tailByNode: ReadonlyMap<string, TailWitnessScan>;
+  readonly nodeTail: TailWitnessScan;
+  readonly hiddenEdges: CheckpointTailHiddenEdges;
 };
 
 type TailWitnessScanDraft = {
@@ -45,7 +49,11 @@ type TailWitnessScanDraft = {
 
 type NeighborhoodReadSupport = {
   readonly basis: CheckpointTailIndexBasis;
+  /** The tail patches that change an edge of the node. */
   readonly tail: TailWitnessScan;
+  /** The tail patches that add a node or remove a node dot. */
+  readonly nodeTail: TailWitnessScan;
+  readonly hiddenEdges: CheckpointTailHiddenEdges;
 };
 
 type AddTraversalTailEntryOptions = {
@@ -68,6 +76,7 @@ export default class CheckpointTailWitnessLocator {
   private readonly _factReducer: CheckpointTailFactReducer;
   private readonly _readIdentityBuilder: CheckpointTailReadIdentityBuilder;
   private readonly _tailScan: CheckpointTailWitnessScan;
+  private readonly _endpointLiveness: CheckpointTailEndpointLiveness;
 
   constructor(options: {
     readonly source: CheckpointTailOpticSource;
@@ -80,6 +89,9 @@ export default class CheckpointTailWitnessLocator {
       cache: options.cacheBasis ?? false,
     });
     this._shardReader = new CheckpointShardFactReader({ source: options.source });
+    this._endpointLiveness = new CheckpointTailEndpointLiveness({
+      graphName: options.source.graphName, shardReader: this._shardReader,
+    });
     this._factReducer = new CheckpointTailFactReducer({ graphName: options.source.graphName });
     this._readIdentityBuilder = new CheckpointTailReadIdentityBuilder({
       worldline: options.source.graphName,
@@ -245,13 +257,14 @@ export default class CheckpointTailWitnessLocator {
   ): Promise<WitnessedNeighborhoodPage> {
     const direction = normalizeDirection(options.direction);
     const labels = normalizeLabels(options.labels ?? []);
-    const { basis, tail } = await this._neighborhoodReadSupport({
+    const { basis, tail, nodeTail, hiddenEdges } = await this._neighborhoodReadSupport({
       direction,
       labels,
       nodeId,
       traversal,
     });
     this._factReducer.assertNeighborhoodTailStable(tail.entries);
+    await hiddenEdges.requireNoneShown(nodeId, { direction, labels });
     const page = await this._shardReader.readNeighborhood(basis, {
       nodeId,
       direction,
@@ -262,8 +275,26 @@ export default class CheckpointTailWitnessLocator {
     return witnessedNeighborhoodPage({
       basis, direction, labels, nodeId,
       readIdentityBuilder: this._readIdentityBuilder,
-      tail, page,
+      page: await this._withEndpointEvidence({ basis, nodeId, page, nodeTail, hiddenEdges }),
+      tail: nodeTail,
     });
+  }
+
+  /** The page with the evidence that the tail left its endpoints live and shows no hidden edge. */
+  private async _withEndpointEvidence({ basis, nodeId, page, nodeTail, hiddenEdges }: Readonly<{
+    basis: CheckpointTailIndexBasis;
+    nodeId: string;
+    page: CheckpointShardNeighborhoodPage;
+    nodeTail: TailWitnessScan;
+    hiddenEdges: CheckpointTailHiddenEdges;
+  }>): Promise<CheckpointShardNeighborhoodPage> {
+    const shards = await this._endpointLiveness.requireLive({
+      basis, endpoints: pageEndpoints(nodeId, page), tail: nodeTail,
+    });
+    return {
+      ...page,
+      checkpointIndexShards: mergedShards(page.checkpointIndexShards, [...shards, ...hiddenEdges.shards]),
+    };
   }
 
   private async _neighborhoodReadSupport(options: {
@@ -276,11 +307,29 @@ export default class CheckpointTailWitnessLocator {
       return {
         basis: options.traversal.basis,
         tail: options.traversal.tailByNode.get(options.nodeId) ?? EMPTY_TAIL_WITNESS_SCAN,
+        nodeTail: options.traversal.nodeTail,
+        hiddenEdges: options.traversal.hiddenEdges,
       };
     }
     const basis = await this._basisLoader.load();
-    const tail = await this._scanTailForNeighborhood(basis, options);
-    return { basis, tail };
+    const scanned = await this._scanTailForNeighborhood(basis, options);
+    return {
+      basis,
+      tail: selectEntries(scanned, (entry) => this._factReducer.includesNeighborhood(entry, options)),
+      ...await this._nodeChanges(basis, scanned),
+    };
+  }
+
+  /** What the tail does to nodes, with the hidden edges that its node adds can show. */
+  private async _nodeChanges(
+    basis: CheckpointTailIndexBasis,
+    scanned: TailWitnessScan,
+  ): Promise<Pick<NeighborhoodReadSupport, 'nodeTail' | 'hiddenEdges'>> {
+    const nodeTail = selectEntries(scanned, (entry) => this._factReducer.includesNodeMembership(entry));
+    const hiddenEdges = await CheckpointTailHiddenEdges.read({
+      graphName: this._graphName, basis, shardReader: this._shardReader, tail: nodeTail,
+    });
+    return { nodeTail, hiddenEdges };
   }
 
   private async _readTraversalResult(
@@ -311,6 +360,7 @@ export default class CheckpointTailWitnessLocator {
     return Object.freeze({
       basis,
       tailByNode: indexTraversalNeighborhoodTail(tail, this._factReducer, options),
+      ...await this._nodeChanges(basis, tail),
     });
   }
 
@@ -345,9 +395,33 @@ export default class CheckpointTailWitnessLocator {
   ): Promise<TailWitnessScan> {
     return await this._tailScan.collect({
       basis,
-      includeEntry: (entry) => this._factReducer.includesNeighborhood(entry, options),
+      includeEntry: (entry) => this._factReducer.includesNeighborhood(entry, options)
+        || this._factReducer.includesNodeMembership(entry),
     });
   }
+}
+
+/** The nodes that the edges of a page join. */
+function pageEndpoints(nodeId: string, page: CheckpointShardNeighborhoodPage): ReadonlySet<string> {
+  return new Set(page.edges.flatMap((edge) => [nodeId, edge.neighborId]));
+}
+
+function selectEntries(
+  scan: TailWitnessScan,
+  include: (entry: TailWitnessScan['entries'][number]) => boolean,
+): TailWitnessScan {
+  const pairs = scan.entries.map((_, index) => requireTailWitnessPair(scan, index)).filter(({ entry }) => include(entry));
+  return Object.freeze({
+    entries: Object.freeze(pairs.map(({ entry }) => entry)),
+    witnesses: Object.freeze(pairs.map(({ witness }) => witness)),
+  });
+}
+
+function mergedShards(
+  page: readonly ReadIdentityIndexShard[],
+  endpoints: readonly ReadIdentityIndexShard[],
+): readonly ReadIdentityIndexShard[] {
+  return Object.freeze([...new Map([...page, ...endpoints].map((shard) => [shard.path, shard])).values()]);
 }
 
 function indexTraversalNeighborhoodTail(

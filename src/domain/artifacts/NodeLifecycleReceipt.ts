@@ -28,6 +28,10 @@ import TombstonedDotLimits from './TombstonedDotLimits.ts';
  * it. A receipt of an earlier schema has null, which means "not known" and
  * never "no tombstones".
  *
+ * `hiddenEdgeShardCount` counts the HiddenEdgeShards of the root (#1663). It is
+ * null for a receipt that was written without it, which means "not known" and
+ * never "no hidden edges".
+ *
  * `schemaVersion` is the schema the receipt was written under: the current
  * one for a receipt this runtime builds, or a schema it still reads for a
  * decoded one.
@@ -37,21 +41,27 @@ export class NodeLifecycleReceipt extends IndexShard {
   readonly shardCount: number;
   readonly floatingTombstones: readonly string[];
   readonly tombstonedDotLimits: TombstonedDotLimits | null;
+  readonly hiddenEdgeShardCount: number | null;
 
   constructor({
     schemaVersion = NODE_LIFECYCLE_SHARD_SCHEMA_VERSION, nodeCount, shardCount, floatingTombstones, tombstonedDotLimits,
+    hiddenEdgeShardCount,
   }: {
     schemaVersion?: number;
     nodeCount: number;
     shardCount: number;
     floatingTombstones: readonly string[];
     tombstonedDotLimits: TombstonedDotLimits | null;
+    hiddenEdgeShardCount: number | null;
   }) {
     super({ shardKey: 'receipt', schemaVersion: requireReadableSchemaVersion(schemaVersion) });
     this.nodeCount = requireShardCount(nodeCount, 'Node lifecycle receipt nodeCount');
     this.shardCount = requireShardCount(shardCount, 'Node lifecycle receipt shardCount');
     this.floatingTombstones = requireAscendingDots(floatingTombstones);
     this.tombstonedDotLimits = requireLimits(tombstonedDotLimits, schemaVersion);
+    this.hiddenEdgeShardCount = hiddenEdgeShardCount === null
+      ? null
+      : requireShardCount(hiddenEdgeShardCount, 'Node lifecycle receipt hiddenEdgeShardCount');
     Object.freeze(this);
   }
 }

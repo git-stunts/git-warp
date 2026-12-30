@@ -17,7 +17,9 @@
  *   { schemaVersion: 2, entries: [[nodeId, [birth, clear, [], [[key, event]...]]]...] }
  * where each event is [lamport, writerId, patchSha, opIndex], birth and
  * clear are null when absent, and each dot is an encoded dot. The schema-4
- * receipt also has `tombstonedDotLimits`, one encoded dot for each writer.
+ * receipt also has `tombstonedDotLimits`, one encoded dot for each writer, and
+ * `hiddenEdgeShardCount` (see HiddenEdgeShardReader). An unreleased build wrote
+ * schema 4 without that count: its receipt does not know the hidden edges.
  *
  * @module domain/services/index/NodeLifecycleShardReader
  */
@@ -31,13 +33,16 @@ import {
   READABLE_NODE_LIFECYCLE_SCHEMA_VERSIONS,
 } from '../../artifacts/NodeLifecycleShard.ts';
 import TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
-import IndexError from '../../errors/IndexError.ts';
-import WarpError from '../../errors/WarpError.ts';
 import type CodecValue from '../../types/codec/CodecValue.ts';
 import { EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
 import { readCheckpointEventId } from '../state/CheckpointEventIdBoundary.ts';
 import computeShardKey from '../../utils/shardKey.ts';
+import { isHiddenEdgeShardPath } from './HiddenEdgeShardReader.ts';
+import {
+  isCodecRecord, malformed, requireArray, requireNumber, requireString, requireTuple, validated,
+  type CodecRecord,
+} from './LifecycleShardFields.ts';
 
 /** Bundle member that marks an index root as carrying node lifecycle records. */
 export const NODE_LIFECYCLE_RECEIPT_PATH = 'life_receipt.cbor';
@@ -45,15 +50,14 @@ export const NODE_LIFECYCLE_RECEIPT_PATH = 'life_receipt.cbor';
 const NODE_LIFECYCLE_PATH_PREFIX = 'life_';
 const NODE_LIFECYCLE_SHARD_PATH = /^life_[0-9a-f]{2}\.cbor$/u;
 const ENVELOPE_KEYS = 'entries,schemaVersion';
-const RECEIPT_KEYS = 'floatingTombstones,nodeCount,schemaVersion,shardCount,tombstonedDotLimits';
+const RECEIPT_KEYS = 'floatingTombstones,hiddenEdgeShardCount,nodeCount,schemaVersion,shardCount,tombstonedDotLimits';
+const RECEIPT_KEYS_WITHOUT_HIDDEN_EDGES = 'floatingTombstones,nodeCount,schemaVersion,shardCount,tombstonedDotLimits';
 const RECEIPT_KEYS_WITHOUT_DOT_LIMITS = 'floatingTombstones,nodeCount,schemaVersion,shardCount';
 const PAIR_FIELDS = 2;
 const RECORD_FIELDS = 6;
 const RECORD_FIELDS_WITHOUT_LIVE_DOTS = 5;
 const RECORD_FIELDS_WITHOUT_TOMBSTONED_DOTS = 4;
 const EVENT_FIELDS = 4;
-
-type CodecRecord = { readonly [key: string]: CodecValue };
 
 /** Bundle member path of the lifecycle shard for one shard key. */
 export function nodeLifecycleShardPathForKey(shardKey: string): string {
@@ -106,26 +110,31 @@ export function decodeNodeLifecycleReceipt(
   }
   const schemaVersion = requireReadableSchemaVersion(decoded['schemaVersion'], path, 'receipt');
   const hasLimits = schemaVersion === NODE_LIFECYCLE_SHARD_SCHEMA_VERSION;
-  requireReceiptKeys(decoded, hasLimits ? RECEIPT_KEYS : RECEIPT_KEYS_WITHOUT_DOT_LIMITS);
+  requireReceiptKeys(decoded, hasLimits ? [RECEIPT_KEYS, RECEIPT_KEYS_WITHOUT_HIDDEN_EDGES] : [RECEIPT_KEYS_WITHOUT_DOT_LIMITS]);
   const receipt = validated(path, () => new NodeLifecycleReceipt({
     schemaVersion,
     nodeCount: requireNumber(decoded['nodeCount'], path),
     shardCount: requireNumber(decoded['shardCount'], path),
     floatingTombstones: requireDots(decoded['floatingTombstones'], path),
     tombstonedDotLimits: hasLimits ? new TombstonedDotLimits(requireDots(decoded['tombstonedDotLimits'], path)) : null,
+    hiddenEdgeShardCount: Object.hasOwn(decoded, 'hiddenEdgeShardCount') ? requireNumber(decoded['hiddenEdgeShardCount'], path) : null,
   }));
-  const present = memberPaths.filter(isNodeLifecycleShardPath).length;
-  if (present !== receipt.shardCount) {
-    throw malformed(
-      path,
-      `receipt records ${String(receipt.shardCount)} lifecycle shards, root carries ${String(present)}`,
-    );
-  }
+  requireMembers(memberPaths.filter(isNodeLifecycleShardPath), receipt.shardCount, 'lifecycle');
+  requireMembers(memberPaths.filter(isHiddenEdgeShardPath), receipt.hiddenEdgeShardCount ?? 0, 'hidden edge');
   return receipt;
 }
 
-function requireReceiptKeys(decoded: CodecRecord, keys: string): void {
-  if (Object.keys(decoded).sort().join(',') !== keys) {
+function requireMembers(members: readonly string[], count: number, family: string): void {
+  if (members.length !== count) {
+    throw malformed(
+      NODE_LIFECYCLE_RECEIPT_PATH,
+      `receipt records ${String(count)} ${family} shards, root carries ${String(members.length)}`,
+    );
+  }
+}
+
+function requireReceiptKeys(decoded: CodecRecord, accepted: readonly string[]): void {
+  if (!accepted.includes(Object.keys(decoded).sort().join(','))) {
     throw malformed(NODE_LIFECYCLE_RECEIPT_PATH, 'invalid receipt envelope');
   }
 }
@@ -229,64 +238,4 @@ function decodeEvent(value: CodecValue | undefined, path: string): EventId {
     requireString(patchSha, path),
     requireNumber(opIndex, path),
   ));
-}
-
-function requireTuple(value: CodecValue | undefined, length: number, path: string): readonly CodecValue[] {
-  const tuple = requireArray(value, path);
-  if (tuple.length !== length) {
-    throw malformed(path, `expected ${String(length)} fields`);
-  }
-  return tuple;
-}
-
-function requireArray(value: CodecValue | undefined, path: string): readonly CodecValue[] {
-  if (!isCodecArray(value)) {
-    throw malformed(path, 'expected an array');
-  }
-  return value;
-}
-
-function requireString(value: CodecValue | undefined, path: string): string {
-  if (typeof value !== 'string') {
-    throw malformed(path, 'expected a string');
-  }
-  return value;
-}
-
-function requireNumber(value: CodecValue | undefined, path: string): number {
-  if (typeof value !== 'number') {
-    throw malformed(path, 'expected a number');
-  }
-  return value;
-}
-
-/** Runs a validating constructor and reports its refusal as a malformed shard. */
-function validated<T>(path: string, construct: () => T): T {
-  try {
-    return construct();
-  } catch (error) {
-    if (error instanceof WarpError && !(error instanceof IndexError)) {
-      throw malformed(path, error.message);
-    }
-    throw error;
-  }
-}
-
-function isCodecArray(value: CodecValue | undefined): value is readonly CodecValue[] {
-  return Array.isArray(value);
-}
-
-function isCodecRecord(value: CodecValue): value is CodecRecord {
-  if (value === null || typeof value !== 'object' || isCodecArray(value)) {
-    return false;
-  }
-  const prototype = Reflect.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function malformed(path: string, reason: string): IndexError {
-  return new IndexError(`NodeLifecycleShardReader: invalid shard '${path}' (${reason})`, {
-    code: 'E_INDEX_SHARD_MALFORMED',
-    context: { path, reason },
-  });
 }

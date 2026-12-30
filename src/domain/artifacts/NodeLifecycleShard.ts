@@ -5,7 +5,8 @@ import { NodeLifecycleRecord } from './NodeLifecycleRecord.ts';
 /**
  * The node lifecycle shard and receipt schema that this runtime writes. Its
  * records carry the tombstoned dots that the node's entry holds (#1119) and
- * the dots that keep the node live (#1648), and its receipt carries the tombstoned dot limits of each writer (#1648).
+ * the dots that keep the node live (#1648). Its receipt carries the tombstoned
+ * dot limits of each writer (#1648) and the count of the hidden edge shards (#1663).
  */
 export const NODE_LIFECYCLE_SHARD_SCHEMA_VERSION = 4;
 

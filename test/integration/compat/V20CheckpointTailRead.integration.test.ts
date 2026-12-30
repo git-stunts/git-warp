@@ -33,13 +33,18 @@ function v20(args: readonly string[]): object {
   return JSON.parse(execFileSync(process.execPath, [join(FIXTURE, 'V20Reader.mjs'), ...args], { cwd: FIXTURE, encoding: 'utf8' }));
 }
 
-/** v20 checkpoints two nodes, then adds one and removes one as tail. */
-async function v20Repository(): Promise<string> {
+async function emptyRepository(): Promise<string> {
   const at = await mkdtemp(join(tmpdir(), 'warp-v20-tail-'));
   directories.push(at);
   git(at, ['init', '--quiet']);
   git(at, ['config', 'user.name', 'v20 witness']);
   git(at, ['config', 'user.email', 'v20@example.invalid']);
+  return at;
+}
+
+/** v20 checkpoints two nodes, then adds one and removes one as tail. */
+async function v20Repository(): Promise<string> {
+  const at = await emptyRepository();
   expect(v20(['write', at, 'alice', 'keep', 'kept'])).toEqual({ outcome: 'derived' });
   expect(v20(['write', at, 'alice', 'gone', 'lost'])).toEqual({ outcome: 'derived' });
   expect(v20(['repair', at])).toEqual({ repaired: true });
@@ -102,5 +107,31 @@ describe('a repository that v20.0.0 checkpointed and then extended (#1648)', () 
       await (await host.createPatch()).addNode('gone').addNode('new').removeNode('late').commit();
     }, LANE);
     expect(await reads(at, ['keep', 'gone', 'new'])).toMatchObject({ keep: live('kept'), gone: { alive: true }, new: { alive: true } });
+  });
+
+  it('hides an edge of a removed node that v20 still listed (#1663)', { timeout: 180_000 }, async () => {
+    const at = await v20Repository();
+    expect(v20(['edge', at, 'alice', 'keep', 'late'])).toEqual({ outcome: 'derived' });
+    expect(v20(['repair', at])).toEqual({ repaired: true });
+    expect(v20(['remove', at, 'alice', 'late'])).toEqual({ outcome: 'derived' });
+    // This is the wrong answer of v20: its own repair, which reads every patch, hides the edge.
+    expect(v20(['neighbors', at, 'keep'])).toEqual({ status: 'completed', reason: null, values: ['late'] });
+    expect(v20(['repair', at])).toEqual({ repaired: true });
+    expect(v20(['neighbors', at, 'keep'])).toEqual({ status: 'completed', reason: null, values: [] });
+  });
+
+  it('shows an edge of a node that came back, which v20 missed (#1663)', { timeout: 180_000 }, async () => {
+    const at = await emptyRepository();
+    for (const node of ['keep', 'late']) {
+      expect(v20(['write', at, 'alice', node, 'first'])).toEqual({ outcome: 'derived' });
+    }
+    expect(v20(['edge', at, 'alice', 'keep', 'late'])).toEqual({ outcome: 'derived' });
+    expect(v20(['remove', at, 'alice', 'late'])).toEqual({ outcome: 'derived' });
+    expect(v20(['repair', at])).toEqual({ repaired: true });
+    expect(v20(['write', at, 'alice', 'late', 'back'])).toEqual({ outcome: 'derived' });
+    // This is the wrong answer of v20: its own repair, which reads every patch, shows the edge.
+    expect(v20(['neighbors', at, 'keep'])).toEqual({ status: 'completed', reason: null, values: [] });
+    expect(v20(['repair', at])).toEqual({ repaired: true });
+    expect(v20(['neighbors', at, 'keep'])).toEqual({ status: 'completed', reason: null, values: ['late'] });
   });
 });

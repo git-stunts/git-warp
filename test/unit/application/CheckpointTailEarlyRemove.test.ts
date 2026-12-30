@@ -28,12 +28,7 @@ import type WarpState from '../../../src/domain/services/state/WarpState.ts';
 import Patch from '../../../src/domain/types/Patch.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
-import GitCheckpointRebuild from '../../../src/infrastructure/adapters/GitCheckpointRebuild.ts';
-import GitBasisRefPublication from '../../../src/infrastructure/adapters/GitBasisRefPublication.ts';
-import GitCasRepositoryAdapter from '../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
-import { openDefaultGitPlumbing } from '../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
-import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
-import { getDefaultRuntimeHostNodePorts } from '../../../src/application/RuntimeHostNodeDefaults.ts';
+import { rebuildCheckpoint } from '../../helpers/GitCheckpointRebuildFixture.ts';
 import {
   appendJournalPatch,
   inGitRepo,
@@ -65,24 +60,6 @@ const zedAddsOthers = new Patch({
   writer: 'zed', lamport: 3, context: {},
   ops: [new NodeAdd('n2', new Dot('zed', 1)), new NodeAdd('n3', new Dot('zed', 2))],
 });
-
-/** Makes the checkpoint as the bounded-basis repair does. */
-async function rebuildCheckpoint(cwd: string, tips: ReadonlyMap<string, string>): Promise<void> {
-  const { codec, crypto, commitMessageCodec, clock } = getDefaultRuntimeHostNodePorts();
-  const plumbing = await openDefaultGitPlumbing(cwd);
-  const history = new GitTimelineHistoryAdapter({ plumbing });
-  const repository = new GitCasRepositoryAdapter({ plumbing, history, clock });
-  try {
-    const storage = await repository.createBasisRebuildServices({ timelineName: JOURNAL_GRAPH, codec, crypto, commitMessageCodec });
-    const publication = new GitBasisRefPublication(history);
-    await new GitCheckpointRebuild({ storage, codec, crypto, publication }).run({
-      graph: JOURNAL_GRAPH, frontier: new Map(tips), previous: await storage.checkpoints.resolveHead(JOURNAL_GRAPH),
-    });
-  } finally {
-    await repository.close();
-    await history.close();
-  }
-}
 
 function reducerAlive(patches: readonly Patch[], nodeId: string): boolean {
   const entries = patches.map((patch, index) => ({ patch, sha: String(index + 1).repeat(40) }));

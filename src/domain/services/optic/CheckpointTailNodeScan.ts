@@ -83,6 +83,23 @@ export default class CheckpointTailNodeScan {
     return new CheckpointTailNodeScan({ adds, removes, addedDots, removedDots });
   }
 
+  /** Every node dot that the entries remove, whichever node the remove names. */
+  static removedDots(entries: readonly CheckpointTailPatchEntry[]): ReadonlySet<string> {
+    return new Set(entries.flatMap((entry) => entry.patch.ops.flatMap((rawOp) => {
+      const op = normalizeRawOp(rawOp);
+      return isObservedNodeRemove(op) ? op.observedDots : [];
+    })));
+  }
+
+  /** Every node that the entries add with a dot that they do not remove. */
+  static addedNodes(entries: readonly CheckpointTailPatchEntry[]): ReadonlySet<string> {
+    const removed = CheckpointTailNodeScan.removedDots(entries);
+    return new Set(entries.flatMap((entry) => entry.patch.ops.flatMap((rawOp) => {
+      const op = normalizeRawOp(rawOp);
+      return op instanceof NodeAdd && !removed.has(encodeDot(op.dot)) ? [op.node] : [];
+    })));
+  }
+
   hasAdd(): boolean {
     return this.#adds.length > 0;
   }

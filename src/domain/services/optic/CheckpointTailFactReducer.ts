@@ -88,6 +88,14 @@ export default class CheckpointTailFactReducer {
     });
   }
 
+  /** Whether the entry adds a node or removes a node dot: either can change the visibility of an edge. */
+  includesNodeMembership(entry: CheckpointTailPatchEntry): boolean {
+    return entry.patch.ops.some((rawOp) => {
+      const op = normalizeRawOp(rawOp);
+      return op instanceof NodeAdd || isObservedNodeRemove(op);
+    });
+  }
+
   includesNeighborhood(
     entry: CheckpointTailPatchEntry,
     options: NeighborhoodTailScope & { readonly nodeId: string },

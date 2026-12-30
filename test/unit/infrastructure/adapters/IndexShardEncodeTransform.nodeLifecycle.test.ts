@@ -10,7 +10,8 @@
  * whose records carry the tombstoned dots that the node's entry holds: for
  * this fixture `readded` carries `w:1` and `w:2`, and the receipt lists no
  * dot, which the cases below assert. Every value was pinned again for schema
- * 4 (#1648), whose receipt carries the tombstoned dot limits (here `w:2`) and
+ * 4 (#1648), whose receipt carries the tombstoned dot limits (here `w:2`)
+ * and the count of the hidden edge shards (#1663), and
  * whose records carry the live dots.
  */
 
@@ -143,7 +144,7 @@ const PINNED_SHA256: Readonly<Record<string, string>> = {
   'life_67.cbor': 'e6dc7492db8bd6af19c3fcf284923b38236900d24a1e90378b3e8beb7628124d',
   'life_9c.cbor': '496c1ac39cc63b0d1f8b099e18b96604df4a74b7b62c3cddec821ba56c8c3312',
   'life_b2.cbor': '822b720c7feebe670ab2e9699da5f597758019c1dbc9ddd9cef74efce35a4e58',
-  'life_receipt.cbor': '548f6e8db81d8d8171ba537e12c5b6bb4586f92a9d6238c4e118ad9e2089c7f4',
+  'life_receipt.cbor': 'd0be523c41bd58d40c2ddca6b4d39e42da2e73d219e5ce388d0612adfde9a22e',
 };
 
 describe('node lifecycle receipt', () => {
@@ -209,7 +210,7 @@ describe('node lifecycle shards written before records carried tombstoned dots (
 
   it('refuses a receipt under a schema this runtime does not read', () => {
     expect(() => new NodeLifecycleReceipt({
-      schemaVersion: 5, nodeCount: 0, shardCount: 0, floatingTombstones: [], tombstonedDotLimits: null,
+      schemaVersion: 5, nodeCount: 0, shardCount: 0, floatingTombstones: [], tombstonedDotLimits: null, hiddenEdgeShardCount: null,
     }))
       .toThrow(expect.objectContaining({ code: 'E_INVALID_SHARD' }));
   });
@@ -227,7 +228,7 @@ describe('node lifecycle shards written before records carried tombstoned dots (
 
   it('refuses to encode a receipt under a schema this runtime reads but does not write', () => {
     const receipt = new NodeLifecycleReceipt({
-      schemaVersion: 2, nodeCount: 1, shardCount: 1, floatingTombstones: ['y:1'], tombstonedDotLimits: null,
+      schemaVersion: 2, nodeCount: 1, shardCount: 1, floatingTombstones: ['y:1'], tombstonedDotLimits: null, hiddenEdgeShardCount: null,
     });
     const encodeReceipt = () => new IndexShardEncodeTransform(codec).encodeShard(receipt);
 
@@ -256,7 +257,7 @@ describe('node lifecycle shards written before records carried tombstoned dots (
   });
 
   it('refuses to build a receipt whose limits do not match its schema', () => {
-    const fields = { nodeCount: 0, shardCount: 0, floatingTombstones: [] };
+    const fields = { nodeCount: 0, shardCount: 0, floatingTombstones: [], hiddenEdgeShardCount: 0 };
     const invalid = expect.objectContaining({ code: 'E_INVALID_SHARD' });
 
     expect(() => new NodeLifecycleReceipt({ ...fields, tombstonedDotLimits: null })).toThrow(invalid);

@@ -7,7 +7,8 @@
  * as carrying the family, lists the node tombstones that no entry holds, and
  * gives the highest counter of each writer among the ones that an entry holds.
  * Every tombstoned dot is thus listed once, with the node that holds it or,
- * when no node does, in the receipt.
+ * when no node does, in the receipt. The family also holds the hidden edge
+ * shards, which HiddenEdgeIndexBuilder makes, and the receipt counts them.
  *
  * @module domain/services/index/NodeLifecycleIndexBuilder
  */
@@ -22,6 +23,7 @@ import { EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
 import { compareStrings } from '../../utils/StringComparison.ts';
 import computeShardKey from '../../utils/shardKey.ts';
+import HiddenEdgeIndexBuilder from './HiddenEdgeIndexBuilder.ts';
 import type WarpState from '../state/WarpState.ts';
 
 const NODE_LIFECYCLE_RECEIPT_SHARDS = 1;
@@ -35,15 +37,18 @@ export default class NodeLifecycleIndexBuilder {
   private readonly _recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>;
   private readonly _floatingTombstones: readonly string[];
   private readonly _tombstonedDotLimits: TombstonedDotLimits;
+  private readonly _hiddenEdges: HiddenEdgeIndexBuilder;
 
-  private constructor(
-    recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>,
-    floatingTombstones: readonly string[],
-    tombstonedDotLimits: TombstonedDotLimits,
-  ) {
-    this._recordsByShard = recordsByShard;
-    this._floatingTombstones = Object.freeze([...floatingTombstones]);
-    this._tombstonedDotLimits = tombstonedDotLimits;
+  private constructor(fields: Readonly<{
+    recordsByShard: ReadonlyMap<string, readonly NodeLifecycleRecord[]>;
+    floatingTombstones: readonly string[];
+    tombstonedDotLimits: TombstonedDotLimits;
+    hiddenEdges: HiddenEdgeIndexBuilder;
+  }>) {
+    this._recordsByShard = fields.recordsByShard;
+    this._floatingTombstones = Object.freeze([...fields.floatingTombstones]);
+    this._tombstonedDotLimits = fields.tombstonedDotLimits;
+    this._hiddenEdges = fields.hiddenEdges;
     Object.freeze(this);
   }
 
@@ -55,11 +60,12 @@ export default class NodeLifecycleIndexBuilder {
       bucketOf(nodeId);
     }
     recordNonStaleRegisters(state, bucketOf);
-    return new NodeLifecycleIndexBuilder(
-      NodeLifecycleIndexBuilder.captureRecords(state, nodesByShard, heldTombstones),
-      floatingNodeTombstones(state),
-      TombstonedDotLimits.of([...heldTombstones.values()].flat()),
-    );
+    return new NodeLifecycleIndexBuilder({
+      recordsByShard: NodeLifecycleIndexBuilder.captureRecords(state, nodesByShard, heldTombstones),
+      floatingTombstones: floatingNodeTombstones(state),
+      tombstonedDotLimits: TombstonedDotLimits.of([...heldTombstones.values()].flat()),
+      hiddenEdges: HiddenEdgeIndexBuilder.fromState(state),
+    });
   }
 
   private static captureRecords(
@@ -87,9 +93,9 @@ export default class NodeLifecycleIndexBuilder {
     return recordsByShard;
   }
 
-  /** Record shards plus the receipt. */
+  /** Record shards and hidden edge shards plus the receipt. */
   shardCount(): number {
-    return this._recordsByShard.size + NODE_LIFECYCLE_RECEIPT_SHARDS;
+    return this._recordsByShard.size + this._hiddenEdges.shards.length + NODE_LIFECYCLE_RECEIPT_SHARDS;
   }
 
   *yieldShards(): Generator<IndexShard> {
@@ -99,11 +105,13 @@ export default class NodeLifecycleIndexBuilder {
       nodeCount += records.length;
       yield new NodeLifecycleShard({ shardKey, records });
     }
+    yield* this._hiddenEdges.shards;
     yield new NodeLifecycleReceipt({
       nodeCount,
       shardCount: this._recordsByShard.size,
       floatingTombstones: this._floatingTombstones,
       tombstonedDotLimits: this._tombstonedDotLimits,
+      hiddenEdgeShardCount: this._hiddenEdges.shards.length,
     });
   }
 

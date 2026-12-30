@@ -12,6 +12,8 @@ import {
   NODE_LIFECYCLE_RECEIPT_PATH,
   nodeLifecycleShardPath,
 } from '../index/NodeLifecycleShardReader.ts';
+import { decodeHiddenEdgeShard, hiddenEdgeShardPath } from '../index/HiddenEdgeShardReader.ts';
+import type { HiddenEdgeRecord } from '../../artifacts/HiddenEdgeRecord.ts';
 import type { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import type { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
 import type NodeLiveDots from '../../artifacts/NodeLiveDots.ts';
@@ -175,17 +177,55 @@ export default class CheckpointShardFactReader {
     basis: CheckpointTailIndexBasis,
     nodeId: string,
   ): Promise<CheckpointNodeLifecycleRecord> {
+    const lifecycles = await this.readNodeLifecycles(basis, [nodeId]);
+    return lifecycles.get(nodeId) ?? UNWITNESSED_NODE_LIFECYCLE;
+  }
+
+  /** The lifecycle records of several nodes. Each shard is read once. */
+  async readNodeLifecycles(
+    basis: CheckpointTailIndexBasis,
+    nodeIds: Iterable<string>,
+  ): Promise<ReadonlyMap<string, CheckpointNodeLifecycleRecord>> {
     const receiptToken = basis.manifest.livenessRoots.get(NODE_LIFECYCLE_RECEIPT_PATH);
     if (receiptToken === undefined) {
-      return UNWITNESSED_NODE_LIFECYCLE;
+      return new Map([...nodeIds].map((nodeId) => [nodeId, UNWITNESSED_NODE_LIFECYCLE]));
     }
     const receipt = await this._requireNodeLifecycleReceipt(basis, receiptToken);
-    const path = nodeLifecycleShardPath(nodeId);
-    const token = basis.manifest.livenessRoots.get(path);
-    const record = token === undefined
-      ? null
-      : (await this._readNodeLifecycleShard(basis, path, token)).get(nodeId) ?? null;
-    return witnessedLifecycle(receipt, record);
+    const shards = new Map<string, ReadonlyMap<string, NodeLifecycleRecord>>();
+    const lifecycles = new Map<string, CheckpointNodeLifecycleRecord>();
+    for (const nodeId of nodeIds) {
+      const path = nodeLifecycleShardPath(nodeId);
+      const shard = shards.get(path) ?? await this._nodeLifecycleShardAt(basis, path);
+      shards.set(path, shard);
+      lifecycles.set(nodeId, witnessedLifecycle(receipt, shard.get(nodeId) ?? null));
+    }
+    return lifecycles;
+  }
+
+  /**
+   * The checkpoint's hidden edges of the given nodes, and the shards that hold
+   * them (#1663). `records` is null when the receipt is missing or does not
+   * count the hidden edge shards: then the checkpoint does not know them. With
+   * the count, a node without a record has no hidden edge.
+   */
+  async readHiddenEdges(basis: CheckpointTailIndexBasis, nodeIds: Iterable<string>): Promise<Readonly<{
+    records: ReadonlyMap<string, HiddenEdgeRecord> | null;
+    shards: readonly ReadIdentityIndexShard[];
+  }>> {
+    const receiptToken = basis.manifest.livenessRoots.get(NODE_LIFECYCLE_RECEIPT_PATH);
+    if (receiptToken === undefined
+      || (await this._requireNodeLifecycleReceipt(basis, receiptToken)).hiddenEdgeShardCount === null) {
+      return { records: null, shards: [] };
+    }
+    const nodes = [...nodeIds];
+    const shards = shardIdentities([...new Set([NODE_LIFECYCLE_RECEIPT_PATH, ...nodes.map(hiddenEdgeShardPath)])]
+      .map((path) => ({ path, oid: basis.manifest.livenessRoots.get(path) })));
+    const records = new Map<string, HiddenEdgeRecord>();
+    for (const { path, oid } of shards.slice(1)) {
+      const shard = await this._decodeLivenessMember(basis, { path, token: oid }, (decoded) => decodeHiddenEdgeShard(decoded, path));
+      recordsOf(shard, nodes).forEach((record) => records.set(record.nodeId, record));
+    }
+    return { records, shards };
   }
 
   nodeLifecycleShardIdentities(
@@ -213,6 +253,14 @@ export default class CheckpointShardFactReader {
   ): readonly ReadIdentityIndexShard[] {
     const path = this._propertyPath(basis, nodeId);
     return shardIdentities([{ path, oid: basis.manifest.propertyRoots.get(path) }]);
+  }
+
+  private async _nodeLifecycleShardAt(
+    basis: CheckpointTailIndexBasis,
+    path: string,
+  ): Promise<ReadonlyMap<string, NodeLifecycleRecord>> {
+    const token = basis.manifest.livenessRoots.get(path);
+    return token === undefined ? new Map() : await this._readNodeLifecycleShard(basis, path, token);
   }
 
   private async _readNodeLifecycleShard(
@@ -266,6 +314,10 @@ export default class CheckpointShardFactReader {
       : materializationPropertyShardPath(nodeId);
   }
 
+}
+
+function recordsOf(shard: ReadonlyMap<string, HiddenEdgeRecord>, nodeIds: readonly string[]): readonly HiddenEdgeRecord[] {
+  return nodeIds.map((nodeId) => shard.get(nodeId)).filter((record) => record !== undefined);
 }
 
 function witnessedLifecycle(
