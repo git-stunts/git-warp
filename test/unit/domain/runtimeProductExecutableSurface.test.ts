@@ -26,6 +26,23 @@ function requireRuntimeMethod(runtime: object, name: string): Function {
   throw new RuntimeProductExecutableSurfaceTestError(`missing runtime method ${name}`);
 }
 
+function roleIntent(intentId: string): WarpIntentDescriptor {
+  return {
+    intentId,
+    nutritionLabel: {
+      bundleHash: 'bundle',
+      coreHash: 'core',
+      profile: 'default',
+      budget: 'bounded',
+    },
+    precommitGuards: [],
+    suffixTransform: {
+      op: 'property.set',
+      payload: { subject: 'user:alice', key: 'role', value: 'admin' },
+    },
+  };
+}
+
 describe('runtime product executable surface', () => {
   it('exposes checkpoint, sync frontier, and observer behavior on one product', async () => {
     const runtime = await openRuntimeHostProduct({
@@ -125,20 +142,7 @@ describe('runtime product executable surface', () => {
       graphName: 'runtime-retained-capabilities',
       writerId: 'agent-1',
     });
-    const descriptor = {
-      intentId: 'assign-alice',
-      nutritionLabel: {
-        bundleHash: 'bundle',
-        coreHash: 'core',
-        profile: 'default',
-        budget: 'bounded',
-      },
-      precommitGuards: [],
-      suffixTransform: {
-        op: 'property.set',
-        payload: { subject: 'user:alice', key: 'role', value: 'admin' },
-      },
-    } satisfies WarpIntentDescriptor;
+    const descriptor = roleIntent('assign-alice');
 
     await expect(runtime.admitIntent(descriptor)).resolves.toMatchObject({
       intentId: 'assign-alice',
@@ -148,7 +152,8 @@ describe('runtime product executable surface', () => {
       intentId: 'assign-alice',
       outcome: { kind: 'derived' },
     });
-    await expect(runtime.getWriterIntents('draft-admin')).resolves.toEqual([descriptor]);
+    await expect(runtime.getStrandQueuedIntents({ strandId: 'draft-admin' }))
+      .resolves.toEqual([descriptor]);
     expect(runtime.buildPatchDivergence([], [], null)).toMatchObject({});
     await expect(runtime.createSyncRequest()).resolves.toMatchObject({ type: 'sync-request' });
 
@@ -157,5 +162,27 @@ describe('runtime product executable surface', () => {
       nodesCompacted: 0,
       edgesCompacted: 0,
     });
+  });
+
+  it('looks up queued intents by the owning strand, not by the writer', async () => {
+    const writerId = 'agent-1';
+    const runtime = await openRuntimeHostProduct({
+      persistence: new InMemoryGraphAdapter(),
+      graphName: 'runtime-queued-intent-owner',
+      writerId,
+    });
+    const admitted = roleIntent('admitted-by-writer');
+    const queuedOnDraft = roleIntent('queued-on-draft');
+    const queuedOnReview = roleIntent('queued-on-review');
+
+    await runtime.admitIntent(admitted);
+    await runtime.queueIntent('strand-draft', queuedOnDraft);
+    await runtime.queueIntent('strand-review', queuedOnReview);
+
+    await expect(runtime.getStrandQueuedIntents({ strandId: 'strand-draft' }))
+      .resolves.toEqual([queuedOnDraft]);
+    await expect(runtime.getStrandQueuedIntents({ strandId: 'strand-review' }))
+      .resolves.toEqual([queuedOnReview]);
+    await expect(runtime.getStrandQueuedIntents({ strandId: writerId })).resolves.toEqual([]);
   });
 });

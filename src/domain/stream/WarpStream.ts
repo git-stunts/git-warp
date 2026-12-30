@@ -2,18 +2,26 @@ import WarpError from '../errors/WarpError.ts';
 import { checkAborted } from '../utils/cancellation.ts';
 import type Transform from './Transform.ts';
 import type Sink from './Sink.ts';
+import MuxInput from './MuxInput.ts';
 
-/** Validates that a source is a valid iterable. */
-function _validateSource(source: unknown): void { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+/** Admits only sources that implement the async iteration protocol. */
+function _requireAsyncIterable<T>(source: AsyncIterable<T>): AsyncIterable<T> {
   if (source === null || source === undefined) {
     throw new WarpError('WarpStream requires an async iterable source', 'E_INVALID_SOURCE');
   }
-  const s = source as Record<string | symbol, unknown>; // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-  const hasAsync = typeof s[Symbol.asyncIterator] === 'function';
-  const hasSync = typeof s[Symbol.iterator] === 'function';
-  if (!hasAsync && !hasSync) {
-    throw new WarpError('WarpStream source must implement Symbol.asyncIterator or Symbol.iterator', 'E_INVALID_SOURCE');
+  if (typeof source[Symbol.asyncIterator] !== 'function') {
+    throw new WarpError(
+      'WarpStream source must implement Symbol.asyncIterator; use WarpStream.from() for a synchronous iterable',
+      'E_INVALID_SOURCE',
+    );
   }
+  return source;
+}
+
+/** Reports whether an iterable implements the async iteration protocol. */
+function _isAsyncIterable<T>(source: AsyncIterable<T> | Iterable<T>): source is AsyncIterable<T> {
+  const candidate: Partial<AsyncIterable<T> & Iterable<T>> = source;
+  return typeof candidate[Symbol.asyncIterator] === 'function';
 }
 
 interface WarpStreamOptions {
@@ -40,10 +48,11 @@ export default class WarpStream<T> {
 
   /**
    * Creates a WarpStream wrapping an async iterable source.
+   *
+   * A synchronous iterable is rejected here; `WarpStream.from()` adapts one.
    */
   constructor(source: AsyncIterable<T>, options?: WarpStreamOptions) {
-    _validateSource(source);
-    this._source = source;
+    this._source = _requireAsyncIterable(source);
     this._signal = options?.signal;
   }
 
@@ -56,13 +65,13 @@ export default class WarpStream<T> {
     if (iterable instanceof WarpStream) {
       return iterable as WarpStream<V>;
     }
-    // Wrap sync iterables as async
-    const src = iterable as unknown as Record<string | symbol, unknown>; // nosemgrep: ts-no-double-cast -- 0025A; nosemgrep: ts-no-unknown-outside-adapters -- 0025B
-    if (typeof src[Symbol.asyncIterator] === 'function') {
-      return new WarpStream(iterable as AsyncIterable<V>, options);
-    }
-    if (typeof src[Symbol.iterator] === 'function') {
-      return new WarpStream(_syncToAsync(iterable as Iterable<V>), options);
+    if (iterable !== null && iterable !== undefined) {
+      if (_isAsyncIterable(iterable)) {
+        return new WarpStream(iterable, options);
+      }
+      if (typeof iterable[Symbol.iterator] === 'function') {
+        return new WarpStream(_syncToAsync(iterable), options);
+      }
     }
     throw new WarpError('WarpStream.from() requires an iterable or async iterable', 'E_INVALID_SOURCE');
   }
@@ -79,6 +88,13 @@ export default class WarpStream<T> {
    *
    * Elements are interleaved in arrival order — whichever source yields
    * next gets emitted next. All sources are consumed concurrently.
+   *
+   * When the merged stream stops early (consumer exit, cancellation, or a
+   * failing source), it closes every unfinished source and waits for each close
+   * before it settles. An async generator closes only after its pull in flight
+   * settles, so the merge waits for that pull too; a source with its own
+   * `return()` method can close at once. A cleanup failure is reported only when
+   * no earlier failure exists.
    */
   static mux<V>(...streams: WarpStream<V>[]): WarpStream<V> {
     if (streams.length === 0) {
@@ -221,6 +237,10 @@ function _syncToAsync<T>(iterable: Iterable<T>): AsyncIterable<T> {
         next() {
           return Promise.resolve(iter.next());
         },
+        return() {
+          iter.return?.();
+          return Promise.resolve({ value: undefined, done: true });
+        },
       };
     },
   };
@@ -242,25 +262,38 @@ async function* _cancelable<T>(source: AsyncIterable<T>, signal: AbortSignal): A
 
 /** Merges multiple async iterables into one, interleaving by arrival order. */
 async function* _muxImpl<T>(streams: WarpStream<T>[]): AsyncIterable<T> {
-  const iterators = streams.map((s) => s[Symbol.asyncIterator]());
-  const pending = new Map<number, Promise<{ index: number; result: IteratorResult<T> }>>();
-
-  // Start initial pull for each iterator
-  for (let i = 0; i < iterators.length; i++) {
-    const iter = iterators[i] as AsyncIterator<T>;
-    pending.set(i, iter.next().then((result) => ({ index: i, result })));
-  }
-
-  while (pending.size > 0) {
-    const { index, result } = await Promise.race(pending.values());
-    if (result.done === true) {
-      pending.delete(index);
-    } else {
-      yield result.value;
-      // Re-arm this iterator for its next value
-      const iter = iterators[index] as AsyncIterator<T>;
-      pending.set(index, iter.next().then((r) => ({ index, result: r })));
+  const inputs: MuxInput<T>[] = [];
+  let failed = false;
+  try {
+    for (const stream of streams) {
+      inputs.push(new MuxInput(stream));
     }
+    let active = inputs;
+    while (active.length > 0) {
+      // race() observes every pull it is given, so a pull that loses and then
+      // rejects during cleanup is not an unhandled rejection.
+      const { input, result } = await Promise.race(active.map((candidate) => candidate.arrival()));
+      if (result.done === true) {
+        active = active.filter((candidate) => candidate !== input);
+      } else {
+        input.release();
+        yield result.value;
+      }
+    }
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    await _closeMuxInputs(inputs, failed);
+  }
+}
+
+/** Closes every unfinished input; a cleanup failure never replaces a primary failure. */
+async function _closeMuxInputs<T>(inputs: readonly MuxInput<T>[], failed: boolean): Promise<void> {
+  const closings = inputs.map((input) => input.close());
+  await Promise.allSettled(closings);
+  if (!failed) {
+    await Promise.all(closings);
   }
 }
 

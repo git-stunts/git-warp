@@ -1,5 +1,9 @@
 import WarpError, { type WarpErrorOptions } from './WarpError.ts';
 
+type SyncErrorOptions = WarpErrorOptions & {
+  readonly cause?: Error | undefined;
+};
+
 /**
  * Error class for sync transport and replication operations.
  *
@@ -21,7 +25,12 @@ import WarpError, { type WarpErrorOptions } from './WarpError.ts';
  * | `SYNC_ERROR` | Generic/default sync error |
  */
 export default class SyncError extends WarpError {
-  constructor(message: string, options: WarpErrorOptions = {}) {
+  declare cause: Error | undefined;
+
+  constructor(message: string, options: SyncErrorOptions = {}) {
     super(message, 'SYNC_ERROR', options);
+    if (options.cause !== undefined) {
+      this.cause = options.cause;
+    }
   }
 }

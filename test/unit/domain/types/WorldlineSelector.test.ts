@@ -268,6 +268,11 @@ describe('StrandSelector', () => {
   });
 });
 
+function expectSelectorError(action: () => void, code: string): void {
+  expect(action).toThrow(QueryError);
+  expect(action).toThrow(expect.objectContaining({ code }));
+}
+
 // ─── WorldlineSelector.from() ───────────────────────────────────────────────
 
 describe('WorldlineSelector.from()', () => {
@@ -350,6 +355,31 @@ describe('WorldlineSelector.from()', () => {
 
   it('throws on unknown kind', () => {
     expect(() => WorldlineSelector.from({ kind: 'bogus' })).toThrow(QueryError);
+  });
+
+  it.each([
+    '',
+    'Live',
+    'bogus',
+    'constructor',
+    'toString',
+    'valueOf',
+    'hasOwnProperty',
+    '__proto__',
+  ])('refuses unregistered kind %j with a typed selector error', (kind) => {
+    expectSelectorError(() => WorldlineSelector.from({ kind, strandId: 'strand-abc' }), QueryError.E_SELECTOR_INVALID);
+  });
+
+  it('refuses a non-string kind that only coerces to a registered name', () => {
+    // @ts-expect-error exercising runtime validation for JavaScript callers
+    expectSelectorError(() => WorldlineSelector.from({ kind: ['live'] }), QueryError.E_SELECTOR_INVALID);
+  });
+
+  it('refuses registration after the first dispatch and leaves dispatch unchanged', () => {
+    WorldlineSelector.from({ kind: 'live' });
+
+    expectSelectorError(() => WorldlineSelector._register('live', StrandSelector), QueryError.E_SELECTOR_REGISTRY_FROZEN);
+    expect(WorldlineSelector.from({ kind: 'live' })).toBeInstanceOf(LiveSelector);
   });
 });
 

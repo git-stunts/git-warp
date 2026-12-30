@@ -28,8 +28,10 @@ function validateCeiling(ceiling: number | null | undefined): number | null {
 
 /**
  * Subclass registry — populated by each subclass module on import.
+ * A keyed map admits registered kinds only; inherited object names never match.
  */
-const registry: Record<string, WorldlineSelectorCtor> = {};
+const registry = new Map<string, WorldlineSelectorCtor>();
+let registryFrozen = false;
 
 /**
  * Abstract base for worldline selectors.
@@ -57,10 +59,10 @@ class WorldlineSelector {
    * Register a subclass for use in from().
    */
   static _register(kind: string, ctor: WorldlineSelectorCtor): void {
-    if (Object.isFrozen(registry)) {
+    if (registryFrozen) {
       throw new QueryError('WorldlineSelector registry is frozen — cannot register after first use', { code: QueryError.E_SELECTOR_REGISTRY_FROZEN });
     }
-    registry[kind] = ctor;
+    registry.set(kind, ctor);
   }
 
   /**
@@ -75,9 +77,7 @@ class WorldlineSelector {
       return raw;
     }
     // Freeze registry on first use — prevents post-init hijacking
-    if (!Object.isFrozen(registry)) {
-      Object.freeze(registry);
-    }
+    registryFrozen = true;
     return fromPlainObject(raw);
   }
 }
@@ -93,10 +93,10 @@ class WorldlineSelector {
 function fromPlainObject(raw: { kind: string; [key: string]: unknown } | null | undefined): WorldlineSelector { // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   const value = raw ?? { kind: 'live' };
   const { kind } = value;
-  if (!(kind in registry)) {
+  const Ctor = registry.get(kind);
+  if (Ctor === undefined) {
     throw new QueryError(`unknown worldline selector kind: ${String(kind)}`, { code: QueryError.E_SELECTOR_INVALID }); // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   }
-  const Ctor = registry[kind]!;
   if (kind === 'live') {
     return new (Ctor as new (ceiling: unknown) => WorldlineSelector)(value['ceiling']); // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   }
