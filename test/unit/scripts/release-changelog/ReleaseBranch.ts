@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
 export const CHANGELOG = '# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- An older fix.\n\n## [20.0.0] - 2026-10-03\n\n- Released.\n';
@@ -89,7 +89,7 @@ export default class ReleaseBranch {
 
   git(...args: readonly string[]): string {
     const result = this.run('git', args);
-    if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
+    expect(result.status, `git ${args.join(' ')} failed: ${result.stderr}`).toBe(0);
     return result.stdout;
   }
 
@@ -130,7 +130,7 @@ export default class ReleaseBranch {
 
   #environment(): Readonly<Record<string, string>> {
     return {
-      PATH: `${this.bin}:${process.env['PATH'] ?? ''}`,
+      PATH: [this.bin, process.env['PATH']].join(':'),
       HOME: this.bin,
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',

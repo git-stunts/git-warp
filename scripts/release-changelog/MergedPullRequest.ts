@@ -1,3 +1,4 @@
+import { formatFailure } from '../formatFailure.ts';
 import PullRequestChangelog from './PullRequestChangelog.ts';
 import ReleaseChangelogError from './ReleaseChangelogError.ts';
 
@@ -20,8 +21,7 @@ export default class MergedPullRequest {
     try {
       return new PullRequestChangelog(this.body);
     } catch (error) {
-      if (!(error instanceof ReleaseChangelogError)) throw error;
-      throw new ReleaseChangelogError(`pull request #${String(this.number)}: ${error.message}`);
+      throw new ReleaseChangelogError(`pull request #${String(this.number)}: ${formatFailure(error)}`);
     }
   }
 }

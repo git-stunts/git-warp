@@ -103,7 +103,7 @@ function withBullets(text: readonly string[], section: string, bullets: readonly
   const next = text.findIndex((line, index) => index > start && line.startsWith('### '));
   const end = next < 0 ? text.length : next;
   const held = trimBlankLines(text.slice(start, end));
-  const continuesList = /^(?:- | {2,}\S)/u.test(held.at(-1) ?? '');
+  const continuesList = held.slice(-1).some((line) => /^(?:- | {2,}\S)/u.test(line));
   const rest = text.slice(end);
   return [...text.slice(0, start), ...held, ...(continuesList ? [] : ['']), ...bullets, ...(rest.length === 0 ? [] : ['', ...rest])];
 }

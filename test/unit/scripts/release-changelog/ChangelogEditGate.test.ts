@@ -28,12 +28,18 @@ describe('ChangelogEditGate', () => {
 describe('repository wiring', () => {
   it('runs the gate in CI for each pull request, with the branch name passed as data', () => {
     const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
-    const step = workflow.split(/\n {6}- /u).find((text) => text.includes('CheckChangelogEdits.ts')) ?? '';
+    const steps = workflow.split(/\n {6}- /u).filter((text) => text.includes('CheckChangelogEdits.ts'));
+    const step = steps.join('\n');
 
+    expect(steps).toHaveLength(1);
     expect(step).toContain("github.event_name == 'pull_request'");
     expect(step).toContain('HEAD_BRANCH: ${{ github.head_ref }}');
     expect(step).toContain('--branch "$HEAD_BRANCH" --base "$BASE" --head "$HEAD"');
     expect(step).not.toContain('continue-on-error');
+  });
+
+  it('runs the gate only for pull requests to main, so not for one to a maintenance line', () => {
+    expect(readFileSync('.github/workflows/ci.yml', 'utf8')).toMatch(/^ {2}pull_request:\n {4}branches: \[main\]$/mu);
   });
 
   it('has no union merge driver for the changelog', () => {

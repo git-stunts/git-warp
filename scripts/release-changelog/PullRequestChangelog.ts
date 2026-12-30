@@ -1,3 +1,4 @@
+import { formatFailure } from '../formatFailure.ts';
 import ChangelogEntry from './ChangelogEntry.ts';
 import PullRequestBodyLines from './PullRequestBodyLines.ts';
 import ReleaseChangelogError from './ReleaseChangelogError.ts';
@@ -42,15 +43,14 @@ export default class PullRequestChangelog {
     if (lines.length === 0) {
       throw new ReleaseChangelogError('the "## Changelog" section has no entry; write "<Section>: <text>" lines or "none"');
     }
-    if (lines.length === 1 && NO_ENTRY.test(lines[0] ?? '')) {
+    if (lines.length === 1 && lines.every((line) => NO_ENTRY.test(line))) {
       return [];
     }
     return lines.map((line) => {
       try {
         return ChangelogEntry.fromLine(line);
       } catch (error) {
-        const reason = error instanceof ReleaseChangelogError ? error.message : String(error);
-        throw new ReleaseChangelogError(`the changelog line "${line}" is not "<Section>: <text>": ${reason}`);
+        throw new ReleaseChangelogError(`the changelog line "${line}" is not "<Section>: <text>": ${formatFailure(error)}`);
       }
     });
   }

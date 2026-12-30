@@ -121,6 +121,7 @@ describe('ReleaseChangelogCheck', () => {
   it.each([
     ['a malformed entry', dated, 'v21.0.0', 'Better: A thing.', 'pull request #7'],
     ['a file without the dated section', CHANGELOG, 'v21.0.0', 'none', 'no dated section for 21.0.0'],
+    ['a file without the unreleased heading', dated.replace('## [Unreleased]\n\n', ''), 'v21.0.0', 'none', 'CHANGELOG.md has no "## [Unreleased]" heading'],
     ['a file with unreleased text', dated.replace('## [21', '- Stray.\n\n## [21'), 'v21.0.0', 'none', 'still has text under "## [Unreleased]"'],
     ['a tag that exists', CHANGELOG, 'v20.0.0', 'none', 'v20.0.0 is already released'],
     ['a value that is not a tag', dated, '21.0.0', 'none', "invalid release tag: '21.0.0'"],
@@ -133,8 +134,8 @@ describe('ReleaseChangelogCheck', () => {
 function commandsAnswering(answers: ReadonlyMap<string, string>): FakeCommandRunner {
   return new FakeCommandRunner((line) => {
     const answer = [...answers].find(([prefix]) => line.startsWith(prefix))?.[1];
-    if (answer === undefined) throw new Error(`unexpected command: ${line}`);
-    return answer;
+    expect(answer, `unexpected command: ${line}`).toBeDefined();
+    return String(answer);
   });
 }
 

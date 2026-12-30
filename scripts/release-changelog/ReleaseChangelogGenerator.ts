@@ -26,7 +26,8 @@ export default class ReleaseChangelogGenerator implements ReleaseChangelogStep {
     const behind = this.#history.commitsBehindMain();
     if (behind > 0) {
       throw new ReleaseChangelogError(`this branch is behind origin/main by ${String(behind)} commit(s), and the entries that merged there would be lost; `
-        + 'merge origin/main into the release branch and run this command again');
+        + 'merge origin/main into the release branch and run this command again. '
+        + 'A maintenance release does not use this command: write its dated section by hand on its release branch ("Maintenance Releases" in .github/RELEASE.md)');
     }
     const previous = this.#history.previousReleaseTag();
     const pullRequests = this.#history.pullRequestsMergedSince(previous);

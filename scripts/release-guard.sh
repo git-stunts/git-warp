@@ -407,11 +407,11 @@ check_changelog_complete() {
   fi
   local report
   if report="$(node scripts/release-changelog/CheckReleaseChangelog.ts --tag "$TAG" 2>&1)"; then
-    pass "REL-DOC-CHANGELOG-COMPLETE" "$report"
+    pass "REL-DOC-CHANGELOG-COMPLETE" "CHANGELOG accounts for every pull request in $TAG"
   else
-    printf '%s\n' "$report" | sed 's/^/    /'
     fail "REL-DOC-CHANGELOG-COMPLETE" "CHANGELOG does not account for every pull request in $TAG"
   fi
+  printf '%s\n' "$report" | sed 's/^/    /'
 }
 
 check_release_evidence() {

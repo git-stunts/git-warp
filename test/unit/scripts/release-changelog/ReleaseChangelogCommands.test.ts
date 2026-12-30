@@ -1,7 +1,7 @@
 import { renameSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ReleaseGoalpost from '../../../../scripts/release-pr/ReleaseGoalpost.ts';
 import ReleasePullRequest from '../../../../scripts/release-pr/ReleasePullRequest.ts';
@@ -67,6 +67,16 @@ describe('GenerateReleaseChangelog.ts', () => {
     expect(after).toContain('found dated entry for 21.0.0');
   });
 
+  it('dates the section with the current day in UTC when no --date is given', async () => {
+    vi.useFakeTimers({ now: new Date('2027-02-03T23:30:00Z'), toFake: ['Date'] });
+    try {
+      expect((await branch.command(GENERATE, '--tag', TAG)).status).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(branch.changelog()).toContain('## [21.0.0] - 2027-02-03\n');
+  });
+
   it('fails with the pull request number and leaves the file unchanged', async () => {
     branch.record(41, '## Changelog\n\nBetter: A new page.\n');
 
@@ -89,6 +99,22 @@ describe('GenerateReleaseChangelog.ts', () => {
     branch.git('merge', '--quiet', '--no-edit', 'origin/main');
     expect((await generate()).status).toBe(0);
     expect(branch.changelog()).toContain('### Breaking\n\n- A late break.\n');
+  });
+});
+
+describe('a maintenance release', () => {
+  it('is refused by the generator with the way to write its section, and may edit CHANGELOG.md itself', async () => {
+    branch.git('checkout', '--quiet', '-b', 'maintenance/20.x', 'v20.0.0');
+    branch.git('checkout', '--quiet', '-b', 'release/v20.0.1');
+
+    const generated = await branch.command(GENERATE, '--tag', 'v20.0.1');
+    expect(generated.status).toBe(1);
+    expect(generated.stderr).toContain('A maintenance release does not use this command: write its dated section by hand on its release branch');
+
+    branch.write('CHANGELOG.md', `${CHANGELOG}\n`);
+    branch.commit('chore: release changelog');
+    expect(await branch.command(GATE, '--branch', 'release/v20.0.1', '--base', 'maintenance/20.x', '--head', 'HEAD'))
+      .toEqual({ status: 0, stdout: 'changelog edits: PASS\n', stderr: '' });
   });
 });
 
@@ -126,8 +152,9 @@ describe('the pre-tag check', () => {
   it('passes the merged release and lets release-guard.sh pass its final stage', async () => {
     await release();
 
-    expect(await check()).toEqual({ status: 0, stdout: 'CHANGELOG.md accounts for the 2 pull requests in v21.0.0\n', stderr: '' });
-    expect(guard('final-local')).toContain('PASS REL-DOC-CHANGELOG-COMPLETE CHANGELOG.md accounts for the 2 pull requests');
+    expect(await check()).toEqual({ status: 0, stdout: 'CHANGELOG.md accounts for the 2 pull requests in v21.0.0\n'
+      + 'accepted without a "## Changelog" section, because they merged before the last commit that changed CHANGELOG.md: 0\n', stderr: '' });
+    expect(guard('final-local')).toContain('PASS REL-DOC-CHANGELOG-COMPLETE CHANGELOG accounts for every pull request in v21.0.0\n    CHANGELOG.md accounts for the 2');
   });
 
   it('fails and names a pull request whose entry merged after the section was generated', async () => {
@@ -152,11 +179,18 @@ describe('the pre-tag check', () => {
     expect((await check()).status).toBe(0);
   });
 
-  it('accepts a pull request without a section that the generator listed', async () => {
+  it('accepts a pull request without a section that the generator listed, and says so', async () => {
+    const accepted = 'accepted without a "## Changelog" section, because they merged before the last commit that changed CHANGELOG.md: 1 #41\n';
     branch.record(41, 'It wrote its entry by hand.\n');
-    await release();
+    await release(() => { branch.merge(42, 'No section.\n'); });
 
-    expect((await check()).status).toBe(0);
+    const refused = await check();
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain(accepted);
+
+    branch.record(42, '## Changelog\n\nnone\n');
+    expect(await check()).toMatchObject({ status: 0, stdout: expect.stringContaining(accepted) });
+    expect(guard('final-local')).toContain(`    ${accepted}`);
   });
 
   it('passes after the operator follows the runbook', async () => {

@@ -19,7 +19,7 @@ export default class ReleaseChangelogCheck {
     Object.freeze(this);
   }
 
-  /** Changes nothing. Throws with the number of each pull request that the dated section does not account for. */
+  /** Changes nothing. Reports the pull requests that it accepts without a section. Throws with the number of each pull request that the dated section does not account for. */
   verify(tag: string): string {
     if (!RELEASE_TAG.test(tag)) { throw new ReleaseChangelogError(`invalid release tag: '${tag}'`); }
     if (this.#history.isReleased(tag)) { throw new ReleaseChangelogError(`${tag} is already released`); }
@@ -27,16 +27,19 @@ export default class ReleaseChangelogCheck {
     const section = ChangelogSectionText.released(readFileSync(this.#path, 'utf8'), tag.slice(1));
     const missing = pullRequests.filter((pullRequest) => pullRequest.changelog().entries.some((entry) => !section.holds(entry)));
     // Whoever last generated the section read the list of the pull requests without one, up to that commit.
-    const unread = this.#history.pullRequestsMergedSince(this.#history.lastChangeOf(this.#path))
-      .filter((pullRequest) => !pullRequest.changelog().present);
+    const late = new Set(this.#history.pullRequestsMergedSince(this.#history.lastChangeOf(this.#path)).map(({ number }) => number));
+    const silent = pullRequests.filter((pullRequest) => !pullRequest.changelog().present);
+    const unread = silent.filter(({ number }) => late.has(number));
+    const accepted = silent.filter(({ number }) => !late.has(number)).map(({ number }) => `#${String(number)}`);
+    const read = `accepted without a "## Changelog" section, because they merged before the last commit that changed ${this.#path}: ${[String(accepted.length), ...accepted].join(' ')}`;
     const problems = [
       ...missing.map(({ number }) => `#${String(number)} has an entry that the ${tag} section does not hold`),
       ...unread.map(({ number }) => `#${String(number)} merged after the last change to ${this.#path} and has no "## Changelog" section`),
     ];
     if (problems.length > 0) {
       throw new ReleaseChangelogError(`${this.#path} does not account for every pull request in ${tag}:\n${problems.join('\n')}\n`
-        + 'Follow "When the pre-tag changelog check fails" in .github/RELEASE.md.');
+        + 'Follow "When the pre-tag changelog check fails" in .github/RELEASE.md.\n' + read);
     }
-    return `${this.#path} accounts for the ${String(pullRequests.length)} pull requests in ${tag}`;
+    return `${this.#path} accounts for the ${String(pullRequests.length)} pull requests in ${tag}\n${read}`;
   }
 }

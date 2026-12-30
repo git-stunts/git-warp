@@ -229,7 +229,7 @@ Review the section, commit it, and push it before you open the release PR.
 
 #### When the pre-tag changelog check fails
 
-Other PRs can merge between the last generator run and the merge of the release PR. The final preflight, which runs on `main` before the tag is created, therefore checks the section again (`REL-DOC-CHANGELOG-COMPLETE` in `scripts/release-guard.sh`, which runs `scripts/release-changelog/CheckReleaseChangelog.ts`). It creates no tag, and names each PR that has an entry that the section does not hold, and each PR without a `## Changelog` section that merged after the last commit that changed `CHANGELOG.md`. Do not create the tag by hand to get past it.
+Other PRs can merge between the last generator run and the merge of the release PR. The final preflight, which runs on `main` before the tag is created, therefore checks the section again (`REL-DOC-CHANGELOG-COMPLETE` in `scripts/release-guard.sh`, which runs `scripts/release-changelog/CheckReleaseChangelog.ts`). It creates no tag, and names each PR that has an entry that the section does not hold, and each PR without a `## Changelog` section that merged after the last commit that changed `CHANGELOG.md`. Do not create the tag by hand to get past it. A PR without the section that merged before that commit counts as accounted for, because the generator listed it for the release author; the check prints how many PRs it accepted by this rule, and their numbers.
 
 1. For each PR that has no `## Changelog` section, or that the check refuses because of a malformed line, correct its body. Write its entries, or `none`.
 2. Merge `origin/main` into the `release/vX.Y.Z` branch, and run the generator again.

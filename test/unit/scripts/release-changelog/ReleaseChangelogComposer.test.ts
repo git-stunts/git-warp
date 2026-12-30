@@ -181,6 +181,7 @@ ${RELEASED}`);
 
   it.each([
     ['Improved: A better page.', '"Improved: A better page."'],
+    ['Improved: A better page.', '"Improved" is not a changelog section; use one of: Release notes, '],
     ['added: A lower-case section.', '"added: A lower-case section."'],
     ['A line without a section', '"A line without a section"'],
     ['Added:', '"Added:"'],

@@ -18,7 +18,8 @@ export default class ChangelogSectionText {
     const dated = lines.findIndex((line) => line.startsWith(`## [${version}] - `));
     if (dated < 0) { throw new ReleaseChangelogError(`CHANGELOG.md has no dated section for ${version}`); }
     const unreleased = lines.indexOf(UNRELEASED);
-    const waiting = unreleased < 0 ? [] : lines.slice(unreleased + 1, ChangelogSectionText.endOf(lines, unreleased));
+    if (unreleased < 0) { throw new ReleaseChangelogError(`CHANGELOG.md has no "${UNRELEASED}" heading`); }
+    const waiting = lines.slice(unreleased + 1, ChangelogSectionText.endOf(lines, unreleased));
     if (waiting.some((line) => line.trim().length > 0)) {
       throw new ReleaseChangelogError(`CHANGELOG.md still has text under "${UNRELEASED}"`);
     }
