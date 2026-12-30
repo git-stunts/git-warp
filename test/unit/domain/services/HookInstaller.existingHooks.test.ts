@@ -210,6 +210,22 @@ describe('what the strategies write', () => {
     expect(readFileSync(hooks.hook, 'utf8')).toBe(own(CURRENT));
   });
 
+  it.each(['append', 'upgrade'] as const)('%s adds no executable bit to a hook that its owner can execute', async (strategy) => {
+    const hooks = new HookDirectory(Buffer.from(`${TEAM}\n${part(OLD)}\n`), 0o744);
+
+    await hooks.install(strategy);
+
+    expect(hooks.files().get('post-merge')?.mode).toBe('0744');
+  });
+
+  it('a backup has every bit of the mode, also a bit that the umask removes from a new file', async () => {
+    const hooks = new HookDirectory(Buffer.from(TEAM), 0o777);
+
+    await hooks.install('replace');
+
+    expect(hooks.files().get('post-merge.backup')).toEqual({ bytes: Buffer.from(TEAM), mode: '0777' });
+  });
+
   it('a replace leaves the hook in place when it cannot make a new backup file', async () => {
     const hooks = new HookDirectory(Buffer.from(TEAM));
     symlinkSync('missing', `${hooks.hook}.backup`);
