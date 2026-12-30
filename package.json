@@ -174,9 +174,6 @@
     "test:selection-memory": "bash scripts/RunSelectionMemoryWitness.sh"
   },
   "dependencies": {
-    "@flyingrobots/bijou": "^7.2.0",
-    "@flyingrobots/bijou-node": "^7.2.0",
-    "@flyingrobots/bijou-tui": "^7.2.0",
     "@git-stunts/alfred": "^0.10.4",
     "@git-stunts/git-cas": "8.0.0-rc.1",
     "@git-stunts/plumbing": "4.0.0-rc.2",
@@ -188,6 +185,9 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.17.0",
+    "@flyingrobots/bijou": "^7.2.0",
+    "@flyingrobots/bijou-node": "^7.2.0",
+    "@flyingrobots/bijou-tui": "^7.2.0",
     "@git-stunts/docker-guard": "^0.1.0",
     "@mermaid-js/mermaid-cli": "^11.16.0",
     "@puppeteer/browsers": "3.2.6",

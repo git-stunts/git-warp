@@ -27,6 +27,13 @@ This package has one migration tool, `git-warp-v20-to-v21`. For an older reposit
 | v19 or v20 | None | [Run the migration](#run-the-migration) |
 | v16, v17 or v18 | `git-warp-v18-to-v19` of `@git-stunts/git-warp@20.0.0` | [Run the migration](#run-the-migration) |
 
+**A graph with a strand of v16, v17 or v18 cannot go to v21.** No published tool converts such a strand. The first command then refuses the whole graph and changes nothing.
+
+v21 gives the same nodes, properties, edges and content as the old version, with two differences:
+
+- A node that was removed and added again does not get its earlier properties and content back. The old version shows them.
+- v17 and v18 can ignore the removal of a node or an edge that another writer added. v21 applies the removal.
+
 For v16, v17 or v18, run these two commands for each graph:
 
 <!-- older-version-path -->
@@ -50,7 +57,7 @@ The first command stops before it changes a ref in these cases:
   git -C ./team-repo update-ref -d refs/warp/<graph-name>/seek-cache
   ```
 
-- `retained ref requires a pre-v18 migration before v19: refs/warp/<graph-name>/strands/…`: v16 and v18 stored a strand in a form that no published tool converts. Do not delete the strand if you need its data. Read that data with the version that wrote it.
+- `retained ref requires a pre-v18 migration before v19: refs/warp/<graph-name>/strands/…`: v16, v17 and v18 stored a strand in a form that no published tool converts. Do not delete the strand if you need its data. Read that data with the version that wrote it.
 
 ## Run the migration
 

@@ -1,5 +1,6 @@
 // Copied into the packed consumer by smoke-packed-older-versions.sh: asks the installed v21 package
-// the questions that older-version-repository.mjs answered, and prints its answers in the same form.
+// the questions that older-version-answers.mjs answered, and prints its answers in the same form. The last
+// argument has the edge property values, which the public API does not read (see current-edge-values.mjs).
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import {
@@ -31,7 +32,8 @@ async function contentOf(query) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-const [repository, graphName] = process.argv.slice(2);
+const [repository, graphName, edgeValues] = process.argv.slice(2);
+const values = JSON.parse(edgeValues);
 const warp = await Warp.open(WarpAddress.of(GitStorage.at(repository), graphName), new SmokeAccess());
 try {
   const query = Optic(warp.forObserver(ObserverIdentity.of('person', 'reader'))).forPurpose(Purpose.of('smoke', 'compare', 1));
@@ -51,7 +53,7 @@ try {
   const edges = [];
   for (const label of ['cites', 'reviews']) {
     for (const edge of await answers(query.edgesWith({ label }))) {
-      edges.push({ from: edge.from, to: edge.to, label, since: since.has(named(edge)) });
+      edges.push({ from: edge.from, to: edge.to, label, since: since.has(named(edge)) ? values[named(edge)] : null });
     }
   }
   process.stdout.write(`${JSON.stringify({ nodes, edges }, null, 2)}\n`);
