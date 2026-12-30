@@ -45,10 +45,7 @@ import BitmapNeighborProvider from './services/index/BitmapNeighborProvider.ts';
 import type { LogicalIndex } from './services/index/logicalIndexHelpers.ts';
 import { cloneState } from './services/JoinReducer.ts';
 import { diffStates, isEmptyDiff, type StateDiffResult } from './services/state/StateDiff.ts';
-import {
-  buildAdjacency,
-  maxObservedLamportInState,
-} from './services/controllers/MaterializeHelpers.ts';
+import { buildAdjacency } from './services/controllers/MaterializeHelpers.ts';
 import { selectProvenanceAfterMaterialization } from './services/controllers/MaterializeProvenancePolicy.ts';
 import QueryError from './errors/QueryError.ts';
 import { requireCommitMessageCodec } from './services/codec/CommitMessageCodecRequirement.ts';
@@ -841,13 +838,6 @@ export default class RuntimeHost {
   }
 
   /**
-   * Extracts the maximum Lamport timestamp from a WarpState.
-   */
-  _maxLamportFromState(state: WarpState): number {
-    return maxObservedLamportInState(state);
-  }
-
-  /**
    * Opens a multi-writer graph.
    *
    * @example
@@ -914,11 +904,6 @@ export default class RuntimeHost {
             allPatches.push(...writerPatches);
           }
           return this._sortPatchesCausally(allPatches);
-        },
-        loadCheckpoint: async () => {
-          const ck = await this._loadLatestCheckpoint();
-          if (!ck) { return null; }
-          return { state: ck.state, maxLamport: this._maxLamportFromState(ck.state) };
         },
       });
     }

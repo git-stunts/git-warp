@@ -12,6 +12,7 @@ import { currentSnapshotId, requireCurrentSnapshotAdmission } from '../state/Sna
 import QueryError from '../../errors/QueryError.ts';
 import PersistenceError from '../../errors/PersistenceError.ts';
 import SchemaUnsupportedError from '../../errors/SchemaUnsupportedError.ts';
+import { OLDER_REPOSITORY_MIGRATION } from '../../utils/olderRepositoryMigration.ts';
 import { buildWriterRef } from '../../utils/RefLayout.ts';
 import { createFrontier, updateFrontier, frontierFingerprint } from '../Frontier.ts';
 import {
@@ -369,7 +370,7 @@ export default class CheckpointController {
     const hasSchema1History = await this._hasSchema1Patches();
     if (hasSchema1History) {
       throw new SchemaUnsupportedError(
-        'Cannot open graph with retired patch history. Run `npm run upgrade -- --graph <name>` first.',
+        'Cannot open graph with retired patch history: a writer tip has schema 1, which no migration tool converts.',
       );
     }
   }
@@ -388,8 +389,7 @@ export default class CheckpointController {
     }
     throw new PersistenceError(
       `Checkpoint ${checkpointSha} is schema:${checkpoint.schema}. ` +
-        `Only schema:${CURRENT_CHECKPOINT_SCHEMA} checkpoints are supported by the shipped runtime. ` +
-        'Run `npm run upgrade -- --graph <name>` before loading this graph.',
+        `Only schema:${CURRENT_CHECKPOINT_SCHEMA} checkpoints are supported by the shipped runtime. ${OLDER_REPOSITORY_MIGRATION}`,
       'E_CHECKPOINT_UNSUPPORTED_SCHEMA',
       { context: { checkpointSha, schema: checkpoint.schema } },
     );

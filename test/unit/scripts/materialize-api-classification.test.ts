@@ -10,8 +10,8 @@ function readRepoFile(relativePath: string): string {
 
 describe('materialize API classification', () => {
   it('marks full materialize APIs as deprecated application read paths', () => {
-    const capability = readRepoFile('src/domain/capabilities/MaterializeCapability.ts');
-    const core = readRepoFile('src/domain/WarpCore.ts');
+    const capability = readRepoFile('scripts/v18-to-v19/engine/MaterializeCapability.ts');
+    const core = readRepoFile('scripts/v18-to-v19/engine/WarpCore.ts');
 
     expect(capability).toContain('Compatibility substrate capability.');
     expect(capability).toContain('@deprecated ALL materialization APIs are deprecated in favor of pure Optic lenses and unmaterialized Intent admission.');
@@ -21,7 +21,7 @@ describe('materialize API classification', () => {
   it('classifies provenance and strand materialization as diagnostics', () => {
     const provenance = readRepoFile('src/domain/capabilities/ProvenanceCapability.ts');
     const strand = readRepoFile('src/domain/capabilities/StrandCapability.ts');
-    const core = readRepoFile('src/domain/WarpCore.ts');
+    const core = readRepoFile('scripts/v18-to-v19/engine/WarpCore.ts');
 
     expect(provenance).toContain('Diagnostic/provenance slice inspection; not a first-use application read path.');
     expect(strand).toContain('Diagnostic/speculative-lane snapshot inspection; not a first-use application read path.');

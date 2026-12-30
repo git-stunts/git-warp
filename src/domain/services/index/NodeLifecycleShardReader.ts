@@ -18,8 +18,10 @@
  * where each event is [lamport, writerId, patchSha, opIndex], birth and
  * clear are null when absent, and each dot is an encoded dot. The schema-4
  * receipt also has `tombstonedDotLimits`, one encoded dot for each writer, and
- * `hiddenEdgeShardCount` (see HiddenEdgeShardReader). An unreleased build wrote
- * schema 4 without that count: its receipt does not know the hidden edges.
+ * `hiddenEdgeShardCount` with `hiddenEdgeLimit` (see HiddenEdgeShardReader).
+ * Unreleased builds wrote schema 4 without the limit, or without both. The
+ * records of such a root do not cover the edges of a node over the limit, so
+ * its receipt does not know the hidden edges.
  *
  * @module domain/services/index/NodeLifecycleShardReader
  */
@@ -50,7 +52,8 @@ export const NODE_LIFECYCLE_RECEIPT_PATH = 'life_receipt.cbor';
 const NODE_LIFECYCLE_PATH_PREFIX = 'life_';
 const NODE_LIFECYCLE_SHARD_PATH = /^life_[0-9a-f]{2}\.cbor$/u;
 const ENVELOPE_KEYS = 'entries,schemaVersion';
-const RECEIPT_KEYS = 'floatingTombstones,hiddenEdgeShardCount,nodeCount,schemaVersion,shardCount,tombstonedDotLimits';
+const RECEIPT_KEYS = 'floatingTombstones,hiddenEdgeLimit,hiddenEdgeShardCount,nodeCount,schemaVersion,shardCount,tombstonedDotLimits';
+const RECEIPT_KEYS_WITHOUT_HIDDEN_EDGE_LIMIT = 'floatingTombstones,hiddenEdgeShardCount,nodeCount,schemaVersion,shardCount,tombstonedDotLimits';
 const RECEIPT_KEYS_WITHOUT_HIDDEN_EDGES = 'floatingTombstones,nodeCount,schemaVersion,shardCount,tombstonedDotLimits';
 const RECEIPT_KEYS_WITHOUT_DOT_LIMITS = 'floatingTombstones,nodeCount,schemaVersion,shardCount';
 const PAIR_FIELDS = 2;
@@ -110,17 +113,23 @@ export function decodeNodeLifecycleReceipt(
   }
   const schemaVersion = requireReadableSchemaVersion(decoded['schemaVersion'], path, 'receipt');
   const hasLimits = schemaVersion === NODE_LIFECYCLE_SHARD_SCHEMA_VERSION;
-  requireReceiptKeys(decoded, hasLimits ? [RECEIPT_KEYS, RECEIPT_KEYS_WITHOUT_HIDDEN_EDGES] : [RECEIPT_KEYS_WITHOUT_DOT_LIMITS]);
+  requireReceiptKeys(decoded, hasLimits
+    ? [RECEIPT_KEYS, RECEIPT_KEYS_WITHOUT_HIDDEN_EDGE_LIMIT, RECEIPT_KEYS_WITHOUT_HIDDEN_EDGES]
+    : [RECEIPT_KEYS_WITHOUT_DOT_LIMITS]);
+  const knowsHiddenEdges = Object.hasOwn(decoded, 'hiddenEdgeLimit');
   const receipt = validated(path, () => new NodeLifecycleReceipt({
     schemaVersion,
     nodeCount: requireNumber(decoded['nodeCount'], path),
     shardCount: requireNumber(decoded['shardCount'], path),
     floatingTombstones: requireDots(decoded['floatingTombstones'], path),
     tombstonedDotLimits: hasLimits ? new TombstonedDotLimits(requireDots(decoded['tombstonedDotLimits'], path)) : null,
-    hiddenEdgeShardCount: Object.hasOwn(decoded, 'hiddenEdgeShardCount') ? requireNumber(decoded['hiddenEdgeShardCount'], path) : null,
+    hiddenEdgeShardCount: knowsHiddenEdges ? requireNumber(decoded['hiddenEdgeShardCount'], path) : null,
+    hiddenEdgeLimit: knowsHiddenEdges ? requireNumber(decoded['hiddenEdgeLimit'], path) : null,
   }));
   requireMembers(memberPaths.filter(isNodeLifecycleShardPath), receipt.shardCount, 'lifecycle');
-  requireMembers(memberPaths.filter(isHiddenEdgeShardPath), receipt.hiddenEdgeShardCount ?? 0, 'hidden edge');
+  if (receipt.hiddenEdgeShardCount !== null) {
+    requireMembers(memberPaths.filter(isHiddenEdgeShardPath), receipt.hiddenEdgeShardCount, 'hidden edge');
+  }
   return receipt;
 }
 

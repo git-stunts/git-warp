@@ -315,7 +315,6 @@ describe('Baker Street round 1 regressions (#1451, F-1..F-12)', () => {
     ];
     const tq = new TemporalQuery({
       loadAllPatches: async () => await Promise.resolve(patches),
-      loadCheckpoint: async () => await Promise.resolve(null),
     });
     expect(await tq.eventually('X', (n) => !Object.hasOwn(n.props, 'gone') && n.props['note'] === null)).toBe(true);
   });

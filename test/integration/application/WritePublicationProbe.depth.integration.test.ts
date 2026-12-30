@@ -57,6 +57,8 @@ describe('WritePublicationProbe over a deep Git chain (#1075)', () => {
 
   beforeAll(async () => {
     chain = await deepChain();
+    // The first read of an open repository asks Git one time where its shallow file is (#1677). No probe pays it again.
+    await chain.history.getNodeInfo(chain.shas[0] ?? '');
   }, CASE_TIMEOUT_MS);
 
   async function processesFor(predecessor: string): Promise<{ readonly found: object; readonly processes: number }> {

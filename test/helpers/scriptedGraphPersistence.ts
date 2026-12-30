@@ -26,6 +26,7 @@ export default function scriptedGraphPersistence() {
     logNodesStream: vi.fn().mockResolvedValue(WarpStream.from<CommitLogChunk>({ [Symbol.asyncIterator]: async function* () { /* empty */ } })),
     countNodes: vi.fn().mockResolvedValue(0),
     nodeExists: vi.fn().mockResolvedValue(true),
+    writerHistoryCut: vi.fn().mockResolvedValue(null),
     getCommitTree: vi.fn().mockResolvedValue('4b825dc642cb6eb9a060e54bf8d69288fbee4904'),
     commitNode: vi.fn(),
     commitNodeWithTree: vi.fn(),

@@ -16,7 +16,7 @@ Applications write validated Intents through `Warp`, read node presence and prop
 npm install @git-stunts/git-warp
 ```
 
-Generate your domain SDK with Wesley and an application-owned renderer. The generated module supplies validated `*.intents` and `*.observers`; git-warp owns their execution. The [v19 migration guide](../migrations/v19/README.md#generated-domain-sdks) explains what Wesley owns, installs the pinned compiler, shows the exact two-stage generation scripts and expected files, and runs the small executable `users` reference.
+Generate your domain SDK with Wesley and an application-owned renderer. The generated module supplies validated `*.intents` and `*.observers`; git-warp owns their execution. The [v19 migration guide](../migrations/v19/public-api.md#generated-domain-sdks) explains what Wesley owns, installs the pinned compiler, shows the exact two-stage generation scripts and expected files, and runs the small executable `users` reference.
 
 ## Open a Warp and write
 
@@ -148,4 +148,4 @@ Receipts are the stable operational record of writes and observations. Applicati
 - [Generated SDK fixture](../../test/fixtures/generated-sdk/README.md)
 - [CLI](cli.md)
 - [Strands and Settlement](strands.md)
-- [v18-to-v19 migration](../migrations/v19/README.md)
+- [v18-to-v19 migration](../migrations/v19/public-api.md)

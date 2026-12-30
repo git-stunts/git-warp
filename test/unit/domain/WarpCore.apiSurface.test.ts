@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import WarpCore from '../../../src/domain/WarpCore.ts';
+import WarpCore from '../../../scripts/v18-to-v19/engine/WarpCore.ts';
 import InMemoryGraphAdapter from '../../../test/helpers/InMemoryGraphAdapter.ts';
 import { openMemoryWarpCore } from '../../helpers/MemoryRuntimeHost.ts';
 

@@ -1,4 +1,4 @@
-import WarpCore from '../../src/domain/WarpCore.ts';
+import WarpCore from './engine/WarpCore.ts';
 import GitCasRepositoryAdapter from '../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import { openGitPlumbing } from '../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import GitTimelineHistoryAdapter from '../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';

@@ -5,8 +5,8 @@
  *
  * Oracle: the canonical fold (`reducePatches`) under the same policy. With
  * the gate closed it refuses the history (`E_GRAPH_REFERENCE_ADMISSION_CLOSED`,
- * #819 F-8) and a starting state that holds an owned fact (#819 F-14). Under
- * an injected open policy it admits both.
+ * #819 F-8). Under an injected open policy it admits it. The query starts from
+ * no saved state (#1336), so the attach is always one of the replayed patches.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -22,7 +22,7 @@ const exists = (snapshot: { readonly exists: boolean }): boolean => snapshot.exi
 const never = (): boolean => false;
 
 /** seed (lamport 1) adds alice; attach (2) is an owned attach on alice; later (3) adds dave. */
-type History = { readonly patches: Written[]; readonly withOwned: WarpState; readonly ownedLamport: number };
+type History = { readonly patches: Written[]; readonly ownedLamport: number };
 
 function history(): History {
   const seed = written(writer('seed', WarpState.empty()).addNode('user:alice'));
@@ -30,7 +30,7 @@ function history(): History {
   const attach = written(writer('bob', base).attachReference(ALICE, SLOT_NAME, owned('team/child')));
   const withOwned = apply(base, attach);
   const later = written(writer('carol', withOwned).addNode('user:dave'));
-  return { patches: [seed, attach, later], withOwned, ownedLamport: attach.patch.lamport };
+  return { patches: [seed, attach, later], ownedLamport: attach.patch.lamport };
 }
 
 describe('temporal replay admits each patch under the injected policy (#1313)', () => {
@@ -55,35 +55,26 @@ describe('temporal replay admits each patch under the injected policy (#1313)', 
   });
 });
 
-describe('temporal replay admits its checkpoint start as a saved state (#1313)', () => {
-  function withCheckpoint(given: History, admission?: typeof OPEN_ADMISSION): TemporalQuery {
-    return new TemporalQuery({
-      loadAllPatches: () => Promise.resolve(given.patches),
-      loadCheckpoint: () => Promise.resolve({ state: given.withOwned, maxLamport: given.ownedLamport }),
-      ...(admission === undefined ? {} : { admission }),
-    });
-  }
-
-  it('refuses a checkpoint start that holds an owned fact, although no later patch attaches one', async () => {
-    const given = history();
-    const temporal = withCheckpoint(given);
-    await expect(temporal.always('user:alice', exists, { since: given.ownedLamport })).rejects.toMatchObject(ADMISSION_CLOSED);
-    await expect(temporal.eventually('user:dave', exists, { since: given.ownedLamport })).rejects.toMatchObject(ADMISSION_CLOSED);
+describe('temporal replay admits an owned attach that is before or at `since` (#1313, #1336)', () => {
+  it.each([0, 1])('refuses the history when the attach is %i ticks before since', async (distance) => {
+    const { patches, ownedLamport } = history();
+    const temporal = new TemporalQuery({ loadAllPatches: () => Promise.resolve(patches) });
+    const since = ownedLamport + distance;
+    await expect(temporal.always('user:alice', exists, { since })).rejects.toMatchObject(ADMISSION_CLOSED);
+    await expect(temporal.eventually('user:dave', exists, { since })).rejects.toMatchObject(ADMISSION_CLOSED);
   });
 
-  it('starts from the same checkpoint under an injected open policy', async () => {
-    const given = history();
-    const temporal = withCheckpoint(given, OPEN_ADMISSION);
-    await expect(temporal.always('user:alice', exists, { since: given.ownedLamport })).resolves.toBe(true);
-    await expect(temporal.eventually('user:dave', exists, { since: given.ownedLamport })).resolves.toBe(true);
+  it.each([0, 1])('answers under an open policy when the attach is %i ticks before since', async (distance) => {
+    const { patches, ownedLamport } = history();
+    const temporal = new TemporalQuery({ loadAllPatches: () => Promise.resolve(patches), admission: OPEN_ADMISSION });
+    const since = ownedLamport + distance;
+    await expect(temporal.always('user:alice', exists, { since })).resolves.toBe(true);
+    await expect(temporal.eventually('user:dave', exists, { since })).resolves.toBe(true);
   });
 
-  it('does not admit a checkpoint that the query does not start from', async () => {
-    const given = history();
-    const tooNew = new TemporalQuery({
-      loadAllPatches: () => Promise.resolve([given.patches[0]!]),
-      loadCheckpoint: () => Promise.resolve({ state: given.withOwned, maxLamport: given.ownedLamport }),
-    });
-    await expect(tooNew.always('user:alice', exists, { since: 1 })).resolves.toBe(true);
+  it('answers with the gate closed when the history has no owned attach', async () => {
+    const { patches } = history();
+    const temporal = new TemporalQuery({ loadAllPatches: () => Promise.resolve([patches[0]!]) });
+    await expect(temporal.always('user:alice', exists, { since: 1 })).resolves.toBe(true);
   });
 });

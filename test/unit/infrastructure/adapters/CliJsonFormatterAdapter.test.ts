@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import CliJsonFormatterAdapter from '../../../../src/infrastructure/adapters/CliJsonFormatterAdapter.ts';
+import CliJsonFormatterAdapter from '../../../../scripts/migrations/v17.0.0/CliJsonFormatterAdapter.ts';
 
 describe('CliJsonFormatterAdapter', () => {
   it('formats JSON with a trailing newline for CLI output', () => {

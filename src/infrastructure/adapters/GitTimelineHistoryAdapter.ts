@@ -18,11 +18,17 @@ import type TreeEntryLimit from '../../domain/tree/TreeEntryLimit.ts';
 import type TreeEntryPath from '../../domain/tree/TreeEntryPath.ts';
 import type TreeEntryPrefixBatch from '../../domain/tree/TreeEntryPrefixBatch.ts';
 import type { TreeEntryProbeResult } from '../../domain/tree/TreeEntryProbeResult.ts';
+import type ShallowHistoryError from '../../domain/errors/ShallowHistoryError.ts';
+import { buildWritersPrefix } from '../../domain/utils/RefLayout.ts';
 import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import GraphPersistencePort from '../../ports/GraphPersistencePort.ts';
 import { buildLogArgs } from './GitLogArgs.ts';
 import GitCasGraphReaderAdapter from './GitCasGraphReaderAdapter.ts';
 import { readGitCommitNodeInfo, readGitCommitNodeInfos } from './GitCommitNodeInfoRead.ts';
+import readFirstParentLog from './GitFirstParentLog.ts';
+import GitShallowFile from './GitShallowFile.ts';
+import GitShallowHistory from './GitShallowHistory.ts';
+import { COMMIT_LOG_FORMAT } from '../../domain/services/GitLogParser.ts';
 import GitRecursiveTreeOidReaderAdapter from './GitRecursiveTreeOidReaderAdapter.ts';
 import AlfredOperationPolicyAdapter from './AlfredOperationPolicyAdapter.ts';
 import WarpStream from '../../domain/stream/WarpStream.ts';
@@ -89,6 +95,8 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
   private readonly _gitCasPersistence: GitPersistenceAdapter;
   private readonly _gitCasGraphReader: GitCasGraphReaderAdapter;
   private readonly _recursiveTreeOidReader: GitRecursiveTreeOidReaderAdapter;
+  private readonly _shallow: GitShallowHistory;
+  private readonly _shallowFile: GitShallowFile;
   private _closePromise: Promise<void> | null = null;
 
   constructor({ plumbing, retryOptions = {}, policy }: GitTimelineHistoryAdapterOptions) {
@@ -112,6 +120,8 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
       policy: this._policy,
       retryOptions: this._retryOptions,
     });
+    this._shallowFile = new GitShallowFile({ plumbing: { execute: async (options) => await this._executeWithRetry(options) } });
+    this._shallow = new GitShallowHistory({ run: async (options) => await this._executeWithRetry(options), has: async (commit) => await this.nodeExists(commit) });
     this._gitCasGraphReader = new GitCasGraphReaderAdapter({
       persistence: this._gitCasPersistence,
       assertEmptyBlobExists: (oid) => this._assertBlobExistsForEmptyRead(oid),
@@ -183,12 +193,26 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
     try {
       return await this._executeWithRetry({ args: ['show', '-s', '--format=%B', sha] });
     } catch (raw) {
-      throw wrapGitError(toGitError(raw), { oid: sha });
+      throw await this._shallow.explain(sha, wrapGitError(toGitError(raw), { oid: sha }));
     }
   }
 
+  /**
+   * The metadata of one commit. At the cut of a shallow clone it names the absent parent, and a
+   * read of that parent raises a `ShallowHistoryError` (#1677). In a shallow clone a commit
+   * without a printed parent costs one more Git process, which tells the two apart.
+   */
   async getNodeInfo(sha: string): Promise<NodeInfo> {
-    return await readGitCommitNodeInfo((options) => this._executeWithRetry(options), sha);
+    validateOid(sha);
+    const cutBefore = await this._shallowFile.mayExist();
+    let info: NodeInfo;
+    try {
+      info = await readGitCommitNodeInfo((options) => this._executeWithRetry(options), sha);
+    } catch (error) {
+      throw await this._shallow.explain(sha, error);
+    }
+    const isEnd = info.parents.length === 0 && (cutBefore || await this._shallowFile.mayExist());
+    return isEnd ? { ...info, parents: await this._shallow.storedParents(info.sha) } : info;
   }
 
   /** The metadata of every commit named, from one `git log`; rejects unless every id is answered (#1228). */
@@ -223,14 +247,25 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
     }
   }
 
-  async logNodesStream({
-    ref,
-    limit = 1000000,
-    format,
-    firstParent,
-    stopAt,
-  }: LogNodesOptions): Promise<WarpStream<CommitLogChunk>> {
+  /** A first-parent log of commit records passes the cut of a shallow clone or raises a `ShallowHistoryError`. */
+  async logNodesStream(options: LogNodesOptions): Promise<WarpStream<CommitLogChunk>> {
+    const { ref, limit = 1000000, format, firstParent, stopAt } = options;
     validateLogRequest({ ref, limit, stopAt });
+    if (firstParent !== true || format !== COMMIT_LOG_FORMAT) {
+      return await this._openLog({ ...options, limit });
+    }
+    return WarpStream.from<CommitLogChunk>(readFirstParentLog({
+      ref,
+      limit,
+      stopAt,
+      open: async (from, count) => await this._openLog({ ...options, ref: from, limit: count }),
+      mayBeCut: async () => await this._shallowFile.mayExist(),
+      storedParents: async (commit) => await this._shallow.storedParents(commit),
+      requireParent: async (commit) => { await this.showNode(commit); },
+    }));
+  }
+
+  private async _openLog({ ref, limit, format, firstParent, stopAt }: LogNodesOptions & { readonly limit: number }): Promise<WarpStream<CommitLogChunk>> {
     const args = buildLogArgs({
       base: ['log', '-z', `-${limit}`],
       ref,
@@ -459,10 +494,49 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
       });
       return true;
     } catch (raw) {
+      if (await this._isAncestorPastCuts(potentialAncestor, descendant)) {
+        return true;
+      }
       if (getExitCode(toGitError(raw)) === 1) {
         return false;
       }
       throw raw;
+    }
+  }
+
+  /**
+   * Checks a "no" that Git can give because the history of `descendant` is cut (#1677): it goes
+   * on below each cut whose parent the repository holds, and refuses at one whose parent is
+   * absent. The "no" stands there when `descendant` is itself an ancestor, because history has
+   * no cycle.
+   */
+  private async _isAncestorPastCuts(potentialAncestor: string, descendant: string): Promise<boolean> {
+    const walk = this._shallow.pastCuts(descendant);
+    let next = await walk.next();
+    while (next.done !== true) {
+      if (await this._reaches(next.value, potentialAncestor)) {
+        return true;
+      }
+      next = await walk.next();
+    }
+    if (next.value !== null && !(await this._reaches(potentialAncestor, descendant))) {
+      throw await this._shallow.refusal(next.value);
+    }
+    return false;
+  }
+
+  /** The refusal that a walk of a writer of `graphName` meets, or null when each history is whole (#1677). */
+  async writerHistoryCut(graphName: string): Promise<ShallowHistoryError | null> {
+    const cut = await this._shallow.cutBelow(`--glob=${buildWritersPrefix(graphName)}*`);
+    return cut === null ? null : await this._shallow.refusal(cut);
+  }
+
+  private async _reaches(tip: string, ancestor: string): Promise<boolean> {
+    try {
+      await this._executeWithRetry({ args: ['merge-base', '--is-ancestor', ancestor, tip] });
+      return true;
+    } catch {
+      return false;
     }
   }
 

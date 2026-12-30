@@ -1,6 +1,6 @@
 import { openRuntimeHostProduct as openProductionRuntimeHostProduct } from '../../src/domain/warp/RuntimeHostProduct.ts';
-import WarpApp from '../../src/domain/WarpApp.ts';
-import WarpCore from '../../src/domain/WarpCore.ts';
+import WarpApp from '../../scripts/v18-to-v19/engine/WarpApp.ts';
+import WarpCore from '../../scripts/v18-to-v19/engine/WarpCore.ts';
 import { openWarpGraph as openProductionWarpGraph } from '../../src/domain/WarpGraph.ts';
 import { openWarpWorldline as openProductionWarpWorldline } from '../../src/domain/WarpWorldline.ts';
 import MemoryRuntimeStorageAdapter from '../../test/helpers/MemoryRuntimeStorageAdapter.ts';

@@ -14,7 +14,7 @@ When you add, move, or remove a public page, update the [documentation catalog](
 
 ## Current release: v20.0.0
 
-`v20.0.0` preserves the Runtime/Lane application grammar while restoring node and edge byte attachments and introducing node-wide LWW property clears alongside observed-remove membership. Upgrade readers and writers together, retain historical interpreter identity, and regenerate derived checkpoints: [v20 upgrade guidance](../migrations/v19/README.md#upgrade-v19-to-v20) describes the boundary. Existing Git history is not rewritten by that interpretation upgrade.
+`v20.0.0` preserves the Runtime/Lane application grammar while restoring node and edge byte attachments and introducing node-wide LWW property clears alongside observed-remove membership. Upgrade readers and writers together, retain historical interpreter identity, and regenerate derived checkpoints: [v20 upgrade guidance](../migrations/v19/public-api.md#upgrade-v19-to-v20) describes the boundary. Existing Git history is not rewritten by that interpretation upgrade.
 
 The Entity surface and its admission inventory remain unofficial previews. Membership compaction preserves evidence, and property reclamation does not bound total metadata. See [Property reclamation](property-reclamation.md), [Membership compaction](membership-compaction.md), [Content and CAS](content-and-cas.md), [Operations](../operations/) and the root [CHANGELOG](../../CHANGELOG.md).
 

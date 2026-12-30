@@ -20,6 +20,7 @@ import {
   publishedTipOfReceipt,
   resolveWriteReceiptIdentity,
 } from '../../../../src/domain/api/WriteReceiptIdentity.ts';
+import ShallowHistoryError from '../../../../src/domain/errors/ShallowHistoryError.ts';
 import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import GitReplicaIdentityAdapter, {
   REPLICA_ID_STORAGE_ERROR_CODE,
@@ -162,6 +163,39 @@ class RecordingLogger extends LoggerPort {
 afterEach(async () => {
   vi.restoreAllMocks();
   await fixture.disposeWarpFixtures();
+});
+
+describe('a replica in a shallow clone (#1677)', () => {
+  const { writer } = ReplicaIdentity.create('alice', REPLICA_ONE);
+  const [mine, theirs] = ['a'.repeat(40), 'b'.repeat(40)];
+  const gitDir = path.resolve('/repo', '.git');
+  const tipPath = tipKeyPath(gitDir, 'tasks', writer);
+  const adapterWith = (failure: Error) => {
+    const { fs, files } = memoryFs(new Map([
+      [path.resolve(gitDir, 'warp', 'replica-id'), `${REPLICA_ONE}\n`], [tipPath, `${mine}\n`],
+    ]));
+    return { files, adapter: new GitReplicaIdentityAdapter({
+      plumbing: fakePlumbing('.git'), cwd: '/repo', fs, random: fixedRandom([new Uint8Array(16).fill(0x22)]),
+      history: fakeHistory({
+        readRefTargets: async (prefix) => await Promise.resolve(prefix === 'refs/warp/tasks/writers/'
+          ? new Map([[`refs/warp/tasks/writers/${writer}`, mine]])
+          : new Map([[`refs/remotes/origin/warp/tasks/writers/${writer}`, theirs]])),
+        isAncestor: async () => await Promise.reject(failure),
+      }),
+    }) };
+  };
+  const hidden = new ShallowHistoryError({ commit: mine, parent: theirs, ref: null });
+
+  it('takes a new identity when the cut hides how a remote tip relates, and records a tip without that proof', async () => {
+    const { adapter, files } = adapterWith(hidden);
+    expect((await adapter.resolveForWrite({ graph: 'tasks', actor: 'alice', fenceDivergence: true })).replica).not.toBe(REPLICA_ONE);
+    await adapter.recordPublishedTip({ graph: 'tasks', writer, tipSha: theirs });
+    expect(files.get(tipPath)?.trim()).toBe(theirs);
+  });
+
+  it('passes each other failure on', async () => {
+    await expect(adapterWith(new Error('disk')).adapter.resolveForWrite({ graph: 'tasks', actor: 'alice', fenceDivergence: true })).rejects.toThrow('disk');
+  });
 });
 
 describe('GitReplicaIdentityAdapter unit coverage (#1452)', () => {

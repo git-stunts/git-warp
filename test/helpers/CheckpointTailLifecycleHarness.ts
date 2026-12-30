@@ -18,6 +18,7 @@ import QueryError from '../../src/domain/errors/QueryError.ts';
 import { applyPatchOp, createEmptyState } from '../../src/domain/services/JoinReducer.ts';
 import { MaterializationIndexRootPlan } from '../../src/domain/services/controllers/MaterializationIndexRoots.ts';
 import LogicalIndexBuildService from '../../src/domain/services/index/LogicalIndexBuildService.ts';
+import NodeLifecycleIndexBuilder from '../../src/domain/services/index/NodeLifecycleIndexBuilder.ts';
 import { isHiddenEdgeShardPath } from '../../src/domain/services/index/HiddenEdgeShardReader.ts';
 import {
   NODE_LIFECYCLE_RECEIPT_PATH,
@@ -129,9 +130,11 @@ export function materializedValue(scenario: HarnessScenario): PropValue | null {
  * which has no tombstoned dot limits. `drop-hidden-edge-shard` drops the first
  * hidden edge shard, and `receipt-without-hidden-edge-count` replaces a receipt
  * that counts none with one of the same schema that does not know its hidden edges.
+ * `receipt-without-hidden-edge-limit` replaces a receipt with the older form that
+ * counts the hidden edge shards and gives no limit.
  */
 export type HarnessRootDamage = 'drop-node-lifecycle-shard' | 'receipt-schema-version' | 'receipt-schema-2' | 'receipt-schema-3'
-  | 'drop-hidden-edge-shard' | 'receipt-without-hidden-edge-count';
+  | 'drop-hidden-edge-shard' | 'receipt-without-hidden-edge-count' | 'receipt-without-hidden-edge-limit';
 
 const DAMAGED_RECEIPT_SCHEMAS: Readonly<Partial<Record<HarnessRootDamage, number>>> = Object.freeze({
   'receipt-schema-version': 5,
@@ -145,6 +148,8 @@ const DAMAGED_RECEIPT_SCHEMAS: Readonly<Partial<Record<HarnessRootDamage, number
  * of the checkpoint patches.
  */
 export type HarnessReadOptions = Readonly<{
+  /** The most hidden edges that a record lists; the production limit when absent. */
+  hiddenEdgeLimit?: number;
   recordsAbsent?: boolean;
   damage?: HarnessRootDamage;
   node?: string;
@@ -237,6 +242,26 @@ export async function tailNeighborhood(
   }
 }
 
+/** The first page of a neighborhood, with its read identity. */
+export async function tailNeighborhoodPage(
+  scenario: HarnessScenario,
+  options: HarnessReadOptions & Readonly<{ direction?: Direction }> = {},
+): Promise<NeighborhoodOpticReadResult> {
+  const optic = Optic.neighborhood({ ...POSTURE, nodeId: options.node ?? HARNESS_NODE });
+  return await (await locatorOver(scenario, options)).readNeighborhood(optic, { direction: options.direction ?? 'both', limit: 50 });
+}
+
+/** The message of the refusal of a neighborhood read, or null when it answers. */
+export async function tailNeighborhoodError(scenario: HarnessScenario, options: HarnessReadOptions = {}): Promise<string | null> {
+  try {
+    await tailNeighborhoodPage(scenario, options);
+    return null;
+  } catch (error) {
+    if (!(error instanceof QueryError)) { throw error; }
+    return error.message;
+  }
+}
+
 /** The nodes that a breadth-first walk visits from a node, or the cause of the refusal. */
 export async function tailWalk(scenario: HarnessScenario, options: HarnessReadOptions = {}): Promise<HarnessWalk> {
   const locator = await locatorOver(scenario, options);
@@ -262,7 +287,10 @@ const POSTURE = Object.freeze({
 async function locatorOver(scenario: HarnessScenario, options: HarnessReadOptions): Promise<CheckpointTailWitnessLocator> {
   const indexStore = new MockIndexStorage();
   const checkpoint = options.checkpointState ?? replay(stepsOf(scenario.checkpoint));
-  const written = await writeBasis(checkpoint, indexStore, options.recordsAbsent ?? false);
+  const written = await withHiddenEdgeLimit(
+    await writeBasis(checkpoint, indexStore, options.recordsAbsent ?? false),
+    { state: checkpoint, store: indexStore, limit: options.hiddenEdgeLimit },
+  );
   const roots = options.damage === undefined ? written : await damageRoot(written, indexStore, options.damage);
   return new CheckpointTailWitnessLocator({ source: new HarnessSource({ indexStore, scenario, roots }) });
 }
@@ -350,6 +378,20 @@ async function writeBasis(
   return { indexRoot, propertyRoot: roots.properties.handle };
 }
 
+/** Replaces the lifecycle family of the root with one that is built under another hidden edge limit. */
+async function withHiddenEdgeLimit(roots: WrittenBasis, { state, store, limit }: Readonly<{
+  state: WarpState;
+  store: MockIndexStorage;
+  limit: number | undefined;
+}>): Promise<WrittenBasis> {
+  if (limit === undefined || roots.indexRoot === null) {
+    return roots;
+  }
+  const family = await store.writeShards(WarpStream.from(NodeLifecycleIndexBuilder.fromState(state, limit).yieldShards()));
+  const kept = Object.entries(await store.readShardHandles(roots.indexRoot)).filter(([path]) => !path.startsWith('life_'));
+  return { ...roots, indexRoot: store.writeIndex({ ...Object.fromEntries(kept), ...await store.readShardHandles(family) }) };
+}
+
 async function damageRoot(
   roots: WrittenBasis,
   store: MockIndexStorage,
@@ -365,10 +407,13 @@ async function damageRoot(
     throw new Error(`harness damage expected member ${target}`);
   }
   const kept = Object.fromEntries(Object.entries(members).filter(([path]) => path !== target));
-  if (damage === 'receipt-without-hidden-edge-count') {
-    const { hiddenEdgeShardCount, ...receipt } = defaultCodec.decode<{ hiddenEdgeShardCount: number }>(await readAll(store.openShard(handle)));
-    if (hiddenEdgeShardCount !== 0) { throw new Error('harness damage needs a receipt that counts no hidden edge shard'); }
-    kept[target] = await store.writeBlob(defaultCodec.encode(receipt));
+  if (damage === 'receipt-without-hidden-edge-count' || damage === 'receipt-without-hidden-edge-limit') {
+    const { hiddenEdgeLimit: _limit, hiddenEdgeShardCount, ...receipt } = defaultCodec.decode<{ hiddenEdgeLimit: number; hiddenEdgeShardCount: number }>(
+      await readAll(store.openShard(handle)),
+    );
+    kept[target] = await store.writeBlob(defaultCodec.encode(
+      damage === 'receipt-without-hidden-edge-count' ? receipt : { ...receipt, hiddenEdgeShardCount },
+    ));
   }
   const schemaVersion = DAMAGED_RECEIPT_SCHEMAS[damage];
   if (schemaVersion !== undefined) {

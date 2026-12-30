@@ -9,8 +9,10 @@ type Ends = { readonly out: HiddenEdgeEnd[]; readonly in: HiddenEdgeEnd[] };
 
 /**
  * Builds the hidden edge shards of a checkpoint index root (#1663): each live
- * edge with an absent endpoint, under each endpoint that is absent. A state
- * without such an edge has no shard.
+ * edge with an absent endpoint, under each endpoint that is absent. The record
+ * of a node over the limit lists no edge, so each of its edges is also listed
+ * under the other endpoint when that one is live (#1682). A state without a
+ * hidden edge has no shard.
  */
 export default class HiddenEdgeIndexBuilder {
   readonly shards: readonly HiddenEdgeShard[];
@@ -20,14 +22,31 @@ export default class HiddenEdgeIndexBuilder {
     Object.freeze(this);
   }
 
-  static fromState(state: WarpState): HiddenEdgeIndexBuilder {
+  static fromState(state: WarpState, limit: number = HIDDEN_EDGE_LIMIT): HiddenEdgeIndexBuilder {
     const byNode = new Map<string, Ends>();
     for (const key of state.edgeAlive.elements()) {
       const { from, to, label } = decodeEdgeKey(key);
       if (!state.nodeAlive.contains(from)) { endsOf(byNode, from).out.push([to, label]); }
       if (!state.nodeAlive.contains(to)) { endsOf(byNode, to).in.push([from, label]); }
     }
-    return new HiddenEdgeIndexBuilder(shardsOf([...byNode].map(([nodeId, ends]) => recordOf(nodeId, ends))));
+    listUnderLiveEnds(byNode, limit, state);
+    return new HiddenEdgeIndexBuilder(shardsOf([...byNode].map(([nodeId, ends]) => recordOf(nodeId, ends, limit))));
+  }
+}
+
+function isOver({ out, in: incoming }: Ends, limit: number): boolean {
+  return out.length + incoming.length > limit;
+}
+
+/** Lists the edges of each node over the limit under their other endpoints. An absent endpoint lists them already. */
+function listUnderLiveEnds(byNode: Map<string, Ends>, limit: number, state: WarpState): void {
+  for (const [nodeId, ends] of [...byNode].filter(([, listed]) => isOver(listed, limit))) {
+    for (const [to, label] of ends.out.filter(([end]) => state.nodeAlive.contains(end))) {
+      endsOf(byNode, to).in.push([nodeId, label]);
+    }
+    for (const [from, label] of ends.in.filter(([end]) => state.nodeAlive.contains(end))) {
+      endsOf(byNode, from).out.push([nodeId, label]);
+    }
   }
 }
 
@@ -37,10 +56,10 @@ function endsOf(byNode: Map<string, Ends>, nodeId: string): Ends {
   return ends;
 }
 
-function recordOf(nodeId: string, ends: Ends): HiddenEdgeRecord {
+function recordOf(nodeId: string, ends: Ends, limit: number): HiddenEdgeRecord {
   return new HiddenEdgeRecord({
     nodeId,
-    edges: ends.out.length + ends.in.length > HIDDEN_EDGE_LIMIT
+    edges: isOver(ends, limit)
       ? null
       : { out: ends.out.sort(compareEnds), in: ends.in.sort(compareEnds) },
   });

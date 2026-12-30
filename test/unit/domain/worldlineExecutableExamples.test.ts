@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import WarpApp from '../../../src/domain/WarpApp.ts';
+import WarpApp from '../../../scripts/v18-to-v19/engine/WarpApp.ts';
 import Observer from '../../../src/domain/services/query/Observer.ts';
 import type { Aperture } from '../../../src/domain/types/Aperture.ts';
 import WarpWorldline from '../../../src/domain/WarpWorldline.ts';
