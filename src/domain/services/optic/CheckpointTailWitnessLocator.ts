@@ -267,7 +267,7 @@ export default class CheckpointTailWitnessLocator {
       traversal,
     });
     this._factReducer.assertNeighborhoodTailStable(tail.entries);
-    await hiddenEdges.requireNoneShown(nodeId, { direction, labels });
+    const hiddenEdgeShards = await hiddenEdges.requireNoneShown(nodeId, { direction, labels });
     const page = await this._shardReader.readNeighborhood(basis, {
       nodeId,
       direction,
@@ -278,25 +278,25 @@ export default class CheckpointTailWitnessLocator {
     return witnessedNeighborhoodPage({
       basis, direction, labels, nodeId,
       readIdentityBuilder: this._readIdentityBuilder,
-      page: await this._withEndpointEvidence({ basis, nodeId, page, nodeDots, hiddenEdges }),
+      page: await this._withEndpointEvidence({ basis, nodeId, page, nodeDots, hiddenEdgeShards }),
       tail: nodeTail,
     });
   }
 
   /** The page with the evidence that the tail left its endpoints live and shows no hidden edge. */
-  private async _withEndpointEvidence({ basis, nodeId, page, nodeDots, hiddenEdges }: Readonly<{
+  private async _withEndpointEvidence({ basis, nodeId, page, nodeDots, hiddenEdgeShards }: Readonly<{
     basis: CheckpointTailIndexBasis;
     nodeId: string;
     page: CheckpointShardNeighborhoodPage;
     nodeDots: CheckpointTailNodeDots;
-    hiddenEdges: CheckpointTailHiddenEdges;
+    hiddenEdgeShards: readonly ReadIdentityIndexShard[];
   }>): Promise<CheckpointShardNeighborhoodPage> {
     const shards = await this._endpointLiveness.requireLive({
       basis, endpoints: pageEndpoints(nodeId, page), tailDots: nodeDots,
     });
     return {
       ...page,
-      checkpointIndexShards: mergedShards(page.checkpointIndexShards, [...shards, ...hiddenEdges.shards]),
+      checkpointIndexShards: mergedShards(page.checkpointIndexShards, [...shards, ...hiddenEdgeShards]),
     };
   }
 

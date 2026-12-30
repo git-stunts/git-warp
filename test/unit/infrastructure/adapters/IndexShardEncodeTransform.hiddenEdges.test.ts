@@ -126,19 +126,58 @@ describe('hidden edge shards (#1663)', () => {
 
   it('refuses a receipt whose hidden edge count is not a count', () => {
     const receipt = { schemaVersion: 4, nodeCount: 0, shardCount: 0, floatingTombstones: [], tombstonedDotLimits: [] };
-    expect(decodeNodeLifecycleReceipt(receipt, []).hiddenEdgeShardCount).toBeNull();
-    expect(decodeNodeLifecycleReceipt({ ...receipt, hiddenEdgeShardCount: 0 }, []).hiddenEdgeShardCount).toBe(0);
-    for (const hiddenEdgeShardCount of [undefined, null, -1, '0', 1]) {
-      expect(() => decodeNodeLifecycleReceipt({ ...receipt, hiddenEdgeShardCount }, [])).toThrow(malformed);
+    const current = { ...receipt, hiddenEdgeShardCount: 0, hiddenEdgeLimit: 1024 };
+    // The two older forms: no count, and a count without the limit.
+    for (const older of [receipt, { ...receipt, hiddenEdgeShardCount: 1 }]) {
+      expect(decodeNodeLifecycleReceipt(older, [path])).toMatchObject({ hiddenEdgeShardCount: null, hiddenEdgeLimit: null });
     }
-    expect(() => decodeNodeLifecycleReceipt(receipt, [path])).toThrow(malformed);
+    expect(decodeNodeLifecycleReceipt(current, [])).toMatchObject({ hiddenEdgeShardCount: 0, hiddenEdgeLimit: 1024 });
+    for (const bad of [undefined, null, -1, '0']) {
+      expect(() => decodeNodeLifecycleReceipt({ ...current, hiddenEdgeShardCount: bad }, [])).toThrow(malformed);
+      expect(() => decodeNodeLifecycleReceipt({ ...current, hiddenEdgeLimit: bad }, [])).toThrow(malformed);
+    }
+    expect(() => decodeNodeLifecycleReceipt({ ...receipt, hiddenEdgeLimit: 1024 }, [])).toThrow(malformed);
+    expect(() => decodeNodeLifecycleReceipt({ ...current, hiddenEdgeShardCount: 1 }, [])).toThrow(malformed);
+    expect(() => decodeNodeLifecycleReceipt(current, [path])).toThrow(malformed);
   });
 
-  it('writes no receipt that does not know its hidden edges', () => {
-    const receipt = new NodeLifecycleReceipt({
-      nodeCount: 0, shardCount: 0, floatingTombstones: [], tombstonedDotLimits: TombstonedDotLimits.of([]), hiddenEdgeShardCount: null,
+  it('writes no receipt that does not know its hidden edges, and builds none that gives the count or the limit alone', () => {
+    const receipt = (hiddenEdgeShardCount: number | null, hiddenEdgeLimit: number | null) => new NodeLifecycleReceipt({
+      nodeCount: 0, shardCount: 0, floatingTombstones: [], tombstonedDotLimits: TombstonedDotLimits.of([]), hiddenEdgeShardCount, hiddenEdgeLimit,
     });
-    expect(() => encode([receipt])).toThrow(expect.objectContaining({ code: 'E_INDEX_SHARD_SCHEMA' }));
+    expect(() => encode([receipt(null, null)])).toThrow(expect.objectContaining({ code: 'E_INDEX_SHARD_SCHEMA' }));
+    expect(() => receipt(0, null)).toThrow(invalid);
+    expect(() => receipt(null, 1024)).toThrow(invalid);
+  });
+
+  it('lists the edges of a node over the limit under their live ends, and leaves an ordinary graph as it was', () => {
+    const state = warnPolicyHistory(4);
+    const event = new EventId(99, 'w', 'a'.repeat(40), 0);
+    [['hub', 'node:000000', 'x'], ['node:000001', 'hub', 'y'], ['hub', 'gone', 'z'], ['node:000001', 'gone', 'y']].forEach(([from = '', to = '', label = ''], index) => {
+      applyPatchOp(state, new EdgeAdd({ from, to, label, dot: Dot.create('w', index + 50) }), event);
+    });
+    const recordsUnder = (limit: number) => Object.fromEntries(HiddenEdgeIndexBuilder.fromState(state, limit).shards
+      .flatMap(({ records }) => records.map(({ nodeId, edges }) => [nodeId, edges])));
+    const gone = { out: [], in: [['hub', 'z'], ['node:000001', 'y']] };
+
+    expect(recordsUnder(3)).toEqual({ gone, hub: { out: [['gone', 'z'], ['node:000000', 'x']], in: [['node:000001', 'y']] } });
+    expect(recordsUnder(2)).toEqual({
+      gone, hub: null, 'node:000000': { out: [], in: [['hub', 'x']] }, 'node:000001': { out: [['hub', 'y']], in: [] },
+    });
+  });
+
+  it.each([[1_100, 34_547, 733], [10_000, 257_303, 2_685], [100_000, 2_507_561, 22_739]])('pins the cost of a hub with %i hidden edges, and what one read loads', { timeout: 60_000 }, (count, total, read) => {
+    const state = createEmptyState();
+    for (let index = 0; index < count; index += 1) {
+      const node = `node:${String(index).padStart(6, '0')}`;
+      applyPatchOp(state, new NodeAdd(node, Dot.create('w', index + 1)), new EventId(1, 'w', 'a'.repeat(40), index));
+      applyPatchOp(state, new EdgeAdd({ from: node, to: 'hub', label: 'rel', dot: Dot.create('w', count + index + 1) }), new EventId(1, 'w', 'a'.repeat(40), count + index));
+    }
+    const sizes = [...encode(HiddenEdgeIndexBuilder.fromState(state).shards).values()].map((bytes) => bytes.length);
+    const receipt = encode(NodeLifecycleIndexBuilder.fromState(state).yieldShards()).get(NODE_LIFECYCLE_RECEIPT_PATH)?.length ?? 0;
+    // A read loads the receipt, the shard of the hub and the shard of the node that is read.
+    const [first = 0, second = 0] = sizes.sort((left, right) => right - left);
+    expect({ total: sizes.reduce((sum, size) => sum + size, receipt), read: receipt + first + second }).toEqual({ total, read });
   });
 
   it('pins what the hidden edges add to a checkpoint of 10,000 nodes', () => {
@@ -146,6 +185,6 @@ describe('hidden edge shards (#1663)', () => {
     const all = encode(NodeLifecycleIndexBuilder.fromState(warnPolicyHistory(10_000)).yieldShards());
     const bytesOf = (members: ReadonlyMap<string, Uint8Array>) => [...members.values()].reduce((sum, bytes) => sum + bytes.length, 0);
     // 1,000 removed nodes leave 2,000 edges: 28.5 bytes for each edge.
-    expect({ hidden: bytesOf(hidden), lifecycle: bytesOf(all) }).toEqual({ hidden: 56_912, lifecycle: 860_813 });
+    expect({ hidden: bytesOf(hidden), lifecycle: bytesOf(all) }).toEqual({ hidden: 56_912, lifecycle: 860_832 });
   });
 });

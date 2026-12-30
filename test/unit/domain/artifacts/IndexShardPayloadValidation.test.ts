@@ -10,7 +10,7 @@ import WarpError from '../../../../src/domain/errors/WarpError.ts';
 import type CodecValue from '../../../../src/domain/types/codec/CodecValue.ts';
 
 const RECEIPT = { version: 1, nodeCount: 2, labelCount: 1, shardCount: 3 };
-const LIFECYCLE_RECEIPT_COUNTS = { nodeCount: 2, shardCount: 1, floatingTombstones: [], hiddenEdgeShardCount: 0 };
+const LIFECYCLE_RECEIPT_COUNTS = { nodeCount: 2, shardCount: 1, floatingTombstones: [], hiddenEdgeShardCount: 0, hiddenEdgeLimit: 1024 };
 const LIFECYCLE_RECEIPT = { ...LIFECYCLE_RECEIPT_COUNTS, tombstonedDotLimits: TombstonedDotLimits.of([]) };
 const META = { shardKey: 'aa', nodeToGlobal: [], nextLocalId: 1, alive: new Uint8Array(0) };
 
