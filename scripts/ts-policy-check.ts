@@ -13,7 +13,7 @@
  * An input that exists but cannot be read, listed, or validated fails the gate.
  */
 
-import { realpathSync } from 'node:fs';
+import { realpathSync, type Dirent } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,43 +38,48 @@ export function isPolicySourceFile(fileName: string): boolean {
   return SOURCE_EXTENSIONS.some((ext) => fileName.endsWith(ext));
 }
 
-async function listDirectory(dir: string, optional: boolean) {
-  const entries = await readPolicyInput(dir, () => readdir(dir, { withFileTypes: true }));
-  if (!(entries instanceof PolicyInputError)) {
-    return entries;
+/** The value that a read gave; its failure is thrown. */
+function required<T>(input: T | PolicyInputError): T {
+  if (input instanceof PolicyInputError) {
+    throw input;
   }
-  if (optional && entries.absent) {
-    return [];
-  }
-  throw entries;
+  return input;
+}
+
+async function readEntries(dir: string): Promise<Dirent[] | PolicyInputError> {
+  return await readPolicyInput(dir, () => readdir(dir, { withFileTypes: true }));
+}
+
+/** A directory listed by its parent must be readable. */
+async function listDirectory(dir: string): Promise<Dirent[]> {
+  return required(await readEntries(dir));
+}
+
+/** A scan root is optional: an absent one has no entries. */
+async function listScanRoot(dir: string): Promise<Dirent[]> {
+  const entries = await readEntries(dir);
+  return entries instanceof PolicyInputError && entries.absent ? [] : required(entries);
 }
 
 async function readInput(path: string): Promise<string> {
-  const text = await readPolicyInput(path, () => readFile(path, 'utf8'));
-  if (text instanceof PolicyInputError) {
-    throw text;
-  }
-  return text;
+  return required(await readPolicyInput(path, () => readFile(path, 'utf8')));
 }
 
 async function isPresent(path: string): Promise<boolean> {
   const found = await readPolicyInput(path, () => stat(path));
-  if (!(found instanceof PolicyInputError)) {
-    return true;
-  }
-  if (found.absent) {
+  if (found instanceof PolicyInputError && found.absent) {
     return false;
   }
-  throw found;
+  required(found);
+  return true;
 }
 
-/** Only a scan root is optional; a directory listed by its parent must be readable. */
-async function* walkSourceFiles(dir: string, optional: boolean): AsyncGenerator<string> {
-  const entries = await listDirectory(dir, optional);
+/** The policy source files among `entries` of `dir` and in every directory below it. */
+async function* walkSourceFiles(dir: string, entries: readonly Dirent[]): AsyncGenerator<string> {
   for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      yield* walkSourceFiles(full, false);
+      yield* walkSourceFiles(full, await listDirectory(full));
     } else if (isPolicySourceFile(entry.name)) {
       yield full;
     }
@@ -138,7 +143,8 @@ export async function checkSourceFiles(root: string): Promise<SourceScanResult> 
   let jsdocEmbeddedStar = 0;
 
   for (const dir of DIRS) {
-    for await (const filePath of walkSourceFiles(join(root, dir), true)) {
+    const scanRoot = join(root, dir);
+    for await (const filePath of walkSourceFiles(scanRoot, await listScanRoot(scanRoot))) {
       const rel = relative(root, filePath);
       if (rel === SELF) {
         continue;
