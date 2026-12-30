@@ -2,7 +2,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import Plumbing from '@git-stunts/plumbing';
 
 import GraphModelMigrationRuntimeReplayRequest
   from '../../../../src/domain/migrations/GraphModelMigrationRuntimeReplayRequest.ts';
@@ -14,6 +13,7 @@ import {
 import type SnapshotWarpState
   from '../../../../src/domain/services/snapshot/SnapshotWarpState.ts';
 import { openRuntimeHostProduct } from '../../../../src/domain/warp/RuntimeHostProduct.ts';
+import { openGitPlumbing } from '../../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import GitCasRepositoryAdapter from '../../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import HostClockAdapter from '../../../../src/infrastructure/adapters/HostClockAdapter.ts';
@@ -114,7 +114,7 @@ export async function replayGraphModelMigrationScratchIntoRuntime(
       repositoryPath: sourceRepositoryPath,
       scratchRefName: request.scratchRef.refName,
     });
-    const plumbing = await Plumbing.createDefault({ cwd: runtimeRepositoryPath });
+    const plumbing = await openGitPlumbing(runtimeRepositoryPath);
     await plumbing.execute({ args: ['init', '-q'] });
     await plumbing.execute({ args: ['config', 'user.email', 'git-warp@example.invalid'] });
     await plumbing.execute({ args: ['config', 'user.name', 'git-warp migration replay'] });

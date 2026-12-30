@@ -2,7 +2,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import Plumbing from '@git-stunts/plumbing';
 
 import GenesisEquivalenceReading
   from '../../../../src/domain/migrations/GenesisEquivalenceReading.ts';
@@ -14,6 +13,7 @@ import V17GoldenGraphFixtureManifest
   from './V17GoldenGraphFixtureManifest.ts';
 import { CONTENT_PROPERTY_KEY }
   from '../../../../src/domain/services/KeyCodec.ts';
+import { openGitPlumbing } from '../../../../src/infrastructure/adapters/GitPlumbingRuntimeAdapter.ts';
 import GitTimelineHistoryAdapter from '../../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import GitCasRepositoryAdapter from '../../../../src/infrastructure/adapters/GitCasRepositoryAdapter.ts';
 import HostClockAdapter from '../../../../src/infrastructure/adapters/HostClockAdapter.ts';
@@ -155,7 +155,7 @@ class RuntimeContentOidResolver {
     let history: GitTimelineHistoryAdapter | null = null;
     let runtimeStorage: GitCasRepositoryAdapter | null = null;
     try {
-      const plumbing = await Plumbing.createDefault({ cwd: runtimeRepositoryPath });
+      const plumbing = await openGitPlumbing(runtimeRepositoryPath);
       await plumbing.execute({ args: ['init', '-q'] });
       history = new GitTimelineHistoryAdapter({ plumbing });
       runtimeStorage = new GitCasRepositoryAdapter({
