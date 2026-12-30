@@ -248,7 +248,7 @@ describe('CI Node test lanes', () => {
     const steps = job.split(/\n {6}- /u).slice(1);
     const plan = steps.findIndex((step) => step.includes('uses: ./.github/actions/plan-ci-tests'));
 
-    expect(job.match(/\n {4}(?:needs|if):[^\n]*/gu) ?? []).toEqual(LATE_JOBS.has(name) ? ['\n    needs: changes'] : []);
+    expect(job.match(/\n {4}(?:needs|if):[^\n]*/gu) ?? []).toEqual(LATE_JOBS.has(name) ? ['\n    needs: changes', '\n    if: ${{ !cancelled() }}'] : []);
     expect(steps[plan - 1]).toMatch(/^uses: actions\/checkout@[0-9a-f]{40}\n[\s\S]*fetch-depth: 0\n/u);
     expect(steps[plan]).toContain('        id: plan\n');
     expect(steps[plan]).not.toContain('if:');

@@ -440,8 +440,10 @@ jobs:
 
   # The Bun and Deno jobs are short, so they start after the plan. That leaves the runners of the
   # first seconds to the long jobs: the account runs at most 20 hosted jobs at a time (#1662).
+  # Each runs after a failed plan too: a skipped required check passes.
   test-bun:
     needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -457,6 +459,7 @@ jobs:
 
   test-deno:
     needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
