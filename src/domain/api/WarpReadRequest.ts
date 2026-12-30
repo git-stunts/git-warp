@@ -1,5 +1,7 @@
 import ObserverProjection from '../services/query/ObserverProjection.ts';
 import { requireStrandId } from '../crdt/StrandId.ts';
+import EdgeSelection from './EdgeSelection.ts';
+import EdgeSelectionQuestion from './EdgeSelectionQuestion.ts';
 import EntityInventoryQuestion from './EntityInventoryQuestion.ts';
 import NodeSelection from './NodeSelection.ts';
 import NodeSelectionQuestion from './NodeSelectionQuestion.ts';
@@ -26,8 +28,8 @@ type WarpReadRequestFields = {
   readonly edge?: EdgeIntentFields | null;
   /** The aperture a traversal question asks; omitted or null for any other question. */
   readonly aperture?: TraversalAperture | null;
-  /** What a node selection asks each node to show; omitted or null for any other question. */
-  readonly selection?: NodeSelection | null;
+  /** What a selection asks each node or edge to show; omitted or null for any other question. */
+  readonly selection?: NodeSelection | EdgeSelection | null;
   readonly revision?: string | null;
   readonly budget: ReadBudget | null;
 };
@@ -90,7 +92,7 @@ function validateScope(observer: ObserverIdentity, purpose: Purpose, budget: Rea
 }
 
 /** The questions that name no node, edge or property by themselves. */
-const GRAPH_WIDE_QUESTIONS: ReadonlySet<string> = new Set([EntityInventoryQuestion.NAME, NodeSelectionQuestion.NAME]);
+const GRAPH_WIDE_QUESTIONS: ReadonlySet<string> = new Set([EntityInventoryQuestion.NAME, NodeSelectionQuestion.NAME, EdgeSelectionQuestion.NAME]);
 
 function graphWide(fields: WarpReadRequestFields): boolean {
   return GRAPH_WIDE_QUESTIONS.has(fields.question) || fields.witnessScope === 'sequence' || fields.witnessScope === 'fold';
@@ -138,11 +140,14 @@ function validateAperture(aperture: TraversalAperture | null, fields: WarpReadRe
   }
 }
 
-/** A node selection and its question come together, so a port that decides on `question` never misses what the nodes must show. */
-function requestedSelection(fields: WarpReadRequestFields): NodeSelection | null {
+/** A selection and its question come together, so a port that decides on `question` never misses what the elements must show. */
+function requestedSelection(fields: WarpReadRequestFields): NodeSelection | EdgeSelection | null {
   const selection = fields.selection ?? null;
   if ((fields.question === NodeSelectionQuestion.NAME) !== (selection instanceof NodeSelection)) {
     throw new WarpReadRequestError('A node selection request, and no other, needs a NodeSelection');
+  }
+  if ((fields.question === EdgeSelectionQuestion.NAME) !== (selection instanceof EdgeSelection)) {
+    throw new WarpReadRequestError('An edge selection request, and no other, needs an EdgeSelection');
   }
   return selection;
 }
@@ -163,7 +168,9 @@ function requestedSelection(fields: WarpReadRequestFields): NodeSelection | null
  * (`match` equal to `'*'` or containing `'*'`); structurally restricted folds fail closed before
  * storage access (#1442, #1468). A node selection (`node.selection/v1`) names no node: it presents
  * its `selection`, the property keys and the content that each node must show, and a grant
- * discloses the ID of every live node that shows them. A port decides on `question` as well as on the target.
+ * discloses the ID of every live node that shows them. An edge selection (`edge.selection/v1`)
+ * presents its `selection` in the same way, with the label that each edge must have or null, and a
+ * grant discloses the ends and the label of every present edge that meets it. A port decides on `question` as well as on the target.
  */
 export default class WarpReadRequest {
   readonly projection: ObserverProjection | null;
@@ -185,8 +192,8 @@ export default class WarpReadRequest {
   readonly edge: Readonly<EdgeIntentFields> | null;
   /** What a traversal question may reach, or null for any other question. */
   readonly aperture: TraversalAperture | null;
-  /** What a node selection asks each node to show, or null for any other question. */
-  readonly selection: NodeSelection | null;
+  /** What a selection asks each node or edge to show, or null for any other question. Its class says which. */
+  readonly selection: NodeSelection | EdgeSelection | null;
   /** Opaque identity of the exact writer frontier authorized for a traversal page. */
   readonly revision: string | null;
   /** The budget the caller asked for, or null to take the observer's default. */

@@ -20,10 +20,10 @@ import ConeNodeRecord from '../../../../../src/domain/services/cone/ConeNodeReco
 import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey.ts';
 import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
-import ConeNodeSelectionPager from '../../../../../src/domain/services/read/ConeNodeSelectionPager.ts';
-import NodeSelectionDecision from '../../../../../src/domain/services/read/NodeSelectionDecision.ts';
-import NodeSelectionDecisions from '../../../../../src/domain/services/read/NodeSelectionDecisions.ts';
-import NodeSelectionCursor from '../../../../../src/domain/services/read/NodeSelectionCursor.ts';
+import ConeSelectionPager from '../../../../../src/domain/services/read/ConeSelectionPager.ts';
+import NodeSelectionPlan from '../../../../../src/domain/services/read/NodeSelectionPlan.ts';
+import RecentlyKept from '../../../../../src/domain/services/read/RecentlyKept.ts';
+import SelectionCursor from '../../../../../src/domain/services/read/SelectionCursor.ts';
 import ReadBudgetStop from '../../../../../src/domain/services/read/ReadBudgetStop.ts';
 import ReadMeter from '../../../../../src/domain/services/read/ReadMeter.ts';
 import { valueByteLength } from '../../../../../src/domain/services/read/ReadingByteSize.ts';
@@ -46,7 +46,7 @@ const set = (subject: string, key: string, value: string | null = 'x'): NodeProp
 const positions = Array.from({ length: NODES }, (_unused, position) => position);
 
 type Fixture = { readonly store: InMemoryConeRecordStore; readonly root: ConeRoot };
-type Ended = { readonly ids: string[]; readonly readings: OpticReading[]; readonly end: PageEnd<NodeSelectionCursor> };
+type Ended = { readonly ids: string[]; readonly readings: OpticReading[]; readonly end: PageEnd<SelectionCursor> };
 
 async function folded(...patches: readonly (readonly [writer: string, ...ops: PatchOp[]])[]): Promise<Fixture> {
   const store = new InMemoryConeRecordStore();
@@ -65,16 +65,16 @@ async function nodes(): Promise<Fixture> {
   );
 }
 
-function pagerOf({ store, root }: Fixture, criteria: NodeSelectionCriteria, options: { readonly guard?: number; readonly layout?: SelectionDirectoryLayout } = {}): ConeNodeSelectionPager {
+function pagerOf({ store, root }: Fixture, criteria: NodeSelectionCriteria, options: { readonly guard?: number; readonly layout?: SelectionDirectoryLayout } = {}): ConeSelectionPager<OpticReading> {
   const cone = ConeLaneBasis.ofLane({ lane: 'graph', store, feed: new MemoryConeFeed('graph'), ...(options.layout === undefined ? {} : { directory: options.layout }) });
-  return new ConeNodeSelectionPager({
-    cone, basis: coneBasisFixture(root, ConeFrontier.empty()), selection: NodeSelection.of(criteria),
+  return new ConeSelectionPager({
+    cone, basis: coneBasisFixture(root, ConeFrontier.empty()), plan: new NodeSelectionPlan(NodeSelection.of(criteria)),
     ...(options.guard === undefined ? {} : { guard: { maxPhysicalRecords: options.guard } }),
   });
 }
 
-async function page(pager: ConeNodeSelectionPager, options: { readonly from?: NodeSelectionCursor; readonly size?: number; readonly meter?: ReadMeter } = {}): Promise<Ended> {
-  const { from = NodeSelectionCursor.START, size = 1_000, meter = new ReadMeter(AMPLE, AMPLE) } = options;
+async function page(pager: ConeSelectionPager<OpticReading>, options: { readonly from?: SelectionCursor; readonly size?: number; readonly meter?: ReadMeter } = {}): Promise<Ended> {
+  const { from = SelectionCursor.START, size = 1_000, meter = new ReadMeter(AMPLE, AMPLE) } = options;
   const read = pager.page(from, size, meter);
   const readings: OpticReading[] = [];
   let next = await read.next();
@@ -86,10 +86,10 @@ async function page(pager: ConeNodeSelectionPager, options: { readonly from?: No
 }
 
 /** Every page of `size`, each as its node ids. */
-async function pages(pager: ConeNodeSelectionPager, size: number): Promise<string[][]> {
+async function pages(pager: ConeSelectionPager<OpticReading>, size: number): Promise<string[][]> {
   const all: string[][] = [];
-  let from: PageEnd<NodeSelectionCursor> = NodeSelectionCursor.START;
-  while (from instanceof NodeSelectionCursor) {
+  let from: PageEnd<SelectionCursor> = SelectionCursor.START;
+  while (from instanceof SelectionCursor) {
     const { ids, end }: Ended = await page(pager, { from, size });
     all.push(ids);
     from = end;
@@ -127,7 +127,7 @@ async function damaged({ store, root }: Fixture, change: { readonly replaced?: r
 
 const isBlock = (record: ConeRecord, index: SelectionIndex): boolean => record instanceof OrdinalBitmapBlock && record.index.equals(index);
 
-describe('ConeNodeSelectionPager opens only what the selection needs (#816 S4)', () => {
+describe('ConeSelectionPager over nodes: opens only what the selection needs (#816 S4)', () => {
   it.each([
     { name: 'one sparse key', criteria: { properties: ['sparse'] }, ids: [7, 150, 299], blocks: 2, dots: 2 },
     { name: 'a dense and a sparse key', criteria: { properties: ['dense', 'sparse'] }, ids: [7, 150, 299], blocks: 3, dots: 2 },
@@ -181,7 +181,7 @@ describe('ConeNodeSelectionPager opens only what the selection needs (#816 S4)',
   it('starts a resumed page at the block of its cursor', async () => {
     const fixture = await folded(['w1', ...[1, 2_000, 2_001].flatMap((counter) => [nodeAdd(String(counter), 'w1', counter), set(String(counter), 'title')])]);
     const opened = watch(fixture, ['2000', '2001']);
-    const from = NodeSelectionCursor.past(GraphOrdinal.fromDot('node', new Dot('w1', 2_000)), '2000');
+    const from = SelectionCursor.past(GraphOrdinal.fromDot('node', new Dot('w1', 2_000)), '2000');
     expect((await page(pagerOf(fixture, { properties: ['title'] }), { from })).ids).toEqual(['2001']);
     // The two roots, and the title and live block of one position.
     expect(count(opened, 'selection')).toBe(4);
@@ -196,13 +196,13 @@ describe('ConeNodeSelectionPager opens only what the selection needs (#816 S4)',
     const pager = pagerOf(fixture, { properties: ['rare', 'title'] });
     expect(await pages(pager, 1)).toEqual([['w099'], ['w199'], ['w299']]);
     opened.length = 0;
-    const last = await page(pager, { from: NodeSelectionCursor.past(GraphOrdinal.fromDot('node', new Dot('w298', 1)), 'w298') });
+    const last = await page(pager, { from: SelectionCursor.past(GraphOrdinal.fromDot('node', new Dot('w298', 1)), 'w298') });
     expect(last.ids).toEqual(['w299']);
     expect(count(opened, 'selection')).toBeLessThan(40);
   });
 });
 
-describe('ConeNodeSelectionPager selects each live node once (#816 S4)', () => {
+describe('ConeSelectionPager over nodes: selects each live node once (#816 S4)', () => {
   it('emits a node with several live adds at its first live add, across pages', async () => {
     const fixture = await folded(
       ['w1', nodeAdd('a', 'w1', 1), nodeAdd('b', 'w1', 2), nodeAdd('a', 'w1', 3), set('a', 'title'), set('b', 'title')],
@@ -227,7 +227,7 @@ describe('ConeNodeSelectionPager selects each live node once (#816 S4)', () => {
   });
 });
 
-describe('ConeNodeSelectionPager work on a node that was added again many times (#816 S4)', () => {
+describe('ConeSelectionPager over nodes: work on a node that was added again many times (#816 S4)', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
   /** `hot` with `adds` live adds, and `next` after them. */
@@ -259,25 +259,22 @@ describe('ConeNodeSelectionPager work on a node that was added again many times 
     expect(asked[1]).toBeLessThan(40);
   });
 
-  it('keeps the decisions used last, within a number of adds, and always the last one', async () => {
-    const { store, root } = await folded(['w1', ...['a', 'a', 'b', 'b', 'c', 'c', 'd', 'd', 'd', 'd', 'd', 'd'].map((subject, position) => nodeAdd(subject, 'w1', position + 1))]);
-    const records = await store.readRecords(root, ['a', 'b', 'c', 'd'].map((subject) => ConeRecordKey.forNode(subject)));
-    const kept = new NodeSelectionDecisions(4);
-    const keep = (subject: string): void => { kept.keep(new NodeSelectionDecision(records.node(subject), [])); };
-    const held = (): string[] => ['a', 'b', 'c', 'd'].filter((subject) => kept.recall(subject) !== null);
-    keep('a');
-    keep('b');
-    expect(kept.recall('a')?.record.nodeId).toBe('a');
-    keep('c');
+  it('keeps what was used last, within a weight, and always what was kept last', () => {
+    const kept = new RecentlyKept<string>(4);
+    const held = (): string[] => ['a', 'b', 'c', 'd'].filter((id) => kept.recall(id) !== null);
+    kept.keep('a', 'A', 2);
+    kept.keep('b', 'B', 2);
+    expect(kept.recall('a')).toBe('A');
+    kept.keep('c', 'C', 2);
     expect(held()).toEqual(['a', 'c']);
-    keep('d');
+    kept.keep('d', 'D', 6);
     expect(held()).toEqual(['d']);
-    keep('a');
+    kept.keep('a', 'A', 2);
     expect(held()).toEqual(['a']);
   });
 });
 
-describe('ConeNodeSelectionPager accounting (#816 S4)', () => {
+describe('ConeSelectionPager over nodes: accounting (#816 S4)', () => {
   const reading = (subject: string): number => valueByteLength({ subject, present: true });
 
   it('charges one record and the canonical bytes of each reading, and nothing for the rest', async () => {
@@ -327,7 +324,7 @@ describe('ConeNodeSelectionPager accounting (#816 S4)', () => {
   });
 });
 
-describe('ConeNodeSelectionPager refuses a damaged index (#816 S4)', () => {
+describe('ConeSelectionPager over nodes: refuses a damaged index (#816 S4)', () => {
   const sparse = SelectionIndex.property('sparse');
   const chunk = OrdinalChunk.of(GraphOrdinal.fromDot('node', new Dot('w1', 1)), SelectionGeometry.chunks());
   const block = (index: SelectionIndex, offsets: readonly number[]): OrdinalBitmapBlock => new OrdinalBitmapBlock({ index, chunk, block: 0, offsets });
@@ -335,10 +332,10 @@ describe('ConeNodeSelectionPager refuses a damaged index (#816 S4)', () => {
 
   it.each([
     { name: 'no liveness block under the members', message: 'Presence block has members at a position without a liveness block', change: { dropped: (record: ConeRecord) => isBlock(record, LIVENESS_INDEX) } },
-    { name: 'a member whose node does not show the key', message: 'Selection index names a node whose record does not show it', change: { replaced: [block(sparse, [8, 10])] } },
-    { name: 'a live bit of a dead add', message: 'Selection index names a live add that its node record does not hold', change: { replaced: [block(LIVENESS_INDEX, [9])] } },
+    { name: 'a member whose node does not show the key', message: 'Selection index names an add that no record supports', change: { replaced: [block(sparse, [8, 10])] } },
+    { name: 'a live bit of a dead add', message: 'Selection index names an add that no record supports', change: { replaced: [block(LIVENESS_INDEX, [9])] } },
     { name: 'a member that no address page names', message: 'Selection index names a member its address page does not resolve', change: { replaced: [block(sparse, [900]), block(LIVENESS_INDEX, [900])] } },
-    { name: 'a member whose node record is absent', message: 'Selection index names a node whose record is absent', change: { dropped: (record: ConeRecord) => isNode(record, id(150)) } },
+    { name: 'a member whose node record is absent', message: 'Selection index names an element whose record is absent', change: { dropped: (record: ConeRecord) => isNode(record, id(150)) } },
   ])('refuses $name', async ({ message, change }) => {
     const pager = pagerOf(await damaged(await nodes(), change), { properties: ['sparse'] });
     await expect(page(pager)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message });
@@ -351,15 +348,16 @@ describe('ConeNodeSelectionPager refuses a damaged index (#816 S4)', () => {
   });
 
   it('refuses a cursor that the directory does not list', async () => {
-    const from = NodeSelectionCursor.past(GraphOrdinal.fromDot('node', new Dot('zed', 1)), 'zed');
+    const from = SelectionCursor.past(GraphOrdinal.fromDot('node', new Dot('zed', 1)), 'zed');
     await expect(page(pagerOf(await nodes(), { properties: ['sparse'] }), { from })).rejects.toMatchObject({
       code: 'E_CONE_RECORD_CORRUPT', message: 'Node selection cursor names a missing directory chunk',
     });
   });
 
-  it('refuses a cursor without a node ordinal or a node id', () => {
+  it('refuses a cursor without an ordinal or an element id', () => {
     const add = new Dot('w1', 1);
-    expect(() => NodeSelectionCursor.past(GraphOrdinal.fromDot('edge', add), 'a')).toThrow(ConeRecordError);
-    expect(() => NodeSelectionCursor.past(GraphOrdinal.fromDot('node', add), '')).toThrow(ConeRecordError);
+    // @ts-expect-error A cursor takes an ordinal, not an add
+    expect(() => SelectionCursor.past(add, 'a')).toThrow(ConeRecordError);
+    expect(() => SelectionCursor.past(GraphOrdinal.fromDot('node', add), '')).toThrow(ConeRecordError);
   });
 });

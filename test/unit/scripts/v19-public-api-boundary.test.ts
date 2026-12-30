@@ -61,6 +61,8 @@ const ROOT_TYPE_EXPORTS = [
   'ContentMetadataInput',
   'Evidence',
   'EvidenceHandle',
+  'EdgeSelection',
+  'EdgeSelectionCriteria',
   'EntityAdmissionInitialProperties',
   'EntityAdmissionInventoryCertificate',
   'EntityAdmissionOccurrenceReference',

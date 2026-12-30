@@ -12,11 +12,14 @@ import OwnedReferenceAttachment from '../../graph/reference/OwnedReferenceAttach
 import type { PatchOp } from '../../types/ops/unions.ts';
 import { EventId } from '../../utils/EventId.ts';
 import { decodeLegacyEdgePropNode, encodeEdgeKey, isLegacyEdgePropNode } from '../KeyCodec.ts';
+import type ConeConcurrency from './ConeConcurrency.ts';
+import type ConeElementEffect from './ConeElementEffect.ts';
 import ConeElementEffects from './ConeElementEffects.ts';
 import type ConeEdgeRecord from './ConeEdgeRecord.ts';
 import ConeNodeRecord from './ConeNodeRecord.ts';
 import type ConeConcurrentValue from './ConeConcurrentValue.ts';
 import ConeObservation from './ConeObservation.ts';
+import ConeRegisterTurn from './ConeRegisterTurn.ts';
 
 /**
  * Folds one patch into the concurrency its records retain (#1039).
@@ -49,14 +52,22 @@ export default class ConeConcurrencyFold {
     return new ConeConcurrencyFold(entry, implicit);
   }
 
-  node(record: ConeNodeRecord): ConeNodeRecord {
+  /** `record`, which holds the patch's writes, with its concurrency; `before` is the record without the patch. */
+  node(record: ConeNodeRecord, before: ConeNodeRecord): ConeNodeRecord {
     const effect = this.#nodes.of(record.nodeId);
-    return effect === null ? record : record.withConcurrency(effect.appliedTo(record.concurrency, this.#observation));
+    return effect === null ? record : record.withConcurrency(this.#folded(effect, record, before));
   }
 
-  edge(record: ConeEdgeRecord): ConeEdgeRecord {
+  /** The edge form of {@link ConeConcurrencyFold.node}. */
+  edge(record: ConeEdgeRecord, before: ConeEdgeRecord): ConeEdgeRecord {
     const effect = this.#edges.of(record.edgeKey);
-    return effect === null ? record : record.withConcurrency(effect.appliedTo(record.concurrency, this.#observation));
+    return effect === null ? record : record.withConcurrency(this.#folded(effect, record, before));
+  }
+
+  /** The record's concurrency after the patch, with the overruled clears of each register that it wrote. */
+  #folded(effect: ConeElementEffect, after: ConeNodeRecord | ConeEdgeRecord, before: ConeNodeRecord | ConeEdgeRecord): ConeConcurrency {
+    const turn = new ConeRegisterTurn({ before, after, observation: this.#observation });
+    return effect.appliedTo(effect.settledClears(after.concurrency, turn), this.#observation);
   }
 
   /** The source patch's last admitted value for this exact owner and property key. */

@@ -40,8 +40,10 @@ import type { default as ReadPageSession, SessionPageRun } from './ReadPageSessi
 import ReadPageSessions from './ReadPageSessions.ts';
 import ConeNeighbourhoodCursor from './ConeNeighbourhoodCursor.ts';
 import ConeNeighbourhoodPager from './ConeNeighbourhoodPager.ts';
-import ConeNodeSelectionPager from './ConeNodeSelectionPager.ts';
-import NodeSelectionCursor from './NodeSelectionCursor.ts';
+import ConeSelectionPager from './ConeSelectionPager.ts';
+import EdgeSelectionPlan from './EdgeSelectionPlan.ts';
+import NodeSelectionPlan from './NodeSelectionPlan.ts';
+import SelectionCursor from './SelectionCursor.ts';
 import type ReadPager from './ReadPager.ts';
 import ConeTraversalPager from './ConeTraversalPager.ts';
 import type { PhysicalReadGuardOptions } from './PhysicalReadGuard.ts';
@@ -58,6 +60,7 @@ import {
   resolveTraversalCapture,
   type TraversalCapture,
 } from './TraversalCaptureOutcome.ts';
+import EdgeSelectionQuestion from '../../api/EdgeSelectionQuestion.ts';
 import NodeSelectionQuestion from '../../api/NodeSelectionQuestion.ts';
 import EdgesAroundQuestion from '../../api/EdgesAroundQuestion.ts';
 import type PageContinuation from '../../api/PageContinuation.ts';
@@ -66,7 +69,10 @@ import ReadAccounting from '../../api/ReadAccounting.ts';
 import TraversalQuestion from '../../api/TraversalQuestion.ts';
 
 /** The questions that this executor answers one page at a time. */
-type PagedQuestion = EntityInventoryQuestion | NodeSelectionQuestion | EdgesAroundQuestion | TraversalQuestion;
+type PagedQuestion = EntityInventoryQuestion | SelectionQuestion | EdgesAroundQuestion | TraversalQuestion;
+
+/** The questions that intersect stored selection blocks. */
+type SelectionQuestion = NodeSelectionQuestion | EdgeSelectionQuestion;
 
 /** The cone a read opened, and the basis it reads. */
 type OpenedCone = { readonly cone: ConeLaneBasis; readonly basis: ConeBasis };
@@ -157,7 +163,7 @@ export default class ConeReadExecutor {
   async read(asked: ConeReadRequest): Promise<OpticObservation> {
     const { onSettled, question } = asked;
     if (!answerable(question)) {
-      throw new OpticQuestionError('A cone read answers a node, node property, edge, edges-around, node selection or traversal question');
+      throw new OpticQuestionError('A cone read answers a node, node property, edge, edges-around, node selection, edge selection or traversal question');
     }
     const admitted = await this.#admit(asked, question);
     if (admitted instanceof OpticReceipt) {
@@ -354,10 +360,17 @@ export default class ConeReadExecutor {
     if (question instanceof EdgesAroundQuestion) {
       return await start(new ConeNeighbourhoodPager({ ...opened, subject: question.subject, rule: EdgesAroundRule.INSTANCE }), ConeNeighbourhoodCursor.START);
     }
-    if (question instanceof NodeSelectionQuestion) {
-      return await start(new ConeNodeSelectionPager({ ...opened, selection: question.selection, guard: this.#selectionGuard }), NodeSelectionCursor.START);
+    if (selectionQuestion(question)) {
+      return await start(this.#selectionPager(question, opened), SelectionCursor.START);
     }
     return await start(new ConeTraversalPager({ ...opened, aperture: question.aperture, guard: this.#traversalGuard }), TraversalCursor.START);
+  }
+
+  #selectionPager(question: SelectionQuestion, opened: OpenedCone): ReadPager<SelectionCursor> {
+    const scope = { ...opened, guard: this.#selectionGuard };
+    return question instanceof EdgeSelectionQuestion
+      ? new ConeSelectionPager({ ...scope, plan: new EdgeSelectionPlan(question.selection) })
+      : new ConeSelectionPager({ ...scope, plan: new NodeSelectionPlan(question.selection) });
   }
 
   #inventoryPager(graph: string, opened: OpenedCone): ConeInventoryPager {
@@ -449,7 +462,11 @@ function answerable(question: OpticQuestion): question is AnswerableQuestion {
 }
 
 function pagedQuestion(question: OpticQuestion): question is PagedQuestion {
-  return question instanceof EntityInventoryQuestion || question instanceof NodeSelectionQuestion || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
+  return question instanceof EntityInventoryQuestion || selectionQuestion(question) || question instanceof EdgesAroundQuestion || question instanceof TraversalQuestion;
+}
+
+function selectionQuestion(question: OpticQuestion): question is SelectionQuestion {
+  return question instanceof NodeSelectionQuestion || question instanceof EdgeSelectionQuestion;
 }
 
 function boundAdmission(read: AdmissionRead, identity: string): AdmissionRead {

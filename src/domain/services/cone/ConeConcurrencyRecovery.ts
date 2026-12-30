@@ -26,7 +26,9 @@ export default class ConeConcurrencyRecovery {
       }
       registers.set(key, recovered);
     }
-    return new ConeConcurrency({ registers, lifecycle: recoverLifecycle(record.concurrency.lifecycle) });
+    return new ConeConcurrency({
+      registers, lifecycle: recoverLifecycle(record.concurrency.lifecycle), overruledClears: record.concurrency.allOverruledClears,
+    });
   }
 }
 
