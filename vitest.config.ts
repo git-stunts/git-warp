@@ -1,5 +1,6 @@
 import './scripts/RequireDockerTests.ts';
 import { defineConfig } from 'vitest/config';
+import { COVERAGE_EXCLUDE, COVERAGE_INCLUDE } from './scripts/coverage-evidence/CoverageFiles.ts';
 
 export default defineConfig({
   // Externalize the roaring native module from Vite's transform pipeline.
@@ -19,8 +20,8 @@ export default defineConfig({
     },
     coverage: {
       provider: 'v8',
-      include: ['src/**/*.ts'],
-      exclude: ['src/ports/**/*.ts', 'src/**/*.d.ts'],
+      include: [...COVERAGE_INCLUDE],
+      exclude: [...COVERAGE_EXCLUDE],
       thresholds: {
         lines: 95.22,
         autoUpdate: false,

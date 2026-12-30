@@ -72,7 +72,10 @@ export function requireAdmittedEvent(event: EventId | LegacyEventId | undefined,
   return event;
 }
 
-/** Copies a property register map whose registers carry admitted EventIds. */
+/**
+ * Copies a property register map whose registers carry admitted EventIds.
+ * Each copy keeps the previous-version link of its register (#1334).
+ */
 export function requireRegisters(
   registers: ReadonlyMap<string, LWWRegister<PropValue>>,
 ): ReadonlyMap<string, LWWRegister<PropValue>> {
@@ -88,7 +91,7 @@ export function requireRegisters(
     if (!isPropValue(register.value)) {
       throw new ConeRecordError('Cone record property registers must carry a property value', { context: { key } });
     }
-    return [key, new LWWRegister(register.eventId, copyPropValue(register.value), register.cleared)];
+    return [key, register.withValue(copyPropValue(register.value))];
   }));
 }
 

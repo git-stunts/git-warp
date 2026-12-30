@@ -5,6 +5,7 @@ import type {
 } from '@git-stunts/git-cas';
 import { describe, expect, it, vi } from 'vitest';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import type {
   MaterializationRootName,
 } from '../../../../src/domain/materialization/MaterializationRoots.ts';
@@ -154,6 +155,7 @@ function descriptor(
     coordinate: materializationCoordinate,
     stateHash: 'state-hash',
     laneName: 'events',
+    ownedReferences: MaterializationOwnedReferenceMark.NONE,
     rootStatuses,
   });
 }

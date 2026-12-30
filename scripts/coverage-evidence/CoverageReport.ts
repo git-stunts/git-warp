@@ -2,7 +2,7 @@
 
 import { z } from 'zod';
 
-import CoveredFile, { type CoveredBranch, type CoveredStatement } from './CoveredFile.ts';
+import CoveredFile, { type CoveredArm, type CoveredBranch, type CoveredStatement } from './CoveredFile.ts';
 import SourceRange from './SourceRange.ts';
 
 const count = z.number().int().nonnegative();
@@ -19,7 +19,8 @@ const reportSchema = z.record(z.string(), z.object({
   statementMap: z.record(z.string(), range),
   s: z.record(z.string(), count),
   branchMap: z.record(z.string(), z.object({ type: z.string(), loc: range, locations: z.array(armRange) })),
-  b: z.record(z.string(), z.array(count)),
+  // `armOf` refuses a count below zero, except for an arm without code of its own.
+  b: z.record(z.string(), z.array(z.number().int())),
 }));
 
 /** One file of the report before its path is made repository-relative. */
@@ -125,9 +126,18 @@ function reportedFile(file: z.infer<typeof reportSchema>[string]): ReportedFile 
   const branches = Object.entries(file.branchMap).map(([id, { type, loc, locations }]) => {
     const hits = file.b[id];
     if (hits?.length !== locations.length) throw new Error(`coverage-report: branch without counts in ${file.path}`);
-    return { type, range: loc, arms: locations.map((arm, index) => ({ range: arm, hits: hitsOf(hits[index], file.path) })) };
+    return { type, range: loc, arms: locations.map((arm, index) => armOf(arm, hitsOf(hits[index], file.path), file.path)) };
   });
   return { path: file.path, statements, branches };
+}
+
+/**
+ * The converter computes the count of a missing `else`: the count of the `if` minus the count of
+ * its body. V8 can count the `if` too low, so only this difference can be below zero.
+ */
+function armOf(range: SourceRange | null, hits: number, path: string): CoveredArm {
+  if (range !== null && hits < 0) throw new Error(`coverage-report: branch arm with a count below zero in ${path}`);
+  return { range, hits };
 }
 
 function hitsOf(hits: number | undefined, path: string): number {

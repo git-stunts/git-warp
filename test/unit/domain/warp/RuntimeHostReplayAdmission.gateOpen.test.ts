@@ -6,18 +6,23 @@
  * opens; a replay that used the production policy would admit the attach.
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import GitWarpBraidHologram from '../../../../src/domain/continuum/GitWarpBraidHologram.ts';
 import GitWarpBraidHologramMember from '../../../../src/domain/continuum/GitWarpBraidHologramMember.ts';
 import GitWarpSuffixTransformHologram from '../../../../src/domain/continuum/GitWarpSuffixTransformHologram.ts';
 import GitWarpTickHologram from '../../../../src/domain/continuum/GitWarpTickHologram.ts';
 import OwnedReferenceActivation from '../../../../src/domain/graph/reference/OwnedReferenceActivation.ts';
 import { applyWithReceipt } from '../../../../src/domain/services/JoinReducer.ts';
+import { PatchBuilder } from '../../../../src/domain/services/PatchBuilder.ts';
 import ProvenancePayload from '../../../../src/domain/services/provenance/ProvenancePayload.ts';
 import ReferenceAdmissionPolicy from '../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
+import { Writer } from '../../../../src/domain/warp/Writer.ts';
 import { owned } from '../../../helpers/graphReferenceFixtures.ts';
+import { createPatchBuilder } from '../services/PatchBuilderTestHarness.ts';
 import { node, OPEN_ADMISSION, seeded, SLOT_NAME, writer, written } from '../graph/reference/referenceAttachHarness.ts';
-import { DERIVED_HOSTS, HOST_REPLAYS, openHost, ownedHistory } from './hostAdmissionHarness.ts';
+import {
+  DERIVED_HOSTS, HOST_REPLAYS, HOST_WRITES, openHost, ownedHistory, queueTwoIntents, storedRefs, tick, writableHost,
+} from './hostAdmissionHarness.ts';
 
 vi.mock('../../../../src/domain/graph/reference/OwnedReferenceActivation.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../../src/domain/graph/reference/OwnedReferenceActivation.ts')>();
@@ -49,11 +54,64 @@ describe('a host with a closed policy, while the production gate is open', () =>
   }
 });
 
+describe('a write through a host with a closed policy, while the production gate is open', () => {
+  for (const [name, write] of Object.entries(HOST_WRITES)) {
+    it(`${name} refuses an owned attach before it stores anything`, async () => {
+      const { host, persistence } = await writableHost(CLOSED_ADMISSION);
+      const before = await storedRefs(persistence);
+      await expect(write(host)).rejects.toMatchObject(ADMISSION_CLOSED);
+      expect(await storedRefs(persistence)).toEqual(before);
+      expect(await host.getNodes()).toEqual(['user:alice']);
+    });
+  }
+
+  it('a tick publishes no intent when an open host queued one with an owned attach', async () => {
+    const { host, persistence } = await writableHost();
+    await queueTwoIntents(host);
+    const before = await storedRefs(persistence);
+    await expect(tick(await openHost(persistence, CLOSED_ADMISSION))).rejects.toMatchObject(ADMISSION_CLOSED);
+    expect(await storedRefs(persistence)).toEqual(before);
+    expect(await tick(await openHost(persistence))).toBe(1);
+  });
+});
+
 describe('an absent policy, while the production gate is open', () => {
   it('resolves to a closed policy, not to the production policy', () => {
     expect(ReferenceAdmissionPolicy.CURRENT.isOpen).toBe(true);
     expect(ReferenceAdmissionPolicy.orClosed(undefined).isOpen).toBe(false);
     expect(ReferenceAdmissionPolicy.orClosed(OPEN_ADMISSION)).toBe(OPEN_ADMISSION);
+  });
+
+  it('refuses with a reason that names the missing policy, not the retention gate', () => {
+    const base = seeded(['user:alice']);
+    const attach = written(writer('bob', base).attachReference(node('user:alice'), SLOT_NAME, owned('team/child')));
+    const reasonOf = (policy: ReferenceAdmissionPolicy): string[] => [
+      policy.patchObstruction(attach.patch, attach.sha)?.describe() ?? '',
+      policy.stateObstruction(applyWithReceipt(base.clone(), attach.patch, attach.sha, OPEN_ADMISSION).state.references)?.describe() ?? '',
+      policy.markObstruction('checkpoint x')?.describe() ?? '',
+    ];
+    for (const reason of reasonOf(ReferenceAdmissionPolicy.orClosed(undefined))) {
+      expect(reason).toMatch(/admission is closed because the caller gave no admission policy$/);
+    }
+    for (const reason of reasonOf(CLOSED_ADMISSION)) {
+      expect(reason).toMatch(/admission is closed until referenced manifests are retained \(#821\)$/);
+    }
+  });
+
+  it('gives a patch builder and a Writer a closed gate, with the same reason', async () => {
+    const { host } = await writableHost();
+    const refused = { ...ADMISSION_CLOSED, message: 'Owned graph reference admission is closed because the caller gave no admission policy' };
+    const attach = (builder: PatchBuilder): PatchBuilder => builder.addNode('user:bob').attachReference(node('user:bob'), SLOT_NAME, owned('team/child'));
+    expect(() => attach(createPatchBuilder())).toThrow(expect.objectContaining(refused));
+    const journal = host._patchJournal;
+    assert(journal !== null && journal !== undefined);
+    const session = await new Writer({
+      persistence: host._persistence, graphName: host._graphName, writerId: 'lone', versionVector: host._versionVector,
+      getCurrentState: () => null, patchJournal: journal, commitMessageCodec: host._commitMessageCodec,
+    }).beginPatch();
+    const builder: unknown = Reflect.get(session, '_builder');
+    assert(builder instanceof PatchBuilder);
+    expect(() => attach(builder)).toThrow(expect.objectContaining(refused));
   });
 });
 

@@ -1,5 +1,5 @@
 import type BoundedNodeRemovalBasis from './BoundedNodeRemovalBasis.ts';
-import type ConeWriteBasis from './cone/ConeWriteBasis.ts';
+import ConeWriteBasis from './cone/ConeWriteBasis.ts';
 import type AssetStoragePort from '../../ports/AssetStoragePort.ts';
 import ContentAttachmentWriteIntent, { type ContentAttachmentEdgeWriteTarget } from '../graph/ContentAttachmentWriteIntent.ts';
 import type ContentAttachmentPayload from '../graph/ContentAttachmentPayload.ts';
@@ -89,7 +89,8 @@ export default class PatchBuilderPropertyRuntime {
   clearNodeProperty(nodeId: string, key: string): void {
     assertNoReservedBytes(nodeId, 'nodeId');
     assertNoReservedBytes(key, 'key');
-    this.#options.ops.push(new PropertyClear(nodeId, key));
+    const previous = this.#coneWriteBasis()?.nodePropertyPrevious(nodeId, key);
+    this.#options.ops.push(new PropertyClear({ node: nodeId, key, previous }));
     this.#options.observedOperands.add(nodeId);
     this.#options.writes.add(nodeId);
   }
@@ -209,23 +210,37 @@ export default class PatchBuilderPropertyRuntime {
 
   #lowerNodePropertyIntent(intent: NodePropertyWriteIntent): void {
     const nodeId = intent.nodeId();
-    this.#options.ops.push(new NodePropSet(nodeId, intent.propertyKey(), intent.propertyValue()));
+    const key = intent.propertyKey();
+    const previous = this.#coneWriteBasis()?.nodePropertyPrevious(nodeId, key);
+    this.#options.ops.push(new NodePropSet({ node: nodeId, key, value: intent.propertyValue(), previous }));
     this.#options.observedOperands.add(nodeId);
     this.#options.writes.add(nodeId);
   }
 
   #lowerEdgePropertyIntent(intent: EdgePropertyWriteIntent): void {
     const target = intent.edgeTarget();
+    const key = intent.propertyKey();
     this.#options.ops.push(
       new EdgePropSet({
         from: target.from,
         to: target.to,
         label: target.label,
-        key: intent.propertyKey(),
+        key,
         value: intent.propertyValue(),
+        previous: this.#coneWriteBasis()?.edgePropertyPrevious({ ...target, key }),
       })
     );
     this.#hasEdgeProperties = true;
+  }
+
+  /**
+   * The cone basis that the write captured, which holds the versions a
+   * property set or clear names (#1334). Without one, the write records no
+   * previous-version link: the link is missing, and it is not a first write.
+   */
+  #coneWriteBasis(): ConeWriteBasis | null {
+    const basis = this.#options.getWriteBasis();
+    return basis instanceof ConeWriteBasis ? basis : null;
   }
 
   #assertNodeExistsForContent(nodeId: string): void {

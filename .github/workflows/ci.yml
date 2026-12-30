@@ -566,6 +566,7 @@ jobs:
       # commits of main that the head merged are not its change. A merge-queue entry starts at
       # the commit it was built on. A push has no change to compare: its lines were gated before.
       - name: 'Gate 9b: Every added or changed line and branch in src has coverage'
+        id: touched-lines
         if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
         shell: bash
         env:
@@ -589,6 +590,20 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 14
+      # The report that Gate 9b refused, to find the cause (#1653). It is not evidence: its name is
+      # not the one that coverage:touched and coverage:ratchet-from-ci ask for.
+      - name: Keep the report that the touched-line gate refused
+        if: ${{ failure() && steps.touched-lines.outcome == 'failure' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: refused-coverage-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+          path: |
+            coverage/clover.xml
+            coverage/coverage-final.json
+            coverage/coverage-summary.json
+            coverage/measured-commit.txt
+          if-no-files-found: error
+          retention-days: 7
       # The shard gate can fail before checkout. Never label the requested SHA as measured.
       - name: Record coverage failure context
         if: ${{ failure() }}

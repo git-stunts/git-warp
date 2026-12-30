@@ -8,19 +8,24 @@ import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
 import SelectionDirectoryEntry from '../../../src/domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryBucket from '../../../src/domain/retained/SelectionDirectoryBucket.ts';
 import SelectionDirectoryBranch from '../../../src/domain/retained/SelectionDirectoryBranch.ts';
+import InMemoryConeRecordStore from '../../helpers/InMemoryConeRecordStore.ts';
 import { chunkOf, directoryRoots, referenceDirectoryWrites } from '../../helpers/selectionDirectoryFixtures.ts';
 import type OrdinalChunk from '../../../src/domain/retained/OrdinalChunk.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
+import ConeReader from '../../../src/domain/services/cone/ConeReader.ts';
+import ConeWriteBasis from '../../../src/domain/services/cone/ConeWriteBasis.ts';
 import ConeNodeRecord from '../../../src/domain/services/cone/ConeNodeRecord.ts';
 import EdgeAdd from '../../../src/domain/types/ops/EdgeAdd.ts';
 import NodeAdd from '../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../src/domain/types/ops/NodePropSet.ts';
+import PropertyClear from '../../../src/domain/types/ops/PropertyClear.ts';
 import NodeRemove from '../../../src/domain/types/ops/NodeRemove.ts';
 import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
 import HubHistory, { EXISTING_WRITER_WRITES, hubWriter } from '../../performance/selection-cost/HubHistory.ts';
 import itemAt from '../../performance/selection-cost/ListItem.ts';
 import MarginsHistory from '../../performance/selection-cost/MarginsHistory.ts';
 import PatchMint from '../../performance/selection-cost/PatchMint.ts';
+import withPreviousVersionLinks from '../../performance/selection-cost/PreviousVersionLinks.ts';
 import SeededPicker from '../../performance/selection-cost/SeededPicker.ts';
 import { costCategory, measureWorkload } from '../../performance/selection-cost/SelectionCostRunner.ts';
 import SelectionWorkload from '../../performance/selection-cost/SelectionWorkload.ts';
@@ -38,6 +43,26 @@ const byName = (name: string, f1Count = 60): SelectionWorkload => {
 
 /** A clock that never moves: the bytes and pages measure the same, and every latency is 0. */
 const still = (): number => 0;
+
+/** The bytes that the link of `last` adds to its write, after one set of `x.k`. */
+async function linkCost(last: NodePropSet | PropertyClear): Promise<number> {
+  const rewrite = new SelectionWorkload({
+    name: 'rewrite', role: 'representative', window: 1,
+    patches: () => {
+      const minted = new PatchMint();
+      return [minted.patch('a', [new NodeAdd('x', minted.dot('a'))]), minted.patch('a', [new NodePropSet('x', 'k', 1)]), minted.patch('a', [last])];
+    },
+  });
+  const withLink = await measureWorkload(rewrite, still);
+  const unlinked = vi.spyOn(ConeWriteBasis.prototype, 'nodePropertyPrevious').mockReturnValue(undefined);
+  try {
+    const withoutLink = await measureWorkload(rewrite, still);
+    expect(unlinked).toHaveBeenCalled();
+    return withLink.total - withoutLink.total;
+  } finally {
+    unlinked.mockRestore();
+  }
+}
 
 const opsOf =(patches: Iterable<PatchEntry>): string[] => [...patches].flatMap((entry) => entry.patch.ops.map((op) => op.constructor.name));
 
@@ -246,6 +271,24 @@ describe('selection cost workloads (#816 ledger)', () => {
     expect(() => picker.pick([])).toThrow(/No item at 0 of 0/);
     expect(itemAt(['x'], 0)).toBe('x');
     expect(() => itemAt(['x'], 1)).toThrow(RangeError);
+  });
+
+  it('counts the previous-version links of property writes, as a Warp write records them (#1334)', async () => {
+    const reader = new ConeReader(new InMemoryConeRecordStore());
+    const mint = new PatchMint();
+    const added = mint.patch('w1', [new NodeAdd('x', mint.dot('w1'))]);
+    expect(await withPreviousVersionLinks(added, reader)).toBe(added);
+    const first = mint.patch('w1', [new NodePropSet('x', 'k', 0)]);
+    const linked = await withPreviousVersionLinks(first, reader);
+    expect(linked.sha).toBe(first.sha);
+    expect(linked.patch.ops[0]).toMatchObject({ value: 0, previous: [] });
+
+    // A link to one event holds its commit id (40 bytes), and its other fields and framing stay below 24 bytes.
+    for (const last of [new NodePropSet('x', 'k', 2), new PropertyClear('x', 'k')]) {
+      const cost = await linkCost(last);
+      expect(cost).toBeGreaterThan(40);
+      expect(cost).toBeLessThan(64);
+    }
   });
 
   it('measures only the last window of writes, the same bytes on every run', async () => {

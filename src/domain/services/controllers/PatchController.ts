@@ -71,7 +71,7 @@ type SetMaterializedState = (
 export interface PatchHost extends PatchDiscoveryHost {
   _allocationFloors: AllocationFloorStorePort | null;
   _dotRepairs: DotRepairStorePort | null;
-  /** The host's owned-reference policy, for the committed patch that the cached state takes (#1313). */
+  /** The host's owned-reference policy, for its writes and for the cached state that takes them (#1313, #1643). */
   readonly _referenceAdmission: ReferenceAdmissionPolicy;
   _writerId: string;
   _random: RandomPort;
@@ -173,6 +173,7 @@ export default class PatchController {
       onDeleteWithData: h._onDeleteWithData,
       onCommitSuccess: (commitOpts) => this._onPatchCommitted(h._writerId, commitOpts),
       commitMessageCodec: h._commitMessageCodec,
+      referenceActivation: h._referenceAdmission.activation,
     };
 
     if (h._cachedFrontier !== null && h._cachedFrontier !== undefined) {
@@ -281,6 +282,10 @@ export default class PatchController {
   /**
    * Post-commit hook: updates version vector, eager re-materialize,
    * provenance index, frontier, and audit service.
+   *
+   * The patch is already published when this runs. When the cached state cannot
+   * take it, the state is marked stale, so the next read materializes the
+   * history again and does not answer without the patch (#1643).
    */
   async _onPatchCommitted(
     writerId: string,
@@ -297,53 +302,73 @@ export default class PatchController {
     }
     h._patchesSinceCheckpoint++;
     if (h._cachedState && !h._stateDirty && committed && typeof sha === 'string' && sha.length > 0) {
-      let tickReceipt: TickReceipt | null = null;
-      let diff: PatchDiff | null = null;
-      if (h._auditService) {
-        const result = applyWithReceipt(h._cachedState, committed, sha, h._referenceAdmission);
-        tickReceipt = result.receipt;
-      } else {
-        const result = applyWithDiff(h._cachedState, committed, sha, h._referenceAdmission);
-        diff = result.diff;
-      }
-      const materializedFrontier = h._cachedFrontier === null || h._cachedFrontier === undefined
-        ? null
-        : new Map(h._cachedFrontier);
-      materializedFrontier?.set(writerId, sha);
-      await h._setMaterializedState(h._cachedState, {
-        diff,
-        ...(materializedFrontier === null
-          ? {}
-          : { coordinate: { frontier: materializedFrontier, ceiling: null } }),
-      });
-      if (h._provenanceIndex) {
-        h._provenanceIndex.addPatch(
-          sha,
-          committed.reads,
-          committed.writes,
-        );
-      }
-      if (h._lastFrontier) {
-        h._lastFrontier.set(writerId, sha);
-      }
-      if (h._auditService && tickReceipt) {
-        try {
-          await h._auditService.commit(tickReceipt);
-        } catch {
-          // Data commit already succeeded. Logged inside service.
-        }
+      try {
+        await this._advanceCachedState(writerId, { state: h._cachedState, patch: committed, sha });
+      } catch (error) {
+        this._markStateStale(sha);
+        throw error;
       }
     } else {
-      h._stateDirty = true;
-      h._cachedViewHash = null;
-      if (h._auditService) {
-        h._auditSkipCount++;
-        h._logger?.warn('[warp:audit]', {
-          code: 'AUDIT_SKIPPED_DIRTY_STATE',
-          sha,
-          skipCount: h._auditSkipCount,
-        });
+      this._markStateStale(sha);
+    }
+  }
+
+  /** Applies a published patch to the clean cached state and moves the host's records to it. */
+  private async _advanceCachedState(
+    writerId: string,
+    { state, patch: committed, sha }: { state: WarpState; patch: Patch; sha: string },
+  ): Promise<void> {
+    const h = this._host;
+    let tickReceipt: TickReceipt | null = null;
+    let diff: PatchDiff | null = null;
+    if (h._auditService) {
+      const result = applyWithReceipt(state, committed, sha, h._referenceAdmission);
+      tickReceipt = result.receipt;
+    } else {
+      const result = applyWithDiff(state, committed, sha, h._referenceAdmission);
+      diff = result.diff;
+    }
+    const materializedFrontier = h._cachedFrontier === null || h._cachedFrontier === undefined
+      ? null
+      : new Map(h._cachedFrontier);
+    materializedFrontier?.set(writerId, sha);
+    await h._setMaterializedState(state, {
+      diff,
+      ...(materializedFrontier === null
+        ? {}
+        : { coordinate: { frontier: materializedFrontier, ceiling: null } }),
+    });
+    if (h._provenanceIndex) {
+      h._provenanceIndex.addPatch(
+        sha,
+        committed.reads,
+        committed.writes,
+      );
+    }
+    if (h._lastFrontier) {
+      h._lastFrontier.set(writerId, sha);
+    }
+    if (h._auditService && tickReceipt) {
+      try {
+        await h._auditService.commit(tickReceipt);
+      } catch {
+        // Data commit already succeeded. Logged inside service.
       }
+    }
+  }
+
+  /** Marks the cached state as behind the published history; the audit of `sha` is skipped. */
+  private _markStateStale(sha: string | undefined): void {
+    const h = this._host;
+    h._stateDirty = true;
+    h._cachedViewHash = null;
+    if (h._auditService) {
+      h._auditSkipCount++;
+      h._logger?.warn('[warp:audit]', {
+        code: 'AUDIT_SKIPPED_DIRTY_STATE',
+        sha,
+        skipCount: h._auditSkipCount,
+      });
     }
   }
 
@@ -387,6 +412,7 @@ export default class PatchController {
       allocationFloors: h._allocationFloors,
       dotRepairs: h._dotRepairs,
       commitMessageCodec: h._commitMessageCodec,
+      referenceActivation: h._referenceAdmission.activation,
     };
     if (h._logger !== null && h._logger !== undefined) {
       writerOpts.logger = h._logger;
@@ -443,6 +469,9 @@ export default class PatchController {
     ) {
       throw new QueryError('Invalid state: must be a valid WarpState object', { code: QueryError.E_INVALID_STATE });
     }
+
+    // An outside state is a starting state too: the host decides on its owned references before the merge (#1651).
+    h._referenceAdmission.requireState(otherState.references);
 
     const beforeNodes = h._cachedState.nodeAlive.elements().length;
     const beforeEdges = h._cachedState.edgeAlive.elements().length;

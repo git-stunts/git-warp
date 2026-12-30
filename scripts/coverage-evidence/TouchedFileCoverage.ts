@@ -11,6 +11,8 @@ export default class TouchedFileCoverage {
   readonly touchedLines: readonly number[];
   readonly coveredLines: readonly number[];
   readonly uncoveredLines: readonly number[];
+  /** Touched lines with a branch arm whose count is below zero. */
+  readonly undercountedLines: readonly number[];
   readonly coveredBranches: number;
   readonly totalBranches: number;
 
@@ -19,6 +21,7 @@ export default class TouchedFileCoverage {
     this.touchedLines = Object.freeze(lines.map((line) => line.number));
     this.coveredLines = Object.freeze(lines.filter((line) => line.covered).map((line) => line.number));
     this.uncoveredLines = Object.freeze(lines.filter((line) => !line.covered).map((line) => line.number));
+    this.undercountedLines = Object.freeze(lines.filter((line) => line.undercounted).map((line) => line.number));
     this.coveredBranches = lines.reduce((sum, line) => sum + line.coveredBranches, 0);
     this.totalBranches = lines.reduce((sum, line) => sum + line.totalBranches, 0);
     Object.freeze(this);

@@ -1,6 +1,7 @@
 import DerivedBasisRebuildRequiredError from '../../domain/errors/DerivedBasisRebuildRequiredError.ts';
 import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../domain/services/state/DerivedBasisAdmissionEpoch.ts';
 import MaterializationCoordinate from '../../domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoot, {
   type MaterializationRootStatus,
 } from '../../domain/materialization/MaterializationRoot.ts';
@@ -12,17 +13,26 @@ import type BundleHandle from '../../domain/storage/BundleHandle.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 
 /**
- * Descriptor schema 7: property roots and the replay basis apply immediate
- * node-wide LWW property clears. Earlier descriptor schemas are treated
- * as misses and rebuilt under the current interpretation.
+ * Descriptor schema 8: a removed dot is dead on every element of the node and
+ * edge trie roots, as it is in the replay basis (#1120). A schema 7 trie can
+ * hold such a dot live. A cache entry of an earlier schema is a miss, and a
+ * checkpoint of an earlier schema requires a rebuild from patches.
+ *
+ * It also records whether the history behind the roots holds an owned graph
+ * reference (#1657). An unreleased schema 8 build wrote no such mark. Its
+ * descriptor requires a rebuild; it is never read as a history without one.
  */
-export const MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION = 7;
+export const MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION = 8;
 export const MATERIALIZATION_DESCRIPTOR_MAX_BYTES = 1024 * 1024;
+
+const OWNED_REFERENCES_NONE = 'none';
+const OWNED_REFERENCES_HELD = 'held';
 
 export type DecodedMaterializationDescriptor = Readonly<{
   coordinate: MaterializationCoordinate;
   stateHash: string | null;
   laneName: string;
+  ownedReferences: MaterializationOwnedReferenceMark;
   rootStatuses: ReadonlyMap<MaterializationRootName, MaterializationRootStatus>;
 }>;
 
@@ -30,6 +40,7 @@ export function materializationDescriptorData(input: {
   coordinate: MaterializationCoordinate;
   stateHash: string | null;
   laneName: string;
+  ownedReferences: MaterializationOwnedReferenceMark;
   roots: MaterializationRoots;
 }): object {
   return {
@@ -37,6 +48,7 @@ export function materializationDescriptorData(input: {
     basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     laneName: input.laneName,
     stateHash: input.stateHash,
+    ownedReferences: input.ownedReferences.holdsOwnedFacts ? OWNED_REFERENCES_HELD : OWNED_REFERENCES_NONE,
     coordinate: materializationCoordinateData(input.coordinate),
     roots: input.roots.entries().map(([name, root]) => [name, root.status]),
   };
@@ -59,9 +71,7 @@ export function decodeMaterializationDescriptor(
   if (value['basisAdmissionEpoch'] !== DERIVED_BASIS_ADMISSION_EPOCH) {
     throw new DerivedBasisRebuildRequiredError(basis);
   }
-  if (value['schemaVersion'] !== MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION) {
-    throw descriptorError('materialization descriptor schema is unsupported');
-  }
+  requireCurrentDescriptorSchema(value['schemaVersion'], basis);
   const coordinateValue = value['coordinate'];
   requireRecord(coordinateValue, 'descriptor.coordinate');
   const stateHash = requireOptionalStateHash(value['stateHash']);
@@ -70,12 +80,34 @@ export function decodeMaterializationDescriptor(
   return Object.freeze({
     laneName: requireNonEmpty(value['laneName'], 'descriptor.laneName'),
     stateHash,
+    ownedReferences: decodeOwnedReferences(value['ownedReferences'], basis),
     rootStatuses,
     coordinate: new MaterializationCoordinate({
       frontier: decodeFrontier(coordinateValue['frontier']),
       ceiling: requireCeiling(coordinateValue['ceiling']),
     }),
   });
+}
+
+/** Requires a rebuild of an older schema, and refuses a schema that this build does not know. */
+function requireCurrentDescriptorSchema(schemaVersion: unknown, basis: string): void {
+  if (typeof schemaVersion === 'number' && schemaVersion < MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION) {
+    throw new DerivedBasisRebuildRequiredError(basis);
+  }
+  if (schemaVersion !== MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION) {
+    throw descriptorError('materialization descriptor schema is unsupported');
+  }
+}
+
+/** Requires a rebuild of a descriptor without the mark, and refuses a mark that this build does not know. */
+function decodeOwnedReferences(value: unknown, basis: string): MaterializationOwnedReferenceMark {
+  if (value === undefined) {
+    throw new DerivedBasisRebuildRequiredError(basis);
+  }
+  if (value !== OWNED_REFERENCES_NONE && value !== OWNED_REFERENCES_HELD) {
+    throw descriptorError('descriptor contains an invalid owned-reference mark');
+  }
+  return MaterializationOwnedReferenceMark.of({ held: value === OWNED_REFERENCES_HELD });
 }
 
 export function materializationRootsFromDescriptor(
