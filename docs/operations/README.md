@@ -112,6 +112,7 @@ A patch with schema 1 is retired. This release does not replay it, and no upgrad
 
 - **The patch is the tip of a writer.** A runtime host refuses when it opens, unless the graph has a current checkpoint. A read through `Warp` refuses at the read.
 - **The patch is behind a newer tip.** The graph opens, because the open reads only the writer tips. The first operation that replays the patch refuses. This applies to a materialization, a read, a write that must fold the history first, a checkpoint build or rebuild, a sync response, a provenance or wormhole read, and a strand read. The refusal comes before the patch content is read, and the operation gives no partial result.
+- **The graph is upgraded from v18.** `git-warp-v18-to-v19` of this release replays the history, so it refuses a graph with a schema 1 patch, also in a dry run. The refs stay as they were.
 
 The `context` of a replay refusal names the graph, the writer, the Lamport time and the schema of the patch. A materialization from a current checkpoint that covers the patch still works, because it replays only the patches after the checkpoint. A read or write through `Warp` does not use that checkpoint: it folds its own basis, and it refuses unless that basis already covers the patch. `discoverTicks` still lists the patch, because it reads only commit messages.
 

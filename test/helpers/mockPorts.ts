@@ -250,9 +250,11 @@ function fakeDecode(bytes: Uint8Array): CodecValue {
 }
 
 /**
- * A codec with its own byte format and the value admission of the production `CborCodec`
- * (#1377): what it admits, the shape and key order it gives back, and the step that refuses.
- * `test/unit/helpers/FakeCodecPort.parity.test.ts` compares the two.
+ * A codec with its own byte format. For the values in
+ * `test/unit/helpers/FakeCodecPort.parity.test.ts`, it admits and refuses what the production
+ * `CborCodec` does, at the same step, and gives back the same shape and key order (#1377).
+ * Other values can differ, for example an array hole, an invalid `Date`, a function inside a
+ * `Set`, or very deep nesting: use the production codec to test those.
  */
 export class FakeCodecPort extends CodecPort {
   encode<TEncoded = CodecValue>(data: TEncoded): Uint8Array {
