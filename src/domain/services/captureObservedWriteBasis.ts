@@ -10,6 +10,7 @@ import ObservedWriteFrontier from '../types/ObservedWriteFrontier.ts';
 import ObservedWriterHead from '../types/ObservedWriterHead.ts';
 import { buildWritersPrefix, parseWriterIdFromRef } from '../utils/RefLayout.ts';
 import ObservedWriteBasis from './ObservedWriteBasis.ts';
+import readWriterTip from './readWriterTip.ts';
 
 type WriteObservationRequest = Readonly<{
   refs: RefPort; journal: PatchJournalPort; graphName: string;
@@ -38,7 +39,7 @@ async function captureFrontier(fields: WriteObservationRequest): Promise<Map<str
   const refs = await fields.refs.listRefs(prefix);
   for (const ref of [...refs].sort()) {
     const writer = writerFromCapturedRef(ref, prefix);
-    const sha = await fields.refs.readRef(ref);
+    const sha = await readWriterTip(fields.refs, ref);
     if (sha !== null) { frontier.set(writer, sha); }
   }
   return pinOwnPredecessor(frontier, fields);

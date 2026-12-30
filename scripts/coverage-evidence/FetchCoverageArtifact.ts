@@ -42,7 +42,7 @@ function baseOf(host: CoverageArtifactHost, request: CoverageArtifactRequest): s
   if (pullRequest.headSha !== request.head) {
     return new CoverageArtifactRefusal(`pull request #${request.pullRequest} head is ${pullRequest.headSha}, not ${request.head}`);
   }
-  return `origin/${pullRequest.baseRef}`;
+  return pullRequest.baseSha;
 }
 
 /** The newest unexpired artifact with the head's name; a rerun of the same head uploads a newer one. */

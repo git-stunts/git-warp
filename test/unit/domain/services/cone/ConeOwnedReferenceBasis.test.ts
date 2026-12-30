@@ -6,7 +6,7 @@
  * behind, and the check reads no records. An open cone still reads it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import FailedObservationReceipt from '../../../../../src/domain/api/FailedObservationReceipt.ts';
 import type { OpticAnswer } from '../../../../../src/domain/api/OpticAnswer.ts';
 import NodePropertyQuestion from '../../../../../src/domain/api/NodePropertyQuestion.ts';
@@ -16,6 +16,7 @@ import ReadBudget from '../../../../../src/domain/api/ReadBudget.ts';
 import WarpAccessDenied from '../../../../../src/domain/api/WarpAccessDenied.ts';
 import WarpReadGrant from '../../../../../src/domain/api/WarpReadGrant.ts';
 import ConeRecordError from '../../../../../src/domain/errors/ConeRecordError.ts';
+import GraphReferenceError from '../../../../../src/domain/errors/GraphReferenceError.ts';
 import ConeBasis from '../../../../../src/domain/services/cone/ConeBasis.ts';
 import ConeBasisHead from '../../../../../src/domain/services/cone/ConeBasisHead.ts';
 import ConeIngestAdvanced from '../../../../../src/domain/services/cone/ConeIngestAdvanced.ts';
@@ -25,14 +26,17 @@ import ConeIngestObstructed from '../../../../../src/domain/services/cone/ConeIn
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeOwnedReferenceMark from '../../../../../src/domain/services/cone/ConeOwnedReferenceMark.ts';
 import ConeOwnedReferenceObstruction from '../../../../../src/domain/services/cone/ConeOwnedReferenceObstruction.ts';
+import type StoredConeBasis from '../../../../../src/domain/services/cone/StoredConeBasis.ts';
 import OwnedReferenceMarkObstruction from '../../../../../src/domain/services/OwnedReferenceMarkObstruction.ts';
 import ConeReadExecutor from '../../../../../src/domain/services/read/ConeReadExecutor.ts';
 import type ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
+import { buildConeRetainedRef } from '../../../../../src/domain/utils/ConeRefLayout.ts';
 import WarpAccessPort from '../../../../../src/ports/WarpAccessPort.ts';
 import { live, owned } from '../../../../helpers/graphReferenceFixtures.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
+import RetainedGraphManifestReader from '../../../../helpers/retained/RetainedGraphManifestReader.ts';
 import { apply, node, OPEN_ADMISSION, SLOT_NAME, writer, written } from '../../graph/reference/referenceAttachHarness.ts';
 
 const LANE = 'main';
@@ -185,5 +189,155 @@ describe('cone basis owned-reference mark (#1310)', () => {
     expect(receipt.status).toBe('failed');
     expect(receipt.cause).toBe(ADMISSION_CLOSED);
     expect(receipt instanceof FailedObservationReceipt ? receipt.repairHints.map((hint) => hint.code) : null).toEqual(['await_owned_reference_admission']);
+  });
+});
+
+/** A store whose marked lane basis an open cone folded and then retained. */
+async function openRetained(): Promise<{
+  readonly store: InMemoryConeRecordStore;
+  readonly feed: MemoryConeFeed;
+  readonly basis: ConeBasis;
+  readonly stored: StoredConeBasis;
+}> {
+  const folded = await openFolded();
+  await cone(folded.store, folded.feed, OPEN_ADMISSION).capture();
+  const [stored] = await folded.store.readRetainedBases(LANE);
+  assert(stored !== undefined, 'the open cone retains its basis');
+  return { ...folded, stored };
+}
+
+/** Both orders of one marked and one unmarked retained basis, oldest first. */
+const RETAINED_ORDERS: readonly { readonly order: string; readonly marks: readonly ConeOwnedReferenceMark[] }[] = [
+  { order: 'unmarked then marked', marks: [ConeOwnedReferenceMark.NONE, ConeOwnedReferenceMark.HELD] },
+  { order: 'marked then unmarked', marks: [ConeOwnedReferenceMark.HELD, ConeOwnedReferenceMark.NONE] },
+];
+
+/**
+ * A store that retains two bases of LANE with `marks`, oldest first: the lane's
+ * own basis, which holds an owned attach, and the basis a strand was forked
+ * from before that attach. Both captures share the lane's one retained list.
+ */
+async function openRetainedBoth(marks: readonly ConeOwnedReferenceMark[]): Promise<{
+  readonly store: InMemoryConeRecordStore;
+  readonly feed: MemoryConeFeed;
+  readonly marked: StoredConeBasis;
+}> {
+  const { store, feed, basis } = await openFolded();
+  const lane = cone(store, feed, OPEN_ADMISSION);
+  const baseFrontier = new Map([...basis.writerHeads()].filter(([writerId]) => writerId === 'seed'));
+  const strandBase = ConeLaneBasis.ofStrandBase({ store, feed, lane: LANE, strandId: 'a'.repeat(64), baseFrontier });
+  for (const mark of marks) {
+    await (mark.holdsOwnedFacts ? lane : strandBase).capture();
+  }
+  const retained = await store.readRetainedBases(LANE);
+  expect(retained.map((stored) => stored.basis.ownedReferences)).toEqual(marks);
+  const marked = retained.find((stored) => stored.basis.ownedReferences.holdsOwnedFacts);
+  assert(marked !== undefined, 'one retained basis is marked');
+  return { store, feed, marked };
+}
+
+/** The name the readers give the retained basis `stored` of LANE. */
+function retainedName(stored: StoredConeBasis): string {
+  return `retained cone basis ${stored.revision} of ${buildConeRetainedRef(LANE)}`;
+}
+
+/**
+ * #1352 (F-7 of case BS-1340-R1): the two readers that answer a saved cone
+ * basis without an advance check the same mark before they admit it. They are
+ * the lane's retained-basis listing and the retained graph manifest reader.
+ * No production code calls either of them yet.
+ */
+describe('retained-basis readers and the owned-reference mark (#1352)', () => {
+  it('refuses the retained-basis listing over a marked basis while closed, and reads no records', async () => {
+    const { store, feed, stored } = await openRetained();
+    const readsBefore = store.recordReads;
+
+    const listed = await cone(store, feed).retainedBases();
+
+    assert(listed instanceof ConeOwnedReferenceObstruction, 'the closed cone refuses the listing');
+    expect(listed.code).toBe(ADMISSION_CLOSED);
+    expect(listed.refusal).toBeInstanceOf(OwnedReferenceMarkObstruction);
+    expect(listed.describe()).toContain(`${retainedName(stored)} holds owned graph reference facts`);
+    expect(store.recordReads).toBe(readsBefore);
+  });
+
+  it.each(RETAINED_ORDERS)('refuses the whole listing over $order retained bases while closed, and names the marked one', async ({ marks }) => {
+    const { store, feed, marked } = await openRetainedBoth(marks);
+
+    const listed = await cone(store, feed).retainedBases();
+
+    assert(listed instanceof ConeOwnedReferenceObstruction, 'the closed cone refuses the listing');
+    expect(listed.describe()).toContain(retainedName(marked));
+  });
+
+  it.each(RETAINED_ORDERS)('refuses every manifest over $order retained bases while closed, and names the marked one', async ({ marks }) => {
+    const { store, marked } = await openRetainedBoth(marks);
+
+    await expect(new RetainedGraphManifestReader({ store }).retained(LANE)).rejects.toMatchObject({
+      code: ADMISSION_CLOSED,
+      message: expect.stringContaining(retainedName(marked)),
+    });
+  });
+
+  it('lists a marked retained basis for an open cone', async () => {
+    const { store, feed, basis } = await openRetained();
+
+    const listed = await cone(store, feed, OPEN_ADMISSION).retainedBases();
+
+    assert(!(listed instanceof ConeOwnedReferenceObstruction), 'the cone lists its retained bases');
+    expect(listed.map((entry) => entry.equals(basis))).toEqual([true]);
+  });
+
+  it('lists an unmarked retained basis while closed', async () => {
+    const store = new InMemoryConeRecordStore();
+    const closed = cone(store, laneWithAttach(live('team/live')));
+    await closed.capture();
+
+    const listed = await closed.retainedBases();
+
+    assert(!(listed instanceof ConeOwnedReferenceObstruction), 'the cone lists its retained bases');
+    expect(listed.map((entry) => entry.ownedReferences)).toEqual([ConeOwnedReferenceMark.NONE]);
+  });
+
+  it('refuses to open a manifest over a marked head basis while closed, and reads no records', async () => {
+    const { store } = await openFolded();
+    const reader = new RetainedGraphManifestReader({ store });
+    const readsBefore = store.recordReads;
+
+    await expect(reader.open(HEAD)).rejects.toBeInstanceOf(GraphReferenceError);
+    await expect(reader.open(HEAD)).rejects.toMatchObject({
+      code: ADMISSION_CLOSED,
+      message: expect.stringContaining(`cone basis ${HEAD.ref()} holds owned graph reference facts`),
+    });
+    expect(store.recordReads).toBe(readsBefore);
+  });
+
+  it('refuses the manifests of a marked retained basis while closed', async () => {
+    const { store, stored } = await openRetained();
+    const reader = new RetainedGraphManifestReader({ store });
+
+    await expect(reader.retained(LANE)).rejects.toBeInstanceOf(GraphReferenceError);
+    await expect(reader.retained(LANE)).rejects.toMatchObject({
+      code: ADMISSION_CLOSED,
+      message: expect.stringContaining(`${retainedName(stored)} holds owned graph reference facts`),
+    });
+  });
+
+  it('opens the manifests of a marked basis for an open reader', async () => {
+    const { store, basis } = await openRetained();
+    const reader = new RetainedGraphManifestReader({ store, admission: OPEN_ADMISSION });
+
+    expect((await reader.open(HEAD))?.basis.equals(basis)).toBe(true);
+    expect((await reader.retained(LANE)).map((manifest) => manifest.basis.equals(basis))).toEqual([true]);
+  });
+
+  it('opens the manifests of an unmarked basis while closed', async () => {
+    const store = new InMemoryConeRecordStore();
+    const basis = await cone(store, laneWithAttach(live('team/live'))).capture();
+    const reader = new RetainedGraphManifestReader({ store });
+
+    expect(basis).toBeInstanceOf(ConeBasis);
+    expect((await reader.open(HEAD))?.basis.ownedReferences).toBe(ConeOwnedReferenceMark.NONE);
+    expect((await reader.retained(LANE)).map((manifest) => manifest.basis.ownedReferences)).toEqual([ConeOwnedReferenceMark.NONE]);
   });
 });

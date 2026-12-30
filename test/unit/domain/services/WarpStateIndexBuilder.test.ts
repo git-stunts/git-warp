@@ -5,8 +5,12 @@
  * NOT from Git commit DAG topology.
  */
 
-import { describe, it, expect } from 'vitest';
-import WarpStateIndexBuilder, { buildWarpStateIndex } from '../../../../src/domain/services/index/WarpStateIndexBuilder.ts';
+import { describe, it, expect, expectTypeOf } from 'vitest';
+import type CodecPort from '../../../../src/ports/CodecPort.ts';
+import WarpStateIndexBuilder, {
+  buildWarpStateIndex,
+  buildWarpStateIndexFromSession,
+} from '../../../../src/domain/services/index/WarpStateIndexBuilder.ts';
 import { createEmptyState, encodeEdgeKey } from '../../../../src/domain/services/JoinReducer.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
 import defaultCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
@@ -15,6 +19,16 @@ describe('WarpStateIndexBuilder', () => {
   function createBuilder(): WarpStateIndexBuilder {
     return new WarpStateIndexBuilder({ codec: defaultCodec });
   }
+
+  describe('declared dependencies', () => {
+    it('declares the codec as the only option of the builder and its helpers', () => {
+      type CodecOnly = { codec: CodecPort };
+
+      expectTypeOf<ConstructorParameters<typeof WarpStateIndexBuilder>[0]>().toEqualTypeOf<CodecOnly>();
+      expectTypeOf<Parameters<typeof buildWarpStateIndex>[1]>().toEqualTypeOf<CodecOnly>();
+      expectTypeOf<Parameters<typeof buildWarpStateIndexFromSession>[1]>().toEqualTypeOf<CodecOnly>();
+    });
+  });
 
   describe('buildFromState()', () => {
     it('throws on invalid state', () => {
