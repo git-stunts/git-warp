@@ -31,7 +31,7 @@ export type SelectionDirectoryName = readonly [family: string, subject: string];
  * - `property`: the elements that show the subject property key (S3, #1293):
  *   every add-dot of such a node, the representatives of such an edge.
  * - `content`: the elements that show byte content (S3, #1293), with the
- *   same dots. It is not the property key `_content`: a content clear leaves
+ *   same dots. It is not the content handle's property key: a content clear leaves
  *   that property present with the value null.
  *
  * `live`, `property` and `content` hold node or edge ordinals; the other

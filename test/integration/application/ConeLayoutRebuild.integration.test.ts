@@ -623,6 +623,8 @@ it('refuses a complete layout-9 head, which has no presence blocks, and rebuilds
   await withCone(source, async (lane) => { await lane.capture(); });
   const currentRecords = git(source, ['rev-parse', `${HEAD.ref()}:records`]);
   const layoutNine = await replaceWithLayoutNine(source);
+  const strandRef = `refs/warp/${GRAPH}/cone/strands/s1/head`;
+  git(source, ['update-ref', strandRef, layoutNine]);
   expect(git(source, ['rev-parse', `${layoutNine}:records`])).not.toBe(currentRecords);
   const evidence = evidenceRefs(source);
   const writer = target(source, buildWriterRef(GRAPH, 'alice'));
@@ -657,5 +659,7 @@ it('refuses a complete layout-9 head, which has no presence blocks, and rebuilds
   expect(evidenceRefs(source)).toEqual(evidence);
   expect(target(source, buildWriterRef(GRAPH, 'alice'))).toBe(writer);
   expect(target(source, RETAINED_ARCHIVE)).toBe(retainedTarget);
+  expect(target(source, strandRef)).toBe(layoutNine);
+  expect(target(source, `refs/warp-recovery/${GRAPH}/cone-strands/s1/head`)).toBe(layoutNine);
   expect(await resolveReceiptCore(source, coordinate)).toEqual(core);
 }, 120_000);

@@ -14,7 +14,7 @@ type Selector = { readonly index: SelectionIndex; readonly shown: boolean };
  * What one node or edge record gives the presence indexes (#816 S3, #1293).
  *
  * The record *retains* a property index for each register it holds, shown or
- * not, and the content index when it holds the `_content` register. That
+ * not, and the content index when it holds the content handle's register. That
  * evidence only grows, so the blocks it allocates do not depend on fold
  * order. The record *shows* an index when the register is neither cleared
  * nor stale; the content index also needs a value that names byte content.
