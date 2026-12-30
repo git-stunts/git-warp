@@ -1,4 +1,6 @@
 import WarpError from '../../domain/errors/WarpError.ts';
+import type { HiddenEdgeEnd } from '../../domain/artifacts/HiddenEdgeRecord.ts';
+import type { HiddenEdgeShard } from '../../domain/artifacts/HiddenEdgeShard.ts';
 import type { NodeLifecycleShard } from '../../domain/artifacts/NodeLifecycleShard.ts';
 import type NodeLiveDots from '../../domain/artifacts/NodeLiveDots.ts';
 import type { EventId } from '../../domain/utils/EventId.ts';
@@ -47,6 +49,17 @@ function encodeLiveDots(liveDots: NodeLiveDots | null): readonly [readonly strin
     throw new WarpError('Node lifecycle record without live dots cannot be written', 'E_INDEX_SHARD_SCHEMA');
   }
   return liveDots.complete ? [liveDots.dots] : [liveDots.dots, true];
+}
+
+/** The payload of one hidden edge shard. `HiddenEdgeShardReader` is the decoder. */
+export function hiddenEdgeShardPayload(shard: HiddenEdgeShard): {
+  readonly schemaVersion: number;
+  readonly entries: readonly (readonly [string, readonly [readonly HiddenEdgeEnd[], readonly HiddenEdgeEnd[]] | null])[];
+} {
+  return {
+    schemaVersion: shard.schemaVersion,
+    entries: shard.records.map(({ nodeId, edges }) => [nodeId, edges === null ? null : [edges.out, edges.in]]),
+  };
 }
 
 function encodeRegister(key: string, event: EventId | LegacyEventId, cleared: boolean): EncodedRegisterEntry {

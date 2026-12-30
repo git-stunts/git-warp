@@ -12,6 +12,8 @@ import {
   NODE_LIFECYCLE_RECEIPT_PATH,
   nodeLifecycleShardPath,
 } from '../index/NodeLifecycleShardReader.ts';
+import { decodeHiddenEdgeShard, hiddenEdgeShardPath } from '../index/HiddenEdgeShardReader.ts';
+import type { HiddenEdgeRecord } from '../../artifacts/HiddenEdgeRecord.ts';
 import type { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import type { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
 import type NodeLiveDots from '../../artifacts/NodeLiveDots.ts';
@@ -200,6 +202,32 @@ export default class CheckpointShardFactReader {
     return lifecycles;
   }
 
+  /**
+   * The checkpoint's hidden edges of the given nodes, and the shards that hold
+   * them (#1663). `records` is null when the receipt is missing or does not
+   * count the hidden edge shards: then the checkpoint does not know them. With
+   * the count, a node without a record has no hidden edge.
+   */
+  async readHiddenEdges(basis: CheckpointTailIndexBasis, nodeIds: Iterable<string>): Promise<Readonly<{
+    records: ReadonlyMap<string, HiddenEdgeRecord> | null;
+    shards: readonly ReadIdentityIndexShard[];
+  }>> {
+    const receiptToken = basis.manifest.livenessRoots.get(NODE_LIFECYCLE_RECEIPT_PATH);
+    if (receiptToken === undefined
+      || (await this._requireNodeLifecycleReceipt(basis, receiptToken)).hiddenEdgeShardCount === null) {
+      return { records: null, shards: [] };
+    }
+    const nodes = [...nodeIds];
+    const shards = shardIdentities([...new Set([NODE_LIFECYCLE_RECEIPT_PATH, ...nodes.map(hiddenEdgeShardPath)])]
+      .map((path) => ({ path, oid: basis.manifest.livenessRoots.get(path) })));
+    const records = new Map<string, HiddenEdgeRecord>();
+    for (const { path, oid } of shards.slice(1)) {
+      const shard = await this._decodeLivenessMember(basis, { path, token: oid }, (decoded) => decodeHiddenEdgeShard(decoded, path));
+      recordsOf(shard, nodes).forEach((record) => records.set(record.nodeId, record));
+    }
+    return { records, shards };
+  }
+
   nodeLifecycleShardIdentities(
     basis: CheckpointTailIndexBasis,
     nodeId: string,
@@ -286,6 +314,10 @@ export default class CheckpointShardFactReader {
       : materializationPropertyShardPath(nodeId);
   }
 
+}
+
+function recordsOf(shard: ReadonlyMap<string, HiddenEdgeRecord>, nodeIds: readonly string[]): readonly HiddenEdgeRecord[] {
+  return nodeIds.map((nodeId) => shard.get(nodeId)).filter((record) => record !== undefined);
 }
 
 function witnessedLifecycle(

@@ -18,6 +18,7 @@ import QueryError from '../../src/domain/errors/QueryError.ts';
 import { applyPatchOp, createEmptyState } from '../../src/domain/services/JoinReducer.ts';
 import { MaterializationIndexRootPlan } from '../../src/domain/services/controllers/MaterializationIndexRoots.ts';
 import LogicalIndexBuildService from '../../src/domain/services/index/LogicalIndexBuildService.ts';
+import { isHiddenEdgeShardPath } from '../../src/domain/services/index/HiddenEdgeShardReader.ts';
 import {
   NODE_LIFECYCLE_RECEIPT_PATH,
   nodeLifecycleShardPath,
@@ -125,9 +126,12 @@ export function materializedValue(scenario: HarnessScenario): PropValue | null {
  * keeps the receipt; `receipt-schema-version` replaces the receipt with one
  * whose schema version this runtime does not read. `receipt-schema-2` and
  * `receipt-schema-3` replace it with the receipt that an earlier runtime wrote,
- * which has no tombstoned dot limits.
+ * which has no tombstoned dot limits. `drop-hidden-edge-shard` drops the first
+ * hidden edge shard, and `receipt-without-hidden-edge-count` replaces a receipt
+ * that counts none with one of the same schema that does not know its hidden edges.
  */
-export type HarnessRootDamage = 'drop-node-lifecycle-shard' | 'receipt-schema-version' | 'receipt-schema-2' | 'receipt-schema-3';
+export type HarnessRootDamage = 'drop-node-lifecycle-shard' | 'receipt-schema-version' | 'receipt-schema-2' | 'receipt-schema-3'
+  | 'drop-hidden-edge-shard' | 'receipt-without-hidden-edge-count';
 
 const DAMAGED_RECEIPT_SCHEMAS: Readonly<Partial<Record<HarnessRootDamage, number>>> = Object.freeze({
   'receipt-schema-version': 5,
@@ -355,14 +359,17 @@ async function damageRoot(
     throw new Error('harness damage needs an index root');
   }
   const members = await store.readShardHandles(roots.indexRoot);
-  const target = damage === 'drop-node-lifecycle-shard'
-    ? nodeLifecycleShardPath(HARNESS_NODE)
-    : NODE_LIFECYCLE_RECEIPT_PATH;
+  const target = damagedMember(damage, Object.keys(members));
   const handle = members[target];
   if (handle === undefined) {
     throw new Error(`harness damage expected member ${target}`);
   }
   const kept = Object.fromEntries(Object.entries(members).filter(([path]) => path !== target));
+  if (damage === 'receipt-without-hidden-edge-count') {
+    const { hiddenEdgeShardCount, ...receipt } = defaultCodec.decode<{ hiddenEdgeShardCount: number }>(await readAll(store.openShard(handle)));
+    if (hiddenEdgeShardCount !== 0) { throw new Error('harness damage needs a receipt that counts no hidden edge shard'); }
+    kept[target] = await store.writeBlob(defaultCodec.encode(receipt));
+  }
   const schemaVersion = DAMAGED_RECEIPT_SCHEMAS[damage];
   if (schemaVersion !== undefined) {
     const receipt = defaultCodec.decode<{ nodeCount: number; shardCount: number; floatingTombstones: string[] }>(
@@ -376,6 +383,13 @@ async function damageRoot(
     }));
   }
   return { indexRoot: store.writeIndex(kept), propertyRoot: roots.propertyRoot };
+}
+
+function damagedMember(damage: HarnessRootDamage, paths: readonly string[]): string {
+  if (damage === 'drop-node-lifecycle-shard') {
+    return nodeLifecycleShardPath(HARNESS_NODE);
+  }
+  return (damage === 'drop-hidden-edge-shard' ? paths.find(isHiddenEdgeShardPath) : undefined) ?? NODE_LIFECYCLE_RECEIPT_PATH;
 }
 
 async function readAll(source: AsyncIterable<Uint8Array>): Promise<Uint8Array> {

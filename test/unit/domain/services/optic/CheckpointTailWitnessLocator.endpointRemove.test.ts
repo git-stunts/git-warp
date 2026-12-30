@@ -119,10 +119,12 @@ describe('a tail that removes the endpoint of an edge (#1663)', () => {
     expect(await tailNeighborhood({ checkpoint: CHECKPOINT, tail }, 'both', { node: 'lone' })).toEqual({ kind: 'edges', edges: [] });
   });
 
-  it('refuses on an index root without lifecycle records only when the tail removes a node dot', async () => {
+  it('refuses on an index root without lifecycle records when the tail adds a node or removes a node dot', async () => {
     const options = { recordsAbsent: true };
 
-    expect(await tailNeighborhood({ checkpoint: CHECKPOINT, tail: [patch('A', 4, add('new', 'A', 6))] }, 'out', options)).toEqual(VISIBLE.out);
+    expect(await tailNeighborhood({ checkpoint: CHECKPOINT, tail: [patch('A', 4, add('new', 'A', 6))] }, 'out', options))
+      .toEqual({ kind: 'refused', reason: 'tail-node-add-needs-checkpoint-lifecycle-witnesses' });
+    expect(await tailNeighborhood({ checkpoint: CHECKPOINT, tail: [] }, 'out', options)).toEqual(VISIBLE.out);
     expect(await tailNeighborhood({ checkpoint: CHECKPOINT, tail: [patch('A', 4, remove('lone', ['A', 3]))] }, 'out', options)).toEqual(REFUSED);
   });
 });
