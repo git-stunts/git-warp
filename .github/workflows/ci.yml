@@ -6,7 +6,9 @@ on:
     tags: ['v*.*.*', 'v*.*.*-*']
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited]
+    # Never add `edited`: an edit of the body would start this whole workflow again and cancel
+    # the run of the same head. pull-request-body.yml repeats the gates that read the body (#1644).
+    types: [opened, synchronize, reopened]
   merge_group:
 
 permissions:
@@ -86,9 +88,10 @@ jobs:
       - name: Install dependencies
         id: install
         run: npm ci
-      - name: 'Gate 1: TypeScript compiler (advisory — JSDoc JS produces false positives across module boundaries)'
+      # No job or step of this workflow may use `continue-on-error`: a type error once passed
+      # every required check that way (#1644).
+      - name: 'Gate 1: TypeScript compiler, source, bin and scripts'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        continue-on-error: true
         run: npm run typecheck:src
       - name: 'Gate 2: IRONCLAD policy checker (any/wildcard/ts-ignore ban)'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -183,9 +186,8 @@ jobs:
       - name: 'Gate 8s: Full locked dependency audit'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run audit:locked
-      - name: 'Advisory: JS test checkJs surface'
+      - name: 'Gate 1b: TypeScript compiler, tests'
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        continue-on-error: true
         run: npm run typecheck:test
 
   type-firewall-path-hygiene:
@@ -424,7 +426,8 @@ jobs:
 
   test-bun:
     needs: changes
-    if: ${{ needs.changes.outputs.mode != 'docs' }}
+    # Runs after a failed plan too: a skipped job would pass its required check.
+    if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -435,7 +438,8 @@ jobs:
 
   test-deno:
     needs: changes
-    if: ${{ needs.changes.outputs.mode != 'docs' }}
+    # Runs after a failed plan too: a skipped job would pass its required check.
+    if: ${{ !cancelled() && needs.changes.outputs.mode != 'docs' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -444,9 +448,9 @@ jobs:
       - name: Run Deno integration tests
         run: docker compose -f docker/docker-compose.test.yml run --rm test-deno
 
-  # The one unit-suite run: every unit test, with coverage, in 4 shards of one
+  # The one unit-suite run: every unit test, with coverage, in 6 shards of one
   # instrumented worker each (the #939 bound). Each shard writes a Vitest blob
-  # report; coverage-threshold merges the 4 reports, refuses an incomplete shard
+  # report; coverage-threshold merges the 6 reports, refuses an incomplete shard
   # or file set, and applies the threshold to the merged report (#1327). The
   # shards are planned from measured file durations
   # (scripts/test-shards/CoverageTestWeights.ts), so they take about the same
@@ -458,7 +462,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       GIT_WARP_DOCKER_GHA_CACHE: '1'
     steps:
@@ -475,13 +479,13 @@ jobs:
           driver: docker
       - name: Expose the Actions cache to Docker builds
         uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 4'
-        run: npm run test:coverage:shard -- ${{ matrix.shard }}/4
+      - name: 'Gate 9a: Unit tests with coverage, shard ${{ matrix.shard }} of 6'
+        run: npm run test:coverage:shard -- ${{ matrix.shard }}/6
       - name: Hand the shard report to coverage-threshold
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: coverage-shard-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.shard }}
-          path: coverage-shards/blob-${{ matrix.shard }}-4.json
+          path: coverage-shards/blob-${{ matrix.shard }}-6.json
           if-no-files-found: error
           overwrite: true
           retention-days: 1
@@ -507,6 +511,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Gate 9b needs the merge base of the head and its base branch.
+          fetch-depth: 0
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -522,7 +528,7 @@ jobs:
           path: coverage-shards
           merge-multiple: true
       - name: 'Gate 9: Merge the coverage shards and apply the V18 optic coverage threshold'
-        run: npm run test:coverage:merge -- 4
+        run: npm run test:coverage:merge -- 6
       # The commands refuse an artifact whose measured commit is not the requested head.
       - name: Validate the merged report and record its measured commit
         env:
@@ -543,6 +549,31 @@ jobs:
               raise SystemExit("Missing file coverage in Clover report")
           PY
           git rev-parse HEAD > coverage/measured-commit.txt
+      # The runner's own Node.js may be too old to run TypeScript files.
+      - name: Use Node.js
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '22'
+          cache: 'npm'
+      # The gate reads the changed files with the TypeScript parser.
+      - name: Install dependencies
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+        run: npm ci --ignore-scripts
+      # A pull request starts at its merge base with the current tip of its base branch, so
+      # commits of main that the head merged are not its change. A merge-queue entry starts at
+      # the commit it was built on. A push has no change to compare: its lines were gated before.
+      - name: 'Gate 9b: Every added or changed line and branch in src has coverage'
+        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        shell: bash
+        env:
+          BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          node scripts/coverage-evidence/CheckTouchedLineCoverage.ts \
+            --base "$BASE" --head "$HEAD" --report coverage/coverage-final.json | tee -a "$GITHUB_STEP_SUMMARY"
       # npm run coverage:touched and npm run coverage:ratchet-from-ci read this report (#1297).
       # A rerun of this job replaces the report; the commands download it by its verified ID.
       - name: Retain the coverage report of this head
@@ -552,6 +583,7 @@ jobs:
           name: coverage-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             coverage/clover.xml
+            coverage/coverage-final.json
             coverage/coverage-summary.json
             coverage/measured-commit.txt
           if-no-files-found: error

@@ -36,6 +36,13 @@ describe('GitCoverageRepository', () => {
     expect(commands.calls).toEqual([`git ls-tree -r -z --name-only ${HEAD}^{commit}`]);
   });
 
+  it('reads the text of a file at a head', () => {
+    const commands = new FakeCommandRunner(() => 'const a = 1;\n');
+
+    expect(new GitCoverageRepository(commands).fileAt(HEAD, 'src/with space.ts')).toBe('const a = 1;\n');
+    expect(commands.calls).toEqual([`git cat-file blob ${HEAD}:src/with space.ts`]);
+  });
+
   it('asks for a zero-context diff with fixed prefixes and no external diff tools', () => {
     const commands = new FakeCommandRunner(() => 'diff text');
 

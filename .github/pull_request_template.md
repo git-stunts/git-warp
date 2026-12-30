@@ -18,7 +18,7 @@ Example: "Fixed: A page no longer repeats an edge ([#123](https://github.com/git
 
 ## Test plan
 
-<!-- How was this tested? -->
+<!-- How was this tested? Name the tests. Do not copy coverage tables or package sizes: CI is the record. -->
 
 ## ADR checks
 

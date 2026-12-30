@@ -4,9 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // Oracle: git-stunts/git-warp#1297. Each npm entry script passes its arguments and the real
 // adapters to its command, and the command's result becomes the process exit code.
 
-const commands = vi.hoisted(() => ({ touched: vi.fn(), ratchet: vi.fn() }));
+const commands = vi.hoisted(() => ({ touched: vi.fn(), ratchet: vi.fn(), gate: vi.fn() }));
 vi.mock('../../../../scripts/coverage-evidence/TouchedLineCoverageCommand.ts', () => ({ default: commands.touched }));
 vi.mock('../../../../scripts/coverage-evidence/RaiseRatchetFromCiCommand.ts', () => ({ default: commands.ratchet }));
+vi.mock('../../../../scripts/coverage-evidence/TouchedLineGateCommand.ts', () => ({ default: commands.gate }));
 
 const HEAD = 'a'.repeat(40);
 const originalArgv = process.argv;
@@ -39,6 +40,18 @@ describe('coverage evidence entry scripts', () => {
       expect.objectContaining({ output: process.stdout, errors: process.stderr }), resolve('vitest.config.ts'));
     const [, context] = commands.ratchet.mock.lastCall ?? [];
     await expectRealAdapters(context);
+  });
+
+  it.each([0, 1])('CheckTouchedLineCoverage.ts passes its arguments and sets exit code %i', async (exitCode) => {
+    commands.gate.mockReturnValueOnce(exitCode);
+    process.argv = [process.execPath, 'CheckTouchedLineCoverage.ts', '--head', HEAD];
+    await import('../../../../scripts/coverage-evidence/CheckTouchedLineCoverage.ts');
+
+    expect(process.exitCode).toBe(exitCode);
+    expect(commands.gate).toHaveBeenLastCalledWith(['--head', HEAD], expect.objectContaining({ output: process.stdout, errors: process.stderr }));
+    const [, context] = commands.gate.mock.lastCall ?? [];
+    const { default: GitCoverageRepository } = await import('../../../../scripts/coverage-evidence/GitCoverageRepository.ts');
+    expect(context.repository).toBeInstanceOf(GitCoverageRepository);
   });
 });
 
