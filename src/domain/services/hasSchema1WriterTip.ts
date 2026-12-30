@@ -2,6 +2,7 @@ import type { CommitMessageKind } from '../../ports/CommitMessageCodecPort.ts';
 import type LoggerPort from '../../ports/LoggerPort.ts';
 import type RefPort from '../../ports/RefPort.ts';
 import readWriterTips from './readWriterTips.ts';
+import { isRetiredPatchSchema } from './requireReplayablePatch.ts';
 
 /** The part of a commit the scan reads. */
 type TipCommit = Readonly<{ message: string }>;
@@ -24,8 +25,6 @@ export type Schema1TipScan = Readonly<{
   commitMessageCodec: TipMessageCodec;
   logger: LoggerPort | null;
 }>;
-
-const RETIRED_PATCH_SCHEMA = 1;
 
 /**
  * Answers whether a writer of the graph has a schema 1 patch at its tip (#1228).
@@ -64,7 +63,7 @@ async function tipCommit(
 }
 
 function isSchema1Patch(codec: TipMessageCodec, message: string): boolean {
-  return codec.detectKind(message) === 'patch' && codec.decodePatch(message).schema === RETIRED_PATCH_SCHEMA;
+  return codec.detectKind(message) === 'patch' && isRetiredPatchSchema(codec.decodePatch(message).schema);
 }
 
 /** Every tip commit from one read, or null when that read fails. */
