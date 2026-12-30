@@ -95,7 +95,7 @@ The remedy for both is an `await` in a statement of its own:
 
 ```ts
 let value = known;
-if (value === null) {
+if (value === null || value === undefined) {
   value = await read();
 }
 ```

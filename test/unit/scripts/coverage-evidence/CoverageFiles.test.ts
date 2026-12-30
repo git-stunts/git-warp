@@ -14,6 +14,12 @@ describe('CoverageFiles', () => {
     ['src/index.ts', true],
     ['src/domain/api/Lane.ts', true],
     ['src/ports/ClockPort.ts', false],
+    // Oracle: git-stunts/git-warp#1666. Vitest measures a file or directory whose name starts with a dot.
+    ['src/.hidden.ts', true],
+    ['src/.hidden/Lane.ts', true],
+    ['src/ports/.hidden/ClockPort.ts', false],
+    ['src/.globals.d.ts', false],
+    ['.src/index.ts', false],
     ['src/ports/nested/ClockPort.ts', false],
     ['src/globals.d.ts', false],
     ['src/domain/globals.d.ts', false],
