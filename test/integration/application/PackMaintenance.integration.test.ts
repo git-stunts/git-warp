@@ -70,11 +70,14 @@ async function partialClone(): Promise<string> {
 }
 
 /**
- * How plumbing reports a repack that Git refuses. `git repack` still writes the pack names to its child
- * process when that process has stopped, so now and then SIGPIPE ends it before it can exit with 128
- * (3 of 1,500 runs in a partial clone, Git 2.39.5). Plumbing gives a process without an exit code the code 1.
+ * In a partial clone, `git repack` still writes the pack names to its child process when that process has
+ * stopped. So SIGPIPE sometimes ends it before it can exit with 128, and plumbing gives a process without an
+ * exit code the code 1. With a bitmap setting, `git repack` itself stops before it starts a child process.
  */
-const REFUSED = /^Git command failed with code (?:128|1)$/;
+const REFUSED_BY_CHILD = /^Git command failed with code (?:128|1)$/;
+const REFUSED = /^Git command failed with code 128$/;
+const NO_REV_LIST = 'fatal: cannot use internal rev list with --stdin-packs';
+const NO_BITMAPS = 'fatal: Incremental repacks are incompatible with bitmap indexes.';
 
 async function repositoryWith(key: string): Promise<string> {
   const path = await repository();
@@ -170,10 +173,10 @@ describe('pack maintenance on real Git (#1041)', () => {
   });
 
   it.each([
-    ['in a partial clone', partialClone],
-    ['while repack.writeBitmaps is true', async () => await repositoryWith('repack.writeBitmaps')],
-    ['while pack.writeBitmaps is true', async () => await repositoryWith('pack.writeBitmaps')],
-  ])('cannot repack %s, warns with what Git said, and doctor names a command that works', { timeout: TIMEOUT_MS }, async (_name, prepare) => {
+    ['in a partial clone', partialClone, REFUSED_BY_CHILD, NO_REV_LIST],
+    ['while repack.writeBitmaps is true', async () => await repositoryWith('repack.writeBitmaps'), REFUSED, NO_BITMAPS],
+    ['while pack.writeBitmaps is true', async () => await repositoryWith('pack.writeBitmaps'), REFUSED, NO_BITMAPS],
+  ])('cannot repack %s, warns with what Git said, and doctor names a command that works', { timeout: TIMEOUT_MS }, async (_name, prepare, reason, said) => {
     const path = await prepare();
     writePacks(path, PACK_COUNT_THRESHOLD + 1);
     const packs = packFiles(path).length;
@@ -185,7 +188,7 @@ describe('pack maintenance on real Git (#1041)', () => {
 
     expect(packFiles(path)).toHaveLength(packs);
     expect(logger.warnings).toEqual([['The repack command ended with an error, and what it did to the packs is not certain', {
-      reason: expect.stringMatching(REFUSED), stderr: expect.stringContaining('fatal: '), packsBefore: packs, packsAfter: packs,
+      code: 'E_PACK_REPACK_UNCERTAIN', reason: expect.stringMatching(reason), stderr: expect.stringContaining(said), packsBefore: packs, packsAfter: packs,
     }]]);
     expect(await packCountFinding(path)).toMatchObject({ fix: expect.stringContaining('then run `git gc --cruft`') });
     git(path, ['gc', '--cruft', '--quiet']);

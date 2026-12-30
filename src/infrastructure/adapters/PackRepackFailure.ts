@@ -1,5 +1,6 @@
 import type LogFields from '../../domain/types/log/LogFields.ts';
 import PackMaintenanceError from './PackMaintenanceError.ts';
+import PackMaintenanceErrorCodes from './PackMaintenanceErrorCodes.ts';
 import PackMaintenanceFailure from './PackMaintenanceFailure.ts';
 
 /**
@@ -31,7 +32,8 @@ export default class PackRepackFailure extends PackMaintenanceFailure {
   }
 
   override fields(): LogFields {
-    const known = { ...this.#command.fields(), packsBefore: this.#packsBefore };
+    const code = this.#command.deadline ? PackMaintenanceErrorCodes.E_PACK_REPACK_DEADLINE : PackMaintenanceErrorCodes.E_PACK_REPACK_UNCERTAIN;
+    const known = { code, ...this.#command.fields(), packsBefore: this.#packsBefore };
     return this.#after instanceof PackMaintenanceError
       ? { ...known, packsAfter: null, recount: this.#after.fields() }
       : { ...known, packsAfter: this.#after };

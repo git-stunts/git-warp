@@ -12,6 +12,7 @@ declare module '@git-stunts/plumbing' {
     readonly retryPolicy?: {
       readonly maxAttempts: number;
       readonly totalTimeout: number;
+      getDelay(_attempt: number): number;
     };
   };
 
@@ -19,6 +20,7 @@ declare module '@git-stunts/plumbing' {
     constructor(_options?: { maxAttempts?: number; totalTimeout?: number });
     readonly maxAttempts: number;
     readonly totalTimeout: number;
+    getDelay(_attempt: number): number;
   }
 
   export default class GitPlumbing {

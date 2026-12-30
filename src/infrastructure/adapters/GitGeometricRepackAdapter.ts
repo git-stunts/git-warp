@@ -106,7 +106,7 @@ export default class GitGeometricRepackAdapter extends PackMaintenancePort {
 
   /** Runs the repack and counts again. A failed count never hides how the command ended. */
   async #repacked(directory: string, packsBefore: number): Promise<PackMaintenanceFailure | null> {
-    const command = await this.#repack(directory);
+    const command = await attempted(async () => await this.#repack(directory));
     const after = await attempted(async () => await this.#packs.count());
     this.#limit = limitAfterRepack(after instanceof PackMaintenanceError ? packsBefore : after);
     if (command instanceof PackMaintenanceError) {
@@ -115,11 +115,14 @@ export default class GitGeometricRepackAdapter extends PackMaintenancePort {
     return after instanceof PackMaintenanceError ? new PackRecountFailure({ error: after, packsBefore }) : null;
   }
 
-  async #repack(directory: string): Promise<string | PackMaintenanceError> {
+  /** However the command ends, a later repack of the directory can start. */
+  async #repack(directory: string): Promise<string> {
     GitGeometricRepackAdapter.#repacking.add(directory);
-    const command = await attempted(async () => await this.#plumbing.execute({ args: [...REPACK], retryPolicy: RUN_ONCE }));
-    GitGeometricRepackAdapter.#repacking.delete(directory);
-    return command;
+    try {
+      return await this.#plumbing.execute({ args: [...REPACK], retryPolicy: RUN_ONCE });
+    } finally {
+      GitGeometricRepackAdapter.#repacking.delete(directory);
+    }
   }
 }
 

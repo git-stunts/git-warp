@@ -8,6 +8,6 @@ export default abstract class PackMaintenanceFailure {
   /** The warning that the logger gets. */
   abstract message(): string;
 
-  /** The facts known at this stage. */
+  /** The facts known at this stage. The `code` field tells which warning it is. */
   abstract fields(): LogFields;
 }

@@ -1,5 +1,6 @@
 import type LogFields from '../../domain/types/log/LogFields.ts';
 import type PackMaintenanceError from './PackMaintenanceError.ts';
+import PackMaintenanceErrorCodes from './PackMaintenanceErrorCodes.ts';
 import PackMaintenanceFailure from './PackMaintenanceFailure.ts';
 
 /** The repack completed, but the packs could not be counted after it (#1041). */
@@ -19,6 +20,8 @@ export default class PackRecountFailure extends PackMaintenanceFailure {
   }
 
   override fields(): LogFields {
-    return { ...this.#error.fields(), packsBefore: this.#packsBefore, packsAfter: null };
+    return {
+      code: PackMaintenanceErrorCodes.E_PACK_RECOUNT_FAILED, ...this.#error.fields(), packsBefore: this.#packsBefore, packsAfter: null,
+    };
   }
 }
