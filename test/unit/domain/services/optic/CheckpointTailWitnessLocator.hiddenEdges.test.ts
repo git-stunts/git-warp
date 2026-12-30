@@ -154,6 +154,8 @@ describe('a tail that adds the absent endpoint of a hidden edge (#1663)', () => 
       for (const node of ['n', 'm']) {
         expect(await tailNeighborhood(scenario, 'both', { ...options, node, damage: 'receipt-without-hidden-edge-limit' })).toEqual(UNKNOWN);
       }
+      // `gone2` is absent and the tail does not add it, so it has no visible edge.
+      expect(await tailNeighborhood(scenario, 'both', { ...options, node: 'gone2', damage: 'receipt-without-hidden-edge-limit' })).toEqual(edges());
       const quiet = await tailNeighborhood({ ...scenario, tail: [] }, 'both', { ...options, node: 'm', damage: 'receipt-without-hidden-edge-limit' });
       expect(quiet).toEqual(edges('in m n rel', 'out m other rel'));
       expect(await tailNeighborhoodError(scenario, { ...options, damage: 'receipt-without-hidden-edge-limit' }))
