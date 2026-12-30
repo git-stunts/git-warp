@@ -678,6 +678,17 @@ describe('GitConeRecordStoreAdapter host failures (#1079)', () => {
     await expect(store.readRecords(forged, [ConeRecordKey.forNode('b')])).rejects.toBe(defect);
   });
 
+  it('refuses a stored record that its own class refuses as corruption, on a read by key and on a walk', async () => {
+    const { history, store } = await fixture();
+    const nameless = await history.writeBlob(new CborCodec().encode({ kind: 'node', id: '', adds: [], tombs: [], birth: null, clear: null, props: [] }));
+    const family = await history.writeTree([`100644 blob ${nameless}\t${ConeRecordKey.forNode('b').route}`]);
+    const root = ConeRoot.at(await history.writeTree([`040000 tree ${family}\tn`]));
+    const corrupt = { name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', cause: { code: 'E_CONE_RECORD_INVALID' } };
+
+    await expect(store.readRecords(root, [ConeRecordKey.forNode('b')])).rejects.toMatchObject({ ...corrupt, context: { key: ConeRecordKey.forNode('b').toString() } });
+    await expect(store.walkFamily(root, 'node', () => true).next()).rejects.toMatchObject({ ...corrupt, context: { oid: nameless } });
+  });
+
   it('reports a held lock beneath a write as unavailable, and rejects a Git process failure it cannot identify', async () => {
     const { history, store } = await fixture();
     const held = locked();
