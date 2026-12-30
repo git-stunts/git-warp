@@ -15,7 +15,7 @@ describe('doctor whole-history check (#1677)', () => {
     const refusal = new ShallowHistoryError(cut);
     await expect(checkWholeHistory(answering(async (graph) => await Promise.resolve(graph === 'todos' ? refusal : null)))).resolves.toEqual({
       id: 'whole-history', status: 'fail', code: CODES.HISTORY_SHALLOW, impact: 'data_integrity', message: refusal.message,
-      fix: 'Run `git fetch --unshallow <remote> refs/warp/todos/writers/alice`', evidence: cut,
+      fix: 'Run `git fetch --unshallow --refmap= <remote> refs/warp/todos/writers/alice`', evidence: cut,
     });
   });
 

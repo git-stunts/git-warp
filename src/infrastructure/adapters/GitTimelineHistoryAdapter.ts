@@ -121,7 +121,7 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
       retryOptions: this._retryOptions,
     });
     this._shallowFile = new GitShallowFile({ plumbing: { execute: async (options) => await this._executeWithRetry(options) } });
-    this._shallow = new GitShallowHistory((options) => this._executeWithRetry(options));
+    this._shallow = new GitShallowHistory({ run: async (options) => await this._executeWithRetry(options), has: async (commit) => await this.nodeExists(commit) });
     this._gitCasGraphReader = new GitCasGraphReaderAdapter({
       persistence: this._gitCasPersistence,
       assertEmptyBlobExists: (oid) => this._assertBlobExistsForEmptyRead(oid),
@@ -494,7 +494,9 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
       });
       return true;
     } catch (raw) {
-      await this._requireWholeAncestry(potentialAncestor, descendant);
+      if (await this._isAncestorPastCuts(potentialAncestor, descendant)) {
+        return true;
+      }
       if (getExitCode(toGitError(raw)) === 1) {
         return false;
       }
@@ -503,14 +505,24 @@ export default class GitTimelineHistoryAdapter extends GraphPersistencePort {
   }
 
   /**
-   * Refuses a "no" that Git gives because the history of `descendant` is cut (#1677). The "no"
-   * stands when `descendant` is itself an ancestor, because history has no cycle.
+   * Checks a "no" that Git can give because the history of `descendant` is cut (#1677): it goes
+   * on below each cut whose parent the repository holds, and refuses at one whose parent is
+   * absent. The "no" stands there when `descendant` is itself an ancestor, because history has
+   * no cycle.
    */
-  private async _requireWholeAncestry(potentialAncestor: string, descendant: string): Promise<void> {
-    const cut = await this._shallow.cutBelow(descendant);
-    if (cut !== null && !(await this._reaches(potentialAncestor, descendant))) {
-      throw await this._shallow.refusal(cut);
+  private async _isAncestorPastCuts(potentialAncestor: string, descendant: string): Promise<boolean> {
+    const walk = this._shallow.pastCuts(descendant);
+    let next = await walk.next();
+    while (next.done !== true) {
+      if (await this._reaches(next.value, potentialAncestor)) {
+        return true;
+      }
+      next = await walk.next();
     }
+    if (next.value !== null && !(await this._reaches(potentialAncestor, descendant))) {
+      throw await this._shallow.refusal(next.value);
+    }
+    return false;
   }
 
   /** The refusal that a walk of a writer of `graphName` meets, or null when each history is whole (#1677). */
