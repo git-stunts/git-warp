@@ -19,8 +19,8 @@ import TouchedLineTable from '../../../../scripts/coverage-evidence/TouchedLineT
 // argument as run with its function, and the argument of an optional call as run with its
 // statement, so those lines pass. A line without a mark is not checked.
 //
-// Oracle: git-stunts/git-warp#1653. V8 counts the code after `x ?? await y` only for the runs that
-// awaited, so an `if` can have a lower count than its body, and its missing else one below zero.
+// Oracle: git-stunts/git-warp#1653. V8 counts the code after `x ?? await y`, and after each other
+// form of `belowZero` to `andAssign`, only for the runs that awaited, so an `if` can have a lower count than its body, and its missing else one below zero.
 
 const RUN_TIMEOUT = 80000;
 const SOURCE = [
@@ -124,6 +124,48 @@ const SOURCE = [
   '    }',
   '=   return total;',
   '  }',
+  '  export async function orAwait(known: number | null, on: boolean): Promise<number | null> {',
+  '    let total = known || await Promise.resolve(1);',
+  '!   if (on) {',
+  '=     total = 2;',
+  '    }',
+  '=   return total;',
+  '  }',
+  '  export async function andAwait(known: number | null, on: boolean): Promise<number | null> {',
+  '    let total = known && await Promise.resolve(1);',
+  '!   if (on) {',
+  '=     total = 2;',
+  '    }',
+  '=   return total;',
+  '  }',
+  '  export async function lastArm(known: number | null, on: boolean): Promise<number | null> {',
+  '    let total = on ? 1 : await Promise.resolve(1);',
+  '!   if (on) {',
+  '=     total = 2;',
+  '    }',
+  '=   return total;',
+  '  }',
+  '  export async function nullishAssign(known: number | null, on: boolean): Promise<number | null> {',
+  '    let total = known; total ??= await Promise.resolve(1);',
+  '!   if (on) {',
+  '=     total = 2;',
+  '    }',
+  '=   return total;',
+  '  }',
+  '  export async function orAssign(known: number | null, on: boolean): Promise<number | null> {',
+  '    let total = known; total ||= await Promise.resolve(1);',
+  '!   if (on) {',
+  '=     total = 2;',
+  '    }',
+  '=   return total;',
+  '  }',
+  '  export async function andAssign(known: number | null, on: boolean): Promise<number | null> {',
+  '    let total = known; total &&= await Promise.resolve(1);',
+  '!   if (on) {',
+  '=     total = 2;',
+  '    }',
+  '=   return total;',
+  '  }',
   '  export async function neverAwaited(known: number | null): Promise<number> {',
   '    const total = known ?? await Promise.resolve(1);',
   '!   return total + 1;',
@@ -147,7 +189,8 @@ const SOURCE = [
 const CALLS = `m.ternary(true); m.fallback('x'); m.condition(false, true); m.build(true); m.noElse({ on: true });
   m.nested([1]); m.never([]); m.inCondition([1]); m.withDefault(1); m.text(true);
   m.empties([1], true); m.placeholder(true); m.unrunPlaceholder(true, 'a'); m.optionalCall(null); await m.neverAwaited(1);
-  for (const f of [m.belowZero, m.remedy]) { await f(1, true); await f(2, true); await f(null, false); }`;
+  for (const f of [m.andAwait, m.andAssign]) { await f(null, true); await f(0, true); await f(1, false); }
+  for (const f of [m.belowZero, m.remedy, m.orAwait, m.lastArm, m.nullishAssign, m.orAssign]) { await f(1, true); await f(2, true); await f(null, false); }`;
 const TEXT = `${SOURCE.map((line) => line.slice(2)).join('\n')}\n`;
 
 let root: string;
@@ -182,6 +225,8 @@ afterAll(() => {
 });
 
 const marked = (mark: string) => SOURCE.flatMap((line, index) => (line.startsWith(mark) ? [[index + 1, line.slice(2)] as const] : []));
+/** The `if` after each form of a conditional await. */
+const BELOW_ZERO = marked('!').flatMap(([line, text]) => (text === '  if (on) {' ? [line] : []));
 
 describe('a changed line in a real coverage report', () => {
   const change = (line: number) => TouchedFileCoverage.of(file, new SourceCode('src/shapes.ts', TEXT), [line]);
@@ -198,9 +243,11 @@ describe('a changed line in a real coverage report', () => {
     expect(change(line)).toMatchObject({ touchedLines: [], complete: true });
   });
 
-  it('counts a missing else below zero as an arm that did not run, on its own line only', () => {
-    const line = SOURCE.indexOf('!   if (on) {') + 1;
+  it('has one count below zero for each form of a conditional await', () => {
+    expect(BELOW_ZERO).toHaveLength(7);
+  });
 
+  it.each(BELOW_ZERO)('%i counts a missing else below zero as an arm that did not run, on its own line only', (line) => {
     expect(change(line)).toMatchObject({ coveredLines: [line], undercountedLines: [line], coveredBranches: 1, totalBranches: 2 });
     expect(change(line + 1)).toMatchObject({ undercountedLines: [], complete: true });
   });

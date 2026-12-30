@@ -14,7 +14,8 @@ const NONE = 'none';
 const OUTSIDE_TITLE = 'Touched files outside the coverage report:';
 const MISSING_TITLE = 'Touched files that the coverage run measures, but that are missing from the report:';
 /** The remedy for a count that V8 made too low, which a test cannot repair. */
-export const UNDERCOUNT_REMEDY = 'V8 counts the code after `x ?? await y` (also `||` and `&&`) only for the runs that awaited. Put the `await` in a statement of its own.';
+export const UNDERCOUNT_REMEDY = 'V8 counts the code after `x ?? await y` only for the runs that awaited, '
+  + 'and also after `||`, `&&`, `??=`, `||=`, `&&=` and `on ? x : await y`. Put the `await` in a statement of its own.';
 const UNDERCOUNT_TITLE = `Touched lines where a missing \`else\` has a count below zero, which counts as not run. ${UNDERCOUNT_REMEDY}`;
 
 /**
