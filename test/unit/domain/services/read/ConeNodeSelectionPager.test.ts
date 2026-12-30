@@ -1,4 +1,4 @@
-import { assert, describe, expect, it } from 'vitest';
+import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import CompleteCoverage from '../../../../../src/domain/api/CompleteCoverage.ts';
 import NodeSelection, { type NodeSelectionCriteria } from '../../../../../src/domain/api/NodeSelection.ts';
 import type OpticReading from '../../../../../src/domain/api/OpticReading.ts';
@@ -13,6 +13,7 @@ import SelectionDirectoryBranch from '../../../../../src/domain/retained/Selecti
 import SelectionDirectoryLayout from '../../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../../../src/domain/retained/SelectionIndex.ts';
+import ConeElementPresence from '../../../../../src/domain/services/cone/ConeElementPresence.ts';
 import ConeFrontier from '../../../../../src/domain/services/cone/ConeFrontier.ts';
 import ConeLaneBasis from '../../../../../src/domain/services/cone/ConeLaneBasis.ts';
 import ConeNodeRecord from '../../../../../src/domain/services/cone/ConeNodeRecord.ts';
@@ -20,6 +21,8 @@ import ConeRecordKey from '../../../../../src/domain/services/cone/ConeRecordKey
 import type { ConeRecord } from '../../../../../src/domain/services/cone/ConeRecord.ts';
 import ConeRoot from '../../../../../src/domain/services/cone/ConeRoot.ts';
 import ConeNodeSelectionPager from '../../../../../src/domain/services/read/ConeNodeSelectionPager.ts';
+import NodeSelectionDecision from '../../../../../src/domain/services/read/NodeSelectionDecision.ts';
+import NodeSelectionDecisions from '../../../../../src/domain/services/read/NodeSelectionDecisions.ts';
 import NodeSelectionCursor from '../../../../../src/domain/services/read/NodeSelectionCursor.ts';
 import ReadBudgetStop from '../../../../../src/domain/services/read/ReadBudgetStop.ts';
 import ReadMeter from '../../../../../src/domain/services/read/ReadMeter.ts';
@@ -221,6 +224,56 @@ describe('ConeNodeSelectionPager selects each live node once (#816 S4)', () => {
     );
     expect((await page(pagerOf(fixture, { properties: ['title', 'owner'] }))).ids).toEqual([]);
     expect(await pages(pagerOf(fixture, { properties: ['title'] }), 1)).toEqual([['a'], ['c']]);
+  });
+});
+
+describe('ConeNodeSelectionPager work on a node that was added again many times (#816 S4)', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  /** `hot` with `adds` live adds, and `next` after them. */
+  async function readded(adds: number): Promise<Fixture> {
+    return await folded(
+      ['w1', ...Array.from({ length: adds }, (_unused, position) => nodeAdd('hot', 'w1', position + 1)), set('hot', 'title')],
+      ['w2', nodeAdd('next', 'w2', 1), set('next', 'title')],
+    );
+  }
+
+  it.each([1, 64])('decides each node once, and asks for few records, at page size %i and at each number of adds', async (size) => {
+    const scans: number[] = [];
+    const asked: number[] = [];
+    for (const adds of [300, 900]) {
+      const fixture = await readded(adds);
+      const opened = watch(fixture, ['hot', 'next']);
+      using presence = vi.spyOn(ConeElementPresence, 'of');
+      using live = vi.spyOn(ConeNodeRecord.prototype, 'liveDots');
+      const { ids, end } = await page(pagerOf(fixture, { properties: ['title'] }), { size });
+      expect(ids).toEqual(size === 1 ? ['hot'] : ['hot', 'next']);
+      expect(end === CompleteCoverage.INSTANCE).toBe(size === 64);
+      expect([presence.mock.calls.length, count(opened, 'node')]).toEqual([2, 2]);
+      scans.push(live.mock.calls.length);
+      asked.push(opened.length);
+    }
+    // Whole-record scans do not grow with the adds. Records grow by the address pages: one for each step of up to 64 adds.
+    expect(scans[1]).toBe(scans[0]);
+    expect(asked[0]).toBeLessThan(25);
+    expect(asked[1]).toBeLessThan(40);
+  });
+
+  it('keeps the decisions used last, within a number of adds, and always the last one', async () => {
+    const { store, root } = await folded(['w1', ...['a', 'a', 'b', 'b', 'c', 'c', 'd', 'd', 'd', 'd', 'd', 'd'].map((subject, position) => nodeAdd(subject, 'w1', position + 1))]);
+    const records = await store.readRecords(root, ['a', 'b', 'c', 'd'].map((subject) => ConeRecordKey.forNode(subject)));
+    const kept = new NodeSelectionDecisions(4);
+    const keep = (subject: string): void => { kept.keep(new NodeSelectionDecision(records.node(subject), [])); };
+    const held = (): string[] => ['a', 'b', 'c', 'd'].filter((subject) => kept.recall(subject) !== null);
+    keep('a');
+    keep('b');
+    expect(kept.recall('a')?.record.nodeId).toBe('a');
+    keep('c');
+    expect(held()).toEqual(['a', 'c']);
+    keep('d');
+    expect(held()).toEqual(['d']);
+    keep('a');
+    expect(held()).toEqual(['a']);
   });
 });
 

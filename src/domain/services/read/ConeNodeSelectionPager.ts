@@ -12,9 +12,7 @@ import OrdinalGeometry from '../../retained/OrdinalGeometry.ts';
 import type SelectionDirectoryEntry from '../../retained/SelectionDirectoryEntry.ts';
 import SelectionGeometry from '../../retained/SelectionGeometry.ts';
 import SelectionIndex from '../../retained/SelectionIndex.ts';
-import { compareStrings } from '../../utils/StringComparison.ts';
 import type ConeBasis from '../cone/ConeBasis.ts';
-import ConeElementPresence from '../cone/ConeElementPresence.ts';
 import type ConeLaneBasis from '../cone/ConeLaneBasis.ts';
 import type ConeNodeRecord from '../cone/ConeNodeRecord.ts';
 import ConePluralityReader from '../cone/ConePluralityReader.ts';
@@ -22,6 +20,8 @@ import ConeRecordKey from '../cone/ConeRecordKey.ts';
 import type ConeRecordSnapshot from '../cone/ConeRecordSnapshot.ts';
 import ConeSelectionMembership from '../cone/ConeSelectionMembership.ts';
 import ConeDirectoryChunks from './ConeDirectoryChunks.ts';
+import NodeSelectionDecision from './NodeSelectionDecision.ts';
+import NodeSelectionDecisions from './NodeSelectionDecisions.ts';
 import NodeSelectionCursor from './NodeSelectionCursor.ts';
 import PhysicalReadGuard, { type PhysicalReadGuardOptions } from './PhysicalReadGuard.ts';
 import ReadBudgetExhausted from './ReadBudgetExhausted.ts';
@@ -43,16 +43,18 @@ type Page = {
   readonly meter: ReadMeter;
   readonly guard: PhysicalReadGuard;
   readonly from: NodeSelectionCursor;
+  readonly decisions: NodeSelectionDecisions;
   position: NodeSelectionCursor;
   emitted: number;
+  /** The adds the last step resolved together; the next step takes up to twice as many. */
+  step: number;
 };
 
 /** The members of one block that every index read so far shares, as offsets in the block. */
 type SharedBlock = { readonly block: number; readonly offsets: readonly number[] };
 
-/** One add of the intersection, and the record and presence of each node it tagged. */
-type Member = { readonly ordinal: GraphOrdinal; readonly owners: readonly Owner[] };
-type Owner = { readonly record: ConeNodeRecord; readonly presence: ConeElementPresence };
+/** One add of the intersection, and what the selection decided for each node it tagged. */
+type Member = { readonly ordinal: GraphOrdinal; readonly owners: readonly NodeSelectionDecision[] };
 
 type Selected = AsyncGenerator<OpticReading, PageEnd<NodeSelectionCursor> | null, undefined>;
 
@@ -87,6 +89,10 @@ const MEMBER_BATCH = 64;
  * record the page asks for. After its full size a page looks for one more node, so it continues
  * only if there is one.
  *
+ * A node can have thousands of live adds, and each one is a member. The page decides each node
+ * once and keeps the decision, and a step that does not end the page doubles the next one. So
+ * the work follows the members, at every page size.
+ *
  * `E_CONE_RECORD_CORRUPT` refuses an index that disagrees with the records: a member without a
  * `live` block, an address or a node record, and a member that no record supports.
  */
@@ -105,7 +111,7 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
   /** Emits at most `size` readings from `from`, charging what the observer sees to `meter`. */
   async *page(from: NodeSelectionCursor, size: number, meter: ReadMeter): AsyncGenerator<OpticReading, PageEnd<NodeSelectionCursor>, undefined> {
     const guard = new PhysicalReadGuard(this.#scope.guard, () => new SelectionPhysicalGuardError());
-    const page: Page = { size, meter, guard, from, position: from, emitted: 0 };
+    const page: Page = { size, meter, guard, from, decisions: new NodeSelectionDecisions(), position: from, emitted: 0, step: 0 };
     const start = from.chunk(SelectionGeometry.chunks());
     const chunks = new ConeDirectoryChunks({
       directory: { index: PRESENCE_DIRECTORY, set: 'node' }, layout: this.#scope.cone.directory,
@@ -129,8 +135,9 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
     }
     let at = 0;
     while (at < offsets.length) {
-      // One more than the page can still emit, to learn whether it continues.
-      const batch = offsets.slice(at, at + Math.min(MEMBER_BATCH, page.size - page.emitted + 1));
+      // One more than the page can still emit, to learn whether it continues; more when earlier steps did not fill it.
+      page.step = Math.min(MEMBER_BATCH, Math.max(page.size - page.emitted + 1, page.step * 2));
+      const batch = offsets.slice(at, at + page.step);
       const members = await this.#members(page, batch.map((offset) => entry.chunk.ordinalAt(offset)));
       if (members instanceof ReadBudgetExhausted) {
         return new ReadBudgetStop(page.position);
@@ -171,11 +178,33 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
       return pages;
     }
     const tagged = ordinals.map((ordinal) => ({ ordinal, nodeIds: this.#nodeIds(pages, ordinal) }));
-    const records = await this.#records(page, distinct(tagged.flatMap(({ nodeIds }) => nodeIds.map((nodeId) => ConeRecordKey.forNode(nodeId)))));
+    const decided = await this.#decisions(page, new Set(tagged.flatMap(({ nodeIds }) => nodeIds)));
+    if (decided instanceof ReadBudgetExhausted) {
+      return decided;
+    }
+    return tagged.map(({ ordinal, nodeIds }) => this.#member(ordinal, nodeIds.map((nodeId) => requireDecision(decided, nodeId, ordinal))));
+  }
+
+  /** The decision of each node in `named` that has a record, by node id. It reads only the records of nodes that the page does not keep. */
+  async #decisions(page: Page, named: ReadonlySet<string>): Promise<ReadonlyMap<string, NodeSelectionDecision> | ReadBudgetExhausted> {
+    const decided = new Map([...named].flatMap((nodeId) => {
+      const kept = page.decisions.recall(nodeId);
+      return kept === null ? [] : [[nodeId, kept] as const];
+    }));
+    const unread = [...named].filter((nodeId) => !decided.has(nodeId));
+    if (unread.length === 0) {
+      return decided;
+    }
+    const records = await this.#records(page, unread.map((nodeId) => ConeRecordKey.forNode(nodeId)));
     if (records instanceof ReadBudgetExhausted) {
       return records;
     }
-    return tagged.map(({ ordinal, nodeIds }) => this.#member(ordinal, nodeIds.map((nodeId) => requireNode(records, nodeId, ordinal))));
+    for (const record of unread.flatMap((nodeId) => records.storedNode(nodeId) ?? [])) {
+      const decision = new NodeSelectionDecision(record, this.#indexes);
+      page.decisions.keep(decision);
+      decided.set(record.nodeId, decision);
+    }
+    return decided;
   }
 
   #nodeIds(pages: ConeRecordSnapshot, ordinal: GraphOrdinal): readonly string[] {
@@ -184,14 +213,13 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
   }
 
   /** The member at `ordinal`. The fold set each of its bits for a node that the add tagged, so a bit that no record supports is corrupt. */
-  #member(ordinal: GraphOrdinal, records: readonly ConeNodeRecord[]): Member {
-    const dot = ordinal.dot();
-    const owners = records.map((record) => ({ record, presence: ConeElementPresence.of(record) }));
-    const unsupported = this.#indexes.find((index) => !owners.some(({ presence }) => presence.carries(index, dot)));
+  #member(ordinal: GraphOrdinal, owners: readonly NodeSelectionDecision[]): Member {
+    const dot = Dot.encode(ordinal.dot());
+    const unsupported = this.#indexes.find((index) => !owners.some((owner) => owner.carries(index, dot)));
     if (unsupported !== undefined) {
       throw corrupt('Selection index names a node whose record does not show it', { index: unsupported.toString(), ordinal: ordinal.toString() });
     }
-    if (!records.some((record) => record.liveDots().has(Dot.encode(dot)))) {
+    if (!owners.some((owner) => owner.holdsLive(dot))) {
       throw corrupt('Selection index names a live add that its node record does not hold', { index: LIVENESS_INDEX.toString(), ordinal: ordinal.toString() });
     }
     return { ordinal, owners };
@@ -200,7 +228,8 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
   /** Emits the selected nodes of a batch, each at its first live add. */
   *#emit(page: Page, members: readonly Member[]): Generator<OpticReading, PageEnd<NodeSelectionCursor> | null, undefined> {
     for (const { ordinal, owners } of members) {
-      for (const { record } of owners.filter((owner) => this.#selects(owner, ordinal) && !page.from.passed(ordinal, owner.record.nodeId))) {
+      const dot = ordinal.dot();
+      for (const { record } of owners.filter((owner) => owner.emitsAt(dot) && !page.from.passed(ordinal, owner.record.nodeId))) {
         if (page.emitted === page.size) {
           return page.position;
         }
@@ -213,11 +242,6 @@ export default class ConeNodeSelectionPager extends ReadPager<NodeSelectionCurso
       }
     }
     return null;
-  }
-
-  /** True when the node meets the whole selection and `ordinal` is its first live add. */
-  #selects({ record, presence }: Owner, ordinal: GraphOrdinal): boolean {
-    return firstLiveAdd(record, ordinal.dot()) && this.#indexes.every((index) => presence.shows(index));
   }
 
   /** Reads cone records at the session's basis, unless the read was cancelled. The guard counts them first. */
@@ -263,19 +287,12 @@ function distinct(keys: readonly ConeRecordKey[]): readonly ConeRecordKey[] {
   return [...new Map(keys.map((key) => [key.toString(), key])).values()];
 }
 
-function requireNode(records: ConeRecordSnapshot, nodeId: string, ordinal: GraphOrdinal): ConeNodeRecord {
-  const record = records.storedNode(nodeId);
-  if (record === null) {
+function requireDecision(decided: ReadonlyMap<string, NodeSelectionDecision>, nodeId: string, ordinal: GraphOrdinal): NodeSelectionDecision {
+  const decision = decided.get(nodeId);
+  if (decision === undefined) {
     throw corrupt('Selection index names a node whose record is absent', { nodeId, ordinal: ordinal.toString() });
   }
-  return record;
-}
-
-/** True when `dot` is a live add of the node and the walk reaches no other live add before it. */
-function firstLiveAdd(record: ConeNodeRecord, dot: Dot): boolean {
-  const live = record.liveDots();
-  return live.has(Dot.encode(dot)) && ![...live].map((encoded) => Dot.decode(encoded))
-    .some((other) => (compareStrings(other.writerId, dot.writerId) || other.counter - dot.counter) < 0);
+  return decision;
 }
 
 /** The reading that the node question gives for a live node. */

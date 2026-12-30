@@ -774,6 +774,15 @@ describe('GitConeRecordStoreAdapter and a concurrent git gc (#1127)', () => {
     await expect(store.pinReadRoot(root)).rejects.toBe(defect);
   });
 
+  it('refuses to pin a records tree that Git finds damaged as a corrupt record', async () => {
+    const { history, store } = await fixture();
+    const root = await store.writeRecords(ConeRoot.empty(), [node('damaged')]);
+    vi.spyOn(history, 'compareAndSwapRef').mockRejectedValueOnce(new GitPlumbingError('Git command failed with code 128', 'ExecutionOrchestrator.orchestrate', {
+      code: 128, stderr: `error: unable to unpack ${root.revision()} header\nfatal: loose object ${root.revision()} (stored in .git/objects/x) is corrupt`,
+    }));
+    await expect(store.pinReadRoot(root)).rejects.toMatchObject({ name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', context: { root: root.revision() } });
+  });
+
   it('reports a basis tree that Git removed before the head named it as an unavailable store, and writes it again next time', async () => {
     const { directory, history, store } = await fixture();
     const compareAndSwapRef = history.compareAndSwapRef.bind(history);

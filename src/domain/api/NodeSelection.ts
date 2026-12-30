@@ -55,7 +55,8 @@ function requireKeys(keys: readonly string[]): readonly string[] {
 }
 
 function listsKeys(keys: readonly string[]): boolean {
-  return Array.isArray(keys) && keys.every((key) => typeof key === 'string' && key.length > 0);
+  // findIndex() visits the holes of a sparse array; every() skips them.
+  return Array.isArray(keys) && keys.findIndex((key) => typeof key !== 'string' || key.length === 0) === -1;
 }
 
 function requireFlag(content: boolean): boolean {

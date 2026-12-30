@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { intent } from '../../../advanced.ts';
@@ -13,7 +14,7 @@ import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
 import { LAYOUT_9_MARKER } from '../../helpers/coneLayoutMarkers.ts';
 import { nodeReadingOf } from '../../helpers/opticAnswers.ts';
-import { disposeWarpFixtures, GRAPH, open, repository, retained, storedStrand } from '../../helpers/WarpWriteFixture.ts';
+import { disposeWarpFixtures, git, GRAPH, open, repository, retained, storedStrand } from '../../helpers/WarpWriteFixture.ts';
 
 /** #816 S4: `nodesWith` reads the stored selection blocks of a Git repository, in pages. */
 const READER = ObserverIdentity.of('person', 'reader');
@@ -107,10 +108,37 @@ describe('Optic nodesWith fails closed on a damaged or old store (#816 S4)', () 
     run(['update-ref', HEAD, run(['write-tree'])]);
   }
 
+  /** Moves every pack aside and unpacks it, so each object is a loose file. */
+  function loosen(path: string): void {
+    const packs = join(path, '.git', 'objects', 'pack');
+    const held = join(path, 'held-packs');
+    mkdirSync(held);
+    readdirSync(packs).forEach((name) => { renameSync(join(packs, name), join(held, name)); });
+    readdirSync(held).filter((name) => name.endsWith('.pack')).forEach((name) => {
+      execFileSync('git', ['unpack-objects', '-q'], { cwd: path, input: readFileSync(join(held, name)) });
+    });
+  }
+
   /** The file name of the block that holds alice's first nodes in `index`. */
   function blockName(index: SelectionIndex): string {
     return OrdinalBitmapBlock.emptyOfOrdinal(index, GraphOrdinal.fromDot('node', new Dot('alice', 1)), SelectionGeometry.chunks()).key().route;
   }
+
+  it('settles as failed, as a node read does, when the tree of the records root is ruined', async () => {
+    const path = await repository();
+    const first = await open(path);
+    await tasks(first);
+    await first.close();
+    const root = git(path, ['rev-parse', `${HEAD}:records`]);
+    const file = join(path, '.git', 'objects', root.slice(0, 2), root.slice(2));
+    loosen(path);
+    chmodSync(file, 0o644);
+    writeFileSync(file, 'ruin');
+    const warp = await open(path);
+    const selection = await drained(await reading(warp).nodesWith({ properties: ['title'] }).read());
+    expect(selection).toMatchObject({ ids: [], receipt: { status: 'failed', cause: 'E_CONE_RECORD_CORRUPT', records: 0 } });
+    expect(await (await reading(warp).node('a').read()).receipt).toMatchObject({ status: 'failed' });
+  });
 
   it.each([
     { name: 'a ruined block of the first key', entry: blockName(SelectionIndex.property('owner')), content: 'ruin', cause: 'E_CONE_RECORD_CORRUPT' },

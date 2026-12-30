@@ -330,7 +330,9 @@ A mark without a block of the same key is legal and not a refusal.
 
 A check of the whole presence plane against the element records belongs to repair, not to the fold. git-warp has no such check today. The recovery is the one for `E_CONE_RECORD_CORRUPT` in the [operations guide](../operations/README.md#when-execute-rejects): a rebuild of the lane head from the writer chains makes the plane again.
 
-A node selection refuses with `E_CONE_RECORD_CORRUPT` when a block, a directory record or an address page that it opens is damaged, when only one root of the directory is there, when a member has no `live` block, and when no node record supports a member. A Git object that is missing refuses with `E_MISSING_OBJECT`. A records root that was written without a block or without the whole directory is different: the read cannot tell it from a key that no node has, because a miss is legal. It then selects too few nodes. Only a commitment over the records can show this loss ([#1044](https://github.com/git-stunts/git-warp/issues/1044)).
+A node selection refuses with `E_CONE_RECORD_CORRUPT` when a block, a directory record or an address page that it opens is damaged, when only one root of the directory is there, when a member has no `live` block, and when no node record supports a member. A lost Git object also refuses: with `E_MISSING_OBJECT`, or with `E_CONE_STORE_UNAVAILABLE` when it is the tree of the records root.
+
+**Limit of the read.** A read trusts the content of each index record that it can open. A record that was itself written wrongly can therefore give a short answer with complete coverage. Examples are a missing block or directory, a lost `live` or presence bit, and a cleared bit in a directory mask. The read cannot tell these from a key that no node has. Only a commitment over the records can show such damage to a read ([#1044](https://github.com/git-stunts/git-warp/issues/1044)). The repair check for it is [#1660](https://github.com/git-stunts/git-warp/issues/1660).
 
 ### Consistency checks
 

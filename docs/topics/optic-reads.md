@@ -150,14 +150,15 @@ for await (const answer of observation) {
 const receipt = await observation.receipt;
 ```
 
-Read `receipt` before you treat the list as whole: only a completed receipt with `CompleteCoverage` says that no node is missing from the pages. Resume a `ContinuedCoverage` with `query.resume(receipt.coverage.continuation).read()`. Every page reads the basis of the first page.
+Read `receipt` before you treat the list as whole: only a completed receipt with `CompleteCoverage` says that the read reached the end of the index. Resume a `ContinuedCoverage` with `query.resume(receipt.coverage.continuation).read()`. Every page reads the basis of the first page.
 
 - **What it selects.** A property that is set to `null` counts. A cleared property does not. It compares no values: [#1286](https://github.com/git-stunts/git-warp/issues/1286) owns selection by value.
 - **Order.** Nodes come by the writer ID and then the counter of their earliest live add. The order is the same for every fold order, and it is not the order of the node IDs.
 - **What it reads.** The read intersects stored [selection blocks](retained-manifests.md#selection-blocks) and then opens only the records of the nodes in the intersection.
 - **What it costs.** Each reading costs 1 record and the canonical bytes of `{ subject, present }`. Nothing else is charged, so the receipt shows nothing about other keys or nodes. An internal guard fails a page that opens 100,000 cone records, with the cause `selection-physical-guard-exceeded`.
 - **What the access port sees.** The question `node.selection/v1` and the whole `selection`, with no `subject`. A grant discloses the ID of every live node that meets the selection. A port that decides on `subject` alone must decide on `question` too.
-- **How it fails.** A damaged index fails the read with `E_CONE_RECORD_CORRUPT` or `E_MISSING_OBJECT`, and an index of an older layout with `E_CONE_LAYOUT_UNSUPPORTED`. One damage is not visible to it: see [Presence blocks](retained-manifests.md#presence-blocks).
+- **How it fails.** An index record that does not decode fails the read with `E_CONE_RECORD_CORRUPT`. A lost Git object fails it with `E_MISSING_OBJECT`, or with `E_CONE_STORE_UNAVAILABLE` when it is the tree of the records root. An index of an older layout fails it with `E_CONE_LAYOUT_UNSUPPORTED`.
+- **What it cannot see.** A read trusts the content of each index record that it can open. A record that was itself written wrongly can therefore give a short answer with complete coverage. Examples are a missing block or directory, a lost `live` or presence bit, and a cleared bit in a directory mask. The read cannot tell these from a key that no node has. This stays so until [#1044](https://github.com/git-stunts/git-warp/issues/1044). [#1660](https://github.com/git-stunts/git-warp/issues/1660) is the repair check for such damage. See [Presence blocks](retained-manifests.md#presence-blocks).
 
 A historical read does not answer this question yet.
 

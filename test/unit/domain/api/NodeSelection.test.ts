@@ -18,6 +18,9 @@ describe('NodeSelection (#816 S4)', () => {
     expect(() => NodeSelection.of({ properties: ['title', ''] })).toThrow(OpticQuestionError);
     // @ts-expect-error A list of keys, not one key
     expect(() => NodeSelection.of({ properties: 'title' })).toThrow(OpticQuestionError);
+    const sparse = ['title'];
+    sparse.length = 2;
+    expect(() => NodeSelection.of({ properties: sparse })).toThrow(OpticQuestionError);
     // @ts-expect-error Keys are strings
     expect(() => NodeSelection.of({ properties: [1] })).toThrow(OpticQuestionError);
     // @ts-expect-error Content is a boolean

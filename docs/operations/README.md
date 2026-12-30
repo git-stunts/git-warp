@@ -504,7 +504,7 @@ Ask for a smaller page, fewer labels or a smaller depth. If a small page of a pl
 
 One page of `nodesWith` opened 100,000 cone records ([#816](https://github.com/git-stunts/git-warp/issues/816)). The read fails and does not complete. Readings that the page gave before the failure are not a whole answer. No option sets the limit, and no receipt reports the count.
 
-A page probes one block for each marked position until it has its nodes. A graph with many writers or many nodes, and keys that few nodes share, can use the limit before the page is full. Ask for a smaller page. If a page of one node still fails, report the lane, the request and the basis. Do not rebuild the cone for this failure: a rebuild writes the same blocks.
+A page walks the marked positions until it has its nodes and one more. At each position it probes one block for each key, and it reads the address pages of every add of a node that it finds. A graph with very many writers or nodes, and keys that few nodes share, can use the limit before the page is full. A smaller page does not help in that case, because the walk to the next node stays the same. It helps only when a page returns tens of thousands of nodes. Report the lane, the request and the basis. Do not rebuild the cone for this failure: a rebuild writes the same blocks.
 
 ### A read reports `cone_shared_dot`, `cone_recovery`, or `cone_writer_diverged`
 
