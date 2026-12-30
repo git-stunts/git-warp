@@ -11,6 +11,7 @@
  */
 
 import ContinuumEvidencePosture from '../../src/domain/continuum/ContinuumEvidencePosture.ts';
+import PersistenceError from '../../src/domain/errors/PersistenceError.ts';
 import QueryError from '../../src/domain/errors/QueryError.ts';
 import { applyPatchOp, createEmptyState } from '../../src/domain/services/JoinReducer.ts';
 import { MaterializationIndexRootPlan } from '../../src/domain/services/controllers/MaterializationIndexRoots.ts';
@@ -20,6 +21,7 @@ import {
   nodeLifecycleShardPath,
 } from '../../src/domain/services/index/NodeLifecycleShardReader.ts';
 import CheckpointTailAdmissionBinding from '../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
+import CheckpointTailPatchBinding from '../../src/domain/services/optic/CheckpointTailPatchBinding.ts';
 import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
@@ -71,6 +73,10 @@ export type HarnessRead =
   | Readonly<{ kind: 'value'; value: PropValue | null }>
   | Readonly<{ kind: 'refused'; reason: string }>;
 
+export type HarnessLiveness =
+  | Readonly<{ kind: 'liveness'; alive: boolean }>
+  | Readonly<{ kind: 'refused'; reason: string }>;
+
 type Step = readonly [PatchOp, EventId];
 
 /** Every operation of the patches, with the EventId the reducer gives it. */
@@ -118,19 +124,31 @@ export type HarnessRootDamage = 'drop-node-lifecycle-shard' | 'receipt-schema-ve
 
 const UNREAD_RECEIPT_SCHEMA_VERSION = 4;
 
+/**
+ * `node` is the node to read, HARNESS_NODE when absent. `checkpointState` is
+ * the state that the checkpoint stores, when it is not the in-memory replay
+ * of the checkpoint patches.
+ */
+export type HarnessReadOptions = Readonly<{
+  recordsAbsent?: boolean;
+  damage?: HarnessRootDamage;
+  node?: string;
+  checkpointState?: WarpState;
+}>;
+
 /** Reads the property through CheckpointTailWitnessLocator over a written basis. */
 export async function tailRead(
   scenario: HarnessScenario,
-  options: Readonly<{ recordsAbsent?: boolean; damage?: HarnessRootDamage }> = {},
+  options: HarnessReadOptions = {},
 ): Promise<HarnessRead> {
-  const checkpoint = replay(stepsOf(scenario.checkpoint));
+  const checkpoint = options.checkpointState ?? replay(stepsOf(scenario.checkpoint));
   const indexStore = new MockIndexStorage();
   const written = await writeBasis(checkpoint, indexStore, options.recordsAbsent ?? false);
   const roots = options.damage === undefined ? written : await damageRoot(written, indexStore, options.damage);
   const source = new HarnessSource({ indexStore, scenario, roots });
   const locator = new CheckpointTailWitnessLocator({ source });
   try {
-    const result = await locator.readNodeProperty(propertyOptic());
+    const result = await locator.readNodeProperty(propertyOptic(options.node ?? HARNESS_NODE));
     return { kind: 'value', value: result.value ?? null };
   } catch (error) {
     if (!(error instanceof QueryError)) { throw error; }
@@ -141,10 +159,11 @@ export async function tailRead(
 /** Reads node membership through the production locator over checkpoint-writer roots. */
 export async function tailNodeRead(
   scenario: HarnessScenario,
-  options: Readonly<{ recordsAbsent?: boolean; damage?: HarnessRootDamage }> = {},
+  options: HarnessReadOptions = {},
 ): Promise<NodeOpticReadResult> {
   const indexStore = new MockIndexStorage();
-  const written = await writeBasis(replay(stepsOf(scenario.checkpoint)), indexStore, options.recordsAbsent ?? false);
+  const checkpoint = options.checkpointState ?? replay(stepsOf(scenario.checkpoint));
+  const written = await writeBasis(checkpoint, indexStore, options.recordsAbsent ?? false);
   const roots = options.damage === undefined ? written : await damageRoot(written, indexStore, options.damage);
   const locator = new CheckpointTailWitnessLocator({ source: new HarnessSource({ indexStore, scenario, roots }) });
   return await locator.readNode(Optic.node({
@@ -152,8 +171,19 @@ export async function tailNodeRead(
     aperturePosture: OpticAperturePosture.defaultFullRead(),
     basisPosture: OpticBasisPosture.checkpointTailBasisVerified(),
     evidencePosture: ContinuumEvidencePosture.translatedGitWarpEvidence(),
-    nodeId: HARNESS_NODE,
+    nodeId: options.node ?? HARNESS_NODE,
   }));
+}
+
+/** Whether the node is live, or the cause of the refusal. */
+export async function tailLiveness(scenario: HarnessScenario, options: HarnessReadOptions = {}): Promise<HarnessLiveness> {
+  try {
+    const { alive } = await tailNodeRead(scenario, options);
+    return { kind: 'liveness', alive };
+  } catch (error) {
+    if (!(error instanceof QueryError)) { throw error; }
+    return { kind: 'refused', reason: refusalReason(error) };
+  }
 }
 
 /**
@@ -177,6 +207,7 @@ export function reducerReadsInEveryTailOrder(scenario: HarnessScenario): readonl
             : register.eventId,
           baseAlive: checkpoint.nodeAlive.contains(HARNESS_NODE),
           floatingTombstones: checkpointTombstonesOf(checkpoint, HARNESS_NODE),
+          birthDot: null,
         },
         tailEntries: order.map(tailEntry),
         nodeId: HARNESS_NODE,
@@ -271,13 +302,13 @@ async function readAll(source: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
   return bytes;
 }
 
-function propertyOptic(): Optic {
+function propertyOptic(nodeId: string): Optic {
   return Optic.nodeProperty({
     coordinatePosture: OpticCoordinatePosture.capturedCoordinate(),
     aperturePosture: OpticAperturePosture.defaultFullRead(),
     basisPosture: OpticBasisPosture.checkpointTailBasisVerified(),
     evidencePosture: ContinuumEvidencePosture.translatedGitWarpEvidence(),
-    nodeId: HARNESS_NODE,
+    nodeId,
     propertyKey: HARNESS_KEY,
   });
 }
@@ -349,6 +380,12 @@ class HarnessSource extends CheckpointTailOpticSource {
     });
     // A source binds its admission when it is built, as a production source does (#1324).
     CheckpointTailAdmissionBinding.bind(this, ReferenceAdmissionPolicy.CURRENT);
+    CheckpointTailPatchBinding.bind(this, (sha) => {
+      const stored = options.scenario.checkpoint.find((patch) => patch.sha === sha);
+      return stored === undefined
+        ? Promise.reject(new PersistenceError(`no patch ${sha}`, PersistenceError.E_MISSING_OBJECT))
+        : Promise.resolve(tailEntry(stored).patch);
+    });
   }
 
   discoverWriters(): Promise<string[]> {

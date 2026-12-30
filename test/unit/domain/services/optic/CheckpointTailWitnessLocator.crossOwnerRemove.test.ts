@@ -1,0 +1,124 @@
+/**
+ * #1648: a bounded checkpoint-tail read decides a remove by the dots that it
+ * lists, not by the node that it names. The read gives the answer of
+ * `materialize()`, or it refuses. An ordinary remove of another node does not
+ * make it refuse.
+ *
+ * Oracle: a JoinReducer replay of every order of all the operations.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { Dot, encodeDot } from '../../../../../src/domain/crdt/Dot.ts';
+import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
+import NodeRemove from '../../../../../src/domain/types/ops/NodeRemove.ts';
+import PropSet from '../../../../../src/domain/types/ops/PropSet.ts';
+import {
+  HARNESS_KEY as KEY,
+  HARNESS_NODE as NODE,
+  materializedValue,
+  replay,
+  stepsOf,
+  tailLiveness,
+  tailRead,
+  type HarnessPatch,
+  type HarnessScenario,
+} from '../../../../helpers/CheckpointTailLifecycleHarness.ts';
+
+const REFUSED = { kind: 'refused', reason: 'tail-node-remove-needs-raw-liveness-witnesses' };
+const sha = (writer: string, lamport: number): string => `${writer === 'A' ? 'aaaa' : 'bbbb'}${String(lamport).padStart(4, '0')}`;
+const patch = (writer: string, lamport: number, ...ops: HarnessPatch['ops']): HarnessPatch =>
+  ({ writer, lamport, sha: sha(writer, lamport), ops });
+const add = (node: string, writer: string, counter: number): NodeAdd => new NodeAdd(node, Dot.create(writer, counter));
+const remove = (node: string, ...dots: readonly (readonly [string, number])[]): NodeRemove =>
+  new NodeRemove(node, dots.map(([writer, counter]) => encodeDot(Dot.create(writer, counter))));
+
+/** The checkpoint adds another node and the read node in one patch, then writes the property. */
+const CHECKPOINT = [
+  patch('A', 1, add('other', 'A', 1), add(NODE, 'A', 2)),
+  patch('A', 2, new PropSet(NODE, KEY, 'v')),
+];
+
+async function reads(scenario: HarnessScenario, recordsAbsent = false): Promise<readonly [
+  Awaited<ReturnType<typeof tailLiveness>>, Awaited<ReturnType<typeof tailRead>>]> {
+  return [await tailLiveness(scenario, { recordsAbsent }), await tailRead(scenario, { recordsAbsent })];
+}
+
+const alive = [{ kind: 'liveness', alive: true }, { kind: 'value', value: 'v' }];
+const dead = [{ kind: 'liveness', alive: false }, { kind: 'value', value: null }];
+
+describe('a tail remove that names another node (#1648)', () => {
+  it('refuses when it lists the dot of the read node', async () => {
+    const scenario = { checkpoint: CHECKPOINT, tail: [patch('B', 3, remove('other', ['A', 2]))] };
+    expect(materializedValue(scenario)).toBeNull();
+
+    expect(await reads(scenario)).toEqual([REFUSED, REFUSED]);
+  });
+
+  it('answers when it is an ordinary remove of the other node', async () => {
+    const scenario = { checkpoint: CHECKPOINT, tail: [patch('B', 3, remove('other', ['A', 1]))] };
+    expect(materializedValue(scenario)).toBe('v');
+
+    expect(await reads(scenario)).toEqual(alive);
+  });
+
+  it('answers when a later add of the read node survives', async () => {
+    const scenario = {
+      checkpoint: [...CHECKPOINT, patch('B', 3, add(NODE, 'B', 1))],
+      tail: [patch('A', 4, remove('other', ['A', 2]))],
+    };
+    expect(materializedValue(scenario)).toBe('v');
+
+    expect(await reads(scenario)).toEqual(alive);
+  });
+
+  it('refuses when the checkpoint holds a tombstone for the latest add', async () => {
+    const scenario = {
+      checkpoint: [...CHECKPOINT, patch('B', 3, add(NODE, 'B', 1)), patch('B', 4, remove('other', ['B', 1]))],
+      tail: [patch('A', 5, remove('other', ['A', 2]))],
+    };
+    expect(materializedValue(scenario)).toBeNull();
+
+    expect(await reads(scenario)).toEqual([REFUSED, REFUSED]);
+  });
+
+  it('ends a tail add of the read node, in either order', async () => {
+    const checkpoint = [patch('A', 1, add('other', 'A', 1))];
+    const adds = patch('A', 2, add(NODE, 'A', 2), new PropSet(NODE, KEY, 'v'));
+    const removes = patch('B', 3, remove('other', ['A', 2]));
+    for (const tail of [[adds, removes], [removes, adds]]) {
+      expect(materializedValue({ checkpoint, tail })).toBeNull();
+      expect(await reads({ checkpoint, tail })).toEqual(dead);
+    }
+  });
+
+  it('refuses when it removes a dot that the two nodes hold', async () => {
+    const scenario = {
+      checkpoint: [patch('A', 1, add('other', 'A', 1), add(NODE, 'A', 1)), patch('A', 2, new PropSet(NODE, KEY, 'v'))],
+      tail: [patch('B', 3, remove('other', ['A', 1]))],
+    };
+    expect(materializedValue(scenario)).toBeNull();
+
+    expect(await reads(scenario)).toEqual([REFUSED, REFUSED]);
+  });
+
+  it('refuses when the read cannot get the patch of the latest add', async () => {
+    const [first] = CHECKPOINT;
+    if (first === undefined) { throw new Error('the checkpoint has a first patch'); }
+    const tail = [patch('B', 3, remove('other', ['A', 1]))];
+    const checkpointState = replay(stepsOf(CHECKPOINT));
+
+    // The stored patch is missing, is shorter, or adds another node at that place.
+    const replaced = [[patch('A', 2)], [{ ...first, ops: [] }], [{ ...first, ops: [add('x', 'A', 1), add('x', 'A', 2)] }]];
+    for (const checkpoint of replaced) {
+      expect(await tailLiveness({ checkpoint, tail }, { checkpointState })).toEqual(REFUSED);
+      expect(await tailRead({ checkpoint, tail }, { checkpointState })).toEqual(REFUSED);
+    }
+  });
+
+  it('refuses a live node, and answers for a dead one, when the index root has no lifecycle records', async () => {
+    const tail = [patch('B', 9, remove('other', ['A', 1]))];
+
+    expect(await reads({ checkpoint: CHECKPOINT, tail }, true)).toEqual([REFUSED, REFUSED]);
+    expect(await reads({ checkpoint: [patch('A', 1, add('other', 'A', 1))], tail }, true)).toEqual(dead);
+  });
+});

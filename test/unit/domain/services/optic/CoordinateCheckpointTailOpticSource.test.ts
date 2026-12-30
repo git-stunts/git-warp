@@ -7,6 +7,8 @@ import CheckpointTailOpticSource, {
   type CheckpointTailPatchEntry,
 } from '../../../../../src/domain/services/optic/CheckpointTailOpticSource.ts';
 import CheckpointTailAdmissionBinding from '../../../../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
+import CheckpointTailPatchBinding from '../../../../../src/domain/services/optic/CheckpointTailPatchBinding.ts';
+import type Patch from '../../../../../src/domain/types/Patch.ts';
 import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import { OPEN_ADMISSION } from '../../graph/reference/referenceAttachHarness.ts';
 import defaultCodec from '../../../../../src/infrastructure/codecs/CborCodec.ts';
@@ -88,6 +90,17 @@ describe('CoordinateCheckpointTailOpticSource', () => {
 
     expect(CheckpointTailAdmissionBinding.of(coordinate(boundSource(OPEN_ADMISSION)))).toBe(OPEN_ADMISSION);
     expect(CheckpointTailAdmissionBinding.of(coordinate(boundSource()))).toBe(ReferenceAdmissionPolicy.CURRENT);
+  });
+
+  it('reads single patches through the reader bound to its source, and has none when the source has none (#1648)', () => {
+    const coordinate = (source: CheckpointTailOpticSource): CoordinateCheckpointTailOpticSource =>
+      new CoordinateCheckpointTailOpticSource({ source, checkpointSha: 'checkpoint-sha', frontier: new Map() });
+    const reader = (): Promise<Patch> => Promise.reject(new WarpError('unused', 'E_UNUSED'));
+    const source = boundSource();
+
+    expect(CheckpointTailPatchBinding.of(coordinate(source))).toBeNull();
+    CheckpointTailPatchBinding.bind(source, reader);
+    expect(CheckpointTailPatchBinding.of(coordinate(source))).toBe(reader);
   });
 
   it('refuses an unbound source instead of reading it under the production policy (#1324, F-34)', () => {

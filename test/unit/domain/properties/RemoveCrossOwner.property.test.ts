@@ -57,6 +57,7 @@ import type { PatchDiff } from '../../../../src/domain/types/PatchDiff.ts';
 import { decodeWarpFullState, encodeWarpFullState } from '../../../../src/infrastructure/adapters/WarpStateCborCodec.ts';
 import cborCodec from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import type MaterializationWorkspacePort from '../../../../src/ports/MaterializationWorkspacePort.ts';
+import { tailLiveness, tailRead, type HarnessPatch } from '../../../helpers/CheckpointTailLifecycleHarness.ts';
 import InMemoryMaterializationStore, { InMemoryMaterializationWorkspace } from '../../../helpers/InMemoryMaterializationStore.ts';
 import { createRng } from '../../../helpers/seededRng.ts';
 import { InMemoryTrieStore } from '../../../helpers/trieHelpers.ts';
@@ -386,6 +387,75 @@ describe('cross-owner removes delete the element that holds the dot (#1120)', ()
         }
       });
     }
+  }
+});
+
+type TailTally = { answered: number; refused: number; knownDifference: number };
+
+function harnessPatches(entries: readonly Entry[]): readonly HarnessPatch[] {
+  return entries.map(({ patch, sha }) => ({ writer: patch.writer, lamport: patch.lamport, sha, ops: patch.ops }));
+}
+
+/**
+ * The placement that a bounded read cannot see yet (#1648): the tail adds the
+ * node with a dot that the checkpoint holds tombstoned under other nodes only.
+ */
+function tombstonedUnderAnotherNode(state: WarpState, tail: readonly Entry[], node: string): boolean {
+  const held = new Set(state.nodeAlive.entryDotsIter());
+  return tail.some(({ patch }) => patch.ops.some((op) => {
+    if (!(op instanceof NodeAdd) || op.node !== node) { return false; }
+    const dot = encodeDot(op.dot);
+    return held.has(dot) && state.nodeAlive.isTombstoned(dot) && !state.nodeAlive.hasDot(node, dot);
+  }));
+}
+
+/** Reads every node through a checkpoint of `state` and a tail; an answer must be the spec's. */
+async function tailReads(order: readonly Entry[], cut: number, state: WarpState, label: string): Promise<TailTally> {
+  const tally = { answered: 0, refused: 0, knownDifference: 0 };
+  const full = projectState(reducePatches(order));
+  const scenario = { checkpoint: harnessPatches(order.slice(0, cut)), tail: harnessPatches(order.slice(cut)) };
+  for (const node of NODES) {
+    const options = { node, checkpointState: state };
+    const value = full.props.find((row) => row.node === node && row.key === 'k')?.value ?? null;
+    const reads = [
+      { read: await tailLiveness(scenario, options), spec: { kind: 'liveness', alive: full.nodes.includes(node) } },
+      { read: await tailRead(scenario, options), spec: { kind: 'value', value } },
+    ];
+    for (const { read, spec } of reads) {
+      if (read.kind === 'refused') {
+        tally.refused += 1;
+      } else if (!tombstonedUnderAnotherNode(state, order.slice(cut), node)) {
+        expect(read, `${label} ${node}`).toEqual(spec);
+        tally.answered += 1;
+      } else if (JSON.stringify(read) !== JSON.stringify(spec)) {
+        tally.knownDifference += 1;
+      }
+    }
+  }
+  return tally;
+}
+
+describe('a bounded checkpoint-tail read answers by dot or refuses (#1648)', () => {
+  for (const shape of SHAPES) {
+    it(`${shape}: every order, cut at three places, over both checkpoint states`, async () => {
+      const total = { answered: 0, refused: 0, knownDifference: 0 };
+      for (const seed of SEEDS) {
+        const { entries } = generate(seed, shape);
+        for (const [index, order] of orders(createRng(seed ^ 0x5eed), entries).entries()) {
+          for (const cut of [1, Math.floor(order.length / 2), order.length - 2]) {
+            const prefix = order.slice(0, cut);
+            const session = await bridgeReduce(new InMemoryTrieStore(), reducePatches([]), prefix);
+            for (const [kind, state] of [['in-memory', reducePatches(prefix)], ['session', session.state]] as const) {
+              const tally = await tailReads(order, cut, state, `seed ${String(seed)} order ${String(index)} cut ${String(cut)} ${kind}`);
+              total.answered += tally.answered;
+              total.refused += tally.refused;
+              total.knownDifference += tally.knownDifference;
+            }
+          }
+        }
+      }
+      expect(total.answered).toBeGreaterThan(total.refused);
+    });
   }
 });
 

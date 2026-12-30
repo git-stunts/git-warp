@@ -144,7 +144,7 @@ class StubShardFactReader extends CheckpointShardFactReader {
     return await Promise.resolve({
       kind: 'witnessed' as const,
       record: this.#record,
-      floatingTombstones: new Set<string>(),
+      floatingTombstones: new Set<string>(), birthDot: null,
     });
   }
 
@@ -221,7 +221,7 @@ describe('Baker Street round 1 regressions (#1451, F-1..F-12)', () => {
       baseRegisterEvent: eClear,
       baseRegisterCleared: true,
       baseAlive: true,
-      floatingTombstones: new Set<string>(),
+      floatingTombstones: new Set<string>(), birthDot: null,
     };
 
     expect(reducer.reduceProperty({

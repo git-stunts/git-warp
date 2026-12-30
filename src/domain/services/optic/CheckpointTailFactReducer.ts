@@ -13,7 +13,7 @@ import { compareEventIds, EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
 import { normalizeRawOp } from '../OpNormalizer.ts';
 import { isStaleNodeRegisterIn, type NodeLifecycleSource } from '../state/NodeLifecycle.ts';
-import CheckpointTailNodeScan from './CheckpointTailNodeScan.ts';
+import CheckpointTailNodeScan, { isObservedNodeRemove, type CheckpointNodeLiveness } from './CheckpointTailNodeScan.ts';
 import type { CheckpointTailPatchEntry } from './CheckpointTailOpticSource.ts';
 
 /**
@@ -24,7 +24,9 @@ import type { CheckpointTailPatchEntry } from './CheckpointTailOpticSource.ts';
  * `floatingTombstones` the checkpoint's tombstoned node dots that a tail add
  * of the node can carry: the receipt's tombstones that no entry holds and
  * the tombstoned dots of the node's own record (see NodeLifecycleReceipt
- * and NodeLifecycleRecord).
+ * and NodeLifecycleRecord). `birthDot` is the dot of the node's latest
+ * checkpoint add; without it, a tail that removes a dot can leave the read
+ * undecided (see CheckpointNodeBirthDot).
  */
 export type WitnessedCheckpointNodeLifecycle = {
   readonly kind: 'witnessed';
@@ -33,7 +35,11 @@ export type WitnessedCheckpointNodeLifecycle = {
   readonly baseRegisterCleared?: boolean;
   readonly baseAlive: boolean;
   readonly floatingTombstones: ReadonlySet<string>;
+  readonly birthDot: string | null;
 };
+
+/** A basis without lifecycle records shows no tombstones. */
+const NO_TOMBSTONES: ReadonlySet<string> = new Set();
 
 /**
  * `unwitnessed` means the basis carries no lifecycle records or register
@@ -64,8 +70,7 @@ export default class CheckpointTailFactReducer {
   includesNodeLiveness(entry: CheckpointTailPatchEntry, nodeId: string): boolean {
     return entry.patch.ops.some((rawOp) => {
       const op = normalizeRawOp(rawOp);
-      return (op instanceof NodeAdd || op instanceof NodeRemove)
-        && op.node === nodeId;
+      return isTargetLifecycleOp(op, nodeId) || isTargetNodeRemove(op, nodeId);
     });
   }
 
@@ -107,17 +112,18 @@ export default class CheckpointTailFactReducer {
     readonly lifecycle: CheckpointNodeLifecycleRecord;
     readonly tailEntries: readonly CheckpointTailPatchEntry[];
     readonly nodeId: string;
+    readonly birthDot: string | null;
   }): boolean {
     this._assertNoNodeRemoves(options.tailEntries, options.nodeId);
     const tail = CheckpointTailNodeScan.scan(options.tailEntries, options.nodeId);
-    if (options.lifecycle.kind === 'unwitnessed') {
-      if (tail.hasAdd()) {
-        throwNoBoundedBasis(this._graphName, 'tail-node-add-needs-checkpoint-lifecycle-witnesses');
-      }
-      return options.baseAlive;
+    if (options.lifecycle.kind === 'unwitnessed' && tail.hasAdd()) {
+      throwNoBoundedBasis(this._graphName, 'tail-node-add-needs-checkpoint-lifecycle-witnesses');
     }
-    // Tail removes were refused above, so this scan cannot be undecided.
-    return tail.livenessAfter(options.baseAlive, options.lifecycle.floatingTombstones) === 'alive';
+    return this._decidedLiveness(tail, {
+      alive: options.baseAlive,
+      tombstones: options.lifecycle.kind === 'witnessed' ? options.lifecycle.floatingTombstones : NO_TOMBSTONES,
+      birthDot: options.birthDot,
+    }) === 'alive';
   }
 
   reduceProperty(options: {
@@ -133,7 +139,12 @@ export default class CheckpointTailFactReducer {
     if (checkpointLifecycle.kind === 'unwitnessed') {
       return this._reduceUnwitnessed(options.baseValue, tailRegister, tailNode);
     }
-    if (this._livenessAfter(checkpointLifecycle, tailNode) === 'dead') {
+    const liveness = this._decidedLiveness(tailNode, {
+      alive: checkpointLifecycle.baseAlive,
+      tombstones: checkpointLifecycle.floatingTombstones,
+      birthDot: checkpointLifecycle.birthDot,
+    });
+    if (liveness === 'dead') {
       return undefined;
     }
     const lifecycle = tailNode.lifecycleAfter(checkpointLifecycle.lifecycle, options.nodeId);
@@ -170,7 +181,8 @@ export default class CheckpointTailFactReducer {
    * Without the checkpoint's lifecycle records and register EventIds, any
    * tail write or tail add or remove of the node may sort below a checkpoint
    * event and so have an effect the tail alone cannot see. Only a tail that
-   * touches neither leaves the checkpoint value standing.
+   * touches neither leaves the checkpoint value standing. A visible value
+   * also needs a live node, which a tail remove of another node can end.
    */
   private _reduceUnwitnessed(
     baseValue: PropValue | undefined,
@@ -183,14 +195,12 @@ export default class CheckpointTailFactReducer {
     if (tailRegister !== null || tailNode.touchesLifecycle()) {
       throwNoBoundedBasis(this._graphName, 'tail-property-needs-checkpoint-lifecycle-witnesses');
     }
+    this._decidedLiveness(tailNode, { alive: baseValue !== undefined, tombstones: NO_TOMBSTONES, birthDot: null });
     return baseValue;
   }
 
-  private _livenessAfter(
-    checkpointLifecycle: WitnessedCheckpointNodeLifecycle,
-    tailNode: CheckpointTailNodeScan,
-  ): 'alive' | 'dead' {
-    const liveness = tailNode.livenessAfter(checkpointLifecycle.baseAlive, checkpointLifecycle.floatingTombstones);
+  private _decidedLiveness(tailNode: CheckpointTailNodeScan, checkpoint: CheckpointNodeLiveness): 'alive' | 'dead' {
+    const liveness = tailNode.livenessAfter(checkpoint);
     if (liveness === 'undecided') {
       throwNoBoundedBasis(this._graphName, 'tail-node-remove-needs-raw-liveness-witnesses');
     }
@@ -284,10 +294,9 @@ function isTargetPropertyOp(
     && op.key === propertyKey;
 }
 
-/** An add of the node, or a remove that observed at least one of its dots. */
+/** An add of the node, or a remove that lists a dot: it can delete a dot of the node, whichever node it names. */
 function isTargetLifecycleOp(op: NormalizedTailOperation, nodeId: string): op is NodeAdd | NodeRemove {
-  return isTargetNodeAdd(op, nodeId)
-    || (isTargetNodeRemove(op, nodeId) && op.observedDots.length > 0);
+  return isTargetNodeAdd(op, nodeId) || isObservedNodeRemove(op);
 }
 
 /** The register LWW picks from the checkpoint's register and the tail's writes. */

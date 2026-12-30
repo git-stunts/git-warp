@@ -440,7 +440,7 @@ describe('Unit coverage across #1451 touched subsystems', () => {
         baseRegisterEvent: e1,
         baseRegisterCleared: false,
         baseAlive: true,
-        floatingTombstones: new Set(),
+        floatingTombstones: new Set(), birthDot: null,
       },
       tailEntries: tailClear,
       nodeId: 'n',

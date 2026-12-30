@@ -131,6 +131,23 @@ describe('v17 checkpoint-tail optic read basis', () => {
     materialization.expectUnused();
   });
 
+  it('answers from one more patch when the tail removes another node (#1648)', async () => {
+    const fixture = await V17CheckpointTailOpticGraphFixture.openIndexedCheckpoint('v17-optic-other-node-remove-tail');
+    const graph = fixture.graph;
+    await graph.patch((patch) => { patch.addNode('node:tail-only'); });
+    await graph.patch((patch) => { patch.removeNode('node:tail-only'); });
+    const materialization = new V17MaterializationFallbackTrap(
+      graph,
+      'tail remove of another node must not fall back to materialization',
+    );
+    const readPath = new V17PublicOpticReadPath(graph.worldline());
+
+    await expect(readPath.readNode(CHECKPOINT_NODE_ID)).resolves.toMatchObject({ alive: true });
+    await expect(readPath.readNodeProperty(CHECKPOINT_NODE_ID, PROPERTY_KEY))
+      .resolves.toMatchObject({ value: CHECKPOINT_PROPERTY_VALUE });
+    materialization.expectUnused();
+  });
+
   it('requires unsupported tail property values to fail closed without materialization', async () => {
     const graphName = 'v17-optic-prop-object-tail-red';
     const fixture = await V17CheckpointTailOpticGraphFixture.openIndexedCheckpoint(graphName);

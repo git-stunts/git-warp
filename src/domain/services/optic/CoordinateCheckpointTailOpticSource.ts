@@ -7,6 +7,7 @@ import type CheckpointStorePort from '../../../ports/CheckpointStorePort.ts';
 import type IndexStorePort from '../../../ports/IndexStorePort.ts';
 import WarpError from '../../errors/WarpError.ts';
 import CheckpointTailAdmissionBinding from './CheckpointTailAdmissionBinding.ts';
+import CheckpointTailPatchBinding from './CheckpointTailPatchBinding.ts';
 
 export type CoordinateCheckpointTailOpticSourceOptions = {
   readonly source: CheckpointTailOpticSource;
@@ -33,6 +34,11 @@ export default class CoordinateCheckpointTailOpticSource extends CheckpointTailO
     this._indexStore = options.source._indexStore;
     // A coordinate read passes the same owned-reference admission as its source (#819, F-23).
     CheckpointTailAdmissionBinding.bind(this, CheckpointTailAdmissionBinding.of(options.source));
+    // It also reads single patches as its source does (#1648).
+    const patchReader = CheckpointTailPatchBinding.of(options.source);
+    if (patchReader !== null) {
+      CheckpointTailPatchBinding.bind(this, patchReader);
+    }
     this._source = options.source;
     assertNonEmpty(options.checkpointSha, 'checkpointSha');
     this._checkpointSha = options.checkpointSha;
