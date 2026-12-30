@@ -4,12 +4,12 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type CommandRunner from '../../../../scripts/coverage-evidence/CommandRunner.ts';
 import GitHubReleaseHistory from '../../../../scripts/release-changelog/GitHubReleaseHistory.ts';
 import MergedPullRequest from '../../../../scripts/release-changelog/MergedPullRequest.ts';
 import ReleaseChangelogCheck from '../../../../scripts/release-changelog/ReleaseChangelogCheck.ts';
 import ReleaseChangelogGenerator from '../../../../scripts/release-changelog/ReleaseChangelogGenerator.ts';
 import type ReleaseHistory from '../../../../scripts/release-changelog/ReleaseHistory.ts';
+import FakeCommandRunner from '../coverage-evidence/FakeCommandRunner.ts';
 
 const CHANGELOG = '# Changelog\n\n## [Unreleased]\n\n## [20.0.0] - 2026-10-03\n\n### Fixed\n\n- Released.\n';
 const DATE = '2027-01-05';
@@ -129,30 +129,18 @@ describe('ReleaseChangelogCheck', () => {
   });
 });
 
-class FakeCommands implements CommandRunner {
-  readonly calls: string[] = [];
-  readonly answers: ReadonlyMap<string, string>;
-
-  constructor(answers: ReadonlyMap<string, string>) {
-    this.answers = answers;
-  }
-
-  text(command: string, args: readonly string[]): string {
-    const line = [command, ...args].join(' ');
-    this.calls.push(line);
-    const answer = [...this.answers].find(([prefix]) => line.startsWith(prefix))?.[1];
+/** Answers each command line by its prefix, and refuses a command line that no prefix names. */
+function commandsAnswering(answers: ReadonlyMap<string, string>): FakeCommandRunner {
+  return new FakeCommandRunner((line) => {
+    const answer = [...answers].find(([prefix]) => line.startsWith(prefix))?.[1];
     if (answer === undefined) throw new Error(`unexpected command: ${line}`);
     return answer;
-  }
-
-  bytes(command: string): Uint8Array {
-    throw new Error(`unexpected command: ${command}`);
-  }
+  });
 }
 
 describe('GitHubReleaseHistory', () => {
   it('keeps the merged pull requests whose merge commit is after the tag', () => {
-    const commands = new FakeCommands(new Map([
+    const commands = commandsAnswering(new Map([
       ['git rev-list v20.0.0..HEAD', 'aaa\nbbb\n'],
       ['gh pr list --state merged', JSON.stringify([
         { number: 3, body: 'Newer.', mergeCommit: { oid: 'bbb' } },
@@ -169,27 +157,27 @@ describe('GitHubReleaseHistory', () => {
   });
 
   it('reads the nearest version tag, and not another tag', () => {
-    const commands = new FakeCommands(new Map([['git describe', 'v20.0.0\n']]));
+    const commands = commandsAnswering(new Map([['git describe', 'v20.0.0\n']]));
 
     expect(new GitHubReleaseHistory(commands).previousReleaseTag()).toBe('v20.0.0');
     expect(commands.calls).toEqual(['git describe --tags --abbrev=0 --match v[0-9]* HEAD']);
   });
 
   it('counts the commits of origin/main that HEAD does not contain', () => {
-    const commands = new FakeCommands(new Map([['git rev-list --count HEAD..refs/remotes/origin/main', '3\n']]));
+    const commands = commandsAnswering(new Map([['git rev-list --count HEAD..refs/remotes/origin/main', '3\n']]));
 
     expect(new GitHubReleaseHistory(commands).commitsBehindMain()).toBe(3);
   });
 
   it('reads the last commit that changed a path, and refuses a path without one', () => {
-    const history = (answer: string) => new GitHubReleaseHistory(new FakeCommands(new Map([['git log -1 --format=%H -- CHANGELOG.md', answer]])));
+    const history = (answer: string) => new GitHubReleaseHistory(commandsAnswering(new Map([['git log -1 --format=%H -- CHANGELOG.md', answer]])));
 
     expect(history('abc\n').lastChangeOf('CHANGELOG.md')).toBe('abc');
     expect(() => history('').lastChangeOf('CHANGELOG.md')).toThrow("no commit in HEAD's history changed CHANGELOG.md");
   });
 
   it.each([['v20.0.0\n', true], ['', false]])('reads the tag list %j as released: %s', (listed, released) => {
-    const commands = new FakeCommands(new Map([['git tag --list v20.0.0', listed]]));
+    const commands = commandsAnswering(new Map([['git tag --list v20.0.0', listed]]));
 
     expect(new GitHubReleaseHistory(commands).isReleased('v20.0.0')).toBe(released);
   });
