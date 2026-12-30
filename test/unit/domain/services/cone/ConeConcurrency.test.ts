@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import PatchEntry from '../../../../../src/domain/artifacts/PatchEntry.ts';
 import { Dot } from '../../../../../src/domain/crdt/Dot.ts';
 import ConeConcurrency from '../../../../../src/domain/services/cone/ConeConcurrency.ts';
@@ -216,8 +216,42 @@ describe('cone concurrency fold (#1039)', () => {
         expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }),
       );
     }
+    const event = (lamport: number, writer: string, patchSha: string, op: number): Uint8Array =>
+      codec.encode({ ...good, l: { ...good.l, m: [[[lamport, writer, patchSha, op], true, 'edit']] } });
+    const observed = (writer: string, clock: number): Uint8Array => codec.encode({ ...good, l: { ...good.l, o: [[writer, clock]] } });
+    const commit = 'a'.repeat(40);
+    const damaged: ReadonlyArray<readonly [string, Uint8Array]> = [
+      ['invalid CBOR', new Uint8Array([0x1c, 0x1c])], ['no bytes', new Uint8Array()],
+      ['event lamport', event(0, 'alice', commit, 0)], ['event writer', event(1, '', commit, 0)],
+      ['event patch', event(1, 'alice', 'nope', 0)], ['event operation', event(1, 'alice', commit, -1)],
+      ['negative clock', observed('alice', -1)], ['fractional clock', observed('alice', 1.5)], ['clock writer', observed('', 1)],
+      ['register key', codec.encode({ ...good, r: [['', good.r[0]?.[1]]] })],
+      ['no sets', codec.encode(null)],
+    ];
+    for (const [name, bytes] of damaged) {
+      const record = records.decode(codec.encode({ ...wire, conc: { k: [], l: false, b: bytes } }));
+      assert.instanceOf(record, ConeNodeRecord);
+      // A write must not take this damage to a derived record for corrupt patch history (#1111).
+      expect(() => record.concurrency.lifecycle, name).toThrowError(
+        expect.objectContaining({ name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', ...(name === 'no sets' ? {} : { cause: expect.any(Error) }) }),
+      );
+    }
     for (const conc of [{ k: [], l: false, b: 'not bytes' }, { k: [1], l: false, b: codec.encode(good) }, { k: [], l: 'no', b: codec.encode(good) }]) {
       expect(() => records.decode(codec.encode({ ...wire, conc }))).toThrowError(expect.objectContaining({ code: 'E_CONE_RECORD_CORRUPT' }));
+    }
+  });
+
+  it('keeps a defect in the check of decoded sets as it is', async () => {
+    const records = new ConeRecordCborCodec(new CborCodec());
+    const { store, root } = await fold([entry({ writer: 'alice', lamport: 1, heads: [], ops: [new NodeAdd('n', new Dot('alice', 1))] })]);
+    const record = records.decode(records.encode(await new ConeReader(store).node(root, 'n')));
+    assert.instanceOf(record, ConeNodeRecord);
+    const defect = new TypeError('a defect');
+    const unmapped = vi.spyOn(Object, 'fromEntries').mockImplementation(() => { throw defect; });
+    try {
+      expect(() => record.concurrency.lifecycle).toThrow(defect);
+    } finally {
+      unmapped.mockRestore();
     }
   });
 });
