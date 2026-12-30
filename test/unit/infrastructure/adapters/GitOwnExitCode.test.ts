@@ -9,7 +9,7 @@ import { attachOwnExitCodes } from '../../../../src/infrastructure/adapters/GitO
 function stream(finished?: Promise<GitProcessEnd>): CollectableStream {
   return {
     async *[Symbol.asyncIterator]() {},
-    collect: async () => await Promise.resolve(''),
+    collect: vi.fn().mockResolvedValue(''),
     ...(finished === undefined ? {} : { finished }),
   };
 }
@@ -23,7 +23,7 @@ async function reported(end: GitProcessEnd): Promise<GitProcessEnd | undefined> 
 function plumbingWith(opened: CollectableStream): GitPlumbing {
   return {
     emptyTree: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
-    execute: async () => await Promise.resolve(''),
+    execute: vi.fn().mockResolvedValue(''),
     executeStream: vi.fn(async () => await Promise.resolve(opened)),
   };
 }
