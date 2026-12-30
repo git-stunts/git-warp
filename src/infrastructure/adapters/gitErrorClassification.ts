@@ -86,11 +86,19 @@ export interface GitPlumbingStreamOptions {
   readonly env?: Readonly<Record<string, string>>;
 }
 
+/** Options accepted by the Git plumbing command that returns a status. */
+export interface GitPlumbingStatusOptions {
+  readonly args: string[];
+  readonly maxBytes?: number;
+}
+
 /** Minimal contract for the plumbing dependency injected into adapters. */
 export interface GitPlumbing {
   readonly emptyTree: string;
   execute(options: GitPlumbingExecuteOptions): Promise<string>;
   executeStream(options: GitPlumbingStreamOptions): Promise<CollectableStream>;
+  /** The plumbing package has it. Nothing in git-warp calls it, so other plumbing can leave it out. */
+  readonly executeWithStatus?: (this: Pick<GitPlumbing, 'executeStream'>, options: GitPlumbingStatusOptions) => Promise<{ readonly stdout: string; readonly status: number }>;
 }
 
 // ---------------------------------------------------------------------------

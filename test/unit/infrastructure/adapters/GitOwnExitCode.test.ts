@@ -28,6 +28,21 @@ function plumbingWith(opened: CollectableStream): GitPlumbing {
   };
 }
 
+/** Plumbing whose `executeWithStatus()` reads its own `executeStream()`, as the package does. */
+function statusPlumbing(ends: Readonly<Record<string, GitProcessEnd>>): GitPlumbing {
+  return {
+    ...plumbingWith(stream()),
+    executeStream: async ({ args }) => {
+      const end = ends[args.join(' ')];
+      return await Promise.resolve(stream(end === undefined ? undefined : Promise.resolve(end)));
+    },
+    async executeWithStatus({ args, maxBytes }) {
+      const end = await (await this.executeStream({ args })).finished;
+      return { stdout: `${args.join(' ')} ${String(maxBytes)}`, status: end?.code ?? 0 };
+    },
+  };
+}
+
 describe('attachOwnExitCodes (#1041)', () => {
   it.each<[string, GitProcessEnd]>([
     ['a deadline', { code: 1, stderr: 'partial', signal: 'SIGKILL', timedOut: true }],
@@ -56,5 +71,26 @@ describe('attachOwnExitCodes (#1041)', () => {
 
     expect(await attachOwnExitCodes(plumbing).executeStream(options)).toBe(opened);
     expect(base).toHaveBeenCalledWith(options);
+  });
+
+  it('returns the status of a call while the process of another call was killed (#1650)', async () => {
+    const plumbing = attachOwnExitCodes(statusPlumbing({
+      killed: { code: 1, stderr: 'partial', signal: 'SIGKILL', timedOut: false },
+      ended: { code: 1, stderr: '', signal: null, timedOut: false },
+    }));
+
+    const [killed, ended] = await Promise.allSettled([
+      plumbing.executeWithStatus?.({ args: ['killed'] }),
+      plumbing.executeWithStatus?.({ args: ['ended'], maxBytes: 5 }),
+    ]);
+
+    expect(killed).toMatchObject({ status: 'rejected', reason: { details: { args: ['killed'], code: null, stderr: 'partial' } } });
+    expect(ended).toEqual({ status: 'fulfilled', value: { stdout: 'ended 5', status: 1 } });
+  });
+
+  it('returns the status of a stream without an end', async () => {
+    const plumbing = attachOwnExitCodes(statusPlumbing({}));
+
+    expect(await plumbing.executeWithStatus?.({ args: ['open'] })).toMatchObject({ status: 0 });
   });
 });
