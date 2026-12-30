@@ -82,7 +82,6 @@ import type RuntimeStorageProviderPort from '../ports/RuntimeStorageProviderPort
 import type SyncReplayProtectionPort from '../ports/SyncReplayProtectionPort.ts';
 import ReferenceAdmissionPolicy from './services/ReferenceAdmissionPolicy.ts';
 import CheckpointTailAdmissionBinding from './services/optic/CheckpointTailAdmissionBinding.ts';
-import CheckpointTailPatchBinding from './services/optic/CheckpointTailPatchBinding.ts';
 import type { EffectPipeline } from './services/EffectPipeline.ts';
 import type WarpState from './services/state/WarpState.ts';
 import type SnapshotWarpState from './services/snapshot/SnapshotWarpState.ts';
@@ -378,7 +377,6 @@ export default class RuntimeHost {
     this._syncReplayProtection = syncReplayProtection ?? null;
     // The binding is the one holder of the policy; `_referenceAdmission` reads it (#1324, F-36).
     CheckpointTailAdmissionBinding.bind(this, referenceAdmission);
-    CheckpointTailPatchBinding.bind(this, async (sha) => await this._loadPatchBySha(sha));
 
     this._createSyncTrustGate = (override) => {
       const config = normalizeTrustConfig(override ?? this._trustConfig);

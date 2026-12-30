@@ -57,7 +57,7 @@ async function witnessedProperty(
   read: WitnessedPropertyRead,
 ): Promise<CheckpointNodePropertyWitness> {
   const { basis, graphName, nodeId, shardReader } = options;
-  const { record, floatingTombstones, tombstonedDotLimits } = read.lifecycle;
+  const { record, floatingTombstones, tombstonedDotLimits, liveDots } = read.lifecycle;
   const register = readRegisterWitness(record, options.propertyKey);
   assertConsistentRegisterWitness({ graphName, nodeId, baseValue: read.baseValue, register });
   return Object.freeze({
@@ -70,7 +70,7 @@ async function witnessedProperty(
       baseAlive: await shardReader.readNodeAlive(basis, nodeId),
       floatingTombstones,
       tombstonedDotLimits,
-      birthDot: null, // The locator reads it after the tail, when the tail removes a dot.
+      liveDots,
     }),
     checkpointIndexShards: Object.freeze([
       ...read.propertyShards,

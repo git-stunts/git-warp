@@ -68,7 +68,7 @@ describe('NodeLifecycleIndexBuilder tombstone placement', () => {
     state.nodeAlive.add('live', A_1);
     state.nodeAlive.remove(new Set([encodeDot(B_1), encodeDot(A_2)]));
     expect(Object.fromEntries(recordTombstonesOf(state))).toEqual({
-      n: [encodeDot(A_2), encodeDot(B_1)],
+      n: [encodeDot(A_2), encodeDot(B_1)], live: [],
     });
   });
 
