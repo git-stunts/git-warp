@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -27,6 +27,12 @@ function pruned(files: Readonly<Record<string, string>>): string {
 
 function declarationText(root: string, name: string): string {
   return readFileSync(join(root, `src/${name}.d.ts`), 'utf8');
+}
+
+/** The text of each file under `root`, by its path. */
+function contentOf(root: string): ReadonlyMap<string, string> {
+  const files = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((path) => statSync(join(root, path)).isFile()).sort();
+  return new Map(files.map((path) => [path, readFileSync(join(root, path), 'utf8')]));
 }
 
 afterEach(() => {
@@ -146,7 +152,9 @@ describe('pruneUnreachableDeclarations', () => {
     ['a module augmentation', "declare module './other.ts' {\n    interface Other {\n        added: string;\n    }\n}\nexport default class Public {\n}\n"],
   ])('refuses %s, which the walk does not follow, before it writes a file', (_shape, text) => {
     const root = fixture({ public: text, other: 'export interface Other {\n}\nexport interface Extra {\n}\n' });
+    const before = contentOf(root);
+    expect(before.size).toBe(8);
     expect(() => pruneUnreachableDeclarations(root)).toThrow('refusing to prune');
-    expect(declarationText(root, 'public')).toBe(text);
+    expect(contentOf(root)).toEqual(before);
   });
 });
