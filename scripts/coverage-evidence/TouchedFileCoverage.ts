@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type CloverFile from './CloverFile.ts';
-import type CloverLine from './CloverLine.ts';
+import type CoveredFile from './CoveredFile.ts';
+import type CoveredLine from './CoveredLine.ts';
+import type SourceCode from './SourceCode.ts';
 
 /** The coverage of the touched executable lines of one file in the coverage report. */
 export default class TouchedFileCoverage {
@@ -13,7 +14,7 @@ export default class TouchedFileCoverage {
   readonly coveredBranches: number;
   readonly totalBranches: number;
 
-  private constructor(path: string, lines: readonly CloverLine[]) {
+  private constructor(path: string, lines: readonly CoveredLine[]) {
     this.path = path;
     this.touchedLines = Object.freeze(lines.map((line) => line.number));
     this.coveredLines = Object.freeze(lines.filter((line) => line.covered).map((line) => line.number));
@@ -23,10 +24,10 @@ export default class TouchedFileCoverage {
     Object.freeze(this);
   }
 
-  /** Maps the touched line numbers of `file` onto its executable lines; other touched lines are not executable. */
-  static of(file: CloverFile, touched: readonly number[]): TouchedFileCoverage {
+  /** Maps the touched line numbers of `file`, with the text `source`, onto its executable lines; other touched lines are not executable. */
+  static of(file: CoveredFile, source: SourceCode, touched: readonly number[]): TouchedFileCoverage {
     const lines = touched.flatMap((number) => {
-      const line = file.lineAt(number);
+      const line = file.lineAt(number, source.tokensOn(number));
       return line === null ? [] : [line];
     });
     return new TouchedFileCoverage(file.path, lines);

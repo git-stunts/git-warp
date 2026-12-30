@@ -25,11 +25,47 @@
 # both cache inputs are off when `runner.environment` is not `github-hosted`.
 # `package-manager-cache` must be off too: `package.json` names npm in
 # `packageManager`, which turns on the cache when `cache` is empty.
+#
+# When it runs: each push to main, each merge-queue run, by hand, and a pull request only when
+# it changes a path below: the adapters that talk to Git and the file system, the verifier and each module
+# that it imports, or the locked dependencies. It is not a required check. See "Where each check runs" in
+# docs/operations/README.md (#1644).
 name: Cross-Platform Admission Gate (#1132)
 
 on:
   pull_request:
     branches: [main]
+    paths:
+      - '.github/workflows/cross-platform-admission.yml'
+      - 'package-lock.json'
+      - 'scripts/ci/VerifyCrossPlatformAdmission1132.mjs'
+      - 'src/infrastructure/adapters/**'
+      # The verifier imports these modules. A unit test compares the list with its imports.
+      - 'scripts/v20-to-v21/V21MigrationSession.ts'
+      - 'src/application/GitStorage.ts'
+      - 'src/application/RuntimeHostNodeDefaults.ts'
+      - 'src/application/WarpStorageRegistry.ts'
+      - 'src/domain/api/NodePropertyQuestion.ts'
+      - 'src/domain/api/NodeQuestion.ts'
+      - 'src/domain/api/ObserverIdentity.ts'
+      - 'src/domain/api/Purpose.ts'
+      - 'src/domain/api/ReadBudget.ts'
+      - 'src/domain/api/WarpAccessDenied.ts'
+      - 'src/domain/api/WarpReadGrant.ts'
+      - 'src/domain/crdt/Dot.ts'
+      - 'src/domain/services/cone/ConeBasis.ts'
+      - 'src/domain/services/cone/ConeBasisHead.ts'
+      - 'src/domain/services/cone/ConeLaneBasis.ts'
+      - 'src/domain/services/read/ConeReadExecutor.ts'
+      - 'src/domain/types/ObservedWriteFrontier.ts'
+      - 'src/domain/types/Patch.ts'
+      - 'src/domain/types/ops/NodeAdd.ts'
+      - 'src/domain/types/ops/NodePropSet.ts'
+      - 'src/domain/types/ops/NodeRemove.ts'
+      - 'src/domain/utils/ConeRefLayout.ts'
+      - 'src/domain/utils/RefLayout.ts'
+      - 'src/ports/WarpAccessPort.ts'
+      - 'tsconfig.maintainer.json'
   push:
     branches: [main]
   merge_group:

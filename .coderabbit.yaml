@@ -17,6 +17,9 @@
 # spam detection; that is a maintainer decision.
 inheritance: true
 reviews:
+  # Review bots advise and do not block a merge (AGENTS.md, "Merging"), so CodeRabbit
+  # comments and does not request changes.
+  request_changes_workflow: false
   # Collect review evidence on all authors. Only the Axio pilot selects exemptions.
   auto_review:
     enabled: true

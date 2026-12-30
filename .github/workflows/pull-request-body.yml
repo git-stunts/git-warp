@@ -1,0 +1,46 @@
+# The gates that read the title or body of a pull request (#1644). They finish in about a
+# minute, so an edit of the body repeats them here and does not start ci.yml.
+#
+# Gate 4k also runs in ci.yml, inside the required `type-firewall` check. This job is not a
+# required check, and it must never have the name of one: GitHub would then accept its result
+# for a head whose CI run failed. `pr-issue-reference.yml` checks the issue reference.
+name: Pull Request Body
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pull-request-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  body-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Use Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - name: Install dependencies
+        id: install
+        run: npm ci
+      - name: 'Dead-source allowances name open owner issues that this change does not close'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: node --experimental-strip-types scripts/source-reachability/check-source-owners.ts --pull-request "$PULL_REQUEST"
+      - name: 'The release generator accepts the changelog section'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --experimental-strip-types scripts/release-changelog/CheckPullRequestChangelog.ts --event "$GITHUB_EVENT_PATH"

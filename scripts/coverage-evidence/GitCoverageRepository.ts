@@ -27,6 +27,11 @@ export default class GitCoverageRepository {
     return new Set(listed.split('\0').filter((path) => path.length > 0));
   }
 
+  /** The text of the tracked `path` at `head`. */
+  fileAt(head: string, path: string): string {
+    return this.git(['cat-file', 'blob', `${head}:${path}`]);
+  }
+
   mergeBase(base: string, head: string): string {
     return this.git(['merge-base', `${base}^{commit}`, `${head}^{commit}`]).trim();
   }

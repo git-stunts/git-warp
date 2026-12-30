@@ -13,7 +13,7 @@ import TestShardPlan from '../../../../scripts/test-shards/TestShardPlan.ts';
 
 const UNIT_ROOT = 'test/unit';
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
-const SHARDS = 4;
+const SHARDS = 6;
 const INSTRUMENTED_WORKERS = 1;
 /**
  * A key that names no current file has no effect on a plan, so a rename or a deletion does

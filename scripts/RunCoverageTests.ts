@@ -17,7 +17,7 @@ const COVERAGE_INCLUDE = [
 ];
 const INSTRUMENTED_WORKERS = 1;
 const COVERAGE_PROCESSING_CONCURRENCY = 1;
-const FULL_REPORTERS = ['text', 'html', 'clover', 'json-summary'];
+const FULL_REPORTERS = ['text', 'html', 'clover', 'json', 'json-summary'];
 /** A shard measures part of the suite; only the merged report applies the threshold. */
 const SHARD_REPORTERS = ['json-summary'];
 const NO_THRESHOLD = 0;

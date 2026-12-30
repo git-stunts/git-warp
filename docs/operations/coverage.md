@@ -36,14 +36,14 @@ A worker that still cannot start within Vitest's deadline remains a failed run. 
 
 ## Sharded coverage runs
 
-CI runs the coverage suite as shards (#1327). One instrumented worker takes about 24 minutes for the whole suite on a CI runner, and the #939 bound keeps one worker per run. Four shards run in parallel, each with that one worker:
+CI runs the coverage suite as shards (#1327). One instrumented worker takes about 24 minutes for the whole suite on a CI runner, and the #939 bound keeps one worker per run. Six shards run in parallel, each with that one worker:
 
 ```bash
-npm run test:coverage:shard -- 2/4
-npm run test:coverage:merge -- 4
+npm run test:coverage:shard -- 2/6
+npm run test:coverage:merge -- 6
 ```
 
-_Listing 1. One shard of a four-shard run, and the merge of all four._
+_Listing 1. One shard of a six-shard run, and the merge of all six._
 
 A shard selects the same files as a full run, partitions them with `scripts/test-shards/TestShardPlan.ts` and runs its part. The plan gives each file, slowest first, to the shard with the least modeled time, so every file is in exactly one shard and the shards take about the same time. The modeled times come from `scripts/test-shards/CoverageTestWeights.ts`: it holds the measured duration of each file that took 2 seconds or more in the `coverage-shard` jobs, and any other file counts as 1 second. A key of the table that names no current file has no effect. When the shards drift apart, measure again: each Vitest line of a `coverage-shard` job log names a file and its duration. The shard refuses unless every file of its part reached a terminal result. It writes a Vitest blob report, with its results and coverage map, to `coverage-shards/blob-<k>-<N>.json`. A shard applies no threshold.
 
@@ -51,11 +51,21 @@ The merge refuses unless `coverage-shards/` holds exactly the reports of shards 
 
 ## Coverage evidence from CI
 
-A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI already runs it for every change that is not docs-only. So touched-line evidence and ratchet raises read the CI report of the exact head instead of a local full run (#1297). In `.github/workflows/ci.yml`, the four `coverage-shard` jobs and the `coverage-threshold` job check out the exact head (on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept for one day. `coverage-threshold` fails unless every shard succeeded, merges the four reports, records `git rev-parse HEAD` in `coverage/measured-commit.txt`, and uploads it with `coverage/clover.xml` and `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. Only a successful merge and threshold check with a matching commit, a summary with positive line totals and a Clover report containing file records can publish this 14-day artifact.
+A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI already runs it for every change that is not docs-only. So the touched-line gate and ratchet raises read the CI report of the exact head instead of a local full run (#1297). In `.github/workflows/ci.yml`, the six `coverage-shard` jobs and the `coverage-threshold` job check out the exact head (on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept for one day. `coverage-threshold` fails unless every shard succeeded, merges the six reports, records `git rev-parse HEAD` in `coverage/measured-commit.txt`, and uploads it with `coverage/coverage-final.json`, `coverage/clover.xml` and `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. Only a successful merge, threshold check and touched-line gate with a matching commit, a summary with positive line totals and a Clover report containing file records can publish this 14-day artifact.
 
 If the job fails, look for `diagnostics-coverage-<head SHA>-<attempt>` (kept for seven days). Its `coverage-failure.txt` lists the requested commit, plan and shard results, and a link to that attempt’s logs. It does not claim the commit was measured. A failed rerun does not replace a previous report.
 
-A rerun of `coverage-threshold` can replace the report for the same head while all four shard artifacts are available. If a shard failed, use **Re-run failed jobs** while the already successful shards still have their artifacts. GitHub also reruns the dependent merge job. If a required shard artifact expired, use **Re-run all jobs** on the original CI run. This regenerates all four shard artifacts and the merged report for the original head SHA. GitHub permits a rerun only in the 30 days after the original run. After that, push a new head to get a report.
+A rerun of `coverage-threshold` can replace the report for the same head while all six shard artifacts are available. If a shard failed, use **Re-run failed jobs** while the already successful shards still have their artifacts. GitHub also reruns the dependent merge job. If a required shard artifact expired, use **Re-run all jobs** on the original CI run. This regenerates all six shard artifacts and the merged report for the original head SHA. GitHub permits a rerun only in the 30 days after the original run. After that, push a new head to get a report.
+
+### Touched-line gate
+
+On a pull request and in a merge-queue run, `coverage-threshold` runs `scripts/coverage-evidence/CheckTouchedLineCoverage.ts` on the report that it merged (#1644). The gate maps `git diff -U0` from the merge base to the head onto `coverage-final.json`, writes the table to the job summary, and fails when an added or changed executable line or branch has no coverage. The diff starts at the merge base of the head and the current tip of the base branch, so commits of `main` that the head merged do not count as its change. A merge-queue entry starts at the commit it was built on. A push to `main` or a tag has no gate, because its lines passed it before the merge.
+
+The report holds `src/**/*.ts` without `src/ports/**/*.ts` and `src/**/*.d.ts`. The table lists every other touched file by path, and the gate does not check those files. A failed gate uploads no `coverage-<head SHA>` artifact; its table in the job summary names the uncovered lines.
+
+The gate reads the statement and branch ranges of the Istanbul report, not the lines of the Clover report: Clover has no entry for a line on which no statement starts, so it cannot show a changed ternary arm, a `??` or `&&` operand, or a property of a returned object. For each code token of a changed line, the innermost statement decides whether the line ran. A token also counts the branch arm that it is in, or every arm when it is in the test of the branch. A change of only comments, types or punctuation needs no coverage. V8 counts a default argument as run when its function ran, so the gate cannot show one that no test uses. `test/unit/scripts/coverage-evidence/CoveredLine.test.ts` holds each case with a real report.
+
+### Host commands
 
 ```bash
 git fetch origin <base branch> pull/<N>/head
@@ -67,9 +77,9 @@ _Listing 2. The two host commands that read the CI coverage artifact, after a fe
 
 `--pr` is optional for both commands. With it, the head must be the pull request's current head. `coverage:touched` needs the head commit and the diff base in the local repository. With `--pr`, the diff base is the base commit that GitHub reports for the pull request (`baseRefOid`), so a stale local base branch does not change the table. Without `--pr`, the diff base is the local `origin/main`: run `git fetch origin main` first, because a stale `origin/main` can add files to the table.
 
-`coverage:touched` downloads the artifact of exactly that head, maps `git diff -U0` from the merge base of the head and the diff base onto `clover.xml`, and prints a Markdown table: touched executable lines, covered lines, uncovered line ranges and touched branches for each file in the report, then the touched files outside the report.
+`coverage:touched` downloads the artifact of exactly that head, maps `git diff -U0` from the merge base of the head and the diff base onto `coverage-final.json`, and prints a Markdown table: touched executable lines, covered lines, uncovered line ranges and touched branches for each file in the report, then the touched files outside the report.
 
-`coverage:ratchet-from-ci` raises the line threshold from the artifact's `coverage-summary.json` with the rule above. It refuses unless the checkout is at that head and `vitest.config.ts` has no local changes. Raising the ratchet is optional. The pull request author runs the command on the pull request branch when they want to keep a coverage gain, after `coverage-threshold` succeeded on the head, and commits the changed `vitest.config.ts` as a new commit. That commit is a new head: CI runs again, and the touched-line table in the pull request body must come from the artifact of the new head.
+`coverage:ratchet-from-ci` raises the line threshold from the artifact's `coverage-summary.json` with the rule above. It refuses unless the checkout is at that head and `vitest.config.ts` has no local changes. Raising the ratchet is optional. The pull request author runs the command on the pull request branch when they want to keep a coverage gain, after `coverage-threshold` succeeded on the head, and commits the changed `vitest.config.ts` as a new commit. That commit is a new head: CI runs again.
 
 Both commands select the newest unexpired artifact named for the head, check it, and then download that artifact by its ID. They refuse, and never fall back to another head's report, in the cases of Table 1.
 

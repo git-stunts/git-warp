@@ -6,26 +6,21 @@ import runTouchedLineCoverage from '../../../../scripts/coverage-evidence/Touche
 import ArtifactHostDouble, { PULL_REQUEST_BASE } from './ArtifactHostDouble.ts';
 import FakeCommandRunner from './FakeCommandRunner.ts';
 import OutputDouble from './OutputDouble.ts';
+import reportJson from './reportJson.ts';
 
 // Oracle: git-stunts/git-warp#1297 and review finding F-9. `npm run coverage:touched` exits 0
 // after it prints the table of the exact head, and 1 with a message after any refusal.
 
 const HEAD = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
-const CLOVER = `<?xml version="1.0" encoding="UTF-8"?>
-<coverage generated="1" clover="3.2.0"><project timestamp="1" name="All files">
-  <file name="Value.ts" path="/app/src/domain/Value.ts">
-    <line num="1" count="1" type="stmt"/>
-    <line num="2" count="0" type="stmt"/>
-  </file>
-</project></coverage>`;
+const REPORT = reportJson({ '/app/src/domain/Value.ts': { statements: [[1, 0, null, 1], [2, 0, null, 0]] } });
 const DIFF = ['diff --git a/src/domain/Value.ts b/src/domain/Value.ts', '--- a/src/domain/Value.ts', '+++ b/src/domain/Value.ts',
   '@@ -0,0 +1,2 @@', '+one', '+two', ''].join('\n');
 
 function git(line: string): string {
   if (line.startsWith('git ls-tree')) return 'src/domain/Value.ts\0';
   if (line.startsWith('git merge-base')) return `${BASE}\n`;
-  return DIFF;
+  return line.startsWith('git cat-file') ? 'one\ntwo\n' : DIFF;
 }
 
 function run(argv: readonly string[], files: ReadonlyMap<string, string>) {
@@ -37,7 +32,7 @@ function run(argv: readonly string[], files: ReadonlyMap<string, string>) {
   return { host, output, errors, commands, code: runTouchedLineCoverage(argv, { host, repository, output, errors }) };
 }
 
-const ARTIFACT = new Map([['clover.xml', CLOVER], ['measured-commit.txt', `${HEAD}\n`]]);
+const ARTIFACT = new Map([['coverage-final.json', REPORT], ['measured-commit.txt', `${HEAD}\n`]]);
 
 describe('runTouchedLineCoverage', () => {
   it('prints the touched-line table of the exact head and exits 0', async () => {
@@ -63,18 +58,18 @@ describe('runTouchedLineCoverage', () => {
   });
 
   it('exits 1 with the refusal when the artifact measured another commit', async () => {
-    const { output, errors, code } = run(['--head', HEAD], new Map([['clover.xml', CLOVER], ['measured-commit.txt', BASE]]));
+    const { output, errors, code } = run(['--head', HEAD], new Map([['coverage-final.json', REPORT], ['measured-commit.txt', BASE]]));
 
     expect(await code).toBe(1);
     expect(errors.text).toBe(`coverage-touched: coverage artifact coverage-${HEAD} measured commit ${BASE}, not ${HEAD}\n`);
     expect(output.text).toBe('');
   });
 
-  it('exits 1 when the artifact has no clover report', async () => {
+  it('exits 1 when the artifact has no range report', async () => {
     const { errors, code } = run(['--head', HEAD], new Map([['measured-commit.txt', HEAD]]));
 
     expect(await code).toBe(1);
-    expect(errors.text).toBe(`coverage-touched: artifact coverage-${HEAD} has no clover.xml\n`);
+    expect(errors.text).toBe(`coverage-touched: artifact coverage-${HEAD} has no coverage-final.json\n`);
   });
 
   it('exits 1 with the usage for invalid arguments', async () => {
