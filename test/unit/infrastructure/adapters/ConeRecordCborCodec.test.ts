@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { LWWRegister } from '../../../../src/domain/crdt/LWW.ts';
 import GraphOrdinal from '../../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock from '../../../../src/domain/retained/OrdinalBitmapBlock.ts';
@@ -17,6 +17,7 @@ import ConeFrontierCborCodec from '../../../../src/infrastructure/adapters/ConeF
 import ConeRecordCborCodec from '../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 import { Dot } from '../../../../src/domain/crdt/Dot.ts';
+import MintId from '../../../../src/domain/crdt/MintId.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import { recordedEntityAdmission } from '../../../../src/domain/entity/RecordedEntityAdmission.ts';
 import ConeAdmissionRecord from '../../../../src/domain/services/cone/ConeAdmissionRecord.ts';
@@ -86,6 +87,44 @@ describe('ConeFrontierCborCodec', () => {
 
   it('refuses bytes that are not a frontier', () => {
     expect(() => frontiers.decode(cbor.encode({ kind: 'other' }))).toThrow('Stored cone frontier does not decode');
+  });
+
+  it('keeps what the codec said about bytes it cannot decode as the cause', () => {
+    const malformed = new Error('Unexpected end of CBOR data');
+    const failing = new CborCodec();
+    vi.spyOn(failing, 'decode').mockImplementation(() => { throw malformed; });
+
+    expect(() => new ConeFrontierCborCodec(failing).decode(new Uint8Array([1]))).toThrowError(
+      expect.objectContaining({ name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', cause: malformed }),
+    );
+  });
+
+  it.each([
+    ['a sha that is not a commit id', ['w1', 'nope', 1]],
+    ['a negative lamport', ['w1', SHA, -1]],
+    ['a fractional lamport', ['w1', SHA, 1.5]],
+  ])('refuses a stored position with %s as corrupt, with its own refusal as the cause', (_damage, writer) => {
+    expect(() => frontiers.decode(cbor.encode({ kind: 'cone-frontier', writers: [writer] }))).toThrowError(expect.objectContaining({
+      name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', cause: expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }),
+    }));
+  });
+
+  it('refuses the same values from a caller as invalid, not as a corrupt store', () => {
+    for (const build of [() => new ConeWriterPosition('nope', 1), () => new ConeWriterPosition(SHA, -1), () => new ConeWriterPosition(SHA, 1.5)]) {
+      expect(build).toThrowError(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+    }
+  });
+
+  it('keeps a defect in the check of a decoded frontier as it is', () => {
+    const defect = new TypeError('a defect');
+    const spelling = vi.spyOn(MintId, 'isSpelling').mockReturnValue(true);
+    const check = vi.spyOn(MintId, 'decode').mockImplementation(() => { throw defect; });
+    try {
+      expect(() => frontiers.decode(cbor.encode({ kind: 'cone-frontier', writers: [['w1', SHA, 1]] }))).toThrow(defect);
+    } finally {
+      check.mockRestore();
+      spelling.mockRestore();
+    }
   });
 
   it.each([

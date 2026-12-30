@@ -7,6 +7,8 @@ import { RetentionStoreOpenError, WarpWriteGrant, WriteHistoryCorruptError, Writ
 import OperationPolicyExhaustedError from '../../../src/domain/errors/OperationPolicyExhaustedError.ts';
 import WriteAttemptJournalUnavailableError from '../../../src/domain/errors/WriteAttemptJournalUnavailableError.ts';
 import { buildAllocationFloorRef, buildCheckpointRef, buildWriterRef, buildWritersPrefix } from '../../../src/domain/utils/RefLayout.ts';
+import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
+import codec from '../../../src/infrastructure/codecs/CborCodec.ts';
 import GitTimelineHistoryAdapter from '../../../src/infrastructure/adapters/GitTimelineHistoryAdapter.ts';
 import GitWriteAttemptJournalAdapter from '../../../src/infrastructure/adapters/GitWriteAttemptJournalAdapter.ts';
 import { GRAPH, TestAccess, attemptRefs, checkpointed, disposeWarpFixtures, git, materialized, open, repository, retained, tip, unpublished } from '../../helpers/WarpWriteFixture.ts';
@@ -185,6 +187,26 @@ describe('execute() rejections from a real fault in the repository (#1111)', () 
     expect(tip(path, 'alice')).toBe(history);
     expect(git(path, ['rev-parse', floor])).toBe(damaged);
     retained(await warp.as('bob').execute(intent.node.add({ subject: 'y' })));
+  });
+
+  it('does not call a stored cone frontier with an invalid commit corrupt patch history, and writes again without that cone head', async () => {
+    const path = await seeded();
+    const head = buildConeHeadRef(GRAPH);
+    const record = join(path, 'frontier.bin');
+    writeFileSync(record, codec.encode({ kind: 'cone-frontier', writers: [['alice', 'nope', 1]] }));
+    git(path, ['read-tree', `${head}^{tree}`]);
+    git(path, ['update-index', '--add', '--cacheinfo', `100644,${git(path, ['hash-object', '-w', record])},frontier`]);
+    git(path, ['update-ref', head, git(path, ['write-tree'])]);
+
+    const rejection = await rejectionOf(await open(path));
+
+    expect(rejection).toMatchObject({ name: 'ConeRecordError', code: 'E_CONE_RECORD_CORRUPT', cause: { code: 'E_CONE_RECORD_INVALID' } });
+    expect(tip(path, 'bob')).toBeNull();
+
+    // The operations guide gives this repair.
+    git(path, ['update-ref', '-d', head]);
+    retained(await (await open(path)).as('bob').execute(intent.node.add({ subject: 'y' })));
+    expect((await materialized(path)).nodes).toEqual(['x', 'y']);
   });
 
   it.each([
