@@ -11,14 +11,20 @@ import type { MutablePatchDiff } from '../PatchDiff.ts';
 import type { SnapshotBeforeOp } from './SnapshotBeforeOp.ts';
 import type { PropValue } from '../PropValue.ts';
 
-/** LWW property mutation — sets or updates a prop register. */
+/** What one property set writes: its value and its previous-version link (#1334), `undefined` when it records none. */
+export type PropertyWrite = {
+  readonly value: unknown; // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+  readonly previous: readonly EventId[] | undefined;
+};
+
+/** LWW property mutation — sets or updates a prop register, which keeps the link of the write. */
 export function mutateProp(
   state: WarpState,
   propKey: string,
   eventId: EventId,
-  value: unknown, // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
+  write: PropertyWrite,
 ): void {
-  state.mutatePropLWW(propKey, eventId, value as PropValue);
+  state.mutatePropLWW(propKey, eventId, write.value as PropValue, write.previous);
 }
 
 /** Pre-op snapshot for a property register. */

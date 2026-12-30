@@ -184,6 +184,15 @@ describe('ConeSelectionPager over edges: it selects each present edge once (#816
     expect((await page(pagerOf(fixture, { label: LABEL, properties: ['since', 'kind'] }))).ids).toEqual([]);
   });
 
+  it.each([{ content: true }, { properties: ['_content'] }])('reads past an add whose key bit is of an edge with another label (#1022): %o', async (criteria) => {
+    // The label bit at the add is of `links`, and the content bits are of `cites`.
+    const history = [nodeAdd('hub', 'w1', 1), link('hub', 'w1', 3, 'cites'), link('hub', 'w1', 3)];
+    const fixture = await folded(['w1', ...history, set('hub', '_content', 'cites')]);
+    expect(await page(pagerOf(fixture, { label: LABEL, ...criteria }))).toEqual({ ids: [], end: CompleteCoverage.INSTANCE });
+    expect((await page(pagerOf(fixture, { label: 'cites', ...criteria }))).ids).toEqual(['cites:hub']);
+    expect((await page(pagerOf(fixture, criteria))).ids).toEqual(['cites:hub']);
+  });
+
   it('selects a self-loop, and one edge for each label', async () => {
     const fixture = await folded(['w1', nodeAdd('hub', 'w1', 1), link('hub', 'w1', 2), link('hub', 'w1', 3, 'cites'), set('hub', 'since'), set('hub', 'since', 'cites')]);
     expect((await page(pagerOf(fixture, { properties: ['since'] }))).ids).toEqual(['links:hub', 'cites:hub']);

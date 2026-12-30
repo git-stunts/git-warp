@@ -89,12 +89,12 @@ export default class EdgeSelectionPlan extends SelectionPlan<OpticEdgeReading> {
 
   /**
    * An edge that is not selected, decided without its record. One with another label shares an
-   * add with a member (#1022) and has no bit. For one that lost a node, nothing says which
-   * bits it has.
+   * add with a member (#1022): it has no bit in the label index, but it can have the key and
+   * content bits at that add. For one that lost a node, nothing says which bits it has.
    */
   #unread(edgeKey: string): EdgeDecision {
-    const carriers = this.#label?.selects(edgeKey) === false ? new Map<string, ReadonlySet<string>>() : null;
-    return new SelectionDecision({ id: edgeKey, adds: 1, carriers, emission: null });
+    const unchecked = this.#label?.selects(edgeKey) === false ? this.#presence : this.indexes;
+    return new SelectionDecision({ id: edgeKey, adds: 1, carriers: new Map(unchecked.map((index) => [index.toString(), null])), emission: null });
   }
 }
 

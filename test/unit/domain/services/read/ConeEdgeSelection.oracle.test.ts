@@ -27,6 +27,7 @@ import { edgeVisible } from '../../../../../src/domain/services/state/StateSeria
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
 import coneBasisFixture from '../../../../helpers/coneBasisFixture.ts';
 import ConeHistoryGenerator, { interleave, type ConeHistoryShape } from '../../../../helpers/ConeHistoryGenerator.ts';
+import elementsWithSharedAdds from '../../../../helpers/elementsWithSharedAdds.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 import { edgeReadingOf } from '../../../../helpers/opticAnswers.ts';
@@ -35,7 +36,8 @@ import { createRng } from '../../../../helpers/seededRng.ts';
 /**
  * #816 S4: at every root of a generated history, each edge selection gives the edges of a full
  * reduction that meet it, each with the reading of its own edge question, at each page size and
- * in the same order for each fold order. The store refuses the records of other edges.
+ * in the same order for each fold order. The store refuses the records of other edges, except
+ * the ones that share an add with another edge.
  */
 const SEED = 1_816;
 const HISTORIES = 5;
@@ -48,6 +50,7 @@ const SHAPES: ReadonlyArray<{ readonly name: string; readonly shape: ConeHistory
   { name: 'wide concurrent', shape: { writers: 5, patches: 80, nodes: 3, maxOps: 4, syncChance: 0.2, presence: true }, deadFirst: 0 },
   { name: 'across a block bound', shape: { writers: 3, patches: 60, nodes: 2, maxOps: 4, syncChance: 0.5, presence: true, counterBase: 1_024 - 6 }, deadFirst: 5 },
   { name: 'across a chunk bound', shape: { writers: 3, patches: 60, nodes: 2, maxOps: 4, syncChance: 0.5, presence: true, counterBase: 65_536 - 6 }, deadFirst: 5 },
+  { name: 'shared adds', shape: { writers: 3, patches: 60, nodes: 2, maxOps: 4, syncChance: 0.5, presence: true, sharedAdds: true }, deadFirst: 0 },
 ];
 
 /** Each label or none, with every conjunction of the generated keys and content; and a key and a label that no edge has. */
@@ -128,7 +131,7 @@ async function exact(lane: Lane, edgeKeys: readonly string[]): Promise<ReadonlyM
   })));
 }
 
-type Tally = { edges: number; paged: number; deadFirst: number };
+type Tally = { edges: number; paged: number; deadFirst: number; shared: number };
 
 /** True when the first representative of a present edge is a removed add: a walk over live adds would miss the edge there. */
 function deadFirst(record: ConeEdgeRecord): boolean {
@@ -143,15 +146,17 @@ async function checkRoot(at: { readonly store: InMemoryConeRecordStore; readonly
   const answers = await exact(laneOf(store, root), edgeKeys);
   expect(edgeKeys.filter((edgeKey) => answers.get(edgeKey)?.present === true).sort()).toEqual([...reference.present].sort());
   const edges = new Map(store.allRecords(root).flatMap((record) => (record instanceof ConeEdgeRecord ? [[record.edgeKey, record] as const] : [])));
+  const sharing = elementsWithSharedAdds(store.allRecords(root));
+  tally.shared += sharing.length;
   const nodeAlive = (nodeId: string): boolean => state.nodeAlive.contains(nodeId);
   const orders: string[][] = [];
   for (const selection of SELECTIONS) {
     const matching = reference.select(selection);
     // Nothing indexes the removal of an edge, so a selection by label alone also opens the removed edges with that label.
     const labelOnly = selection.properties.length === 0 && !selection.content;
-    const permitted = new Set([
+    const permitted = new Set([...sharing, ...[
       ...matching, ...(labelOnly ? [...edges.values()].filter((edge) => edge.label === selection.label && nodeAlive(edge.from) && nodeAlive(edge.to)).map((edge) => edge.edgeKey) : []),
-    ].map((edgeKey) => ConeRecordKey.forEdge(edgeKey).toString()));
+    ].map((edgeKey) => ConeRecordKey.forEdge(edgeKey).toString())]);
     const lane = laneOf(only(store, (edge) => permitted.has(edge)), root);
     const [first = [], ...rest] = await Promise.all(PAGE_SIZES.map(async (size) => await selected(lane, selection, size)));
     const name = `${String(selection.label)} ${selection.properties.join('+')}${selection.content ? '+content' : ''}`;
@@ -184,7 +189,7 @@ async function foldChecked(order: readonly PatchEntry[], edgeKeys: readonly stri
 
 describe('edge selection oracle (#816 S4): a paged selection equals the filter of a full reduction', () => {
   it.each(SHAPES)('for every label, conjunction, page size and fold order: $name', async ({ shape, deadFirst: least }) => {
-    const tally: Tally = { edges: 0, paged: 0, deadFirst: 0 };
+    const tally: Tally = { edges: 0, paged: 0, deadFirst: 0, shared: 0 };
     for (let run = 0; run < HISTORIES; run += 1) {
       const { chains, edgeKeys } = new ConeHistoryGenerator(SEED + run, shape).generate();
       const rng = createRng((SEED + run) ^ 0x816);
@@ -194,5 +199,6 @@ describe('edge selection oracle (#816 S4): a paged selection equals the filter o
     expect(tally.edges).toBeGreaterThan(100);
     expect(tally.paged).toBeGreaterThan(20);
     expect(tally.deadFirst).toBeGreaterThanOrEqual(least);
+    expect(tally.shared > 100).toBe(shape.sharedAdds === true);
   }, 120_000);
 });

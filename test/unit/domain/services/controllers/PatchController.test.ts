@@ -589,6 +589,33 @@ describe('PatchController', () => {
       expect(auditService.commit).toHaveBeenCalledWith(receipt);
     });
 
+    it.each([
+      ['the patch cannot be applied', () => { applyWithReceiptMock.mockImplementationOnce(() => { throw new QueryError('refused', { code: 'E_REFUSED' }); }); }],
+      ['the state cannot be installed', () => {
+        applyWithReceiptMock.mockReturnValue({ receipt: {} });
+        host['_setMaterializedState'] = vi.fn().mockRejectedValue(new QueryError('refused', { code: 'E_REFUSED' }));
+      }],
+    ])('marks the state stale, skips the audit and reports the failure when %s', async (_name, fail) => {
+      const auditService = { commit: vi.fn() };
+      host['_auditService'] = auditService;
+      host['_auditSkipCount'] = 0;
+      host['_cachedState'] = createStateWithNode('n1');
+      host['_stateDirty'] = false;
+      host['_cachedViewHash'] = 'hash';
+      host['_cachedFrontier'] = new Map([['alice', 'sha-0']]);
+      host['_lastFrontier'] = new Map([['alice', 'sha-0']]);
+      fail();
+
+      await expect(ctrl._onPatchCommitted('alice', { patch: committedPatch(1), sha: 'sha-1' })).rejects.toMatchObject({ code: 'E_REFUSED' });
+
+      expect(host['_stateDirty']).toBe(true);
+      expect(host['_cachedViewHash']).toBeNull();
+      expect(host['_cachedFrontier']).toEqual(new Map([['alice', 'sha-0']]));
+      expect(host['_lastFrontier']).toEqual(new Map([['alice', 'sha-0']]));
+      expect(host['_auditSkipCount']).toBe(1);
+      expect(auditService.commit).not.toHaveBeenCalled();
+    });
+
     it('swallows audit commit errors (data already persisted)', async () => {
       const state = createStateWithNode('n1');
       host['_cachedState'] = state;

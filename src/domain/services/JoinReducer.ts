@@ -37,6 +37,7 @@ import WarpState from './state/WarpState.ts';
 import OpSuperseded from '../types/ops/OpSuperseded.ts';
 import OpValidator from './OpValidator.ts';
 import ReceiptBuilder from './ReceiptBuilder.ts';
+import { reportPreviousEvents } from './ReceiptPreviousEvents.ts';
 import Op from '../types/ops/Op.ts';
 import type { OpLike } from './OpLike.ts'; // nosemgrep: ts-no-like-types -- 0025C
 import ReferenceAdmissionPolicy from './ReferenceAdmissionPolicy.ts';
@@ -280,7 +281,7 @@ export function applyWithReceipt(
     if (outcome instanceof OpSuperseded && outcome.reason.length > 0) {
       entry.reason = outcome.reason;
     }
-    opResults.push(entry);
+    opResults.push(reportPreviousEvents(entry, canonOp, outcome));
   }
 
   state.foldPatch(patch);

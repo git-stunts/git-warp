@@ -117,6 +117,19 @@ describe('BoundedLiveMaterialization', () => {
     expect((await bounded(OPEN_ADMISSION))?.patchCount).toBe(1);
   });
 
+  it('marks a root that owns a child also when later patches own none (#1657)', async () => {
+    const attach = written(writer('writer', WarpState.empty()).addNode('node').attachReference(node('node'), SLOT_NAME, owned('team/child')));
+    const plain = written(writer('other', WarpState.empty()).addNode('later'));
+    const marks: Array<boolean | undefined> = [];
+    for (const chain of [[attach, plain], [plain, attach], [plain]]) {
+      const deps = createDeps(new InMemoryMaterializationStore());
+      vi.spyOn(deps.patches, 'loadPatchChain').mockResolvedValue(chain);
+      const bounded = await retainBoundedLiveMaterialization({ deps: { ...deps, admission: OPEN_ADMISSION }, coordinate });
+      marks.push(bounded?.materialization.holdsOwnedFacts);
+    }
+    expect(marks).toEqual([true, true, false]);
+  });
+
   it('releases a partial acquisition before using an exact whole-state snapshot', async () => {
     const materializations = new InMemoryMaterializationStore();
     const deps = createDeps(materializations);

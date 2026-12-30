@@ -63,6 +63,7 @@ function materialization(
     }),
     roots: rootsWithReplayBasis(replayBasis),
     stateHash,
+    holdsOwnedFacts: false,
     retention: new StorageRetentionWitness({
       handle: bundle,
       policy: 'evictable',

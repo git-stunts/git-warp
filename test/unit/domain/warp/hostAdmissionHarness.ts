@@ -18,6 +18,7 @@ import { node, OPEN_GATE, SLOT_NAME } from '../graph/reference/referenceAttachHa
 
 const GRAPH = 'host-admission';
 const ALICE = 'user:alice';
+const BOB = 'user:bob';
 const OWNER_WRITER = 'mallory';
 
 /** A stored history: `seed` adds alice, then `mallory` attaches an owned reference to alice. */
@@ -109,3 +110,65 @@ export const DERIVED_HOSTS: Readonly<Record<string, (host: RuntimeHost, history:
     return fork;
   },
 };
+
+const STRAND = 'writes';
+
+/** One patch that adds `bob` and attaches an owned reference to alice. */
+function addBobAndAttach(patch: OwnedWrite): void {
+  patch.addNode(BOB);
+  patch.attachReference(node(ALICE), SLOT_NAME, owned('team/child'));
+}
+
+type OwnedWrite = Pick<PatchBuilder, 'addNode' | 'attachReference'>;
+type HostWrite = (host: RuntimeHost) => Promise<object | string>;
+
+/** Every way a host publishes, or stores for a later tick, a patch that a caller builds. */
+export const HOST_WRITES: Readonly<Record<string, HostWrite>> = {
+  'host.patch': async (host) => await host.patch(addBobAndAttach),
+  'host.createPatch': async (host) => {
+    const patch = await host.createPatch();
+    addBobAndAttach(patch);
+    return await patch.commit();
+  },
+  'host.writer': async (host) => {
+    const session = await (await host.writer('bob-writer')).beginPatch();
+    // A session has no attach method yet, so the attach goes to the builder that it holds.
+    const builder: unknown = Reflect.get(session, '_builder');
+    assert(builder instanceof PatchBuilder);
+    addBobAndAttach(builder);
+    return await session.commit();
+  },
+  'host.patchStrand': async (host) => await host.patchStrand(STRAND, addBobAndAttach),
+  'host.queueStrandIntent': async (host) => await host.queueStrandIntent(STRAND, addBobAndAttach),
+};
+
+/** A graph with alice, a strand, and a clean cached state in the host that `referenceAdmission` opens. */
+export async function writableHost(referenceAdmission?: ReferenceAdmissionPolicy): Promise<{ readonly host: RuntimeHost; readonly persistence: InMemoryGraphAdapter }> {
+  const persistence = new InMemoryGraphAdapter();
+  const host = await openHost(persistence, referenceAdmission);
+  await host.patch((patch) => { patch.addNode(ALICE); });
+  await host.createStrand({ strandId: STRAND });
+  await host.materialize();
+  return { host, persistence };
+}
+
+/**
+ * Every published ref of the store with its target; a refused write leaves it
+ * as it was. A writer reserves its dot counters when it begins, before it
+ * knows the patch, so the allocation refs are not a publication.
+ */
+export async function storedRefs(persistence: InMemoryGraphAdapter): Promise<ReadonlyArray<readonly [string, string | null]>> {
+  const refs = (await persistence.listRefs('refs/')).filter((ref) => !ref.includes('/allocation/'));
+  return await Promise.all(refs.map(async (ref) => [ref, await persistence.readRef(ref)] as const));
+}
+
+/** Queues an intent without a reference and one with an owned attach, on nodes that do not overlap, so one tick takes both. */
+export async function queueTwoIntents(host: RuntimeHost): Promise<void> {
+  await host.queueStrandIntent(STRAND, (patch) => { patch.addNode('carol'); });
+  await host.queueStrandIntent(STRAND, addBobAndAttach);
+}
+
+export async function tick(host: RuntimeHost): Promise<number> {
+  await host.tickStrand(STRAND);
+  return (await host._strandController._materializeStrandRead(STRAND)).state.references.facts().size;
+}

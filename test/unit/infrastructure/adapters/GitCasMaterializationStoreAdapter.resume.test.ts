@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoot from '../../../../src/domain/materialization/MaterializationRoot.ts';
 import MaterializationRoots from '../../../../src/domain/materialization/MaterializationRoots.ts';
 import { createEmptyState } from '../../../../src/domain/services/JoinReducer.ts';
@@ -86,6 +87,7 @@ describe('GitCasMaterializationStoreAdapter retained resume', () => {
       coordinate: exactCoordinate(),
       roots: rootsWithoutReplayBasis(await createRoots(harness.cas)),
       stateHash: null,
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
 
     const acquisition = await harness.adapter.acquireBestCompatiblePredecessor(

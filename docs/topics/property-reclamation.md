@@ -51,12 +51,12 @@ The same equivalence must hold after subsequent valid operations. Property sweep
 | Artifact | Current interpretation marker |
 | --- | --- |
 | Full state | `full-v7` |
-| Materialization/cache descriptor | schema 7 |
+| Materialization/cache descriptor | schema 8 |
 | Lifecycle shard and receipt | schema 3 (schema 2 still read) |
 | Public read receipt `reducerVersion` | `observed-remove/node-lww-clear` |
 | Bounded read identity `reducerVersion` | `checkpoint-tail-locator/observed-remove/node-lww-clear` |
 
-Older cache descriptors miss. Older checkpoint descriptors require replay from immutable patches; rebuild indexed checkpoints afterward. Direct decoding of intermediate `full-v6` states is refused. Legacy `full-v5` decoding remains available for legacy tooling, but does not reconstruct missing lifecycle evidence and is not a substitute for replay under the new interpretation.
+Older cache descriptors miss. An older checkpoint descriptor refuses with `E_DERIVED_BASIS_REBUILD_REQUIRED` until `git warp repair` replays the immutable patches and rebuilds the indexed checkpoint. Direct decoding of intermediate `full-v6` states is refused. Legacy `full-v5` decoding remains available for legacy tooling, but does not reconstruct missing lifecycle evidence and is not a substitute for replay under the new interpretation.
 
 Upgrade all writers and readers together before resuming shared operation. There is no mixed-interpreter agreement guarantee or automatic fencing of an old client replaying old patches. A cache/schema bump cannot impose new semantics on that client. Do not backport this visibility change as a maintenance GC patch.
 

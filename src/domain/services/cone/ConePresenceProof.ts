@@ -16,9 +16,11 @@ import type { ConeDirectoryProof } from './ConeSelectionDirectory.ts';
  *
  * An element with a register and an add-dot had a block of each index it
  * retained at that add-dot, and the shared directory of its OR-Set marked
- * the position. Every node and edge record that the fold read for the patch
- * counts, also one that the patch does not change. It reads nothing itself,
- * so it proves nothing about the elements that the patch does not name.
+ * the position. The record of each node and edge that the patch names counts,
+ * also when the patch does not change it. The co-owners of a legacy shared
+ * dot, which the fold reads to clear a member, do not count. It reads nothing
+ * itself, so it proves nothing about the elements that the patch does not
+ * name; a check of the whole plane finds such damage (#1660).
  */
 export default class ConePresenceProof {
   /** The elements that had a register and an add-dot at a position, by position. */

@@ -37,6 +37,8 @@ import {
   isEntityCapturePayloadRecord,
   type EntityCapturePayload,
 } from '../types/EntityCapturePayload.ts';
+import type ConeWriteBasis from './cone/ConeWriteBasis.ts';
+import type { EventId } from '../utils/EventId.ts';
 import type { WarpState } from './JoinReducer.ts';
 import { requirePatchPropertyValue } from './PatchBuilderContent.ts';
 import { assertNoReservedBytes } from './PatchBuilderValidation.ts';
@@ -46,6 +48,8 @@ import { hexEncode, textEncode } from '../utils/bytes.ts';
 export type EntityCaptureScope = {
   readonly added: ReadonlySet<string>;
   readonly state: WarpState | null;
+  /** The basis that the write captured, which holds the versions a payload property follows (#1334). */
+  readonly basis?: ConeWriteBasis | null;
 };
 
 /**
@@ -102,7 +106,7 @@ export function planEntityCapturePayload(
   assertNoReservedBytes(nodeId, 'nodeId');
   const entries = requirePayloadEntries(nodeId, properties);
   assertEntityAbsent(nodeId, scope);
-  return entries.map(([key, value]) => entityProperty(nodeId, key, value));
+  return entries.map(([key, value]) => entityProperty({ nodeId, key, previous: scope.basis?.nodePropertyPrevious(nodeId, key) }, value));
 }
 
 function requirePayloadEntries(
@@ -161,12 +165,18 @@ function assertEntityAbsent(nodeId: string, scope: EntityCaptureScope): void {
   });
 }
 
-function entityProperty(nodeId: string, key: string, value: PropValue): NodePropSet {
+type EntityPropertyTarget = {
+  readonly nodeId: string;
+  readonly key: string;
+  readonly previous: readonly EventId[] | undefined;
+};
+
+function entityProperty({ nodeId, key, previous }: EntityPropertyTarget, value: PropValue): NodePropSet {
   assertNoReservedBytes(key, 'key');
   const intent = NodePropertyWriteIntent.fromLegacyProperty(
     nodeId,
     key,
     requirePatchPropertyValue(value)
   );
-  return new NodePropSet(nodeId, intent.propertyKey(), intent.propertyValue());
+  return new NodePropSet({ node: nodeId, key: intent.propertyKey(), value: intent.propertyValue(), previous });
 }

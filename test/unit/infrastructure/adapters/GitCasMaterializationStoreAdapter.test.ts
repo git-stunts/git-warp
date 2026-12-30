@@ -2,6 +2,7 @@ import { DERIVED_BASIS_ADMISSION_EPOCH } from '../../../../src/domain/services/s
 import { describe, expect, it } from 'vitest';
 import type { CacheStoreResult } from '@git-stunts/git-cas';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import type MaterializationHandle from '../../../../src/domain/materialization/MaterializationHandle.ts';
 import MaterializationRoot from '../../../../src/domain/materialization/MaterializationRoot.ts';
 import MaterializationRoots from '../../../../src/domain/materialization/MaterializationRoots.ts';
@@ -38,6 +39,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate,
       roots,
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     const acquisition = await harness.adapter.acquireExact(new MaterializationCoordinate({
       frontier: new Map([
@@ -72,7 +74,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
     expect(members.map(([path]) => path)).toEqual(['meta/descriptor', ...ROOT_PATHS]);
     const cacheKeys = harness.cas.readCacheKeys(CACHE_NAMESPACE);
     expect(cacheKeys).toHaveLength(1);
-    expect(cacheKeys[0]).toMatch(/^v7:[0-9a-f]{64}:[0-9a-f]{64}$/u);
+    expect(cacheKeys[0]).toMatch(/^v8:[0-9a-f]{64}:[0-9a-f]{64}$/u);
     expect(cacheKeys[0]?.length).toBeLessThan(1024);
     expect(harness.cas.readActiveCacheAcquisitionCount()).toBe(1);
     await acquisition?.release();
@@ -98,8 +100,8 @@ describe('GitCasMaterializationStoreAdapter', () => {
       ceiling: 13,
     });
     const roots = await createRoots(harness.cas);
-    await harness.adapter.retain({ coordinate: firstCoordinate, roots, stateHash: 'first' });
-    await harness.adapter.retain({ coordinate: secondCoordinate, roots, stateHash: 'second' });
+    await harness.adapter.retain({ coordinate: firstCoordinate, roots, stateHash: 'first', ownedReferences: MaterializationOwnedReferenceMark.NONE });
+    await harness.adapter.retain({ coordinate: secondCoordinate, roots, stateHash: 'second', ownedReferences: MaterializationOwnedReferenceMark.NONE });
 
     const first = await harness.adapter.acquireExact(firstCoordinate);
     const second = await harness.adapter.acquireExact(secondCoordinate);
@@ -130,6 +132,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate,
       roots,
       stateHash: 'promoted-state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     await workspace.release();
 
@@ -156,6 +159,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       }),
       roots,
       stateHash: 'wrong-coordinate',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({
       code: 'E_MATERIALIZATION_STORAGE',
       message: expect.stringContaining('does not match'),
@@ -178,6 +182,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate: exactCoordinate(),
       roots,
       stateHash: null,
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     const resolved = await acquireReleaseAndClose(harness.adapter, exactCoordinate());
 
@@ -197,6 +202,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate,
       roots: await createRoots(harness.cas),
       stateHash: 'empty-state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     expect((await acquireReleaseAndClose(harness.adapter, coordinate))?.coordinate.ceiling).toBeNull();
   });
@@ -215,6 +221,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({
       code: 'E_MATERIALIZATION_STORAGE',
       message: expect.stringContaining('did not retain'),
@@ -240,6 +247,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({
       code: 'E_MATERIALIZATION_STORAGE',
       message: expect.stringContaining('unexpected materialization handle'),
@@ -253,6 +261,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate,
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     const cacheKey = requireSingleCacheKey(harness.cas);
     const page = await harness.cas.pages.put({ source: new Uint8Array([1]) });
@@ -294,6 +303,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate,
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     const members = harness.cas.readBundleMembers(retained.bundle.toString());
     harness.cas.replaceBundleMembers(retained.bundle.toString(), mutate(members));
@@ -310,6 +320,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate,
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     const page = await harness.cas.pages.put({ source: new Uint8Array([1]) });
     const members = harness.cas.readBundleMembers(retained.bundle.toString());
@@ -326,7 +337,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
 
   it.each([
     ['non-object descriptor', null, 'descriptor must be an object'],
-    ['schema', { schemaVersion: 2, basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH }, 'schema is unsupported'],
+    ['newer schema', { schemaVersion: 9, basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH }, 'schema is unsupported'],
     [
       'coordinate object',
       descriptor({ coordinate: null }),
@@ -404,6 +415,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       'at least one materialization root',
     ],
     ['lane', descriptor({ laneName: '' }), 'laneName must be a non-empty string'],
+    ['owned-reference mark', descriptor({ ownedReferences: 'maybe' }), 'invalid owned-reference mark'],
     ['state hash', descriptor({ stateHash: '' }), 'stateHash must be a non-empty string'],
     ['partial replay basis', descriptor({ stateHash: null }), 'cannot retain a replay basis'],
   ])('rejects an invalid %s', async (_case, value, message) => {
@@ -481,16 +493,19 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate: { frontier: new Map(), ceiling: null },
       roots,
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     }])).rejects.toMatchObject({ code: 'E_MATERIALIZATION_STORAGE' });
     await expect(Reflect.apply(harness.adapter.retain, harness.adapter, [{
       coordinate: exactCoordinate(),
       roots: roots.entries(),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     }])).rejects.toMatchObject({ code: 'E_MATERIALIZATION_STORAGE' });
     await expect(harness.adapter.retain({
       coordinate: exactCoordinate(),
       roots,
       stateHash: '',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({ code: 'E_MATERIALIZATION_STORAGE' });
     const nodeAlive = roots.nodeAlive.handle;
     if (nodeAlive === null) {
@@ -500,6 +515,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate: exactCoordinate(),
       roots: unavailablePropertyRoots(nodeAlive),
       stateHash: null,
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     expect(partial.stateHash).toBeNull();
     expect(partial.roots.properties.status).toBe('unavailable');
@@ -515,6 +531,7 @@ describe('GitCasMaterializationStoreAdapter', () => {
       coordinate: exactCoordinate(),
       roots: await createRoots(harness.cas),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     })).rejects.toMatchObject({
       code: 'E_MATERIALIZATION_STORAGE',
       message: expect.stringContaining('exceeds its byte limit'),
@@ -620,6 +637,7 @@ async function retainedHarness(): Promise<RetainedHarness> {
     coordinate,
     roots: await createRoots(harness.cas),
     stateHash: 'state-hash',
+    ownedReferences: MaterializationOwnedReferenceMark.NONE,
   });
   return Object.freeze({
     ...harness,
@@ -716,7 +734,8 @@ function exactCoordinate(): MaterializationCoordinate {
 
 function descriptor(overrides: Record<string, object | string | number | null> = {}): object {
   return {
-    schemaVersion: 7,
+    schemaVersion: 8,
+    ownedReferences: 'none',
     basisAdmissionEpoch: DERIVED_BASIS_ADMISSION_EPOCH,
     laneName: 'events',
     stateHash: 'state-hash',

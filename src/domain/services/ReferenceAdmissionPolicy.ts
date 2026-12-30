@@ -5,7 +5,6 @@ import OwnedReferenceAdmissionClosed from '../graph/reference/OwnedReferenceAdmi
 import ReferenceState from '../graph/reference/ReferenceState.ts';
 import ReferenceAttach from '../types/ops/ReferenceAttach.ts';
 import type { EventId } from '../utils/EventId.ts';
-import type ConeOwnedReferenceMark from './cone/ConeOwnedReferenceMark.ts';
 import OwnedReferenceMarkObstruction from './OwnedReferenceMarkObstruction.ts';
 import OwnedReferencePatchObstruction from './OwnedReferencePatchObstruction.ts';
 import OwnedReferenceStateObstruction from './OwnedReferenceStateObstruction.ts';
@@ -16,6 +15,9 @@ export type AdmissionPatch = {
   readonly lamport: number;
   readonly ops: ReadonlyArray<object | undefined>;
 };
+
+/** The mark of a stored basis: whether the history behind it holds an owned fact. */
+export type StoredOwnedMark = { readonly holdsOwnedFacts: boolean };
 
 /** Where one op sits in its patch. */
 type OpPosition = { readonly patchSha: string; readonly writer: string; readonly lamport: number; readonly opIndex: number };
@@ -39,8 +41,8 @@ export default class ReferenceAdmissionPolicy {
   /** The production policy: the activation gate of `OWNED_REFERENCE_ADMISSION_OPEN`. */
   static readonly CURRENT: ReferenceAdmissionPolicy = new ReferenceAdmissionPolicy(OwnedReferenceActivation.CURRENT);
 
-  /** The policy that refuses every owned reference, whatever the production gate says. */
-  static readonly #CLOSED: ReferenceAdmissionPolicy = new ReferenceAdmissionPolicy(OwnedReferenceActivation.forState({ open: false }));
+  /** The policy that refuses every owned reference, whatever the production gate says, because its caller gave none. */
+  static readonly #CLOSED: ReferenceAdmissionPolicy = new ReferenceAdmissionPolicy(OwnedReferenceActivation.orClosed(undefined));
 
   private constructor(activation: OwnedReferenceActivation) {
     this.#activation = activation;
@@ -66,6 +68,11 @@ export default class ReferenceAdmissionPolicy {
     return injected ?? ReferenceAdmissionPolicy.#CLOSED;
   }
 
+  /** The gate that a patch builder of the same host writes under, so a write and its replay decide alike (#1643). */
+  get activation(): OwnedReferenceActivation {
+    return this.#activation;
+  }
+
   get isOpen(): boolean {
     return this.#activation.isOpen;
   }
@@ -87,7 +94,7 @@ export default class ReferenceAdmissionPolicy {
     }
     const admitted = this.#activation.admit(op.parts.reference);
     return admitted instanceof OwnedReferenceAdmissionClosed
-      ? new OwnedReferencePatchObstruction({ ...at, reference: admitted.reference })
+      ? new OwnedReferencePatchObstruction({ ...at, reference: admitted.reference, closure: admitted.closure })
       : null;
   }
 
@@ -101,7 +108,7 @@ export default class ReferenceAdmissionPolicy {
     if (first === undefined || !(this.#activation.admit(first.reference) instanceof OwnedReferenceAdmissionClosed)) {
       return null;
     }
-    return new OwnedReferenceStateObstruction({ fact: first, factCount: facts.length });
+    return new OwnedReferenceStateObstruction({ fact: first, factCount: facts.length, closure: this.#activation.closure });
   }
 
   /**
@@ -110,16 +117,25 @@ export default class ReferenceAdmissionPolicy {
    * the basis holds an owned fact, so this reads no fact.
    */
   markObstruction(basis: string): OwnedReferenceMarkObstruction | null {
-    return this.#activation.isOpen ? null : new OwnedReferenceMarkObstruction({ basis });
+    return this.#activation.isOpen ? null : new OwnedReferenceMarkObstruction({ basis, closure: this.#activation.closure });
   }
 
   /**
-   * The whole mark check of a stored cone basis: the obstruction when `mark`
-   * says that the basis holds owned facts and the gate is closed; null when
-   * the basis is unmarked or admitted (#1352). `basis` names it in a refusal.
+   * The whole mark check of a stored cone basis (#1352) or a retained
+   * materialization (#1657): the obstruction when `mark` says that the basis
+   * holds owned facts and the gate is closed; null when the basis holds none
+   * or is admitted. `basis` names it in a refusal.
    */
-  storedBasisObstruction(mark: ConeOwnedReferenceMark, basis: string): OwnedReferenceMarkObstruction | null {
+  storedBasisObstruction(mark: StoredOwnedMark, basis: string): OwnedReferenceMarkObstruction | null {
     return mark.holdsOwnedFacts ? this.markObstruction(basis) : null;
+  }
+
+  /** Throws the typed admission error when the stored basis named `basis` is marked and refused (#1657). */
+  requireStoredBasis(mark: StoredOwnedMark, basis: string): void {
+    const obstruction = this.storedBasisObstruction(mark, basis);
+    if (obstruction !== null) {
+      throw obstruction.toError();
+    }
   }
 
   /** Whether `patch` attaches an owned reference, whatever the gate; a fold that admits it holds an owned fact (#1310). */

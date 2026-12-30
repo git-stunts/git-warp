@@ -1,17 +1,22 @@
+import AdapterValidationError from '../../domain/errors/AdapterValidationError.ts';
 import type { GitPlumbing } from './GitTimelineHistoryAdapter.ts';
 import HookPathPort from '../../ports/HookPathPort.ts';
 
 type PathUtils = {
-  join(...segments: string[]): string;
   resolve(...segments: string[]): string;
 };
 
-function resolveHooksPath(customPath: string, repoPath: string, pathUtils: PathUtils): string {
-  if (customPath.startsWith('/')) {
-    return customPath;
-  }
-  return pathUtils.resolve(repoPath, customPath);
-}
+/**
+ * The hook that Git is asked about. For an empty `core.hooksPath`, Git prints `./` for the directory, as it does for
+ * the path `./`. For a hook it prints `/<hook>`, and for no other path, so the question is about a hook.
+ */
+const ANY_HOOK = 'post-merge';
+
+/**
+ * Plumbing trims the answer, and a path can start with a space. `--is-bare-repository` prints one word on a line
+ * before the path, so that the path is not at the start.
+ */
+const ANSWER = /^(?:true|false)\r?\n(?<hookPath>.+?)(?:\r?\n)?$/su;
 
 export default class PlumbingHookPathAdapter extends HookPathPort {
   private readonly _plumbing: GitPlumbing;
@@ -29,35 +34,16 @@ export default class PlumbingHookPathAdapter extends HookPathPort {
     this._path = path;
   }
 
+  /**
+   * Git itself names the directory that it runs hooks from: it applies `core.hooksPath`, expands `~` in it, and
+   * finds the shared directory of a linked worktree. When Git gives no answer, this rejects (#1656).
+   */
   override async resolveHooksDir(repoPath: string): Promise<string> {
-    const customPath = await this._configGet(this._plumbing, 'core.hooksPath');
-    if (customPath !== null && customPath.length > 0) {
-      return resolveHooksPath(customPath, repoPath, this._path);
+    const printed = await this._plumbing.execute({ args: ['rev-parse', '--is-bare-repository', '--git-path', `hooks/${ANY_HOOK}`] });
+    const hookPath = ANSWER.exec(printed)?.groups?.['hookPath'];
+    if (hookPath === undefined || hookPath === `/${ANY_HOOK}`) {
+      throw new AdapterValidationError('Git names no hooks directory: core.hooksPath is empty, or the answer has no path');
     }
-
-    const gitDir = await this._gitDir(this._plumbing);
-    if (gitDir !== null && gitDir.length > 0) {
-      return this._path.join(this._path.resolve(repoPath, gitDir), 'hooks');
-    }
-
-    return this._path.join(repoPath, '.git', 'hooks');
-  }
-
-  private async _configGet(plumbing: GitPlumbing, key: string): Promise<string | null> {
-    try {
-      const value = await plumbing.execute({ args: ['config', '--get', key] });
-      return value.trim();
-    } catch {
-      return null;
-    }
-  }
-
-  private async _gitDir(plumbing: GitPlumbing): Promise<string | null> {
-    try {
-      const value = await plumbing.execute({ args: ['rev-parse', '--git-dir'] });
-      return value.trim();
-    } catch {
-      return null;
-    }
+    return this._path.resolve(repoPath, hookPath, '..');
   }
 }

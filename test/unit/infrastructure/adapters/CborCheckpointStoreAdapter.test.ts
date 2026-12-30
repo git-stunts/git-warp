@@ -7,6 +7,7 @@ import ORSet from '../../../../src/domain/crdt/ORSet.ts';
 import VersionVector from '../../../../src/domain/crdt/VersionVector.ts';
 import ReferenceState from '../../../../src/domain/graph/reference/ReferenceState.ts';
 import MaterializationCoordinate from '../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationHandle from '../../../../src/domain/materialization/MaterializationHandle.ts';
 import MaterializationRoot from '../../../../src/domain/materialization/MaterializationRoot.ts';
 import MaterializationRoots from '../../../../src/domain/materialization/MaterializationRoots.ts';
@@ -218,7 +219,7 @@ describe('bounded checkpoint reachability', () => {
     const roots = retained.roots.withRoot('provenance-support', MaterializationRoot.unavailable());
     const descriptor = await fixture.cas.pages.put({
       source: fixture.codec.encode(materializationDescriptorData({
-        coordinate: retained.coordinate, laneName: 'test', roots, stateHash: input.stateHash,
+        coordinate: retained.coordinate, laneName: 'test', roots, stateHash: input.stateHash, ownedReferences: MaterializationOwnedReferenceMark.NONE,
       })),
     });
     const bundle = await fixture.cas.bundles.putOrdered({
@@ -444,6 +445,23 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
     await expect(fixture.checkpoints.readMetadata(published.checkpointSha)).rejects.toBe(defect);
   });
 
+  it('requires a rebuild of a checkpoint whose descriptor has an earlier schema', async () => {
+    const fixture = createFixture();
+    const input = await record(fixture, { indexes: true });
+    const { bundle } = requireMaterialization(input);
+    const page = fixture.cas.readBundleMembers(bundle.toString()).find(([path]) => path === 'meta/descriptor');
+    if (page === undefined) {
+      throw new Error('expected the checkpoint descriptor');
+    }
+    const descriptor = fixture.codec.decode<object>(await fixture.cas.pages.get({ handle: page[1], maxBytes: 1024 * 1024 }));
+    fixture.cas.replaceStoredPage(page[1], fixture.codec.encode({ ...descriptor, schemaVersion: 7 }));
+    const checkpointSha = await commitBundleCheckpoint(fixture, bundle, input.stateHash);
+    const refusal = { code: 'E_DERIVED_BASIS_REBUILD_REQUIRED', context: { basis: bundle.toString() } };
+
+    await expect(fixture.checkpoints.loadCheckpoint(checkpointSha)).rejects.toMatchObject(refusal);
+    await expect(fixture.checkpoints.loadBasis(checkpointSha)).rejects.toMatchObject(refusal);
+  });
+
   it('exposes retained logical and property roots as the bounded basis', async () => {
     const fixture = createFixture();
     const input = await record(fixture, { indexes: true });
@@ -518,6 +536,7 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
       }),
       roots: retained.roots,
       stateHash: retained.stateHash,
+      holdsOwnedFacts: retained.holdsOwnedFacts,
       retention: retained.retention,
     });
     await expect(fixture.checkpoints.publishCheckpoint({
@@ -656,6 +675,7 @@ describe('CborCheckpointStoreAdapter materialization lifecycle', () => {
         laneName: 'test',
         roots,
         stateHash,
+        ownedReferences: MaterializationOwnedReferenceMark.NONE,
       })),
     });
     const bundle = await fixture.cas.bundles.putOrdered({
