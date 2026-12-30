@@ -53,7 +53,7 @@ const receipt = await page.receipt;
 
 The strand inventory combines the pinned parent history with the strand overlay. Later parent writes leave that frontier unchanged. A continuation belongs to the strand and observer that issued the read.
 
-Check the terminal receipt if the read ends early. A missing strand descriptor fails an inventory read with `E_STRAND_NOT_FOUND`. A clipped parent frontier fails with `E_STRAND_CONE_CEILING`. Positive-depth traversal runs when the grant covers the request.
+Check the terminal receipt if the read ends early. A missing strand descriptor fails an inventory read with `E_STRAND_NOT_FOUND`. A read that opens a descriptor of another graph fails with `E_STRAND_GRAPH_MISMATCH`, and a read that opens a malformed one fails with `E_STRAND_CORRUPT`. A traversal of depth 0 does not open the descriptor, so it reports neither code. A clipped parent frontier fails with `E_STRAND_CONE_CEILING`. Positive-depth traversal runs when the grant covers the request.
 
 ## Cost posture
 

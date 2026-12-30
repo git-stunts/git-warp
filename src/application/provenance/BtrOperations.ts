@@ -4,6 +4,7 @@ import type BoundaryTransitionRecordCodecPort from '../../ports/BoundaryTransiti
 import type WarpState from '../../domain/services/state/WarpState.ts';
 import { hexEncode, hexDecode } from '../../domain/utils/bytes.ts';
 import CryptoError from '../../domain/errors/CryptoError.ts';
+import { requireCodec } from '../../domain/services/codec/CodecRequirement.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 import BoundaryTransitionRecord, {
   BTR_VERSION,
@@ -112,10 +113,11 @@ async function createBTR(
 
   validateHmacKey(opts.key);
 
-  const h_in = await computeStateHash(initialState, { crypto: opts.crypto, ...stateCodecOptions(opts.stateCodec) });
+  const hashPorts = { crypto: opts.crypto, codec: requireCodec(opts.stateCodec, 'computeStateHash') };
+  const h_in = await computeStateHash(initialState, hashPorts);
   const U_0 = serializeFullState(initialState, stateCodecOptions(opts.stateCodec));
   const finalState = payload.replay(initialState, opts.admission);
-  const h_out = await computeStateHash(finalState, { crypto: opts.crypto, ...stateCodecOptions(opts.stateCodec) });
+  const h_out = await computeStateHash(finalState, hashPorts);
 
   const envelope = new BtrSigningEnvelope({
     version: BTR_VERSION,
@@ -205,7 +207,10 @@ async function replayBTR(
   if (!deps.crypto) {
     throw new CryptoError('CryptoPort required for state hash', { code: 'E_MISSING_CRYPTO' });
   }
-  const h_out = await computeStateHash(finalState, { crypto: deps.crypto, ...stateCodecOptions(deps.stateCodec) });
+  const h_out = await computeStateHash(finalState, {
+    crypto: deps.crypto,
+    codec: requireCodec(deps.stateCodec, 'computeStateHash'),
+  });
   return { state: finalState, h_out };
 }
 

@@ -92,7 +92,7 @@ class Frontier {
    * CheckpointService. Will move to adapter when CheckpointService
    * converts (Wave 4).
    */
-  serialize(codec?: CodecPort): Uint8Array {
+  serialize(codec: CodecPort): Uint8Array {
     const c = requireCodec(codec, 'Frontier.serialize');
     const obj: Record<string, string> = {};
     for (const key of this.writers()) {
@@ -108,7 +108,7 @@ class Frontier {
    * Deserializes from CBOR bytes.
    * Same boundary violation note as serialize().
    */
-  static deserialize(buffer: Uint8Array, codec?: CodecPort): Frontier {
+  static deserialize(buffer: Uint8Array, codec: CodecPort): Frontier {
     const c = requireCodec(codec, 'Frontier.deserialize');
     const obj = c.decode<Record<string, string>>(buffer);
     const frontier = new Frontier();
@@ -140,16 +140,16 @@ function getWriters(frontier: Map<string, string>): string[] {
 
 function serializeFrontier(
   frontier: Map<string, string>,
-  opts: { codec?: CodecPort } = {},
+  opts: { codec: CodecPort },
 ): Uint8Array {
-  return new Frontier(frontier).serialize(opts.codec);
+  return new Frontier(frontier).serialize(opts?.codec);
 }
 
 function deserializeFrontier(
   buffer: Uint8Array,
-  opts: { codec?: CodecPort } = {},
+  opts: { codec: CodecPort },
 ): Map<string, string> {
-  const f = Frontier.deserialize(buffer, opts.codec);
+  const f = Frontier.deserialize(buffer, opts?.codec);
   const map = new Map<string, string>();
   for (const [k, v] of f.entries()) {
     map.set(k, v);

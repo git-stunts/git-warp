@@ -80,6 +80,24 @@ describe('verifyRecordId', () => {
   });
 });
 
+describe('crypto port requirement', () => {
+  const refusal = { name: 'WarpError', code: 'E_CRYPTO_REQUIRED' };
+
+  it('computeRecordId rejects a missing crypto port in the type and at runtime', async () => {
+    // @ts-expect-error untyped caller: dependencies without the crypto port
+    await expect(computeRecordId(record, {})).rejects.toMatchObject(refusal);
+    // @ts-expect-error untyped caller: no dependencies
+    await expect(computeRecordId(record)).rejects.toMatchObject(refusal);
+  });
+
+  it('verifyRecordId rejects a missing crypto port in the type and at runtime', async () => {
+    // @ts-expect-error untyped caller: dependencies without the crypto port
+    await expect(verifyRecordId(record, {})).rejects.toMatchObject(refusal);
+    // @ts-expect-error untyped caller: no dependencies
+    await expect(verifyRecordId(record)).rejects.toMatchObject(refusal);
+  });
+});
+
 describe('computeSignaturePayload', () => {
   it('returns a Uint8Array', () => {
     const payload = computeSignaturePayload(record);

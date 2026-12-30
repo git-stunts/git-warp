@@ -13,6 +13,7 @@ import type TrustChainPort from '../../ports/TrustChainPort.ts';
 import type { TrustRecordPublication } from '../../ports/TrustChainPort.ts';
 import type { TrustRecord } from './TrustRecord.ts';
 import TrustError from '../errors/TrustError.ts';
+import requireEd25519SignatureText from './requireEd25519SignatureText.ts';
 
 // -- Append options -----------------------------------------------------------
 
@@ -44,7 +45,7 @@ class TrustRecordService {
    * Appends a signed trust record to the chain.
    *
    * Validates:
-   * 1. Signature envelope completeness (alg + sig fields present)
+   * 1. Signature envelope form (supported alg, and sig text that verification can read)
    * 2. Prev-link consistency (must match current tip's recordId)
    *
    * RecordId integrity and schema validation are handled at the
@@ -181,6 +182,7 @@ function verifySignatureEnvelope(record: TrustRecord): void {
       { code: 'E_TRUST_SIGNATURE_MISSING' },
     );
   }
+  requireEd25519SignatureText(record.signature.sig);
 }
 
 export { TrustRecordService };
