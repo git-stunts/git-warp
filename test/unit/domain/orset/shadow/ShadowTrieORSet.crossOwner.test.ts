@@ -306,6 +306,14 @@ describe('ShadowTrieORSet shared dots (#1120)', () => {
     expect(await engine.settle()).toEqual(['holder']);
   });
 
+  it('a second remove of a settled dot costs no second scan', async () => {
+    const engine = await crossOwnerRemove();
+    await engine.settle();
+    await engine.removeElement('another', new Set([ENCODED]));
+
+    expect({ settled: await engine.settle(), leafScans: engine.leafScanCount() }).toEqual({ settled: [], leafScans: 1 });
+  });
+
   it('a remove that names no element tombstones a dot that is added later', async () => {
     const engine = engineOn(new InMemoryTrieStore());
     await engine.remove(new Set([ENCODED]));
