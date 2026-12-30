@@ -84,14 +84,14 @@ export default class ConeIngest {
     readonly feed: ConePatchFeedPort;
     readonly scope: ConeBasisScope;
     readonly attempts?: number;
-    /** Owned-reference admission each fold runs (#819, F-8); the production policy when absent. */
+    /** Owned-reference admission each fold runs (#819, F-8); the closed policy when absent. */
     readonly admission?: ReferenceAdmissionPolicy;
   }) {
     this.#store = options.store;
     this.#feed = options.feed;
     this.#scope = options.scope;
     this.#attempts = options.attempts ?? CONE_INGEST_ATTEMPTS;
-    this.#admission = options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+    this.#admission = ReferenceAdmissionPolicy.orClosed(options.admission);
     this.#directory = resolveDirectoryLayout(options.directory);
     if (!Number.isSafeInteger(this.#attempts) || this.#attempts < 1) {
       throw new ConeRecordError('Cone ingest needs at least one attempt');

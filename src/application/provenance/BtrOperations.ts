@@ -21,7 +21,7 @@ import {
 import CborFullStateLifecycleDecoder from '../../infrastructure/adapters/CborFullStateLifecycleDecoder.ts';
 import GraphReferenceCborCodec from '../../infrastructure/adapters/GraphReferenceCborCodec.ts';
 import type GraphReferenceCodecPort from '../../ports/GraphReferenceCodecPort.ts';
-import type ReferenceAdmissionPolicy from '../../domain/services/ReferenceAdmissionPolicy.ts';
+import ReferenceAdmissionPolicy from '../../domain/services/ReferenceAdmissionPolicy.ts';
 
 const HMAC_ALGORITHM = 'sha256';
 
@@ -50,6 +50,8 @@ type VerifyBTROptions = {
   readonly crypto?: CryptoPort;
   readonly btrCodec?: BoundaryTransitionRecordCodecPort;
   readonly stateCodec?: CodecPort;
+  /** Owned-reference admission for the replay check; the production policy when absent. */
+  readonly admission?: ReferenceAdmissionPolicy;
 };
 
 type ReplayBTROptions = {
@@ -76,10 +78,20 @@ function fullStateReadOptions(stateCodec: CodecPort | undefined): Parameters<typ
   return { codec, lifecycle: new CborFullStateLifecycleDecoder(codec) };
 }
 
-function replayOptions(crypto: CryptoPort, stateCodec: CodecPort | undefined): ReplayBTROptions {
-  return stateCodec === undefined
-    ? { crypto }
-    : { crypto, stateCodec };
+/**
+ * A boundary record has no runtime host, so its operations run under the
+ * production policy unless the caller names another one, as the holograms do
+ * (#1313).
+ */
+function admissionOf(options: { readonly admission?: ReferenceAdmissionPolicy }): ReferenceAdmissionPolicy {
+  return options.admission ?? ReferenceAdmissionPolicy.CURRENT;
+}
+
+function replayOptions(crypto: CryptoPort, opts: VerifyBTROptions): ReplayBTROptions {
+  const admission = admissionOf(opts);
+  return opts.stateCodec === undefined
+    ? { crypto, admission }
+    : { crypto, stateCodec: opts.stateCodec, admission };
 }
 
 function validateHmacKey(key: string | Uint8Array): void {
@@ -115,7 +127,7 @@ async function createBTR(
   const hashPorts = { crypto: opts.crypto, codec: requireCodec(opts.stateCodec, 'computeStateHash') };
   const h_in = await computeStateHash(initialState, hashPorts);
   const U_0 = serializeFullState(initialState, stateCodecOptions(hashPorts.codec));
-  const finalState = payload.replay(initialState, opts.admission);
+  const finalState = payload.replay(initialState, admissionOf(opts));
   const h_out = await computeStateHash(finalState, hashPorts);
 
   const envelope = new BtrSigningEnvelope({
@@ -183,7 +195,7 @@ async function verifyBTR(
 
   if (opts.verifyReplay === true) {
     try {
-      const result = await replayBTR(btr, replayOptions(opts.crypto, opts.stateCodec));
+      const result = await replayBTR(btr, replayOptions(opts.crypto, opts));
       if (result.h_out !== btr.h_out) {
         return new VerificationResult(false, `Replay produced different h_out: expected ${btr.h_out}, got ${result.h_out}`);
       }
@@ -201,7 +213,7 @@ async function replayBTR(
 ): Promise<ReplayBTRResult> {
   const initialState = deserializeFullState(btr.U_0, fullStateReadOptions(deps.stateCodec));
   const payload = ProvenancePayload.fromEntries(btr.P);
-  const finalState = payload.replay(initialState, deps.admission);
+  const finalState = payload.replay(initialState, admissionOf(deps));
 
   if (!deps.crypto) {
     throw new CryptoError('CryptoPort required for state hash', { code: 'E_MISSING_CRYPTO' });

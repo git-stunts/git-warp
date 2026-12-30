@@ -37,10 +37,10 @@ export default class ContentReadProjection {
 
   readonly #admission: ReferenceAdmissionPolicy;
 
-  /** `admission` is the owned-reference policy each whole patch passes before any op is read (#819, F-16). */
-  constructor(owner: ContentOwner, admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT) {
+  /** `admission` is the owned-reference policy (the closed policy when absent) each whole patch passes before any op is read (#819, F-16). */
+  constructor(owner: ContentOwner, admission?: ReferenceAdmissionPolicy) {
     this.#owner = owner;
-    this.#admission = admission;
+    this.#admission = ReferenceAdmissionPolicy.orClosed(admission);
   }
 
   async read(journal: PatchJournalPort, basis: ContentReadBasis): Promise<ContentAttachmentRecord | null> {
@@ -96,7 +96,7 @@ export default class ContentReadProjection {
       this.#state.nodeAlive.remove(new Set(op.observedDots));
     } else if (op instanceof EdgeRemove && !this.#edge(op)) {
       this.#state.edgeAlive.remove(new Set(op.observedDots));
-    } else { applyPatchOp(this.#state, op, event); }
+    } else { applyPatchOp(this.#state, op, event, this.#admission); }
   }
 
   #property(op: PatchOp): boolean {

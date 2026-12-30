@@ -4,6 +4,7 @@ import InvalidWriterRefNamespaceError, {
   E_INVALID_WRITER_REF_NAMESPACE,
 } from '../../../../src/domain/errors/InvalidWriterRefNamespaceError.ts';
 import { E_RECOVERY_BUDGET_EXHAUSTED } from '../../../../src/domain/errors/RecoveryBudgetError.ts';
+import ReferenceAdmissionPolicy from '../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import NodeAdd from '../../../../src/domain/types/ops/NodeAdd.ts';
 import GitStrandConeTips from '../../../../src/infrastructure/adapters/GitStrandConeTips.ts';
 import openGitStrandReadBasis from '../../../../src/infrastructure/adapters/GitStrandReadBasis.ts';
@@ -81,7 +82,7 @@ describe('GitStrandConeTips', () => {
 
     const meteredBasis = openGitStrandReadBasis({
       graph: 'events', strandId, descriptors: makeStore(bytes),
-      history: { readRefTargets: async () => new Map() }, store, feed,
+      history: { readRefTargets: async () => new Map() }, store, feed, admission: ReferenceAdmissionPolicy.CURRENT,
     });
     await expect(meteredBasis.acquireCurrentObservation({ maxPatchDecodes: 1, maxRefEntriesScanned: 0 }))
       .rejects.toMatchObject({ code: E_RECOVERY_BUDGET_EXHAUSTED });
@@ -91,13 +92,13 @@ describe('GitStrandConeTips', () => {
     // Un-metered advance() path (meteredFeed undefined) and missing descriptor error path.
     const freshBasis = openGitStrandReadBasis({
       graph: 'events', strandId, descriptors: makeStore(bytes),
-      history: { readRefTargets: async () => new Map() }, store: new InMemoryConeRecordStore(), feed,
+      history: { readRefTargets: async () => new Map() }, store: new InMemoryConeRecordStore(), feed, admission: ReferenceAdmissionPolicy.CURRENT,
     });
     expect(await freshBasis.advance()).not.toMatchObject({ code: expect.any(String) });
 
     const missingBasis = openGitStrandReadBasis({
       graph: 'events', strandId, descriptors: makeStore(null),
-      history: { readRefTargets: async () => new Map() }, store: new InMemoryConeRecordStore(), feed,
+      history: { readRefTargets: async () => new Map() }, store: new InMemoryConeRecordStore(), feed, admission: ReferenceAdmissionPolicy.CURRENT,
     });
     await expect(missingBasis.advance()).rejects.toMatchObject({ code: 'E_STRAND_NOT_FOUND' });
   });

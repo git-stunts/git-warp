@@ -48,8 +48,8 @@ describe('ConeFold', () => {
     const reader = new ConeReader(store);
     expect((await reader.node(root, 'a')).isAlive()).toBe(true);
     expect((await reader.neighbourhood(root, 'a')).getNodeProps('a')).toEqual({ title: 'hello' });
-    // The add also gives the chunk of its dot a liveness block and an entry in each directory view (#816).
-    expect(store.allRecords(root).map((record) => record.key().family).sort()).toEqual(['dot', 'node', 'selection', 'selection', 'selection']);
+    // The add gives the chunk of its dot a liveness block and an entry in each directory view (#816); the property gives it the same three presence records (#1293).
+    expect(store.allRecords(root).map((record) => record.key().family).sort()).toEqual(['dot', 'node', ...Array.from({ length: 6 }, () => 'selection')]);
   });
 
   it('changes nothing for operations with no state effect', async () => {

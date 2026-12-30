@@ -115,9 +115,9 @@ describe('ConeSelectionIndexer (#816 S1, F1 decision)', () => {
     expect(encodedSelection(addFirst, forward.root).size).toBe(3);
   });
 
-  it('writes no selection record for a patch that changes no dot', async () => {
+  it('writes no selection record for a patch that changes no dot and no shown property', async () => {
     const store = new InMemoryConeRecordStore();
-    const first = await foldAll(store, [entry('w1', [add('a', 'w1', 1)])]);
+    const first = await foldAll(store, [entry('w1', [add('a', 'w1', 1), new NodePropSet('a', 'title', 'w')])]);
     const before = selectionRecords(store, first.root);
     const { root, outcomes } = await foldAll(store, [entry('w1', [new NodePropSet('a', 'title', 'x')])], { root: first.root });
     expect(outcomes[0]?.changedRecords).toBe(1);

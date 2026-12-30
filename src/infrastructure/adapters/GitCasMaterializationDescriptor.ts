@@ -12,11 +12,12 @@ import type BundleHandle from '../../domain/storage/BundleHandle.ts';
 import WarpError from '../../domain/errors/WarpError.ts';
 
 /**
- * Descriptor schema 7: property roots and the replay basis apply immediate
- * node-wide LWW property clears. Earlier descriptor schemas are treated
- * as misses and rebuilt under the current interpretation.
+ * Descriptor schema 8: a removed dot is dead on every element of the node and
+ * edge trie roots, as it is in the replay basis (#1120). A schema 7 trie can
+ * hold such a dot live. A cache entry of an earlier schema is a miss, and a
+ * checkpoint of an earlier schema requires a rebuild from patches.
  */
-export const MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION = 7;
+export const MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION = 8;
 export const MATERIALIZATION_DESCRIPTOR_MAX_BYTES = 1024 * 1024;
 
 export type DecodedMaterializationDescriptor = Readonly<{
@@ -59,9 +60,7 @@ export function decodeMaterializationDescriptor(
   if (value['basisAdmissionEpoch'] !== DERIVED_BASIS_ADMISSION_EPOCH) {
     throw new DerivedBasisRebuildRequiredError(basis);
   }
-  if (value['schemaVersion'] !== MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION) {
-    throw descriptorError('materialization descriptor schema is unsupported');
-  }
+  requireCurrentDescriptorSchema(value['schemaVersion'], basis);
   const coordinateValue = value['coordinate'];
   requireRecord(coordinateValue, 'descriptor.coordinate');
   const stateHash = requireOptionalStateHash(value['stateHash']);
@@ -76,6 +75,16 @@ export function decodeMaterializationDescriptor(
       ceiling: requireCeiling(coordinateValue['ceiling']),
     }),
   });
+}
+
+/** Requires a rebuild of an older schema, and refuses a schema that this build does not know. */
+function requireCurrentDescriptorSchema(schemaVersion: unknown, basis: string): void {
+  if (typeof schemaVersion === 'number' && schemaVersion < MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION) {
+    throw new DerivedBasisRebuildRequiredError(basis);
+  }
+  if (schemaVersion !== MATERIALIZATION_DESCRIPTOR_SCHEMA_VERSION) {
+    throw descriptorError('materialization descriptor schema is unsupported');
+  }
 }
 
 export function materializationRootsFromDescriptor(

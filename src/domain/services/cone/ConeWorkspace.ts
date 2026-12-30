@@ -4,7 +4,7 @@ import type PatchEntry from '../../artifacts/PatchEntry.ts';
 import type { PropValue } from '../../types/PropValue.ts';
 import type ReferenceState from '../../graph/reference/ReferenceState.ts';
 import { applyFast } from '../JoinReducer.ts';
-import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import { encodeEdgeKey } from '../KeyCodec.ts';
 import type WarpState from '../state/WarpState.ts';
 import ConeEdgeRecord from './ConeEdgeRecord.ts';
@@ -46,7 +46,7 @@ export default class ConeWorkspace {
   }
 
   /** Applies the patch through the reducer, after `admission` admits it as a whole (#819, F-8). */
-  apply(entry: PatchEntry, admission: ReferenceAdmissionPolicy = ReferenceAdmissionPolicy.CURRENT): void {
+  apply(entry: PatchEntry, admission?: ReferenceAdmissionPolicy): void {
     applyFast(this.#state, entry.patch, entry.sha, admission);
   }
 

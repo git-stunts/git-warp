@@ -90,13 +90,15 @@ describe('adjacency and edge-label selection blocks (#816 S2)', () => {
     expect((staged[1] ?? []).map((record) => record.key().family).sort()).toEqual(['dot', 'edge', 'posting', 'posting', 'posting', 'posting', ...selection.map(() => 'selection')]);
   });
 
-  it('a one-property patch rewrites only its node record', async () => {
+  it('a one-property patch rewrites its node record and the presence records of that key (#1293), and no edge index', async () => {
     const store = new InMemoryConeRecordStore();
     const { staged } = await foldEach(store, [
       entry('w1', [node('a', 'w1', 1), node('b', 'w1', 2), edge('a', 'b', 'knows', new Dot('w1', 3))]),
       entry('w2', [new NodePropSet('a', 'title', 'hello')]),
     ]);
-    expect(keysOf(staged[1] ?? [])).toEqual([ConeRecordKey.forNode('a').toString()]);
+    const block = OrdinalBitmapBlock.emptyOfOrdinal(SelectionIndex.property('title'), GraphOrdinal.fromDot('node', new Dot('w1', 1)), SelectionGeometry.chunks());
+    const directory = directoryRoots({ index: SelectionIndex.property('title'), set: 'node' }).map((address) => address.key());
+    expect(keysOf(staged[1] ?? [])).toEqual([ConeRecordKey.forNode('a'), block.key(), ...directory].map(String).sort());
   });
 
   it('reads a neighbourhood through the bitmaps: live edges only, in both directions', async () => {

@@ -12,7 +12,7 @@ created: 2026-11-08T04:17:15-08:00
 >
 > No production code reads a manifest yet. The three readers, `RetainedGraphManifestReader`, `OrdinalAddressResolver` and `IdentifierDictionary`, are test-support verifiers in `test/helpers/retained/` ([#1517](https://github.com/git-stunts/git-warp/issues/1517)). The tests use them to check the address pages that the cone fold writes. They move back to `src/domain/retained/` when the selection query plane of [#816](https://github.com/git-stunts/git-warp/issues/816) connects them ([#1527](https://github.com/git-stunts/git-warp/issues/1527)).
 
-A retained graph manifest is the cone basis seen as the one retained representation of a graph at a writer frontier. It adds no second persisted format. The selection plane is one more record family of the same record trie (since layout 8, see [Selection blocks](#selection-blocks)), not a second root. The edge posting lists of layout 9 are one more family of that trie (see [Edge posting lists](#edge-posting-lists)).
+A retained graph manifest is the cone basis seen as the one retained representation of a graph at a writer frontier. It adds no second persisted format. The selection plane is one more record family of the same record trie (since layout 8, see [Selection blocks](#selection-blocks)), not a second root. The edge posting lists (since layout 9) are one more family of that trie (see [Edge posting lists](#edge-posting-lists)). Layout 10 adds the [presence blocks](#presence-blocks) to the selection family.
 
 ```text
 RetainedGraphManifest
@@ -106,7 +106,7 @@ No read of an ordinal grows with the size of the graph.
 
 ## Selection blocks
 
-The selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) keeps sets of ordinals in the `selection` record family of the record trie. The fold keeps every index current, and every fold order gives each block the same members. Every fold order writes the same bytes, except in one case of exception 2 that "Fold order" below gives. Each index has its own blocks and its own directory, as Table 3 shows.
+The selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) keeps sets of ordinals in the `selection` record family of the record trie. The fold keeps every index current, and every fold order gives each block the same members. Every fold order writes the same bytes, except in one case of exception 2 that "Fold order" below gives. Each index has its own blocks. Each index has its own directory, except that the property and content indexes share one directory for each OR-Set. Table 3 shows the indexes.
 
 | Index | Its members | Since |
 | --- | --- | --- |
@@ -114,8 +114,10 @@ The selection plane ([#816](https://github.com/git-stunts/git-warp/issues/816)) 
 | `out/<node>` | The representatives of every edge that starts at the node | S2 |
 | `in/<node>` | The representatives of every edge that ends at the node | S2 |
 | `label/<label>` | The representatives of every edge that has that label | S2 |
+| `property/<key>` | The nodes and edges that show the property key, on the dots that [Presence blocks](#presence-blocks) gives | S3 |
+| `content` | The nodes and edges that show byte content, on the same dots | S3 |
 
-_Table 3. Selection indexes. The three edge indexes hold representatives, not every add-dot, so a re-add by the same writer does not touch them._
+_Table 3. Selection indexes. The `out`, `in` and `label` indexes hold representatives, not every add-dot, so a re-add by the same writer does not touch them._
 
 The three edge indexes replace the adjacency pages, and node records no longer carry degrees. An edge's representatives are the least add-dot of each writer that added it ([#1288](https://github.com/git-stunts/git-warp/issues/1288)). The counters of a writer's own chain rise, so in a normal history this is the writer's first add of the edge: the representative joins the edge's three indexes when the fold meets that add, and the writer's later re-adds of the same edge change no representative. A smaller add-dot of the same writer can arrive later only under exception 1 (a reused counter) or exception 2 (another writer's patch carried the dot). Then the smaller dot replaces the larger one: it joins the three indexes, and the larger dot leaves each index except where another edge that the dot tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) still has it as a representative. Re-adds that change no representative and every remove change only the `live` index. A representative can be dead while its edge lives through a later add, so a read decides liveness from the edge's record, not from the `live` index. The edge labels are the only label concept. There is no node-label index, and no index of property values in v21.0.0.
 
@@ -125,10 +127,10 @@ The three edge indexes replace the adjacency pages, and node records no longer c
 | --- | --- |
 | Chunk | `floor(local / 65536)` inside the ordinal's segment |
 | Block | `floor((local mod 65536) / 1024)` inside the chunk; the block offset is `local mod 1024` |
-| Block record | One per index, OR-Set, writer, segment, chunk and block. An edge index holds only the edge OR-Set. Its members are stored as one canonical bitset of exactly 128 bytes: bit `i mod 8` of byte `floor(i / 8)`, least significant bit first, is block offset `i`. Every block record has the same size, and one set of members always gives the same bytes. The stored form is not a Roaring serialization |
+| Block record | One per index, OR-Set, writer, segment, chunk and block. An `out`, `in` or `label` index holds only the edge OR-Set. Its members are stored as one canonical bitset of exactly 128 bytes: bit `i mod 8` of byte `floor(i / 8)`, least significant bit first, is block offset `i`. Every block record has the same size, and one set of members always gives the same bytes. The stored form is not a Roaring serialization |
 | Live dot | An add tagged an element with the dot, and no remove of that element named it. A dot that two adds tagged is live while one of them is; resolution then refuses it with `E_RETAINED_ADDRESS_DUPLICATE` |
-| Block exists | A `live` block exists when its block has at least one dot with an owner. Its members are the live dots and can be none, because the record trie never removes a record. An edge index block exists once it has a member. It keeps a member unless a replaced representative was its last one; then it keeps an empty record. An absent block is an empty set |
-| Directory | One pair of radix-4 trees per index and OR-Set. The hash tree stores one entry for each chunk that has a block, with a 64-bit mask for its live blocks. The ordinal tree lists the same chunks in writer, segment, and chunk order for bounded paging. |
+| Block exists | A `live` block exists when its block has at least one dot with an owner. Its members are the live dots and can be none, because the record trie never removes a record. An edge index block exists once it has a member. It keeps a member unless a replaced representative was its last one; then it keeps an empty record. A presence block exists once an element that holds the register has an add-dot in it, shown or not. An absent block is an empty set |
+| Directory | One pair of radix-4 trees per index and OR-Set; the presence indexes of an OR-Set share one pair. The hash tree stores one entry for each chunk that has a block, with a 64-bit mask for its live blocks. The ordinal tree lists the same chunks in writer, segment, and chunk order for bounded paging. |
 
 _Table 4. Selection geometry v1. Every block record has the same size, and the directory tells a reader which blocks to open._
 
@@ -243,6 +245,88 @@ _Table 9. Refusals of the selection plane. Each one is typed, so a caller branch
 
 A selection plane that refuses is corrupt or of an unknown geometry; a normal fold never produces these refusals.
 
+### Presence blocks
+
+Layout 10 ([#1293](https://github.com/git-stunts/git-warp/issues/1293), S3 of [#816](https://github.com/git-stunts/git-warp/issues/816)) adds one index for each property key and one index for byte content. No production code reads them yet: S4 of #816 adds the query. The tests read them with `test/helpers/retained/PresenceSelectionReader.ts`. They hold which elements show a key, never a property value.
+
+**Members.** An element holds a register from its first write, and shows it while the register is not cleared and not older than the element's removal or re-add. Table 9c gives the members for the `_content` register, which feeds two indexes.
+
+| `_content` register | `property/_content` | `content` |
+| --- | --- | --- |
+| A nonempty string without a NUL | Member | Member |
+| `null`, an empty string, a string with a NUL, or another type | Member | Not a member |
+| Absent, cleared or stale | Not a member | Not a member |
+
+_Table 9c. The two indexes of the `_content` register. Size and MIME registers alone never make byte content, and the fold reads no attachment blob._
+
+- A node is a member on every add-dot, also a removed one, whether or not the node is alive. A read intersects the block with the `live` block. So a node removal writes no edge block, and a register that is newer than the removal needs no second write when the node comes back.
+- An edge is a member on its representatives, only while the edge itself is alive. A read must not intersect these with the `live` block, because a representative can be dead while its edge lives. The read checks both endpoints before it opens the edge record.
+- A legacy dot that two elements tagged ([#1022](https://github.com/git-stunts/git-warp/issues/1022)) stays a member while one of them shows the key. A read that needs one owner refuses such a member with `E_RETAINED_ADDRESS_DUPLICATE`.
+
+**Which blocks exist.** An element that holds a register gives that index a block at each of its add-dots, also when the register is cleared. The registers and the add-dots only grow, so the blocks that exist do not depend on fold order. A set and a clear that wins over it write the same keys, the same bytes and the same records root in both fold orders. The block that shows nothing stays as an empty record.
+
+**One directory.** The presence indexes of one OR-Set share one directory. A mask bit says that at least one of them has a block at the position. It is set with the first such block and never cleared. A read of one key probes one block for each set bit, and a probe can miss where only another key has a block.
+
+**What a fold writes.** A patch writes a presence block when its members change or when the block gets its first record. It writes a directory record only for the first presence block at a position. A write that sets a shown key to another value writes neither. Table 9d gives the certificate of the directory join.
+
+| Property | S3 |
+| --- | --- |
+| Charging identity | `(writer, OR-Set, segment, chunk)` for an entry in both trees, and `(writer, OR-Set, segment, chunk, block)` for a mask bit. No property key is part of it. |
+| Trigger | The first register of any key on an element with an add-dot at that position, or the first add-dot at that position of an element that holds a register. |
+| Multiplicity | Once per identity. The new blocks of one patch go into one update, so a patch with K new keys writes D directory records and K blocks for each block position. D does not depend on K, and it is 0 for K = 0. |
+| Persistence | A mark, an entry and a record are never removed. A clear, a removal, a re-add, a flush, a reopen and a rebuild do not charge an identity again. |
+| Reset conditions | Only a new position. |
+| Witness | `ConePresenceDirectoryBound.test.ts`: 0, 1, 8 and 64 keys against 512 listed writers that fill the same keys, repeat touches, a new block, a new chunk and a bucket split. `test/performance/presence-write-bound.ts` measures the same fold with 4,095 listed writers. |
+
+_Table 9d. Charging certificate of the shared presence directory. A property key costs one block, never a directory insertion of its own._
+
+**Measured cost.** A newcomer adds one node with K property keys. The 4,095 listed writers fill the same keys on their own nodes first, so the clone holds the local limit of 4,096 writers; a 4,097th writer can come only through sync. Table 9e gives what the newcomer writes.
+
+| K | Directory records | Directory bytes | Presence blocks | Block bytes | Other selection records |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 0 | 0 | 0 | 9 |
+| 1 | 8 | 2,047 | 1 | 255 | 9 |
+| 8 | 8 | 2,047 | 8 | 2,040 | 9 |
+| 64 | 8 | 2,047 | 64 | 16,374 | 9 |
+
+_Table 9e. The shared presence directory at 4,095 listed writers. The directory cost is the same for every K above 0, and each key adds one block._
+
+Table 9f gives the mean write against `779f4504a`, the last commit before S3.
+
+| Workload | Before S3 | Layout 10 | Net |
+| --- | ---: | ---: | ---: |
+| `f1` | 6,794.4 | 7,329.1 | +7.87% |
+| `history-8w` | 3,914.7 | 4,257.6 | +8.76% |
+| `margins` | 5,872.3 | 6,245.7 | +6.36% |
+| `edge-upsert` | 4,400.8 | 4,449.5 | +1.11% |
+
+_Table 9f. Write cost of the presence indexes, with F1 at 5,000 patches. The property blocks are almost the whole difference. No representative workload reaches the stop rule of +10%._
+
+A read of one key opens the directory, probes one block for each marked position, and then reads the `live` blocks (nodes only), the address pages of the members, the endpoint records (edges only) and the record of each visible owner once. Table 9g gives the record counts for 300 nodes in one block (`ConePresenceRead.test.ts`). The store of that test refuses every record of a node that does not match.
+
+| Key | Directory records | Block hits | Block misses | `live` blocks | Address pages | Owner records |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Absent | 2 | 0 | 1 | 0 | 0 | 0 |
+| Cleared on every owner | 2 | 1 | 0 | 0 | 0 | 0 |
+| On 4 nodes, one of them removed | 2 | 1 | 0 | 1 | 2 | 3 |
+| On every node, one of them removed | 2 | 1 | 0 | 1 | 2 | 299 |
+
+_Table 9g. Read cost of a presence selection. The work before the owner records follows the marked positions, not the number of nodes._
+
+**Refusals.** The fold checks only the presence blocks that its patch moves. The prior record of the changed element proves which of those blocks exist, and at which positions the shared directory has a mark. The fold refuses with `E_CONE_RECORD_CORRUPT` in these cases:
+
+- A block that the element's prior record proves has no record, also when the shared directory is lost with it.
+- The patch makes the first record of a block, and the shared directory has no mark at a position that a stored block of the patch or the element's prior record proves. So the first `score` of an element that already shows `title` does not replace a lost directory with a new one.
+- The fold clears a member that its dot page does not claim, or another owner of a cleared shared dot has no record.
+
+A mark without a block of the same key is legal and not a refusal.
+
+The fold does not find these losses:
+
+- A lost block or directory that the patch does not need, for example when a patch only gives a shown key another value.
+- A lost mark or directory when the patch makes no first record, because the fold then does not open the directory.
+- A lost block or directory when the only change is the first register of an element that held none. The fold has no evidence that the block or the mark existed, so it takes them for a first write.
+
 ### Consistency checks
 
 The fold checks a block against its directory entry only when it next writes that block and the write moves the directory: the block gets its record, or gains its first or loses its last live member. A normal fold or a crash cannot make them disagree: publication happens only after the session commits, and every fold keeps each mask equal to the blocks with a live member. Only a corrupted store, such as a records root grafted from elsewhere or a store defect, can. S1 does not detect these three shapes of such a store:
@@ -353,10 +437,10 @@ The manifest commitment is not the basis commitment that [#1044](https://github.
 
 Manifests and bases are derived, clone-local state, so every upgrade or recovery is a rebuild from the writer chains. The points below give the cases.
 
-- A **layout-9** cone head that has the admission epoch and a `witness` blob opens as a schema-1 manifest. Layout 9 adds the [edge posting lists](#edge-posting-lists) to the bounded radix-4 directories of layout 8.
-- A layout-9 head or retained entry without the admission epoch, or without the `witness` blob ([#1501](https://github.com/git-stunts/git-warp/issues/1501)), refuses with `E_DERIVED_BASIS_REBUILD_REQUIRED`. No read or write rebuilds it by itself. The same [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported) archives such a lane head, and the next lane fold publishes a head with a `witness` blob. The layout marker and the frontier do not change, so the commitment does not change. Retained and strand bases of that kind are pinned, not rebuilt, and still refuse.
-- A head or retained entry of an older layout refuses with `E_CONE_LAYOUT_UNSUPPORTED`. This includes a complete layout-8 head, which has no edge posting lists ([#1437](https://github.com/git-stunts/git-warp/issues/1437)). To rehearse recovery of such a lane head, follow the [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported). It archives the old head, pins copies of retained and strand refs, and uses a fresh lane fold over the writer chains. Old retained and strand bases still refuse in layout 9.
-- The layout marker is part of the schema-1 commitment. A pin made under layout 7 or layout 8 refuses against the layout-9 manifest with `E_RETAINED_MANIFEST_MISMATCH`. Keep its evidence and make a new pin to the same ordinal after verifying the rebuild.
+- A **layout-10** cone head that has the admission epoch and a `witness` blob opens as a schema-1 manifest. Layout 10 adds the [presence blocks](#presence-blocks) to the [edge posting lists](#edge-posting-lists) of layout 9 and the bounded radix-4 directories of layout 8.
+- A layout-10 head or retained entry without the admission epoch, or without the `witness` blob ([#1501](https://github.com/git-stunts/git-warp/issues/1501)), refuses with `E_DERIVED_BASIS_REBUILD_REQUIRED`. No read or write rebuilds it by itself. The same [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported) archives such a lane head, and the next lane fold publishes a head with a `witness` blob. The layout marker and the frontier do not change, so the commitment does not change. Retained and strand bases of that kind are pinned, not rebuilt, and still refuse.
+- A head or retained entry of an older layout refuses with `E_CONE_LAYOUT_UNSUPPORTED`. This includes a complete layout-9 head, which has no presence blocks ([#1293](https://github.com/git-stunts/git-warp/issues/1293)), and a complete layout-8 head, which also has no edge posting lists ([#1437](https://github.com/git-stunts/git-warp/issues/1437)). To rehearse recovery of such a lane head, follow the [offline-copy procedure](../operations/README.md#a-cone-write-refuses-with-e_cone_layout_unsupported). It archives the old head, pins copies of retained and strand refs, and uses a fresh lane fold over the writer chains. Old retained and strand bases still refuse in layout 10.
+- The layout marker is part of the schema-1 commitment. A pin made under layout 7, layout 8 or layout 9 refuses against the layout-10 manifest with `E_RETAINED_MANIFEST_MISMATCH`. Keep its evidence and make a new pin to the same ordinal after verifying the rebuild.
 - Within the same layout, rebuilding the same frontier keeps the commitment, so existing supported pins still resolve.
 - Schema 2 will add #1044 slice 1's canonical basis commitment to the preimage. Schema-1 pins then fail with `E_RETAINED_MANIFEST_MISMATCH`. Pin them again; ordinals do not change, so no data is lost.
 - Schema 1 cannot detect a records root that is not the fold of its frontier, for example a stale graft or a store defect. A pin resolves under that root without refusal. Structural corruption still refuses (`E_CONE_RECORD_CORRUPT`, `E_MISSING_OBJECT`). Detection arrives with schema 2, which commits to #1044 slice 1's basis commitment over record digests.

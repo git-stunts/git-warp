@@ -8,6 +8,7 @@ import SelectionDirectoryBucket from '../../../../src/domain/retained/SelectionD
 import SelectionDirectoryEntry from '../../../../src/domain/retained/SelectionDirectoryEntry.ts';
 import SelectionDirectoryLayout from '../../../../src/domain/retained/SelectionDirectoryLayout.ts';
 import SelectionGeometry from '../../../../src/domain/retained/SelectionGeometry.ts';
+import SelectionIndex from '../../../../src/domain/retained/SelectionIndex.ts';
 import ConeRecordCborCodec from '../../../../src/infrastructure/adapters/ConeRecordCborCodec.ts';
 import { CborCodec } from '../../../../src/infrastructure/codecs/CborCodec.ts';
 
@@ -65,6 +66,25 @@ describe('ConeRecordCborCodec selection blocks (#816, F1 decision)', () => {
     expect(() => codec.decode(cbor.encode({ kind: 'selection-block', index: ['live'], set: 'edge', writer: 'w1', segment: 0, chunk: 0, block: 0, members: [1] })))
       .toThrow('does not decode as a cone record');
     expect(() => codec.decode(stored({ block: 64, members: new Uint8Array(128) }))).toThrow(expect.objectContaining({ code: 'E_CONE_RECORD_INVALID' }));
+  });
+
+  it.each([
+    { index: SelectionIndex.property('title'), wire: ['property', 'title'] },
+    { index: SelectionIndex.property('_content'), wire: ['property', '_content'] },
+    { index: SelectionIndex.content(), wire: ['content'] },
+  ])('round-trips a presence block of $wire, with members and empty (#1293)', ({ index, wire }) => {
+    for (const offsets of [[3], []]) {
+      const original = new OrdinalBitmapBlock({ index, chunk: chunkOf(1), block: 0, offsets });
+      expect(wireOf(original)).toMatchObject({ index: wire });
+      const decoded = codec.decode(codec.encode(original));
+      expect(decoded instanceof OrdinalBitmapBlock && decoded.equals(original)).toBe(true);
+    }
+  });
+
+  it.each([[['content', 'title']], [['property']], [['presence', '']]])('refuses the malformed index %j', (index) => {
+    expect(() => codec.decode(cbor.encode({
+      kind: 'selection-block', index, set: 'edge', writer: 'w1', segment: 0, chunk: 0, block: 0, members: new Uint8Array(128),
+    }))).toThrow('does not decode as a cone record');
   });
 
   it('refuses to encode a block of a geometry the record layout does not store', () => {

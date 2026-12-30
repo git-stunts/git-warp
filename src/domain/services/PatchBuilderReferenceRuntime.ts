@@ -121,7 +121,7 @@ export default class PatchBuilderReferenceRuntime {
     }
     const admitted = this.#context.activation.admit(reference);
     if (admitted instanceof OwnedReferenceAdmissionClosed) {
-      throw new GraphReferenceError('Owned graph reference admission is closed until referenced manifests are retained (#821)', 'E_GRAPH_REFERENCE_ADMISSION_CLOSED');
+      throw new GraphReferenceError(`Owned graph reference admission is closed ${admitted.closure.because}`, 'E_GRAPH_REFERENCE_ADMISSION_CLOSED');
     }
     return admitted;
   }

@@ -39,7 +39,7 @@ export interface SyncHost {
   _patchJournal?: PatchJournalPort | null;
   _patchesSinceCheckpoint: number;
   _maxObservedLamport: number;
-  /** Owned-reference admission for received patches (#819, F-8, F-15); the production policy when absent. */
+  /** Owned-reference admission for received patches (#819, F-8, F-15); the closed policy when absent. */
   readonly _referenceAdmission?: ReferenceAdmissionPolicy;
   materialize: () => Promise<SnapshotWarpState>;
   _setMaterializedState: (

@@ -143,6 +143,13 @@ describe('storage ownership boundary', () => {
       ['the open of git-cas', "import Store from '@git-stunts/git-cas';\nawait Store.open({ cwd });", OPENS],
       ['the open of git-cas by another name', "import { ContentAddressableStore as S } from '@git-stunts/git-cas';\nconst open = S.open;", OPENS],
       ['the open of git-cas in a namespace', "import * as cas from '@git-stunts/git-cas';\nawait cas.default.open({ cwd });", OPENS],
+      ['the open of git-cas after a dynamic import (#1650)', "const { default: Store } = await import('@git-stunts/git-cas');\nawait Store.open({ cwd });", OPENS],
+      ['a dynamic import with a template (#1650)', 'const { default: P } = await import(`@git-stunts/plumbing`);', IMPORTS],
+      ['the open of git-cas by a string (#1650)', "import Store from '@git-stunts/git-cas';\nawait Store['open']({ cwd });", OPENS],
+      ['the open of git-cas by strings in a namespace (#1650)', "import * as cas from '@git-stunts/git-cas';\nawait cas['default']['open']({ cwd });", OPENS],
+      ['a value export beside a type (#1650)', "export { type GitCatFileSession, ShellRunnerFactory } from '@git-stunts/plumbing';", IMPORTS],
+      ['an export of everything (#1650)', "export * from '@git-stunts/plumbing';", IMPORTS],
+      ['an export of the namespace (#1650)', "export * as plumbing from '@git-stunts/plumbing';", IMPORTS],
     ])('refuses %s', (_name, text, violation) => {
       expect(check('fixture.ts', text)).toEqual([violation]);
     });
@@ -151,6 +158,9 @@ describe('storage ownership boundary', () => {
       ['a type import', "import type Plumbing from '@git-stunts/plumbing';"],
       ['a type by name', "import { type GitCatFileSession } from '@git-stunts/plumbing';"],
       ['a type export', "export type { GitCatFileSession } from '@git-stunts/plumbing';"],
+      ['a type export by name (#1650)', "export { type GitCatFileSession } from '@git-stunts/plumbing';"],
+      ['a member of git-cas with a computed name', "import Store from '@git-stunts/git-cas';\nStore[name]();"],
+      ['a type query of git-cas', "type S = import('@git-stunts/git-cas').default;"],
       ['a type query', "type P = import('@git-stunts/plumbing').default;"],
       ['the retry policy', "import { CommandRetryPolicy } from '@git-stunts/plumbing';"],
       ['an import without names', "import '@git-stunts/plumbing';"],

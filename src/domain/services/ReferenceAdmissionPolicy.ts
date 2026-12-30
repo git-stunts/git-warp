@@ -39,6 +39,9 @@ export default class ReferenceAdmissionPolicy {
   /** The production policy: the activation gate of `OWNED_REFERENCE_ADMISSION_OPEN`. */
   static readonly CURRENT: ReferenceAdmissionPolicy = new ReferenceAdmissionPolicy(OwnedReferenceActivation.CURRENT);
 
+  /** The policy that refuses every owned reference, whatever the production gate says, because its caller gave none. */
+  static readonly #CLOSED: ReferenceAdmissionPolicy = new ReferenceAdmissionPolicy(OwnedReferenceActivation.orClosed(undefined));
+
   private constructor(activation: OwnedReferenceActivation) {
     this.#activation = activation;
     Object.freeze(this);
@@ -50,6 +53,22 @@ export default class ReferenceAdmissionPolicy {
       throw new GraphReferenceError('A reference admission policy needs an owned-reference activation gate', 'E_GRAPH_REFERENCE_INVALID');
     }
     return new ReferenceAdmissionPolicy(activation);
+  }
+
+  /**
+   * The policy that a reduction entry runs under: `injected`, or the closed
+   * policy when its caller passed none (#1313). This is the only place that
+   * resolves an absent policy. It never answers the production policy, so a
+   * caller that forgets its host policy is refused after #821 opens the
+   * production gate; it does not admit by accident.
+   */
+  static orClosed(injected: ReferenceAdmissionPolicy | undefined): ReferenceAdmissionPolicy {
+    return injected ?? ReferenceAdmissionPolicy.#CLOSED;
+  }
+
+  /** The gate that a patch builder of the same host writes under, so a write and its replay decide alike (#1643). */
+  get activation(): OwnedReferenceActivation {
+    return this.#activation;
   }
 
   get isOpen(): boolean {
@@ -73,7 +92,7 @@ export default class ReferenceAdmissionPolicy {
     }
     const admitted = this.#activation.admit(op.parts.reference);
     return admitted instanceof OwnedReferenceAdmissionClosed
-      ? new OwnedReferencePatchObstruction({ ...at, reference: admitted.reference })
+      ? new OwnedReferencePatchObstruction({ ...at, reference: admitted.reference, closure: admitted.closure })
       : null;
   }
 
@@ -87,7 +106,7 @@ export default class ReferenceAdmissionPolicy {
     if (first === undefined || !(this.#activation.admit(first.reference) instanceof OwnedReferenceAdmissionClosed)) {
       return null;
     }
-    return new OwnedReferenceStateObstruction({ fact: first, factCount: facts.length });
+    return new OwnedReferenceStateObstruction({ fact: first, factCount: facts.length, closure: this.#activation.closure });
   }
 
   /**
@@ -96,7 +115,7 @@ export default class ReferenceAdmissionPolicy {
    * the basis holds an owned fact, so this reads no fact.
    */
   markObstruction(basis: string): OwnedReferenceMarkObstruction | null {
-    return this.#activation.isOpen ? null : new OwnedReferenceMarkObstruction({ basis });
+    return this.#activation.isOpen ? null : new OwnedReferenceMarkObstruction({ basis, closure: this.#activation.closure });
   }
 
   /**

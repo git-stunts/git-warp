@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import PatchController from '../../../../../src/domain/services/controllers/PatchController.ts';
 import { PatchDiscovery } from '../../../../../src/domain/services/controllers/PatchDiscovery.ts';
+import ReferenceAdmissionPolicy from '../../../../../src/domain/services/ReferenceAdmissionPolicy.ts';
 import VersionVector from '../../../../../src/domain/crdt/VersionVector.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
 import WarpState from '../../../../../src/domain/services/state/WarpState.ts';
@@ -78,6 +79,7 @@ function createMockHost(overrides = {}) {
   const host = {
     _writerId: 'alice',
     _graphName: 'test-graph',
+    _referenceAdmission: ReferenceAdmissionPolicy.CURRENT,
     _persistence: createMockPersistence(),
     _cachedState: null,
     _stateDirty: false,
@@ -553,7 +555,7 @@ describe('PatchController', () => {
       const patch = committedPatch(1);
       await ctrl._onPatchCommitted('alice', { patch, sha: 'sha-1' });
 
-      expect(applyWithDiffMock).toHaveBeenCalledWith(state, patch, 'sha-1');
+      expect(applyWithDiffMock).toHaveBeenCalledWith(state, patch, 'sha-1', host['_referenceAdmission']);
       const setMat = (host['_setMaterializedState'] as any);
       expect(setMat).toHaveBeenCalledWith(state, {
         diff,
@@ -583,8 +585,35 @@ describe('PatchController', () => {
       const patch = committedPatch(1);
       await ctrl._onPatchCommitted('alice', { patch, sha: 'sha-1' });
 
-      expect(applyWithReceiptMock).toHaveBeenCalledWith(state, patch, 'sha-1');
+      expect(applyWithReceiptMock).toHaveBeenCalledWith(state, patch, 'sha-1', host['_referenceAdmission']);
       expect(auditService.commit).toHaveBeenCalledWith(receipt);
+    });
+
+    it.each([
+      ['the patch cannot be applied', () => { applyWithReceiptMock.mockImplementationOnce(() => { throw new QueryError('refused', { code: 'E_REFUSED' }); }); }],
+      ['the state cannot be installed', () => {
+        applyWithReceiptMock.mockReturnValue({ receipt: {} });
+        host['_setMaterializedState'] = vi.fn().mockRejectedValue(new QueryError('refused', { code: 'E_REFUSED' }));
+      }],
+    ])('marks the state stale, skips the audit and reports the failure when %s', async (_name, fail) => {
+      const auditService = { commit: vi.fn() };
+      host['_auditService'] = auditService;
+      host['_auditSkipCount'] = 0;
+      host['_cachedState'] = createStateWithNode('n1');
+      host['_stateDirty'] = false;
+      host['_cachedViewHash'] = 'hash';
+      host['_cachedFrontier'] = new Map([['alice', 'sha-0']]);
+      host['_lastFrontier'] = new Map([['alice', 'sha-0']]);
+      fail();
+
+      await expect(ctrl._onPatchCommitted('alice', { patch: committedPatch(1), sha: 'sha-1' })).rejects.toMatchObject({ code: 'E_REFUSED' });
+
+      expect(host['_stateDirty']).toBe(true);
+      expect(host['_cachedViewHash']).toBeNull();
+      expect(host['_cachedFrontier']).toEqual(new Map([['alice', 'sha-0']]));
+      expect(host['_lastFrontier']).toEqual(new Map([['alice', 'sha-0']]));
+      expect(host['_auditSkipCount']).toBe(1);
+      expect(auditService.commit).not.toHaveBeenCalled();
     });
 
     it('swallows audit commit errors (data already persisted)', async () => {

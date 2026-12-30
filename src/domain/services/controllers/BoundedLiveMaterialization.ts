@@ -7,6 +7,7 @@ import BundleHandle from '../../storage/BundleHandle.ts';
 import WarpError from '../../errors/WarpError.ts';
 import type StateSession from '../../orset/session/StateSession.ts';
 import type MaterializationWorkspacePort from '../../../ports/MaterializationWorkspacePort.ts';
+import ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import { applyLivenessInSession } from '../JoinReducerSession.ts';
 import type { MaterializeDeps } from './MaterializeDeps.ts';
 import type { MaterializeSessionOpener } from './MaterializeSessionBridge.ts';
@@ -111,13 +112,14 @@ async function replayLiveness(
   deps: MaterializeDeps,
   coordinate: MaterializationCoordinate,
 ): Promise<number> {
+  const admission = ReferenceAdmissionPolicy.orClosed(deps.admission);
   let patchCount = 0;
   for await (const entry of deps.patches.streamForFrontier(
     coordinate.frontier(),
     coordinate.ceiling,
   )) {
     patchCount += 1;
-    await applyLivenessInSession(session, entry.patch, { sha: entry.sha });
+    await applyLivenessInSession(session, entry.patch, { sha: entry.sha, admission });
   }
   return patchCount;
 }
