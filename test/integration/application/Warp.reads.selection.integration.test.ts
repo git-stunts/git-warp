@@ -7,16 +7,17 @@ import { CompleteCoverage, CompletedObservationReceipt, ContinuedCoverage, Coord
 import type { OpticObservation, OpticQuery, OpticReceipt, Warp } from '../../../index.ts';
 import { issuedStrand } from '../../../src/application/WarpStrandRuntime.ts';
 import { Dot } from '../../../src/domain/crdt/Dot.ts';
+import { CONTENT_PROPERTY_KEY } from '../../../src/domain/graph/LegacyContentPropertyKeys.ts';
 import GraphOrdinal from '../../../src/domain/retained/GraphOrdinal.ts';
 import OrdinalBitmapBlock, { LIVENESS_INDEX } from '../../../src/domain/retained/OrdinalBitmapBlock.ts';
 import SelectionGeometry from '../../../src/domain/retained/SelectionGeometry.ts';
 import SelectionIndex from '../../../src/domain/retained/SelectionIndex.ts';
 import WholeStateTraps from '../../helpers/WholeStateTraps.ts';
 import { LAYOUT_9_MARKER } from '../../helpers/coneLayoutMarkers.ts';
-import { nodeReadingOf } from '../../helpers/opticAnswers.ts';
+import { edgeReadingOf, nodeReadingOf } from '../../helpers/opticAnswers.ts';
 import { disposeWarpFixtures, git, GRAPH, open, repository, retained, storedStrand } from '../../helpers/WarpWriteFixture.ts';
 
-/** #816 S4: `nodesWith` reads the stored selection blocks of a Git repository, in pages. */
+/** #816 S4: `nodesWith` and `edgesWith` read the stored selection blocks of a Git repository, in pages. */
 const READER = ObserverIdentity.of('person', 'reader');
 const DISPLAY = Purpose.of('tasks', 'display', 1);
 
@@ -93,7 +94,68 @@ describe('Optic nodesWith selects through Warp (#816 S4)', () => {
   });
 });
 
-describe('Optic nodesWith fails closed on a damaged or old store (#816 S4)', () => {
+async function drainedEdges(observation: OpticObservation): Promise<{ readonly edges: string[]; readonly receipt: OpticReceipt }> {
+  const edges: string[] = [];
+  for await (const answer of observation) {
+    const { from, to, label } = edgeReadingOf(answer);
+    edges.push(`${from} ${label} ${to}`);
+  }
+  return { edges, receipt: await observation.receipt };
+}
+
+/** The tasks, where the project owns a, b and c, and a blocks b and c. Three edges have an attachment, which gives them its properties. */
+async function linkedTasks(warp: Warp): Promise<void> {
+  await tasks(warp);
+  const alice = warp.as('alice');
+  const asset = await alice.stage('why');
+  assert(!(asset instanceof WarpAccessDenied), 'The fixture writer must be authorized to stage the attachment');
+  const owns = (to: string) => ({ from: 'project', to, label: 'owns' });
+  const blocks = (to: string) => ({ from: 'a', to, label: 'blocks' });
+  retained(await alice.execute([
+    ...['a', 'b', 'c'].map((to) => intent.edge.add(owns(to))), ...['b', 'c'].map((to) => intent.edge.add(blocks(to))),
+    ...[owns('a'), owns('b'), blocks('b')].map((edge) => intent.edge.attachContent({ ...edge, content: asset })),
+  ]));
+}
+
+describe('Optic edgesWith selects through Warp (#816 S4)', () => {
+  it('selects by label, properties and content after a reopen, with no whole-state materialization', async () => {
+    const path = await repository();
+    await linkedTasks(await open(path));
+    const warp = await open(path);
+    const traps = WholeStateTraps.arm();
+    try {
+      const query = reading(warp);
+      for (const [criteria, edges] of [
+        [{ label: 'owns' }, ['project owns a', 'project owns b', 'project owns c']],
+        [{ label: 'owns', properties: [CONTENT_PROPERTY_KEY] }, ['project owns a', 'project owns b']],
+        [{ label: 'blocks', properties: [CONTENT_PROPERTY_KEY], content: true }, ['a blocks b']],
+        [{ content: true }, ['project owns a', 'project owns b', 'a blocks b']],
+        [{ label: 'absent' }, []],
+      ] as const) {
+        expect(await drainedEdges(await query.edgesWith(criteria).read())).toMatchObject({ edges, receipt: { status: 'completed', coverage: CompleteCoverage.INSTANCE, records: edges.length } });
+      }
+      expect(traps.hits).toEqual([]);
+    } finally {
+      traps.disarm();
+    }
+  });
+
+  it('pages with Coordinates at one basis while the lane advances, and omits an edge that lost a node', async () => {
+    const warp = await open(await repository());
+    await linkedTasks(warp);
+    const query = reading(warp).edgesWith({ label: 'owns' }).page(PageSize.of(2)).withCoordinate();
+    const first = await drainedEdges(await query.read());
+    assert(first.receipt instanceof CompletedObservationReceipt && first.receipt.coverage instanceof ContinuedCoverage, 'expected a continued page');
+    expect(first.receipt.coordinate).toBeInstanceOf(Coordinate);
+    retained(await warp.as('alice').execute(intent.node.remove({ subject: 'c' })));
+    const second = await drainedEdges(await query.resume(first.receipt.coverage.continuation).read());
+    expect([first.edges, second.edges]).toEqual([['project owns a', 'project owns b'], ['project owns c']]);
+    expect(second.receipt).toMatchObject({ status: 'completed', coverage: CompleteCoverage.INSTANCE, coordinate: expect.any(Coordinate) });
+    expect((await drainedEdges(await reading(warp).edgesWith({ label: 'owns' }).read())).edges).toEqual(['project owns a', 'project owns b']);
+  });
+});
+
+describe('Optic nodesWith and edgesWith fail closed on a damaged or old store (#816 S4)', () => {
   const HEAD = `refs/warp/${GRAPH}/cone/head`;
 
   /** Points the cone head at a tree that holds `content` at the path that ends with `name`. */
@@ -119,9 +181,9 @@ describe('Optic nodesWith fails closed on a damaged or old store (#816 S4)', () 
     });
   }
 
-  /** The file name of the block that holds alice's first nodes in `index`. */
-  function blockName(index: SelectionIndex): string {
-    return OrdinalBitmapBlock.emptyOfOrdinal(index, GraphOrdinal.fromDot('node', new Dot('alice', 1)), SelectionGeometry.chunks()).key().route;
+  /** The file name of the block that holds alice's first nodes or edges in `index`. */
+  function blockName(index: SelectionIndex, kind: 'node' | 'edge' = 'node'): string {
+    return OrdinalBitmapBlock.emptyOfOrdinal(index, GraphOrdinal.fromDot(kind, new Dot('alice', 1)), SelectionGeometry.chunks()).key().route;
   }
 
   it('settles as failed, as a node read does, when the tree of the records root is ruined', async () => {
@@ -153,6 +215,21 @@ describe('Optic nodesWith fails closed on a damaged or old store (#816 S4)', () 
     replaceEntry(path, entry, content);
     const { ids, receipt } = await drained(await reading(await open(path)).nodesWith({ properties: ['title', 'owner'] }).read());
     expect(ids).toEqual([]);
+    expect(receipt).toMatchObject({ status: 'failed', cause, records: 0 });
+  });
+
+  it.each([
+    { name: 'a ruined label block', entry: blockName(SelectionIndex.label('owns'), 'edge'), content: 'ruin', cause: 'E_CONE_RECORD_CORRUPT' },
+    { name: 'a ruined property block', entry: blockName(SelectionIndex.property(CONTENT_PROPERTY_KEY), 'edge'), content: 'ruin', cause: 'E_CONE_RECORD_CORRUPT' },
+    { name: 'an older record layout', entry: 'layout', content: LAYOUT_9_MARKER, cause: 'E_CONE_LAYOUT_UNSUPPORTED' },
+  ])('settles an edge selection as failed, with no reading, on $name', async ({ entry, content, cause }) => {
+    const path = await repository();
+    const first = await open(path);
+    await linkedTasks(first);
+    await first.close();
+    replaceEntry(path, entry, content);
+    const { edges, receipt } = await drainedEdges(await reading(await open(path)).edgesWith({ label: 'owns', properties: [CONTENT_PROPERTY_KEY] }).read());
+    expect(edges).toEqual([]);
     expect(receipt).toMatchObject({ status: 'failed', cause, records: 0 });
   });
 });

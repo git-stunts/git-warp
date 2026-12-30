@@ -2,6 +2,8 @@ import GrantLimitedContinuedCoverage from '../../api/GrantLimitedContinuedCovera
 import PageSizeContinuedCoverage from '../../api/PageSizeContinuedCoverage.ts';
 import RetentionStoreOpenError from '../../errors/RetentionStoreOpenError.ts';
 import Coordinate from '../../api/Coordinate.ts';
+import EdgeSelection from '../../api/EdgeSelection.ts';
+import type NodeSelection from '../../api/NodeSelection.ts';
 import CompletedObservationReceipt from '../../api/CompletedObservationReceipt.ts';
 import type { OpticAnswer } from '../../api/OpticAnswer.ts';
 import type { OpticExecution } from '../../api/OpticObservation.ts';
@@ -216,8 +218,13 @@ function targetOf(request: WarpReadRequest) {
       origin: aperture.origin, maxDepth: aperture.maxDepth, direction: aperture.direction.name, labels: aperture.labels.labels,
     },
     // Only a selection names this, so the evidence of every other question keeps its bytes.
-    ...(selection !== null && { selection: { properties: selection.properties, content: selection.content } }),
+    ...(selection !== null && { selection: selectionTarget(selection) }),
   };
+}
+
+function selectionTarget(selection: NodeSelection | EdgeSelection) {
+  const { properties, content } = selection;
+  return selection instanceof EdgeSelection ? { label: selection.label, properties, content } : { properties, content };
 }
 
 function observationCore(request: WarpReadRequest, receipt: CompletedObservationReceipt, encodedReadings: readonly string[]): ObservationReceiptCore {
