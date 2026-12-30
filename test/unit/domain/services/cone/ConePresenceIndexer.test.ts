@@ -110,6 +110,16 @@ describe('presence members (#816 S3, #1293)', () => {
     expect(indexMembers(store, dead, TITLE)).toEqual([]);
   });
 
+  it('an edge has a block at every add-dot, and a member only on its representative', async () => {
+    const { store, root } = await folded([
+      selectionEntry('w1', [edgeAdd('a', 'b', 'l', new Dot('w1', 1)), edgeProp('b', 'x')]),
+      selectionEntry('w1', [edgeAdd('a', 'b', 'l', new Dot('w1', BLOCK + 1)), edgeProp('b', 'y')]),
+    ]);
+    expect((await blockOf(store, root, TITLE, new Dot('w1', 1), 'edge'))?.cardinality).toBe(1);
+    expect((await blockOf(store, root, TITLE, new Dot('w1', BLOCK + 1), 'edge'))?.cardinality).toBe(0);
+    expect(await directoryOf(store, root, 'edge')).toEqual(['edge/w1/0/0:0,1']);
+  });
+
   it('a re-add that changes no representative still makes an older edge register stale', async () => {
     const { store, root } = await folded([selectionEntry('w1', [edgeAdd('a', 'b', 'l', new Dot('w1', 1)), edgeProp('b', 'x')])]);
     const readded = await foldSelection(store, [
@@ -175,6 +185,7 @@ describe('presence folds fail closed (#1293, #1317)', () => {
   const directoryKeys = async (store: InMemoryConeRecordStore, root: ConeRoot): Promise<readonly ConeRecordKey[]> =>
     (await ConeSelectionDirectory.read((keys) => store.readRecords(root, keys), { index: TITLE, set: 'node' })).keys;
 
+  const UNMARKED = 'Presence directory does not mark a position that a stored block or the element record proves';
   const PROVEN = {
     code: 'E_CONE_RECORD_CORRUPT',
     message: 'Presence fold needs a block that the element record proves, and the block has no record',
@@ -194,9 +205,39 @@ describe('presence folds fail closed (#1293, #1317)', () => {
   it('refuses a stored block whose position the shared directory does not mark', async () => {
     const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')])]);
     const unmarked = await store.writeRecords(root, oneBucketDirectory({ index: TITLE, set: 'node' }, [entryOfChunk(chunkOf('w1'), 0n)]));
-    await expect(foldSelection(store, [selectionEntry('w1', [new PropertyClear('a', 'title'), nodeProp('a', 'score', 1)])], unmarked)).rejects.toMatchObject({
-      code: 'E_CONE_RECORD_CORRUPT', message: 'Presence block exists but the shared directory does not mark its position',
+    const clearing = [new PropertyClear('a', 'title'), nodeProp('a', 'score', 1)];
+    // The new node has no prior record, so only the stored `title` block proves the mark.
+    const joining = [nodeAdd('b', 'w1', 2), nodeProp('b', 'title', 'y'), nodeProp('b', 'score', 1)];
+    for (const ops of [clearing, joining]) {
+      await expect(foldSelection(store, [selectionEntry('w1', ops)], unmarked)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: UNMARKED });
+    }
+  });
+
+  it('refuses the first block of another key when the whole shared directory is lost, and publishes no new directory', async () => {
+    // Read as absent, the directory would come back with this one position, and `title` would silently omit the owners at every other one.
+    const { store, root } = await damaged(directoryKeys);
+    await expect(foldSelection(store, [selectionEntry('w1', [nodeProp('a', 'score', 1)])], root)).rejects.toMatchObject({
+      code: 'E_CONE_RECORD_CORRUPT', message: 'Presence directory does not list a chunk that the element record proves', context: { chunk: 'node/w1/0/0', block: 0 },
     });
+  });
+
+  it.each(['A', 'z'])('refuses the first block of another key at an unmarked position, also when the new node %s marks it in the same patch', async (added) => {
+    const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x')])]);
+    const unmarked = await store.writeRecords(root, oneBucketDirectory({ index: TITLE, set: 'node' }, [entryOfChunk(chunkOf('w1'), 0n)]));
+    const patches = [
+      [nodeProp('a', 'score', 1)],
+      [nodeAdd(added, 'w1', 2), nodeProp(added, 'other', 1), nodeProp('a', 'score', 1)],
+      [nodeProp('a', 'score', 1), nodeAdd(added, 'w1', 2), nodeProp(added, 'other', 1)],
+    ];
+    for (const ops of patches) {
+      await expect(foldSelection(store, [selectionEntry('w1', ops)], unmarked)).rejects.toMatchObject({ code: 'E_CONE_RECORD_CORRUPT', message: UNMARKED });
+    }
+  });
+
+  it('takes a position as new when the element held a register but had no add-dot there, or an add-dot but no register', async () => {
+    const { store, root } = await folded([selectionEntry('w1', [nodeAdd('a', 'w1', 1), nodeProp('a', 'title', 'x'), nodeAdd('bare', 'w1', 2 * BLOCK + 1)])]);
+    const next = await foldSelection(store, [selectionEntry('w1', [nodeAdd('a', 'w1', BLOCK + 1), nodeProp('a', 'score', 1), nodeProp('bare', 'score', 1)])], root);
+    expect(await directoryOf(store, next, 'node')).toEqual(['node/w1/0/0:0,1,2']);
   });
 
   it('refuses to clear a member whose dot page is lost', async () => {
