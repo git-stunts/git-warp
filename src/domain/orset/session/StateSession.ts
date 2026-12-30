@@ -43,6 +43,12 @@ export type StateSessionOpen = StateSessionDependencies & (
   | DiagnosticStateSessionOpen
 );
 
+/** The elements that a settle left without a live dot (#1120). */
+export type SettledRemovals = Readonly<{
+  nodes: readonly string[];
+  edges: readonly string[];
+}>;
+
 export type StateSessionPreparedClose = Readonly<{
   roots: StateSessionCloseResult;
   accept(witness: StorageRetentionWitness | null): void;
@@ -221,7 +227,8 @@ export default class StateSession {
    * from (#1120). A remove is by dot, and the trie can hold a tombstone
    * under the element that the remove named while the add arrives under
    * another element. With these dots, such an add arrives tombstoned, and
-   * a session on retained roots does not scan them for tombstones.
+   * a session on retained roots does not scan them for tombstones. The
+   * caller does this before the first add or remove.
    */
   adoptTombstones(tombstones: {
     readonly nodeDots: Iterable<string>;
@@ -234,19 +241,20 @@ export default class StateSession {
 
   /**
    * Stores each tombstone of a remove under every element that holds the
-   * dot (#1120). `close` and `prepareClose` settle by themselves. A caller
-   * that bounds a flush admission from `dirtyPageCount()` settles first,
-   * because a settle can dirty pages.
+   * dot, and returns the elements that this leaves without a live dot
+   * (#1120). `close` and `prepareClose` settle by themselves. A caller that
+   * bounds a flush admission from `dirtyPageCount()` settles first, because
+   * a settle can dirty pages.
    */
-  async settle(): Promise<void> {
+  async settle(): Promise<SettledRemovals> {
     this.#assertOpen();
-    await this.#settle();
+    return await this.#settle();
   }
 
   /**
    * Leaf scans that the session paid for tombstones (#1120): one for each
-   * trie whose retained root it opened without the tombstones of its base
-   * state and then added to, and one for each trie that a settle scanned.
+   * trie whose tombstones it had to learn before an add, and one for each
+   * trie that a settle scanned.
    */
   leafScanCount(): number {
     return this.#nodeAlive.leafScanCount() + this.#edgeAlive.leafScanCount();
@@ -301,9 +309,10 @@ export default class StateSession {
   }
 
   /** Settles both tries before the dirty pages of the final flush are counted. */
-  async #settle(): Promise<void> {
-    await this.#nodeAlive.settle();
-    await this.#edgeAlive.settle();
+  async #settle(): Promise<SettledRemovals> {
+    const nodes = await this.#nodeAlive.settle();
+    const edges = await this.#edgeAlive.settle();
+    return Object.freeze({ nodes, edges });
   }
 
   async #checkpointIfNeeded(): Promise<void> {

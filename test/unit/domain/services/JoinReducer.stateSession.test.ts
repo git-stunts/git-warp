@@ -194,18 +194,22 @@ describe("JoinReducer session-backed path", () => {
       );
     });
 
-    it("removes only the named checkpoint entry when synthetic dots are shared", async () => {
+    // #1120, a stated behavior change: this case asserted removal by owner
+    // (the entries that the remove did not name stayed alive). A remove is
+    // by dot, as in the in-memory reducer, so it ends each entry that shares
+    // the dot.
+    it("removes every checkpoint entry that shares the observed synthetic dot", async () => {
       const { ReducerSessionFrame, reducePatchesInSession } =
         await loadJoinReducerSessionModule();
       const { session } = await openSession();
       const checkpointDot = new Dot("__checkpoint__", 1);
       const encodedDot = Dot.encode(checkpointDot);
       const targetEdge = "node:target\x00node:other\x00knows";
-      const retainedEdge = "node:other\x00node:target\x00knows";
+      const otherEdge = "node:other\x00node:target\x00knows";
       await session.addNode("node:target", checkpointDot);
       await session.addNode("node:other", checkpointDot);
       await session.addEdge(targetEdge, checkpointDot);
-      await session.addEdge(retainedEdge, checkpointDot);
+      await session.addEdge(otherEdge, checkpointDot);
       const frame = new ReducerSessionFrame({
         session,
         prop: new Map(),
@@ -224,9 +228,9 @@ describe("JoinReducer session-backed path", () => {
       ], frame);
 
       expect(await session.nodeContains("node:target")).toBe(false);
-      expect(await session.nodeContains("node:other")).toBe(true);
+      expect(await session.nodeContains("node:other")).toBe(false);
       expect(await session.edgeContains(targetEdge)).toBe(false);
-      expect(await session.edgeContains(retainedEdge)).toBe(true);
+      expect(await session.edgeContains(otherEdge)).toBe(false);
     });
 
     it("matches the legacy sync reducer in receipt mode", async () => {

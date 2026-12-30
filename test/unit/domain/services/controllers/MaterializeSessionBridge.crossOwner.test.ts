@@ -91,6 +91,7 @@ type Run = {
   readonly roots?: MaterializeSessionOpen;
   readonly patches: readonly Patch[];
   readonly propertyStore?: MockIndexStorage;
+  readonly wantDiff?: boolean;
 };
 
 async function reduceInSession(run: Run) {
@@ -109,12 +110,12 @@ async function reduceInSession(run: Run) {
     ...(run.roots === undefined ? {} : { roots: run.roots }),
     ...(run.propertyStore === undefined ? {} : { propertyStore: run.propertyStore }),
     receipts: false,
-    wantDiff: false,
+    wantDiff: run.wantDiff ?? false,
   });
   const roots = materializationSessionOpen(reduced.roots);
   const [session] = sessions;
   if (roots === null || session === undefined) { throw new Error('the session left no reopenable roots'); }
-  return { state: reduced.state, roots, session, materializations };
+  return { state: reduced.state, roots, session, materializations, diff: reduced.diff };
 }
 
 /** What point reads such as `hasNode` see: the retained trie, reopened. */
@@ -188,6 +189,50 @@ describe('the session bridge and a cross-owner remove (#1120)', () => {
 
     expect({ state: membershipOf(reduced.state), points: await pointReads(store, reduced.roots) })
       .toEqual({ state: HOLDERS_REMOVED, points: HOLDERS_REMOVED });
+  });
+
+  it('the replay diff lists the elements that a remove of another element ended', async () => {
+    const reduced = await reduceInSession({
+      store: new InMemoryTrieStore(),
+      base: reducePatches(entries([zedAdds])),
+      patches: [abeRemovesByForeignDots],
+      wantDiff: true,
+    });
+
+    expect(reduced.diff).toMatchObject({
+      nodesAdded: [],
+      nodesRemoved: ['n2'],
+      edgesAdded: [],
+      edgesRemoved: [{ from: 'n1', to: 'n2', label: 'rel' }],
+    });
+  });
+
+  it('the replay diff gives an element as removed once when two removes of other elements ended it', async () => {
+    const addsN2Again = new Patch({
+      writer: 'zed', lamport: 4, context: {},
+      ops: [new NodeAdd('n2', new Dot('zed', 4)), new EdgeAdd({ from: 'n1', to: 'n2', label: 'rel', dot: new Dot('zed', 5) })],
+    });
+    const abeRemovesThemAgain = new Patch({
+      writer: 'abe', lamport: 5, context: { zed: 5 },
+      ops: [
+        new NodeRemove('n1', ['zed:4']),
+        new EdgeRemove({ from: 'n1', to: 'n1', label: 'rel', observedDots: ['zed:5'] }),
+      ],
+    });
+    const reduced = await reduceInSession({
+      store: new InMemoryTrieStore(),
+      base: reducePatches(entries([zedAdds])),
+      patches: [abeRemovesByForeignDots, addsN2Again, abeRemovesThemAgain],
+      wantDiff: true,
+    });
+
+    expect(membershipOf(reduced.state)).toEqual(HOLDERS_REMOVED);
+    expect(reduced.diff).toMatchObject({
+      nodesAdded: [],
+      nodesRemoved: ['n2'],
+      edgesAdded: [],
+      edgesRemoved: [{ from: 'n1', to: 'n2', label: 'rel' }],
+    });
   });
 
   it('settles the session before it reads the dirty page count for the flush admission bound', async () => {

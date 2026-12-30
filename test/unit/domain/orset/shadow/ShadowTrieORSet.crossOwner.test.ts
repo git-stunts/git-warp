@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { Dot, encodeDot } from '../../../../../src/domain/crdt/Dot.ts';
+import AddedDotWatermark from '../../../../../src/domain/orset/shadow/AddedDotWatermark.ts';
 import ShadowTrieORSet from '../../../../../src/domain/orset/shadow/ShadowTrieORSet.ts';
 import TrieCursor from '../../../../../src/domain/orset/trie/TrieCursor.ts';
 import TrieFlusher from '../../../../../src/domain/orset/trie/TrieFlusher.ts';
@@ -212,6 +213,124 @@ describe('ShadowTrieORSet cross-owner remove (#1120)', () => {
 
     expect({ contains: await engine.contains('holder'), leafScans: engine.leafScanCount() })
       .toEqual({ contains: true, leafScans: 0 });
+  });
+});
+
+/**
+ * Stored history can hold one dot on more than one element (#1022). A remove
+ * of one of them lists a dot that the others hold too, so it ends them all.
+ */
+describe('ShadowTrieORSet shared dots (#1120)', () => {
+  async function alive(engine: ShadowTrieORSet, store: InMemoryTrieStore): Promise<{ before: string[]; after: string[] }> {
+    const before = await scanned(engine);
+    const { rootOid } = await engine.flush();
+    return { before, after: await scanned(engineOn(store, rootOid)) };
+  }
+
+  it('a remove of one holder ends the other holders of the dot', async () => {
+    const store = new InMemoryTrieStore();
+    const engine = engineOn(store);
+    await engine.add('keep', DOT);
+    await engine.add('drop', DOT);
+    await engine.add('other', OTHER);
+    await engine.removeElement('drop', new Set([ENCODED]));
+
+    expect(await alive(engine, store)).toEqual({ before: ['other'], after: ['other'] });
+  });
+
+  it('an add of a dot that an earlier ordinary remove tombstoned arrives tombstoned', async () => {
+    const store = new InMemoryTrieStore();
+    const engine = engineOn(store);
+    await engine.add('drop', DOT);
+    await engine.removeElement('drop', new Set([ENCODED]));
+    await engine.add('late', DOT);
+
+    expect(await alive(engine, store)).toEqual({ before: [], after: [] });
+    // One scan learned the tombstone that only the trie recorded.
+    expect(engine.leafScanCount()).toBe(1);
+  });
+
+  it('a second add of an unsettled dot does not bring its first holder back', async () => {
+    const store = new InMemoryTrieStore();
+    const engine = engineOn(store);
+    await engine.add('first', DOT);
+    await engine.removeElement('named', new Set([ENCODED]));
+    await engine.add('second', DOT);
+
+    expect(await alive(engine, store)).toEqual({ before: [], after: [] });
+  });
+
+  it('a remove on a retained trie ends the other holders of the dot', async () => {
+    const store = new InMemoryTrieStore();
+    const first = engineOn(store);
+    await first.add('keep', DOT);
+    await first.add('drop', DOT);
+    const { rootOid } = await first.flush();
+
+    const reopened = engineOn(store, rootOid);
+    reopened.adoptTombstones([]);
+    await reopened.removeElement('drop', new Set([ENCODED]));
+
+    expect(await alive(reopened, store)).toEqual({ before: [], after: [] });
+  });
+
+  it('an ordinary remove, and an add after it, cost no scan while each dot is added once', async () => {
+    const engine = engineOn(new InMemoryTrieStore());
+    await engine.add('drop', DOT);
+    await engine.removeElement('drop', new Set([ENCODED]));
+    await engine.add('other', OTHER);
+    await engine.settle();
+
+    expect({ alive: await scanned(engine), leafScans: engine.leafScanCount() }).toEqual({ alive: ['other'], leafScans: 0 });
+  });
+
+  it('settle returns the elements that it leaves without a live dot', async () => {
+    const engine = await crossOwnerRemove();
+    await engine.removeElement('named', new Set([encodeDot(OTHER)]));
+    await engine.add('other', new Dot('zed', 3));
+
+    expect([await engine.settle(), await engine.settle()]).toEqual([['holder'], []]);
+  });
+
+  it('settle still returns a holder that a later remove of the same dot names', async () => {
+    const engine = await crossOwnerRemove();
+    await engine.removeElement('holder', new Set([ENCODED]));
+
+    expect(await engine.settle()).toEqual(['holder']);
+  });
+
+  it('settle still returns a holder whose dot is added again', async () => {
+    const engine = await crossOwnerRemove();
+    await engine.add('holder', DOT);
+
+    expect(await engine.settle()).toEqual(['holder']);
+  });
+
+  it('a remove that names no element tombstones a dot that is added later', async () => {
+    const engine = engineOn(new InMemoryTrieStore());
+    await engine.remove(new Set([ENCODED]));
+    await engine.add('late', DOT);
+
+    expect(await engine.contains('late')).toBe(false);
+  });
+
+  it('a remove skips an observed string that is not a dot', async () => {
+    const engine = engineOn(new InMemoryTrieStore());
+    await engine.add('other', OTHER);
+    await engine.removeElement('other', new Set(['not a dot']));
+
+    expect({ alive: await scanned(engine), settled: await engine.settle(), leafScans: engine.leafScanCount() })
+      .toEqual({ alive: ['other'], settled: [], leafScans: 0 });
+  });
+});
+
+describe('AddedDotWatermark (#1120)', () => {
+  it('reports a dot that is not above the highest counter of its writer', () => {
+    const watermark = new AddedDotWatermark();
+
+    expect([
+      new Dot('zed', 2), new Dot('abe', 1), new Dot('zed', 5), new Dot('zed', 5), new Dot('zed', 3), new Dot('zed', 6),
+    ].map((dot) => watermark.record(dot))).toEqual([false, false, false, true, true, false]);
   });
 });
 

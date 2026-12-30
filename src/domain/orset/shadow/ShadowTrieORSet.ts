@@ -4,9 +4,11 @@ import type VersionVector from "../../crdt/VersionVector.ts";
 import ShadowTrieORSetError from "../../errors/ShadowTrieORSetError.ts";
 import ORSetElementState from "../ORSetElementState.ts";
 import TrieCursor from "../trie/TrieCursor.ts";
+import { validateDot } from "../trie/trieCursorHelpers.ts";
 import TrieFlusher from "../trie/TrieFlusher.ts";
 import type FlushResult from "../trie/FlushResult.ts";
 import type ArtifactStagingPort from "../../../ports/ArtifactStagingPort.ts";
+import AddedDotWatermark from "./AddedDotWatermark.ts";
 
 export interface ShadowTrieORSetInit {
   readonly cursor: TrieCursor;
@@ -25,25 +27,26 @@ export interface ShadowTrieORSetInit {
  * The trie is routed by element and has no index by dot, so the engine
  * keeps two sets of encoded dots in memory:
  *
- * - The tombstones that an add can still meet under an element whose entry
- *   does not hold them: the tombstones of the base state that the engine
- *   was given (or of the retained trie, read by one leaf scan), and the
- *   dots of its own removes that the named element did not hold. An add of
- *   such a dot arrives tombstoned.
- * - The unsettled dots: the dots of its own removes that the named element
- *   did not hold, and whose add it has not seen since. Another element can
- *   hold such a dot live in the trie. Reads count it as tombstoned at once,
- *   without a scan. `settle` stores the tombstone under each element that
- *   holds the dot, with one leaf scan, before the final flush.
+ * - `#tombstones`: the tombstones that an add can still meet. An add of such
+ *   a dot arrives tombstoned under any element.
+ * - `#unsettled`: the tombstones that an element other than the named one can
+ *   hold live in the trie. Reads count them as tombstoned at once, without a
+ *   scan. `settle` stores each one under the elements that hold it, with one
+ *   leaf scan, before the final flush.
  *
- * A dot is expected to belong to one add. The engine therefore takes the
- * add of an unsettled dot as the only holder of that dot.
+ * While each add carries a dot of its own, only a dot that the named element
+ * does not hold needs either set, so an ordinary remove costs no memory and
+ * no scan. Stored history can also hold one dot on several elements (#1022).
+ * When an add can repeat a dot, or the trie already held entries when it was
+ * opened, every removed dot goes into both sets.
  */
 export default class ShadowTrieORSet {
   readonly #cursor: TrieCursor;
   readonly #flusher: TrieFlusher;
   readonly #tombstones = new Set<string>();
   readonly #unsettled = new Set<string>();
+  readonly #added = new AddedDotWatermark();
+  #dotsCanRepeat: boolean;
   #tombstonesKnown: boolean;
   #leafScans = 0;
 
@@ -62,8 +65,9 @@ export default class ShadowTrieORSet {
     }
     this.#cursor = init.cursor;
     this.#flusher = init.flusher;
-    // An empty trie holds no tombstone, so there is nothing to learn.
-    this.#tombstonesKnown = !init.cursor.hasPersistedRoot();
+    // An empty trie holds no entry, so there is nothing to repeat or to learn.
+    this.#dotsCanRepeat = init.cursor.hasPersistedRoot();
+    this.#tombstonesKnown = !this.#dotsCanRepeat;
     Object.freeze(this);
   }
 
@@ -93,17 +97,30 @@ export default class ShadowTrieORSet {
    * arrives tombstoned, whichever element the remove named (#1120).
    */
   async add(element: string, dot: Dot): Promise<void> {
-    await this.#cursor.add(element, dot);
+    validateDot(dot);
+    this.#dotsCanRepeat = this.#added.record(dot) || this.#dotsCanRepeat;
     await this.#learnTombstones();
     const encodedDot = Dot.encode(dot);
-    if (this.#tombstones.has(encodedDot)) {
+    if (!this.#tombstones.has(encodedDot)) {
+      await this.#cursor.add(element, dot);
+      return;
+    }
+    // An entry that holds the dot already holds it as this add would leave it.
+    if (!heldDots(await this.#cursor.getElementState(element)).has(encodedDot)) {
+      await this.#cursor.add(element, dot);
       await this.#cursor.removeElement(element, new Set([encodedDot]));
+    }
+    if (!this.#dotsCanRepeat) {
+      // This is the one add of the dot, so no other element holds it.
       this.#unsettled.delete(encodedDot);
     }
   }
 
   async remove(observedDots: ReadonlySet<string>): Promise<void> {
     await this.#cursor.remove(observedDots);
+    for (const encodedDot of observedDots) {
+      this.#tombstones.add(encodedDot);
+    }
   }
 
   /**
@@ -113,41 +130,55 @@ export default class ShadowTrieORSet {
    * that entry. The tombstone then survives until the add arrives, as in
    * the in-memory ORSet, and the result does not depend on replay order.
    *
-   * Another element can hold a reserved dot (#1120), so the engine also
-   * remembers each reserved dot as an unsettled tombstone.
+   * Another element can hold an observed dot (#1120), so the engine also
+   * remembers each dot that one can hold as an unsettled tombstone.
    */
   async removeElement(element: string, observedDots: ReadonlySet<string>): Promise<void> {
-    const reserved = await this.#reserveObservedDots(element, observedDots);
-    await this.#cursor.removeElement(element, observedDots);
-    for (const encodedDot of reserved) {
+    if (observedDots.size === 0) {
+      return;
+    }
+    const held = heldDots(await this.#cursor.getElementState(element));
+    // An unsettled dot of this entry is dead already, and `settle` reports it.
+    const tombstoned = new Set([...observedDots].filter((dot) => held.has(dot) && !this.#unsettled.has(dot)));
+    for (const encodedDot of [...observedDots].filter((dot) => !held.has(dot))) {
+      if (await this.#reserve(element, encodedDot)) {
+        tombstoned.add(encodedDot);
+      }
+    }
+    await this.#cursor.removeElement(element, tombstoned);
+    for (const encodedDot of tombstoned) {
+      this.#remember(encodedDot, held.has(encodedDot));
+    }
+  }
+
+  /** Reserves a dot that the element's entry does not hold; false when no add can carry it. */
+  async #reserve(element: string, encodedDot: string): Promise<boolean> {
+    const dot = decodeObservedDot(encodedDot);
+    if (dot === null) {
+      return false;
+    }
+    await this.#cursor.add(element, dot);
+    return true;
+  }
+
+  /** Remembers a tombstone that another element can hold, now or after a later add. */
+  #remember(encodedDot: string, heldByNamedElement: boolean): void {
+    if (heldByNamedElement && !this.#dotsCanRepeat) {
+      // The trie alone records this tombstone; a later repeated dot makes the engine learn it.
+      this.#tombstonesKnown = false;
+      return;
+    }
+    if (!this.#tombstones.has(encodedDot)) {
       this.#tombstones.add(encodedDot);
       this.#unsettled.add(encodedDot);
     }
   }
 
-  /** Reserves each observed dot that the element's entry does not hold, and returns those dots. */
-  async #reserveObservedDots(
-    element: string,
-    observedDots: ReadonlySet<string>,
-  ): Promise<readonly string[]> {
-    const reserved: string[] = [];
-    if (observedDots.size === 0) {
-      return reserved;
-    }
-    const held = heldDots(await this.#cursor.getElementState(element));
-    for (const encodedDot of observedDots) {
-      const dot = held.has(encodedDot) ? null : decodeObservedDot(encodedDot);
-      if (dot !== null) {
-        await this.#cursor.add(element, dot);
-        reserved.push(encodedDot);
-      }
-    }
-    return reserved;
-  }
-
   /**
-   * Gives the engine every tombstoned dot of the state that its trie holds,
-   * so that it does not scan the trie for them (#1120).
+   * Gives the engine every tombstoned dot of the state that it starts from,
+   * so that it does not scan the trie for them (#1120). The caller does this
+   * before the first add or remove. The entries of a retained trie must hold
+   * these tombstones already, as a settled flush leaves them.
    */
   adoptTombstones(encodedDots: Iterable<string>): void {
     for (const encodedDot of encodedDots) {
@@ -157,24 +188,42 @@ export default class ShadowTrieORSet {
   }
 
   /**
-   * Stores each unsettled tombstone under every element that holds the dot.
-   * It scans the leaves once, and only when a dot is unsettled. It can
-   * dirty pages, so the caller settles before it counts the dirty pages of
-   * a final flush.
+   * Stores each unsettled tombstone under every element that holds the dot,
+   * and returns the elements that this leaves without a live dot. It scans
+   * the leaves once, and only when a dot is unsettled. It can dirty pages, so
+   * the caller settles before it counts the dirty pages of a final flush.
    */
-  async settle(): Promise<void> {
+  async settle(): Promise<readonly string[]> {
     if (this.#unsettled.size === 0) {
-      return;
+      return [];
     }
-    await this.#cursor.remove(this.#unsettled);
+    // The scan ends before the first change, so it reads one stable trie.
+    const holders = await this.#unsettledHolders();
+    for (const { element } of holders) {
+      await this.#cursor.removeElement(element, this.#unsettled);
+    }
+    const emptied = holders.filter((seen) => !seen.hasLiveDots()).map(({ element }) => element);
     this.#unsettled.clear();
     this.#leafScans += 1;
+    return emptied;
+  }
+
+  /** The entries that hold an unsettled dot live in the trie, as a read sees them. */
+  async #unsettledHolders(): Promise<readonly ORSetElementState[]> {
+    const holders: ORSetElementState[] = [];
+    for await (const stored of this.#cursor.scanElementStates()) {
+      const seen = this.#withUnsettledTombstones(stored);
+      if (seen !== stored) {
+        holders.push(seen);
+      }
+    }
+    return holders;
   }
 
   /**
    * Leaf scans that this engine paid for tombstones (#1120): one to learn
-   * the tombstones of a retained trie that it opened without them, and one
-   * for each `settle` that had an unsettled dot.
+   * the tombstones that only the trie records, and one for each `settle`
+   * that had an unsettled dot.
    */
   leafScanCount(): number {
     return this.#leafScans;
@@ -222,9 +271,9 @@ export default class ShadowTrieORSet {
     return result;
   }
 
-  /** Reads the tombstones of a retained trie, once, when the engine was not given them. */
+  /** Reads the tombstones that only the trie records, before an add that can meet one of them. */
   async #learnTombstones(): Promise<void> {
-    if (this.#tombstonesKnown) {
+    if (this.#tombstonesKnown || !this.#dotsCanRepeat) {
       return;
     }
     for await (const state of this.#cursor.scanElementStates()) {

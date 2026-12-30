@@ -413,13 +413,16 @@ function sessionMaterializationRoot(token: string | null): MaterializationRoot {
     : MaterializationRoot.retained(new BundleHandle(token));
 }
 
+/**
+ * Adds every entry of the base to the session. The session adopted the
+ * base's tombstones first, so each tombstoned dot arrives tombstoned.
+ */
 async function seedSessionWithORSet(args: {
   readonly session: StateSession;
   readonly kind: "node" | "edge";
   readonly source: ORSet;
 }): Promise<void> {
   for (const [element, dots] of args.source.entriesIter()) {
-    const tombstones = new Set<string>();
     for (const encodedDot of dots) {
       const dot = Dot.decode(encodedDot);
       if (args.kind === "node") {
@@ -427,17 +430,6 @@ async function seedSessionWithORSet(args: {
       } else {
         await args.session.addEdge(element, dot);
       }
-      if (args.source.isTombstoned(encodedDot)) {
-        tombstones.add(encodedDot);
-      }
-    }
-    if (tombstones.size === 0) {
-      continue;
-    }
-    if (args.kind === "node") {
-      await args.session.removeNode(element, tombstones);
-    } else {
-      await args.session.removeEdge(element, tombstones);
     }
   }
 }

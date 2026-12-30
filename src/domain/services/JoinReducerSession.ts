@@ -28,7 +28,7 @@ import {
 import { compareEventIds, EventId } from "../utils/EventId.ts";
 import { advanceLifecycleEvent } from "./state/ElementLifecycle.ts";
 import { recordClearedNode, recordSessionLifecycleOp, watchNodeClear } from "./ReducerSessionLifecycle.ts";
-import { accumulateDiff, snapshotForDiff, type ReplayDiffSnapshot } from "./ReducerSessionDiff.ts";
+import { accumulateDiff, snapshotForDiff, withSettledRemovals, type ReplayDiffSnapshot } from "./ReducerSessionDiff.ts";
 import type { ReducerPropValue, ReducerSessionFrame } from "./ReducerSessionFrame.ts";
 import ReferenceAttachSessionEffect from "./ReferenceAttachSessionEffect.ts";
 import ReferenceAdmissionPolicy from "./ReferenceAdmissionPolicy.ts";
@@ -170,7 +170,8 @@ export async function reducePatchesInSession(
     for await (const { patch, sha } of patches) {
       merged = mergeDiffs(merged, await applyWithDiffInSession(frame, patch, sha, admission));
     }
-    return { frame, diff: merged };
+    // A remove is by dot, so it can end an element that no op of the stream names (#1120).
+    return { frame, diff: withSettledRemovals(merged, await frame.session.settle()) };
   }
 
   for await (const { patch, sha } of patches) {
