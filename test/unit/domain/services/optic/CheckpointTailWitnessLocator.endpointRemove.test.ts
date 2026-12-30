@@ -96,21 +96,21 @@ describe('a tail that removes the endpoint of an edge (#1663)', () => {
     expect(await reads(tail)).toEqual(VISIBLE);
   });
 
-  it('refuses when the latest add of the endpoint is dead at the checkpoint and the tail removes the older one', async () => {
-    const checkpoint = [...CHECKPOINT, patch('B', 4, add('m', 'B', 3)), patch('A', 5, remove('m', ['B', 3]))];
-    const tail = [patch('A', 6, remove('m', ['A', 2]))];
+  it('answers while one of two adds of the endpoint stays, and refuses when the tail removes the last one', async () => {
+    const twoAdds = [...CHECKPOINT, patch('B', 4, add('m', 'B', 3))];
+    const latestIsDead = [...twoAdds, patch('A', 5, remove('m', ['B', 3]))];
 
-    expect(await tailNeighborhood({ checkpoint, tail }, 'out')).toEqual(REFUSED);
+    expect(await tailNeighborhood({ checkpoint: twoAdds, tail: [patch('A', 6, remove('m', ['B', 3]))] }, 'out')).toEqual(VISIBLE.out);
+    expect(await tailNeighborhood({ checkpoint: latestIsDead, tail: [patch('A', 6, remove('lone', ['A', 3]))] }, 'out')).toEqual(VISIBLE.out);
+    expect(await tailNeighborhood({ checkpoint: latestIsDead, tail: [patch('A', 6, remove('m', ['A', 2]))] }, 'out')).toEqual(REFUSED);
   });
 
-  it('reads no patch when no removed dot has the writer that added the endpoints', async () => {
-    // The scenario does not serve the patch that added `n` and `m`, so a read of it would refuse.
-    const scenario = { checkpoint: CHECKPOINT.slice(1), tail: [patch('B', 4, remove('lone2', ['B', 2]))] };
+  it('reads no checkpoint patch', async () => {
+    // The scenario does not serve the patches that added the nodes.
     const checkpointState = replay(stepsOf(CHECKPOINT));
+    const tail = [patch('A', 4, remove('lone', ['A', 3]))];
 
-    expect(await tailNeighborhood(scenario, 'out', { checkpointState })).toEqual(VISIBLE.out);
-    const byTheirWriter = { ...scenario, tail: [patch('A', 4, remove('lone', ['A', 3]))] };
-    expect(await tailNeighborhood(byTheirWriter, 'out', { checkpointState })).toEqual(REFUSED);
+    expect(await tailNeighborhood({ checkpoint: CHECKPOINT.slice(-1), tail }, 'out', { checkpointState })).toEqual(VISIBLE.out);
   });
 
   it('answers without endpoint evidence for a node without edges', async () => {

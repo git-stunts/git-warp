@@ -5,9 +5,8 @@ import CheckpointShardFactReader, {
   type CheckpointShardNeighborhoodPage,
 } from './CheckpointShardFactReader.ts';
 import { readCheckpointNodeProperty } from './CheckpointNodePropertyWitness.ts';
-import { readCheckpointNodeBirthDot } from './CheckpointNodeBirthDot.ts';
 import CheckpointTailEndpointLiveness from './CheckpointTailEndpointLiveness.ts';
-import CheckpointTailFactReducer, { type CheckpointNodeLifecycle } from './CheckpointTailFactReducer.ts';
+import CheckpointTailFactReducer from './CheckpointTailFactReducer.ts';
 import CheckpointTailReadFailure from './CheckpointTailReadFailure.ts';
 import CheckpointTailReadIdentityBuilder from './CheckpointTailReadIdentityBuilder.ts';
 import CheckpointTailTraversalReader, {
@@ -69,7 +68,6 @@ const EMPTY_TAIL_WITNESS_SCAN: TailWitnessScan = Object.freeze({
 });
 
 export default class CheckpointTailWitnessLocator {
-  private readonly _source: CheckpointTailOpticSource;
   private readonly _graphName: string;
   private readonly _basisLoader: CheckpointTailBasisLoader;
   private readonly _shardReader: CheckpointShardFactReader;
@@ -83,7 +81,6 @@ export default class CheckpointTailWitnessLocator {
     readonly cacheBasis?: boolean;
     readonly maxTailPatches?: number;
   }) {
-    this._source = options.source;
     this._graphName = options.source.graphName;
     this._basisLoader = new CheckpointTailBasisLoader({
       source: options.source,
@@ -91,7 +88,7 @@ export default class CheckpointTailWitnessLocator {
     });
     this._shardReader = new CheckpointShardFactReader({ source: options.source });
     this._endpointLiveness = new CheckpointTailEndpointLiveness({
-      source: options.source, shardReader: this._shardReader,
+      graphName: options.source.graphName, shardReader: this._shardReader,
     });
     this._factReducer = new CheckpointTailFactReducer({ graphName: options.source.graphName });
     this._readIdentityBuilder = new CheckpointTailReadIdentityBuilder({
@@ -188,15 +185,8 @@ export default class CheckpointTailWitnessLocator {
     const baseAlive = await this._shardReader.readNodeAlive(basis, nodeId);
     const tail = await this._scanTailForNode(basis, nodeId);
     const lifecycle = await this._shardReader.readNodeLifecycle(basis, nodeId);
-    const birthDot = await readCheckpointNodeBirthDot({
-      source: this._source,
-      nodeId,
-      baseAlive,
-      birth: lifecycle.kind === 'witnessed' ? lifecycle.record?.birth ?? null : null,
-      tailEntries: tail.entries,
-    });
     const alive = this._factReducer.reduceNodeLiveness({
-      baseAlive, lifecycle, tailEntries: tail.entries, nodeId, birthDot,
+      baseAlive, lifecycle, tailEntries: tail.entries, nodeId,
     });
     return new NodeOpticReadResult({
       nodeId,
@@ -224,7 +214,7 @@ export default class CheckpointTailWitnessLocator {
     const tail = await this._scanTailForProperty(basis, nodeId, propertyKey);
     const value = this._factReducer.reduceProperty({
       baseValue: checkpoint.baseValue,
-      checkpointLifecycle: await this._withBirthDot(checkpoint.checkpointLifecycle, nodeId, tail),
+      checkpointLifecycle: checkpoint.checkpointLifecycle,
       tailEntries: tail.entries,
       nodeId,
       propertyKey,
@@ -241,24 +231,6 @@ export default class CheckpointTailWitnessLocator {
         tailWitnesses: tail.witnesses,
       }),
     });
-  }
-
-  private async _withBirthDot(
-    lifecycle: CheckpointNodeLifecycle,
-    nodeId: string,
-    tail: TailWitnessScan,
-  ): Promise<CheckpointNodeLifecycle> {
-    if (lifecycle.kind === 'unwitnessed') {
-      return lifecycle;
-    }
-    const birthDot = await readCheckpointNodeBirthDot({
-      source: this._source,
-      nodeId,
-      baseAlive: lifecycle.baseAlive,
-      birth: lifecycle.lifecycle.nodeBirthEvent?.get(nodeId) ?? null,
-      tailEntries: tail.entries,
-    });
-    return Object.freeze({ ...lifecycle, birthDot });
   }
 
   private async _readNeighborhoodResult(

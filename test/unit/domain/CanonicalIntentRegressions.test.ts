@@ -145,7 +145,7 @@ class StubShardFactReader extends CheckpointShardFactReader {
     return await Promise.resolve({
       kind: 'witnessed' as const,
       record: this.#record,
-      floatingTombstones: new Set<string>(), tombstonedDotLimits: TombstonedDotLimits.of([]), birthDot: null,
+      floatingTombstones: new Set<string>(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: null,
     });
   }
 
@@ -222,7 +222,7 @@ describe('Baker Street round 1 regressions (#1451, F-1..F-12)', () => {
       baseRegisterEvent: eClear,
       baseRegisterCleared: true,
       baseAlive: true,
-      floatingTombstones: new Set<string>(), tombstonedDotLimits: TombstonedDotLimits.of([]), birthDot: null,
+      floatingTombstones: new Set<string>(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: null,
     };
 
     expect(reducer.reduceProperty({
@@ -265,7 +265,7 @@ describe('Baker Street round 1 regressions (#1451, F-1..F-12)', () => {
 
     expect(() => new NodeLifecycleRecord({
       nodeId: 'n', birth: null, clear: null, pendingRemoves: [],
-      registers: [], clearedRegisters: ['missing'], tombstonedDots: [],
+      registers: [], clearedRegisters: ['missing'], tombstonedDots: [], liveDots: null,
     })).toThrow(WarpError);
     expect(() => decodeNodeLifecycleShard({
       schemaVersion: 3,

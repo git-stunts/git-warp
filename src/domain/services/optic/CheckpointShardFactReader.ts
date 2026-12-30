@@ -14,6 +14,7 @@ import {
 } from '../index/NodeLifecycleShardReader.ts';
 import type { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import type { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
+import type NodeLiveDots from '../../artifacts/NodeLiveDots.ts';
 import type TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
 import type CodecValue from '../../types/codec/CodecValue.ts';
 import CheckpointNeighborhoodPageReader, {
@@ -41,7 +42,8 @@ export type {
  * tombstones that no entry holds with the tombstoned dots of the node's own
  * record. `tombstonedDotLimits` tells which other dots a tail add of the node
  * can carry that are tombstoned under another node (#1648); it is null when
- * the receipt has an earlier schema, and then any dot can be.
+ * the receipt has an earlier schema, and then any dot can be. `liveDots` holds
+ * the dots that keep the node live; it is null when no record stores them.
  */
 export type CheckpointNodeLifecycleRecord =
   | Readonly<{
@@ -49,6 +51,7 @@ export type CheckpointNodeLifecycleRecord =
       record: NodeLifecycleRecord | null;
       floatingTombstones: ReadonlySet<string>;
       tombstonedDotLimits: TombstonedDotLimits | null;
+      liveDots: NodeLiveDots | null;
     }>
   | Readonly<{ kind: 'unwitnessed' }>;
 
@@ -294,6 +297,7 @@ function witnessedLifecycle(
     record,
     floatingTombstones: nodeTombstones(receipt, record),
     tombstonedDotLimits: receipt.tombstonedDotLimits,
+    liveDots: record?.liveDots ?? null,
   });
 }
 

@@ -2,8 +2,8 @@
  * Builds the node lifecycle shard family of a checkpoint index root.
  *
  * One `life_XX.cbor` shard per index shard key holds a NodeLifecycleRecord
- * for every node with a lifecycle record, a register that is not stale, or a
- * tombstoned dot that its entry holds. One `life_receipt.cbor` marks the root
+ * for every live node, and for every other node with a lifecycle record, a
+ * register that is not stale, or a tombstoned dot that its entry holds. One `life_receipt.cbor` marks the root
  * as carrying the family, lists the node tombstones that no entry holds, and
  * gives the highest counter of each writer among the ones that an entry holds.
  * Every tombstoned dot is thus listed once, with the node that holds it or,
@@ -16,6 +16,7 @@ import type { IndexShard } from '../../artifacts/IndexShard.ts';
 import { NodeLifecycleReceipt } from '../../artifacts/NodeLifecycleReceipt.ts';
 import { NodeLifecycleRecord } from '../../artifacts/NodeLifecycleRecord.ts';
 import { NodeLifecycleShard } from '../../artifacts/NodeLifecycleShard.ts';
+import NodeLiveDots from '../../artifacts/NodeLiveDots.ts';
 import TombstonedDotLimits from '../../artifacts/TombstonedDotLimits.ts';
 import { EventId } from '../../utils/EventId.ts';
 import type LegacyEventId from '../../utils/LegacyEventId.ts';
@@ -50,7 +51,7 @@ export default class NodeLifecycleIndexBuilder {
     const nodesByShard = new Map<string, Map<string, NodeRegisterBucket>>();
     const bucketOf = (nodeId: string): NodeRegisterBucket => ensureNodeBucket(nodesByShard, nodeId);
     const heldTombstones = heldTombstonedDots(state);
-    for (const nodeId of [...lifecycleNodeIds(state), ...heldTombstones.keys()]) {
+    for (const nodeId of [...lifecycleNodeIds(state), ...heldTombstones.keys(), ...state.nodeAlive.elements()]) {
       bucketOf(nodeId);
     }
     recordNonStaleRegisters(state, bucketOf);
@@ -79,6 +80,7 @@ export default class NodeLifecycleIndexBuilder {
               .sort(([left], [right]) => compareStrings(left, right)),
             clearedRegisters: [...bucket.cleared].sort(compareStrings),
             tombstonedDots: heldTombstones.get(nodeId) ?? [],
+            liveDots: NodeLiveDots.of(state.nodeAlive.getDots(nodeId)),
           })),
       ));
     }

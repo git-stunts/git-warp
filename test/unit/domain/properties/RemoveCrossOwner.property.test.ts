@@ -445,30 +445,25 @@ describe('a bounded checkpoint-tail read answers by dot or refuses (#1648)', () 
     });
   }
 
-  it('ordinary history refuses only when the tail removes the node that is read', async () => {
-    const nodes = { untouched: 0, removed: 0, refused: 0 };
+  it('ordinary history refuses nothing, also when the tail removes the node that is read', async () => {
+    const nodes = { untouched: 0, removed: 0 };
     for (const seed of SEEDS) {
       const { entries } = generate(seed, ORDINARY);
+      const full = projectState(reducePatches(entries));
       for (let cut = 1; cut < entries.length; cut += 1) {
         const checkpointState = reducePatches(entries.slice(0, cut));
         const scenario = { checkpoint: harnessPatches(entries.slice(0, cut)), tail: harnessPatches(entries.slice(cut)) };
-        const full = projectState(reducePatches(entries));
         const removed = new Set(entries.slice(cut).flatMap(({ patch }) => patch.ops)
           .flatMap((op) => op instanceof NodeRemove ? [op.node] : []));
         for (const node of NODES) {
-          const read = await tailLiveness(scenario, { node, checkpointState });
           nodes[removed.has(node) ? 'removed' : 'untouched'] += 1;
-          if (read.kind === 'refused') {
-            expect(removed.has(node), `seed ${String(seed)} cut ${String(cut)} ${node}`).toBe(true);
-            nodes.refused += 1;
-          } else {
-            expect(read.alive, `seed ${String(seed)} cut ${String(cut)} ${node}`).toBe(full.nodes.includes(node));
-          }
+          expect(await tailLiveness(scenario, { node, checkpointState }), `seed ${String(seed)} cut ${String(cut)} ${node}`)
+            .toEqual({ kind: 'liveness', alive: full.nodes.includes(node) });
         }
       }
     }
     expect(nodes.untouched).toBeGreaterThan(nodes.removed);
-    expect(nodes.refused).toBeGreaterThan(0);
+    expect(nodes.removed).toBeGreaterThan(0);
   });
 });
 

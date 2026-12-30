@@ -10,12 +10,15 @@
  * whose records carry the tombstoned dots that the node's entry holds: for
  * this fixture `readded` carries `w:1` and `w:2`, and the receipt lists no
  * dot, which the cases below assert. Every value was pinned again for schema
- * 4 (#1648), whose receipt carries the tombstoned dot limits: here `w:2`.
+ * 4 (#1648), whose receipt carries the tombstoned dot limits (here `w:2`) and
+ * whose records carry the live dots.
  */
 
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { IndexShard } from '../../../../src/domain/artifacts/IndexShard.ts';
+import { NODE_LIVE_DOT_LIMIT } from '../../../../src/domain/artifacts/NodeLiveDots.ts';
+import { NodeLifecycleRecord } from '../../../../src/domain/artifacts/NodeLifecycleRecord.ts';
 import { NodeLifecycleReceipt } from '../../../../src/domain/artifacts/NodeLifecycleReceipt.ts';
 import TombstonedDotLimits from '../../../../src/domain/artifacts/TombstonedDotLimits.ts';
 import { NodeLifecycleShard } from '../../../../src/domain/artifacts/NodeLifecycleShard.ts';
@@ -106,10 +109,11 @@ describe('node lifecycle shards', () => {
 
     expect(recordOf('readded')).toMatchObject({
       birth: event(4), clear: event(6, 'x'), pendingRemoves: [],
-      registers: new Map(), tombstonedDots: ['w:1', 'w:2'],
+      registers: new Map(), tombstonedDots: ['w:1', 'w:2'], liveDots: { dots: [], complete: true },
     });
     expect(recordOf('early')).toMatchObject({
       birth: event(8), clear: null, pendingRemoves: [], registers: new Map([['k', event(7)]]), tombstonedDots: [],
+      liveDots: { dots: ['w:3'], complete: true },
     });
     expect([...(recordOf('plain')?.registers.keys() ?? [])]).toEqual(['a', 'b']);
   });
@@ -136,9 +140,9 @@ describe('node lifecycle shards', () => {
 });
 
 const PINNED_SHA256: Readonly<Record<string, string>> = {
-  'life_67.cbor': 'a6631b48bf4fe5cb0f1b90e0b4b7a3c2691430f150841b5b58b49e0d620efb21',
-  'life_9c.cbor': '58d00144f681b6fc2429d8a9760a530e282e1437d847c25722361c0fbb8be06d',
-  'life_b2.cbor': '444d04b271b4cb38a71092a3f84d0167ecec282f1941d57e2f5acee572c97768',
+  'life_67.cbor': 'e6dc7492db8bd6af19c3fcf284923b38236900d24a1e90378b3e8beb7628124d',
+  'life_9c.cbor': '496c1ac39cc63b0d1f8b099e18b96604df4a74b7b62c3cddec821ba56c8c3312',
+  'life_b2.cbor': '822b720c7feebe670ab2e9699da5f597758019c1dbc9ddd9cef74efce35a4e58',
   'life_receipt.cbor': '548f6e8db81d8d8171ba537e12c5b6bb4586f92a9d6238c4e118ad9e2089c7f4',
 };
 
@@ -258,6 +262,47 @@ describe('node lifecycle shards written before records carried tombstoned dots (
     expect(() => new NodeLifecycleReceipt({ ...fields, tombstonedDotLimits: null })).toThrow(invalid);
     expect(() => new NodeLifecycleReceipt({ ...fields, schemaVersion: 3, tombstonedDotLimits: TombstonedDotLimits.of([]) }))
       .toThrow(invalid);
+  });
+
+  it('reads a schema-3 record as one that does not know its live dots, and refuses a current record without them', () => {
+    const fields: CodecValue[] = [[4, 'w', SHA, 0], null, [], [], []];
+    const decodeRecord = (schemaVersion: number, record: CodecValue[]) =>
+      decodeNodeLifecycleShard({ schemaVersion, entries: [['readded', record]] }, path).get('readded');
+    const malformed = expect.objectContaining({ code: 'E_INDEX_SHARD_MALFORMED' });
+
+    expect(decodeRecord(3, fields)?.liveDots).toBeNull();
+    expect(() => decodeRecord(3, [...fields, ['w:2']])).toThrow(malformed);
+    expect(() => decodeRecord(4, fields)).toThrow(malformed);
+    expect(() => decodeRecord(4, [...fields, 'w:2'])).toThrow(malformed);
+    expect(() => decodeRecord(4, [...fields, undefined])).toThrow(malformed);
+    expect(() => decodeRecord(4, [...fields, ['w:2'], false])).toThrow(malformed);
+    expect(() => decodeRecord(4, [...fields, ['w:2'], true])).toThrow(malformed);
+    const full = Array.from({ length: NODE_LIVE_DOT_LIMIT }, (_, index) => `w:${String(index + 10)}`);
+    expect(() => decodeRecord(4, [...fields, full, false])).toThrow(malformed);
+    expect(() => decodeRecord(3, [...fields, full, true])).toThrow(malformed);
+    expect(decodeRecord(4, [...fields, full, true])?.liveDots?.complete).toBe(false);
+    expect(decodeRecord(4, [...fields, ['w:2']])?.liveDots).toMatchObject({ dots: ['w:2'], complete: true });
+  });
+
+  it('round-trips the live dots of a node that has more than the limit, and writes no record that does not know them', async () => {
+    const state = createEmptyState();
+    for (let counter = 10; counter < 11 + NODE_LIVE_DOT_LIMIT; counter += 1) {
+      applyPatchOp(state, new NodeAdd('readded', Dot.create('w', counter)), event(counter));
+    }
+    const encoded = await encode(NodeLifecycleIndexBuilder.fromState(state).yieldShards());
+    const record = decodeNodeLifecycleShard(codec.decode<CodecValue>(encoded.get(path) ?? new Uint8Array()), path).get('readded');
+
+    expect(record?.liveDots).toMatchObject({ complete: false });
+    expect(record?.liveDots?.dots).toHaveLength(NODE_LIVE_DOT_LIMIT);
+    if (record === undefined) { throw new Error('the shard holds the node'); }
+    const shardKey = path.slice('life_'.length, -'.cbor'.length);
+    const again = await encode([new NodeLifecycleShard({ shardKey, records: [record] })]);
+    expect(Array.from(again.get(path) ?? [])).toEqual(Array.from(encoded.get(path) ?? []));
+    const unknown = new NodeLifecycleRecord({
+      nodeId: 'readded', birth: null, clear: null, pendingRemoves: [], registers: [], tombstonedDots: [], liveDots: null,
+    });
+    await expect(encode([new NodeLifecycleShard({ shardKey, records: [unknown] })]))
+      .rejects.toMatchObject({ code: 'E_INDEX_SHARD_SCHEMA' });
   });
 
   it('refuses a schema-3 record without its tombstoned dots', () => {

@@ -42,7 +42,7 @@ describe.each([
     const value = new CheckpointTailFactReducer({ graphName: 'events' }).reduceProperty({
       nodeId: 'n', propertyKey: 'key', baseValue: 'retained', tailEntries: [],
       checkpointLifecycle: { kind: 'witnessed', lifecycle: {}, baseRegisterEvent: event,
-        baseAlive: true, floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), birthDot: null },
+        baseAlive: true, floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: null },
     });
     expect(value).toBe('retained');
     state.mutatePropLWW('n\0key', new EventId(1, 'A', 'aaaa', 0), 'modern');
@@ -52,7 +52,7 @@ describe.each([
       tailEntries: [{ sha: 'aaaa', patch: new Patch({ schema: 3, writer: 'A', lamport: 1,
         context: {}, ops: [new PropSet('n', 'key', 'modern')] }) }],
       checkpointLifecycle: { kind: 'witnessed', lifecycle: {}, baseRegisterEvent: event,
-        baseAlive: true, floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), birthDot: null },
+        baseAlive: true, floatingTombstones: new Set(), tombstonedDotLimits: TombstonedDotLimits.of([]), liveDots: null },
     })).toBe(state.getEncodedProp('n\0key')?.value);
   });
 });

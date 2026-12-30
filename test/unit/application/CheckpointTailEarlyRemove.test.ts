@@ -260,4 +260,30 @@ describe('checkpoint-tail node read after an early remove on Git storage (#1119)
       materializedProp: null,
     });
   });
+
+  it('answers for a node that a sync brought without its patch, after an ordinary remove of another node (#1648)', { timeout: 120_000 }, async () => {
+    await inGitRepo('synced-node-origin', async (origin) => await inGitRepo('synced-node-replica', async (replica) => {
+      await withHost(origin, 'zed', async (host) => {
+        await (await host.createPatch()).addNode('synced').setProperty('synced', 'k', 'v').commit();
+      });
+      await withHost(replica, 'bea', async (host) => {
+        await (await host.createPatch()).addNode('other').commit();
+        await host.materialize();
+        await withHost(origin, 'peer', async (peer) => { await host._syncController.syncWith(peer._syncController); });
+        await host.createCheckpoint();
+      });
+      await withHost(replica, 'bea', async (host) => {
+        await host.materialize();
+        await (await host.createPatch()).removeNode('other').commit();
+      });
+      await withHost(replica, 'reader', async (host) => {
+        const synced = host.worldline().optic().node('synced');
+        expect(await synced.read()).toMatchObject({ alive: true });
+        expect(await synced.prop('k').read()).toMatchObject({ value: 'v' });
+        expect(await host.worldline().optic().node('other').read()).toMatchObject({ alive: false });
+        const state = await host.materialize();
+        expect(['synced', 'other'].map((node) => state.nodeAlive.contains(node))).toEqual([true, false]);
+      });
+    }));
+  });
 });

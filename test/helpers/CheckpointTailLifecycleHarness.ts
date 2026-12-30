@@ -10,6 +10,7 @@
  * checkpoint frontier, as `CheckpointTailWitnessScan` expects.
  */
 
+import NodeLiveDots from '../../src/domain/artifacts/NodeLiveDots.ts';
 import TombstonedDotLimits from '../../src/domain/artifacts/TombstonedDotLimits.ts';
 import ContinuumEvidencePosture from '../../src/domain/continuum/ContinuumEvidencePosture.ts';
 import PersistenceError from '../../src/domain/errors/PersistenceError.ts';
@@ -22,7 +23,6 @@ import {
   nodeLifecycleShardPath,
 } from '../../src/domain/services/index/NodeLifecycleShardReader.ts';
 import CheckpointTailAdmissionBinding from '../../src/domain/services/optic/CheckpointTailAdmissionBinding.ts';
-import CheckpointTailPatchBinding from '../../src/domain/services/optic/CheckpointTailPatchBinding.ts';
 import CheckpointTailOpticSource, {
   type CheckpointTailCheckpointFrontier,
   type CheckpointTailPatchEntry,
@@ -296,7 +296,7 @@ export function reducerReadsInEveryTailOrder(scenario: HarnessScenario): readonl
           baseAlive: checkpoint.nodeAlive.contains(HARNESS_NODE),
           floatingTombstones: checkpointTombstonesOf(checkpoint, HARNESS_NODE),
           tombstonedDotLimits: TombstonedDotLimits.of(checkpoint.nodeAlive.tombstonesIter()),
-          birthDot: null,
+          liveDots: NodeLiveDots.of(checkpoint.nodeAlive.getDots(HARNESS_NODE)),
         },
         tailEntries: order.map(tailEntry),
         nodeId: HARNESS_NODE,
@@ -470,12 +470,6 @@ class HarnessSource extends CheckpointTailOpticSource {
     });
     // A source binds its admission when it is built, as a production source does (#1324).
     CheckpointTailAdmissionBinding.bind(this, ReferenceAdmissionPolicy.CURRENT);
-    CheckpointTailPatchBinding.bind(this, (sha) => {
-      const stored = options.scenario.checkpoint.find((patch) => patch.sha === sha);
-      return stored === undefined
-        ? Promise.reject(new PersistenceError(`no patch ${sha}`, PersistenceError.E_MISSING_OBJECT))
-        : Promise.resolve(tailEntry(stored).patch);
-    });
   }
 
   discoverWriters(): Promise<string[]> {

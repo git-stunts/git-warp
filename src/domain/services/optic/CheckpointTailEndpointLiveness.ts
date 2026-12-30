@@ -1,12 +1,8 @@
-import { Dot } from '../../crdt/Dot.ts';
 import QueryError from '../../errors/QueryError.ts';
-import type { EventId } from '../../utils/EventId.ts';
 import type { CheckpointNodeLifecycleRecord } from './CheckpointShardFactReader.ts';
 import type CheckpointShardFactReader from './CheckpointShardFactReader.ts';
-import { readCheckpointNodeBirthDot } from './CheckpointNodeBirthDot.ts';
 import type { CheckpointTailIndexBasis } from './CheckpointTailBasisLoader.ts';
-import CheckpointTailNodeScan, { type CheckpointNodeLiveness } from './CheckpointTailNodeScan.ts';
-import type CheckpointTailOpticSource from './CheckpointTailOpticSource.ts';
+import CheckpointTailNodeScan from './CheckpointTailNodeScan.ts';
 import type { ReadIdentityIndexShard } from './ReadIdentity.ts';
 import type { TailWitnessScan } from './CheckpointTailWitnessScan.ts';
 
@@ -30,28 +26,27 @@ type EndpointRequest = Readonly<{
  * remove them, so the tail can hide an edge without an edge operation.
  *
  * Without a node remove in the tail the endpoints stay live, and nothing is
- * read. Otherwise each endpoint needs a dot that the tail did not remove
- * (#1648). When the read finds none, it refuses.
+ * read. Otherwise the lifecycle record of each endpoint must
+ * list a live dot that the tail did not remove (#1648). When the read finds none, it refuses.
  */
 export default class CheckpointTailEndpointLiveness {
-  readonly #source: CheckpointTailOpticSource;
+  readonly #graphName: string;
   readonly #shardReader: CheckpointShardFactReader;
 
-  constructor(options: Readonly<{ source: CheckpointTailOpticSource; shardReader: CheckpointShardFactReader }>) {
-    this.#source = options.source;
+  constructor(options: Readonly<{ graphName: string; shardReader: CheckpointShardFactReader }>) {
+    this.#graphName = options.graphName;
     this.#shardReader = options.shardReader;
     Object.freeze(this);
   }
 
   /** The shards that show the endpoints live. Throws when one endpoint is not shown live. */
   async requireLive({ basis, endpoints, tail }: EndpointRequest): Promise<readonly ReadIdentityIndexShard[]> {
-    const removedDots = CheckpointTailNodeScan.removedDots(tail.entries);
-    if (removedDots.size === 0) {
+    if (CheckpointTailNodeScan.removedDots(tail.entries).size === 0) {
       return [];
     }
     const shards: ReadIdentityIndexShard[] = [];
     for (const [nodeId, lifecycle] of await this.#shardReader.readNodeLifecycles(basis, endpoints)) {
-      if (lifecycle.kind === 'unwitnessed' || !(await this.#isLive({ nodeId, lifecycle, tail, removedDots }))) {
+      if (lifecycle.kind === 'unwitnessed' || !staysLive(nodeId, lifecycle, tail)) {
         this.#refuse();
       }
       shards.push(...this.#shardReader.nodeLifecycleShardIdentities(basis, nodeId));
@@ -59,36 +54,19 @@ export default class CheckpointTailEndpointLiveness {
     return shards;
   }
 
-  async #isLive({ nodeId, lifecycle, tail, removedDots }: Readonly<{
-    nodeId: string;
-    lifecycle: WitnessedLifecycle;
-    tail: TailWitnessScan;
-    removedDots: ReadonlySet<string>;
-  }>): Promise<boolean> {
-    const birth = lifecycle.record?.birth ?? null;
-    if (birth !== null && keepsBirthDot(birth, [removedDots, lifecycle.floatingTombstones])) {
-      return true;
-    }
-    const checkpoint: CheckpointNodeLiveness = {
-      alive: true,
-      tombstones: lifecycle.floatingTombstones,
-      dotLimits: lifecycle.tombstonedDotLimits,
-      birthDot: await readCheckpointNodeBirthDot({
-        source: this.#source, nodeId, baseAlive: true, birth, tailEntries: tail.entries,
-      }),
-    };
-    return CheckpointTailNodeScan.scan(tail.entries, nodeId).livenessAfter(checkpoint) === 'alive';
-  }
-
   #refuse(): never {
     throw new QueryError('No bounded checkpoint-tail optic basis is available.', {
       code: QueryError.E_OPTIC_NO_BOUNDED_BASIS,
-      context: { graphName: this.#source.graphName, reason: 'tail-node-remove-needs-raw-liveness-witnesses' },
+      context: { graphName: this.#graphName, reason: 'tail-node-remove-needs-raw-liveness-witnesses' },
     });
   }
 }
 
-/** A writer adds only its own dots, so a birth dot stays when no removed dot has its writer. This needs no patch read. */
-function keepsBirthDot(birth: EventId, removed: readonly ReadonlySet<string>[]): boolean {
-  return !removed.some((dots) => [...dots].some((dot) => Dot.decode(dot).writerId === birth.writerId));
+function staysLive(nodeId: string, lifecycle: WitnessedLifecycle, tail: TailWitnessScan): boolean {
+  return CheckpointTailNodeScan.scan(tail.entries, nodeId).livenessAfter({
+    alive: true,
+    tombstones: lifecycle.floatingTombstones,
+    dotLimits: lifecycle.tombstonedDotLimits,
+    liveDots: lifecycle.liveDots,
+  }) === 'alive';
 }
