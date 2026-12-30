@@ -76,10 +76,10 @@ async function partialClone(): Promise<string> {
 
 /**
  * In a partial clone, `git repack` still writes the pack names to its child process when that process has
- * stopped. So SIGPIPE sometimes ends it before it can exit with 128, and plumbing gives a process without an
- * exit code the code 1. With a bitmap setting, `git repack` itself stops before it starts a child process.
+ * stopped. So SIGPIPE sometimes ends it before it can exit with 128, and git-warp reports a process without an
+ * exit code as null (#1041). With a bitmap setting, `git repack` itself stops before it starts a child process.
  */
-const REFUSED_BY_CHILD = /^Git command failed with code (?:128|1)$/;
+const REFUSED_BY_CHILD = /^Git command failed with code (?:128|null)$/;
 const REFUSED = /^Git command failed with code 128$/;
 const NO_REV_LIST = 'fatal: cannot use internal rev list with --stdin-packs';
 const NO_BITMAPS = 'fatal: Incremental repacks are incompatible with bitmap indexes.';
