@@ -36,26 +36,45 @@ A worker that still cannot start within Vitest's deadline remains a failed run. 
 
 ## Sharded coverage runs
 
-CI runs the coverage suite as shards (#1327). One instrumented worker takes about 24 minutes for the whole suite on a CI runner, and the #939 bound keeps one worker per run. Six shards run in parallel, each with that one worker:
+CI runs the coverage suite as shards (#1327). Seven shards run at the same time, each on its own runner of 4 CPUs with three instrumented workers:
 
 ```bash
-npm run test:coverage:shard -- 2/6
-npm run test:coverage:merge -- 6
+npm run test:coverage:shard -- 2/7
+npm run test:coverage:merge -- 7
 ```
 
-_Listing 1. One shard of a six-shard run, and the merge of all six._
+_Listing 1. One shard of a seven-shard run, and the merge of all seven._
 
-A shard selects the same files as a full run, partitions them with `scripts/test-shards/TestShardPlan.ts` and runs its part. The plan gives each file, slowest first, to the shard with the least modeled time, so every file is in exactly one shard and the shards take about the same time. The modeled times come from `scripts/test-shards/CoverageTestWeights.ts`: it holds the measured duration of each file that took 2 seconds or more in the `coverage-shard` jobs, and any other file counts as 1 second. A key of the table that names no current file has no effect. When the shards drift apart, measure again: each Vitest line of a `coverage-shard` job log names a file and its duration. The shard refuses unless every file of its part reached a terminal result. It writes a Vitest blob report, with its results and coverage map, to `coverage-shards/blob-<k>-<N>.json`. A shard applies no threshold.
+A full run (`npm run test:coverage` or `npm run test:coverage:ci`) keeps one worker. That bound came from a busy host, where four instrumented workers in a container of 2 CPUs did not start within Vitest's deadline (#882, #939). It is not a limit of the tests. A shard prints the largest memory that its processes held, as `test-memory: peak <n> GiB of <n> GiB (<n>%)`. Keep that share below 75%.
+
+A shard selects the same files as a full run, partitions them with `scripts/test-shards/TestShardPlan.ts` and runs its part. The plan gives each file, slowest first, to the worker that is free first, so every file is in exactly one shard and the shards take about the same time. Each shard starts its slowest files first. The shard refuses unless every file of its part reached a terminal result. It writes a Vitest blob report, with its results and coverage map, to `coverage-shards/blob-<k>-<N>.json`. A shard applies no threshold.
 
 The merge refuses unless `coverage-shards/` holds exactly the reports of shards 1 to N. It merges the reports with Vitest's `mergeReports`, and then refuses unless the merged results hold every file that a full run selects, each with a terminal result. It then writes the same reports as `npm run test:coverage:ci` to `coverage/` and applies the configured threshold. A merge only reports; it never raises the ratchet.
 
+The merge runs no test. So `coverage-threshold` does not build the test image: with `--installed-dependencies`, the merge runs in a plain Node.js container that gets a copy of the checkout and of the `node_modules/` that `npm ci` installed in that job. Use the option only on a Linux host. Without it, the merge runs in the test image.
+
+### Measure the test weights again
+
+The planned times come from two generated tables: `scripts/test-shards/CoverageTestWeights.ts` for the `coverage-shard` jobs, and `scripts/test-shards/IntegrationTestWeights.ts` for the `test-integration` jobs. A table names each file that takes 1 second or more; any other file has the mean of the other files. A key that names no current file has no effect in the coverage table and fails a unit test in the integration table. Measure again when one shard takes much longer than the others, or when that test fails:
+
+```bash
+gh run download <run ID> --pattern 'coverage-shard-*' --dir <scratch>/coverage
+gh run download <run ID> --pattern 'integration-shard-*' --dir <scratch>/integration
+npm run test:weights -- coverage <scratch>/coverage
+npm run test:weights -- integration <scratch>/integration
+```
+
+_Listing 2. New weight tables from the reports of one CI run. CI keeps the reports for one day._
+
+Give the directories of two or more runs to get the median of each file. The command reads the reports with the installed Vitest version, which must be the version that wrote them. It runs no test, so it runs on the host.
+
 ## Coverage evidence from CI
 
-A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI already runs it for every change that is not docs-only. So the touched-line gate and ratchet raises read the CI report of the exact head instead of a local full run (#1297). In `.github/workflows/ci.yml`, the six `coverage-shard` jobs and the `coverage-threshold` job check out the exact head (on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept for one day. `coverage-threshold` fails unless every shard succeeded, merges the six reports, records `git rev-parse HEAD` in `coverage/measured-commit.txt`, and uploads it with `coverage/coverage-final.json`, `coverage/clover.xml` and `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. Only a successful merge, threshold check and touched-line gate with a matching commit, a summary with positive line totals and a Clover report containing file records can publish this 14-day artifact.
+A full coverage run takes about 27 minutes on a shared 4 GiB Docker VM, and CI already runs it for every change that is not docs-only. So the touched-line gate and ratchet raises read the CI report of the exact head instead of a local full run (#1297). In `.github/workflows/ci.yml`, the seven `coverage-shard` jobs and the `coverage-threshold` job check out the exact head (on a pull request, the pull request head, not `refs/pull/N/merge`). Each shard uploads its blob report as the artifact `coverage-shard-<head SHA>-<k>`, kept for one day. `coverage-threshold` fails unless every shard succeeded, merges the seven reports, records `git rev-parse HEAD` in `coverage/measured-commit.txt`, and uploads it with `coverage/coverage-final.json`, `coverage/clover.xml` and `coverage/coverage-summary.json` as the artifact `coverage-<head SHA>`. Only a successful merge, threshold check and touched-line gate with a matching commit, a summary with positive line totals and a Clover report containing file records can publish this 14-day artifact.
 
 If the job fails, look for `diagnostics-coverage-<head SHA>-<attempt>` (kept for seven days). Its `coverage-failure.txt` lists the requested commit, plan and shard results, and a link to that attempt’s logs. It does not claim the commit was measured. A failed rerun does not replace a previous report.
 
-A rerun of `coverage-threshold` can replace the report for the same head while all six shard artifacts are available. If a shard failed, use **Re-run failed jobs** while the already successful shards still have their artifacts. GitHub also reruns the dependent merge job. If a required shard artifact expired, use **Re-run all jobs** on the original CI run. This regenerates all six shard artifacts and the merged report for the original head SHA. GitHub permits a rerun only in the 30 days after the original run. After that, push a new head to get a report.
+A rerun of `coverage-threshold` can replace the report for the same head while all seven shard artifacts are available. If a shard failed, use **Re-run failed jobs** while the already successful shards still have their artifacts. GitHub also reruns the dependent merge job. If a required shard artifact expired, use **Re-run all jobs** on the original CI run. This regenerates all seven shard artifacts and the merged report for the original head SHA. GitHub permits a rerun only in the 30 days after the original run. After that, push a new head to get a report.
 
 ### Touched-line gate
 
@@ -81,7 +100,7 @@ if (value === null) {
 }
 ```
 
-_Listing 2. The form of `known ?? await read()` that V8 counts correctly._
+_Listing 3. The form of `known ?? await read()` that V8 counts correctly._
 
 ### Host commands
 
@@ -91,7 +110,7 @@ npm run coverage:touched -- --head <full SHA> --pr <N>
 npm run coverage:ratchet-from-ci -- --head <full SHA> --pr <N>
 ```
 
-_Listing 3. The two host commands that read the CI coverage artifact, after a fetch of the commits that they use. The commands need `gh` with access to the repository and `unzip`. They do not fetch commits._
+_Listing 4. The two host commands that read the CI coverage artifact, after a fetch of the commits that they use. The commands need `gh` with access to the repository and `unzip`. They do not fetch commits._
 
 `--pr` is optional for both commands. With it, the head must be the pull request's current head. `coverage:touched` needs the head commit and the diff base in the local repository. With `--pr`, the diff base is the base commit that GitHub reports for the pull request (`baseRefOid`), so a stale local base branch does not change the table. Without `--pr`, the diff base is the local `origin/main`: run `git fetch origin main` first, because a stale `origin/main` can add files to the table.
 

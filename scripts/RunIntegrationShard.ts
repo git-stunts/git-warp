@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 import './RequireDockerTests.ts';
-import { BaseSequencer, createVitest, parseCLI, type CliOptions, type TestSpecification } from 'vitest/node';
+import { join } from 'node:path';
+import { createVitest, parseCLI, type CliOptions } from 'vitest/node';
 import { DEFAULT_INTEGRATION_WEIGHT, INTEGRATION_TEST_WEIGHTS } from './test-shards/IntegrationTestWeights.ts';
+import PeakMemory from './test-shards/PeakMemory.ts';
+import { plannedOrderSequencer } from './test-shards/PlannedOrderSequencer.ts';
 import PlannedShard from './test-shards/PlannedShard.ts';
 import ShardSelection from './test-shards/ShardSelection.ts';
 import { coverageRunCompleted } from './coverage-ratchet.ts';
 
-// The integration lane of `test-node (22)`: every integration file except the two files that
-// have their own lanes (test:integration:convergence and test:integration:attachment-bats).
+// The integration lane of `test-node (22)`: every integration file except the one file that
+// runs in the lane test:integration:attachment-bats.
 const INTEGRATION_LANE = 'test/integration';
-const INTEGRATION_LANE_EXCLUDES = [
-  'test/integration/api/content-attachment.test.ts',
-  'test/integration/application/WriterFrontierConvergence.integration.test.ts',
-];
-const WORKERS_PER_SHARD = 2;
+const INTEGRATION_LANE_EXCLUDES = ['test/integration/api/content-attachment.test.ts'];
+const WORKERS_PER_SHARD = 3;
+/** The directory of the blob reports, from which `npm run test:weights` measures the files again. */
+const REPORT_DIRECTORY = 'integration-shards';
 
 /**
  * Runs shard `<index>/<count>` of the integration lane, partitioned by measured file
@@ -26,11 +28,12 @@ async function runIntegrationShard(): Promise<void> {
   const { filter, options } = parseCLI(cli);
   const shard = await planShard(selection, filter, options);
   console.log(`integration-shard: shard ${selection.toString()} runs ${shard.specifications.length} of ${shard.laneSize} files`);
-  const order = new Map(shard.moduleIds.map((moduleId, rank) => [moduleId, rank]));
+  const outputFile = join(REPORT_DIRECTORY, `blob-${String(selection.index)}-${String(selection.count)}.json`);
   const vitest = await createVitest('test', {
-    ...options, ...laneOptions(),
-    sequence: { ...options.sequence, sequencer: plannedOrderSequencer(order) },
+    ...options, ...laneOptions(), reporters: ['default', ['blob', { outputFile }]],
+    sequence: { ...options.sequence, sequencer: plannedOrderSequencer(shard.moduleIds) },
   });
+  const memory = PeakMemory.start();
   try {
     const result = await vitest.start([...shard.moduleIds]);
     if (!coverageRunCompleted(shard.specifications, result.testModules) || result.unhandledErrors.length > 0
@@ -39,6 +42,7 @@ async function runIntegrationShard(): Promise<void> {
       process.exitCode = 1;
     }
   } finally {
+    console.log(memory.stop());
     await vitest.close();
   }
 }
@@ -57,19 +61,6 @@ async function planShard(selection: ShardSelection, filter: readonly string[], o
 
 function laneOptions(): CliOptions {
   return { run: true, watch: false, allowOnly: false, passWithNoTests: false, maxWorkers: WORKERS_PER_SHARD };
-}
-
-/** A sequencer that starts the files in plan order, so the heaviest file starts first. */
-function plannedOrderSequencer(order: ReadonlyMap<string, number>): typeof BaseSequencer {
-  return class PlannedOrderSequencer extends BaseSequencer {
-    override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
-      return await Promise.resolve([...files].sort((a, b) => rankOf(order, a) - rankOf(order, b)));
-    }
-  };
-}
-
-function rankOf(order: ReadonlyMap<string, number>, specification: TestSpecification): number {
-  return order.get(specification.moduleId) ?? order.size;
 }
 
 try {

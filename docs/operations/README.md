@@ -570,16 +570,27 @@ Three workflows are not required checks and cost runner time on each pull reques
 | Workflow | Measured | Place |
 | --- | --- | --- |
 | `performance.yml` | About 5 min in one job; 5 failures in 1,622 runs. The latest was a heap ratio of 1.254 against a limit of 1.250. Run 50985013710 failed because `scripts/` did not compile. | Push to `main`, by hand, and pull requests that change the measurement, its limits or corpus, or the locked dependencies. No later push cancels a run on `main`, because a release needs the result of its exact commit. |
-| `cross-platform-admission.yml` | 9 jobs of 28 to 105 s, median 5 min for the run; 24 failures in 373 runs. In 8 of the 9 that were examined, a macOS cell for the self-hosted runner was cancelled before its first step. Run 50985013759 failed because `scripts/` did not compile. | Push to `main`, merge queue, by hand, and pull requests that change an infrastructure adapter, the verifier or the locked dependencies. |
+| `cross-platform-admission.yml` | Until #1662, 9 jobs of 28 to 105 s, median 5 min for the run; now 3 jobs, one for each operating system. 24 failures in 373 runs. In 8 of the 9 failures that were examined, a macOS cell for the self-hosted runner was cancelled before its first step. Run 50985013759 failed because `scripts/` did not compile. | Push to `main`, merge queue, by hand, and pull requests that change an infrastructure adapter, the verifier or the locked dependencies. |
 | `axio-shadow.yml` | About 1 min; it only observes. | Each new head and each submitted or dismissed review, not an edit. |
 
 _Table 2. Workflows that are not required checks._
 
 The two compile errors are of the same head, and its `CI` run was green, because the compiler step in `type-firewall-static` had `continue-on-error`. Gates 1 and 1b now compile the source, the scripts and the tests, and a type error fails `type-firewall`. No step of `CI` may use `continue-on-error`.
 
+## Time of a full CI run
+
+The goal is less than 5 minutes from the start of a run to its last required check ([#1662](https://github.com/git-stunts/git-warp/issues/1662)). The longest path is one `coverage-shard` job and then `coverage-threshold`. These rules keep it short:
+
+- No test job waits for the `changes` job. Each test job runs `.github/actions/plan-ci-tests` first and leaves out its work when the change is docs-only. A failed plan fails the job. `test-node (22)` and `coverage-threshold` read the plan of `changes`.
+- The coverage and integration shards are planned from measured file times. [Coverage runs and threshold updates](coverage.md#measure-the-test-weights-again) tells how to measure again.
+- `coverage-threshold` merges the reports without the test image, because it runs no test.
+- `npm run build` emits the JavaScript and the declarations at the same time. The declaration pass checks the types.
+
+The account runs at most 20 hosted jobs at the same time, and all runs of all its repositories share them. One full CI run starts 18 jobs. So a second run at the same time waits for runners, and its time includes that wait. When you measure a run, report the wait of each job, which is the time from its creation to its start.
+
 ## Superseded CI runs
 
-A new push to a pull request cancels the older CI run of that pull request, and the new run waits until the cancelled run has ended. A cancelled run ends only when none of its jobs still has to run. For this reason no job in `.github/workflows/ci.yml` uses `always()`: such a job also runs in a cancelled run, and it first waits for a runner. The aggregate jobs `type-firewall`, `test-node (22)` and `coverage-threshold` use `!cancelled()`. They run, and fail, when a job they need failed or was skipped. `test-bun` and `test-deno` also use it, so they run their tests, and are not skipped, when the test plan failed. In a cancelled run they end at once with the conclusion `cancelled`, which does not pass a required check. Before this rule, a cancelled run kept the next run waiting for 114 s on average and 474 s at most (22 cancelled runs among 100 pull request runs, measured on 2026-12-22), and for 10 min 30 s in run 50985421466. `test/unit/scripts/ci-test-lanes.test.ts` pins the rule.
+A new push to a pull request cancels the older CI run of that pull request, and the new run waits until the cancelled run has ended. A cancelled run ends only when none of its jobs still has to run. For this reason no job in `.github/workflows/ci.yml` uses `always()`: such a job also runs in a cancelled run, and it first waits for a runner. The aggregate jobs `type-firewall`, `test-node (22)` and `coverage-threshold` use `!cancelled()`. They run, and fail, when a job they need failed or was skipped. In a cancelled run they end at once with the conclusion `cancelled`, which does not pass a required check. Before this rule, a cancelled run kept the next run waiting for 114 s on average and 474 s at most (22 cancelled runs among 100 pull request runs, measured on 2026-12-22), and for 10 min 30 s in run 50985421466. `test/unit/scripts/ci-test-lanes.test.ts` pins the rule.
 
 ## See also
 

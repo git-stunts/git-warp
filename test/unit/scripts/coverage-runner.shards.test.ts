@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -100,7 +100,8 @@ describe('sharded coverage runs', () => {
     const second = run(root, 'shard', '2/2');
     const merged = mergeThroughShell(root);
 
-    expect(first.output).toContain('instrumented workers=1; processing concurrency=1');
+    expect(first.output).toContain('instrumented workers=3; processing concurrency=1');
+    expect(first.output).toMatch(/^test-memory: peak \d+\.\d\d GiB of /mu);
     expect(first.output).toContain('shard 1/2 complete (2 of 3 files); zero errors; blob coverage-shards/blob-1-2.json');
     expect(second.output).toContain('shard 2/2 complete (1 of 3 files); zero errors; blob coverage-shards/blob-2-2.json');
     expect(merged.status, merged.output).toBe(0);
@@ -111,6 +112,60 @@ describe('sharded coverage runs', () => {
     expect(report(root, 'coverage-summary.json')).toBe(expected.summary);
     expect(JSON.parse(expected.summary).total.lines.pct).toBeGreaterThan(0);
     expect(JSON.parse(expected.summary).total.lines.pct).toBeLessThan(100);
+  }, CASE_TIMEOUT);
+
+  // Oracle: git-stunts/git-warp#1662. The merge runs no test, so CI merges in a plain Node.js container that gets
+  // the checked-out tree, its installed dependencies and the shard reports, all below /app as in the test image.
+  // The `docker` of this test records each command, unpacks the copied tree and hands back the report.
+  it('merges in a plain container without the test image, from the installed dependencies', () => {
+    const root = fixture();
+    const scripts = join(root, 'scripts');
+    mkdirSync(scripts);
+    copyFileSync(resolve('scripts/run-coverage-merge.sh'), join(scripts, 'run-coverage-merge.sh'));
+    for (const directory of ['bin', 'container', 'coverage-shards']) mkdirSync(join(root, directory));
+    for (const shard of ['1', '2']) writeFileSync(join(root, `coverage-shards/blob-${shard}-2.json`), shard);
+    writeFileSync(join(root, 'bin/docker'), `#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >> "$ROOT_UNDER_TEST/docker.log"
+case "$1" in
+  create) echo merge-container ;;
+  exec) if [[ "$2" == --interactive ]]; then tar -C "$ROOT_UNDER_TEST/container" -xf -; else exit "$MERGE_STATUS"; fi ;;
+  cp) mkdir "$ROOT_UNDER_TEST/coverage" ;;
+esac
+`, { mode: 0o755 });
+    spawnSync('git', ['init', '-q'], { cwd: root });
+    spawnSync('git', ['add', 'src', 'test', 'package.json', 'vitest.config.ts', 'scripts'], { cwd: root });
+    const merge = (status: string) => spawnSync('bash', ['scripts/run-coverage-merge.sh', '2', '--installed-dependencies'], {
+      cwd: root, encoding: 'utf8', timeout: RUN_TIMEOUT,
+      env: { ...process.env, PATH: `${join(root, 'bin')}:${process.env['PATH'] ?? ''}`, ROOT_UNDER_TEST: root, MERGE_STATUS: status },
+    });
+    const log = () => readFileSync(join(root, 'docker.log'), 'utf8').trim().split('\n');
+
+    const linked = merge('0');
+    expect(linked.status).toBe(1);
+    expect(linked.stderr).toContain('needs the node_modules directory that npm ci made');
+
+    unlinkSync(join(root, 'node_modules'));
+    mkdirSync(join(root, 'node_modules'));
+    writeFileSync(join(root, 'node_modules/dependency.js'), '');
+    const merged = merge('0');
+    expect(merged.status, merged.stderr).toBe(0);
+    expect(log()).toEqual([
+      'create --init --workdir /app node:22-slim sleep infinity',
+      'start merge-container',
+      'exec --interactive merge-container tar --no-same-owner -C /app -xf -',
+      'exec merge-container node scripts/RunCoverageTests.ts merge 2',
+      `cp merge-container:/app/coverage ${root}/`,
+      'rm --force merge-container',
+    ]);
+    for (const path of ['src/value.ts', 'test/unit/one.test.ts', 'node_modules/dependency.js', 'coverage-shards/blob-2-2.json']) {
+      expect(existsSync(join(root, 'container', path)), path).toBe(true);
+    }
+
+    // A failed merge fails the command, hands back no report and still removes the container.
+    const failed = merge('1');
+    expect(failed.status).toBe(1);
+    expect(log().slice(-2)).toEqual(['exec merge-container node scripts/RunCoverageTests.ts merge 2', 'rm --force merge-container']);
   }, CASE_TIMEOUT);
 
   it('refuses to merge an incomplete shard set', () => {

@@ -1,20 +1,17 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 // Oracle: git-stunts/git-warp#1327. The integration shards of test-node (22) together run
-// every file of the lane exactly once, and never the two files that have their own lanes.
+// every file of the lane exactly once, and never the file that has its own lane.
 
 const directories: string[] = [];
 const runner = resolve('scripts/RunIntegrationShard.ts');
 const CASE_TIMEOUT = 200000;
 const LANE = ['a', 'b', 'c', 'd', 'nested/e'].map((name) => `test/integration/${name}.test.ts`);
-const OWN_LANES = [
-  'test/integration/api/content-attachment.test.ts',
-  'test/integration/application/WriterFrontierConvergence.integration.test.ts',
-];
+const OWN_LANES = ['test/integration/api/content-attachment.test.ts'];
 
 function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), 'integration-shards-'));
@@ -56,6 +53,9 @@ describe('integration shard runner', () => {
     expect(first.files.length).toBeGreaterThan(0);
     expect(second.files.length).toBeGreaterThan(0);
     expect([...first.files, ...second.files].sort()).toEqual(LANE);
+    // `npm run test:weights` measures the files again from these reports (#1662).
+    expect(readdirSync(join(root, 'integration-shards')).sort()).toEqual(['blob-1-2.json', 'blob-2-2.json']);
+    expect(first.output).toMatch(/^test-memory: peak \d+\.\d\d GiB of /mu);
   }, CASE_TIMEOUT);
 
   it('refuses a missing or invalid shard argument', () => {

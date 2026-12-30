@@ -7,6 +7,8 @@ import { coverageRunCompleted } from './coverage-ratchet.ts';
 import { applyLineRatchet } from './coverage-runner/ApplyLineRatchet.ts';
 import CoverageShardBlobs, { COVERAGE_SHARD_DIRECTORY } from './coverage-runner/CoverageShardBlobs.ts';
 import { COVERAGE_TEST_WEIGHTS, DEFAULT_COVERAGE_WEIGHT } from './test-shards/CoverageTestWeights.ts';
+import PeakMemory from './test-shards/PeakMemory.ts';
+import { plannedOrderSequencer } from './test-shards/PlannedOrderSequencer.ts';
 import PlannedShard from './test-shards/PlannedShard.ts';
 import ShardSelection from './test-shards/ShardSelection.ts';
 
@@ -16,6 +18,8 @@ const COVERAGE_INCLUDE = [
   'test/integration/application/Runtime.entityAdmissionInventory.integration.test.ts',
 ];
 const INSTRUMENTED_WORKERS = 1;
+/** A shard has a hosted runner of 4 CPUs to itself; a full run can share a container of 2 CPUs (#882). */
+const WORKERS_PER_SHARD = 3;
 const COVERAGE_PROCESSING_CONCURRENCY = 1;
 const FULL_REPORTERS = ['text', 'html', 'clover', 'json', 'json-summary'];
 /** A shard measures part of the suite; only the merged report applies the threshold. */
@@ -42,7 +46,7 @@ async function runCoverageTests(): Promise<void> {
   const baseline = readFileSync(configurationPath, 'utf8');
   const { filter, options } = parseCLI(['vitest', 'run', ...args]);
   const vitest = await createVitest('test', coverageOptions(options, FULL_REPORTERS));
-  logWorkers();
+  logWorkers(INSTRUMENTED_WORKERS);
   try {
     const selected = await vitest.getRelevantTestSpecifications(filter);
     const result = await vitest.start(filter);
@@ -60,24 +64,23 @@ async function runCoverageTests(): Promise<void> {
 }
 
 /**
- * Runs shard `selection` of the coverage suite with the single instrumented worker and
- * writes its results and coverage map as a Vitest blob report for `runMerge`.
+ * Runs shard `selection` of the coverage suite, heaviest file first, and writes its results
+ * and coverage map as a Vitest blob report for `runMerge`.
  */
 async function runShard(selection: ShardSelection, args: readonly string[]): Promise<void> {
   const { filter, options } = parseCLI(['vitest', 'run', ...args]);
   const blob = join(COVERAGE_SHARD_DIRECTORY, CoverageShardBlobs.fileFor(selection));
+  const shard = await planShard(selection, filter, options);
   const base = coverageOptions(options, SHARD_REPORTERS);
   const vitest = await createVitest('test', {
-    ...base,
+    ...base, maxWorkers: WORKERS_PER_SHARD, fileParallelism: true,
+    sequence: { ...options.sequence, sequencer: plannedOrderSequencer(shard.moduleIds) },
     reporters: ['default', ['blob', { outputFile: blob }]],
     coverage: { ...base.coverage, thresholds: { ...base.coverage?.thresholds, lines: NO_THRESHOLD } },
   });
-  logWorkers();
+  logWorkers(WORKERS_PER_SHARD);
+  const memory = PeakMemory.start();
   try {
-    const shard = PlannedShard.select(await vitest.getRelevantTestSpecifications(filter), {
-      root: vitest.config.root, selection, workersPerShard: INSTRUMENTED_WORKERS,
-      weights: COVERAGE_TEST_WEIGHTS, defaultWeight: DEFAULT_COVERAGE_WEIGHT,
-    });
     const result = await vitest.start([...shard.moduleIds]);
     if (!await runSucceeded(vitest, shard.specifications, result)) {
       console.error(`coverage-tests: shard ${selection.toString()} incomplete or failed`);
@@ -87,7 +90,20 @@ async function runShard(selection: ShardSelection, args: readonly string[]): Pro
     console.log(`coverage-tests: shard ${selection.toString()} complete (${shard.specifications.length} of `
       + `${shard.laneSize} files); zero errors; blob ${blob}`);
   } finally {
+    console.log(memory.stop());
     await vitest.close();
+  }
+}
+
+async function planShard(selection: ShardSelection, filter: readonly string[], options: CliOptions): Promise<PlannedShard> {
+  const listing = await createVitest('test', coverageOptions(options, SHARD_REPORTERS));
+  try {
+    return PlannedShard.select(await listing.getRelevantTestSpecifications([...filter]), {
+      root: listing.config.root, selection, workersPerShard: WORKERS_PER_SHARD,
+      weights: COVERAGE_TEST_WEIGHTS, defaultWeight: DEFAULT_COVERAGE_WEIGHT,
+    });
+  } finally {
+    await listing.close();
   }
 }
 
@@ -126,8 +142,8 @@ function coverageOptions(options: CliOptions, reporter: readonly string[]): CliO
   };
 }
 
-function logWorkers(): void {
-  console.log(`coverage-tests: instrumented workers=${INSTRUMENTED_WORKERS}; processing concurrency=${COVERAGE_PROCESSING_CONCURRENCY}`);
+function logWorkers(workers: number): void {
+  console.log(`coverage-tests: instrumented workers=${workers}; processing concurrency=${COVERAGE_PROCESSING_CONCURRENCY}`);
 }
 
 /** Every selected file reached a terminal result, nothing errored, teardown succeeded and no exit code was set. */

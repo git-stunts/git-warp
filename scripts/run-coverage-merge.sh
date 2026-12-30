@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Merges the blob reports of an N-shard coverage run (npm run test:coverage:shard -- k/N)
 # from coverage-shards/ into coverage/, and applies the coverage threshold (#1327).
+#
+# --installed-dependencies: do not build the test image. The merge runs no test, so a plain
+# Node.js container with a copy of this tree and of its node_modules/ is sufficient. Only for a
+# Linux host where `npm ci` just ran, as in the coverage-threshold job (#1662).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 count=${1:-}
-if [[ ! "$count" =~ ^[1-9][0-9]*$ ]]; then
-  echo 'Usage: run-coverage-merge.sh <shard count>' >&2
+route=${2:-image}
+if [[ ! "$count" =~ ^[1-9][0-9]*$ || ! "$route" =~ ^(image|--installed-dependencies)$ ]]; then
+  echo 'Usage: run-coverage-merge.sh <shard count> [--installed-dependencies]' >&2
   exit 2
 fi
 expected=()
@@ -34,5 +39,21 @@ for blob in "${expected[@]}"; do
   fi
   imports+=(--import-file "$blob")
 done
-exec bash "$ROOT/scripts/run-in-docker.sh" "${imports[@]}" --export-directory coverage -- \
-  node scripts/RunCoverageTests.ts merge "$count"
+if [[ "$route" == image ]]; then
+  exec bash "$ROOT/scripts/run-in-docker.sh" "${imports[@]}" --export-directory coverage -- \
+    node scripts/RunCoverageTests.ts merge "$count"
+fi
+
+[[ -d "$ROOT/node_modules" && ! -L "$ROOT/node_modules" ]] || {
+  echo 'run-coverage-merge: --installed-dependencies needs the node_modules directory that npm ci made' >&2
+  exit 1
+}
+# The reports name each source by its path in the test image, so the tree goes to /app here too.
+container=$(docker create --init --workdir /app node:22-slim sleep infinity)
+trap 'docker rm --force "$container" >/dev/null' EXIT
+docker start "$container" >/dev/null
+cd "$ROOT"
+{ git ls-files -z; printf 'node_modules\0'; printf '%s\0' "${expected[@]}"; } \
+  | tar --null -T - -cf - | docker exec --interactive "$container" tar --no-same-owner -C /app -xf -
+docker exec "$container" node scripts/RunCoverageTests.ts merge "$count"
+docker cp "$container:/app/coverage" "$ROOT/"

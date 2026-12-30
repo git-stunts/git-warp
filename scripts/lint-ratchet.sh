@@ -13,6 +13,9 @@
 # This script exists as an explicit, auditable assertion that the
 # zero-error invariant holds. It's separate from `npm run lint` so
 # it can be run standalone and so the intent is unambiguous.
+#
+# Arguments go to ESLint. CI passes the result cache that its lint step wrote a
+# minute earlier in the same job, so each file is still in the count.
 # ═══════════════════════════════════════════════════════════════════════════
 set -e
 
@@ -24,7 +27,7 @@ fi
 cd "$ROOT"
 
 echo "[RATCHET] Running full ESLint scan..."
-ERROR_COUNT=$(npx eslint . --format json 2>/dev/null | node -e "
+ERROR_COUNT=$(npx eslint . "$@" --format json 2>/dev/null | node -e "
   const data = JSON.parse(require('fs').readFileSync(0, 'utf8'));
   const total = data.reduce((sum, f) => sum + f.errorCount, 0);
   process.stdout.write(String(total));

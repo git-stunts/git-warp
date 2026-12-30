@@ -18,6 +18,7 @@ const dependencies = vi.hoisted(() => ({
   shardDirectory: { path: '' },
 }));
 vi.mock('vitest/node', () => ({
+  BaseSequencer: class {},
   createVitest: dependencies.createVitest,
   parseCLI: () => ({ filter: [], options: {} }),
 }));
@@ -116,7 +117,7 @@ afterEach(() => {
 /** Runs the runner script in this process with `args` and `options`; returns its Vitest double. */
 async function run(args: readonly string[], options: VitestDoubleOptions): Promise<VitestDouble> {
   const vitest = new VitestDouble(options);
-  dependencies.createVitest.mockResolvedValueOnce(vitest);
+  dependencies.createVitest.mockResolvedValue(vitest);
   process.argv = [process.execPath, 'RunCoverageTests.ts', ...args];
   await import('../../../../scripts/RunCoverageTests.ts');
   return vitest;
@@ -167,7 +168,8 @@ describe('coverage runner failure paths in process', () => {
     expect(process.exitCode).toBe(1);
     expect(errors).toHaveBeenCalledExactlyOnceWith('coverage-tests: run failed; coverage ratchet unchanged', failure);
     expect(dependencies.applyLineRatchet).not.toHaveBeenCalled();
-    expect(vitest.closed).toBe(1);
+    // A shard also makes a Vitest instance that lists the files for the plan.
+    expect(vitest.closed).toBe(dependencies.createVitest.mock.calls.length);
   });
 
   it('exits 1 when a shard does not finish its files', async () => {

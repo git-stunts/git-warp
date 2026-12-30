@@ -34,7 +34,12 @@ describe('TestShardPlan', () => {
     const shards = plan(['b', 'c', 'd', 'e', 'f', 'g', 'heavy'], 2, 2, weights).shards;
 
     // Four workers: heavy alone on one, the six 30-second files two to each of the others.
-    expect(shards).toEqual([['heavy', 'b', 'e'], ['c', 'd', 'f', 'g']]);
+    expect(shards).toEqual([['heavy', 'd', 'g'], ['b', 'c', 'e', 'f']]);
+  });
+
+  it('gives each shard a file before it gives a shard its second one, however many workers a shard has', () => {
+    expect(plan(['a', 'b'], 2, 2).shards).toEqual([['a'], ['b']]);
+    expect(plan(['a', 'b', 'c'], 2, 3).shards).toEqual([['a', 'c'], ['b']]);
   });
 
   it('orders each shard heaviest first, then by path, and weighs unnamed files with the default', () => {
@@ -54,7 +59,6 @@ describe('TestShardPlan', () => {
   it.each([
     { name: 'a duplicate path', paths: ['a', 'a'], count: 1, workers: 1, weights: NONE, message: 'more than once' },
     { name: 'fewer files than shards', paths: ['a'], count: 2, workers: 1, weights: NONE, message: 'cannot fill 2 shards' },
-    { name: 'an empty shard', paths: ['a', 'b'], count: 2, workers: 2, weights: NONE, message: 'a shard is empty' },
     { name: 'a zero weight', paths: ['a', 'b'], count: 1, workers: 1, weights: new Map([['a', 0]]), message: 'positive number' },
     { name: 'a zero shard count', paths: ['a'], count: 0, workers: 1, weights: NONE, message: 'positive integers' },
     { name: 'a fractional worker count', paths: ['a'], count: 1, workers: 1.5, weights: NONE, message: 'positive integers' },
