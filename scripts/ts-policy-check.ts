@@ -4,10 +4,12 @@
  * TS policy checker — IRONCLAD M9 enforcement gate.
  *
  * Enforces type safety rules across source files (src/, bin/, scripts/) and
- * public type declarations (index.d.ts).
+ * a hand-written index.d.ts. The build generates the published declarations, so
+ * type-policy/CheckGeneratedDeclarations.ts checks those after the build.
  *
  * Zero-tolerance rules: @ts-ignore, z.any(), TODO(ts-cleanup), `any` in index.d.ts.
  * Ratcheted rules (contracts/any-fence.json): JSDoc `{any}`, `{*}`, embedded `*`.
+ * The `any` and `*` rules match parsed type tokens, never comments, descriptions, or strings.
  *
  * Absent optional inputs: a missing scan root, fence, or index.d.ts is skipped.
  * An input that exists but cannot be read, listed, or validated fails the gate.
@@ -18,6 +20,9 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { findDeclarationAnyViolations } from './type-policy/DeclarationAnyScanner.ts';
+import { findJsDocTypeHits } from './type-policy/JsDocTypeScanner.ts';
+import type { JsDocTypeRule } from './type-policy/JsDocTypeRule.ts';
 import { PolicyFence } from './type-policy/PolicyFence.ts';
 import { PolicyInputError } from './type-policy/PolicyInputError.ts';
 import { readPolicyInput } from './type-policy/readPolicyInput.ts';
@@ -88,15 +93,15 @@ async function* walkSourceFiles(dir: string, entries: readonly Dirent[]): AsyncG
 
 // ── Rule patterns ──────────────────────────────────────────────────────────
 
-const JSDOC_TAGS = '@(?:type|param|returns|return|property|prop|typedef|callback|template)';
 const TS_IGNORE_RE = /@ts-ignore\b/;
 const ZOD_ANY_RE = /z\.any\(\)/;
 const TODO_CLEANUP_RE = /TODO\(ts-cleanup\)/;
-const JSDOC_ANY_RE = new RegExp(`${JSDOC_TAGS}\\s+\\{[^}]*\\bany\\b`);
-const JSDOC_BARE_STAR_RE = new RegExp(`${JSDOC_TAGS}\\s+\\{\\s*\\*\\s*\\}`);
-const JSDOC_EMBEDDED_STAR_RE = new RegExp(
-  `(?:${JSDOC_TAGS})\\s.*(?:<[^>]*\\*[^>]*>|\\{\\[[^\\]]+\\]:\\s*\\*\\s*\\})`
-);
+
+const JSDOC_RULE_LABELS: Readonly<Record<JsDocTypeRule, string>> = Object.freeze({
+  jsdocAny: "'any' in JSDoc type",
+  jsdocBareStar: 'bare {star} in JSDoc type',
+  jsdocEmbeddedStar: 'embedded star in JSDoc generic',
+});
 
 export type PolicyRuleCounts = {
   readonly tsIgnore: number;
@@ -138,9 +143,7 @@ export async function checkSourceFiles(root: string): Promise<SourceScanResult> 
   let tsIgnore = 0;
   let zodAny = 0;
   let todoCleanup = 0;
-  let jsdocAny = 0;
-  let jsdocBareStar = 0;
-  let jsdocEmbeddedStar = 0;
+  const jsdoc: Record<JsDocTypeRule, number> = { jsdocAny: 0, jsdocBareStar: 0, jsdocEmbeddedStar: 0 };
 
   for (const dir of DIRS) {
     const scanRoot = join(root, dir);
@@ -153,7 +156,12 @@ export async function checkSourceFiles(root: string): Promise<SourceScanResult> 
       if (isTypeScriptSourceFile(rel)) {
         tsFiles += 1;
       }
-      const lines = (await readInput(filePath)).split('\n');
+      const content = await readInput(filePath);
+      for (const hit of findJsDocTypeHits(rel, content)) {
+        jsdoc[hit.rule] += 1;
+        ratcheted.push(`${rel}:${hit.line}: ${JSDOC_RULE_LABELS[hit.rule]}`);
+      }
+      const lines = content.split('\n');
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i] ?? '';
         const loc = `${rel}:${i + 1}`;
@@ -169,18 +177,6 @@ export async function checkSourceFiles(root: string): Promise<SourceScanResult> 
           todoCleanup += 1;
           hard.push(`${loc}: TODO(ts-cleanup) tag`);
         }
-        if (JSDOC_ANY_RE.test(line)) {
-          jsdocAny += 1;
-          ratcheted.push(`${loc}: 'any' in JSDoc type`);
-        }
-        if (JSDOC_BARE_STAR_RE.test(line)) {
-          jsdocBareStar += 1;
-          ratcheted.push(`${loc}: bare {star} in JSDoc type`);
-        }
-        if (JSDOC_EMBEDDED_STAR_RE.test(line)) {
-          jsdocEmbeddedStar += 1;
-          ratcheted.push(`${loc}: embedded star in JSDoc generic`);
-        }
       }
     }
   }
@@ -190,38 +186,8 @@ export async function checkSourceFiles(root: string): Promise<SourceScanResult> 
     tsFiles,
     hard,
     ratcheted,
-    ruleCounts: { tsIgnore, zodAny, todoCleanup, jsdocAny, jsdocBareStar, jsdocEmbeddedStar },
+    ruleCounts: { tsIgnore, zodAny, todoCleanup, ...jsdoc },
   };
-}
-
-/** Strips inline `//` and same-line block comments before token scanning. */
-export function stripInlineComments(line: string): string {
-  return line
-    .replace(/\/\*.*?\*\//g, '')
-    .replace(/\/\/.*$/, '');
-}
-
-/** Finds `any` violations in public declarations after removing inline comments. */
-export function findDeclarationAnyViolations(content: string, fileName = 'index.d.ts'): string[] {
-  const violations: string[] = [];
-  const lines = content.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = stripInlineComments(lines[i] ?? '');
-    const trimmed = line.trim();
-    if (
-      trimmed.startsWith('*') ||
-      trimmed.startsWith('//') ||
-      trimmed.startsWith('/**') ||
-      trimmed.startsWith('/*') ||
-      trimmed === '*/'
-    ) {
-      continue;
-    }
-    if (/\bany\b/.test(line)) {
-      violations.push(`${fileName}:${i + 1}: 'any' in type declaration`);
-    }
-  }
-  return violations;
 }
 
 async function checkDeclarations(root: string): Promise<string[]> {
