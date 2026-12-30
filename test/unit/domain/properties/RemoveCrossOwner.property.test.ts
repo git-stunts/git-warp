@@ -8,7 +8,7 @@
  * the same membership in every order, with causal and skewed clocks: the
  * session replay (read before and after close, and by point reads on the
  * retained roots), the liveness-only replay, the join of two sessions, the
- * replay diff, and the bridge from a decoded base state. A Git host must
+ * replay diff of both reducers, and the bridge from a decoded base state. A Git host must
  * agree on `materialize()` and `hasNode`.
  *
  * A third corpus also reuses dots: stored history can hold one dot on more
@@ -353,6 +353,8 @@ describe('cross-owner removes delete the element that holds the dot (#1120)', ()
         for (const [index, order] of orders(createRng(seed ^ 0x5eed), entries).entries()) {
           const label = `seed ${String(seed)} order ${String(index)}`;
           expect(stateMembership(reducePatches(order)), `${label} in-memory`).toEqual(spec);
+          const { diff } = reducePatches(order, undefined, { trackDiff: true });
+          expect(afterDiff({ nodes: [], edges: [] }, diff), `${label} in-memory diff`).toEqual(spec);
           expect(await sessionReplay(order), `${label} session replay`).toEqual({ beforeClose: spec, points: spec });
           expect(await livenessReplay(order), `${label} liveness replay`).toEqual({ beforeClose: spec, points: spec });
 

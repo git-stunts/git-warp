@@ -27,27 +27,12 @@ import DiffCalculator from './DiffCalculator.ts';
 /** Set of valid receipt op types (from TickReceipt) for fast membership checks. */
 const VALID_RECEIPT_OPS: ReadonlySet<string> = new Set(OP_TYPES);
 
-/** Normalizes an arbitrary observed-dots iterable into a Set. */
-function toDotSet(observedDots: Iterable<string>): Set<string> {
-  if (observedDots instanceof Set) {
-    return observedDots as Set<string>;
-  }
-  return new Set(observedDots);
-}
-
 /**
- * Walks the target dots against the ORSet's reverse index and returns
- * true iff at least one dot was both present and not yet tombstoned —
- * i.e. the remove is effective, not redundant.
+ * True iff some element holds at least one target dot live, i.e. the remove
+ * is effective, not redundant. The walk stops at the first such element.
  */
-function hasEffectiveRemoval(orset: ORSet, targetDots: ReadonlySet<string>): boolean {
-  const dotToElement = DiffCalculator.buildDotToElement(orset, targetDots);
-  for (const encodedDot of targetDots) {
-    if (!orset.isTombstoned(encodedDot) && dotToElement.has(encodedDot)) {
-      return true;
-    }
-  }
-  return false;
+function hasEffectiveRemoval(orset: ORSet, targetDots: Iterable<string>): boolean {
+  return DiffCalculator.holdersOfLiveDots(orset, targetDots).next().done !== true;
 }
 
 export default class ReceiptBuilder {
@@ -82,7 +67,7 @@ export default class ReceiptBuilder {
     orset: ORSet,
     op: { readonly node: string; readonly observedDots: Iterable<string> },
   ): OpApplied | OpRedundant {
-    const effective = hasEffectiveRemoval(orset, toDotSet(op.observedDots));
+    const effective = hasEffectiveRemoval(orset, op.observedDots);
     return effective ? new OpApplied(op.node) : new OpRedundant(op.node);
   }
 
@@ -115,7 +100,7 @@ export default class ReceiptBuilder {
       readonly observedDots: Iterable<string>;
     },
   ): OpApplied | OpRedundant {
-    const effective = hasEffectiveRemoval(orset, toDotSet(op.observedDots));
+    const effective = hasEffectiveRemoval(orset, op.observedDots);
     const target = encodeEdgeKey(op.from, op.to, op.label);
     return effective ? new OpApplied(target) : new OpRedundant(target);
   }
