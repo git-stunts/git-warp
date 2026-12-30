@@ -160,4 +160,10 @@ describe('clover report values', () => {
 
     expect(() => CloverReport.fromXml(report, new Set(['src/a.ts']))).toThrow('clover-report: file without a path');
   });
+
+  it('refuses a report file with an empty path, which fits no root', () => {
+    const report = wrap('<file path="/app/src/a.ts"/><file path=""/>');
+
+    expect(() => CloverReport.fromXml(report, new Set(['src/a.ts']))).toThrow('clover-report: file without a path');
+  });
 });
