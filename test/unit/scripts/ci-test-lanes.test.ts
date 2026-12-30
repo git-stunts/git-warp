@@ -173,7 +173,7 @@ describe('CI Node test lanes', () => {
     expect(gate).not.toContain('continue-on-error');
     expect(job).toContain('fetch-depth: 0\n');
     // The gate reads the changed files with the TypeScript parser.
-    expect(job).toContain('\n          docker pull --quiet node:22-slim &\n          if [ "$RESTORED" != true ]; then npm ci --ignore-scripts; fi\n          wait "$!"\n');
+    expect(job).toContain('| tar -xf - ./node_modules/typescript ./node_modules/zod\n          else\n            npm ci --ignore-scripts\n          fi\n          wait "$!"\n');
     const position = job.indexOf('CheckTouchedLineCoverage.ts');
     expect(position).toBeGreaterThan(job.indexOf('git rev-parse HEAD > coverage/measured-commit.txt'));
     expect(position).toBeLessThan(job.indexOf('uses: actions/upload-artifact@'));

@@ -172,6 +172,21 @@ esac
     const failed = merge('1');
     expect(failed.status).toBe(1);
     expect(log().slice(-2)).toEqual(['exec merge-container node scripts/RunCoverageTests.ts merge 2', 'rm --force merge-container']);
+
+    // The archive of the test container replaces the host's node_modules, which then can hold less.
+    mkdirSync(join(root, '.test-container'));
+    writeFileSync(join(root, '.test-container/dependencies.tar.zst'), 'archive');
+    rmSync(join(root, 'node_modules'), { recursive: true });
+    for (const directory of ['container', 'coverage', 'archived/node_modules']) mkdirSync(join(root, directory), { recursive: true });
+    writeFileSync(join(root, 'archived/node_modules/archived.js'), '');
+    rmSync(join(root, 'container'), { recursive: true });
+    mkdirSync(join(root, 'container'));
+    writeFileSync(join(root, 'bin/zstd'), '#!/usr/bin/env bash\n[[ "$*" == "--decompress --stdout $ROOT_UNDER_TEST/.test-container/dependencies.tar.zst" ]]\ntar -C "$ROOT_UNDER_TEST/archived" -cf - .\n', { mode: 0o755 });
+    const archived = merge('0');
+    expect(archived.status, archived.stderr).toBe(0);
+    for (const path of ['src/value.ts', 'node_modules/archived.js', 'coverage-shards/blob-2-2.json']) {
+      expect(existsSync(join(root, 'container', path)), path).toBe(true);
+    }
   }, CASE_TIMEOUT);
 
   it('refuses to merge an incomplete shard set', () => {

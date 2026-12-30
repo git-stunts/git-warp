@@ -51,7 +51,7 @@ A shard selects the same files as a full run, partitions them with `scripts/test
 
 The merge refuses unless `coverage-shards/` holds exactly the reports of shards 1 to N. It merges the reports with Vitest's `mergeReports`, and then refuses unless the merged results hold every file that a full run selects, each with a terminal result. It then writes the same reports as `npm run test:coverage:ci` to `coverage/` and applies the configured threshold. A merge only reports; it never raises the ratchet.
 
-The merge runs no test. So `coverage-threshold` does not build the test image: with `--installed-dependencies`, the merge runs in a plain Node.js container that gets a copy of the checkout and of the `node_modules/` that `npm ci` installed in that job. Use the option only on a Linux host. Without it, the merge runs in the test image.
+The merge runs no test. So `coverage-threshold` does not build the test image: with `--installed-dependencies`, the merge runs in a plain Node.js container that gets a copy of the checkout and of the installed dependencies. They come from the archive of the test container (`.test-container/dependencies.tar.zst`) that the job restored. Without that file, they come from the `node_modules/` that `npm ci` installed in that job. Use the option only on a Linux host. Without it, the merge runs in the test image.
 
 ### Measure the test weights again
 

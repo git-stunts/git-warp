@@ -3,8 +3,9 @@
 # from coverage-shards/ into coverage/, and applies the coverage threshold (#1327).
 #
 # --installed-dependencies: do not build the test image. The merge runs no test, so a plain
-# Node.js container with a copy of this tree and of its node_modules/ is sufficient. Only for a
-# Linux host where `npm ci` just ran, as in the coverage-threshold job (#1662).
+# Node.js container with a copy of this tree and of its dependencies is sufficient. They come from
+# the archive of the test container that CI restored, or else from the node_modules/ of a Linux host
+# where `npm ci` just ran, as in the coverage-threshold job (#1662).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,7 +45,8 @@ if [[ "$route" == image ]]; then
     node scripts/RunCoverageTests.ts merge "$count"
 fi
 
-[[ -d "$ROOT/node_modules" && ! -L "$ROOT/node_modules" ]] || {
+archive="$ROOT/.test-container/dependencies.tar.zst"
+[[ -s "$archive" || -d "$ROOT/node_modules" && ! -L "$ROOT/node_modules" ]] || {
   echo 'run-coverage-merge: --installed-dependencies needs the node_modules directory that npm ci made' >&2
   exit 1
 }
@@ -54,7 +56,13 @@ container=$(docker create --init --workdir /app node:22-slim sleep infinity)
 if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then trap 'docker rm --force "$container" >/dev/null' EXIT; fi
 docker start "$container" >/dev/null
 cd "$ROOT"
-{ git ls-files -z; printf 'node_modules\0'; printf '%s\0' "${expected[@]}"; } \
+if [[ -s "$archive" ]]; then
+  zstd --decompress --stdout "$archive" | docker exec --interactive "$container" tar --no-same-owner -C /app -xf -
+  dependencies=()
+else
+  dependencies=(node_modules)
+fi
+{ git ls-files -z; printf '%s\0' ${dependencies[@]+"${dependencies[@]}"} "${expected[@]}"; } \
   | tar --null -T - -cf - | docker exec --interactive "$container" tar --no-same-owner -C /app -xf -
 echo 'run-coverage-merge: the container holds the tree, its dependencies and the shard reports'
 docker exec "$container" node scripts/RunCoverageTests.ts merge "$count"

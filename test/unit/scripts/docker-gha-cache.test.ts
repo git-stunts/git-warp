@@ -109,10 +109,10 @@ describe('Docker test image layer cache', () => {
 
     expect(inputs.length).toBeGreaterThan(0);
     expect(steps.map((step) => /uses: (actions\/cache\/\w+)@/u.exec(step)?.[1]))
-      .toEqual(['actions/cache/restore', 'actions/cache/restore', 'actions/cache/restore', 'actions/cache/save']);
+      .toEqual(['actions/cache/restore', 'actions/cache/restore', 'actions/cache/restore', 'actions/cache/save', 'actions/cache/restore']);
     expect(new Set(keys).size).toBe(1);
     for (const input of [...inputs, 'patches/**', 'scripts/RunDockerTestContainer.sh']) expect(keys[0]).toContain(`'${input}'`);
-    expect(steps.at(-1)).toContain("if: ${{ steps.plan.outputs.mode != 'docs' && matrix.shard == 1 && steps.dependencies.outputs.cache-hit != 'true' }}\n");
+    expect(steps[3]).toContain("if: ${{ steps.plan.outputs.mode != 'docs' && matrix.shard == 1 && steps.dependencies.outputs.cache-hit != 'true' }}\n");
   });
 
   // Oracle: the last 30 pull_request runs of CI on 2026-12-22. The post step of

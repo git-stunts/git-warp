@@ -581,22 +581,27 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-      # The merge copies this tree into its container, and Gate 9b reads the changed files with
-      # the TypeScript parser. No test runs here, so the job does not build the test image (#1662).
-      - name: Restore the installed dependencies of this lockfile
-        id: modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The merge copies this tree and its dependencies into its container. No test runs here, so the
+      # job does not build the test image (#1662). Shard 1 of this run keeps a missing archive.
+      - name: Restore the installed dependencies of the test container
+        id: dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: node_modules
-          key: coverage-merge-modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
-      - name: Install dependencies
+          path: .test-container/dependencies.tar.zst
+          key: test-container-node22-${{ runner.os }}-${{ hashFiles('docker/Dockerfile.node22-slim', 'package.json', 'package-lock.json', 'patches/**', 'scripts/RunDockerTestContainer.sh', 'scripts/TrailerCodecDeclarationInstaller.ts', 'scripts/setup-hooks.ts', 'test/fixtures/v20-reader/package.json', 'test/fixtures/v20-reader/package-lock.json') }}
+      # Gate 9b runs on the host. It reads the changed files with the TypeScript parser.
+      - name: Install the dependencies of the gates
         env:
           PUPPETEER_SKIP_DOWNLOAD: 'true'
-          RESTORED: ${{ steps.modules.outputs.cache-hit }}
+          RESTORED: ${{ steps.dependencies.outputs.cache-hit }}
         shell: bash
         run: |
           docker pull --quiet node:22-slim &
-          if [ "$RESTORED" != true ]; then npm ci --ignore-scripts; fi
+          if [ "$RESTORED" = true ]; then
+            zstd --decompress --stdout .test-container/dependencies.tar.zst | tar -xf - ./node_modules/typescript ./node_modules/zod
+          else
+            npm ci --ignore-scripts
+          fi
           wait "$!"
       - name: Collect the shard reports of this head
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
