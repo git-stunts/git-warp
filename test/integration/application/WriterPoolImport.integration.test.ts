@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { afterAll, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { afterAll, assert, expect, it } from 'vitest';
 import { WARP_WRITER_LIMIT } from '../../../src/application/WarpWriteComposition.ts';
 import { gitProcesses, withEnvironment } from '../../helpers/GitProcessCount.ts';
 import { createRng } from '../../helpers/seededRng.ts';
@@ -55,6 +56,28 @@ it.each(['sha1', 'sha256'])('imports the pool chains the patch journal appends, 
   // Oracle: the production patch journal, appending the same writers' chains (differential).
   expect(contents(imported)).toEqual(contents(journal));
   expect(seeds.writerChains(imported)).toBe(SAMPLE.length);
+}, CASE_TIMEOUT_MS);
+
+/** The first three-digit hexadecimal writer ID that occurs in the digest of its own root patch. */
+function writerInsideItsPatchDigest(): string {
+  const ids = Array.from({ length: 0x1000 }, (_unused, index) => index.toString(16).padStart(3, '0'));
+  const found = ids.find((id) => createHash('sha256').update(seeds.poolWriter(id).patch).digest('hex').includes(id));
+  assert(found !== undefined, 'a three-digit hexadecimal writer ID occurs in its own patch digest');
+  return found;
+}
+
+// The import replaces the template writer ID wherever its bytes occur, so an ID that also
+// occurs outside the writer fields would corrupt the chains it writes (#1241).
+it.each([
+  { writer: 'a', where: 'the manifest', why: 'the CBOR key `algorithm` holds it' },
+  { writer: writerInsideItsPatchDigest(), where: 'the patch digest', why: 'the digest of its own patch holds it' },
+  { writer: 'h-h', where: 'the manifest', why: 'the slug `patch-h-h-1` holds it twice, overlapping' },
+])('refuses the template writer ID $writer, because $why', async ({ writer, where }) => {
+  const path = await repository('sha1');
+
+  await expect(async () => await seeds.appendPool(path, [writer]))
+    .rejects.toThrow(new RegExp(`template writer ID "${writer}" occurs outside the writer fields, in .*${where}`));
+  expect(seeds.writerChains(path)).toBe(0);
 }, CASE_TIMEOUT_MS);
 
 it(`seeds ${POOL.length} pool writer chains with as many Git processes as 2, and at most ${POOL_PROCESS_BOUND}`, async () => {

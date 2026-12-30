@@ -11,6 +11,7 @@ import FakeCommandRunner from './FakeCommandRunner.ts';
 // artifact ID that fetchCoverageArtifact verified, never a run's artifact by name.
 
 const HEAD = 'a'.repeat(40);
+const BASE = 'c'.repeat(40);
 const directories: string[] = [];
 
 afterEach(() => {
@@ -50,11 +51,11 @@ describe('GhCoverageArtifactHost', () => {
     expect(commands.calls).toEqual(['gh api repos/{owner}/{repo}/actions/runs/71/jobs?filter=latest&per_page=100']);
   });
 
-  it('reads the head and base branch of a pull request', () => {
-    const commands = new FakeCommandRunner(() => json({ headRefOid: HEAD, baseRefName: 'main' }));
+  it('reads the head and base commits of a pull request', () => {
+    const commands = new FakeCommandRunner(() => json({ headRefOid: HEAD, baseRefOid: BASE }));
 
-    expect(new GhCoverageArtifactHost(commands).pullRequestHead(1301)).toMatchObject({ headSha: HEAD, baseRef: 'main' });
-    expect(commands.calls).toEqual(['gh pr view 1301 --json headRefOid,baseRefName']);
+    expect(new GhCoverageArtifactHost(commands).pullRequestHead(1301)).toMatchObject({ headSha: HEAD, baseSha: BASE });
+    expect(commands.calls).toEqual(['gh pr view 1301 --json headRefOid,baseRefOid']);
   });
 
   it('downloads the verified artifact by its ID and extracts it into the directory', () => {
