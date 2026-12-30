@@ -13,11 +13,9 @@ const WORKFLOW = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
 const ATTACHMENT = 'test/integration/api/content-attachment.test.ts';
 const CONTRACT = 'test/contract/NeighborProviderPort.contract.test.ts';
 /** The jobs that report a required check for the jobs they need. */
-const AGGREGATE_JOBS = Object.freeze(['type-firewall', 'test-node', 'coverage-threshold']);
+const AGGREGATE_JOBS = Object.freeze(['type-firewall', 'test-node', 'test-bun', 'test-deno', 'coverage-threshold']);
 /** The jobs that make their own test plan. */
-const SELF_PLANNED_JOBS = Object.freeze(['test-integration', 'test-attachment-bats', 'test-bun', 'test-deno', 'coverage-shard']);
-/** Short jobs that leave the first free runners to the long ones. */
-const LATE_JOBS: ReadonlySet<string> = new Set(['test-bun', 'test-deno']);
+const SELF_PLANNED_JOBS = Object.freeze(['test-integration', 'test-attachment-bats', 'test-runtimes', 'coverage-shard']);
 const BASH = execFileSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).trim();
 const RUN_BLOCK = '        run: |\n';
 const RUN_BLOCK_INDENT = ' '.repeat(10);
@@ -241,6 +239,20 @@ describe('CI Node test lanes', () => {
     }
   });
 
+  // Oracle: git-stunts/git-warp#1662. Bun and Deno share one runner, and each required check reports it.
+  it('runs both runtimes in one job, whatever the first one returns, and reports it in both required checks', () => {
+    const job = jobSection('test-runtimes');
+
+    for (const runtime of ['bun', 'deno']) {
+      expect(job).toMatch(new RegExp(`\\n {10}(?:build ${runtime}(?: &)?)\\n`, 'u'));
+      expect(job).toMatch(new RegExp(`run --rm test-${runtime} \\|\\| \\{ [^\\n]*; status=1; \\}\\n`, 'u'));
+      expect(jobSection(`test-${runtime}`)).toContain('\n    needs: test-runtimes\n');
+      expect(jobSection(`test-${runtime}`)).toContain('          RUNTIMES: ${{ needs.test-runtimes.result }}\n        run: test "$RUNTIMES" = success\n');
+    }
+    expect(job).toContain('\n          exit "$status"\n');
+    expect(job).toContain('\n          wait "$bun"\n');
+  });
+
   // Oracle: git-stunts/git-warp#1662. A long test job does not wait for the `changes` job. Each makes
   // the same plan itself, fails when the plan fails, and leaves out its work only when the plan is docs-only.
   it.each(SELF_PLANNED_JOBS)('%s waits for no plan output and skips only for its own docs-only plan', (name) => {
@@ -248,7 +260,7 @@ describe('CI Node test lanes', () => {
     const steps = job.split(/\n {6}- /u).slice(1);
     const plan = steps.findIndex((step) => step.includes('uses: ./.github/actions/plan-ci-tests'));
 
-    expect(job.match(/\n {4}(?:needs|if):[^\n]*/gu) ?? []).toEqual(LATE_JOBS.has(name) ? ['\n    needs: changes', '\n    if: ${{ !cancelled() }}'] : []);
+    expect(job.match(/\n {4}(?:needs|if):[^\n]*/gu) ?? []).toEqual([]);
     expect(steps[plan - 1]).toMatch(/^uses: actions\/checkout@[0-9a-f]{40}\n[\s\S]*fetch-depth: 0\n/u);
     expect(steps[plan]).toContain('        id: plan\n');
     expect(steps[plan]).not.toContain('if:');

@@ -452,12 +452,9 @@ jobs:
             test "$ATTACHMENT_BATS" = success
           fi
 
-  # The Bun and Deno jobs are short, so they start after the plan. That leaves the runners of the
-  # first seconds to the long jobs: the account runs at most 20 hosted jobs at a time (#1662).
-  # Each runs after a failed plan too: a skipped required check passes.
-  test-bun:
-    needs: changes
-    if: ${{ !cancelled() }}
+  # Bun and Deno share one runner: the account runs at most 20 hosted jobs at a time, and a job of
+  # its own for each made one of them wait up to 143 s (#1662). `test-bun` and `test-deno` report it.
+  test-runtimes:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -467,25 +464,48 @@ jobs:
       - name: Plan the test jobs
         id: plan
         uses: ./.github/actions/plan-ci-tests
-      - name: Run Bun integration tests
+      - name: Build the Bun and Deno images
         if: ${{ steps.plan.outputs.mode != 'docs' }}
-        run: docker compose -f docker/docker-compose.test.yml run --rm test-bun
+        # The images stay on this runner. Their compression took 13 to 26 s for each.
+        run: |
+          build() {
+            docker buildx build --progress plain --file "docker/Dockerfile.$1" \
+              --output "type=image,name=docker.io/library/docker-test-$1:latest,compression=uncompressed,unpack=true" .
+          }
+          build bun &
+          bun=$!
+          build deno
+          wait "$bun"
+      - name: Run the Bun and Deno integration tests
+        if: ${{ steps.plan.outputs.mode != 'docs' }}
+        # A failure of one runtime does not hide the result of the other.
+        run: |
+          status=0
+          docker compose -f docker/docker-compose.test.yml run --rm test-deno || { echo '::error::The Deno integration tests failed'; status=1; }
+          docker compose -f docker/docker-compose.test.yml run --rm test-bun || { echo '::error::The Bun integration tests failed'; status=1; }
+          exit "$status"
+
+  test-bun:
+    needs: test-runtimes
+    # Runs after a failed or skipped job too, so the required check fails.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the Bun integration tests to pass
+        env:
+          RUNTIMES: ${{ needs.test-runtimes.result }}
+        run: test "$RUNTIMES" = success
 
   test-deno:
-    needs: changes
+    needs: test-runtimes
+    # Runs after a failed or skipped job too, so the required check fails.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Plan the test jobs
-        id: plan
-        uses: ./.github/actions/plan-ci-tests
-      - name: Run Deno integration tests
-        if: ${{ steps.plan.outputs.mode != 'docs' }}
-        run: docker compose -f docker/docker-compose.test.yml run --rm test-deno
+      - name: Require the Deno integration tests to pass
+        env:
+          RUNTIMES: ${{ needs.test-runtimes.result }}
+        run: test "$RUNTIMES" = success
 
   # The one unit-suite run: every unit test, with coverage, in 10 shards of two
   # instrumented workers each. A shard has the 4 CPUs of its runner to itself;
