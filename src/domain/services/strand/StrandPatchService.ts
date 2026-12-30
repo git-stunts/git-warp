@@ -3,6 +3,7 @@ import PersistenceError from '../../errors/PersistenceError.ts';
 import AssetHandle from '../../storage/AssetHandle.ts';
 import { PatchBuilder } from '../PatchBuilder.ts';
 import SharedDotRemovalGuard from '../SharedDotRemovalGuard.ts';
+import type ReferenceAdmissionPolicy from '../ReferenceAdmissionPolicy.ts';
 import type DotRepairStorePort from '../../../ports/DotRepairStorePort.ts';
 import { dotMintAfterPatches } from '../openDotMint.ts';
 import {
@@ -51,6 +52,8 @@ type PatchBuilderOptionsParams = {
 };
 
 type WarpRuntime = {
+  /** The host's owned-reference policy, for strand writes (#1643). */
+  readonly _referenceAdmission: ReferenceAdmissionPolicy;
   _graphName: string;
   _writerId: string;
   _persistence: GraphPersistencePort;
@@ -258,6 +261,7 @@ export default class StrandPatchService {
       onDeleteWithData: this._graph._onDeleteWithData,
       commitMessageCodec: this._graph._commitMessageCodec,
       removalGuard,
+      referenceActivation: this._graph._referenceAdmission.activation,
     };
     if (evaluationCoordinateRef !== undefined) {
       pbOpts.evaluationCoordinateRef = evaluationCoordinateRef;

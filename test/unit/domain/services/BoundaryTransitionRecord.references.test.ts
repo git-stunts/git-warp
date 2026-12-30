@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBTR, replayBTR } from '../../../../src/application/provenance/BtrOperations.ts';
+import { createBTR, replayBTR, verifyBTR } from '../../../../src/application/provenance/BtrOperations.ts';
 import PatchEntry from '../../../../src/domain/artifacts/PatchEntry.ts';
 import ProvenancePayload from '../../../../src/domain/services/provenance/ProvenancePayload.ts';
 import BtrCodecAdapter from '../../../../src/infrastructure/adapters/BtrCodecAdapter.ts';
@@ -42,6 +42,19 @@ describe('boundary transition records with graph references (#819)', () => {
     const btr = await createBTR(owning, ProvenancePayload.identity(), { key: 'k', crypto, timestamp: TIMESTAMP, btrCodec, stateCodec: defaultCodec, admission: OPEN_ADMISSION });
     await expect(replayBTR(btr, { crypto, stateCodec: defaultCodec })).rejects.toMatchObject({ code: 'E_GRAPH_REFERENCE_ADMISSION_CLOSED' });
     await expect(replayBTR(btr, { crypto, stateCodec: defaultCodec, admission: OPEN_ADMISSION })).resolves.toMatchObject({ h_out: btr.h_out });
+  });
+
+  it('verifies the replay of an owned attach under the policy of the caller, and under the production policy when there is none (#1313)', async () => {
+    const base = seeded(['user:alice']);
+    const patch = writer('carol', base).attachReference(node('user:alice'), SLOT_NAME, owned('team/child')).build();
+    const payload = new ProvenancePayload([new PatchEntry({ sha: 'c'.repeat(40), patch })]);
+    const btr = await createBTR(base, payload, { key: 'k', crypto, timestamp: TIMESTAMP, btrCodec, stateCodec: defaultCodec, admission: OPEN_ADMISSION });
+    const options = { crypto, btrCodec, stateCodec: defaultCodec, verifyReplay: true };
+    expect(await verifyBTR(btr, 'k', { ...options, admission: OPEN_ADMISSION })).toMatchObject({ valid: true });
+    const refused = await verifyBTR(btr, 'k', options);
+    expect(refused).toMatchObject({ valid: false });
+    // The production gate is the reason, not a missing policy: a record has no host that could give one.
+    expect(refused.reason).toContain('until referenced manifests are retained (#821)');
   });
 
   it('refuses to hash the state without an injected state codec', async () => {

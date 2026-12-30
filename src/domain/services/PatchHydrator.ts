@@ -389,6 +389,19 @@ function readOps(value: unknown): PatchOp[] { // nosemgrep: ts-no-unknown-outsid
   return normalized;
 }
 
+/**
+ * `op` with its runtime class when it is a reference attach that lost it, as
+ * the ops of a stored strand intent do. Admission reads the class, so a plain
+ * attach must pass here first (#1643). Any other op is returned as it is.
+ */
+export function hydrateReferenceAttach(op: object): object {
+  if (op instanceof ReferenceAttach) {
+    return op;
+  }
+  const record = expectRecord(op, 'op');
+  return record['type'] === 'ReferenceAttach' ? normalizeDecodedReferenceAttach(record) : op;
+}
+
 export function hydrateDecodedPatch(
   decoded: unknown, // nosemgrep: ts-no-unknown-outside-adapters -- 0025B
   entityAdmissions: readonly EntityAdmissionBoundary[] | undefined,

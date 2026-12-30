@@ -122,7 +122,7 @@ describe('cone basis owned-reference mark (#1310)', () => {
 
   it('refuses a look-alike refusal in the cone obstruction', () => {
     const real = new OwnedReferenceMarkObstruction({ basis: 'cone basis x' });
-    const lookAlike = Object.freeze({ basis: real.basis, describe: () => real.describe(), toError: () => real.toError() });
+    const lookAlike = Object.freeze({ basis: real.basis, closure: real.closure, describe: () => real.describe(), toError: () => real.toError() });
 
     expect(() => new ConeOwnedReferenceObstruction(lookAlike)).toThrow(ConeRecordError);
     expect(() => new ConeOwnedReferenceObstruction(lookAlike)).toThrow('A cone owned-reference obstruction needs an owned-reference refusal');
