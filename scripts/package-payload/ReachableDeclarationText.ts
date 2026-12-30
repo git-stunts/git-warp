@@ -54,6 +54,7 @@ export default class ReachableDeclarationText {
     if (ts.isExportDeclaration(statement)) {
       return this.exportText(statement);
     }
+    refuseAugmentation(statement);
     return this.reachable.hasStatement(statement) ? statement.getText(this.source) : '';
   }
 
@@ -103,6 +104,13 @@ function exportSpecifiers(statement: ts.ExportDeclaration): readonly ts.ExportSp
     throw new PackagePayloadError('a star export in a public declaration is not supported; refusing to prune');
   }
   return clause.elements;
+}
+
+/** An augmentation changes types that are declared elsewhere, so no reached name leads to it. */
+function refuseAugmentation(statement: ts.Statement): void {
+  if (ts.isModuleDeclaration(statement) && ((statement.flags & ts.NodeFlags.GlobalAugmentation) !== 0 || ts.isStringLiteral(statement.name))) {
+    throw new PackagePayloadError('a global or module augmentation in a public declaration is not supported; refusing to prune');
+  }
 }
 
 function isModuleLink(statement: ts.Statement): boolean {

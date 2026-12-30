@@ -29,6 +29,16 @@ describe('compactIndentation', () => {
     expect(compactIndentation(continued)).toBe(continued);
   });
 
+  it.each([
+    ['U+2028', "const a = 'x\u2028y';\n"],
+    ['U+2029', "const a = 'x\u2029y';\n"],
+    ['a lone CR', 'a();\r'],
+    ['CRLF', 'a();\r\n'],
+  ])('keeps a literal and compacts code after %s, which also ends a line', (_name, before) => {
+    expect(compactIndentation(`${before}const t = \`Usage:\n    --help\`;\nif (a) {\n    b();\n}\n`))
+      .toBe(`${before}const t = \`Usage:\n    --help\`;\nif (a) {\n b();\n}\n`);
+  });
+
   it('compacts code inside a template expression', () => {
     expect(compactIndentation('const t = `a${f({\n    b,\n})}\n    c`;\n')).toBe('const t = `a${f({\n b,\n})}\n    c`;\n');
   });
