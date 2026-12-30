@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { findJsDocTypeHits } from '../../../../scripts/type-policy/JsDocTypeScanner.ts';
 
+const TAGS = ['type', 'param', 'returns', 'return', 'property', 'prop', 'typedef', 'callback', 'template'];
+
 /** The hits of one source text, as `line rule`. */
 function hits(...lines: readonly string[]): string[] {
   return findJsDocTypeHits('fixture.ts', lines.join('\n')).map(({ line, rule }) => `${line} ${rule}`);
@@ -47,15 +49,40 @@ describe('findJsDocTypeHits', () => {
     ['{[key: string]: *}', 'jsdocEmbeddedStar'],
     ['?Array<*>', 'jsdocEmbeddedStar'],
     ['function(string): *', 'jsdocEmbeddedStar'],
+    ['a is any', 'jsdocAny'],
+    ['asserts a is any', 'jsdocAny'],
+    ['a is Array<*>', 'jsdocEmbeddedStar'],
   ])('reports the type {%s} as %s', (type, rule) => {
     expect(hits(`/** @param {${type}} value text */`, 'export const x = 1;')).toEqual([`1 ${rule}`]);
   });
 
-  it.each(['type', 'param', 'returns', 'return', 'property', 'prop', 'typedef', 'callback', 'template'])(
-    'reads the type of @%s', (tag) => {
-      expect(hits('/**', ` * @${tag} {any} T`, ' */', 'export const x = 1;')).toEqual(['2 jsdocAny']);
-    },
-  );
+  // The rules that this scan replaced refused a tag anywhere in a line, so each place is a case.
+  it.each([
+    ['alone', (tag: string) => [`/** ${tag} */`], 1],
+    ['on its own line', (tag: string) => ['/**', ` * ${tag}`, ' */'], 2],
+    ['on a line without a star', (tag: string) => ['/**', `   ${tag}`, ' */'], 2],
+    ['after prose', (tag: string) => [`/** The value. ${tag} */`], 1],
+    ['after prose on its line', (tag: string) => ['/**', ` * The value. ${tag}`, ' */'], 2],
+    ['after a list mark', (tag: string) => ['/**', ` * - ${tag}`, ' */'], 2],
+    ['after a link', (tag: string) => [`/** See {@link Foo} ${tag} */`], 1],
+    ['after another tag', (tag: string) => [`/** @param {string} a The a. ${tag} */`], 1],
+    ['before another tag', (tag: string) => [`/** ${tag} @returns {string} */`], 1],
+    ['in a typedef', (tag: string) => ['/**', ' * @typedef {Object} Foo', ` * ${tag}`, ' */'], 3],
+  ])('reads the type of every tag %s', (_place, comment, line) => {
+    for (const tag of TAGS) {
+      expect(hits(...comment(`@${tag} {any} T`), 'export const x = 1;'), tag).toEqual([`${line} jsdocAny`]);
+    }
+  });
+
+  it('reads a type after the name, on the next line, and without braces, as TypeScript does', () => {
+    expect(hits('/** @param value {any} */', 'export const x = 1;')).toEqual(['1 jsdocAny']);
+    expect(hits('/**', ' * @type', ' * {any}', ' */', 'export const x = 1;')).toEqual(['3 jsdocAny']);
+    expect(hits('/** @type Array<*> */', 'export const x = 1;')).toEqual(['1 jsdocEmbeddedStar']);
+  });
+
+  it('ignores a tag in code or inside a word', () => {
+    expect(hits('/** Write `@type {any}` or a@type {any}. */', 'export const x = 1;')).toEqual([]);
+  });
 
   it('reports the line of each token in a type that spans lines, once for each line and rule', () => {
     expect(hits(
@@ -80,7 +107,20 @@ describe('findJsDocTypeHits', () => {
     )).toEqual(['2 jsdocAny', '3 jsdocBareStar', '5 jsdocAny']);
   });
 
-  it('still reports a type whose closing brace is missing', () => {
-    expect(hits('/** @type {any */', 'export const x = 1;')).toEqual(['1 jsdocAny']);
+  it.each([
+    ['{any', ['1 jsdocAny']],
+    ['{a: any}', ['1 jsdocAny']],
+    ['{a: {b: string}, c: any}', ['1 jsdocAny']],
+    ['{[key: string]: *}', ['1 jsdocEmbeddedStar']],
+    ['{string, any}', ['1 jsdocAny']],
+    ["{a: 'any'}", []],
+    ['{a: string} any <*>', []],
+    ['{string', []],
+  ])('scans the malformed type %s up to its closing brace', (type, expected) => {
+    expect(hits(`/** @type ${type} */`, 'export const x = 1;')).toEqual(expected);
+  });
+
+  it('does not take the star that starts a line for a type in a malformed type', () => {
+    expect(hits('/**', ' * @type {a: string,', ' *   b: any}', ' */', 'export const x = 1;')).toEqual(['3 jsdocAny']);
   });
 });

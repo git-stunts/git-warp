@@ -4,11 +4,9 @@ import type { JsDocTypeHit } from './JsDocTypeHit.ts';
 import type { JsDocTypeRule } from './JsDocTypeRule.ts';
 import { parseTypeScript, visitSyntax } from './TypeScriptSyntax.ts';
 
-// TypeScript parses JSDoc only where it attaches to a declaration. This scan covers every doc
-// comment, so it finds the tag and its braces here and gives only the type text to the parser.
-const TYPED_TAG_RE =
-  /(?:^\/\*\*|^[ \t]*\*?)[ \t]*@(?:type|param|returns|return|property|prop|typedef|callback|template)[ \t]*\{/gm;
-const CONTINUATION_RE = /\n[ \t]*\*(?!\/)/g;
+// TypeScript parses the type of these tags only in some places, for example a property only
+// inside a typedef. It always parses the type of a parameter, so the scan reads them as one.
+const CONDITIONALLY_TYPED_TAG_RE = /@(?:property|prop|typedef|callback|template)\b/g;
 
 /** Doc comments, found between parsed tokens so that a string or a regular expression never opens one. */
 function findDocComments(source: ts.SourceFile): readonly ts.TextRange[] {
@@ -34,41 +32,15 @@ function findDocComments(source: ts.SourceFile): readonly ts.TextRange[] {
   return [...comments.values()];
 }
 
-/** The text inside the brace at `open`, up to its matching brace outside quotes. */
-function bracedText(comment: string, open: number): string {
-  let depth = 0;
-  let quote = '';
-  for (let i = open; i < comment.length; i++) {
-    const char = comment.charAt(i);
-    if (quote !== '') {
-      quote = char === quote ? '' : quote;
-    } else if (char === "'" || char === '"' || char === '`') {
-      quote = char;
-    } else if (char === '{') {
-      depth += 1;
-    } else if (char === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return comment.slice(open + 1, i);
-      }
-    }
-  }
-  return comment.slice(open + 1).replace(/\*\/$/, '');
-}
-
-/** Drops the whole-type `...` and `=` modifiers, which only JSDoc parses, keeping line positions. */
-function withoutModifiers(typeText: string): string {
-  return typeText.replace(/^(\s*)\.\.\./, '$1').replace(/=(\s*)$/, '$1');
-}
-
-/** True when the star is the whole type, apart from nullability marks and parentheses. */
+/** True when the star is the whole type, apart from its modifiers and parentheses. */
 function isBareStar(node: ts.Node): boolean {
   const { parent } = node;
-  if (ts.isTypeAliasDeclaration(parent)) {
+  if (ts.isJSDocTypeExpression(parent)) {
     return true;
   }
   const isModifier =
-    ts.isJSDocNullableType(parent) || ts.isJSDocNonNullableType(parent) || ts.isParenthesizedTypeNode(parent);
+    ts.isJSDocNullableType(parent) || ts.isJSDocNonNullableType(parent) || ts.isJSDocOptionalType(parent) ||
+    ts.isJSDocVariadicType(parent) || ts.isParenthesizedTypeNode(parent);
   return isModifier && isBareStar(parent);
 }
 
@@ -82,32 +54,65 @@ function ruleFor(node: ts.Node): JsDocTypeRule | null {
   return isBareStar(node) ? 'jsdocBareStar' : 'jsdocEmbeddedStar';
 }
 
-function findTypeHits(typeText: string, firstLine: number): readonly JsDocTypeHit[] {
-  const parsed = parseTypeScript('jsdoc-type.ts', `type JsDocType = ${withoutModifiers(typeText)};`);
-  const hits: JsDocTypeHit[] = [];
-  visitSyntax(parsed, (node) => {
-    const rule = ruleFor(node);
-    if (rule !== null) {
-      const offset = parsed.getLineAndCharacterOfPosition(node.getStart(parsed)).line;
-      hits.push({ line: firstLine + offset, rule });
+/** True when the parser gave up before the closing brace, as in `{a: any}` or `{string, any}`. */
+function isMalformed(expression: ts.JSDocTypeExpression, text: string): boolean {
+  return text.startsWith('{', expression.pos) && !text.slice(expression.type.end, expression.end).includes('}');
+}
+
+/**
+ * Reports the wildcard tokens of a malformed type up to its closing brace. The parser drops the
+ * rest of such a type, and a wildcard that it drops must not pass.
+ */
+function scanMalformedType(text: string, open: number, report: (rule: JsDocTypeRule, position: number) => void): void {
+  const end = text.lastIndexOf('*/');
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, text, undefined, open, end - open);
+  let depth = 0;
+  do {
+    const token = scanner.scan();
+    if (token === ts.SyntaxKind.OpenBraceToken) {
+      depth += 1;
+    } else if (token === ts.SyntaxKind.CloseBraceToken) {
+      depth -= 1;
+    } else if (token === ts.SyntaxKind.AnyKeyword) {
+      report('jsdocAny', scanner.getTokenStart());
+    } else if (token === ts.SyntaxKind.AsteriskToken && !scanner.hasPrecedingLineBreak()) {
+      report('jsdocEmbeddedStar', scanner.getTokenStart());
     }
-  });
+  } while (depth > 0 && scanner.getTokenEnd() < end);
+}
+
+/**
+ * The hits of one doc comment. TypeScript parses JSDoc only where it attaches to a declaration,
+ * so the comment gets a declaration of its own here.
+ */
+function findCommentHits(comment: string, firstLine: number): readonly JsDocTypeHit[] {
+  const parsed = parseTypeScript('doc-comment.ts', `${comment.replace(CONDITIONALLY_TYPED_TAG_RE, '@param')}\nlet documented;`);
+  const hits: JsDocTypeHit[] = [];
+  const report = (rule: JsDocTypeRule, position: number): void => {
+    hits.push({ line: firstLine + parsed.getLineAndCharacterOfPosition(position).line, rule });
+  };
+  for (const doc of parsed.statements.flatMap((statement) => ts.getJSDocCommentsAndTags(statement))) {
+    visitSyntax(doc, (node) => {
+      const rule = ruleFor(node);
+      if (rule !== null) {
+        report(rule, node.getStart(parsed));
+      }
+      if (ts.isJSDocTypeExpression(node) && isMalformed(node, parsed.text)) {
+        scanMalformedType(parsed.text, node.pos, report);
+      }
+    });
+  }
   return hits;
 }
 
-/** `any` and `*` tokens in the braced types of JSDoc tags, at most once for each line and rule. */
+/** `any` and `*` tokens in the types of JSDoc tags, at most once for each line and rule. */
 export function findJsDocTypeHits(fileName: string, content: string): readonly JsDocTypeHit[] {
   const source = parseTypeScript(fileName, content);
   const hits = new Map<string, JsDocTypeHit>();
   for (const range of findDocComments(source)) {
-    const comment = content.slice(range.pos, range.end);
-    for (const match of comment.matchAll(TYPED_TAG_RE)) {
-      const open = match.index + match[0].length - 1;
-      const typeText = bracedText(comment, open).replace(CONTINUATION_RE, '\n');
-      const firstLine = source.getLineAndCharacterOfPosition(range.pos + open).line + 1;
-      for (const hit of findTypeHits(typeText, firstLine)) {
-        hits.set(`${hit.line}:${hit.rule}`, hit);
-      }
+    const firstLine = source.getLineAndCharacterOfPosition(range.pos).line + 1;
+    for (const hit of findCommentHits(content.slice(range.pos, range.end), firstLine)) {
+      hits.set(`${hit.line}:${hit.rule}`, hit);
     }
   }
   return [...hits.values()];

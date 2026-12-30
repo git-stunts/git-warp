@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import packageJson from '../../../../package.json' with { type: 'json' };
 
 const originalArgv = process.argv;
 let directory: string;
@@ -33,6 +34,13 @@ async function check(files: Readonly<Record<string, string>>): Promise<{ readonl
 }
 
 describe('CheckGeneratedDeclarations', () => {
+  it('runs after the build in the declaration surface gate', () => {
+    const steps = packageJson.scripts['typecheck:surface'].split(' && ');
+
+    expect(steps[0]).toBe('npm run build --silent');
+    expect(steps.slice(1)).toContain('node scripts/type-policy/CheckGeneratedDeclarations.ts');
+  });
+
   it('passes declarations that mention any only in comments, and counts them', async () => {
     const run = await check({
       'index.d.ts': '/** Never any. */\nexport declare const ok: boolean;\n',
