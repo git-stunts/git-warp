@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { describe, expect, it } from 'vitest';
 import TeeBranch from '../../../../src/domain/stream/TeeBranch.ts';
 import TeeBuffer from '../../../../src/domain/stream/TeeBuffer.ts';
@@ -54,9 +55,11 @@ describe('TeeBuffer source pulls', () => {
 
     const pending = branch.next();
     await branch.return();
-    source.pulls[0]?.resolve({ value: 'late', done: false });
-
     expect(await pending).toEqual({ value: undefined, done: true });
+
+    source.pulls[0]?.resolve({ value: 'late', done: false });
+    // The read has ended already, so let the buffer receive the late item.
+    await nextTurn();
     expect(buffer.size).toBe(0);
   });
 
