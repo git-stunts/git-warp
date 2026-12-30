@@ -265,12 +265,12 @@ export default class TrieCursor {
     if (this.#rootLoaded) {
       return;
     }
-    this.#rootLoaded = true;
-    if (this.#initialRootOid === null) {
-      return;
+    if (this.#initialRootOid !== null) {
+      const rootBranch = await this.#readBranchStrict(this.#initialRootOid, []);
+      this.#workingBranches.set("", rootBranch);
     }
-    const rootBranch = await this.#readBranchStrict(this.#initialRootOid, []);
-    this.#workingBranches.set("", rootBranch);
+    // Only now: after a failed read, the next call must not see an empty trie (#1664).
+    this.#rootLoaded = true;
   }
 
   // -- working map accessors -------------------------------------------------

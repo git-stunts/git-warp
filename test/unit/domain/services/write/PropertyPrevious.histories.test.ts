@@ -15,8 +15,9 @@ import ObservedWriteFrontier from '../../../../../src/domain/types/ObservedWrite
 import ObservedWriterHead from '../../../../../src/domain/types/ObservedWriterHead.ts';
 import NodeAdd from '../../../../../src/domain/types/ops/NodeAdd.ts';
 import NodePropSet from '../../../../../src/domain/types/ops/NodePropSet.ts';
+import PropertyClear from '../../../../../src/domain/types/ops/PropertyClear.ts';
 import Patch from '../../../../../src/domain/types/Patch.ts';
-import type { EventId } from '../../../../../src/domain/utils/EventId.ts';
+import { compareEventIds, EventId } from '../../../../../src/domain/utils/EventId.ts';
 import InMemoryConeRecordStore from '../../../../helpers/InMemoryConeRecordStore.ts';
 import MemoryConeFeed from '../../../../helpers/MemoryConeFeed.ts';
 
@@ -35,7 +36,7 @@ function choices(seed: number): (bound: number) => number {
   };
 }
 
-type Write = { readonly sha: string; readonly past: ReadonlySet<string>; readonly previous: readonly EventId[] };
+type Write = { readonly sha: string; readonly past: ReadonlySet<string>; readonly previous: readonly EventId[]; readonly event: EventId; readonly clears: boolean };
 type Clone = { readonly feed: MemoryConeFeed; readonly seen: Set<string> };
 
 async function link(feed: MemoryConeFeed): Promise<readonly EventId[]> {
@@ -60,7 +61,17 @@ function maximal(seen: ReadonlySet<string>, writes: ReadonlyMap<string, Write>):
   return [...seen].filter((sha) => ![...seen].some((other) => writes.get(other)?.past.has(sha) === true)).sort();
 }
 
-async function history(seed: number): Promise<{ writes: Map<string, Write>; clones: Clone[] }> {
+/**
+ * The versions that a register keeps of `seen`: each set that no other write of
+ * `seen` saw, and the last write in event order, which can be a clear. A clear
+ * that loses to a concurrent write is not kept.
+ */
+function kept(seen: ReadonlySet<string>, writes: ReadonlyMap<string, Write>): string[] {
+  const last = [...seen].map((sha) => writes.get(sha) as Write).sort((left, right) => compareEventIds(right.event, left.event))[0];
+  return maximal(seen, writes).filter((sha) => writes.get(sha)?.clears === false || sha === last?.sha);
+}
+
+async function history(seed: number, clearing = false): Promise<{ writes: Map<string, Write>; clones: Clone[] }> {
   const pick = choices(seed);
   const root = new PatchEntry({ sha: 'e'.repeat(40), patch: new Patch({ writer: 'root', lamport: 1, context: {}, ops: [new NodeAdd('x', new Dot('root', 1))] }) });
   const clones = WRITERS.map((): Clone => {
@@ -81,11 +92,13 @@ async function history(seed: number): Promise<{ writes: Map<string, Write>; clon
     const observedFrontier = new ObservedWriteFrontier(LANE, heads);
     const previous = await link(clone.feed);
     const sha = (index + 1).toString(16).padStart(40, '0');
+    const clears = clearing && pick(3) === 0;
+    const lamport = observedFrontier.maxLamport() + 1;
     const patch = new Patch({
-      writer, lamport: observedFrontier.maxLamport() + 1, context: {}, observedFrontier,
-      ops: [new NodePropSet({ node: 'x', key: 'k', value: index, previous })],
+      writer, lamport, context: {}, observedFrontier,
+      ops: [clears ? new PropertyClear({ node: 'x', key: 'k', previous }) : new NodePropSet({ node: 'x', key: 'k', value: index, previous })],
     });
-    writes.set(sha, { sha, past: new Set(clone.seen), previous });
+    writes.set(sha, { sha, past: new Set(clone.seen), previous, event: new EventId(lamport, writer, sha, 0), clears });
     clone.feed.chains.set(writer, [...(clone.feed.chains.get(writer) ?? []), new PatchEntry({ patch, sha })]);
     clone.seen.add(sha);
   }
@@ -105,6 +118,22 @@ describe('previous events of concurrent histories', () => {
     expect(sizes).toContain(0);
     expect(sizes).toContain(1);
     expect(Math.max(...sizes)).toBeGreaterThan(1);
+  });
+
+  it('names in histories with clears each set that no other write saw, and a clear only when it is the last write', async () => {
+    let named = 0;
+    let lost = 0;
+    for (const seed of SEEDS) {
+      const { writes } = await history(seed, true);
+      for (const write of writes.values()) {
+        const link = write.previous.map((event) => event.patchSha).sort();
+        expect(link).toEqual(kept(write.past, writes));
+        named += link.filter((sha) => writes.get(sha)?.clears === true).length;
+        lost += maximal(write.past, writes).length - link.length;
+      }
+    }
+    expect(named).toBeGreaterThan(0);
+    expect(lost).toBeGreaterThan(0);
   });
 
   it('reaches every version from the last ones, never loops, and does not depend on the fold order', async () => {

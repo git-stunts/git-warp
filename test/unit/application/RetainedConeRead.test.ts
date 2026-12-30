@@ -3,6 +3,8 @@ import { Coordinate, ObserverIdentity, OpticReading, Purpose, ReadBudget, WarpRe
 import WarpReadRequest from '../../../src/domain/api/WarpReadRequest.ts';
 import { intent } from '../../../advanced.ts';
 import { buildConeHeadRef } from '../../../src/domain/utils/ConeRefLayout.ts';
+import NodeSelection from '../../../src/domain/api/NodeSelection.ts';
+import { textDecode } from '../../../src/domain/utils/bytes.ts';
 import RetainedConeRead from '../../../src/domain/services/read/RetainedConeRead.ts';
 import ObservationReceipts from '../../../src/domain/services/read/ObservationReceipts.ts';
 import nodeCrypto from '../../../src/infrastructure/adapters/NodeCryptoSingleton.ts';
@@ -87,4 +89,30 @@ it('propagates incomplete receipts without opening custody', async () => {
   } });
   expect(await wrapped.readings(() => false).next()).toEqual({ done: true, value: exhausted });
   expect(open).not.toHaveBeenCalled();
+});
+
+it('retains the selection of a node selection, and leaves the evidence of another question unchanged (#816 S4)', async () => {
+  const path = await repository();
+  const warp = await open(path);
+  retained(await warp.as('alice').execute(intent.node.add({ subject: 'todo' })));
+  const storedBasis = git(path, ['rev-parse', buildConeHeadRef(GRAPH)]);
+  const product = await composed(path);
+  try {
+    const custody = await product.openCustody();
+    const settle = vi.spyOn(custody, 'settle');
+    const retention = new RetainedConeRead({ open: () => Promise.resolve(custody), crypto: nodeCrypto, record: format });
+    const evidence = async (asked: WarpReadRequest): Promise<string> => {
+      const iterator = retention.execution({ request: asked, grant, basis: storedBasis, execution: execution() }).readings(() => false);
+      await iterator.next();
+      expect(await iterator.next()).toMatchObject({ value: { status: 'completed' } });
+      return textDecode(settle.mock.lastCall?.[1].core.outcome() ?? new Uint8Array());
+    };
+    const selection = NodeSelection.of({ properties: ['title', 'owner'], content: true });
+    const { graph, observer, purpose } = request;
+    const selecting = new WarpReadRequest({ graph, observer, purpose, question: 'node.selection/v1', subject: null, key: null, selection, budget: null, retention: 'coordinate' });
+    expect(await evidence(selecting)).toContain('"selection":{"content":true,"properties":["owner","title"]}');
+    expect(await evidence(request)).not.toContain('selection');
+  } finally {
+    await product.close();
+  }
 });

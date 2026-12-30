@@ -87,7 +87,7 @@ export async function checkClockSkew(ctx: DoctorContext): Promise<DoctorFinding>
 // ── hooks-installed ─────────────────────────────────────────────────────────
 
 /** Check whether the warp post-merge hook is installed and current. */
-export async function checkHooksInstalled(ctx: DoctorContext): Promise<DoctorFinding> {
+export async function checkHooksInstalled(ctx: Pick<DoctorContext, 'hookPaths' | 'repoPath'>): Promise<DoctorFinding> {
   try {
     const installer = createHookInstaller(ctx.hookPaths);
     const s = await installer.getHookStatus(ctx.repoPath);

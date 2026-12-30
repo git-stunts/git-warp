@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import ObserverIdentity from '../../../../src/domain/api/ObserverIdentity.ts';
 import Purpose from '../../../../src/domain/api/Purpose.ts';
 import ReadBudget from '../../../../src/domain/api/ReadBudget.ts';
+import NodeSelection from '../../../../src/domain/api/NodeSelection.ts';
 import TraversalAperture from '../../../../src/domain/api/TraversalAperture.ts';
 import TraversalDirection from '../../../../src/domain/api/TraversalDirection.ts';
 import WarpReadRequest from '../../../../src/domain/api/WarpReadRequest.ts';
@@ -172,5 +173,25 @@ describe('WarpReadRequest for a traversal question (#1052, traversal ruling 4)',
     expect(() => new WarpReadRequest({ ...asked, subject: 'task:2' })).toThrow(WarpReadRequestError);
     expect(() => new WarpReadRequest({ ...asked, key: 'title' })).toThrow(WarpReadRequestError);
     expect(() => new WarpReadRequest({ ...asked, subject: null, edge: { from: 'task:1', to: 'task:2', label: 'blocks' } })).toThrow(WarpReadRequestError);
+  });
+});
+
+describe('WarpReadRequest for a node selection (#816 S4)', () => {
+  const observer = ObserverIdentity.of('audit', 'agent-1');
+  const purpose = Purpose.of('audit', 'incident-investigation', 1);
+  const selection = NodeSelection.of({ properties: ['title'], content: true });
+  const asked = { graph: 'graph-1', observer, purpose, question: 'node.selection/v1', subject: null, key: null, selection, budget: null };
+
+  it('shows the port what each node must show, and names no node', () => {
+    expect(new WarpReadRequest(asked)).toMatchObject({ subject: null, key: null, edge: null, aperture: null, selection });
+  });
+
+  it('refuses the question without a selection, a selection for another question, and a narrower target', () => {
+    expect(() => new WarpReadRequest({ ...asked, selection: null })).toThrow(WarpReadRequestError);
+    // @ts-expect-error A selection is a NodeSelection
+    expect(() => new WarpReadRequest({ ...asked, selection: { properties: ['title'], content: true } })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, question: 'entity.inventory/v1' })).toThrow(WarpReadRequestError);
+    expect(() => new WarpReadRequest({ ...asked, subject: 'n1' })).toThrow(WarpReadRequestError);
+    expect(new WarpReadRequest({ ...asked, question: 'entity.inventory/v1', selection: null }).selection).toBeNull();
   });
 });

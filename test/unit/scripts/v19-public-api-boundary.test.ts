@@ -70,6 +70,8 @@ const ROOT_TYPE_EXPORTS = [
   'Intent',
   'Lane',
   'LogFields',
+  'NodeSelection',
+  'NodeSelectionCriteria',
   'LogFieldValue',
   'Observation',
   'ObservationStatus',

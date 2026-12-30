@@ -11,6 +11,7 @@ import EdgePropSet from '../../../../src/domain/types/ops/EdgePropSet.ts';
 import NodePropSet from '../../../../src/domain/types/ops/NodePropSet.ts';
 import Patch from '../../../../src/domain/types/Patch.ts';
 import PropSet from '../../../../src/domain/types/ops/PropSet.ts';
+import PropertyClear from '../../../../src/domain/types/ops/PropertyClear.ts';
 import type { PropValue } from '../../../../src/domain/types/PropValue.ts';
 import { EventId } from '../../../../src/domain/utils/EventId.ts';
 import { PREVIOUS_EVENTS_LIMIT } from '../../../../src/domain/utils/previousEvents.ts';
@@ -75,10 +76,21 @@ describe('previous events on the patch wire', () => {
     const decode = (type: string, previous: unknown) => hydrateDecodedPatch({
       schema: 3, writer: 'w1', lamport: 1, context: {}, ops: [{ type, node: 'n', from: 'a', to: 'b', label: 'l', key: 'k', value: 1, previous }],
     }, undefined);
-    for (const type of ['PropSet', 'NodePropSet', 'EdgePropSet']) {
+    for (const type of ['PropSet', 'NodePropSet', 'EdgePropSet', 'PropertyClear']) {
       expect((decode(type, events).ops[0] as PropSet).previous).toHaveLength(PREVIOUS_EVENTS_LIMIT);
       expect(() => decode(type, [...events, null])).toThrow(/at most 4096 events/u);
     }
+  });
+
+  it('round-trips the link of a clear, reads an old clear as missing, and writes it as it was written before', () => {
+    const ops = [new PropertyClear('n', 'old'), new PropertyClear({ node: 'n', key: 'first', previous: [] }), new PropertyClear({ node: 'n', key: 'linked', previous: [event(2), event(1)] })];
+    const bytes = cbor.encode(new Patch({ writer: 'w1', lamport: 5, context: {}, ops }));
+    const [old, first, linked] = hydrateDecodedPatch(cbor.decode(bytes), undefined).ops;
+    expect(old).toBeInstanceOf(PropertyClear);
+    expect(old).not.toHaveProperty('previous');
+    expect(first).toMatchObject({ previous: [] });
+    expect(linked).toMatchObject({ previous: [event(1), event(2)] });
+    expect(cbor.decode<{ ops: object[] }>(bytes).ops[0]).not.toHaveProperty('previous');
   });
 
   it('decodes the link of canonical node and edge property ops', () => {
@@ -103,6 +115,9 @@ describe('previous events in cone records', () => {
   const codec = new ConeRecordCborCodec(cbor);
   const registers = new Map<string, LWWRegister<PropValue>>([
     ['cleared', LWWRegister.clear<PropValue>(event(6))],
+    ['cleared-first', LWWRegister.clear<PropValue>(event(7), [])],
+    ['cleared-linked', LWWRegister.clear<PropValue>(event(8), [event(2), event(1)])],
+    ['null-linked', LWWRegister.set<PropValue>(event(9), null, [event(1)])],
     ['missing', LWWRegister.set<PropValue>(event(3), 1)],
     ['first', LWWRegister.set<PropValue>(event(4), 2, [])],
     ['linked', LWWRegister.set<PropValue>(event(5), 3, [event(2), event(1)])],
@@ -127,15 +142,21 @@ describe('previous events in cone records', () => {
     expect(props.get('linked')).toMatchObject({ value: 3, eventId: event(5) });
     expect(props.get('cleared')).toMatchObject({ cleared: true });
     expect(props.get('cleared')?.previous).toBeUndefined();
+    expect(props.get('cleared-first')).toMatchObject({ cleared: true, previous: [] });
+    expect(props.get('cleared-linked')).toMatchObject({ cleared: true, value: null, eventId: event(8), previous: [event(1), event(2)] });
+    expect(props.get('null-linked')).toMatchObject({ cleared: false, value: null, previous: [event(1)] });
   });
 
-  it('writes a register without a link as it was written before, and a link as a fourth entry of event tuples', () => {
+  it('writes a register without a link as it was written before, a link as a fourth entry of event tuples, and a mark after the link of a clear', () => {
     const wire = cbor.decode<{ props: unknown[][] }>(codec.encode(node));
     expect(wire.props).toEqual([
       ['cleared', [6, 'w1', SHA, 0]],
+      ['cleared-first', [7, 'w1', SHA, 0], null, [], true],
+      ['cleared-linked', [8, 'w1', SHA, 0], null, [[1, 'w1', SHA, 0], [2, 'w1', SHA, 0]], true],
       ['first', [4, 'w1', SHA, 0], 2, []],
       ['linked', [5, 'w1', SHA, 0], 3, [[1, 'w1', SHA, 0], [2, 'w1', SHA, 0]]],
       ['missing', [3, 'w1', SHA, 0], 1],
+      ['null-linked', [9, 'w1', SHA, 0], null, [[1, 'w1', SHA, 0]]],
     ]);
   });
 
@@ -145,6 +166,7 @@ describe('previous events in cone records', () => {
     });
     const decoded = codec.decode(codec.encode(edge));
     expect((decoded as ConeEdgeRecord).props.get('linked')?.previous).toEqual([event(1), event(2)]);
+    expect((decoded as ConeEdgeRecord).props.get('cleared-linked')).toMatchObject({ cleared: true, previous: [event(1), event(2)] });
   });
 
   it('refuses a stored register whose value is unsupported, with or without a link', () => {
@@ -153,5 +175,8 @@ describe('previous events in cone records', () => {
     expect(() => codec.decode(stored([['k', [1, 'w1', SHA, 0], undefined]]))).toThrow('unsupported value');
     expect(() => codec.decode(stored([['k', null, 1, []]]))).toThrow('property register without an event');
     expect(() => codec.decode(stored([['k', [1, 'w1', SHA, 0], 1, 'x']]))).toThrow(ConeRecordError);
+    expect(() => codec.decode(stored([['k', [1, 'w1', SHA, 0], 1, [], true]]))).toThrow(ConeRecordError);
+    expect(() => codec.decode(stored([['k', [1, 'w1', SHA, 0], null, [], false]]))).toThrow(ConeRecordError);
+    expect(() => codec.decode(stored([['k', null, null, [], true]]))).toThrow('property register without an event');
   });
 });

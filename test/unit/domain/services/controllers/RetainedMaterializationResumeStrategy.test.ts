@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import AdjacencyMap from '../../../../../src/domain/capabilities/AdjacencyMap.ts';
 import MaterializationCoordinate from '../../../../../src/domain/materialization/MaterializationCoordinate.ts';
+import MaterializationOwnedReferenceMark from '../../../../../src/domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoot from '../../../../../src/domain/materialization/MaterializationRoot.ts';
 import MaterializationRoots from '../../../../../src/domain/materialization/MaterializationRoots.ts';
 import {
@@ -75,6 +76,7 @@ describe('RetainedMaterializationResumeStrategy', () => {
       coordinate: new MaterializationCoordinate(coordinate),
       roots: emptyRoots(),
       stateHash: 'state-hash',
+      ownedReferences: MaterializationOwnedReferenceMark.NONE,
     });
     const harness = strategyHarness(store);
 

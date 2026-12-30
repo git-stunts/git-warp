@@ -5,6 +5,8 @@ import type { OpticValue } from '../domain/api/OpticValue.ts';
 import WitnessPropertyQuestion from '../domain/api/WitnessPropertyQuestion.ts';
 import ContentQuestion from '../domain/api/ContentQuestion.ts';
 import EntityInventoryQuestion from '../domain/api/EntityInventoryQuestion.ts';
+import NodeSelection, { type NodeSelectionCriteria } from '../domain/api/NodeSelection.ts';
+import NodeSelectionQuestion from '../domain/api/NodeSelectionQuestion.ts';
 import EdgeQuestion from '../domain/api/EdgeQuestion.ts';
 import EdgesAroundQuestion from '../domain/api/EdgesAroundQuestion.ts';
 import PageContinuation from '../domain/api/PageContinuation.ts';
@@ -76,6 +78,15 @@ export default class OpticQuery {
     return new OpticQuery({ ...this.#fields, question: new EntityInventoryQuestion() });
   }
 
+  /**
+   * Asks for the live nodes that have every property key in `properties` and, when `content` is
+   * true, a content attachment, one page per read (#816). It needs at least one criterion. The
+   * read opens the records of the nodes it selects and of no other node.
+   */
+  nodesWith(criteria: NodeSelectionCriteria): OpticQuery {
+    return new OpticQuery({ ...this.#fields, question: new NodeSelectionQuestion(NodeSelection.of(criteria)) });
+  }
+
   node(subject: string): OpticQuery {
     return new OpticQuery({ ...this.#fields, question: new NodeQuestion(subject) });
   }
@@ -129,7 +140,7 @@ export default class OpticQuery {
   page(size: PageSize): OpticQuery {
     const { question } = this.#fields;
     if (!(question instanceof PagedOpticQuestion)) {
-      throw new OpticQuestionError('Only a pageable question, such as edgesAround or traverse, has pages');
+      throw new OpticQuestionError('Only a pageable question, such as nodesWith, edgesAround or traverse, has pages');
     }
     if (!(size instanceof PageSize)) {
       throw new PageSizeError('page requires a PageSize instance');

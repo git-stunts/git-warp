@@ -1,6 +1,7 @@
 import type MaterializationCoordinate from '../../materialization/MaterializationCoordinate.ts';
 import LiveMaterializationResolution from '../../materialization/LiveMaterializationResolution.ts';
 import type MaterializationHandle from '../../materialization/MaterializationHandle.ts';
+import MaterializationOwnedReferenceMark from '../../materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoot from '../../materialization/MaterializationRoot.ts';
 import MaterializationRoots from '../../materialization/MaterializationRoots.ts';
 import BundleHandle from '../../storage/BundleHandle.ts';
@@ -22,6 +23,9 @@ export type BoundedLiveMaterializationResult = Readonly<{
   >;
   patchCount: number;
 }>;
+
+/** What a liveness replay applied: how many patches, and whether one of them attached an owned reference. */
+type LivenessReplay = Readonly<{ patchCount: number; ownedReferences: MaterializationOwnedReferenceMark }>;
 
 export async function resolveBoundedLiveMaterialization(args: {
   readonly deps: MaterializeDeps;
@@ -89,8 +93,8 @@ async function buildBoundedMaterialization(args: {
     { workspace },
   );
   try {
-    const patchCount = await replayLiveness(session, deps, coordinate);
-    if (patchCount === 0) {
+    const replay = await replayLiveness(session, deps, coordinate);
+    if (replay.patchCount === 0) {
       await session.close();
       await workspace.release();
       return null;
@@ -99,7 +103,7 @@ async function buildBoundedMaterialization(args: {
       session,
       coordinate,
       workspace,
-      patchCount,
+      replay,
     });
   } catch (raw) {
     session.abort();
@@ -111,35 +115,38 @@ async function replayLiveness(
   session: StateSession,
   deps: MaterializeDeps,
   coordinate: MaterializationCoordinate,
-): Promise<number> {
+): Promise<LivenessReplay> {
   const admission = ReferenceAdmissionPolicy.orClosed(deps.admission);
   let patchCount = 0;
+  let held = false;
   for await (const entry of deps.patches.streamForFrontier(
     coordinate.frontier(),
     coordinate.ceiling,
   )) {
     patchCount += 1;
+    held ||= admission.attachesOwnedReference(entry.patch);
     await applyLivenessInSession(session, entry.patch, { sha: entry.sha, admission });
   }
-  return patchCount;
+  return Object.freeze({ patchCount, ownedReferences: MaterializationOwnedReferenceMark.of({ held }) });
 }
 
 async function retainPreparedLiveness(args: {
   readonly session: StateSession;
   readonly coordinate: MaterializationCoordinate;
   readonly workspace: MaterializationWorkspacePort;
-  readonly patchCount: number;
+  readonly replay: LivenessReplay;
 }): Promise<BoundedLiveMaterializationResult> {
-  const { session, coordinate, workspace, patchCount } = args;
+  const { session, coordinate, workspace, replay } = args;
   const prepared = await session.prepareClose();
   const materialization = await workspace.promote({
     coordinate,
     roots: livenessRoots(prepared.roots),
     stateHash: null,
+    ownedReferences: replay.ownedReferences,
   });
   prepared.accept(materialization.retention);
   await workspace.release();
-  return Object.freeze({ materialization, patchCount });
+  return Object.freeze({ materialization, patchCount: replay.patchCount });
 }
 
 function livenessRoots(roots: {

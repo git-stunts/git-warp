@@ -6,6 +6,7 @@ import type {
   WorkspaceCompoundScope,
 } from '@git-stunts/git-cas';
 import type MaterializationRoots from '../../domain/materialization/MaterializationRoots.ts';
+import MaterializationOwnedReferenceMark from '../../domain/materialization/MaterializationOwnedReferenceMark.ts';
 import MaterializationRoot from '../../domain/materialization/MaterializationRoot.ts';
 import BundleHandle from '../../domain/storage/BundleHandle.ts';
 import type StorageRetentionWitness from '../../domain/storage/StorageRetentionWitness.ts';
@@ -121,6 +122,7 @@ export default class GitCasMaterializationBundleAdmission {
         coordinate: plan.request.coordinate,
         stateHash: plan.stateHash,
         laneName: this.#laneName,
+        ownedReferences: MaterializationOwnedReferenceMark.forRetention(plan.request),
         roots: plan.roots,
       })
     );

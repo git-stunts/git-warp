@@ -138,7 +138,7 @@ function toBtrCanonicalDot(dot: Dot): BtrWireDot {
   };
 }
 
-/** The previous-version link of a property set (#1334), which the record signs. A missing link adds no field and no bytes. */
+/** The previous-version link of a property set or clear (#1334), which the record signs. A missing link adds no field and no bytes. */
 function toBtrPreviousEvents(previous: readonly EventId[] | undefined): { readonly previous?: readonly BtrWireEvent[] } {
   return previous === undefined
     ? {}
@@ -206,6 +206,7 @@ function toBtrCanonicalOperation(op: PatchOp): BtrWireOperation {
         type: op.type,
         node: op.node,
         key: op.key,
+        ...toBtrPreviousEvents(op.previous),
       };
     case 'BlobValue':
       return {
